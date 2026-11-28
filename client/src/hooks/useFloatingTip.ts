@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef } from 'react';
 
+import { fontScale, tipPosition } from '../lib/floatingTip';
+
 /**
  * The one floating explanation panel, and the handlers that drive it.
  *
@@ -77,28 +79,11 @@ export function useFloatingTip(): {
     // value strip's current-window cells sit. Cleared again above, or the next
     // text would be measured inside the previous text's box.
     tip.style.width = w + 'px';
-    // `.shell{zoom:var(--font-scale)}` puts this fixed-positioned panel in a
-    // *zoomed* coordinate space: its left/top are multiplied by the text scale,
-    // while clientX/Y (and getBoundingClientRect) stay in visual viewport px.
-    // At scale 100% the two spaces coincide and the bug is invisible; at 125%
-    // the panel lands 25% further down-right than the pointer, an error that
-    // grows with page position. Divide the visual coords (and the viewport
-    // width the clamp compares against) back into the panel's own space.
-    const z = parseFloat(
-      getComputedStyle(document.documentElement).getPropertyValue('--font-scale')
-    ) || 1;
-    const vx = x / z, vy = y / z;
-    tip.style.left =
-      Math.max(8, Math.min(vx + 14, window.innerWidth / z - w - 8)) + 'px';
-    // Beside the pointer at a constant offset — never above it, and with no
-    // vertical clamp. The panel used to sit above the mark and clamp against
-    // the viewport, but a clamp has an engage point, and crossing it reads as
-    // the panel drifting around the pointer mid-sweep: walking down the grid,
-    // the tip held still near the top edge and then started moving. A constant
-    // offset keeps the pointer→panel distance identical on every cell. The
-    // price is that the last ~60px above the bottom edge can shave the panel's
-    // final lines — accepted; that is the very trade the clamp reversed.
-    tip.style.top = (vy - 14) + 'px';
+    // The zoom and no-vertical-clamp rules live with the maths, in `lib/floatingTip.ts`.
+    const scale = fontScale(getComputedStyle(document.documentElement).getPropertyValue('--font-scale'));
+    const pos = tipPosition({ x, y, width: w, viewportWidth: window.innerWidth, scale });
+    tip.style.left = pos.left + 'px';
+    tip.style.top = pos.top + 'px';
   }, []);
 
   const showTip = useCallback((text: string, x: number, y: number) => {

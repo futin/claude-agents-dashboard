@@ -410,7 +410,7 @@ Two things the grid alone cannot do:
   `getBoundingClientRect` stay in visual viewport px — at scale 100% the spaces coincide
   and the bug is invisible, at 125% the panel lands 25% down-right of the pointer, an
   error that grows with page position. `placeTip` divides the visual coords by
-  `--font-scale` before writing them. It hides on scroll when pointer-shown, and *follows* its mark when
+  `--font-scale` before writing them (the maths is `tipPosition`, `lib/floatingTip.ts`). It hides on scroll when pointer-shown, and *follows* its mark when
   keyboard-shown, since tabbing to an off-screen cell scrolls it into view and hiding then
   would blank the tooltip the focus had just opened.
 - **The forward walk is drawn as headroom, draining to empty and then past it**

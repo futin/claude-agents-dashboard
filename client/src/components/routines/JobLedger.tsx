@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import type { RoutineJobRow } from '../../../../shared/types';
 import { describeCron, isManualCron, parseCron } from '../../../../shared/cron';
-import { chipClass, dotTone, jobPins, pausedLook, rowText, splitNext, withLate } from '../../lib/routines';
+import { chipClass, dotTone, fanChip, jobPins, pausedLook, rowText, splitNext, withLate } from '../../lib/routines';
 import Chevron from '../Chevron';
 import type { RoutineCtl } from './ctl';
 import JobFold from './JobFold';
@@ -78,7 +78,7 @@ function Row({ row, ctl, folded, onFold, menu, setMenu }: {
 
   const cron = job ? parseCron(job.cron) : null;
   const when = cron?.ok ? describeCron(cron.cron) : job?.cron ?? row.errors[0]?.message ?? 'invalid file';
-  const fan = job ? fanChip(job.foreach, job.cwd, ctl) : null;
+  const fan = job ? fanChip(job.foreach, job.cwd, ctl.pins) : null;
 
   const runBtn = runnable && (row.running
     ? <button type="button" className="rtn-btn rtn-sm" disabled={ctl.locked || busy} onClick={() => ctl.stop(row.name)}>Stop</button>
@@ -130,18 +130,4 @@ function Row({ row, ctl, folded, onFold, menu, setMenu }: {
       {folded && <JobFold row={row} ctl={ctl} runBtn={runBtn || null} />}
     </>
   );
-}
-
-/** The fan-out chip: `× 14 pinned` (`× 14` on a phone), `× 3` for a list, or the cwd a single-cwd job runs in. */
-function fanChip(foreach: 'pinned' | string[] | null, cwd: string | null, ctl: RoutineCtl): { long: string; short: string } | null {
-  if (foreach === 'pinned') {
-    const n = jobPins('pinned', ctl.pins).length;
-    return { long: `× ${n} pinned`, short: `× ${n}` };
-  }
-  if (Array.isArray(foreach)) return { long: `× ${foreach.length}`, short: `× ${foreach.length}` };
-  if (cwd) {
-    const base = cwd.replace(/\/+$/, '').split('/').pop() ?? cwd;
-    return { long: `…/${base}`, short: base };
-  }
-  return null;
 }

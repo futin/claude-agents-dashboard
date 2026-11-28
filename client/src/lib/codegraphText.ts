@@ -1,7 +1,8 @@
 import type { CodegraphRepo, CodegraphRunKind, CodegraphStats } from '../../../shared/types';
 import { ageAt } from './format';
-import type { CodegraphKindKey, CodegraphProblem } from './codegraphLevels';
+import type { CodegraphAssessed, CodegraphKindKey, CodegraphProblem } from './codegraphLevels';
 import { GIT_NO_PINS, KEY_NOW } from './gitStatsText';
+import { shortenHome } from './pins';
 
 /**
  * Every string of the CodeGraph view (design spec §Client and the §Levels copy table), as named constants and small functions, so no component spells one
@@ -117,6 +118,14 @@ function withStop(s: string): string {
 
 function pendingTotal(s: CodegraphStats): number {
   return s.pending.added + s.pending.modified + s.pending.removed;
+}
+
+/** What the Inspector's row and pane say about a repo in one line: the worst verdict, the quiet word, or why there is no graph. */
+export function codegraphWhyLine(a: CodegraphAssessed, home: string): string {
+  const { repo } = a;
+  if (a.level === 'none') return repo.state === 'missing' || repo.path === null ? CODEGRAPH_FOLDER_GONE : CODEGRAPH_NOT_INDEXED(shortenHome(repo.path, home));
+  if (a.problems.length > 0) return codegraphVerdict(a.problems[0], repo);
+  return repo.state === 'building' ? CODEGRAPH_BUILDING_LINE : CODEGRAPH_UP_TO_DATE;
 }
 
 /** What an All good repo's line in the quiet box reads: `416 files · 8.3k symbols · watching · indexed 2h ago`. A building repo has no numbers yet. */
