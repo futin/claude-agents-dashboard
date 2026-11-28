@@ -6,7 +6,8 @@
  * The reader is incremental: per file it keeps the inode and the byte offset of the last complete line it folded, and a poll reads only what was
  * appended. Folding is keyed by run id (and step index), so reading a record twice changes nothing — which is what lets a renamed or re-read file be
  * absorbed without bookkeeping. `lost` is derived at `read()` time from the injected liveness check, never stored — but the check's answer is memoised per
- * run (spec 2026-11-14-poll-path-probes A4), so a poll does not fork a `ps` per unfinished run.
+ * run (spec 2026-11-14-poll-path-probes A4), so a poll does not fork a `ps` per unfinished run. A dead answer is confirmed by a re-read: the wrapper appends
+ * `end` before it exits, so a read that saw a pid die syncs once more, and an `end` that landed after the first sync turns the run `ok`/`failed`, not `lost`.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -78,12 +79,15 @@ export function createLogReader(
   // The run ids in display order, and whether a record, a rebuild or a prune may have changed the set since it was sorted.
   let order: string[] = [];
   let dirty = true;
+  // Set when this read got a fresh (not memoised) `false` from `liveness`: that run's `end`, if the wrapper wrote one, may have landed after the sync.
+  let sawDeath = false;
 
   const aliveOf = (id: string, pid: number, job: string): boolean | null => {
     const memo = live.get(id);
     const t = now();
     if (memo && (memo.alive === false || t - memo.at < LIVENESS_TTL_MS)) return memo.alive;
     const alive = liveness(pid, job);
+    if (alive === false) sawDeath = true;
     live.set(id, { alive, at: t });
     return alive;
   };
@@ -276,36 +280,49 @@ export function createLogReader(
     };
   }
 
+  /** The runs in display order, newest first: the whole set re-sorted when a record, rebuild or prune may have changed it, else the kept order rebuilt. */
+  function collect(): RoutineRun[] {
+    const runOf = (id: string): RoutineRun | null => {
+      const refusal = refusals.get(id);
+      if (refusal) return refusal;
+      const cached = built.get(id);
+      if (cached) return cached;
+      const f = folds.get(id);
+      const r = f ? build(id, f) : null;
+      if (r && f?.end) built.set(id, r);
+      return r;
+    };
+    let runs: RoutineRun[];
+    if (dirty) {
+      runs = [...refusals.values()];
+      for (const id of folds.keys()) {
+        const r = runOf(id);
+        if (r) runs.push(r);
+      }
+      // ISO timestamps from toISOString() are UTC and fixed-width, so string order is time order. A state change never moves a run, so only a
+      // change to the set re-sorts.
+      runs.sort((a, b) => (a.startedAt < b.startedAt ? 1 : a.startedAt > b.startedAt ? -1 : a.id < b.id ? -1 : 1));
+      runs = prune(runs);
+      order = runs.map((r) => r.id);
+      dirty = false;
+    } else {
+      runs = order.map(runOf).filter((r): r is RoutineRun => r !== null);
+      const kept = prune(runs);
+      if (kept.length !== runs.length) { runs = kept; order = runs.map((r) => r.id); }
+    }
+    return runs;
+  }
+
   return {
     read() {
       sync();
-      const runOf = (id: string): RoutineRun | null => {
-        const refusal = refusals.get(id);
-        if (refusal) return refusal;
-        const cached = built.get(id);
-        if (cached) return cached;
-        const f = folds.get(id);
-        const r = f ? build(id, f) : null;
-        if (r && f?.end) built.set(id, r);
-        return r;
-      };
-      let runs: RoutineRun[];
-      if (dirty) {
-        runs = [...refusals.values()];
-        for (const id of folds.keys()) {
-          const r = runOf(id);
-          if (r) runs.push(r);
-        }
-        // ISO timestamps from toISOString() are UTC and fixed-width, so string order is time order. A state change never moves a run, so only a
-        // change to the set re-sorts.
-        runs.sort((a, b) => (a.startedAt < b.startedAt ? 1 : a.startedAt > b.startedAt ? -1 : a.id < b.id ? -1 : 1));
-        runs = prune(runs);
-        order = runs.map((r) => r.id);
-        dirty = false;
-      } else {
-        runs = order.map(runOf).filter((r): r is RoutineRun => r !== null);
-        const kept = prune(runs);
-        if (kept.length !== runs.length) { runs = kept; order = runs.map((r) => r.id); }
+      sawDeath = false;
+      let runs = collect();
+      // At most one extra sync per read, and only on a read that saw a run die (spec 2026-11-14-poll-path-probes keeps the poll path cheap).
+      if (sawDeath) {
+        sawDeath = false;
+        sync();
+        if (dirty) runs = collect();
       }
       return runs;
     },

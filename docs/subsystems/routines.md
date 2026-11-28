@@ -237,7 +237,8 @@ only process that runs a job. In order:
 3. A scheduled fire more than 10 minutes after its slot is marked `late` (never a manual one).
 4. Compute the steps, append `start`, then per step: run the `when:` gate if the job has one (`bash -c` in the step's cwd and env, its own process
    group, killed at 60 s), then `step-start` — with a `session` only when the step will launch — launch in its own process group, wait (kill at
-   `timeout`), `step-end`; then `end`. A gated-out step never mints a session id, exactly like a pin-skipped one. A stop that lands as the gate exits 0
+   `timeout`), `step-end`; then `end`. A gated-out step never mints a session id, exactly like a pin-skipped one, and neither does a step whose cwd is
+   missing: that check runs first for every step, gated or not, and fails it `no such cwd <path>` unlaunched. A stop that lands as the gate exits 0
    still ends the step `stopped`, unlaunched.
 5. Exit 0 if every step passed, **1** if not, and an `end` with `stopped: true` and exit **143**/**130**/**129** on SIGTERM/SIGINT/SIGHUP: the signal goes
    to the current step's process group, which has 10 s to exit before SIGKILL. A usage error is **64**. An error thrown mid-run exits 1 with no `end`
@@ -273,7 +274,9 @@ prompt that needs an answer must say what to do instead. The marker is covered i
 `server/lib/routine-log.ts` folds the file into `RoutineRun` (`running`, `ok`, `failed`, `lost`, `refused`). **Lost is derived at read time, never
 written**: a `start` with no `end` whose pid is dead, or alive but not running `run-routine <job>`, is lost. The age rule (older than the job's timeout
 times its steps plus 5 minutes) applies only where the pid cannot be checked, so a laptop that slept mid-run shows `running` until the wrapper ends it, and
-an `end` that arrives later supersedes the lost reading. A refusal gets the id `refused-<machine>-<job>-<epoch ms>`. The reader is incremental, keeping an
+an `end` that arrives later supersedes the lost reading. A dead answer is confirmed by a re-read: the wrapper appends `end` before it exits, so a read
+that probed a pid dead syncs the log once more, and an `end` that landed between the first sync and the probe makes the run `ok`/`failed` in that same
+read — never a transient `lost`, nor its push. A refusal gets the id `refused-<machine>-<job>-<epoch ms>`. The reader is incremental, keeping an
 inode and byte offset per file: a file rotation renamed keeps its offset under the new name, a file that vanished or shrank in place rebuilds the whole
 fold from 0, and a torn last line stays unread until its newline arrives.
 

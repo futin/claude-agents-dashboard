@@ -898,6 +898,17 @@ export async function run(): Promise<number> {
     assert.ok(!fs.existsSync(path.join(fx.rec, 'marker')), 'the gate ran');
   }));
 
+  tally(await test('an ungated claude step whose cwd is missing fails "no such cwd" with no session in step-start, and claude is never spawned', () => {
+    const fx = setup();
+    claudeJob(fx, 'think', [`cwd: ${path.join(fx.home, 'nope')}`]);
+    assert.strictEqual(wrap(fx, ['think', '--trigger', 'manual']).code, 1);
+    const { ss, se } = oneStep(fx);
+    assert.ok(!('session' in ss), JSON.stringify(ss));
+    assert.strictEqual(se.outcome, 'failed');
+    assert.ok(String(se.why).startsWith('no such cwd'), se.why);
+    assert.ok(!launched(fx), 'claude launched');
+  }));
+
   tally(await test('G11 a gate that stops its wrapper and exits 0 → stopped, exit 143, not launched', () => {
     for (let k = 0; k < 3; k++) {
       const fx = setup();
