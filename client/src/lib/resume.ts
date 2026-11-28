@@ -1,4 +1,6 @@
-import { DESKTOP_FAILED_TEXT, DESKTOP_HANDOVER_FAILED_TEXT, DESKTOP_STOP_FIRST_TEXT } from './launchSurface';
+import {
+  DESKTOP_FAILED_TEXT, DESKTOP_HANDOVER_FAILED_TEXT, DESKTOP_OPENED_TEXT, DESKTOP_OWNED_TEXT, DESKTOP_STOP_FIRST_TEXT,
+} from './launchSurface';
 import type { Session, SpawnError } from '../../../shared/types';
 
 /** The two spawn errors this file words, typed by the shared union so a reworded one fails the typecheck here and in `server/api.ts`. */
@@ -75,6 +77,25 @@ export function handOverErrorText(error: string): string {
 /** The drawer's note for a `handOverFailed` row. A first turn that timed out is usually still running, so `stop-first` also says what a retry needs first. */
 export function handOverFailedText(state: ReturnType<typeof handOverState>): string {
   return state === 'stop-first' ? `${DESKTOP_HANDOVER_FAILED_TEXT} ${DESKTOP_STOP_FIRST_TEXT}` : DESKTOP_HANDOVER_FAILED_TEXT;
+}
+
+/** The drawer's hand-over note while the server wants an answer token this dashboard has not stored. */
+export const HANDOVER_NEEDS_TOKEN_TEXT = 'This dashboard needs its answer token.';
+
+/**
+ * The line beside the drawer's "Open in desktop app" control, or `null` for none. First match wins: stop-first (its failed text when the last hand-over
+ * failed), owned, a token the server wants, this drawer's own spawn error, a hand-over that just succeeded, an offered session whose last hand-over failed.
+ */
+export function handOverNote(s: {
+  handOver: ReturnType<typeof handOverState>; handOverFailed: boolean; needsToken: boolean; error: string | null; handedOver: boolean;
+}): string | null {
+  if (s.handOver === 'stop-first') return s.handOverFailed ? handOverFailedText(s.handOver) : DESKTOP_STOP_FIRST_TEXT;
+  if (s.handOver === 'owned') return DESKTOP_OWNED_TEXT;
+  if (s.needsToken) return HANDOVER_NEEDS_TOKEN_TEXT;
+  if (s.error) return handOverErrorText(s.error);
+  if (s.handedOver) return DESKTOP_OPENED_TEXT;
+  if (s.handOver === 'offer' && s.handOverFailed) return handOverFailedText(s.handOver);
+  return null;
 }
 
 /**

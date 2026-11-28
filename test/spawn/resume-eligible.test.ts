@@ -1,7 +1,12 @@
 import assert from 'node:assert';
 
-import { handOverErrorText, handOverFailedText, handOverState, resumeEligible, resumeErrorText, stillRunningNote, STILL_RUNNING_DETAIL } from '../../client/src/lib/resume.js';
-import { DESKTOP_FAILED_TEXT, DESKTOP_HANDOVER_FAILED_TEXT } from '../../client/src/lib/launchSurface.js';
+import {
+  HANDOVER_NEEDS_TOKEN_TEXT, handOverErrorText, handOverFailedText, handOverNote, handOverState, resumeEligible, resumeErrorText, stillRunningNote,
+  STILL_RUNNING_DETAIL,
+} from '../../client/src/lib/resume.js';
+import {
+  DESKTOP_FAILED_TEXT, DESKTOP_HANDOVER_FAILED_TEXT, DESKTOP_OPENED_TEXT, DESKTOP_OWNED_TEXT, DESKTOP_STOP_FIRST_TEXT,
+} from '../../client/src/lib/launchSurface.js';
 
 function test(name: string, fn: () => void): boolean {
   try { fn(); console.log('  ✓ ' + name); return true; }
@@ -131,6 +136,35 @@ export function run(): number {
   if (test('handOverFailedText: a row still running also says to stop it; an offered one says only what failed', () => {
     assert.strictEqual(handOverFailedText('stop-first'), `${DESKTOP_HANDOVER_FAILED_TEXT} Stop it first`);
     assert.strictEqual(handOverFailedText('offer'), DESKTOP_HANDOVER_FAILED_TEXT);
+  })) p++; else f++;
+
+  // Each rank's case sets every lower-ranked input too, so it proves the order and not only the leaf string.
+  const ALL = { handOverFailed: false, needsToken: true, error: 'boom', handedOver: true };
+
+  if (test('handOverNote: stop-first wins — its failed text when the last hand-over failed, else the stop-first copy', () => {
+    assert.strictEqual(handOverNote({ ...ALL, handOver: 'stop-first', handOverFailed: true }), handOverFailedText('stop-first'));
+    assert.strictEqual(handOverNote({ ...ALL, handOver: 'stop-first' }), DESKTOP_STOP_FIRST_TEXT);
+  })) p++; else f++;
+
+  if (test('handOverNote: owned beats a needed token and a spawn error', () => {
+    assert.strictEqual(handOverNote({ ...ALL, handOver: 'owned', handOverFailed: true }), DESKTOP_OWNED_TEXT);
+  })) p++; else f++;
+
+  if (test('handOverNote: a needed token beats a spawn error and a finished hand-over', () => {
+    assert.strictEqual(handOverNote({ ...ALL, handOver: 'offer', handOverFailed: true }), HANDOVER_NEEDS_TOKEN_TEXT);
+  })) p++; else f++;
+
+  if (test('handOverNote: a spawn error beats a finished hand-over', () => {
+    assert.strictEqual(handOverNote({ ...ALL, handOver: 'offer', handOverFailed: true, needsToken: false }), handOverErrorText('boom'));
+  })) p++; else f++;
+
+  if (test('handOverNote: a finished hand-over beats an offered row whose last hand-over failed', () => {
+    assert.strictEqual(handOverNote({ handOver: 'offer', handOverFailed: true, needsToken: false, error: null, handedOver: true }), DESKTOP_OPENED_TEXT);
+  })) p++; else f++;
+
+  if (test('handOverNote: an offered row says its last hand-over failed, else nothing', () => {
+    assert.strictEqual(handOverNote({ handOver: 'offer', handOverFailed: true, needsToken: false, error: null, handedOver: false }), handOverFailedText('offer'));
+    assert.strictEqual(handOverNote({ handOver: 'offer', handOverFailed: false, needsToken: false, error: null, handedOver: false }), null);
   })) p++; else f++;
 
   console.log(`\n  ${p} passed, ${f} failed`);
