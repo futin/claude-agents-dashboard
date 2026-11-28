@@ -8,10 +8,10 @@ import {
 import type { Session } from '../../../shared/types';
 
 /**
- * How long one announcement suppresses a repeat of itself, counted from the
- * last poll its hold was seen (`touchSeen`) — comfortably longer than a poll or
- * two, comfortably shorter than a session plausibly re-entering the same hold
- * for a real second reason.
+ * How long one announcement suppresses a repeat of itself while its session is
+ * missing from the payload, counted from the last poll its hold was seen
+ * (`touchSeen`) — comfortably longer than a poll or two. A session seen without
+ * the hold loses its entry at once, so a real second hold is never held back.
  */
 const DEDUPE_MS = 60_000;
 
@@ -168,10 +168,10 @@ const seen = new Map<string, number>();
  * Announce a batch: one banner per fresh target, then exactly one beep for the batch. Every poll calls it, switched on or off, because the ledger is
  * re-stamped from `baseline` here — after `dedupe`, so a brand-new hold is still announced once.
  */
-function announce(targets: readonly NotifyTarget[], baseline: ReadonlyMap<string, NotifyKind>): void {
+function announce(targets: readonly NotifyTarget[], baseline: ReadonlyMap<string, NotifyKind>, present: readonly Session[]): void {
   const now = Date.now();
   const fresh = dedupe(targets, seen, now, DEDUPE_MS);
-  touchSeen(seen, baseline, now);
+  touchSeen(seen, baseline, present.map(s => s.id), now);
   if (fresh.length === 0) return;
 
   if (webNotifyPermission() === 'granted') {
@@ -254,6 +254,6 @@ export function useWebNotify(sessions: Session[] | null | undefined): void {
     if (!sessions) return;
     const { baseline, targets } = notifyStep(previous.current, sessions, settings.notifyBrowser);
     previous.current = baseline;
-    announce(targets, baseline);
+    announce(targets, baseline, sessions);
   }, [sessions, settings.notifyBrowser]);
 }

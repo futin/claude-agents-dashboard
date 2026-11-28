@@ -92,7 +92,7 @@ export function notifyKey(t: NotifyTarget): string {
  * across polls. Entries older than the window are evicted on the way through so
  * it cannot grow without bound. With `touchSeen` run every poll, an entry's
  * stamp is the last poll its hold was seen, so the window runs from then, not
- * from the announcement.
+ * from the announcement, and only while the session is missing from the payload.
  */
 export function dedupe(
   targets: readonly NotifyTarget[],
@@ -113,12 +113,26 @@ export function dedupe(
   return out;
 }
 
+const NOTIFY_KINDS: readonly NotifyKind[] = ['question', 'plan', 'reply'];
+
 /**
- * Re-stamp the ledger entry of every hold still in `baseline`, so a session that keeps waiting keeps its entry alive and one missing payload (a scan
- * hiccup) cannot read as a new hold on its return (#596). Run it after `dedupe` in the same poll — before, it would mark a brand-new hold as already
- * announced — and whether or not announcing is switched on.
+ * Keep the ledger in step with one poll (#596). Every hold still in `baseline` is re-stamped, so a session that keeps waiting keeps its entry alive and
+ * one missing payload (a scan hiccup) cannot read as a new hold on its return. A session in the payload (`present`) without a hold loses that hold's
+ * entry instead: it has left the hold, so coming back to it — a reply window reopening after a follow-up — is news however soon. Only a session absent
+ * from the payload keeps its old stamp. Run it after `dedupe` in the same poll — before, it would mark a brand-new hold as already announced — and
+ * whether or not announcing is switched on.
  */
-export function touchSeen(seen: Map<string, number>, baseline: ReadonlyMap<string, NotifyKind>, now: number): void {
+export function touchSeen(
+  seen: Map<string, number>,
+  baseline: ReadonlyMap<string, NotifyKind>,
+  present: Iterable<string>,
+  now: number
+): void {
+  for (const id of present) {
+    for (const kind of NOTIFY_KINDS) {
+      if (baseline.get(id) !== kind) seen.delete(notifyKey({ id, label: '', kind }));
+    }
+  }
   for (const [id, kind] of baseline) seen.set(notifyKey({ id, label: '', kind }), now);
 }
 

@@ -121,10 +121,10 @@ export async function run(): Promise<number> {
     const src = fs.readFileSync(new URL('../../client/src/hooks/useWebNotify.ts', import.meta.url), 'utf8');
     const body = src.slice(src.indexOf('function announce('), src.indexOf('export async function fireTestNotification'));
     const dedupeAt = body.indexOf('dedupe(targets, seen, now, DEDUPE_MS)');
-    const touchAt = body.indexOf('touchSeen(seen, baseline, now)');
+    const touchAt = body.indexOf('touchSeen(seen, baseline, present.map(s => s.id), now)');
     const returnAt = body.indexOf('if (fresh.length === 0) return;');
     assert.ok(dedupeAt > 0 && touchAt > dedupeAt && returnAt > touchAt, 'dedupe, then touchSeen, then the early return');
-    assert.match(src, /announce\(targets, baseline\);/);
+    assert.match(src, /announce\(targets, baseline, sessions\);/);
   })) p++; else f++;
 
   console.log(`\n  ${p} passed, ${f} failed`);

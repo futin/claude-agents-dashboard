@@ -167,10 +167,10 @@ export function run(): number {
     const seen = new Map<string, number>();
     const t = target({ id: 'a', kind: 'question' });
     assert.strictEqual(dedupe([t], seen, 1000, 60_000).length, 1);
-    touchSeen(seen, qMap('a'), 1000);
-    touchSeen(seen, qMap('a'), 31_000);
-    touchSeen(seen, qMap('a'), 61_000);
-    touchSeen(seen, qMap(), 64_000); // absent from this payload
+    touchSeen(seen, qMap('a'), ['a'], 1000);
+    touchSeen(seen, qMap('a'), ['a'], 31_000);
+    touchSeen(seen, qMap('a'), ['a'], 61_000);
+    touchSeen(seen, qMap(), [], 64_000); // absent from this payload
     assert.strictEqual(dedupe([t], seen, 67_000, 60_000).length, 0, 'back after one missed poll');
   })) p++; else f++;
 
@@ -178,20 +178,20 @@ export function run(): number {
     const seen = new Map<string, number>();
     const t = target({ id: 'a', kind: 'question' });
     dedupe([t], seen, 1000, 60_000);
-    touchSeen(seen, qMap('a'), 10_000);
+    touchSeen(seen, qMap('a'), ['a'], 10_000);
     assert.strictEqual(dedupe([t], seen, 10_000 + 60_001, 60_000).length, 1);
   })) p++; else f++;
 
   if (test('touchSeen after dedupe in one poll leaves a brand-new target announced', () => {
     const seen = new Map<string, number>();
     const out = dedupe([target({ id: 'n', kind: 'question' })], seen, 5000, 60_000);
-    touchSeen(seen, qMap('n'), 5000);
+    touchSeen(seen, qMap('n'), ['n'], 5000);
     assert.strictEqual(out.length, 1);
   })) p++; else f++;
 
   if (test('touchSeen stamps only keys in the baseline; a departed session keeps its stamp and is evicted', () => {
     const seen = new Map<string, number>([['gone:question', 1000]]);
-    touchSeen(seen, qMap('a'), 30_000);
+    touchSeen(seen, qMap('a'), ['a'], 30_000);
     assert.strictEqual(seen.get('gone:question'), 1000, 'not refreshed');
     assert.strictEqual(seen.get('a:question'), 30_000);
     dedupe([], seen, 1000 + 60_001, 60_000);
@@ -202,8 +202,26 @@ export function run(): number {
   if (test('touchSeen: the same session under a different hold is still announced', () => {
     const seen = new Map<string, number>();
     dedupe([target({ id: 'a', kind: 'question' })], seen, 1000, 60_000);
-    touchSeen(seen, qMap('a'), 1000);
+    touchSeen(seen, qMap('a'), ['a'], 1000);
     assert.strictEqual(dedupe([target({ id: 'a', kind: 'plan' })], seen, 4000, 60_000).length, 1);
+  })) p++; else f++;
+
+  if (test('touchSeen: a session seen without its hold loses the entry, so a real return within 60 s is announced', () => {
+    const seen = new Map<string, number>();
+    const t = target({ id: 'a', kind: 'reply' });
+    const replyMap = (on: boolean) => new Map<string, NotifyKind>(on ? [['a', 'reply']] : []);
+    assert.strictEqual(dedupe([t], seen, 1000, 60_000).length, 1);
+    touchSeen(seen, replyMap(true), ['a'], 1000);
+    touchSeen(seen, replyMap(true), ['a'], 300_000);
+    touchSeen(seen, replyMap(false), ['a'], 303_000); // present, working on the follow-up
+    assert.strictEqual(seen.has('a:reply'), false);
+    assert.strictEqual(dedupe([t], seen, 330_000, 60_000).length, 1, 'the reopened reply window is news');
+  })) p++; else f++;
+
+  if (test('touchSeen: a session present under another hold keeps only that hold stamped', () => {
+    const seen = new Map<string, number>([['a:question', 1000]]);
+    touchSeen(seen, new Map<string, NotifyKind>([['a', 'plan']]), ['a'], 2000);
+    assert.deepStrictEqual([...seen], [['a:plan', 2000]]);
   })) p++; else f++;
 
   if (test('the key separates two holds on one session', () => {
