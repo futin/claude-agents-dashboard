@@ -3,24 +3,15 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { WriteAccess } from '../../../../shared/types';
 import type { CodegraphState } from '../../hooks/useCodegraph';
 import type { CodegraphRunControl } from '../../hooks/useCodegraphRun';
+import { syncAllKeyState, watchersReading } from '../../lib/codegraphClock';
 import { behindRepos, type CodegraphAssessed } from '../../lib/codegraphLevels';
 import {
   CODEGRAPH_CLOCK_NAME, CODEGRAPH_KEY_NOW, CODEGRAPH_POP_LABEL, METER_READ, METER_READ_READING, METER_WATCHERS, ROW_REREAD, ROW_REREAD_SUB, ROW_SYNC_ALL,
-  ROW_SYNC_ALL_NEEDS_TOKEN_SUB, ROW_SYNC_ALL_NONE_SUB, rowSyncAllSub, watchersValue,
 } from '../../lib/codegraphText';
 import { syncReading, type MeterReading } from '../../lib/gitClock';
-import { READ_ONLY_TEXT } from '../../lib/writeRefusal';
 import Chevron from '../Chevron';
 import { useDismiss } from '../Popover';
 import { GitMeter } from './GitClockChip';
-
-/** WATCHERS: indexed repos with a watcher over all indexed repos; amber while a Worth a look repo has none to catch its changes up. */
-function watchersReading(ranked: readonly CodegraphAssessed[]): MeterReading {
-  const indexed = ranked.filter(a => a.level !== 'none');
-  const watching = indexed.filter(a => a.repo.watching).length;
-  const amber = ranked.some(a => a.level === 'look' && !a.repo.watching);
-  return { value: watchersValue(watching, indexed.length), fraction: indexed.length === 0 ? 0 : watching / indexed.length, tone: amber ? 'amber' : 'green' };
-}
 
 /**
  * The CodeGraph clock chip: Git's chip with two meters, READ (the countdown to the next 30s poll) and WATCHERS, and a popover with Re-read status and Sync all
@@ -50,10 +41,7 @@ export default function CodegraphClockChip({ cg, ranked, runCtl, tokenMissing, w
   const read: MeterReading = raw.tone === 'live' ? { ...raw, value: METER_READ_READING } : raw;
   const watchers = watchersReading(ranked);
   const behind = behindRepos(ranked);
-  const readOnly = writeAccess === 'none';
-  const syncAllSub = behind.length === 0 ? ROW_SYNC_ALL_NONE_SUB : readOnly ? READ_ONLY_TEXT : tokenMissing ? ROW_SYNC_ALL_NEEDS_TOKEN_SUB : rowSyncAllSub(behind.length);
-  const syncAllWarn = behind.length > 0 && (readOnly || tokenMissing);
-  const syncAllOff = behind.length === 0 || readOnly || tokenMissing || runCtl.pendingKey !== null;
+  const syncAll = syncAllKeyState({ behindCount: behind.length, writeAccess, tokenMissing, pending: runCtl.pendingKey !== null });
 
   return (
     <div className="git-clock-root" ref={root}>
@@ -85,13 +73,13 @@ export default function CodegraphClockChip({ cg, ranked, runCtl, tokenMissing, w
           <div className="git-pop-row">
             <span className="git-pop-text">
               <span className="git-pop-name">{ROW_SYNC_ALL}</span>
-              <span className={syncAllWarn ? 'git-pop-sub warn' : 'git-pop-sub'}>{syncAllSub}</span>
+              <span className={syncAll.warn ? 'git-pop-sub warn' : 'git-pop-sub'}>{syncAll.sub}</span>
             </span>
             <span aria-hidden="true" />
             <button
               type="button"
               className="git-pop-key"
-              disabled={syncAllOff}
+              disabled={syncAll.disabled}
               onClick={() => void runCtl.runAll(behind.map(a => ({ dirName: a.repo.dirName, name: a.repo.name })))}
             >
               {CODEGRAPH_KEY_NOW}

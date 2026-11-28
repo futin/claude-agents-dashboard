@@ -23,8 +23,7 @@ import { useSettings } from '../hooks/useSettings';
 import { CHAT_FILTERS, filterMessages, isChatFilter, type ChatFilter } from '../lib/chatFilter';
 import { fmtTok, fmtWindow } from '../lib/format';
 import { spendCard } from '../lib/sessionSpend';
-import { DESKTOP_OPENED_TEXT, DESKTOP_OWNED_TEXT, DESKTOP_STOP_FIRST_TEXT } from '../lib/launchSurface';
-import { handOverErrorText, handOverFailedText, handOverState, resumeEligible, stillRunningNote, STILL_RUNNING_DETAIL, STILL_RUNNING_HINT } from '../lib/resume';
+import { handOverNote, handOverState, resumeEligible, stillRunningNote, STILL_RUNNING_DETAIL, STILL_RUNNING_HINT } from '../lib/resume';
 import { heldBodyUuid } from '../lib/heldBody';
 import { latestSuggestion } from '../lib/composer';
 import { formatInterval } from '../lib/settings';
@@ -161,14 +160,9 @@ export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAv
     const result = await handOverSpawn.launch({ resume: session.id, surface: 'desktop', prompt: '' });
     if (result?.surface === 'desktop') setHandedOver(true);
   }
-  const handOverNote =
-    handOver === 'stop-first' ? (session.handOverFailed ? handOverFailedText(handOver) : DESKTOP_STOP_FIRST_TEXT)
-    : handOver === 'owned' ? DESKTOP_OWNED_TEXT
-    : handOverSpawn.needsToken ? 'This dashboard needs its answer token.'
-    : handOverSpawn.error ? handOverErrorText(handOverSpawn.error)
-    : handedOver ? DESKTOP_OPENED_TEXT
-    : handOver === 'offer' && session.handOverFailed ? handOverFailedText(handOver)
-    : null;
+  const handOverLine = handOverNote({
+    handOver, handOverFailed: !!session.handOverFailed, needsToken: handOverSpawn.needsToken, error: handOverSpawn.error, handedOver,
+  });
   const [filter, setFilter] = usePersistedState<ChatFilter>('dashboard.chatFilter', 'all');
   const { settings: { refreshMs } } = useSettings();
   const mode = isChatFilter(filter) ? filter : 'all'; // guard a stale stored value
@@ -290,7 +284,7 @@ export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAv
                 disabled={handOver !== 'offer' || handOverSpawn.pending}
                 onClick={onHandOver}
               >Open in desktop app</button>
-              {handOverNote && <span className="chat-desktop-note" role="status">{handOverNote}</span>}
+              {handOverLine && <span className="chat-desktop-note" role="status">{handOverLine}</span>}
             </div>
           )}
           <button className="chat-x" onClick={onClose} aria-label="Close">✕</button>

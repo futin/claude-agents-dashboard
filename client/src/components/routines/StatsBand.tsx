@@ -1,5 +1,5 @@
 import type { RoutineJobRow, RoutineRunsResponse } from '../../../../shared/types';
-import { costDelta, formatStat, successRate, topFailure, topTokenShare } from '../../lib/routines';
+import { costDelta, dayBars, failedCount, formatStat, shellJobMs, successRate, topFailure, topTokenShare } from '../../lib/routines';
 
 /**
  * The Jobs page's band: the window summed over every job (spec §UI, screen 1). Five tiles, Runs and Cost only at phone width. Until the runs answer the
@@ -11,9 +11,7 @@ export default function StatsBand({ data, days, jobs }: { data: RoutineRunsRespo
   const delta = s ? costDelta(s, days) : null;
   const fail = topFailure(runs);
   const share = topTokenShare(runs);
-  const shell = new Set(jobs.filter(j => j.job?.run === 'shell').map(j => j.name));
-  const shellMs = runs.reduce((sum, r) => sum + (shell.has(r.job) ? r.ms ?? 0 : 0), 0);
-  const peak = s ? Math.max(1, ...s.byDay.map(d => d.ok + d.failed)) : 1;
+  const shellMs = shellJobMs(runs, jobs);
   const dash = '—';
 
   return (
@@ -22,14 +20,11 @@ export default function StatsBand({ data, days, jobs }: { data: RoutineRunsRespo
         <div className="rtn-k">Runs · {days}d</div>
         <div className="rtn-v">
           {s ? s.runs : dash}
-          {s && <small>{s.ok} ok · {s.failed + s.lost} failed</small>}
+          {s && <small>{s.ok} ok · {failedCount(s)} failed</small>}
         </div>
         {s && (
           <div className="rtn-bars rtn-hide" aria-hidden="true">
-            {s.byDay.map(d => {
-              const n = d.ok + d.failed;
-              return <i key={d.day} className={n === 0 ? 'none' : d.failed > 0 ? 'bad' : ''} style={n === 0 ? undefined : { height: `${Math.max(10, Math.round((n / peak) * 100))}%` }} />;
-            })}
+            {dayBars(s.byDay).map(d => <i key={d.day} className={d.tone} style={d.heightPct === null ? undefined : { height: `${d.heightPct}%` }} />)}
           </div>
         )}
       </div>

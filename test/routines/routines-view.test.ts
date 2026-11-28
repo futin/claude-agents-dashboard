@@ -7,12 +7,13 @@ import fs from 'node:fs';
 
 import {
   busyAdd, busyRemove, chipClass, costDelta, createPollSeq, focusRunNote, foreachLine, formatStat, groupRunsByDay, isFanOut, jobTemplate, jobsSubtitle, launchdLabel, medianMs, nameProblem,
-  readForeach, reconcileChip, reconcilePreview, rowText, runClock, dotTone, topFailure, jobPins, pinOutcome, stepErrLine, runKicker, runPill, runsQueryString, setRepos,
+  readForeach, dayBars, failedCount, fanChip, nextFire, shellJobMs, nextText, reconcileChip, reconcilePreview, rowText, runClock, dotTone, topFailure, jobPins, pinOutcome, stepErrLine, runKicker, runPill, runsQueryString, setRepos,
   pausedLook, permissionNote, routinePermission, splitNext, splitSteps, stepPill, successRate, topTokenShare, withLate, writeFailureText
 } from '../../client/src/lib/routines.js';
 import { nextSessionRow } from '../../client/src/lib/chatRow.js';
 import { READ_ONLY_TEXT } from '../../client/src/lib/writeRefusal.js';
 import { LABEL_PREFIX, parseJob } from '../../shared/routine-file.js';
+import { nextAfter, parseCron } from '../../shared/cron.js';
 import type { RoutineJob, RoutineJobRow, RoutineRun, RoutineStats, RoutineStep, Session } from '../../shared/types.js';
 
 function test(name: string, fn: () => void): boolean {
@@ -694,6 +695,59 @@ export function run(): number {
     assert.strictEqual(focusRunNote('x', [mkRun({ id: 'a' })], { ...q, outcome: 'failed' }), 'The linked run is not in the last 7d that match the filters.');
     assert.strictEqual(focusRunNote('x', [], { ...q, days: 90, job: 'nightly' }), 'The linked run is not in the last 90d that match the filters.');
     assert.strictEqual(focusRunNote('x', [], { ...q, runner: 'shell' }), 'The linked run is not in the last 7d that match the filters.');
+  })) p++; else f++;
+
+  if (test('nextFire: the host\'s nextAt wins, even when the local cron reading gives another time', () => {
+    const hostNext = new Date(2026, 3, 21, 7, 30).toISOString();
+    assert.strictEqual(nextFire('0 9 * * *', NOW, hostNext), nextText(new Date(hostNext), NOW));
+    assert.notStrictEqual(nextFire('0 9 * * *', NOW, hostNext), nextFire('0 9 * * *', NOW, undefined));
+  })) p++; else f++;
+
+  if (test('nextFire: a null host answer reads as no next fire, even for a valid cron', () => {
+    assert.strictEqual(nextFire('0 9 * * *', NOW, null), '—');
+  })) p++; else f++;
+
+  if (test('nextFire: no host answer yet → the local cron reading fills in; an invalid cron reads —', () => {
+    const p0 = parseCron('0 9 * * *');
+    assert.ok(p0.ok);
+    assert.strictEqual(nextFire('0 9 * * *', NOW, undefined), nextText(nextAfter(p0.cron, NOW)!, NOW));
+    assert.strictEqual(nextFire('nope', NOW, undefined), '—');
+  })) p++; else f++;
+
+  if (test('fanChip: a pinned job counts the listed pins; a list counts itself', () => {
+    const pins = [{ name: 'a', listed: true }, { name: 'b', listed: false }, { name: 'c', listed: true }];
+    assert.strictEqual(jobPins('pinned', pins).length, 2);
+    assert.deepStrictEqual(fanChip('pinned', null, pins), { long: '× 2 pinned', short: '× 2' });
+    assert.deepStrictEqual(fanChip(['x', 'y', 'z'], null, pins), { long: '× 3', short: '× 3' });
+  })) p++; else f++;
+
+  if (test('fanChip: a single-cwd job shows its folder, trailing slash dropped; no cwd shows nothing', () => {
+    assert.deepStrictEqual(fanChip(null, '/a/b/proj/', []), { long: '…/proj', short: 'proj' });
+    assert.strictEqual(fanChip(null, null, []), null);
+  })) p++; else f++;
+
+  if (test('shellJobMs: sums the shell jobs\' run time, a missing ms counting 0; no shell job sums to 0', () => {
+    const jobs = [mkRow({ name: 'sh', job: mkJob({ name: 'sh', run: 'shell' }) }), mkRow({ name: 'cl', job: mkJob({ name: 'cl', run: 'claude' }) })];
+    const runs = [mkRun({ job: 'sh', ms: 1000 }), mkRun({ job: 'sh', ms: null }), mkRun({ job: 'cl', ms: 5000 })];
+    assert.strictEqual(shellJobMs(runs, jobs), 1000);
+    assert.strictEqual(shellJobMs(runs, [jobs[1]]), 0);
+  })) p++; else f++;
+
+  if (test('dayBars: empty days are none with no height; a failed run makes a bar bad; heights are shares of the peak, floored at 10%', () => {
+    const bars = dayBars([{ day: 'd1', ok: 0, failed: 0 }, { day: 'd2', ok: 1, failed: 0 }, { day: 'd3', ok: 8, failed: 2 }]);
+    assert.deepStrictEqual(bars.map(b => b.tone), ['none', '', 'bad']);
+    assert.deepStrictEqual(bars.map(b => b.heightPct), [null, 10, 100]);
+    assert.deepStrictEqual(bars.map(b => b.day), ['d1', 'd2', 'd3']);
+    assert.strictEqual(dayBars([{ day: 'a', ok: 1, failed: 0 }, { day: 'b', ok: 50, failed: 0 }])[0].heightPct, 10, 'the floor, not 2');
+  })) p++; else f++;
+
+  if (test('dayBars: an all-empty window keeps the peak at 1 and every bar none', () => {
+    const bars = dayBars([{ day: 'a', ok: 0, failed: 0 }, { day: 'b', ok: 0, failed: 0 }]);
+    assert.deepStrictEqual(bars.map(b => [b.tone, b.heightPct]), [['none', null], ['none', null]]);
+  })) p++; else f++;
+
+  if (test('failedCount: failed plus lost', () => {
+    assert.strictEqual(failedCount(stats({ failed: 2, lost: 1 })), 3);
   })) p++; else f++;
 
   console.log(`\n  ${p} passed, ${f} failed`);

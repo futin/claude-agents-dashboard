@@ -415,9 +415,9 @@ client/src/
                   pendingReply (the reply panels' phase machine), writeStatus (Settings › Local ›
                   Connection's write-access line), serverSettingsSave (what a `POST /api/settings` leaves on the Settings page: the failure line, the 403 flags, the echoed settings and which keys
                   still read `saving…`),
-                  pr (the PR card's rows, tones and copy, and `acceptPrAnswer`), sessionSpend (the drawer's Tokens spent card and `acceptSpend`), sessionDetail (`nextDetail`, which subagent-detail answers replace the panel),
+                  pr (the PR card's rows, tones and copy, and `acceptPrAnswer`), sessionSpend (the drawer's Tokens spent card and `acceptSpend`), sessionDetail (`nextDetail`, which subagent-detail answers replace the panel, and the panel's timeline maths),
                   webNotify, backClose, clipboard (copyText with the execCommand fallback), stopControl, apiError (the row's badge text for an API-error turn end), triage (the board/triage piles), answerToken (the token store + authHeaders),
-                  stickyStrip, agentLabel (a subagent's type only when informative),
+                  stickyStrip, floatingTip (where `useFloatingTip`'s panel lands: the text-scale division and the side-edge clamp), agentLabel (a subagent's type only when informative),
                   tasks (taskProgress — the one count the row pill and the Tasks card share),
                   gitLayouts / gitLevels / gitLinks / gitStatsText (the Git sub-view's switcher rules,
                   the problems → levels rule and session join, the compare link, the copy table), gitChecks (the Git Inspector's check tiles), gitMatrixCells
@@ -425,7 +425,7 @@ client/src/
                   codegraphLayouts / codegraphLevels / codegraphText / codegraphPoll (the CodeGraph sub-view's switcher rules, the problems → levels rule and which Sync / Reindex keys a row offers,
                   the copy table, its poll schedule and run notes), codegraphMatrixCells (Matrix's four check columns),
                   gitPoll (its poll schedule, apart from the DOM), gitClock (the fetch clock's meters,
-                  re-poll timing and Fetch all key state), gitQuick (the Sync menu's rules, the sync state that blocks them, and result copy), gitSync / gitSyncRuns
+                  re-poll timing and Fetch all key state), codegraphClock (its CodeGraph twin: the WATCHERS meter and the Sync all key state), gitQuick (the Sync menu's rules, the sync state that blocks them, and result copy), gitSync / gitSyncRuns
                   (the Sync button's rules, copy and run reconciler), projectsView (the
                   Projects sub-view's layouts, pinned / offered split, dir line and copy), releases (the
                   unseen dot's localStorage key; the chip and drawer logic are ui-kit's)
