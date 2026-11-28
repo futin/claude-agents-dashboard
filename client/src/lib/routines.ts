@@ -617,6 +617,25 @@ export function jobPins(foreach: 'pinned' | string[] | null, pinned: readonly { 
   return Array.isArray(foreach) ? [...foreach] : [];
 }
 
+/**
+ * The fan-out chip: `× 14 pinned` (`× 14` on a phone), `× 3` for a list, or the cwd a single-cwd job runs in. Takes the pins list rather than the whole
+ * `RoutineCtl`, so this module needs no hook type.
+ */
+export function fanChip(
+  foreach: 'pinned' | string[] | null, cwd: string | null, pinned: readonly { name: string; listed: boolean }[],
+): { long: string; short: string } | null {
+  if (foreach === 'pinned') {
+    const n = jobPins('pinned', pinned).length;
+    return { long: `× ${n} pinned`, short: `× ${n}` };
+  }
+  if (Array.isArray(foreach)) return { long: `× ${foreach.length}`, short: `× ${foreach.length}` };
+  if (cwd) {
+    const base = cwd.replace(/\/+$/, '').split('/').pop() ?? cwd;
+    return { long: `…/${base}`, short: base };
+  }
+  return null;
+}
+
 /** Each pin's last outcome in the job's newest finished run, for the popover's middle column; null for a pin that run never reached. */
 export function pinOutcome(last: RoutineRun | null, pin: string): Pill | null {
   const step = last?.steps.find(s => s.repo === pin);

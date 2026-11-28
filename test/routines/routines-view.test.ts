@@ -7,7 +7,7 @@ import fs from 'node:fs';
 
 import {
   busyAdd, busyRemove, chipClass, costDelta, createPollSeq, focusRunNote, foreachLine, formatStat, groupRunsByDay, isFanOut, jobTemplate, jobsSubtitle, launchdLabel, medianMs, nameProblem,
-  readForeach, nextFire, nextText, reconcileChip, reconcilePreview, rowText, runClock, dotTone, topFailure, jobPins, pinOutcome, stepErrLine, runKicker, runPill, runsQueryString, setRepos,
+  readForeach, fanChip, nextFire, nextText, reconcileChip, reconcilePreview, rowText, runClock, dotTone, topFailure, jobPins, pinOutcome, stepErrLine, runKicker, runPill, runsQueryString, setRepos,
   pausedLook, permissionNote, routinePermission, splitNext, splitSteps, stepPill, successRate, topTokenShare, withLate, writeFailureText
 } from '../../client/src/lib/routines.js';
 import { nextSessionRow } from '../../client/src/lib/chatRow.js';
@@ -712,6 +712,18 @@ export function run(): number {
     assert.ok(p0.ok);
     assert.strictEqual(nextFire('0 9 * * *', NOW, undefined), nextText(nextAfter(p0.cron, NOW)!, NOW));
     assert.strictEqual(nextFire('nope', NOW, undefined), '—');
+  })) p++; else f++;
+
+  if (test('fanChip: a pinned job counts the listed pins; a list counts itself', () => {
+    const pins = [{ name: 'a', listed: true }, { name: 'b', listed: false }, { name: 'c', listed: true }];
+    assert.strictEqual(jobPins('pinned', pins).length, 2);
+    assert.deepStrictEqual(fanChip('pinned', null, pins), { long: '× 2 pinned', short: '× 2' });
+    assert.deepStrictEqual(fanChip(['x', 'y', 'z'], null, pins), { long: '× 3', short: '× 3' });
+  })) p++; else f++;
+
+  if (test('fanChip: a single-cwd job shows its folder, trailing slash dropped; no cwd shows nothing', () => {
+    assert.deepStrictEqual(fanChip(null, '/a/b/proj/', []), { long: '…/proj', short: 'proj' });
+    assert.strictEqual(fanChip(null, null, []), null);
   })) p++; else f++;
 
   console.log(`\n  ${p} passed, ${f} failed`);
