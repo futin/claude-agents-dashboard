@@ -10,12 +10,13 @@ import { ListView } from './sessions/ListView';
 import { SplitView } from './sessions/SplitView';
 import { TilesView } from './sessions/TilesView';
 import { TriageView } from './sessions/TriageView';
-import { chatDrawerSession, chatRowAction } from '../lib/chatRow';
+import { chatDrawerSession, chatRowAction, liveFallbackId } from '../lib/chatRow';
 import { deepLinkSession } from '../lib/deepLink';
 import { pollFetch } from '../lib/pollSeq';
 import { useNarrow } from '../hooks/useNarrow';
 import { usePersistedState } from '../hooks/usePersistedState';
 import { useRemoteAnswer } from '../hooks/useRemoteAnswer';
+import { useLiveSessionRow } from '../hooks/useSessionRow';
 import { useSessions } from '../hooks/useSessions';
 import { useSettings } from '../hooks/useSettings';
 import { useWebNotify } from '../hooks/useWebNotify';
@@ -169,6 +170,9 @@ export function SessionsView({ onLink }: {
       else if (chatRowAction({ chatId: id, data, fetchedId: null, fresh, status }) === 'clear') setChatId(null);
     })();
   }, [chatId, data, fetchedChat]);
+
+  // The fallback row is re-fetched while the drawer shows it, as Routines' drawer row is (#583), so its status and banner do not freeze.
+  useLiveSessionRow(liveFallbackId(chatId, data, fetchedChat), setFetchedChat);
 
   const chatSession = chatDrawerSession(chatId, data, fetchedChat);
 

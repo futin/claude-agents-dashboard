@@ -27,6 +27,20 @@ export function createPollSeq(): { next(force: boolean): number | null; settle(s
   };
 }
 
+/**
+ * A one-shot request's ordering rule, apart from React, for a fetch the user starts (a click, not a tick): every `next()` goes — nothing is skipped — and
+ * supersedes the ones before it; `cancel()` supersedes every request out, for a close that must not be undone when a late answer lands. A caller applies
+ * its answer only while `isLatest` holds for the number `next` gave it.
+ */
+export function createLatest(): { next(): number; cancel(): void; isLatest(seq: number): boolean } {
+  let issued = 0;
+  return {
+    next: () => ++issued,
+    cancel: () => { issued++; },
+    isLatest: seq => seq === issued
+  };
+}
+
 /** Clears a legitimately slow answer: a too-short bound would turn a slow board into one that never updates. The cost is a hang taking this long to show. */
 export const POLL_TIMEOUT_MS = 30_000;
 

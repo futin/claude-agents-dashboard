@@ -1,6 +1,7 @@
 import assert from 'node:assert';
 
-import { chatDrawerSession, chatRowAction } from '../../client/src/lib/chatRow.js';
+import { chatDrawerSession, chatRowAction, liveFallbackId, nextSessionRow } from '../../client/src/lib/chatRow.js';
+import { createLatest } from '../../client/src/lib/pollSeq.js';
 import type { LaunchingSession, Session, SessionsResponse } from '../../shared/types.js';
 
 function test(name: string, fn: () => void): boolean {
@@ -77,6 +78,36 @@ export function run(): number {
   if (test('no payload yet: no fetch, and no drawer session', () => {
     assert.strictEqual(chatRowAction({ chatId: 'b', data: null, fetchedId: null, fresh: true }), 'none');
     assert.strictEqual(chatDrawerSession('b', null, null), null);
+  })) p++; else f++;
+
+  if (test('liveFallbackId: the drawer polls the fetched row only while it shows it — chatId set, absent from the poll, and the fetched row is for chatId', () => {
+    assert.strictEqual(liveFallbackId('b', payload(['a']), row('b')), 'b');
+    assert.strictEqual(liveFallbackId(null, payload(['a']), row('b')), null, 'drawer closed');
+    assert.strictEqual(liveFallbackId('b', payload(['a', 'b']), row('b')), null, 'the poll carries it, so the live poll row is shown');
+    assert.strictEqual(liveFallbackId('b', payload(['a']), row('c')), null, 'fetched row is for another id');
+    assert.strictEqual(liveFallbackId('b', payload(['a']), null), null, 'nothing fetched yet');
+    assert.strictEqual(liveFallbackId('b', null, row('b')), null, 'no payload, so no drawer session');
+  })) p++; else f++;
+
+  if (test('nextSessionRow: a row for the open id replaces it; a failed tick, another id or a closed drawer keeps the last row', () => {
+    const prev = row('b');
+    const next = row('b', { status: 'working' });
+    assert.strictEqual(nextSessionRow(prev, 'b', true, next), next);
+    assert.strictEqual(nextSessionRow(prev, 'b', false, next), prev);
+    assert.strictEqual(nextSessionRow(prev, 'b', true, row('c')), prev);
+    assert.strictEqual(nextSessionRow(null, 'b', true, next), null);
+  })) p++; else f++;
+
+  if (test('createLatest: only the newest next() is latest, and cancel() supersedes every request out', () => {
+    const l = createLatest();
+    const a = l.next();
+    const b = l.next();
+    assert.strictEqual(l.isLatest(a), false);
+    assert.strictEqual(l.isLatest(b), true);
+    const n = l.next();
+    l.cancel();
+    assert.strictEqual(l.isLatest(n), false);
+    assert.strictEqual(l.isLatest(l.next()), true, 'a request after a cancel is latest again');
   })) p++; else f++;
 
   console.log(`\n  ${p} passed, ${f} failed\n`);
