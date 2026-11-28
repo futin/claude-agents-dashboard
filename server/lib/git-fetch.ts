@@ -9,6 +9,7 @@ import type { ChildProcess } from 'node:child_process';
 
 import type { FetchClock, FetchError, RepoLastFetch } from '../../shared/types.js';
 import type { Config } from './config.js';
+import { hasOrigin, repoIdentity } from './git-identity.js';
 import { anyRepoLockHeld, heldRepoLocks, resetRepoLocks } from './git-locks.js';
 import { listPinRows, pinListOptions } from './management.js';
 import { getGitFetchSecs, getPinnedProjects } from './settings.js';
@@ -256,17 +257,18 @@ async function runFetch(config: Partial<Config>): Promise<FetchClock> {
 
 interface Resolved { toplevel: string; commonDir: string }
 
-/** The same pin rows `readGitStats` builds, so a pin resolves to the same path in both (git-stats.ts `readAll`). */
+/**
+ * The same pin rows `readGitStats` builds, so a pin resolves to the same path in both (git-stats.ts `readAll`). Keyed by `repoIdentity`'s realpathed common
+ * dir — the key `git-quick.ts` locks on.
+ */
 async function resolvePins(config: Partial<Config>, run: FetchRunner): Promise<Resolved[]> {
   const pinned = getPinnedProjects();
   const pins = listPinRows(config, pinned, pinListOptions(pinned));
   const found = await Promise.all(pins.map(async (pin): Promise<Resolved | null> => {
     if (pin.path === null) return null;
     try {
-      const r = await run(pin.path, ['rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir'], READ_ENV);
-      if (r.code !== 0) return null;
-      const [toplevel, commonDir] = r.stdout.split('\n').map(l => l.trim());
-      return toplevel && commonDir ? { toplevel, commonDir } : null;
+      const id = await repoIdentity(pin.path, (cwd, args) => run(cwd, args, READ_ENV));
+      return id.ok ? { toplevel: id.toplevel, commonDir: id.commonDir } : null;
     } catch {
       return null;
     }
@@ -310,8 +312,7 @@ async function fetchGroup(toplevels: string[], run: FetchRunner): Promise<void> 
   const skip = (): void => { for (const t of toplevels) lastFetch.delete(t); };
   let error: FetchError | null;
   try {
-    const remotes = await run(cwd, ['remote'], READ_ENV);
-    if (remotes.code !== 0 || !remotes.stdout.split('\n').some(l => l.trim() === 'origin')) return skip();
+    if (await hasOrigin(cwd, (dir, args) => run(dir, args, READ_ENV)) !== true) return skip();
 
     const env = await promptlessEnv(cwd, run);
     if (env === null) return skip();

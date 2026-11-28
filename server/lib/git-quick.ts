@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import type { GitQuickOp, GitQuickPart, GitQuickPartKind, GitQuickRefusal, GitQuickResponse } from '../../shared/types.js';
 import { fetchInFlight, makeFetchRunner, promptlessEnv } from './git-fetch.js';
 import type { FetchRunner } from './git-fetch.js';
+import { hasOrigin, repoIdentity } from './git-identity.js';
 import { tryLockRepo } from './git-locks.js';
 import { trunkOf } from './git-stats.js';
 
@@ -43,26 +44,19 @@ export async function runQuickOp(pin: { name: string; toplevel: string }, op: Gi
   const answer = (refusal: GitQuickRefusal | null, parts: GitQuickPart[] = [], detail: string | null = null, timedOut = false): GitQuickResponse =>
     ({ op, repo: pin.name, parts, refusal, detail, timedOut });
 
-  const top = await local(['rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir']);
-  const [toplevel, rawCommon] = top.stdout.split('\n').map(l => l.trim());
-  if (top.code !== 0 || !toplevel || !rawCommon) return answer('not-ok');
-  let commonDir: string;
-  try {
-    commonDir = fs.realpathSync(rawCommon);
-  } catch {
-    return answer('not-ok');
-  }
-  const remotes = await local(['remote']);
-  if (remotes.code !== 0) return answer('not-ok');
-  if (!remotes.stdout.split('\n').some(r => r.trim() === 'origin')) return answer('no-origin');
+  const gitRun = (cwd: string, args: string[]) => run(cwd, args, LOCAL_ENV);
+  const id = await repoIdentity(pin.toplevel, gitRun);
+  if (!id.ok) return answer('not-ok');
+  const { toplevel, commonDir } = id;
+  const origin = await hasOrigin(pin.toplevel, gitRun);
+  if (origin === null) return answer('not-ok');
+  if (!origin) return answer('no-origin');
 
   // Both checks and the lock happen in one synchronous stretch, so fetch-all cannot start between "not in flight" and "locked".
   if (fetchInFlight()) return answer('fetch-running');
   const release = tryLockRepo(commonDir);
   if (release === null) return answer('busy');
   try {
-    const gitRun = (cwd: string, args: string[]) => run(cwd, args, LOCAL_ENV);
-
     for (const name of IN_PROGRESS) {
       // Absolute: a relative `--git-path` is relative to the pin's cwd, which may be a subfolder of the toplevel.
       const p = await local(['rev-parse', '--path-format=absolute', '--git-path', name]);
