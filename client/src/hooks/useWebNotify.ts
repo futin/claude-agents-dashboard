@@ -2,15 +2,16 @@ import { useEffect, useRef } from 'react';
 
 import { useSettings } from './useSettings';
 import {
-  NOTIFY_TITLE, dedupe, iconColorVar, notifyBody, notifyStep,
+  NOTIFY_TITLE, dedupe, iconColorVar, notifyBody, notifyStep, touchSeen,
   type NotifyKind, type NotifyTarget
 } from '../lib/webNotify';
 import type { Session } from '../../../shared/types';
 
 /**
- * How long one announcement suppresses a repeat of itself — comfortably longer
- * than a poll or two, comfortably shorter than a session plausibly re-entering
- * the same hold for a real second reason.
+ * How long one announcement suppresses a repeat of itself, counted from the
+ * last poll its hold was seen (`touchSeen`) — comfortably longer than a poll or
+ * two, comfortably shorter than a session plausibly re-entering the same hold
+ * for a real second reason.
  */
 const DEDUPE_MS = 60_000;
 
@@ -163,9 +164,14 @@ function schedule(ctx: AudioContext): void {
 /** The announcement ledger, at module scope so it survives a remount of the poll. */
 const seen = new Map<string, number>();
 
-/** Announce a batch: one banner per fresh target, then exactly one beep for the batch. */
-function announce(targets: readonly NotifyTarget[]): void {
-  const fresh = dedupe(targets, seen, Date.now(), DEDUPE_MS);
+/**
+ * Announce a batch: one banner per fresh target, then exactly one beep for the batch. Every poll calls it, switched on or off, because the ledger is
+ * re-stamped from `baseline` here — after `dedupe`, so a brand-new hold is still announced once.
+ */
+function announce(targets: readonly NotifyTarget[], baseline: ReadonlyMap<string, NotifyKind>): void {
+  const now = Date.now();
+  const fresh = dedupe(targets, seen, now, DEDUPE_MS);
+  touchSeen(seen, baseline, now);
   if (fresh.length === 0) return;
 
   if (webNotifyPermission() === 'granted') {
@@ -248,6 +254,6 @@ export function useWebNotify(sessions: Session[] | null | undefined): void {
     if (!sessions) return;
     const { baseline, targets } = notifyStep(previous.current, sessions, settings.notifyBrowser);
     previous.current = baseline;
-    announce(targets);
+    announce(targets, baseline);
   }, [sessions, settings.notifyBrowser]);
 }

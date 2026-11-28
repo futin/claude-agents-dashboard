@@ -90,7 +90,9 @@ export function notifyKey(t: NotifyTarget): string {
  *
  * Mutates `seen`, which is the point — it is the ledger a long-lived tab shares
  * across polls. Entries older than the window are evicted on the way through so
- * it cannot grow without bound.
+ * it cannot grow without bound. With `touchSeen` run every poll, an entry's
+ * stamp is the last poll its hold was seen, so the window runs from then, not
+ * from the announcement.
  */
 export function dedupe(
   targets: readonly NotifyTarget[],
@@ -109,6 +111,15 @@ export function dedupe(
     out.push(t);
   }
   return out;
+}
+
+/**
+ * Re-stamp the ledger entry of every hold still in `baseline`, so a session that keeps waiting keeps its entry alive and one missing payload (a scan
+ * hiccup) cannot read as a new hold on its return (#596). Run it after `dedupe` in the same poll — before, it would mark a brand-new hold as already
+ * announced — and whether or not announcing is switched on.
+ */
+export function touchSeen(seen: Map<string, number>, baseline: ReadonlyMap<string, NotifyKind>, now: number): void {
+  for (const [id, kind] of baseline) seen.set(notifyKey({ id, label: '', kind }), now);
 }
 
 /** Phrased to match `PHRASE` in `server/lib/notify.ts`, so the away channel and this one read alike. */
