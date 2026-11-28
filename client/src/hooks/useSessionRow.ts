@@ -1,34 +1,20 @@
 import { useCallback, useEffect, useState } from 'react';
+import type { Dispatch, SetStateAction } from 'react';
 
 import type { Session } from '../../../shared/types';
 import { nextSessionRow } from '../lib/chatRow';
-import { createPollSeq, pollFetch } from '../lib/pollSeq';
+import { createLatest, createPollSeq, pollFetch } from '../lib/pollSeq';
 import { useSettings } from './useSettings';
 
 const url = (id: string): string => `/api/sessions/${encodeURIComponent(id)}/row`;
 
 /**
- * The session a Routines `session →` link opens in the ChatDrawer, kept live: `open` fetches its row once and resolves to a one-line failure for the
- * link to show in place (null on success), then the row is re-fetched every `refreshMs` while the drawer is open, so a turn ending or a permission prompt
- * reaches the drawer's Resume composer and banner. Same `pollSeq` rule as the other polls; a failed tick keeps the last row (`nextSessionRow`).
+ * Keeps a drawer's fetched session row live: while `id` is set, re-fetches its row every `refreshMs` and applies each answer through `nextSessionRow`,
+ * so a turn ending or a permission prompt reaches the drawer's Resume composer and banner. Same `pollSeq` rule as the other polls; a failed tick keeps
+ * the last row. Null `id` polls nothing. Shared by Routines' `useSessionRow` and the Sessions drawer's fallback row (`liveFallbackId`).
  */
-export function useSessionRow(): { row: Session | null; open(id: string): Promise<string | null>; close(): void } {
-  const [row, setRow] = useState<Session | null>(null);
+export function useLiveSessionRow(id: string | null, setRow: Dispatch<SetStateAction<Session | null>>): void {
   const { settings: { refreshMs } } = useSettings();
-  const id = row?.id ?? null;
-
-  const open = useCallback(async (next: string): Promise<string | null> => {
-    try {
-      const res = await pollFetch(url(next));
-      if (res.status === 404) return 'session transcript not found';
-      if (!res.ok) return 'could not open the session';
-      setRow(await res.json() as Session);
-      return null;
-    } catch {
-      return 'could not open the session';
-    }
-  }, []);
-  const close = useCallback(() => setRow(null), []);
 
   useEffect(() => {
     if (!id) return;
@@ -49,7 +35,40 @@ export function useSessionRow(): { row: Session | null; open(id: string): Promis
       alive = false;
       clearInterval(timer);
     };
-  }, [id, refreshMs]);
+  }, [id, refreshMs, setRow]);
+}
+
+/**
+ * The session a Routines `session →` link opens in the ChatDrawer, kept live: `open` fetches its row once and resolves to a one-line failure for the
+ * link to show in place (null on success), then `useLiveSessionRow` re-fetches it while the drawer is open. Only the newest `open` may set the row, and
+ * `close` supersedes any still in flight (`createLatest`), so two quick clicks end on the second session and a close is never undone by a late answer; a
+ * superseded `open` resolves to null, since the link that started it is no longer what the user is looking at.
+ */
+export function useSessionRow(): { row: Session | null; open(id: string): Promise<string | null>; close(): void } {
+  const [row, setRow] = useState<Session | null>(null);
+  const [latest] = useState(createLatest);
+
+  const open = useCallback(async (next: string): Promise<string | null> => {
+    const mine = latest.next();
+    try {
+      const res = await pollFetch(url(next));
+      if (!latest.isLatest(mine)) return null;
+      if (res.status === 404) return 'session transcript not found';
+      if (!res.ok) return 'could not open the session';
+      const body = await res.json() as Session;
+      if (!latest.isLatest(mine)) return null;
+      setRow(body);
+      return null;
+    } catch {
+      return latest.isLatest(mine) ? 'could not open the session' : null;
+    }
+  }, [latest]);
+  const close = useCallback(() => {
+    latest.cancel();
+    setRow(null);
+  }, [latest]);
+
+  useLiveSessionRow(row?.id ?? null, setRow);
 
   return { row, open, close };
 }

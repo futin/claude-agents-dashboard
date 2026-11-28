@@ -390,7 +390,7 @@ client/src/
                   useAccount (the header chip's 30s poll, owned by App), useGitFetch (Git's Fetch all key), useGitQuick (the Sync menu's Pull and Push),
                   useCodegraph (the CodeGraph sub-view's 30s visible-only poll, 3s while a run is live), useCodegraphRun (its Sync / Reindex keys),
                   useRoutines / useRoutineRuns (the Routines sub-view's 3s polls, one `createPollSeq` each), useRoutineWrite (its one write helper),
-                  useSessionRow (the row a Routines `session →` link opens, re-fetched from `/api/sessions/:id/row` while its ChatDrawer is open),
+                  useSessionRow (the row a Routines `session →` link opens, newest click wins, re-fetched from `/api/sessions/:id/row` while its ChatDrawer is open by `useLiveSessionRow`, which the Sessions drawer's fallback row shares),
                   useGitStats (the Git sub-view's 30s visible-only poll), useGitSync (its
                   Sync button: runs per device, read off the sessions payload GitView polls),
                   useDraft (an input's typed text, kept local until it is whole),
@@ -401,9 +401,9 @@ client/src/
                   auto-hide; its rules are lib/hideOnScroll), useNarrow (the one JS read of the `md` breakpoint),
                   useStuckStrip (when the phone's aside strip pins)
   lib/            routines (the Routines page's pure helpers: pills, run folding, the Repos helper, write-failure text), routineForm (the job drawer's
-                  Form view: one read/write/summary per row over the file text), filterSort, analyticsFilterSort, chatFilter, chatRow (the Sessions drawer's session: the live poll row, else one fetched from `/api/sessions/:id/row` when the filtered poll lacks it; and `nextSessionRow`, which re-fetched row the Routines drawer keeps), chatPaging (the chat drawer's byte offsets: one
+                  Form view: one read/write/summary per row over the file text), filterSort, analyticsFilterSort, chatFilter, chatRow (the Sessions drawer's session: the live poll row, else one fetched from `/api/sessions/:id/row` when the filtered poll lacks it; `liveFallbackId`, when that fetched row is the one shown and so re-fetched; and `nextSessionRow`, which re-fetched row a drawer keeps), chatPaging (the chat drawer's byte offsets: one
                   tail poll at a time, an epoch per re-tail, a retry after a failed tail), pollSeq (`createPollSeq`, the skip-while-in-flight rule useSessions, usePendingReply, useSessionDetail, useSessionSpend, useAccount, useRemoteAnswer and the Routines
-                  polls share, and `pollFetch`, the 30s bound every guarded poll's request carries),
+                  polls share, `createLatest`, the newest-click-wins rule for a one-shot fetch, and `pollFetch`, the 30s bound every guarded poll's request carries),
                   heldBody (which timeline body a pinned panel folds), markdown, configsEntries,
                   format, settings, persistedReset (Settings › Reset's reach into mounted usePersistedState holders), persistedValue (usePersistedState's storage half: parse, write, follow other tabs),
                   sections, deepLink, dictation, openFolder (the Open folder key's status → note), spawnOptions, textCaps (the composers' length caps and the chat drawer's truncation caps behind Settings' Chat messages hint, each the server's; pinned by `test/guards/client-server-caps.test.ts`), settingsBounds (Settings › Shared's number-field bounds, the server's, pinned by the same guard), spawnResponse (`parseSpawnResponse`, the `POST /api/spawn` 200 body → its `SpawnResponse` branch; `spawnOutcome`, what `useSpawn` applies for a result), launchSurface (which launch surfaces the form offers, its initial pick, and the desktop copy), pins, resume, pace, usageProfile,
@@ -415,9 +415,9 @@ client/src/
                   pendingReply (the reply panels' phase machine), writeStatus (Settings › Local ›
                   Connection's write-access line), serverSettingsSave (what a `POST /api/settings` leaves on the Settings page: the failure line, the 403 flags, the echoed settings and which keys
                   still read `saving…`),
-                  pr (the PR card's rows, tones and copy, and `acceptPrAnswer`), sessionSpend (the drawer's Tokens spent card and `acceptSpend`), sessionDetail (`nextDetail`, which subagent-detail answers replace the panel),
+                  pr (the PR card's rows, tones and copy, and `acceptPrAnswer`), sessionSpend (the drawer's Tokens spent card and `acceptSpend`), sessionDetail (`nextDetail`, which subagent-detail answers replace the panel, and the panel's timeline maths),
                   webNotify, backClose, clipboard (copyText with the execCommand fallback), stopControl, apiError (the row's badge text for an API-error turn end), triage (the board/triage piles), answerToken (the token store + authHeaders),
-                  stickyStrip, agentLabel (a subagent's type only when informative),
+                  stickyStrip, floatingTip (where `useFloatingTip`'s panel lands: the text-scale division and the side-edge clamp), agentLabel (a subagent's type only when informative),
                   tasks (taskProgress — the one count the row pill and the Tasks card share),
                   gitLayouts / gitLevels / gitLinks / gitStatsText (the Git sub-view's switcher rules,
                   the problems → levels rule and session join, the compare link, the copy table), gitChecks (the Git Inspector's check tiles), gitMatrixCells
@@ -425,7 +425,7 @@ client/src/
                   codegraphLayouts / codegraphLevels / codegraphText / codegraphPoll (the CodeGraph sub-view's switcher rules, the problems → levels rule and which Sync / Reindex keys a row offers,
                   the copy table, its poll schedule and run notes), codegraphMatrixCells (Matrix's four check columns),
                   gitPoll (its poll schedule, apart from the DOM), gitClock (the fetch clock's meters,
-                  re-poll timing and Fetch all key state), gitQuick (the Sync menu's rules, the sync state that blocks them, and result copy), gitSync / gitSyncRuns
+                  re-poll timing and Fetch all key state), codegraphClock (its CodeGraph twin: the WATCHERS meter and the Sync all key state), gitQuick (the Sync menu's rules, the sync state that blocks them, and result copy), gitSync / gitSyncRuns
                   (the Sync button's rules, copy and run reconciler), projectsView (the
                   Projects sub-view's layouts, pinned / offered split, dir line and copy), releases (the
                   unseen dot's localStorage key; the chip and drawer logic are ui-kit's)

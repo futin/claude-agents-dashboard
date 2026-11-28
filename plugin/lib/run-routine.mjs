@@ -288,9 +288,12 @@ class Wrapper {
     for (let i = 0; i < steps.length && !this.stopping; i++) {
       const step = steps[i];
       const s0 = Date.now();
-      // The gate runs before the session id is minted and before step-start is written: a gated-out step must leave no session id anywhere,
-      // exactly like a pin-skipped one, or the Sessions board and kaizen look for a transcript that never existed.
-      const early = step.skip ? { exit: null, outcome: 'skipped', why: step.skip } : job.run === 'claude' && job.when ? await this.gate(job, step.cwd) : null;
+      // The cwd check and the gate run before the session id is minted and before step-start is written: a step that never launches must leave no
+      // session id anywhere, exactly like a pin-skipped one, or the Sessions board and kaizen look for a transcript that never existed. The cwd is
+      // checked here for every step, gated or not; gate() and launch() keep their own check for their other callers.
+      const early = step.skip ? { exit: null, outcome: 'skipped', why: step.skip }
+        : !fs.existsSync(step.cwd) ? { exit: null, outcome: 'failed', why: short(`no such cwd ${step.cwd}`) }
+        : job.run === 'claude' && job.when ? await this.gate(job, step.cwd) : null;
       const session = job.run === 'claude' && !early ? randomUUID() : undefined;
       this.append({ kind: 'step-start', run: runId, step: i, repo: step.repo, cwd: step.cwd, at: new Date(s0).toISOString(), ...(session ? { session } : {}) });
       const result = early ?? await this.launch(job, step.cwd, session, `${this.job} · ${hhmm(t0)}`);

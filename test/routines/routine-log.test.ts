@@ -483,6 +483,32 @@ export function run(): number {
     assert.strictEqual(r.steps.length, 2);
   });
 
+  // The wrapper appends `end` and only then exits, so a pid probed dead after one `sync()` may already have its end on disk: the read must not say lost.
+  t('a run whose end lands between the sync and a dead liveness probe reads ok in that same read, not lost', () => {
+    const dir = tmp();
+    const file = path.join(dir, 'mac.jsonl');
+    fs.writeFileSync(file, [start('r1'), stepStart('r1', 0), stepEnd('r1', 0), stepStart('r1', 1)].map(line).join(''));
+    let calls = 0;
+    const reader = createLogReader(dir, () => {
+      if (calls++ === 0) fs.appendFileSync(file, [stepEnd('r1', 1), end('r1')].map(line).join(''));
+      return false;
+    }, hour, later);
+    const [r] = reader.read();
+    assert.strictEqual(r.state, 'ok');
+    assert.strictEqual(r.why, null);
+    assert.strictEqual(r.endedAt, iso(T0 + 5000));
+    assert.strictEqual(calls, 1);
+  });
+
+  t('two dead runs with nothing appended stay lost, and each is probed once — the re-read folds nothing, so nothing is rebuilt', () => {
+    const dir = tmp();
+    fs.writeFileSync(path.join(dir, 'mac.jsonl'), [start('r1'), start('r2', { at: iso(T0 + MIN), pid: 4343 })].map(line).join(''));
+    const calls: number[] = [];
+    const runs = createLogReader(dir, (pid) => { calls.push(pid); return false; }, hour, later).read();
+    assert.deepStrictEqual(runs.map((r) => [r.id, r.state, r.why]), [['r2', 'lost', 'wrapper not running'], ['r1', 'lost', 'wrapper not running']]);
+    assert.deepStrictEqual(calls.sort(), [4242, 4343]);
+  });
+
   t('refused why running is not a run; refused why "file gone" is a refused row with its reason and no steps', () => {
     const dir = tmp();
     fs.writeFileSync(path.join(dir, 'mac.jsonl'), [

@@ -5,7 +5,7 @@
  * Everything takes `now` and formats in local time with fixed English names, so the output is the same in every TZ and locale a test runs under (the
  * dashboard shows the clock of the machine the job runs on, which is the browser's in the single-machine case this page is built for).
  */
-import { isManualCron } from '../../../shared/cron';
+import { isManualCron, nextAfter, parseCron } from '../../../shared/cron';
 import { frontmatterFence, frontmatterKeyIndex, scalarEnd, writeFrontmatterLine, type FrontmatterFence } from '../../../shared/frontmatter';
 import { LABEL_PREFIX, NAME_RE, PERMISSION_MODES, RESERVED, inlineList, unquote } from '../../../shared/routine-file';
 import type {
@@ -88,6 +88,17 @@ export function nextText(at: Date, now: Date): string {
   if (ahead <= 0) return `today ${time}`;
   if (ahead === 1) return `tomorrow ${time}`;
   return `${MONTHS[at.getMonth()]} ${at.getDate()} ${time}`;
+}
+
+/**
+ * The schedule form's next fire. The job fires by the host's clock, so the host's `nextAt` for this text wins; the local reading, in the browser's zone, only
+ * fills in until that answer arrives (or from an older server that sends none) — that is, only while `hostNext` is `undefined`.
+ */
+export function nextFire(cron: string, now: Date, hostNext: string | null | undefined): string {
+  if (hostNext !== undefined) return hostNext === null ? '—' : nextText(new Date(hostNext), now);
+  const p = parseCron(cron);
+  const at = p.ok ? nextAfter(p.cron, now) : null;
+  return at ? nextText(at, now) : '—';
 }
 
 function runCost(run: RoutineRun): number | null {
@@ -604,6 +615,49 @@ export function topFailure(runs: RoutineRun[]): string | null {
 export function jobPins(foreach: 'pinned' | string[] | null, pinned: readonly { name: string; listed: boolean }[]): string[] {
   if (foreach === 'pinned') return pinned.filter(p => p.listed).map(p => p.name);
   return Array.isArray(foreach) ? [...foreach] : [];
+}
+
+/**
+ * The fan-out chip: `× 14 pinned` (`× 14` on a phone), `× 3` for a list, or the cwd a single-cwd job runs in. Takes the pins list rather than the whole
+ * `RoutineCtl`, so this module needs no hook type.
+ */
+export function fanChip(
+  foreach: 'pinned' | string[] | null, cwd: string | null, pinned: readonly { name: string; listed: boolean }[],
+): { long: string; short: string } | null {
+  if (foreach === 'pinned') {
+    const n = jobPins('pinned', pinned).length;
+    return { long: `× ${n} pinned`, short: `× ${n}` };
+  }
+  if (Array.isArray(foreach)) return { long: `× ${foreach.length}`, short: `× ${foreach.length}` };
+  if (cwd) {
+    const base = cwd.replace(/\/+$/, '').split('/').pop() ?? cwd;
+    return { long: `…/${base}`, short: base };
+  }
+  return null;
+}
+
+/** The Wall time tile's shell share: the summed `ms` (a missing one counts 0) of the runs whose job is a `run: 'shell'` job. */
+export function shellJobMs(runs: readonly RoutineRun[], jobs: readonly RoutineJobRow[]): number {
+  const shell = new Set(jobs.filter(j => j.job?.run === 'shell').map(j => j.name));
+  return runs.reduce((sum, r) => sum + (shell.has(r.job) ? r.ms ?? 0 : 0), 0);
+}
+
+/**
+ * The Runs tile's day bars: an empty day is tone `none` with no height; any other is `bad` when a run failed, and its height is its share of the busiest day,
+ * floored at 10% so a quiet day stays visible. The peak is at least 1, so an all-empty window divides by nothing.
+ */
+export function dayBars(byDay: RoutineStats['byDay']): Array<{ day: string; tone: 'none' | 'bad' | ''; heightPct: number | null }> {
+  const peak = Math.max(1, ...byDay.map(d => d.ok + d.failed));
+  return byDay.map(d => {
+    const n = d.ok + d.failed;
+    if (n === 0) return { day: d.day, tone: 'none', heightPct: null };
+    return { day: d.day, tone: d.failed > 0 ? 'bad' : '', heightPct: Math.max(10, Math.round((n / peak) * 100)) };
+  });
+}
+
+/** The Runs tile's `failed` figure: a lost run counts as failed. */
+export function failedCount(s: Pick<RoutineStats, 'failed' | 'lost'>): number {
+  return s.failed + s.lost;
 }
 
 /** Each pin's last outcome in the job's newest finished run, for the popover's middle column; null for a pin that run never reached. */

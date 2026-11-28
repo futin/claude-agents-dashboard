@@ -34,7 +34,7 @@ export function chatRowAction(input: {
 
 /**
  * The drawer's session: the live poll row when the poll carries `chatId`, so status and context keep updating, else the fetched row when it is for
- * `chatId` — a snapshot — else none. A fetched row is never shown under another id.
+ * `chatId` — kept live by its own re-fetch (`liveFallbackId`, `useLiveSessionRow`) — else none. A fetched row is never shown under another id.
  */
 export function chatDrawerSession(
   chatId: string | null,
@@ -46,7 +46,20 @@ export function chatDrawerSession(
 }
 
 /**
- * A re-fetched `GET /api/sessions/:id/row` answer for the drawer Routines opens, which no sessions poll feeds: applied only when it is a row for `openId`
+ * The id whose fetched row the Sessions drawer is showing, so `useLiveSessionRow` re-fetches it: `chatId` when the poll lacks it and the fetched row is
+ * for it — exactly when `chatDrawerSession` falls back to that row — else null, and nothing polls.
+ */
+export function liveFallbackId(
+  chatId: string | null,
+  data: Pick<SessionsResponse, 'sessions'> | null,
+  fetched: Session | null
+): string | null {
+  if (!chatId || !data || fetched?.id !== chatId) return null;
+  return data.sessions.some(s => s.id === chatId) ? null : chatId;
+}
+
+/**
+ * A re-fetched `GET /api/sessions/:id/row` answer for a drawer no sessions poll feeds — the one Routines opens, and Sessions' fallback row: applied only when it is a row for `openId`
  * and the drawer still shows `openId`, so a late answer never swaps the session under it. A failed or malformed tick keeps the last row.
  */
 export function nextSessionRow(prev: Session | null, openId: string, ok: boolean, body: unknown): Session | null {

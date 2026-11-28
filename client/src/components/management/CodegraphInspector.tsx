@@ -2,22 +2,13 @@ import { useRef, useState, type KeyboardEvent } from 'react';
 
 import { CODEGRAPH_LEVELS, type CodegraphAssessed, type CodegraphLevel } from '../../lib/codegraphLevels';
 import {
-  CODEGRAPH_BUILDING_LINE, CODEGRAPH_FOLDER_GONE, CODEGRAPH_KEY_OPEN_FOLDER, CODEGRAPH_LIST_TITLE, CODEGRAPH_NOT_INDEXED, CODEGRAPH_UP_TO_DATE, FACT_CHANGES,
-  FACT_LANGUAGES, FACT_LAST_INDEXED, FACT_WATCHER, INSPECTOR_TILES, changesFact, codegraphSteps, codegraphVerdict, formatDbSize, fullCount, indexedAge,
-  languagesFact, lastIndexedFact, watcherFact,
+  CODEGRAPH_KEY_OPEN_FOLDER, CODEGRAPH_LIST_TITLE, FACT_CHANGES, FACT_LANGUAGES, FACT_LAST_INDEXED, FACT_WATCHER, INSPECTOR_TILES, changesFact,
+  codegraphSteps, codegraphWhyLine, formatDbSize, fullCount, indexedAge, languagesFact, lastIndexedFact, watcherFact,
 } from '../../lib/codegraphText';
 import { shortenHome } from '../../lib/pins';
 import { CodegraphChips, CodegraphConfirm, CodegraphDot, CodegraphKeys, CodegraphKinds, type CodegraphLayoutProps } from './CodegraphParts';
 
 const LEVEL_LABEL = Object.fromEntries(CODEGRAPH_LEVELS.map(l => [l.key, l.label])) as Record<CodegraphLevel, string>;
-
-/** What a row and the pane say about a repo in one line: the worst verdict, the quiet word, or why there is no graph. */
-function whyLine(a: CodegraphAssessed, home: string): string {
-  const { repo } = a;
-  if (a.level === 'none') return repo.state === 'missing' || repo.path === null ? CODEGRAPH_FOLDER_GONE : CODEGRAPH_NOT_INDEXED(shortenHome(repo.path, home));
-  if (a.problems.length > 0) return codegraphVerdict(a.problems[0], repo);
-  return repo.state === 'building' ? CODEGRAPH_BUILDING_LINE : CODEGRAPH_UP_TO_DATE;
-}
 
 /**
  * Inspector, in Git's shape (the Sessions split): the ranked list beside one repo's graph — size tiles, the symbols-by-kind strip, the facts and the footer
@@ -62,7 +53,7 @@ export default function CodegraphInspector(props: CodegraphLayoutProps) {
               <div className="act-line">
                 <span className={`spill g-${level}`}>{LEVEL_LABEL[level]}</span>
                 <span>·</span>
-                <span className={`act${level === 'needs' ? ' hot' : ''}`}>{whyLine(a, home)}</span>
+                <span className={`act${level === 'needs' ? ' hot' : ''}`}>{codegraphWhyLine(a, home)}</span>
               </div>
             </div>
           );
@@ -96,7 +87,7 @@ function Pane({ a, ctx }: { a: CodegraphAssessed; ctx: CodegraphLayoutProps }) {
       </div>
       {(problems.length > 0 || !s) && (
         <div className="cg-pane-why">
-          <div className="git-ib-verdict">{whyLine(a, home)}</div>
+          <div className="git-ib-verdict">{codegraphWhyLine(a, home)}</div>
           {steps.length > 0 && <ul className="git-ib-steps">{steps.map(st => <li key={st.k}>{st.text}</li>)}</ul>}
         </div>
       )}

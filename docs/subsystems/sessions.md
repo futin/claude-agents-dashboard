@@ -649,7 +649,7 @@ it skips a tick while a fetch is out (`createPollSeq`), applies only the newest 
 
 **The timeline.** Each agent gets a start→finish bar on **one shared time axis**: the
 range runs from the earliest launch to the latest end, with `now` standing in for agents
-still running (`timeRange` in `SessionDetail.tsx`). The sharing is the whole point —
+still running (`timeRange` in `lib/sessionDetail.ts`, beside `agentBar` and `agentMeta`). The sharing is the whole point —
 overlapping bars are agents that ran in **parallel**, which is what you want to know about
 a fan-out and what you cannot see if each bar is scaled to its own duration. `now` is read
 per render, so the 3s poll makes running bars grow on their own. An agent with no parsable
