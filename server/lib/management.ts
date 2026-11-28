@@ -19,6 +19,7 @@
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import { setImmediate as yieldToLoop } from 'node:timers/promises';
 
 import { parseFrontmatter } from '../../shared/frontmatter.js';
 import { archivedSessionIds } from './archived.js';
@@ -710,7 +711,8 @@ const cwdCache = new Map<string, { mtimeMs: number; size: number; cwds: Transcri
 /**
  * The cwds of one transcript, parsed once per (mtime, size). `refsByCwd` runs over every project dir's newest transcript, about 300 of them on this
  * machine (2026-11-10), synchronously and several times per `GET /api/pins` and `GET /api/git-stats`. Parsing them all took 1.5-2.4s and stalled every
- * other request behind it. An appended transcript changes both keys, so only the sessions that wrote since the last read are parsed again.
+ * other request behind it. An appended transcript changes both keys, so only the sessions that wrote since the last read are parsed again. The server
+ * fills it at startup ({@link warmProjectCwds}), so the first read after a restart does not pay that pass either.
  */
 function transcriptCwds(t: { file: string; mtimeMs: number; size: number }): TranscriptCwds {
   const hit = cwdCache.get(t.file);
@@ -720,6 +722,46 @@ function transcriptCwds(t: { file: string; mtimeMs: number; size: number }): Tra
   if (cwdCache.size >= CWD_CACHE_MAX) cwdCache.clear();
   cwdCache.set(t.file, { mtimeMs: t.mtimeMs, size: t.size, cwds });
   return cwds;
+}
+
+/** The cwd warm now running, held so a second call and {@link projectCwdsReady} share it; cleared when it settles. */
+let cwdWarm: Promise<void> | null = null;
+
+/**
+ * Parse every project dir's newest transcript into the cwd cache, yielding to the event loop between dirs, so the first `GET /api/pins` after a
+ * restart finds the cache warm instead of parsing ~300 transcripts inline. No age and no archive filter: it warms the superset any reader's filter
+ * picks from, bar a dir whose newest transcript is archived, which costs one parse on the first request. While one warm runs, every further call
+ * returns that same promise; once it settles, the next call starts a new pass. Never rejects: an absent root resolves at once.
+ */
+export function warmProjectCwds(options: { root?: string } = {}): Promise<void> {
+  if (cwdWarm) return cwdWarm;
+  const run = parseNewestCwds(options.root || projectsRoot()).finally(() => {
+    if (cwdWarm === run) cwdWarm = null;
+  });
+  cwdWarm = run;
+  return run;
+}
+
+/** The running cwd warm's promise, else an already-resolved one. Never rejects. */
+export function projectCwdsReady(): Promise<void> {
+  return cwdWarm || Promise.resolve();
+}
+
+/** Forget the cwd cache and any running warm (tests). */
+export function resetProjectCwdsCache(): void {
+  cwdCache.clear();
+  cwdWarm = null;
+}
+
+async function parseNewestCwds(root: string): Promise<void> {
+  try {
+    for (const t of newestPerDir(sharedListing(root), () => true).values()) {
+      transcriptCwds(t);
+      await yieldToLoop();
+    }
+  } catch {
+    // Best-effort: whatever is cached stays cached, and the request path parses the rest as it always has.
+  }
 }
 
 /**

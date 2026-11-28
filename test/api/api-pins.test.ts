@@ -16,7 +16,7 @@ import path from 'node:path';
 import { testAsync, userRecord, withServer } from '../api-harness.js';
 import type { Harness } from '../api-harness.js';
 import { overridePinsPayload } from '../../server/api.js';
-import { encodeProjectDir } from '../../server/lib/management.js';
+import { encodeProjectDir, resetProjectCwdsCache, warmProjectCwds } from '../../server/lib/management.js';
 import { overrideClaudeRoots } from '../../server/lib/paths.js';
 import { getPinnedProjects, resetSettings, setPinned } from '../../server/lib/settings.js';
 import type { PinsResponse, ProjectRef } from '../../shared/types.js';
@@ -269,6 +269,22 @@ export async function run(): Promise<number> {
       const reply = await postOrder(h, { order: [p, q] });
       assert.equal(reply.status, 200);
       assert.deepStrictEqual((reply.json as unknown as PinsResponse).pinned.map(row => row.dirName), [p, q]);
+    });
+  }));
+
+  check(await testAsync('GET /api/pins waits for an in-flight cwd warm and answers 200', async () => {
+    await withPins(ENV, async h => {
+      // Enough dirs that the warm spans many loop turns (it yields once per dir), so an ungated handler answers first.
+      for (let i = 0; i < 60; i++) plantProject(h, `warm${i}`, 1);
+      resetProjectCwdsCache();
+      let warmDone = false;
+      void warmProjectCwds({ root: path.join(h.home, '.claude', 'projects') }).then(() => { warmDone = true; });
+      const during = await answered(h.req('/api/pins'));
+      const doneAtReply = warmDone;
+      const after = await answered(h.req('/api/pins'));
+      assert.equal(during.status, 200);
+      assert.equal(doneAtReply, true, 'the pins read answered before the warm finished');
+      assert.deepStrictEqual(during.json, after.json);
     });
   }));
 

@@ -1036,6 +1036,11 @@ basis: `intervals` = usable intervals in S in which M spent anything, `days` = t
   `fitRates` runs, ~6.8 ms each on the live 12,424-interval horizon (2026-11-09): `separationContext` measured 773–849 ms cold (bootstrap included) and 4–5 ms on
   a memo hit (2026-11-09, 12,437 intervals), paid once an hour plus once when a model enters the horizon. A hit pairs bands from earlier in the hour with the
   current point rates; bands are ratios, so that is second-order. `resetSeparationMemo` exists for tests, whose fixtures share a clock hour but not their data.
+  **On the request path the bootstrap runs in slices** (#619): `GET /api/usage/rates` (`serveUsageRates`) joins the intervals once, awaits
+  `separationBands` — the same key, backed by `bootstrapBandsAsync`, which draws in the same seeded order as `bootstrapBands` and yields to the event loop after
+  every resample — and hands the bands to `shapeUsageRates`, whose `separationContext` then neither reads nor writes the sync memo. Two card opens while one
+  bootstrap runs share its promise; a settled result also fills the sync memo, and a rejected one is dropped. The sync `separationContext` path stays for every
+  other caller.
 - **`floor` — too little left.** Under the span's own floors (`BASELINE_FLOORS` for the baseline, `CURRENT_FLOORS` for the current window, the current
   `minUtil` alone for a day cell), counted on the residual basis above, or a residual that is not positive.
 

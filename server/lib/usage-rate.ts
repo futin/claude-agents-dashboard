@@ -14,6 +14,8 @@
  * number the evidence does not carry.
  */
 
+import { setImmediate as yieldToLoop } from 'node:timers/promises';
+
 import { sameWindow } from './usage-history.js';
 import type { UsageSample } from './usage-history.js';
 import { addCounts, emptyCounts, rawTokens, scaleCounts, weightedTokens } from './usage-ledger.js';
@@ -678,7 +680,8 @@ export const SUB_ERR = 0.15;
 
 /**
  * Resamples in the day-block bootstrap that measures each neighbour's error band. Each one is a full {@link fitRates}, ~6.8 ms on the live
- * 12,424-interval horizon (2026-11-09), so 200 is ~1.4 s — paid once an hour through the memo, not per request.
+ * 12,424-interval horizon (2026-11-09), so 200 is ~1.4 s — paid once an hour through the memo, and on the request path in slices
+ * ({@link bootstrapBandsAsync}, one resample per loop turn), so the server answers other requests meanwhile.
  */
 export const SUB_BOOTSTRAP = 200;
 
@@ -738,16 +741,23 @@ function seededRandom(seed: number): () => number {
   };
 }
 
-/**
- * Each model's error band from a day-block bootstrap of the fit over `[sinceMs, untilMs)`: whole UTC days resampled with replacement,
- * because intervals within a day share a workload and a tick boundary, so resampling them one by one would understate the spread.
- * `point` defaults to that window's own fit; only models in it get a band. Seeded per call, so two calls on the same intervals agree.
- */
-export function bootstrapBands(
-  intervals: Interval[], sinceMs: number, untilMs: number,
-  point: ReadonlyMap<string, number> = new Map([...fitRates(intervals, sinceMs, untilMs)].map(([m, fit]) => [m, fit.weightedPerPct])),
-  resamples: number = SUB_BOOTSTRAP
-): Map<string, ErrorBand> {
+/** One bootstrap's state: the day blocks, the draws per model so far, the seeded generator, and the point rates each draw divides by. */
+interface BootstrapRun {
+  days: Interval[][];
+  draws: Map<string, number[]>;
+  random: () => number;
+  point: ReadonlyMap<string, number>;
+  sinceMs: number;
+  untilMs: number;
+}
+
+/** The point rates a bootstrap defaults to: the window's own fit. */
+function windowPoint(intervals: Interval[], sinceMs: number, untilMs: number): Map<string, number> {
+  return new Map([...fitRates(intervals, sinceMs, untilMs)].map(([m, fit]) => [m, fit.weightedPerPct]));
+}
+
+/** Group the window's usable intervals into UTC days, or null under 3 days — see {@link bootstrapBands}. */
+function startBootstrap(intervals: Interval[], sinceMs: number, untilMs: number, point: ReadonlyMap<string, number>): BootstrapRun | null {
   const byDay = new Map<string, Interval[]>();
   for (const iv of intervals) {
     if (!usableForRate(iv) || iv.toT < sinceMs || iv.toT >= untilMs) continue;
@@ -758,18 +768,61 @@ export function bootstrapBands(
   const days = [...byDay.keys()].sort().map(key => byDay.get(key)!);
   // Under 3 distinct days a resample is fittable (2-day floor) only when it redraws both, and then it is the original sample: every draw is
   // exactly 1.0 whatever the noise, a band of 0. No band is the honest answer; callers fall back to SUB_ERR.
-  if (days.length < 3) return new Map();
-  const draws = new Map<string, number[]>([...point.keys()].map(model => [model, []]));
-  const random = seededRandom(SUB_BOOTSTRAP_SEED);
-  for (let b = 0; b < resamples && days.length > 0; b++) {
-    const sample: Interval[] = [];
-    for (let d = 0; d < days.length; d++) sample.push(...days[Math.floor(random() * days.length)]);
-    for (const [model, fit] of fitRates(sample, sinceMs, untilMs)) {
-      const rate = point.get(model);
-      if (rate !== undefined && rate > 0) draws.get(model)!.push(fit.weightedPerPct / rate);
-    }
+  if (days.length < 3) return null;
+  return {
+    days, point, sinceMs, untilMs,
+    draws: new Map<string, number[]>([...point.keys()].map(model => [model, []])),
+    random: seededRandom(SUB_BOOTSTRAP_SEED)
+  };
+}
+
+/** One resample: redraw as many days as there are, with replacement, refit, and record each model's draw. The one step both bootstraps share. */
+function resampleOnce(run: BootstrapRun): void {
+  const { days, draws, random, point } = run;
+  const sample: Interval[] = [];
+  for (let d = 0; d < days.length; d++) sample.push(...days[Math.floor(random() * days.length)]);
+  for (const [model, fit] of fitRates(sample, run.sinceMs, run.untilMs)) {
+    const rate = point.get(model);
+    if (rate !== undefined && rate > 0) draws.get(model)!.push(fit.weightedPerPct / rate);
   }
-  return new Map([...draws].map(([model, list]) => [model, errorBand(list, resamples)]));
+}
+
+function finishBootstrap(run: BootstrapRun, resamples: number): Map<string, ErrorBand> {
+  return new Map([...run.draws].map(([model, list]) => [model, errorBand(list, resamples)]));
+}
+
+/**
+ * Each model's error band from a day-block bootstrap of the fit over `[sinceMs, untilMs)`: whole UTC days resampled with replacement,
+ * because intervals within a day share a workload and a tick boundary, so resampling them one by one would understate the spread.
+ * `point` defaults to that window's own fit; only models in it get a band. Seeded per call, so two calls on the same intervals agree.
+ */
+export function bootstrapBands(
+  intervals: Interval[], sinceMs: number, untilMs: number,
+  point: ReadonlyMap<string, number> = windowPoint(intervals, sinceMs, untilMs),
+  resamples: number = SUB_BOOTSTRAP
+): Map<string, ErrorBand> {
+  const run = startBootstrap(intervals, sinceMs, untilMs, point);
+  if (!run) return new Map();
+  for (let b = 0; b < resamples; b++) resampleOnce(run);
+  return finishBootstrap(run, resamples);
+}
+
+/**
+ * {@link bootstrapBands} in slices: the same parameters, defaults, seed and draw order, so the same bands, but it yields to the event loop after each
+ * resample. The request path's bootstrap, so `GET /api/usage/rates` never holds the loop for the whole ~1.4 s pass.
+ */
+export async function bootstrapBandsAsync(
+  intervals: Interval[], sinceMs: number, untilMs: number,
+  point: ReadonlyMap<string, number> = windowPoint(intervals, sinceMs, untilMs),
+  resamples: number = SUB_BOOTSTRAP
+): Promise<Map<string, ErrorBand>> {
+  const run = startBootstrap(intervals, sinceMs, untilMs, point);
+  if (!run) return new Map();
+  for (let b = 0; b < resamples; b++) {
+    resampleOnce(run);
+    await yieldToLoop();
+  }
+  return finishBootstrap(run, resamples);
 }
 
 /**
@@ -779,32 +832,72 @@ export function bootstrapBands(
  */
 let bandMemo: { key: string; error: ReadonlyMap<string, ErrorBand> } | null = null;
 
+/** {@link separationBands}' computation for one key, running or settled; a rejected one is dropped. */
+let bandsInFlight: { key: string; bands: Promise<ReadonlyMap<string, ErrorBand>> } | null = null;
+
 /** Forget the memoized bands — for tests, whose fixtures share a clock hour and a model set but not their data. */
 export function resetSeparationMemo(): void {
   bandMemo = null;
+  bandsInFlight = null;
+}
+
+/** The horizon point rates and the memo key both band readers use: the UTC hour, then the sorted horizon model set. */
+function horizonOf(intervals: Interval[], nowMs: number): { sinceMs: number; horizon: Map<string, number>; key: string } {
+  const sinceMs = nowMs - BASELINE_MS;
+  const horizon = windowPoint(intervals, sinceMs, Number.POSITIVE_INFINITY);
+  return { sinceMs, horizon, key: `${Math.floor(nowMs / HOUR_MS)}|${[...horizon.keys()].sort().join('\n')}` };
+}
+
+/**
+ * The request path's bands, under the same key as {@link separationContext}'s memo: a key already computing returns that same promise, so two card
+ * opens in one hour share one bootstrap; a new key starts a new one. The computation is {@link bootstrapBandsAsync}, so it holds the loop for one
+ * resample at a time. A settled result also fills the sync memo, and a sync memo hit answers without a computation.
+ */
+export function separationBands(intervals: Interval[], nowMs: number): Promise<ReadonlyMap<string, ErrorBand>> {
+  const { sinceMs, horizon, key } = horizonOf(intervals, nowMs);
+  if (bandsInFlight && bandsInFlight.key === key) return bandsInFlight.bands;
+  if (bandMemo && bandMemo.key === key) return Promise.resolve(bandMemo.error);
+  const entry: { key: string; bands: Promise<ReadonlyMap<string, ErrorBand>> } = {
+    key,
+    bands: bootstrapBandsAsync(intervals, sinceMs, Number.POSITIVE_INFINITY, horizon).then(
+      error => {
+        bandMemo = { key, error };
+        return error;
+      },
+      e => {
+        if (bandsInFlight === entry) bandsInFlight = null;
+        throw e;
+      }
+    )
+  };
+  bandsInFlight = entry;
+  return entry.bands;
 }
 
 /**
  * The subtraction rates, built once per request so the headline, the baseline
  * and every day cell price other models out identically. `current` takes the
  * caller's existing 3-day fit when it has one rather than solving it twice.
+ * `error` takes bands the caller already has ({@link separationBands}); then the memo is neither read nor written.
  */
 export function separationContext(
-  intervals: Interval[], nowMs: number, current?: Map<string, RateFit>
+  intervals: Interval[], nowMs: number, current?: Map<string, RateFit>, error?: ReadonlyMap<string, ErrorBand>
 ): SeparationContext {
   const perPct = (fits: Map<string, RateFit>): Map<string, number> =>
     new Map([...fits].map(([model, fit]) => [model, fit.weightedPerPct]));
   const cur = currentRange(nowMs);
-  const sinceMs = nowMs - BASELINE_MS;
-  const horizon = perPct(fitRates(intervals, sinceMs, Number.POSITIVE_INFINITY));
-  const key = `${Math.floor(nowMs / HOUR_MS)}|${[...horizon.keys()].sort().join('\n')}`;
-  if (bandMemo === null || bandMemo.key !== key) {
-    bandMemo = { key, error: bootstrapBands(intervals, sinceMs, Number.POSITIVE_INFINITY, horizon) };
+  const { sinceMs, horizon, key } = horizonOf(intervals, nowMs);
+  let bands = error;
+  if (!bands) {
+    if (bandMemo === null || bandMemo.key !== key) {
+      bandMemo = { key, error: bootstrapBands(intervals, sinceMs, Number.POSITIVE_INFINITY, horizon) };
+    }
+    bands = bandMemo.error;
   }
   return {
     horizon,
     current: perPct(current ?? fitRates(intervals, cur.sinceMs, cur.untilMs)),
-    error: bandMemo.error
+    error: bands
   };
 }
 
