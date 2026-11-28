@@ -25,8 +25,9 @@
 
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
+
+import { claudeHome } from './paths.js';
 
 /** `claude auth status` is a local read; it should never take this long. */
 const STATUS_TIMEOUT_MS = 15_000;
@@ -48,7 +49,7 @@ const BACKOFF_MAX_MS = 60 * 60_000;
 
 /** cwd for the spawned turn. Exported so scan.ts can filter its transcript. */
 export function refreshCwd(homeDir?: string): string {
-  return path.join(homeDir || os.homedir(), '.claude', 'dashboard-refresh');
+  return path.join(claudeHome(homeDir), 'dashboard-refresh');
 }
 
 /**
@@ -78,9 +79,8 @@ export function refreshEnv(parent: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
  */
 export function isRefreshSession(sessionId: string, homeDir?: string): boolean {
   if (!/^[A-Za-z0-9._-]+$/.test(sessionId)) return false;
-  const home = homeDir || os.homedir();
-  const dir = refreshCwd(home).replace(/[^A-Za-z0-9]/g, '-');
-  return fs.existsSync(path.join(home, '.claude', 'projects', dir, `${sessionId}.jsonl`));
+  const dir = refreshCwd(homeDir).replace(/[^A-Za-z0-9]/g, '-');
+  return fs.existsSync(path.join(claudeHome(homeDir), 'projects', dir, `${sessionId}.jsonl`));
 }
 
 export interface SpawnResult {

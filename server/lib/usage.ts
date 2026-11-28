@@ -28,6 +28,7 @@ import { recordLedgerTick } from './usage-ledger.js';
 import { onUsageReading } from './usage-alerts.js';
 import { getSettings } from './settings.js';
 import { autoRenew, type AutoRenewOptions } from './token-refresh.js';
+import { claudeHome } from './paths.js';
 
 /**
  * Outcome of looking for a stored OAuth token. `signed-out` is separate from
@@ -105,7 +106,7 @@ export async function readToken(): Promise<TokenState> {
 
   // 2. ~/.claude/.credentials.json fallback.
   try {
-    const raw = fs.readFileSync(path.join(os.homedir(), '.claude', '.credentials.json'), 'utf8');
+    const raw = fs.readFileSync(path.join(claudeHome(), '.credentials.json'), 'utf8');
     const t = tokenFromCredsBlob(raw);
     if (t.state === 'ok') return t;
     seen.push(t);

@@ -255,7 +255,8 @@ server/
   lib/management.ts   config scanner + servable-path security set
   lib/paths.ts        `~/.claude`, `~/.claude.json` and the Claude-owned roots never offered for pinning — a Node-only leaf, so no lib module
                   reaches them through management.ts and closes an import cycle (`test/guards/import-cycles.test.ts`); also `stateDir`, where the
-                  dashboard's own state files go (`DASHBOARD_STATE_DIR` when set, else the caller's fallback)
+                  dashboard's own state files go (`DASHBOARD_STATE_DIR` when set, else the caller's fallback); the Claude root is
+                  `CLAUDE_CONFIG_DIR` when set, as the hooks read it; `normCwd`. Generated into `plugin/lib/paths.mjs` for kaizen
   lib/git-stats.ts    read-only git reader for the pinned repos: runner, trunk, memoised branch counts + merged proof
   lib/codegraph.ts    the `codegraph` CLI reader: runner (update check off), status parser, graph-root walk, pid files
   lib/codegraph-store.ts  CodeGraph's per-(root, pin) status cache, runs, lock-loss rule and the payload

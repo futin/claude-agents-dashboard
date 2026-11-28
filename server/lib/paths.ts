@@ -9,8 +9,15 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+/**
+ * The Claude root. An explicit `homeDir` (a test seam) wins and gives `<homeDir>/.claude`; else `CLAUDE_CONFIG_DIR`, trimmed, when non-empty — the same
+ * `${CLAUDE_CONFIG_DIR:-$HOME/.claude}` the hooks and the installer resolve (`scripts/hook-common.sh`), so server and hooks agree on where Claude lives;
+ * else `~/.claude`.
+ */
 export function claudeHome(homeDir?: string): string {
-  return path.join(homeDir || os.homedir(), '.claude');
+  if (homeDir) return path.join(homeDir, '.claude');
+  const configDir = process.env.CLAUDE_CONFIG_DIR?.trim();
+  return configDir ? path.resolve(configDir) : path.join(os.homedir(), '.claude');
 }
 
 /** `~/.claude.json` — a sibling of {@link claudeHome}, not inside it. Read for its `mcpServers` only; never servable. */

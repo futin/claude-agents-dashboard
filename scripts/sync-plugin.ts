@@ -16,11 +16,11 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { loadConfig } from '../server/lib/config.js';
+import { claudeHome } from '../server/lib/paths.js';
 
 export const MARKETPLACE = 'claude-agents-dashboard-marketplace';
 export const PLUGIN_ID = `claude-agents-dashboard@${MARKETPLACE}`;
@@ -31,7 +31,7 @@ export const PUBLISHED_PATHS = ['.claude-plugin', 'hooks', 'lib', 'skills'];
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PLUGIN_ROOT = path.join(REPO_ROOT, 'plugin');
-const INSTALLED = path.join(os.homedir(), '.claude', 'plugins', 'installed_plugins.json');
+const INSTALLED = path.join(claudeHome(), 'plugins', 'installed_plugins.json');
 
 export interface InstallRecord {
   scope?: string;
