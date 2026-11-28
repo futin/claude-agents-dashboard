@@ -42,6 +42,7 @@
  * unfinished subagent file (`subagentRunning` in scan.ts).
  */
 import fs from 'node:fs';
+import { contentText, toolResultText } from './transcript-text.mjs';
 /**
  * A subagent launch tool_use? `Task` (stock) or `Agent` (FleetView); both carry
  * a `subagent_type`. Fall back to that field so a future rename still matches.
@@ -55,32 +56,6 @@ function isAgentLaunch(b) {
 }
 function isSendMessage(b) {
     return !!b && b.type === 'tool_use' && b.name === 'SendMessage';
-}
-/** Flatten a message.content (array of blocks | string) into plain text. */
-function contentText(content) {
-    if (typeof content === 'string')
-        return content;
-    if (!Array.isArray(content))
-        return '';
-    let out = '';
-    for (const b of content) {
-        if (typeof b === 'string')
-            out += b;
-        else if (b && b.type === 'text' && typeof b.text === 'string')
-            out += b.text;
-        else if (b && b.type === 'tool_result')
-            out += toolResultText(b);
-    }
-    return out;
-}
-/** Text of a tool_result block (its content is itself string | block[]). */
-function toolResultText(b) {
-    if (typeof b.content === 'string')
-        return b.content;
-    if (Array.isArray(b.content)) {
-        return b.content.map((x) => (x && typeof x.text === 'string' ? x.text : '')).join('');
-    }
-    return '';
 }
 const AGENT_ID_RE = /agentId:\s*([A-Za-z0-9]+)/;
 const RESUMED_ID_RE = /"resumedAgentId"\s*:\s*"([A-Za-z0-9]+)"/;

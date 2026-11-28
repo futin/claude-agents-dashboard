@@ -1,6 +1,7 @@
 // Tests for `kaizen.mjs --skill`: which sessions count as runs of a skill (the first real prompt invokes it), newest-N by mtime with live sessions left
 // out, and each row's token split, preload breakdown, error groups, output sinks and outcome capture, plus the cohort summary over them. Each world is a
-// synthetic projects root of tiny transcripts; the CLI cases spawn the file with HOME pointed at that root's parent, since projectsRoot() reads os.homedir().
+// synthetic projects root of tiny transcripts; the CLI cases spawn the file with HOME pointed at that root's parent, since the projects root is claudeHome()'s
+// (plugin/lib/paths.mjs) and CLAUDE_CONFIG_DIR is cleared.
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -274,7 +275,11 @@ test('no matching session is an empty result, not an error', () => {
   assert.equal(r.summary.sessions, 0)
 })
 
-const cli = (home, args) => spawnSync(process.execPath, [KAIZEN, '--skill', ...args], { encoding: 'utf8', env: { ...process.env, HOME: home } })
+const cli = (home, args) => {
+  const env = { ...process.env, HOME: home }
+  delete env.CLAUDE_CONFIG_DIR
+  return spawnSync(process.execPath, [KAIZEN, '--skill', ...args], { encoding: 'utf8', env })
+}
 
 test('CLI: prints the review as JSON, N and --outcome honoured', () => {
   const { home, root } = world()

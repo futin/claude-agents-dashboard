@@ -471,7 +471,8 @@ scripts/          install-hooks.sh (`pnpm hooks:install`), ask-remote-hook.sh,
                   test/run-some.ts (workflows/ci.md §Scoped checks),
                   gen-plugin-lib.ts (`pnpm plugin:gen`) — transpiles the sources in its
                   LIB_MODULES list (shared/{cron,frontmatter,routine-file}.ts and
-                  server/lib/{agents,subagent-usage,usage-line,transcript-record}.ts) into plugin/lib/*.mjs;
+                  server/lib/{agents,subagent-usage,usage-line,transcript-record,paths,transcript-text}.ts)
+                  into plugin/lib/*.mjs;
                   test/guards/plugin-manifest.test.ts regenerates and compares, and fails a
                   generated module that imports anything but node: or a generated sibling,
                   session-analytics.ts (`pnpm session-analytics`) — prints one

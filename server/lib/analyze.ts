@@ -46,45 +46,11 @@ import { applyEvent, createScanState, parseRecordEvents, toAgentJobs } from './a
 import { readSubagentUsage } from './session-spend.js';
 import { addTotals, emptyTotals } from './subagent-usage.js';
 import { isConversationRecord } from './transcript.js';
+import { approxTokens, isErrorResult, num, toolResultText, userText } from './transcript-text.js';
 import { assistantUsage } from './usage-line.js';
 import type {
   AgentJob, ErrorSignals, SessionAnalysis, SubagentTotals, ToolStat
 } from '../../shared/types.js';
-
-/** Finite number or 0. */
-function num(v: unknown): number {
-  return typeof v === 'number' && Number.isFinite(v) ? v : 0;
-}
-
-/** Flatten a tool_result block's content to text (content is string | block[]). */
-function toolResultText(b: any): string {
-  if (typeof b.content === 'string') return b.content;
-  if (Array.isArray(b.content)) {
-    return b.content.map((x: any) => (x && typeof x.text === 'string' ? x.text : '')).join('');
-  }
-  return '';
-}
-
-/**
- * Rough token size of a text: chars ÷ 4, the usual English-and-code rule of
- * thumb. Unrounded — callers sum first and round once.
- */
-function approxTokens(text: string): number {
-  return text.length / 4;
-}
-
-/** A tool_result the model saw as a failure. */
-function isErrorResult(b: any): boolean {
-  return b.is_error === true || /<tool_use_error>/i.test(toolResultText(b));
-}
-
-/** Plain text of a human user turn (string content or text blocks), '' otherwise. */
-function userText(msg: any): string {
-  const c = msg.content;
-  if (typeof c === 'string') return c;
-  if (!Array.isArray(c)) return '';
-  return c.map((b: any) => (b && b.type === 'text' && typeof b.text === 'string' ? b.text : '')).join('');
-}
 
 /**
  * Looks like the human pushing back. A keyword match, so noisy in both directions — the skill, not this heuristic, judges accuracy. Run only on
