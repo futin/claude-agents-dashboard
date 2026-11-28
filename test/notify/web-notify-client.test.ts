@@ -1,4 +1,5 @@
 import assert from 'node:assert';
+import fs from 'node:fs';
 
 import {
   fireTestNotification, requestWebNotifyPermission, webNotifyPermission, webNotifySupported
@@ -113,6 +114,17 @@ export async function run(): Promise<number> {
       const outcome = await fireTestNotification();
       assert.match(outcome, /notification threw: no service worker/);
     }, { throwOnConstruct: true });
+  })) p++; else f++;
+
+  // The ledger refresh is engine-free logic inside a function that also builds Notifications, so its wiring is pinned on the source (#596).
+  if (await test('announce re-stamps the ledger from the baseline every poll, after dedupe and before the early return', () => {
+    const src = fs.readFileSync(new URL('../../client/src/hooks/useWebNotify.ts', import.meta.url), 'utf8');
+    const body = src.slice(src.indexOf('function announce('), src.indexOf('export async function fireTestNotification'));
+    const dedupeAt = body.indexOf('dedupe(targets, seen, now, DEDUPE_MS)');
+    const touchAt = body.indexOf('touchSeen(seen, baseline, present.map(s => s.id), now)');
+    const returnAt = body.indexOf('if (fresh.length === 0) return;');
+    assert.ok(dedupeAt > 0 && touchAt > dedupeAt && returnAt > touchAt, 'dedupe, then touchSeen, then the early return');
+    assert.match(src, /announce\(targets, baseline, sessions\);/);
   })) p++; else f++;
 
   console.log(`\n  ${p} passed, ${f} failed`);

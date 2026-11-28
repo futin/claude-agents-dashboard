@@ -1,7 +1,7 @@
 /** `questionDraftHeld` (QuestionPanel.tsx): when a held question's typed "Other" text keeps the chat drawer open (#519). */
 import assert from 'node:assert';
 
-import { questionDraftHeld } from '../../client/src/components/QuestionPanel.js';
+import { OTHER as O, questionDraftHeld } from '../../client/src/components/QuestionPanel.js';
 import type { PendingQuestion } from '../../shared/types.js';
 
 function test(name: string, fn: () => void): boolean {
@@ -20,27 +20,37 @@ export function run(): number {
   let p = 0, f = 0;
   const t = (name: string, fn: () => void) => { if (test(name, fn)) p++; else f++; };
 
-  t('typed Other text on an idle question is a draft', () => {
-    assert.strictEqual(questionDraftHeld(q(1), 'idle', { 0: { picked: [], other: 'half' } }), true);
+  t('typed Other text on an idle question, with Other picked, is a draft', () => {
+    assert.strictEqual(questionDraftHeld(q(1), 'idle', { 0: { picked: [O], other: 'half' } }), true);
+  });
+  t('Other text left behind after Other is deselected is not a draft (#596)', () => {
+    assert.strictEqual(questionDraftHeld(q(1), 'idle', { 0: { picked: ['A'], other: 'half' } }), false);
+  });
+  t('Other text with nothing picked is not a draft', () => {
+    assert.strictEqual(questionDraftHeld(q(1), 'idle', { 0: { picked: [], other: 'half' } }), false);
+  });
+  t('multi-select: Other text counts only while Other is among the picks', () => {
+    assert.strictEqual(questionDraftHeld(q(1), 'idle', { 0: { picked: ['A', O], other: 'half' } }), true);
+    assert.strictEqual(questionDraftHeld(q(1), 'idle', { 0: { picked: ['A'], other: 'half' } }), false);
   });
   t('whitespace-only Other text is not a draft', () => {
-    assert.strictEqual(questionDraftHeld(q(1), 'idle', { 0: { picked: [], other: '   ' } }), false);
+    assert.strictEqual(questionDraftHeld(q(1), 'idle', { 0: { picked: [O], other: '   ' } }), false);
   });
   t('a picked option without typed text is not a draft', () => {
     assert.strictEqual(questionDraftHeld(q(1), 'idle', { 0: { picked: ['A'], other: '' } }), false);
   });
   t('a submitted or gone question holds no draft, whatever its text', () => {
-    assert.strictEqual(questionDraftHeld(q(1), 'submitted', { 0: { picked: [], other: 'half' } }), false);
-    assert.strictEqual(questionDraftHeld(q(1), 'gone', { 0: { picked: [], other: 'half' } }), false);
+    assert.strictEqual(questionDraftHeld(q(1), 'submitted', { 0: { picked: [O], other: 'half' } }), false);
+    assert.strictEqual(questionDraftHeld(q(1), 'gone', { 0: { picked: [O], other: 'half' } }), false);
   });
   t('no pending question holds no draft', () => {
-    assert.strictEqual(questionDraftHeld(null, 'idle', { 0: { picked: [], other: 'half' } }), false);
+    assert.strictEqual(questionDraftHeld(null, 'idle', { 0: { picked: [O], other: 'half' } }), false);
   });
   t('a send in flight still holds the draft (a failed send leaves the text in the box)', () => {
-    assert.strictEqual(questionDraftHeld(q(1), 'submitting', { 0: { picked: [], other: 'half' } }), true);
+    assert.strictEqual(questionDraftHeld(q(1), 'submitting', { 0: { picked: [O], other: 'half' } }), true);
   });
   t('text in any one question of several is a draft', () => {
-    assert.strictEqual(questionDraftHeld(q(2), 'idle', { 0: { picked: [], other: '' }, 1: { picked: [], other: 'x' } }), true);
+    assert.strictEqual(questionDraftHeld(q(2), 'idle', { 0: { picked: [], other: '' }, 1: { picked: [O], other: 'x' } }), true);
   });
   t('an empty draft record (before the reset effect runs) is not a draft', () => {
     assert.strictEqual(questionDraftHeld(q(2), 'idle', {}), false);
