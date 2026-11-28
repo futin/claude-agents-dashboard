@@ -17,7 +17,8 @@
  *     `.remote-answer.json` relative to cwd and the repo's own file must not
  *     decide a test.
  *   - **$HOME** → the same tmpdir, because `projectsRoot()`, `claudeHome()` and
- *     therefore the session/management/analytics readers all hang off it. A
+ *     therefore the session/management/analytics readers all hang off it
+ *     (`CLAUDE_CONFIG_DIR` would override it, so the runners delete it). A
  *     developer's real `~/.claude` would otherwise make these tests pass or
  *     fail depending on whose machine ran them.
  *   - **the four RAM stores** are reset either side, since they outlive any one

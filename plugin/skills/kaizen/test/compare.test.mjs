@@ -1,6 +1,7 @@
 // Tests for `kaizen.mjs --compare`: which of a project's sessions land before and after a date, the cap, the median, and that a session where the
 // field path resolves to nothing is counted as missing rather than as 0. Each world is a synthetic projects root of tiny transcripts; the CLI cases
-// spawn the file with HOME pointed at that root's parent, since projectsRoot() reads os.homedir().
+// spawn the file with HOME pointed at that root's parent, since the projects root is claudeHome()'s
+// (plugin/lib/paths.mjs) and CLAUDE_CONFIG_DIR is cleared.
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -104,7 +105,11 @@ test('a session starting on the since date itself counts as before, the next mid
   assert.deepEqual(c.after.values.map(v => v.session), [midnight])
 })
 
-const cli = (home, args) => spawnSync(process.execPath, [KAIZEN, '--compare', ...args], { encoding: 'utf8', env: { ...process.env, HOME: home } })
+const cli = (home, args) => {
+  const env = { ...process.env, HOME: home }
+  delete env.CLAUDE_CONFIG_DIR
+  return spawnSync(process.execPath, [KAIZEN, '--compare', ...args], { encoding: 'utf8', env })
+}
 
 test('CLI: prints the comparison as JSON', () => {
   const { home, root } = world()

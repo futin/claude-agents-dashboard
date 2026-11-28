@@ -15,13 +15,16 @@
  *   node kaizen.mjs --skill <name> [N] [--outcome <regex>]
  *                                           the newest N (default 50) finished sessions whose first prompt ran the skill, per session and summed
  *
- * PROVENANCE: the subagent parse (`readAgents`), the subagent totals helpers, the usage-line parse and the conversation-record filter
- * (`isConversationRecord`) are GENERATED from claude-agents-dashboard server/lib/{agents,subagent-usage,usage-line,transcript-record}.ts into
- * ../../lib/*.mjs by `pnpm plugin:gen`, and test/guards/plugin-manifest.test.ts fails on a stale copy.
- * Still hand-PORTED, and kept in sync by hand: `analyzeSession`'s fold (analyze.ts — a superset of it here; analyze.ts's import closure reaches
- * transcript.ts and session-spend.ts, whose caches and title / model / compact-window modules plain `node` cannot load), `listTranscripts`' plain walk
- * (scan.ts — the server's runs through dir-cache.ts), and `contentText` / `toolResultText` (transcript.ts, private there). The parity cases in
- * test/analytics/analyze.test.ts are their guard.
+ * PROVENANCE: GENERATED from claude-agents-dashboard server/lib/*.ts into ../../lib/*.mjs by `pnpm plugin:gen`, and test/guards/plugin-manifest.test.ts
+ * fails on a stale copy — the subagent parse (`readAgents`, agents.ts), the subagent totals helpers (subagent-usage.ts), the usage-line parse
+ * (usage-line.ts), the conversation-record filter (`isConversationRecord`, transcript-record.ts), the Claude root (`claudeHome`, which honours
+ * `CLAUDE_CONFIG_DIR`) and `normCwd` (paths.ts), and the transcript text helpers `contentText` / `toolResultText` / `num` / `approxTokens` /
+ * `isErrorResult` / `userText` (transcript-text.ts) (#617).
+ * Still hand-PORTED, and kept in sync by hand, because each TS twin's import closure reaches modules plain `node` cannot load (caches, tail followers,
+ * title / model / compact-window): `analyzeSession`'s fold (analyze.ts — a superset of it here), `listTranscripts`' plain walk (scan.ts — the server's
+ * runs through dir-cache.ts), `readSubagentUsage` / `sumSubagentTranscript` (session-spend.ts, which folds through agents-cache.ts and jsonl-tail.ts) and
+ * `subagentSpend` (analyze.ts). Generating them needs analyze.ts split from its cache modules first. The parity cases in test/analytics/analyze.test.ts
+ * are their guard.
  * Exception: `--trend` is kaizen-only, has no TS twin, and is tested by spawning this file (test/analytics/kaizen-trend.test.ts); so are `--compare`, tested in
  * test/compare.test.mjs, `--budget`, tested in test/budget.test.mjs, and `--skill`, tested in test/skill-review.test.mjs. `--latest`'s resolver,
  * `resolveLatest`, has a TS twin in scripts/lib/latest-session.ts; it and the CLI's path, session-id and usage errors are tested in test/latest.test.mjs.
@@ -33,7 +36,6 @@
  */
 
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { fileURLToPath } from 'node:url';
@@ -42,12 +44,10 @@ import { readAgents } from '../../lib/agents.mjs';
 import { addTotals, emptyTotals, subagentDirOf } from '../../lib/subagent-usage.mjs';
 import { assistantUsage } from '../../lib/usage-line.mjs';
 import { isConversationRecord } from '../../lib/transcript-record.mjs';
+import { claudeHome, normCwd } from '../../lib/paths.mjs';
+import { approxTokens, contentText, isErrorResult, num, toolResultText, userText } from '../../lib/transcript-text.mjs';
 
 /* ------------------------------------------------ transcript enumeration */
-
-function projectsRoot() {
-  return path.join(os.homedir(), '.claude', 'projects');
-}
 
 function listTranscripts(root) {
   const out = [];
@@ -68,31 +68,6 @@ function listTranscripts(root) {
     }
   }
   return out;
-}
-
-function normCwd(p) {
-  return p.length > 1 && p.endsWith('/') ? p.slice(0, -1) : p;
-}
-
-/* ------------------------------------------------ transcript text helpers (analyze.ts) */
-
-// The subagent parse itself is generated: parseRecordEvents / readAgents come from ../../lib/agents.mjs. These two text helpers are private there and the
-// analysis below needs them, so this file keeps its own.
-function contentText(content) {
-  if (typeof content === 'string') return content;
-  if (!Array.isArray(content)) return '';
-  let s = '';
-  for (const b of content) {
-    if (typeof b === 'string') s += b;
-    else if (b && b.type === 'text' && typeof b.text === 'string') s += b.text;
-    else if (b && b.type === 'tool_result') s += toolResultText(b);
-  }
-  return s;
-}
-function toolResultText(b) {
-  if (typeof b.content === 'string') return b.content;
-  if (Array.isArray(b.content)) return b.content.map(x => (x && typeof x.text === 'string' ? x.text : '')).join('');
-  return '';
 }
 
 function finiteOrNull(v) { return typeof v === 'number' && Number.isFinite(v) ? v : null; }
@@ -163,16 +138,6 @@ function subagentSpend(filePath) {
 
 /* ------------------------------------------------ analysis (analyze.ts) */
 
-function num(v) { return typeof v === 'number' && Number.isFinite(v) ? v : 0; }
-// chars ÷ 4 — rough token size of a tool_result's text. Unrounded; sum first, round once.
-function approxTokens(text) { return text.length / 4; }
-function isErrorResult(b) { return b.is_error === true || /<tool_use_error>/i.test(toolResultText(b)); }
-function userText(msg) {
-  const c = msg.content;
-  if (typeof c === 'string') return c;
-  if (!Array.isArray(c)) return '';
-  return c.map(b => (b && b.type === 'text' && typeof b.text === 'string' ? b.text : '')).join('');
-}
 const CORRECTION_RE = /\b(no|nope|wrong|incorrect|not (?:what|right|correct)|actually|instead|revert|undo|don'?t|that'?s not)\b/i;
 // Records the harness writes as user turns — a slash command's wrapper, a CI-monitor or side-session event, a PR command — and an injected reminder
 // riding in front of a typed turn: harness text, not the human pushing back (#505).
@@ -1074,7 +1039,7 @@ function main() {
     if (!DATE_RE.test(since) || !Number.isFinite(Date.parse(`${since}T00:00:00Z`))) die(`invalid date (want YYYY-MM-DD): ${since}`);
     if (!FIELD_PATH_RE.test(fieldPath)) die(`invalid field path: ${fieldPath}`);
     let result;
-    try { result = compareSessions({ root: projectsRoot(), project, since, fieldPath }); } catch (e) { die(e.message); }
+    try { result = compareSessions({ root: path.join(claudeHome(), 'projects'), project, since, fieldPath }); } catch (e) { die(e.message); }
     process.stdout.write(JSON.stringify(result, null, 2) + '\n');
     return;
   }
@@ -1090,12 +1055,12 @@ function main() {
     }
     if (!name || !SKILL_NAME_RE.test(name)) die(SKILL_USAGE);
     if (outcome != null) { try { new RegExp(outcome); } catch (e) { die(`invalid --outcome regex: ${e.message}`); } }
-    process.stdout.write(JSON.stringify(reviewSkill({ root: projectsRoot(), skill: name, limit, outcome }), null, 2) + '\n');
+    process.stdout.write(JSON.stringify(reviewSkill({ root: path.join(claudeHome(), 'projects'), skill: name, limit, outcome }), null, 2) + '\n');
     return;
   }
 
   if (arg === '--trend') {
-    const log = process.argv[3] ?? path.join(os.homedir(), '.claude', 'session-analytics-log.md');
+    const log = process.argv[3] ?? path.join(claudeHome(), 'session-analytics-log.md');
     let text = '';
     try { text = fs.readFileSync(log, 'utf8'); } catch { /* absent log = empty series, not an error */ }
     process.stdout.write(JSON.stringify(contextTrend(text), null, 2) + '\n');
@@ -1103,7 +1068,7 @@ function main() {
   }
 
   if (arg === '--budget') {
-    const [file = path.join(os.homedir(), '.claude', 'CLAUDE.md'), heading = BUDGET_DEFAULTS.heading, raw = String(BUDGET_DEFAULTS.bytes)] = process.argv.slice(3);
+    const [file = path.join(claudeHome(), 'CLAUDE.md'), heading = BUDGET_DEFAULTS.heading, raw = String(BUDGET_DEFAULTS.bytes)] = process.argv.slice(3);
     if (!/^[1-9]\d*$/.test(raw) || !HEADING_RE.test(heading.trim())) die(USAGE);
     const abs = path.resolve(file);
     let text = null;
@@ -1118,7 +1083,7 @@ function main() {
 
   let file, id;
   if (arg === '--latest') {
-    const { match } = resolveLatest({ root: projectsRoot(), cwd: process.cwd() });
+    const { match } = resolveLatest({ root: path.join(claudeHome(), 'projects'), cwd: process.cwd() });
     if (!match) die(`no transcript found for cwd ${normCwd(process.cwd())}`);
     file = match.file; id = match.id;
     console.error(`[kaizen] --latest resolved to session ${id}`);
@@ -1127,7 +1092,7 @@ function main() {
     file = arg;
   } else {
     if (!ID_RE.test(arg)) die('invalid session id');
-    const ref = listTranscripts(projectsRoot()).find(t => t.id === arg);
+    const ref = listTranscripts(path.join(claudeHome(), 'projects')).find(t => t.id === arg);
     if (!ref) die(`session not found: ${arg}`);
     file = ref.file; id = ref.id;
   }

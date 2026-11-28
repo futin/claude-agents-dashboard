@@ -15,6 +15,7 @@ import type { CalendarInterval } from '../../shared/cron.js';
 import type { ReconcileChange, ReconcileReport, ReconcileState, RoutineJob } from '../../shared/types.js';
 import type { Config } from './config.js';
 import { writeFileAtomic } from './atomic-write.js';
+import { claudeHome } from './paths.js';
 import { machineName, routineDirs, routineEnv } from './routine-config.js';
 import { createProbe, isOwner, readJobs, wrapperAlive } from './routine-store.js';
 import type { Probe, StoredJob } from './routine-store.js';
@@ -82,7 +83,7 @@ export function setReconcileHost(over: Partial<ReconcileHost> | null): void {
 
 const home = (): string => process.env.HOME || os.homedir();
 const launchAgentsDir = (): string => path.join(home(), 'Library', 'LaunchAgents');
-const installedPluginsPath = (): string => path.join(home(), '.claude', 'plugins', 'installed_plugins.json');
+const installedPluginsPath = (): string => path.join(claudeHome(), 'plugins', 'installed_plugins.json');
 const plistPath = (name: string): string => path.join(launchAgentsDir(), `${LABEL_PREFIX}${name}.plist`);
 
 /** The installed copy's wrapper — the user-scope record, else the first, as `readInstall` picks — or null when the plugin or its `lib/` is absent. */

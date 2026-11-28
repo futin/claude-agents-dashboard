@@ -21,6 +21,7 @@ import {
   FETCH_ARGS, classifyFetchError, fetchAll, fetchInFlight, getFetchClock, isGitWatched, lastFetchFor, makeFetchRunner, markGitWatched, overrideFetchClock,
   overrideFetchRunner, resetGitFetch, tickGitFetch,
 } from '../../server/lib/git-fetch.js';
+import { repoIdentity } from '../../server/lib/git-identity.js';
 import { anyRepoLockHeld, heldRepoLocks, tryLockRepo } from '../../server/lib/git-locks.js';
 import type { FetchRunner } from '../../server/lib/git-fetch.js';
 import { gitStatsMemoKeys, readGitStats } from '../../server/lib/git-stats.js';
@@ -200,6 +201,26 @@ export async function run(): Promise<number> {
       const la = lastFetchFor(a);
       assert.ok(la && la.error === null, JSON.stringify(la));
       assert.deepStrictEqual(lastFetchFor(wt), la);
+    });
+  }));
+
+  check(await test('3b. #617: a repo pinned through a symlink and its linked worktree are one group — keyed by the realpathed common dir git-quick locks on', async () => {
+    await withGitFetch(async ({ fx, cfg, pin }) => {
+      const a = cloneOf(fx, 'a');
+      const link = fx.p('a-link');
+      fs.symlinkSync(a, link);
+      const wt = fx.p('a-wt');
+      fx.git(a, ['worktree', 'add', '-q', '-b', 'wt', wt]);
+      pin(link); pin(wt);
+      // The git here realpaths both lines itself, so the probe from the link is canned the way a git that does not resolve spells it: `<link>/.git`.
+      // From the worktree it is the real `<a>/.git`. Keyed raw, that was two groups and two fetches; keyed by the realpath, one.
+      const s = spy(c => (c.cwd === link && c.args.includes('--git-common-dir') ? answer(0, '', `${link}\n${path.join(link, '.git')}\n`) : undefined));
+      overrideFetchRunner(s.run);
+      await fetchAll(cfg);
+      assert.strictEqual(s.fetches().length, 1, `one repo, one fetch: ${JSON.stringify(s.fetches().map(c => c.cwd))}`);
+      const id = await repoIdentity(link, (cwd, args) => makeFetchRunner()(cwd, args, {}));
+      assert.ok(id.ok, JSON.stringify(id));
+      assert.strictEqual(id.commonDir, fs.realpathSync(path.join(a, '.git')), 'the key git-quick locks on is the real common dir');
     });
   }));
 

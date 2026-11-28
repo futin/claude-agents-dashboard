@@ -5,7 +5,6 @@
  * writes the claim and only then sends. See `docs/subsystems/push-notify.md`.
  */
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 
 import type { UsageLimits } from '../../shared/types.js';
@@ -13,6 +12,7 @@ import { readAccountProfile } from './account.js';
 import type { Config } from './config.js';
 import { writeFileAtomic } from './atomic-write.js';
 import { sendUsageEvent, usageCanSend } from './notify.js';
+import { claudeHome } from './paths.js';
 import { getSettings } from './settings.js';
 import { sameWindow } from './usage-history.js';
 
@@ -161,7 +161,7 @@ export function resetUsageAlertsMemory(): void {
  * not under `SCHEDULES_STATE_ROOT`.
  */
 function ledgerFile(): string {
-  return fileOverride ?? path.join(os.homedir(), '.claude', 'dashboard', 'usage-alerts.json');
+  return fileOverride ?? path.join(claudeHome(), 'dashboard', 'usage-alerts.json');
 }
 
 function readLedger(): UsageAlertLedger {
