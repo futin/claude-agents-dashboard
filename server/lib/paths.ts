@@ -2,15 +2,22 @@
  * paths.ts — where Claude keeps its own files on this machine: `~/.claude`, `~/.claude.json`, and the roots Claude makes working dirs under. A leaf on
  * purpose (Node built-ins only): `scan.ts`, `management.ts`, `compact-window.ts` and the rest all need these, and while they lived in `management.ts`
  * every importer closed an import cycle back through it. `test/guards/import-cycles.test.ts` keeps them broken. Also {@link stateDir}, where the dashboard's own
- * state files go.
+ * state files go. Generated into `plugin/lib/paths.mjs` for `/kaizen` (`pnpm plugin:gen`), so it stays Node built-ins only.
  */
 
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+/**
+ * The Claude root. An explicit `homeDir` (a test seam) wins and gives `<homeDir>/.claude`; else `CLAUDE_CONFIG_DIR`, trimmed, when non-empty — the same
+ * `${CLAUDE_CONFIG_DIR:-$HOME/.claude}` the hooks and the installer resolve (`scripts/hook-common.sh`), so server and hooks agree on where Claude lives;
+ * else `~/.claude`.
+ */
 export function claudeHome(homeDir?: string): string {
-  return path.join(homeDir || os.homedir(), '.claude');
+  if (homeDir) return path.join(homeDir, '.claude');
+  const configDir = process.env.CLAUDE_CONFIG_DIR?.trim();
+  return configDir ? path.resolve(configDir) : path.join(os.homedir(), '.claude');
 }
 
 /** `~/.claude.json` — a sibling of {@link claudeHome}, not inside it. Read for its `mcpServers` only; never servable. */
@@ -51,6 +58,11 @@ export function defaultClaudeRoots(homeDir?: string): readonly string[] {
 export function stateDir(fallback: string): string {
   const value = process.env.DASHBOARD_STATE_DIR?.trim();
   return value ? path.resolve(value) : fallback;
+}
+
+/** Strip a trailing slash so cwd strings compare consistently. */
+export function normCwd(p: string): string {
+  return p.length > 1 && p.endsWith('/') ? p.slice(0, -1) : p;
 }
 
 /** Whether `p` is `root` itself or lies inside it, by path alone — no symlink is resolved. */

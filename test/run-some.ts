@@ -6,6 +6,10 @@ import { pathToFileURL } from 'node:url';
 
 import { runSuites, type SuiteModule } from './suites.js';
 
+// The server and kaizen read the Claude root from CLAUDE_CONFIG_DIR (`claudeHome`, server/lib/paths.ts): a developer shell that exports it must not
+// change results, so it is gone before any suite loads. The hook suites already clear it per spawn.
+delete process.env.CLAUDE_CONFIG_DIR;
+
 // runSuites, not a bare `failed += await mod.run()`: a run() returning no count would turn the total NaN, and `NaN > 0` reads as ALL PASS.
 const suites: { file: string; mod: SuiteModule }[] = [];
 for (const file of process.argv.slice(2)) suites.push({ file, mod: await import(pathToFileURL(path.resolve(file)).href) as SuiteModule });

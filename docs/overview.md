@@ -255,13 +255,16 @@ server/
   lib/management.ts   config scanner + servable-path security set
   lib/paths.ts        `~/.claude`, `~/.claude.json` and the Claude-owned roots never offered for pinning — a Node-only leaf, so no lib module
                   reaches them through management.ts and closes an import cycle (`test/guards/import-cycles.test.ts`); also `stateDir`, where the
-                  dashboard's own state files go (`DASHBOARD_STATE_DIR` when set, else the caller's fallback)
+                  dashboard's own state files go (`DASHBOARD_STATE_DIR` when set, else the caller's fallback); the Claude root is
+                  `CLAUDE_CONFIG_DIR` when set, as the hooks read it; `normCwd`. Generated into `plugin/lib/paths.mjs` for kaizen
   lib/git-stats.ts    read-only git reader for the pinned repos: runner, trunk, memoised branch counts + merged proof
   lib/codegraph.ts    the `codegraph` CLI reader: runner (update check off), status parser, graph-root walk, pid files
   lib/codegraph-store.ts  CodeGraph's per-(root, pin) status cache, runs, lock-loss rule and the payload
   lib/git-fetch.ts    the Git fetch: detached `git fetch origin` per common dir, error classifier, watched-only timer + clock
   lib/git-quick.ts    the Sync menu's Pull and Push: fast-forward-only pull and push of one pinned repo, never forced, hooks run
   lib/git-locks.ts    one lock per git common dir, shared by git-quick and the fetch-all wait
+  lib/git-identity.ts  `repoIdentity` (toplevel + realpathed common dir) and `hasOrigin` — the one probe git-quick, git-fetch and git-stats share;
+                  takes the caller's runner, launches nothing itself
   lib/worktree-repo.ts  `Session.repo`: the main checkout's name for a session launched in a linked git worktree (see subsystems/sessions.md)
   lib/open-folder.ts  `open <path>` through `execFile`, behind POST /api/open-folder (the pin-membership gate is in api.ts); `revealFile` is `open -R <file>` for the Routines menu's Reveal in Finder
   lib/routine-config.ts  machine name (`mac`/`wsl`), the jobs and state-root folders, and `routineEnv` — the environment baked into every installed job and `/run` spawn
@@ -468,7 +471,8 @@ scripts/          install-hooks.sh (`pnpm hooks:install`), ask-remote-hook.sh,
                   test/run-some.ts (workflows/ci.md §Scoped checks),
                   gen-plugin-lib.ts (`pnpm plugin:gen`) — transpiles the sources in its
                   LIB_MODULES list (shared/{cron,frontmatter,routine-file}.ts and
-                  server/lib/{agents,subagent-usage,usage-line,transcript-record}.ts) into plugin/lib/*.mjs;
+                  server/lib/{agents,subagent-usage,usage-line,transcript-record,paths,transcript-text}.ts)
+                  into plugin/lib/*.mjs;
                   test/guards/plugin-manifest.test.ts regenerates and compares, and fails a
                   generated module that imports anything but node: or a generated sibling,
                   session-analytics.ts (`pnpm session-analytics`) — prints one

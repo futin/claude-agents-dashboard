@@ -1,6 +1,7 @@
 // Tests for `kaizen.mjs --latest` and the CLI's session selection: which transcript `resolveLatest` picks for a cwd, how many candidates it had to
 // parse in full to decide (`fullParses`), and the path guard, session-id and usage errors the CLI prints. Each world is a synthetic projects root;
-// the CLI cases spawn the file with HOME pointed at that root's parent, since projectsRoot() reads os.homedir(). The same unit cases run against
+// the CLI cases spawn the file with HOME pointed at that root's parent and CLAUDE_CONFIG_DIR cleared, since the projects root is claudeHome()'s
+// (plugin/lib/paths.mjs: the variable when set, else $HOME/.claude). The same unit cases run against
 // the repo-side twin in test/analytics/session-latest.test.ts, with that side's 16 KiB window.
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
@@ -158,8 +159,11 @@ test('11. an empty or missing root', () => {
 
 /* ------------------------------------------------ CLI, spawned */
 
-function run(home, args, cwd = home) {
-  const r = spawnSync(process.execPath, [KAIZEN, ...args], { cwd, env: { ...process.env, HOME: home }, encoding: 'utf8' })
+function run(home, args, cwd = home, configDir) {
+  const env = { ...process.env, HOME: home }
+  delete env.CLAUDE_CONFIG_DIR
+  if (configDir !== undefined) env.CLAUDE_CONFIG_DIR = configDir
+  const r = spawnSync(process.execPath, [KAIZEN, ...args], { cwd, env, encoding: 'utf8' })
   return { code: r.status, out: r.stdout, err: r.stderr }
 }
 
@@ -230,4 +234,22 @@ test('16. no argument prints the usage', () => {
   const r = run(home, [])
   assert.equal(r.code, 1)
   assert.ok(r.err.startsWith('usage: node kaizen.mjs'), r.err)
+})
+
+test('17. CLAUDE_CONFIG_DIR is the Claude root: an empty one finds nothing, one holding the projects dir finds the session (#617)', () => {
+  const { home, cwd, t } = cliWorld()
+  const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'kaizen-cfg-'))
+  dirs.push(empty)
+  const none = run(home, ['--latest'], cwd, empty)
+  assert.equal(none.code, 1)
+  assert.equal(none.err.trim(), `no transcript found for cwd ${cwd}`)
+  // The same transcripts, moved under a custom root with HOME pointing nowhere useful: found through the variable alone.
+  const custom = fs.mkdtempSync(path.join(os.tmpdir(), 'kaizen-cfg-'))
+  dirs.push(custom)
+  fs.renameSync(path.join(home, '.claude', 'projects'), path.join(custom, 'projects'))
+  const found = run(home, ['--latest'], cwd, custom)
+  assert.equal(found.code, 0, found.err)
+  assert.equal(JSON.parse(found.out).id, t.id)
+  const blank = run(home, ['--latest'], cwd, '   ')
+  assert.equal(blank.code, 1, 'a whitespace-only value counts as unset, so $HOME/.claude (now empty) is read')
 })

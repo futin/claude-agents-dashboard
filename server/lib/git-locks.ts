@@ -1,6 +1,6 @@
 /**
  * One lock per git common dir, held while a quick pull or push runs (quick pull/push spec §Shared preconditions). Linked worktrees share refs, so the lock is
- * keyed the way fetch-all groups repos, and a different repo may run in parallel. Fetch-all waits for every held lock instead of racing one, so this module
+ * keyed by `repoIdentity().commonDir` (`git-identity.ts`, realpathed) — the same key fetch-all groups repos by — and a different repo may run in parallel. Fetch-all waits for every held lock instead of racing one, so this module
  * is the leaf both `git-fetch.ts` and `git-quick.ts` import, and it imports neither.
  */
 

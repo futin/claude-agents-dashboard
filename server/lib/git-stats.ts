@@ -12,6 +12,7 @@ import path from 'node:path';
 import type { GitBranch, GitStatsResponse, PinRow, RepoGitStats } from '../../shared/types.js';
 import type { Config } from './config.js';
 import { getFetchClock, lastFetchFor } from './git-fetch.js';
+import { hasOrigin, repoIdentity } from './git-identity.js';
 import { listPinRows, pinListOptions } from './management.js';
 import { getPinnedProjects } from './settings.js';
 
@@ -319,11 +320,10 @@ async function readGitFacts(base: { dirName: string; name: string; path: string 
     return r.stdout;
   };
 
-  // `--path-format` applies to the options after it; `--show-toplevel` is absolute anyway.
-  const where = await git(cwd, ['rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir']);
-  if (where.code !== 0) return { ...base, state: 'not-git' };
-  const [toplevel, commonDir] = where.stdout.split('\n');
-  if (!toplevel || !commonDir) throw new GitCallError('git rev-parse printed no toplevel');
+  const where = await repoIdentity(cwd, git);
+  if (!where.ok && where.reason === 'not-git') return { ...base, state: 'not-git' };
+  if (!where.ok) throw new GitCallError('git rev-parse printed no toplevel');
+  const { toplevel, commonDir } = where;
 
   // Every later call runs from the toplevel: the pin may be a subdirectory, and `status` paths are toplevel-relative either way.
   let branch: string | null = null;
@@ -337,10 +337,11 @@ async function readGitFacts(base: { dirName: string; name: string; path: string 
   const uncommitted = countStatusEntries(await expect0(toplevel, ['status', '--porcelain=v1', '-z', '--untracked-files=normal']));
 
   const locals = parseLocalRefs(await expect0(toplevel, ['for-each-ref', `--format=${LOCAL_REF_FORMAT}`, 'refs/heads']));
-  const hasOrigin = (await expect0(toplevel, ['remote'])).split('\n').includes('origin');
+  const origin = await hasOrigin(toplevel, git);
+  if (origin === null) throw new GitCallError('git remote exited non-zero');
   // Read from local config, no network. Not `expect0`: an unreadable URL costs the Open PR link, not the whole repo.
   let originUrl: string | null = null;
-  if (hasOrigin) {
+  if (origin) {
     const got = await git(toplevel, ['remote', 'get-url', 'origin']);
     if (got.code === 0 && got.stdout.trim() !== '') originUrl = stripUserinfo(got.stdout.trim());
   }
@@ -371,7 +372,7 @@ async function readGitFacts(base: { dirName: string; name: string; path: string 
   let mergedCount = 0;
   let currentVsUpstream: RepoGitStatsOk['currentVsUpstream'] = null;
   try {
-    if (trunk !== null && hasOrigin && localTrunk && originTrunk) {
+    if (trunk !== null && origin && localTrunk && originTrunk) {
       const { ahead, behind } = await counts(`refs/heads/${trunk}`, localTrunk.sha, originTrunk);
       trunkVsOrigin = { ahead, behind };
     }
@@ -431,7 +432,7 @@ async function readGitFacts(base: { dirName: string; name: string; path: string 
     onTrunk: branch !== null && branch === trunk,
     uncommitted,
     trunk,
-    hasOrigin,
+    hasOrigin: origin,
     originUrl,
     trunkVsOrigin,
     trunkRefs: trunk === null ? null : { local: localTrunk !== undefined, origin: originTrunk !== null },

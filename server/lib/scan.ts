@@ -4,7 +4,6 @@
  */
 
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { execFile, execFileSync } from 'node:child_process';
 
@@ -16,7 +15,7 @@ import { refreshCwd } from './token-refresh.js';
 import { DASHBOARD_ENTRYPOINT, HEADLESS_ENTRYPOINT } from './entrypoint.js';
 import { readSessionTasks } from './tasks.js';
 import { repoNameFor } from './worktree-repo.js';
-import { defaultClaudeRoots, isClaudeOwned } from './paths.js';
+import { claudeHome, defaultClaudeRoots, isClaudeOwned, normCwd } from './paths.js';
 import { readSessionAnalyticsLog, lessonForSession } from './sessionAnalyticsLog.js';
 import type { SessionAnalyticsLesson } from './sessionAnalyticsLog.js';
 import type { Config } from './config.js';
@@ -115,7 +114,7 @@ interface ScanOptions {
 
 /** Default transcripts root. */
 export function projectsRoot(homeDir?: string): string {
-  return path.join(homeDir || os.homedir(), '.claude', 'projects');
+  return path.join(claudeHome(homeDir), 'projects');
 }
 
 /**
@@ -400,11 +399,6 @@ export function subagentRunning(parentFile: string, sessionId: string, nowMs: nu
  */
 export function countClaudeProcs(psOut: string | null): number | null {
   return psOut === null ? null : parsePsClaudePids(psOut).length;
-}
-
-/** Strip a trailing slash so cwd strings compare consistently. */
-function normCwd(p: string): string {
-  return p.length > 1 && p.endsWith('/') ? p.slice(0, -1) : p;
 }
 
 /**

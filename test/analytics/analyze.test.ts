@@ -619,6 +619,41 @@ export function run(): number {
     assert.deepStrictEqual(k.notes, a.notes);
   })) p++; else f++;
 
+  // #617: kaizen's text helpers are now generated from transcript-text.ts, and its fold stays a hand port. The other parity cases pin byTool, perTurn,
+  // subagents, compactions and contextLifetime; this one pins the rest of the report — totals, models, timing, serverTools and every errorSignals input
+  // (an orphan error result, a retry after an error, typed vs harness-written vs reminder-wrapped user text).
+  if (test('plugin kaizen.mjs reports the same totals, models, timing, serverTools and errorSignals as analyzeSession', () => {
+    const turnA = { input_tokens: 10, output_tokens: 5, cache_creation_input_tokens: 100, cache_read_input_tokens: 1000 };
+    const file = fixture([
+      { ...humanRec('please list the files', '2026-07-01T10:00:00Z'), cwd: '/repo/x' },
+      usageRec({ ...turnA, server_tool_use: { web_search_requests: 2, web_fetch_requests: 1 } }, '2026-07-01T10:00:01Z',
+        { id: 'msg_a', model: 'claude-opus-4-8', content: [tu('b1', 'Bash')] }),
+      // A second record of the same turn: its usage copy must not count twice, its server_tool_use neither.
+      usageRec({ ...turnA, server_tool_use: { web_search_requests: 2 } }, '2026-07-01T10:00:02Z',
+        { id: 'msg_a', model: 'claude-opus-4-8', content: [think()] }),
+      resultRec('b1', '2026-07-01T10:00:03Z', { isError: true, content: 'boom' }),
+      usageRec({ input_tokens: 20, output_tokens: 7 }, '2026-07-01T10:00:04Z', { id: 'msg_b', model: 'claude-sonnet-4-6', content: [tu('b2', 'Bash')] }),
+      resultRec('b2', '2026-07-01T10:00:05Z'),
+      resultRec('orphan', '2026-07-01T10:00:06Z', { isError: true }),
+      humanRec('no, that is wrong — revert it', '2026-07-01T10:00:07Z'),
+      { ...humanRec('actually the skill body says no', '2026-07-01T10:00:08Z'), isMeta: true },
+      humanRec('<system-reminder>do not revert</system-reminder>keep going', '2026-07-01T10:00:09Z'),
+      humanRec('<command-name>/undo</command-name>', '2026-07-01T10:00:10Z'),
+      humanRec('<task-notification>wrong exit</task-notification>', '2026-07-01T10:00:11Z')
+    ]);
+    const kaizen = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../../plugin/skills/kaizen/kaizen.mjs');
+    const r = spawnSync(process.execPath, [kaizen, file], { encoding: 'utf8' });
+    assert.strictEqual(r.status, 0, r.stderr);
+    const k = JSON.parse(r.stdout);
+    const a = analyzeSession(file)!;
+    assert.deepStrictEqual(a.errorSignals, { toolErrors: 2, retries: 1, userCorrections: 1 });
+    assert.deepStrictEqual(a.serverTools, { webSearch: 2, webFetch: 1 });
+    assert.strictEqual(a.totals.combined, 1142);
+    for (const key of ['cwd', 'models', 'startedAt', 'endedAt', 'durationMs', 'totals', 'serverTools', 'errorSignals'] as const) {
+      assert.deepStrictEqual(k[key], a[key], key);
+    }
+  })) p++; else f++;
+
   // --- never-compacted inference (task-27) --------------------------------
   // A turn's combined is its whole context, so it only grows between compactions. One record per turn at
   // each size models that growth; the threshold is 250k and a compaction is a fall below half the running peak.
