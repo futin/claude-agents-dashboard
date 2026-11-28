@@ -12,6 +12,7 @@ import {
   fitDeviation, fitRates, fitSplits, joinIntervals, joinWeeklyIntervals, ledgerBreakMs,
   poolRate, rateFor, separationContext
 } from './usage-rate.js';
+import type { ErrorBand, Interval } from './usage-rate.js';
 import { detectBoost, emptyBoost } from './usage-boost.js';
 import { HOURS_PER_WEEK, confidenceOf, walkForward } from './usage-forecast.js';
 import type {
@@ -203,11 +204,15 @@ export function shapeUsageRates(opts: {
    * A parameter rather than a read, so this stays pure.
    */
   ledgerStartMs: number | null;
+  /** The 5-hour intervals already joined from `samples` and `ledger`, when the caller needed them first (`serveUsageRates`); else joined here. */
+  intervals?: Interval[];
+  /** The neighbours' error bands, when the caller awaited them ({@link separationBands}); else the sync memo's. */
+  bands?: ReadonlyMap<string, ErrorBand>;
 }): UsageRatesResponse {
   const { recording, samples, ledger, nowMs, ledgerStartMs: startMs } = opts;
   if (!recording) return emptyRates(nowMs, false);
 
-  const intervals = joinIntervals(samples, ledger, startMs);
+  const intervals = opts.intervals ?? joinIntervals(samples, ledger, startMs);
   const models = new Set<string>();
   for (const interval of intervals) {
     if (typeof interval.kind === 'object') models.add(interval.kind.model);
@@ -235,7 +240,7 @@ export function shapeUsageRates(opts: {
   for (const model of weeklyFitted.keys()) models.add(model);
 
   // One subtraction basis for every row and every day cell, the 3-day fit reused.
-  const ctx = separationContext(intervals, nowMs, fitted);
+  const ctx = separationContext(intervals, nowMs, fitted, opts.bands);
 
   const rows: ModelRateRow[] = [...models]
     .map((model) => {

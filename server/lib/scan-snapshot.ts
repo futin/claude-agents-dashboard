@@ -4,7 +4,7 @@
  * not in the router: a lib module importing `api.ts` would close a cycle through every route the router pulls in.
  */
 
-import { archivedSessionIds, desktopLiveSessionIds } from './archived.js';
+import { archivedSessionIds, desktopLiveSessionIds, desktopStoreReady } from './archived.js';
 import type { Config } from './config.js';
 import { handOverFailedIds } from './handover.js';
 import { messageSessionIds } from './messages.js';
@@ -80,6 +80,10 @@ export function sharedProcProbe(config: Config): Promise<ProcProbe | null> {
 
 /** One scan of the session rows with every RAM-store injection applied — what `/api/sessions` serves before launches and usage are attached. */
 export async function scanSnapshot(config: Config, projects?: ReadonlySet<string> | null): Promise<SessionsResponse> {
+  // A desktop-store warm still running (the first poll after a restart) is awaited, not raced: reading the store now would classify every record the
+  // warm has not reached synchronously, holding the loop for seconds. The poll answers later instead of guessing the desktop-owned set. First, so the
+  // probe and listing below are taken after the wait, not seconds before it.
+  await desktopStoreReady();
   const proc = await sharedProcProbe(config);
   const root = projectsRoot();
   // One listing shared by the sweep and the scan: the held listing every request path reads (`transcript-listing.ts`), walked afresh once it is over

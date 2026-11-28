@@ -499,6 +499,9 @@ Two properties make it affordable and safe:
   cannot reach the caller. One shared pass (`classifyRecord`) fills both the archive and the live verdict per record, from at most one prefix read
   and one parse, and the server warms that cache at startup (`warmDesktopStore`, yielding between records) so the first poll after a restart does
   not classify the whole store on the request path — measured 2026-11-25 at 1,646 records, 227 MB, a cold pass of both readers cost ~5.6 s.
+  `scanSnapshot` awaits a warm still in flight (`desktopStoreReady`) before it reads the store, so a poll that lands during the warm answers late
+  instead of sweeping the rest of the store inline; a second `warmDesktopStore` call while one runs shares it, and one after it settles starts a new pass.
+  The two synchronous readers in `api.ts` (the resume refusal and the single-row read) are not gated: they run on a click, not on the poll.
 - **Fail open.** Missing store (every non-macOS host), unreadable file, malformed JSON,
   absent flag → empty set, nothing hidden. Wrongly hiding a live session is the harmful
   direction. A transcript with **no** app record — a terminal `claude` run, a dashboard

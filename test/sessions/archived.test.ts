@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { archivedSessionIds, appSessionsRoot, desktopLiveSessionIds, resetArchivedCache, warmDesktopStore } from '../../server/lib/archived.js';
+import { archivedSessionIds, appSessionsRoot, desktopLiveSessionIds, resetArchivedCache, warmDesktopStore, desktopStoreReady } from '../../server/lib/archived.js';
 import * as scan from '../../server/lib/scan.js';
 import * as mgmt from '../../server/lib/management.js';
 import { listReports } from '../../server/lib/analytics.js';
@@ -402,6 +402,56 @@ export async function run(): Promise<number> {
     writeRecord(root, { local: 'u1', cliSessionId: 'w', isArchived: true, mtimeMs: NOW });
     assert.deepEqual([...archivedSessionIds({ root })], ['w']);
     assert.deepEqual([...desktopLiveSessionIds({ root })], []);
+  });
+
+  /* ----------------------------------------------- in-flight warm (#619) */
+
+  await at('desktopStoreReady resolves at once when no warm runs', async () => {
+    resetArchivedCache();
+    let ran = false;
+    setImmediate(() => { ran = true; });
+    await desktopStoreReady();
+    assert.equal(ran, false, 'an already-resolved promise settles before any setImmediate');
+  });
+
+  await at('two warmDesktopStore calls while one runs return the same promise', async () => {
+    resetArchivedCache();
+    const root = makeStore([
+      { local: 'u1', cliSessionId: 'a', isArchived: false },
+      { local: 'u2', cliSessionId: 'b', isArchived: true },
+      { local: 'u3', cliSessionId: 'c', isArchived: false }
+    ]);
+    const a = warmDesktopStore({ root });
+    const b = warmDesktopStore({ root });
+    assert.strictEqual(a, b);
+    await a;
+  });
+
+  await at('desktopStoreReady resolves only after the running warm', async () => {
+    resetArchivedCache();
+    const root = makeStore([
+      { local: 'u1', cliSessionId: 'a', isArchived: false, mtimeMs: NOW },
+      { local: 'u2', cliSessionId: 'b', isArchived: true, mtimeMs: NOW }
+    ]);
+    void warmDesktopStore({ root });
+    await desktopStoreReady();
+    // Same-mtime swap: only a finished warm's verdicts survive it (a sweep would read the swapped flags).
+    writeRecord(root, { local: 'u1', cliSessionId: 'a', isArchived: true, mtimeMs: NOW });
+    writeRecord(root, { local: 'u2', cliSessionId: 'b', isArchived: false, mtimeMs: NOW });
+    assert.deepEqual([...archivedSessionIds({ root })], ['b']);
+    assert.deepEqual([...desktopLiveSessionIds({ root })], ['a']);
+  });
+
+  await at('a warm after the previous one settled starts a new pass', async () => {
+    resetArchivedCache();
+    const root = makeStore([{ local: 'u1', cliSessionId: 'n', isArchived: false, mtimeMs: NOW - 60_000 }]);
+    const first = warmDesktopStore({ root });
+    await first;
+    writeRecord(root, { local: 'u1', cliSessionId: 'n', isArchived: true, mtimeMs: NOW });
+    const p = warmDesktopStore({ root });
+    assert.notStrictEqual(p, first);
+    await p;
+    assert.deepEqual([...archivedSessionIds({ root })], ['n']);
   });
 
   t('desktopLiveSessionIds: a store root other than the one asked for does not leak in', () => {

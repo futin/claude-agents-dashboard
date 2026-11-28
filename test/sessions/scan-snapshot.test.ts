@@ -4,8 +4,11 @@
  */
 
 import assert from 'node:assert';
+import fs from 'node:fs';
+import path from 'node:path';
 
 import { testAsync, userRecord, withServer } from '../api-harness.js';
+import { appSessionsRoot, resetArchivedCache, warmDesktopStore } from '../../server/lib/archived.js';
 import { POLL_LISTING_MAX_AGE_MS, resetProcProbeCache, scanSnapshot } from '../../server/lib/scan-snapshot.js';
 import { resetListingCache } from '../../server/lib/transcript-listing.js';
 import { setProbeExec, type ProbeExec } from '../../server/lib/scan.js';
@@ -149,6 +152,23 @@ export async function run(): Promise<number> {
         await new Promise(res => setTimeout(res, 20));
         assert.deepStrictEqual(escaped, []);
       } finally { setProbeExec(null); resetProcProbeCache(); process.off('unhandledRejection', onRejection); }
+    });
+  }));
+
+  check(await testAsync('scanSnapshot resolves only after an in-flight desktop warm', async () => {
+    await withServer(ENV, async h => {
+      h.plant('warm-1');
+      // A store under the harness HOME, big enough that the warm spans many loop turns (it yields once per record).
+      const dir = path.join(appSessionsRoot(h.home), 'install-1', 'account-1');
+      fs.mkdirSync(dir, { recursive: true });
+      for (let i = 0; i < 40; i++) {
+        fs.writeFileSync(path.join(dir, `local_w${i}.json`), JSON.stringify({ sessionId: `local_w${i}`, cliSessionId: `w${i}`, isArchived: i % 2 === 0 }));
+      }
+      resetArchivedCache();
+      let warmDone = false;
+      void warmDesktopStore().then(() => { warmDone = true; });
+      await scanSnapshot(h.cfg);
+      assert.equal(warmDone, true, 'the poll answered before the warm finished');
     });
   }));
 

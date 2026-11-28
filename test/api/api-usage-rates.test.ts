@@ -15,11 +15,12 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { emptyRates, shapeUsageRates } from '../../server/lib/usage-shape.js';
-import { getSettings, SETTINGS_FILE } from '../../server/lib/settings.js';
+import { getSettings, resetSettings, SETTINGS_FILE } from '../../server/lib/settings.js';
 import { readRecentSamples } from '../../server/lib/usage-history.js';
 import { LEDGER_FILE, ledgerStartMs, readLedgerSince } from '../../server/lib/usage-ledger.js';
 import { BASELINE_MS, fitDeviation, resetSeparationMemo } from '../../server/lib/usage-rate.js';
 import { testAsync, withServer } from '../api-harness.js';
+import type { Harness } from '../api-harness.js';
 
 function test(name: string, fn: () => void): boolean {
   // The bands are memoized per clock hour and model set, and fixtures here share both; each case starts cold.
@@ -304,6 +305,58 @@ function boostFixtureDir(): string {
   fs.writeFileSync(path.join(dir, '.usage-history.jsonl'), samples.join('\n') + '\n', 'utf8');
   fs.writeFileSync(path.join(dir, LEDGER_FILE), ledger.join('\n') + '\n', 'utf8');
   return dir;
+}
+
+/**
+ * `days` UTC days of `perDay` one-minute intervals each, ending yesterday — so inside the baseline horizon of a request made now — with two models on the
+ * `fittedOnlyFixtureDir` coefficients (a tenth of their token sizes, so a day's block stays under 100%). One window block per day, from 01:00 UTC. Big
+ * enough at the defaults that the 200-resample bootstrap is the request's longest stretch by far: the loop-gap case below needs that.
+ */
+function liveFixtureDir(days = 6, perDay = 240): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rates-live-'));
+  const samples: string[] = [];
+  const ledger: string[] = [];
+  const mtok = (m: number) => ({ in: m * 100_000, out: 0, cc: 0, cr: 0 });
+  const today = Math.floor(Date.now() / DAY) * DAY;
+  let i = 0;
+  for (let k = days; k >= 1; k--) {
+    const base = today - k * DAY + 60 * MIN;
+    const resetsAt = new Date(base + 5 * 60 * MIN).toISOString();
+    let utilization = 1;
+    samples.push(JSON.stringify({ t: base, utilization, resetsAt }));
+    for (let j = 1; j <= perDay; j++) {
+      const driver = 1 + (i % 5) * 0.5;
+      const sub = i % 2 === 1 ? 0.8 + (i % 7) * 0.15 : 0;
+      utilization += (DRIVER_PCT_PER_MTOK * driver + SUBAGENT_PCT_PER_MTOK * sub) / 10;
+      samples.push(JSON.stringify({ t: base + j * MIN, utilization, resetsAt }));
+      const tok: Record<string, ReturnType<typeof mtok>> = { 'opus-5': mtok(driver) };
+      if (sub > 0) tok['haiku-4-5'] = mtok(sub);
+      ledger.push(JSON.stringify({ t: base + j * MIN, prevT: base + (j - 1) * MIN, tok }));
+      i++;
+    }
+  }
+  fs.writeFileSync(path.join(dir, '.usage-history.jsonl'), samples.join('\n') + '\n', 'utf8');
+  fs.writeFileSync(path.join(dir, LEDGER_FILE), ledger.join('\n') + '\n', 'utf8');
+  fs.writeFileSync(path.join(dir, SETTINGS_FILE), JSON.stringify({ recordUsageHistory: true }), 'utf8');
+  return dir;
+}
+
+/** A harness server whose state dir — settings, history and ledger — is `dir`, so the route reads the fixture with recording on. */
+async function withStateDir(dir: string, fn: (h: Harness) => Promise<void>): Promise<void> {
+  const prev = process.env.DASHBOARD_STATE_DIR;
+  process.env.DASHBOARD_STATE_DIR = dir;
+  resetSettings();
+  try {
+    await withServer(ENV, fn);
+  } finally {
+    if (prev === undefined) delete process.env.DASHBOARD_STATE_DIR; else process.env.DASHBOARD_STATE_DIR = prev;
+    resetSettings();
+  }
+}
+
+/** Every key but the clock-stamped ones, so two bodies built a few ms apart compare. */
+function sansClock(body: unknown): unknown {
+  return JSON.parse(JSON.stringify(body, (k, v) => (k === 'generatedAt' ? undefined : v)));
 }
 
 /** `shapeUsageRates` over a fixture directory, read through the real file readers. */
@@ -834,6 +887,52 @@ export async function run(): Promise<number> {
     await withServer(ENV, async h => {
       const reply = await h.req('/api/usage/rates');
       assert.equal(reply.json?.recording, false, 'the harness home has no settings file, so recording is the default');
+    });
+  }));
+
+  /* ---------------------------------------------- the sliced bootstrap on the route (#619) */
+
+  check(await testAsync('GET /api/usage/rates matches shapeUsageRates on the same files', async () => {
+    const dir = liveFixtureDir(4, 30);
+    await withStateDir(dir, async h => {
+      resetSeparationMemo();
+      const reply = await h.req('/api/usage/rates');
+      assert.equal(reply.status, 200);
+      const direct = bodyFor(dir, Date.now());
+      assert.ok((direct.models as unknown[]).length > 0, 'the fixture must price something, or this compares two empty bodies');
+      assert.deepStrictEqual(sansClock(reply.json), sansClock(direct));
+    });
+  }));
+
+  check(await testAsync('two concurrent GET /api/usage/rates answer equal bodies', async () => {
+    const dir = liveFixtureDir(4, 30);
+    await withStateDir(dir, async h => {
+      resetSeparationMemo();
+      const [a, b] = await Promise.all([h.req('/api/usage/rates'), h.req('/api/usage/rates')]);
+      assert.equal(a.status, 200);
+      assert.equal(b.status, 200);
+      assert.deepStrictEqual(sansClock(a.json), sansClock(b.json));
+    });
+  }));
+
+  check(await testAsync('the loop stays free during a cold bootstrap', async () => {
+    const dir = liveFixtureDir();
+    await withStateDir(dir, async h => {
+      resetSeparationMemo();
+      let last = performance.now();
+      let worst = 0;
+      const ticker = setInterval(() => {
+        const t = performance.now();
+        worst = Math.max(worst, t - last);
+        last = t;
+      }, 5);
+      try {
+        const reply = await h.req('/api/usage/rates');
+        assert.equal(reply.status, 200);
+      } finally {
+        clearInterval(ticker);
+      }
+      assert.ok(worst < 100, `the longest gap between 5 ms ticks was ${worst.toFixed(0)} ms`);
     });
   }));
 

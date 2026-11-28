@@ -53,7 +53,8 @@ export function appSessionsRoot(homeDir?: string): string {
  * poll that asks both readers opens each record at most once. Keyed on mtime because a full parse of the store is not affordable against a 3 s poll —
  * measured 2026-09-01 on a 669-record store, stat-sweeping all of them costs 3 ms while parsing all of them costs 4.0 s; the store has since grown to
  * 1,646 records, 227 MB (2026-11-25), and a cold pass of both readers cost ~5.6 s. Archiving rewrites the record, so its mtime moves and the next sweep
- * re-reads it. `warmDesktopStore` fills it at startup so that cold pass is not paid on the first poll.
+ * re-reads it. `warmDesktopStore` fills it at startup, yielding between records, and the sessions poll awaits that warm (`desktopStoreReady`) instead of
+ * paying the cold pass inline.
  */
 const cache = new Map<string, Verdicts>();
 
@@ -69,6 +70,7 @@ const PREFIX_BYTES = 8192;
 /** Reset the verdict cache (tests). */
 export function resetArchivedCache(): void {
   cache.clear();
+  inFlight = null;
 }
 
 /** Every `local_*.json` under `<root>/<install>/<account>/`, with its mtime. */
@@ -218,13 +220,33 @@ export function desktopLiveSessionIds(options: ArchivedOptions = {}): ReadonlySe
   return project(root, 'liveId');
 }
 
+/** The warm now running, held so a second call and {@link desktopStoreReady} share it; cleared when it settles. */
+let inFlight: Promise<void> | null = null;
+
 /**
  * Classify every record the cache lacks or holds at an older mtime, yielding to the event loop between records, so the first poll after a restart
  * finds the cache warm instead of classifying the whole store synchronously on the request path. Writes the same verdict a sweep would for the same
  * mtime, so a poll that lands mid-warm is still correct. Never deletes an entry (that stays the sweep's job) and never rejects: an absent root (every
  * non-macOS host) resolves at once.
+ *
+ * While one warm runs, every further call returns that same promise; once it settles, the next call starts a new pass, so a record changed later is
+ * re-read by a later warm.
  */
-export async function warmDesktopStore(options: ArchivedOptions = {}): Promise<void> {
+export function warmDesktopStore(options: ArchivedOptions = {}): Promise<void> {
+  if (inFlight) return inFlight;
+  const run = classifyStore(options).finally(() => {
+    if (inFlight === run) inFlight = null;
+  });
+  inFlight = run;
+  return run;
+}
+
+/** The running warm's promise, else an already-resolved one. Never rejects: the sessions poll awaits it before reading the store. */
+export function desktopStoreReady(): Promise<void> {
+  return inFlight || Promise.resolve();
+}
+
+async function classifyStore(options: ArchivedOptions): Promise<void> {
   try {
     const root = options.root || appSessionsRoot(options.homeDir);
     for (const rec of listRecords(root)) {

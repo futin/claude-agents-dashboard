@@ -56,6 +56,7 @@ import { startRoutines, stopRoutines } from './lib/routine-boot.js';
 import { createDashboardHub } from './lib/hub-widgets.js';
 import { startGitFetchTimer } from './lib/git-fetch.js';
 import { warmDesktopStore } from './lib/archived.js';
+import { warmProjectCwds } from './lib/management.js';
 import { crossSiteWrite, hostAllowed } from './lib/request-guard.js';
 import { armUsageAlerts } from './lib/usage-alerts.js';
 import { startUsageRecording } from './lib/usage-history.js';
@@ -563,6 +564,8 @@ if (import.meta.url === `file://${process.argv[1]}`) {
 
     // Off the request path: without it the first /api/sessions poll after a restart classifies the whole desktop store synchronously (#559).
     void warmDesktopStore().catch(() => {});
+    // Same, for the cwd cache: without it the first /api/pins or /api/git-stats after a restart parses every project dir's newest transcript inline (#619).
+    void warmProjectCwds().catch(() => {});
   });
 
   // `claimOwner` releases on `exit`, which a signal skips; and the reconcile watchers must stop before the process does.

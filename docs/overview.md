@@ -212,7 +212,7 @@ server/
                   stay pure. Fails open (no store → nothing hidden). Its second verdict,
                   `desktopLiveSessionIds`, names the sessions the app holds open
                   (`Session.desktopOwned`) and fails the other way; both come from one
-                  mtime-keyed pass, warmed at startup (`warmDesktopStore`)
+                  mtime-keyed pass, warmed at startup (`warmDesktopStore`) and awaited by the poll
   lib/agents.ts   whole-file subagent parser → AgentJob[]
   lib/agents-cache.ts  incremental byte-offset cache over agents.ts; the same pass folds the main transcript's spend tally (`readSessionFold`, sync for scan.ts;
                   `readSessionFoldAsync` for the drawer routes: sliced, yielding between slices, single-flight per entry)
@@ -252,7 +252,7 @@ server/
                   off-peak vs same-day peak, weekend vs pooled weekday peak (pure)
   lib/token-refresh.ts  makes the CLI renew an expired OAuth token (auth status,
                   then one haiku turn) so the bars self-heal
-  lib/management.ts   config scanner + servable-path security set
+  lib/management.ts   config scanner + servable-path security set; its transcript-cwd cache is warmed at startup (`warmProjectCwds`)
   lib/paths.ts        `~/.claude`, `~/.claude.json` and the Claude-owned roots never offered for pinning — a Node-only leaf, so no lib module
                   reaches them through management.ts and closes an import cycle (`test/guards/import-cycles.test.ts`); also `stateDir`, where the
                   dashboard's own state files go (`DASHBOARD_STATE_DIR` when set, else the caller's fallback)

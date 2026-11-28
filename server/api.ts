@@ -15,7 +15,7 @@ import { launchRowIds, liveSessionIds, projectsRoot, sessionFromRef, sessionSurf
 import { scanSnapshot, sharedProcProbe } from './lib/scan-snapshot.js';
 import { resolveTranscript, sharedListing } from './lib/transcript-listing.js';
 import { readSessionAnalyticsLog } from './lib/sessionAnalyticsLog.js';
-import { desktopLiveSessionIds } from './lib/archived.js';
+import { desktopLiveSessionIds, desktopStoreReady } from './lib/archived.js';
 import { lastSessionEffort, readTranscript } from './lib/transcript.js';
 import { buildSessionDetail } from './lib/session-detail.js';
 import { readSessionRegistry } from './lib/session-registry.js';
@@ -26,11 +26,11 @@ import { readAccountProfile } from './lib/account.js';
 import { profileSnapshot, RATES_HISTORY_BYTES, readRecentSamples, readSamplesSince } from './lib/usage-history.js';
 import { buildUsageHistory } from './lib/usage-history-series.js';
 import { ledgerStartMs, readLedgerSince } from './lib/usage-ledger.js';
-import { BASELINE_MS } from './lib/usage-rate.js';
+import { BASELINE_MS, joinIntervals, separationBands } from './lib/usage-rate.js';
 import { localOffsetMinutes } from './lib/usage-forecast.js';
 import { blankUsageProfile, emptyRates, shapeUsageProfile, shapeUsageRates } from './lib/usage-shape.js';
 import {
-  listOlderProjects, listPinRows, listRecentProjects, pinListOptions, readGlobalScope, readProjectScope, readServableFile, resolveProject, servablePathsFor
+  listOlderProjects, listPinRows, listRecentProjects, pinListOptions, projectCwdsReady, readGlobalScope, readProjectScope, readServableFile, resolveProject, servablePathsFor
 } from './lib/management.js';
 import type { ProjectsOptions } from './lib/management.js';
 import { claudeHome } from './lib/paths.js';
@@ -710,18 +710,19 @@ export async function serveReleases(res: ServerResponse): Promise<void> {
  * `dir` is injectable so a test can point all three readers at a fixture;
  * production omits it and they all resolve from the repo root.
  */
-export function serveUsageRates(res: ServerResponse, dir?: string): void {
+export async function serveUsageRates(res: ServerResponse, dir?: string): Promise<void> {
   const now = Date.now();
   try {
     const recording = getSettings().recordUsageHistory;
     if (!recording) return sendJson(res, 200, emptyRates(now, false));
-    sendJson(res, 200, shapeUsageRates({
-      recording,
-      samples: readRecentSamples(dir, RATES_HISTORY_BYTES),
-      ledger: readLedgerSince(now - BASELINE_MS, dir),
-      ledgerStartMs: ledgerStartMs(dir),
-      nowMs: now
-    }));
+    const samples = readRecentSamples(dir, RATES_HISTORY_BYTES);
+    const ledger = readLedgerSince(now - BASELINE_MS, dir);
+    const startMs = ledgerStartMs(dir);
+    // Joined once, here, because the bands need the intervals before the shaping does. The bootstrap is awaited in slices (#619): a cold one is
+    // ~1.4 s of fits, which used to hold every other request behind it.
+    const intervals = joinIntervals(samples, ledger, startMs);
+    const bands = await separationBands(intervals, now);
+    sendJson(res, 200, shapeUsageRates({ recording, samples, ledger, ledgerStartMs: startMs, nowMs: now, intervals, bands }));
   } catch {
     sendJson(res, 200, emptyRates(now, false, true));
   }
@@ -1578,9 +1579,18 @@ function pinsPayload(config: Config): PinsResponse {
   };
 }
 
+/**
+ * The startup warms the pins read leans on: the cwd cache every pin list parses into, and the desktop store `pinListOptions` reads the archived ids
+ * from. Awaited, so a read during either warm answers late instead of doing the warm's whole pass inline. Never rejects.
+ */
+function pinWarmsReady(): Promise<unknown> {
+  return Promise.all([projectCwdsReady(), desktopStoreReady()]);
+}
+
 /** `GET /api/pins` — the stored pins plus the recent and older projects offered for pinning (#161). */
-export function servePinsRead(config: Config, res: ServerResponse): void {
+export async function servePinsRead(config: Config, res: ServerResponse): Promise<void> {
   try {
+    await pinWarmsReady();
     sendJson(res, 200, pinsPayload(config));
   } catch (e) {
     console.error('[dashboard] pins read failed:', (e as Error).message);
@@ -1596,6 +1606,7 @@ export function servePinsRead(config: Config, res: ServerResponse): void {
 export async function serveGitStats(config: Config, params: URLSearchParams, res: ServerResponse): Promise<void> {
   try {
     markGitWatched();
+    await pinWarmsReady();
     sendJson(res, 200, await (params.get('stale') === 'ok' ? readGitStatsOrLast(config) : readGitStats(config)));
   } catch (e) {
     console.error('[dashboard] git stats read failed:', (e as Error).message);

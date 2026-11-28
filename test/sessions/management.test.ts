@@ -1392,6 +1392,61 @@ export async function run(): Promise<number> {
     assert.strictEqual(a, b);
   }));
 
+  /* ------------------------------------------------ warmProjectCwds (#619) */
+
+  /** Three project dirs, two transcripts each, every transcript carrying a cwd; all inside a 24 h lookback at `NOW`. */
+  const warmFixture = () => {
+    const NOW = Date.parse('2026-11-28T12:00:00Z');
+    const HOUR = 3600_000;
+    const projs = [makeProject(), makeProject(), makeProject()];
+    const specs = projs.flatMap((proj, i) => [
+      { dirName: `-w${i}`, id: `w${i}-old`, cwd: proj, mtimeMs: NOW - (i + 4) * HOUR },
+      { dirName: `-w${i}`, id: `w${i}-new`, cwd: proj, mtimeMs: NOW - (i + 1) * HOUR }
+    ]);
+    return { NOW, projs, specs, root: makeProjectsRoot(specs) };
+  };
+
+  tally(await test('warmProjectCwds fills the cwd cache for each dir\'s newest transcript', async () => {
+    mgmt.resetProjectCwdsCache();
+    const { NOW, projs, specs, root } = warmFixture();
+    await mgmt.warmProjectCwds({ root });
+    // Rewrite dir -w1's newest transcript to name another cwd of the same byte length, at the same mtime: only a cached parse still says projs[1].
+    const other = makeProject();
+    assert.strictEqual(other.length, projs[1].length);
+    const file = path.join(root, '-w1', 'w1-new.jsonl');
+    const before = fs.statSync(file);
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').split(projs[1]).join(other));
+    const spec = specs.find(s => s.id === 'w1-new')!;
+    fs.utimesSync(file, spec.mtimeMs / 1000, spec.mtimeMs / 1000);
+    assert.strictEqual(fs.statSync(file).size, before.size);
+    const paths = mgmt.listRecentProjects({ lookbackHours: 24 }, { root, now: NOW }).map(r => r.path);
+    assert.deepStrictEqual(paths, projs);
+  }));
+
+  tally(await test('warmProjectCwds yields to the event loop between dirs', async () => {
+    mgmt.resetProjectCwdsCache();
+    const { root } = warmFixture();
+    let ran = false;
+    setImmediate(() => { ran = true; });
+    await mgmt.warmProjectCwds({ root });
+    assert.ok(ran, 'a setImmediate scheduled before the warm ran before it resolved');
+  }));
+
+  tally(await test('two warmProjectCwds calls while one runs return the same promise', async () => {
+    mgmt.resetProjectCwdsCache();
+    const { root } = warmFixture();
+    const a = mgmt.warmProjectCwds({ root });
+    const b = mgmt.warmProjectCwds({ root });
+    assert.strictEqual(a, b);
+    await a;
+  }));
+
+  tally(await test('warmProjectCwds on an absent root resolves without throwing', async () => {
+    mgmt.resetProjectCwdsCache();
+    await mgmt.warmProjectCwds({ root: path.join(os.tmpdir(), 'cad-mroot-absent-' + Date.now()) });
+    await mgmt.projectCwdsReady();
+  }));
+
   console.log(`\nmanagement: ${p} passed, ${f} failed`);
   return f;
 }

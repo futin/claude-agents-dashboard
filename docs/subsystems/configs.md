@@ -71,6 +71,10 @@ control (the type is a column now, not a collapsible header) and the
   come from transcript cwds (same lookback as sessions, except pinned ones — below), deduped by cwd, newest-first.
   The two cwds are read once per transcript and kept in memory against its mtime and size (`transcriptCwds` in `management.ts`), so a list rebuild parses
   only the transcripts written since the last one; parsing all ~300 newest transcripts (2026-11-10) took 1.5–2.4s and stalled the server for every request.
+  The server fills that cache at startup (`warmProjectCwds`, yielding between dirs, every dir's newest transcript at any age), and `GET /api/pins` and
+  `GET /api/git-stats` await a warm still in flight (`projectCwdsReady`, plus the desktop-store warm) instead of parsing inline. Accepted gap: a dir whose
+  newest transcript is archived is warmed on that transcript, so the reader's next-newest costs one parse on the first request. The other pin-row readers
+  (the git-fetch timer, the CodeGraph and routine stores) are not gated.
   Each dir publishes the cwd **it is named for**: of the newest transcript's launch and
   newest cwds, the one whose `encodeProjectDir` spelling equals the dirName. A session that
   chdir'd into a worktree drifts away from the dir it is filed under *and* writes into the

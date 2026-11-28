@@ -19,6 +19,7 @@ import {
   SUB_BOOTSTRAP,
   SUB_ERR,
   bootstrapBands,
+  bootstrapBandsAsync,
   errorBand,
   explainRates,
   fitRates,
@@ -26,10 +27,17 @@ import {
   rateFor,
   resetSeparationMemo,
   separatedRate,
+  separationBands,
   separationContext
 } from '../../server/lib/usage-rate.js';
 import type { ErrorBand, Interval, RateFloors, SeparationContext } from '../../server/lib/usage-rate.js';
 import type { ModelRateSurface } from '../../shared/types.js';
+
+async function testAsync(name: string, fn: () => Promise<void>): Promise<boolean> {
+  resetSeparationMemo();
+  try { await fn(); console.log('  ✓ ' + name); return true; }
+  catch (e) { console.log('  ✗ ' + name); console.log('    ' + (e as Error).message); return false; }
+}
 
 function test(name: string, fn: () => void): boolean {
   // The bands are memoized per clock hour and model set; every fixture here shares NOW, so each case starts cold.
@@ -118,7 +126,7 @@ function separable(): Interval[] {
 const findRate = (intervals: Interval[], model: string) =>
   explainRates(intervals, FIT_FROM, NOW + MIN).find(d => d.model === model)!;
 
-export function run(): number {
+export async function run(): Promise<number> {
   console.log('\n=== usage-rate.ts (one-term joint fit) ===\n');
   let p = 0, f = 0;
 
@@ -541,6 +549,58 @@ export function run(): number {
     assert.ok(third.error.has('C'), 'and it has a band');
     const nextHour = separationContext(withC, NOW + 60 * MIN);
     assert.notStrictEqual(nextHour.error, third.error, 'a new UTC hour');
+  })) p++; else f++;
+
+  /* --------------------------------------------- the sliced bootstrap (#619) */
+
+  if (await testAsync('bootstrapBandsAsync equals bootstrapBands', async () => {
+    const ivs = fortnight(alternating);
+    assert.deepStrictEqual(await bootstrapBandsAsync(ivs, HORIZON_FROM, UNTIL), bootstrapBands(ivs, HORIZON_FROM, UNTIL));
+    const point = new Map([['A', 500_000], ['B', 500_000]]);
+    assert.deepStrictEqual(await bootstrapBandsAsync(ivs, HORIZON_FROM, UNTIL, point, 7), bootstrapBands(ivs, HORIZON_FROM, UNTIL, point, 7));
+  })) p++; else f++;
+
+  if (await testAsync('bootstrapBandsAsync on under 3 days resolves to an empty map', async () => {
+    const two = fortnight(alternating).filter(iv => iv.toT >= NOW - DAY - 7 * 60 * MIN);
+    assert.strictEqual((await bootstrapBandsAsync(two, HORIZON_FROM, UNTIL)).size, 0);
+  })) p++; else f++;
+
+  if (await testAsync('bootstrapBandsAsync yields between resamples', async () => {
+    let ran = false;
+    setImmediate(() => { ran = true; });
+    await bootstrapBandsAsync(fortnight(alternating), HORIZON_FROM, UNTIL, undefined, 3);
+    assert.ok(ran, 'a setImmediate scheduled before the call ran before it resolved');
+  })) p++; else f++;
+
+  if (await testAsync('separationBands shares an in-flight computation', async () => {
+    const ivs = fortnight(alternating);
+    const a = separationBands(ivs, NOW);
+    const b = separationBands(ivs, NOW);
+    assert.strictEqual(a, b);
+    assert.deepStrictEqual([...(await a).keys()].sort(), ['A', 'B']);
+  })) p++; else f++;
+
+  if (await testAsync('separationBands starts a new computation for a new key', async () => {
+    const ivs = fortnight(alternating);
+    const first = separationBands(ivs, NOW);
+    const nextHour = separationBands(ivs, NOW + 3_600_000);
+    assert.notStrictEqual(nextHour, first, 'a new UTC hour');
+    const withC = [...ivs];
+    for (let k = 0; k < 14; k++) {
+      for (let i = 0; i < 3; i++) withC.push(sv({ toT: NOW - k * DAY - 4 * 60 * MIN + i * MIN, w: { C: 200_000 * (1 + i) }, dUtil: 1 + i }));
+    }
+    const newModel = separationBands(withC, NOW);
+    assert.notStrictEqual(newModel, first, 'a model joined the horizon');
+    assert.ok((await newModel).has('C'), 'and the new computation bands it');
+    await Promise.all([first, nextHour]);
+  })) p++; else f++;
+
+  if (await testAsync('separationContext with an error map uses it and leaves the memo alone', async () => {
+    const ivs = fortnight(alternating);
+    const m = new Map([['A', { under: 0.5, over: 0.5 }]]);
+    assert.strictEqual(separationContext(ivs, NOW, undefined, m).error, m);
+    const horizon = new Map([...fitRates(ivs, NOW - BASELINE_MS, Number.POSITIVE_INFINITY)].map(([model, fit]) => [model, fit.weightedPerPct]));
+    assert.deepStrictEqual(separationContext(ivs, NOW).error, bootstrapBands(ivs, NOW - BASELINE_MS, Number.POSITIVE_INFINITY, horizon));
   })) p++; else f++;
 
   if (test('separated [5b]: a neighbour is repriced when its 3-day rate moves A > 10% — 13.3% at 40% of U, 2.5% at 10%', () => {
