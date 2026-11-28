@@ -15,13 +15,14 @@ import {
   CODEGRAPH_BUILDING_LINE, CODEGRAPH_CLI_MISSING, CODEGRAPH_FOLDER_GONE, CODEGRAPH_NEEDS_TOKEN, CODEGRAPH_NO_PINS, CODEGRAPH_NOT_INDEXED, CODEGRAPH_UP_TO_DATE,
   CODEGRAPH_KEY_REINDEX, CODEGRAPH_KEY_REINDEXING, CODEGRAPH_KEY_SYNC, CODEGRAPH_KEY_SYNCING,
   codegraphChip, codegraphFirstLoadText, codegraphPill, codegraphQuietLine, codegraphRunConflictText, codegraphRunFailedText, codegraphRunMissingText,
-  codegraphSteps, codegraphVerdict, compactCount, extractorCell, formatDbSize, reindexConfirmText,
+  codegraphSteps, codegraphVerdict, codegraphWhyLine, compactCount, extractorCell, formatDbSize, reindexConfirmText,
   CODEGRAPH_BAND_SUB, CODEGRAPH_BAND_TITLE, CODEGRAPH_EXTRACTOR_UNKNOWN, FACT_CHANGES_NONE, FACT_WATCHER_OFF, FACT_WATCHER_ON,
   ROW_REREAD, ROW_REREAD_SUB, ROW_SYNC_ALL, ROW_SYNC_ALL_NEEDS_TOKEN_SUB, ROW_SYNC_ALL_NONE_SUB, changesFact, codegraphKeyAria, fullCount, indexedAge,
   languagesFact, lastIndexedFact, rowSyncAllSub, watcherFact, watchersValue,
 } from '../../client/src/lib/codegraphText.js';
 import { CODEGRAPH_FAST_POLL_MS, hasLiveRun, runNote } from '../../client/src/lib/codegraphPoll.js';
 import { READ_ONLY_TEXT } from '../../client/src/lib/writeRefusal.js';
+import { shortenHome } from '../../client/src/lib/pins.js';
 import { GIT_NO_PINS } from '../../client/src/lib/gitStatsText.js';
 import {
   CODEGRAPH_LAYOUTS, DEFAULT_CODEGRAPH_LAYOUT, codegraphLayoutsFor, drawableCodegraphLayout, parseCodegraphLayout,
@@ -440,6 +441,27 @@ export function run(): number {
 
   if (test('OWNED_KEYS contains management.codegraphLayout, so Reset clears the choice', () => {
     assert.ok(OWNED_KEYS.includes('management.codegraphLayout'));
+  })) p++; else f++;
+
+  // ── codegraphWhyLine: the Inspector's one-line reading of a repo ─────────
+  const assess = (r: CodegraphRepo) => ({ repo: r, problems: codegraphProblems(r), level: levelOf(r), order: 0 });
+
+  if (test('codegraphWhyLine: an unindexed repo says its folder is gone, or that it has no index under its home-shortened path', () => {
+    assert.strictEqual(codegraphWhyLine(assess({ ...base('a'), state: 'missing' }), '/p'), CODEGRAPH_FOLDER_GONE);
+    assert.strictEqual(codegraphWhyLine(assess({ ...base('a'), state: 'none', path: null }), '/p'), CODEGRAPH_FOLDER_GONE);
+    assert.strictEqual(codegraphWhyLine(assess({ ...base('a'), state: 'none' }), '/p'), CODEGRAPH_NOT_INDEXED(shortenHome('/p/a', '/p')));
+  })) p++; else f++;
+
+  if (test('codegraphWhyLine: a repo with problems reads the first problem\'s verdict only', () => {
+    const r = okRepo('a', { reindexRecommended: true, indexState: 'partial' });
+    const a = assess(r);
+    assert.ok(a.problems.length > 1);
+    assert.strictEqual(codegraphWhyLine(a, '/p'), codegraphVerdict(a.problems[0], r));
+  })) p++; else f++;
+
+  if (test('codegraphWhyLine: no problems → the building line while building, else up to date', () => {
+    assert.strictEqual(codegraphWhyLine(assess({ ...base('a'), state: 'building', root: '/p/a' }), '/p'), CODEGRAPH_BUILDING_LINE);
+    assert.strictEqual(codegraphWhyLine(assess(okRepo('a')), '/p'), CODEGRAPH_UP_TO_DATE);
   })) p++; else f++;
 
   console.log(`\n  ${p} passed, ${f} failed`);
