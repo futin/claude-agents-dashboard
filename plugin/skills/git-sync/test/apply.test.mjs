@@ -411,6 +411,55 @@ test('T11.13 an M4 deletion is re-proved by the PR lookup; anything but merged-a
   assert.equal(localTip(w, 'sq'), '')
 })
 
+// #598's world: `half` fast-forwarded into a's main (M1 for the local tip), then the other box pushed one more commit onto origin/half, and that newer
+// tip is the head of a PR GitHub merged — so only M4 proves the remote tip. Surveyed and planned with gh answering merged, the trunk then published.
+function halfMergedByPr(t) {
+  const w = world(t)
+  const localTip = branch(w, 'half', { push: true })
+  w.git(w.a, 'merge', '--ff-only', 'half')
+  w.git(w.b, 'fetch', 'origin')
+  w.git(w.b, 'checkout', '-b', 'half', 'origin/half')
+  const remoteTip = w.commit(w.b, { file: 'half-more.txt', content: 'more\n', msg: 'more half from b' })
+  w.git(w.b, 'push', 'origin', 'half')
+  w.git(w.a, 'fetch', 'origin')
+  const pr = (state) => ({ stdout: `${JSON.stringify([{ number: 5, state, headRefOid: remoteTip, baseRefName: 'main' }])}\n` })
+  w.stub('gh', { stdout: '[]\n', byArgs: { '--head half': pr('MERGED') } })
+  const rec = surveyOf(w).branches.find((b) => b.name === 'half')
+  assert.equal(rec.bucket, 'merged')
+  assert.equal(rec.proof, 'M1')
+  const actions = planCli(w, { merged: 'all' })
+  assert.equal(publishTrunk(w).pushed, true)
+  return { w, localTip, remoteTip, actions, pr }
+}
+
+test('T11.13a #598: a local-M1 / remote-M4 branch plans each deletion with its own tip\'s proof, and apply deletes both', (t) => {
+  const { w, actions } = halfMergedByPr(t)
+  assert.deepEqual(
+    actions.map((a) => [a.kind, a.proof]),
+    [
+      ['delete-remote', 'M4'],
+      ['delete-local', 'M1'],
+    ],
+  )
+  assert.deepEqual(outcomes(applied(w)), [
+    ['delete-remote', 'done', null],
+    ['delete-local', 'done', null],
+  ])
+  assert.equal(originTip(w, 'half'), '')
+  assert.equal(localTip(w, 'half'), '')
+})
+
+test('T11.13b #598 mirror: the remote tip\'s M4 label is re-proved live, so a PR no longer merged at that tip keeps the remote copy', (t) => {
+  const { w, remoteTip, pr } = halfMergedByPr(t)
+  w.stub('gh', { stdout: '[]\n', byArgs: { '--head half': pr('OPEN') } })
+  assert.deepEqual(outcomes(applied(w)), [
+    ['delete-remote', 'skipped', 'not-merged-on-origin'],
+    ['delete-local', 'done', null],
+  ])
+  assert.equal(originTip(w, 'half'), remoteTip)
+  assert.equal(localTip(w, 'half'), '')
+})
+
 test('T11.14 R16: the local and remote tips are proved independently, each against origin/<trunk>', (t) => {
   const w = world(t)
   // x: the local tip is merged into origin main, the other box then pushed one more commit onto origin/x.
