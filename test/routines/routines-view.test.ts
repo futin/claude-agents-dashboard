@@ -7,7 +7,7 @@ import fs from 'node:fs';
 
 import {
   busyAdd, busyRemove, chipClass, costDelta, createPollSeq, focusRunNote, foreachLine, formatStat, groupRunsByDay, isFanOut, jobTemplate, jobsSubtitle, launchdLabel, medianMs, nameProblem,
-  readForeach, fanChip, nextFire, nextText, reconcileChip, reconcilePreview, rowText, runClock, dotTone, topFailure, jobPins, pinOutcome, stepErrLine, runKicker, runPill, runsQueryString, setRepos,
+  readForeach, dayBars, failedCount, fanChip, nextFire, shellJobMs, nextText, reconcileChip, reconcilePreview, rowText, runClock, dotTone, topFailure, jobPins, pinOutcome, stepErrLine, runKicker, runPill, runsQueryString, setRepos,
   pausedLook, permissionNote, routinePermission, splitNext, splitSteps, stepPill, successRate, topTokenShare, withLate, writeFailureText
 } from '../../client/src/lib/routines.js';
 import { nextSessionRow } from '../../client/src/lib/chatRow.js';
@@ -724,6 +724,30 @@ export function run(): number {
   if (test('fanChip: a single-cwd job shows its folder, trailing slash dropped; no cwd shows nothing', () => {
     assert.deepStrictEqual(fanChip(null, '/a/b/proj/', []), { long: '…/proj', short: 'proj' });
     assert.strictEqual(fanChip(null, null, []), null);
+  })) p++; else f++;
+
+  if (test('shellJobMs: sums the shell jobs\' run time, a missing ms counting 0; no shell job sums to 0', () => {
+    const jobs = [mkRow({ name: 'sh', job: mkJob({ name: 'sh', run: 'shell' }) }), mkRow({ name: 'cl', job: mkJob({ name: 'cl', run: 'claude' }) })];
+    const runs = [mkRun({ job: 'sh', ms: 1000 }), mkRun({ job: 'sh', ms: null }), mkRun({ job: 'cl', ms: 5000 })];
+    assert.strictEqual(shellJobMs(runs, jobs), 1000);
+    assert.strictEqual(shellJobMs(runs, [jobs[1]]), 0);
+  })) p++; else f++;
+
+  if (test('dayBars: empty days are none with no height; a failed run makes a bar bad; heights are shares of the peak, floored at 10%', () => {
+    const bars = dayBars([{ day: 'd1', ok: 0, failed: 0 }, { day: 'd2', ok: 1, failed: 0 }, { day: 'd3', ok: 8, failed: 2 }]);
+    assert.deepStrictEqual(bars.map(b => b.tone), ['none', '', 'bad']);
+    assert.deepStrictEqual(bars.map(b => b.heightPct), [null, 10, 100]);
+    assert.deepStrictEqual(bars.map(b => b.day), ['d1', 'd2', 'd3']);
+    assert.strictEqual(dayBars([{ day: 'a', ok: 1, failed: 0 }, { day: 'b', ok: 50, failed: 0 }])[0].heightPct, 10, 'the floor, not 2');
+  })) p++; else f++;
+
+  if (test('dayBars: an all-empty window keeps the peak at 1 and every bar none', () => {
+    const bars = dayBars([{ day: 'a', ok: 0, failed: 0 }, { day: 'b', ok: 0, failed: 0 }]);
+    assert.deepStrictEqual(bars.map(b => [b.tone, b.heightPct]), [['none', null], ['none', null]]);
+  })) p++; else f++;
+
+  if (test('failedCount: failed plus lost', () => {
+    assert.strictEqual(failedCount(stats({ failed: 2, lost: 1 })), 3);
   })) p++; else f++;
 
   console.log(`\n  ${p} passed, ${f} failed`);

@@ -636,6 +636,30 @@ export function fanChip(
   return null;
 }
 
+/** The Wall time tile's shell share: the summed `ms` (a missing one counts 0) of the runs whose job is a `run: 'shell'` job. */
+export function shellJobMs(runs: readonly RoutineRun[], jobs: readonly RoutineJobRow[]): number {
+  const shell = new Set(jobs.filter(j => j.job?.run === 'shell').map(j => j.name));
+  return runs.reduce((sum, r) => sum + (shell.has(r.job) ? r.ms ?? 0 : 0), 0);
+}
+
+/**
+ * The Runs tile's day bars: an empty day is tone `none` with no height; any other is `bad` when a run failed, and its height is its share of the busiest day,
+ * floored at 10% so a quiet day stays visible. The peak is at least 1, so an all-empty window divides by nothing.
+ */
+export function dayBars(byDay: RoutineStats['byDay']): Array<{ day: string; tone: 'none' | 'bad' | ''; heightPct: number | null }> {
+  const peak = Math.max(1, ...byDay.map(d => d.ok + d.failed));
+  return byDay.map(d => {
+    const n = d.ok + d.failed;
+    if (n === 0) return { day: d.day, tone: 'none', heightPct: null };
+    return { day: d.day, tone: d.failed > 0 ? 'bad' : '', heightPct: Math.max(10, Math.round((n / peak) * 100)) };
+  });
+}
+
+/** The Runs tile's `failed` figure: a lost run counts as failed. */
+export function failedCount(s: Pick<RoutineStats, 'failed' | 'lost'>): number {
+  return s.failed + s.lost;
+}
+
 /** Each pin's last outcome in the job's newest finished run, for the popover's middle column; null for a pin that run never reached. */
 export function pinOutcome(last: RoutineRun | null, pin: string): Pill | null {
   const step = last?.steps.find(s => s.repo === pin);
