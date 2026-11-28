@@ -1186,6 +1186,11 @@ export function branchRecords(repo, worktrees = listWorktrees(repo), trunkPrOnly
     const prUnknown = pr.state === 'unavailable' && ghStatus(repo) !== 'absent'
     const proof = !prUnknown && (unproven.length === 0 || m4) ? (proofOf(tips[0]) ?? 'M4') : null
     let reason = proof ? `merged: ${proof === 'M4' ? m4Label(pr, repo.trunk) : PROOF_LABELS[proof]} (${proof})` : null
+    // #598: each tip also carries its own proof, so a deletion names the proof of the tip it deletes — `proof` above is the local tip's, and a
+    // remote tip only M4 proves would otherwise reach apply labelled M1 and never get its PR re-check. Null on both tips of an unmerged record.
+    const tipProof = (sha) => (proof ? (proofOf(sha) ?? (m4 && sha === unproven[0] ? 'M4' : null)) : null)
+    if (local) local.proof = tipProof(local.sha)
+    if (remote) remote.proof = tipProof(remote.sha)
     // R38: superseded only where nothing proved merged and the PR lookup answered; every tip M1–M4 left unproven must hold, and the first of them
     // (the local one when both are) names the file count.
     const sup = !prUnknown && !proof && unproven.length > 0 ? unproven.map(supersededOf) : null
@@ -1526,7 +1531,8 @@ const isPlainObject = (x) => x !== null && typeof x === 'object' && !Array.isArr
 // `bad-answers` — a typo must never turn into deleting something nobody was asked about. A missing answer means keep (§7).
 //
 // Each action carries `expectTip` as the survey saw it (a worktree's HEAD, a stash's own sha) so apply can refuse anything that moved since; apply
-// still re-proves every merged deletion itself (R16), `proof` being the survey's label for the report. A remote copy is deleted only where the repo
+// still re-proves every merged deletion itself (R16), `proof` being the survey's proof of that action's own tip (R42), which only decides whether
+// apply may lean on the PR lookup. A remote copy is deleted only where the repo
 // may touch its remote (§6). A worktree the user removes takes its branch along only when that branch is merged and no other worktree still holds it.
 export function buildPlan(survey, answers) {
   const bad = (why, value) => {
@@ -1579,14 +1585,16 @@ export function buildPlan(survey, answers) {
   const deleteBranch = (rec, basis) => {
     if (deleting.has(rec.name)) return
     deleting.add(rec.name)
-    const why = basis === 'merged' ? { basis, proof: rec.proof } : { basis }
-    if (rec.remote && !survey.downgraded) actions.push({ kind: 'delete-remote', target: rec.name, expectTip: rec.remote.sha, ...why })
-    if (rec.local) actions.push({ kind: 'delete-local', target: rec.name, expectTip: rec.local.sha, ...why })
+    // #598: each deletion carries its own tip's proof; `?? rec.proof` keeps a survey.json written before per-tip proofs planning as it did.
+    const why = (tip) => (basis === 'merged' ? { basis, proof: tip.proof ?? rec.proof } : { basis })
+    if (rec.remote && !survey.downgraded) actions.push({ kind: 'delete-remote', target: rec.name, expectTip: rec.remote.sha, ...why(rec.remote) })
+    if (rec.local) actions.push({ kind: 'delete-local', target: rec.name, expectTip: rec.local.sha, ...why(rec.local) })
   }
 
   for (const rec of merged) {
     for (const wt of holdersOf(survey, rec.name)) {
-      actions.push({ kind: 'remove-worktree', target: wt.path, expectTip: wt.head, force: false, expectDirty: 0, basis: 'merged', proof: rec.proof })
+      const proof = [rec.local, rec.remote].find((tip) => tip?.sha === wt.head)?.proof ?? rec.proof
+      actions.push({ kind: 'remove-worktree', target: wt.path, expectTip: wt.head, force: false, expectDirty: 0, basis: 'merged', proof })
     }
     deleteBranch(rec, 'merged')
   }
