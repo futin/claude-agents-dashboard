@@ -141,6 +141,7 @@ abandoned, gone-unproven and unpushed branches, stashes and unmerged or detached
 
 The `plan` subcommand turns the answers into `plan.json` (the model never writes it): a list of actions — `stash-branch`, `stash-drop`,
 `remove-worktree`, `push-branch`, `delete-remote`, `delete-local`, `carry-trunk` — each carrying the tip or stash SHA the survey saw (`expectTip`).
+An action on the `merged` basis also carries `proof`, the survey's proof of the very tip it acts on, read from that tip's own `proof` in the record (R42).
 
 ## 8. Stage and scan
 
@@ -287,7 +288,7 @@ Rulings made while the tasks were implemented that change behaviour this spec de
   a worktree holding ignored work is not clean and not in the merged set.
 - R15 — M4 counts a merged PR only when its base is the trunk; a PR merged into another branch is not proof the work reached the trunk.
 - R16 — `apply` re-proves each tip it deletes on its own (local before `branch -D`, remote before `push --delete`) against `origin/<trunk>`, never
-  trusting survey's `proof` label.
+  trusting survey's `proof` label. The label only decides whether the PR lookup may stand in (M4), and since R42 it names the tip the action deletes.
 - R17 — a failed `gh` lookup on a GitHub remote makes a record unmergeable ("PR status unknown"); `gh` absent leaves M1–M3 standing, and the report warns
   that open-PR protection was off.
 - R18 — a worktree mid-rebase or mid-bisect is never asked about and never acted on, like a locked one; its branch is `protected`.
@@ -343,6 +344,12 @@ Rulings made while the tasks were implemented that change behaviour this spec de
   `commit-msg.txt` there was refused and the run ended without a report (6 of 100 runs, 2026-11-02 → 11-13). `plan --answers -` reads the answers JSON
   from stdin, `plan --unattended` plans `survey.unattended` from the run's own survey.json, and phase 1 commits with `git commit -F -`, the message on
   stdin. `--unattended` belongs to `plan` alone and never goes with `--answers`; `--answers <file>` still works for a caller outside `.git/`.
+- R42 — per-tip proof (2026-11-28, #598): a survey record's `local` and `remote` each carry their own `proof` — M1–M3 when those prove that tip, `M4`
+  when it is the one tip only the merged PR proves, `null` on both tips of an unmerged record — while the record's own `proof` and `reason` stay the local
+  tip's. `plan` gives each `delete-remote`, `delete-local` and merged `remove-worktree` the proof of the tip it acts on, falling back to the record's
+  `proof` for a survey.json written before this. Before it, a branch whose local tip was M1–M3-proven but whose remote tip rested on M4 planned both
+  deletions as the local tip's proof, so `apply` never ran the remote tip's PR re-check and skipped that deletion as `not-merged-on-origin` every time.
+  `apply` is unchanged: it still re-proves every tip live (R16).
 - Phase B (2026-10-15): PR-only trunks — `main` of the dashboard repo accepts changes only through a pull request, so git-sync reads the trunk's rules
   (§6), never pushes a PR-only trunk, and offers to carry its local commits to a PR branch (`carry-trunk`, invariant 11). The design and the rest of the
   release pipeline are in `docs/superpowers/specs/2026-10-15-release-pipeline-design.md`.

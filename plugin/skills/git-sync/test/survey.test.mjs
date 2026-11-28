@@ -408,6 +408,13 @@ test('T7.13 M4 fills in only for a single tip M1–M3 left unproven', (t) => {
   assert.equal(recs.get('half').proof, 'M1')
   assert.equal(recs.get('split').proof, null)
   assert.notEqual(recs.get('split').bucket, 'merged')
+  // #598: each tip carries its own proof, so the plan can tell apply that `half`'s remote copy rests on M4 while its local tip rests on M1.
+  assert.equal(recs.get('half').local.proof, 'M1')
+  assert.equal(recs.get('half').remote.proof, 'M4')
+  assert.equal(recs.get('gh-sq').local.proof, 'M4')
+  assert.equal(recs.get('gh-sq').remote.proof, 'M4')
+  assert.equal(recs.get('split').local.proof, null)
+  assert.equal(recs.get('split').remote.proof, null)
 })
 
 // A merged branch `name` checked out in its own linked worktree under the world root, returning the worktree's realpath (how git reports it).
