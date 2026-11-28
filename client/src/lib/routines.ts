@@ -5,7 +5,7 @@
  * Everything takes `now` and formats in local time with fixed English names, so the output is the same in every TZ and locale a test runs under (the
  * dashboard shows the clock of the machine the job runs on, which is the browser's in the single-machine case this page is built for).
  */
-import { isManualCron } from '../../../shared/cron';
+import { isManualCron, nextAfter, parseCron } from '../../../shared/cron';
 import { frontmatterFence, frontmatterKeyIndex, scalarEnd, writeFrontmatterLine, type FrontmatterFence } from '../../../shared/frontmatter';
 import { LABEL_PREFIX, NAME_RE, PERMISSION_MODES, RESERVED, inlineList, unquote } from '../../../shared/routine-file';
 import type {
@@ -88,6 +88,17 @@ export function nextText(at: Date, now: Date): string {
   if (ahead <= 0) return `today ${time}`;
   if (ahead === 1) return `tomorrow ${time}`;
   return `${MONTHS[at.getMonth()]} ${at.getDate()} ${time}`;
+}
+
+/**
+ * The schedule form's next fire. The job fires by the host's clock, so the host's `nextAt` for this text wins; the local reading, in the browser's zone, only
+ * fills in until that answer arrives (or from an older server that sends none) — that is, only while `hostNext` is `undefined`.
+ */
+export function nextFire(cron: string, now: Date, hostNext: string | null | undefined): string {
+  if (hostNext !== undefined) return hostNext === null ? '—' : nextText(new Date(hostNext), now);
+  const p = parseCron(cron);
+  const at = p.ok ? nextAfter(p.cron, now) : null;
+  return at ? nextText(at, now) : '—';
 }
 
 function runCost(run: RoutineRun): number | null {

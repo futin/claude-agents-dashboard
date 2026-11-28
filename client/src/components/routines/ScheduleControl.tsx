@@ -1,7 +1,7 @@
-import { describeCron, nextAfter, parseCron } from '../../../../shared/cron';
+import { describeCron, parseCron } from '../../../../shared/cron';
 import { useDraft } from '../../hooks/useDraft';
 import { cronFor, pad2, validMinute, validTime, type Preset, type Schedule } from '../../lib/routineForm';
-import { nextText } from '../../lib/routines';
+import { nextFire } from '../../lib/routines';
 
 const PRESETS: Array<[Preset, string]> = [
   ['manual', 'Manual'], ['hourly', 'Hourly'], ['daily', 'Daily'], ['weekdays', 'Weekdays'], ['weekly', 'Weekly'], ['custom', 'Custom']
@@ -9,17 +9,6 @@ const PRESETS: Array<[Preset, string]> = [
 const EVERY = [1, 2, 3, 6, 12] as const;
 /** Monday first, as the mockup's chips read; the numbers are cron's (0 = Sunday). */
 const DAYS: Array<[number, string]> = [[1, 'Mon'], [2, 'Tue'], [3, 'Wed'], [4, 'Thu'], [5, 'Fri'], [6, 'Sat'], [0, 'Sun']];
-
-/**
- * The hint's next fire. The job fires by the host's clock, so the host's `nextAt` for this text wins; the local reading, in the browser's zone, only
- * fills in until that answer arrives (or from an older server that sends none).
- */
-function nextFire(cron: string, now: Date, hostNext: string | null | undefined): string {
-  if (hostNext !== undefined) return hostNext === null ? '—' : nextText(new Date(hostNext), now);
-  const p = parseCron(cron);
-  const at = p.ok ? nextAfter(p.cron, now) : null;
-  return at ? nextText(at, now) : '—';
-}
 
 function TimeField({ hour, minute, disabled, set }: { hour: number; minute: number; disabled: boolean; set(hour: number, minute: number): void }) {
   const d = useDraft<HTMLInputElement>(`${pad2(hour)}:${pad2(minute)}`, s => set(Number(s.slice(0, 2)), Number(s.slice(3, 5))), validTime);

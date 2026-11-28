@@ -7,12 +7,13 @@ import fs from 'node:fs';
 
 import {
   busyAdd, busyRemove, chipClass, costDelta, createPollSeq, focusRunNote, foreachLine, formatStat, groupRunsByDay, isFanOut, jobTemplate, jobsSubtitle, launchdLabel, medianMs, nameProblem,
-  readForeach, reconcileChip, reconcilePreview, rowText, runClock, dotTone, topFailure, jobPins, pinOutcome, stepErrLine, runKicker, runPill, runsQueryString, setRepos,
+  readForeach, nextFire, nextText, reconcileChip, reconcilePreview, rowText, runClock, dotTone, topFailure, jobPins, pinOutcome, stepErrLine, runKicker, runPill, runsQueryString, setRepos,
   pausedLook, permissionNote, routinePermission, splitNext, splitSteps, stepPill, successRate, topTokenShare, withLate, writeFailureText
 } from '../../client/src/lib/routines.js';
 import { nextSessionRow } from '../../client/src/lib/chatRow.js';
 import { READ_ONLY_TEXT } from '../../client/src/lib/writeRefusal.js';
 import { LABEL_PREFIX, parseJob } from '../../shared/routine-file.js';
+import { nextAfter, parseCron } from '../../shared/cron.js';
 import type { RoutineJob, RoutineJobRow, RoutineRun, RoutineStats, RoutineStep, Session } from '../../shared/types.js';
 
 function test(name: string, fn: () => void): boolean {
@@ -694,6 +695,23 @@ export function run(): number {
     assert.strictEqual(focusRunNote('x', [mkRun({ id: 'a' })], { ...q, outcome: 'failed' }), 'The linked run is not in the last 7d that match the filters.');
     assert.strictEqual(focusRunNote('x', [], { ...q, days: 90, job: 'nightly' }), 'The linked run is not in the last 90d that match the filters.');
     assert.strictEqual(focusRunNote('x', [], { ...q, runner: 'shell' }), 'The linked run is not in the last 7d that match the filters.');
+  })) p++; else f++;
+
+  if (test('nextFire: the host\'s nextAt wins, even when the local cron reading gives another time', () => {
+    const hostNext = new Date(2026, 3, 21, 7, 30).toISOString();
+    assert.strictEqual(nextFire('0 9 * * *', NOW, hostNext), nextText(new Date(hostNext), NOW));
+    assert.notStrictEqual(nextFire('0 9 * * *', NOW, hostNext), nextFire('0 9 * * *', NOW, undefined));
+  })) p++; else f++;
+
+  if (test('nextFire: a null host answer reads as no next fire, even for a valid cron', () => {
+    assert.strictEqual(nextFire('0 9 * * *', NOW, null), '—');
+  })) p++; else f++;
+
+  if (test('nextFire: no host answer yet → the local cron reading fills in; an invalid cron reads —', () => {
+    const p0 = parseCron('0 9 * * *');
+    assert.ok(p0.ok);
+    assert.strictEqual(nextFire('0 9 * * *', NOW, undefined), nextText(nextAfter(p0.cron, NOW)!, NOW));
+    assert.strictEqual(nextFire('nope', NOW, undefined), '—');
   })) p++; else f++;
 
   console.log(`\n  ${p} passed, ${f} failed`);
