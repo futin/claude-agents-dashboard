@@ -6,6 +6,7 @@ import {
   codegraphSteps, codegraphWhyLine, formatDbSize, fullCount, indexedAge, languagesFact, lastIndexedFact, watcherFact,
 } from '../../lib/codegraphText';
 import { shortenHome } from '../../lib/pins';
+import { revealPane } from '../../lib/revealPane';
 import { CodegraphChips, CodegraphConfirm, CodegraphDot, CodegraphKeys, CodegraphKinds, type CodegraphLayoutProps } from './CodegraphParts';
 
 const LEVEL_LABEL = Object.fromEntries(CODEGRAPH_LEVELS.map(l => [l.key, l.label])) as Record<CodegraphLevel, string>;
@@ -22,7 +23,7 @@ export default function CodegraphInspector(props: CodegraphLayoutProps) {
 
   const choose = (dirName: string) => {
     setPick(dirName);
-    if (narrow) paneRef.current?.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    revealPane(paneRef.current, narrow);
   };
   const onKey = (e: KeyboardEvent, dirName: string) => {
     if (e.key !== 'Enter' && e.key !== ' ') return;

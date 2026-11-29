@@ -16,9 +16,8 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '.
 const HOOKS = path.join(ROOT, 'client', 'src', 'hooks');
 
 /** Hooks whose interval is not a poll, each with the reason. A new entry needs one as concrete. */
-const ALLOWED: Record<string, string> = {
-  'useDictation.ts': 'its interval is the recording clock, and its one fetch is the /api/transcribe POST, not a poll',
-};
+// Empty since #642: useDictation's interval is the recording clock, and its /api/transcribe POST now goes through postWrite, not a bare fetch.
+const ALLOWED: Record<string, string> = {};
 
 /** True when the source runs a timer and also calls `fetch` directly (`window.fetch(` included, `pollFetch(` not). Comments are stripped first. */
 export function bareFetchInTimedHook(src: string): boolean {

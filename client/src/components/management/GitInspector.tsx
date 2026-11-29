@@ -6,6 +6,7 @@ import { originData, stateCheck, trunk, workingTree, yourBranch, type GitCheck }
 import { GIT_LEVEL_STATUS, agentOn, gitPlural, isStaleBranch, rankGitRepos, type GitAssessed } from '../../lib/gitLevels';
 import { gitBranchChipText, gitFetchedText } from '../../lib/gitStatsText';
 import type { OkRepo } from '../../lib/gitSync';
+import { revealPane } from '../../lib/revealPane';
 import { GitDv, GitInBranchRow, GitKeys, GitLevelDot, GitSyncButton, gitTracked } from './GitParts';
 import type { GitLayoutProps } from './gitLayoutProps';
 
@@ -22,7 +23,7 @@ export default function GitInspector(props: GitLayoutProps) {
 
   const choose = (dirName: string) => {
     setPick(dirName);
-    if (narrow) paneRef.current?.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    revealPane(paneRef.current, narrow);
   };
   const onKey = (e: KeyboardEvent, dirName: string) => {
     if (e.key !== 'Enter' && e.key !== ' ') return;

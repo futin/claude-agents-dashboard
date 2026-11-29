@@ -7,7 +7,7 @@ import type {
 import { useAnswerToken } from '../../hooks/useAnswerToken';
 import { useBackClose } from '../../hooks/useBackClose';
 import type { RoutineWriteControl } from '../../hooks/useRoutineWrite';
-import { authHeaders } from '../../lib/answerToken';
+import { postWrite } from '../../lib/postWrite';
 import { drawerGate } from '../../lib/routineDrawer';
 import { FIELDS, UNREADABLE } from '../../lib/routineForm';
 import { jobTemplate, launchdLabel, nameProblem, permissionNote, type JobKind } from '../../lib/routines';
@@ -82,14 +82,12 @@ export default function JobDrawer({ mode, row, confirmDelete, existing, ctl, sen
     if (mode === 'edit' && loaded === null) return;
     const mine = ++seq.current;
     const timer = window.setTimeout(() => {
-      fetch('/api/routines/validate', {
-        method: 'POST',
-        headers: authHeaders(token, { 'Content-Type': 'application/json' }),
-        body: JSON.stringify(fileName ? { text, name: fileName } satisfies RoutineValidateRequest : { text } satisfies RoutineValidateRequest)
-      })
-        .then(res => (res.ok ? res.json() as Promise<RoutineValidateResponse> : null))
-        .then(body => { if (mine === seq.current && body && Array.isArray(body.errors)) { setCheck(body); setCheckedText(text); } })
-        .catch(() => { /* the server's own check on Save still answers */ });
+      const body = fileName ? { text, name: fileName } satisfies RoutineValidateRequest : { text } satisfies RoutineValidateRequest;
+      // Any failure is ignored: the server's own check on Save still answers.
+      void postWrite('/api/routines/validate', { token, body }).then(r => {
+        const reply = r.body as Partial<RoutineValidateResponse> | undefined;
+        if (mine === seq.current && r.ok && reply && Array.isArray(reply.errors)) { setCheck(reply as RoutineValidateResponse); setCheckedText(text); }
+      });
     }, VALIDATE_MS);
     return () => window.clearTimeout(timer);
   }, [text, fileName, loaded === null]);
@@ -121,7 +119,7 @@ export default function JobDrawer({ mode, row, confirmDelete, existing, ctl, sen
     setSaving(false);
     if (r.ok) { onClose(); return; }
     // Still checked: a type is no proof of what an older server sends.
-    const body = r.body as Partial<RoutineErrorsResponse> | null;
+    const body = r.body as Partial<RoutineErrorsResponse> | undefined;
     if (r.status === 422 && body && Array.isArray(body.errors)) setServerErrors(body.errors);
     setFailure(r.failure);
   };

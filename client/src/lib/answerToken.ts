@@ -11,6 +11,9 @@
 
 export const ANSWER_TOKEN_KEY = 'dashboard.answerToken';
 
+/** The sentence every panel's token prompt (`TokenPrompt`) and the drawer's hand-over note show while the server wants a token this dashboard lacks. */
+export const NEEDS_TOKEN_TEXT = 'This dashboard needs its answer token.';
+
 export interface AnswerTokenStore {
   get(): string;
   set(token: string): void;

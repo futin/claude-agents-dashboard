@@ -7,6 +7,7 @@ import {
 import {
   DESKTOP_FAILED_TEXT, DESKTOP_HANDOVER_FAILED_TEXT, DESKTOP_OPENED_TEXT, DESKTOP_OWNED_TEXT, DESKTOP_STOP_FIRST_TEXT,
 } from '../../client/src/lib/launchSurface.js';
+import { NEEDS_TOKEN_TEXT } from '../../client/src/lib/answerToken.js';
 
 function test(name: string, fn: () => void): boolean {
   try { fn(); console.log('  ✓ ' + name); return true; }
@@ -165,6 +166,10 @@ export function run(): number {
   if (test('handOverNote: an offered row says its last hand-over failed, else nothing', () => {
     assert.strictEqual(handOverNote({ handOver: 'offer', handOverFailed: true, needsToken: false, error: null, handedOver: false }), handOverFailedText('offer'));
     assert.strictEqual(handOverNote({ handOver: 'offer', handOverFailed: false, needsToken: false, error: null, handedOver: false }), null);
+  })) p++; else f++;
+
+  if (test('the hand-over note is the one token sentence every panel prompt shows', () => {
+    assert.strictEqual(HANDOVER_NEEDS_TOKEN_TEXT, NEEDS_TOKEN_TEXT);
   })) p++; else f++;
 
   console.log(`\n  ${p} passed, ${f} failed`);

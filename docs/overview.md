@@ -365,7 +365,7 @@ client/src/
                   Tiles, Triage), SessionDetail (the subagent timeline),
                   ChatDrawer, TasksCard (the sidecar's checklist card and its phone fold), PrCard (the sidecar's pull-request card),
                   QuestionPanel, PlanPanel,
-                  MessagePanel, PanelChrome (the head/stub the three panels share),
+                  MessagePanel, PanelChrome (the head/stub the three panels share), TokenPrompt (the answer-token prompt all five write panels show),
                   ComposerSuggestion (`composerKeyDown`, the Enter-sends / Tab-takes-the-suggestion keydown MessagePanel and ResumePanel share — event plumbing over composer's `composerKey`, `imeComposing` and `composerKeyAction`),
                   MicButton, SpawnPanel, PinPicker (the launch sheet's older projects to
                   pin), ResumePanel, PermissionBanner,
@@ -404,7 +404,7 @@ client/src/
                   (the one hover/pin explanation panel, shared by both Usage tabs),
                   useTranscribeAvailable, useWebNotify (browser banners for headless
                   sessions), useBackClose, useHideOnScroll (the phone top bar's
-                  auto-hide; its rules are lib/hideOnScroll), useNarrow (the one JS read of the `md` breakpoint),
+                  auto-hide; its rules are lib/hideOnScroll), useNarrow (the one JS read of the `md` breakpoint; lib/revealPane acts on it),
                   useStuckStrip (when the phone's aside strip pins)
   lib/            routines (the Routines page's pure helpers: pills, run folding, the Repos helper, write-failure text), routineForm (the job drawer's
                   Form view: one read/write/summary per row over the file text), routineDrawer (the job drawer's save and close gate, the shown row, the write lock), filterSort, analyticsFilterSort, chatFilter, chatRow (the Sessions drawer's session: the live poll row, else one fetched from `/api/sessions/:id/row` when the filtered poll lacks it; `liveFallbackId`, when that fetched row is the one shown and so re-fetched; and `nextSessionRow`, which re-fetched row a drawer keeps), chatPaging (the chat drawer's byte offsets: one
@@ -417,12 +417,12 @@ client/src/
                   chart's geometry), walkRows (the same walk as day rows, and its Note column), holds, hideOnScroll (useHideOnScroll's step and inset rules),
                   usageGauge (the account chip's bars, gauge levels and signed-out copy), contextWarn (the one 70% context threshold),
                   composer (that keyboard's pure rules — `composerKey`, `imeComposing` for Safari's keyCode-229 IME keydown, `composerKeyAction` for what a classified key does — and the session's latest `wrap_up` suggestion), chatScroll (the transcript's scroll anchoring: `atTail` with its 40px `FOLLOW_SLACK`, and `scrollAnchor` — a filter change jumps to the tail, a prepended page keeps the reader's place, a reader at the tail stays there), modelLabel (`claude-opus-5-5` → `Opus 5.5`),
-                  notifyRows (Settings' push-event rows), pushTest (the line Settings' test push leaves, from its `postWrite` result), writeRefusal (a 403's token vs read-only-network kind, and the flags each kind sets), postWrite (every write hook's POST and its one read of the reply, and `NETWORK_TEXT`, the one network-failure text pins, spawn and stop show), pinWrite (what a pin write's reply means to `usePins`),
+                  notifyRows (Settings' push-event rows), pushTest (the line Settings' test push leaves, from its `postWrite` result), writeRefusal (a 403's token vs read-only-network kind, and the flags each kind sets), postWrite (every client write that carries the Answer token, JSON or raw body, and its one read of the reply, and `NETWORK_TEXT`, the one network-failure text pins, spawn and stop show), revealPane (the narrow-window pick reveal: scrolls a stacked detail pane into view on `useNarrow`'s tier), pinWrite (what a pin write's reply means to `usePins`),
                   pendingReply (the reply panels' phase machine, and `replyDraftHeld`, when MessagePanel's or PlanPanel's text holds the drawer open), writeStatus (Settings › Local ›
                   Connection's write-access line), serverSettingsSave (what a `POST /api/settings` leaves on the Settings page: the failure line, the 403 flags, the echoed settings and which keys
                   still read `saving…`),
                   pr (the PR card's rows, tones and copy, and `acceptPrAnswer`), sessionSpend (the drawer's Tokens spent card and `acceptSpend`), sessionDetail (`nextDetail`, which subagent-detail answers replace the panel, and the panel's timeline maths),
-                  webNotify, backClose, clipboard (copyText with the execCommand fallback), stopControl (the Stop control's view, and `stopOutcome`, what a stop POST's result does to `useStopSession`), apiError (the row's badge text for an API-error turn end), triage (the board/triage piles), answerToken (the token store + authHeaders),
+                  webNotify, backClose, clipboard (copyText with the execCommand fallback), stopControl (the Stop control's view, and `stopOutcome`, what a stop POST's result does to `useStopSession`), apiError (the row's badge text for an API-error turn end), triage (the board/triage piles), answerToken (the token store, authHeaders, and the `NEEDS_TOKEN_TEXT` sentence),
                   stickyStrip, floatingTip (where `useFloatingTip`'s panel lands: the text-scale division and the side-edge clamp; and `tipGesture`, the pin-outranks-hover rule for each gesture), agentLabel (a subagent's type only when informative),
                   agentTool (whether a tool name is a subagent launch — `Agent`, or `Task` in older transcripts), sessionsPoll (what the sessions poll keeps
                   after an answer: a failed scan keeps the last good rows), usageBody (the two usage routes' bodies gated on their `error` marker, so a failed

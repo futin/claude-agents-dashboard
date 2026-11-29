@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from 'react';
 
-import { authHeaders } from '../lib/answerToken';
+import { postWrite } from '../lib/postWrite';
 import { busyAdd, busyRemove, writeFailureText } from '../lib/routines';
 import { useAnswerToken } from './useAnswerToken';
 
@@ -8,6 +8,7 @@ export interface RoutineWriteResult {
   ok: boolean;
   /** 0 when the fetch never answered. */
   status: number;
+  /** The parsed reply; `undefined` when there was none or it was not JSON, the in-flight refusal included. */
   body: unknown;
   /** The refusal as one line, null on success. */
   failure: string | null;
@@ -37,26 +38,13 @@ export function useRoutineWrite(refresh: () => void): RoutineWriteControl {
   const inFlight = useRef(new Set<string>());
 
   const send = useCallback(async (what: string, key: string, method: string, url: string, body?: unknown, inline = false): Promise<RoutineWriteResult> => {
-    if (inFlight.current.has(key)) return { ok: false, status: 0, body: null, failure: null };
+    if (inFlight.current.has(key)) return { ok: false, status: 0, body: undefined, failure: null };
     inFlight.current.add(key);
     setBusy(cur => busyAdd(cur, key));
     if (!inline) setNote(null);
-    let status = 0;
-    let parsed: unknown = null;
-    try {
-      const res = await fetch(url, {
-        method,
-        headers: authHeaders(token, body === undefined ? {} : { 'Content-Type': 'application/json' }),
-        body: body === undefined ? undefined : JSON.stringify(body)
-      });
-      status = res.status;
-      parsed = await res.json().catch(() => null);
-    } catch {
-      status = 0;
-    }
+    const { status, ok, body: parsed } = await postWrite(url, { token, body, method });
     inFlight.current.delete(key);
     setBusy(cur => busyRemove(cur, key));
-    const ok = status >= 200 && status < 300;
     const failure = ok ? null : writeFailureText(what, status, parsed);
     if (failure && !inline) setNote({ text: failure, tone: 'warn' });
     if (ok) refresh();
