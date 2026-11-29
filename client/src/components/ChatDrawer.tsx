@@ -31,10 +31,8 @@ import { surfacePill } from '../lib/surface';
 import { ctxWarn } from '../lib/contextWarn';
 import { isAgentTool } from '../lib/agentTool';
 import { copyText } from '../lib/clipboard';
+import { atTail, scrollAnchor } from '../lib/chatScroll';
 import type { ChatMessage, Session } from '../../../shared/types';
-
-/** Distance from the bottom (px) still counted as "following the tail". */
-const FOLLOW_SLACK = 40;
 
 /** Summary hint for tools whose full body renders as a block (`ChatToolCall.body`). */
 const TOOL_HINT: Record<string, string> = {
@@ -216,18 +214,16 @@ export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAv
     const el = bodyRef.current;
     if (!el) return;
     const first = shown.length ? shown[0].uuid : null;
-    if (prevMode.current !== mode) {
-      // Switching filters changes the whole list — jump back to the live tail.
-      prevMode.current = mode;
-      firstId.current = first;
-      atBottom.current = true;
-      el.scrollTop = el.scrollHeight;
-      return;
-    }
-    const prepended = firstId.current !== null && first !== firstId.current;
+    const anchor = scrollAnchor({
+      modeChanged: prevMode.current !== mode, prevFirst: firstId.current, first,
+      atBottom: atBottom.current, scrollHeight: el.scrollHeight, preHeight: preHeight.current
+    });
+    prevMode.current = mode;
     firstId.current = first;
-    if (prepended) el.scrollTop += el.scrollHeight - preHeight.current;
-    else if (atBottom.current) el.scrollTop = el.scrollHeight;
+    if (anchor.kind === 'tail') {
+      if (anchor.rearm) atBottom.current = true;
+      el.scrollTop = el.scrollHeight;
+    } else if (anchor.kind === 'shift') el.scrollTop += anchor.by;
   }, [shown, mode]);
 
   // The pinned layer covers the transcript's bottom edge, so the transcript
@@ -256,7 +252,7 @@ export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAv
   function onScroll() {
     const el = bodyRef.current;
     if (!el) return;
-    atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < FOLLOW_SLACK;
+    atBottom.current = atTail(el.scrollHeight, el.scrollTop, el.clientHeight);
   }
 
   function onOlder() {

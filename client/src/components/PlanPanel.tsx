@@ -4,6 +4,7 @@ import { Markdown } from './Markdown';
 import { parseInline, type Inline } from '../lib/markdown';
 import { MinimisedPanel, PanelHead } from './PanelChrome';
 import { collapsedSummary } from '../lib/panelCollapse';
+import { replyDraftHeld } from '../lib/pendingReply';
 import { PLAN_FEEDBACK_CAP } from '../lib/textCaps';
 import { READ_ONLY_TEXT } from '../lib/writeRefusal';
 import type { PendingPlanState } from '../hooks/usePendingPlan';
@@ -97,8 +98,7 @@ export default function PlanPanel({ state, onDraft }: {
   const [tokenDraft, setTokenDraft] = useState('');
   const [open, setOpen] = useState(false);
   const [minimised, setMinimised] = useState(false);
-  // As MessagePanel: feedback left behind a gone or sent note stops counting.
-  const draft = !!pending && phase !== 'gone' && phase !== 'sent' && feedback.trim() !== '';
+  const draft = replyDraftHeld(pending, phase, feedback);
   useEffect(() => { onDraft?.(draft); return () => onDraft?.(false); }, [draft, onDraft]);
   const planBoxId = useId();
   const { title, body } = useMemo(() => splitPlan(pending?.plan ?? ''), [pending?.plan]);

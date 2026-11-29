@@ -8,6 +8,9 @@
 import { authHeaders } from './answerToken';
 import { refusalKind } from './writeRefusal';
 
+/** What every write shows when the request never got an answer (`status: 0`) — the one copy pins, spawn and stop all read. */
+export const NETWORK_TEXT = 'Could not reach the server.';
+
 export interface WriteResult {
   /** The HTTP status, or 0 when the request never got an answer. */
   status: number;

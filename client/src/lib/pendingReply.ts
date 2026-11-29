@@ -76,3 +76,11 @@ export function canSend(pending: unknown, phase: string, text?: string): boolean
   if (!pending || phase === 'submitting') return false;
   return text === undefined || text.trim() !== '';
 }
+
+/**
+ * Whether a message or plan panel holds unsent text, for ChatDrawer's stray-exit guard. The panel outlives its composer (the gone and sent notes, or
+ * nothing), so text left behind stops counting once no composer shows it; a POST still out does not stop it, since the text is still in the box.
+ */
+export function replyDraftHeld(pending: unknown, phase: string, text: string): boolean {
+  return !!pending && phase !== 'gone' && phase !== 'sent' && text.trim() !== '';
+}
