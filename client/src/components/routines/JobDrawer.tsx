@@ -8,6 +8,7 @@ import { useAnswerToken } from '../../hooks/useAnswerToken';
 import { useBackClose } from '../../hooks/useBackClose';
 import type { RoutineWriteControl } from '../../hooks/useRoutineWrite';
 import { postWrite } from '../../lib/postWrite';
+import { drawerGate } from '../../lib/routineDrawer';
 import { FIELDS, UNREADABLE } from '../../lib/routineForm';
 import { jobTemplate, launchdLabel, nameProblem, permissionNote, type JobKind } from '../../lib/routines';
 import type { RoutineCtl } from './ctl';
@@ -101,12 +102,13 @@ export default function JobDrawer({ mode, row, confirmDelete, existing, ctl, sen
 
   const nameErr = mode === 'new' ? nameProblem(name, existing) : null;
   const errors = serverErrors ?? check?.errors ?? [];
-  const diskChanged = mode === 'edit' && row !== null && loaded !== null && row.mtimeMs !== loaded.mtimeMs;
-  const dirty = mode === 'new' || (loaded !== null && text !== loaded.text);
-  keepOpen.current = dirty && !readOnly;
+  const gate = drawerGate({
+    mode, readOnly, locked: ctl.locked, saving, gone, rowMtimeMs: row?.mtimeMs ?? null, loaded, text, nameErr, errorCount: errors.length
+  });
+  const { diskChanged, dirty, canSave } = gate;
+  keepOpen.current = gate.keepOpen;
   // Nothing to save into, so a clean drawer closes; a dirty one stays for the edits to be copied out.
-  useEffect(() => { if (gone && !keepOpen.current) onClose(); }, [gone, onClose]);
-  const canSave = !readOnly && !ctl.locked && !saving && !diskChanged && !gone && nameErr === null && errors.length === 0 && (mode === 'new' || (loaded !== null && dirty));
+  useEffect(() => { if (gate.closeWhenGone) onClose(); }, [gate.closeWhenGone, onClose]);
 
   const save = async (enabled: boolean | null) => {
     setSaving(true);

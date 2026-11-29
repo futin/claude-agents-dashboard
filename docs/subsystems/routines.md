@@ -359,6 +359,8 @@ A poll that lacks an open edit drawer's job (renamed or deleted on the other mac
 it stays open with Save disabled and a note that the file is gone on disk, so the edits can be copied out before Cancel. A row that comes back clears
 `gone`, and the `diskChanged` mtime check covers any change. That check only sees a change a poll has already delivered, so Save also sends the `mtimeMs` it
 opened with and the server answers `409 changed` when the file moved since (#510); the drawer prints `the file changed on disk since it was opened`.
+Those rules are pure functions in `client/src/lib/routineDrawer.ts`: `drawerGate` (dirty, keep-open, Save, close-when-gone), `drawerRow` (the row an open
+drawer shows) and `routineLock` (the read-only and missing-token lock, with its note), tested in `test/routines/routine-drawer.test.ts`.
 
 - **Jobs:** the stats band (`StatsBand`) and the ledger (`JobLedger`, one row per file, with `JobFold` for the unfolded stats and last three runs and
   `JobMenu` for Edit, Run now on one repo, Pause or Resume, Reveal in Finder, Copy launchd label and Delete).
@@ -366,7 +368,9 @@ opened with and the server answers `409 changed` when the file moved since (#510
   under the toolbar (`.rtn-plan`, built by `reconcilePreview`: each change's action, name and why, or `Nothing to do`). **Apply** POSTs `{apply: true}`,
   which re-plans on the server, and closes the plan; **Cancel** closes it. Apply is disabled when only `pending` changes are planned.
 - **Runs:** `RunsList`, grouped by day, filtered by outcome, runner and job; a fan-out run is one row with its steps folded, failed steps open. `SessionLink`
-  fetches the row and opens the ChatDrawer, and its failure shows beside the link that was clicked.
+  fetches the row and opens the ChatDrawer, and its failure shows beside the link that was clicked. A run's error line, and a step's error line, duration,
+  name and `run again` offer, read the same in Runs and in a job fold: both call `runErrLine`, `stepErrText`, `stepTook`, `stepName` and `canRunAgain` in
+  `client/src/lib/routines.ts` (Runs adds `runRowErr`, a one-step run's fallback to its step's error).
 - **Drawer:** `JobDrawer` shows one text two ways, switched by a `Form | File` seg in its header (Form by default). Form is `JobRows`: one summary row per
   setting the job's `run:` kind shows (Schedule, Repos, Script or Prompt, Model, Permission, Limits, Tools), one opened at a time, each control
   writing only the lines its field owns through the registry in `client/src/lib/routineForm.ts` (Schedule's six presets live in `ScheduleControl`; what a preset click or an edit shows and writes is `routineForm.ts`'s `schedulePick` / `scheduleEdit`).

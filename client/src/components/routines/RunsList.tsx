@@ -3,7 +3,8 @@ import { useEffect, useRef, useState, type RefObject } from 'react';
 import type { RoutineJobRow, RoutineRun, RoutineRunsQuery, RoutineStep } from '../../../../shared/types';
 import { useRoutineRuns } from '../../hooks/useRoutineRuns';
 import {
-  chipClass, dotTone, focusRunNote, formatStat, groupRunsByDay, isFanOut, runClock, runPill, splitSteps, stepErrLine, stepPill
+  canRunAgain, chipClass, dotTone, focusRunNote, formatStat, groupRunsByDay, isFanOut, runClock, runPill, runRowErr, splitSteps, stepErrText, stepName,
+  stepPill, stepTook
 } from '../../lib/routines';
 import Chevron from '../Chevron';
 import type { RoutineCtl } from './ctl';
@@ -82,7 +83,7 @@ function RunRow({ run, row, ctl, open, manual, onFlip, focusRef }: {
   const only = !fan ? run.steps[0] ?? null : null;
   const cost = run.steps.reduce<number | null>((sum, s) => (s.costUsd === null ? sum : (sum ?? 0) + s.costUsd), null);
   const took = run.ms !== null ? formatStat(run.ms, 'ms') : run.state === 'running' ? `${formatStat(ctl.now.getTime() - Date.parse(run.startedAt), 'ms')} so far` : '—';
-  const err = run.error ?? (run.state === 'lost' || run.state === 'refused' ? run.why : null) ?? (only && only.outcome !== 'ok' && only.outcome !== null ? stepErrLine(only) : null);
+  const err = runRowErr(run);
   // Opened by default, a fold lists the failures and counts the rest; opened by hand, it lists every step.
   const { shown, hiddenOk } = splitSteps(run.steps, manual ? run.steps.length : 0);
   const trigger = run.trigger === 'manual' ? 'manual' : 'schedule';
@@ -129,19 +130,18 @@ function RunRow({ run, row, ctl, open, manual, onFlip, focusRef }: {
 
 function StepRow({ step, run, row, ctl }: { step: RoutineStep; run: RoutineRun; row: RoutineJobRow | null; ctl: RoutineCtl }) {
   const pill = stepPill(step, run.state);
-  const failed = step.outcome === 'failed' || step.outcome === 'timeout';
-  const err = step.outcome !== null && step.outcome !== 'ok' ? stepErrLine(step) : null;
-  const again = failed && step.repo !== null && row !== null && ctl.owner && row.job !== null && !row.running;
+  const err = stepErrText(step);
+  const again = canRunAgain(step, row, ctl.owner);
   return (
     <div className="rtn-runrow">
       <span />
       <span className="rtn-hide" />
       <span className="rtn-cell rtn-step">
-        <span>{step.repo ?? run.job} <span className="rtn-phone"><span className={chipClass(pill.tone)}>{pill.text}</span></span></span>
+        <span>{stepName(step, run)} <span className="rtn-phone"><span className={chipClass(pill.tone)}>{pill.text}</span></span></span>
         {err && <span className="rtn-err">{err}</span>}
       </span>
       <span className="rtn-hide"><span className={chipClass(pill.tone)}>{pill.text}</span></span>
-      <span className="rtn-hide">{step.ms !== null ? formatStat(step.ms, 'ms') : '—'}</span>
+      <span className="rtn-hide">{stepTook(step, run, ctl.now)}</span>
       <span className="rtn-hide">{step.costUsd !== null ? formatStat(step.costUsd, 'usd') : ''}</span>
       <span className="rtn-hide" />
       <span className="rtn-links">

@@ -1,6 +1,6 @@
 import assert from 'node:assert';
 
-import { afterDismiss, afterPoll, afterSend, canSend, replyOutcome } from '../../client/src/lib/pendingReply.js';
+import { afterDismiss, afterPoll, afterSend, canSend, replyDraftHeld, replyOutcome } from '../../client/src/lib/pendingReply.js';
 import type { WriteResult } from '../../client/src/lib/postWrite.js';
 
 function test(name: string, fn: () => void): boolean {
@@ -63,6 +63,19 @@ export function run(): number {
     assert.strictEqual(canSend(pending, 'idle', '  '), false);
     assert.strictEqual(canSend(pending, 'idle', 'x'), true);
     assert.strictEqual(canSend(pending, 'idle'), true);
+  }));
+
+  tally(test('replyDraftHeld: non-blank text in a live composer holds, a submitting POST included; gone, sent, blank or nothing pending does not', () => {
+    const pending = { messageId: 'm1' };
+    assert.strictEqual(replyDraftHeld(null, 'idle', 'hi'), false);
+    assert.strictEqual(replyDraftHeld(undefined, 'idle', 'hi'), false);
+    assert.strictEqual(replyDraftHeld(pending, 'idle', 'hi'), true);
+    // Unlike canSend: the text is still in the box while the POST is out.
+    assert.strictEqual(replyDraftHeld(pending, 'submitting', 'hi'), true);
+    assert.strictEqual(replyDraftHeld(pending, 'sent', 'hi'), false);
+    assert.strictEqual(replyDraftHeld(pending, 'gone', 'hi'), false);
+    assert.strictEqual(replyDraftHeld(pending, 'idle', ''), false);
+    assert.strictEqual(replyDraftHeld(pending, 'idle', '  \n\t'), false);
   }));
 
   console.log(`\n  ${p} passed, ${f} failed`);

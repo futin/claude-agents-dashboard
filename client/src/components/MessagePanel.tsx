@@ -6,6 +6,7 @@ import MicButton from './MicButton';
 import { MinimisedPanel, PanelHead } from './PanelChrome';
 import { appendTranscript } from '../lib/dictation';
 import { collapsedSummary, fmtLeft } from '../lib/panelCollapse';
+import { replyDraftHeld } from '../lib/pendingReply';
 import { MESSAGE_TEXT_CAP } from '../lib/textCaps';
 import { READ_ONLY_TEXT } from '../lib/writeRefusal';
 import type { PendingMessageState } from '../hooks/usePendingMessage';
@@ -37,8 +38,7 @@ export default function MessagePanel({ state, suggestion, onDraft }: {
   const boxRef = useRef<HTMLTextAreaElement>(null);
   const [left, setLeft] = useState(0);
   const [minimised, setMinimised] = useState(false);
-  // The panel outlives its composer (the gone and sent notes, or nothing), so text left behind stops counting once no composer shows it.
-  const draft = !!pending && phase !== 'gone' && phase !== 'sent' && text.trim() !== '';
+  const draft = replyDraftHeld(pending, phase, text);
   useEffect(() => { onDraft?.(draft); return () => onDraft?.(false); }, [draft, onDraft]);
 
   // A new window (or a fresh drawer) starts from a clean slate — expanded

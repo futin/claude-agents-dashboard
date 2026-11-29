@@ -1,7 +1,7 @@
 import assert from 'node:assert';
 
 import type {
-  BoostHour, BoostWeekend, ModelDayRate, ModelRateRow, ModelRateVerdict, UsageBoost, UsageCoverage
+  BoostHour, BoostWeekend, ModelDayRate, ModelRateRow, ModelRateVerdict, UsageBoost, UsageCoverage, UsageRatesResponse
 } from '../../shared/types.js';
 import {
   boostHoursText,
@@ -40,7 +40,8 @@ import {
   surfaceText,
   verdictText,
   waitingText,
-  weeklyAsideText
+  weeklyAsideText,
+  weeklyPendingNote
 } from '../../client/src/lib/usageRatesFormat.js';
 
 function test(name: string, fn: () => void): boolean {
@@ -722,6 +723,33 @@ export function run(): number {
     const weekend = weekendBoostLine(both)!;
     assert.ok(weekday.includes('2.10') && !weekday.includes('1.80'), weekday);
     assert.ok(weekend.includes('1.80') && !weekend.includes('2.10'), weekend);
+  })) p++; else f++;
+
+  const weeklyOf = (over: Partial<ModelRateRow['weekly']>): ModelRateRow => {
+    const row = rowOf();
+    return { ...row, weekly: { ...row.weekly, ...over } };
+  };
+
+  if (test('weeklyPendingNote: recording on and every weekly figure null shows the note', () => {
+    assert.strictEqual(weeklyPendingNote({ recording: true, models: [rowOf(), rowOf({ model: 'claude-sonnet-5' })] }), true);
+  })) p++; else f++;
+
+  if (test('weeklyPendingNote: one pooled or one fitted weekly figure hides it', () => {
+    assert.strictEqual(weeklyPendingNote({ recording: true, models: [rowOf(), weeklyOf({ weightedPerPct: 9_000 })] }), false);
+    assert.strictEqual(weeklyPendingNote({ recording: true, models: [weeklyOf({ fittedWeightedPerPct: 9_000 }), rowOf()] }), false);
+  })) p++; else f++;
+
+  if (test('weeklyPendingNote: recording on with no rows shows the note', () => {
+    assert.strictEqual(weeklyPendingNote({ recording: true, models: [] }), true);
+  })) p++; else f++;
+
+  if (test('weeklyPendingNote: mirror — recording off never shows it, the recording-off block covers that', () => {
+    assert.strictEqual(weeklyPendingNote({ recording: false, models: [rowOf()] }), false);
+  })) p++; else f++;
+
+  if (test('weeklyPendingNote: the 2026-09-06 regression — weeklyRecorded with no weekly figure still shows it', () => {
+    const rates: Pick<UsageRatesResponse, 'recording' | 'models' | 'weeklyRecorded'> = { recording: true, models: [rowOf()], weeklyRecorded: true };
+    assert.strictEqual(weeklyPendingNote(rates), true);
   })) p++; else f++;
 
   console.log(`\n  ${p} passed, ${f} failed`);

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef } from 'react';
 
-import { fontScale, tipPosition } from '../lib/floatingTip';
+import { fontScale, tipGesture, tipPosition, type TipAction, type TipGesture } from '../lib/floatingTip';
 
 /**
  * The one floating explanation panel, and the handlers that drive it.
@@ -30,10 +30,10 @@ import { fontScale, tipPosition } from '../lib/floatingTip';
 export interface TipHandlers {
   onPointerEnter: (e: React.PointerEvent) => void;
   onPointerMove: (e: React.PointerEvent) => void;
-  onPointerLeave: () => void;
-  onPointerCancel: () => void;
+  onPointerLeave: (e: React.PointerEvent) => void;
+  onPointerCancel: (e: React.PointerEvent) => void;
   onFocus: (e: React.FocusEvent<Element>) => void;
-  onBlur: () => void;
+  onBlur: (e: React.FocusEvent<Element>) => void;
 }
 
 /** {@link TipHandlers} plus the click that pins the panel open. */
@@ -161,82 +161,70 @@ export function useFloatingTip(): {
   }, [hide]);
 
   /**
-   * Hover / press / focus handlers for one hoverable mark.
-   *
-   * **A pin outranks a hover, on every pointer gesture.** The two bundles share
-   * one panel, and the Forecast tab is the first consumer to spread both — hover
-   * on 168 grid cells and 118 hit columns, pin on seven ⓘ that sit among them.
-   * Unguarded, the pointer on its way to anywhere overwrites a definition the
-   * reader deliberately opened and then hides it on the way out, while
-   * `pinnedRef` and the button's `aria-expanded="true"` survive: the ⓘ stays
-   * accent-highlighted with no panel under it, a screen reader is told a
-   * collapsed control is expanded, and the next click on that same ⓘ takes the
-   * toggle-*off* branch and appears to do nothing. So these four return early
-   * exactly as {@link PinHandlers}' do. A pin is dropped by a click, Escape, or
-   * a press outside — deliberate acts, never an incidental sweep.
-   *
-   * Focus is deliberately *not* guarded: reaching a mark by keyboard means the
-   * pin's own `onBlur` has already fired `hide()`, so there is no pin left to
-   * outrank by the time this runs.
+   * Runs what {@link tipGesture} decided for one gesture on mark `el` — the decision, a pin outranking a hover included, lives there. `at` is the pointer
+   * position for `show` and `place`.
    */
-  const tipHandlers = useCallback((text: string): TipHandlers => ({
-    onPointerEnter: (e: React.PointerEvent) => {
-      if (pinnedRef.current) return;
-      anchorRef.current = null;          // pointer-shown: a scroll should hide it
-      showTip(text, e.clientX, e.clientY);
-    },
-    onPointerMove: (e: React.PointerEvent) => {
-      if (pinnedRef.current) return;
-      placeTip(e.clientX, e.clientY);
-    },
-    onPointerLeave: () => { if (!pinnedRef.current) hideTip(); },
-    onPointerCancel: () => { if (!pinnedRef.current) hideTip(); },
-    // Keyboard: anchor to the mark itself, since there is no pointer.
-    onFocus: (e: React.FocusEvent<Element>) => {
-      anchorRef.current = e.currentTarget;
-      showAt(text, e.currentTarget);
-    },
-    onBlur: () => { anchorRef.current = null; hideTip(); }
-  }), [showTip, showAt, placeTip, hideTip]);
-
-  /**
-   * The same gestures plus click-to-pin, for a ⓘ glyph.
-   *
-   * **Why the pin exists at all:** on touch the sequence is pointerenter →
-   * pointerleave → click, so hover alone shows the panel on touch-down and
-   * hides it on lift — far too fast to read a definition. The click is what
-   * makes one tap open it and the next tap close it, while a mouse still gets
-   * plain hover. While pinned, hover is inert: a pointer wandering off the
-   * glyph must not close a panel the reader deliberately opened.
-   */
-  const pinHandlers = useCallback((text: string): PinHandlers => ({
-    onPointerEnter: (e: React.PointerEvent) => {
-      if (pinnedRef.current) return;
-      anchorRef.current = null;
-      showTip(text, e.clientX, e.clientY);
-    },
-    onPointerMove: (e: React.PointerEvent) => {
-      if (pinnedRef.current) return;
-      placeTip(e.clientX, e.clientY);
-    },
-    onPointerLeave: () => { if (!pinnedRef.current) hideTip(); },
-    onPointerCancel: () => { if (!pinnedRef.current) hideTip(); },
-    onFocus: (e: React.FocusEvent<Element>) => {
-      if (pinnedRef.current) return;
-      anchorRef.current = e.currentTarget;
-      showAt(text, e.currentTarget);
-    },
-    onBlur: () => { anchorRef.current = null; hide(); },
-    onClick: (e: React.MouseEvent<Element>) => {
-      const el = e.currentTarget;
-      if (pinnedRef.current === el) { hide(); return; }
-      unpin();                            // a click on another ⓘ moves the pin
-      pinnedRef.current = el;
-      anchorRef.current = el;             // so a scroll moves it with the button
-      el.setAttribute('aria-expanded', 'true');
-      showAt(text, el);
+  const act = useCallback((action: TipAction, text: string, el: Element, at?: { x: number; y: number }, blur = false) => {
+    switch (action) {
+      case 'show':
+        anchorRef.current = null;          // pointer-shown: a scroll should hide it
+        if (at) showTip(text, at.x, at.y);
+        return;
+      case 'place':
+        if (at) placeTip(at.x, at.y);
+        return;
+      case 'showAt':
+        // Keyboard: anchor to the mark itself, since there is no pointer.
+        anchorRef.current = el;
+        showAt(text, el);
+        return;
+      case 'hideTip':
+        if (blur) anchorRef.current = null;
+        hideTip();
+        return;
+      case 'hide':
+        if (blur) anchorRef.current = null;
+        hide();
+        return;
+      case 'pin':
+        unpin();                            // a click on another ⓘ moves the pin
+        pinnedRef.current = el;
+        anchorRef.current = el;             // so a scroll moves it with the button
+        el.setAttribute('aria-expanded', 'true');
+        showAt(text, el);
+        return;
+      case 'ignore':
+        return;
     }
-  }), [showTip, showAt, placeTip, hideTip, hide, unpin]);
+  }, [showTip, showAt, placeTip, hideTip, hide, unpin]);
+
+  /** Whether a panel is pinned, and by `el` or another mark. */
+  const pinOf = (el: Element): 'none' | 'self' | 'other' =>
+    pinnedRef.current === null ? 'none' : pinnedRef.current === el ? 'self' : 'other';
+
+  /** One bundle's handlers: each gesture asks {@link tipGesture} what to do, then {@link act} does it. */
+  const handlers = useCallback((bundle: 'tip' | 'pin', text: string): PinHandlers => {
+    const on = (gesture: TipGesture, el: Element, at?: { x: number; y: number }) =>
+      act(tipGesture(bundle, gesture, pinOf(el)), text, el, at, gesture === 'blur');
+    return {
+      onPointerEnter: (e: React.PointerEvent) => on('enter', e.currentTarget, { x: e.clientX, y: e.clientY }),
+      onPointerMove: (e: React.PointerEvent) => on('move', e.currentTarget, { x: e.clientX, y: e.clientY }),
+      onPointerLeave: (e: React.PointerEvent) => on('leave', e.currentTarget),
+      onPointerCancel: (e: React.PointerEvent) => on('cancel', e.currentTarget),
+      onFocus: (e: React.FocusEvent<Element>) => on('focus', e.currentTarget),
+      onBlur: (e: React.FocusEvent<Element>) => on('blur', e.currentTarget),
+      onClick: (e: React.MouseEvent<Element>) => on('click', e.currentTarget)
+    };
+  }, [act]);
+
+  /** Hover / press / focus handlers for one hoverable mark. A pin outranks a hover: see {@link tipGesture}. */
+  const tipHandlers = useCallback((text: string): TipHandlers => {
+    const { onClick: _click, ...rest } = handlers('tip', text);
+    return rest;
+  }, [handlers]);
+
+  /** The same gestures plus click-to-pin, for a ⓘ glyph — why it pins at all is on {@link tipGesture}. */
+  const pinHandlers = useCallback((text: string): PinHandlers => handlers('pin', text), [handlers]);
 
   return { tipRef, tipHandlers, pinHandlers, hide };
 }

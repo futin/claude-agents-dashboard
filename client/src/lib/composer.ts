@@ -60,3 +60,21 @@ export function composerKey(
   }
   return null;
 }
+
+/** Whether a keydown is mid-IME-composition. `keyCode` 229 is Safari's IME keydown, which leaves `isComposing` false. */
+export function imeComposing(isComposing: boolean, keyCode: number): boolean {
+  return isComposing || keyCode === 229;
+}
+
+export type ComposerKeyAction = 'send' | 'accept' | 'swallow' | null;
+
+/**
+ * What the caller does with a classified key. null leaves the key to the browser; anything else is `preventDefault`ed first. `send` is acted on only
+ * when `canSend` — the send button's own guard — and `accept` only with a suggestion; otherwise the key is swallowed, so Enter while the send button is
+ * disabled inserts no newline.
+ */
+export function composerKeyAction(k: ComposerKey, opts: { suggestion: string | null; canSend: boolean }): ComposerKeyAction {
+  if (!k) return null;
+  if (k === 'accept') return opts.suggestion ? 'accept' : 'swallow';
+  return opts.canSend ? 'send' : 'swallow';
+}

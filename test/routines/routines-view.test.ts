@@ -6,9 +6,9 @@ import assert from 'node:assert';
 import fs from 'node:fs';
 
 import {
-  busyAdd, busyRemove, chipClass, costDelta, createPollSeq, focusRunNote, foreachLine, formatStat, groupRunsByDay, isFanOut, jobTemplate, jobsSubtitle, launchdLabel, medianMs, nameProblem,
-  readForeach, dayBars, failedCount, fanChip, nextFire, shellJobMs, nextText, reconcileChip, reconcilePreview, rowText, runClock, dotTone, topFailure, jobPins, pinOutcome, stepErrLine, runKicker, runPill, runsQueryString, setRepos,
-  pausedLook, permissionNote, routinePermission, splitNext, splitSteps, stepPill, successRate, topTokenShare, withLate, writeFailureText
+  busyAdd, busyRemove, canRunAgain, chipClass, costDelta, createPollSeq, focusRunNote, foreachLine, formatStat, groupRunsByDay, isFanOut, jobTemplate, jobsSubtitle, launchdLabel, medianMs, nameProblem,
+  readForeach, dayBars, failedCount, fanChip, nextFire, shellJobMs, nextText, reconcileChip, reconcilePreview, rowText, runClock, dotTone, topFailure, jobPins, pinOutcome, stepErrLine, runErrLine, runKicker, runPill, runRowErr, runsQueryString, setRepos,
+  pausedLook, permissionNote, routinePermission, splitNext, splitSteps, stepErrText, stepName, stepPill, stepTook, successRate, topTokenShare, withLate, writeFailureText
 } from '../../client/src/lib/routines.js';
 import { nextSessionRow } from '../../client/src/lib/chatRow.js';
 import { READ_ONLY_TEXT } from '../../client/src/lib/writeRefusal.js';
@@ -632,9 +632,63 @@ export function run(): number {
     assert.strictEqual(stepErrLine(step({ outcome: 'failed', tail: 'boom', why: 'when: exit 3' })), 'when: exit 3');
   });
 
+  t('stepErrText: ok and unfinished steps show nothing; any other outcome shows stepErrLine, a skipped one with no why its tail (D1)', () => {
+    assert.strictEqual(stepErrText(step({ outcome: 'ok', tail: 'x' })), null);
+    assert.strictEqual(stepErrText(step({ outcome: null, tail: 'x' })), null);
+    assert.strictEqual(stepErrText(step({ outcome: 'failed', tail: 'a\n\n boom \n' })), 'boom');
+    assert.strictEqual(stepErrText(step({ outcome: 'skipped', why: 'paused', tail: 'x' })), 'paused');
+    assert.strictEqual(stepErrText(step({ outcome: 'skipped', why: null, tail: 'x' })), 'x');
+    assert.strictEqual(stepErrText(step({ outcome: 'timeout', why: 'when: timeout', tail: 'waiting' })), 'when: timeout');
+  });
+
+  t('stepTook: own ms, else counting up while its run is in flight and it has no outcome (D2), else a dash', () => {
+    assert.strictEqual(stepTook(step({ ms: 1500 }), mkRun(), NOW), formatStat(1500, 'ms'));
+    const startedAt = new Date(NOW.getTime() - 90_000).toISOString();
+    assert.strictEqual(stepTook(step({ ms: null, outcome: null, startedAt }), mkRun({ state: 'running' }), NOW), formatStat(90_000, 'ms'));
+    assert.strictEqual(stepTook(step({ ms: null, outcome: 'ok', startedAt }), mkRun({ state: 'running' }), NOW), '—');
+    assert.strictEqual(stepTook(step({ ms: null, outcome: 'failed', startedAt }), mkRun({ state: 'failed' }), NOW), '—');
+  });
+
+  t('stepName: the repo, else the cwd\'s last segment with trailing slashes trimmed (D4), else the job', () => {
+    const run = mkRun({ job: 'nightly' });
+    assert.strictEqual(stepName(step({ repo: 'api', cwd: '/x/y' }), run), 'api');
+    assert.strictEqual(stepName(step({ repo: null, cwd: '/a/b/proj//' }), run), 'proj');
+    assert.strictEqual(stepName(step({ repo: null, cwd: null }), run), 'nightly');
+  });
+
+  t('runErrLine: error wins and stays one line (D3); else why, on a lost or refused run only', () => {
+    assert.strictEqual(runErrLine(mkRun({ error: 'x', why: 'y', state: 'refused' })), 'x');
+    assert.strictEqual(runErrLine(mkRun({ error: null, why: 'w', state: 'lost' })), 'w');
+    assert.strictEqual(runErrLine(mkRun({ error: null, why: 'w', state: 'refused' })), 'w');
+    assert.strictEqual(runErrLine(mkRun({ error: null, why: 'w', state: 'failed' })), null);
+  });
+
+  t('runRowErr: a one-step run falls back to its step\'s error; an ok step or a fan-out does not', () => {
+    const one = (outcome: RoutineStep['outcome']) => mkRun({ state: 'failed', error: null, steps: [step({ outcome, tail: 'boom' })] });
+    assert.strictEqual(runRowErr(one('failed')), 'boom');
+    assert.strictEqual(runRowErr(one('ok')), null);
+    const fan = mkRun({ state: 'failed', error: null, total: 2, steps: [step({ index: 0, repo: 'a', outcome: 'failed', tail: 'boom' }), step({ index: 1, repo: 'b' })] });
+    assert.strictEqual(isFanOut(fan), true);
+    assert.strictEqual(runRowErr(fan), null);
+  });
+
+  t('canRunAgain: a failed or timed-out repo step of an idle job, for the owner; each condition alone turns it off', () => {
+    const failed = step({ repo: 'api', outcome: 'failed' });
+    const row = mkRow();
+    assert.strictEqual(canRunAgain(failed, row, true), true);
+    assert.strictEqual(canRunAgain(step({ repo: 'api', outcome: 'timeout' }), row, true), true);
+    for (const outcome of ['ok', 'skipped', 'stopped'] as const) assert.strictEqual(canRunAgain(step({ repo: 'api', outcome }), row, true), false, outcome);
+    assert.strictEqual(canRunAgain(step({ repo: null, outcome: 'failed' }), row, true), false);
+    assert.strictEqual(canRunAgain(failed, null, true), false);
+    assert.strictEqual(canRunAgain(failed, mkRow({ job: null }), true), false);
+    assert.strictEqual(canRunAgain(failed, mkRow({ running: mkRun({ state: 'running' }) }), true), false);
+    assert.strictEqual(canRunAgain(failed, row, false), false);
+  });
+
   t('the job drawer: Escape, the backdrop and Back all read one keep-open predicate, and a refused Back re-arms', () => {
     const source = fs.readFileSync(new URL('../../client/src/components/routines/JobDrawer.tsx', import.meta.url), 'utf8');
-    assert.match(source, /keepOpen\.current = dirty && !readOnly;/);
+    assert.match(source, /drawerGate\(/);
+    assert.match(source, /keepOpen\.current = gate\.keepOpen;/);
     assert.match(source, /e\.key === 'Escape' && !keepOpen\.current\) onClose\(\)/);
     assert.match(source, /className="rtn-back" onClick=\{\(\) => \{ if \(!keepOpen\.current\) onClose\(\); \}\}/);
     assert.match(source, /useBackClose\(\(\) => \{ if \(keepOpen\.current\) setBackGen\(g => g \+ 1\); else onClose\(\); \}, backGen\)/);
@@ -647,11 +701,12 @@ export function run(): number {
     const source = fs.readFileSync(new URL('../../client/src/components/routines/JobDrawer.tsx', import.meta.url), 'utf8');
     assert.ok(!/setDrawer\(null\);\s*\n\s*\}, \[data, drawer\]\)/.test(view), 'RoutinesView closes the drawer itself when the row disappears');
     assert.ok(!view.includes('!data.jobs.some(j => j.name === drawer.name)) setDrawer(null)'), 'the missing-row effect is back');
-    assert.match(view, /if \(editRow\) lastRow\.current = editRow;/);
+    assert.match(view, /drawerRow\(/);
+    assert.match(view, /lastRow\.current = shown\.lastRow;/);
     assert.match(view, /row=\{shownRow\}/);
     assert.match(view, /gone=\{gone\}/);
-    assert.match(source, /const canSave = !readOnly && !ctl\.locked && !saving && !diskChanged && !gone && /);
-    assert.match(source, /useEffect\(\(\) => \{ if \(gone && !keepOpen\.current\) onClose\(\); \}, \[gone, onClose\]\);/);
+    assert.match(source, /drawerGate\(\{[^}]*gone,/);
+    assert.match(source, /useEffect\(\(\) => \{ if \(gate\.closeWhenGone\) onClose\(\); \}, \[gate\.closeWhenGone, onClose\]\);/);
     assert.match(source, /\{gone && \(\s*<div className="rtn-vmsg warn">/);
   });
 

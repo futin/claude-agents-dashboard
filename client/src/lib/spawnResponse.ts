@@ -1,4 +1,4 @@
-import { replyError } from './postWrite';
+import { NETWORK_TEXT, replyError } from './postWrite';
 import type { WriteResult } from './postWrite';
 import { READ_ONLY_TEXT, refusalFlags } from './writeRefusal';
 import type { SpawnResponse } from '../../../shared/types';
@@ -39,7 +39,7 @@ export interface SpawnOutcome {
  * told it failed retries and starts a second one.
  */
 export function spawnOutcome(result: WriteResult): SpawnOutcome {
-  if (result.status === 0) return { response: null, error: 'Could not reach the server.' };
+  if (result.status === 0) return { response: null, error: NETWORK_TEXT };
   if (result.refusal) {
     return { response: null, error: result.refusal === 'read-only' ? READ_ONLY_TEXT : null, ...refusalFlags(result.refusal) };
   }

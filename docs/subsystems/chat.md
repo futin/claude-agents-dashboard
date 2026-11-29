@@ -250,7 +250,8 @@ request for it and `/api/sessions/:id/chat` knows nothing of it. Three behaviour
   fails at 30s instead of holding its slot. Scroll: an append
   auto-scrolls only when the reader was already within 40px of the bottom; a prepend
   restores position by the height the new page added (`scrollHeight` captured at click
-  time, prepend detected by a changed first-message uuid). ⚠️ That restore needs
+  time, prepend detected by a changed first-message uuid). Those rules, and the filter-change jump to the tail, are `scrollAnchor` and `atTail` in
+  `client/src/lib/chatScroll.ts` (node-tested in `test/chat/chat-scroll.test.ts`); `ChatDrawer` keeps the refs and applies what they return. ⚠️ That restore needs
   `overflow-anchor:none` on `.chat-body`: Chrome's **scroll anchoring** performs the same
   correction on its own, so with it on the adjustment lands twice and the transcript jumps a
   whole page on every "load older" (measured: ~1400px of drift, 0 with the rule). `chatId` is
@@ -276,7 +277,7 @@ request for it and `/api/sessions/:id/chat` knows nothing of it. Three behaviour
   `MessagePanel`'s reply, `PlanPanel`'s revision feedback or `QuestionPanel`'s typed "Other" answer (#519; a picked option alone is no draft,
   and neither is text left behind a deselected Other, whose box is gone, #596; `questionDraftHeld`) — Escape, the scrim and Back leave it open, silently, and only ✕ closes it: the job drawer's
   rule (#376, [routines](routines.md)). Each panel reports its own draft through an `onDraft` prop, `false` again once no composer shows the text (sent,
-  dismissed, window gone) or the panel unmounts; `ChatDrawer` ORs one flag per panel into a `keepOpen` ref, so one panel clearing never releases another's.
+  dismissed, window gone; `replyDraftHeld` in `pendingReply.ts` for `MessagePanel` and `PlanPanel`) or the panel unmounts; `ChatDrawer` ORs one flag per panel into a `keepOpen` ref, so one panel clearing never releases another's.
   A refused Back re-arms through `useBackClose`'s `rearm`, since that press spent the history entry. No `window.confirm`: a dialog on a phone is worse
   than a drawer that stays open.
 

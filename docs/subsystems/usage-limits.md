@@ -552,6 +552,8 @@ Usage → **History** (`client/src/components/usage/UsageHistory.tsx`) answers "
 - **Endpoint.** `GET /api/usage/history?days=N` (`server/api.ts` `serveUsageHistory`; read-only, unpolled, no token). `days` is accepted only as digits, clamped
   to `[1, 365]`, and is 7 otherwise. The body is `UsageHistoryResponse` in `shared/types.ts`: downsampled utilization with ms-epoch times, never paths or token
   counts. A throw still answers 200 with empty series, one gap over the range and `error: true` — the same fail-open posture as `/api/usage/rates`.
+  That body is `emptyHistory(days, since, now, true)` (`lib/usage-shape.ts`), and `usableHistory` (`client/src/lib/usageBody.ts`) refuses it, so the view
+  shows only "The usage history could not be read." — never "Usage recording is off" beside it (#640).
 - **Served with recording off.** Switching `recordUsageHistory` off stops new samples; it does not hide the past. The body carries `recording`, and the view
   says "Recording is off — the history ends at …" rather than going blank. (`/api/usage/rates` does go empty with recording off, because its fit also needs the
   ledger; this view needs only the log.)
@@ -1747,7 +1749,8 @@ load-bearing on the Forecast tab, the first consumer to spread both onto one
 panel: the ⓘ sit among 168 grid cells and 118 hit columns, so without the guard
 the pointer on its way anywhere would overwrite a definition mid-sentence and
 then hide it, leaving `aria-expanded="true"` on a button with no panel under it
-and turning the next click on it into a no-op. `aria-expanded` is set on the DOM node by
+and turning the next click on it into a no-op. That guard, gesture by gesture, is `tipGesture` in `client/src/lib/floatingTip.ts`, node-tested as a
+table in `test/ui/floating-tip.test.ts`; the hook only runs the action it returns. `aria-expanded` is set on the DOM node by
 hand: pinning must not re-render the rows.
 
 ⚠️ **Drift detection itself is unproven.** Every pure function is tested and the

@@ -13,9 +13,9 @@ import { useRoutines } from '../../hooks/useRoutines';
 import { useSessionRow } from '../../hooks/useSessionRow';
 import { useSettings } from '../../hooks/useSettings';
 import { deepLinkRun } from '../../lib/deepLink';
+import { drawerRow, routineLock, type RoutineDrawerState } from '../../lib/routineDrawer';
 import { chipClass, copyLabel, jobsSubtitle, launchdLabel, reconcileChip, reconcilePreview, type ReconcilePreview } from '../../lib/routines';
 import type { RoutineRunFilters } from '../../lib/settings';
-import { READ_ONLY_TEXT } from '../../lib/writeRefusal';
 import { LoadBoundary } from '../LoadBoundary';
 import type { RoutineCtl } from './ctl';
 import JobDrawer from './JobDrawer';
@@ -26,9 +26,6 @@ import StatsBand from './StatsBand';
 const ChatDrawer = lazy(() => import('../ChatDrawer'));
 
 const WINDOWS = [7, 30, 90] as const;
-const NEEDS_TOKEN = 'Routine changes need the Answer token — set it under Settings › Local › Connection.';
-
-type Drawer = { mode: 'new' } | { mode: 'edit'; name: string; confirmDelete: boolean };
 
 /**
  * The Routines section: the job ledger (Jobs) and the run log (Runs) of the routines folder (spec §UI). Owns the `/api/routines` poll, the write helper every
@@ -44,7 +41,7 @@ export default function RoutinesView() {
   // Per device in settings, beside the window, so a reload keeps them.
   const filters = settings.routineRunFilters;
   const setFilters = (next: Partial<RoutineRunFilters>): void => update({ routineRunFilters: { ...filters, ...next } });
-  const [drawer, setDrawer] = useState<Drawer | null>(null);
+  const [drawer, setDrawer] = useState<RoutineDrawerState | null>(null);
   const chat = useSessionRow();
   const [plan, setPlan] = useState<ReconcilePreview | null>(null);
   const write = useRoutineWrite(refresh);
@@ -57,9 +54,7 @@ export default function RoutinesView() {
 
   const pageLabel = page === 'jobs' ? 'Jobs' : 'Runs';
   const owner = data?.owner === 'owner';
-  const readOnly = remote.state?.writeAccess === 'none';
-  const tokenMissing = remote.state?.tokenRequired === true && token === '';
-  const lockNote = owner ? (readOnly ? READ_ONLY_TEXT : tokenMissing ? NEEDS_TOKEN : null) : null;
+  const { locked, lockNote } = routineLock({ owner, writeAccess: remote.state?.writeAccess, tokenRequired: remote.state?.tokenRequired, token });
 
   const { send, setNote } = write;
   const enc = encodeURIComponent;
@@ -68,7 +63,7 @@ export default function RoutinesView() {
     machine: data?.machine ?? 'mac',
     dir: data?.dir ?? '',
     owner,
-    locked: readOnly || tokenMissing,
+    locked,
     busy: write.busy,
     days,
     phone,
@@ -97,14 +92,12 @@ export default function RoutinesView() {
 
   const chip = data ? reconcileChip(data) : null;
   const names = useMemo(() => (data?.jobs ?? []).map(j => j.name), [data]);
-  const editRow: RoutineJobRow | null = drawer?.mode === 'edit' ? data?.jobs.find(j => j.name === drawer.name) ?? null : null;
 
-  // A poll can lack an open drawer's job (renamed or deleted elsewhere). The drawer stays mounted on the last row it saw, `gone`, and decides itself:
-  // closed when clean, kept open with Save off when it holds unsaved edits.
+  // A poll can lack an open drawer's job (renamed or deleted elsewhere): `drawerRow` keeps the drawer on the last row it saw, `gone`.
   const lastRow = useRef<RoutineJobRow | null>(null);
-  if (editRow) lastRow.current = editRow;
-  const shownRow = editRow ?? (drawer?.mode === 'edit' && lastRow.current?.name === drawer.name ? lastRow.current : null);
-  const gone = drawer?.mode === 'edit' && editRow === null;
+  const shown = drawerRow(drawer, data?.jobs, lastRow.current);
+  lastRow.current = shown.lastRow;
+  const { shownRow, gone } = shown;
 
   return (
     <div className="usage-section rtn-view">

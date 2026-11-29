@@ -1,6 +1,6 @@
 import assert from 'node:assert';
 
-import { composerKey, latestSuggestion, type ComposerKeyEvent } from '../../client/src/lib/composer.js';
+import { composerKey, composerKeyAction, imeComposing, latestSuggestion, type ComposerKeyEvent } from '../../client/src/lib/composer.js';
 import type { ChatMessage, ChatToolCall } from '../../shared/types.js';
 
 function test(name: string, fn: () => void): boolean {
@@ -80,6 +80,22 @@ export function run(): number {
 
   if (test('other keys do nothing', () => {
     assert.strictEqual(composerKey(key('a'), { touch: false, empty: true, suggestion: 's' }), null);
+  })) p++; else f++;
+
+  if (test('imeComposing: isComposing or Safari\'s keyCode 229 counts as composing', () => {
+    assert.strictEqual(imeComposing(false, 229), true);
+    assert.strictEqual(imeComposing(true, 13), true);
+    assert.strictEqual(imeComposing(false, 13), false);
+    assert.strictEqual(imeComposing(false, 0), false);
+  })) p++; else f++;
+
+  if (test('composerKeyAction: null keeps the key; send needs canSend, accept needs a suggestion, otherwise the key is swallowed', () => {
+    assert.strictEqual(composerKeyAction(null, { suggestion: 'x', canSend: true }), null);
+    assert.strictEqual(composerKeyAction('send', { suggestion: null, canSend: true }), 'send');
+    // Enter while the send button is disabled inserts no newline.
+    assert.strictEqual(composerKeyAction('send', { suggestion: null, canSend: false }), 'swallow');
+    assert.strictEqual(composerKeyAction('accept', { suggestion: 'yes', canSend: false }), 'accept');
+    assert.strictEqual(composerKeyAction('accept', { suggestion: null, canSend: true }), 'swallow');
   })) p++; else f++;
 
   console.log(`\n  ${p} passed, ${f} failed`);

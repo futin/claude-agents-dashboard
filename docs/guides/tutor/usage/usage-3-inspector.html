@@ -548,24 +548,24 @@ export function profileStep(weight: number): string {
     from <code>UsageProfile</code> when the token-value card needed the same panel for its
     ⓘ glyphs. The handlers come from <code>tipHandlers(text)</code>, a factory returning one
     bundle that is spread onto every mark; its sibling <code>pinHandlers</code> adds
-    click-to-pin for the glyphs, and a pin outranks a hover, which is what the
-    <code>pinnedRef</code> guards below are for. It is typed against <code>Element</code> rather than
+    click-to-pin for the glyphs, and a pin outranks a hover — a rule that lives in the pure
+    <code>tipGesture</code> (<code>lib/floatingTip.ts</code>), which every handler asks before the hook acts. It is typed against <code>Element</code> rather than
     <code>HTMLElement</code> for a concrete reason: the same bundle goes onto the heatmap's
     <code>&lt;div&gt;</code> cells <em>and</em> the strip's SVG <code>&lt;rect&gt;</code> hit
     columns, so both halves of the card behave identically.</p>
-<pre>// useFloatingTip.ts:182-198 (compacted here)
-  const tipHandlers = useCallback((text: string): TipHandlers =&gt; ({
-    onPointerEnter: (e: React.PointerEvent) =&gt; {
-      if (pinnedRef.current) return;
-      anchorRef.current = null;          // pointer-shown: a scroll should hide it
-      showTip(text, e.clientX, e.clientY);
-    },
-    …
-    // Keyboard: anchor to the mark itself, since there is no pointer.
-    onFocus: (e: React.FocusEvent&lt;Element&gt;) =&gt; {
-      anchorRef.current = e.currentTarget;
-      showAt(text, e.currentTarget);
-    },</pre>
+<pre>// useFloatingTip.ts:167-180 (compacted here)
+  const act = useCallback((action: TipAction, text: string, el: Element, at?: { x: number; y: number }, blur = false) =&gt; {
+    switch (action) {
+      case 'show':
+        anchorRef.current = null;          // pointer-shown: a scroll should hide it
+        if (at) showTip(text, at.x, at.y);
+        return;
+      …
+      case 'showAt':
+        // Keyboard: anchor to the mark itself, since there is no pointer.
+        anchorRef.current = el;
+        showAt(text, el);
+        return;</pre>
     <details>
       <summary>More detail — what <code>anchorRef</code> is for</summary>
       <p>It records whether the tooltip was opened by the keyboard, and which mark it belongs
