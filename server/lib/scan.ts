@@ -99,6 +99,12 @@ interface ScanOptions {
    */
   stopStates?: ReadonlyMap<string, StopState> | null;
   /**
+   * Sessions this server stopped (`spawn.ts` `stoppedSessions()`), as `sessionId → ms the stop took effect`. A row whose newest record is no newer
+   * than its mark reads dead: the per-cwd liveness gate cannot see that its own process is gone while another `claude` shares the folder. Omitted ⇒ no
+   * row is affected.
+   */
+  stoppedAt?: ReadonlyMap<string, number> | null;
+  /**
    * Keep only sessions whose picker name ({@link pickerProjectOf}) is one of these, chosen *before* the `maxSessions` cap — so a project with no session
    * among the newest N overall still fills its rows. Omitted/null/empty ⇒ every project. `GET /api/sessions?project=…` passes it.
    */
@@ -629,7 +635,7 @@ export function liveSessionIds(): Set<string> | null {
 }
 
 /** What one row needs beyond its transcript: the clock, the activity window and the injected sets `scanSessions` documents on {@link ScanOptions}. */
-export interface RowOptions extends Pick<ScanOptions, 'homeDir' | 'claudeRoots' | 'pendingIds' | 'planIds' | 'messageIds' | 'permissionWaits' | 'stopStates' | 'desktopOwnedIds' | 'handOverFailedIds'> {
+export interface RowOptions extends Pick<ScanOptions, 'homeDir' | 'claudeRoots' | 'pendingIds' | 'planIds' | 'messageIds' | 'permissionWaits' | 'stopStates' | 'stoppedAt' | 'desktopOwnedIds' | 'handOverFailedIds'> {
   now: number;
   activeWindowMin: number;
   /** The live-cwd set; null fails open, as `skipProcScan` does. */
@@ -689,8 +695,12 @@ export function sessionFromRef(ref: TranscriptRef, opts: RowOptions): Session | 
   // neither key alone is reliable (bug-7). Still exact equality per key: no
   // containment, so per-cwd granularity stays the documented limit.
   const liveKeys = [parsed.originCwd, parsed.cwd].filter((k): k is string => !!k);
-  const dead = live !== null && liveKeys.length > 0
-    && !liveKeys.some(k => live.has(normCwd(k)));
+  // A mark from this server's own Stop is per-session proof the process is gone, and wins over a live cwd it may share with other sessions. A record
+  // newer than the mark means something wrote since (a resume), so it no longer applies.
+  const stoppedAtMs = opts.stoppedAt?.get(ref.id);
+  const stoppedHere = stoppedAtMs !== undefined && !(Number.isFinite(lastMsgMs) && lastMsgMs > stoppedAtMs);
+  const dead = stoppedHere || (live !== null && liveKeys.length > 0
+    && !liveKeys.some(k => live.has(normCwd(k))));
   // A held wait outranks even the liveness gate: the hook is holding a socket
   // open right now, which is stronger evidence of a live session than lsof's
   // per-cwd view. It also beats the transcript, which won't show the question
@@ -879,7 +889,7 @@ export function scanSessions(config: Partial<Config>, options: ScanOptions = {})
   const rowOptions: RowOptions = {
     homeDir: options.homeDir, claudeRoots, now, activeWindowMin, liveCwds: live, liveSessionIds: liveIds, lessons, scanSkips: true,
     pendingIds: options.pendingIds, planIds: options.planIds, messageIds: options.messageIds,
-    permissionWaits: options.permissionWaits, stopStates: options.stopStates, desktopOwnedIds: options.desktopOwnedIds,
+    permissionWaits: options.permissionWaits, stopStates: options.stopStates, stoppedAt: options.stoppedAt, desktopOwnedIds: options.desktopOwnedIds,
     handOverFailedIds: options.handOverFailedIds
   };
   const sessions: Session[] = [];

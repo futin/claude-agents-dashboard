@@ -70,7 +70,7 @@ import { releasesPayload } from './lib/releases.js';
 import { extForMime, isTranscribing, probeTranscribe, transcribe } from './lib/transcribe.js';
 import {
   EFFORTS, MAX_LAUNCHING, adoptLaunched, clampPermission, forceStopSession, hasLiveChild, launch, listLaunching, parseSpawnRequest,
-  probeSpawn, spawnEnv, stopSession, type ParseResult
+  probeSpawn, spawnEnv, stopSession, stoppedSessions, type ParseResult
 } from './lib/spawn.js';
 import { existingTrimFile, trimMap, writeTrimFile } from './lib/plugin-trim.js';
 import { staleEnvKeys, toPosInt, type Config } from './lib/config.js';
@@ -2134,7 +2134,7 @@ export async function serveRoutineValidate(config: Config, req: IncomingMessage,
 
 /**
  * `GET /api/sessions/:id/row` — one `Session` row for any transcript `resolveTranscript` resolves, whatever its age: a routine run's `session →` opens
- * the chat drawer with it. No lookback, the liveness set null (fail open), no wait sets, and none of the list's skips, so a run the list would hide
+ * the chat drawer with it. No lookback, the liveness set null (fail open) but this server's stop marks applied, no wait sets, and none of the list's skips, so a run the list would hide
  * still opens. `404` only when no transcript exists.
  */
 export function serveSessionRow(config: Config, id: string, res: ServerResponse): void {
@@ -2145,7 +2145,9 @@ export function serveSessionRow(config: Config, id: string, res: ServerResponse)
     const row = sessionFromRef(ref, {
       now: Date.now(), activeWindowMin: config.activeWindowMin, liveCwds: null,
       lessons: config.showAnalytics === false ? null : readSessionAnalyticsLog(), desktopOwnedIds: desktopLiveSessionIds(),
-      handOverFailedIds: handOverFailedIds()
+      handOverFailedIds: handOverFailedIds(),
+      // The one liveness fact this route has: a session this server stopped is gone, and with `liveCwds` null nothing else would say so.
+      stoppedAt: stoppedSessions(Date.now(), config.activeWindowMin * 60_000)
     });
     if (!row) return sendJson(res, 500, { error: 'transcript unreadable' });
     sendJson(res, 200, row satisfies Session);

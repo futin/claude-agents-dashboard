@@ -30,7 +30,7 @@ import { register as registerPlan, resetStore as resetPlans } from '../../server
 import { resetState } from '../../server/lib/remoteState.js';
 import {
   LAUNCH_TTL_MS, MAX_LAUNCHING, adoptLaunched, launch, listLaunching, probeSpawn, resetLaunches,
-  resetSpawnProbe, setGroupKiller, setSpawner
+  resetSpawnProbe, setGroupKiller, setSpawner, stopSession
 } from '../../server/lib/spawn.js';
 import { setPsRunner } from '../../server/lib/scan.js';
 import { resetArchivedCache } from '../../server/lib/archived.js';
@@ -828,6 +828,23 @@ export async function run(): Promise<number> {
       assert.equal('handOverFailed' in await rowOf(), false);
       markHandOverFailed(RES_ID);
       assert.equal((await rowOf()).handOverFailed, true);
+    });
+  }));
+
+  check(await testAsync('GET of one session row reads a session this server stopped as idle, though its turn is recent and unfinished', async () => {
+    await withResumeHome('CLAUDE_BIN=/bin/echo\n', async cfg => {
+      const proj = path.join(process.cwd(), '.claude', 'projects', '-fake-proj');
+      fs.writeFileSync(path.join(proj, `${RES_ID}.jsonl`), JSON.stringify({
+        entrypoint: 'sdk-cli', cwd: process.cwd(), timestamp: new Date(Date.now() - 10_000).toISOString(),
+        message: { role: 'user', content: [{ type: 'text', text: 'hi' }] }
+      }) + '\n');
+      const rowOf = async (): Promise<Record<string, unknown>> =>
+        (await post((_req, res) => serveSessionRow(cfg, RES_ID, res), '')).json as unknown as Record<string, unknown>;
+      assert.equal((await rowOf()).status, 'working');
+      setSpawner(fakeSpawner([]));
+      launch(cfg, REF, { prompt: 'continue', permissionMode: 'auto' }, RES_ID);
+      assert.equal(stopSession(RES_ID), 'stopped');
+      assert.equal((await rowOf()).status, 'idle');
     });
   }));
 
