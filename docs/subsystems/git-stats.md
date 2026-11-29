@@ -66,7 +66,8 @@ It backs the Pull and Push items of the Sync key's menu, so a pull or push that 
 the reader; unlike the fetch, it writes local refs and the working tree — but only by fast-forward.
 
 - **Route.** `POST /api/git-quick {dirName, op: 'pull' | 'push'}`, behind `refuseWrite` like `POST /api/git-fetch`. A body that is not that shape is 400,
-  a `dirName` that is not a listed pin with a path is 404, `busy` and `fetch-running` refusals are 409, everything else answers 200 with a
+  a `dirName` that names no pin with a path is 404 — any such pin, unlisted ones included (a linked-worktree pin with `listed: false`), because
+  the Git view draws every pin with a path and the menu must reach git for the same set, `busy` and `fetch-running` refusals are 409, everything else answers 200 with a
   `GitQuickResponse` (`refusal` plus `parts`); a pin list that cannot be read is 500 `pins read failed`, a throw from the op is 500 `git quick failed`,
   any other method 405.
 - **One op per repo, never beside fetch-all.** `server/lib/git-locks.ts` holds one lock per git **common dir** (two pins in one repo, a linked worktree
@@ -262,8 +263,9 @@ is a link on a Ready card in Branches, from `gitCompareUrl` (`client/src/lib/git
 host gets no key. **Open folder** is on the Inspector pane for an `ok` repo with a path: `useOpenFolder` posts `POST /api/open-folder` `{path}` with the Answer
 token, and the server runs macOS `open` on it only when the path string-equals a listed pin's (`server/lib/open-folder.ts`, argv through `execFile`, no
 shell). The order of its answers is `405` for a non-POST, `403 bad token` or
-`read-only from this network`, `400`, `501 open folder needs macOS`, `500 pins read failed` when the pin list cannot be read, `403 not a pinned project`,
-`500 open failed`,
+`read-only from this network`, `400`, `501 open folder needs macOS`, `403 not a pinned project` for a path that is not absolute (a relative or `-`-prefixed
+one, refused before the pin list is read), `500 pins read failed` when the pin list cannot be read, `403 not a pinned project` for an absolute path no listed
+pin has, `500 open failed`,
 then `200 {ok: true}`; the hook turns each into a note under the toolbar. It is not a third kind of outbound call: `open` makes none.
 
 **A branch row** is the name (plus a "worktree" badge when `worktreePath` is set and the agent chip when a session sits on it), the divergence bar, `.git-dv`
@@ -313,6 +315,10 @@ in flight, and only the clicked one reads "Starting…". The runs key is not a s
   sources:
     - server/lib/git-stats.ts
     - server/lib/git-fetch.ts
+    - server/lib/git-quick.ts
+    - server/lib/git-locks.ts
+    - server/lib/git-identity.ts
+    - client/src/lib/gitQuick.ts
     - client/src/lib/gitClock.ts
     - client/src/hooks/useGitFetch.ts
     - client/src/components/management/GitClockChip.tsx
@@ -337,5 +343,5 @@ in flight, and only the clicked one reads "Starting…". The runs key is not a s
     - client/src/hooks/useOpenFolder.ts
     - server/lib/open-folder.ts
   kind: subsystem
-  verified: 7b75ae1917c8e25249c5d0ab4e16f13da9a22b82
+  verified: 7494369a01425cf798a1a5757608b43c70e1bdaa
 -->
