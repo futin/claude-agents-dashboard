@@ -13,7 +13,7 @@ import { permissionWaits } from './permissions.js';
 import { planSessionIds, sweepDecided as sweepDecidedPlans } from './plans.js';
 import { lastMessageMs, probeProcesses, projectsRoot, scanSessions } from './scan.js';
 import type { ProcProbe, TranscriptRef } from './scan.js';
-import { stopStates } from './spawn.js';
+import { stopStates, stoppedSessions } from './spawn.js';
 import { sharedListing } from './transcript-listing.js';
 import type { SessionsResponse } from '../../shared/types.js';
 
@@ -117,6 +117,8 @@ export async function scanSnapshot(config: Config, projects?: ReadonlySet<string
     // hint about a wait: it says which rows this server can actually signal,
     // so the Stop control is offered only where it would work.
     stopStates: stopStates(),
+    // Same store: the ids it stopped, so a row stopped mid-turn reads dead even when another session keeps its cwd live.
+    stoppedAt: stoppedSessions(Date.now(), config.activeWindowMin * 60_000),
     projects,
     root,
     transcripts

@@ -7,7 +7,7 @@ import path from 'node:path';
 import {
   FAIL_TTL_MS, LAUNCH_TTL_MS, NAME_CAP, PERMISSION_MODES, PROMPT_CAP, PROMPT_PREVIEW_CAP,
   DESKTOP_KICKOFF_PROMPT, STDERR_TAIL_CAP, STOP_GRACE_MS, adoptLaunched, buildSpawnArgs, clampPermission, escalateStop,
-  forceStopSession, hasLiveChild, launch, launchEntryState, listLaunching, parseSpawnRequest, probeSpawn, resetLaunches,
+  forceStopSession, hasLiveChild, launch, launchEntryState, listLaunching, parseSpawnRequest, probeSpawn, resetLaunches, stoppedSessions,
   resetSpawnProbe, setGroupKiller, setSpawner, stopSession, stopStates
 } from '../../server/lib/spawn.js';
 import { toPermissionMode } from '../../server/lib/config.js';
@@ -1517,6 +1517,105 @@ export function run(): number {
       assert.strictEqual(stopSession(UUID), 'stopped');
       assert.deepStrictEqual(children[0].killSignals, ['SIGTERM']);
       assert.strictEqual(listLaunching().length, 0);
+    } finally { setSpawner(null); }
+  })) p++; else f++;
+
+  /* -------------------------------------------------- stopped-session marks */
+
+  const TTL = 5 * 60 * 1000;
+
+  if (test('stoppedSessions: a graceful stop marks the id once the child exits, stamped no earlier than the exit', () => {
+    resetLaunches();
+    const children: FakeChild[] = [];
+    setSpawner(fakeSpawner([], children));
+    killerSpy([]);
+    try {
+      const id = runningSession(children);
+      assert.strictEqual(stopSession(id), 'stopping');
+      // Still alive: the row carries `stopState`, so no mark yet.
+      assert.strictEqual(stoppedSessions(Date.now(), TTL).has(id), false);
+      const before = Date.now();
+      children[0].signalCode = 'SIGTERM';
+      children[0].emit('exit', null, 'SIGTERM');
+      const at = stoppedSessions(Date.now(), TTL).get(id);
+      assert.ok(at !== undefined && at >= before, `expected a mark at or after ${before}, got ${String(at)}`);
+    } finally { setSpawner(null); setGroupKiller(null); }
+  })) p++; else f++;
+
+  if (test('stoppedSessions: a force stop marks the id once the child exits', () => {
+    resetLaunches();
+    const children: FakeChild[] = [];
+    setSpawner(fakeSpawner([], children));
+    killerSpy([]);
+    try {
+      const id = runningSession(children);
+      assert.strictEqual(forceStopSession(id), 'stopped');
+      children[0].signalCode = 'SIGKILL';
+      children[0].emit('exit', null, 'SIGKILL');
+      assert.strictEqual(stoppedSessions(Date.now(), TTL).has(id), true);
+    } finally { setSpawner(null); setGroupKiller(null); }
+  })) p++; else f++;
+
+  if (test('stoppedSessions: a running session that exits on its own is not marked', () => {
+    resetLaunches();
+    const children: FakeChild[] = [];
+    setSpawner(fakeSpawner([], children));
+    killerSpy([]);
+    try {
+      const id = runningSession(children);
+      children[0].exitCode = 0;
+      children[0].emit('exit', 0, null);
+      assert.strictEqual(stoppedSessions(Date.now(), TTL).has(id), false);
+    } finally { setSpawner(null); setGroupKiller(null); }
+  })) p++; else f++;
+
+  if (test('stoppedSessions: stopping a launch still inside its launching window marks it', () => {
+    resetLaunches();
+    const children: FakeChild[] = [];
+    setSpawner(fakeSpawner([], children));
+    try {
+      launch(cfg(), REF, baseInput({ resume: true }), UUID);
+      assert.strictEqual(stopSession(UUID), 'stopped');
+      assert.strictEqual(stoppedSessions(Date.now(), TTL).has(UUID), true);
+    } finally { setSpawner(null); }
+  })) p++; else f++;
+
+  if (test('stoppedSessions: a mark older than the TTL is pruned, one inside it is kept', () => {
+    resetLaunches();
+    const children: FakeChild[] = [];
+    setSpawner(fakeSpawner([], children));
+    try {
+      launch(cfg(), REF, baseInput({ resume: true }), UUID);
+      stopSession(UUID);
+      const at = stoppedSessions(Date.now(), TTL).get(UUID)!;
+      assert.strictEqual(stoppedSessions(at + TTL, TTL).has(UUID), true);
+      assert.strictEqual(stoppedSessions(at + TTL + 1, TTL).has(UUID), false);
+      // Pruned for good, not just filtered out of one answer.
+      assert.strictEqual(stoppedSessions(at, TTL).has(UUID), false);
+    } finally { setSpawner(null); }
+  })) p++; else f++;
+
+  if (test('stoppedSessions: resuming a stopped session clears its mark', () => {
+    resetLaunches();
+    const children: FakeChild[] = [];
+    setSpawner(fakeSpawner([], children));
+    try {
+      launch(cfg(), REF, baseInput({ resume: true }), UUID);
+      stopSession(UUID);
+      launch(cfg(), REF, baseInput({ resume: true }), UUID);
+      assert.strictEqual(stoppedSessions(Date.now(), TTL).has(UUID), false);
+    } finally { setSpawner(null); }
+  })) p++; else f++;
+
+  if (test('stoppedSessions: resetLaunches clears every mark', () => {
+    resetLaunches();
+    const children: FakeChild[] = [];
+    setSpawner(fakeSpawner([], children));
+    try {
+      launch(cfg(), REF, baseInput({ resume: true }), UUID);
+      stopSession(UUID);
+      resetLaunches();
+      assert.strictEqual(stoppedSessions(Date.now(), TTL).size, 0);
     } finally { setSpawner(null); }
   })) p++; else f++;
 
