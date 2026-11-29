@@ -170,7 +170,7 @@ silent deciding.
 ### Once per session
 
 The banner is ~2 KB and every copy stays in the transcript, so printing it on every prompt cost a 15-prompt session ~10k tokens of identical text
-(context-floor audit, 2026-11-13). The hook keeps a per-session marker, `~/.claude/hooks/.remote-decision/<session_id>`, holding what the model was last
+(context-floor audit, 2026-11-13). The hook keeps a per-session marker, `~/.claude/hooks/.remote-decision/<session_id>` (`$CLAUDE_CONFIG_DIR/hooks/` when that variable is set), holding what the model was last
 told — `ARMED`, `NOTARMED` or `OFF`, plus the permission mode — and prints only when that changes:
 
 | Situation | Prints |
