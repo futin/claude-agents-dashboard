@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 
+import TokenPrompt from './TokenPrompt';
 import { SuggestionChip, composerKeyDown } from './ComposerSuggestion';
 import MicButton from './MicButton';
 import { appendTranscript } from '../lib/dictation';
@@ -38,7 +39,6 @@ export default function ResumePanel({ session, suggestion, onDraft }: {
     setText(s);
     boxRef.current?.focus();
   };
-  const [tokenDraft, setTokenDraft] = useState('');
   const [sent, setSent] = useState(false);
   const draft = text.trim() !== '';
   useEffect(() => { onDraft?.(draft); return () => onDraft?.(false); }, [draft, onDraft]);
@@ -72,21 +72,7 @@ export default function ResumePanel({ session, suggestion, onDraft }: {
         <span className="qp-hint">send a follow-up to resume it</span>
       </div>
 
-      {needsToken && (
-        <div className="qp-token">
-          <span className="qp-note">This dashboard needs its answer token.</span>
-          <input
-            className="qp-other"
-            type="password"
-            placeholder="ANSWER_TOKEN"
-            value={tokenDraft}
-            onChange={e => setTokenDraft(e.target.value)}
-          />
-          <button type="button" className="qp-send" onClick={() => setToken(tokenDraft.trim())}>
-            save
-          </button>
-        </div>
-      )}
+      {needsToken && <TokenPrompt onSave={setToken} />}
 
       {error && <div className="qp-note">{resumeErrorText(error)}</div>}
 

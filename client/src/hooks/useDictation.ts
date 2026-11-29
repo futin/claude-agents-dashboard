@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { micErrorMessage, pickMimeType, transcribeErrorText } from '../lib/dictation';
 import { useAnswerToken } from './useAnswerToken';
-import { authHeaders } from '../lib/answerToken';
+import { postWrite } from '../lib/postWrite';
 import type { TranscribeResponse } from '../../../shared/types';
 
 /** Hard ceiling on one take, so a forgotten recording cannot run to tab death. */
@@ -75,18 +75,17 @@ export function useDictation(onText: (text: string) => void): DictationState {
     // single-flight slot on a transcript nobody is left to receive.
     if (!liveRef.current) return;
     setPhase('transcribing');
-    const headers = authHeaders(token, { 'Content-Type': blob.type || 'audio/mp4' });
     try {
-      const res = await fetch('/api/transcribe', { method: 'POST', headers, body: blob });
-      if (!res.ok) {
-        setError(transcribeErrorText(res.status, res.status === 403 ? await res.json().catch(() => undefined) : undefined));
+      // A network failure is status 0, which transcribeErrorText reads as 'transcription failed'.
+      const r = await postWrite('/api/transcribe', { token, raw: { body: blob, contentType: blob.type || 'audio/mp4' } });
+      if (!r.ok) {
+        setError(transcribeErrorText(r.status, r.body));
         return;
       }
-      const body = (await res.json()) as TranscribeResponse;
-      if (!body.text) setError('nothing heard');
-      else onText(body.text);
-    } catch {
-      setError('transcription failed');
+      const text = r.body !== null && typeof r.body === 'object' ? (r.body as Partial<TranscribeResponse>).text : undefined;
+      if (typeof text !== 'string') setError('transcription failed');
+      else if (!text) setError('nothing heard');
+      else onText(text);
     } finally {
       setPhase('idle');
     }

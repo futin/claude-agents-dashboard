@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 
+import TokenPrompt from './TokenPrompt';
 import MicButton from './MicButton';
 import PinPicker from './PinPicker';
 import { useBackClose } from '../hooks/useBackClose';
@@ -102,7 +103,6 @@ export default function SpawnPanel({ onClose, onLaunched, spawnMaxPermission, sp
   const [remoteControl, setRemoteControl] = useState(true);
   // Default OFF: a free-typed prompt is the launch most likely to want a follow-up.
   const [oneShot, setOneShot] = useState(false);
-  const [tokenDraft, setTokenDraft] = useState('');
   // null = untouched, like `project`: the health poll may still be answering when the form opens, so the preselect is derived on every render.
   const [picked, setPicked] = useState<LaunchSurface | null>(null);
   const offered = offeredSurfaces(spawnAvailable, desktopAvailable);
@@ -370,21 +370,7 @@ export default function SpawnPanel({ onClose, onLaunched, spawnMaxPermission, sp
 
           {desktop && <span className="sp-note">{DESKTOP_HANDOVER_NOTE}</span>}
 
-          {needsToken && (
-            <div className="qp-token">
-              <span className="qp-note">This dashboard needs its answer token.</span>
-              <input
-                className="qp-other"
-                type="password"
-                placeholder="ANSWER_TOKEN"
-                value={tokenDraft}
-                onChange={e => setTokenDraft(e.target.value)}
-              />
-              <button type="button" className="qp-send" onClick={() => setToken(tokenDraft.trim())}>
-                Save
-              </button>
-            </div>
-          )}
+          {needsToken && <TokenPrompt onSave={setToken} />}
 
           {error && <span className="qp-note sp-error">{error}</span>}
         </div>

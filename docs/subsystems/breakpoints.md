@@ -2,12 +2,13 @@
 
 `client/src/styles.css` is written mobile-first against a named, seven-tier ladder on
 Tailwind's numbers. The base (unprefixed) rules are the phone; every tier layers upward
-with `min-width`. Three TypeScript breakpoints sit on the same ladder rather than carrying
+with `min-width`. Two TypeScript breakpoints sit on the same ladder rather than carrying
 their own numbers: `hooks/useNarrow.ts` exports `NARROW_PX` (767.98, the `md` density
 tier — which shapes the switcher offers, which options a `<select>` lists) and
 `SHELL_NARROW_PX` (639.98, the `sm` shell tier — which of its two homes the account chip
-is drawn in, see [account-header](account-header.md)), and the stacked-layout scroll guard in
-`components/configs/ConfigsView.tsx` (`max-width:767.98px`, the `md` tier) is the third. Each is fractional so it is a
+is drawn in, see [account-header](account-header.md)). The stacked-layout scroll in
+`components/configs/ConfigsView.tsx` and the Management inspectors reads `NARROW_PX` through `useNarrow` and scrolls with `lib/revealPane.ts`,
+with no literal of its own. Each is fractional so it is a
 true complement of the CSS's `min-width`, with no gap at fractional viewport widths. Design and migration history:
 [2026-09-15-breakpoint-ladder-design.md](../superpowers/specs/2026-09-15-breakpoint-ladder-design.md).
 

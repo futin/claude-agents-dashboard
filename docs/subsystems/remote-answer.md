@@ -243,7 +243,7 @@ fallback to the default (user-created — a server-generated file would fight th
 read-only Docker mount; `chmod 600`); it sends the Bearer header only when that file exists, and hands it to curl through a file descriptor
 (`-H @/dev/fd/N`), never on curl's argv where any local `ps` could read it for the whole hold (`test/hooks/hooks-token.test.ts`); the browser persists it as `dashboard.answerToken`
 and asks for it when a 403 says a token would help. Every client caller reads it through `useAnswerToken`, one module-level store in `client/src/lib/answerToken.ts` with a `storage`
-listener, and builds the header with that file's `authHeaders` — so a token entered in one panel reaches every hook mounted beside it, where twelve
+listener, and every write sends it through `postWrite` (`client/src/lib/postWrite.ts`), the one caller of that file's `authHeaders` — so a token entered in one panel reaches every hook mounted beside it, where twelve
 private `usePersistedState` copies once each needed a remount to see it (#200). A refused write logs one stderr line — `rejected write: <METHOD>
 <path> from <peer> (bad or missing token)`, or `(read-only, no token set)` when no token could have helped,
 method, path and peer class only, never the token, the header or the
@@ -287,7 +287,7 @@ then turn tailnet trust off and use the token; behind a *public* tunnel it is th
   already on screen. Phase is
   `idle → submitting → submitted | gone`, tracked against the current `questionId` so a
   new question resets the panel and a stale banner never leaks across questions.
-  404/409 → `gone` ("answered in the terminal, or it expired"), 403 → the token prompt.
+  404/409 → `gone` ("answered in the terminal, or it expired"), 403 → the token prompt (`components/TokenPrompt.tsx`, the one copy all five panels show).
   A 403 whose body is `read-only from this network` sets `readOnly` instead (`refusalKind` in `client/src/lib/writeRefusal.ts`, which `postWrite` in
   `client/src/lib/postWrite.ts` applies to the one read of every write's reply): no token can unlock that
   network, so the panel shows `READ_ONLY_TEXT` where the prompt would be. The plan and reply panels do the same, and the switch shows a `read-only` mark.

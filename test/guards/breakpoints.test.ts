@@ -192,8 +192,10 @@ export function run(): number {
   })) p++; else f++;
 
   if (test('ConfigsView guards at the density tier', () => {
-    const source = fs.readFileSync(CONFIGS_VIEW_PATH, 'utf8');
-    assert.match(source, /\(max-width:767\.98px\)/);
+    // It reads the tier through useNarrow (NARROW_PX), never a literal of its own that could drift from it.
+    const source = stripComments(fs.readFileSync(CONFIGS_VIEW_PATH, 'utf8'));
+    assert.match(source, /import \{ useNarrow \} from '\.\.\/\.\.\/hooks\/useNarrow'/, 'ConfigsView.tsx does not import useNarrow');
+    assert.strictEqual(source.match(/max-width/), null, 'ConfigsView.tsx carries a max-width literal');
   })) p++; else f++;
 
   if (test('no JS breakpoint uses a retired width', () => {
