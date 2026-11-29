@@ -13,7 +13,8 @@
  * de-duplication `analyze.ts` applies, because every record of one turn carries
  * a full copy of that turn's usage. The reader is `readSubagentUsage` in
  * `session-spend.ts`, behind the cache the drawer's spend poll shares; this file
- * keeps the path and the totals helpers both sides use.
+ * keeps the path and the totals helpers both sides use, and the one pairing rule — {@link claimTranscript}, {@link settleSubagentSpend} — that
+ * `analyze.ts`, `session-spend.ts` and kaizen all apply (#643).
  */
 import path from 'node:path';
 /** The per-session directory the CLI writes subagent transcripts into. */
@@ -33,4 +34,53 @@ export function addTotals(a, b) {
 /** The `subagents/` dir beside the session transcript at `mainPath`: `<transcript without .jsonl>/subagents`. */
 export function subagentDirOf(mainPath) {
     return path.join(mainPath.replace(/\.jsonl$/, ''), SUBAGENT_DIR);
+}
+/**
+ * The transcript a launch claims, through the caller's two lookups: by `agentId` (the filename) first, else by the sidecar's `toolUseId` matching the
+ * launch's `id`. A `resumed` row claims nothing — its runs write into the transcript the original launch already claims. Generic over what a lookup
+ * answers, so a caller holding file objects and one holding bare agentIds share the rule.
+ */
+export function claimTranscript(launch, byAgentId, byToolUseId) {
+    if (launch.resumed)
+        return undefined;
+    return (launch.agentId ? byAgentId(launch.agentId) : undefined) ?? byToolUseId(launch.id);
+}
+/**
+ * Pair each launch with its subagent transcript ({@link claimTranscript}) and settle one figure per launch. A finished launch takes its transcript sum
+ * unless that sums below the harness figure: a final context size larger than every turn added together means the file is still being written, so the
+ * harness figure is the better (lower-bound) answer. A running launch stays unknown, as does a finished one with neither. A transcript no launch claims
+ * is not a subagent this session can account for, and is left out rather than risk counting one twice. A `resumed` row is left out too: its runs write
+ * into the transcript the original launch already claims. Two rows can still claim one transcript — a sync result naming an agentId already claimed —
+ * so a file joins `usage` and `tokens` once. Pure: `analyze.ts` and kaizen each pass their own reader's files.
+ */
+export function settleSubagentSpend(launches, files) {
+    const byAgentId = new Map(files.map(f => [f.agentId, f]));
+    const byToolUseId = new Map(files.filter(f => f.toolUseId).map(f => [f.toolUseId, f]));
+    const usage = emptyTotals();
+    const added = new Set();
+    let tokens = 0, fallbackCount = 0, unknownTokenCount = 0;
+    const agents = launches.filter(a => !a.resumed).map(a => {
+        const file = claimTranscript(a, id => byAgentId.get(id), id => byToolUseId.get(id));
+        let figure = null;
+        if (a.status === 'done') {
+            if (file && file.usage.combined > 0 && file.usage.combined >= (a.tokens ?? 0)) {
+                figure = file.usage.combined;
+                // The row still shows what its launch read; only the totals skip a file another row already counted.
+                if (!added.has(file.agentId)) {
+                    added.add(file.agentId);
+                    addTotals(usage, file.usage);
+                    tokens += figure;
+                }
+            }
+            else if (a.tokens != null) {
+                figure = a.tokens;
+                fallbackCount++;
+                tokens += figure;
+            }
+        }
+        if (figure == null)
+            unknownTokenCount++;
+        return { ...a, tokens: figure };
+    });
+    return { agents, subagentTotals: { count: agents.length, tokens, usage, fallbackCount, unknownTokenCount } };
 }
