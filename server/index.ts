@@ -22,7 +22,7 @@
  *   GET  /api/dismiss           → a tapped desk push lands here; the page closes itself
  *   GET  /api/hub/widgets       → Lookout hub catalog (see lib/hub-widgets.ts)
  *   GET  /api/hub/widgets/:id   → one widget's data
- *   POST /api/hub/widgets/...   → action paths; 404, no actions are declared
+ *   POST /api/hub/widgets/...   → action paths; the write gate, then 404 — no actions are declared
  *   everything else             → static files from client/dist (production build)
  *
  * In development you visit the Vite dev server (default :5174), which proxies
@@ -233,7 +233,7 @@ export function createRequestListener(config: Config): http.RequestListener {
     const u = parseRequestUrl(req.url);
     if (!u) return badRequest(res);
     if (u.pathname.startsWith('/api/hub/') && !declined.has(req)) {
-      return void serveHub(hub, u, req, res).then(
+      return void serveHub(config, hub, u, req, res).then(
         served => { if (!served) { declined.add(req); listener(req, res); } },
         (e: unknown) => {
           console.error('[dashboard] hub failed:', e instanceof Error ? e.message : String(e));
