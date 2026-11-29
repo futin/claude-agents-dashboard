@@ -26,6 +26,8 @@ mkdir -p ~/.claude/hooks && ln -s "$PWD/scripts/ask-remote-hook.sh" ~/.claude/ho
 > and its wait window off `/api/health` (`idleSecs` and `answerSecs`, on the probe it was
 > already making) so the [Settings tab](../subsystems/settings.md) can drive them. A hook
 > you *copied* instead keeps the old hardcoded defaults until you re-copy it.
+> A copy of today's script does nothing at all: it sources `scripts/hook-common.sh` from beside its own real path (one `readlink` of the link), and
+> a copy that finds none exits 0.
 
 **3. Register it** in `~/.claude/settings.json`. Create the `AskUserQuestion` matcher if
 you don't have one; keep any existing entry — hooks under one matcher run in parallel:
@@ -71,7 +73,7 @@ without waiting for a real question.
 ## Failure modes
 
 - **Nothing happens at all** — `jq` missing: **without `jq` the hook exits silently**,
-  which looks exactly like "not installed". Check `jq --version` first.
+  which looks exactly like "not installed". Check `jq --version` first. A hook copied rather than linked exits the same way (see step 2).
 - **Remote answering never engages** — you're not on macOS: gate 3 reads keyboard idle
   from `IOHIDSystem`; elsewhere that read fails, which counts as "at the desk". Set the
   threshold to `0` (Settings → Away after) to skip the check — every question then
@@ -102,5 +104,5 @@ without waiting for a real question.
     - scripts/ask-remote-hook.sh
     - server/api.ts
   kind: workflow
-  verified: 7b75ae1917c8e25249c5d0ab4e16f13da9a22b82
+  verified: 7d5299dfb834d5fb72479d2f4e012dd9728f9567
 -->

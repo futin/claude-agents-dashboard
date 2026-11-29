@@ -126,6 +126,9 @@ both deliberate:
   gate, and that an absent or torn profile is a 200 with `profile: null` rather than a 404
   or a 500. `SHOW_USAGE` stays false except in the case about it, so no run depends on
   whether the developer's own token happens to be valid.
+- `test/usage/usage-gauge.test.ts` — the chip's gauge rules, out of `HeaderAccount.tsx` into `client/src/lib/usageGauge.ts`: which bars draw
+  (`usageBars`), the rounded 0–100 percent (`clampPct`), the `mid`/`high` levels from 60 and 90 (`gaugeLevel`), and the §States copy (`outState`:
+  signed-out names the command, token-expired has none).
 - `test/guards/breakpoints.test.ts` — `useShellNarrow` mirrors the `sm` tier (639.98), which is
   what keeps the chip out of a phone bar that is already `display:none` in the 640–767
   band.
@@ -144,5 +147,5 @@ both deliberate:
     - client/src/hooks/useNarrow.ts
     - client/src/styles.css
   kind: subsystem
-  verified: 7b75ae1917c8e25249c5d0ab4e16f13da9a22b82
+  verified: 7d5299dfb834d5fb72479d2f4e012dd9728f9567
 -->

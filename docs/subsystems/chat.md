@@ -10,7 +10,7 @@ that it is full-screen, because a 1080px modal with margins does not fit a phone
 **Two columns inside it** ([DESIGN.md](../../.claude/DESIGN.md) §8.6, mock `#chat`). The head
 carries the session name, the project pill and ✕. A 290px **sidecar** on the subtle ground
 carries everything the head used to: the live context reading as a metric block (percent,
-`tokens / window`, a track, amber at the same 70% threshold the list row uses), then a facts
+`tokens / window`, a track, amber at the same 70% threshold the list row uses — one `ctxWarn` in `lib/contextWarn.ts` for both), then a facts
 list — project, branch, model, effort (`Session.effort`: the newest main-chain assistant record's `effort`, omitted when null), session, surface, messages loaded, current tool. Below `md` the sidecar
 becomes a band over the transcript and drops project, messages and current tool: the head pill,
 the foot count and the transcript's last turn already carry them. The context reading
@@ -87,7 +87,7 @@ the composer is replaced by a `still running` note on the same `qpanel` classes 
 `/api/spawn`, the [hand-over](spawn.md#launching-in-the-desktop-app) to the app. `handOverState` (`client/src/lib/resume.ts`) decides what the button says:
 `hidden` (host cannot open the app, or the session is not `dashboard`), `offer` (turn over, nothing held, not `desktopOwned`), `stop-first` (a held
 question/plan/reply, `stopState`, `processLive`, or any status but `idle`/`incomplete`) and `owned` (`Session.desktopOwned`). Only `offer` enables it. A
-`role="status"` line (`.chat-desktop-note`) sits beside it: `Stop it first` or `Already open in the desktop app` for the two disabled states,
+`role="status"` line (`.chat-desktop-note`, worded by `handOverNote` in the same file) sits beside it: `Stop it first` or `Already open in the desktop app` for the two disabled states,
 `Opened in the desktop app.` after a 200, `Couldn't open the desktop app.` for the 500 `open failed` (`handOverErrorText`), and any other refusal as the
 server worded it (the 409s). On a `Session.handOverFailed` row it also carries `Couldn't move this session to the desktop app, so it stayed here.`
 (`handOverFailedText`): on an `offer` row after those results, so a retry's own outcome is never hidden, and on a `stop-first` row ahead of `Stop it first`.
@@ -296,7 +296,7 @@ that has ended (resume), and mustard for the permission banner, which is a sign 
 control since nothing outside that terminal can answer it.
 
 `QuestionPanel`, `PlanPanel` and `MessagePanel` each have two refusal rows above their actions, both `.qp-token`. A 403 `bad token` shows the token field
-(`needsToken`). A 403 `read-only from this network` shows `READ_ONLY_TEXT` from `lib/writeRefusal.ts` (`readOnly`) and no field, because no token was set for
+(`needsToken`; `components/TokenPrompt.tsx`, the one copy every write panel draws, `ResumePanel` included). A 403 `read-only from this network` shows `READ_ONLY_TEXT` from `lib/writeRefusal.ts` (`readOnly`) and no field, because no token was set for
 the field to supply ([remote-access](remote-access.md)).
 
 - **`QuestionPanel` is the terminal's AskUserQuestion dialog, not a chip wrap.** The question
@@ -365,7 +365,8 @@ this figure does not, because transcripts are append-only, a replayed turn dedup
   (which returns decoded text). A window that doesn't start at byte 0 begins mid-line;
   that fragment is dropped. A newline-less final line that parses as JSON *is* a complete
   record and is consumed; if it doesn't parse, `cursor` stops before it and the next poll
-  re-reads it. Same rules — and same oracle-equivalence test style — as `agents-cache.ts`.
+  re-reads it. Same rules — and same oracle-equivalence test style — as `agents-cache.ts`, whose sliced fold applies the EOF parse only on its last slice
+  (`followJsonl`'s `eof: false` in `jsonl-tail.ts`): mid-fold, a newline-less fragment is a cut through a line and is only buffered.
 - **⚠️ Path safety:** the id is validated with `ID_RE` and resolved through
   `resolveTranscript(projectsRoot(), id)` — the held transcript listing's refs for that id ([sessions](sessions.md)), or failing that `findTranscript`'s
   walk of the directory names that stats only the ones matching the id, so the
@@ -409,5 +410,5 @@ this figure does not, because transcripts are append-only, a replayed turn dedup
     - client/src/components/ComposerSuggestion.tsx
     - client/src/lib/markdown.ts
   kind: subsystem
-  verified: 7b75ae1917c8e25249c5d0ab4e16f13da9a22b82
+  verified: 7d5299dfb834d5fb72479d2f4e012dd9728f9567
 -->

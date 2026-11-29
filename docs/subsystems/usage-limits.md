@@ -28,7 +28,7 @@ pace, do I run dry before the window resets?*
 - **Token:** read from the macOS keychain
   (`security find-generic-password -s "Claude Code-credentials"`, an async `execFile` with a 5 s timeout, so a slow or prompting keychain no longer
   blocks the event loop — spec `2026-11-14-poll-path-probes-design.md` A2), falling back to
-  `~/.claude/.credentials.json` → `claudeAiOauth.accessToken`. Expired tokens are
+  `~/.claude/.credentials.json` (`$CLAUDE_CONFIG_DIR/.credentials.json` when that variable is set, `claudeHome()`) → `claudeAiOauth.accessToken`. Expired tokens are
   skipped. ⚠️ The first keychain read by the dashboard process triggers a macOS GUI
   prompt — approve once with **"Always Allow"**. In Docker the keychain isn't reachable;
   pass the blob in as `CLAUDE_CREDENTIALS_JSON` instead — see
@@ -107,7 +107,7 @@ launchd PATH, subscription lapsed — not transient, so a fixed retry would spaw
 a minute forever against it. `cliMissing` (ENOENT on **both** steps) disables renewal for
 the process lifetime: that is the Docker case, and there is nothing to wait for.
 
-**The turn's transcript is filtered out.** It runs in `~/.claude/dashboard-refresh`, and
+**The turn's transcript is filtered out.** It runs in `~/.claude/dashboard-refresh` (under `$CLAUDE_CONFIG_DIR` when that variable is set), and
 `scan.ts` drops any transcript whose cwd is that directory — otherwise the dashboard's own
 plumbing shows up as a phantom session row.
 
@@ -327,7 +327,7 @@ Consequence for the client: `ratePerHour × 24` overstates the daily figure by
   heartbeat (which doubles as the liveness marker separating downtime from quiet),
   trimmed to its newest half past 32 MB; the trimmed copy replaces the log by rename (`lib/atomic-write.ts`), so an interrupted
   rotation leaves the old log whole.
-- `.usage-profile.json` — the learned profile, written atomically (tmp + rename) at most
+- `.usage-profile.json` — the learned profile, written atomically (tmp + rename, `lib/atomic-write.ts`) at most
   every 15 minutes. **This is the profile's source of truth, and the log is not a
   replayable substitute for it:** learning happens live at full one-minute resolution
   against the in-memory previous sample, whereas the sparser log would render a flat
@@ -490,7 +490,8 @@ Two things the grid alone cannot do:
   browser's (#510). Grouping by date means a DST day is still exactly one row and
   no hour is lost or double-counted (pinned in `test/usage/walk-rows.test.ts` across a 23-hour
   and a 25-hour day). A day past the crossing that spends nothing prints no deficit figure:
-  repeating the number above it would read as a second finding.
+  repeating the number above it would read as a second finding. Both note columns are `walkRowNote` and `walkTotalsNote` in the same module,
+  node-tested there; the totals note keys off `crossed`, never off the unpayable counter.
 - **Five figures before any picture** (`forecastStats` in
   `client/src/lib/usageProfile.ts`, drawn by `StatStrip` in `usage/Sheet.tsx`). Where the
   window stands and when it resets; when it is projected to run out and how far off that
@@ -1491,7 +1492,8 @@ starting while every weekly slot stayed empty for the rest of the day, so gating
 on the field alone would have shown the note for one tick and then left the card
 looking broken. The field chooses *which* sentence — the record predates the
 widening, or the counter has not ticked enough inside a recorded window — and
-both end with roughly when to expect a first figure.
+both end with roughly when to expect a first figure. The show rule is `weeklyPendingNote` (`client/src/lib/usageRatesFormat.ts`), whose tests pin the
+2026-09-06 case.
 
 `weeklyAsideText` renders the weekly figure as one line under the tiles rather
 than as a fourth tile — the tile row reads as one comparable set and this prices
@@ -1883,5 +1885,5 @@ Accepted limitations:
     - client/src/components/HeaderAccount.tsx
     - client/src/components/usage/
   kind: subsystem
-  verified: 7b75ae1917c8e25249c5d0ab4e16f13da9a22b82
+  verified: 7d5299dfb834d5fb72479d2f4e012dd9728f9567
 -->
