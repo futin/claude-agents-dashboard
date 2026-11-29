@@ -311,3 +311,41 @@ test('T3.13 a staged text diff over 1 MB still scans clean', (t) => {
   assert.equal(result.json.ok, true, JSON.stringify(result.json))
   assert.deepEqual(result.json.staged, ['big.js'])
 })
+
+// #629: the key-file rules T3.2 leaves out. `id_rsa.pub` is refused on purpose — design.md §8 names the rule `id_rsa*`, and a public key
+// sitting in the tree is rare enough that a stop the user overrides by hand costs less than a narrower prefix that a renamed private key could slip.
+test('T3.14 key-file paths: .pem, .key, id_rsa, id_ed25519 and id_rsa.pub are refused; .env.sample alone is fine', (t) => {
+  const keys = world(t)
+  const names = ['x.pem', 'deploy.key', 'id_rsa', 'id_ed25519', 'id_rsa.pub']
+  for (const name of names) fs.writeFileSync(path.join(keys.a, name), 'k\n')
+  const keysResult = keys.cli(keys.a, ['stage-scan'])
+  assert.equal(keysResult.json.ok, false)
+  assert.equal(keysResult.json.stop, 'secret-or-junk-staged')
+  assert.deepEqual(
+    keysResult.json.detail.hits,
+    [...names].sort().map((p) => ({ path: p, reason: 'secret-path' })),
+  )
+
+  const sample = world(t)
+  fs.writeFileSync(path.join(sample.a, '.env.sample'), 'X=1\n')
+  const sampleResult = sample.cli(sample.a, ['stage-scan'])
+  assert.equal(sampleResult.json.ok, true, JSON.stringify(sampleResult.json))
+  assert.deepEqual(sampleResult.json.staged, ['.env.sample'])
+})
+
+// #629: every alternative of the GitHub content rule, each at its minimum length — T3.3 plants only the classic `ghp_` one. Tokens are built at
+// runtime for the reason T3.3 gives (R10).
+test('T3.15 every GitHub token shape is refused: gho_, ghp_, ghr_, ghs_, ghu_ and fine-grained github_pat_', (t) => {
+  const w = world(t)
+  const tokens = {}
+  for (const c of 'pousr') tokens[`gh-${c}.txt`] = 'gh' + c + '_' + 'a'.repeat(36)
+  tokens['github-pat.txt'] = 'github' + '_pat_' + 'a'.repeat(22)
+  for (const [file, token] of Object.entries(tokens)) fs.writeFileSync(path.join(w.a, file), `token=${token}\n`)
+  const result = w.cli(w.a, ['stage-scan'])
+  assert.equal(result.json.ok, false)
+  assert.deepEqual(
+    result.json.detail.hits,
+    Object.keys(tokens).sort().map((p) => ({ path: p, reason: 'secret-content:github' })),
+  )
+  for (const token of Object.values(tokens)) assert.ok(!result.stdout.includes(token))
+})
