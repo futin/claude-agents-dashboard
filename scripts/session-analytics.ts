@@ -18,8 +18,9 @@ import { fileURLToPath } from 'node:url';
 import { analyzeSession } from '../server/lib/analyze.js';
 import { projectsRoot } from '../server/lib/scan.js';
 import type { TranscriptRef } from '../server/lib/scan.js';
+import { normCwd } from '../server/lib/paths.js';
 import { resolveTranscript } from '../server/lib/transcript-listing.js';
-import { normCwd, resolveLatest } from './lib/latest-session.js';
+import { resolveLatest } from './lib/latest-session.js';
 
 /** Same guard as api.ts ID_RE, duplicated so the CLI doesn't import the HTTP layer. */
 const ID_RE = /^[A-Za-z0-9._-]+$/;

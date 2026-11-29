@@ -7,13 +7,9 @@
  */
 
 import { analyzeSession } from '../../server/lib/analyze.js';
+import { normCwd } from '../../server/lib/paths.js';
 import { listTranscripts, type TranscriptRef } from '../../server/lib/scan.js';
 import { HEAD_BYTES, launchCwd } from '../../server/lib/transcript.js';
-
-/** Strip one trailing `/`, except from `/` itself. */
-export function normCwd(p: string): string {
-  return p.length > 1 && p.endsWith('/') ? p.slice(0, -1) : p;
-}
 
 /** The newest transcript under `root` launched in `cwd`, and how many candidates it had to parse in full to decide. */
 export function resolveLatest({ root, cwd }: { root: string; cwd: string }): { match: TranscriptRef | null; fullParses: number } {

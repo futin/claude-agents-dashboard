@@ -184,6 +184,20 @@ export function run(): number {
     assert.deepStrictEqual(resolveLatest({ root: path.join(root, 'nope'), cwd: '/w/b' }), { match: null, fullParses: 0 });
   });
 
+  t('12. normCwd is defined once, in server/lib/paths.ts — no hand copy under scripts/ or server/', () => {
+    // kaizen's copy arrives through the generated plugin/lib/paths.mjs, which this scan does not read.
+    const repo = path.resolve(import.meta.dirname, '../..');
+    const hits: string[] = [];
+    for (const top of ['scripts', 'server']) {
+      for (const rel of fs.readdirSync(path.join(repo, top), { recursive: true }) as string[]) {
+        if (!rel.endsWith('.ts')) continue;
+        const file = path.join(top, rel);
+        if (/\bfunction normCwd\b/.test(fs.readFileSync(path.join(repo, file), 'utf8'))) hits.push(file);
+      }
+    }
+    assert.deepStrictEqual(hits, [path.join('server', 'lib', 'paths.ts')]);
+  });
+
   for (const d of dirs) fs.rmSync(d, { recursive: true, force: true });
   console.log('\nPassed: ' + p + '  Failed: ' + f + '\n');
   return f;
