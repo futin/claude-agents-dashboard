@@ -12,6 +12,7 @@ import {
   type PluginLister
 } from '../../server/lib/plugin-trim.js';
 import type { Config } from '../../server/lib/config.js';
+import { repoRoot } from '../../server/lib/paths.js';
 
 async function testAsync(name: string, fn: () => Promise<void> | void): Promise<boolean> {
   try { await fn(); console.log('  ✓ ' + name); return true; }
@@ -217,6 +218,19 @@ export async function run(): Promise<number> {
       assert.strictEqual(parsePluginList(bad), null, JSON.stringify(bad));
     }
   }));
+
+  // Path only, never a write: with the variable unset a write would land in the repo's own .plugin-trim (#643).
+  check(await testAsync('trimDir: DASHBOARD_STATE_DIR set → under it; unset → under the repo root, whatever the cwd (#643)', () => withTmp(t => {
+    assert.strictEqual(trimDir(), path.join(t.dir, '.plugin-trim'));
+    const prevCwd = process.cwd();
+    delete process.env.DASHBOARD_STATE_DIR;
+    process.chdir(t.dir);
+    try {
+      assert.strictEqual(trimDir(), path.join(repoRoot(), '.plugin-trim'));
+    } finally {
+      process.chdir(prevCwd);
+    }
+  })));
 
   console.log(`\n  ${ok}/${total} passed`);
   return total - ok;

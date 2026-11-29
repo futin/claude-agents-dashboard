@@ -48,12 +48,15 @@ async function testAsync(name: string, fn: () => Promise<void>): Promise<boolean
 async function inTmpCwd(fn: () => Promise<void>): Promise<void> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-ep-cwd-'));
   const prev = process.cwd();
+  const prevStateDir = process.env.DASHBOARD_STATE_DIR;
   try {
     process.chdir(dir);
+    process.env.DASHBOARD_STATE_DIR = dir;
     resetState();
     await fn();
   } finally {
     process.chdir(prev);
+    if (prevStateDir === undefined) delete process.env.DASHBOARD_STATE_DIR; else process.env.DASHBOARD_STATE_DIR = prevStateDir;
     resetState();
     fs.rmSync(dir, { recursive: true, force: true });
   }

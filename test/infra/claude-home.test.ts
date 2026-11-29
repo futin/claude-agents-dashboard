@@ -63,6 +63,30 @@ export function claudeLiteralLines(src: string): number[] {
   return hits;
 }
 
+/**
+ * The `.sh` half (#643 Part B): hook lines that write under the Claude root take it from `CLAUDE_DIR` (`scripts/hook-common.sh`), the same
+ * `${CLAUDE_CONFIG_DIR:-$HOME/.claude}` rule install-hooks.sh links the hooks with. These spellings stay `$HOME/.claude` on purpose, each matched by file plus
+ * a substring of the line.
+ */
+const SH_ALLOWED: { file: string; has: string; why: string }[] = [
+  // ~/.claude/bin/autopilot writes path.join(os.homedir(), '.claude', 'autopilot'); the reader must match its writer whatever CLAUDE_CONFIG_DIR says.
+  { file: 'scripts/hook-common.sh', has: '"$HOME/.claude/autopilot/', why: "autopilot_running reads the autopilot CLI's hardcoded state dir" },
+  // With the default root the installer writes the portable "$HOME/.claude/hooks/…" literal into settings.json, never the expanded path.
+  { file: 'scripts/install-hooks.sh', has: '[ "$CLAUDE_DIR" = "$HOME/.claude" ]', why: 'the test for the default root that picks the portable literal' },
+  { file: 'scripts/install-hooks.sh', has: `'bash "$HOME/.claude/hooks/%s"'`, why: 'the portable settings.json command literal itself' },
+];
+
+/** The lines of a shell `src` (1-based) that spell `$HOME/.claude` or `~/.claude` outside a `${CLAUDE_CONFIG_DIR:-…}` default; `#` comment lines skipped. */
+export function shClaudeLines(src: string): number[] {
+  const hits: number[] = [];
+  src.split('\n').forEach((line, i) => {
+    if (line.trimStart().startsWith('#')) return;
+    const bare = line.replace(/\$\{CLAUDE_CONFIG_DIR:-[^}]*\}/g, '');
+    if (/(\$HOME|\$\{HOME\}|~)\/\.claude(?![\w.-])/.test(bare)) hits.push(i + 1);
+  });
+  return hits;
+}
+
 export function run(): number {
   console.log('\n=== claude home / CLAUDE_CONFIG_DIR (#617) ===\n');
   let p = 0, f = 0;
@@ -110,6 +134,30 @@ export function run(): number {
       for (const n of claudeLiteralLines(fs.readFileSync(path.join(root, file), 'utf8'))) offenders.push(`${file}:${n}`);
     }
     assert.deepStrictEqual(offenders, [], `build the Claude root with claudeHome() (server/lib/paths.ts), not by hand: ${offenders.join(', ')}`);
+  })) p++; else f++;
+
+  if (test('shClaudeLines: flags a hardcoded root, skips comments and the CLAUDE_CONFIG_DIR default', () => {
+    assert.deepStrictEqual(shClaudeLines('STATE_DIR="$HOME/.claude/hooks/x"\n  f="${HOME}/.claude/a"\ncat ~/.claude/b'), [1, 2, 3]);
+    assert.deepStrictEqual(shClaudeLines('  # writes ~/.claude/hooks\nCLAUDE_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"\nX="$HOME/.claude.json"'), []);
+  })) p++; else f++;
+
+  if (test('source guard: scripts/*.sh build the Claude root from CLAUDE_DIR — only the allow-listed lines spell $HOME/.claude', () => {
+    const offenders: string[] = [];
+    for (const name of fs.readdirSync(path.join(root, 'scripts')).filter(n => n.endsWith('.sh')).sort()) {
+      const file = `scripts/${name}`;
+      const lines = fs.readFileSync(path.join(root, file), 'utf8').split('\n');
+      for (const n of shClaudeLines(lines.join('\n'))) {
+        if (!SH_ALLOWED.some(a => a.file === file && lines[n - 1].includes(a.has))) offenders.push(`${file}:${n}`);
+      }
+    }
+    assert.deepStrictEqual(offenders, [], `take the Claude root from CLAUDE_DIR (scripts/hook-common.sh), or allow-list the line with its reason: ${offenders.join(', ')}`);
+  })) p++; else f++;
+
+  if (test('source guard: every .sh allow-list entry still matches a line (no stale exception)', () => {
+    for (const a of SH_ALLOWED) {
+      const lines = fs.readFileSync(path.join(root, a.file), 'utf8').split('\n');
+      assert.ok(lines.some(l => l.includes(a.has)), `${a.file}: no line holds ${a.has} (${a.why})`);
+    }
   })) p++; else f++;
 
   console.log(`\n  ${p} passed, ${f} failed`);

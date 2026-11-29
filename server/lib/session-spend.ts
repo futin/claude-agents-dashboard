@@ -31,7 +31,7 @@ import type { AgentJob, SessionSpend } from '../../shared/types.js';
 import { readSessionFold, readSessionFoldAsync } from './agents-cache.js';
 import { createTail, followJsonl, type JsonlTail } from './jsonl-tail.js';
 import { billableOf, combinedOf, createTally, onSubagentRecord, totalsOf, type SpendTally } from './spend-tally.js';
-import { subagentDirOf, type SubagentFileUsage } from './subagent-usage.js';
+import { claimTranscript, subagentDirOf, type SubagentFileUsage } from './subagent-usage.js';
 
 /** A subagent transcript's tally and how far into the file it has read. */
 interface Tally extends SpendTally {
@@ -141,7 +141,7 @@ function spendOf(mainPath: string, fold: { jobs: AgentJob[]; main: SpendTally } 
   const joined = new Set<string>();
   for (const a of agents) {
     if (a.resumed) continue;
-    const agentId = a.agentId && known.has(a.agentId) ? a.agentId : claimedBy(a.id);
+    const agentId = claimTranscript(a, id => (known.has(id) ? id : undefined), claimedBy);
     if (!agentId) {
       if (a.status === 'done') uncountedSubagents++;
       continue;

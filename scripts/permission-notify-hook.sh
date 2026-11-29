@@ -38,7 +38,7 @@
 #     "timeout": 5 }
 #
 # Set CLAUDE_DASHBOARD_HOOK_LOG=1 to append every payload this hook sees to
-# ~/.claude/hooks/last-permission.jsonl (debugging; unbounded, leave it off).
+# <Claude root>/hooks/last-permission.jsonl — the root is CLAUDE_CONFIG_DIR when set, else ~/.claude (debugging; unbounded, leave it off).
 #
 # Requires: curl, jq. See docs/subsystems/permission-notify.md in the dashboard repo.
 
@@ -65,7 +65,7 @@ command -v jq > /dev/null 2>&1 || exit 0
 
 if [ "$CLAUDE_DASHBOARD_HOOK_LOG" = "1" ]; then
   printf '{"_at":"%s","payload":%s}\n' "$(date -u +%FT%TZ)" "$INPUT" \
-    >> "$HOME/.claude/hooks/last-permission.jsonl" 2>/dev/null || true
+    >> "$CLAUDE_DIR/hooks/last-permission.jsonl" 2>/dev/null || true
 fi
 
 # stderr is silenced throughout: a payload jq can't parse is not this hook's

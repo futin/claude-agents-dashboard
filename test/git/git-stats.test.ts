@@ -15,11 +15,11 @@ import {
   makeGitRunner,
   memoKeys,
   readRepo,
-  resolveGitBin,
   stripUserinfo,
   trunkOf,
 } from '../../server/lib/git-stats.js';
 import type { GitMemo, GitRunner } from '../../server/lib/git-stats.js';
+import { resolveGitBin } from '../../server/lib/git-bin.js';
 import type { PinRow, RepoGitStats } from '../../shared/types.js';
 import { GitFixture, withGitFixture } from '../git-fixture.js';
 

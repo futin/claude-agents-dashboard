@@ -136,7 +136,7 @@ Why: every turn replays the plugin set's skill and agent descriptions. A probe o
 untrimmed against ~41.9k with only `backlog-manager`, `superpowers` and the `@builtin` plugins. On this machine on 2026-11-27, one `claude -p "reply ok"
 --model haiku` turn in this repo read 54,384 tokens with 12 plugins and 102 skills untrimmed, and 51,561 tokens with 5 plugins and 68 skills trimmed.
 
-**The file** is `<stateDir>/.plugin-trim/<sessionId>.json` (`stateDir` from `server/lib/paths.ts`, beside `.dashboard-settings.json`; gitignored). It holds
+**The file** is `<dashboardStateDir()>/.plugin-trim/<sessionId>.json` (`server/lib/paths.ts`, beside `.dashboard-settings.json`; gitignored). It holds
 `{ "enabledPlugins": { "<id>": false, … } }` and nothing else. Only `false` entries are written, so an allowlisted plugin keeps whatever the other settings
 sources say. It is **not merged with `settings.local.json`**: a dashboard spawn runs with `cwd = ref.path`, so the project's own local settings load
 natively and flag settings layer on top. backlog-manager's orchestrator sessions run in a worktree and need that merge, and these do not. `--settings`

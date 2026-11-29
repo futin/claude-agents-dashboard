@@ -44,13 +44,11 @@ import fs from 'node:fs';
 
 import { applyEvent, createScanState, parseRecordEvents, toAgentJobs } from './agents.js';
 import { readSubagentUsage } from './session-spend.js';
-import { addTotals, emptyTotals } from './subagent-usage.js';
+import { settleSubagentSpend } from './subagent-usage.js';
 import { isConversationRecord } from './transcript.js';
 import { approxTokens, isErrorResult, num, toolResultText, userText } from './transcript-text.js';
 import { assistantUsage } from './usage-line.js';
-import type {
-  AgentJob, ErrorSignals, SessionAnalysis, SubagentTotals, ToolStat
-} from '../../shared/types.js';
+import type { ErrorSignals, SessionAnalysis, ToolStat } from '../../shared/types.js';
 
 /**
  * Looks like the human pushing back. A keyword match, so noisy in both directions — the skill, not this heuristic, judges accuracy. Run only on
@@ -238,7 +236,7 @@ export function analyzeSession(filePath: string, id?: string): SessionAnalysis |
     // context every later turn replays. approxOutputTokens is a split estimate.
     .sort((a, b) => b.resultTokens - a.resultTokens || b.approxOutputTokens - a.approxOutputTokens || b.count - a.count);
 
-  const { agents, subagentTotals } = subagentSpend(filePath, toAgentJobs(agentScan));
+  const { agents, subagentTotals } = settleSubagentSpend(toAgentJobs(agentScan), readSubagentUsage(filePath));
 
   const errorSignals: ErrorSignals = { toolErrors, retries, userCorrections };
 
@@ -284,42 +282,4 @@ export function analyzeSession(filePath: string, id?: string): SessionAnalysis |
     errorSignals,
     notes
   };
-}
-
-/**
- * Pair each launch with its subagent transcript — by `agentId` (the filename), else by the
- * sidecar's `toolUseId` — and settle one figure per launch. A finished launch takes its
- * transcript sum unless that sums below the harness figure: a final context size larger than
- * every turn added together means the file is still being written, so the harness figure is
- * the better (lower-bound) answer. A running launch stays unknown, as does a finished one with
- * neither. A transcript no launch claims is not a subagent this session can account for, and
- * is left out rather than risk counting one twice. A `resumed` row is left out too: its runs
- * write into the transcript the original launch already claims. Two rows can still claim one
- * transcript — a sync result naming an agentId already claimed — so a file joins `usage` and `tokens` once.
- */
-function subagentSpend(filePath: string, launches: AgentJob[]): { agents: AgentJob[]; subagentTotals: SubagentTotals } {
-  const files = readSubagentUsage(filePath);
-  const byAgentId = new Map(files.map(f => [f.agentId, f]));
-  const byToolUseId = new Map(files.filter(f => f.toolUseId).map(f => [f.toolUseId as string, f]));
-  const usage = emptyTotals();
-  const added = new Set<string>();
-  let tokens = 0, fallbackCount = 0, unknownTokenCount = 0;
-  const agents = launches.filter(a => !a.resumed).map(a => {
-    const file = (a.agentId && byAgentId.get(a.agentId)) || byToolUseId.get(a.id);
-    let figure: number | null = null;
-    if (a.status === 'done') {
-      if (file && file.usage.combined > 0 && file.usage.combined >= (a.tokens ?? 0)) {
-        figure = file.usage.combined;
-        // The row still shows what its launch read; only the totals skip a file another row already counted.
-        if (!added.has(file.agentId)) { added.add(file.agentId); addTotals(usage, file.usage); tokens += figure; }
-      } else if (a.tokens != null) {
-        figure = a.tokens;
-        fallbackCount++;
-        tokens += figure;
-      }
-    }
-    if (figure == null) unknownTokenCount++;
-    return { ...a, tokens: figure };
-  });
-  return { agents, subagentTotals: { count: agents.length, tokens, usage, fallbackCount, unknownTokenCount } };
 }

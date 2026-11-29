@@ -25,8 +25,10 @@ async function testAsync(name: string, fn: () => Promise<void>): Promise<boolean
 async function atDeskWith(idle: () => IdleReading, fn: () => void | Promise<void>): Promise<void> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-wait-store-'));
   const prev = process.cwd();
+  const prevStateDir = process.env.DASHBOARD_STATE_DIR;
   try {
     process.chdir(dir);
+    process.env.DASHBOARD_STATE_DIR = dir;
     resetSettings();
     setSettings({ idleSecs: 60 });
     setIdleReader(idle);
@@ -34,6 +36,7 @@ async function atDeskWith(idle: () => IdleReading, fn: () => void | Promise<void
   } finally {
     setIdleReader(null);
     process.chdir(prev);
+    if (prevStateDir === undefined) delete process.env.DASHBOARD_STATE_DIR; else process.env.DASHBOARD_STATE_DIR = prevStateDir;
     resetSettings();
     fs.rmSync(dir, { recursive: true, force: true });
   }

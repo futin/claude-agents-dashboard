@@ -31,7 +31,7 @@ const prompt = (session: string, mode = 'auto') => ({ session_id: session, hook_
 const sessionStart = (session: string, source: string, mode?: string) =>
   ({ session_id: session, hook_event_name: 'SessionStart', source, ...(mode ? { permission_mode: mode } : {}) });
 
-interface Rig { home: string; health: Record<string, unknown> | null; hook: (payload: Record<string, unknown>) => Promise<string>; close: () => Promise<void> }
+interface Rig { home: string; health: Record<string, unknown> | null; hook: (payload: Record<string, unknown>, extra?: NodeJS.ProcessEnv) => Promise<string>; close: () => Promise<void> }
 
 /** A temp HOME plus a dashboard whose `/api/health` answers whatever `rig.health` holds at the time of the request; `null` answers 500. */
 async function rig(): Promise<Rig> {
@@ -47,9 +47,10 @@ async function rig(): Promise<Rig> {
   });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  r.hook = async payload => {
+  r.hook = async (payload, extra = {}) => {
     const env: NodeJS.ProcessEnv = { ...process.env, CLAUDECODE: '1', CLAUDE_DASHBOARD_URL: url, HOME: home };
     for (const k of ['CLAUDE_DASHBOARD_ROUTINE', 'CLAUDE_DASHBOARD_SCHEDULE', 'CLAUDE_DASHBOARD_DECISION_MODES', 'CLAUDE_CONFIG_DIR']) delete env[k];
+    Object.assign(env, extra);
     const child = spawn('bash', [path.join(REPO, 'scripts', 'remote-decision-hook.sh')], { env, stdio: ['pipe', 'pipe', 'ignore'] });
     let stdout = '';
     child.stdout.on('data', c => { stdout += c; });
@@ -205,6 +206,14 @@ export async function run(): Promise<number> {
     await r.hook(prompt('new'));
     assert.ok(!fs.existsSync(old), 'the stale marker should be gone');
     assert.ok(fs.existsSync(path.join(r.home, '.claude', 'hooks', '.remote-decision', 'new')));
+  })) p++; else f++;
+
+  if (await ok('with CLAUDE_CONFIG_DIR set the marker lands under it, not under $HOME/.claude (#643)', async r => {
+    const cfg = path.join(r.home, 'cfg');
+    assert.ok(isBanner(await r.hook(prompt('s1'), { CLAUDE_CONFIG_DIR: cfg })));
+    assert.ok(fs.existsSync(path.join(cfg, 'hooks', '.remote-decision', 's1')), 'the marker should be under $CLAUDE_CONFIG_DIR/hooks/');
+    assert.ok(!fs.existsSync(path.join(r.home, '.claude', 'hooks', '.remote-decision')), 'nothing under $HOME/.claude/hooks/.remote-decision');
+    assert.strictEqual(await r.hook(prompt('s1'), { CLAUDE_CONFIG_DIR: cfg }), '', 'the same root on the next prompt: once per session still holds');
   })) p++; else f++;
 
   console.log(`\n  ${p} passed, ${f} failed`);

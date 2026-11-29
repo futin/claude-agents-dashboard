@@ -85,7 +85,9 @@ function fixture(recording = true): Fixture {
   fs.writeFileSync(transcript, '', 'utf8');
 
   const prevCwd = process.cwd();
-  process.chdir(dir);          // settings.ts resolves its file from cwd
+  const prevStateDir = process.env.DASHBOARD_STATE_DIR;
+  process.chdir(dir);          // settings.ts resolves its file from the state dir, set next
+  process.env.DASHBOARD_STATE_DIR = dir;
   resetSettings();
   setSettings({ recordUsageHistory: recording });
   resetLedgerRecorder();
@@ -99,6 +101,7 @@ function fixture(recording = true): Fixture {
     },
     cleanup: () => {
       process.chdir(prevCwd);
+      if (prevStateDir === undefined) delete process.env.DASHBOARD_STATE_DIR; else process.env.DASHBOARD_STATE_DIR = prevStateDir;
       resetSettings();
       resetLedgerRecorder();
       fs.rmSync(dir, { recursive: true, force: true });

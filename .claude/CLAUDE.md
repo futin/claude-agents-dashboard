@@ -88,7 +88,8 @@ config; a public tunnel's hostname needs `ALLOWED_HOSTS` (the DNS-rebinding guar
   `GH_PROMPT_DISABLED=1` set; `lib/git-quick.ts` launches `git fetch`,
   `git merge --ff-only` and `git push` for the Sync menu; `lib/codegraph.ts` launches `codegraph` with `CODEGRAPH_NO_UPDATE_CHECK=1` and
   `CODEGRAPH_NO_DOWNLOAD=1` set, which switch off its update check and bundle download; `lib/routine-reconcile.ts` launches `launchctl`, `crontab` and
-  `pgrep`; `lib/routine-store.ts` launches `ps` and `sysctl`; `lib/open-folder.ts` launches `open` and `open -R`; `lib/desktop.ts` launches `open` with a `claude://` URL; `lib/routine-run.ts` spawns the
+  `pgrep`; `lib/git-bin.ts` launches `git --exec-path` once per process to name the binary `lib/git-stats.ts` and `lib/git-fetch.ts` both launch;
+  `lib/routine-store.ts` launches `ps` and `sysctl`; `lib/open-folder.ts` launches `open` and `open -R`; `lib/desktop.ts` launches `open` with a `claude://` URL; `lib/routine-run.ts` spawns the
   plugin's `run-routine.mjs` through `spawn.ts`'s `spawnProcess`; `lib/scan.ts` launches `ps` and `lsof` for session liveness; `lib/git-stats.ts`
   launches `git` for the Git view; `lib/usage.ts` launches `security` to read the keychain token; `lib/idle.ts` launches `ioreg` for the idle reading;
   `lib/transcribe.ts` launches the configured `ffmpeg` and whisper binaries; `server/index.ts` launches `open`, `xdg-open` or `cmd /c start` to open the

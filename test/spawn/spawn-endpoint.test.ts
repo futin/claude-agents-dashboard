@@ -104,9 +104,11 @@ async function withEnv(body: string, fn: (cfg: ReturnType<typeof loadConfig>) =>
   const envPath = path.join(dir, '.env');
   fs.writeFileSync(envPath, body);
   const prevCwd = process.cwd();
+  const prevStateDir = process.env.DASHBOARD_STATE_DIR;
   const prevHome = process.env.HOME;
   try {
     process.chdir(dir);
+    process.env.DASHBOARD_STATE_DIR = dir;
     // HOME too: a request past the gates resolves projects under `os.homedir()`, and the developer's real transcripts must not decide a case.
     process.env.HOME = dir;
     resetState();
@@ -115,6 +117,7 @@ async function withEnv(body: string, fn: (cfg: ReturnType<typeof loadConfig>) =>
     await fn(loadConfig({ envPath }));
   } finally {
     process.chdir(prevCwd);
+    if (prevStateDir === undefined) delete process.env.DASHBOARD_STATE_DIR; else process.env.DASHBOARD_STATE_DIR = prevStateDir;
     if (prevHome === undefined) delete process.env.HOME; else process.env.HOME = prevHome;
     resetState();
     resetLaunches();

@@ -52,12 +52,14 @@ async function inEnvDir(
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-staleenv-'));
   const envPath = path.join(dir, '.env');
   const prevCwd = process.cwd();
+  const prevStateDir = process.env.DASHBOARD_STATE_DIR;
   fs.writeFileSync(envPath, body);
   loadConfig({ envPath });
   try {
     await fn(envPath, text => fs.writeFileSync(envPath, text));
   } finally {
     process.chdir(prevCwd);
+    if (prevStateDir === undefined) delete process.env.DASHBOARD_STATE_DIR; else process.env.DASHBOARD_STATE_DIR = prevStateDir;
     resetEnvBaseline();
     resetNotify();
     resetSettings();
@@ -142,9 +144,10 @@ export async function run(): Promise<number> {
     ...over
   } as Config);
 
-  /** Settings live in the cwd, so every send case runs inside the tmpdir. */
+  /** Settings live in the state dir, so every send case points DASHBOARD_STATE_DIR (and the cwd) at the tmpdir. */
   function armSend(envPath: string): void {
     process.chdir(path.dirname(envPath));
+    process.env.DASHBOARD_STATE_DIR = path.dirname(envPath);
     resetSettings();
     resetState();
     resetNotify();

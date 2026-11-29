@@ -103,8 +103,7 @@ const COMMANDS: Record<string, string[]> = {
   'server/index.ts': ['cmd', 'open', 'xdg-open'], // opens the browser on `pnpm start`
   'server/lib/codegraph.ts': ['codegraph'],
   'server/lib/desktop.ts': ['open'], // a claude:// URL
-  'server/lib/git-fetch.ts': ['git'], // `makeFetchRunner`'s default; git-quick.ts launches through it
-  'server/lib/git-stats.ts': ['git'],
+  'server/lib/git-bin.ts': ['git'], // the `--exec-path` probe; git-stats.ts and git-fetch.ts (so git-quick.ts) launch its answer
   'server/lib/idle.ts': ['ioreg'],
   'server/lib/open-folder.ts': ['open'],
   'server/lib/pr-status.ts': ['gh'], // through git-fetch.ts's `makeFetchRunner`

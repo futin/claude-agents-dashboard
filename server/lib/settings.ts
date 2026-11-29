@@ -33,12 +33,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { writeFileAtomic } from './atomic-write.js';
-import { claudeHome, stateDir } from './paths.js';
+import { claudeHome, dashboardStateDir } from './paths.js';
 import type {
   EnvOverride, GitFetchSecs, LaunchSurface, NoneMissing, NotifyEvent, NotifyPatch, NotifyPolicy, ServerSettings, ServerSettingsPatch, Unvalidated
 } from '../../shared/types.js';
 
-/** Gitignored, repo-local — never inside `~/.claude` (read-only under Docker). */
+/** Gitignored, at the repo root (or under `DASHBOARD_STATE_DIR`) — never inside `~/.claude` (read-only under Docker). */
 export const SETTINGS_FILE = '.dashboard-settings.json';
 
 /** Matches the hooks' own fallback, so an unreachable server behaves identically. */
@@ -110,8 +110,9 @@ interface Stored {
 let cached: Stored | null = null;
 let persisted = true;
 
-function statePath(): string {
-  return path.join(stateDir(process.cwd()), SETTINGS_FILE);
+/** Where the settings file lives: {@link dashboardStateDir}, whatever directory the server was started from. */
+export function settingsPath(): string {
+  return path.join(dashboardStateDir(), SETTINGS_FILE);
 }
 
 /** Coerce to a whole second count inside the allowed range, or null if unusable. */
@@ -208,7 +209,7 @@ function readStored(): Stored {
     pinnedProjects: []
   };
   try {
-    const raw = JSON.parse(fs.readFileSync(statePath(), 'utf8'));
+    const raw = JSON.parse(fs.readFileSync(settingsPath(), 'utf8'));
     if (!raw || typeof raw !== 'object') return fallback;
     return {
       idleSecs: clampIdleSecs(raw.idleSecs) ?? fallback.idleSecs,
@@ -348,7 +349,7 @@ export function getGitFetchSecs(): number {
 
 function persist(values: Stored): void {
   try {
-    writeFileAtomic(statePath(), JSON.stringify(values) + '\n');
+    writeFileAtomic(settingsPath(), JSON.stringify(values) + '\n');
     persisted = true;
   } catch {
     persisted = false; // read-only fs / container — the values still hold this run

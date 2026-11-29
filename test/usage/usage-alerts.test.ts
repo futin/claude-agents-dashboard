@@ -88,17 +88,19 @@ function writeProfile(home: string, account: Record<string, unknown>): void {
 interface Shell { sent: NotifyPayload[]; dir: string; home: string; file: string }
 
 /**
- * The I/O shell with every outside thing pointed into a tmpdir: settings (cwd-relative), the account profile (a fixture home), the ledger file, and the
+ * The I/O shell with every outside thing pointed into a tmpdir: settings (DASHBOARD_STATE_DIR), the account profile (a fixture home), the ledger file, and the
  * ntfy transport (a recorder). Armed, recording on, both checkboxes ticked; a case changes what it is about.
  */
 function shell(name: string, fn: (s: Shell) => void): boolean {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-usage-alerts-'));
   const prev = process.cwd();
+  const prevStateDir = process.env.DASHBOARD_STATE_DIR;
   const home = path.join(dir, 'home');
   const file = path.join(dir, 'state', 'usage-alerts.json');
   const sent: NotifyPayload[] = [];
   try {
     process.chdir(dir);
+    process.env.DASHBOARD_STATE_DIR = dir;
     fs.mkdirSync(home);
     resetSettings();
     resetNotify();
@@ -114,6 +116,7 @@ function shell(name: string, fn: (s: Shell) => void): boolean {
     return test(name, () => fn({ sent, dir, home, file }));
   } finally {
     process.chdir(prev);
+    if (prevStateDir === undefined) delete process.env.DASHBOARD_STATE_DIR; else process.env.DASHBOARD_STATE_DIR = prevStateDir;
     armUsageAlerts(null);
     setUsageAlertsFile(null);
     setUsageAlertsHome(null);

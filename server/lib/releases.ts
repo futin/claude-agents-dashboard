@@ -4,7 +4,7 @@ import { createReleasesReader, defaultGitPort } from 'release-kit';
 import type { GitPort, ReleasesReader } from 'release-kit';
 
 import type { ReleasesResponse } from '../../shared/types.js';
-import { repoRoot } from './usage-history.js';
+import { repoRoot } from './paths.js';
 
 let rootOverride: string | null = null;
 let reads = 0;

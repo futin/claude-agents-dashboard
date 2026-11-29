@@ -11,6 +11,7 @@ import path from 'node:path';
 
 import type { GitBranch, GitStatsResponse, PinRow, RepoGitStats } from '../../shared/types.js';
 import type { Config } from './config.js';
+import { GIT_ENV, gitBin } from './git-bin.js';
 import { getFetchClock, lastFetchFor } from './git-fetch.js';
 import { hasOrigin, repoIdentity } from './git-identity.js';
 import { listPinRows, pinListOptions } from './management.js';
@@ -41,11 +42,7 @@ export const MAX_BRANCHES = 50;
 
 export const GIT_TIMEOUT_MS = 5000;
 
-/**
- * Added over `process.env` for every call. `GIT_OPTIONAL_LOCKS=0` keeps `git status` from taking `index.lock` while the user runs git in the same repo;
- * `LC_ALL=C` keeps the output we parse in one language.
- */
-export const GIT_ENV = { GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' } as const;
+export { GIT_ENV } from './git-bin.js';
 
 /** A git call killed by its timeout. `code` is what `readRepo` keys on, so a test runner can raise it without this class. */
 export class GitTimeoutError extends Error {
@@ -61,7 +58,7 @@ export class GitTimeoutError extends Error {
  */
 export function makeGitRunner(opts: { timeoutMs?: number; bin?: string } = {}): GitRunner {
   const timeoutMs = opts.timeoutMs ?? GIT_TIMEOUT_MS;
-  const binOf = opts.bin !== undefined ? () => Promise.resolve(opts.bin as string) : realGitBin;
+  const binOf = opts.bin !== undefined ? () => Promise.resolve(opts.bin as string) : gitBin;
   return async (cwd, args) => {
     const bin = await binOf();
     return new Promise((resolve, reject) => {
@@ -85,36 +82,6 @@ export function makeGitRunner(opts: { timeoutMs?: number; bin?: string } = {}): 
       }, timeoutMs);
     });
   };
-}
-
-/**
- * The git binary `--exec-path` names, or `git` when there is none. On macOS `/usr/bin/git` is an xcrun shim that looks the real binary up on every call:
- * ~46ms per `git remote` against ~15ms for the binary itself, and 1050ms against 345ms for 88 at once (2026-11-10), which is one `GET /api/git-stats` of
- * 11 pins. Elsewhere `<exec-path>/git` is the same binary `git` already is, so nothing changes. `probe` answers `git --exec-path`'s stdout.
- */
-export async function resolveGitBin(probe: () => Promise<string>, isExecutable: (file: string) => boolean): Promise<string> {
-  try {
-    const dir = (await probe()).trim();
-    if (!dir) return 'git';
-    const candidate = path.join(dir, 'git');
-    return isExecutable(candidate) ? candidate : 'git';
-  } catch {
-    return 'git';
-  }
-}
-
-let gitBin: Promise<string> | null = null;
-
-/** {@link resolveGitBin} against the real `git`, asked once per process. */
-function realGitBin(): Promise<string> {
-  gitBin ??= resolveGitBin(
-    () => new Promise((resolve, reject) => {
-      execFile('git', ['--exec-path'], { env: { ...process.env, ...GIT_ENV }, encoding: 'utf8', timeout: GIT_TIMEOUT_MS }, (err, stdout) =>
-        (err ? reject(err) : resolve(stdout)));
-    }),
-    file => { try { fs.accessSync(file, fs.constants.X_OK); return true; } catch { return false; } },
-  );
-  return gitBin;
 }
 
 export const defaultGitRunner: GitRunner = makeGitRunner();

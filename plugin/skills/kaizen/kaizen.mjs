@@ -16,14 +16,15 @@
  *                                           the newest N (default 50) finished sessions whose first prompt ran the skill, per session and summed
  *
  * PROVENANCE: GENERATED from claude-agents-dashboard server/lib/*.ts into ../../lib/*.mjs by `pnpm plugin:gen`, and test/guards/plugin-manifest.test.ts
- * fails on a stale copy — the subagent parse (`readAgents`, agents.ts), the subagent totals helpers (subagent-usage.ts), the usage-line parse
+ * fails on a stale copy — the subagent parse (`readAgents`, agents.ts), the subagent totals helpers and the launch ↔ transcript pairing rule
+ * (`settleSubagentSpend`, subagent-usage.ts, #643), the usage-line parse
  * (usage-line.ts), the conversation-record filter (`isConversationRecord`, transcript-record.ts), the Claude root (`claudeHome`, which honours
  * `CLAUDE_CONFIG_DIR`) and `normCwd` (paths.ts), and the transcript text helpers `contentText` / `toolResultText` / `num` / `approxTokens` /
  * `isErrorResult` / `userText` (transcript-text.ts) (#617).
  * Still hand-PORTED, and kept in sync by hand, because each TS twin's import closure reaches modules plain `node` cannot load (caches, tail followers,
  * title / model / compact-window): `analyzeSession`'s fold (analyze.ts — a superset of it here), `listTranscripts`' plain walk (scan.ts — the server's
- * runs through dir-cache.ts), `readSubagentUsage` / `sumSubagentTranscript` (session-spend.ts, which folds through agents-cache.ts and jsonl-tail.ts) and
- * `subagentSpend` (analyze.ts). Generating them needs analyze.ts split from its cache modules first. The parity cases in test/analytics/analyze.test.ts
+ * runs through dir-cache.ts) and `readSubagentUsage` / `sumSubagentTranscript` (session-spend.ts, which folds through agents-cache.ts and
+ * jsonl-tail.ts). Generating them needs analyze.ts split from its cache modules first. The parity cases in test/analytics/analyze.test.ts
  * are their guard.
  * Exception: `--trend` is kaizen-only, has no TS twin, and is tested by spawning this file (test/analytics/kaizen-trend.test.ts); so are `--compare`, tested in
  * test/compare.test.mjs, `--budget`, tested in test/budget.test.mjs, and `--skill`, tested in test/skill-review.test.mjs. `--latest`'s resolver,
@@ -41,7 +42,7 @@ import { StringDecoder } from 'node:string_decoder';
 import { fileURLToPath } from 'node:url';
 
 import { readAgents } from '../../lib/agents.mjs';
-import { addTotals, emptyTotals, subagentDirOf } from '../../lib/subagent-usage.mjs';
+import { addTotals, emptyTotals, settleSubagentSpend, subagentDirOf } from '../../lib/subagent-usage.mjs';
 import { assistantUsage } from '../../lib/usage-line.mjs';
 import { isConversationRecord } from '../../lib/transcript-record.mjs';
 import { claudeHome, normCwd } from '../../lib/paths.mjs';
@@ -113,27 +114,9 @@ function readSubagentUsage(mainPath) {
   }
   return out;
 }
-// A finished launch takes its transcript sum unless that sums below the harness figure (file
-// still being written) — then the harness figure, as a lower bound. Unclaimed files are left out, and so is a resumed row: its runs write into the
-// transcript the original launch already claims. A transcript two rows claim joins `usage` and `tokens` once; each row still shows it.
+// The pairing and settling rule is generated (`settleSubagentSpend`, subagent-usage.ts); only the fs reader above is this file's own.
 function subagentSpend(filePath) {
-  const files = readSubagentUsage(filePath);
-  const byAgentId = new Map(files.map(f => [f.agentId, f]));
-  const byToolUseId = new Map(files.filter(f => f.toolUseId).map(f => [f.toolUseId, f]));
-  const usage = emptyTotals();
-  let tokens = 0, fallbackCount = 0, unknownTokenCount = 0;
-  const added = new Set();
-  const agents = (readAgents(filePath) || []).filter(a => !a.resumed).map(a => {
-    const file = (a.agentId && byAgentId.get(a.agentId)) || byToolUseId.get(a.id);
-    let figure = null;
-    if (a.status === 'done') {
-      if (file && file.usage.combined > 0 && file.usage.combined >= (a.tokens ?? 0)) { figure = file.usage.combined; if (!added.has(file)) { added.add(file); addTotals(usage, file.usage); tokens += figure; } }
-      else if (a.tokens != null) { figure = a.tokens; fallbackCount++; tokens += figure; }
-    }
-    if (figure == null) unknownTokenCount++;
-    return { ...a, tokens: figure };
-  });
-  return { agents, subagentTotals: { count: agents.length, tokens, usage, fallbackCount, unknownTokenCount } };
+  return settleSubagentSpend(readAgents(filePath) || [], readSubagentUsage(filePath));
 }
 
 /* ------------------------------------------------ analysis (analyze.ts) */

@@ -3,7 +3,7 @@
  * §Source, §Cost, §API, §Levels). The CLI is a fake runner and time is an injected clock, so a 25 s TTL costs nothing; nothing here spawns a process.
  *
  * Pins come from `setPinned` over planted transcripts whose `cwd` is a tmpdir repo, the way `api-git-fetch.test.ts` `plantProject` does. `$HOME` and cwd move
- * into a tmpdir for the whole file because settings are stored cwd-relative.
+ * into a tmpdir for the whole file, and DASHBOARD_STATE_DIR with them, because the settings file lives in the state dir (#643).
  */
 import assert from 'node:assert';
 import { spawn } from 'node:child_process';
@@ -119,9 +119,10 @@ const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 /** Each case starts with no pins, a cold cache and the injected clock at START, and leaves the module that way. */
 async function withEnv(fn: () => Promise<void>): Promise<void> {
   const root = await fs.promises.realpath(await fs.promises.mkdtemp(path.join(os.tmpdir(), 'codegraph-store-')));
-  const prev = { cwd: process.cwd(), home: process.env.HOME };
+  const prev = { cwd: process.cwd(), home: process.env.HOME, stateDir: process.env.DASHBOARD_STATE_DIR };
   home = root;
   process.chdir(root);
+  process.env.DASHBOARD_STATE_DIR = root;
   process.env.HOME = root;
   overrideClaudeRoots([]);
   resetSettings();
@@ -138,6 +139,7 @@ async function withEnv(fn: () => Promise<void>): Promise<void> {
     resetSettings();
     overrideClaudeRoots(null);
     process.chdir(prev.cwd);
+    if (prev.stateDir === undefined) delete process.env.DASHBOARD_STATE_DIR; else process.env.DASHBOARD_STATE_DIR = prev.stateDir;
     if (prev.home === undefined) delete process.env.HOME; else process.env.HOME = prev.home;
     await fs.promises.rm(root, { recursive: true, force: true });
   }

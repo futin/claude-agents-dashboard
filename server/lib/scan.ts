@@ -343,15 +343,9 @@ export const SUBAGENT_STALL_MS = 15 * 60 * 1000;
 const subagentVerdicts = new Map<string, { mtimeMs: number; size: number; unfinished: boolean }>();
 let subagentReads = 0;
 
-/** Test seam: how many subagent files {@link subagentRunning} actually parsed since the last reset. */
+/** Test seam: how many subagent files {@link subagentRunning} actually parsed in this process, and how many verdicts it holds. Tests read deltas. */
 export function subagentCheckStats(): { reads: number; entries: number } {
   return { reads: subagentReads, entries: subagentVerdicts.size };
-}
-
-/** Test seam: forget every held subagent verdict and zero the counter. */
-export function resetSubagentCheckCache(): void {
-  subagentVerdicts.clear();
-  subagentReads = 0;
 }
 
 /**
