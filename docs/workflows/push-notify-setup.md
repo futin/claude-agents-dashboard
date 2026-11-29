@@ -58,6 +58,8 @@ turn registers nothing with the dashboard.
 ln -s "$PWD/scripts/stop-notify-hook.sh" ~/.claude/hooks/stop-notify.sh
 ```
 
+Link it, don't copy it: the script sources `scripts/hook-common.sh` from beside its own real path, and a copy that finds none exits 0 and sends nothing.
+
 then add to `~/.claude/settings.json` under `Stop`:
 
 ```json
@@ -327,5 +329,5 @@ Assume a leaked topic reveals both.
     - .env.example
     - docker-compose.yml
   kind: workflow
-  verified: 7b75ae1917c8e25249c5d0ab4e16f13da9a22b82
+  verified: 7d5299dfb834d5fb72479d2f4e012dd9728f9567
 -->

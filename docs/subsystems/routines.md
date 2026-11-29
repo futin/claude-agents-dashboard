@@ -350,7 +350,8 @@ The owner's pin routes rewrite `pins.json` after every pin change, so a fan-out 
 ## The Routines page
 
 The Routines section, second in the rail, `client/src/components/routines/`; its two pages, Jobs and Runs, are the rail's sub-items (`routinesTab`). `RoutinesView` owns the `/api/routines` poll (`useRoutines`, on
-`settings.refreshMs`, through `createPollSeq` so a stale answer never lands over a newer one), the single write helper (`useRoutineWrite`: one status
+`settings.refreshMs`, through `createPollSeq` so a stale answer never lands over a newer one), the single write helper (`useRoutineWrite`, which sends through
+`client/src/lib/postWrite.ts`: one status
 line under the toolbar, a `busy` set of in-flight write keys so only the clicked controls grey out, and a re-poll after every success), the drawer and the ChatDrawer.
 The drawer guards unsaved edits: while it is dirty, Escape, the backdrop and the browser's Back all leave it open, with no prompt, and only Save, Delete or
 Cancel leave. A New job drawer counts as dirty from the start. Back re-arms after a refusal (`useBackClose`'s `rearm`), since that press spent the history entry.
@@ -364,6 +365,8 @@ drawer shows) and `routineLock` (the read-only and missing-token lock, with its 
 
 - **Jobs:** the stats band (`StatsBand`) and the ledger (`JobLedger`, one row per file, with `JobFold` for the unfolded stats and last three runs and
   `JobMenu` for Edit, Run now on one repo, Pause or Resume, Reveal in Finder, Copy launchd label and Delete).
+  The band's figures and the ledger's fan-out chip are pure functions in `client/src/lib/routines.ts`: `dayBars` (the Runs tile's day bars), `failedCount`
+  (a lost run counts as failed), `shellJobMs` (the Wall time tile's shell share) and `fanChip` (`× n pinned`, `× n` or the single cwd's basename).
 - **Reconcile** (owner only, Jobs page) applies nothing on its first click: it POSTs `/api/routines/reconcile` without `apply` and shows the dry plan
   under the toolbar (`.rtn-plan`, built by `reconcilePreview`: each change's action, name and why, or `Nothing to do`). **Apply** POSTs `{apply: true}`,
   which re-plans on the server, and closes the plan; **Cancel** closes it. Apply is disabled when only `pending` changes are planned.
@@ -374,6 +377,8 @@ drawer shows) and `routineLock` (the read-only and missing-token lock, with its 
 - **Drawer:** `JobDrawer` shows one text two ways, switched by a `Form | File` seg in its header (Form by default). Form is `JobRows`: one summary row per
   setting the job's `run:` kind shows (Schedule, Repos, Script or Prompt, Model, Permission, Limits, Tools), one opened at a time, each control
   writing only the lines its field owns through the registry in `client/src/lib/routineForm.ts` (Schedule's six presets live in `ScheduleControl`; what a preset click or an edit shows and writes is `routineForm.ts`'s `schedulePick` / `scheduleEdit`).
+  The Schedule hint's next fire is `nextFire` in `client/src/lib/routines.ts`: the host's `nextAt` wins, and the browser-zone reading only fills in until
+  it arrives.
   Limits owns `max-turns`, `timeout` and, on a claude job, `when:` as a plain Gate input that reads and writes the line raw (a summary of `gated` when
   set). A `/validate` error shows inside the row that owns its line and turns that row's summary red; the rest show under the rows. A value the form cannot show
   reads `edit in File`. File is the raw textarea. The text is validated on each keystroke (debounced) in both views; a New job's **Save and install**
@@ -446,5 +451,5 @@ All class names are `.rtn-` prefixed and colours are theme tokens.
     - client/src/lib/routines.ts
     - client/src/lib/deepLink.ts
   kind: subsystem
-  verified: 7b75ae1917c8e25249c5d0ab4e16f13da9a22b82
+  verified: 7d5299dfb834d5fb72479d2f4e012dd9728f9567
 -->

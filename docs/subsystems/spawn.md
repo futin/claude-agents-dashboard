@@ -282,7 +282,7 @@ poll and swallow any failure before the UI could render it. A resume entry leave
 store the ordinary ways instead: `LAUNCH_TTL_MS` (60s) while `launching`, `FAIL_TTL_MS`
 after a failure, or `stopSession`. Two visible consequences: a `launching` resume holds one
 of the `MAX_LAUNCHING` slots for up to 60s (so resumes count toward the accident rail,
-which is right — they are real processes), and the client (`SessionsView`) hides a
+which is right — they are real processes), and the client (`SessionsView`, through `phantomRows` in `client/src/lib/filterSort.ts`) hides a
 `launching` resume phantom — the real row is the progress indicator — while still
 rendering a `failed` one, which is the only signal a broken resume gets
 (`LaunchingSession.resume` carries the flag across the contract).
@@ -735,9 +735,9 @@ one seam for it, and nothing about `launch`'s own contract changes. Three differ
 | `server/lib/desktop.ts` | the desktop half's link module: `resumeUrl`, the memoised `desktopAvailable` probe, `openDesktopUrl` (`open <url>` via `execFile`, no shell), the in-memory rail and per-id hand-over mark (`reserveDesktopLaunch`/`releaseDesktopLaunch`/`handOverInFlight`), and the `overrideDesktop` test seam |
 | `POST /api/spawn/:id/stop` | `serveSpawnStop` — SIGTERM + delete for a `launching` entry; delegates to `stopSession` |
 | `POST /api/sessions/:id/stop` | `serveSessionStop` — the row button's route; graceful by default, `{force:true}` for SIGKILL |
-| `client/src/lib/stopControl.ts` | the pure decision function behind the Stop control: render or not, the label, and which POST it sends |
+| `client/src/lib/stopControl.ts` | the pure decision function behind the Stop control: render or not, the label, and which POST it sends; and `stopOutcome`, what a stop POST's result means to `useStopSession` (no answer shows `NETWORK_TEXT` and leaves the token flag alone, any other non-2xx shows the server's own reason) |
 | `client/src/components/sessions/SessionStopControl.tsx` | the Stop control itself, rendered by the expanded row and the chat drawer's sidecar |
-| `client/src/hooks/useStopSession.ts` | POSTs the stop, same bearer-token pattern as `useSpawn`, read-only 403 included (`READ_ONLY_TEXT`, no token prompt) |
+| `client/src/hooks/useStopSession.ts` | POSTs the stop through `postWrite`, same bearer-token pattern as `useSpawn`, read-only 403 included (`READ_ONLY_TEXT`, no token prompt), and applies `stopOutcome` |
 | `serveSessions` wiring | calls `adoptLaunched(ids)` — the served rows plus `launchRowIds` of the launches they missed — then `listLaunching()` before every `/api/sessions` response, so `launching` rides the poll the client already makes |
 | `serveHealth` wiring | publishes `spawnAvailable` (`probeSpawn`), `desktopAvailable` (`desktopAvailable()`), `launchSurfaceDefault` (the [Shared setting](settings.md)) and `spawnMaxPermission` (`config.spawnMaxPermission`) |
 | `client/src/components/SpawnPanel.tsx` | the launch form, as a **modal** (below; a launch error is the form's last line, so the body scrolls to it when it appears) — project picker, prompt textarea with the reply composer's own `MicButton` in the foot, name on its own line, then model/effort/permission as a triplet (model and effort start at the per-device Settings defaults, `spawnDefaultModel`/`spawnDefaultEffort` in `client/src/lib/settings.ts`, where `''` still means "send no flag and let the CLI decide"), and remote control and Close when done as the board's pill switch; a **Dashboard | Desktop** pick at the top when the host offers both (`offeredSurfaces`/`initialSurface`, `client/src/lib/launchSurface.ts`), which fixes the two toggles a desktop launch forces (remote control Off, Close when done On) under the note `A short first turn plans here, then the session moves to the desktop app.`; own lazy chunk, cyan chrome (a compose surface opened on purpose, not a hold waiting on you) |
@@ -751,7 +751,7 @@ one seam for it, and nothing about `launch`'s own contract changes. Three differ
 | each view's phantom row | renders each `launching` entry at the head of its list — project, truncated prompt, `starting…` or (for `failed`) the error — and disappears on its own once the real row adopts the id; never interactive |
 | `sessionSurface` (`server/lib/scan.ts`) | maps the transcript's `entrypoint` → `Session.surface`; `sdk-cli` or `claude-agents-dashboard` ⇒ `dashboard`, everything else ⇒ `local` |
 | `client/src/components/ResumePanel.tsx` | the resume composer pinned in an ended dashboard session's chat drawer — textarea + mic + *resume session*, POSTing `useSpawn().launch({prompt, resume: id})`; Enter sends and Tab takes the last turn's suggested reply (`ComposerSuggestion.tsx`, see [chat](chat.md)); unsent text reports through `onDraft`, which keeps the drawer open against Escape, a scrim tap and Back ([chat](chat.md)) |
-| `client/src/lib/resume.ts` | `resumeEligible` — the pure gate deciding when the drawer offers that composer (dashboard surface, not `desktopOwned`, nothing pending, turn over, spawn available, no `stopState` or `processLive`); `handOverState`, `handOverErrorText` and `handOverFailedText` for the drawer's [hand-over button](chat.md); `stillRunningNote` and `resumeErrorText` for the [still-running note](#processlive-the-live-process-this-server-cannot-signal); the two server errors it words, `open failed` and `session is still running`, are typed by `shared/types.ts`'s `SpawnError`, which `server/api.ts` sends through too, so rewording one on either side fails the typecheck; unit-tested like every other client lib |
+| `client/src/lib/resume.ts` | `resumeEligible` — the pure gate deciding when the drawer offers that composer (dashboard surface, not `desktopOwned`, nothing pending, turn over, spawn available, no `stopState` or `processLive`); `handOverState`, `handOverErrorText` and `handOverFailedText` for the drawer's [hand-over button](chat.md), and `handOverNote`, the one line beside it (first match wins: stop-first, owned, token needed, spawn error, just handed over, last hand-over failed); `stillRunningNote` and `resumeErrorText` for the [still-running note](#processlive-the-live-process-this-server-cannot-signal); the two server errors it words, `open failed` and `session is still running`, are typed by `shared/types.ts`'s `SpawnError`, which `server/api.ts` sends through too, so rewording one on either side fails the typecheck; unit-tested like every other client lib |
 | `client/src/lib/surface.ts` | the pill's label + tooltip, one copy shared by the session views (`sessions/atoms.tsx`) and the `ChatDrawer` sidecar's Surface fact |
 
 ## Endpoints
@@ -939,5 +939,5 @@ new reason:
     - client/src/lib/spawnOptions.ts
     - client/src/lib/surface.ts
   kind: subsystem
-  verified: 7b75ae1917c8e25249c5d0ab4e16f13da9a22b82
+  verified: 7d5299dfb834d5fb72479d2f4e012dd9728f9567
 -->

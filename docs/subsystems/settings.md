@@ -161,6 +161,8 @@ decide whether to auto-release it (see [remote-message](remote-message.md)). No 
 no env-var fallback chain — it reads the same shared file the hooks pull from, just from
 inside the process that owns it. **Away after** therefore now drives both a hook-side gate
 and this sweep, from the one number.
+Its box, like every `NumberField` (`client/src/components/settings/SettingsRow.tsx`), commits on blur, and a box left blank or unreadable reverts to
+the stored value instead of committing `Number('') === 0`, which would switch the away check off (`parseNumberDraft`, #519).
 
 ⚠️ **The env var winning is a real trap**, because `~/.claude/settings.json` commonly sets these
 in its `env` block — and then changing the number here does nothing, silently. `detectEnvOverride`
@@ -392,5 +394,5 @@ a value the rows never reflect.
     - server/lib/settings.ts
     - client/index.html
   kind: subsystem
-  verified: 7b75ae1917c8e25249c5d0ab4e16f13da9a22b82
+  verified: 7d5299dfb834d5fb72479d2f4e012dd9728f9567
 -->

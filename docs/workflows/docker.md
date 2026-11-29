@@ -52,7 +52,8 @@ Two things a container can't reach on its own:
   `.usage-profile.json` — and survive a rebuild, beside the `.plugin-trim/` directory of trimmed-spawn settings files. `docker compose down -v` deletes the
   volume and them with it. The dev compose needs none of this: it bind-mounts the repo, so those files already sit in your checkout.
 - **Usage alerts lose their dedupe claim.** One more state file is not on the volume: the usage-alert claim, `~/.claude/dashboard/usage-alerts.json`
-  (`server/lib/usage-alerts.ts`), sits under the home dir on purpose so a prod and a dev dashboard on one machine find each other's claim. In these images
+  (`server/lib/usage-alerts.ts`), sits under the Claude root (`claudeHome()`: `$CLAUDE_CONFIG_DIR` when set) on purpose so a prod and a dev dashboard
+  on one machine find each other's claim. In these images
   that path is inside the read-only `~/.claude` mount, so the claim write fails and the claim lives only in the server's memory. The alert still sends, but a
   restart forgets which window it already alerted on, and a dashboard on the host never sees the container's claim — so the same "limit reached" or
   "limit reset" push can arrive twice. See [push notifications](../subsystems/push-notify.md).
@@ -105,5 +106,5 @@ Two things a container can't reach on its own:
     - server/lib/config.ts
     - server/lib/usage-alerts.ts
   kind: workflow
-  verified: f5396f2ece852345b17abb0f87440655eaa4fb57
+  verified: 7d5299dfb834d5fb72479d2f4e012dd9728f9567
 -->

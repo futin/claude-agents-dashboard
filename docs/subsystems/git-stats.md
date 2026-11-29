@@ -232,7 +232,7 @@ Unpin / Open folder controls), so none fetches for itself, and they share `GitPa
 
 | Layout    | Shape |
 | --------- | ----- |
-| Inbox     | the default. Four level tiles that filter on click, then the loud repos (Needs you, Worth a look) as ranked panels with a verdict, the rest of the problems as steps and keys, and a closed-by-default branch list; All good and Can't read are one dashed box of lines |
+| Inbox     | the default. Four level tiles that filter on click (the pick kept per device in `management.gitInboxFilter`, swept by Settings › Reset; a stored value that is not a level reads as all, `gitInboxFilter`), then the loud repos (Needs you, Worth a look) as ranked panels with a verdict, the rest of the problems as steps and keys, and a closed-by-default branch list; All good and Can't read are one dashed box of lines |
 | Matrix    | wide-only, and drawn in Sessions › List's table (a dot column, name over branch, hairline rules, `.cbtn`-shaped keys). One ranked row per repo against six columns from `client/src/lib/gitMatrixCells.ts` — Working tree · Push · Pull · Prune · Open branches · Fetched. Push and Pull name each branch with commits to move (trunk first, then the checked-out one), Prune counts `mergedCount`, Open branches is a `plain` count of unmerged ones with stale as a note; only `bad` and `meh` are pills, and any in the first four columns turns the row's Sync key primary (`matrixRowHasWork`). A header's second line counts repos with work in that column (`matrixHeaderCount`); a click, Enter or Space on the row opens that repo's branches as one expanded row; a dead repo is one `na` cell and Unpin |
 | Inspector | the ranked repo list beside a pane for the picked one: four check tiles, Active and Stale branches, a footer of merged and stale counts, Open folder and the keys. The pick defaults to the top repo; on a phone the pane stacks under the list and scrolls into view |
 | Branches  | a board of every listed branch of every `ok` repo in four columns, first fit wins: Agent on it, Stale, Ready (0 behind), Drifting; non-`ok` pins fall into one note line with an Open Inbox link |
@@ -343,5 +343,5 @@ in flight, and only the clicked one reads "Starting…". The runs key is not a s
     - client/src/hooks/useOpenFolder.ts
     - server/lib/open-folder.ts
   kind: subsystem
-  verified: 7b75ae1917c8e25249c5d0ab4e16f13da9a22b82
+  verified: 7d5299dfb834d5fb72479d2f4e012dd9728f9567
 -->
