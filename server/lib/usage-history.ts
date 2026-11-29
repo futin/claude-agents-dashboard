@@ -50,7 +50,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { writeFileAtomic } from './atomic-write.js';
-import { repoRoot, stateDir } from './paths.js';
+import { dashboardStateDir } from './paths.js';
 import { getSettings } from './settings.js';
 import { HOURS_PER_WEEK, hourOfWeek, localOffsetMinutes } from './usage-forecast.js';
 import type { DutyProfile } from './usage-forecast.js';
@@ -417,11 +417,11 @@ export const TAIL_BYTES = 262_144;
 export const RATES_HISTORY_BYTES = 4_194_304;
 
 function historyPath(dir?: string): string {
-  return path.join(dir ?? stateDir(repoRoot()), HISTORY_FILE);
+  return path.join(dir ?? dashboardStateDir(), HISTORY_FILE);
 }
 
 function profilePath(dir?: string): string {
-  return path.join(dir ?? stateDir(repoRoot()), PROFILE_FILE);
+  return path.join(dir ?? dashboardStateDir(), PROFILE_FILE);
 }
 
 /**

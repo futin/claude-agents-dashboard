@@ -333,10 +333,9 @@ Consequence for the client: `ratePerHour × 24` overstates the daily figure by
   against the in-memory previous sample, whereas the sparser log would render a flat
   stretch ending in a rise as one long *ambiguous* interval and discard it.
 - Both are gitignored, and both resolve from the **repo root, found by walking up for
-  `package.json`** — deliberately *not* `settings.ts`'s `process.cwd()`. A settings file
-  that resets when you start the server elsewhere is a nuisance; a history file that does
-  is weeks of learning silently replaced by an empty one, with no error. `DASHBOARD_STATE_DIR`, when set, replaces the repo root for both and for the
-  ledger below (the Docker image sets it — `/app` there is thrown away on a recreate); an explicit `dir` argument, the test seam, still wins.
+  `package.json`** (`dashboardStateDir()`, `server/lib/paths.ts`), never the cwd: a history file that resets when you start the server elsewhere is
+  weeks of learning silently replaced by an empty one, with no error. Every other state file resolves the same way since #643. `DASHBOARD_STATE_DIR`,
+  when set, replaces the repo root for both and for the ledger below (the Docker image sets it — `/app` there is thrown away on a recreate); an explicit `dir` argument, the test seam, still wins.
 - Recording is **opt-in, default off** (`recordUsageHistory`, see
   [settings](./settings.md)). Switching it on makes the server call Anthropic about once a
   minute for as long as the process lives, with nobody necessarily watching — that should

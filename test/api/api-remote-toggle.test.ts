@@ -210,7 +210,7 @@ export async function run(): Promise<number> {
     });
   }));
 
-  check(await testAsync('the flip is persisted to .remote-answer.json in cwd', async () => {
+  check(await testAsync('the flip is persisted to .remote-answer.json in the state dir', async () => {
     await withServer(ENV, async h => {
       const reply = await h.req('/api/remote-answer', { method: 'POST', body: JSON.stringify({ enabled: false }) });
       assert.equal(reply.status, 200);

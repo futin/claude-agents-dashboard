@@ -67,7 +67,7 @@ export async function run(): Promise<number> {
 
   const prevBase = process.env.CLAUDE_USAGE_BASE_URL;
   process.env.CLAUDE_USAGE_BASE_URL = `http://127.0.0.1:${port}`;
-  // Settings resolve from the cwd: an empty dir keeps `recordUsageHistory` at its default (off), so no cycle writes a history or ledger file.
+  // Settings resolve from the state dir: an empty dir keeps `recordUsageHistory` at its default (off), so no cycle writes a history or ledger file.
   const prevCwd = process.cwd();
   const cycleDir = fs.mkdtempSync(path.join(os.tmpdir(), 'usage-cycle-'));
   process.chdir(cycleDir);

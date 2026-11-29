@@ -96,11 +96,13 @@ interface Ctx {
 async function withGitFetch(fn: (ctx: Ctx) => Promise<void>): Promise<void> {
   overrideClaudeRoots([]);
   const prevCwd = process.cwd();
+  const prevStateDir = process.env.DASHBOARD_STATE_DIR;
   const prevHome = process.env.HOME;
   const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cad-fetch-')));
   try {
     await withGitFixture(async fx => {
       process.chdir(home);
+      process.env.DASHBOARD_STATE_DIR = home;
       process.env.HOME = home;
       resetSettings();
       await resetGitFetch();
@@ -127,6 +129,7 @@ async function withGitFetch(fn: (ctx: Ctx) => Promise<void>): Promise<void> {
         await resetGitFetch();
         resetSettings();
         process.chdir(prevCwd);
+        if (prevStateDir === undefined) delete process.env.DASHBOARD_STATE_DIR; else process.env.DASHBOARD_STATE_DIR = prevStateDir;
       }
     });
   } finally {

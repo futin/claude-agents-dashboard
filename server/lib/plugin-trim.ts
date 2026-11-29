@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { writeFileAtomic } from './atomic-write.js';
-import { stateDir } from './paths.js';
+import { dashboardStateDir } from './paths.js';
 import type { Config } from './config.js';
 import type { ProjectRef } from '../../shared/types.js';
 
@@ -160,9 +160,9 @@ export async function trimMap(
   return Object.keys(map).length > 0 ? map : null;
 }
 
-/** `<stateDir>/.plugin-trim`, the directory every trim file lives in. */
+/** `<dashboardStateDir()>/.plugin-trim`, the directory every trim file lives in. */
 export function trimDir(): string {
-  return path.join(stateDir(process.cwd()), TRIM_DIR);
+  return path.join(dashboardStateDir(), TRIM_DIR);
 }
 
 /** Delete trim files older than {@link TRIM_FILE_MAX_AGE_MS}. Best effort: a file that vanished or cannot be read is skipped. */

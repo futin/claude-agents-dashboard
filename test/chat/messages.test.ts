@@ -32,12 +32,15 @@ function waiter(): { results: MessageWaitResult[]; resolve: (r: MessageWaitResul
 function inTmpCwd(fn: () => void): void {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-msg-'));
   const prev = process.cwd();
+  const prevStateDir = process.env.DASHBOARD_STATE_DIR;
   try {
     process.chdir(dir);
+    process.env.DASHBOARD_STATE_DIR = dir;
     resetSettings();
     fn();
   } finally {
     process.chdir(prev);
+    if (prevStateDir === undefined) delete process.env.DASHBOARD_STATE_DIR; else process.env.DASHBOARD_STATE_DIR = prevStateDir;
     resetSettings();
   }
 }
@@ -46,12 +49,15 @@ function inTmpCwd(fn: () => void): void {
 async function inTmpCwdAsync(fn: () => Promise<void>): Promise<void> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-msg-'));
   const prev = process.cwd();
+  const prevStateDir = process.env.DASHBOARD_STATE_DIR;
   try {
     process.chdir(dir);
+    process.env.DASHBOARD_STATE_DIR = dir;
     resetSettings();
     await fn();
   } finally {
     process.chdir(prev);
+    if (prevStateDir === undefined) delete process.env.DASHBOARD_STATE_DIR; else process.env.DASHBOARD_STATE_DIR = prevStateDir;
     resetSettings();
   }
 }

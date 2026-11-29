@@ -64,8 +64,10 @@ export function stateDir(fallback: string): string {
  * The repo root, found by walking up for `package.json` from `startDir` (this module's own dir by default); `process.cwd()` when the walk reaches the
  * filesystem root. Walk up, never a fixed `../..` hop count — the rule the guide tooling follows too.
  *
- * **Deliberately not `settings.ts`'s `process.cwd()`.** A settings file that resets when you start the server from another directory is a nuisance; a
- * *history* file that does is weeks of learning silently replaced by an empty one, with no error.
+ * **Never the cwd.** Every dashboard state file resolves from here through {@link dashboardStateDir} (#643): a state file keyed to the cwd resets when
+ * the server starts from another directory — a nuisance for settings, and for the usage history weeks of learning silently replaced by an empty one.
+ * The cost is that `process.chdir` no longer isolates a test or an ad-hoc script: they point `DASHBOARD_STATE_DIR` at a tmpdir instead, and
+ * `test/tmp-root.ts` sets it for the whole run as a net under the suites that forget.
  *
  * Generated into `plugin/lib/paths.mjs` with the rest of this file, where the default walk would start at `plugin/lib/` — kaizen never calls it
  * (`grep -rn repoRoot plugin/skills` finds nothing, 2026-11-29).
@@ -84,7 +86,10 @@ export function repoRoot(startDir: string = import.meta.dirname): string {
   }
 }
 
-/** The directory every dashboard state file lives in: `DASHBOARD_STATE_DIR` when set, else {@link repoRoot}. */
+/**
+ * The directory every dashboard state file lives in — settings, the remote-answer toggle, plugin-trim files, the usage history, profile and ledger:
+ * `DASHBOARD_STATE_DIR` when set, else {@link repoRoot}. `.env` (`config.ts`) and `client/dist` (`server/index.ts`) are not state and stay cwd-relative.
+ */
 export function dashboardStateDir(): string {
   return stateDir(repoRoot());
 }

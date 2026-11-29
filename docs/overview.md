@@ -38,7 +38,7 @@ via `tsx`, dev and prod alike).
   and plan, see [account-header](subsystems/account-header.md)) and the `mcpServers` the config browser lists (`lib/management.ts`, top-level and
   per-project) — and nothing else in that file. The
   deliberate exceptions are the answer POST endpoints (RAM-only stores); a handful of
-  gitignored, repo-local files — `.remote-answer.json` (see
+  gitignored files at the repo root, found by walking up for `package.json` whatever the cwd (`dashboardStateDir()`) — `.remote-answer.json` (see
   [remote answers](subsystems/remote-answer.md)), `.dashboard-settings.json` (see
   [settings](subsystems/settings.md)), and the usage-recording set
   `.usage-history.jsonl` / `.usage-ledger.jsonl` / `.usage-profile.json`, written only while
@@ -255,8 +255,8 @@ server/
                   then one haiku turn) so the bars self-heal
   lib/management.ts   config scanner + servable-path security set; its transcript-cwd cache is warmed at startup (`warmProjectCwds`)
   lib/paths.ts        `~/.claude`, `~/.claude.json` and the Claude-owned roots never offered for pinning — a Node-only leaf, so no lib module
-                  reaches them through management.ts and closes an import cycle (`test/guards/import-cycles.test.ts`); also `stateDir`, where the
-                  dashboard's own state files go (`DASHBOARD_STATE_DIR` when set, else the caller's fallback); the Claude root is
+                  reaches them through management.ts and closes an import cycle (`test/guards/import-cycles.test.ts`); also `stateDir`/`dashboardStateDir`, where the
+                  dashboard's own state files go (`DASHBOARD_STATE_DIR` when set, else `repoRoot()`, the walk up for `package.json`); the Claude root is
                   `CLAUDE_CONFIG_DIR` when set, as the hooks read it; `normCwd`. Generated into `plugin/lib/paths.mjs` for kaizen
   lib/git-bin.ts      the one git binary both git runners launch (`gitBin()`, the `--exec-path` probe asked once per process), plus `GIT_ENV`
   lib/git-stats.ts    read-only git reader for the pinned repos: runner, trunk, memoised branch counts + merged proof

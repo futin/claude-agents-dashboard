@@ -62,11 +62,13 @@ interface Shell { sent: NotifyPayload[]; home: string; file: string }
 function shell(name: string, fn: (s: Shell) => void): boolean {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-tick-caps-'));
   const prev = process.cwd();
+  const prevStateDir = process.env.DASHBOARD_STATE_DIR;
   const home = path.join(dir, 'tick');
   const file = path.join(dir, 'state', 'tick-capped.json');
   const sent: NotifyPayload[] = [];
   try {
     process.chdir(dir);
+    process.env.DASHBOARD_STATE_DIR = dir;
     fs.mkdirSync(home);
     resetSettings();
     resetNotify();
@@ -80,6 +82,7 @@ function shell(name: string, fn: (s: Shell) => void): boolean {
     return test(name, () => fn({ sent, home, file }));
   } finally {
     process.chdir(prev);
+    if (prevStateDir === undefined) delete process.env.DASHBOARD_STATE_DIR; else process.env.DASHBOARD_STATE_DIR = prevStateDir;
     setTickHome(null);
     setTickCapsFile(null);
     setTickCapsOwner(null);

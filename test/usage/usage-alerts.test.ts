@@ -94,11 +94,13 @@ interface Shell { sent: NotifyPayload[]; dir: string; home: string; file: string
 function shell(name: string, fn: (s: Shell) => void): boolean {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-usage-alerts-'));
   const prev = process.cwd();
+  const prevStateDir = process.env.DASHBOARD_STATE_DIR;
   const home = path.join(dir, 'home');
   const file = path.join(dir, 'state', 'usage-alerts.json');
   const sent: NotifyPayload[] = [];
   try {
     process.chdir(dir);
+    process.env.DASHBOARD_STATE_DIR = dir;
     fs.mkdirSync(home);
     resetSettings();
     resetNotify();
@@ -114,6 +116,7 @@ function shell(name: string, fn: (s: Shell) => void): boolean {
     return test(name, () => fn({ sent, dir, home, file }));
   } finally {
     process.chdir(prev);
+    if (prevStateDir === undefined) delete process.env.DASHBOARD_STATE_DIR; else process.env.DASHBOARD_STATE_DIR = prevStateDir;
     armUsageAlerts(null);
     setUsageAlertsFile(null);
     setUsageAlertsHome(null);

@@ -1,8 +1,8 @@
 /**
  * `test/tmp-root.ts` — the per-run temp root that keeps the suite from leaking `mkdtemp` dirs into `/tmp` (backlog #177).
  *
- * Two things are pinned: that `run-all.ts` really imported it before this module ran (read off the environment, never by importing it here, which would
- * prove nothing), and that a process which imports it leaves no root behind however it ends — normal exit, an uncaught throw, or SIGTERM.
+ * Three things are pinned: that `run-all.ts` really imported it before this module ran (read off the environment, never by importing it here, which would
+ * prove nothing), that it pointed `DASHBOARD_STATE_DIR` under the root (#643), and that a process which imports it leaves no root behind however it ends — normal exit, an uncaught throw, or SIGTERM.
  */
 import assert from 'node:assert';
 import { spawnSync } from 'node:child_process';
@@ -46,6 +46,12 @@ export function run(): number {
     assert.ok(root, 'CAD_TEST_TMP_ROOT unset — run-all.ts no longer imports ./tmp-root.js');
     assert.strictEqual(os.tmpdir(), root);
     assert.match(path.basename(root), /^cad-test-run-/);
+  })) p++; else f++;
+
+  if (test('run-all.ts set the state-dir net: DASHBOARD_STATE_DIR names a dir under the run root, never the repo (#643)', () => {
+    const state = process.env.DASHBOARD_STATE_DIR;
+    assert.ok(state, 'DASHBOARD_STATE_DIR unset — a suite that forgets to isolate would write the repo root');
+    assert.ok(path.resolve(state).startsWith(os.tmpdir() + path.sep), `${state} is not under ${os.tmpdir()}`);
   })) p++; else f++;
 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-tmproot-'));

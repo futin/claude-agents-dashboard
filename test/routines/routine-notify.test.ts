@@ -53,10 +53,12 @@ function world(fn: (ctx: { sent: NotifyPayload[]; state: string }) => void, owne
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'sched-notify-home-'));
   made.push(cwd, home);
   const prevCwd = process.cwd();
+  const prevStateDir = process.env.DASHBOARD_STATE_DIR;
   const prevHome = process.env.HOME;
   const sent: NotifyPayload[] = [];
   try {
     process.chdir(cwd);
+    process.env.DASHBOARD_STATE_DIR = cwd;
     process.env.HOME = home;
     resetSettings(); resetState(); resetNotify(); resetEnvBaseline(); resetRoutineNotify(); releaseOwner();
     setSender(p => { sent.push(p); });
@@ -67,6 +69,7 @@ function world(fn: (ctx: { sent: NotifyPayload[]; state: string }) => void, owne
   } finally {
     releaseOwner();
     process.chdir(prevCwd);
+    if (prevStateDir === undefined) delete process.env.DASHBOARD_STATE_DIR; else process.env.DASHBOARD_STATE_DIR = prevStateDir;
     if (prevHome === undefined) delete process.env.HOME; else process.env.HOME = prevHome;
     resetNotify(); resetSettings(); resetState(); resetRoutineNotify();
   }

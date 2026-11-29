@@ -24,23 +24,24 @@ import path from 'node:path';
 
 import { writeFileAtomic } from './atomic-write.js';
 import type { Config } from './config.js';
-import { stateDir } from './paths.js';
+import { dashboardStateDir } from './paths.js';
 import type { RemoteAnswerState } from '../../shared/types.js';
 
-/** Gitignored, repo-local (or under `DASHBOARD_STATE_DIR`) — never inside `~/.claude` (read-only under Docker). */
+/** Gitignored, at the repo root (or under `DASHBOARD_STATE_DIR`) — never inside `~/.claude` (read-only under Docker). */
 export const STATE_FILE = '.remote-answer.json';
 
 let cached: boolean | null = null;
 let persisted = true;
 
-function statePath(): string {
-  return path.join(stateDir(process.cwd()), STATE_FILE);
+/** Where the toggle file lives: {@link dashboardStateDir}, whatever directory the server was started from. */
+export function remoteStatePath(): string {
+  return path.join(dashboardStateDir(), STATE_FILE);
 }
 
 /** The stored toggle, or null when there's nothing usable on disk. */
 function readStored(): boolean | null {
   try {
-    const raw = JSON.parse(fs.readFileSync(statePath(), 'utf8'));
+    const raw = JSON.parse(fs.readFileSync(remoteStatePath(), 'utf8'));
     return raw && typeof raw === 'object' && typeof raw.enabled === 'boolean' ? raw.enabled : null;
   } catch {
     return null; // absent / unreadable / malformed — fall back to the env default
@@ -66,7 +67,7 @@ export function setEnabled(config: Config, enabled: boolean): RemoteAnswerState 
   if (!config.remoteAnswer) return null;
   cached = enabled;
   try {
-    writeFileAtomic(statePath(), JSON.stringify({ enabled }) + '\n');
+    writeFileAtomic(remoteStatePath(), JSON.stringify({ enabled }) + '\n');
     persisted = true;
   } catch {
     persisted = false; // read-only fs / container — the toggle still works this run
