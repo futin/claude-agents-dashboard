@@ -430,7 +430,10 @@ orchestrator spawns) is unaffected. The pid list comes from `ps` because
 every session under that installer read dead (bug-12). Capital-`C` `Claude.app` (the desktop
 shell, not the CLI) still doesn't match. **Granularity is per-cwd** (claude doesn't hold the
 `.jsonl` open and exposes no session id in argv/env), so two sessions in the same directory
-can't be told apart — a dead one there still reads live. Probe is fail-open, returning `null`
+can't be told apart — a dead one there still reads live. One exception narrows that for sessions this dashboard stops: the spawn store keeps a
+RAM-only stop mark per id (`stoppedSessions()`, [spawn](spawn.md#stop-marks-a-stopped-row-reads-dead-even-in-a-shared-cwd)), and a row whose newest
+record is no newer than its mark is dead whatever `lsof` says. Before it, a Stop mid-turn in a folder another `claude` shared read `working` for the
+whole active window, and the drawer withheld resume until it aged out. Probe is fail-open, returning `null`
 (gate skipped) when `ps` fails, when `ps` matches **no** claude pid at all — an unrecognized
 future launcher must not condemn every session — or when `lsof` yields no cwd. An `lsof` that
 exits non-zero but still printed cwds is used as a partial set (`usableLsofStdout`) — it warns

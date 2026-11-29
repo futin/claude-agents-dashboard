@@ -580,6 +580,23 @@ export function run(): number {
     assert.strictEqual(nogate.sessions[0].status, 'working');
   })) p++; else f++;
 
+  if (test('stoppedAt: a session this server stopped reads idle even while its cwd is live; a newer record lifts the mark', () => {
+    // A Stop mid-turn leaves recent + pending. Another claude in the same cwd keeps the per-cwd liveness gate open, so without the mark the row reads
+    // `working` for the whole active window and the drawer withholds resume.
+    const now = 1_700_000_000_000;
+    const lastTs = new Date(now - 30 * 1000).toISOString();
+    const specs = [{ dirName: '-a-st', id: 'st', mtimeMs: now - 30 * 1000, records: [metaRec('/a/st', 'main'), at(assistantPending(), lastTs)] }];
+    const opts = { root: makeRoot(specs), now, liveCwds: new Set(['/a/st']) };
+    const cfgW = { maxSessions: 5, activeWindowMin: 5, lookbackHours: 24 };
+    assert.strictEqual(scan.scanSessions(cfgW, opts).sessions[0].status, 'working');
+    const stopped = scan.scanSessions(cfgW, { ...opts, stoppedAt: new Map([['st', now - 20 * 1000]]) });
+    assert.strictEqual(stopped.sessions[0].status, 'idle');
+    assert.strictEqual(stopped.totals.active, 0);
+    // The mark predates the last record: something wrote after the stop (a resume), so the mark says nothing about this turn.
+    const resumed = scan.scanSessions(cfgW, { ...opts, stoppedAt: new Map([['st', now - 40 * 1000]]) });
+    assert.strictEqual(resumed.sessions[0].status, 'working');
+  })) p++; else f++;
+
   if (test('parsePsClaudePids: keeps every launcher whose basename is claude', () => {
     const psOut = [
       '  26947 /Users/x/Library/Application Support/Claude/claude-code/2.1.247/claude.app/Contents/MacOS/claude',

@@ -558,6 +558,17 @@ its pid), a resume inside its 60-second window, and anything spawned before the 
 dashboard restart. The UI renders no Stop control in any of them — offering one that could
 not work would be worse than offering none.
 
+### Stop marks: a stopped row reads dead even in a shared cwd
+
+A Stop mid-turn leaves the transcript recent and unfinished, and the scan's liveness gate is per cwd ([sessions](sessions.md)), so when another `claude`
+runs in the same folder the row read `working` until `ACTIVE_WINDOW_MIN` passed, and the drawer offers resume only to `idle`/`incomplete`. So the store
+keeps `stopped: Map<sessionId, ms>`: `dropIfRunning` stamps the exit time when the entry had a graceful (`stopRequestedAtMs`) or force (`forceStopped`)
+stop behind it, and a stop of a still-`launching` entry stamps the stop time, since no exit handler sees that entry again. `stoppedSessions(now, ttlMs)`
+prunes marks older than the active window and hands the rest to the scan as `ScanOptions.stoppedAt`, from both `scanSnapshot` and the row-by-id route
+(`serveSessionRow`, whose `liveCwds` is null so nothing else there could say the process is gone). A row is dead while its newest record is no newer than
+its mark; a resume writes newer records, and `launch` drops the id's mark outright. A session that exits on its own gets no mark. RAM-only on purpose: a
+restart drops the marks, and the row falls back to the per-cwd gate for at most the rest of one active window.
+
 Note one poll of latency by construction: `serveSessions` scans *then* adopts, so a freshly
 spawned row carries no `stopState` until the following poll. That ordering exists so a launch
 is never reported as both a `launching` phantom and a real row in one response.

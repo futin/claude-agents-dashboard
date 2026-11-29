@@ -496,9 +496,20 @@ interface Entry {
   stopRequestedAtMs?: number;
   /** The armed SIGKILL escalation, so {@link resetLaunches} can clear it. */
   escalateTimer?: ReturnType<typeof setTimeout>;
+  /** {@link forceStopSession} signalled it. Kept apart from `stopRequestedAtMs`, which arms the graceful path's idempotence and escalation. */
+  forceStopped?: boolean;
 }
 
 const entries = new Map<string, Entry>();
+
+/**
+ * Sessions this server stopped, as `sessionId → ms the child exited` (or the stop, for a launch killed before adoption). RAM-only, like `entries`.
+ *
+ * Why it exists: a Stop mid-turn leaves the transcript recent and unfinished, and the scan's liveness gate is per cwd, so any other `claude` in the same
+ * folder keeps the row reading `working` for the whole active window — and the drawer offers resume only to `idle`/`incomplete`. The scan treats a marked
+ * row as dead until a record newer than the mark lands. A restart drops the marks, which costs at most the rest of one active window.
+ */
+const stopped = new Map<string, number>();
 
 /** Stderr tail kept on a failed launch, in characters. Bounds memory regardless of how much a crashing process writes. */
 export const STDERR_TAIL_CAP = 2048;
@@ -605,6 +616,7 @@ function dropIfRunning(sessionId: string, child: ChildProcess): boolean {
   // leaving it armed keeps a dead entry's timer alive for the rest of the grace.
   if (entry.escalateTimer) clearTimeout(entry.escalateTimer);
   entries.delete(sessionId);
+  if (entry.stopRequestedAtMs !== undefined || entry.forceStopped) stopped.set(sessionId, Date.now());
   return true;
 }
 
@@ -720,6 +732,8 @@ export function launch(
   const replaced = entries.get(sessionId);
   if (replaced?.escalateTimer) clearTimeout(replaced.escalateTimer);
   entries.set(sessionId, entry);
+  // A resume of a stopped session writes to the same transcript; its mark no longer describes it.
+  stopped.delete(sessionId);
 
   const args = buildSpawnArgs({ ...input, sessionId, resume: resumeId !== undefined });
   const doSpawn = spawner ?? nodeSpawn;
@@ -907,6 +921,8 @@ export function stopSession(id: string, now: number = Date.now()): StopResult {
   if (entry.state === 'launching') {
     entry.child.kill('SIGTERM');
     entries.delete(id);
+    // No exit handler will see this entry again, so the mark is stamped now. A record the dying child writes after it lifts the mark early.
+    stopped.set(id, now);
     return 'stopped';
   }
 
@@ -948,6 +964,7 @@ export function forceStopSession(id: string): StopResult {
   const entry = entries.get(id);
   if (!entry || entry.state !== 'running') return 'not-found';
   if (!signalGroup(entry.child, 'SIGKILL')) return 'not-found';
+  entry.forceStopped = true;
   return 'stopped';
 }
 
@@ -1026,6 +1043,15 @@ export function hasLiveChild(id: string): boolean {
   return !!entry && entry.state === 'running' && signalablePid(entry.child) !== null;
 }
 
+/**
+ * The stop marks (see `stopped`), pruning any older than `ttlMs` first. The caller passes the scan's active window: past it the transcript reads stale
+ * anyway, so the status ladder no longer needs the mark. `now` is a parameter for the tests, like `stopStates`'.
+ */
+export function stoppedSessions(now: number, ttlMs: number): ReadonlyMap<string, number> {
+  for (const [id, at] of stopped) if (now - at > ttlMs) stopped.delete(id);
+  return new Map(stopped);
+}
+
 /** The store's state for `id`, `null` once the entry has left it (adopted and exited, stopped, or expired). Read by the desktop hand-over watch. */
 export function launchEntryState(id: string): Entry['state'] | null {
   return entries.get(id)?.state ?? null;
@@ -1037,4 +1063,5 @@ export function resetLaunches(): void {
     if (entry.escalateTimer) clearTimeout(entry.escalateTimer);
   }
   entries.clear();
+  stopped.clear();
 }
