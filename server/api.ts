@@ -1450,13 +1450,15 @@ export async function serveSessionStop(
 /* -------------------------------------------------- configs endpoints */
 
 /**
- * One request to the Lookout hub routes. Resolves `false` when the hub does not own the path, so the caller falls through to its own table. A POST body
- * that is not JSON (or empty) reaches the hub as `undefined`; no action is declared, so every POST path answers 404 regardless. A body over the cap, or
- * one the client aborted, is the 400 that closes the connection, like every other bad-body route, before the hub is asked.
+ * One request to the Lookout hub routes. Resolves `false` when the hub does not own the path, so the caller falls through to its own table. A POST runs
+ * the write gate before anything else, so an action a widget declares later is gated the day it lands. A POST body that is not JSON (or empty) reaches
+ * the hub as `undefined`; no action is declared, so every POST path a trusted caller sends answers 404 regardless. A body over the cap, or one the
+ * client aborted, is the 400 that closes the connection, like every other bad-body route, before the hub is asked.
  */
-export async function serveHub(hub: HubHandler, u: URL, req: IncomingMessage, res: ServerResponse): Promise<boolean> {
+export async function serveHub(config: Config, hub: HubHandler, u: URL, req: IncomingMessage, res: ServerResponse): Promise<boolean> {
   let body: unknown;
   if (req.method === 'POST') {
+    if (refuseWrite(config, req, res)) return true;
     const read = await readBody(req, BODY_CAP);
     if (!read.ok) { sendBadBody(res, { error: read.reason === 'overflow' ? 'body too large' : 'body aborted' }); return true; }
     try { body = JSON.parse(read.bytes.toString('utf8')) ?? undefined; } catch { body = undefined; }

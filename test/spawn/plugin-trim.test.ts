@@ -192,6 +192,24 @@ export async function run(): Promise<number> {
     assert.strictEqual(existingTrimFile('../sid-3'), null, 'an id outside the charset is never a path');
   })));
 
+  // The two nulls serveSpawn reads as "launch untrimmed" (server/api.ts): a path back here would hand the child a --settings file that is not there.
+  check(await testAsync('writeTrimFile: an id outside the charset is null and writes nothing, not even the directory', () => withTmp(t => {
+    assert.strictEqual(writeTrimFile('../escape', { 'caveman@caveman': false }), null);
+    assert.deepStrictEqual(fs.readdirSync(t.dir), [], 'nothing written under the state dir');
+    assert.deepStrictEqual(t.warns, []);
+  })));
+
+  check(await testAsync('writeTrimFile: a mkdir or write failure is null with one warn naming the file', () => withTmp(t => {
+    fs.writeFileSync(trimDir(), 'a file where the directory goes');
+    assert.strictEqual(writeTrimFile('sid-4', { 'caveman@caveman': false }), null, 'mkdir fails');
+    fs.rmSync(trimDir());
+    fs.mkdirSync(path.join(trimDir(), 'sid-5.json'), { recursive: true });
+    assert.strictEqual(writeTrimFile('sid-5', { 'caveman@caveman': false }), null, 'the write fails: a directory holds the file name');
+    assert.strictEqual(t.warns.length, 2, t.warns.join('\n'));
+    assert.ok(t.warns[0].includes(path.join(trimDir(), 'sid-4.json')), t.warns[0]);
+    assert.ok(t.warns[1].includes(path.join(trimDir(), 'sid-5.json')), t.warns[1]);
+  })));
+
   check(await testAsync('parsePluginList: duplicates dropped, 32 kept, 33 or a bad shape refused', () => {
     assert.deepStrictEqual(parsePluginList(['a', 'b@m', 'a']), ['a', 'b@m']);
     assert.strictEqual(parsePluginList(Array.from({ length: 32 }, (_, i) => `p${i}`))?.length, 32);
