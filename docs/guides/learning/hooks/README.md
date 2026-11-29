@@ -8,7 +8,7 @@ piece is shaped the way it is**, by contrasting it with the naive approach and l
 what that trade cost.
 
 > **Mental model up front:** A Claude Code hook is the CLI shelling out to *your* script at
-> one of five named moments in a turn, handing it JSON on stdin and reading a decision off
+> one of six named moments in a turn, handing it JSON on stdin and reading a decision off
 > stdout. This repo uses that mechanism for exactly one purpose: **making a terminal-bound
 > session answerable from your phone.** Four of the five hooks are variations on a single
 > trick, and once you see the trick, the whole subsystem collapses into something simple.
@@ -75,7 +75,7 @@ fifteen.
 
 ## Chapters
 
-1. **[The lifecycle and execution order](./guide/lifecycle.md)** — the five events, what
+1. **[The lifecycle and execution order](./guide/lifecycle.md)** — the six events, what
    fires when inside one real turn, and the three ordering facts that are easy to get wrong.
 2. **[The answer channel: `deny` + reason](./guide/answer-channel.md)** — the keystone
    trick. There is no API for answering a tool call remotely, so the project abuses denial.
@@ -86,7 +86,7 @@ fifteen.
 4. **[The Stop-hook chat loop](./guide/stop-loop.md)** — how a lifecycle hook becomes a
    conversation, why `stop_hook_active` was demoted from a guard to a payload field, and the
    prose contract between two modules.
-5. **[Fail-open, hook by hook](./guide/fail-open.md)** — fourteen bail-outs, one success path,
+5. **[Fail-open, hook by hook](./guide/fail-open.md)** — sixteen bail-outs, one success path,
    and the three call sites that fail deliberately opposite ways on the very same signal.
 6. **[Timeouts, gates, and config precedence](./guide/config.md)** — the four-layer timeout
    ladder, the three-source precedence chain, and the four independent gate stacks people
@@ -186,7 +186,7 @@ markdown, no external assets.
 
 ## The one-sentence summary
 
-**Five scripts, one trick (`deny` + reason), three gates, fourteen fail-open guards, and a
+**Five scripts, one trick (`deny` + reason), three gates, sixteen fail-open guards, and a
 state machine that knows nothing about HTTP.**
 
 ---

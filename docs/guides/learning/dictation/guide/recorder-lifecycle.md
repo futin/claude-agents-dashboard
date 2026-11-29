@@ -21,7 +21,7 @@ stateDiagram-v2
 ## State vs. refs
 
 ```ts
-// client/src/hooks/useDictation.ts:30-39  (comment elided)
+// client/src/hooks/useDictation.ts:29-38  (comment elided)
   const [phase, setPhase] = useState<DictationPhase>('idle');
   const [elapsed, setElapsed] = useState(0);
   const [error, setError] = useState('');
@@ -87,7 +87,7 @@ the mic, iOS puts up "Allow microphone?", you hesitate, and the panel dies under
 dialog.
 
 ```ts
-// client/src/hooks/useDictation.ts:105-117  (comment elided)
+// client/src/hooks/useDictation.ts:98-110  (comment elided)
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       if (!liveRef.current) {

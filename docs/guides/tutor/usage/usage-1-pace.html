@@ -224,7 +224,7 @@
     a place you would not expect.</p>
     <p>The 5h utilization is the good sensor: verified monotonic within a window, and it
     moves in roughly 10%-per-hour steps. The weekly figure crawls in ~1% integer steps
-    (<code>usage.ts:361-364</code>). That resolution gap is why the sampling policy differs
+    (<code>usage.ts:402-404</code>). That resolution gap is why the sampling policy differs
     per window, and it is also why boot-time rehydration is deliberately one-sided:</p>
     <pre>// usage-pace.ts:107-118 (compacted here)
 /**
@@ -252,7 +252,7 @@ export function seedSamples(win: PaceWindow, samples: PaceSample[]): void {</pre
         <p class="quiz-feedback">The climb 32 → 35 → 51 is consistent with monotonicity, but
         it does not test it — a sliding window's utilization could also rise across three
         fetches. Monotonicity of the 5h series is asserted separately, at
-        <code>usage.ts:361-364</code>, and it is what makes the 5h window usable as the
+        <code>usage.ts:402-404</code>, and it is what makes the 5h window usable as the
         recorder's sensor.</p>
       </div>
       <div class="quiz-option" data-correct="false">
@@ -312,7 +312,7 @@ export function seedSamples(win: PaceWindow, samples: PaceSample[]): void {</pre
       <p>Only at the boundary. Utilization drops to 0% all at once when the session resets,
       and that drop is precisely what <code>recordAndPace</code> watches for at
       <code>usage-pace.ts:186</code> to clear stale history. Within a window the 5h series is
-      treated as monotonic (<code>usage.ts:361-364</code>), which is what qualifies it as the
+      treated as monotonic (<code>usage.ts:402-404</code>), which is what qualifies it as the
       recorder's sensor. A mid-window decrease would be a signal the model of the window is
       wrong.</p>
     </details>
@@ -468,18 +468,18 @@ const WINDOWS = {
     <code>shouldRefresh</code> lets a new cycle replace one stalled past
     <code>REFRESH_STALL_MS</code> rather than latch forever. Reads go through a synchronous
     accessor that never blocks the 3-second session poll:</p>
-    <pre>// usage.ts:514-517
+    <pre>// usage.ts:515-518
 export function getCachedUsageState(): UsageState {
   if (shouldRefresh(gateState(), Date.now())) void refreshNow();
   return { usage: cached, status: cachedStatus };
 }</pre>
     <p>It returns the last value and kicks off a background refresh when stale
-    (<code>CACHE_TTL_MS</code> is 60s at <code>usage.ts:45</code>). The bad alternative —
+    (<code>CACHE_TTL_MS</code> is 60s at <code>usage.ts:46</code>). The bad alternative —
     <code>await</code> the network inside the poll handler — would put an external
     round-trip on the critical path of a request that fires every three seconds.</p>
     <p>Then a subtlety worth the whole card. The recorder's own timer also wants a sample
     every 60s, and it must <em>not</em> go through this accessor:</p>
-    <pre>// usage.ts:485-492
+    <pre>// usage.ts:486-493
  * The recorder's timer needs this rather than `getCachedUsageState`: that call
  * only refreshes when the cache is older than `CACHE_TTL_MS`, and with the timer
  * running at the same 60s the two alternate — measured, the recorder sampled
@@ -500,10 +500,10 @@ export function getCachedUsageState(): UsageState {
       <div class="quiz-option" data-correct="false">
         <button class="quiz-option-btn">Because <code>getCachedUsageState</code> is synchronous and the recorder needs to await the fetch</button>
         <p class="quiz-feedback"><code>refreshUsageNow()</code> is fire-and-forget too — it
-        is <code>void refreshNow(true)</code> at <code>usage.ts:463-465</code> and returns
+        is <code>void refreshNow(true)</code> at <code>usage.ts:506-508</code> and returns
         nothing. Neither call gives the recorder something to await, so awaiting is not the
         difference between them. Both are declared to return <code>void</code>, and the
-        single-flight guard at <code>usage.ts:333</code> means an awaited call would merely
+        single-flight guard at <code>usage.ts:372</code> means an awaited call would merely
         join the fetch already in flight.</p>
       </div>
       <div class="quiz-option" data-correct="true">
@@ -704,7 +704,7 @@ let activeTimeSource: ((sinceMs: number, untilMs: number) =&gt; number | null) |
     <div class="quiz-options">
       <div class="quiz-option" data-correct="false">
         <button class="quiz-option-btn">So the profile can be swapped at runtime when the user changes settings</button>
-        <p class="quiz-feedback">Runtime replacement is a real consequence — <code>usage.ts:402</code>
+        <p class="quiz-feedback">Runtime replacement is a real consequence — <code>usage.ts:442</code>
         pushes <code>null</code> the moment recording is switched off. But it is a benefit the
         shape enables, not the constraint that forced it; an import could not be used here at
         all.</p>
@@ -836,7 +836,7 @@ let activeTimeSource: ((sinceMs: number, untilMs: number) =&gt; number | null) |
     </details>
     <details class="qa-item">
       <summary>What happens to the profile when recording is switched off mid-session?</summary>
-      <p><code>usage.ts:396-402</code> pushes <code>setForecastProfile(null)</code> in the
+      <p><code>usage.ts:437-442</code> pushes <code>setForecastProfile(null)</code> in the
       same place the active-time source retires itself. Leaving the last profile in place
       would shape the walk with learned weights while the rate had already reverted to a raw
       wall slope — the double discount inverted, and a silently <em>under</em>-projected

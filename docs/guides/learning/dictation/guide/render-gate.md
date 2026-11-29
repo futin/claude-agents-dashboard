@@ -76,7 +76,7 @@ at the OS level — it rejects immediately and prompts nobody. "It didn't ask me
 symptom, not the absence of one.
 
 ```ts
-// client/src/lib/dictation.ts:34-54  (comments elided)
+// client/src/lib/dictation.ts:36-56  (comments elided)
 export function micErrorMessage(err: unknown): string {
   const name = (err as { name?: unknown } | null)?.name;
   switch (typeof name === 'string' ? name : '') {

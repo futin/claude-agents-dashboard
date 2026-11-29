@@ -1,6 +1,6 @@
 # Fail-open, hook by hook
 
-Fourteen bail-outs, one success path — and three call sites that fail deliberately opposite ways
+Sixteen bail-outs, one success path — and three call sites that fail deliberately opposite ways
 on the very same signal.
 
 > Mental model: **the hook's exit is what lets the terminal UI render.** So every guard has
@@ -51,6 +51,7 @@ live.
 |---|---|---|
 | `CLAUDECODE != 1` | terminal | Script may be invoked outside the CLI; nothing to hook |
 | routine run (`CLAUDE_DASHBOARD_ROUTINE` set) | terminal | Unattended child: no hold, no push |
+| `hook-common.sh` unreadable, or fails to source | terminal | The shared helpers the later guards call are missing |
 | no `jq` | terminal | Can't parse the payload at all |
 | `autopilot` run `running` for this session | terminal | The run must not ask; checked before any network call |
 | `tool_name != ExitPlanMode` | terminal | *"A matcher is configuration, so never trust it alone"* |
@@ -68,10 +69,10 @@ live.
 
 That table spans the set — the `tool_name` row is `plan-remote-hook.sh`'s alone, and the
 non-numeric `idleSecs` row is a default rather than a bail-out.
-[`ask-remote-hook.sh`](../../../../../scripts/ask-remote-hook.sh) itself contains **fifteen**
-`exit 0` statements: fourteen bail-outs and one success exit after the decision is printed.
-`grep -c 'exit 0' scripts/*-hook.sh` gives ask-remote 15, plan-remote 16, stop-notify 16, remote-decision 10 and permission-notify 9 across the five
-(`kill-guard-hook.sh`, the sixth script and outside this guide, adds 7). One path through to a decision, more than a dozen out. The asymmetry *is* the design.
+[`ask-remote-hook.sh`](../../../../../scripts/ask-remote-hook.sh) itself contains **seventeen**
+`exit 0` statements: sixteen bail-outs (the `hook-common.sh` row takes two, one per line) and one success exit after the decision is printed.
+`grep -c 'exit 0' scripts/*-hook.sh` gives ask-remote 17, plan-remote 18, stop-notify 18, remote-decision 12 and permission-notify 11 across the five
+(`kill-guard-hook.sh`, the sixth script and outside this guide, adds 7; counted 2026-11-29). One path through to a decision, more than a dozen out. The asymmetry *is* the design.
 
 ## 4. `INPUT=$(cat)` comes first, always
 
