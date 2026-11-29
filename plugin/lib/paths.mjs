@@ -57,6 +57,36 @@ export function stateDir(fallback) {
     const value = process.env.DASHBOARD_STATE_DIR?.trim();
     return value ? path.resolve(value) : fallback;
 }
+/**
+ * The repo root, found by walking up for `package.json` from `startDir` (this module's own dir by default); `process.cwd()` when the walk reaches the
+ * filesystem root. Walk up, never a fixed `../..` hop count — the rule the guide tooling follows too.
+ *
+ * **Deliberately not `settings.ts`'s `process.cwd()`.** A settings file that resets when you start the server from another directory is a nuisance; a
+ * *history* file that does is weeks of learning silently replaced by an empty one, with no error.
+ *
+ * Generated into `plugin/lib/paths.mjs` with the rest of this file, where the default walk would start at `plugin/lib/` — kaizen never calls it
+ * (`grep -rn repoRoot plugin/skills` finds nothing, 2026-11-29).
+ */
+export function repoRoot(startDir = import.meta.dirname) {
+    let dir = startDir;
+    for (;;) {
+        try {
+            if (fs.existsSync(path.join(dir, 'package.json')))
+                return dir;
+        }
+        catch {
+            /* unreadable — keep walking */
+        }
+        const parent = path.dirname(dir);
+        if (parent === dir)
+            return process.cwd(); // hit the filesystem root
+        dir = parent;
+    }
+}
+/** The directory every dashboard state file lives in: `DASHBOARD_STATE_DIR` when set, else {@link repoRoot}. */
+export function dashboardStateDir() {
+    return stateDir(repoRoot());
+}
 /** Strip a trailing slash so cwd strings compare consistently. */
 export function normCwd(p) {
     return p.length > 1 && p.endsWith('/') ? p.slice(0, -1) : p;

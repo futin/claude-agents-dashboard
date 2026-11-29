@@ -46,8 +46,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { repoRoot } from '../server/lib/paths.js';
 import { listUsageTranscripts, projectsRoot } from '../server/lib/scan.js';
-import { readRecentSamples, repoRoot, sameWindow } from '../server/lib/usage-history.js';
+import { readRecentSamples, sameWindow } from '../server/lib/usage-history.js';
 import type { UsageSample } from '../server/lib/usage-history.js';
 import { ledgerStartMs, rawTokens, readLedgerSince } from '../server/lib/usage-ledger.js';
 import type { LedgerLine } from '../server/lib/usage-ledger.js';
