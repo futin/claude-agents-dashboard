@@ -60,16 +60,16 @@ export function run(): number {
   });
 
   // MessagePanel and PlanPanel stay mounted after a send, a dismiss or an expiry (they render a note, or nothing), so the text they still hold must stop
-  // counting the moment no composer shows it.
+  // counting the moment no composer shows it — `replyDraftHeld`, whose cases are in test/chat/pending-reply.test.ts.
   t('MessagePanel reports a draft only while its composer shows, and false on unmount', () => {
     const src = read('MessagePanel.tsx');
-    assert.match(src, /const draft = !!pending && phase !== 'gone' && phase !== 'sent' && text\.trim\(\) !== '';/);
+    assert.match(src, /const draft = replyDraftHeld\(pending, phase, text\);/);
     assert.match(src, /useEffect\(\(\) => \{ onDraft\?\.\(draft\); return \(\) => onDraft\?\.\(false\); \}, \[draft, onDraft\]\);/);
   });
 
   t('PlanPanel reports a feedback draft only while its composer shows, and false on unmount', () => {
     const src = read('PlanPanel.tsx');
-    assert.match(src, /const draft = !!pending && phase !== 'gone' && phase !== 'sent' && feedback\.trim\(\) !== '';/);
+    assert.match(src, /const draft = replyDraftHeld\(pending, phase, feedback\);/);
     assert.match(src, /useEffect\(\(\) => \{ onDraft\?\.\(draft\); return \(\) => onDraft\?\.\(false\); \}, \[draft, onDraft\]\);/);
   });
 

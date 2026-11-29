@@ -1,5 +1,6 @@
 import assert from 'node:assert';
 
+import { NETWORK_TEXT } from '../../client/src/lib/postWrite.js';
 import { parseSpawnResponse, spawnOutcome } from '../../client/src/lib/spawnResponse.js';
 import { READ_ONLY_TEXT } from '../../client/src/lib/writeRefusal.js';
 
@@ -39,7 +40,8 @@ export function run(): number {
   if (test('spawnOutcome: no answer shows the network text and leaves both flags as they are', () => {
     const outcome = spawnOutcome({ status: 0, ok: false, refusal: null, body: undefined });
     assert.strictEqual(outcome.response, null);
-    assert.strictEqual(outcome.error, 'Could not reach the server.');
+    // The one shared network-failure text (postWrite.ts), not a copy of its own.
+    assert.strictEqual(outcome.error, NETWORK_TEXT);
     assert.strictEqual('needsToken' in outcome, false, 'a second failure to reach the server must not clear a token prompt on screen');
     assert.strictEqual('readOnly' in outcome, false);
   })) p++; else f++;

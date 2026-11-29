@@ -1,10 +1,10 @@
 import type { KeyboardEvent } from 'react';
 
-import { TOUCH_QUERY, composerKey } from '../lib/composer';
+import { TOUCH_QUERY, composerKey, composerKeyAction, imeComposing } from '../lib/composer';
 
 /**
  * The keydown handler both chat drawer composers share (`MessagePanel`, `ResumePanel`): Enter sends through `onSend` when `canSend` — the same guard as
- * the send button — and Tab in an empty box takes `suggestion`. `keyCode` 229 is Safari's IME keydown, which does not set `isComposing`.
+ * the send button — and Tab in an empty box takes `suggestion`. Event plumbing only: the rules are `composerKey` and `composerKeyAction`.
  */
 export function composerKeyDown({ text, suggestion, canSend, onSend, onAccept }: {
   text: string;
@@ -17,14 +17,15 @@ export function composerKeyDown({ text, suggestion, canSend, onSend, onAccept }:
     const k = composerKey(
       {
         key: e.key, shiftKey: e.shiftKey, altKey: e.altKey, ctrlKey: e.ctrlKey, metaKey: e.metaKey,
-        isComposing: e.nativeEvent.isComposing || e.keyCode === 229
+        isComposing: imeComposing(e.nativeEvent.isComposing, e.keyCode)
       },
       { touch: window.matchMedia(TOUCH_QUERY).matches, empty: text === '', suggestion }
     );
-    if (!k) return;
+    const action = composerKeyAction(k, { suggestion, canSend });
+    if (!action) return;
     e.preventDefault();
-    if (k === 'accept' && suggestion) onAccept(suggestion);
-    else if (k === 'send' && canSend) onSend();
+    if (action === 'accept' && suggestion) onAccept(suggestion);
+    else if (action === 'send') onSend();
   };
 }
 

@@ -2,13 +2,13 @@
  * pinWrite.ts — what one pin write's reply means, apart from React so a node test can drive it. `usePins` holds the state; this decides what happens to it.
  */
 
-import { replyError } from './postWrite';
+import { NETWORK_TEXT, replyError } from './postWrite';
 import type { WriteResult } from './postWrite';
 import { READ_ONLY_TEXT } from './writeRefusal';
 import type { PinsResponse, PinsSavedError } from '../../../shared/types';
 
 export const TOKEN_TEXT = 'The server refused the request — set the Answer token under Settings › Local › Connection.';
-export const NETWORK_TEXT = 'Could not reach the server.';
+export { NETWORK_TEXT };
 
 export type PinWriteOutcome =
   /** Stored, and the reply is the fresh list. */

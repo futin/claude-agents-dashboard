@@ -8,6 +8,9 @@
  * (this repo's client tests import `client/src/lib/*` and never render).
  */
 
+import { NETWORK_TEXT, replyError } from './postWrite';
+import type { WriteResult } from './postWrite';
+import { READ_ONLY_TEXT, refusalFlags } from './writeRefusal';
 import type { StopState } from '../../../shared/types';
 
 /** What to draw, given a row's `stopState` and whether the confirm step is armed. */
@@ -60,4 +63,25 @@ export function stopControl(stopState: StopState | undefined, confirming: boolea
   return confirming
     ? { render: true, label: 'Really stop?', arms: false, force: false, cancel: true, badge: null }
     : { render: true, label: 'Stop session', arms: true, force: false, cancel: false, badge: null };
+}
+
+/** What one stop POST means to `useStopSession`. Like `SpawnOutcome`, a `needsToken` key left out means "leave as is". */
+export interface StopOutcome {
+  stopped: boolean;
+  error: string | null;
+  needsToken?: boolean;
+}
+
+/**
+ * Reads a `POST /api/sessions/:id/stop` result into what `useStopSession.stop` applies. A network failure says nothing about the token, so it leaves the
+ * flag alone. Every other non-2xx shows the server's own reason: a 404 means the server no longer holds a handle for that id (it already exited, or the
+ * dashboard restarted), which is a different thing from the request having failed.
+ */
+export function stopOutcome(result: WriteResult): StopOutcome {
+  if (result.status === 0) return { stopped: false, error: NETWORK_TEXT };
+  if (result.refusal) {
+    return { stopped: false, error: result.refusal === 'read-only' ? READ_ONLY_TEXT : null, needsToken: refusalFlags(result.refusal).needsToken };
+  }
+  if (result.ok) return { stopped: true, error: null, needsToken: false };
+  return { stopped: false, error: replyError(result.body) ?? `Stop failed (${result.status}).`, needsToken: false };
 }
