@@ -18,8 +18,9 @@
 # an earlier banner has to be retracted (the OFF line below).
 #
 # Once per session, not once per prompt. The banner is ~2 KB and every copy stays in the transcript, so printing it on each prompt cost a 15-prompt session
-# ~10k tokens of identical text (context-floor audit, 2026-11-13). A per-session marker under $HOME/.claude/hooks/.remote-decision/ records what the model
-# was last told (ARMED, NOTARMED or OFF, plus the permission mode), and the hook prints only when that changes:
+# ~10k tokens of identical text (context-floor audit, 2026-11-13). A per-session marker under <Claude root>/hooks/.remote-decision/ — the root follows
+# CLAUDE_CONFIG_DIR, else ~/.claude — records what the model was last told (ARMED, NOTARMED or OFF, plus the permission mode), and the hook prints only
+# when that changes:
 #   - first armed prompt → the full banner; later prompts in the same state → nothing. No one-line "still active" reminder: the full copy is already in
 #     context, the one place it can leave is compaction (handled below), and a reminder per prompt would rebuild the very cost this removes.
 #   - armed → off (toggle off, health probe failing, or a non-auto mode) → one OFF line, because the earlier banner is still in context and would
@@ -98,7 +99,7 @@ SID=$(printf '%s' "$INPUT" | jq -r '.session_id // empty' 2>/dev/null)
 MODE=$(printf '%s' "$INPUT" | jq -r '.permission_mode // empty' 2>/dev/null)
 
 # The marker. A session id that is not a plain token is never used as a path; with no marker file every armed prompt prints the full banner.
-STATE_DIR="$HOME/.claude/hooks/.remote-decision"
+STATE_DIR="$CLAUDE_DIR/hooks/.remote-decision"
 STATE_FILE=""
 case "$SID" in
   ''|*[!A-Za-z0-9_-]*) ;;

@@ -13,9 +13,9 @@
  * handlers directly; everything added since goes through here.
  *
  * Isolation, and why each piece is needed:
- *   - **cwd** → a tmpdir, because `remoteState` resolves the toggle from
- *     `.remote-answer.json` relative to cwd and the repo's own file must not
- *     decide a test.
+ *   - **`DASHBOARD_STATE_DIR`** → a tmpdir (the home below, unless the case passes its own), because every state file — `remoteState`'s toggle,
+ *     settings, plugin-trim — resolves from the repo root otherwise (#643), and the repo's own files must not decide a test. The cwd moves there too,
+ *     since `loadConfig` and a few readers still take it.
  *   - **$HOME** → the same tmpdir, because `projectsRoot()`, `claudeHome()` and
  *     therefore the session/management/analytics readers all hang off it
  *     (`CLAUDE_CONFIG_DIR` would override it, so the runners delete it). A
@@ -115,14 +115,16 @@ function resetStores(): void {
 
 /**
  * Run `fn` against a live server built from `envBody`. `wrap`, when given, wraps the route table's listener — how a test turns a synchronous throw,
- * which would otherwise kill this whole process, into a failed case.
+ * which would otherwise kill this whole process, into a failed case. Every state file (settings, remote state, plugin-trim) lands in the case's temp
+ * home through DASHBOARD_STATE_DIR — or in `opts.stateDir` when given, for a case that seeds a state dir of its own.
  *
  * The server is closed with `closeAllConnections()` first: a held wait keeps a
  * socket open by design, so a plain `close()` would block until its deadline
  * and hang the whole suite.
  */
 export async function withServer(
-  envBody: string, fn: (h: Harness) => Promise<void>, wrap: (listener: http.RequestListener) => http.RequestListener = l => l
+  envBody: string, fn: (h: Harness) => Promise<void>, wrap: (listener: http.RequestListener) => http.RequestListener = l => l,
+  opts: { stateDir?: string } = {}
 ): Promise<void> {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-api-'));
   const envPath = path.join(home, '.env');
@@ -130,8 +132,10 @@ export async function withServer(
   fs.mkdirSync(path.join(home, '.claude', 'projects', PROJECT_DIR), { recursive: true });
 
   const prevCwd = process.cwd();
+  const prevStateDir = process.env.DASHBOARD_STATE_DIR;
   const prevHome = process.env.HOME;
   process.chdir(home);
+  process.env.DASHBOARD_STATE_DIR = opts.stateDir ?? home;
   process.env.HOME = home;
   resetStores();
 
@@ -159,6 +163,7 @@ export async function withServer(
     server.closeAllConnections();
     await new Promise<void>(resolve => server.close(() => resolve()));
     process.chdir(prevCwd);
+    if (prevStateDir === undefined) delete process.env.DASHBOARD_STATE_DIR; else process.env.DASHBOARD_STATE_DIR = prevStateDir;
     if (prevHome === undefined) delete process.env.HOME; else process.env.HOME = prevHome;
     resetStores();
     fs.rmSync(home, { recursive: true, force: true });

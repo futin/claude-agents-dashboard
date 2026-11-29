@@ -38,7 +38,7 @@ via `tsx`, dev and prod alike).
   and plan, see [account-header](subsystems/account-header.md)) and the `mcpServers` the config browser lists (`lib/management.ts`, top-level and
   per-project) — and nothing else in that file. The
   deliberate exceptions are the answer POST endpoints (RAM-only stores); a handful of
-  gitignored, repo-local files — `.remote-answer.json` (see
+  gitignored files at the repo root, found by walking up for `package.json` whatever the cwd (`dashboardStateDir()`) — `.remote-answer.json` (see
   [remote answers](subsystems/remote-answer.md)), `.dashboard-settings.json` (see
   [settings](subsystems/settings.md)), and the usage-recording set
   `.usage-history.jsonl` / `.usage-ledger.jsonl` / `.usage-profile.json`, written only while
@@ -255,9 +255,10 @@ server/
                   then one haiku turn) so the bars self-heal
   lib/management.ts   config scanner + servable-path security set; its transcript-cwd cache is warmed at startup (`warmProjectCwds`)
   lib/paths.ts        `~/.claude`, `~/.claude.json` and the Claude-owned roots never offered for pinning — a Node-only leaf, so no lib module
-                  reaches them through management.ts and closes an import cycle (`test/guards/import-cycles.test.ts`); also `stateDir`, where the
-                  dashboard's own state files go (`DASHBOARD_STATE_DIR` when set, else the caller's fallback); the Claude root is
+                  reaches them through management.ts and closes an import cycle (`test/guards/import-cycles.test.ts`); also `stateDir`/`dashboardStateDir`, where the
+                  dashboard's own state files go (`DASHBOARD_STATE_DIR` when set, else `repoRoot()`, the walk up for `package.json`); the Claude root is
                   `CLAUDE_CONFIG_DIR` when set, as the hooks read it; `normCwd`. Generated into `plugin/lib/paths.mjs` for kaizen
+  lib/git-bin.ts      the one git binary both git runners launch (`gitBin()`, the `--exec-path` probe asked once per process), plus `GIT_ENV`
   lib/git-stats.ts    read-only git reader for the pinned repos: runner, trunk, memoised branch counts + merged proof
   lib/codegraph.ts    the `codegraph` CLI reader: runner (update check off), status parser, graph-root walk, pid files
   lib/codegraph-store.ts  CodeGraph's per-(root, pin) status cache, runs, lock-loss rule and the payload
@@ -292,7 +293,8 @@ server/
   lib/tool-output-replay.ts  replays transcripts → bytes each tool put into context × later turns, and what a read-guard / bash-trim
                   hook would have saved per threshold, with Bash split by command kind (no server route; scripts/tool-output-replay.ts is
                   the one reader; findings: docs/superpowers/decisions/2026-11-12-context-mode-evaluation.md)
-  lib/subagent-usage.ts  the `subagents/` dir path, the per-subagent result type and the token-totals helpers
+  lib/subagent-usage.ts  the `subagents/` dir path, the per-subagent result type, the token-totals helpers, and the one launch ↔ transcript pairing
+                  rule (`claimTranscript`, `settleSubagentSpend`) analyze.ts, session-spend.ts and kaizen share
   lib/session-spend.ts  GET /api/sessions/:id/spend: the main tally from agents-cache.ts plus claimed subagent transcripts, followed incrementally;
                   also `readSubagentUsage`, every subagent transcript's token classes for Analytics, through the same cache (LRU over 32 sessions)
   lib/spend-tally.ts  the spend reducers (main-transcript and subagent record rules) and the figures read off a tally; fed by agents-cache.ts

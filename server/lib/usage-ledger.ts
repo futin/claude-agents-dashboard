@@ -14,10 +14,9 @@ import path from 'node:path';
 
 import { writeFileAtomic } from './atomic-write.js';
 import { FOLD_CHUNK_BYTES, foldLines } from './jsonl-tail.js';
-import { stateDir } from './paths.js';
+import { dashboardStateDir } from './paths.js';
 import { listUsageTranscripts, projectsRoot } from './scan.js';
 import { getSettings } from './settings.js';
-import { repoRoot } from './usage-history.js';
 import { assistantUsage } from './usage-line.js';
 import type { TokenCounts } from './usage-line.js';
 
@@ -354,7 +353,7 @@ export function ledgerCursorOffsets(): Map<string, number> {
 }
 
 function ledgerPath(dir?: string): string {
-  return path.join(dir ?? stateDir(repoRoot()), LEDGER_FILE);
+  return path.join(dir ?? dashboardStateDir(), LEDGER_FILE);
 }
 
 function remember(cursor: FileCursor, id: string): void {

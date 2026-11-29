@@ -2,7 +2,7 @@
  * probe-usage-split.ts — run both joint rate fits against this machine's real
  * logs, and print what they say about the per-token ratio between two models.
  *
- *   tsx scripts/probe-usage-split.ts [--dir <repo root>] [--reconstruct] [--days N] [--weekly]
+ *   tsx scripts/probe-usage-split.ts [--dir <state dir>] [--reconstruct] [--days N] [--weekly]
  *
  * Exists because green unit tests are not evidence about live data here: the
  * first version of this fitter's join classified **759 of 759** real intervals
@@ -46,8 +46,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { dashboardStateDir } from '../server/lib/paths.js';
 import { listUsageTranscripts, projectsRoot } from '../server/lib/scan.js';
-import { readRecentSamples, repoRoot, sameWindow } from '../server/lib/usage-history.js';
+import { readRecentSamples, sameWindow } from '../server/lib/usage-history.js';
 import type { UsageSample } from '../server/lib/usage-history.js';
 import { ledgerStartMs, rawTokens, readLedgerSince } from '../server/lib/usage-ledger.js';
 import type { LedgerLine } from '../server/lib/usage-ledger.js';
@@ -76,7 +77,7 @@ function arg(name: string): string | undefined {
 }
 const RECONSTRUCT = process.argv.includes('--reconstruct');
 const WEEKLY = process.argv.includes('--weekly');
-const DIR = arg('dir') ?? repoRoot();
+const DIR = arg('dir') ?? dashboardStateDir();
 const DAYS = parseDays(3);
 
 /**

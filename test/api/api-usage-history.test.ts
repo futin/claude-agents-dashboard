@@ -1,8 +1,8 @@
 /**
  * `GET /api/usage/history` — `serveUsageHistory` driven with a fake response, a fixture log directory and a fixed clock.
  *
- * Every case runs from a tmpdir cwd with settings reset, because `settings.ts` resolves its file from cwd and caches it — the developer's own
- * `.dashboard-settings.json` must never decide whether a case passes.
+ * Every case runs with DASHBOARD_STATE_DIR (and the cwd) on a tmpdir and settings reset, because `settings.ts` resolves its file from the state dir and
+ * caches it — the developer's own `.dashboard-settings.json` must never decide whether a case passes.
  */
 
 import assert from 'node:assert';
@@ -57,7 +57,9 @@ export function run(): number {
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'api-usage-history-'));
   const prevCwd = process.cwd();
+  const prevStateDir = process.env.DASHBOARD_STATE_DIR;
   process.chdir(tmp);
+  process.env.DASHBOARD_STATE_DIR = tmp;
   resetSettings();
   const empty = fs.mkdtempSync(path.join(tmp, 'empty-'));
   const logged = fs.mkdtempSync(path.join(tmp, 'logged-'));
@@ -98,6 +100,7 @@ export function run(): number {
     })) p++; else f++;
   } finally {
     process.chdir(prevCwd);
+    if (prevStateDir === undefined) delete process.env.DASHBOARD_STATE_DIR; else process.env.DASHBOARD_STATE_DIR = prevStateDir;
     resetSettings();
     fs.rmSync(tmp, { recursive: true, force: true });
   }

@@ -68,9 +68,11 @@ function conf(over: Partial<Config> = {}): Config {
 async function inTmpCwd(fn: (sent: NotifyPayload[]) => void | Promise<void>): Promise<void> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-notify-'));
   const prev = process.cwd();
+  const prevStateDir = process.env.DASHBOARD_STATE_DIR;
   const sent: NotifyPayload[] = [];
   try {
     process.chdir(dir);
+    process.env.DASHBOARD_STATE_DIR = dir;
     resetSettings();
     resetState();
     resetNotify();
@@ -84,6 +86,7 @@ async function inTmpCwd(fn: (sent: NotifyPayload[]) => void | Promise<void>): Pr
     await fn(sent);
   } finally {
     process.chdir(prev);
+    if (prevStateDir === undefined) delete process.env.DASHBOARD_STATE_DIR; else process.env.DASHBOARD_STATE_DIR = prevStateDir;
     resetNotify();
     resetSettings();
     resetState();

@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { STATE_FILE, getState, resetState, setEnabled } from '../../server/lib/remoteState.js';
+import { repoRoot } from '../../server/lib/paths.js';
+import { STATE_FILE, getState, remoteStatePath, resetState, setEnabled } from '../../server/lib/remoteState.js';
 import { dismissAll, register, resetStore } from '../../server/lib/pending.js';
 import type { Config } from '../../server/lib/config.js';
 import type { WaitResult } from '../../shared/types.js';
@@ -31,16 +32,19 @@ function withStateDir(value: string | undefined, fn: () => void): void {
   }
 }
 
-/** The state file is resolved from cwd, so tests run inside a tmpdir. */
+/** The state file lives in the state dir, so tests point DASHBOARD_STATE_DIR (and the cwd) at a tmpdir. */
 function inTmpCwd(fn: (dir: string) => void): void {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-ra-'));
   const prev = process.cwd();
+  const prevStateDir = process.env.DASHBOARD_STATE_DIR;
   try {
     process.chdir(dir);
+    process.env.DASHBOARD_STATE_DIR = dir;
     resetState();
     fn(dir);
   } finally {
     process.chdir(prev);
+    if (prevStateDir === undefined) delete process.env.DASHBOARD_STATE_DIR; else process.env.DASHBOARD_STATE_DIR = prevStateDir;
     resetState();
   }
 }
@@ -122,8 +126,9 @@ export function run(): number {
   if (test('DASHBOARD_STATE_DIR set: the toggle file goes there, not to the cwd (#407)', () => {
     const stateA = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-ra-state-'));
     try {
-      withStateDir(stateA, () => {
-        inTmpCwd(cwdB => {
+      // inTmpCwd points DASHBOARD_STATE_DIR at its own dir, so the override goes inside it.
+      inTmpCwd(cwdB => {
+        withStateDir(stateA, () => {
           setEnabled(cfg(true), false);
           assert.ok(fs.existsSync(path.join(stateA, STATE_FILE)), 'the write must land in DASHBOARD_STATE_DIR');
           assert.ok(!fs.existsSync(path.join(cwdB, STATE_FILE)), 'nothing may appear in the cwd');
@@ -134,11 +139,12 @@ export function run(): number {
     } finally { fs.rmSync(stateA, { recursive: true, force: true }); }
   })) p++; else f++;
 
-  if (test('DASHBOARD_STATE_DIR unset: the toggle file stays in the cwd', () => {
-    withStateDir(undefined, () => {
-      inTmpCwd(cwdB => {
-        setEnabled(cfg(true), false);
-        assert.ok(fs.existsSync(path.join(cwdB, STATE_FILE)));
+  // Path only, never a write: with the variable unset a write would land in the repo's own toggle file (#643).
+  if (test('DASHBOARD_STATE_DIR unset: the toggle file is at the repo root, whatever the cwd (#643)', () => {
+    inTmpCwd(cwdB => {
+      withStateDir(undefined, () => {
+        assert.strictEqual(remoteStatePath(), path.join(repoRoot(), STATE_FILE));
+        assert.ok(!remoteStatePath().startsWith(cwdB), 'the cwd must not decide where the file lives');
       });
     });
   })) p++; else f++;

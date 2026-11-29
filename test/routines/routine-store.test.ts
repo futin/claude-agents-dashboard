@@ -189,19 +189,25 @@ export function run(): number {
   t('writePinsSnapshot: with no rows given it reads the stored pin list (none stored -> [])', () => {
     const h = homed();
     const cwd = process.cwd();
-    process.chdir(tmp());
-    // The settings module caches the pin list, and any earlier writePinsSnapshot call filled it from the real cwd's settings file.
+    const prevStateDir = process.env.DASHBOARD_STATE_DIR;
+    const stateTmp = tmp();
+    process.chdir(stateTmp);
+    process.env.DASHBOARD_STATE_DIR = stateTmp;
+    // The settings module caches the pin list, and any earlier writePinsSnapshot call filled it from the previous state dir's settings file.
     resetSettings();
     try {
       writePinsSnapshot(config());
       assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(h.state, 'pins.json'), 'utf8')), []);
-    } finally { process.chdir(cwd); resetSettings(); h.done(); }
+    } finally { process.chdir(cwd); if (prevStateDir === undefined) delete process.env.DASHBOARD_STATE_DIR; else process.env.DASHBOARD_STATE_DIR = prevStateDir; resetSettings(); h.done(); }
   });
 
   t('writePinsSnapshot: a pin under a Claude root is listed:false, an ordinary pin listed:true, the way /api/pins reads them (#447, #580)', () => {
     const h = homed();
     const cwd = process.cwd();
-    process.chdir(tmp());
+    const prevStateDir = process.env.DASHBOARD_STATE_DIR;
+    const stateTmp = tmp();
+    process.chdir(stateTmp);
+    process.env.DASHBOARD_STATE_DIR = stateTmp;
     resetSettings();
     const plant = (dir: string): string => {
       fs.mkdirSync(dir, { recursive: true });
@@ -220,7 +226,7 @@ export function run(): number {
       writePinsSnapshot(config());
       const rows = JSON.parse(fs.readFileSync(path.join(h.state, 'pins.json'), 'utf8')) as { dirName: string; listed: boolean }[];
       assert.deepStrictEqual(rows.map(r => [r.dirName, r.listed]), [[scratch, false], [repo, true]]);
-    } finally { overrideClaudeRoots(null); resetListingCache(); process.chdir(cwd); resetSettings(); h.done(); }
+    } finally { overrideClaudeRoots(null); resetListingCache(); process.chdir(cwd); if (prevStateDir === undefined) delete process.env.DASHBOARD_STATE_DIR; else process.env.DASHBOARD_STATE_DIR = prevStateDir; resetSettings(); h.done(); }
   });
 
   t('claimOwner: no file -> owner; the file holds this pid, boot id, cwd and port', () => {

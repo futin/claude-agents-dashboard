@@ -57,6 +57,41 @@ export function stateDir(fallback) {
     const value = process.env.DASHBOARD_STATE_DIR?.trim();
     return value ? path.resolve(value) : fallback;
 }
+/**
+ * The repo root, found by walking up for `package.json` from `startDir` (this module's own dir by default); `process.cwd()` when the walk reaches the
+ * filesystem root. Walk up, never a fixed `../..` hop count — the rule the guide tooling follows too.
+ *
+ * **Never the cwd.** Every dashboard state file resolves from here through {@link dashboardStateDir} (#643): a state file keyed to the cwd resets when
+ * the server starts from another directory — a nuisance for settings, and for the usage history weeks of learning silently replaced by an empty one.
+ * The cost is that `process.chdir` no longer isolates a test or an ad-hoc script: they point `DASHBOARD_STATE_DIR` at a tmpdir instead, and
+ * `test/tmp-root.ts` sets it for the whole run as a net under the suites that forget.
+ *
+ * Generated into `plugin/lib/paths.mjs` with the rest of this file, where the default walk would start at `plugin/lib/` — kaizen never calls it
+ * (`grep -rn repoRoot plugin/skills` finds nothing, 2026-11-29).
+ */
+export function repoRoot(startDir = import.meta.dirname) {
+    let dir = startDir;
+    for (;;) {
+        try {
+            if (fs.existsSync(path.join(dir, 'package.json')))
+                return dir;
+        }
+        catch {
+            /* unreadable — keep walking */
+        }
+        const parent = path.dirname(dir);
+        if (parent === dir)
+            return process.cwd(); // hit the filesystem root
+        dir = parent;
+    }
+}
+/**
+ * The directory every dashboard state file lives in — settings, the remote-answer toggle, plugin-trim files, the usage history, profile and ledger:
+ * `DASHBOARD_STATE_DIR` when set, else {@link repoRoot}. `.env` (`config.ts`) and `client/dist` (`server/index.ts`) are not state and stay cwd-relative.
+ */
+export function dashboardStateDir() {
+    return stateDir(repoRoot());
+}
 /** Strip a trailing slash so cwd strings compare consistently. */
 export function normCwd(p) {
     return p.length > 1 && p.endsWith('/') ? p.slice(0, -1) : p;

@@ -291,6 +291,27 @@ export async function run(): Promise<number> {
         assert.deepStrictEqual(sent.map(q => q.body), [{ sessionId: 's1', message: 'Claude needs your permission to use a tool', permissionMode: '' }]);
       } finally { await dash.close(); }
     }));
+
+    // #643: the opt-in debug log follows the Claude root the installer linked the hooks into, not a hardcoded ~/.claude.
+    tally(await ok('permission-notify-hook.sh: CLAUDE_DASHBOARD_HOOK_LOG=1 with CLAUDE_CONFIG_DIR set → the log line lands under $CLAUDE_CONFIG_DIR/hooks/', async () => {
+      const dash = await fakeDashboard();
+      const cfg = fs.mkdtempSync(path.join(os.tmpdir(), 'hook-decisions-cfg-'));
+      const logHome = fs.mkdtempSync(path.join(os.tmpdir(), 'hook-decisions-home-'));
+      try {
+        fs.mkdirSync(path.join(cfg, 'hooks'));
+        const r = await runHook('permission-notify-hook.sh', { session_id: 's1', hook_event_name: 'PermissionRequest', tool_name: 'Bash' }, dash.url, logHome,
+          { CLAUDE_DASHBOARD_HOOK_LOG: '1', CLAUDE_CONFIG_DIR: cfg });
+        assert.strictEqual(r.code, 0);
+        const log = path.join(cfg, 'hooks', 'last-permission.jsonl');
+        assert.ok(fs.existsSync(log), 'the debug log should be under $CLAUDE_CONFIG_DIR/hooks/');
+        assert.strictEqual(JSON.parse(fs.readFileSync(log, 'utf8').trim()).payload.session_id, 's1');
+        assert.ok(!fs.existsSync(path.join(logHome, '.claude', 'hooks', 'last-permission.jsonl')), 'nothing under $HOME/.claude/hooks/');
+      } finally {
+        await dash.close();
+        fs.rmSync(cfg, { recursive: true, force: true });
+        fs.rmSync(logHome, { recursive: true, force: true });
+      }
+    }));
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
   }

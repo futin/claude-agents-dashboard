@@ -72,12 +72,13 @@ async function fakeDashboard(): Promise<{ url: string; reqs: Recorded[]; close: 
 }
 
 /** Run one hook once with `payload` on stdin. */
-async function runHook(hook: Hook, url: string, home: string, payload: Record<string, unknown>): Promise<{ code: number | null; stdout: string }> {
+async function runHook(hook: Hook, url: string, home: string, payload: Record<string, unknown>, extra: NodeJS.ProcessEnv = {}): Promise<{ code: number | null; stdout: string }> {
   const env: NodeJS.ProcessEnv = { ...process.env, CLAUDECODE: '1', CLAUDE_DASHBOARD_URL: url, CLAUDE_DASHBOARD_IDLE_SECS: '0', HOME: home };
   delete env.BM_ORCH_RUN;
   delete env.CLAUDE_CONFIG_DIR;
   delete env.CLAUDE_DASHBOARD_ONESHOT;
   delete env.CLAUDE_DASHBOARD_ANSWER_TIMEOUT;
+  Object.assign(env, extra);
   const child = spawn('bash', [path.join(REPO, 'scripts', hook.script)], { env, stdio: ['pipe', 'pipe', 'ignore'] });
   let stdout = '';
   child.stdout.on('data', c => { stdout += c; });
@@ -218,6 +219,15 @@ export async function run(): Promise<number> {
     const r = await runHook(plan, dash.url, home, noMode);
     assert.strictEqual(r.code, 0);
     assert.deepStrictEqual(dash.reqs, []);
+  }))) p++; else f++;
+
+  // #643: autopilot's writer (~/.claude/bin/autopilot) hardcodes $HOME/.claude/autopilot, so the reader stays there even when CLAUDE_CONFIG_DIR moves the
+  // rest of the hooks' files. Pins the deliberate exception in scripts/hook-common.sh.
+  if (await ok('CLAUDE_CONFIG_DIR set: autopilot_running still reads $HOME/.claude/autopilot/<sid>.json', () => withEnv({ [`${SID}.json`]: state('running') }, async (dash, home) => {
+    const r = await runHook(HOOKS[0], dash.url, home, HOOKS[0].stdin(SID), { CLAUDE_CONFIG_DIR: path.join(home, 'cfg') });
+    assert.strictEqual(r.code, 0);
+    assert.strictEqual(r.stdout, '');
+    assert.deepStrictEqual(dash.reqs, [], 'the running state under $HOME/.claude must still be found');
   }))) p++; else f++;
 
   console.log(`\n  ${p} passed, ${f} failed`);

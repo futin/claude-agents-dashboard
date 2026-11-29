@@ -50,7 +50,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { writeFileAtomic } from './atomic-write.js';
-import { stateDir } from './paths.js';
+import { dashboardStateDir } from './paths.js';
 import { getSettings } from './settings.js';
 import { HOURS_PER_WEEK, hourOfWeek, localOffsetMinutes } from './usage-forecast.js';
 import type { DutyProfile } from './usage-forecast.js';
@@ -416,35 +416,12 @@ export const TAIL_BYTES = 262_144;
  */
 export const RATES_HISTORY_BYTES = 4_194_304;
 
-/**
- * The repo root, found by walking up for `package.json`.
- *
- * **Deliberately not `settings.ts`'s `process.cwd()`.** A settings file that
- * resets when you start the server from another directory is a nuisance; a
- * *history* file that does is weeks of learning silently replaced by an empty
- * one, with no error. Same rule the guide tooling already follows — walk up,
- * never a fixed `../..` hop count.
- */
-export function repoRoot(startDir: string = import.meta.dirname): string {
-  let dir = startDir;
-  for (;;) {
-    try {
-      if (fs.existsSync(path.join(dir, 'package.json'))) return dir;
-    } catch {
-      /* unreadable — keep walking */
-    }
-    const parent = path.dirname(dir);
-    if (parent === dir) return process.cwd(); // hit the filesystem root
-    dir = parent;
-  }
-}
-
 function historyPath(dir?: string): string {
-  return path.join(dir ?? stateDir(repoRoot()), HISTORY_FILE);
+  return path.join(dir ?? dashboardStateDir(), HISTORY_FILE);
 }
 
 function profilePath(dir?: string): string {
-  return path.join(dir ?? stateDir(repoRoot()), PROFILE_FILE);
+  return path.join(dir ?? dashboardStateDir(), PROFILE_FILE);
 }
 
 /**

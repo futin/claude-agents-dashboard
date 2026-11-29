@@ -22,7 +22,8 @@ already-exited child's exit is read, destroys stdout, and still reports success 
 The runner's timer only kills the child; the child's real exit decides the result, so a finished call keeps its output and only a child that died by the kill
 rejects `GitTimeoutError`.
 
-The default runner launches the binary `git --exec-path` names (`resolveGitBin`, asked once per process), falling back to plain `git`. On macOS
+The default runner launches the binary `git --exec-path` names (`gitBin()` in `lib/git-bin.ts`, asked once per process), falling back to plain `git`.
+The fetch runner (`makeFetchRunner`, and so every Sync-menu call through it) launches the same answer when no `bin` is given. On macOS
 `/usr/bin/git` is an xcrun shim that looks the real binary up on every call, roughly tripling what starting one costs; one read of 11 pins is ~90 calls, and
 the shim took it from ~0.5s to ~1.2s (2026-11-10). Elsewhere `<exec-path>/git` is the binary `git` already resolves to.
 

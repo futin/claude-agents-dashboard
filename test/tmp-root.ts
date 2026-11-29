@@ -15,6 +15,10 @@ export const TEST_TMP_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-test-run
 process.env.TMPDIR = TEST_TMP_ROOT;
 // The guard in tmp-root.test.ts reads this without importing the module, so it proves run-all.ts did.
 process.env.CAD_TEST_TMP_ROOT = TEST_TMP_ROOT;
+// The net under the per-suite isolation (#643): every state file resolves from the repo root (`dashboardStateDir`, server/lib/paths.ts), whatever the
+// cwd, so a suite that forgets to point DASHBOARD_STATE_DIR at its tmpdir would write the repo's own `.dashboard-settings.json`. With this set it writes
+// into the run's root instead. Always overwritten: the root is fresh, so no value set before this module ran can already lie under it.
+process.env.DASHBOARD_STATE_DIR = fs.mkdtempSync(path.join(TEST_TMP_ROOT, 'state-'));
 
 function cleanup(): void {
   try { fs.rmSync(TEST_TMP_ROOT, { recursive: true, force: true }); } catch { /* best-effort at exit */ }

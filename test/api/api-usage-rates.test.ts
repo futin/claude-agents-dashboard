@@ -343,13 +343,10 @@ function liveFixtureDir(days = 6, perDay = 240): string {
 
 /** A harness server whose state dir — settings, history and ledger — is `dir`, so the route reads the fixture with recording on. */
 async function withStateDir(dir: string, fn: (h: Harness) => Promise<void>): Promise<void> {
-  const prev = process.env.DASHBOARD_STATE_DIR;
-  process.env.DASHBOARD_STATE_DIR = dir;
   resetSettings();
   try {
-    await withServer(ENV, fn);
+    await withServer(ENV, fn, undefined, { stateDir: dir });
   } finally {
-    if (prev === undefined) delete process.env.DASHBOARD_STATE_DIR; else process.env.DASHBOARD_STATE_DIR = prev;
     resetSettings();
   }
 }
@@ -878,11 +875,14 @@ export async function run(): Promise<number> {
     const other = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-rates-leak-'));
     fs.writeFileSync(path.join(other, SETTINGS_FILE), JSON.stringify({ recordUsageHistory: true }));
     const prev = process.cwd();
+    const prevStateDir = process.env.DASHBOARD_STATE_DIR;
     process.chdir(other);
+    process.env.DASHBOARD_STATE_DIR = other;
     try {
       assert.equal(getSettings().recordUsageHistory, true, 'primed');
     } finally {
       process.chdir(prev);
+      if (prevStateDir === undefined) delete process.env.DASHBOARD_STATE_DIR; else process.env.DASHBOARD_STATE_DIR = prevStateDir;
     }
     await withServer(ENV, async h => {
       const reply = await h.req('/api/usage/rates');

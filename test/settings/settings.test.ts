@@ -5,12 +5,13 @@ import path from 'node:path';
 
 import {
   DEFAULT_ANSWER_SECS, DEFAULT_GIT_FETCH_SECS, DEFAULT_IDLE_SECS, DEFAULT_LAUNCH_SURFACE, DEFAULT_NOTIFY, DEFAULT_TRUST_TAILNET, GIT_FETCH_SECS, MAX_ANSWER_SECS, MAX_IDLE_SECS,
-  MAX_PINNED_PROJECTS, MIN_ANSWER_SECS, NOTIFY_EVENTS, SETTINGS_FILE,
+  MAX_PINNED_PROJECTS, MIN_ANSWER_SECS, NOTIFY_EVENTS, SETTINGS_FILE, settingsPath,
   clampAnswerSecs, clampIdleSecs, clampPinned, detectAnswerOverride, detectIdleOverride,
   getGitFetchSecs, getPinnedProjects, getSettings, parseGitFetchSecs, resetSettings, setPinned, setPinOrder, setSettings
 } from '../../server/lib/settings.js';
 import { projectParams, scanOverrides } from '../../server/api.js';
 import { overrideAtomicRename } from '../../server/lib/atomic-write.js';
+import { repoRoot } from '../../server/lib/paths.js';
 import type { Config } from '../../server/lib/config.js';
 
 function test(name: string, fn: () => void): boolean {
@@ -18,14 +19,16 @@ function test(name: string, fn: () => void): boolean {
   catch (e) { console.log('  ✗ ' + name); console.log('    ' + (e as Error).message); return false; }
 }
 
-/** The settings file is resolved from cwd, so tests run inside a tmpdir. */
+/** The settings file lives in the state dir, so tests point DASHBOARD_STATE_DIR (and the cwd) at a tmpdir. */
 function inTmpCwd(fn: (dir: string) => void): void {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-set-'));
   const prev = process.cwd();
+  const prevStateDir = process.env.DASHBOARD_STATE_DIR;
   const prevEnv = process.env.CLAUDE_DASHBOARD_IDLE_SECS;
   const prevAnswerEnv = process.env.CLAUDE_DASHBOARD_ANSWER_TIMEOUT;
   try {
     process.chdir(dir);
+    process.env.DASHBOARD_STATE_DIR = dir;
     // The override probe reads these; a developer with one exported would
     // otherwise see every override assertion flip.
     delete process.env.CLAUDE_DASHBOARD_IDLE_SECS;
@@ -34,6 +37,7 @@ function inTmpCwd(fn: (dir: string) => void): void {
     fn(dir);
   } finally {
     process.chdir(prev);
+    if (prevStateDir === undefined) delete process.env.DASHBOARD_STATE_DIR; else process.env.DASHBOARD_STATE_DIR = prevStateDir;
     if (prevEnv === undefined) delete process.env.CLAUDE_DASHBOARD_IDLE_SECS;
     else process.env.CLAUDE_DASHBOARD_IDLE_SECS = prevEnv;
     if (prevAnswerEnv === undefined) delete process.env.CLAUDE_DASHBOARD_ANSWER_TIMEOUT;
@@ -663,8 +667,9 @@ export function run(): number {
   if (test('DASHBOARD_STATE_DIR set: the settings file goes there, not to the cwd (#407)', () => {
     const stateA = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-set-state-'));
     try {
-      withStateDir(stateA, () => {
-        inTmpCwd(cwdB => {
+      // inTmpCwd points DASHBOARD_STATE_DIR at its own dir, so the override goes inside it.
+      inTmpCwd(cwdB => {
+        withStateDir(stateA, () => {
           setSettings({ idleSecs: 42 });
           assert.ok(fs.existsSync(path.join(stateA, SETTINGS_FILE)), 'the write must land in DASHBOARD_STATE_DIR');
           assert.ok(!fs.existsSync(path.join(cwdB, SETTINGS_FILE)), 'nothing may appear in the cwd');
@@ -675,32 +680,31 @@ export function run(): number {
     } finally { fs.rmSync(stateA, { recursive: true, force: true }); }
   })) p++; else f++;
 
-  if (test('DASHBOARD_STATE_DIR unset: the settings file stays in the cwd', () => {
-    withStateDir(undefined, () => {
-      inTmpCwd(cwdB => {
-        setSettings({ idleSecs: 42 });
-        assert.ok(fs.existsSync(path.join(cwdB, SETTINGS_FILE)));
+  // Path only, never a write: with the variable unset a write would land in the repo's own settings file (#643).
+  if (test('DASHBOARD_STATE_DIR unset: the settings file is at the repo root, whatever the cwd (#643)', () => {
+    inTmpCwd(cwdB => {
+      withStateDir(undefined, () => {
+        assert.strictEqual(settingsPath(), path.join(repoRoot(), SETTINGS_FILE));
+        assert.ok(!settingsPath().startsWith(cwdB), 'the cwd must not decide where the file lives');
       });
     });
   })) p++; else f++;
 
   if (test('a write that fails before the swap keeps the previous settings file whole: it still parses and holds the old pins', () => {
     inTmpCwd(dir => {
-      withStateDir(undefined, () => {
-        assert.ok(setPinned('-a', true));
-        const file = path.join(dir, SETTINGS_FILE);
-        const before = fs.readFileSync(file, 'utf8');
-        overrideAtomicRename(() => { throw new Error('ENOSPC'); });
-        try {
-          setPinned('-b', true);
-        } finally {
-          overrideAtomicRename(null);
-        }
-        assert.strictEqual(fs.readFileSync(file, 'utf8'), before);
-        assert.deepStrictEqual(JSON.parse(before).pinnedProjects, ['-a']);
-        assert.strictEqual(getSettings().persisted, false, 'the failed write is reported');
-        assert.deepStrictEqual(fs.readdirSync(dir).filter(n => n.endsWith('.tmp')), []);
-      });
+      assert.ok(setPinned('-a', true));
+      const file = path.join(dir, SETTINGS_FILE);
+      const before = fs.readFileSync(file, 'utf8');
+      overrideAtomicRename(() => { throw new Error('ENOSPC'); });
+      try {
+        setPinned('-b', true);
+      } finally {
+        overrideAtomicRename(null);
+      }
+      assert.strictEqual(fs.readFileSync(file, 'utf8'), before);
+      assert.deepStrictEqual(JSON.parse(before).pinnedProjects, ['-a']);
+      assert.strictEqual(getSettings().persisted, false, 'the failed write is reported');
+      assert.deepStrictEqual(fs.readdirSync(dir).filter(n => n.endsWith('.tmp')), []);
     });
   })) p++; else f++;
 

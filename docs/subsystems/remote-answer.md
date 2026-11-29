@@ -211,15 +211,16 @@ already decide this?" versus "is the user back?".
   dialog. Because the window is now editable from Settings, that ceiling is surfaced in the
   UI too: the field offers the server's 5–1800s and warns above 600 (see [settings](settings.md)).
 - **The toggle persists to `.remote-answer.json`** (gitignored,
-  repo-root, cwd-relative) — needed because `tsx watch` restarts on every edit and a
+  at the repo root) — needed because `tsx watch` restarts on every edit and a
   switch flipped before walking away must survive that. Deliberately **not** under
   `~/.claude` (read-only in Docker). Fails open: an unwritable path keeps the in-memory
   value and reports `persisted: false`, which the pill shows as `*`. The write is atomic (`writeFileAtomic`, `lib/atomic-write.ts`: a temp file in the same
   directory, then `rename`), so a crash mid-write leaves the previous file whole rather than truncated. A malformed/absent
   file falls back to the env default. The file is read **once per process** (`cached`),
   so hand-editing it while the server runs does nothing until a restart — flip it through
-  the pill or `POST /api/remote-answer`, which updates both. It is cwd-relative, so a
-  server started from another directory keeps its own state file — or under `DASHBOARD_STATE_DIR` when that is set (the Docker image sets it).
+  the pill or `POST /api/remote-answer`, which updates both. It resolves from the repo
+  root (`dashboardStateDir()`, `server/lib/paths.ts`), so a server started from another directory reads the same file — or under `DASHBOARD_STATE_DIR`
+  when that is set (the Docker image sets it).
 - **An `autopilot` run in progress steps the hook aside.** `ask-remote-hook.sh` reads `~/.claude/autopilot/<session_id>.json` (written by the `autopilot` CLI in
   claude-global) and exits 0 silently when its `status` is `running`, before the `/api/health` probe, so the session costs no network call and never registers a
   pending question. Hooks on one event run in parallel and the CLI applies a deny only after every one has returned, so without this the autopilot gate's deny
