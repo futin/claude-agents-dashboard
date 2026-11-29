@@ -39,7 +39,14 @@ export function run(): number {
     assert.strictEqual(bareFetchInTimedHook(`setInterval(poll, 3000);\n// was fetch('/api/x')\nawait pollFetch('/api/x');`), false);
   }));
 
-  const files = fs.readdirSync(HOOKS).filter(n => n.endsWith('.ts')).sort();
+  // `.tsx` too: a hook that renders a provider (useSettings.tsx, useConfigsScope.tsx) can poll like any other.
+  const files = fs.readdirSync(HOOKS).filter(n => /\.tsx?$/.test(n)).sort();
+
+  r(test('the scan reads .tsx hooks as well as .ts ones', () => {
+    const tsx = fs.readdirSync(HOOKS).filter(n => n.endsWith('.tsx'));
+    assert.ok(tsx.length > 0, 'no .tsx hook left in client/src/hooks — drop this case');
+    for (const n of tsx) assert.ok(files.includes(n), `${n} is never scanned`);
+  }));
 
   r(test('every hook that calls setInterval polls through pollFetch or is allowlisted with a reason', () => {
     const bad = files.filter(n => !(n in ALLOWED) && bareFetchInTimedHook(fs.readFileSync(path.join(HOOKS, n), 'utf8')));

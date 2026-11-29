@@ -971,6 +971,70 @@ export async function run(): Promise<number> {
     });
   }));
 
+  /* ------------------------------------------------- an unexpected throw is a 500 */
+
+  /**
+   * `cfg` with a `spawnOwnEntrypoint` that throws when read. `spawnEnv` reads it inside `launch()` ahead of the spawner's own catch, and for the trimmed
+   * launch's inventory call, so the throw stands in for any unexpected launcher failure; nothing on the request path reads it earlier.
+   */
+  const throwingLaunch = (cfg: ReturnType<typeof loadConfig>): ReturnType<typeof loadConfig> =>
+    Object.defineProperty({ ...cfg }, 'spawnOwnEntrypoint', { get(): never { throw new Error('launcher blew up'); } });
+  /**
+   * {@link spawnReq}, but a rejection escaping the handler hangs the socket up: in production index.ts only logs it and the request never gets an answer,
+   * which here would hang the suite instead of failing the case.
+   */
+  const guardedReq = (cfg: ReturnType<typeof loadConfig>, body: object): Promise<Reply> =>
+    post((req, res) => { serveSpawn(cfg, req, res).catch(() => res.destroy()); }, JSON.stringify(body));
+
+  check(await testAsync('a trimmed fresh launch whose inventory step throws is 500 "spawn failed": no plugin list, no child', async () => {
+    await withTrim(async (cfg, t) => {
+      const reply = await guardedReq(throwingLaunch(cfg), { project: '-fake-proj', prompt: 'x', trimPlugins: true });
+      assert.deepStrictEqual([reply.status, reply.json?.error], [500, 'spawn failed']);
+      assert.equal(t.listed(), 0);
+      assert.equal(t.calls.length, 0);
+      assert.equal(listLaunching().length, 0, 'the throw came before the store was touched');
+    });
+  }));
+
+  check(await testAsync('a headless fresh launch whose launcher throws is 500 "spawn failed" and spawns no child', async () => {
+    await withTrim(async (cfg, t) => {
+      const reply = await guardedReq(throwingLaunch(cfg), { project: '-fake-proj', prompt: 'x' });
+      assert.deepStrictEqual([reply.status, reply.json?.error], [500, 'spawn failed']);
+      assert.equal(t.calls.length, 0);
+    });
+  }));
+
+  check(await testAsync('a fresh desktop launch whose launcher throws is 500 "spawn failed": no child, no hand-over watch, nothing opened', async () => {
+    await withDesktop('CLAUDE_BIN=/bin/echo\n', 'darwin', async (cfg, d) => {
+      const children: FakeChild[] = [];
+      setSpawner(fakeSpawner(children));
+      const reply = await guardedReq(throwingLaunch(cfg), { project: '-fake-proj', prompt: 'x', surface: 'desktop' });
+      assert.deepStrictEqual([reply.status, reply.json?.error], [500, 'spawn failed']);
+      assert.equal(children.length, 0);
+      assert.deepStrictEqual(watchedHandOvers(), []);
+      assert.equal(d.calls.length, 0);
+    });
+  }));
+
+  check(await testAsync('a hand-over whose resume checks throw is 500 "spawn failed": nothing opened, no rail slot or mark taken', async () => {
+    await withDesktop('CLAUDE_BIN=/bin/echo\n', 'darwin', async (cfg, d) => {
+      const children: FakeChild[] = [];
+      setSpawner(fakeSpawner(children));
+      // A running store entry for the session: the liveness check reads its child's pid, and a pid read that throws stands in for a broken handle.
+      launch(cfg, REF, { prompt: 'hold it', permissionMode: 'auto' }, undefined, RES_ID);
+      assert.equal(adoptLaunched([RES_ID]), 1);
+      Object.defineProperty(children[0], 'pid', { configurable: true, get(): never { throw new Error('handle gone'); } });
+      try {
+        const reply = await guardedReq(cfg, HAND_OVER);
+        assert.deepStrictEqual([reply.status, reply.json?.error], [500, 'spawn failed']);
+        assert.equal(d.calls.length, 0);
+        assert.equal(handOverInFlight(RES_ID), false);
+      } finally {
+        Object.defineProperty(children[0], 'pid', { configurable: true, writable: true, value: FAKE_PID });
+      }
+    });
+  }));
+
   check(await testAsync('an unknown surface is 400 "bad surface"', async () => {
     await withDesktop('CLAUDE_BIN=/bin/echo\n', 'darwin', async (cfg, d) => {
       const reply = await spawnReq(cfg, { project: '-fake-proj', prompt: 'x', surface: 'nope' });

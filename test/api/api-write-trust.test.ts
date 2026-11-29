@@ -35,6 +35,7 @@ const GATED_ROUTES: Record<string, [method: string, path: string]> = {
   serveCodegraphRun: ['POST', '/api/codegraph/run'],
   serveGitFetch: ['POST', '/api/git-fetch'],
   serveGitQuick: ['POST', '/api/git-quick'],
+  serveHub: ['POST', '/api/hub/widgets/sessions/actions/x'],
   serveMessageWait: ['POST', '/api/messages/wait'],
   serveNotifyEvent: ['POST', '/api/notify/event'],
   serveNotifyTest: ['POST', '/api/notify/test'],
