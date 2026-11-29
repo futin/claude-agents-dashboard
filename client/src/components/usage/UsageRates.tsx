@@ -6,7 +6,7 @@ import {
   boostLine, coverageCaveat, coverageRows, cutFraction, DAY_FLOOR_PTS, dayClass, dayLabel, dayTip,
   DRIFT_BAND_PCT, figureTip, formatDeviation, formatShare, formatTok, ledgerReading,
   measuredShare, movedLabel, movedTotal, pricedShare, RATES_EMPTY_TEXT, RATES_GLOSSARY, ratesStats, SEPARATION_THIN_NOTE, sharedLine, showsDays,
-  spanText, surfaceText, thinNotes, verdictClass, verdictText, weekendBoostLine
+  spanText, surfaceText, thinNotes, verdictClass, verdictText, weekendBoostLine, weeklyPendingNote
 } from '../../lib/usageRatesFormat';
 import { InfoDot } from './ReadingAids';
 import { Definitions, RowHead, Sheet, StatStrip } from './Sheet';
@@ -231,15 +231,6 @@ export function UsageRates() {
     <InfoDot label={label} text={figureTip(key)} pin={pinHandlers} />
   );
 
-  // The note stays up until a weekly figure actually appears, not merely until
-  // the first widened line is written. Measured live on 2026-09-06: the record
-  // carried a weekly reading within 90 seconds of the recorder starting, while
-  // every weekly slot stayed empty for the rest of the day — so gating on
-  // `weeklyRecorded` alone would have shown the note for one tick and then left
-  // the page looking broken, which is the state it exists to explain.
-  const anyWeekly = rates.models.some(
-    row => row.weekly.weightedPerPct !== null || row.weekly.fittedWeightedPerPct !== null
-  );
   const models = rates.models;
   const caveat = coverageCaveat(rates.coverage);
   const covRows = coverageRows(rates.coverage);
@@ -376,7 +367,7 @@ export function UsageRates() {
               ))}
             </tbody>
           </table>
-          {rates.recording && !anyWeekly && (
+          {weeklyPendingNote(rates) && (
             <p className="note">
               {rates.weeklyRecorded
                 ? <>The <b>weekly</b> series is recording, but the weekly counter has not

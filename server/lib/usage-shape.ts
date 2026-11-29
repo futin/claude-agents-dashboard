@@ -1,5 +1,6 @@
 /**
- * usage-shape.ts — the pure halves of `GET /api/usage/profile` and `GET /api/usage/rates`: given what the routes read off disk, the exact body each one
+ * usage-shape.ts — the pure halves of `GET /api/usage/profile` and `GET /api/usage/rates` (plus the history route's fail-open body): given what the
+ * routes read off disk, the exact body each one
  * sends. No clock, no disk, no settings read, so every calendar edge and honesty rule is testable without a server. The routes in `api.ts` keep the reads
  * and call in here.
  */
@@ -16,7 +17,7 @@ import type { ErrorBand, Interval } from './usage-rate.js';
 import { detectBoost, emptyBoost } from './usage-boost.js';
 import { HOURS_PER_WEEK, confidenceOf, walkForward } from './usage-forecast.js';
 import type {
-  ModelRateRow, RateLimit, UsageCoverage, UsageProfileCell, UsageProfileResponse, UsageRatesResponse
+  ModelRateRow, RateLimit, UsageCoverage, UsageHistoryResponse, UsageProfileCell, UsageProfileResponse, UsageRatesResponse
 } from '../../shared/types.js';
 
 /** An empty grid, for the fail-open path and for a never-recorded profile. */
@@ -174,6 +175,14 @@ export function emptyRates(nowMs: number, recording: boolean, error?: true): Usa
     weeklyCoverage: zeroCoverage(),
     weeklyExternalSharePct: null,
     boost: emptyBoost(),
+    ...(error ? { error: true } : {})
+  };
+}
+
+/** The history body with nothing read: empty series and one gap over the range. `error` marks the route's fail-open path. */
+export function emptyHistory(days: number, sinceMs: number, nowMs: number, error?: true): UsageHistoryResponse {
+  return {
+    recording: false, days, sinceT: sinceMs, nowT: nowMs, bucketMs: 60_000, fiveHour: [], weekly: [], gaps: [{ fromT: sinceMs, toT: nowMs }],
     ...(error ? { error: true } : {})
   };
 }

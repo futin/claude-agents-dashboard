@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from 'react';
 
-import { dropIndex, dropMark, movePin } from '../lib/pins';
+import { dropIndex, dropMark, gripStep, movePin, reorderErrorSpot, reorderLabels } from '../lib/pins';
 import type { DropMark, PinRect } from '../lib/pins';
 import type { PinRow } from '../../../shared/types';
 
@@ -224,8 +224,7 @@ export function usePinReorder(
   }
 
   function onGripKey(e: ReactKeyboardEvent<HTMLButtonElement>, name: string): void {
-    // ← and → too: on a grid, one place earlier is to the left. Neither key ever jumps a row.
-    const step = e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : 0;
+    const step = gripStep(e.key);
     if (step === 0) return;
     e.preventDefault(); // the page must not scroll, even when the press is dropped
     if (busy !== null || dragRef.current) return;
@@ -277,30 +276,26 @@ export function usePinReorder(
     window.clearTimeout(savedTimer.current);
   }, []);
 
-  const total = pinned.length;
-  const nameOf = (dirName: string): string => pinned.find(r => r.dirName === dirName)?.name ?? dirName;
-  const at = dragView ? pinned.findIndex(r => r.dirName === dragView.name) : -1;
-  const n = dragView?.dropAt != null ? dragView.dropAt + 1 : at + 1;
+  const { headLabel, ghost, gripLabel } = reorderLabels(pinned, dragView);
+  const errorSpot = reorderErrorSpot(error, pinned.map(r => r.dirName));
   return {
     dragging: dragView?.name ?? null,
     dropAt: dragView?.dropAt ?? null,
-    headLabel: dragView ? `Moving ${nameOf(dragView.name)} · ${n} of ${total}` : null,
-    ghost: dragView
-      ? { name: nameOf(dragView.name), pos: dragView.dropAt != null ? `→ ${dragView.dropAt + 1} of ${total}` : `${at + 1} of ${total}` }
-      : null,
+    headLabel,
+    ghost,
     ghostRef,
     mark: dragView?.mark ?? null,
     grip: name => ({
       ref: el => { if (el) grips.current.set(name, el); else grips.current.delete(name); },
       onPointerDown: e => startDrag(e, name),
       onKeyDown: e => onGripKey(e, name),
-      'aria-label': `Move ${nameOf(name)}, position ${pinned.findIndex(r => r.dirName === name) + 1} of ${total}`,
+      'aria-label': gripLabel(name),
       'aria-disabled': busy !== null ? 'true' : undefined,
     }),
     rowRef: name => el => { if (el) rows.current.set(name, el); else rows.current.delete(name); },
     saved,
-    headError: error && !pinned.some(r => r.dirName === error.dirName) ? error.text : null,
-    errorFor: name => (error?.dirName === name ? error.text : null),
+    headError: errorSpot === 'head' ? error!.text : null,
+    errorFor: name => (errorSpot === 'pin' && error!.dirName === name ? error!.text : null),
     cancel: () => {
       finishDrag(false);
       setError(null);

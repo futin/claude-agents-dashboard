@@ -182,8 +182,6 @@ export function UsageHistory() {
       <div className="up-tip" ref={tipRef} role="tooltip" aria-hidden="true" />
       {rangeSwitch}
 
-      {history.error && <p className="note">The usage history could not be read.</p>}
-
       {!history.recording && !hasData && (
         <div className="up-off">
           Usage recording is <b>off</b>, so nothing has been recorded. Turn on <b>Record usage history</b> in Settings — the history fills in from

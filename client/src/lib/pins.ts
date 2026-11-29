@@ -47,6 +47,36 @@ export function movePin(order: readonly string[], name: string, toIndex: number)
   return next;
 }
 
+/** A grip key's move: -1 one place earlier, +1 one later, 0 for any other key. ← and → too: on a grid, one place earlier is to the left. Neither key ever jumps a row. */
+export function gripStep(key: string): -1 | 0 | 1 {
+  if (key === 'ArrowUp' || key === 'ArrowLeft') return -1;
+  if (key === 'ArrowDown' || key === 'ArrowRight') return 1;
+  return 0;
+}
+
+/** Where a refused reorder's error shows: under the moved pin, or beside the heading once that pin is gone (a refused write's 409). */
+export function reorderErrorSpot(error: { dirName: string } | null, pinnedDirNames: readonly string[]): 'head' | 'pin' | null {
+  if (!error) return null;
+  return pinnedDirNames.includes(error.dirName) ? 'pin' : 'head';
+}
+
+/** The reorder's spoken and shown labels: the heading's "Moving …" line and the ghost while a pin is dragged, and each grip's aria-label. */
+export function reorderLabels(pinned: readonly { dirName: string; name: string }[], drag: { name: string; dropAt: number | null } | null): {
+  headLabel: string | null; ghost: { name: string; pos: string } | null; gripLabel(dirName: string): string;
+} {
+  const total = pinned.length;
+  const nameOf = (dirName: string): string => pinned.find(r => r.dirName === dirName)?.name ?? dirName;
+  const gripLabel = (dirName: string): string => `Move ${nameOf(dirName)}, position ${pinned.findIndex(r => r.dirName === dirName) + 1} of ${total}`;
+  if (!drag) return { headLabel: null, ghost: null, gripLabel };
+  const at = pinned.findIndex(r => r.dirName === drag.name);
+  const n = drag.dropAt != null ? drag.dropAt + 1 : at + 1;
+  return {
+    headLabel: `Moving ${nameOf(drag.name)} · ${n} of ${total}`,
+    ghost: { name: nameOf(drag.name), pos: drag.dropAt != null ? `→ ${drag.dropAt + 1} of ${total}` : `${at + 1} of ${total}` },
+    gripLabel
+  };
+}
+
 /**
  * `rows` re-sorted into `order` — the optimistic list a reorder shows before the server answers. A row `order` does not name keeps its relative place
  * after the named ones, and a name with no row is skipped, so a stale order can never drop or duplicate a row.

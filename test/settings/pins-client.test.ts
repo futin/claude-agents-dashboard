@@ -1,6 +1,8 @@
 import assert from 'node:assert';
 
-import { applyPinOrder, dropIndex, dropMark, matchesPinFilter, movePin, shortenHome, splitPath } from '../../client/src/lib/pins.js';
+import {
+  applyPinOrder, dropIndex, dropMark, gripStep, matchesPinFilter, movePin, reorderErrorSpot, reorderLabels, shortenHome, splitPath
+} from '../../client/src/lib/pins.js';
 import type { PinRect } from '../../client/src/lib/pins.js';
 import type { ProjectRef } from '../../shared/types.js';
 
@@ -180,6 +182,45 @@ export function run(): number {
 
   tally(test('dropMark: only the dragged item draws no bar', () => {
     assert.strictEqual(dropMark([box('a', 0, 0, 200, 40)], 'a', 0, 6), null);
+  }));
+
+  tally(test('gripStep: up and left move one place earlier, down and right one later, any other key nothing', () => {
+    assert.strictEqual(gripStep('ArrowUp'), -1);
+    assert.strictEqual(gripStep('ArrowLeft'), -1);
+    assert.strictEqual(gripStep('ArrowDown'), 1);
+    assert.strictEqual(gripStep('ArrowRight'), 1);
+    for (const key of ['Enter', 'Home', ' ', '']) assert.strictEqual(gripStep(key), 0, JSON.stringify(key));
+  }));
+
+  tally(test('reorderErrorSpot: none, under a still-pinned pin, or beside the heading once the pin is gone', () => {
+    assert.strictEqual(reorderErrorSpot(null, ['a', 'b']), null);
+    assert.strictEqual(reorderErrorSpot({ dirName: 'b' }, ['a', 'b']), 'pin');
+    assert.strictEqual(reorderErrorSpot({ dirName: 'c' }, ['a', 'b']), 'head');
+  }));
+
+  const pins4 = [
+    { dirName: 'A', name: 'alpha' }, { dirName: 'B', name: 'beta' }, { dirName: 'C', name: 'gamma' }, { dirName: 'D', name: 'delta' }
+  ];
+
+  tally(test('reorderLabels: no drag has no heading line and no ghost', () => {
+    const l = reorderLabels(pins4, null);
+    assert.strictEqual(l.headLabel, null);
+    assert.strictEqual(l.ghost, null);
+  }));
+
+  tally(test('reorderLabels: a drag reads its own place until a drop slot is picked, then the slot', () => {
+    const held = reorderLabels(pins4, { name: 'B', dropAt: null });
+    assert.strictEqual(held.headLabel, 'Moving beta · 2 of 4');
+    assert.deepStrictEqual(held.ghost, { name: 'beta', pos: '2 of 4' });
+    const moved = reorderLabels(pins4, { name: 'B', dropAt: 0 });
+    assert.strictEqual(moved.headLabel, 'Moving beta · 1 of 4');
+    assert.deepStrictEqual(moved.ghost, { name: 'beta', pos: '→ 1 of 4' });
+  }));
+
+  tally(test('reorderLabels: a grip names its pin and place; a pin with no display name falls back to its dirName', () => {
+    assert.strictEqual(reorderLabels(pins4, null).gripLabel('C'), 'Move gamma, position 3 of 4');
+    assert.strictEqual(reorderLabels([{ dirName: 'x', name: 'x' }], { name: 'gone', dropAt: null }).headLabel, 'Moving gone · 0 of 1');
+    assert.strictEqual(reorderLabels(pins4, null).gripLabel('Z'), 'Move Z, position 0 of 4');
   }));
 
   console.log(`\n  ${p} passed, ${f} failed`);

@@ -28,7 +28,7 @@ import { buildUsageHistory } from './lib/usage-history-series.js';
 import { ledgerStartMs, readLedgerSince } from './lib/usage-ledger.js';
 import { BASELINE_MS, joinIntervals, separationBands } from './lib/usage-rate.js';
 import { localOffsetMinutes } from './lib/usage-forecast.js';
-import { blankUsageProfile, emptyRates, shapeUsageProfile, shapeUsageRates } from './lib/usage-shape.js';
+import { blankUsageProfile, emptyHistory, emptyRates, shapeUsageProfile, shapeUsageRates } from './lib/usage-shape.js';
 import {
   listOlderProjects, listPinRows, listRecentProjects, pinListOptions, projectCwdsReady, readGlobalScope, readProjectScope, readServableFile, resolveProject, servablePathsFor
 } from './lib/management.js';
@@ -751,10 +751,7 @@ export function serveUsageHistory(res: ServerResponse, query: URLSearchParams, d
     const body: UsageHistoryResponse = { recording, ...head, ...series };
     sendJson(res, 200, body);
   } catch {
-    const body: UsageHistoryResponse = {
-      recording: false, ...head, bucketMs: 60_000, fiveHour: [], weekly: [], gaps: [{ fromT: sinceMs, toT: nowMs }], error: true
-    };
-    sendJson(res, 200, body);
+    sendJson(res, 200, emptyHistory(days, sinceMs, nowMs, true));
   }
 }
 
