@@ -9,6 +9,7 @@ import type { ChildProcess } from 'node:child_process';
 
 import type { FetchClock, FetchError, RepoLastFetch } from '../../shared/types.js';
 import type { Config } from './config.js';
+import { gitBin } from './git-bin.js';
 import { hasOrigin, repoIdentity } from './git-identity.js';
 import { anyRepoLockHeld, heldRepoLocks, resetRepoLocks } from './git-locks.js';
 import { listPinRows, pinListOptions } from './management.js';
@@ -50,12 +51,15 @@ function killGroup(child: ChildProcess): void {
   }
 }
 
-/** The real runner. `timeoutMs` and `bin` default to git's; `pr-status.ts` turns both to launch `gh`, tests turn them for a short timeout. Never a shell. */
+/**
+ * The real runner. `timeoutMs` and `bin` default to git's — the binary `gitBin()` resolves, the same one `git-stats.ts`'s runner launches; `pr-status.ts`
+ * turns both to launch `gh`, tests turn them for a short timeout. An explicit `bin` is used as-is. Never a shell.
+ */
 export function makeFetchRunner(opts: { timeoutMs?: number; bin?: string } = {}): FetchRunner {
   const timeoutMs = opts.timeoutMs ?? FETCH_TIMEOUT_MS;
-  const bin = opts.bin ?? 'git';
-  return (cwd, args, env) =>
-    new Promise((resolve, reject) => {
+  return async (cwd, args, env) => {
+    const bin = opts.bin ?? await gitBin();
+    return new Promise((resolve, reject) => {
       let child: ChildProcess;
       try {
         // Detached with stdin ignored: no controlling terminal for git or ssh to ask on, and a group of its own to kill on a timeout.
@@ -90,6 +94,7 @@ export function makeFetchRunner(opts: { timeoutMs?: number; bin?: string } = {})
         resolve({ code: code ?? -1, stdout, stderr, timedOut: false });
       });
     });
+  };
 }
 
 let runner: FetchRunner = makeFetchRunner();

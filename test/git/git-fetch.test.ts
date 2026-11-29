@@ -21,6 +21,7 @@ import {
   FETCH_ARGS, classifyFetchError, fetchAll, fetchInFlight, getFetchClock, isGitWatched, lastFetchFor, makeFetchRunner, markGitWatched, overrideFetchClock,
   overrideFetchRunner, resetGitFetch, tickGitFetch,
 } from '../../server/lib/git-fetch.js';
+import { gitBin } from '../../server/lib/git-bin.js';
 import { repoIdentity } from '../../server/lib/git-identity.js';
 import { anyRepoLockHeld, heldRepoLocks, tryLockRepo } from '../../server/lib/git-locks.js';
 import type { FetchRunner } from '../../server/lib/git-fetch.js';
@@ -683,6 +684,21 @@ export async function run(): Promise<number> {
       assert.match(r.stdout, /^git version/);
       const bad = await makeFetchRunner()(fx.root, ['rev-parse', '--show-toplevel'], {});
       assert.notStrictEqual(bad.code, 0);
+    });
+  }));
+
+  check(await test('12c. #643: with no bin, makeFetchRunner launches the binary gitBin() resolves — the one the Git-stats runner launches', async () => {
+    await withGitFixture(async fx => {
+      const bin = await gitBin();
+      assert.ok(bin === 'git' || (path.isAbsolute(bin) && bin.endsWith('/git')), `gitBin() resolved ${bin}`);
+      const r = await makeFetchRunner()(fx.root, ['--exec-path'], {});
+      assert.strictEqual(r.code, 0);
+      // spawn looks a bare name up on the child's PATH; an absolute bin needs none. So with PATH emptied the runner still runs only when it launched
+      // gitBin()'s absolute answer — a plain 'git' default would fail ENOENT here. (Both Linux and macOS git name an executable exec-path binary.)
+      if (bin !== 'git') {
+        const noPath = await makeFetchRunner()(fx.root, ['--version'], { PATH: fx.p('no-such-dir') });
+        assert.match(noPath.stdout, /^git version/);
+      }
     });
   }));
 
