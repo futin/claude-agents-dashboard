@@ -76,8 +76,8 @@ via `tsx`, dev and prod alike).
 
 ## HTTP surface
 
-All routes live in `server/index.ts` (dispatch) and `server/api.ts` (handlers). Every POST that changes state runs the write gate — `POST /api/routines/validate`, which is read-only, and the hub
-widget action paths, which answer 404, are the two that do not; a **session write path** also needs the
+All routes live in `server/index.ts` (dispatch) and `server/api.ts` (handlers). Every POST that changes state runs the write gate — `POST /api/routines/validate`, which is read-only, is the one that does not, and the hub widget
+action paths run it too though they answer 404; a **session write path** also needs the
 remote-answer switch on, a **gate-only write** needs the gate alone ([who may write](subsystems/remote-access.md#who-may-write) defines both):
 
 | Route | Purpose |
@@ -117,7 +117,7 @@ remote-answer switch on, a **gate-only write** needs the gate alone ([who may wr
 | `POST /api/git-quick` | `{dirName, op: 'pull' \| 'push'}`: fast-forward pull or push of one pinned repo for the Sync menu; gate-only write, 409 when busy or a fetch is running (see [git-stats](subsystems/git-stats.md#quick-pull-and-push--the-writer)) |
 | `GET /api/configs`, `/project`, `/file` | config browser index / scope / file body |
 | `GET /api/analytics` | `/kaizen` post-mortem reports |
-| `GET /api/hub/widgets`, `/:id` | the Lookout hub catalog and widget data — usage gauge, sessions list and Git pending list; `POST` action paths are 404 (see [hub-widgets](subsystems/hub-widgets.md)) |
+| `GET /api/hub/widgets`, `/:id` | the Lookout hub catalog and widget data — usage gauge, sessions list and Git pending list; `POST` action paths run the write gate, then answer 404 (see [hub-widgets](subsystems/hub-widgets.md)) |
 | `GET /api/account` | who the CLI is signed in as (`~/.claude.json` → `oauthAccount`, as display strings) + the two rate windows — the header chip's own 30s poll, so it does not ride the 3s session scan |
 | `GET /api/releases` | the dashboard's own releases from the checkout's local annotated `vX.Y.Z` tags (release-kit's `createReleasesReader`), memoised on HEAD + the tag refs; the empty shape when there are none ([releases](subsystems/releases.md)) |
 | `GET /api/usage/profile` | the duty-cycle profile behind the weekly projection — cells + the forward walk, never raw samples or file paths |

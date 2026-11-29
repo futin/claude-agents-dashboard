@@ -1,12 +1,18 @@
 /**
  * The Lookout hub routes mounted in the real route table (hub-widgets spec §4): catalog and data served by `lookout-widgets`, the POST action paths
  * answering 404 whatever the body under the cap (no actions are declared), an over-cap POST body answered 400 with the connection closed before the hub
- * is asked, and every path the hub declines falling through to the table unchanged.
+ * is asked, a POST the write gate refuses never reaching the hub, and every path the hub declines falling through to the table unchanged.
  */
 
 import assert from 'node:assert';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 
-import { testAsync, withServer } from '../api-harness.js';
+import { serveHub } from '../../server/api.js';
+import { loadConfig } from '../../server/lib/config.js';
+import { resetSettings } from '../../server/lib/settings.js';
+import { request, testAsync, withServer } from '../api-harness.js';
+import type { HubHandler } from 'lookout-widgets';
 
 const ENV = 'SHOW_USAGE=false\nSKIP_PROC_SCAN=true\n';
 
@@ -72,6 +78,32 @@ export async function run(): Promise<number> {
       }
       assert.equal((await h.req('/api/sessions')).status, 200);
     });
+  }));
+
+  // api-write-trust.test.ts sends this route a lan peer through the router, but today's hub answers every POST 404 either way, so only a counting
+  // hub tells "refused first" from "asked".
+  check(await testAsync('serveHub refuses a lan POST before the hub is asked, and asks it for a GET from the same peer', async () => {
+    resetSettings();
+    const asked: string[] = [];
+    const hub = { handle: async (r: { method: string }) => { asked.push(r.method); return { status: 404, json: { error: 'none' } }; } } as unknown as HubHandler;
+    const cfg = loadConfig({ envPath: '/nonexistent/.env' });
+    const srv = http.createServer((req, res) => {
+      const u = new URL(req.url ?? '/', 'http://x');
+      void serveHub(cfg, hub, u, req, res).catch(() => res.destroy());
+    });
+    await new Promise<void>(r => srv.listen(0, '127.0.0.1', r));
+    try {
+      const base = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
+      const lan = { 'X-Forwarded-For': '192.168.1.5' };
+      const refused = await request(base, '/api/hub/widgets/sessions/actions/x', { method: 'POST', body: '{}', headers: lan });
+      assert.equal(refused.status, 403);
+      assert.deepStrictEqual(asked, [], 'the hub ran for a refused write');
+      assert.equal((await request(base, '/api/hub/widgets/x', { headers: lan })).status, 404);
+      assert.deepStrictEqual(asked, ['GET'], 'a read from the same peer is not gated');
+    } finally {
+      await new Promise<void>(r => srv.close(() => r()));
+      resetSettings();
+    }
   }));
 
   check(await testAsync('paths the hub declines reach the old table: /api/sessions, and /api/hub/other answers as /api/nonexistent does', async () => {

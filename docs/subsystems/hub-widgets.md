@@ -15,10 +15,11 @@ Code: `server/lib/hub-widgets.ts` (declarations), `serveHub` in `server/api.ts` 
 |---|---|
 | `GET /api/hub/widgets` | the catalog: `app.name` "Claude Agents Dashboard", no icon, and the widgets below |
 | `GET /api/hub/widgets/:id` | one widget's data; 404 `{ error: 'unknown widget <id>' }` for an id not in the catalog |
-| `POST /api/hub/widgets/...` | action paths — always 404, since no widget declares an action; a body over the 64 KB cap is a 400 that closes the connection, like every other bad-body route |
+| `POST /api/hub/widgets/...` | action paths — the write gate first (a caller it refuses gets its 403, [who may write](remote-access.md#who-may-write)), then always 404, since no widget declares an action; a body over the 64 KB cap is a 400 that closes the connection, like every other bad-body route |
 
 A path under `/api/hub/` that the package does not own (`/api/hub/other`, a `PUT`) falls through to the ordinary route table exactly as before: the listener
-re-enters itself once with the request marked. A POST body that is not JSON, or empty, reaches the package as `undefined`. A POST body over the 64 KiB
+re-enters itself once with the request marked. Every POST under `/api/hub/` runs the write gate (`refuseWrite`) before its body is read, so a refused
+caller never reaches the package or the fall-through. A POST body that is not JSON, or empty, reaches the package as `undefined`. A POST body over the 64 KiB
 cap (or one the client aborted), anywhere under `/api/hub/`, is answered 400 with the connection closed before the package or the fall-through is reached.
 
 ## The widgets
@@ -85,7 +86,8 @@ under `server/` must be one of the named packages, and `package.json` must pin `
    A widget with a required param needs a case there.
 
 The package also supports actions (a POST route per declared action, with confirm and text input). None are declared here on purpose: the tiles only read
-data the dashboard already exposes, and a write path through Lookout would need the write gate the dashboard's own writes carry.
+data the dashboard already exposes. The write gate already sits in front of every hub POST (`serveHub`), so an action declared later is gated from the
+day it lands; `test/api/api-write-trust.test.ts` sends one an untrusted caller.
 
 <!-- docs-sync:
   sources:

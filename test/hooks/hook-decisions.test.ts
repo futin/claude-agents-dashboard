@@ -213,6 +213,8 @@ export async function run(): Promise<number> {
     try {
       const IDLE = [
         { label: 'unreadable idle', dir: fakeIoreg(bins, 'unreadable', null), posts: false },
+        // The real at-desk reading: numeric, below the threshold. Only the `-lt` line sends it home; the two above leave through the case's other arm.
+        { label: 'at the desk (0 s idle, under 1 s)', dir: fakeIoreg(bins, 'desk', '0'), posts: false },
         { label: 'non-numeric idle', dir: fakeIoreg(bins, 'inf', '1e400'), posts: false },
         { label: 'away (100 s idle, control)', dir: fakeIoreg(bins, 'away', '100000000000'), posts: true },
       ];
