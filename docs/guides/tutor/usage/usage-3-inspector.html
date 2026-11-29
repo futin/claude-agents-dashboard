@@ -217,7 +217,8 @@
     ISO week folds, so the data changes on a <em>weekly</em> cadence. Reopening the tab is
     the refresh.</p>
     <p>The guard on the response is the interesting part. A short <code>cells</code> array
-    is treated as an <em>error</em>, not as partial data: 168 exactly, or the hook reports
+    is treated as an <em>error</em>, not as partial data: <code>usableProfile</code> wants 168
+    exactly, and no <code>error</code> flag from the route's fail-open catch, or the hook reports
     failure and the panel renders "The usage profile could not be read." The permissive
     alternative — draw whatever cells arrived — produces a torn grid, a week missing its
     last few hours, with nothing on screen saying so. A visibly broken panel is recoverable;
@@ -227,16 +228,16 @@
     state after that is the classic React warning. Note too that the <code>catch</code>
     keeps the <em>previous</em> profile rather than clearing it — a failed refetch should not
     blank a grid the user is reading.</p>
-<pre>// useUsageProfile.ts:27-41
+<pre>// useUsageProfile.ts:28-42
   useEffect(() =&gt; {
     let alive = true;
     fetch('/api/usage/profile')
       .then(res =&gt; res.json() as Promise&lt;UsageProfileResponse&gt;)
       .then(profile =&gt; {
-        // A short cell array would render a torn grid, so treat it as an error
-        // rather than drawing part of a week.
-        const ok = Array.isArray(profile?.cells) &amp;&amp; profile.cells.length === 168;
-        if (alive) setState({ profile: ok ? profile : null, loading: false, error: !ok });
+        // A short cell array would render a torn grid, and an `error: true` body is the route's fail-open catch: both read as an error rather than
+        // as part of a week or as recording being off.
+        const ok = usableProfile(profile);
+        if (alive) setState({ profile: ok, loading: false, error: ok === null });
       })
       .catch(() =&gt; {
         if (alive) setState(prev =&gt; ({ profile: prev.profile, loading: false, error: true }));
@@ -552,7 +553,7 @@ export function profileStep(weight: number): string {
     <code>HTMLElement</code> for a concrete reason: the same bundle goes onto the heatmap's
     <code>&lt;div&gt;</code> cells <em>and</em> the strip's SVG <code>&lt;rect&gt;</code> hit
     columns, so both halves of the card behave identically.</p>
-<pre>// useFloatingTip.ts:197-213 (compacted here)
+<pre>// useFloatingTip.ts:182-198 (compacted here)
   const tipHandlers = useCallback((text: string): TipHandlers =&gt; ({
     onPointerEnter: (e: React.PointerEvent) =&gt; {
       if (pinnedRef.current) return;
@@ -596,18 +597,18 @@ export function profileStep(weight: number): string {
     pixels. At 100% the two spaces coincide and the bug is invisible; at 125% the panel lands
     25% further down-right than the pointer, an error that grows with position on the page. So
     the visual coordinates — and the viewport width the clamp compares against — are divided
-    back by that scale.</p>
-<pre>// useFloatingTip.ts:80-92 (compacted here)
-    // `.shell{zoom:var(--font-scale)}` puts this fixed-positioned panel in a
-    // *zoomed* coordinate space: its left/top are multiplied by the text scale,
-    // while clientX/Y (and getBoundingClientRect) stay in visual viewport px.
-    …
-    const z = parseFloat(
-      getComputedStyle(document.documentElement).getPropertyValue('--font-scale')
-    ) || 1;
-    const vx = x / z, vy = y / z;
-    tip.style.left =
-      Math.max(8, Math.min(vx + 14, window.innerWidth / z - w - 8)) + 'px';</pre>
+    back by that scale. The arithmetic lives in the pure <code>lib/floatingTip.ts</code>, so it
+    is a plain test; the hook only reads <code>--font-scale</code> and the measured width and
+    passes them in:</p>
+<pre>// floatingTip.ts:17-25 (compacted here)
+export function fontScale(raw: string): number {
+  return parseFloat(raw) || 1;
+}
+…
+export function tipPosition(s: { x: number; y: number; width: number; viewportWidth: number; scale: number }): { left: number; top: number } {
+  const vx = s.x / s.scale, vy = s.y / s.scale;
+  return { left: Math.max(8, Math.min(vx + 14, s.viewportWidth / s.scale - s.width - 8)), top: vy - 14 };
+}</pre>
     <p>And one deliberate non-fix. Vertically the panel sits at a constant offset beside the
     pointer, with <em>no</em> clamp. It used to sit above the mark and clamp to the viewport,
     but a clamp has an engage point, and crossing it reads as the panel drifting around the
@@ -1157,6 +1158,8 @@ export function nextWeekStartMs(nowMs: number, offsetMinutes?: number): number {
     "client/src/components/usage/UsageView.tsx",
     "client/src/hooks/useUsageProfile.ts",
     "client/src/hooks/useFloatingTip.ts",
+    "client/src/lib/floatingTip.ts",
+    "client/src/lib/usageBody.ts",
     "client/src/lib/usageProfile.ts",
     "client/src/lib/walkChart.ts",
     "client/src/styles.css",
@@ -1164,9 +1167,9 @@ export function nextWeekStartMs(nowMs: number, offsetMinutes?: number): number {
     "docs/subsystems/usage-limits.md"
   ],
   "sections": [
-    { "id": "s1", "title": "Why an inspector exists", "sources": ["client/src/components/usage/UsageProfile.tsx", "client/src/components/usage/UsageView.tsx", "client/src/hooks/useUsageProfile.ts", "server/index.ts"] },
+    { "id": "s1", "title": "Why an inspector exists", "sources": ["client/src/components/usage/UsageProfile.tsx", "client/src/components/usage/UsageView.tsx", "client/src/hooks/useUsageProfile.ts", "client/src/lib/usageBody.ts", "server/index.ts"] },
     { "id": "s2", "title": "A calendar, not a bar chart", "sources": ["client/src/components/usage/UsageProfile.tsx", "client/src/styles.css"] },
-    { "id": "s3", "title": "A tooltip that works on a phone", "sources": ["client/src/components/usage/UsageProfile.tsx", "client/src/hooks/useFloatingTip.ts", "client/src/styles.css", "client/src/lib/walkChart.ts"] },
+    { "id": "s3", "title": "A tooltip that works on a phone", "sources": ["client/src/components/usage/UsageProfile.tsx", "client/src/hooks/useFloatingTip.ts", "client/src/lib/floatingTip.ts", "client/src/styles.css", "client/src/lib/walkChart.ts"] },
     { "id": "s4", "title": "The strip's geometry", "sources": ["client/src/lib/walkChart.ts", "client/src/components/usage/UsageProfile.tsx", "docs/subsystems/usage-limits.md"] },
     { "id": "s5", "title": "Not a blank grid", "sources": ["client/src/lib/usageProfile.ts", "client/src/components/usage/UsageProfile.tsx"] }
   ]

@@ -82,7 +82,10 @@ failure clears on the next success or a server restart (the map is in memory).
 | Not indexed | `none` and `missing`: no graph, so nothing to be wrong with |
 
 Rank is level, then summed severity, then pin order. A live rebuild is a run, not a problem (`isIndexing`). The clock chip's Sync all behind posts to every
-Worth a look repo with pending changes and no run in flight (`behindRepos`), since a repo already running would only answer 409. `cli: 'missing'` ranks nothing: the view draws one sentence.
+Worth a look repo with pending changes and no run in flight (`behindRepos`), since a repo already running would only answer 409. The key's state is `syncAllKeyState` (`client/src/lib/codegraphClock.ts`), ranked
+on its own rather than like Git's Fetch all key: nothing behind outranks everything and disables it, then a read-only network (the read-only line, amber,
+disabled), then a missing Answer token (amber, disabled); a run this tab already started only disables it. The same module's `watchersReading` is the
+WATCHERS meter: indexed repos with a watcher over all indexed repos, amber while a Worth a look repo has no watcher to catch its changes up. `cli: 'missing'` ranks nothing: the view draws one sentence.
 
 ## Client
 
@@ -123,6 +126,7 @@ The 25 s TTL and the cap of 2 follow from those; `CODEGRAPH_STATUS_TIMEOUT_MS` (
     - client/src/lib/codegraphLayouts.ts
     - client/src/lib/codegraphText.ts
     - client/src/lib/codegraphPoll.ts
+    - client/src/lib/codegraphClock.ts
     - client/src/lib/codegraphMatrixCells.ts
     - client/src/hooks/useCodegraph.ts
     - client/src/hooks/useCodegraphRun.ts

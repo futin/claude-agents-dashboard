@@ -86,8 +86,9 @@ tap → MediaRecorder → POST /api/transcribe → ffmpeg (→ 16kHz mono wav) �
   `Content-Type` — no multipart wrapper, no base64. The server reads it with
   `readBinaryBody` — one of two thin wrappers over `readBody`, the single piece of
   request-stream plumbing in `api.ts`. `readJsonBody` is the other, and it collapses
-  overflow and abort into one `null` because all ten of its callers answer 400 to both;
-  this endpoint keeps the distinction, because it owes 413 for one and 400 for the other.
+  overflow and abort into one `null` because none of its callers tells them apart: every
+  one answers 400 to both but `POST /api/routines/reconcile`, which reads either as a
+  request for the plan, not the apply; this endpoint keeps the distinction, because it owes 413 for one and 400 for the other.
   The two were near-identical copies until they drifted on whether to `req.destroy()` a
   request that overflowed — they must not, since `req` and `res` share a socket and killing
   it truncates the error response into a bare connection reset. `sendBadBody` and

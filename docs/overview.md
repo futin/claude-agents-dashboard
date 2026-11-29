@@ -43,7 +43,8 @@ via `tsx`, dev and prod alike).
   [settings](subsystems/settings.md)), and the usage-recording set
   `.usage-history.jsonl` / `.usage-ledger.jsonl` / `.usage-profile.json`, written only while
   the Settings tab's recording switch is on (off by default — see
-  [usage limits](subsystems/usage-limits.md)) — all five under `DASHBOARD_STATE_DIR` instead when it is set (the Docker image sets it,
+  [usage limits](subsystems/usage-limits.md)) — and `.plugin-trim/`, one file per trimmed spawn
+  (see [spawn](subsystems/spawn.md)) — all six under `DASHBOARD_STATE_DIR` instead when it is set (the Docker image sets it,
   [docker](workflows/docker.md)); and, going
   further than any of those, [spawning a new `claude -p` process](subsystems/spawn.md) on
   this machine — off by default (empty `CLAUDE_BIN`), and the first exception that reaches
@@ -421,6 +422,9 @@ client/src/
                   pr (the PR card's rows, tones and copy, and `acceptPrAnswer`), sessionSpend (the drawer's Tokens spent card and `acceptSpend`), sessionDetail (`nextDetail`, which subagent-detail answers replace the panel, and the panel's timeline maths),
                   webNotify, backClose, clipboard (copyText with the execCommand fallback), stopControl, apiError (the row's badge text for an API-error turn end), triage (the board/triage piles), answerToken (the token store + authHeaders),
                   stickyStrip, floatingTip (where `useFloatingTip`'s panel lands: the text-scale division and the side-edge clamp), agentLabel (a subagent's type only when informative),
+                  agentTool (whether a tool name is a subagent launch — `Agent`, or `Task` in older transcripts), sessionsPoll (what the sessions poll keeps
+                  after an answer: a failed scan keeps the last good rows), usageBody (the two usage routes' bodies gated on their `error` marker, so a failed
+                  read is not drawn as "recording off"),
                   tasks (taskProgress — the one count the row pill and the Tasks card share),
                   gitLayouts / gitLevels / gitLinks / gitStatsText (the Git sub-view's switcher rules,
                   the problems → levels rule and session join, the compare link, the copy table), gitChecks (the Git Inspector's check tiles), gitMatrixCells
