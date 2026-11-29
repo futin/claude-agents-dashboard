@@ -355,7 +355,7 @@ hr { border: none; border-top: 1px solid var(--line); margin: 2rem 0; }
 <p>Note that the <em>first</em> branch goes the other way: with no engine on the server, the component renders nothing at all. There, an explanation would be permanent noise on a machine that will never have whisper installed. So the rule is not "always explain" — it is <strong>explain when the condition is fixable by the person looking at it.</strong></p>
 <h3 id="render-gate--the-same-bet-applied-at-runtime">The same bet, applied at runtime</h3>
 <p>A secure context only buys the right to <em>ask</em>. <code>getUserMedia</code> can still reject, and the rejection that matters most on a phone is the one that shows no dialog at all: when the browser already holds a <code>denied</code> decision — for the origin, or for the browser app itself at the OS level — it rejects immediately and prompts nobody. "It didn't ask me" is a symptom, not the absence of one.</p>
-<div class="codewrap"><pre><code>// client/src/lib/dictation.ts:34-54  (comments elided)
+<div class="codewrap"><pre><code>// client/src/lib/dictation.ts:36-56  (comments elided)
 export function micErrorMessage(err: unknown): string {
   const name = (err as { name?: unknown } | null)?.name;
   switch (typeof name === 'string' ? name : '') {
@@ -438,7 +438,7 @@ export function micErrorMessage(err: unknown): string {
   </svg></div>
 <p class="caption">Two of the four transitions out of <code>requesting</code> are failure paths — one of them has no user in it.</p>
 <h3 id="recorder-lifecycle--state-vs-refs">State vs. refs</h3>
-<div class="codewrap"><pre><code>// client/src/hooks/useDictation.ts:30-39  (comment elided)
+<div class="codewrap"><pre><code>// client/src/hooks/useDictation.ts:29-38  (comment elided)
   const [phase, setPhase] = useState&lt;DictationPhase&gt;('idle');
   const [elapsed, setElapsed] = useState(0);
   const [error, setError] = useState('');
@@ -467,7 +467,7 @@ export function micErrorMessage(err: unknown): string {
 <p>Deriving both from a single <code>Date.now()</code> baseline means the cap fires <em>because</em> the displayed number hit 120. There is one clock, and it is the one you can see. Note also that <code>started</code> is captured once rather than counting ticks: throttled or dropped ticks make the counter jump, but never make it lie.</p>
 <h3 id="recorder-lifecycle--race-one-the-panel-closes-while-the-permission-prompt-is-open">Race one: the panel closes while the permission prompt is open</h3>
 <p>This hook lives inside <code>MicButton</code>, which three panels mount: <code>ResumePanel</code> and <code>SpawnPanel</code> (each composing a prompt) and <code>MessagePanel</code>, the turn-end reply window. The race below is <code>MessagePanel</code>'s, because per <a href="../../../subsystems/remote-message.md"><code>docs/subsystems/remote-message.md</code> <span class="ext">↗</span></a> that panel has an <strong>idle sweep that tears it down on its own</strong>, with nobody clicking anything. So: you tap the mic, iOS puts up "Allow microphone?", you hesitate, and the panel dies underneath the dialog.</p>
-<div class="codewrap"><pre><code>// client/src/hooks/useDictation.ts:105-117  (comment elided)
+<div class="codewrap"><pre><code>// client/src/hooks/useDictation.ts:98-110  (comment elided)
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       if (!liveRef.current) {

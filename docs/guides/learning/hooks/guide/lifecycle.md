@@ -1,6 +1,6 @@
 # The lifecycle and execution order
 
-The five events, what fires when inside one real turn, and the ordering facts that catch
+The six events, what fires when inside one real turn, and the ordering facts that catch
 people out.
 
 > Mental model: hooks fire **per event, not per turn**. There is no guarantee that a turn
