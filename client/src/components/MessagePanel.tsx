@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 
+import TokenPrompt from './TokenPrompt';
 import { SuggestionChip, composerKeyDown } from './ComposerSuggestion';
 import MicButton from './MicButton';
 import { MinimisedPanel, PanelHead } from './PanelChrome';
@@ -34,7 +35,6 @@ export default function MessagePanel({ state, suggestion, onDraft }: {
   const { pending, phase, needsToken, readOnly, send, dismiss, setToken } = state;
   const [text, setText] = useState('');
   const boxRef = useRef<HTMLTextAreaElement>(null);
-  const [tokenDraft, setTokenDraft] = useState('');
   const [left, setLeft] = useState(0);
   const [minimised, setMinimised] = useState(false);
   // The panel outlives its composer (the gone and sent notes, or nothing), so text left behind stops counting once no composer shows it.
@@ -105,21 +105,7 @@ export default function MessagePanel({ state, suggestion, onDraft }: {
       />
 
       {readOnly && <div className="qp-token"><span className="qp-note">{READ_ONLY_TEXT}</span></div>}
-      {needsToken && (
-        <div className="qp-token">
-          <span className="qp-note">This dashboard needs its answer token.</span>
-          <input
-            className="qp-other"
-            type="password"
-            placeholder="ANSWER_TOKEN"
-            value={tokenDraft}
-            onChange={e => setTokenDraft(e.target.value)}
-          />
-          <button type="button" className="qp-send" onClick={() => setToken(tokenDraft.trim())}>
-            save
-          </button>
-        </div>
-      )}
+      {needsToken && <TokenPrompt onSave={setToken} />}
 
       <textarea
         ref={boxRef}

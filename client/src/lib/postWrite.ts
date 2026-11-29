@@ -1,8 +1,10 @@
 /**
- * postWrite.ts — the one way a client hook sends a write and reads its 403. Apart from React so a node test can drive it with a stub `fetch`.
+ * postWrite.ts — the one way client code sends a write that carries the Answer token, and reads its 403. Apart from React so a node test can drive it with
+ * a stub `fetch`.
  *
- * Every write hook used to copy the same block: send with the Answer token, then on a 403 re-read the body and ask `refusalKind` which refusal it was. Here
- * the reply is read once, for every status, and the refusal is classified from that one read.
+ * Every write used to copy the same block: send with the Answer token, then on a 403 re-read the body and ask `refusalKind` which refusal it was. Here the
+ * reply is read once, for every status, and the refusal is classified from that one read. The body goes out as JSON, or as given with its own content type
+ * (`raw`, dictation's audio).
  */
 
 import { authHeaders } from './answerToken';
@@ -18,19 +20,33 @@ export interface WriteResult {
   body: unknown;
 }
 
-export interface WriteOptions {
+interface WriteBase {
   token: string;
-  /** Sent as JSON with a `Content-Type` header; left out, the request has neither. */
-  body?: unknown;
   method?: string;
   fetchImpl?: typeof fetch;
 }
 
+/** A call sends the JSON `body` or the `raw` one, never both. */
+export type WriteOptions = WriteBase & (
+  | {
+    /** Sent as JSON with a `Content-Type` header; left out, the request has neither. */
+    body?: unknown;
+    raw?: never;
+  }
+  | {
+    /** Sent as is, not stringified, under its own `Content-Type`. */
+    raw: { body: BodyInit; contentType: string };
+    body?: never;
+  }
+);
+
 /** Sends one write with the Answer token. Never throws: a network failure is `{ status: 0, ok: false, refusal: null, body: undefined }`. */
-export async function postWrite(url: string, { token, body, method = 'POST', fetchImpl = fetch }: WriteOptions): Promise<WriteResult> {
-  const init: RequestInit = body === undefined
-    ? { method, headers: authHeaders(token) }
-    : { method, headers: authHeaders(token, { 'Content-Type': 'application/json' }), body: JSON.stringify(body) };
+export async function postWrite(url: string, { token, body, raw, method = 'POST', fetchImpl = fetch }: WriteOptions): Promise<WriteResult> {
+  const init: RequestInit = raw !== undefined
+    ? { method, headers: authHeaders(token, { 'Content-Type': raw.contentType }), body: raw.body }
+    : body === undefined
+      ? { method, headers: authHeaders(token) }
+      : { method, headers: authHeaders(token, { 'Content-Type': 'application/json' }), body: JSON.stringify(body) };
   let res: Response;
   try {
     res = await fetchImpl(url, init);

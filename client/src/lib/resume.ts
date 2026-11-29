@@ -1,6 +1,7 @@
 import {
   DESKTOP_FAILED_TEXT, DESKTOP_HANDOVER_FAILED_TEXT, DESKTOP_OPENED_TEXT, DESKTOP_OWNED_TEXT, DESKTOP_STOP_FIRST_TEXT,
 } from './launchSurface';
+import { NEEDS_TOKEN_TEXT } from './answerToken';
 import type { Session, SpawnError } from '../../../shared/types';
 
 /** The two spawn errors this file words, typed by the shared union so a reworded one fails the typecheck here and in `server/api.ts`. */
@@ -80,7 +81,7 @@ export function handOverFailedText(state: ReturnType<typeof handOverState>): str
 }
 
 /** The drawer's hand-over note while the server wants an answer token this dashboard has not stored. */
-export const HANDOVER_NEEDS_TOKEN_TEXT = 'This dashboard needs its answer token.';
+export const HANDOVER_NEEDS_TOKEN_TEXT = NEEDS_TOKEN_TEXT;
 
 /**
  * The line beside the drawer's "Open in desktop app" control, or `null` for none. First match wins: stop-first (its failed text when the last hand-over

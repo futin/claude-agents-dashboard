@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { CodegraphRunKind, CodegraphRunRequest, WriteAccess } from '../../../shared/types';
-import { authHeaders } from '../lib/answerToken';
 import { runNote } from '../lib/codegraphPoll';
+import { postWrite } from '../lib/postWrite';
 import { useAnswerToken } from './useAnswerToken';
 import { useRemoteAnswer } from './useRemoteAnswer';
 
@@ -47,17 +47,8 @@ export function useCodegraphRun(onChange: () => void): CodegraphRunControl {
   // True when the start went through, so `runAll` knows whether to go on.
   const post = useCallback(async (dirName: string, name: string, kind: CodegraphRunKind): Promise<boolean> => {
     setPendingKey(codegraphRunKey(dirName, kind));
-    let line: string | null;
-    try {
-      const res = await fetch('/api/codegraph/run', {
-        method: 'POST',
-        headers: authHeaders(token, { 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ dirName, kind } satisfies CodegraphRunRequest),
-      });
-      line = runNote(res.status, await res.json().catch(() => undefined), name, kind);
-    } catch {
-      line = runNote(0, undefined, name, kind);
-    }
+    const r = await postWrite('/api/codegraph/run', { token, body: { dirName, kind } satisfies CodegraphRunRequest });
+    const line = runNote(r.status, r.body, name, kind);
     if (aliveRef.current) {
       setNote(line);
       setPendingKey(null);

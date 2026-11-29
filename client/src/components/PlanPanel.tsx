@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useState } from 'react';
 
+import TokenPrompt from './TokenPrompt';
 import { Markdown } from './Markdown';
 import { parseInline, type Inline } from '../lib/markdown';
 import { MinimisedPanel, PanelHead } from './PanelChrome';
@@ -94,7 +95,6 @@ export default function PlanPanel({ state, onDraft }: {
 }) {
   const { pending, phase, needsToken, readOnly, reject, dismiss, setToken } = state;
   const [feedback, setFeedback] = useState('');
-  const [tokenDraft, setTokenDraft] = useState('');
   const [open, setOpen] = useState(false);
   const [minimised, setMinimised] = useState(false);
   // As MessagePanel: feedback left behind a gone or sent note stops counting.
@@ -203,21 +203,7 @@ export default function PlanPanel({ state, onDraft }: {
       </div>
 
       {readOnly && <div className="qp-token"><span className="qp-note">{READ_ONLY_TEXT}</span></div>}
-      {needsToken && (
-        <div className="qp-token">
-          <span className="qp-note">This dashboard needs its answer token.</span>
-          <input
-            className="qp-other"
-            type="password"
-            placeholder="ANSWER_TOKEN"
-            value={tokenDraft}
-            onChange={e => setTokenDraft(e.target.value)}
-          />
-          <button type="button" className="qp-send" onClick={() => setToken(tokenDraft.trim())}>
-            save
-          </button>
-        </div>
-      )}
+      {needsToken && <TokenPrompt onSave={setToken} />}
 
       <textarea
         className="qp-feedback"

@@ -84,6 +84,27 @@ export async function run(): Promise<number> {
     assert.strictEqual(noBody.calls[0].init.body, undefined);
   }));
 
+  tally(await test('raw body → sent as the same object, its own Content-Type plus the token header, POST', async () => {
+    const sent = replying(200, {});
+    const audio = new Blob(['clip'], { type: 'audio/webm' });
+    await postWrite('/x', { token: 't', raw: { body: audio, contentType: 'audio/webm' }, fetchImpl: sent.fetchImpl });
+    assert.strictEqual(sent.calls[0].init.body, audio);
+    assert.deepStrictEqual(sent.calls[0].init.headers, { 'Content-Type': 'audio/webm', Authorization: 'Bearer t' });
+    assert.strictEqual(sent.calls[0].init.method, 'POST');
+  }));
+
+  tally(await test('raw body, 200 reply → ok, no refusal, the parsed body', async () => {
+    const { fetchImpl } = replying(200, { text: 'hi' });
+    assert.deepStrictEqual(await postWrite('/x', { token: 't', raw: { body: 'clip', contentType: 'audio/webm' }, fetchImpl }),
+      { status: 200, ok: true, refusal: null, body: { text: 'hi' } });
+  }));
+
+  tally(await test('raw body, fetch rejects → status 0, the network shape', async () => {
+    const fetchImpl = (() => Promise.reject(new TypeError('Failed to fetch'))) as unknown as typeof fetch;
+    assert.deepStrictEqual(await postWrite('/x', { token: 't', raw: { body: 'clip', contentType: 'audio/webm' }, fetchImpl }),
+      { status: 0, ok: false, refusal: null, body: undefined });
+  }));
+
   tally(await test('replyError reads a string error, the empty one included', async () => {
     assert.strictEqual(replyError({ error: 'x' }), 'x');
     assert.strictEqual(replyError({ error: '' }), '');

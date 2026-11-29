@@ -1,9 +1,9 @@
 import { useCallback, useRef, useState } from 'react';
 
 import type { GitQuickOp, GitQuickRequest, GitQuickResponse, RepoGitStats, WriteAccess } from '../../../shared/types';
-import { authHeaders } from '../lib/answerToken';
 import { quickFailureKind, quickFailureLine, quickResultLine } from '../lib/gitQuick';
 import type { OkRepo } from '../lib/gitSync';
+import { postWrite } from '../lib/postWrite';
 import { useAnswerToken } from './useAnswerToken';
 
 export interface QuickNote {
@@ -45,16 +45,16 @@ export function useGitQuick(tokenRequired: boolean | undefined, writeAccess: Wri
     setRunning(m => new Map(m).set(key, op));
     const body: GitQuickRequest = { dirName: repo.dirName, op };
     const say = (line: { text: string; tone: 'ok' | 'warn' }) => setNote({ ...line, atMs: Date.now() });
-    fetch('/api/git-quick', { method: 'POST', headers: authHeaders(token, { 'Content-Type': 'application/json' }), body: JSON.stringify(body) })
-      .then(async res => {
-        const json: unknown = await res.json().catch(() => null);
+    // A network failure is status 0, which quickFailureKind reads as 'failed'.
+    postWrite('/api/git-quick', { token, body })
+      .then(({ status, body: json }) => {
         // 409 carries a whole response too (busy, fetch running); any other non-200 never does.
-        if ((res.status === 200 || res.status === 409) && json !== null && typeof json === 'object' && Array.isArray((json as GitQuickResponse).parts)) {
+        if ((status === 200 || status === 409) && json !== null && typeof json === 'object' && Array.isArray((json as GitQuickResponse).parts)) {
           say(quickResultLine(json as GitQuickResponse));
         } else {
-          say(quickFailureLine(repo.name, quickFailureKind(res.status, json)));
+          say(quickFailureLine(repo.name, quickFailureKind(status, json)));
         }
-      }, () => say(quickFailureLine(repo.name, 'failed')))
+      })
       .finally(() => {
         runningRef.current.delete(key);
         setRunning(m => {

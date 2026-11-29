@@ -5,8 +5,10 @@ import { ItemList } from './ItemList';
 import { TypeColumn } from './TypeColumn';
 import { useProjectScope } from '../../hooks/useConfigs';
 import { scopeLabel, useConfigsScope } from '../../hooks/useConfigsScope';
+import { useNarrow } from '../../hooks/useNarrow';
 import { usePersistedState } from '../../hooks/usePersistedState';
 import { buildEntries, filterEntries } from '../../lib/configsEntries';
+import { revealPane } from '../../lib/revealPane';
 
 /**
  * Claude Configs section — read-only browser over Claude config, drawn as the three
@@ -27,6 +29,7 @@ export default function ConfigsView() {
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [filter, setFilter] = useState('');
   const grid = useRef<HTMLDivElement>(null);
+  const narrow = useNarrow();
   // Which type the columns are showing — persisted like the section's other
   // state, resolved below so a filter that empties it cannot strand the page.
   const [typeSel, setTypeSel] = usePersistedState<string>('configs.type', 'Skills');
@@ -67,15 +70,11 @@ export default function ConfigsView() {
   // Stacked single-column, column 3 opens *below* both lists — far enough down
   // that picking an item looks like it did nothing. Bring it up. Deselecting
   // (clicking the open row again) unmounts the column, so there is nothing to
-  // scroll to and `?.` is the whole guard; `.mgmt` is single-column below the
-  // `md` density tier and goes multi-column at `md` itself (768; see
-  // `styles.css`'s `.mgmt` base rule and its `min-width:768px` override), and
-  // above that the three columns are side by side so the scroll would be a
-  // jump for no reason.
+  // scroll to.
   useEffect(() => {
     if (selectedKey === null) return;
-    if (!window.matchMedia('(max-width:767.98px)').matches) return;
-    grid.current?.querySelector('.mdetail')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    revealPane(grid.current?.querySelector('.mdetail'), narrow);
+    // Only a pick scrolls: crossing the breakpoint must not.
   }, [selectedKey]);
 
   if (loading && index === null) return <div className="mgmt-empty">loading config…</div>;
