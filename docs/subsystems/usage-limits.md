@@ -1747,7 +1747,8 @@ load-bearing on the Forecast tab, the first consumer to spread both onto one
 panel: the ⓘ sit among 168 grid cells and 118 hit columns, so without the guard
 the pointer on its way anywhere would overwrite a definition mid-sentence and
 then hide it, leaving `aria-expanded="true"` on a button with no panel under it
-and turning the next click on it into a no-op. `aria-expanded` is set on the DOM node by
+and turning the next click on it into a no-op. That guard, gesture by gesture, is `tipGesture` in `client/src/lib/floatingTip.ts`, node-tested as a
+table in `test/ui/floating-tip.test.ts`; the hook only runs the action it returns. `aria-expanded` is set on the DOM node by
 hand: pinning must not re-render the rows.
 
 ⚠️ **Drift detection itself is unproven.** Every pure function is tested and the
