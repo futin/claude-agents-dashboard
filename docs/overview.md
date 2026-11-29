@@ -196,6 +196,8 @@ server/
   lib/transcript.ts  tail-reads a transcript → tokens/model/window/activity; the tail scan is memoised per file by size and mtime (LRU, 1024),
                   the window and percent recomputed per call
   lib/transcript-record.ts  `isConversationRecord`, the api-request-blob filter; a zero-import leaf transcript.ts re-exports, generated for /kaizen
+  lib/transcript-text.ts  a message's, a tool_result's and a human turn's text, `approxTokens`, `isErrorResult` — the zero-import leaf analyze.ts and
+                  agents.ts share, generated into `plugin/lib/transcript-text.mjs` for /kaizen
   lib/title-cache.ts  remembers a custom title once it sinks below the tail window
   lib/model-identity.ts  the session's model attachment id — its family/version (or `[1m]`) sizes the window, same tail-then-hunt
   lib/compact-history.ts  the newest compaction's `preTokens` — past 200k it proves a 1M window, same tail-then-hunt
@@ -505,7 +507,7 @@ plugin/           the installable Claude Code plugin (`/plugin install`, README 
                   plain JS skills, never imported by server/ or client/ at runtime
   .claude-plugin/plugin.json  name + version
   lib/            generated `.mjs` copies of the shared routine modules and of the server's
-                  agents / subagent-usage / usage-line / transcript-record modules (kaizen's), for plain-`node` use
+                  agents / subagent-usage / usage-line / transcript-record / paths / transcript-text modules (kaizen's), for plain-`node` use
                   (never `bin/`: Claude Code puts that on every session's PATH)
   skills/git-sync/  repo chores across machines; engine tools/git-sync.mjs, own `node --test`
                   suite run by `pnpm test:skills` (~4 min, 2026-10-01)
@@ -563,5 +565,5 @@ that area:
     - vite.config.ts
     - package.json
   kind: overview
-  verified: 7b75ae1917c8e25249c5d0ab4e16f13da9a22b82
+  verified: 7d5299dfb834d5fb72479d2f4e012dd9728f9567
 -->

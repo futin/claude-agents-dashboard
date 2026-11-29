@@ -96,7 +96,8 @@ leaving the tab stops it. Each request carries `pollFetch`'s 30s bound, so a hun
 (`drawableCodegraphLayout`). The shapes are Git's, so the classes are too (`.git-dot`, `.git-chip`, `.git-sync`); only the kinds strip, the Inspector tiles and the Matrix's tighter gutters and 100 px name floor (`.cg-mx`, so its twelve columns and both keys fit the 1280 tier) are `cg-*`. Every string is in
 `codegraphText.ts`.
 
-Inbox has four filtering tiles, the loud repos as panels with a verdict and every problem's steps, then *All good* and *Not indexed* as dashed boxes. Matrix is one row per repo, its four check columns from
+Inbox has four filtering tiles (the pick kept per device in `management.codegraphInboxFilter`, swept by Settings › Reset; a stored value that is not a
+level reads as all, `codegraphInboxFilter`), the loud repos as panels with a verdict and every problem's steps, then *All good* and *Not indexed* as dashed boxes. Matrix is one row per repo, its four check columns from
 `codegraphMatrixCells.ts`. Inspector
 is a list and a detail pane. Indexing is the user's call, so *Not indexed* repos have **no** Init key.
 
@@ -137,5 +138,5 @@ The 25 s TTL and the cap of 2 follow from those; `CODEGRAPH_STATUS_TIMEOUT_MS` (
     - client/src/components/management/CodegraphInspector.tsx
     - client/src/components/management/CodegraphClockChip.tsx
   kind: subsystem
-  verified: 7b75ae1917c8e25249c5d0ab4e16f13da9a22b82
+  verified: 7d5299dfb834d5fb72479d2f4e012dd9728f9567
 -->

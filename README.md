@@ -213,7 +213,8 @@ Answers, plan verdicts, messages and dictation are session write paths. All of t
 - **All six hooks, one command** — `pnpm hooks:install` symlinks them into `~/.claude` and merges the eight settings entries, idempotently, with `--dry-run`
   and `--uninstall`: [setup](docs/workflows/hooks-setup.md). Everything below that mentions a hook is what it automates; you still choose the token, the
   topic, and whether remote answering is on. One of the six is not a dashboard feature at all: `kill-guard.sh` refuses a broad `pkill`/`killall` from a
-  Bash tool call, which is what once took this repo's own dev server down from a session running somewhere else.
+  Bash tool call, which is what once took this repo's own dev server down from a session running somewhere else. A `pgrep` that feeds `kill` is refused
+  the same way.
 - **Phone / away-from-home access** — nothing to configure in the app for LAN or Tailscale; a public tunnel's hostname goes in `ALLOWED_HOSTS`. `pnpm
   tailnet` publishes the dashboard to your tailnet over HTTPS. See [remote access](docs/subsystems/remote-access.md) for LAN, Tailscale, and tunnel
   options.
@@ -327,5 +328,5 @@ remote-answers hook, push-notification and dictation setup, CI and releases) in 
     - scripts/
     - package.json
   kind: readme
-  verified: 7b75ae1917c8e25249c5d0ab4e16f13da9a22b82
+  verified: 7d5299dfb834d5fb72479d2f4e012dd9728f9567
 -->

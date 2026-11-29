@@ -608,7 +608,7 @@ turns already recorded (`isConversationRecord` in `transcript.ts`).
 
 Click a card, row or tile to open it (or pick it in the split view): the dashboard fetches
 `GET /api/sessions/:id` and lists the
-subagents that session launched via the `Task` tool — type (only when informative:
+subagents that session launched via the `Agent` tool (`Task` in older transcripts; `isAgentLaunch` in `agents.ts`) — type (only when informative:
 `agentTypeLabel` in `lib/agentLabel.ts` hides the `general-purpose` catch-all and a missing
 type, so that width goes to the description), description, running/done,
 duration, tokens (the harness's figure: the subagent's final context size, not its spend — the Analytics
@@ -624,7 +624,7 @@ delivered twice. An entry evicted mid-fold finishes as an orphan and answers its
 `ScanState.seen` already holds (#174); without that a replayed launch reads as a second row.
 
 **A background run ends on any terminal `<task-notification>` status** — `completed`, `failed`, `killed` or `stopped` (`TERMINAL_STATUSES` in `agents.ts`),
-the four seen in real data (2026-11-14). Its row reads `done` either way: the API has no failed state, so a killed run and a finished one look alike, and a
+the four seen in real data (2026-11-14). Its row reads `done` either way: `status` has no failed state, so in the drawer a killed run and a finished one look alike (`endStatus`, below, says which), and a
 failed one usually carries no `<usage>`, so its duration falls back to the timestamps. The first terminal notification wins. Any other status leaves the run
 open. Before #420 only `completed` closed one, so every failed, killed or stopped run read as running forever and Analytics counted its spend as unknown.
 
@@ -783,5 +783,5 @@ Measured at the same scroll position in all three configurations: default `24 / 
     - client/src/hooks/useSessionDetail.ts
     - client/src/lib/filterSort.ts
   kind: subsystem
-  verified: 7b75ae1917c8e25249c5d0ab4e16f13da9a22b82
+  verified: 7d5299dfb834d5fb72479d2f4e012dd9728f9567
 -->
