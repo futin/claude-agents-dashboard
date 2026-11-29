@@ -58,7 +58,7 @@ const decide = (planReview: unknown, maxPlans: unknown = 3, at: unknown = new Da
 
 interface Shell { sent: NotifyPayload[]; home: string; file: string }
 
-/** The shell with every outside thing in a tmpdir: settings (cwd-relative), the tick home, the ledger file, the transport. Owner, checkbox on. */
+/** The shell with every outside thing in a tmpdir: settings (DASHBOARD_STATE_DIR), the tick home, the ledger file, the transport. Owner, checkbox on. */
 function shell(name: string, fn: (s: Shell) => void): boolean {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-tick-caps-'));
   const prev = process.cwd();

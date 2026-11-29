@@ -3,7 +3,7 @@
  * §Source, §Cost, §API, §Levels). The CLI is a fake runner and time is an injected clock, so a 25 s TTL costs nothing; nothing here spawns a process.
  *
  * Pins come from `setPinned` over planted transcripts whose `cwd` is a tmpdir repo, the way `api-git-fetch.test.ts` `plantProject` does. `$HOME` and cwd move
- * into a tmpdir for the whole file because settings are stored cwd-relative.
+ * into a tmpdir for the whole file, and DASHBOARD_STATE_DIR with them, because the settings file lives in the state dir (#643).
  */
 import assert from 'node:assert';
 import { spawn } from 'node:child_process';
