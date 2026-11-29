@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 
 import type { UsageHistoryResponse } from '../../../shared/types';
+import { usableHistory } from '../lib/usageBody';
 
 /**
  * Recorded 5-hour and weekly utilization over the last `days` days.
@@ -25,8 +26,9 @@ export function useUsageHistory(days: number): UsageHistoryState {
     fetch(`/api/usage/history?days=${days}`)
       .then(res => res.json() as Promise<UsageHistoryResponse>)
       .then(history => {
-        const ok = history != null && Array.isArray(history.fiveHour) && Array.isArray(history.gaps);
-        if (alive) setState({ history: ok ? history : null, loading: false, error: !ok });
+        // An `error: true` body is the route's fail-open catch, not "recording off" — it reads as could-not-be-read, like a thrown fetch.
+        const ok = usableHistory(history);
+        if (alive) setState({ history: ok, loading: false, error: ok === null });
       })
       .catch(() => {
         if (alive) setState(prev => ({ history: prev.history, loading: false, error: true }));

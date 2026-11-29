@@ -2,7 +2,9 @@ import type { ReactNode } from 'react';
 
 import type { RoutineJobRow, RoutineRun, RoutineStep } from '../../../../shared/types';
 import { useRoutineRuns } from '../../hooks/useRoutineRuns';
-import { chipClass, formatStat, medianMs, runKicker, splitSteps, stepErrLine, stepPill, successRate } from '../../lib/routines';
+import {
+  canRunAgain, chipClass, formatStat, medianMs, runErrLine, runKicker, splitSteps, stepErrText, stepName, stepPill, stepTook, successRate
+} from '../../lib/routines';
 import type { RoutineCtl } from './ctl';
 import SessionLink from './SessionLink';
 
@@ -53,11 +55,11 @@ export default function JobFold({ row, ctl, runBtn }: { row: RoutineJobRow; ctl:
 
 function FoldRun({ run, row, ctl, first }: { run: RoutineRun; row: RoutineJobRow; ctl: RoutineCtl; first: boolean }) {
   const { shown, hiddenOk } = splitSteps(run.steps, OK_LINES);
+  const err = runErrLine(run);
   return (
     <>
       <div className={`rtn-kick${first ? '' : ' rtn-gap'}`}>{runKicker(run, ctl.now)}</div>
-      {run.error && <div className="rtn-err">{run.error}</div>}
-      {run.why && run.state !== 'ok' && <div className="rtn-err">{run.why}</div>}
+      {err && <div className="rtn-err">{err}</div>}
       {shown.map(step => <StepLine key={step.index} step={step} run={run} row={row} ctl={ctl} />)}
       {hiddenOk > 0 && <div className="rtn-run"><span className="rtn-muted rtn-wide">{hiddenOk} more ok</span></div>}
     </>
@@ -67,11 +69,10 @@ function FoldRun({ run, row, ctl, first }: { run: RoutineRun; row: RoutineJobRow
 /** One step: repo, duration, pill, cost and model (desktop only), then `run again` and `session →` where they apply. */
 function StepLine({ step, run, row, ctl }: { step: RoutineStep; run: RoutineRun; row: RoutineJobRow | null; ctl: RoutineCtl }) {
   const pill = stepPill(step, run.state);
-  const err = step.outcome !== null && step.outcome !== 'ok' && step.outcome !== 'skipped' ? stepErrLine(step) : step.outcome === 'skipped' ? step.why : null;
-  const failed = step.outcome === 'failed' || step.outcome === 'timeout';
-  const again = failed && step.repo !== null && row !== null && ctl.owner && row.job !== null && !row.running;
-  const name = step.repo ?? step.cwd?.replace(/\/+$/, '').split('/').pop() ?? run.job;
-  const took = step.ms !== null ? formatStat(step.ms, 'ms') : run.state === 'running' && step.outcome === null ? formatStat(ctl.now.getTime() - Date.parse(step.startedAt), 'ms') : '—';
+  const err = stepErrText(step);
+  const again = canRunAgain(step, row, ctl.owner);
+  const name = stepName(step, run);
+  const took = stepTook(step, run, ctl.now);
 
   return (
     <div className="rtn-run">

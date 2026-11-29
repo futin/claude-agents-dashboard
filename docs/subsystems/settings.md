@@ -27,7 +27,7 @@ so Pin carries a project straight across; Lists is the same two columns as `.set
 (1024px) and stack below it, all three shapes are offered at every width, and the Pin / Unpin key is 44px high on the phone and 32px from `md`. The pick is
 per device, `management.projectsLayout` ([view-persistence](view-persistence.md)). Grouping, the filter match, the `~`-shortened dir line and every string
 are pure functions in `client/src/lib/projectsView.ts` (`test/sessions/projects-view.test.ts`); the launch sheet's own `PinPicker` is a separate component and stays
-what the sheet uses. Every Pinned project, in all three layouts, leads with a `⠿` drag grip (`hooks/usePinReorder.ts`, #193): drag it, or press ↑/← (one
+what the sheet uses. Every Pinned project, in all three layouts, leads with a `⠿` drag grip (`hooks/usePinReorder.ts`, its key, label and error-place rules in `lib/pins.ts`, #193): drag it, or press ↑/← (one
 place earlier) or ↓/→ (one place later) on it focused, and the whole order saves at once through `usePins.reorder`, flashing `Saved` beside the Pinned count —
 beside the card's title in Lists. The drag is a drop line: nothing moves until release, the source dims, a ghost follows the pointer, a bar from `dropMark`
 (`lib/pins.ts`) marks the gap it would land in, and the head reads `Moving <name> · n of N`. A dead pin shows a `Folder gone` chip whose tooltip holds the

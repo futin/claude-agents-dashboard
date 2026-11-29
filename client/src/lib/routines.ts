@@ -676,6 +676,40 @@ export function stepErrLine(step: RoutineStep): string | null {
   return tail ?? step.why ?? null;
 }
 
+/** The error line under a step's name, in the Jobs fold and the Runs list alike: any finished step that is not `ok` shows {@link stepErrLine}. */
+export function stepErrText(step: RoutineStep): string | null {
+  return step.outcome !== null && step.outcome !== 'ok' ? stepErrLine(step) : null;
+}
+
+/** A step's duration: its own `ms`, else the time since it started while its run is in flight and it has no outcome yet, else `—`. */
+export function stepTook(step: RoutineStep, run: Pick<RoutineRun, 'state'>, now: Date): string {
+  if (step.ms !== null) return formatStat(step.ms, 'ms');
+  if (run.state === 'running' && step.outcome === null) return formatStat(now.getTime() - Date.parse(step.startedAt), 'ms');
+  return '—';
+}
+
+/** A step's name: its repo, else the last segment of its cwd, else the job's name. */
+export function stepName(step: RoutineStep, run: Pick<RoutineRun, 'job'>): string {
+  return step.repo ?? step.cwd?.replace(/\/+$/, '').split('/').pop() ?? run.job;
+}
+
+/** A run's one error line: its own `error`, else the `why` of a lost or refused run — the only states that set one. */
+export function runErrLine(run: RoutineRun): string | null {
+  return run.error ?? (run.state === 'lost' || run.state === 'refused' ? run.why : null);
+}
+
+/** The Runs list's run row: {@link runErrLine}, else, for a run that is not a fan-out, its only step's error. */
+export function runRowErr(run: RoutineRun): string | null {
+  const only = !isFanOut(run) ? run.steps[0] ?? null : null;
+  return runErrLine(run) ?? (only ? stepErrText(only) : null);
+}
+
+/** Whether a step offers `run again` on its repo alone: a failed or timed-out repo step of a job this owner can run, not running now. */
+export function canRunAgain(step: RoutineStep, row: RoutineJobRow | null, owner: boolean): boolean {
+  const failed = step.outcome === 'failed' || step.outcome === 'timeout';
+  return failed && step.repo !== null && row !== null && owner && row.job !== null && !row.running;
+}
+
 /** A pill as its chip's classes: the Git tab's four `.git-chip` tones, plus the red and running ones Routines adds. */
 export function chipClass(tone: PillTone): string {
   if (tone === 'red') return 'git-chip rtn-red';

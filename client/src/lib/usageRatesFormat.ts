@@ -14,7 +14,7 @@
  */
 
 import type {
-  BoostHour, ModelDayRate, ModelRateRow, ModelRateVerdict, ModelThinReason, UsageBoost, UsageCoverage
+  BoostHour, ModelDayRate, ModelRateRow, ModelRateVerdict, ModelThinReason, UsageBoost, UsageCoverage, UsageRatesResponse
 } from '../../../shared/types';
 import type { StatTile } from './usageProfile';
 
@@ -761,4 +761,18 @@ export function weekendBoostLine(boost: UsageBoost): string | null {
   return `Weekend boost (weaker reading): ${w.ratio.toFixed(2)}× the tokens per 1% on the last ${plural(w.days, 'weekend day')} `
     + `since ${w.since}, measured against the weekday ${window} rate pooled over ${plural(w.controlDays, 'weekday')} — not against `
     + 'the same day, so a weekend-long change in the work can move it too.';
+}
+
+/**
+ * Whether the card shows its "weekly not priced yet" note: recording on, and no row carries a weekly figure, pooled or fitted.
+ *
+ * The note stays up until a weekly figure actually appears, not merely until
+ * the first widened line is written. Measured live on 2026-09-06: the record
+ * carried a weekly reading within 90 seconds of the recorder starting, while
+ * every weekly slot stayed empty for the rest of the day — so gating on
+ * `weeklyRecorded` alone would have shown the note for one tick and then left
+ * the page looking broken, which is the state it exists to explain.
+ */
+export function weeklyPendingNote(rates: Pick<UsageRatesResponse, 'recording' | 'models'>): boolean {
+  return rates.recording && !rates.models.some(row => row.weekly.weightedPerPct !== null || row.weekly.fittedWeightedPerPct !== null);
 }
