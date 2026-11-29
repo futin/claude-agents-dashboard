@@ -47,7 +47,8 @@ export function SplitView({ sessions, launching, selectedId, onSelect, onOpenCha
         ))}
       </div>
       {selected ? (
-        <Inspector s={selected} onOpenChat={() => onOpenChat(selected.id)} />
+        // Keyed by id: a new selection remounts the inspector, so an armed "Really stop?" or a stop error never carries over to the next session.
+        <Inspector key={selected.id} s={selected} onOpenChat={() => onOpenChat(selected.id)} />
       ) : (
         <div className="s-card inspect"><div className="cs">Pick a session on the left.</div></div>
       )}
