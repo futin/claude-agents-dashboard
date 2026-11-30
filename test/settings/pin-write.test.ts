@@ -1,6 +1,6 @@
 import assert from 'node:assert';
 
-import { NETWORK_TEXT, pinWriteOutcome, TOKEN_TEXT } from '../../client/src/lib/pinWrite.js';
+import { NETWORK_TEXT, pinWriteOutcome, SAVED_NO_LIST_TEXT, TOKEN_TEXT } from '../../client/src/lib/pinWrite.js';
 import type { WriteResult } from '../../client/src/lib/postWrite.js';
 import { READ_ONLY_TEXT } from '../../client/src/lib/writeRefusal.js';
 import type { PinsResponse } from '../../shared/types.js';
@@ -22,8 +22,8 @@ export function run(): number {
     test('a 200 with the payload is fresh, the payload passed through', () => {
       assert.deepStrictEqual(pinWriteOutcome(reply(200, PAYLOAD)), { kind: 'fresh', pins: PAYLOAD });
     }),
-    test('a 200 without the payload is failed with the network text', () => {
-      assert.deepStrictEqual(pinWriteOutcome(reply(200, {})), { kind: 'failed', text: NETWORK_TEXT });
+    test('a 200 without the payload is saved, with the saved-no-list text', () => {
+      assert.deepStrictEqual(pinWriteOutcome(reply(200, {})), { kind: 'saved', text: SAVED_NO_LIST_TEXT });
     }),
     test('no answer at all is failed with the network text', () => {
       assert.deepStrictEqual(pinWriteOutcome({ status: 0, ok: false, refusal: null, body: undefined }), { kind: 'failed', text: NETWORK_TEXT });
