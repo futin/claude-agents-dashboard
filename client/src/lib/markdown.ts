@@ -106,7 +106,8 @@ export function parseInline(src: string): Inline[] {
 
 /* ------------------------------------------------------------ blocks */
 
-const FENCE_RE = /^\s*(```+|~~~+)\s*([^\s`]*)/;
+// A backtick fence's info string may hold no backtick (CommonMark §4.5), so "```--force``` is the flag" is a code span, not an opener. A tilde fence's may.
+const FENCE_RE = /^\s*(```+(?![^`]*`)|~~~+)\s*([^\s`]*)/;
 const HEADING_RE = /^(#{1,6})\s+(.*)$/;
 const HR_RE = /^\s*([-*_])(\s*\1){2,}\s*$/;
 const ITEM_RE = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;

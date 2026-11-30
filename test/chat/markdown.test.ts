@@ -108,6 +108,24 @@ export function run(): number {
     assert.deepStrictEqual(bs.map(b => b.t), ['code', 'p']);
   })) p++; else f++;
 
+  if (test('a line opening with a ```code``` span is a paragraph, not a fence opener', () => {
+    const bs = parseMarkdown('```--force``` is the flag\nnext line');
+    assert.deepStrictEqual(bs.map(b => b.t), ['p']);
+    const spans = (bs[0] as Extract<Block, { t: 'p' }>).spans;
+    assert.deepStrictEqual(spans[0], { t: 'code', v: '--force' });
+    assert.deepStrictEqual(spans[1], { t: 'text', v: ' is the flag\nnext line' });
+  })) p++; else f++;
+
+  if (test('a ```ts fence still opens with its language', () => {
+    assert.deepStrictEqual(parseMarkdown('```ts\nconst a = 1;\n```'), [{ t: 'code', lang: 'ts', text: 'const a = 1;' }]);
+  })) p++; else f++;
+
+  if (test('a ~~~ fence may carry a backtick in its info string', () => {
+    const bs = parseMarkdown('~~~ a`b\nx\n~~~');
+    assert.strictEqual(bs[0].t, 'code');
+    assert.strictEqual((bs[0] as Extract<Block, { t: 'code' }>).text, 'x');
+  })) p++; else f++;
+
   if (test('a ~~~ fence is not closed by ```', () => {
     const bs = parseMarkdown('~~~\na\n```\nb\n~~~\nafter');
     assert.deepStrictEqual(bs[0], { t: 'code', lang: '', text: 'a\n```\nb' });
