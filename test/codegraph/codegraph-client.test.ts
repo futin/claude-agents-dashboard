@@ -242,6 +242,12 @@ export function run(): number {
     assert.strictEqual(compactCount(1_234_567), '1.2M');
   })) p++; else f++;
 
+  if (test('compactCount: picks the unit on the rounded value, so never 1000.0k', () => {
+    assert.strictEqual(compactCount(999_949), '999.9k');
+    assert.strictEqual(compactCount(999_950), '1.0M');
+    assert.strictEqual(compactCount(999_999), '1.0M');
+  })) p++; else f++;
+
   if (test('formatDbSize: MiB, integer at 10 and over, one decimal below, KB under a MiB', () => {
     assert.strictEqual(formatDbSize(36786176), '35 MB');
     assert.strictEqual(formatDbSize(5 * 1024 * 1024 + 524288), '5.5 MB');

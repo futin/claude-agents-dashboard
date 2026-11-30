@@ -85,7 +85,8 @@ export function reindexConfirmText(name: string, watching: boolean): string {
 // ── numbers ───────────────────────────────────────────────────────────────────
 /** 587, 8.3k, 19.4k, 1.2M. */
 export function compactCount(n: number): string {
-  if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M';
+  // The unit is picked on the rounded value: 999,950 would otherwise print `1000.0k`.
+  if (n >= 999_950) return (n / 1e6).toFixed(1) + 'M';
   if (n >= 1e3) return (n / 1e3).toFixed(1) + 'k';
   return String(n);
 }
