@@ -1,6 +1,6 @@
 import assert from 'node:assert';
 
-import { checkPins, isWrapperCommand, parseJob, sameBoot, serializeEnabled } from '../../shared/routine-file.js';
+import { KEY_ORDER, checkPins, clampPermission, isWrapperCommand, parseJob, sameBoot, serializeEnabled } from '../../shared/routine-file.js';
 import type { PinSnapshot } from '../../shared/routine-file.js';
 import type { RoutineJob } from '../../shared/types.js';
 
@@ -370,6 +370,24 @@ export function run(): number {
     assert.strictEqual(sameBoot('a', 'a'), true);
     assert.strictEqual(sameBoot('a', 'b'), false);
     assert.strictEqual(sameBoot(1, '1'), false, 'a non-string held id never equals the string one');
+  })) p++; else f++;
+
+  // #631: the one routine clamp the drawer and the runner both call.
+  if (test('clampPermission: the lower rung wins, an unknown or missing value ranks as auto', () => {
+    assert.strictEqual(clampPermission('plan', 'auto'), 'plan');
+    assert.strictEqual(clampPermission('auto', 'acceptEdits'), 'acceptEdits');
+    assert.strictEqual(clampPermission('bypassPermissions', 'auto'), 'auto', 'bypassPermissions is not on the routine ladder');
+    assert.strictEqual(clampPermission(undefined, 'plan'), 'plan');
+    assert.strictEqual(clampPermission('auto', undefined), 'auto');
+    assert.strictEqual(clampPermission('garbage', 'garbage'), 'auto');
+  })) p++; else f++;
+
+  if (test('KEY_ORDER is the parser key list, in order, and the parser accepts exactly its keys', () => {
+    assert.deepStrictEqual([...KEY_ORDER], ['cron', 'run', 'foreach', 'cwd', 'enabled', 'model', 'effort', 'permission-mode', 'allowed-tools', 'max-turns', 'timeout', 'when']);
+    for (const k of KEY_ORDER.filter(k => k !== 'cron' && k !== 'run')) {
+      assert.ok(!errs('a', claude(`${k}: x`)).some(e => e.message === `unknown key ${k}`), k);
+    }
+    assert.deepStrictEqual(errs('a', claude('schedule: x')), [{ line: 4, message: 'unknown key schedule' }]);
   })) p++; else f++;
 
   console.log(`\nroutine-file: ${p} passed, ${f} failed`);

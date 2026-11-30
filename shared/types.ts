@@ -2585,6 +2585,11 @@ export interface RoutinesResponse {
   reconcile: ReconcileReport;
   /** Sorted by name. */
   jobs: RoutineJobRow[];
+  /**
+   * The host's IANA time zone. Cron text and every routine time are the host's clock, so the client renders them in this zone rather than the browser's,
+   * which differs when the page is opened from another machine. Absent from an older server: the client then reads local time.
+   */
+  timeZone?: string;
 }
 
 /** The windows `GET /api/routines/runs` takes as `days`, in whole local days ending today; any other value reads as 30. */

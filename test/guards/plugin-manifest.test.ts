@@ -99,10 +99,11 @@ export function run(): number {
     assert.strictEqual(out.endsWith('ok'), true);
   })) p++; else f++;
 
-  if (test('run-routine.mjs takes PERMISSION_MODES from the validator, never a copy of its own', () => {
+  if (test('run-routine.mjs takes clampPermission from the validator, never a copy of it or of PERMISSION_MODES', () => {
     const text = fs.readFileSync(path.join(root, 'plugin', 'lib', 'run-routine.mjs'), 'utf8');
     assert.ok(!/\b(const|let|var)\s+PERMISSION_MODES\b/.test(text), 'run-routine.mjs declares its own PERMISSION_MODES');
-    assert.match(text, /import\s*\{[^}]*\bPERMISSION_MODES\b[^}]*\}\s*from\s*'\.\/routine-file\.mjs'/);
+    assert.ok(!/\bfunction\s+clampPermission\b|\b(const|let|var)\s+clampPermission\b/.test(text), 'run-routine.mjs declares its own clampPermission');
+    assert.match(text, /import\s*\{[^}]*\bclampPermission\b[^}]*\}\s*from\s*'\.\/routine-file\.mjs'/);
   })) p++; else f++;
 
   if (test('no generated module keeps an import of types.js or a .js specifier — types are erased, siblings are .mjs', () => {
