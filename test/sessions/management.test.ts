@@ -795,6 +795,27 @@ export async function run(): Promise<number> {
     assert.ok(file!.content.endsWith('echo done\n'));
   }));
 
+  tally(await test('readServableFile: a quoted secret the cap leaves open is cut, not served in clear (#628)', async () => {
+    const pass = 'a\n'.repeat(80) + 'DB_PASSWORD="correct horse battery staple"\nmore\n';
+    const p1 = put(makeHome(), '.claude/skills/s/env.sh', pass);
+    const r1 = await mgmt.readServableFile(p1, new Set([p1]), 190);
+    for (const gone of ['correct', 'horse']) assert.ok(!r1!.content.includes(gone), r1!.content.slice(-40));
+    assert.strictEqual(r1!.truncated, true);
+    const key = 'a\n'.repeat(40) + 'export DEPLOY_KEY="-----BEGIN OPENSSH PRIVATE KEY-----\n' +
+      'b3BlbnNzaC1r+ZXktdjEAAAA/ABG5vbmUAAAAEbm9uZQ+AAAAAAAAAB\nAAAAMwAAAAtzc2gtZW+QyNTUxOQAAACDx/2Lq7c\n-----END OPENSSH PRIVATE KEY-----"\n';
+    const p2 = put(makeHome(), '.claude/skills/s/deploy.sh', key);
+    const r2 = await mgmt.readServableFile(p2, new Set([p2]), 200);
+    assert.ok(!r2!.content.includes('b3BlbnNzaC1r'), r2!.content.slice(-80));
+    assert.ok(!r2!.content.includes('BEGIN OPENSSH'), r2!.content.slice(-80));
+  }));
+
+  tally(await test('readServableFile: an open quote beside a non-secret name survives the cap cut (#628 mirror)', async () => {
+    const text = 'a\n'.repeat(80) + 'echo MSG="hello world from a long line"\n';
+    const p = put(makeHome(), '.claude/skills/s/hello.sh', text);
+    const r = await mgmt.readServableFile(p, new Set([p]), 195);
+    assert.ok(r!.content.endsWith('echo MSG="hello world from a long '), JSON.stringify(r!.content.slice(-40)));
+  }));
+
   tally(await test('readServableFile: a body with no secret-shaped text is served byte-identical (#628 mirror)', async () => {
     const plain = '# Notes\n\nRun `pnpm test` first, then see https://example.com/docs/setup.\nPORT=3000 MODE="fast" node s.js\n';
     const p = put(makeHome(), '.claude/CLAUDE.md', plain);

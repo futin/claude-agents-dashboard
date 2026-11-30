@@ -93,6 +93,19 @@ export function scrubSecretText(s: string): string {
 }
 
 /**
+ * A capped body cut back to before a secret-named quoted value the cap left open: with its closing quote gone, {@link NAME_VALUE} no longer reads it as a
+ * value, so `DB_PASSWORD="correct horse ` or a key's base64 lines would be served in clear (#628). A non-secret name's open quote is kept.
+ */
+function cutOpenSecretQuote(head: string): string {
+  const lastQuote = { '"': head.lastIndexOf('"'), "'": head.lastIndexOf("'") };
+  for (const m of head.matchAll(/(?<![A-Za-z0-9_-])([A-Za-z0-9_-]+)(=|:\s+)(["'])/g)) {
+    const quoteAt = m.index + m[0].length - 1;
+    if (SECRET_NAME.test(m[1]) && lastQuote[m[3] as '"' | "'"] === quoteAt) return head.slice(0, m.index);
+  }
+  return head;
+}
+
+/**
  * A URL keeping scheme, host, port and ordinary path segments; userinfo, credential-shaped path segments and every query value become `[redacted]`, and a
  * fragment is dropped. Returned byte-identical when none of those is present; unparseable → `[redacted]` (fails closed).
  */
@@ -1111,7 +1124,7 @@ export async function readServableFile(p: string, allowed: Set<string>, cap = FI
       const head = buf.subarray(0, bytesRead).toString('utf8');
       // Cut back to the last whitespace: a credential the cap split would otherwise survive as a prefix too short to read as one.
       const cut = head.search(/\s\S*$/);
-      return { path: p, content: scrubSecretText(cut === -1 ? head : head.slice(0, cut + 1)), size: stat.size, truncated: true };
+      return { path: p, content: scrubSecretText(cutOpenSecretQuote(cut === -1 ? head : head.slice(0, cut + 1))), size: stat.size, truncated: true };
     } finally {
       await fh.close();
     }
