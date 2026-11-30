@@ -8,6 +8,8 @@ import { READ_ONLY_TEXT } from './writeRefusal';
 import type { PinsResponse, PinsSavedError } from '../../../shared/types';
 
 export const TOKEN_TEXT = 'The server refused the request — set the Answer token under Settings › Local › Connection.';
+/** A 2xx is the server saying it stored the write, so a reply without the list is `saved`, never a network failure. */
+export const SAVED_NO_LIST_TEXT = 'Saved — reload to see the latest pins.';
 export { NETWORK_TEXT };
 
 export type PinWriteOutcome =
@@ -40,7 +42,8 @@ function pinsOf(result: WriteResult): PinsResponse | null {
 export function pinWriteOutcome(result: WriteResult): PinWriteOutcome {
   const pins = result.ok ? pinsOf(result) : null;
   if (pins) return { kind: 'fresh', pins };
-  if (result.status === 0 || result.ok) return { kind: 'failed', text: NETWORK_TEXT };
+  if (result.ok) return { kind: 'saved', text: SAVED_NO_LIST_TEXT };
+  if (result.status === 0) return { kind: 'failed', text: NETWORK_TEXT };
   if (result.status === 409) return { kind: 'conflict', text: failureText(result) };
   if ((result.body as Partial<PinsSavedError> | undefined)?.saved === true) return { kind: 'saved', text: failureText(result) };
   return { kind: 'failed', text: failureText(result) };

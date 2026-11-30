@@ -61,6 +61,12 @@ export function run(): number {
     assert.strictEqual(formatTok(null), '—');
   })) p++; else f++;
 
+  if (test('formatTok: picks the unit on the rounded value, so never 1000k', () => {
+    assert.strictEqual(formatTok(999_499), '999k');
+    assert.strictEqual(formatTok(999_500), '1.0M');
+    assert.strictEqual(formatTok(-999_999), '-1.0M');
+  })) p++; else f++;
+
   if (test('formatTok: an unfitted rate is a dash, never a zero', () => {
     assert.strictEqual(formatTok(Number.NaN), '—');
     assert.strictEqual(formatTok(0), '0');

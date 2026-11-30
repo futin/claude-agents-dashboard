@@ -6,7 +6,7 @@ import assert from 'node:assert';
 
 import type { ServerSettings } from '../../shared/types.js';
 import type { WriteResult } from '../../client/src/lib/postWrite.js';
-import { addSavingKeys, removeSavingKeys, settingsSaveOutcome } from '../../client/src/lib/serverSettingsSave.js';
+import { acceptSnapshot, addSavingKeys, removeSavingKeys, settingsSaveOutcome } from '../../client/src/lib/serverSettingsSave.js';
 
 function test(name: string, fn: () => void): boolean {
   try { fn(); console.log('  ✓ ' + name); return true; }
@@ -60,6 +60,14 @@ export function run(): number {
     const none = settingsSaveOutcome(result({ status: 0, ok: false }));
     assert.deepStrictEqual([none.flags, none.state], [null, null]);
     assert.strictEqual(none.saveError, "Couldn't reach the server — the setting was not saved.");
+  }));
+
+  // Overlapping saves: only a snapshot newer than the one on screen is applied
+  check(test('acceptSnapshot: an answer sent later than the one shown applies; an older or the same one is dropped', () => {
+    assert.strictEqual(acceptSnapshot(0, 1), true);
+    assert.strictEqual(acceptSnapshot(1, 2), true);
+    assert.strictEqual(acceptSnapshot(2, 1), false);
+    assert.strictEqual(acceptSnapshot(2, 2), false);
   }));
 
   console.log(`\nserver-settings-save: ${pass}/${total} passed`);

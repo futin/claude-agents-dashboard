@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert';
 
-import { NETWORK_TEXT, RELOADED_TEXT, settleReorder, type PinsReader } from '../../client/src/lib/pinWrite.js';
+import { NETWORK_TEXT, pinWriteOutcome, RELOADED_TEXT, SAVED_NO_LIST_TEXT, settleReorder, type PinsReader } from '../../client/src/lib/pinWrite.js';
 import type { PinsResponse } from '../../shared/types.js';
 
 async function test(name: string, fn: () => Promise<void>): Promise<boolean> {
@@ -52,6 +52,13 @@ export async function run(): Promise<number> {
     const out = await settleReorder({ kind: 'saved', text: 'Saved, but…' }, BEFORE, reader(true, SERVER));
     assert.deepStrictEqual(out, { text: 'Saved, but…' });
     assert.ok(!('pins' in out));
+  }));
+  tally(await test('a 200 without a pin list: the optimistic rows stay with the saved note, no re-read', async () => {
+    const read = reader(true, SERVER);
+    const out = await settleReorder(pinWriteOutcome({ status: 200, ok: true, refusal: null, body: {} }), BEFORE, read);
+    assert.deepStrictEqual(out, { text: SAVED_NO_LIST_TEXT });
+    assert.ok(!('pins' in out));
+    assert.strictEqual(read.calls, 0);
   }));
   tally(await test('failed: rolls back with the failure text, no re-read', async () => {
     const read = reader(true, SERVER);

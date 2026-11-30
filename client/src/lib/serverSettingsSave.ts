@@ -36,6 +36,15 @@ export function settingsSaveOutcome(result: WriteResult): SettingsSaveOutcome {
 }
 
 /**
+ * Whether a save's answer may replace the settings on screen. Each answer is the server's whole snapshot when it handled that save, so overlapping saves
+ * are ordered by send order (`seq`, counted from 1): an answer older than the one already shown would put the control back to a value the server no
+ * longer holds.
+ */
+export function acceptSnapshot(lastApplied: number, seq: number): boolean {
+  return seq > lastApplied;
+}
+
+/**
  * The keys of every save still in flight are a multiset: a key is added per request and removed once per response. Held that way rather than as one key so
  * two overlapping saves of one setting (a fast double-toggle) can't have the first response clear the second's `saving…`.
  */
