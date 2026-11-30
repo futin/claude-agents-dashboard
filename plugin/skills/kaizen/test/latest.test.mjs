@@ -253,3 +253,26 @@ test('17. CLAUDE_CONFIG_DIR is the Claude root: an empty one finds nothing, one 
   const blank = run(home, ['--latest'], cwd, '   ')
   assert.equal(blank.code, 1, 'a whitespace-only value counts as unset, so $HOME/.claude (now empty) is read')
 })
+
+test('18. an id split across two project dirs resolves to the newer half, whichever dir readdir lists first (#635)', () => {
+  // A worktree session can leave `<id>.jsonl` under two project dirs; the server (`newestPerId`, server/lib/scan.ts) and `pnpm session-analytics`
+  // both read the newer one. Both orderings run, so the case cannot pass on readdir order alone.
+  for (const newerDir of ['/w/a', '/w/z']) {
+    const { home, root } = world()
+    const id = 'split-session'
+    const halves = {}
+    for (const [dirCwd, age] of [['/w/a', newerDir === '/w/a' ? 50 : 10], ['/w/z', newerDir === '/w/z' ? 50 : 10]]) {
+      const dir = path.join(root, dirCwd.replace(/[^A-Za-z0-9]/g, '-'))
+      fs.mkdirSync(dir, { recursive: true })
+      const file = path.join(dir, `${id}.jsonl`)
+      fs.writeFileSync(file, [rec(dirCwd, { message: { role: 'user', content: `half in ${dirCwd}` } }), rec(dirCwd)].map(r => JSON.stringify(r)).join('\n') + '\n')
+      fs.utimesSync(file, T0 + age, T0 + age)
+      halves[dirCwd] = file
+    }
+    const r = run(home, [id])
+    assert.equal(r.code, 0, r.err)
+    const out = JSON.parse(r.out)
+    assert.equal(out.id, id)
+    assert.equal(out.file, halves[newerDir], `newer half is ${newerDir}`)
+  }
+})

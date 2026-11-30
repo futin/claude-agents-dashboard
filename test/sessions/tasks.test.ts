@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import type { SessionTask } from '../../shared/types.js';
-import { CHUNK_BYTES, readSessionTasks, resetTaskCache, taskCacheStats } from '../../server/lib/tasks.js';
+import { CHUNK_BYTES, MAX_ENTRIES, readSessionTasks, resetTaskCache, taskCacheStats } from '../../server/lib/tasks.js';
 
 function test(name: string, fn: () => void): boolean {
   try { fn(); console.log('  ✓ ' + name); return true; }
@@ -285,23 +285,41 @@ export function run(): number {
     assert.strictEqual(taskCacheStats().entries, 0);
   })) p++; else f++;
 
-  if (test('LRU: 64 entries max, and a call refreshes recency', () => {
+  if (test('LRU: MAX_ENTRIES entries max, and a call refreshes recency', () => {
     resetTaskCache();
-    const files = Array.from({ length: 65 }, (_, i) => {
+    const files = Array.from({ length: MAX_ENTRIES + 1 }, (_, i) => {
       const file = path.join(dir, `lru${i}.jsonl`);
       fs.writeFileSync(file, create('1', 'S' + i));
       return file;
     });
-    for (const file of files.slice(0, 64)) rt(file);
+    for (const file of files.slice(0, MAX_ENTRIES)) rt(file);
     rt(files[0]); // touch the oldest, so lru1 is the one evicted next
-    rt(files[64]);
-    assert.strictEqual(taskCacheStats().entries, 64);
+    rt(files[MAX_ENTRIES]);
+    assert.strictEqual(taskCacheStats().entries, MAX_ENTRIES);
     let before = taskCacheStats().bytesRead;
     rt(files[0]);
     assert.strictEqual(taskCacheStats().bytesRead, before, 'the refreshed entry survived');
     before = taskCacheStats().bytesRead;
     assert.deepStrictEqual(subjects(rt(files[1])), ['S1']);
     assert.strictEqual(taskCacheStats().bytesRead - before, fs.statSync(files[1]).size, 'the evicted entry re-folds in full');
+  })) p++; else f++;
+
+  if (test('LRU: the cap outlasts a poll union across devices — two devices at SCAN_CAPS.limit plus row lookups never thrash (#635)', () => {
+    // Two devices at limit 50 with different ?project= filters, plus notify and single-row lookups, touch more than the old 64 distinct transcripts per
+    // 3 s cycle; an LRU smaller than a cyclic working set misses on every access and re-folds each file from byte 0 every poll.
+    // 120 = two devices at SCAN_CAPS.limit (50, server/api.ts) plus 20 notify/row lookups; MAX_ENTRIES itself is the edge the cap must hold.
+    for (const union of [120, MAX_ENTRIES]) {
+      resetTaskCache();
+      const files = Array.from({ length: union }, (_, i) => {
+        const file = path.join(dir, `rr${union}-${i}.jsonl`);
+        fs.writeFileSync(file, create('1', 'R' + i));
+        return file;
+      });
+      for (const file of files) rt(file);
+      const before = taskCacheStats().bytesRead;
+      for (const file of files) rt(file);
+      assert.strictEqual(taskCacheStats().bytesRead, before, `a second round-robin pass over ${union} files reads nothing`);
+    }
   })) p++; else f++;
 
   console.log('\n=== tasks.ts: plan progress ===\n');

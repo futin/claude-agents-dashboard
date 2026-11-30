@@ -1075,7 +1075,11 @@ function main() {
     file = arg;
   } else {
     if (!ID_RE.test(arg)) die('invalid session id');
-    const ref = listTranscripts(path.join(claudeHome(), 'projects')).find(t => t.id === arg);
+    // The newest of every match, never readdir's first: a worktree session can be split across two project dirs, and the server (`newestPerId`,
+    // server/lib/scan.ts) and `pnpm session-analytics` both read the newer half.
+    const ref = listTranscripts(path.join(claudeHome(), 'projects'))
+      .filter(t => t.id === arg)
+      .reduce((best, t) => (!best || t.mtimeMs > best.mtimeMs ? t : best), null);
     if (!ref) die(`session not found: ${arg}`);
     file = ref.file; id = ref.id;
   }
