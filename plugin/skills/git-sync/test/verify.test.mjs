@@ -190,6 +190,40 @@ test('T9.9 a hung check is killed at the overridden timeout and the call still r
   assert.equal(result.json.checks[0].timedOut, true)
 })
 
+// #635: the install gets T9.13's shape — npm exits 0 at once while a backgrounded grandchild holds stdout, so spawnSync waits out the timeout and
+// reports ETIMEDOUT with status 0. That install is half-finished: verify goes red on it and runs no check, the way a failed install does (T9.8).
+test('T9.9b an install that exits 0 but times out on a held pipe is red and skips the checks', (t) => {
+  const w = world(t)
+  writePackageJson(w.a, { test: 'x' })
+  const pidFile = path.join(w.root, 'install-grandchild.pid')
+  const argvLog = path.join(w.root, 'npm-argv.log')
+  let grandchild = null
+  t.after(() => {
+    if (grandchild === null) return
+    try {
+      process.kill(grandchild, 'SIGKILL')
+    } catch {
+      // Already gone: verify's group kill reached it.
+    }
+  })
+  const npm = path.join(w.root, 'stubs', 'npm')
+  fs.writeFileSync(npm, `#!/bin/sh\n[ "$1" = warm ] && exit 0\necho "$*" >> '${argvLog}'\n/bin/sleep 30 &\necho $! > '${pidFile}'\nexit 0\n`, { mode: 0o755 })
+  fs.chmodSync(npm, 0o755)
+  // A freshly written script's first exec can take longer than the timeout on macOS, killing it before it runs a line; one warm exec first.
+  spawnSync(npm, ['warm'])
+
+  const start = Date.now()
+  const result = w.cli(w.a, ['verify'], { GIT_SYNC_CHECK_TIMEOUT_MS: '500' })
+  const elapsed = Date.now() - start
+  grandchild = Number(fs.readFileSync(pidFile, 'utf8').trim())
+  assert.ok(elapsed < 3000, `expected the whole call to return in under 3s, took ${elapsed}ms`)
+  assert.equal(result.json.status, 'red')
+  assert.equal(result.json.install.exit, 0)
+  assert.equal(result.json.install.timedOut, true)
+  assert.deepEqual(result.json.checks, [])
+  assert.deepEqual(fs.readFileSync(argvLog, 'utf8').trim().split('\n'), ['ci'], 'no check ran after the timed-out install')
+})
+
 test('T9.10 .nvmrc warns only when it names a numeric version whose components do not prefix-match active node', (t) => {
   const mismatch = world(t)
   fs.writeFileSync(path.join(mismatch.a, '.nvmrc'), '1\n')

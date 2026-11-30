@@ -99,8 +99,8 @@ hold only what the user chose in the round. `survey.autoModes` says which flags 
 
 5. **Verify.** `node "${CLAUDE_PLUGIN_ROOT}/skills/git-sync/tools/git-sync.mjs" verify`. It installs dependencies when needed, runs every discovered check
    even after one fails, and reports `status`: `green`, `red` or `unverified` (no checks found). On `red`, read only the last 40 lines of each failing
-   check's `log` (a check with a non-zero `exit` or `timedOut`, and `install` when its `exit` is non-zero) and quote the cause in one or two lines.
-   Never fix checks inside this skill, never re-run them, and carry on: red blocks the trunk push, not the rest.
+   check's `log` (a check with a non-zero `exit` or `timedOut`, and `install` when its `exit` is non-zero or it `timedOut`) and quote the cause in one
+   or two lines. Never fix checks inside this skill, never re-run them, and carry on: red blocks the trunk push, not the rest.
 
 6. **Push the trunk.** `node "${CLAUDE_PLUGIN_ROOT}/skills/git-sync/tools/git-sync.mjs" push-trunk`. Not pushing is `ok: true` with a `reason`
    (`not-allowed`, `pr-only`, `no-verify`, `stale-verify`, `red`, `rejected`, `nothing-to-push`). `pr-only` means the trunk only accepts pull

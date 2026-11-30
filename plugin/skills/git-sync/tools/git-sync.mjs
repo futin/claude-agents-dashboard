@@ -1860,8 +1860,9 @@ function verify(ctx) {
   const installSpec = nodeSourced ? installFor(r.root, startHead, head, ctx) : null
   if (installSpec) {
     const record = runCheck(ctx, { name: 'install', cmd: installSpec.cmd, args: installSpec.args, shell: false }, timeoutMs)
-    install = { command: record.command, exit: record.exit, log: record.log, reason: installSpec.reason }
-    if (record.exit !== 0) return { sha: head, status: 'red', install, checks: [], warnings }
+    install = { command: record.command, exit: record.exit, timedOut: record.timedOut, log: record.log, reason: installSpec.reason }
+    // A timeout is a failed install even at exit 0 — runCheck's held-pipe shape above — so the checks never run on a half-finished one.
+    if (record.exit !== 0 || record.timedOut) return { sha: head, status: 'red', install, checks: [], warnings }
   }
 
   const checks = discovered.map((check) => runCheck(ctx, check, timeoutMs))
