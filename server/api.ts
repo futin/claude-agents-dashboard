@@ -1905,7 +1905,8 @@ export async function serveRoutines(config: Config, res: ServerResponse): Promis
         running: runs.find(r => r.job === s.name && r.state === 'running') ?? null
       };
     });
-    sendJson(res, 200, { machine, dir, owner: ownerStatus(), reconcile, jobs } satisfies RoutinesResponse);
+    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    sendJson(res, 200, { machine, dir, owner: ownerStatus(), reconcile, jobs, timeZone } satisfies RoutinesResponse);
   } catch (e) {
     console.error('[dashboard] routines read failed:', (e as Error).message);
     sendJson(res, 500, { error: 'routines read failed' });

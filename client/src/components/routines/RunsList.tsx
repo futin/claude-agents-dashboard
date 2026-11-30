@@ -53,7 +53,7 @@ export default function RunsList({ query, rows, ctl, focusRun, onClearFilters }:
         <div className="rtn-runrow rtn-head" aria-hidden="true">
           <span /><span>When</span><span>Job</span><span>Outcome</span><span>Took</span><span>Cost</span><span>Trigger</span><span />
         </div>
-        {groupRunsByDay(data.runs, ctl.now).map(group => (
+        {groupRunsByDay(data.runs, ctl.now, ctl.timeZone).map(group => (
           <div key={group.label}>
             <div className="rtn-day">{group.label}</div>
             {group.runs.map(run => {
@@ -93,10 +93,10 @@ function RunRow({ run, row, ctl, open, manual, onFlip, focusRef }: {
       <div className={`rtn-runrow${open && fan ? ' rtn-folded' : ''}${fan && run.steps.length > 0 ? ' rtn-foldable' : ''}`} ref={focusRef}
         onClick={fan && run.steps.length > 0 ? onFlip : undefined}>
         <span className={`rtn-dot ${dotTone(pill, true)}`} />
-        <span className="rtn-hide">{runClock(run)}</span>
+        <span className="rtn-hide">{runClock(run, ctl.timeZone)}</span>
         <span className="rtn-cell">
           <span className="rtn-strong">
-            {run.job} <span className="rtn-phone rtn-muted">{runClock(run)}</span>
+            {run.job} <span className="rtn-phone rtn-muted">{runClock(run, ctl.timeZone)}</span>
           </span>
           {err && <span className="rtn-err">{err}</span>}
           <span className="rtn-phone rtn-pline">

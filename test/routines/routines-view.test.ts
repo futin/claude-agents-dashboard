@@ -769,6 +769,55 @@ export function run(): number {
     assert.strictEqual(nextFire('nope', NOW, undefined), '—');
   })) p++; else f++;
 
+  // #631: cron text is the host's clock, so every routine time renders in the host's zone when the server names one, not the browser's.
+  const TZ_NOW = new Date('2026-11-30T12:00:00Z');
+  const TZ_AT = new Date('2026-11-30T22:00:00Z');
+
+  if (test('nextText in a named zone: Tokyo (UTC+9) reads tomorrow 07:00, UTC reads today 22:00', () => {
+    assert.strictEqual(nextText(TZ_AT, TZ_NOW, 'Asia/Tokyo'), 'tomorrow 07:00');
+    assert.strictEqual(nextText(TZ_AT, TZ_NOW, 'UTC'), 'today 22:00');
+  })) p++; else f++;
+
+  if (test('nextText: no zone, or one Intl rejects, reads the local clock exactly as before and never throws', () => {
+    assert.strictEqual(nextText(TZ_AT, TZ_NOW, undefined), nextText(TZ_AT, TZ_NOW));
+    assert.strictEqual(nextText(TZ_AT, TZ_NOW, 'Not/AZone'), nextText(TZ_AT, TZ_NOW));
+  })) p++; else f++;
+
+  if (test('rowText in a named zone: next and last lines both read the host clock', () => {
+    const row = mkRow({ nextAt: TZ_AT.toISOString(), last: mkRun({ startedAt: '2026-11-30T09:00:00Z' }) });
+    const r = rowText(row, TZ_NOW, 'Asia/Tokyo');
+    assert.strictEqual(r.nextLine, 'tomorrow 07:00');
+    assert.ok(r.lastLine.startsWith('18:00 today'), r.lastLine);
+  })) p++; else f++;
+
+  if (test('nextFire in a named zone: the hint’s next time agrees with describeCron’s 07:00 daily', () => {
+    assert.strictEqual(nextFire('0 7 * * *', TZ_NOW, TZ_AT.toISOString(), 'Asia/Tokyo'), 'tomorrow 07:00');
+  })) p++; else f++;
+
+  if (test('nextFire before the host answers: the local cron reading runs on the host clock too, so it never mixes two zones', () => {
+    // TZ_NOW is 21:00 in Tokyo and 12:00 in UTC: 12:30 is tomorrow on one clock and today on the other.
+    assert.strictEqual(nextFire('30 12 * * *', TZ_NOW, undefined, 'Asia/Tokyo'), 'tomorrow 12:30');
+    assert.strictEqual(nextFire('30 12 * * *', TZ_NOW, undefined, 'UTC'), 'today 12:30');
+    assert.strictEqual(nextFire('0 7 * * *', TZ_NOW, undefined, 'Asia/Tokyo'), 'tomorrow 07:00');
+    assert.strictEqual(nextFire('0 7 * * *', TZ_NOW, undefined, 'Not/AZone'), nextFire('0 7 * * *', TZ_NOW, undefined));
+  })) p++; else f++;
+
+  if (test('groupRunsByDay in a named zone: 14:00Z and 16:00Z are two Tokyo days, one UTC day', () => {
+    const runs = [mkRun({ id: 'b', startedAt: '2026-11-30T16:00:00Z' }), mkRun({ id: 'a', startedAt: '2026-11-30T14:00:00Z' })];
+    const now = new Date('2026-11-30T16:30:00Z');
+    assert.deepStrictEqual(groupRunsByDay(runs, now, 'Asia/Tokyo').map(g => [g.label, g.runs.map(r => r.id)]),
+      [['Today · Tue 1', ['b']], ['Yesterday · Mon 30', ['a']]]);
+    assert.deepStrictEqual(groupRunsByDay(runs, now, 'UTC').map(g => [g.label, g.runs.map(r => r.id)]), [['Today · Mon 30', ['b', 'a']]]);
+  })) p++; else f++;
+
+  if (test('runClock and runKicker in a named zone read the host clock', () => {
+    const run = mkRun({ startedAt: '2026-11-30T14:05:00Z' });
+    assert.strictEqual(runClock(run, 'Asia/Tokyo'), '23:05');
+    assert.strictEqual(runClock(run, 'UTC'), '14:05');
+    assert.strictEqual(runKicker(run, new Date('2026-11-30T16:30:00Z'), 'Asia/Tokyo'), 'Yesterday 23:05 · by schedule · 38s');
+    assert.strictEqual(runKicker(run, new Date('2026-11-30T16:30:00Z'), 'UTC'), 'Today 14:05 · by schedule · 38s');
+  })) p++; else f++;
+
   if (test('fanChip: a pinned job counts the listed pins; a list counts itself', () => {
     const pins = [{ name: 'a', listed: true }, { name: 'b', listed: false }, { name: 'c', listed: true }];
     assert.strictEqual(jobPins('pinned', pins).length, 2);

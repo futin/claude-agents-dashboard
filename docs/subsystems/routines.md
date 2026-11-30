@@ -249,7 +249,8 @@ exits 10 (`exit: 10`, `why` the reason: the last non-blank stdout line's string 
 includes `timeout` and `stopped` — a gate's other exits read `when: exit <n>`, `when: signal <SIG>` or `when: timeout`. `end.failed` counts every non-ok, non-skipped step, and a run is failed when `failed > 0` or `error` is set.
 
 The claude step is `claude -p --output-format json --session-id <uuid> --name '<job> · HH:MM'` plus the model, effort, permission mode, allowed tools and max turns from the
-file, the prompt on stdin. The mode is clamped to `SPAWN_MAX_PERMISSION` the way `spawn.ts` does. With `CLAUDE_BIN` unset the run ends with `end.error`
+file, the prompt on stdin. The mode is clamped to `SPAWN_MAX_PERMISSION` by `clampPermission` in `shared/routine-file.ts` (the lower rung wins, an unknown
+value ranks as `auto`), the one function the drawer's permission note also calls. With `CLAUDE_BIN` unset the run ends with `end.error`
 `claude cli not configured`. `--name` (the run's local start time) writes a `custom-title` record, so the Sessions board leads with the job and shows the
 project as a pill; every step of one run shares the name. See [spawn](spawn.md#routine-runs-the-other-detached-launch) for how Run now launches it.
 
@@ -331,7 +332,7 @@ Write routes are gate-only writes ([who may write](remote-access.md#who-may-writ
 
 | Route | Does | Errors |
 |---|---|---|
-| `GET /api/routines` | `{machine, dir, owner, reconcile: {state, drift, error, at}, jobs}` | |
+| `GET /api/routines` | `{machine, dir, owner, reconcile: {state, drift, error, at}, jobs, timeZone}`, `timeZone` the host's IANA zone, on whose clock the client renders every routine time | |
 | `GET /api/routines/runs?days=&job=&outcome=&runner=` | folded runs, newest first, plus `stats` for the window and the one before; `days` outside 7/30/90 reads as 30, stats ignore `outcome` | `400 bad outcome` |
 | `GET /api/routines/:name` | the raw text and the parsed job | `404 no such job` |
 | `PUT /api/routines/:name` | `{text, mtimeMs?}`: validate, write atomically, reconcile; `200 {job, reconcile}`. `mtimeMs` is the file's mtime when the editor opened it; a different mtime on disk refuses the write | `400` on a non-number `mtimeMs`, `409 {error: 'changed'}`, `422 {errors}`, `404`, `500 validate failed` (pins unreadable), `500 write failed` |
@@ -378,7 +379,8 @@ drawer shows) and `routineLock` (the read-only and missing-token lock, with its 
   setting the job's `run:` kind shows (Schedule, Repos, Script or Prompt, Model, Permission, Limits, Tools), one opened at a time, each control
   writing only the lines its field owns through the registry in `client/src/lib/routineForm.ts` (Schedule's six presets live in `ScheduleControl`; what a preset click or an edit shows and writes is `routineForm.ts`'s `schedulePick` / `scheduleEdit`).
   The Schedule hint's next fire is `nextFire` in `client/src/lib/routines.ts`: the host's `nextAt` wins, and the browser-zone reading only fills in until
-  it arrives.
+  it arrives. Every routine time on the page — the hint, the ledger's Next and last-run lines, the Runs list's day groups and clocks, a fold's kicker —
+  renders on the host's clock (`/api/routines`' `timeZone`), so it agrees with the cron text beside it when the browser sits in another zone.
   Limits owns `max-turns`, `timeout` and, on a claude job, `when:` as a plain Gate input that reads and writes the line raw (a summary of `gated` when
   set). A `/validate` error shows inside the row that owns its line and turns that row's summary red; the rest show under the rows. A value the form cannot show
   reads `edit in File`. File is the raw textarea. The text is validated on each keystroke (debounced) in both views; a New job's **Save and install**

@@ -37,8 +37,8 @@ function HourlyFields({ value, disabled, onChange }: { value: Extract<Schedule, 
   );
 }
 
-function CustomFields({ text, now, hostNext, disabled, onChange }: {
-  text: string; now: Date; hostNext: string | null | undefined; disabled: boolean; onChange(s: Schedule): void;
+function CustomFields({ text, now, hostNext, tz, disabled, onChange }: {
+  text: string; now: Date; hostNext: string | null | undefined; tz: string | undefined; disabled: boolean; onChange(s: Schedule): void;
 }) {
   // Every keystroke is written, parse or not: the validator's error then shows in the row, which is how a cron gets fixed (spec §Schedule presets).
   const d = useDraft<HTMLInputElement>(text, s => onChange({ preset: 'custom', text: s }));
@@ -51,7 +51,7 @@ function CustomFields({ text, now, hostNext, disabled, onChange }: {
           <span className="rtn-muted">min hr day mon wkday</span>
         </span>
       </div>
-      {p.ok && <div className="rtn-f-hint"><b>{describeCron(p.cron)}</b> · next: {nextFire(text, now, hostNext)}</div>}
+      {p.ok && <div className="rtn-f-hint"><b>{describeCron(p.cron)}</b> · next: {nextFire(text, now, hostNext, tz)}</div>}
     </>
   );
 }
@@ -61,11 +61,13 @@ function CustomFields({ text, now, hostNext, disabled, onChange }: {
  * `onPick` is a seg click and `onChange` an edit inside a preset; `routineForm.ts`'s `schedulePick` / `scheduleEdit` decide what reaches the file, since
  * Weekly with no day writes nothing.
  */
-export default function ScheduleControl({ value, now, hostNext, disabled, onPick, onChange }: {
+export default function ScheduleControl({ value, now, hostNext, tz, disabled, onPick, onChange }: {
   value: Schedule;
   now: Date;
   /** `/validate`'s `nextAt` for the file as it stands; undefined until that answer arrives. */
   hostNext?: string | null;
+  /** The host's zone, so the next fire reads on the same clock as the cron text beside it. */
+  tz?: string;
   disabled: boolean;
   onPick(p: Preset): void;
   onChange(s: Schedule): void;
@@ -108,9 +110,9 @@ export default function ScheduleControl({ value, now, hostNext, disabled, onPick
           {value.days.length === 0 && <span className="rtn-vmsg err">Pick at least one day; nothing is written until one is.</span>}
         </>
       )}
-      {value.preset === 'custom' && <CustomFields text={value.text} now={now} hostNext={hostNext} disabled={disabled} onChange={onChange} />}
+      {value.preset === 'custom' && <CustomFields text={value.text} now={now} hostNext={hostNext} tz={tz} disabled={disabled} onChange={onChange} />}
       {cron !== null && value.preset !== 'manual' && value.preset !== 'custom' && (
-        <div className="rtn-f-hint">Next: {nextFire(cron, now, hostNext)} · writes <code>cron: "{cron}"</code></div>
+        <div className="rtn-f-hint">Next: {nextFire(cron, now, hostNext, tz)} · writes <code>cron: "{cron}"</code></div>
       )}
     </>
   );

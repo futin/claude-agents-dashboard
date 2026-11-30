@@ -62,6 +62,7 @@ export default function RoutinesView() {
     now: new Date(),
     machine: data?.machine ?? 'mac',
     dir: data?.dir ?? '',
+    timeZone: data?.timeZone,
     owner,
     locked,
     busy: write.busy,

@@ -56,7 +56,7 @@ function Row({ row, ctl, folded, onFold, menu, setMenu }: {
   menu: 'menu' | 'pop' | null; setMenu(kind: 'menu' | 'pop' | null): void;
 }) {
   const job = row.job;
-  const { lastLine, nextLine, pill } = rowText(row, ctl.now);
+  const { lastLine, nextLine, pill } = rowText(row, ctl.now, ctl.timeZone);
   const line = withLate(lastLine, !row.running && row.last?.late === true);
   const [day, clock] = splitNext(nextLine);
   const dot = dotTone(pill, !pausedLook(job));

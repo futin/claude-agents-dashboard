@@ -18,6 +18,8 @@ export interface RoutineCtl {
   /** Under 640 px: the Run-now popover becomes a sheet and labels shorten. The row layouts swap in CSS, at 1024. */
   phone: boolean;
   pins: PinRow[];
+  /** The host's time zone (`RoutinesResponse.timeZone`): every routine time renders on its clock. Undefined reads local time. */
+  timeZone?: string;
   /** The host's routine permission default and ceiling, for the drawer's note on what a claude job runs under. */
   permission: PermissionDefaults;
   /** No `only` runs every repo; a list runs those pins. Never called with an empty list. */
