@@ -795,11 +795,18 @@ export async function run(): Promise<number> {
     assert.ok(file!.content.endsWith('echo done\n'));
   }));
 
-  tally(await test('readServableFile: prose beside a secret-ish word is served byte-identical (#628 mirror)', async () => {
-    const prose = '## Basic usage\n\nThe session: global first, then Session: project.\nauthor: Jane Doe\nPass the token: see below.\n' +
-      'const token = getToken();\nBearer of bad news.\n';
-    const p = put(makeHome(), '.claude/CLAUDE.md', prose);
-    assert.strictEqual((await mgmt.readServableFile(p, new Set([p])))!.content, prose);
+  tally(await test('readServableFile: a body with no secret-shaped text is served byte-identical (#628 mirror)', async () => {
+    const plain = '# Notes\n\nRun `pnpm test` first, then see https://example.com/docs/setup.\nPORT=3000 MODE="fast" node s.js\n';
+    const p = put(makeHome(), '.claude/CLAUDE.md', plain);
+    assert.strictEqual((await mgmt.readServableFile(p, new Set([p])))!.content, plain);
+  }));
+
+  tally(await test('readServableFile: a quoted secret spanning lines and short all-letter header values are redacted (#628)', async () => {
+    const key = '-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1r+ZXktdjEAAAA/ABG5vbmU\n-----END OPENSSH PRIVATE KEY-----';
+    const body = `export DEPLOY_KEY="${key}"\npassword: hunter\ncurl -H 'Authorization: Bearer abcdefghijkl' x\n`;
+    const p = put(makeHome(), '.claude/skills/s/scripts/deploy.sh', body);
+    assert.strictEqual((await mgmt.readServableFile(p, new Set([p])))!.content,
+      `export DEPLOY_KEY="[redacted]"\npassword: [redacted]\ncurl -H 'Authorization: Bearer [redacted]' x\n`);
   }));
 
   tally(await test('readServableFile: a credential split by the cap leaves no unscrubbed prefix (#628)', async () => {
@@ -1259,27 +1266,9 @@ export async function run(): Promise<number> {
     }
   }));
 
-  tally(await test('scrubSecretBody: credential-shaped values are redacted, line by line (#628)', () => {
-    const cases: [string, string][] = [
-      ['export DB_PASSWORD=p@ssw0rd!', 'export DB_PASSWORD=[redacted]'],
-      ['export API_TOKEN=abc123;', 'export API_TOKEN=[redacted]'],
-      ['password: p@ss!word1', 'password: [redacted]'],
-      ['X-Api-Key: dXNlcjpwYXNz', 'X-Api-Key: [redacted]'],
-      ["curl -H 'Authorization: Bearer abc.def.ghi' https://x", "curl -H 'Authorization: Bearer [redacted]' https://x"],
-      ['Basic dXNlcjpwYXNzd29yZA==', 'Basic [redacted]'],
-      ['secret: "hunter"', 'secret: "[redacted]"'],
-      ['psql postgresql://u:pw@db/x', 'psql postgresql://[redacted]@db/x']
-    ];
-    for (const [input, want] of cases) assert.strictEqual(mgmt.scrubSecretBody(input), want, input);
-    // A quote never pairs across lines: the second line's apostrophe is not the first line's closing quote.
-    const script = "read -p 'password=' pw\necho \"it's set\"\n";
-    assert.strictEqual(mgmt.scrubSecretBody(script), script);
-  }));
-
-  tally(await test('scrubSecretBody and scrubSecretText stay linear on one long word run (#628)', () => {
+  tally(await test('scrubSecretText stays linear on one long word run, now that it scrubs whole file bodies (#628)', () => {
     const run = 'a'.repeat(64 * 1024) + 'a1'.repeat(32 * 1024);
     const t0 = Date.now();
-    mgmt.scrubSecretBody(run);
     mgmt.scrubSecretText(run);
     const ms = Date.now() - t0;
     assert.ok(ms < 1000, `${ms} ms`);

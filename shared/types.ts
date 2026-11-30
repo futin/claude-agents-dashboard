@@ -2265,7 +2265,7 @@ export interface FileContent {
   path: string;
   /**
    * The file's text. A settings file is re-serialized with its `env` and `headers` values redacted; every other file is served with secret-shaped values
-   * scrubbed (`scrubSecretBody`, #628) and is otherwise as it is on disk. A truncated body ends at its last whitespace before the cap.
+   * scrubbed (`scrubSecretText`, #628) and is otherwise as it is on disk. A truncated body ends at its last whitespace before the cap.
    */
   content: string;
   /** Real byte size on disk. */

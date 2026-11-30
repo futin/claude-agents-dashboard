@@ -69,30 +69,15 @@ function isRawCredential(tok: string): boolean {
   return tok.length >= 32 && /[A-Za-z]/.test(tok) && /[0-9]/.test(tok);
 }
 
-/**
- * Whether an unquoted `Bearer`/`Basic` or header-form value in a file body reads as a credential rather than a word: `## Basic usage`, `session: global`
- * and `author: Jane` are prose. Credential-shaped is any non-letter (sentence punctuation at the end aside), a lower→upper case change, or ≥ 20 letters; a
- * path or an expansion (`$TOKEN`, `` `cmd` ``, `${…}`) names where a secret lives, not the secret.
- */
-function isCredentialShaped(v: string): boolean {
-  if (/^[$`({[<]/.test(v) || /^(?:~|\.{1,2})?\//.test(v)) return false;
-  const core = v.replace(/[.,;:!?]+$/, '');
-  return /[^A-Za-z]/.test(core) || /[a-z][A-Z]/.test(core) || core.length >= 20;
-}
-
-/** The non-URL rules: Bearer/Basic values, secret-named values, raw credentials. `body` keeps a prose-shaped Bearer/Basic or header-form value. */
-function scrubPlain(s: string, body = false): string {
+/** The non-URL rules: Bearer/Basic values, secret-named values, raw credentials. */
+function scrubPlain(s: string): string {
   return s
-    .replace(BEARER, (m, scheme: string, ws: string) => {
-      if (body && !isCredentialShaped(m.slice(scheme.length + ws.length))) return m;
-      return `${scheme}${ws}${REDACTED}`;
-    })
+    .replace(BEARER, (_m, scheme: string, ws: string) => `${scheme}${ws}${REDACTED}`)
     .replace(NAME_VALUE, (m, name: string, sep: string, value: string) => {
       if (!SECRET_NAME.test(name)) return m;
       const quote = value[0] === '"' || value[0] === "'" ? value[0] : '';
       const inner = quote ? value.slice(1, -1) : value;
       if (!inner || inner === REDACTED || (!quote && inner.startsWith(REDACTED))) return m;
-      if (body && !quote && sep !== '=' && !isCredentialShaped(inner)) return m;
       return `${name}${sep}${quote}${REDACTED}${quote}`;
     })
     .replace(TOKEN_RUN, tok => (isRawCredential(tok) ? REDACTED : tok));
@@ -105,18 +90,6 @@ function scrubPlain(s: string, body = false): string {
 export function scrubSecretText(s: string): string {
   // split with a capture group alternates plain text (even) and URLs (odd); a URL gets only the URL rules, so a query value is never redacted twice.
   return s.split(URL_IN_TEXT).map((part, i) => (i % 2 ? redactUrl(part) : scrubPlain(part))).join('');
-}
-
-/**
- * A served file body (script, skill, `CLAUDE.md`, memory) through the same rules as {@link scrubSecretText}, with two differences for prose: it runs line by
- * line, so a quote never pairs with an apostrophe lines later, and an unquoted `Bearer`/`Basic` or `name: value` is redacted only when credential-shaped.
- * `name=value` and quoted values are redacted as in a command. Display-only and heuristic, like {@link scrubSecretText} (#628).
- */
-export function scrubSecretBody(s: string): string {
-  return s
-    .split('\n')
-    .map(line => line.split(URL_IN_TEXT).map((part, i) => (i % 2 ? redactUrl(part) : scrubPlain(part, true))).join(''))
-    .join('\n');
 }
 
 /**
@@ -1115,7 +1088,7 @@ export async function servablePathsFor(
  * Serve one enumerated file. Null on any rejection (relative path, `..`
  * survivor, non-member, unreadable, a settings file, plugin manifest or plugin hooks.json that does not parse) — the
  * API layer distinguishes 403 vs 404 by re-checking membership itself. Every body is scrubbed: settings-shaped JSON through {@link redactSettings},
- * everything else through {@link scrubSecretBody} (#628).
+ * everything else through {@link scrubSecretText} (#628).
  */
 export async function readServableFile(p: string, allowed: Set<string>, cap = FILE_CONTENT_CAP): Promise<FileContent | null> {
   if (!path.isAbsolute(p) || path.normalize(p) !== p) return null;
@@ -1129,7 +1102,7 @@ export async function readServableFile(p: string, allowed: Set<string>, cap = FI
       return { path: p, content: text.subarray(0, cap).toString('utf8'), size: stat.size, truncated: text.length > cap };
     }
     if (stat.size <= cap) {
-      return { path: p, content: scrubSecretBody(await fsp.readFile(p, 'utf8')), size: stat.size, truncated: false };
+      return { path: p, content: scrubSecretText(await fsp.readFile(p, 'utf8')), size: stat.size, truncated: false };
     }
     const fh = await fsp.open(p, 'r');
     try {
@@ -1138,7 +1111,7 @@ export async function readServableFile(p: string, allowed: Set<string>, cap = FI
       const head = buf.subarray(0, bytesRead).toString('utf8');
       // Cut back to the last whitespace: a credential the cap split would otherwise survive as a prefix too short to read as one.
       const cut = head.search(/\s\S*$/);
-      return { path: p, content: scrubSecretBody(cut === -1 ? head : head.slice(0, cut + 1)), size: stat.size, truncated: true };
+      return { path: p, content: scrubSecretText(cut === -1 ? head : head.slice(0, cut + 1)), size: stat.size, truncated: true };
     } finally {
       await fh.close();
     }
