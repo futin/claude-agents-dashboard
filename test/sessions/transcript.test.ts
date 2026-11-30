@@ -100,6 +100,9 @@ export function run(): number {
 
   if (test('describeTool per tool type', () => {
     assert.strictEqual(tr.describeTool({ name: 'Task', input: { subagent_type: 'Explore', description: 'find' } }), 'Explore: find');
+    // Current Claude Code names the tool `Agent` and writes subagent_type last, so the default branch would print the bare description.
+    assert.strictEqual(tr.describeTool({ name: 'Agent', input: { description: 'find', prompt: 'a long prompt', subagent_type: 'Explore' } }), 'Explore: find');
+    assert.strictEqual(tr.describeTool({ name: 'Agent', input: { description: 'find', prompt: 'p' } }), 'find');
     assert.strictEqual(tr.describeTool({ name: 'Bash', input: { description: 'run', command: 'x' } }), 'run');
     assert.strictEqual(tr.describeTool({ name: 'Edit', input: { file_path: '/a.js' } }), '/a.js');
     assert.strictEqual(tr.describeTool({ name: 'Grep', input: { pattern: 'foo' } }), 'foo');

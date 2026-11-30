@@ -343,6 +343,7 @@ export function describeTool(block: any): string {
   const input = (block && block.input) || {};
   switch (block && block.name) {
     case 'Task':
+    case 'Agent': // Claude Code renamed the subagent tool from Task to Agent (#594)
       return [input.subagent_type, input.description].filter(Boolean).join(': ');
     case 'Bash':
       return String(input.description || input.command || '').slice(0, DETAIL_MAX);
