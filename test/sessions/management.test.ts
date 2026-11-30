@@ -787,6 +787,60 @@ export async function run(): Promise<number> {
     assert.strictEqual(r!.truncated, true);
   }));
 
+  tally(await test('readServableFile scrubs a secret-shaped value out of a skill-dir script (#628)', async () => {
+    const p = put(makeHome(), '.claude/skills/s/scripts/run.sh', '#!/bin/sh\nexport GITHUB_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123456789\necho done\n');
+    const file = await mgmt.readServableFile(p, new Set([p]));
+    assert.ok(file!.content.includes('GITHUB_TOKEN=[redacted]'), file!.content);
+    assert.ok(!file!.content.includes('ghp_abcdef'));
+    assert.ok(file!.content.endsWith('echo done\n'));
+  }));
+
+  tally(await test('readServableFile: a quoted secret the cap leaves open is cut, not served in clear (#628)', async () => {
+    const pass = 'a\n'.repeat(80) + 'DB_PASSWORD="correct horse battery staple"\nmore\n';
+    const p1 = put(makeHome(), '.claude/skills/s/env.sh', pass);
+    const r1 = await mgmt.readServableFile(p1, new Set([p1]), 190);
+    for (const gone of ['correct', 'horse']) assert.ok(!r1!.content.includes(gone), r1!.content.slice(-40));
+    assert.strictEqual(r1!.truncated, true);
+    const key = 'a\n'.repeat(40) + 'export DEPLOY_KEY="-----BEGIN OPENSSH PRIVATE KEY-----\n' +
+      'b3BlbnNzaC1r+ZXktdjEAAAA/ABG5vbmUAAAAEbm9uZQ+AAAAAAAAAB\nAAAAMwAAAAtzc2gtZW+QyNTUxOQAAACDx/2Lq7c\n-----END OPENSSH PRIVATE KEY-----"\n';
+    const p2 = put(makeHome(), '.claude/skills/s/deploy.sh', key);
+    const r2 = await mgmt.readServableFile(p2, new Set([p2]), 200);
+    assert.ok(!r2!.content.includes('b3BlbnNzaC1r'), r2!.content.slice(-80));
+    assert.ok(!r2!.content.includes('BEGIN OPENSSH'), r2!.content.slice(-80));
+  }));
+
+  tally(await test('readServableFile: an open quote beside a non-secret name survives the cap cut (#628 mirror)', async () => {
+    const text = 'a\n'.repeat(80) + 'echo MSG="hello world from a long line"\n';
+    const p = put(makeHome(), '.claude/skills/s/hello.sh', text);
+    const r = await mgmt.readServableFile(p, new Set([p]), 195);
+    assert.ok(r!.content.endsWith('echo MSG="hello world from a long '), JSON.stringify(r!.content.slice(-40)));
+  }));
+
+  tally(await test('readServableFile: a body with no secret-shaped text is served byte-identical (#628 mirror)', async () => {
+    const plain = '# Notes\n\nRun `pnpm test` first, then see https://example.com/docs/setup.\nPORT=3000 MODE="fast" node s.js\n';
+    const p = put(makeHome(), '.claude/CLAUDE.md', plain);
+    assert.strictEqual((await mgmt.readServableFile(p, new Set([p])))!.content, plain);
+  }));
+
+  tally(await test('readServableFile: a quoted secret spanning lines and short all-letter header values are redacted (#628)', async () => {
+    const key = '-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1r+ZXktdjEAAAA/ABG5vbmU\n-----END OPENSSH PRIVATE KEY-----';
+    const body = `export DEPLOY_KEY="${key}"\npassword: hunter\ncurl -H 'Authorization: Bearer abcdefghijkl' x\n`;
+    const p = put(makeHome(), '.claude/skills/s/scripts/deploy.sh', body);
+    assert.strictEqual((await mgmt.readServableFile(p, new Set([p])))!.content,
+      `export DEPLOY_KEY="[redacted]"\npassword: [redacted]\ncurl -H 'Authorization: Bearer [redacted]' x\n`);
+  }));
+
+  tally(await test('readServableFile: a credential split by the cap leaves no unscrubbed prefix (#628)', async () => {
+    const cred = 'abcd1234'.repeat(5);
+    const cap = 200;
+    const text = 'a\n'.repeat((cap - 10) / 2) + cred + '\nmore text\n';
+    const p = put(makeHome(), '.claude/skills/s/notes.md', text);
+    const r = await mgmt.readServableFile(p, new Set([p]), cap);
+    assert.ok(!r!.content.includes(cred.slice(0, 10)), r!.content.slice(-20));
+    assert.strictEqual(r!.truncated, true);
+    assert.strictEqual(r!.size, text.length);
+  }));
+
   /** One recent project at `proj` plus a fresh home: what the file endpoint would serve. */
   async function servableFor(proj: string, home = makeHome()): Promise<Set<string>> {
     const NOW = Date.parse('2026-07-12T12:00:00Z');
@@ -963,10 +1017,10 @@ export async function run(): Promise<number> {
     assert.strictEqual(served.type, 'command');
   }));
 
-  tally(await test('a hooks.json outside a hooks/ dir is served as plain text (mirror)', async () => {
+  tally(await test('a hooks.json outside a hooks/ dir is served as plain text, text-scrubbed, not re-serialised (mirror)', async () => {
     const raw = JSON.stringify({ note: `Bearer ${SECRET}` });
     const p = put(makeHome(), 'skills/s/hooks.json', raw);
-    assert.strictEqual((await mgmt.readServableFile(p, new Set([p])))!.content, raw);
+    assert.strictEqual((await mgmt.readServableFile(p, new Set([p])))!.content, '{"note":"Bearer [redacted]"}');
   }));
 
   tally(await test('settings: env or headers holding a non-object is replaced whole', async () => {
@@ -1231,6 +1285,20 @@ export async function run(): Promise<number> {
     for (const plain of ['echo hi', 'Bash(gh auth status)', 'Bash(git push:*)', '"$CLAUDE_PROJECT_DIR"/.claude/hooks/x.sh', 'x'.repeat(40)]) {
       assert.strictEqual(mgmt.scrubSecretText(plain), plain);
     }
+  }));
+
+  tally(await test('scrubSecretText stays linear on one long word run, now that it scrubs whole file bodies (#628)', () => {
+    const run = 'a'.repeat(64 * 1024) + 'a1'.repeat(32 * 1024);
+    const t0 = Date.now();
+    mgmt.scrubSecretText(run);
+    const ms = Date.now() - t0;
+    assert.ok(ms < 1000, `${ms} ms`);
+  }));
+
+  tally(await test('scrubSecretText: a URL or name=value that begins mid-run still matches (#628 mirror)', () => {
+    assert.strictEqual(mgmt.scrubSecretText('1https://h.com/?k=v'), '1https://h.com/?k=[redacted]');
+    assert.strictEqual(mgmt.scrubSecretText('see.https://u:p@h.com/'), 'see.https://[redacted]@h.com/');
+    assert.strictEqual(mgmt.scrubSecretText('x MY_TOKEN=abc'), 'x MY_TOKEN=[redacted]');
   }));
 
   tally(await test('redactUrl: plain URL unchanged; userinfo, credential path segment and every query value redacted; unparseable fails closed', () => {

@@ -50,11 +50,15 @@ const SECRET_NAME = /key|token|secret|password|passwd|pwd|auth|bearer|credential
 const BEARER = /\b(Bearer|Basic)(\s+)(?!\[redacted\])[^\s"')]+/gi;
 /**
  * `name=value`, or the header form `name: value` (whitespace required, so `Bash(gh auth:*)` is not read as one). The value is a quoted run (`NAME="v"`,
- * `NAME='v'`, quotes kept) or an unquoted one ending at whitespace, a quote or a paren; an unquoted `Bearer`/`Basic` is left to {@link BEARER}.
+ * `NAME='v'`, quotes kept) or an unquoted one ending at whitespace, a quote or a paren; an unquoted `Bearer`/`Basic` is left to {@link BEARER}. The
+ * lookbehind starts a name only at the head of its run, where the unanchored match began anyway: unanchored, one long word run cost O(n²) (#628).
  */
-const NAME_VALUE = /([A-Za-z0-9_-]+)(=|:\s+)("[^"]*"|'[^']*'|(?!(?:Bearer|Basic)\s)[^\s"')]+)/g;
-/** Any `scheme://…` — http(s), but also `postgresql://user:pw@…`, `redis://:pw@…`, `ws://…` connection strings. */
-const URL_IN_TEXT = /([A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s"'<>)]+)/;
+const NAME_VALUE = /(?<![A-Za-z0-9_-])([A-Za-z0-9_-]+)(=|:\s+)("[^"]*"|'[^']*'|(?!(?:Bearer|Basic)\s)[^\s"')]+)/g;
+/**
+ * Any `scheme://…` — http(s), but also `postgresql://user:pw@…`, `redis://:pw@…`, `ws://…` connection strings. Anchored at the first letter of a scheme-char
+ * run, the same place the unanchored match began (`1https://…` still matches from `h`), so a long run is scanned once, not once per position (#628).
+ */
+const URL_IN_TEXT = /(?=[A-Za-z])(?<![A-Za-z][0-9+.-]*)([A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s"'<>)]+)/;
 const TOKEN_RUN = /[A-Za-z0-9_.-]+/g;
 const KNOWN_PREFIXES = ['sk-', 'ghp_', 'gho_', 'github_pat_', 'xoxb-', 'xoxp-'];
 
@@ -86,6 +90,19 @@ function scrubPlain(s: string): string {
 export function scrubSecretText(s: string): string {
   // split with a capture group alternates plain text (even) and URLs (odd); a URL gets only the URL rules, so a query value is never redacted twice.
   return s.split(URL_IN_TEXT).map((part, i) => (i % 2 ? redactUrl(part) : scrubPlain(part))).join('');
+}
+
+/**
+ * A capped body cut back to before a secret-named quoted value the cap left open: with its closing quote gone, {@link NAME_VALUE} no longer reads it as a
+ * value, so `DB_PASSWORD="correct horse ` or a key's base64 lines would be served in clear (#628). A non-secret name's open quote is kept.
+ */
+function cutOpenSecretQuote(head: string): string {
+  const lastQuote = { '"': head.lastIndexOf('"'), "'": head.lastIndexOf("'") };
+  for (const m of head.matchAll(/(?<![A-Za-z0-9_-])([A-Za-z0-9_-]+)(=|:\s+)(["'])/g)) {
+    const quoteAt = m.index + m[0].length - 1;
+    if (SECRET_NAME.test(m[1]) && lastQuote[m[3] as '"' | "'"] === quoteAt) return head.slice(0, m.index);
+  }
+  return head;
 }
 
 /**
@@ -946,7 +963,7 @@ export function resolveProject(config: Partial<Config>, dirName: string, options
  * project scopes. Exact membership only — secrets under the same roots
  * (~/.claude/.credentials.json, history.jsonl, project .env) are never
  * members because no scanner emits them. Settings files and plugin manifests
- * are members, and {@link readServableFile} redacts them, and plugin hooks.json files, on the way out.
+ * are members, and {@link readServableFile} redacts them, and plugin hooks.json files, on the way out; it scrubs every other body (#628).
  */
 export async function collectServablePaths(config: Partial<Config>, options: ProjectsOptions = {}): Promise<Set<string>> {
   return servablePathsOf(listRecentProjects(config, options), options.homeDir);
@@ -1083,7 +1100,8 @@ export async function servablePathsFor(
 /**
  * Serve one enumerated file. Null on any rejection (relative path, `..`
  * survivor, non-member, unreadable, a settings file, plugin manifest or plugin hooks.json that does not parse) — the
- * API layer distinguishes 403 vs 404 by re-checking membership itself.
+ * API layer distinguishes 403 vs 404 by re-checking membership itself. Every body is scrubbed: settings-shaped JSON through {@link redactSettings},
+ * everything else through {@link scrubSecretText} (#628).
  */
 export async function readServableFile(p: string, allowed: Set<string>, cap = FILE_CONTENT_CAP): Promise<FileContent | null> {
   if (!path.isAbsolute(p) || path.normalize(p) !== p) return null;
@@ -1097,13 +1115,16 @@ export async function readServableFile(p: string, allowed: Set<string>, cap = FI
       return { path: p, content: text.subarray(0, cap).toString('utf8'), size: stat.size, truncated: text.length > cap };
     }
     if (stat.size <= cap) {
-      return { path: p, content: await fsp.readFile(p, 'utf8'), size: stat.size, truncated: false };
+      return { path: p, content: scrubSecretText(await fsp.readFile(p, 'utf8')), size: stat.size, truncated: false };
     }
     const fh = await fsp.open(p, 'r');
     try {
       const buf = Buffer.alloc(cap);
       const { bytesRead } = await fh.read(buf, 0, cap, 0);
-      return { path: p, content: buf.subarray(0, bytesRead).toString('utf8'), size: stat.size, truncated: true };
+      const head = buf.subarray(0, bytesRead).toString('utf8');
+      // Cut back to the last whitespace: a credential the cap split would otherwise survive as a prefix too short to read as one.
+      const cut = head.search(/\s\S*$/);
+      return { path: p, content: scrubSecretText(cutOpenSecretQuote(cut === -1 ? head : head.slice(0, cut + 1))), size: stat.size, truncated: true };
     } finally {
       await fh.close();
     }

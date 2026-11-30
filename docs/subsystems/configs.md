@@ -187,6 +187,14 @@ control (the type is a column now, not a collapsible header) and the
   (any `scheme://`, so a `postgresql://user:pw@…` connection string too), and raw
   credentials (≥ 32 chars with a letter and a digit, or a `sk-`/`ghp_`/`xoxb-`-style prefix). It is a heuristic: a secret with no secret-ish name, under 32 chars
   and outside a URL (`--k abc`) still passes through. Object keys are never altered.
+- **⚠️ Every other served body is text-scrubbed, to every peer (#628).** Hook scripts, skill-dir files, agents, commands, rules, `CLAUDE.md` and memory
+  files go through the same `scrubSecretText` as a hook command, over the whole body, so a quoted value that spans lines (`KEY="-----BEGIN …"`) is one
+  value. A body past the cap is cut back to its last whitespace before scrubbing, so a credential the cap splits cannot survive as a prefix too short to
+  read as one, and further back to before a secret-named quoted value the cap left open (`DB_PASSWORD="correct horse `), whose missing closing quote
+  would otherwise stop the scrubber reading it as a value. It is display-only — there is no write route back to these files — and errs toward redacting: prose beside a secret-ish word reads
+  `## Basic [redacted]` or `session: [redacted]`, and an apostrophe after `token='` can redact text up to the next one. The owner opens the file in an
+  editor for the real text; a narrower body rule would leak short secrets (`password: hunter`) to a tokenless peer. Its false negatives are
+  `scrubSecretText`'s, above. The scrubber's `NAME=value` and `scheme://` patterns start only at the head of a word run, so a 256 KB body scrubs in linear time.
 - **⚠️ The skill-dir walk feeds that set, so it enumerates only what it can see itself:**
   **symlinks and dotfiles/dot-dirs are skipped**. A symlink inside a skill dir pointing at
   `~/.claude/.credentials.json` or a project `.env` would otherwise turn into a servable
