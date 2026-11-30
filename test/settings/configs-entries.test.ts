@@ -110,6 +110,31 @@ export function run(): number {
     assert.notStrictEqual(a.key, b.key);
   })) p++; else f++;
 
+  if (test('hooks: a hook keeps its key when a hook that sorts earlier is added', () => {
+    const late = [
+      { event: 'Stop', matcher: null, command: 'a.sh', source: 'user' as const, declaredIn: '/s.json', scriptPath: null },
+      { event: 'Stop', matcher: null, command: 'b.sh', source: 'user' as const, declaredIn: '/s.json', scriptPath: null }
+    ];
+    const early = { event: 'PreToolUse', matcher: null, command: 'c.sh', source: 'user' as const, declaredIn: '/s.json', scriptPath: null };
+    const keysByCommand = (hooks: typeof late): Map<string, string> => new Map(
+      buildEntries(scope({ hooks })).find(x => x.title === 'Hooks')!.entries.map(e => [e.kind === 'hook' ? e.hook.command : '', e.key])
+    );
+    const before = keysByCommand(late);
+    const after = keysByCommand([...late, early]);
+    assert.strictEqual(after.get('a.sh'), before.get('a.sh'));
+    assert.strictEqual(after.get('b.sh'), before.get('b.sh'));
+  })) p++; else f++;
+
+  if (test('hooks: two identical hooks get distinct keys, and every hook key in a build is unique', () => {
+    const same = { event: 'Stop', matcher: 'x', command: 'a.sh', source: 'user' as const, declaredIn: '/s.json', scriptPath: null };
+    const entries = buildEntries(scope({
+      hooks: [same, { ...same }, { ...same, command: 'b.sh' }, { ...same, event: 'PreToolUse' }]
+    })).find(x => x.title === 'Hooks')!.entries;
+    const keys = entries.map(e => e.key);
+    assert.strictEqual(keys.length, 4);
+    assert.strictEqual(new Set(keys).size, 4);
+  })) p++; else f++;
+
   if (test('settings: only existing files become entries, fileKind json', () => {
     const g = buildEntries(scope({
       settings: [

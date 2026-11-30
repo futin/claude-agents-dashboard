@@ -102,16 +102,24 @@ function fromItems(items: ConfigItem[], subgrouped: boolean): Entry[] {
 
 function fromHooks(hooks: HookInfo[]): Entry[] {
   const sorted = [...hooks].sort((a, b) => (a.event < b.event ? -1 : a.event > b.event ? 1 : 0));
-  return sorted.map((h, i) => ({
-    kind: 'hook',
-    hook: h,
-    key: `hook:${i}:${h.declaredIn}:${h.event}`,
-    label: h.matcher ? `${h.event} · ${h.matcher}` : h.event,
-    sublabel: h.command,
-    badge: h.source,
-    filePath: h.scriptPath ?? h.declaredIn,
-    subgroup: h.event
-  }));
+  // Keyed on the hook's own identity, never its sorted position: an index would renumber every later hook when one that sorts earlier comes or goes, and
+  // the selected or expanded row would silently become another hook. Only exact duplicates take an occurrence suffix.
+  const seen = new Map<string, number>();
+  return sorted.map(h => {
+    const id = `hook:${h.declaredIn}:${h.event}:${h.matcher ?? ''}:${h.command}`;
+    const n = seen.get(id) ?? 0;
+    seen.set(id, n + 1);
+    return {
+      kind: 'hook',
+      hook: h,
+      key: n ? `${id}#${n}` : id,
+      label: h.matcher ? `${h.event} · ${h.matcher}` : h.event,
+      sublabel: h.command,
+      badge: h.source,
+      filePath: h.scriptPath ?? h.declaredIn,
+      subgroup: h.event
+    };
+  });
 }
 
 /**
