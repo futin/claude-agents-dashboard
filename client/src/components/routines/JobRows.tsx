@@ -246,7 +246,7 @@ export default function JobRows({ text, onText, errors, readOnly, ctl, onFile, h
     switch (id) {
       case 'schedule': {
         const v = schedView ?? (value as Schedule);
-        return <ScheduleControl value={v} now={ctl.now} hostNext={hostNext} disabled={disabled} onPick={p => apply(schedulePick(text, v, p))}
+        return <ScheduleControl value={v} now={ctl.now} hostNext={hostNext} tz={ctl.timeZone} disabled={disabled} onPick={p => apply(schedulePick(text, v, p))}
           onChange={s => apply(scheduleEdit(s))} />;
       }
       case 'repos': return <ReposControl v={value as Repos} ctl={ctl} disabled={disabled} put={v => put('repos', v)} />;

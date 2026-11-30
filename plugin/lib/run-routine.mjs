@@ -23,7 +23,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { lastBefore, parseCron } from './cron.mjs';
-import { isWrapperCommand, PERMISSION_MODES, parseJob, sameBoot } from './routine-file.mjs';
+import { clampPermission, isWrapperCommand, parseJob, sameBoot } from './routine-file.mjs';
 
 const NAME_RE = /^[a-z0-9-]+$/;
 const EXIT_USAGE = 64;
@@ -100,13 +100,6 @@ function isWrapperFor(pid, job) {
   // The timeout keeps a wedged `ps` from holding the lock step; it throws like any other failure, which reads as stale.
   try { cmd = execFileSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8', timeout: 2000 }); } catch { return false; }
   return isWrapperCommand(cmd, job);
-}
-
-// PERMISSION_MODES is the validator's own list (spawn.ts's minus bypassPermissions, which a routine never runs under whatever the file or the baked env
-// says), so a mode the validator admits is always one this ranks.
-function clampPermission(requested, ceiling) {
-  const idx = (v) => { const i = PERMISSION_MODES.indexOf(v); return i === -1 ? PERMISSION_MODES.indexOf('auto') : i; };
-  return PERMISSION_MODES[Math.min(idx(requested), idx(ceiling))];
 }
 
 const lines = (s) => String(s ?? '').split('\n').map((l) => l.trim()).filter((l) => l !== '');

@@ -13,14 +13,25 @@ export const RESERVED = new Set(['runs', 'validate', 'reconcile', 'reveal']);
 /** The launchd label every routine is installed under — a contract between the server's reconciler and the client's display. */
 export const LABEL_PREFIX = 'com.claude-dashboard.routine.';
 const KEY_RE = /^([A-Za-z0-9_-]+):(.*)$/;
-const KNOWN = new Set([
+/** Every key a routine file may carry, in the order the drawer's form inserts a new one: after the nearest key before it that the file has. */
+export const KEY_ORDER = [
     'cron', 'run', 'foreach', 'cwd', 'enabled', 'model', 'effort', 'permission-mode', 'allowed-tools', 'max-turns', 'timeout', 'when',
-]);
+];
+const KNOWN = new Set(KEY_ORDER);
 /** Keys whose value is a shell line: read raw (the rest of the line, trimmed) — a ` #` or a pair of quotes is shell syntax there, not YAML. */
 export const RAW_KEYS = new Set(['when']);
 const LIST_KEYS = new Set(['allowed-tools']);
 /** The modes a routine may run under, lowest to highest: the runner clamps a file's mode to its ceiling by this order. */
 export const PERMISSION_MODES = ['plan', 'acceptEdits', 'auto'];
+/**
+ * The mode a routine runs under: the lower rung of `requested` and `ceiling`, either one ranking as `auto` when it is not on the ladder, so a malformed
+ * value can only lower the result. `bypassPermissions` is not on the ladder, so a routine never runs under it whatever the file or the baked env says. The
+ * runner launches by this and the drawer's note predicts by it.
+ */
+export function clampPermission(requested, ceiling) {
+    const idx = (v) => { const i = PERMISSION_MODES.indexOf(v); return i === -1 ? PERMISSION_MODES.indexOf('auto') : i; };
+    return PERMISSION_MODES[Math.min(idx(requested), idx(ceiling))];
+}
 /** A job's timeout when its file names none, and the grammar of the `timeout` key. */
 /**
  * The wrapper's file names: `run-routine.mjs`, and `run-schedule.mjs` from before Schedules became Routines, because a run an older install started is

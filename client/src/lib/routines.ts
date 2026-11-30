@@ -2,12 +2,13 @@
  * routines.ts — the Routines section's view logic, apart from React so `test/routines/routines-view.test.ts` can drive it: what a ledger row says, how
  * the Runs list groups by day, how the stats band formats, and the Repos helper's two directions over a job file's `foreach:` / `cwd:` lines.
  *
- * Everything takes `now` and formats in local time with fixed English names, so the output is the same in every TZ and locale a test runs under (the
- * dashboard shows the clock of the machine the job runs on, which is the browser's in the single-machine case this page is built for).
+ * Everything takes `now` and formats with fixed English names, so the output is the same in every locale a test runs under. A time is shown on the clock
+ * of the machine the job runs on, because cron text is that clock: in the host's zone when the server names one (`RoutinesResponse.timeZone`, passed as
+ * `tz`), else in local time — the browser's, which is the host's in the single-machine case.
  */
 import { isManualCron, nextAfter, parseCron } from '../../../shared/cron';
 import { frontmatterFence, frontmatterKeyIndex, scalarEnd, writeFrontmatterLine, type FrontmatterFence } from '../../../shared/frontmatter';
-import { LABEL_PREFIX, NAME_RE, PERMISSION_MODES, RESERVED, inlineList, unquote } from '../../../shared/routine-file';
+import { LABEL_PREFIX, NAME_RE, PERMISSION_MODES, RESERVED, clampPermission, inlineList, unquote, type RoutineMode } from '../../../shared/routine-file';
 import type {
   PermissionMode, ReconcileChange, RoutineJob, RoutineJobRow, RoutineRun, RoutineRunConflict, RoutineRunsQuery, RoutineStats, RoutineStep, RoutineWriteError,
   RoutinesResponse,
@@ -53,14 +54,53 @@ export function focusRunNote(focusRun: string | null, runs: readonly Pick<Routin
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-/** Whole local calendar days from `a` to `b` (positive when `b` is later). DST-proof: compares the date parts, not 24h spans. */
-function dayDiff(a: Date, b: Date): number {
-  return Math.round((Date.UTC(b.getFullYear(), b.getMonth(), b.getDate()) - Date.UTC(a.getFullYear(), a.getMonth(), a.getDate())) / 86_400_000);
+/** A moment's wall-clock reading; `month` is 0-based and `weekday` 0 is Sunday, as `Date`'s getters give them. */
+interface Wall { year: number; month: number; day: number; weekday: number; hours: number; minutes: number }
+
+const zoneFormats = new Map<string, Intl.DateTimeFormat | null>();
+
+/** The formatter for `tz`, built once; null for a zone `Intl` rejects. */
+function zoneFormat(tz: string): Intl.DateTimeFormat | null {
+  let f = zoneFormats.get(tz);
+  if (f === undefined) {
+    try {
+      f = new Intl.DateTimeFormat('en-US', {
+        timeZone: tz, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', weekday: 'short', hour: 'numeric', minute: 'numeric'
+      });
+    } catch { f = null; }
+    zoneFormats.set(tz, f);
+  }
+  return f;
+}
+
+/** `d` on the clock of `tz`; with no zone, or one `Intl` rejects, on the local clock. */
+function wall(d: Date, tz?: string): Wall {
+  const f = tz ? zoneFormat(tz) : null;
+  if (!f) return { year: d.getFullYear(), month: d.getMonth(), day: d.getDate(), weekday: d.getDay(), hours: d.getHours(), minutes: d.getMinutes() };
+  const part: Record<string, string> = {};
+  for (const p of f.formatToParts(d)) part[p.type] = p.value;
+  return {
+    year: Number(part.year), month: Number(part.month) - 1, day: Number(part.day), weekday: WEEKDAYS.indexOf(part.weekday),
+    hours: Number(part.hour), minutes: Number(part.minute)
+  };
+}
+
+/** Whole calendar days on `tz`'s clock from `a` to `b` (positive when `b` is later). DST-proof: compares the date parts, not 24h spans. */
+function dayDiff(a: Date, b: Date, tz?: string): number {
+  const wa = wall(a, tz), wb = wall(b, tz);
+  return Math.round((Date.UTC(wb.year, wb.month, wb.day) - Date.UTC(wa.year, wa.month, wa.day)) / 86_400_000);
 }
 
 /** `6:00`, `22:00` — the 24h clock with no padded hour, as the mock's rows write it. */
-function clock(d: Date): string {
-  return `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`;
+function clock(d: Date, tz?: string): string {
+  const w = wall(d, tz);
+  return `${w.hours}:${String(w.minutes).padStart(2, '0')}`;
+}
+
+/** `06:00`, `22:00` — the padded 24h clock. */
+function clock2(d: Date, tz?: string): string {
+  const w = wall(d, tz);
+  return `${String(w.hours).padStart(2, '0')}:${String(w.minutes).padStart(2, '0')}`;
 }
 
 /** `38s`, `6m`, `1h 5m`: a ledger line's duration, coarser than the fold's. */
@@ -73,32 +113,34 @@ function spanText(ms: number): string {
 }
 
 /** When a finished run started, against `now`: `6:00 today`, `yesterday 22:00`, `12d ago`, then `Oct 1` once it is a fortnight old. */
-function whenText(at: Date, now: Date): string {
-  const back = dayDiff(at, now);
-  if (back <= 0) return `${clock(at)} today`;
-  if (back === 1) return `yesterday ${clock(at)}`;
+function whenText(at: Date, now: Date, tz?: string): string {
+  const back = dayDiff(at, now, tz);
+  if (back <= 0) return `${clock(at, tz)} today`;
+  if (back === 1) return `yesterday ${clock(at, tz)}`;
   if (back < 14) return `${back}d ago`;
-  return `${MONTHS[at.getMonth()]} ${at.getDate()}`;
+  const w = wall(at, tz);
+  return `${MONTHS[w.month]} ${w.day}`;
 }
 
 /** When the next fire is: `today 22:00`, `tomorrow 07:00`, `Nov 1 09:30` (a stack of two short lines in the mock, one ellipsizable line here). */
-export function nextText(at: Date, now: Date): string {
-  const ahead = dayDiff(now, at);
-  const time = `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`;
+export function nextText(at: Date, now: Date, tz?: string): string {
+  const ahead = dayDiff(now, at, tz);
+  const time = clock2(at, tz);
   if (ahead <= 0) return `today ${time}`;
   if (ahead === 1) return `tomorrow ${time}`;
-  return `${MONTHS[at.getMonth()]} ${at.getDate()} ${time}`;
+  const w = wall(at, tz);
+  return `${MONTHS[w.month]} ${w.day} ${time}`;
 }
 
 /**
  * The schedule form's next fire. The job fires by the host's clock, so the host's `nextAt` for this text wins; the local reading, in the browser's zone, only
  * fills in until that answer arrives (or from an older server that sends none) — that is, only while `hostNext` is `undefined`.
  */
-export function nextFire(cron: string, now: Date, hostNext: string | null | undefined): string {
-  if (hostNext !== undefined) return hostNext === null ? '—' : nextText(new Date(hostNext), now);
+export function nextFire(cron: string, now: Date, hostNext: string | null | undefined, tz?: string): string {
+  if (hostNext !== undefined) return hostNext === null ? '—' : nextText(new Date(hostNext), now, tz);
   const p = parseCron(cron);
   const at = p.ok ? nextAfter(p.cron, now) : null;
-  return at ? nextText(at, now) : '—';
+  return at ? nextText(at, now, tz) : '—';
 }
 
 function runCost(run: RoutineRun): number | null {
@@ -129,10 +171,10 @@ function runningPill(run: RoutineRun): Pill {
  * column. A paused one reads `paused` there; a file that does not parse reads
  * `invalid` so the row still draws. A `manual` job never reads `paused`: it has no clock to pause.
  */
-export function rowText(job: RoutineJobRow, now: Date): { lastLine: string; nextLine: string; pill: Pill } {
+export function rowText(job: RoutineJobRow, now: Date, tz?: string): { lastLine: string; nextLine: string; pill: Pill } {
   const parsed = job.job;
   if (parsed === null) return { lastLine: '', nextLine: '—', pill: { text: 'invalid', tone: 'red' } };
-  const nextLine = isManualCron(parsed.cron) ? 'manual' : !parsed.enabled ? 'paused' : job.nextAt !== null && Number.isFinite(Date.parse(job.nextAt)) ? nextText(new Date(job.nextAt), now) : '—';
+  const nextLine = isManualCron(parsed.cron) ? 'manual' : !parsed.enabled ? 'paused' : job.nextAt !== null && Number.isFinite(Date.parse(job.nextAt)) ? nextText(new Date(job.nextAt), now, tz) : '—';
 
   if (job.running) {
     const run = job.running;
@@ -141,7 +183,7 @@ export function rowText(job: RoutineJobRow, now: Date): { lastLine: string; next
     // The mock words a routine run's elapsed time "3m so far" and a manual one's plain "20s".
     const lastLine = run.trigger === 'manual'
       ? ['by hand', so].filter(Boolean).join(' · ')
-      : [Number.isFinite(startedMs) ? clock(new Date(startedMs)) : '', so ? `${so} so far` : ''].filter(Boolean).join(' · ');
+      : [Number.isFinite(startedMs) ? clock(new Date(startedMs), tz) : '', so ? `${so} so far` : ''].filter(Boolean).join(' · ');
     return { lastLine, nextLine, pill: runningPill(run) };
   }
   const last = job.last;
@@ -150,33 +192,35 @@ export function rowText(job: RoutineJobRow, now: Date): { lastLine: string; next
   const at = Date.parse(last.startedAt);
   const cost = runCost(last);
   const lastLine = [
-    Number.isFinite(at) ? whenText(new Date(at), now) : '',
+    Number.isFinite(at) ? whenText(new Date(at), now, tz) : '',
     last.ms !== null ? spanText(last.ms) : '',
     cost !== null ? `$${cost.toFixed(2)}` : ''
   ].filter(Boolean).join(' · ');
   return { lastLine, nextLine, pill: finishedPill(last) };
 }
 
-function dayKey(d: Date): string {
-  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+function dayKey(d: Date, tz?: string): string {
+  const w = wall(d, tz);
+  return `${w.year}-${w.month}-${w.day}`;
 }
 
 /**
  * The Runs list's day groups, in the order the runs arrive (the server sends newest first): `Today · Sun 19`, `Yesterday · Sat 18`, then `Wed 15` for
  * anything older. A run with no readable start time lands in a `—` group rather than vanishing.
  */
-export function groupRunsByDay(runs: RoutineRun[], now: Date): Array<{ label: string; runs: RoutineRun[] }> {
+export function groupRunsByDay(runs: RoutineRun[], now: Date, tz?: string): Array<{ label: string; runs: RoutineRun[] }> {
   const groups = new Map<string, { label: string; runs: RoutineRun[] }>();
   for (const run of runs) {
     const t = Date.parse(run.startedAt);
     const d = Number.isFinite(t) ? new Date(t) : null;
-    const key = d ? dayKey(d) : '—';
+    const key = d ? dayKey(d, tz) : '—';
     let group = groups.get(key);
     if (!group) {
       let label = '—';
       if (d) {
-        const short = `${WEEKDAYS[d.getDay()]} ${d.getDate()}`;
-        const back = dayDiff(d, now);
+        const w = wall(d, tz);
+        const short = `${WEEKDAYS[w.weekday]} ${w.day}`;
+        const back = dayDiff(d, now, tz);
         label = back === 0 ? `Today · ${short}` : back === 1 ? `Yesterday · ${short}` : short;
       }
       group = { label, runs: [] };
@@ -309,9 +353,6 @@ export function nameProblem(name: string, existing: readonly string[]): string |
   return null;
 }
 
-/** A routine's permission rung, lowest first: the runner's own ladder. */
-export type RoutineMode = typeof PERMISSION_MODES[number];
-
 /** What the runner falls back to and clamps by, baked from config: `SYNC_PERMISSION_MODE` and `SPAWN_MAX_PERMISSION`, read off `/api/health`. */
 export interface PermissionDefaults { mode: PermissionMode; ceiling: PermissionMode }
 
@@ -323,12 +364,6 @@ function fenceValue(fence: FrontmatterFence, key: string): string | null {
   return unquote(rest.slice(0, scalarEnd(rest)));
 }
 
-/** The runner's `clampPermission`: the lower of the two rungs, an unknown value ranking as `auto`. */
-function clampMode(requested: string, ceiling: string): RoutineMode {
-  const idx = (v: string): number => { const i = PERMISSION_MODES.indexOf(v as RoutineMode); return i === -1 ? PERMISSION_MODES.indexOf('auto') : i; };
-  return PERMISSION_MODES[Math.min(idx(requested), idx(ceiling))];
-}
-
 /**
  * The mode a claude job's file runs under, as `run-routine.mjs` picks it: the file's own `permission-mode`, else the host default, clamped to the ceiling.
  * Read off the frontmatter through the shared fence, so it follows the text mid-edit and a BOM reads as the parser reads it. Null for a shell job (it runs
@@ -338,7 +373,7 @@ export function routinePermission(text: string, defaults: PermissionDefaults): R
   const fence = frontmatterFence(text);
   if (!fence || fence.close === -1 || fenceValue(fence, 'run') !== 'claude') return null;
   const own = fenceValue(fence, 'permission-mode');
-  return clampMode(PERMISSION_MODES.find(m => m === own) ?? defaults.mode, defaults.ceiling);
+  return clampPermission(PERMISSION_MODES.find(m => m === own) ?? defaults.mode, defaults.ceiling);
 }
 
 const REFUSED = 'bypassPermissions is refused here.';
@@ -454,15 +489,16 @@ export function isFanOut(run: RoutineRun): boolean {
 }
 
 /** The fold's kicker over one run: `Yesterday 22:00 · by schedule · late · 12 repos · 11m 4s · $0.84`, or `Now · by hand · 1 repo · 20s so far`. */
-export function runKicker(run: RoutineRun, now: Date): string {
+export function runKicker(run: RoutineRun, now: Date, tz?: string): string {
   const t = Date.parse(run.startedAt);
   let when = '—';
   if (run.state === 'running') when = 'Now';
   else if (Number.isFinite(t)) {
     const d = new Date(t);
-    const back = dayDiff(d, now);
-    const day = back <= 0 ? 'Today' : back === 1 ? 'Yesterday' : `${MONTHS[d.getMonth()]} ${d.getDate()}`;
-    when = `${day} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    const back = dayDiff(d, now, tz);
+    const w = wall(d, tz);
+    const day = back <= 0 ? 'Today' : back === 1 ? 'Yesterday' : `${MONTHS[w.month]} ${w.day}`;
+    when = `${day} ${clock2(d, tz)}`;
   }
   const cost = runCost(run);
   const took = run.state === 'running'
@@ -513,11 +549,10 @@ export function splitSteps(steps: RoutineStep[], keepOk: number): { shown: Routi
 }
 
 /** The Runs page's When cell: `22:00`, `22:00 · late`. */
-export function runClock(run: RoutineRun): string {
+export function runClock(run: RoutineRun, tz?: string): string {
   const t = Date.parse(run.startedAt);
   if (!Number.isFinite(t)) return '—';
-  const d = new Date(t);
-  return withLate(`${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`, run.late);
+  return withLate(clock2(new Date(t), tz), run.late);
 }
 
 /** The launchd label a job is installed under (spec §Reconcile), what the menu's Copy puts on the clipboard. */

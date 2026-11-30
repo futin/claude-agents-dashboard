@@ -5,7 +5,7 @@
  */
 import { describeCron, isManualCron, parseCron } from '../../../shared/cron';
 import { frontmatterFence, frontmatterKeyIndex, scalarEnd, writeFrontmatterLine, type FrontmatterFence } from '../../../shared/frontmatter';
-import { DEFAULT_TIMEOUT_MS, PERMISSION_MODES, TIMEOUT_RE, unquote, type JobError } from '../../../shared/routine-file';
+import { DEFAULT_TIMEOUT_MS, KEY_ORDER, PERMISSION_MODES, TIMEOUT_RE, unquote, type JobError } from '../../../shared/routine-file';
 import { readForeach, setRepos, type ForeachMode } from './routines';
 
 export type FormKind = 'shell' | 'claude' | null;
@@ -67,9 +67,6 @@ export type Permission = string | null;
 /** `when` is the claude-only gate line, raw (see {@link rawScalar}). */
 export type Limits = { maxTurns: string | null; timeout: string | null; when: string | null };
 export type Tools = string[];
-
-/** Where an inserted key lands: after the nearest key before it in this order that the file has. The parser's own key order. */
-const KEY_ORDER = ['cron', 'run', 'foreach', 'cwd', 'enabled', 'model', 'effort', 'permission-mode', 'allowed-tools', 'max-turns', 'timeout', 'when'];
 
 const strip = (l: string): string => l.replace(/\r$/, '');
 // The parser's own notion of a block line under a key, so "unreadable" means exactly what the validator would refuse as a nested value.

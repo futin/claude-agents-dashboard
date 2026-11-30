@@ -222,6 +222,15 @@ export async function run(): Promise<number> {
     });
   }));
 
+  // #631: cron text is the host's clock, so the client renders every routine time in this zone.
+  tally(await testAsync('GET /api/routines names the host time zone', async () => {
+    await withRoutines('', true, async c => {
+      const body = (await send(c.h, 'GET', '/api/routines')).json as unknown as RoutinesResponse;
+      assert.ok(body.timeZone, 'a non-empty zone');
+      assert.strictEqual(body.timeZone, Intl.DateTimeFormat().resolvedOptions().timeZone);
+    });
+  }));
+
   tally(await testAsync('GET /api/routines on a non-owner: owner { ownedBy: "" }, reconcile not-owner, installed false', async () => {
     await withRoutines('', false, async c => {
       writeJob(c, 'x', job());

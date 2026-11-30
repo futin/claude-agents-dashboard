@@ -58,7 +58,7 @@ function FoldRun({ run, row, ctl, first }: { run: RoutineRun; row: RoutineJobRow
   const err = runErrLine(run);
   return (
     <>
-      <div className={`rtn-kick${first ? '' : ' rtn-gap'}`}>{runKicker(run, ctl.now)}</div>
+      <div className={`rtn-kick${first ? '' : ' rtn-gap'}`}>{runKicker(run, ctl.now, ctl.timeZone)}</div>
       {err && <div className="rtn-err">{err}</div>}
       {shown.map(step => <StepLine key={step.index} step={step} run={run} row={row} ctl={ctl} />)}
       {hiddenOk > 0 && <div className="rtn-run"><span className="rtn-muted rtn-wide">{hiddenOk} more ok</span></div>}
