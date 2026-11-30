@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useAnswerToken } from './useAnswerToken';
 import { postWrite } from '../lib/postWrite';
-import { addSavingKeys, removeSavingKeys, settingsSaveOutcome } from '../lib/serverSettingsSave';
+import { acceptSnapshot, addSavingKeys, removeSavingKeys, settingsSaveOutcome } from '../lib/serverSettingsSave';
 import type { NotifyPatch, ServerSettings, ServerSettingsPatch } from '../../../shared/types';
 
 /** What a caller can ask about: any key a save can carry, the notify policy included. */
@@ -49,6 +49,9 @@ export function useServerSettings(): ServerSettingsControl {
   const [readOnly, setReadOnly] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [token] = useAnswerToken();
+  /** Send order of the saves (`issued`) and of the snapshot on screen (`applied`), so an older answer arriving last cannot overwrite a newer one. */
+  const issued = useRef(0);
+  const applied = useRef(0);
 
   useEffect(() => {
     let live = true;
@@ -67,6 +70,7 @@ export function useServerSettings(): ServerSettingsControl {
   const save = useCallback(async (patch: ServerSettingsPatch) => {
     // The patch names what is being saved, so the rows don't have to be told.
     const keys = Object.keys(patch);
+    const seq = ++issued.current;
     setSavingKeys(prev => addSavingKeys(prev, keys));
     try {
       const result = await postWrite('/api/settings', { token, body: patch });
@@ -77,7 +81,10 @@ export function useServerSettings(): ServerSettingsControl {
         setReadOnly(outcome.flags.readOnly);
         setNeedsToken(outcome.flags.needsToken);
       }
-      if (outcome.state) setState(outcome.state);
+      if (outcome.state && acceptSnapshot(applied.current, seq)) {
+        applied.current = seq;
+        setState(outcome.state);
+      }
     } finally {
       setSavingKeys(prev => removeSavingKeys(prev, keys));
     }
