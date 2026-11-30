@@ -794,6 +794,14 @@ export function run(): number {
     assert.strictEqual(nextFire('0 7 * * *', TZ_NOW, TZ_AT.toISOString(), 'Asia/Tokyo'), 'tomorrow 07:00');
   })) p++; else f++;
 
+  if (test('nextFire before the host answers: the local cron reading runs on the host clock too, so it never mixes two zones', () => {
+    // TZ_NOW is 21:00 in Tokyo and 12:00 in UTC: 12:30 is tomorrow on one clock and today on the other.
+    assert.strictEqual(nextFire('30 12 * * *', TZ_NOW, undefined, 'Asia/Tokyo'), 'tomorrow 12:30');
+    assert.strictEqual(nextFire('30 12 * * *', TZ_NOW, undefined, 'UTC'), 'today 12:30');
+    assert.strictEqual(nextFire('0 7 * * *', TZ_NOW, undefined, 'Asia/Tokyo'), 'tomorrow 07:00');
+    assert.strictEqual(nextFire('0 7 * * *', TZ_NOW, undefined, 'Not/AZone'), nextFire('0 7 * * *', TZ_NOW, undefined));
+  })) p++; else f++;
+
   if (test('groupRunsByDay in a named zone: 14:00Z and 16:00Z are two Tokyo days, one UTC day', () => {
     const runs = [mkRun({ id: 'b', startedAt: '2026-11-30T16:00:00Z' }), mkRun({ id: 'a', startedAt: '2026-11-30T14:00:00Z' })];
     const now = new Date('2026-11-30T16:30:00Z');

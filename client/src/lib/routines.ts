@@ -133,14 +133,18 @@ export function nextText(at: Date, now: Date, tz?: string): string {
 }
 
 /**
- * The schedule form's next fire. The job fires by the host's clock, so the host's `nextAt` for this text wins; the local reading, in the browser's zone, only
- * fills in until that answer arrives (or from an older server that sends none) — that is, only while `hostNext` is `undefined`.
+ * The schedule form's next fire. The job fires by the host's clock, so the host's `nextAt` for this text wins; a reading made here only fills in until that
+ * answer arrives (or from an older server that sends none) — that is, only while `hostNext` is `undefined`. That reading evaluates the cron on `tz`'s wall
+ * clock (a local `Date` holding the host's wall time, since `nextAfter` reads local getters) and prints it unconverted, so it never mixes two zones.
  */
 export function nextFire(cron: string, now: Date, hostNext: string | null | undefined, tz?: string): string {
   if (hostNext !== undefined) return hostNext === null ? '—' : nextText(new Date(hostNext), now, tz);
   const p = parseCron(cron);
-  const at = p.ok ? nextAfter(p.cron, now) : null;
-  return at ? nextText(at, now, tz) : '—';
+  if (!p.ok) return '—';
+  const w = wall(now, tz);
+  const hostNow = new Date(w.year, w.month, w.day, w.hours, w.minutes, now.getSeconds(), now.getMilliseconds());
+  const at = nextAfter(p.cron, hostNow);
+  return at ? nextText(at, hostNow) : '—';
 }
 
 function runCost(run: RoutineRun): number | null {
