@@ -787,6 +787,32 @@ export async function run(): Promise<number> {
     assert.strictEqual(r!.truncated, true);
   }));
 
+  tally(await test('readServableFile scrubs a secret-shaped value out of a skill-dir script (#628)', async () => {
+    const p = put(makeHome(), '.claude/skills/s/scripts/run.sh', '#!/bin/sh\nexport GITHUB_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123456789\necho done\n');
+    const file = await mgmt.readServableFile(p, new Set([p]));
+    assert.ok(file!.content.includes('GITHUB_TOKEN=[redacted]'), file!.content);
+    assert.ok(!file!.content.includes('ghp_abcdef'));
+    assert.ok(file!.content.endsWith('echo done\n'));
+  }));
+
+  tally(await test('readServableFile: prose beside a secret-ish word is served byte-identical (#628 mirror)', async () => {
+    const prose = '## Basic usage\n\nThe session: global first, then Session: project.\nauthor: Jane Doe\nPass the token: see below.\n' +
+      'const token = getToken();\nBearer of bad news.\n';
+    const p = put(makeHome(), '.claude/CLAUDE.md', prose);
+    assert.strictEqual((await mgmt.readServableFile(p, new Set([p])))!.content, prose);
+  }));
+
+  tally(await test('readServableFile: a credential split by the cap leaves no unscrubbed prefix (#628)', async () => {
+    const cred = 'abcd1234'.repeat(5);
+    const cap = 200;
+    const text = 'a\n'.repeat((cap - 10) / 2) + cred + '\nmore text\n';
+    const p = put(makeHome(), '.claude/skills/s/notes.md', text);
+    const r = await mgmt.readServableFile(p, new Set([p]), cap);
+    assert.ok(!r!.content.includes(cred.slice(0, 10)), r!.content.slice(-20));
+    assert.strictEqual(r!.truncated, true);
+    assert.strictEqual(r!.size, text.length);
+  }));
+
   /** One recent project at `proj` plus a fresh home: what the file endpoint would serve. */
   async function servableFor(proj: string, home = makeHome()): Promise<Set<string>> {
     const NOW = Date.parse('2026-07-12T12:00:00Z');
@@ -963,10 +989,10 @@ export async function run(): Promise<number> {
     assert.strictEqual(served.type, 'command');
   }));
 
-  tally(await test('a hooks.json outside a hooks/ dir is served as plain text (mirror)', async () => {
+  tally(await test('a hooks.json outside a hooks/ dir is served as plain text, text-scrubbed, not re-serialised (mirror)', async () => {
     const raw = JSON.stringify({ note: `Bearer ${SECRET}` });
     const p = put(makeHome(), 'skills/s/hooks.json', raw);
-    assert.strictEqual((await mgmt.readServableFile(p, new Set([p])))!.content, raw);
+    assert.strictEqual((await mgmt.readServableFile(p, new Set([p])))!.content, '{"note":"Bearer [redacted]"}');
   }));
 
   tally(await test('settings: env or headers holding a non-object is replaced whole', async () => {
@@ -1231,6 +1257,38 @@ export async function run(): Promise<number> {
     for (const plain of ['echo hi', 'Bash(gh auth status)', 'Bash(git push:*)', '"$CLAUDE_PROJECT_DIR"/.claude/hooks/x.sh', 'x'.repeat(40)]) {
       assert.strictEqual(mgmt.scrubSecretText(plain), plain);
     }
+  }));
+
+  tally(await test('scrubSecretBody: credential-shaped values are redacted, line by line (#628)', () => {
+    const cases: [string, string][] = [
+      ['export DB_PASSWORD=p@ssw0rd!', 'export DB_PASSWORD=[redacted]'],
+      ['export API_TOKEN=abc123;', 'export API_TOKEN=[redacted]'],
+      ['password: p@ss!word1', 'password: [redacted]'],
+      ['X-Api-Key: dXNlcjpwYXNz', 'X-Api-Key: [redacted]'],
+      ["curl -H 'Authorization: Bearer abc.def.ghi' https://x", "curl -H 'Authorization: Bearer [redacted]' https://x"],
+      ['Basic dXNlcjpwYXNzd29yZA==', 'Basic [redacted]'],
+      ['secret: "hunter"', 'secret: "[redacted]"'],
+      ['psql postgresql://u:pw@db/x', 'psql postgresql://[redacted]@db/x']
+    ];
+    for (const [input, want] of cases) assert.strictEqual(mgmt.scrubSecretBody(input), want, input);
+    // A quote never pairs across lines: the second line's apostrophe is not the first line's closing quote.
+    const script = "read -p 'password=' pw\necho \"it's set\"\n";
+    assert.strictEqual(mgmt.scrubSecretBody(script), script);
+  }));
+
+  tally(await test('scrubSecretBody and scrubSecretText stay linear on one long word run (#628)', () => {
+    const run = 'a'.repeat(64 * 1024) + 'a1'.repeat(32 * 1024);
+    const t0 = Date.now();
+    mgmt.scrubSecretBody(run);
+    mgmt.scrubSecretText(run);
+    const ms = Date.now() - t0;
+    assert.ok(ms < 1000, `${ms} ms`);
+  }));
+
+  tally(await test('scrubSecretText: a URL or name=value that begins mid-run still matches (#628 mirror)', () => {
+    assert.strictEqual(mgmt.scrubSecretText('1https://h.com/?k=v'), '1https://h.com/?k=[redacted]');
+    assert.strictEqual(mgmt.scrubSecretText('see.https://u:p@h.com/'), 'see.https://[redacted]@h.com/');
+    assert.strictEqual(mgmt.scrubSecretText('x MY_TOKEN=abc'), 'x MY_TOKEN=[redacted]');
   }));
 
   tally(await test('redactUrl: plain URL unchanged; userinfo, credential path segment and every query value redacted; unparseable fails closed', () => {

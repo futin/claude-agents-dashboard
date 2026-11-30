@@ -141,6 +141,23 @@ export async function run(): Promise<number> {
     });
   }));
 
+  check(await testAsync('GET /api/configs/file scrubs a hook script for a tokenless peer and keeps the name readable (#628)', async () => {
+    await withServer(ENV, async h => {
+      h.plant(ID);
+      const script = path.join(h.home, '.claude', 'hooks', 'notify.sh');
+      fs.mkdirSync(path.dirname(script), { recursive: true });
+      fs.writeFileSync(script, "#!/bin/sh\nTOKEN=SEKRIT_value_1234\ncurl -H 'Authorization: Bearer abc.def.ghi' https://x\n");
+      fs.writeFileSync(path.join(h.home, '.claude', 'settings.json'),
+        JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: script }] }] } }));
+      // GETs carry no token gate: this plain request is the tokenless LAN/tailnet peer.
+      const reply = await h.req(`/api/configs/file?path=${encodeURIComponent(script)}`);
+      assert.equal(reply.status, 200);
+      assert.ok(!reply.raw.includes('SEKRIT_value_1234'), reply.raw);
+      assert.ok(!reply.raw.includes('abc.def.ghi'), reply.raw);
+      assert.ok(reply.raw.includes('TOKEN='), reply.raw);
+    });
+  }));
+
   check(await testAsync('GET /api/configs/file is 403 for a real file outside the servable set', async () => {
     await withServer(ENV, async h => {
       h.plant(ID);
