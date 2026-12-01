@@ -174,6 +174,18 @@ export function gitSyncVerbs(repo: RepoGitStats, problems: readonly GitProblem[]
   return out;
 }
 
+/**
+ * Which of a repo's action keys lead (`GitKeys`). Retry shows only for a fetch problem. `bare` drops the primary styling; `compact` (Matrix) makes Retry
+ * primary only on a needs-you row and lets Sync lead whenever the row has `work`. Elsewhere Sync leads when there is no fetch to retry first, the repo is
+ * not quiet, and Sync has verbs to offer.
+ */
+export function gitKeyRoles(a: GitAssessed, o: { bare: boolean; compact: boolean; work: boolean }): { retry: boolean; retryPrimary: boolean; syncPrimary: boolean } {
+  const retry = a.problems.some(p => p.k === 'fetch');
+  const retryPrimary = o.compact ? a.level === 'needs' : !o.bare;
+  const syncPrimary = o.compact ? !retry && o.work : !o.bare && !retry && a.level !== 'quiet' && a.verbs.length > 0;
+  return { retry, retryPrimary, syncPrimary };
+}
+
 export function assessGitRepo(repo: RepoGitStats, sessions: readonly Session[], nowMs: number): GitAssessed {
   const problems = gitProblems(repo, sessions, nowMs);
   return {

@@ -37,10 +37,8 @@ export interface MeterReading {
 const clamp01 = (n: number) => Math.min(1, Math.max(0, n));
 const PENDING: MeterReading = { value: READ_PENDING, fraction: 0, tone: 'green' };
 
-/** The client clock's lead over the server's at the moment a payload arrived; adding it to a server-stamped time gives that time on the client's clock. Network latency is folded in. */
-export function skewOf(generatedAt: number, receiptMs: number): number {
-  return receiptMs - generatedAt;
-}
+// Moved to `gitPoll.ts` beside the answer rule that uses it; re-exported for the clock's own callers.
+export { skewOf } from './gitPoll';
 
 /** Whole seconds rounded up (so the last second reads 1s, not 0s), then `m:ss` from a minute up. */
 export function countdownText(remainingMs: number): string {

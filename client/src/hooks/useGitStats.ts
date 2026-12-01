@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { GitStatsResponse } from '../../../shared/types';
-import { createPollGate, skewOf } from '../lib/gitClock';
-import { startGitPoll } from '../lib/gitPoll';
+import { createPollGate } from '../lib/gitClock';
+import { gitStatsAnswer, gitStatsUrl, isGitStatsBody, startGitPoll } from '../lib/gitPoll';
 import { pollFetch } from '../lib/pollSeq';
 
 export interface GitStatsState {
@@ -39,28 +39,29 @@ export function useGitStats(): GitStatsState {
   useEffect(() => {
     let alive = true;
     const gate = createPollGate();
-    // The first poll takes the server's last read (`stale`) so the page paints at once, then polls again straight away for a fresh one.
+    // The first poll takes the server's last read (`gitStatsUrl`), then polls again straight away for a fresh one (`gitStatsAnswer`).
     let first = true;
     const run = () => {
       setPolling(true);
       let followUp = false;
-      const url = first ? '/api/git-stats?stale=ok' : '/api/git-stats';
+      const url = gitStatsUrl(first);
       first = false;
       pollFetch(url)
         .then(res => {
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          return res.json() as Promise<GitStatsResponse>;
+          return res.json() as Promise<unknown>;
         })
         .then(body => {
-          if (!body || !Array.isArray(body.repos)) throw new Error('bad payload');
+          if (!isGitStatsBody(body)) throw new Error('bad payload');
           if (!alive) return;
-          const receipt = Date.now();
+          const answer = gitStatsAnswer(body, Date.now());
           setData(body);
           setError(false);
-          // An old read's `generatedAt` says nothing about the clocks, and it is not an answer to anything the user just did.
-          if (body.stale) { followUp = true; return; }
-          setUpdatedAt(receipt);
-          setSkewMs(skewOf(body.generatedAt, receipt));
+          followUp = answer.followUp;
+          if (answer.stamp) {
+            setUpdatedAt(answer.stamp.updatedAt);
+            setSkewMs(answer.stamp.skewMs);
+          }
         })
         .catch(() => { if (alive) setError(true); })
         .finally(() => {

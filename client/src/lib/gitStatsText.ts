@@ -1,6 +1,7 @@
 import type { FetchClock, FetchError, GitBranch, RepoGitStats } from '../../../shared/types';
 import { gitUpstreamShown } from '../../../shared/gitUpstream';
 import { formatAgo } from './format';
+import type { GitAssessed } from './gitLevels';
 
 /**
  * Every string of the Git sub-view's copy table (spec §6), kept out of the components so a wording change is one edit and the exact text is testable.
@@ -124,6 +125,21 @@ export function gitFetchedText(repo: OkRepo, clock: FetchClock | undefined): { t
   const error = gitShownFetchError(repo);
   if (error !== null) return { text: `${fetchTroubleWord(error)} · ${gitFetchedAgeText(repo.fetchedAtMs)}`, tone: 'warn' };
   return { text: gitFetchedAgeText(repo.fetchedAtMs), tone: null };
+}
+
+/** What a quiet repo's Inspector row says when it has no note to show. */
+export const GIT_CLEAN_LINE = 'clean · in step';
+
+/** The Inspector row's one line about a repo (twin of `codegraphWhyLine`): a quiet repo's first note in short, else the clean line; any other level its worst problem. */
+export function gitWhyLine(a: GitAssessed): string {
+  return a.level === 'quiet' ? a.problems[0]?.short ?? GIT_CLEAN_LINE : a.problems[0].text;
+}
+
+/** The Inspector row's fetch age: nothing for an unreadable repo, the live word while a fetch runs, else the bare age or `never`. */
+export function gitInspectorAgoText(repo: RepoGitStats, clock: FetchClock | undefined): string {
+  if (repo.state !== 'ok') return '';
+  if (gitFetchedText(repo, clock).tone === 'live') return READ_FETCHING;
+  return repo.fetchedAtMs === null ? 'never' : formatAgo(repo.fetchedAtMs);
 }
 
 /**

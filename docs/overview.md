@@ -434,9 +434,10 @@ client/src/
                   the problems → levels rule and session join, the compare link, the copy table), gitChecks (the Git Inspector's check tiles), gitMatrixCells
                   (Matrix's six check columns and whether a row has work for Sync), gitBar (the divergence bar's scale),
                   codegraphLayouts / codegraphLevels / codegraphText / codegraphPoll (the CodeGraph sub-view's switcher rules, the problems → levels rule and which Sync / Reindex keys a row offers,
-                  the copy table, its poll schedule and run notes), codegraphMatrixCells (Matrix's four check columns),
-                  gitPoll (its poll schedule, apart from the DOM), gitClock (the fetch clock's meters,
-                  re-poll timing and Fetch all key state), codegraphClock (its CodeGraph twin: the WATCHERS meter and the Sync all key state), gitQuick (the Sync menu's rules, the sync state that blocks them, and result copy), gitSync / gitSyncRuns
+                  the copy table, its poll schedule, run notes and Sync all behind's stop-at-first-refusal walk), codegraphMatrixCells (Matrix's four check columns),
+                  gitPoll (its poll schedule, apart from the DOM, and the stale-first answer rule), gitClock (the fetch clock's meters,
+                  re-poll timing and Fetch all key state), codegraphClock (its CodeGraph twin: the WATCHERS meter and the Sync all key state), gitQuick (the Sync menu's rules, the sync state that blocks them, and result copy), gitQuickMenu (the Sync caret menu's
+                  placement and arrow-key focus), gitSync / gitSyncRuns
                   (the Sync button's rules, copy and run reconciler), projectsView (the
                   Projects sub-view's layouts, pinned / offered split, dir line and copy), releases (the
                   unseen dot's localStorage key; the chip and drawer logic are ui-kit's)

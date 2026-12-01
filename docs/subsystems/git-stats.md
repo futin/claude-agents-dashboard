@@ -207,7 +207,8 @@ against injected timer and visibility functions so `test/git/git-stats-client.te
 `startGitPoll` also reports when it next fires, which the hook exposes as `nextPollAtMs` beside `polling` and `skewMs` (client receipt minus the payload's
 `generatedAt`; every server clock is read shifted by it). A `refresh()` asked while a poll is out queues one more poll after it, so a poll that predates a
 fetch is never the last word. The mount's poll asks for `?stale=ok`, and on a `stale` answer the hook shows it, leaves `updatedAt` and `skewMs` alone (an
-old `generatedAt` says nothing about the clocks) and polls again at once. A failed poll keeps the last payload and sets `error`. Before the first payload the body reads a muted "Loading…", as
+old `generatedAt` says nothing about the clocks) and polls again at once. Which URL a poll asks for and what its answer does are `gitStatsUrl` and
+`gitStatsAnswer` in `gitPoll.ts`, beside `isGitStatsBody` and `skewOf`. A failed poll keeps the last payload and sets `error`. Before the first payload the body reads a muted "Loading…", as
 Management › Projects does; a first poll that fails turns it into "Couldn't load git stats. Retrying every 30s."
 Each request carries `pollFetch`'s 30s bound (`client/src/lib/pollSeq.ts`), so a hung one fails as any failed poll does and frees `createPollGate` for the next.
 
@@ -259,7 +260,10 @@ plain key. The last quick op's result is one line under the toolbar (`.git-quick
 the first poll after it has stood 30s (`quickNoteExpired`). **Retry fetch**
 shows
 for a failed fetch and runs Fetch all, since no per-repo fetch route exists; it is disabled by the same `fetchKeyStateOf` gate as the chip's Fetch all key,
-and `useGitFetch.start` refuses after a refusal too (`fetchStartBlocked`), so a refused token is never re-sent (#436). **Unpin** is the only key on a dead repo and goes through `usePins`. **Open PR**
+and `useGitFetch.start` refuses after a refusal too (`fetchStartBlocked`), so a refused token is never re-sent (#436). Whether Retry shows and which key
+leads is `gitKeyRoles` (`client/src/lib/gitLevels.ts`); the Sync key's disabled rule is `syncKeyDisabled` (`client/src/lib/gitSync.ts`), which keeps a running
+repo's key live while another POST is out although the menu's Sync with Claude item is disabled then — a known difference, pinned by a test; the menu's
+placement and arrow-key focus are `client/src/lib/gitQuickMenu.ts`. **Unpin** is the only key on a dead repo and goes through `usePins`. **Open PR**
 is a link on a Ready card in Branches, from `gitCompareUrl` (`client/src/lib/gitLinks.ts`) over `originUrl`, for `github.com` and `gitlab.com` only: any other
 host gets no key. **Open folder** is on the Inspector pane for an `ok` repo with a path: `useOpenFolder` posts `POST /api/open-folder` `{path}` with the Answer
 token, and the server runs macOS `open` on it only when the path string-equals a listed pin's (`server/lib/open-folder.ts`, argv through `execFile`, no
@@ -279,7 +283,8 @@ branches hidden". A non-`ok` repo shows its one sentence instead of a body.
 
 **The fetched text.** Each layout's "fetched" fact is `gitFetchedText(repo, clock)`: cyan `fetching…` while the payload says a fetch runs and the repo has an
 origin; the verdict and the age in amber (`offline · fetched 2m ago`, `needs auth · never fetched`) when its last fetch failed; else the plain age. A line that
-joins its facts into one plain string, such as an All good line, carries the words without the colour. A failed fetch other than `lock` is a sev 3 problem, so
+joins its facts into one plain string, such as an All good line, carries the words without the colour. The Inspector's list row says `gitWhyLine` (a quiet
+repo's first note in short, else `clean · in step`; otherwise its worst problem) and a bare age, `gitInspectorAgoText`. A failed fetch other than `lock` is a sev 3 problem, so
 it does raise the repo's level.
 
 **The copy.** The spec'd strings are in `client/src/lib/gitStatsText.ts`, verbatim from the copy tables of the git-stats spec §6 and the git-fetch spec §4;
@@ -338,6 +343,7 @@ in flight, and only the clicked one reads "Starting…". The runs key is not a s
     - client/src/lib/gitBar.ts
     - client/src/lib/gitChecks.ts
     - client/src/lib/gitPoll.ts
+    - client/src/lib/gitQuickMenu.ts
     - client/src/lib/gitSync.ts
     - client/src/lib/gitSyncRuns.ts
     - client/src/hooks/useGitSync.ts

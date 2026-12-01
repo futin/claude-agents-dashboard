@@ -1,6 +1,6 @@
 /**
- * The CodeGraph sub-view's poll and run rules, apart from React so `test/codegraph/codegraph-client.test.ts` can drive them: when the page polls fast, and which
- * line a `POST /api/codegraph/run` answer leaves under the band.
+ * The CodeGraph sub-view's poll and run rules, apart from React so `test/codegraph/codegraph-client.test.ts` can drive them: when the page polls fast, which
+ * line a `POST /api/codegraph/run` answer leaves under the band, and how Sync all behind walks its targets.
  */
 import type { CodegraphResponse, CodegraphRunKind, CodegraphRunRefusal } from '../../../shared/types';
 import { CODEGRAPH_NEEDS_TOKEN, codegraphRunConflictText, codegraphRunFailedText, codegraphRunMissingText } from './codegraphText';
@@ -32,4 +32,17 @@ export function runNote(status: number, body: unknown, name: string, kind: Codeg
     return error === NOT_PINNED ? codegraphRunFailedText(name, kind) : CODEGRAPH_NEEDS_TOKEN;
   }
   return codegraphRunFailedText(name, kind);
+}
+
+/**
+ * Sync all behind's walk: one POST at a time, in the order given, stopping at the first that did not go through — a refusal (bad token, read-only, 409)
+ * would refuse the rest too, so the note says it once rather than once per repo. `post` answers true when its start went through.
+ */
+export async function runSequential<T>(targets: readonly T[], post: (t: T) => Promise<boolean>): Promise<{ posted: number; stoppedAt: T | null }> {
+  let posted = 0;
+  for (const t of targets) {
+    posted++;
+    if (!(await post(t))) return { posted, stoppedAt: t };
+  }
+  return { posted, stoppedAt: null };
 }

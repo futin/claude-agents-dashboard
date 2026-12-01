@@ -8,8 +8,8 @@ import { gitBranchChipText, gitBranchCounts } from '../../lib/gitStatsText';
 import type { GitQuickControl } from '../../hooks/useGitQuick';
 import type { GitSyncControl } from '../../hooks/useGitSync';
 import { quickMenu, quickSyncState } from '../../lib/gitQuick';
-import { GIT_LEVEL_DOT, agentOn, isStaleBranch, type GitAgent, type GitAssessed, type GitLevel } from '../../lib/gitLevels';
-import { canSync, syncKeyLabel, type OkRepo } from '../../lib/gitSync';
+import { GIT_LEVEL_DOT, agentOn, gitKeyRoles, isStaleBranch, type GitAgent, type GitAssessed, type GitLevel } from '../../lib/gitLevels';
+import { canSync, syncKeyDisabled, syncKeyLabel, type OkRepo } from '../../lib/gitSync';
 import type { GitLayoutProps } from './gitLayoutProps';
 import { GitQuickMenu, type GitQuickMenuItem } from './GitQuickMenu';
 
@@ -69,12 +69,11 @@ function GitSyncKey({ repo, sync, verbs, primary, label, blocked = false }: {
 }) {
   const phase = sync.phaseFor(repo);
   const running = phase?.kind === 'running' ? phase : null;
-  const idle = phase === null || phase.kind === 'ended' || phase.kind === 'failed';
   return (
     <button
       type="button"
       className={`git-sync${running ? ' on' : primary ? ' primary' : ''}`}
-      disabled={blocked || (!running && (!idle || sync.pending))}
+      disabled={syncKeyDisabled(phase, { pending: sync.pending, blocked })}
       aria-label={running ? `Open the git-sync chat for ${repo.name}` : `Sync ${repo.name}`}
       onClick={e => {
         e.stopPropagation();
@@ -223,9 +222,7 @@ export function GitKeys({ a, ctx, bare = false, compact = false, work = false }:
       </button>
     );
   }
-  const retry = a.problems.some(p => p.k === 'fetch');
-  const retryPrimary = compact ? a.level === 'needs' : !bare;
-  const syncPrimary = compact ? !retry && work : !bare && !retry && a.level !== 'quiet' && a.verbs.length > 0;
+  const { retry, retryPrimary, syncPrimary } = gitKeyRoles(a, { bare, compact, work });
   return (
     <>
       {retry && (

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { CodegraphRunKind, CodegraphRunRequest, WriteAccess } from '../../../shared/types';
-import { runNote } from '../lib/codegraphPoll';
+import { runNote, runSequential } from '../lib/codegraphPoll';
 import { postWrite } from '../lib/postWrite';
 import { useAnswerToken } from './useAnswerToken';
 import { useRemoteAnswer } from './useRemoteAnswer';
@@ -66,11 +66,7 @@ export function useCodegraphRun(onChange: () => void): CodegraphRunControl {
   const runAll = useCallback(async (targets: { dirName: string; name: string }[]): Promise<void> => {
     if (busyRef.current) return;
     busyRef.current = true;
-    try {
-      for (const t of targets) {
-        if (!(await post(t.dirName, t.name, 'sync'))) break;
-      }
-    } finally { busyRef.current = false; }
+    try { await runSequential(targets, t => post(t.dirName, t.name, 'sync')); } finally { busyRef.current = false; }
   }, [post]);
 
   return { run, runAll, pendingKey, note, tokenRequired: remote.state?.tokenRequired, writeAccess: remote.state?.writeAccess };

@@ -1,10 +1,9 @@
 import { useRef, useState, type KeyboardEvent } from 'react';
 
-import { formatAgo } from '../../lib/format';
 import { gitBarMax } from '../../lib/gitBar';
 import { originData, stateCheck, trunk, workingTree, yourBranch, type GitCheck } from '../../lib/gitChecks';
 import { GIT_LEVEL_STATUS, agentOn, gitPlural, isStaleBranch, rankGitRepos, type GitAssessed } from '../../lib/gitLevels';
-import { gitBranchChipText, gitFetchedText } from '../../lib/gitStatsText';
+import { gitBranchChipText, gitFetchedText, gitInspectorAgoText, gitWhyLine } from '../../lib/gitStatsText';
 import type { OkRepo } from '../../lib/gitSync';
 import { revealPane } from '../../lib/revealPane';
 import { GitDv, GitInBranchRow, GitKeys, GitLevelDot, GitSyncButton, gitTracked } from './GitParts';
@@ -36,12 +35,12 @@ export default function GitInspector(props: GitLayoutProps) {
       <div className="s-card list">
         <div className="list-h"><span className="ct">Repos</span><span className="proj-pill">{ranked.length}</span></div>
         {ranked.map(a => {
-          const { repo, level, problems } = a;
+          const { repo, level } = a;
           const selected = repo.dirName === cur.repo.dirName;
           const counts = repo.state === 'ok' ? gitTracked(repo)?.counts ?? null : null;
-          const why = level === 'quiet' ? problems[0]?.short ?? 'clean · in step' : problems[0].text;
+          const why = gitWhyLine(a);
           const fetched = repo.state === 'ok' ? gitFetchedText(repo, clock) : null;
-          const agoText = repo.state === 'ok' ? (fetched?.tone === 'live' ? 'fetching…' : repo.fetchedAtMs === null ? 'never' : formatAgo(repo.fetchedAtMs)) : '';
+          const agoText = gitInspectorAgoText(repo, clock);
           return (
             <div
               key={repo.dirName}
