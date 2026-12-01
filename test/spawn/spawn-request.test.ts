@@ -3,7 +3,9 @@
  */
 import assert from 'node:assert';
 
-import { allowedPermissionModes, buildSpawnRequest, defaultPermissionMode, type SpawnForm } from '../../client/src/lib/spawnOptions.js';
+import {
+  NAME_CAP, NAME_RE, allowedPermissionModes, buildSpawnRequest, defaultPermissionMode, nameProblem, type SpawnForm
+} from '../../client/src/lib/spawnOptions.js';
 
 function test(name: string, fn: () => void): boolean {
   try { fn(); console.log('  ✓ ' + name); return true; }
@@ -47,6 +49,27 @@ export function run(): number {
     assert.strictEqual(req.remoteControl, false);
     assert.strictEqual(req.oneShot, true);
     assert.ok(!('surface' in buildSpawnRequest(FORM)), 'a dashboard launch carries no surface');
+  }));
+
+  const VALID = ['', '   ', 'v1.2 release', 'fix login', 'a_b-c', '  padded ok  ', 'x'.repeat(NAME_CAP)];
+  const INVALID = ['fix: login', 'PR #42', 'Café', '-lead', '.hidden', 'a/b', 'x'.repeat(NAME_CAP + 1)];
+
+  tally(test('nameProblem: an empty name or one inside the server rule passes', () => {
+    for (const n of VALID) assert.strictEqual(nameProblem(n), null, JSON.stringify(n));
+  }));
+
+  tally(test('nameProblem: a name the server would drop gets a sentence naming the rule', () => {
+    for (const n of INVALID) {
+      const msg = nameProblem(n);
+      assert.ok(typeof msg === 'string' && msg.length > 0, JSON.stringify(n));
+    }
+  }));
+
+  tally(test('nameProblem agrees with the server rule over the trimmed name buildSpawnRequest sends', () => {
+    for (const n of [...VALID, ...INVALID]) {
+      const t = n.trim();
+      assert.strictEqual(nameProblem(n) === null, t === '' || (NAME_RE.test(t) && t.length <= NAME_CAP), JSON.stringify(n));
+    }
   }));
 
   console.log(`\n  ${p} passed, ${f} failed`);

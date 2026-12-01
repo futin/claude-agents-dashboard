@@ -46,6 +46,13 @@ export function run(): number {
     assert.match(SRC, /className="chat-x" onClick=\{close\} disabled=\{pending\}/);
   });
 
+  t('Launch stays disabled while the name breaks the server rule, and the field says why', () => {
+    assert.match(SRC, /const nameIssue = nameProblem\(name\);/);
+    assert.match(SRC, /const canLaunch = [^;]*nameIssue === null[^;]*;/);
+    assert.match(SRC, /aria-invalid=\{nameIssue !== null\}/);
+    assert.match(SRC, /\{nameIssue && <span className="sp-note sp-error">\{nameIssue\}<\/span>\}/);
+  });
+
   console.log(`\n${p} passed, ${f} failed`);
   return f;
 }
