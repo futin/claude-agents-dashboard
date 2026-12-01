@@ -452,6 +452,8 @@ test/             node-assert tests over backend + client domain logic, one leve
                   Helpers (api-harness.ts, fs-bytes.ts, git-fixture.ts, tmp-root.ts, suites.ts) and the runners stay at the
                   root; run-all.ts runs every *.test.ts suites.ts finds outside visual/, so a new suite needs
                   no line anywhere
+                  `pnpm test:coverage` runs run-all.ts and both plugin `node --test` suites under one c8
+                  process: one merged report in coverage/, gated by the ratchet floors in .c8rc.json (#687)
   visual/         the Playwright suite behind `pnpm test:visual` (config in playwright.config.ts at the
                   root): mocked API, screenshots, overflow and contrast (subsystems/visual-tests.md)
 .github/workflows/  ci.yml (the PR gate) and release.yml (tags and publishes each release) — workflows/ci.md

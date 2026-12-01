@@ -21,3 +21,6 @@ playwright-report/
 
 # reviewer reports (doc-review, ui-verify, plan reviews) — spent once their findings are applied; 88 were pruned on 2026-11-13, see docs/superpowers/README.md
 docs/superpowers/reviews/
+
+# c8 report and raw v8 data from `pnpm test:coverage`
+coverage/

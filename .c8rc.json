@@ -1,0 +1,23 @@
+{
+  "all": true,
+  "include": ["server/**", "shared/**", "client/src/**", "scripts/**", "plugin/**"],
+  "exclude": [
+    "**/*.d.ts",
+    "**/node_modules/**",
+    "client/dist/**",
+    "test/**",
+    "**/test/**",
+    "shared/types.ts",
+    "client/src/components/management/gitLayoutProps.ts",
+    "client/src/components/routines/ctl.ts",
+    "client/src/components/sessions/views.ts"
+  ],
+  "extension": [".ts", ".tsx", ".mjs", ".js"],
+  "reporter": ["text-summary", "json-summary"],
+  "report-dir": "coverage",
+  "check-coverage": true,
+  "statements": 68,
+  "branches": 91,
+  "functions": 77,
+  "lines": 68
+}
