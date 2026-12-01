@@ -1,0 +1,2995 @@
+{
+  "schema": 1,
+  "imported": {
+    "from": "2026-11-12-audit.md",
+    "at": "2026-11-30T21:47:05.235Z"
+  },
+  "runId": "20261112T000000-nogit",
+  "repo": "~/Documents/custom-projects/claude-agents-dashboard",
+  "scope": ".",
+  "commit": null,
+  "date": "2026-11-12",
+  "tier": "deep",
+  "serial": false,
+  "mode": {},
+  "dims": {
+    "run": [
+      "architecture",
+      "fe-be",
+      "runtime",
+      "tests",
+      "docs",
+      "bugs",
+      "security"
+    ],
+    "skipped": [
+      {
+        "dim": "db",
+        "reason": "no datastore in scope: census db.deps, schemaPaths, sqlFiles and queryHits all empty"
+      }
+    ]
+  },
+  "priorReport": "audits/2026-10-30-audit-2.md",
+  "reportPath": "audits/2026-11-12-audit.md",
+  "overall": {
+    "grade": "F",
+    "bump": false
+  },
+  "census": {
+    "files": 843,
+    "loc": null,
+    "topLanguages": [
+      [
+        "TypeScript",
+        93514
+      ],
+      [
+        "Markdown",
+        51844
+      ],
+      [
+        "HTML",
+        18022
+      ],
+      [
+        "MJS",
+        13415
+      ],
+      [
+        "TSX",
+        12260
+      ]
+    ],
+    "deadCode": null,
+    "stamps": []
+  },
+  "notCovered": [
+    "**db** skipped: no datastore in scope — census `db.deps`, `db.schemaPaths`, `db.sqlFiles`, `db.queryHits` and `db.dataFiles` are all empty.",
+    "Deep-tier enumeration left out `.worktrees/`, `.ua/`, `playwright-report/`, `test-results/`, the untracked `src/` directory and `context-mode-evaluation.md` at the repo root, and `node_modules/`/`client/dist/`.",
+    "`docs/superpowers/` (specs, plans, records of a moment) was checked for dead links only, not for content drift. Directories under `docs/` with no tests were not test-audited (docs are not code).",
+    "Minor findings were not skeptic-verified (all labelled `unverified`). Skeptics did not re-measure the timings and corpus counts quoted in runtime and bugs evidence; the agents.ts:296 skeptic counted different non-completed notification totals (49 failed, 7 killed, 2 stopped) than the auditor (34/40/14), same behaviour.",
+    "0 prior findings carried `not re-checked`; no auditor hit its 15-line cap; `inventory.skippedForSize` = 0; no census section failed.",
+    "The refuted `scripts/install-hooks.sh:150` finding has a narrower true core (no test asserts the merged settings JSON, starts from an existing settings.json, or runs `--uninstall`) that no auditor filed as its own line; it is ungraded here."
+  ],
+  "unparsed": [],
+  "dimensions": {
+    "architecture": {
+      "grade": "F",
+      "C": 0,
+      "I": 2,
+      "M": 12,
+      "summary": "hung-poll fix (#373) never reached the git/codegraph poll gate; Docker image keeps all mutable state in an unmounted layer",
+      "buckets": null
+    },
+    "fe-be": {
+      "grade": "F",
+      "C": 0,
+      "I": 1,
+      "M": 14,
+      "summary": "MCP args/url served unredacted on the open read side; Minor volume is contract drift (hand-rolled shapes, duplicated value lists)",
+      "buckets": null
+    },
+    "runtime": {
+      "grade": "F",
+      "C": 0,
+      "I": 4,
+      "M": 13,
+      "summary": "synchronous whole-file reads on the request loop: analytics re-parse, uncapped chat?after=0, three ps/lsof spawns per session poll",
+      "buckets": null
+    },
+    "tests": {
+      "grade": "F",
+      "C": 0,
+      "I": 5,
+      "M": 14,
+      "summary": "hook scripts untested on the paths they exist for (answered decisions, token location, headless gate); usage fetch cycle never runs under test",
+      "buckets": null
+    },
+    "docs": {
+      "grade": "F",
+      "C": 0,
+      "I": 2,
+      "M": 21,
+      "summary": "README routines folder and hooks-setup non-macOS claim are wrong; the rest is stale file:line labels in guides and learning notes",
+      "buckets": null
+    },
+    "bugs": {
+      "grade": "F",
+      "C": 0,
+      "I": 3,
+      "M": 24,
+      "summary": "non-completed background subagents never end; filtered-out session blocks deep-link drawer; kaizen --latest parses whole corpus",
+      "buckets": null
+    },
+    "security": {
+      "grade": "B",
+      "C": 0,
+      "I": 0,
+      "M": 2,
+      "summary": "two Minors only: MCP env redaction is now in place; args/url exposure is graded under fe-be",
+      "buckets": null
+    }
+  },
+  "findings": [
+    {
+      "id": "F-20261112T000000-nogit-1",
+      "severity": "Important",
+      "dimensions": [
+        "architecture"
+      ],
+      "file": "client/src/hooks/useGitStats.ts",
+      "line": 48,
+      "claim": "The hung-poll fix from #373 was applied to only one of the client's poll mechanisms. useGitStats and useCodegraph use a second gate, createPollGate, with a bare fetch and no timeout. One request that never settles (for example a phone that sleeps, or a dropped tailnet link) leaves the gate in flight for good. Every later timed poll and every refresh() is then queued or dropped, so the Management Git and CodeGraph sub-views freeze with polling stuck true until they are remounted.",
+      "evidence": "useGitStats.ts:48 and useCodegraph.ts:54 both call fetch(url) with no signal. gate.end() runs only in .finally (useGitStats.ts:66, useCodegraph.ts:71). createPollGate (lib/gitClock.ts:107-123) answers 'queued' or 'dropped' while a request is in flight. lib/pollSeq.ts:8-9 says a fetch that never settles \"would stop the poll for good\", and pollFetch at pollSeq.ts:34 is the bound that prevents it. Commit 677202e (#373) changed only the five createPollSeq hooks. The gate and startGitPoll sit in git-named modules (gitClock.ts, gitPoll.ts) that useCodegraph.ts:5-6 borrows, so the fix never reached them.",
+      "failureScenario": "Phone sleeps or the tailnet drops mid-request on the Management Git or CodeGraph tab: the fetch never settles, the poll gate stays in flight, every later tick and every Refresh press is queued or dropped, and the view shows stale data with polling stuck true until it is remounted.",
+      "verification": "UPHELD — useGitStats.ts:48 and useCodegraph.ts:54 call a bare fetch(url) with no signal, and nothing patches the global fetch. gate.end() runs only in .finally (useGitStats.ts:66, useCodegraph.ts:71), and createPollGate (gitClock.ts:107-123) answers 'queued' or 'dropped' while inFlight is set, so one hung request blocks every later poll and refresh and leaves polling true. Commit 677202e touched only usePullRequest, useRoutineRuns, useRoutines, useSessionChat, useSessions and pollSeq, not these two hooks or gitClock.",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "client/src/hooks/useGitStats.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-2",
+      "severity": "Important",
+      "dimensions": [
+        "architecture"
+      ],
+      "file": "docker-compose.yml",
+      "line": 31,
+      "claim": "The production container keeps all its mutable state inside its own writable layer. Recreating the container, for example with docker compose up --build, silently wipes the dashboard settings, the remote-answer toggle, the usage ledger, the usage history and the learned usage profile.",
+      "evidence": "The only volume is the read-only ~/.claude mount (docker-compose.yml:33). Dockerfile:25-28 sets WORKDIR /app and copies package.json there. As a result repoRoot() (server/lib/usage-history.ts:426) resolves to /app, and so does process.cwd() (server/lib/settings.ts:111). .usage-ledger.jsonl, .usage-history.jsonl, .usage-profile.json and .dashboard-settings.json are therefore all written to an unmounted path. The repoRoot doc comment itself names this exact outcome: \"weeks of learning silently replaced by an empty one\". docs/workflows/docker.md:48 still says the toggle \"persists to a repo-root file\". Separately, .dockerignore:3 excludes .git and the runtime stage copies none, so the git-backed releases reader (server/lib/releases.ts:20) has no repository in the image.",
+      "failureScenario": "docker compose up --build after an upgrade recreates the container: dashboard settings, the remote-answer toggle, the usage ledger, usage history and the learned usage profile are all gone, with no error. The Releases drawer has no git repo to read inside the image.",
+      "verification": "UPHELD — docker-compose.yml:31-33 mounts only ~/.claude read-only. The runtime stage (Dockerfile:24-34) runs from WORKDIR /app with package.json there, so repoRoot() (usage-history.ts:426) and process.cwd() both resolve to /app. That puts the ledger (usage-ledger.ts:340), history and profile (usage-history.ts:442-447), settings (settings.ts:111) and the remote toggle (.remote-answer.json, remoteState.ts:35) in the container's unmounted writable layer. .dockerignore:3 drops .git, so the releases reader (releases.ts:20) finds no repository in the image.",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "docker-compose.yml"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-3",
+      "severity": "Important",
+      "dimensions": [
+        "fe-be"
+      ],
+      "file": "server/lib/management.ts",
+      "line": 332,
+      "claim": "MCP server args and url go to the browser verbatim on the open read side. Only env and headers are redacted, so a credential passed as an argument or embedded in a remote MCP URL reaches any peer that can reach the port",
+      "evidence": "normalizeMcpServers copies args: stringList(entry.args) (332) and url: entry.url (333) into McpServerInfo (shared/types.ts:1807-1808). That payload is served by the ungated GET /api/configs and /api/configs/project (server/index.ts:246-251), and client/src/components/configs/McpDetail.tsx:25,31 prints both raw. A server set up as --api-key <key>, or a remote URL with its key in the path or query, is exposed with no token.",
+      "failureScenario": "An MCP server configured as --api-key <key>, or a remote MCP URL carrying its key in the path or query, is served in clear to any LAN or tailnet peer that can reach the port, with no token, through GET /api/configs.",
+      "verification": "UPHELD — management.ts:332-333 copies args and url into McpServerInfo verbatim, and they are the only fields not redacted (only env/headers become key names). serveConfigsIndex and serveConfigsProject (server/api.ts:1439,1459) send that data with no post-processing and no token check on GET. hostAllowed lets IP-literal Host headers through, and server.listen(config.port) (index.ts:525) binds every interface. McpDetail.tsx:25,31 prints args and url raw.",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "server/lib/management.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-4",
+      "severity": "Important",
+      "dimensions": [
+        "runtime"
+      ],
+      "file": "server/lib/analyze.ts",
+      "line": 110,
+      "claim": "GET /api/analytics (analytics.ts:52) re-runs analyzeSession for each of the last 5 logged sessions (config.ts:153 analyticsKeep) on the request loop. It reads every file synchronously in full and caches nothing, so one analytics view freezes all other requests for over 1s.",
+      "evidence": "Each session gets a full readFileSync plus a JSON.parse per line, then readAgents reads the whole transcript again (agents.ts:354), then readSubagentUsage runs readFileSync on every subagent file (subagent-usage.ts:86). One real logged session has a 36.7MB main transcript (about 165ms per full parse, measured, done twice) and 111.7MB of subagent files, so that one session alone blocks the loop for well over 1s. The cost grows with each session's size.",
+      "failureScenario": "Opening Analytics while a recent logged session is large (36.7 MB main transcript plus 108 MB of subagent files on this machine, 2026-11-12) parses about 180 MB synchronously; every other request, including the 3 s session polls, waits behind it.",
+      "verification": "UPHELD — GET /api/analytics (index.ts:252, then api.ts:2062) runs listReports(config.analyticsKeep=5, config.ts:153) synchronously, with no cache. For each session, analytics.ts:53 calls analyzeSession, which does readFileSync and split/JSON.parse on the whole file (analyze.ts:110). Its subagentSpend step (analyze.ts:264/323) then reads the transcript again through readAgents (agents.ts:354) and readFileSync's every subagents/agent-.jsonl (subagent-usage.ts:86). Logged session 90b0ff1b is among the last 5 distinct entries in the live log, with a 36.7MB main transcript and a 108MB subagents dir, so one request parses about 180MB on the event loop.",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "server/lib/analyze.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-5",
+      "severity": "Important",
+      "dimensions": [
+        "runtime"
+      ],
+      "file": "server/lib/chat.ts",
+      "line": 337,
+      "claim": "readChatAfter reads [after, size) with no byte cap. Any peer on the open read side can send GET /api/sessions/<id>/chat?after=0, which makes the server read the largest transcript (41.6MB here) synchronously, parse it and serialize it into one response, blocking every other request while it runs.",
+      "evidence": "The tail and before paths are capped at CHAT_MAX_WINDOW_BYTES 8MB (chat.ts:41, used at 280); the after path is not (\"Unlimited by design\"). api.ts:263 only checks that after is a non-negative integer. On the 41.6MB file a full parse alone measured 197ms, before serialization.",
+      "failureScenario": "Any peer on the open read side requests /api/sessions/<id>/chat?after=0 against the largest transcript (41.6 MB here, 2026-11-12): the server reads, parses and serializes all of it on the event loop, stalling every other client.",
+      "verification": "UPHELD — readChatAfter (server/lib/chat.ts:337-351) does readRange(file, after, size) with no byte cap, while the tail and before paths go through readWindow, which is capped at CHAT_MAX_WINDOW_BYTES. serveSessionChat (server/api.ts:247-264) only checks that after is an integer >= 0, and the chat route (server/index.ts:491-495) runs serveSessionChat with no read or token gate past hostAllowed. So ?after=0 reads, parses and JSON-serializes a whole transcript synchronously. I did not re-measure the 41.6MB size or the 197ms timing.",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "server/lib/chat.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-6",
+      "severity": "Important",
+      "dimensions": [
+        "runtime"
+      ],
+      "file": "server/lib/subagent-usage.ts",
+      "line": 86,
+      "claim": "GET /api/analytics re-reads and re-parses every subagent transcript of each reported session in full with readFileSync on every page open or refresh. Nothing is cached, and it blocks the request loop.",
+      "evidence": "readSubagentUsage runs readFileSync then a split/JSON.parse over every line for each agent-.jsonl. analyze.ts:324 calls it for each of the analyticsKeep (default 5) sessions via analytics.ts:53. The largest subagents/ dir on this machine is 108 MB / 95 files, and a read-only parse of it alone took 711 ms. session-spend.ts already folds the same files incrementally with a size-keyed cache, but this path bypasses that cache.",
+      "failureScenario": "Each Analytics open or refresh re-reads every subagent transcript of the last 5 logged sessions in full; the largest subagents dir on this machine (108 MB / 95 files, 2026-11-12) alone parsed in 711 ms. session-spend.ts already has the size-keyed cache this path skips.",
+      "verification": "UPHELD — subagent-usage.ts:77-93 calls readFileSync on every agent-.jsonl and parses each line with split/JSON.parse, with no cache. The call chain is index.ts:252, then serveAnalytics (api.ts:2059), listReports (analytics.ts:53), analyzeSession, and subagentSpend (analyze.ts:264/324), all synchronous, once for each of the analyticsKeep sessions (default 5, config.ts:153). session-spend.ts has its own size-keyed incremental cache (line 46), and this path does not use it. I did not re-measure the 108 MB / 711 ms figures.",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "server/lib/subagent-usage.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-7",
+      "severity": "Important",
+      "dimensions": [
+        "runtime"
+      ],
+      "file": "server/lib/scan.ts",
+      "line": 782,
+      "claim": "Every GET /api/sessions poll (3s per open tab, plus the hub widget) runs three synchronous child processes on the event loop: ps -Ao pid=,comm=, lsof -p … and ps -Ao pid=,args=. Results are not shared between clients, so every other request waits behind them.",
+      "evidence": "readPsComm (scan.ts:496), liveCwds (scan.ts:475) and liveSessionIds (scan.ts:568) all use execFileSync. Measured on this machine: ps 49–78 ms, lsof 57–60 ms, ps args 57–62 ms, about 170 ms of blocking per poll per client. lsof's 2000 ms timeout lets one hung probe freeze the whole server for 2 s per poll. api.ts:134 calls scanSnapshot once per request and nothing is coalesced across clients.",
+      "failureScenario": "Two open tabs plus the hub widget each poll /api/sessions every 3 s, and each poll spawns three synchronous ps/lsof children (about 170 ms measured, 2026-11-12). A hung lsof holds the whole server for its 2 s timeout on every poll.",
+      "verification": "UPHELD — scan.ts:782-791 runs readPsComm (execFileSync ps comm, :496), liveCwds→execFileSync lsof with timeout 2000 (:475, only when claude pids exist) and liveSessionIds (execFileSync ps args, :568) on every scanSessions call; api.ts:134 serveSessions and hub-widgets.ts:81 each call scanSnapshot per request with no cache/coalescing, and useSessions polls every 3s by default (skipped only when skipProcScan, the Docker default); the ms timings were not re-measured.",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "server/lib/scan.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-8",
+      "severity": "Important",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "server/lib/usage.ts",
+      "line": 301,
+      "claim": "No test runs the usage fetch cycle. refreshNow and fetchUsage (line 206) never execute, although the env var CLAUDE_USAGE_BASE_URL exists only so tests can point them at a local server. Untested as a result: the rule that only the newest cycle may write the cache (mine === cycleSeq, line 392), the release of a cycle that settles synchronously (lines 403-406), the expired-token auto-renew gate, and fetch results mapped to null on non-2xx, timeout or bad JSON.",
+      "evidence": "grep finds no call to getCachedUsageState, refreshUsageNow, fetchUsage or setUsageAutoRefresh in any test; test/api-account.test.ts:11 says it avoids getCachedUsageState because it reaches the keychain and network; test/usage.test.ts covers only the pure pieces (shouldRefresh, mapUsage, token pickers); CLAUDE_USAGE_BASE_URL appears in no test except the outbound.test.ts allowlist comment",
+      "failureScenario": "A refactor breaks the mine === cycleSeq guard so an older usage fetch overwrites a newer one, or a non-2xx is no longer mapped to null; the usage header shows stale or wrong numbers and no test fails.",
+      "verification": "UPHELD — The test/ directory has no call to refreshNow, fetchUsage, refreshUsageNow or getCachedUsageState, and no test sets CLAUDE_USAGE_BASE_URL. The only indirect ways in are /api/sessions, /api/account, /api/usage/profile and the hub's default usage source. Every server-backed test runs with SHOW_USAGE=false or injects a usage source, and none requests /api/usage/profile. api-settings only checks /api/settings with SHOW_USAGE=true. So the paths at server/lib/usage.ts:301-408 (the cycleSeq guard at 392, the release at 403-406, the expired-token autoRenew gate, and fetchUsage's null mapping) never run in a test.",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "server/lib/usage.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-9",
+      "severity": "Important",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "scripts/ask-remote-hook.sh",
+      "line": 120,
+      "claim": "No test ever covers the step these hooks exist for: the dashboard's answer is never turned into the CLI decision JSON. The same gap is in plan-remote-hook.sh:131 and stop-notify-hook.sh:212.",
+      "evidence": "Every fake dashboard returns {status:'timeout'}: hooks-routine-marker.test.ts:39, autopilot-opt-out.test.ts:66 and stop-notify-hook.test.ts:26 (\"every wait answered timeout at once\"). So these branches never run: answered producing PreToolUse permissionDecision:\"deny\" (ask-remote-hook.sh:128), rejected producing PermissionRequest decision:{behavior:\"deny\"} (plan-remote-hook.sh:139), and answered producing {decision:\"block\"} (stop-notify-hook.sh:217). Drift in the jq shape or the status string would silently drop every phone answer while all tests stay green.",
+      "failureScenario": "A change to the jq shape or to the answered/rejected status strings silently drops every phone answer: the CLI never receives the deny/block decision, while every hook test stays green because their fake dashboard only ever answers timeout.",
+      "verification": "UPHELD — Only three tests run these scripts: hooks-routine-marker.test.ts:39, autopilot-opt-out.test.ts:66 and stop-notify-hook.test.ts:39. Each one's fake /wait returns only {status:'timeout'}, so these branches never run in any test: ask-remote-hook.sh:119-131 (answered to permissionDecision deny), plan-remote-hook.sh:131-143 (rejected to decision.behavior deny) and stop-notify-hook.sh:212-217 (answered to decision block). The server tests (api-wait-endpoints, pending, messages) check the 'answered' status and never run the scripts. kill-guard's permissionDecision check is for a different hook.",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "scripts/ask-remote-hook.sh"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-10",
+      "severity": "Important",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "scripts/install-hooks.sh",
+      "line": 36,
+      "claim": "The installer and the hooks disagree on where the token file lives, and no test checks it. Under a custom CLAUDE_CONFIG_DIR the hooks never send the token.",
+      "evidence": "install-hooks.sh:33-36 writes TOKEN_FILE=\"$CLAUDE_CONFIG_DIR/hooks/dashboard-token\". Every hook hardcodes $HOME/.claude/hooks/dashboard-token (ask-remote-hook.sh:37, plan-remote-hook.sh:41, stop-notify-hook.sh:49, permission-notify-hook.sh:55, remote-decision-hook.sh:101), and no hook reads CLAUDE_CONFIG_DIR. install-hooks-token.test.ts:114 runs with CLAUDE_CONFIG_DIR redirected but only checks the installer's own output, never that a hook finds the file. Failure case: CLAUDE_CONFIG_DIR is set and the server sets tokenRequired. Every ask/plan/stop POST then goes out without Authorization, gets a 403, and curl -sf swallows it. This is the backlog bug-6 symptom again.",
+      "failureScenario": "User runs with a custom CLAUDE_CONFIG_DIR and the server sets tokenRequired: the installer writes the token under the custom dir, every hook looks under $HOME/.claude/hooks, every ask/plan/stop POST goes out with no Authorization, gets 403, and curl -sf swallows it — remote answers never arrive (the backlog bug-6 symptom).",
+      "verification": "UPHELD — install-hooks.sh:33-36 resolves TOKEN_FILE from ${CLAUDE_CONFIG_DIR:-$HOME/.claude}/hooks, and entry_cmd (lines 142-148) registers the hooks under that custom dir. But all five hooks hardcode $HOME/.claude/hooks/dashboard-token (ask:37, plan:41, stop:49, permission:55, remote-decision:101) and never read CLAUDE_CONFIG_DIR. They only add Authorization if [ -f \"$TOKEN_FILE\" ] (for example ask:109-110, stop:116-117), so under a custom dir they POST with no token through curl -sf, which hides the failure. test/install-hooks-token.test.ts:112-120 sets CLAUDE_CONFIG_DIR but only runs the installer with --dry-run and never runs a hook. server/api.ts:553 confirms that tokenRequired exists.",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "scripts/install-hooks.sh"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-11",
+      "severity": "Important",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "scripts/remote-decision-hook.sh",
+      "line": 102,
+      "claim": "The regression guard for backlog bug-6 (the \"NOT armed\" banner when tokenRequired is set but the token file is missing) has no hook-level test, in either direction.",
+      "evidence": "tokenRequired is asserted only server-side (api-remote-toggle.test.ts, api-write-trust.test.ts). The hook tests' fake /api/health returns {remoteAnswer:true, answerSecs:1} with no tokenRequired (hooks-routine-marker.test.ts:39). No hook test seeds a dashboard-token file, so neither the banner branch nor the complement (Authorization: Bearer sent when the file exists, ask-remote-hook.sh:110) is ever exercised.",
+      "failureScenario": "A regression in the tokenRequired/token-file check removes the \"NOT armed\" banner (or stops sending the Bearer header): the user believes remote answers are armed when they are not, and no hook test notices.",
+      "verification": "UPHELD — remote-decision-hook.sh:101-110 gates the \"NOT armed\" banner on .tokenRequired together with a missing $HOME/.claude/hooks/dashboard-token. None of the three hook tests (hooks-routine-marker.test.ts:39, autopilot-opt-out.test.ts:62, stop-notify-hook.test.ts) puts tokenRequired in its fake /api/health reply, seeds a dashboard-token file, or checks an Authorization header. The only tests that mention the token are server-side or installer tests (install-hooks-token.test.ts), so neither the banner branch nor the Bearer branch at ask-remote-hook.sh:109-111 is tested.",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "scripts/remote-decision-hook.sh"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-12",
+      "severity": "Important",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "scripts/stop-notify-hook.sh",
+      "line": 113,
+      "claim": "No test covers the HEADLESS classification: a ?? TTY counts as headless, and CLAUDE_CODE_ENTRYPOINT=claude-desktop overrides that. This hook is the highest-churn script in the shard, with 12 commits since May.",
+      "evidence": "The comment at :100-111 records a measured bug: every desktop-app turn parked on the dashboard and ignored idle time. No test sets CLAUDE_CODE_ENTRYPOINT or checks the headless field sent at :200. All three hook suites pin CLAUDE_DASHBOARD_IDLE_SECS: '0' (hooks-routine-marker.test.ts:48, autopilot-opt-out.test.ts:76), so the gate at :184 that combines HEADLESS and idle time is never meaningfully reached.",
+      "failureScenario": "A change to the ??-TTY or CLAUDE_CODE_ENTRYPOINT=claude-desktop classification brings back the measured bug where every desktop-app turn parked on the dashboard regardless of idle time; all suites pin idle to 0, so the gate is never reached under test.",
+      "verification": "UPHELD — scripts/stop-notify-hook.sh:113 sets HEADLESS=false when the entrypoint is claude-desktop, and :184 skips the idle gate whenever IDLE_MIN_S is \"0\". All three hook suites set CLAUDE_DASHBOARD_IDLE_SECS: '0' (test/stop-notify-hook.test.ts:51, test/hooks-routine-marker.test.ts:48, test/autopilot-opt-out.test.ts:76). No test sets CLAUDE_CODE_ENTRYPOINT for the hook or checks the headless field in the wait body (the only CLAUDE_CODE_ENTRYPOINT test is test/routine-run.test.ts, which covers spawn env and not the hook). git log shows 12 commits to the hook since May.",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "scripts/stop-notify-hook.sh"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-13",
+      "severity": "Important",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "README.md",
+      "line": 129,
+      "claim": "The Routines bullet gives the default job folder as the git-synced ~/claude-global/routines/, but jobs have been per machine since #394",
+      "evidence": "server/lib/routine-config.ts:106 defaults to <state root>/jobs (~/.claude/routines/jobs), and the old folder is copied in only once (routines.md:39-46, OLD_SHARED_DIRS at routine-config.ts:43). A reader who follows the README and adds job files to ~/claude-global/routines/ after the import finds they are never read. configuration.md:48 and .env.example:153 have the new default.",
+      "failureScenario": "A reader follows the README and drops new job files into ~/claude-global/routines/ after the one-time import: they are never read and no job runs.",
+      "verification": "UPHELD — README.md:129 still says jobs default to the git-synced ~/claude-global/routines/. In the code, routineDirs at server/lib/routine-config.ts:106 defaults to path.join(state,'jobs') (~/.claude/routines/jobs). OLD_SHARED_DIRS at :43 is only the source for the one-time import, which docs/subsystems/routines.md:36-50 says never runs again, and .env.example:153 states the new default.",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "README.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-14",
+      "severity": "Important",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/workflows/hooks-setup.md",
+      "line": 170,
+      "claim": "\"Not macOS?\" says unreadable idle counts as \"at the desk\", \"so remote questions and plans still travel to your phone\". At the desk they don't: they stay in the terminal",
+      "evidence": "scripts/ask-remote-hook.sh:87 and scripts/plan-remote-hook.sh:98 run ''|[!0-9]) exit 0 ;; # unreadable → treat as at-desk, which gives the terminal dialog. remote-answer.md:39 says non-macOS \"effectively opts out unless the threshold is 0\". So a Linux/WSL user is told remote answers work when they silently never engage. The installer prints the same false claim at scripts/install-hooks.sh:397.",
+      "failureScenario": "A Linux or WSL user reads that remote questions and plans \"still travel to your phone\"; in fact the hooks exit before the POST when idle is unreadable, so remote answers silently never engage. The installer prints the same claim.",
+      "verification": "UPHELD — scripts/ask-remote-hook.sh:87 and scripts/plan-remote-hook.sh:98 run exit 0 when idle is unreadable (when ioreg is missing on a non-macOS host). That exit happens before the dashboard POST, so the terminal dialog or plan card is shown and nothing reaches the phone. The default threshold is 60 (DEFAULT_IDLE_SECS=60 in server/lib/settings.ts:42), so the gate is on unless someone sets the threshold to 0. So hooks-setup.md:170 and install-hooks.sh:397-398 are wrong to say questions and plans \"still travel\"; remote-answer.md:39 correctly says non-macOS hosts effectively opt out.",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "docs/workflows/hooks-setup.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-15",
+      "severity": "Important",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "server/lib/agents.ts",
+      "line": 296,
+      "claim": "A background subagent whose task-notification status is failed, killed or stopped never gets an end time, so it shows as running forever with a climbing duration, and analyze.ts leaves its spend out",
+      "evidence": "applyEvent only closes a launch when ev.completed is set, and line 153 sets completed only for 'completed'. The local corpus holds 34 failed, 40 killed and 14 stopped notifications for agent task-ids. analyze.ts:333 counts these as unknownTokenCount. applyResume (312-320) replaces byAgentId, so a launch that was stopped and then resumed also never ends.",
+      "failureScenario": "A background subagent ends failed, killed or stopped: the session detail shows it running forever with a climbing duration, and Analytics counts its spend as unknown. A stopped-then-resumed launch never closes either.",
+      "verification": "UPHELD — agents.ts:153 sets completed true only for status 'completed', and the notify branch at line 296 returns early when !ev.completed, so a failed, killed or stopped background launch stays in byAgentId with endedAt null. toAgentJobs (332) then marks it 'running', SessionDetail shows a duration that keeps counting (\"live while running\"), and analyze.ts subagentSpend gives a figure only when status is 'done', so the row adds to unknownTokenCount. The local transcripts do contain non-completed notifications (49 failed, 7 killed, 2 stopped by my grep; the counts differ from the claim's 34/40/14, but the behaviour is the same). applyResume (312-320) re-points byAgentId to the new resumed row, so the original launch that was stopped can never close.",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "server/lib/agents.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-16",
+      "severity": "Important",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "client/src/components/SessionsView.tsx",
+      "line": 143,
+      "claim": "If the saved project filter excludes a session, its chat drawer never opens from a push deep link (?session=) or right after spawning it. The drawer then pops open unexpectedly later, when the filter is cleared",
+      "evidence": "chatSession is looked up only in data.sessions, which useSessions({ projects: view.projects }) at :58 filters on the server. chatId is set from deepLinkSession() at :87 and from onLaunched at :184, and is never cleared when the id is missing",
+      "failureScenario": "With a saved project filter that excludes the target, tapping a push deep link (?session=) or launching a session leaves the chat drawer closed; it then pops open unexpectedly later, when the filter is cleared.",
+      "verification": "UPHELD — SessionsView.tsx:143 looks up chatSession only in data.sessions. That list comes from useSessions({ projects: view.projects }) at :58, which sends repeated ?project= params (settings.ts scanQuery). The server applies them as a filter (api.ts projectParams, then scan.ts:778, where the candidate list is filtered by wanted). chatId is set from deepLinkSession() at :87 and from onLaunched at :184. Nothing clears the filter for a deep link (App.tsx:51 only picks the section) or clears chatId when the id is missing (only onClose at :209 does). So the drawer stays closed while the filter excludes the session, and opens later once a poll returns that session.",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "client/src/components/SessionsView.tsx"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-17",
+      "severity": "Important",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "plugin/skills/kaizen/kaizen.mjs",
+      "line": 777,
+      "claim": "--latest (the SKILL.md:39 default) fully reads and analyzes each transcript, newest first, until one has a matching first cwd. A cheap head read would do, and sessionHead (:598) already does exactly that for --compare.",
+      "evidence": ":777 calls analyzeSession, which does a whole-file readFileSync (:291) and a full walk, on every candidate in listTranscripts mtime order. Each newer transcript from another project is parsed in full (up to 20 MB each). In the documented no-match case (cwd changed mid-session, SKILL.md:46) it parses all 7,063 files / 6 GB before it reports \"no transcript found\".",
+      "failureScenario": "/kaizen (default --latest) fully parses every newer transcript from other projects, up to 20 MB each, before finding this cwd; in the documented no-match case it parses the whole corpus (7,063 files / 6.0 GB, 2026-11-12) before reporting \"no transcript found\".",
+      "verification": "UPHELD — kaizen.mjs:777 runs cands.find(t => analyzeSession(t.file, t.id) ...) over every transcript returned by listTranscripts, sorted newest first, with no filter by directory name. analyzeSession (:289-291) reads each whole file with readFileSync and walks all of it, only to compare a.cwd, which is the first cwd it finds. sessionHead (:598, a 64 KB head read that returns the first cwd) already exists and is used only by --compare (:656). So every newer transcript from another project is parsed in full, and when nothing matches (SKILL.md:44-46) every transcript is parsed before die. I did not check the 7,063 files / 6 GB figure, but the mechanism holds.",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "plugin/skills/kaizen/kaizen.mjs"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-18",
+      "severity": "Minor",
+      "dimensions": [
+        "architecture"
+      ],
+      "file": "server/lib/tasks.ts",
+      "line": 164,
+      "claim": "Four separate append-only JSONL offset followers have drifted apart. The shared jsonl-tail.ts was extracted later and absorbed none of the others, so the bounded-read rule lives in two copies and is missing from the shared module.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "server/lib/tasks.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-19",
+      "severity": "Minor",
+      "dimensions": [
+        "architecture"
+      ],
+      "file": "server/lib/idle.ts",
+      "line": 19,
+      "claim": "The wait-store layer depends on the push-notification module just to read macOS idle time. This pulls the session scanner into every held-wait store and forced a documented workaround.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "server/lib/idle.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-20",
+      "severity": "Minor",
+      "dimensions": [
+        "architecture"
+      ],
+      "file": "client/src/hooks/usePendingReply.ts",
+      "line": 94,
+      "claim": "This is a third poll pattern: a bare setInterval with no in-flight skip, no sequence check and no timeout. It drives the question, plan and message panels. A slow older answer can overwrite a newer one. Example: a question resolves, the next poll returns pending=null, then an earlier poll that still carried the question arrives and setPending puts the resolved panel back on screen until the next tick. On a stalled server, requests pile up at 3 paths every refreshMs. (also bugs client/src/hooks/usePendingReply.ts:94)",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "client/src/hooks/usePendingReply.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-21",
+      "severity": "Minor",
+      "dimensions": [
+        "architecture"
+      ],
+      "file": "client/src/components/settings/SettingsView.tsx",
+      "line": 156,
+      "claim": "The push-test write skips postWrite and handles the reply itself, and this copy has drifted from the shared rules for refused writes. A 403 shows the raw server string 'bad token' or 'read-only from this network' instead of READ_ONLY_TEXT or a token hint. A reply that is not JSON (such as a proxy's 502 page) makes await res.json() throw, and the UI then says \"the dashboard did not answer\" when it did.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "client/src/components/settings/SettingsView.tsx"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-22",
+      "severity": "Minor",
+      "dimensions": [
+        "architecture"
+      ],
+      "file": "client/src/components/management/GitParts.tsx",
+      "line": 242,
+      "claim": "The per-repo Retry fetch key rebuilds the fetch write-gate inline in JSX instead of calling the tested fetchKeyState, and its copy leaves out the refusal cases. After the server refuses the stored token, Fetch all is disabled with FETCH_REFUSED, but Retry fetch stays enabled and sends the same refused token to POST /api/git-fetch again.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "client/src/components/management/GitParts.tsx"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-23",
+      "severity": "Minor",
+      "dimensions": [
+        "architecture"
+      ],
+      "file": "client/src/lib/gitLayouts.ts",
+      "line": 25,
+      "claim": "Dead export: LEGACY_GIT_LAYOUTS has no reader anywhere. Its doc comment says parseGitLayout folds these keys into the default, but parseGitLayout (line 28-30) never references it, so the constant can fall out of step with the code without anything noticing.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "client/src/lib/gitLayouts.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-24",
+      "severity": "Minor",
+      "dimensions": [
+        "architecture"
+      ],
+      "file": "scripts/lib/transcript-audit.ts",
+      "line": 136,
+      "claim": "The code that turns an assistant usage line into a deduplicated token event exists as four separate hand copies, and they already behave differently.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "scripts/lib/transcript-audit.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-25",
+      "severity": "Minor",
+      "dimensions": [
+        "architecture"
+      ],
+      "file": "test/run-all.ts",
+      "line": 192,
+      "claim": "The test runner is a hand-kept registry: each new suite needs an import line and a call line. This has caused repeated merge conflicts, and nothing fails if a test file is never registered. (also tests test/run-all.ts:191)",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "test/run-all.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-26",
+      "severity": "Minor",
+      "dimensions": [
+        "architecture"
+      ],
+      "file": "scripts/stop-notify-hook.sh",
+      "line": 71,
+      "claim": "The same hook preamble is copied across 5 shell hooks, so every cross-cutting change has to edit all of them in step, and the copies have already started to differ.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "scripts/stop-notify-hook.sh"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-27",
+      "severity": "Minor",
+      "dimensions": [
+        "architecture"
+      ],
+      "file": "plugin/lib/run-routine.mjs",
+      "line": 41,
+      "claim": "The list of allowed routine permission modes is copied in three places, and the copy in the runner can silently escalate any mode that is not on its list.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "plugin/lib/run-routine.mjs"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-28",
+      "severity": "Minor",
+      "dimensions": [
+        "architecture"
+      ],
+      "file": "shared/types.ts",
+      "line": 2112,
+      "claim": "The request types in shared/types.ts are checked only on the client side. The server parses request bodies against its own inline shapes, so renaming a request field on either side still compiles.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "shared/types.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-29",
+      "severity": "Minor",
+      "dimensions": [
+        "fe-be"
+      ],
+      "file": "server/lib/management.ts",
+      "line": 829,
+      "claim": "A plugin's plugin.json is served unredacted by /api/configs/file, but it can declare inline mcpServers whose env values the scope payload deliberately hides",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "server/lib/management.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-30",
+      "severity": "Minor",
+      "dimensions": [
+        "fe-be"
+      ],
+      "file": "server/api.ts",
+      "line": 523,
+      "claim": "Several error codes are plain English strings that the client matches exactly. None are declared in shared/types.ts, and each side's tests check only their own copy",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "server/api.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-31",
+      "severity": "Minor",
+      "dimensions": [
+        "fe-be"
+      ],
+      "file": "server/api.ts",
+      "line": 100,
+      "claim": "The /api/sessions scan caps are copied as bare numbers into two client files, and no test checks client against server (unlike spawnOptions)",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "server/api.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-32",
+      "severity": "Minor",
+      "dimensions": [
+        "fe-be"
+      ],
+      "file": "server/api.ts",
+      "line": 1740,
+      "claim": "The GET /api/routines/runs query contract is defined separately on each side instead of coming from shared",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "server/api.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-33",
+      "severity": "Minor",
+      "dimensions": [
+        "fe-be"
+      ],
+      "file": "server/lib/messages.ts",
+      "line": 125,
+      "claim": "Free-text length limits are typed out as plain numbers in the client. The server silently cuts the text to its own limit, so if the two ever differ, the user's text is shortened with no error",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "server/lib/messages.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-34",
+      "severity": "Minor",
+      "dimensions": [
+        "fe-be"
+      ],
+      "file": "server/lib/transcript.ts",
+      "line": 337,
+      "claim": "The server formats a display label for the context window, and the client shows it next to a token count it formats with different rules",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "server/lib/transcript.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-35",
+      "severity": "Minor",
+      "dimensions": [
+        "fe-be"
+      ],
+      "file": "client/src/components/settings/SettingsView.tsx",
+      "line": 364,
+      "claim": "The Answer-window field hard-codes its own bounds (min 5, max 600), but the server accepts up to 1800. The client marks a valid value of 601–1800 as out of range, and its own warning for values over 600 (SettingsView.tsx:383) contradicts the field's max.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "client/src/components/settings/SettingsView.tsx"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-36",
+      "severity": "Minor",
+      "dimensions": [
+        "fe-be"
+      ],
+      "file": "client/src/components/MessagePanel.tsx",
+      "line": 121,
+      "claim": "Four composer inputs mirror server text caps as bare numeric literals. The resume composer uses a different literal from SpawnPanel even though both feed the same server PROMPT_CAP. If the server cap moves, input is cut off silently or rejected.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "client/src/components/MessagePanel.tsx"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-37",
+      "severity": "Minor",
+      "dimensions": [
+        "fe-be"
+      ],
+      "file": "client/src/components/usage/UsageProfile.tsx",
+      "line": 607,
+      "claim": "The Usage views show server-model thresholds that the client copies by hand, and nothing checks them against the server. If the server changes them, the UI states the wrong rule (\"an hour needs 60 min\", the ±20% drift bands, \"under 5 pts\").",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "client/src/components/usage/UsageProfile.tsx"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-38",
+      "severity": "Minor",
+      "dimensions": [
+        "fe-be"
+      ],
+      "file": "client/src/components/ReleasesDrawer.tsx",
+      "line": 1,
+      "claim": "The client types the /api/releases body with ui-kit's ReleasesResponse, while the server types the same payload with shared/types.ts:906. Nothing at compile time or in tests links the two, and their docs already disagree on what current.ahead means. A shape change would fail ui-kit's runtime guard, and the What's-new drawer would silently never open.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "client/src/components/ReleasesDrawer.tsx"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-39",
+      "severity": "Minor",
+      "dimensions": [
+        "fe-be"
+      ],
+      "file": "client/src/lib/routines.ts",
+      "line": 213,
+      "claim": "The Routines drawer's Repos helper uses its own foreach: reader, and it disagrees with the shared parser the server validates and runs with. A quoted value such as foreach: \"pinned\" runs over every pinned repo on the server, but the drawer shows it as \"Single cwd\". Clicking that mode then deletes the line.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "client/src/lib/routines.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-40",
+      "severity": "Minor",
+      "dimensions": [
+        "fe-be"
+      ],
+      "file": "client/src/lib/routineForm.ts",
+      "line": 308,
+      "claim": "The Permission row keeps its own list of allowed routine permission modes, separate from the validator's. Nothing pins the two lists together. If the shared validator gains a mode, the drawer marks a valid file red. If it loses one, the drawer shows an invalid file as set.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "client/src/lib/routineForm.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-41",
+      "severity": "Minor",
+      "dimensions": [
+        "fe-be"
+      ],
+      "file": "client/src/lib/settings.ts",
+      "line": 173,
+      "claim": "The scan-knob ceilings are copied on the client with no shared constant and no test pinning them. If the server cap changes, the Settings sliders offer row counts the server silently clamps, which is the mismatch the comment at settings.ts:166-168 says must never happen. The git Sync poll's assumed ceiling would also drift.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "client/src/lib/settings.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-42",
+      "severity": "Minor",
+      "dimensions": [
+        "fe-be"
+      ],
+      "file": "shared/types.ts",
+      "line": 1125,
+      "claim": "NotifyEventRequest.event is typed as the full 8-member NotifyEvent, but POST /api/notify/event accepts only 4 of those values. A caller following the contract can send routine-failed, tick-capped, usage-limit or usage-reset and gets a 400 bad event. The doc at shared/types.ts:1120-1121 also still says \"The other three events\", written when NotifyEvent had four members.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "shared/types.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-43",
+      "severity": "Minor",
+      "dimensions": [
+        "runtime"
+      ],
+      "file": "server/api.ts",
+      "line": 184,
+      "claim": "Every drawer poll resolves the session id by walking all 367 project dirs synchronously (findTranscript), with no id-to-path cache.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "server/api.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-44",
+      "severity": "Minor",
+      "dimensions": [
+        "runtime"
+      ],
+      "file": "server/api.ts",
+      "line": 1678,
+      "claim": "One pin toggle runs about 4 full synchronous stat walks of the transcript tree, about 300ms of blocked loop per click. (also bugs server/api.ts:1676)",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "server/api.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-45",
+      "severity": "Minor",
+      "dimensions": [
+        "runtime"
+      ],
+      "file": "server/lib/management.ts",
+      "line": 742,
+      "claim": "listPinRows does 1–2 synchronous transcript listings (lines 742 and 747) on every git-stats read (git-stats.ts:508), every codegraph GET (codegraph-store.ts:135), every git-fetch resolvePins (git-fetch.ts:263), and every routine validate-as-you-type request (api.ts:1755, called from JobDrawer.tsx:78).",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "server/lib/management.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-46",
+      "severity": "Minor",
+      "dimensions": [
+        "runtime"
+      ],
+      "file": "server/lib/management.ts",
+      "line": 804,
+      "claim": "GET /api/configs/file (api.ts:1480) calls collectServablePaths on every file click. That rebuilds the whole servable set each time, with no cache.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "server/lib/management.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-47",
+      "severity": "Minor",
+      "dimensions": [
+        "runtime"
+      ],
+      "file": "server/lib/notify.ts",
+      "line": 202,
+      "claim": "A synchronous execFileSync('ioreg') runs on the maybeSend request path and on the idle sweep. Each call blocks the event loop for tens of ms and can block for up to its 1000ms timeout. (also tests server/lib/notify.ts:200)",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "server/lib/notify.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-48",
+      "severity": "Minor",
+      "dimensions": [
+        "runtime"
+      ],
+      "file": "server/lib/codegraph.ts",
+      "line": 65,
+      "claim": "spawnToEnd sets no timeout and has no stop path, and it collects stdout and stderr into strings with no size limit. If the CLI hangs, its entry in runs (codegraph-store.ts:268) is never removed, so that repo answers 'busy' until the server restarts.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "server/lib/codegraph.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-49",
+      "severity": "Minor",
+      "dimensions": [
+        "runtime"
+      ],
+      "file": "server/lib/scan-snapshot.ts",
+      "line": 46,
+      "claim": "Every /api/sessions poll stats every top-level transcript in the corpus synchronously before the lookback filter, so cost grows with total history, not with recent sessions.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "server/lib/scan-snapshot.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-50",
+      "severity": "Minor",
+      "dimensions": [
+        "runtime"
+      ],
+      "file": "server/lib/usage-ledger.ts",
+      "line": 412,
+      "claim": "Once a minute the ledger tick re-enumerates and stats the whole corpus including subagent files, synchronously. Its per-file cursor map is never pruned, so cursors for deleted transcripts stay in memory for the life of the process.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "server/lib/usage-ledger.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-51",
+      "severity": "Minor",
+      "dimensions": [
+        "runtime"
+      ],
+      "file": "server/lib/usage-ledger.ts",
+      "line": 426,
+      "claim": "A transcript that first appears after the seed tick is read from offset 0 in one Buffer.alloc of the whole file, synchronously inside the usage fetch. A large forked or restored transcript stalls the loop for that tick.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "server/lib/usage-ledger.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-52",
+      "severity": "Minor",
+      "dimensions": [
+        "runtime"
+      ],
+      "file": "server/lib/routine-log.ts",
+      "line": 140,
+      "claim": "Log rotation does not bound what the routine log reader holds or re-reads. Rotated archives still match .jsonl, are never deleted, are read whole from offset 0 at startup, and every run ever recorded stays in memory and is rebuilt and sorted on every /api/routines poll.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "server/lib/routine-log.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-53",
+      "severity": "Minor",
+      "dimensions": [
+        "runtime"
+      ],
+      "file": "server/lib/routine-store.ts",
+      "line": 144,
+      "claim": "Each routine log read spawns a synchronous ps with no timeout for every unfinished run whose pid is alive. That happens on every /api/routines poll, and orphaned starts with recycled pids keep paying it forever.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "server/lib/routine-store.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-54",
+      "severity": "Minor",
+      "dimensions": [
+        "runtime"
+      ],
+      "file": "server/lib/routine-reconcile.ts",
+      "line": 290,
+      "claim": "GET /api/routines forks one launchctl print per installed job, one after another, on every poll from every visible tab. Results are neither cached nor coalesced.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "server/lib/routine-reconcile.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-55",
+      "severity": "Minor",
+      "dimensions": [
+        "runtime"
+      ],
+      "file": "server/lib/usage.ts",
+      "line": 93,
+      "claim": "The token read inside every usage fetch cycle (forced every 60 s by the recorder) calls the macOS security CLI with execFileSync. It blocks the event loop on every cycle and for the full 5 s when the keychain prompts or is slow.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "server/lib/usage.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-56",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "server/lib/notify.ts",
+      "line": 364,
+      "claim": "The real ntfy transport httpsSend never runs under test. Every notify test swaps it out with setSender, so nothing checks what reaches the Settings \"send test\" result: success on 2xx, the refusal detail taken from the first line of a body capped at 500 chars, the 2s timeout message, and the malformed-NTFY_SERVER catch.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "server/lib/notify.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-57",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "server/lib/transcribe.ts",
+      "line": 167,
+      "claim": "The transcribe timeout path (ffmpeg or whisper killed after SPAWN_TIMEOUT_MS, so the route answers 504 at server/api.ts:428) never runs, and neither does the whisper non-zero engine failure (line 172, answered 500). The 30s timeout is hardcoded with no test seam. The route's empty-body 400 at server/api.ts:425 is also never sent.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "server/lib/transcribe.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-58",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "server/index.ts",
+      "line": 416,
+      "claim": "Malformed percent-encoding is tested through the socket on only 2 of the 15 id-scoped routes that use decodePath. Untested sites include POST /api/spawn/:id/stop, the very route the comment at server/index.ts:172 names as the request that would crash the process. A later edit that uses decodeURIComponent at any of the other 13 sites would still pass.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "server/index.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-59",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "client/src/components/settings/SettingsView.tsx",
+      "line": 119,
+      "claim": "afkStillGatesRemote is a five-term predicate that decides whether a warning shows (\"question/plan pushes still wait for AFK even with Only-when-away off\"). It is inline in the most-changed client file and no test covers it.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "client/src/components/settings/SettingsView.tsx"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-60",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "client/src/App.tsx",
+      "line": 50,
+      "claim": "The order that picks the starting section is inline in a useState initializer, so no test covers it. The order is: ?session deep link first, then ?view, then the legacy 'schedules' to 'routines' rename of the stored section, then the landing setting (with 'last'), then the isSection fallback.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "client/src/App.tsx"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-61",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "client/src/components/SpawnPanel.tsx",
+      "line": 126,
+      "claim": "The default permission mode and the request assembly are inline in the component and untested. The default is 'auto' when allowed, otherwise the ceiling. The request assembly forces remoteControl false and oneShot true for desktop, and trims name and prompt.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "client/src/components/SpawnPanel.tsx"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-62",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "client/src/components/usage/UsageHistory.tsx",
+      "line": 95,
+      "claim": "dayTip holds untested label logic: the date read in the held DST offset, the \"from HH:MM\" mid-day start rule, and the not-recorded note. This tooltip has needed several fixes.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "client/src/components/usage/UsageHistory.tsx"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-63",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "client/src/components/management/GitInspector.tsx",
+      "line": 31,
+      "claim": "Inspector's per-repo checks are inline in the component and none is tested. yourBranch alone has 8 branches. The others are workingTree, trunk, originData and stateCheck.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "client/src/components/management/GitInspector.tsx"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-64",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "client/src/components/management/CodegraphParts.tsx",
+      "line": 67,
+      "claim": "The exported codegraphKeyKinds decides whether a repo row offers Sync and/or Reindex (Reindex throws the DB away). It sits in a .tsx and no test references it.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "client/src/components/management/CodegraphParts.tsx"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-65",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "scripts/ask-remote-hook.sh",
+      "line": 84,
+      "claim": "The fail-closed at-desk rule is never tested: unreadable or non-numeric ioreg idle time should count as \"at desk\", so the terminal dialog stays. The same applies to plan-remote-hook.sh:95.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "scripts/ask-remote-hook.sh"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-66",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "scripts/permission-notify-hook.sh",
+      "line": 83,
+      "claim": "The Notification-event filter is untested in both directions: permission_prompt is accepted, idle_prompt and others are dropped, and a legacy payload falls back to sniffing for \"permission\" in the message.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "scripts/permission-notify-hook.sh"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-67",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "scripts/lib/transcript-audit.ts",
+      "line": 439,
+      "claim": "Several exports behind rates-audit's gap and ledger subcommands have no test: stratify, mergeLevels (:450), addBin (:361), completeDays (:544), utcDay (:539), modeAt (:170), readOffbookMarks (:230) and scanFiles (:78).",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "scripts/lib/transcript-audit.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-68",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "plugin/skills/kaizen/kaizen.mjs",
+      "line": 782,
+      "claim": "No test covers how the analyzer CLI picks a session: the absolute-path guard (.. or non-.jsonl is refused), session-id validation (:785) and --latest resolution by cwd (:774).",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "plugin/skills/kaizen/kaizen.mjs"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-69",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/workflows/hooks-setup.md",
+      "line": 159,
+      "claim": "\"Turn remote answering on in the dashboard. It is off by default\" disagrees with remote-answer-setup.md:12 (\"remote answers are on by default\") and with the code",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "docs/workflows/hooks-setup.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-70",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "README.md",
+      "line": 315,
+      "claim": "\"Not included\" says whole-session token totals live in the Analytics tab and need /kaizen (stale since #393)",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "README.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-71",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/visual-tests.md",
+      "line": 38,
+      "claim": "Says fixtures/routines.ts serves \"six job files … one for the other machine only\"",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "docs/subsystems/visual-tests.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-72",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/remote-answer.md",
+      "line": 207,
+      "claim": "\"The toggle is the app's only disk write\" is false",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "docs/subsystems/remote-answer.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-73",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/overview.md",
+      "line": 77,
+      "claim": "HTTP-surface preamble says \"Every POST runs the write gate\", but the table below it lists an ungated POST",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "docs/overview.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-74",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": ".claude/CLAUDE.md",
+      "line": 87,
+      "claim": "The list of local programs the server launches ends \"test/outbound.test.ts pins the list\", but the list is incomplete and the test doesn't check completeness",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": ".claude/CLAUDE.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-75",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "README.md",
+      "line": 271,
+      "claim": "Footprint says that, beyond the two outbound calls, the server \"runs local programs only when a feature you turned on needs them\" (git fetch, gh, claude). Some run by default",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "README.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-76",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/account-header.md",
+      "line": 146,
+      "claim": "Provenance stamps lag far behind the code, so /docs-sync will see every reference doc as drifted",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "docs/subsystems/account-header.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-77",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/guides/tutor/write-paths/write-paths-2-spawn-deck.html",
+      "line": 952,
+      "claim": "Dead link: the \"Earlier in this series\" link points to write-paths-deck.html, which does not exist (also docs docs/guides/tutor/write-paths/write-paths-2-spawn-deck.html:955)",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "docs/guides/tutor/write-paths/write-paths-2-spawn-deck.html"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-78",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/guides/tutor/usage/usage-1-pace.html",
+      "line": 975,
+      "claim": "All five tutor decks fail their own checker, and nothing runs that checker",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "docs/guides/tutor/usage/usage-1-pace.html"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-79",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/guides/tutor/write-paths/write-paths-1-deck.html",
+      "line": 603,
+      "claim": "The deck says the messages store runs its own idle reaper, \"the sweep that has to exist here and nowhere else\". That is no longer true, and it contradicts the hooks guide",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "docs/guides/tutor/write-paths/write-paths-1-deck.html"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-80",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/guides/tutor/write-paths/write-paths-1-deck.html",
+      "line": 733,
+      "claim": "Q&A answer says the wording of composeReason is mirrored by REMOTE_MESSAGE_RE in chat.ts and pinned by chat.test.ts. That is gone, and it contradicts the hooks guide",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "docs/guides/tutor/write-paths/write-paths-1-deck.html"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-81",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/learning-notes/session-and-agent-tracking.md",
+      "line": 146,
+      "claim": "The note documents the liveness probe as lsof -c claude. The code dropped that because it marks native-installer sessions dead",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "docs/learning-notes/session-and-agent-tracking.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-82",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/learning-notes/session-and-agent-tracking.md",
+      "line": 108,
+      "claim": "The note gives the lookbackHours default as 24h",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "docs/learning-notes/session-and-agent-tracking.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-83",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/learning-notes/session-and-agent-tracking.md",
+      "line": 169,
+      "claim": "The note says \"no socket, IPC, daemon, or hook\" (lines 3-4) and \"no daemon, no hooks\" (line 169). Session status is now driven by hooks, and the note contradicts the hooks guide",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "docs/learning-notes/session-and-agent-tracking.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-84",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/learning-notes/session-and-agent-tracking.md",
+      "line": 62,
+      "claim": "The note says the subagent walk runs \"never in the 3s poll loop\". Its status table (lines 115-131) is also missing arms the code now has",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "docs/learning-notes/session-and-agent-tracking.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-85",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/learning-notes/kaizen-and-analytics.md",
+      "line": 76,
+      "claim": "The note says subagent token totals come \"exactly\" from toolUseResult and the <task-notification> tags",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "docs/learning-notes/kaizen-and-analytics.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-86",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/learning-notes/kaizen-and-analytics.md",
+      "line": 135,
+      "claim": "The note says the log has \"Three shapes, one grammar\", with one regex per shape (LINE/STATUS/REVIEW, line 172). There are now four shapes, and the lesson-line format it gives is outdated",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "docs/learning-notes/kaizen-and-analytics.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-87",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/learning-notes/kaizen-and-analytics.md",
+      "line": 219,
+      "claim": "Every line-number citation in the note has drifted",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "docs/learning-notes/kaizen-and-analytics.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-88",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/guides/learning/hooks/README.md",
+      "line": 102,
+      "claim": "The guide says client/src/hooks/ holds \"fifteen React hooks\"",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "docs/guides/learning/hooks/README.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-89",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "server/api.ts",
+      "line": 1579,
+      "claim": "serveGitQuick calls listPinRows outside any try, so a throw leaves the POST unanswered forever (the server only logs an unhandled rejection). The same unguarded call is in serveOpenFolder (1720) and in validateRoutineText→pinSnapshot (1755), which serveRoutineValidate, serveRoutineWrite and serveRoutineCreate use",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "server/api.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-90",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "server/lib/chat.ts",
+      "line": 342,
+      "claim": "readChatAfter has no window cap: GET /api/sessions/:id/chat?after=0 on a transcript over 20 MB reads and parses the whole file synchronously on the event loop",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "server/lib/chat.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-91",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "server/lib/settings.ts",
+      "line": 348,
+      "claim": "persist writes settings straight onto the file with no temp file and rename, so a torn write makes the next readStored fall back to defaults and silently drops pins, notify config and other settings",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "server/lib/settings.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-92",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "server/lib/usage-history.ts",
+      "line": 616,
+      "claim": "rotateIfNeeded rewrites the history log in place, so a crash or ENOSPC during rotation truncates or loses the whole usage-history log",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "server/lib/usage-history.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-93",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "server/lib/usage-ledger.ts",
+      "line": 487,
+      "claim": "rotateLedgerIfNeeded truncates and rewrites the ledger in place, so an interrupted rotation loses ledger history",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "server/lib/usage-ledger.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-94",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "server/lib/routine-log.ts",
+      "line": 222,
+      "claim": "The run-log reader keeps every run from every log file, rotated ones included, in memory with no pruning, and each read() rebuilds and sorts the whole history. Memory and per-call cost grow without bound as run history ages",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "server/lib/routine-log.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-95",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "server/lib/transcript.ts",
+      "claim": "readTail/readHead ignore the byte count readSync returns and decode the full allocated buffer, so a short read (a file truncated between stat and read) decodes trailing zero bytes as content",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "server/lib/transcript.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-96",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "client/src/components/ChatDrawer.tsx",
+      "line": 195,
+      "claim": "Escape, a scrim tap (:260) or Back (:204 useBackClose) closes the chat drawer and loses a half-typed reply, resume follow-up or plan revision",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "client/src/components/ChatDrawer.tsx"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-97",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "client/src/components/SpawnPanel.tsx",
+      "line": 144,
+      "claim": "Escape, a scrim tap (:178) or Back (:152) loses a typed launch prompt without asking first",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "client/src/components/SpawnPanel.tsx"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-98",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "client/src/components/routines/RoutinesView.tsx",
+      "line": 114,
+      "claim": "An edit drawer with unsaved edits closes without warning when a poll briefly lacks its job row, for example after a rename or delete on the other machine",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "client/src/components/routines/RoutinesView.tsx"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-99",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "client/src/components/routines/RoutinesView.tsx",
+      "line": 40,
+      "claim": "The Runs filters (outcome, runner, job) reset on reload, while the window and tab next to them are kept",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "client/src/components/routines/RoutinesView.tsx"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-100",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "client/src/components/usage/UsageProfile.tsx",
+      "line": 191,
+      "claim": "When the browser's timezone differs from the server's, each walk tooltip shows the weight and evidence of the wrong hour-of-week cell",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "client/src/components/usage/UsageProfile.tsx"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-101",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "client/src/components/routines/SessionLink.tsx",
+      "line": 8,
+      "claim": "One failed fetch replaces the session link with error text for good. There is no retry until the component remounts",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "client/src/components/routines/SessionLink.tsx"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-102",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "client/src/components/routines/RunsList.tsx",
+      "line": 25,
+      "claim": "A push deep link to a run outside the current window or filters does nothing, with no message. Widening the filters to include the run does not scroll to it either",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "client/src/components/routines/RunsList.tsx"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-103",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "client/src/hooks/useSessionDetail.ts",
+      "line": 28,
+      "claim": "The subagent-detail poll stores whatever it gets back, including the server's {error:true} body from a 404 or 500. One transient failure replaces the agent list on screen with \"Couldn't read this session.\" The poll also has no in-flight guard and no timeout.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "client/src/hooks/useSessionDetail.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-104",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "client/src/hooks/useConfigs.ts",
+      "line": 84,
+      "claim": "In Claude Configs, ↻ never refetches the file that is open. After you edit a CLAUDE.md, settings.json or hook script, the panel keeps showing the old content until you pick a different item or reload.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "client/src/hooks/useConfigs.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-105",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "client/src/lib/markdown.ts",
+      "line": 107,
+      "claim": "Table rows are split on every",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "client/src/lib/markdown.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-106",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "client/src/lib/markdown.ts",
+      "line": 140,
+      "claim": "A fenced block closes at the first line that starts with three of the fence character. A four-backtick fence that wraps markdown with an inner block is cut at the inner opener, and the rest of the message renders as stray code and paragraphs.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "client/src/lib/markdown.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-107",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "client/src/hooks/useRoutineWrite.ts",
+      "line": 37,
+      "claim": "Routine writes share one busy slot, so two overlapping writes on different jobs lose the first one's busy state. Job A's toggle or Run-now control turns clickable again while its POST is still out, which allows a duplicate write.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "client/src/hooks/useRoutineWrite.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-108",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "scripts/session-analytics.ts",
+      "line": 43,
+      "claim": "The repo-side twin of kaizen's --latest has the same full-parse scan: it runs analyzeSession on every candidate until the first cwd matches.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "scripts/session-analytics.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-109",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "scripts/kill-guard-hook.sh",
+      "line": 97,
+      "claim": "A",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "scripts/kill-guard-hook.sh"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-110",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "scripts/kill-guard-hook.sh",
+      "line": 144,
+      "claim": "$PWD/… is accepted as anchored without regard to a cd earlier in the same command, so the pattern expands under a different (wider) directory than the session's cwd.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "scripts/kill-guard-hook.sh"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-111",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "scripts/sync-plugin.ts",
+      "line": 56,
+      "claim": "hashTree hashes every file under plugin/, including gitignored ones the GitHub-sourced install can never contain. This gives permanent drift: an uninstall+reinstall on every run, then exit 1 with a wrong diagnosis.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "scripts/sync-plugin.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-112",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "scripts/check-token-weights.ts",
+      "line": 30,
+      "claim": "--days goes through Number() with no check. A typo such as --days 7d becomes NaN and silently changes the scan window instead of being rejected.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "scripts/check-token-weights.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-113",
+      "severity": "Minor",
+      "dimensions": [
+        "security"
+      ],
+      "file": "server/lib/management.ts",
+      "line": 39,
+      "claim": "GET /api/configs/file redacts only the env and headers keys of a settings file. Everything else is served verbatim to any LAN peer with no token. That includes permissions.allow entries, which Claude Code writes into settings.local.json as the approved command text (for example a Bash(curl -H \"Authorization: Bearer …\") rule), plus hook command strings and apiKeyHelper. The route already sets out to keep secrets out and misses these keys.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "server/lib/management.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-114",
+      "severity": "Minor",
+      "dimensions": [
+        "security"
+      ],
+      "file": "scripts/ask-remote-hook.sh",
+      "line": 110,
+      "claim": "Every hook passes ANSWER_TOKEN to curl as a command-line argument. Any local process or user that can run ps can read it, for as long as the hook is holding (up to answerSecs+15, 615s by default), and then use it to write to the dashboard.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "scripts/ask-remote-hook.sh"
+        }
+      ]
+    },
+    {
+      "id": "F-20261015T000000-nogit-10",
+      "severity": "Minor",
+      "dimensions": [
+        "architecture"
+      ],
+      "file": "server/lib/scan.ts",
+      "line": 198,
+      "claim": "listTranscripts stats every transcript ever written before any lookback filter applies, and other paths repeat the full sweep.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "still-open",
+      "firstSeen": "2026-10-15",
+      "cited": [
+        {
+          "path": "server/lib/scan.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261030T000001-nogit-8",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "client/src/hooks/usePins.ts",
+      "line": 79,
+      "claim": "The 409 branch of reorder (re-read the list, else roll back to the pre-drag rows) is still inline in the hook, so no test covers it. refusalText, failureText and pinsOf have since moved to lib/pinWrite and are tested.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "still-open",
+      "firstSeen": "2026-10-30",
+      "cited": [
+        {
+          "path": "client/src/hooks/usePins.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261015T000000-nogit-40",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/guides/learning/hooks/guide/held-socket.md",
+      "line": 38,
+      "claim": "The file:line labels in the hooks study guide no longer match the code",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "still-open",
+      "firstSeen": "2026-10-15",
+      "cited": [
+        {
+          "path": "docs/guides/learning/hooks/guide/held-socket.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20261030T000001-nogit-1",
+      "severity": "Important",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "server/lib/handover.ts",
+      "line": 174,
+      "claim": "The re-poll loop in watchHandOver is never run by any test. A change that ends the watch after one poll would stop every fresh desktop launch from reaching the desktop app, and the suite would still pass.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "resolved",
+      "firstSeen": "2026-10-30",
+      "cited": [
+        {
+          "path": "server/lib/handover.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261030T000000-nogit-3",
+      "severity": "Important",
+      "dimensions": [
+        "security"
+      ],
+      "file": "server/lib/management.ts",
+      "line": 795,
+      "claim": "~/.claude/settings.json and project settings.json are served raw to unauthenticated LAN peers, env block included, undoing MCP env redaction.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "resolved",
+      "firstSeen": "2026-10-24",
+      "cited": [
+        {
+          "path": "server/lib/management.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261030T000001-nogit-2",
+      "severity": "Minor",
+      "dimensions": [
+        "fe-be"
+      ],
+      "file": "client/src/components/SpawnPanel.tsx",
+      "line": 385,
+      "claim": "The launch form maps error === 'open failed' to DESKTOP_FAILED_TEXT, but a fresh desktop launch can never get that body back. The real hand-over failure happens later on the server and never reaches the client.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "resolved",
+      "firstSeen": "2026-10-30",
+      "cited": [
+        {
+          "path": "client/src/components/SpawnPanel.tsx"
+        }
+      ]
+    },
+    {
+      "id": "F-20261030T000001-nogit-3",
+      "severity": "Minor",
+      "dimensions": [
+        "fe-be"
+      ],
+      "file": "client/src/hooks/usePendingReply.ts",
+      "line": 82,
+      "claim": "The shared poll loop casts every pending-store reply to its own { pending: T \\",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "resolved",
+      "firstSeen": "2026-10-30",
+      "cited": [
+        {
+          "path": "client/src/hooks/usePendingReply.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261030T000001-nogit-4",
+      "severity": "Minor",
+      "dimensions": [
+        "fe-be"
+      ],
+      "file": "client/src/lib/gitClock.ts",
+      "line": 15,
+      "claim": "The allowed gitFetchSecs values are defined separately on each side, and the shared contract types the field as plain number.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "resolved",
+      "firstSeen": "2026-10-30",
+      "cited": [
+        {
+          "path": "client/src/lib/gitClock.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261030T000001-nogit-5",
+      "severity": "Minor",
+      "dimensions": [
+        "fe-be"
+      ],
+      "file": "client/src/lib/routineForm.ts",
+      "line": 368,
+      "claim": "The Limits row hard-codes the routine timeout default and the timeout grammar, although shared/routine-file.ts is already a runtime-shared module the client imports elsewhere.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "resolved",
+      "firstSeen": "2026-10-30",
+      "cited": [
+        {
+          "path": "client/src/lib/routineForm.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261030T000001-nogit-6",
+      "severity": "Minor",
+      "dimensions": [
+        "fe-be"
+      ],
+      "file": "shared/types.ts",
+      "line": 2115,
+      "claim": "The SpawnRequest.resume contract doc says only sessions whose transcript says sdk-cli can be resumed. The server also accepts claude-agents-dashboard now, so API callers and client authors are working from a narrower rule than the one the server enforces. The same stale wording is on Session.surface at shared/types.ts:85.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "resolved",
+      "firstSeen": "2026-10-30",
+      "cited": [
+        {
+          "path": "shared/types.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261030T000001-nogit-7",
+      "severity": "Minor",
+      "dimensions": [
+        "fe-be"
+      ],
+      "file": "shared/types.ts",
+      "line": 1160,
+      "claim": "The new RemoteAnswerToggleResponse was placed between HealthResponse's JSDoc block (shared/types.ts:1153-1158) and the interface it describes. The GET /api/health doc, including its rule that \"origin, idleSecs and answerSecs are optional so an older server... omits them\", now attaches to the toggle response, and HealthResponse (shared/types.ts:1162) has no doc in the single contract file.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "resolved",
+      "firstSeen": "2026-10-30",
+      "cited": [
+        {
+          "path": "shared/types.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261030T000000-nogit-1",
+      "severity": "Minor",
+      "dimensions": [
+        "fe-be"
+      ],
+      "file": "client/src/components/settings/SettingsView.tsx",
+      "line": 157,
+      "claim": "The test-push handler still casts the response to its own { outcome?: string; error?: string } shape instead of importing NotifyTestResponse from shared/types.ts.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "resolved",
+      "firstSeen": "2026-10-30",
+      "cited": [
+        {
+          "path": "client/src/components/settings/SettingsView.tsx"
+        }
+      ]
+    },
+    {
+      "id": "F-20261030T000001-nogit-9",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "client/src/hooks/useSpawn.ts",
+      "line": 218,
+      "claim": "When the server answers 200 but parseSpawnResponse returns null, the launch silently resolves null and no error is set. No test covers this branch.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "resolved",
+      "firstSeen": "2026-10-30",
+      "cited": [
+        {
+          "path": "client/src/hooks/useSpawn.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261030T000001-nogit-10",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "client/src/hooks/useSpawn.ts",
+      "line": 209,
+      "claim": "The rule that turns a 403 refusal into the needsToken/readOnly flags is copied inline in three hooks and tested in none of them. lib/pendingReply.ts afterSend pins the same rule, but only for the reply panels.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "resolved",
+      "firstSeen": "2026-10-30",
+      "cited": [
+        {
+          "path": "client/src/hooks/useSpawn.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261030T000001-nogit-11",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "client/src/lib/postWrite.ts",
+      "line": 45,
+      "claim": "The exported replyError has no test, yet it supplies the user-facing error text in three hooks.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "resolved",
+      "firstSeen": "2026-10-30",
+      "cited": [
+        {
+          "path": "client/src/lib/postWrite.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261030T000001-nogit-12",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "client/src/lib/format.ts",
+      "line": 50,
+      "claim": "formatResetTime is the one export in format.ts without a test. It reads new Date() internally and can't be given a fixed time, so its today-versus-later-day branch is never checked.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "resolved",
+      "firstSeen": "2026-10-30",
+      "cited": [
+        {
+          "path": "client/src/lib/format.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261030T000001-nogit-13",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "client/src/components/routines/ScheduleControl.tsx",
+      "line": 21,
+      "claim": "The schedule field validators are inline in JSX components and untested, so a regex mistake would go unnoticed.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "resolved",
+      "firstSeen": "2026-10-30",
+      "cited": [
+        {
+          "path": "client/src/components/routines/ScheduleControl.tsx"
+        }
+      ]
+    },
+    {
+      "id": "F-20261030T000001-nogit-14",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "server/api.ts",
+      "line": 1217,
+      "claim": "The hand-over route's rail-full branch (429 'too many launches in flight') is never exercised. Only its 'in-flight' sibling (409) is.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "resolved",
+      "firstSeen": "2026-10-30",
+      "cited": [
+        {
+          "path": "server/api.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261030T000001-nogit-15",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "server/api.ts",
+      "line": 891,
+      "claim": "The /api/sessions/:id/pr fallback for PRs not on github.com is never tested: the ANY_PR_RE repo parse and the 'not a GitHub PR' result. pr-detect deliberately keeps such PRs.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "resolved",
+      "firstSeen": "2026-10-30",
+      "cited": [
+        {
+          "path": "server/api.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261030T000001-nogit-16",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "server/lib/transcript.ts",
+      "line": 528,
+      "claim": "lastSessionEffort (new export, called on every resume at server/api.ts:1174) has no unit test, and its truncated-tail branch has never run under test",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "resolved",
+      "firstSeen": "2026-10-30",
+      "cited": [
+        {
+          "path": "server/lib/transcript.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261015T000000-nogit-38",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/guides/learning/hooks/guide/stop-loop.md",
+      "line": 209,
+      "claim": "The quoted sweepIdle() shows logic that has been replaced",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "resolved",
+      "firstSeen": "2026-10-15",
+      "cited": [
+        {
+          "path": "docs/guides/learning/hooks/guide/stop-loop.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20261030T000001-nogit-17",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "client/src/hooks/useSessionChat.ts",
+      "line": 149,
+      "claim": "If the first page of the chat drawer fails, it stays stuck on \"Couldn't read this session's transcript\" even though the comment says \"the next poll retries\".",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "resolved",
+      "firstSeen": "2026-10-30",
+      "cited": [
+        {
+          "path": "client/src/hooks/useSessionChat.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261030T000001-nogit-18",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "client/src/hooks/useSessions.ts",
+      "line": 258,
+      "claim": "One hung /api/sessions request stops the board's polling for good, and the link indicator keeps saying connected.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "resolved",
+      "firstSeen": "2026-10-30",
+      "cited": [
+        {
+          "path": "client/src/hooks/useSessions.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261030T000001-nogit-19",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "client/src/components/routines/JobDrawer.tsx",
+      "line": 55,
+      "claim": "Pressing Escape closes the job editor and throws away unsaved edits, even though clicking the backdrop is blocked for the same reason.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "resolved",
+      "firstSeen": "2026-10-30",
+      "cited": [
+        {
+          "path": "client/src/components/routines/JobDrawer.tsx"
+        }
+      ]
+    },
+    {
+      "id": "F-20261030T000001-nogit-20",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "scripts/ci-scope.ts",
+      "line": 146,
+      "claim": "--files treats every argument after it as a file path, so a flag placed after it is read as a changed file.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "resolved",
+      "firstSeen": "2026-10-30",
+      "cited": [
+        {
+          "path": "scripts/ci-scope.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261030T000001-nogit-21",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "server/lib/routine-run.ts",
+      "line": 70,
+      "claim": "Two overlapping Run now requests for the same job can both get back 202 with the first wrapper's run id. The second wrapper refuses to run, so the second caller is told it started a run it did not start.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "resolved",
+      "firstSeen": "2026-10-30",
+      "cited": [
+        {
+          "path": "server/lib/routine-run.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261030T000000-nogit-2",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "server/api.ts",
+      "line": 1634,
+      "claim": "servePinsWrite and servePinsOrder (1655) still call pinsPayload(config) with no guard after the pin change is saved; if it throws, the request hangs.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "resolved",
+      "firstSeen": "2026-10-30",
+      "cited": [
+        {
+          "path": "server/api.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261030T000001-nogit-22",
+      "severity": "Minor",
+      "dimensions": [
+        "security"
+      ],
+      "file": "server/lib/pr-detect.ts",
+      "line": 81,
+      "claim": "The PR card's link URL comes straight from the transcript's toolUseResult.gitOperation.pr.url without validation. A javascript: or other non-GitHub value reaches a clickable href in the dashboard origin. (auditor cited management.ts:82; the code is at pr-detect.ts:81)",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "resolved",
+      "firstSeen": "2026-10-30",
+      "cited": [
+        {
+          "path": "server/lib/pr-detect.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-115",
+      "severity": "Important",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "scripts/install-hooks.sh",
+      "line": 150,
+      "claim": "The code that merges and removes entries in the user's global ~/.claude/settings.json (add_entry, drop_entry, entry_present, has_entry, write_settings) is never run by any test.",
+      "evidence": "install-hooks-token.test.ts covers only the token block, and always with --dry-run. Nothing covers idempotent re-install (the comment at :138-141 says the byte-identical $HOME command string is what stops duplicate entries), the double PermissionRequest/Notification registration (:183-186), the .matcher // \"\" merge into an existing matcher group (:156-160), or --uninstall pruning empty groups and events (:171-182). This jq rewrites a file shared with every other Claude Code setting.",
+      "failureScenario": "",
+      "verification": "The \"never run by any test\" claim is false as stated. Every case in test/install-hooks-token.test.ts calls runInstaller (line 120), which runs the whole of scripts/install-hooks.sh with --dry-run against a scratch CLAUDE_CONFIG_DIR. So the settings loop at :230-256 does run: entry_present, add_entry (on an empty {}) and write_settings (its jq validation at :197, then the DRY early return) all execute. What is true is narrower: no test asserts the merged JSON, no case starts from an existing settings.json (so the idempotent re-install and the merge-into-an-existing-matcher-group branch never execute), and no case passes --uninstall (so drop_entry and has_entry never run). A finding scoped to that would stand.",
+      "status": "refuted",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "scripts/install-hooks.sh"
+        }
+      ]
+    }
+  ],
+  "cost": null
+}
