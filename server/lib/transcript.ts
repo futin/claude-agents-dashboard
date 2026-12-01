@@ -606,3 +606,34 @@ export function lastSessionEffort(filePath: string): string | null {
   }
   return null;
 }
+
+/** A top-level main-chain user record's `permissionMode`, or null when `line` is not one. */
+function userPermissionMode(line: string): string | null {
+  // String test first: most lines are tool results, never worth a parse.
+  if (!line.includes('"permissionMode"')) return null;
+  let rec: any;
+  try { rec = JSON.parse(line); } catch { return null; }
+  return rec.type === 'user' && !rec.isSidechain && typeof rec.permissionMode === 'string' ? rec.permissionMode : null;
+}
+
+/**
+ * The permission mode the session last ran under — the `permissionMode` the CLI writes on each top-level user record, verbatim — or null when neither
+ * window holds one. The newest record in the tail wins; with none there, the first in the head, because a long `-p` turn can push the launch prompt out
+ * of the tail and the launch prompt is the one record every dashboard session has. The caller validates the value; this never interprets it.
+ */
+export function lastSessionPermissionMode(filePath: string): string | null {
+  const tail = readTail(filePath, DEFAULT_TAIL_BYTES);
+  if (!tail) return null;
+  const lines = tail.text.split('\n');
+  for (let i = lines.length - 1; i >= (tail.truncated ? 1 : 0); i--) {
+    const mode = userPermissionMode(lines[i]);
+    if (mode !== null) return mode;
+  }
+  if (!tail.truncated) return null;
+  const head = readHead(filePath, HEAD_BYTES);
+  for (const line of head ? head.text.split('\n') : []) {
+    const mode = userPermissionMode(line);
+    if (mode !== null) return mode;
+  }
+  return null;
+}

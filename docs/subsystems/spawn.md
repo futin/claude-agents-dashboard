@@ -269,12 +269,18 @@ same permission ladder and ceiling, prompt still stdin-only — with these diffe
 - **`name` and `--remote-control` are forced off** on a resume: renaming or
   account-registering a *resumed* session are unverified CLI combos, so they are never
   sent. `oneShot` is forced off too, so a resumed turn holds for a reply ([§Close when done](#close-when-done-oneshot)).
-  `model`/`effort`/`permissionMode` pass through as usual.
+  `model`/`effort`/`permissionMode` pass through as usual when the request names them.
 - **An unnamed `effort` falls back to the session's own, not the CLI's.** `claude -p --resume` with no `--effort` runs at the CLI default, medium on
   2.1.295 and 2.1.303 (read off this machine's transcripts 2026-10-25: six sessions launched at high dropped to medium at the first resume). The
   composer sends no effort, so the server reads the newest main-chain assistant record's `effort` (`lastSessionEffort`, `server/lib/transcript.ts`)
   and passes it when it is one of `EFFORTS`. A request that names an effort wins; a transcript whose 256KB tail holds no such record gets no flag,
   as before. `model` gets no such fallback; whether a bare `--resume` keeps the session's model is unmeasured.
+- **An unnamed `permissionMode` falls back to the session's own, under today's ceiling** (#674). Parse turns an absent mode into `auto`, so a session
+  launched as `plan` or `acceptEdits` used to come back from a composer follow-up with more permissions, and a `bypassPermissions` one with fewer. The
+  server reads the CLI's `permissionMode` off the newest top-level main-chain `user` record in the 256KB tail, else the first in the 16KB head (a long
+  `-p` turn can push the launch prompt out of the tail) — `lastSessionPermissionMode`, `server/lib/transcript.ts` — and, when it is one of
+  `PERMISSION_MODES`, passes `clampPermission(recorded, spawnMaxPermission)`: a session launched under a higher ceiling resumes at today's. A request
+  that names a mode wins; `default`, an unknown value or no record keeps parse's `auto`-or-ceiling, as before.
 
 **The store treats a resume entry specially.** Its id names a transcript that already
 exists, so `adoptLaunched` skips it — adoption-on-scan would delete the entry on the first

@@ -16,7 +16,7 @@ import { scanSnapshot, sharedProcProbe } from './lib/scan-snapshot.js';
 import { resolveTranscript, sharedListing } from './lib/transcript-listing.js';
 import { readSessionAnalyticsLog } from './lib/sessionAnalyticsLog.js';
 import { desktopLiveSessionIds, desktopStoreReady } from './lib/archived.js';
-import { lastSessionEffort, readTranscript } from './lib/transcript.js';
+import { lastSessionEffort, lastSessionPermissionMode, readTranscript } from './lib/transcript.js';
 import { buildSessionDetail } from './lib/session-detail.js';
 import { readSessionRegistry } from './lib/session-registry.js';
 import { readSessionSpendAsync } from './lib/session-spend.js';
@@ -70,7 +70,7 @@ import { classifyOrigin, resolvePeer } from './lib/origin.js';
 import { releasesPayload } from './lib/releases.js';
 import { extForMime, isTranscribing, probeTranscribe, transcribe } from './lib/transcribe.js';
 import {
-  EFFORTS, MAX_LAUNCHING, adoptLaunched, clampPermission, forceStopSession, hasLiveChild, launch, listLaunching, parseSpawnRequest,
+  EFFORTS, MAX_LAUNCHING, PERMISSION_MODES, adoptLaunched, clampPermission, forceStopSession, hasLiveChild, launch, listLaunching, parseSpawnRequest,
   probeSpawn, spawnEnv, stopSession, stoppedSessions, type ParseResult
 } from './lib/spawn.js';
 import { existingTrimFile, trimMap, writeTrimFile } from './lib/plugin-trim.js';
@@ -1227,9 +1227,15 @@ export async function serveSpawn(config: Config, req: IncomingMessage, res: Serv
       // request named one.
       const recorded = parsed.input.effort ? null : lastSessionEffort(t.file);
       const effort = recorded && (EFFORTS as readonly string[]).includes(recorded) ? recorded : parsed.input.effort;
+      // The same for the permission mode: with none named, parse made it `auto`, so a plan or acceptEdits session came back from a follow-up with
+      // more permissions than it was launched with (#674). The recorded mode is clamped to today's ceiling, never escalating past it.
+      const recordedMode = typeof body.permissionMode === 'string' ? null : lastSessionPermissionMode(t.file);
+      const permissionMode = recordedMode && (PERMISSION_MODES as readonly string[]).includes(recordedMode)
+        ? clampPermission(recordedMode, config.spawnMaxPermission)
+        : parsed.input.permissionMode;
       // A resume keeps the plugin set its first launch had, whatever this request asks: the trim file that launch wrote, or none.
       const settingsFile = existingTrimFile(rid) ?? undefined;
-      sessionId = launch(config, ref, { ...parsed.input, effort, ...(settingsFile ? { settingsFile } : {}) }, rid);
+      sessionId = launch(config, ref, { ...parsed.input, effort, permissionMode, ...(settingsFile ? { settingsFile } : {}) }, rid);
       clearHandOverFailed(rid);
     } else {
       const ref = fresh ?? resolveSpawnProject(config, body, options);

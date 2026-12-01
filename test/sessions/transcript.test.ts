@@ -627,6 +627,48 @@ export function run(): number {
     assert.strictEqual(tr.lastSessionEffort(rawFixture(padLine(200))), null);
   })) p++; else f++;
 
+  // #674: the permission mode a resume carries forward, from the CLI's own `permissionMode` on top-level user records.
+  const modeLine = (mode: string, extra: Record<string, unknown> = {}): string =>
+    JSON.stringify({ type: 'user', permissionMode: mode, message: { role: 'user', content: 'go' }, ...extra }) + '\n';
+
+  if (test('lastSessionPermissionMode: the newest user record wins over an older one', () => {
+    assert.strictEqual(tr.lastSessionPermissionMode(rawFixture(modeLine('plan') + modeLine('acceptEdits'))), 'acceptEdits');
+  })) p++; else f++;
+
+  if (test('lastSessionPermissionMode: a sidechain user record is ignored', () => {
+    assert.strictEqual(tr.lastSessionPermissionMode(rawFixture(modeLine('plan') + modeLine('bypassPermissions', { isSidechain: true }))), 'plan');
+  })) p++; else f++;
+
+  if (test('lastSessionPermissionMode: an assistant record carrying permissionMode is ignored', () => {
+    assert.strictEqual(tr.lastSessionPermissionMode(rawFixture(modeLine('plan') + modeLine('acceptEdits', { type: 'assistant' }))), 'plan');
+  })) p++; else f++;
+
+  if (test('lastSessionPermissionMode: a missing file, an empty one, and one with no mode are all null', () => {
+    assert.strictEqual(tr.lastSessionPermissionMode(path.join(os.tmpdir(), 'cad-tr-no-such-file.jsonl')), null);
+    assert.strictEqual(tr.lastSessionPermissionMode(rawFixture('')), null);
+    assert.strictEqual(tr.lastSessionPermissionMode(rawFixture(padLine(200))), null);
+  })) p++; else f++;
+
+  if (test('lastSessionPermissionMode: a mode only in the head window is still found', () => {
+    const file = rawFixture(modeLine('plan') + padLine(WINDOW + 1024));
+    assert.strictEqual(tr.readTail(file, WINDOW)!.text.includes('"permissionMode"'), false, 'fixture must bury the mode below the tail');
+    assert.strictEqual(tr.lastSessionPermissionMode(file), 'plan');
+  })) p++; else f++;
+
+  if (test('lastSessionPermissionMode: the tail wins over the head when both hold a mode', () => {
+    assert.strictEqual(tr.lastSessionPermissionMode(rawFixture(modeLine('plan') + padLine(WINDOW + 1024) + modeLine('acceptEdits'))), 'acceptEdits');
+  })) p++; else f++;
+
+  if (test('lastSessionPermissionMode: a truncated tail skips its first line, even one that parses', () => {
+    const first = modeLine('plan');
+    const file = rawFixture('x' + first + padLine(WINDOW - first.length));
+    const tail = tr.readTail(file, WINDOW)!;
+    assert.strictEqual(tail.truncated, true, 'fixture must truncate');
+    assert.ok(tail.text.startsWith('{'), 'fixture must open the window on a parseable fragment');
+    // The head's first line is the same record behind an `x`, so it fails to parse there too: null proves the tail skipped it.
+    assert.strictEqual(tr.lastSessionPermissionMode(file), null);
+  })) p++; else f++;
+
   cw.setCompactWindowHome(null);
   /** Run `fn` with `fs.readSync` returning at most `max` bytes per call, as it does for a file truncated between `fstat` and the read. */
   const withShortReads = (max: number, fn: () => void): void => {
