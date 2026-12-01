@@ -102,6 +102,20 @@ export async function run(): Promise<number> {
     });
   }));
 
+  check(await testAsync('suggestionSource: default echo on GET, POST marker echoes and reaches health, bogus is 400 and changes nothing', async () => {
+    await withSettings(ENV, async h => {
+      assert.equal((await h.req('/api/settings')).json?.suggestionSource, 'echo');
+      assert.equal((await h.req('/api/health')).json?.suggestionSource, 'echo');
+      const ok = await post(h, { suggestionSource: 'marker' });
+      assert.equal(ok.status, 200);
+      assert.equal(ok.json?.suggestionSource, 'marker');
+      assert.equal((await h.req('/api/health')).json?.suggestionSource, 'marker');
+      const bad = await post(h, { suggestionSource: 'bogus' });
+      assert.equal(bad.status, 400);
+      assert.equal(getSettings().suggestionSource, 'marker');
+    });
+  }));
+
   check(await testAsync('GET /api/health carries the launchSurfaceDefault in force', async () => {
     await withSettings(ENV, async h => {
       assert.equal((await h.req('/api/health')).json?.launchSurfaceDefault, 'dashboard');

@@ -32,7 +32,7 @@ import { ctxWarn } from '../lib/contextWarn';
 import { isAgentTool } from '../lib/agentTool';
 import { copyText } from '../lib/clipboard';
 import { atTail, scrollAnchor } from '../lib/chatScroll';
-import type { ChatMessage, Session } from '../../../shared/types';
+import type { ChatMessage, Session, SuggestionSource } from '../../../shared/types';
 
 /** Summary hint for tools whose full body renders as a block (`ChatToolCall.body`). */
 const TOOL_HINT: Record<string, string> = {
@@ -130,12 +130,14 @@ function SessionIdCopy({ id }: { id: string }) {
  * turn can always be scrolled out from under a composer, which is otherwise
  * tall enough to swallow it whole.
  */
-export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAvailable }: {
+export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAvailable, suggestionSource }: {
   session: Session; onClose: () => void;
   /** From the health poll SessionsView owns — gates the resume composer. */
   spawnAvailable?: boolean;
   /** Same poll — gates the "Open in desktop app" control. */
   desktopAvailable?: boolean;
+  /** Same poll (`HealthResponse.suggestionSource`) — which text source feeds Tab; absent on an older server ⇒ echo. */
+  suggestionSource?: SuggestionSource;
 }) {
   const { messages, hasMore, loading, loadingOlder, error, loadOlder } = useSessionChat(session.id);
   const spend = useSessionSpend(session.id);
@@ -168,7 +170,7 @@ export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAv
   const heldAsk = useMemo(() => heldBodyUuid(messages, 'AskUserQuestion', !!question.pending), [messages, question.pending]);
   const heldPlan = useMemo(() => heldBodyUuid(messages, 'ExitPlanMode', !!plan.pending), [messages, plan.pending]);
   // Off the unfiltered page: the text filter must not hide the turn the suggestion belongs to.
-  const suggestion = useMemo(() => latestSuggestion(messages), [messages]);
+  const suggestion = useMemo(() => latestSuggestion(messages, suggestionSource ?? 'echo'), [messages, suggestionSource]);
   const surfaceInfo = surfacePill(session);
   // same 70% threshold the row uses — one context reading, two places.
   const ctxPct = session.contextPct || 0;

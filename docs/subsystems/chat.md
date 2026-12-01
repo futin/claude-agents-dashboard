@@ -327,11 +327,25 @@ the field to supply ([remote-access](remote-access.md)).
   Enter sends, under the same guard the send button has. Shift+Enter (and Alt+Enter) breaks the line. An IME mid-composition swallows nothing.
   On a coarse pointer (`(pointer: coarse)`, the test styles.css already makes) Enter stays a newline: a phone keyboard has no Shift, so the send
   button is the only way to send there.
-- **Tab takes the session's own suggestion, never a guessed one.** `parseChatRecord` sets `suggestion` on a `mcp__ccd_turn__wrap_up` tool line. The
-  value is the first button's `message`, or its `label` when the button has no message. The first button only: when it is an app action
-  (`commit`, `create_pr` …) there is no suggestion. The next button is the alternative, typically "Not now", and offering it would invert the
-  recommendation. `latestSuggestion` walks the **unfiltered** page from the end and stops at the first user message, so an answered turn's suggestion
-  goes stale. Only Desktop sessions call wrap_up, so a CLI session never shows one.
+- **Tab takes a suggestion the session's own turn supports, never a guessed one.** Three sources, in precedence order. (1) `parseChatRecord` sets
+  `suggestion` on a `mcp__ccd_turn__wrap_up` tool line: the first button's `message`, or its `label` when the button has no message. The first button
+  only: when it is an app action (`commit`, `create_pr` …) there is no suggestion, because the next button is the alternative, typically "Not now", and
+  offering it would invert the recommendation. Only Desktop sessions call wrap_up. (2) and (3) serve `claude -p` sessions, which never do: `parseChatRecord`
+  also sets `ChatMessage.suggestions` (`{ echo?, marker? }`) on an assistant message with text, and the Shared `suggestionSource` setting
+  ([settings](settings.md)) picks which one the composer reads: `echo` (default), `marker` or `off`. **A wrap_up suggestion wins in every mode, `off`
+  included**: the setting governs the two text sources only, never the Desktop app's own button. `latestSuggestion(messages, source)` walks the
+  **unfiltered** page from the end and stops at the first user message, so an answered turn's suggestion goes stale; failing a wrap_up it takes the
+  newest assistant message with text of the waiting turn and reads `suggestions[source]`.
+  **Echo** (`echoSuggestion`, `server/lib/suggest.ts`) turns the turn's closing offer into the reply that accepts it, and returns nothing when unsure.
+  Only the last non-empty line counts, with `**` dropped; it must end in `?` and carry exactly one (outside backticks), and only its last sentence is read.
+  It needs an offer trigger (`do you want me to`, `would you like me to`, `want me to`, `should I`, `shall I`, `do you want to`, `would you like to`) with no
+  `what/which/where/how/when/who/why` before it. The text after the trigger is the reply: cut at the first top-level `, ` or ` or ` when an ` or ` offers
+  a choice (outside backticks and parentheses), nothing at all for a bare `either`/`both`/`one`/`which`, first and second person swapped (`me`↔`you`,
+  `my`↔`your`), capitalised. A trigger with nothing after it answers `Yes`, and `What next?`-style questions yield nothing. **Marker**: a session spawned
+  with the marker prompt ([spawn](spawn.md#the-suggestion-marker-suggestmarker)) ends an offering turn with `<!-- suggest: reply -->`, and the server lifts
+  the last one's content. `extractMarker` strips every single-line marker from the message text **in every mode**, `off` and `echo` included, so a
+  session launched under `marker` never shows the comment after the setting changes; a marker alone on its line goes with the line. A marker quoted inside an
+  inline code span or a fenced block is left as text and never counts. Both are capped at `SUGGESTION_CAP` (1000) characters.
   The empty box shows the suggestion as its placeholder, and a dashed `.qp-suggest` chip under it is the tap target for phones (its `Tab` hint hides
   on a coarse pointer). Tab with text in the box, or Shift+Tab, moves focus as usual.
 

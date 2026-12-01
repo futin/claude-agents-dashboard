@@ -1855,7 +1855,7 @@ button.qp-min:hover,.qp-minrow:hover .qp-min,.qp-minrow:hover .qp-hint{color:var
 .qp-send:disabled{cursor:default;background:var(--hairline2);color:var(--ink3)}
 .qp-term{height:36px;padding:0 14px;font-family:var(--font);font-size:13px;font-weight:500;color:var(--ink2);background:var(--strip);border:1px solid var(--hairline2);border-radius:12px;cursor:pointer;transition:color .15s,border-color .15s}
 .qp-term:hover:not(:disabled){color:var(--ink);border-color:var(--ink3)}
-/* the wrap_up suggestion under an empty composer: Tab takes it, a tap does too (composer.ts). The key hint is no use without a keyboard. */
+/* the turn's suggestion (wrap_up, else echo or marker) under an empty composer: Tab takes it, a tap does too (composer.ts). The key hint is no use without a keyboard. */
 .qp-suggest{align-self:flex-start;display:inline-flex;align-items:center;gap:8px;max-width:100%;min-height:32px;padding:4px 12px;font-family:var(--font);font-size:13px;color:var(--ink2);text-align:left;background:none;border:1px dashed var(--hairline2);border-radius:12px;cursor:pointer;transition:color .15s,border-color .15s}
 .qp-suggest:hover:not(:disabled){color:var(--ink);border-color:var(--ink3)}
 .qp-suggest:disabled{cursor:default;opacity:.6}

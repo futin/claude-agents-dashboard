@@ -124,6 +124,21 @@ The Git Sync button sends it on every launch (`syncRequest`); the launch form's 
 most likely to want a follow-up. Only the Stop hold is skipped — `AskUserQuestion` and permission prompts still reach the phone, which git-sync's own decision
 round relies on.
 
+## The suggestion marker (`suggestMarker`)
+
+With the Shared `suggestionSource` setting on `marker` ([settings](settings.md)), `serveSpawn` sets `SpawnInput.suggestMarker` on the three `launch()` calls it
+makes for the dashboard's own form: the resume call and both arms of the fresh one (trimmed and untrimmed). It reads the setting at launch time. The child
+gets `--append-system-prompt SUGGEST_MARKER_PROMPT --system-prompt-snapshot off`, placed after every other flag and before the `--settings` pair, which stays
+last. The prompt asks the session, when it ends a turn waiting on the user's decision or offering a next step, to make the last line its recommended reply
+in the user's voice, 80 characters at most, as `<!-- suggest: … -->`, and never to mention it. `lib/suggest.ts` lifts it into the chat composer's Tab
+suggestion ([chat](chat.md#history-tail-and-the-modal)). It is ignored with `kickoff` (a desktop launch moves to the app, which has wrap_up, so there is
+never a second `--append-system-prompt`), and the desktop kickoff route and routine runs never set it.
+
+`--system-prompt-snapshot off` is there for the same trap as the desktop kickoff's: without it the CLI records the appended prompt and a later resume would
+inherit it after the setting changed back. Probed on claude 2.1.332 (2026-12-01, haiku): (a) a session started without the pair and resumed with it saw the
+marker prompt (a test token was answered), and resumed again without it did not; (b) a session started with the pair and resumed without it did not see it.
+So the marker reaches sessions launched or resumed after the setting switches to `marker`, and a resume after switching back carries no stale prompt.
+
 ## Plugin trim (`trimPlugins`)
 
 A `POST /api/spawn` caller can ask for a **plugin-trimmed** headless session with `trimPlugins: true` (#586). `server/lib/plugin-trim.ts` writes a

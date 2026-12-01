@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import type { RepoGitStats, Session, SessionsResponse, WriteAccess } from '../../../shared/types';
+import type { RepoGitStats, Session, SessionsResponse, SuggestionSource, WriteAccess } from '../../../shared/types';
 import {
   SYNC_NEEDS_TOKEN, canSync, parseSyncRuns, runFor, syncFailedText, syncLaunchErrorText, syncPhase, syncRequest,
   type OkRepo, type SyncPhase,
@@ -17,6 +17,8 @@ export interface GitSyncControl {
   available: boolean;
   /** The host can open the desktop app (`HealthResponse.desktopAvailable`); the drawer a sync's chat opens gates its hand-over button on it. */
   desktopAvailable: boolean;
+  /** `HealthResponse.suggestionSource`, passed on to the drawer a sync's chat opens. */
+  suggestionSource: SuggestionSource | undefined;
   /** The server wants an Answer token on writes (`HealthResponse.tokenRequired`); undefined until health answers or on an older server. The chip's Fetch all key reads it. */
   tokenRequired: boolean | undefined;
   /** This browser's write access (`HealthResponse.writeAccess`); `'none'` disables the Fetch all key. Undefined as `tokenRequired` is. */
@@ -116,6 +118,7 @@ export function useGitSync(onEnded: () => void, sessions: SessionsResponse | nul
   return {
     available,
     desktopAvailable,
+    suggestionSource: remote.state?.suggestionSource,
     tokenRequired: remote.state?.tokenRequired,
     writeAccess: remote.state?.writeAccess,
     phaseFor,

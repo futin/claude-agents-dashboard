@@ -106,7 +106,7 @@ remote-answer switch on, a **gate-only write** needs the gate alone ([who may wr
 | `POST /api/remote-answer` | flip the remote-answer toggle (gate-only write) |
 | `GET /api/dismiss` | where a tapped desk push lands — a page that closes the tab it opened in; carries no deep link |
 | `GET /api/health` | liveness + remote-answer state + connection origin and this caller's `writeAccess` + the two hook numbers (idle threshold, answer window) |
-| `GET /api/settings`, `POST /api/settings` | the non-per-device settings — idle threshold, answer window, push policy, usage-history recording, Git fetch interval (`gitFetchSecs`), tailnet write trust, the launch form's default surface (`launchSurfaceDefault`), plus `notifyAvailable` and `usageAvailable` (never the ntfy topic itself); the POST is a gate-only write |
+| `GET /api/settings`, `POST /api/settings` | the non-per-device settings — idle threshold, answer window, push policy, usage-history recording, Git fetch interval (`gitFetchSecs`), tailnet write trust, the launch form's default surface (`launchSurfaceDefault`), the chat Tab-suggestion source (`suggestionSource`: off, echo or marker), plus `notifyAvailable` and `usageAvailable` (never the ntfy topic itself); the POST is a gate-only write |
 | `GET /api/pins`, `POST /api/pins` | pinned projects — listed past `LOOKBACK_HOURS` — plus the recent and older ones on offer to pin; the POST is a gate-only write, answering a 500 with `saved: true` when it stood but the list could not be rebuilt (see [configs](subsystems/configs.md)) |
 | `POST /api/pins/order` | the whole pin list in a new order, accepted only as an exact permutation of the stored pins (409 otherwise); gate-only write, answers the `GET /api/pins` payload, or the same `saved: true` 500 (see [configs](subsystems/configs.md)) |
 | `POST /api/open-folder` | open a pinned project's folder with macOS `open` (gate-only write); path must be a listed pin's, 501 off macOS (see [git-stats](subsystems/git-stats.md)) |
@@ -228,6 +228,7 @@ server/
   lib/pr-status.ts    a PR's live state for the chat PR card: launches `gh pr view --json`, folds checks/review/merge, caches per URL (20s busy or failed, 60s settled, forever once ended)
   lib/plan-progress.ts  pure half of plan progress: signals from one tool_use input, the plan file's `Task N:` headings, the composed rows
   lib/chat.ts     byte-offset paged chat history
+  lib/suggest.ts  pure reply suggestions for `claude -p` sessions: the `<!-- suggest: … -->` marker lifted out of the text, and an echo of the closing yes/no offer
   lib/usage.ts    account 5h/weekly limits from Anthropic (OAuth) — the other
                   outbound call
   lib/usage-pace.ts  utilization sample ring → burn rate + projected 100% per window
@@ -324,7 +325,7 @@ server/
                   test/guards/rename-sites.test.ts fails a new hand copy
   lib/settings.ts persisted idle threshold, answer window, push policy + the
                   usage-recording switch, Git fetch interval, tailnet write trust, the launch form's
-                  default surface and the pin list
+                  default surface, the reply-suggestion source and the pin list
   lib/notify.ts   server-sent ntfy pushes — the layered policy (on idle.ts's `atDesk`
                   predicate), phone-vs-desk topic routing, and one of the backend's
                   two outbound calls (the other is `lib/usage.ts`)
@@ -418,7 +419,7 @@ client/src/
                   usageRatesFormat, usageHistory (the History tab's step path, ticks and figures), panelCollapse, surface, walkChart (the headroom
                   chart's geometry), walkRows (the same walk as day rows, and its Note column), holds, hideOnScroll (useHideOnScroll's step and inset rules),
                   usageGauge (the account chip's bars, gauge levels and signed-out copy), contextWarn (the one 70% context threshold),
-                  composer (that keyboard's pure rules — `composerKey`, `imeComposing` for Safari's keyCode-229 IME keydown, `composerKeyAction` for what a classified key does — and the session's latest `wrap_up` suggestion), chatScroll (the transcript's scroll anchoring: `atTail` with its 40px `FOLLOW_SLACK`, and `scrollAnchor` — a filter change jumps to the tail, a prepended page keeps the reader's place, a reader at the tail stays there), modelLabel (`claude-opus-5-5` → `Opus 5.5`),
+                  composer (that keyboard's pure rules — `composerKey`, `imeComposing` for Safari's keyCode-229 IME keydown, `composerKeyAction` for what a classified key does — and `latestSuggestion`, the waiting turn's suggestion: `wrap_up` first, else the `suggestionSource` text source), chatScroll (the transcript's scroll anchoring: `atTail` with its 40px `FOLLOW_SLACK`, and `scrollAnchor` — a filter change jumps to the tail, a prepended page keeps the reader's place, a reader at the tail stays there), modelLabel (`claude-opus-5-5` → `Opus 5.5`),
                   notifyRows (Settings' push-event rows), pushTest (the line Settings' test push leaves, from its `postWrite` result), writeRefusal (a 403's token vs read-only-network kind, and the flags each kind sets), postWrite (every client write that carries the Answer token, JSON or raw body, and its one read of the reply, and `NETWORK_TEXT`, the one network-failure text pins, spawn and stop show), revealPane (the narrow-window pick reveal: scrolls a stacked detail pane into view on `useNarrow`'s tier), pinWrite (what a pin write's reply means to `usePins`),
                   pendingReply (the reply panels' phase machine, and `replyDraftHeld`, when MessagePanel's or PlanPanel's text holds the drawer open), writeStatus (Settings › Local ›
                   Connection's write-access line), serverSettingsSave (what a `POST /api/settings` leaves on the Settings page: the failure line, the 403 flags, the echoed settings and which keys

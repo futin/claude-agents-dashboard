@@ -35,7 +35,7 @@ import path from 'node:path';
 import { writeFileAtomic } from './atomic-write.js';
 import { claudeHome, dashboardStateDir } from './paths.js';
 import type {
-  EnvOverride, GitFetchSecs, LaunchSurface, NoneMissing, NotifyEvent, NotifyPatch, NotifyPolicy, ServerSettings, ServerSettingsPatch, Unvalidated
+  EnvOverride, GitFetchSecs, LaunchSurface, NoneMissing, NotifyEvent, NotifyPatch, NotifyPolicy, ServerSettings, ServerSettingsPatch, SuggestionSource, Unvalidated
 } from '../../shared/types.js';
 
 /** Gitignored, at the repo root (or under `DASHBOARD_STATE_DIR`) — never inside `~/.claude` (read-only under Docker). */
@@ -82,6 +82,7 @@ type GitFetchSecsComplete = NoneMissing<Exclude<GitFetchSecs, (typeof GIT_FETCH_
 export const DEFAULT_GIT_FETCH_SECS: GitFetchSecs = 0;
 /** The launch form preselects the dashboard's own headless launch; the desktop app is opt-in. */
 export const DEFAULT_LAUNCH_SURFACE: LaunchSurface = 'dashboard';
+export const DEFAULT_SUGGESTION_SOURCE: SuggestionSource = 'echo';
 /** On by default — the point of the switch is a phone on the tailnet that writes with nothing stored on it. */
 export const DEFAULT_TRUST_TAILNET = true;
 
@@ -98,6 +99,7 @@ interface Stored {
   recordUsageHistory: boolean;
   gitFetchSecs: GitFetchSecs;
   launchSurfaceDefault: LaunchSurface;
+  suggestionSource: SuggestionSource;
   trustTailnet: boolean;
   /**
    * Encoded project dir names that stay listed past `LOOKBACK_HOURS` (#161).
@@ -141,6 +143,11 @@ export function parseGitFetchSecs(value: unknown): GitFetchSecs | null {
 /** The value itself when it is one of the two {@link LaunchSurface} literals, else null — a stray `42` or `"terminal"` is refused, not coerced. */
 export function parseLaunchSurface(value: unknown): LaunchSurface | null {
   return value === 'dashboard' || value === 'desktop' ? value : null;
+}
+
+/** The value itself when it is one of the three {@link SuggestionSource} literals, else null — refused, not coerced. */
+export function parseSuggestionSource(value: unknown): SuggestionSource | null {
+  return value === 'off' || value === 'echo' || value === 'marker' ? value : null;
 }
 
 /** Keep only dir-name strings, deduped in first-seen order, at most {@link MAX_PINNED_PROJECTS}. */
@@ -205,6 +212,7 @@ function readStored(): Stored {
     recordUsageHistory: DEFAULT_RECORD_USAGE_HISTORY,
     gitFetchSecs: DEFAULT_GIT_FETCH_SECS,
     launchSurfaceDefault: DEFAULT_LAUNCH_SURFACE,
+    suggestionSource: DEFAULT_SUGGESTION_SOURCE,
     trustTailnet: DEFAULT_TRUST_TAILNET,
     pinnedProjects: []
   };
@@ -221,6 +229,7 @@ function readStored(): Stored {
           : fallback.recordUsageHistory,
       gitFetchSecs: parseGitFetchSecs(raw.gitFetchSecs) ?? DEFAULT_GIT_FETCH_SECS,
       launchSurfaceDefault: parseLaunchSurface(raw.launchSurfaceDefault) ?? DEFAULT_LAUNCH_SURFACE,
+      suggestionSource: parseSuggestionSource(raw.suggestionSource) ?? DEFAULT_SUGGESTION_SOURCE,
       trustTailnet: typeof raw.trustTailnet === 'boolean' ? raw.trustTailnet : fallback.trustTailnet,
       pinnedProjects: clampPinned(raw.pinnedProjects)
     };
@@ -328,6 +337,11 @@ export function setSettings(patch: unknown): ServerSettings | null {
     const launchSurfaceDefault = parseLaunchSurface(body.launchSurfaceDefault);
     if (launchSurfaceDefault === null) return null;
     next.launchSurfaceDefault = launchSurfaceDefault;
+  }
+  if (body.suggestionSource !== undefined) {
+    const suggestionSource = parseSuggestionSource(body.suggestionSource);
+    if (suggestionSource === null) return null;
+    next.suggestionSource = suggestionSource;
   }
   if (body.trustTailnet !== undefined) {
     if (typeof body.trustTailnet !== 'boolean') return null;
