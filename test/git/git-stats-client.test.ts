@@ -14,11 +14,13 @@ import { DEFAULT_GIT_LAYOUT, GIT_LAYOUTS, WIDE_ONLY_GIT_LAYOUTS, drawableGitLayo
 import {
   FETCH_NEEDS_TOKEN, GIT_BAND_SUB, GIT_CLOCK_NAME, GIT_LOAD_FAILED, GIT_LOADING, GIT_NO_OPEN_BRANCHES, GIT_NO_PINS, GIT_POP_LABEL, GIT_UPDATE_FAILED,
   KEY_NOW, METER_FETCH, METER_NEXT, METER_SYNC, READ_FAILED, READ_FETCHING, READ_OFF, READ_OVERDUE, READ_PENDING, READ_SYNCING, ROW_FETCH_ALL, ROW_LOCAL_SYNC,
-  SYNC_ROW_FAILED_SUB, SYNC_ROW_SUB,
+  GIT_CLEAN_LINE, SYNC_ROW_FAILED_SUB, SYNC_ROW_SUB,
   fetchPeriodText, fetchRowSub, fetchTroubleWord,
   gitBranchChipText, gitFirstLoadText, gitBranchCounts, gitFetchedAgeText, gitFetchedText, gitMergedText, gitMoreText, gitNotShownText, gitStateSentence,
-  gitTroubleLines, gitTrunkVsOriginText, gitUncommittedText, gitUpstreamText, gitVisibleBranches,
+  gitInspectorAgoText, gitTroubleLines, gitTrunkVsOriginText, gitWhyLine, gitUncommittedText, gitUpstreamText, gitVisibleBranches,
 } from '../../client/src/lib/gitStatsText.js';
+import { formatAgo } from '../../client/src/lib/format.js';
+import type { GitAssessed, GitLevel, GitProblem } from '../../client/src/lib/gitLevels.js';
 import { GIT_BAR_HALF_PX, GIT_BAR_MIN_PX, gitBarMax, gitBarWidth } from '../../client/src/lib/gitBar.js';
 import { GIT_POLL_MS, startGitPoll } from '../../client/src/lib/gitPoll.js';
 import {
@@ -490,6 +492,28 @@ export function run(): number {
     const onMain = { upstream: 'origin/main', counts: { ahead: 0, behind: 3 } };
     assert.strictEqual(gitUpstreamText(onFeat(onMain, { trunk: 'main' })), null);
     assert.strictEqual(gitUpstreamText(onFeat(onMain, { trunk: null, trunkVsOrigin: null, trunkRefs: null })), '3 behind origin/main');
+  })) p++; else f++;
+
+  // ── Inspector row: why line and fetch age ────────────────────────────────
+  const why = (level: GitLevel, problems: GitProblem[]): GitAssessed => ({ repo: okRepo('w'), problems, level, weight: 0, verbs: [] });
+  const note: GitProblem = { sev: 1, k: 'stale', short: '2 stale branches', text: '2 branches are stale' };
+  const worst: GitProblem = { sev: 3, k: 'dirty', short: 'dirty', text: '3 files uncommitted' };
+
+  if (test('gitWhyLine: quiet → the first note in short, else the clean line; needs and look → the worst problem in full', () => {
+    assert.strictEqual(gitWhyLine(why('quiet', [])), GIT_CLEAN_LINE);
+    assert.strictEqual(GIT_CLEAN_LINE, 'clean · in step');
+    assert.strictEqual(gitWhyLine(why('quiet', [note])), '2 stale branches');
+    assert.strictEqual(gitWhyLine(why('quiet', [{ sev: 1, k: 'stale', text: 'no short' } as GitProblem])), GIT_CLEAN_LINE);
+    assert.strictEqual(gitWhyLine(why('needs', [worst, note])), '3 files uncommitted');
+    assert.strictEqual(gitWhyLine(why('look', [note])), '2 branches are stale');
+  })) p++; else f++;
+
+  if (test('gitInspectorAgoText: unreadable → empty; live fetch → fetching…; never fetched → never; else the bare age', () => {
+    assert.strictEqual(gitInspectorAgoText({ dirName: 'g', name: 'g', path: '/p/g', state: 'missing' } as RepoGitStats, clockOf()), '');
+    assert.strictEqual(gitInspectorAgoText(okRepo('a', { fetchedAtMs: Date.now() - 60_000 }), clockOf({ runningSinceMs: Date.now() })), READ_FETCHING);
+    assert.strictEqual(gitInspectorAgoText(okRepo('a', { fetchedAtMs: null }), clockOf()), 'never');
+    const at = Date.now() - 5 * 60_000;
+    assert.strictEqual(gitInspectorAgoText(okRepo('a', { fetchedAtMs: at }), clockOf()), formatAgo(at));
   })) p++; else f++;
 
   console.log(`\n  ${p} passed, ${f} failed`);
