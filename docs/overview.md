@@ -228,6 +228,7 @@ server/
   lib/pr-status.ts    a PR's live state for the chat PR card: launches `gh pr view --json`, folds checks/review/merge, caches per URL (20s busy or failed, 60s settled, forever once ended)
   lib/plan-progress.ts  pure half of plan progress: signals from one tool_use input, the plan file's `Task N:` headings, the composed rows
   lib/chat.ts     byte-offset paged chat history
+  lib/suggest.ts  pure reply suggestions for `claude -p` sessions: the `<!-- suggest: … -->` marker lifted out of the text, and an echo of the closing yes/no offer
   lib/usage.ts    account 5h/weekly limits from Anthropic (OAuth) — the other
                   outbound call
   lib/usage-pace.ts  utilization sample ring → burn rate + projected 100% per window
@@ -324,7 +325,7 @@ server/
                   test/guards/rename-sites.test.ts fails a new hand copy
   lib/settings.ts persisted idle threshold, answer window, push policy + the
                   usage-recording switch, Git fetch interval, tailnet write trust, the launch form's
-                  default surface and the pin list
+                  default surface, the reply-suggestion source and the pin list
   lib/notify.ts   server-sent ntfy pushes — the layered policy (on idle.ts's `atDesk`
                   predicate), phone-vs-desk topic routing, and one of the backend's
                   two outbound calls (the other is `lib/usage.ts`)

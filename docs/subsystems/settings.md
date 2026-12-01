@@ -97,6 +97,14 @@ scope pill tells them apart. The hint is `launchSurface.ts`'s: `Preselects the l
 does not. The row stays either way, because the setting is shared and may be changed from a device other than the Mac. When the host lacks a surface the
 form starts on the first one offered instead (`initialSurface`).
 
+`suggestionSource` (default **`echo`**; `off`, `echo` or `marker`) is the Shared setting behind the chat composer's Tab suggestion for `claude -p` sessions
+([chat](chat.md#history-tail-and-the-modal)), which never call the Desktop app's wrap_up: `echo` reads the turn's closing yes/no offer off the transcript
+(works on every existing transcript, no prompt), `marker` reads the `<!-- suggest: … -->` comment a session spawned under it was asked to end its turn with
+([spawn](spawn.md#the-suggestion-marker-suggestmarker)), and `off` offers neither. A wrap_up suggestion wins in every mode, `off` included. It is Shared so
+every device compares the same source, and `/api/health` mirrors it (`suggestionSource`) so the composer needs no second fetch. A hand-edited value outside
+the three reads back as `echo`, and a `POST /api/settings` patch carrying one is refused whole. `serveSpawn` reads it at launch time: only `marker` adds
+the spawn flags, so a session launched or resumed after the switch follows the new value. It is the **Reply suggestion** row under Shared.
+
 `trustTailnet` (default **true**) decides whether a tailnet peer writes without `ANSWER_TOKEN` ([remote-access](remote-access.md#who-may-write)). It has to be
 Shared: the write gate on the server reads it on every request, through the same in-process cache `setSettings` updates, so flipping it takes effect without a
 restart and a per-device value could never reach the gate. It is the **Write access** card on the Shared page, after Remote answers. Turning it off is itself a
