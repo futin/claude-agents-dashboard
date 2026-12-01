@@ -19,7 +19,7 @@ import {
 } from './codegraph.js';
 import type { StatusRead } from './codegraph.js';
 import type { Config } from './config.js';
-import { listPinRows, pinListOptions } from './management.js';
+import { listPinRows, readyPinListOptions } from './management.js';
 import { getPinnedProjects } from './settings.js';
 import type {
   CodegraphLastRun,
@@ -128,10 +128,10 @@ function startRead(root: string, pin: PinRow): Promise<StatusRead> {
   return mine;
 }
 
-function pinRows(config: Partial<Config>): PinRow[] {
-  // The same options `GET /api/pins` and `readGitStats` build their rows with, so a pin resolves to the same path everywhere.
+async function pinRows(config: Partial<Config>): Promise<PinRow[]> {
+  // The same options `GET /api/pins` and `readGitStats` build their rows with, so a pin resolves to the same path everywhere — after the same warms.
   const pins = getPinnedProjects();
-  return listPinRows(config, pins, pinListOptions(pins));
+  return listPinRows(config, pins, await readyPinListOptions(pins));
 }
 
 interface RootLive {
@@ -168,7 +168,7 @@ const NO_LIVE: RootLive = { watching: false, watcherSinceMs: null, rebuildLive: 
  * the one-read-per-pin rule holds through a burst of re-reads.
  */
 export async function readCodegraph(config: Partial<Config>, opts: { fresh?: boolean } = {}): Promise<CodegraphResponse> {
-  const pins = pinRows(config);
+  const pins = await pinRows(config);
   const roots = await Promise.all(pins.map(rootOf));
 
   const live = new Map<string, RootLive>();
@@ -247,7 +247,7 @@ export async function startCodegraphRun(
   if (launching.has(dirName)) return 'busy';
   launching.add(dirName);
   try {
-    const pin = pinRows(config).find(p => p.dirName === dirName);
+    const pin = (await pinRows(config)).find(p => p.dirName === dirName);
     // As `serveOpenFolder` refuses: a pin that is not listed is not one the user can see.
     if (!pin || !pin.listed) return 'not-pinned';
     if (pin.path === null) return 'not-indexed';

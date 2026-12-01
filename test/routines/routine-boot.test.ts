@@ -8,17 +8,18 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { testAsync, userRecord, withServer } from '../api-harness.js';
+import { testAsync, until, userRecord, withServer } from '../api-harness.js';
 import type { Harness } from '../api-harness.js';
 import type { Config } from '../../server/lib/config.js';
-import { encodeProjectDir } from '../../server/lib/management.js';
+import { holdDesktopWarm } from '../../server/lib/archived.js';
+import { encodeProjectDir, holdCwdWarm } from '../../server/lib/management.js';
 import { overrideClaudeRoots } from '../../server/lib/paths.js';
 import { defaultDeps, foldForPush, ownerStatus, resetRoutineBoot, startRoutines, stopRoutines } from '../../server/lib/routine-boot.js';
 import type { RoutineDeps } from '../../server/lib/routine-boot.js';
-import { claimOwner, releaseOwner } from '../../server/lib/routine-store.js';
+import { claimOwner, releaseOwner, writePinsSnapshotWhenReady } from '../../server/lib/routine-store.js';
 import type { Probe } from '../../server/lib/routine-store.js';
-import { resetSettings } from '../../server/lib/settings.js';
-import type { RoutineRun } from '../../shared/types.js';
+import { resetSettings, setPinned } from '../../server/lib/settings.js';
+import type { PinsResponse, RoutineRun } from '../../shared/types.js';
 
 const NO_PROBE: Probe = { alive: () => false, command: () => null };
 
@@ -47,7 +48,7 @@ function fakeDeps(claim: 'owner' | { ownedBy: string } = 'owner'): Fake {
     claimOwner: () => { calls.push('claimOwner'); return claim; },
     importSharedJobs: () => { calls.push('importSharedJobs'); return { state: 'skipped', why: 'done' }; },
     sweepLocks: () => { calls.push('sweepLocks'); return []; },
-    writePinsSnapshot: rec('writePinsSnapshot'),
+    writePinsSnapshot: async () => { calls.push('writePinsSnapshot'); },
     rotateIfLarge: () => { calls.push('rotateIfLarge'); return []; },
     pruneArchives: () => { calls.push('pruneArchives'); return []; },
     applyReconcile: async () => { calls.push('applyReconcile'); return { state: 'in-sync', changes: [], unchanged: 0, error: null, at: '' }; },
@@ -313,6 +314,33 @@ export async function run(): Promise<number> {
       const a = plantProject(h, 'alpha');
       assert.strictEqual((await h.req('/api/pins', { method: 'POST', body: JSON.stringify({ dirName: a, pinned: true }) })).status, 200);
       assert.ok(!fs.existsSync(pinsFile));
+    });
+  }));
+
+  tally(await testAsync('boot: the pins snapshot waits for an in-flight warm, then writes once, the rows GET /api/pins lists (#662)', async () => {
+    await withPinsServer(true, async (h, pinsFile) => {
+      const a = plantProject(h, 'alpha');
+      assert.ok(setPinned(a, true) !== null, 'pinned');
+      const pinned = ((await h.req('/api/pins')).json as unknown as PinsResponse).pinned;
+      // The real snapshot behind the faked rest, counting the writes it completes.
+      let writes = 0;
+      const deps: RoutineDeps = { ...fakeDeps().deps, writePinsSnapshot: async config => { await writePinsSnapshotWhenReady(config); writes++; } };
+      const releaseDesktop = holdDesktopWarm();
+      const releaseCwd = holdCwdWarm();
+      try {
+        startRoutines(h.cfg, deps);
+        await new Promise(r => setTimeout(r, 60));
+        assert.ok(!fs.existsSync(pinsFile), 'pins.json written while the warms were still in flight');
+        releaseCwd();
+        await new Promise(r => setTimeout(r, 30));
+        assert.ok(!fs.existsSync(pinsFile), 'pins.json written while the desktop warm was still in flight');
+      } finally { releaseDesktop(); releaseCwd(); }
+      await until(() => fs.existsSync(pinsFile), 'pins.json written once the warms settled');
+      await new Promise(r => setTimeout(r, 30));
+      assert.strictEqual(writes, 1, 'pins.json written more than once');
+      const snap = JSON.parse(fs.readFileSync(pinsFile, 'utf8')) as PinsResponse['pinned'];
+      assert.deepStrictEqual(snap, pinned.map(r => ({ dirName: r.dirName, name: r.name, path: r.path, listed: r.listed })));
+      stopRoutines();
     });
   }));
 

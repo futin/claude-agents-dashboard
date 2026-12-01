@@ -428,7 +428,7 @@ export function createRequestListener(config: Config): http.RequestListener {
     if (row) {
       const id = decodePath(row[1]);
       if (id === null) return badRequest(res);
-      return serveSessionRow(config, id, res);
+      return void serveSessionRow(config, id, res);
     }
     // Like the chat route below, these must be matched before the detail regex,
     // whose `[^/?]+` would otherwise swallow `/api/sessions/:id/<anything>`.
@@ -559,13 +559,14 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     // The git-fetch timer idles unless the Git view is open and an interval is set (both re-read each tick), so it starts unconditionally.
     startGitFetchTimer(config);
 
-    // Opt-in (`ROUTINES_OWNER`); a server that loses the owner claim, or never makes it, only reads (routines spec §Owning server).
-    startRoutines(config);
-
     // Off the request path: without it the first /api/sessions poll after a restart classifies the whole desktop store synchronously (#559).
     void warmDesktopStore().catch(() => {});
     // Same, for the cwd cache: without it the first /api/pins or /api/git-stats after a restart parses every project dir's newest transcript inline (#619).
     void warmProjectCwds().catch(() => {});
+
+    // Opt-in (`ROUTINES_OWNER`); a server that loses the owner claim, or never makes it, only reads (routines spec §Owning server). After the two warms
+    // above, so its boot pins snapshot waits on them instead of running both passes inline (#662).
+    startRoutines(config);
   });
 
   // `claimOwner` releases on `exit`, which a signal skips; and the reconcile watchers must stop before the process does.

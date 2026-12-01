@@ -405,6 +405,10 @@ function eventFromRecord(raw: unknown, cursor: FileCursor): UsageEvent | null {
  * Offsets only ever advance to a **line boundary**: a transcript being written
  * while we read it ends mid-line, and re-reading that fragment next tick is the
  * only way it is ever seen whole. The read loop is `jsonl-tail.ts`'s `foldLines`.
+ *
+ * Its own untiered walk, every tick, never the held listing (`transcript-listing.ts`) (#662): `sumWindow` drops an event at or before the previous tick,
+ * so bytes this tick does not see are lost for good, not counted late. The held listing may be up to 3 s old, and its tiered stats see an append to a
+ * transcript idle over 7 days up to 30 s late — either gap straddling a tick would silently drop that spend. One full walk a minute is the price.
  */
 function collectEvents(root: string): UsageEvent[] {
   const events: UsageEvent[] = [];

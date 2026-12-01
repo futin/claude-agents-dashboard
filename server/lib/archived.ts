@@ -71,6 +71,28 @@ const PREFIX_BYTES = 8192;
 export function resetArchivedCache(): void {
   cache.clear();
   inFlight = null;
+  classified = 0;
+}
+
+/** Records classified since the last reset, warm and sweep alike: a test reads it to prove a request path classified nothing itself (#662). */
+let classified = 0;
+
+/** Test seam: how many records {@link classifyRecord} has read since {@link resetArchivedCache}. */
+export function desktopClassifications(): number {
+  return classified;
+}
+
+/**
+ * Test seam: install a warm that stays in flight until the returned function is called, so a test can prove a reader waits for
+ * {@link desktopStoreReady} instead of sweeping the store on the request path (#662).
+ */
+export function holdDesktopWarm(): () => void {
+  let release!: () => void;
+  const held: Promise<void> = new Promise<void>(r => { release = r; }).finally(() => {
+    if (inFlight === held) inFlight = null;
+  });
+  inFlight = held;
+  return release;
 }
 
 /** Every `local_*.json` under `<root>/<install>/<account>/`, with its mtime. */
@@ -125,6 +147,7 @@ function subdirs(dir: string): string[] {
  * A verdict that needed the parse is null when the file is unreadable or malformed.
  */
 function classifyRecord(file: string): { archivedId: string | null; liveId: string | null } {
+  classified++;
   const prefix = readPrefix(file);
   const provenLive = prefix !== null && /"isArchived"\s*:\s*false/.test(prefix) && !/"isArchived"\s*:\s*true/.test(prefix);
 

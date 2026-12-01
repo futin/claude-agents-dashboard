@@ -15,7 +15,7 @@ import type { JobError, PinSnapshot } from '../../shared/routine-file.js';
 import type { PinRow, RoutineJob } from '../../shared/types.js';
 import { writeFileAtomic } from './atomic-write.js';
 import type { Config } from './config.js';
-import { listPinRows, pinListOptions } from './management.js';
+import { listPinRows, readyPinListOptions } from './management.js';
 import { routineDirs, routineStateRoot } from './routine-config.js';
 import { getPinnedProjects } from './settings.js';
 
@@ -90,16 +90,23 @@ export function deleteJob(dir: string, name: string): boolean {
 }
 
 /**
- * `<state>/pins.json`: the pin rows the Projects tiles show, in pin order, cut to what the wrapper matches `foreach:` against. `rows` is a seam; by default
- * they are built the way `GET /api/pins` builds them, so a pin resolves to the same path here as everywhere else.
+ * `<state>/pins.json`: the pin rows the Projects tiles show, in pin order, cut to what the wrapper matches `foreach:` against. Synchronous over rows the
+ * caller already read; {@link writePinsSnapshotWhenReady} reads them the way `GET /api/pins` does.
  */
-export function writePinsSnapshot(config: Config, rows?: readonly PinRow[]): void {
-  const pins = getPinnedProjects();
-  const list = rows ?? listPinRows(config, pins, pinListOptions(pins));
-  const snapshot: PinSnapshot[] = list.map(r => ({ dirName: r.dirName, name: r.name, path: r.path, listed: r.listed }));
+export function writePinsSnapshot(config: Config, rows: readonly PinRow[]): void {
+  const snapshot: PinSnapshot[] = rows.map(r => ({ dirName: r.dirName, name: r.name, path: r.path, listed: r.listed }));
   const file = path.join(routineStateRoot(config), 'pins.json');
   fs.mkdirSync(path.dirname(file), { recursive: true });
   writeFileAtomic(file, JSON.stringify(snapshot, null, 2) + '\n');
+}
+
+/**
+ * {@link writePinsSnapshot} over the rows `GET /api/pins` builds, so a pin resolves to the same path here as everywhere else — read once the startup warms
+ * have settled, so a snapshot taken at boot never parses project dirs or classifies the desktop store inline (#662). Rejects when the read or the write throws.
+ */
+export async function writePinsSnapshotWhenReady(config: Config): Promise<void> {
+  const pins = getPinnedProjects();
+  writePinsSnapshot(config, listPinRows(config, pins, await readyPinListOptions(pins)));
 }
 
 /**

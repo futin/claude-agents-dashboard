@@ -17,10 +17,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { analyzeSession } from './analyze.js';
-import { findTranscriptByPrefix, listTranscripts, projectsRoot } from './scan.js';
+import { findTranscriptByPrefix, projectsRoot, restatRef } from './scan.js';
 import type { TranscriptRef } from './scan.js';
 import { subagentDirOf } from './subagent-usage.js';
 import { claudeHome } from './paths.js';
+import { sharedListing } from './transcript-listing.js';
 import { readLogEvents, recentLessons, statusForSession, verdictForSession } from './sessionAnalyticsLog.js';
 import type { AnalyticsReport, SessionAnalysis } from '../../shared/types.js';
 
@@ -100,13 +101,16 @@ export function listReports(limit: number, opts: { homeDir?: string } = {}): Ana
   const recent = recentLessons(lessons, limit);
   if (!recent.length) { analysisCache.clear(); return []; }
 
-  const transcripts = listTranscripts(projectsRoot(opts.homeDir));
+  // The held listing the sessions poll keeps fresh (`transcript-listing.ts`), not a walk of its own. Its refs may be up to a walk's age (or, for a
+  // transcript idle > 7 d, a cold cycle) behind, so each one a report uses is stat-ed again: the analysis cache keys on a current size and mtime.
+  const transcripts = sharedListing(projectsRoot(opts.homeDir));
   const looked = new Set<string>();
 
   const reports = recent.map(entry => {
-    const ref = ID_RE.test(entry.idPrefix)
+    const held = ID_RE.test(entry.idPrefix)
       ? findTranscriptByPrefix(transcripts, entry.idPrefix)
       : undefined;
+    const ref = held ? restatRef(held) ?? undefined : undefined;
     if (ref) looked.add(ref.file);
     const analysis = ref ? cachedAnalysis(ref) : null;
     const sessionId = ref?.id ?? entry.idPrefix;

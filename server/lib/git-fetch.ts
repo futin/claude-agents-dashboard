@@ -12,7 +12,7 @@ import type { Config } from './config.js';
 import { gitBin } from './git-bin.js';
 import { hasOrigin, repoIdentity } from './git-identity.js';
 import { anyRepoLockHeld, heldRepoLocks, resetRepoLocks } from './git-locks.js';
-import { listPinRows, pinListOptions } from './management.js';
+import { listPinRows, readyPinListOptions } from './management.js';
 import { getGitFetchSecs, getPinnedProjects } from './settings.js';
 
 /**
@@ -268,7 +268,7 @@ interface Resolved { toplevel: string; commonDir: string }
  */
 async function resolvePins(config: Partial<Config>, run: FetchRunner): Promise<Resolved[]> {
   const pinned = getPinnedProjects();
-  const pins = listPinRows(config, pinned, pinListOptions(pinned));
+  const pins = listPinRows(config, pinned, await readyPinListOptions(pinned));
   const found = await Promise.all(pins.map(async (pin): Promise<Resolved | null> => {
     if (pin.path === null) return null;
     try {

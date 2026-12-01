@@ -803,8 +803,11 @@ Thirteen things are deliberate:
   listed every project dir twice and every agent dir on every tick.
 - **Every transcript is still stat-ed once a minute, and that stays.** The tick runs from the usage timer (`startUsageRecording`), never from a request,
   and its stat walk over every top-level and subagent transcript is its one corpus-sized cost: 39.1 ms warm for 8,198 files (2026-11-27, macOS). The stats
-  cannot be skipped for the directory-mtime reason in [sessions.md](sessions.md) ("The poll stats every transcript, on purpose": an append never moves a
-  dir's mtime, and any old transcript can be resumed), and async stats would spread the same work across event-loop ticks rather than cut it (#587).
+  cannot be skipped for the directory-mtime reason in [sessions.md](sessions.md) ("Directory mtime cannot replace the per-file stat": an append never
+  moves a dir's mtime, and any old transcript can be resumed), and async stats would spread the same work across event-loop ticks rather than cut it (#587).
+  Nor can the tick read the sessions' held listing, whose tiers save the poll most of its stats (#662): that listing may be 3 s old, and it sees an
+  append to a transcript idle over 7 days up to 30 s late. `sumWindow` drops an event at or before `prevT`, so a record a lagged listing hides past a
+  tick is never counted late — it is lost. A tick's own walk, after `nowMs`, is what makes every record at or before `nowMs` reach its own window.
 - **A transcript gone from the listing loses its cursor** on the same tick: `collectEvents` already holds the listing, so the prune costs no walk, and
   the cursor map no longer grows with every session the server has ever seen.
 - **A record stamped after its tick is carried, not dropped.** `nowMs` is taken before the walk, so a record Claude Code appends while the walk runs

@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 
 import { findCompactPreTokens, resolveCompactPreTokens } from './compact-history.js';
-import { frozenCompactWindow } from './compact-window.js';
+import { forgetCompactWindow, frozenCompactWindow } from './compact-window.js';
 import { findModelIdentity, resolveModelIdentity } from './model-identity.js';
 import { findTitle, resolveSessionTitle } from './title-cache.js';
 import { isConversationRecord } from './transcript-record.js';
@@ -434,8 +434,8 @@ export function readTranscript(
 ): ParsedTranscript | null {
   const custom = Number.isInteger(options.tailBytes) && (options.tailBytes as number) > 0 && options.tailBytes !== DEFAULT_TAIL_BYTES;
   let st: fs.Stats;
-  try { st = fs.statSync(filePath); } catch { memo.delete(filePath); return null; }
-  if (!st.isFile()) { memo.delete(filePath); return null; }
+  try { st = fs.statSync(filePath); } catch { memo.delete(filePath); forgetCompactWindow(filePath); return null; }
+  if (!st.isFile()) { memo.delete(filePath); forgetCompactWindow(filePath); return null; }
 
   let scan: TailScan | null;
   const prev = custom ? undefined : memo.get(filePath);

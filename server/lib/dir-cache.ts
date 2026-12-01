@@ -2,9 +2,10 @@
  * dir-cache.ts — a directory's entry list, re-read only when the directory itself changed.
  *
  * The transcript walks (`listTranscripts`, `listUsageTranscripts`, `findTranscript`'s name walk) used to `readdirSync` every project dir on every poll,
- * and that readdir — not the per-file stat — was most of their cost (`docs/subsystems/sessions.md` §"The poll stats every transcript, on purpose").
+ * and that readdir — not the per-file stat — was most of their cost (`docs/subsystems/sessions.md` §"Directory mtime cannot replace the per-file stat").
  * A directory's mtime moves when an entry is added, removed or renamed, so a listing taken after the mtime last moved is still the listing.
- * An append to a file inside does not move it: the callers keep stating every file they list, which is what keeps a resumed old session from lagging.
+ * An append to a file inside does not move it, so the callers still stat the files they list — every one, or a tiered subset (`StatTiers` in `scan.ts`,
+ * #662) whose accepted lag for a file idle over 7 days is one cold cycle.
  *
  * The racy rule is git's "racily clean" index rule: on a filesystem with coarse mtimes (HFS+, some network and WSL mounts — 1 s) an entry created in
  * the same tick as the read leaves the mtime unchanged, so a listing taken within {@link RACY_MS} of the mtime is never trusted.

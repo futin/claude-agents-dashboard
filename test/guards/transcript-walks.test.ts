@@ -21,9 +21,8 @@ function test(name: string, fn: () => void): boolean {
 const ALLOWED = new Set([
   'server/lib/scan.ts', // defines them; `listUsageTranscripts` builds on `listTranscripts`
   'server/lib/transcript-listing.ts', // the shared listing's fallback walk
-  'server/lib/analytics.ts', // the Analytics report, not a poll path
   'server/lib/management.ts', // `transcriptsOf`, for a caller that passes no listing
-  'server/lib/usage-ledger.ts', // the usage ledger's own tick, which needs subagent transcripts the shared listing leaves out
+  'server/lib/usage-ledger.ts', // the usage ledger's own tick: it needs the subagent transcripts, and a lagged listing would drop spend (#662)
   'server/lib/notify.ts', // `resolveLabel`: one lookup per push actually sent, never per request
   'server/lib/handover.ts', // `stepHandOver`: one lookup per hand-over poll step, bounded by HANDOVER_MAX_MS
 ]);

@@ -20,6 +20,7 @@ import {
   rotateLedgerIfNeeded
 } from '../../server/lib/usage-ledger.js';
 import { overrideAtomicRename } from '../../server/lib/atomic-write.js';
+import { resetListingCache, sharedListing } from '../../server/lib/transcript-listing.js';
 
 function test(name: string, fn: () => void): boolean {
   try { fn(); console.log('  ✓ ' + name); return true; }
@@ -279,6 +280,27 @@ export function run(): number {
       assert.deepStrictEqual(JSON.parse(fx.ledgerLines()[0]).tok, {
         'opus-5': { in: 3, out: 0, cc: 0, cr: 0 }
       });
+    });
+  })) p++; else f++;
+
+  if (test('a record written after the held listing was walked, before the tick, is counted in that tick — the ledger walks for itself (#662)', () => {
+    withFixture(fx => {
+      resetListingCache();
+      try {
+        // A real-clock base, not T0: a ledger that read the held listing with either clock — the tick's nowMs or its own Date.now() — would find
+        // that listing under a second old and reuse it.
+        const t = Date.now();
+        recordLedgerTick({ dir: fx.dir, root: fx.root, nowMs: t - MIN });
+        // The sessions poll walks and holds the listing a second before the tick; the record lands in between.
+        sharedListing(fx.root, t - 1_000);
+        fs.appendFileSync(fx.transcript, assistantLine(t - 500, 'opus-5', 'gap', { in: 4, out: 2, cc: 0, cr: 0 }) + '\n');
+        recordLedgerTick({ dir: fx.dir, root: fx.root, nowMs: t });
+        recordLedgerTick({ dir: fx.dir, root: fx.root, nowMs: t + MIN });
+        const lines = fx.ledgerLines().map(l => JSON.parse(l));
+        assert.deepStrictEqual(lines[0].tok, { 'opus-5': { in: 4, out: 2, cc: 0, cr: 0 } },
+          'read through the held listing, the record would wait a tick and then fall before prevT — dropped, not late');
+        assert.deepStrictEqual(lines[1].tok, {});
+      } finally { resetListingCache(); }
     });
   })) p++; else f++;
 
