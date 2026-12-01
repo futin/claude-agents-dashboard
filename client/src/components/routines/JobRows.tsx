@@ -121,7 +121,6 @@ function PermissionControl({ v, disabled, put }: { v: Permission; disabled: bool
     <>
       <Seg label="Permission" value={v} disabled={disabled} pick={put} options={[[null, 'Default'], ...PERMISSION_MODES.map((p): [string, string] => [p, p])]} />
       {v === 'plan' && <div className="rtn-f-hint"><b>plan</b>: reads and plans, edits nothing.</div>}
-      {v === 'acceptEdits' && <span className="rtn-vmsg warn">The run can edit files in each repo without asking. bypassPermissions is refused here.</span>}
     </>
   );
 }
