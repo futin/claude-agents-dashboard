@@ -490,6 +490,16 @@ export function run(): number {
     assert.deepStrictEqual(statuses(readSessionTasks(file, null).tasks), ['pending', 'pending', 'pending', 'completed', 'in_progress']);
   })) p++; else f++;
 
+  if (test('P21. $PWD in a plan path is the command\'s own dir, and a later unresolved $VAR path keeps the plan resolved', () => {
+    // Session 4d2b9e64 (2026-12-01): the plan named as `$PWD/docs/...` left the row at 1/2 of a 12-task plan, headings unread.
+    const root = planRoot({ p: ['A', 'B', 'C'] });
+    const pwd = transcript(header(root, 'docs/p.md') + bash(root, 'bash scripts/review-package $PWD/docs/p.md 1') + ledger(root, 'Task 1: complete'));
+    assert.deepStrictEqual(subjects(readSessionTasks(pwd, null).tasks), ['A', 'B', 'C']);
+    const unknown = transcript(header(root, 'docs/p.md') + bash(root, 'bash scripts/review-package $NOPE/docs/p.md 1') + agent(root, 'Implement Task 2: x'));
+    assert.deepStrictEqual(subjects(readSessionTasks(unknown, null).tasks), ['A', 'B', 'C']);
+    assert.deepStrictEqual(statuses(readSessionTasks(unknown, null).tasks), ['pending', 'in_progress', 'pending']);
+  })) p++; else f++;
+
   console.log('\nPassed: ' + p + '  Failed: ' + f + '\n');
   return f;
 }

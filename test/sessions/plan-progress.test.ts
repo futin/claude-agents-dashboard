@@ -62,6 +62,11 @@ export function run(): number {
     assert.deepStrictEqual(bash('P=a.md; P=b.md; task-done $P 1; P=c.md'), [plan('b.md'), done('1')]);
     // An unassigned variable is left as written.
     assert.deepStrictEqual(bash('task-done $SP/p.md 4'), [plan('$SP/p.md'), done('4')]);
+    // $PWD is the shell's own: the dir the command runs in, after a leading cd; an assignment in the command still wins.
+    assert.deepStrictEqual(bash('review-package $PWD/docs/p.md'), [plan('/r/docs/p.md')]);
+    assert.deepStrictEqual(bash('cd /w && task-done "${PWD}/p.md" 4', '/r'), [plan('/w/p.md', '/w'), done('4')]);
+    assert.deepStrictEqual(bash('PWD=/x; task-done $PWD/p.md 4'), [plan('/x/p.md'), done('4')]);
+    assert.deepStrictEqual(bash('review-package $PWD/docs/p.md', null), [plan('$PWD/docs/p.md', null)]);
   });
 
   t('U2 ledger header via Write content and Edit new_string', () => {

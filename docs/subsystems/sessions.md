@@ -155,6 +155,8 @@ uses it to label the card.
   A relative path resolves against a leading `cd <dir> &&` of the command, else the record's `cwd`, then the session's `projectPath`. A different plan replaces
   the first and resets done/running (a session that runs two plans shows the last); done/running signals seen before any plan signal are held for the first
   plan. A plan token ends at a `printf`'s first literal `\n`, so one `printf` that writes the header and more lines still names its plan.
+  A `$NAME` in a plan token takes the last `NAME=value` the same command assigned before it; `$PWD` unassigned is the dir the command runs in. A token
+  still carrying a `$` never replaces a path already held for the same plan, so an unexpanded variable cannot blank a plan's headings.
 - **Known limits.** Two different plans with the same basename in one session share progress. A run with a plan signal but no `### Task N:` headings and no ids
   falls back to the `TaskCreate` list (no card without one). An inline `executing-plans` run that never writes a ledger line or runs `task-done` shows `0/N`,
   and one that names its plan in no signal shows nothing. Backlog-orchestrate runs and native plan mode are not read. The ledger and script formats are those of
