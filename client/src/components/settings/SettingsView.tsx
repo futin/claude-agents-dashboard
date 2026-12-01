@@ -25,8 +25,9 @@ import { ANSWER_SECS_MAX, ANSWER_SECS_MIN, IDLE_SECS_MAX } from '../../lib/setti
 import { CHAT_MESSAGES_HINT } from '../../lib/textCaps';
 import { writeStatusLine } from '../../lib/writeStatus';
 import { EFFORTS, MODELS, PERMISSION_MODE_LABEL } from '../../lib/spawnOptions';
+import { SUGGESTION_SOURCE_HINT } from '../../lib/composer';
 import { LAUNCH_DEFAULT_DESKTOP_MISSING, LAUNCH_DEFAULT_DESKTOP_NOTE, LAUNCH_DEFAULT_HINT } from '../../lib/launchSurface';
-import type { LaunchSurface } from '../../../../shared/types';
+import type { LaunchSurface, SuggestionSource } from '../../../../shared/types';
 
 /**
  * Preview colors per theme — board / strip / accent, in that order. A mirror of
@@ -452,6 +453,16 @@ export default function SettingsView() {
                 >
                   <option value="dashboard">Dashboard</option>
                   <option value="desktop">Desktop</option>
+                </Select>
+              </SettingsRow>
+              <SettingsRow name="Reply suggestion" hint={SUGGESTION_SOURCE_HINT}>
+                <Select
+                  value={server.state?.suggestionSource ?? 'echo'}
+                  onChange={e => void server.save({ suggestionSource: e.target.value as SuggestionSource })}
+                >
+                  <option value="off">Off</option>
+                  <option value="echo">Echo the closing question</option>
+                  <option value="marker">Model-written marker</option>
                 </Select>
               </SettingsRow>
             </SettingsGroup>

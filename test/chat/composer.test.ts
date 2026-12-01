@@ -8,9 +8,10 @@ function test(name: string, fn: () => void): boolean {
   catch (e) { console.log('  ✗ ' + name); console.log('    ' + (e as Error).message); return false; }
 }
 
-function msg(uuid: string, role: 'user' | 'assistant', tools: ChatToolCall[] = []): ChatMessage {
-  return { uuid, role, ts: null, text: uuid, textTruncated: false, tools };
+function msg(uuid: string, role: 'user' | 'assistant', tools: ChatToolCall[] = [], extra: Partial<ChatMessage> = {}): ChatMessage {
+  return { uuid, role, ts: null, text: uuid, textTruncated: false, tools, ...extra };
 }
+const sugg = { echo: 'Run option A', marker: 'go with A' };
 const wrap = (suggestion?: string): ChatToolCall => ({ name: 'mcp__ccd_turn__wrap_up', detail: 'recap', ...(suggestion ? { suggestion } : {}) });
 
 function key(k: string, mods: Partial<ComposerKeyEvent> = {}): ComposerKeyEvent {
@@ -26,22 +27,50 @@ export function run(): number {
 
   if (test('suggestion of the last turn, read past its closing text message', () => {
     const page = [msg('u1', 'user'), msg('a1', 'assistant', [{ name: 'Bash', detail: '' }, wrap('Open the PR.')]), msg('a2', 'assistant')];
-    assert.strictEqual(latestSuggestion(page), 'Open the PR.');
+    assert.strictEqual(latestSuggestion(page, 'echo'), 'Open the PR.');
   })) p++; else f++;
 
   if (test('a user message after the wrap_up makes it stale', () => {
     const page = [msg('a1', 'assistant', [wrap('Open the PR.')]), msg('u1', 'user'), msg('a2', 'assistant')];
-    assert.strictEqual(latestSuggestion(page), null);
+    assert.strictEqual(latestSuggestion(page, 'echo'), null);
   })) p++; else f++;
 
   if (test('newest wrap_up of the turn wins; one without a suggestion is passed over', () => {
-    assert.strictEqual(latestSuggestion([msg('a1', 'assistant', [wrap('old')]), msg('a2', 'assistant', [wrap('new')])]), 'new');
-    assert.strictEqual(latestSuggestion([msg('a1', 'assistant', [wrap('kept')]), msg('a2', 'assistant', [wrap()])]), 'kept');
+    assert.strictEqual(latestSuggestion([msg('a1', 'assistant', [wrap('old')]), msg('a2', 'assistant', [wrap('new')])], 'echo'), 'new');
+    assert.strictEqual(latestSuggestion([msg('a1', 'assistant', [wrap('kept')]), msg('a2', 'assistant', [wrap()])], 'echo'), 'kept');
   })) p++; else f++;
 
   if (test('no wrap_up, or an empty page → null', () => {
-    assert.strictEqual(latestSuggestion([]), null);
-    assert.strictEqual(latestSuggestion([msg('u1', 'user'), msg('a1', 'assistant', [{ name: 'Read', detail: '' }])]), null);
+    assert.strictEqual(latestSuggestion([], 'echo'), null);
+    assert.strictEqual(latestSuggestion([msg('u1', 'user'), msg('a1', 'assistant', [{ name: 'Read', detail: '' }])], 'echo'), null);
+  })) p++; else f++;
+
+  if (test('wrap_up in the turn wins over a text suggestion in every mode, off included', () => {
+    const page = [msg('u1', 'user'), msg('a1', 'assistant', [wrap('Open the PR.')]), msg('a2', 'assistant', [], { suggestions: sugg })];
+    for (const src of ['off', 'echo', 'marker'] as const) assert.strictEqual(latestSuggestion(page, src), 'Open the PR.');
+  })) p++; else f++;
+
+  if (test('echo and marker read their own value off the same message; off yields null', () => {
+    const page = [msg('u1', 'user'), msg('a1', 'assistant', [], { suggestions: sugg })];
+    assert.strictEqual(latestSuggestion(page, 'echo'), 'Run option A');
+    assert.strictEqual(latestSuggestion(page, 'marker'), 'go with A');
+    assert.strictEqual(latestSuggestion(page, 'off'), null);
+    assert.strictEqual(latestSuggestion([msg('a1', 'assistant', [], { suggestions: { echo: 'e' } })], 'marker'), null);
+  })) p++; else f++;
+
+  if (test('the newest text message without a suggestion hides an older one in the same turn', () => {
+    const page = [msg('u1', 'user'), msg('a1', 'assistant', [], { suggestions: sugg }), msg('a2', 'assistant')];
+    assert.strictEqual(latestSuggestion(page, 'echo'), null);
+  })) p++; else f++;
+
+  if (test('a tools-only message (empty text) after the closing text does not hide its suggestion', () => {
+    const page = [msg('u1', 'user'), msg('a1', 'assistant', [], { suggestions: sugg }), msg('a2', 'assistant', [{ name: 'Read', detail: '' }], { text: '' })];
+    assert.strictEqual(latestSuggestion(page, 'echo'), 'Run option A');
+  })) p++; else f++;
+
+  if (test('a user message after the suggestion makes it stale', () => {
+    const page = [msg('a1', 'assistant', [], { suggestions: sugg }), msg('u1', 'user')];
+    assert.strictEqual(latestSuggestion(page, 'echo'), null);
   })) p++; else f++;
 
   /* ----------------------------------------------------------- composerKey */

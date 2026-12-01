@@ -247,6 +247,7 @@ export function SessionsView({ onLink }: {
               onClose={() => { setChatId(null); setFetchedChat(null); }}
               spawnAvailable={remoteAnswer.state?.spawnAvailable}
               desktopAvailable={remoteAnswer.state?.desktopAvailable}
+              suggestionSource={remoteAnswer.state?.suggestionSource}
             />
           </Suspense>
         </LoadBoundary>

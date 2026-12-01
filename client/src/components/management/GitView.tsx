@@ -98,7 +98,7 @@ export default function GitView() {
         <LoadBoundary variant="float">
           <Suspense fallback={null}>
             {/* keyed by id, as in SessionsView: another sync's chat remounts the tail cleanly */}
-            <ChatDrawer key={sync.chat.id} session={sync.chat} onClose={sync.closeChat} spawnAvailable={sync.available} desktopAvailable={sync.desktopAvailable} />
+            <ChatDrawer key={sync.chat.id} session={sync.chat} onClose={sync.closeChat} spawnAvailable={sync.available} desktopAvailable={sync.desktopAvailable} suggestionSource={sync.suggestionSource} />
           </Suspense>
         </LoadBoundary>
       )}

@@ -214,7 +214,7 @@ export default function RoutinesView() {
       {chat.row && (
         <LoadBoundary variant="float">
           <Suspense fallback={null}>
-            <ChatDrawer key={chat.row.id} session={chat.row} onClose={chat.close} spawnAvailable={remote.state?.spawnAvailable === true} desktopAvailable={remote.state?.desktopAvailable === true} />
+            <ChatDrawer key={chat.row.id} session={chat.row} onClose={chat.close} spawnAvailable={remote.state?.spawnAvailable === true} desktopAvailable={remote.state?.desktopAvailable === true} suggestionSource={remote.state?.suggestionSource} />
           </Suspense>
         </LoadBoundary>
       )}

@@ -3,10 +3,11 @@
  * takes the suggested reply. Pure — `test/chat/composer.test.ts`.
  *
  * The suggestion is the session's own: the first next-step button of its last `wrap_up` call (`suggestion` on that tool line, `server/lib/chat.ts`).
- * Only Desktop sessions call wrap_up, so a CLI session simply never has one.
+ * Only Desktop sessions call wrap_up, so a `claude -p` session has one only through the server's text sources (`ChatMessage.suggestions`, picked by the
+ * `suggestionSource` setting).
  */
 
-import type { ChatMessage } from '../../../shared/types';
+import type { ChatMessage, SuggestionSource } from '../../../shared/types';
 
 /**
  * A phone or tablet: a finger for the primary pointer — the same test styles.css's `@media (pointer:coarse)` makes. Its soft keyboard has no
@@ -16,20 +17,27 @@ import type { ChatMessage } from '../../../shared/types';
 export const TOUCH_QUERY = '(pointer: coarse)';
 
 /**
- * The newest wrap_up suggestion of the turn the session is waiting on, or null. The walk stops at the first user message from the end: anything past
- * it belongs to a turn that was already answered.
+ * The suggestion of the turn the session is waiting on, or null. The walk stops at the first user message from the end: anything past it belongs to a turn
+ * that was already answered. A wrap_up suggestion wins in every mode, `off` included — the setting governs only the two text sources. Otherwise only the
+ * newest assistant message with text counts: an offer the model then worked past is not the closing one.
  */
-export function latestSuggestion(messages: ChatMessage[]): string | null {
+export function latestSuggestion(messages: ChatMessage[], source: SuggestionSource): string | null {
+  let text: string | null | undefined;
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i];
-    if (m.role === 'user') return null;
+    if (m.role === 'user') return text ?? null;
     for (let j = m.tools.length - 1; j >= 0; j--) {
       const s = m.tools[j].suggestion;
       if (s) return s;
     }
+    if (text === undefined && m.text) text = source === 'off' ? null : m.suggestions?.[source] ?? null;
   }
-  return null;
+  return text ?? null;
 }
+
+/** Settings › Shared › Reply suggestion: what each choice does, as the picked mock words it. */
+export const SUGGESTION_SOURCE_HINT =
+  "What Tab offers when a session ends on a question. Echo reads the question and works on every transcript at once. Marker asks the model to write its own reply and applies to sessions launched or resumed after the switch. Off offers nothing; a Desktop session's own suggestion still shows.";
 
 /** The parts of a keydown the decision reads — a React or a DOM event both fit. */
 export interface ComposerKeyEvent {
