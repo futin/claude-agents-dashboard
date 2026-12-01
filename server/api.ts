@@ -1208,12 +1208,13 @@ export async function serveSpawn(config: Config, req: IncomingMessage, res: Serv
     return sendJson(res, 429, { error: 'too many launches in flight' });
   }
 
+  // Read at launch time, so a switch of the setting reaches the very next launch.
+  const suggestMarker = getSettings().suggestionSource === 'marker';
+
   // resolveProject / the transcript hunt read disk and launch() spawns a
   // process — all can throw on an unexpected failure, and this handler is
   // void-dispatched from an async function in index.ts, so an uncaught throw
   // here would be an unhandled rejection (process death) rather than a 500.
-  // Read at launch time, so a switch of the setting reaches the very next launch.
-  const suggestMarker = getSettings().suggestionSource === 'marker';
   let sessionId: string;
   try {
     if (parsed.resumeId) {

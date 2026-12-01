@@ -6,15 +6,18 @@
 /** A suggestion is a short reply; this only bounds a malformed or hostile one. */
 export const SUGGESTION_CAP = 1000;
 
-const MARKER_RE = /<!--\s*suggest\s*:([^\n]*?)-->/gi;
+const MARKER = '<!--[ \\t]*suggest[ \\t]*:([^\\n]*?)-->';
+const MARKER_RE = new RegExp(MARKER, 'gi');
+/** A marker alone on its line goes with the line, so it leaves no blank behind and no other blank run in the text is touched. */
+const MARKER_LINE_RE = new RegExp(`^[ \\t]*${MARKER}[ \\t]*(?:\\n|$)`, 'gim');
 
-/** The text minus every `<!-- suggest: … -->` (and the blank lines they leave), and the LAST one's content, or null when none or empty. */
+/** The text minus every single-line `<!-- suggest: … -->` (a marker alone on its line goes with the line), and the LAST one's content, or null when none or empty. */
 export function extractMarker(text: string): { text: string; marker: string | null } {
   let marker: string | null = null;
   let found = false;
   for (const m of text.matchAll(MARKER_RE)) { found = true; marker = m[1].trim() || null; }
   if (!found) return { text, marker: null };
-  const stripped = text.replace(MARKER_RE, '').replace(/\n{3,}/g, '\n\n').trim();
+  const stripped = text.replace(MARKER_LINE_RE, '').replace(MARKER_RE, '').trim();
   return { text: stripped, marker: marker ? marker.slice(0, SUGGESTION_CAP) : null };
 }
 

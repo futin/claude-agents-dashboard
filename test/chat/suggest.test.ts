@@ -77,6 +77,17 @@ export function run(): number {
     assert.deepStrictEqual(extractMarker('Plain text\n\nmore'), { text: 'Plain text\n\nmore', marker: null });
   })) p++; else f++;
 
+  if (test('marker: a comment split across lines is not a marker, text untouched', () => {
+    assert.deepStrictEqual(extractMarker('A\n<!--\nsuggest: x -->'), { text: 'A\n<!--\nsuggest: x -->', marker: null });
+  })) p++; else f++;
+
+  if (test('marker: no marker leaves every blank run alone; with one, an unrelated blank run survives', () => {
+    assert.strictEqual(extractMarker('a\n\n\n\nb').text, 'a\n\n\n\nb');
+    const r = extractMarker('a\n\n\n\nb\n<!-- suggest: Yes -->');
+    assert.deepStrictEqual(r, { text: 'a\n\n\n\nb', marker: 'Yes' });
+    assert.strictEqual(extractMarker('A\n   \n<!-- suggest: y -->\n  \nB').text, 'A\n   \n  \nB');
+  })) p++; else f++;
+
   if (test('marker: 1200 chars capped to SUGGESTION_CAP', () => {
     assert.strictEqual(extractMarker(`x\n<!-- suggest: ${'a'.repeat(1200)} -->`).marker?.length, SUGGESTION_CAP);
   })) p++; else f++;

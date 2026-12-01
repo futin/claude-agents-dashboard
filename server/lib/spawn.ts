@@ -74,15 +74,19 @@ export const NAME_CAP = 60;
  * Appended to a fresh desktop launch's system prompt (`SpawnInput.kickoff`), so its headless first turn ends quickly and the hand-over fires within
  * seconds instead of after the whole task (docs/subsystems/spawn.md §Launching in the desktop app). Fixed text: it lands in argv, which `ps` shows.
  */
-export const SUGGEST_MARKER_PROMPT =
-  'When you end your turn waiting on the user\'s decision, or offering a next step, make the very last line of your reply your recommended answer in ' +
-  'the user\'s voice, short (80 characters at most), as <!-- suggest: the reply -->. Leave it out when you are not waiting on or offering anything. ' +
-  'Never mention it.';
-
 export const DESKTOP_KICKOFF_PROMPT =
   'This session moves to the Claude desktop app as soon as this turn ends, and the user continues it there. Keep this first turn short. ' +
   'If the request is a quick question you can answer in a few steps, answer it. Otherwise do not start the work: reply with a brief plan of how ' +
   'you will approach it and any question you need answered first, then end your turn. The user will tell you to go ahead in the desktop app.';
+
+/**
+ * Appended (with `--system-prompt-snapshot off`) when `SpawnInput.suggestMarker` is set, so a turn that waits on the user ends with the `<!-- suggest: … -->`
+ * comment `lib/suggest.ts` lifts into the chat composer's Tab suggestion. Fixed text: it lands in argv, which `ps` shows.
+ */
+export const SUGGEST_MARKER_PROMPT =
+  'When you end your turn waiting on the user\'s decision, or offering a next step, make the very last line of your reply your recommended answer in ' +
+  'the user\'s voice, short (80 characters at most), as <!-- suggest: the reply -->. Leave it out when you are not waiting on or offering anything. ' +
+  'Never mention it.';
 
 /**
  * Allowed charset for a session's display name: letters, digits, spaces, dots,
