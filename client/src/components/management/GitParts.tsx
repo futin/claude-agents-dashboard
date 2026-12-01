@@ -8,7 +8,7 @@ import { gitBranchChipText, gitBranchCounts } from '../../lib/gitStatsText';
 import type { GitQuickControl } from '../../hooks/useGitQuick';
 import type { GitSyncControl } from '../../hooks/useGitSync';
 import { quickMenu, quickSyncState } from '../../lib/gitQuick';
-import { GIT_LEVEL_DOT, agentOn, isStaleBranch, type GitAgent, type GitAssessed, type GitLevel } from '../../lib/gitLevels';
+import { GIT_LEVEL_DOT, agentOn, gitKeyRoles, isStaleBranch, type GitAgent, type GitAssessed, type GitLevel } from '../../lib/gitLevels';
 import { canSync, syncKeyDisabled, syncKeyLabel, type OkRepo } from '../../lib/gitSync';
 import type { GitLayoutProps } from './gitLayoutProps';
 import { GitQuickMenu, type GitQuickMenuItem } from './GitQuickMenu';
@@ -222,9 +222,7 @@ export function GitKeys({ a, ctx, bare = false, compact = false, work = false }:
       </button>
     );
   }
-  const retry = a.problems.some(p => p.k === 'fetch');
-  const retryPrimary = compact ? a.level === 'needs' : !bare;
-  const syncPrimary = compact ? !retry && work : !bare && !retry && a.level !== 'quiet' && a.verbs.length > 0;
+  const { retry, retryPrimary, syncPrimary } = gitKeyRoles(a, { bare, compact, work });
   return (
     <>
       {retry && (

@@ -7,7 +7,8 @@ import assert from 'node:assert';
 import type { FetchError, GitBranch, RepoGitStats, Session } from '../../shared/types.js';
 import {
   GIT_LEVELS, GIT_LEVEL_DOT, GIT_LEVEL_RANK, GIT_LEVEL_STATUS, STALE_BEHIND, STALE_IDLE_MS,
-  agentOn, assessGitRepo, gitLevelOf, gitPlural, gitProblems, gitSentence, gitSyncVerbs, isStaleBranch, rankGitRepos,
+  agentOn, assessGitRepo, gitKeyRoles, gitLevelOf, gitPlural, gitProblems, gitSentence, gitSyncVerbs, isStaleBranch, rankGitRepos,
+  type GitAssessed, type GitLevel, type GitProblem,
 } from '../../client/src/lib/gitLevels.js';
 
 function test(name: string, fn: () => void): boolean {
@@ -315,6 +316,45 @@ export function run(): number {
     assert.deepStrictEqual(GIT_LEVEL_STATUS, { needs: 'needs you', look: 'worth a look', quiet: 'all good', dead: "can't read" });
     assert.deepStrictEqual(GIT_LEVEL_DOT, { needs: 'needs', look: 'flight', quiet: 'quiet', dead: 'dead' });
     assert.deepStrictEqual(GIT_LEVEL_RANK, { needs: 0, look: 1, quiet: 2, dead: 3 });
+  })) p++; else f++;
+
+  // ── gitKeyRoles: which key shows and which leads ──────────────────────────
+  const fetchP: GitProblem = { sev: 2, k: 'fetch', short: 'fetch failed', text: 'fetch failed' };
+  const pushP: GitProblem = { sev: 2, k: 'push', short: 'push', text: 'push' };
+  const assessed = (level: GitLevel, problems: GitProblem[], verbs: string[] = []): GitAssessed =>
+    ({ repo: okRepo('k'), problems, level, weight: 0, verbs });
+  const roles = (a: GitAssessed, o: Partial<{ bare: boolean; compact: boolean; work: boolean }> = {}) =>
+    gitKeyRoles(a, { bare: false, compact: false, work: false, ...o });
+
+  if (test('gitKeyRoles: retry shows only with a fetch problem', () => {
+    assert.strictEqual(roles(assessed('look', [fetchP])).retry, true);
+    assert.strictEqual(roles(assessed('look', [pushP], ['push'])).retry, false);
+  })) p++; else f++;
+
+  if (test('gitKeyRoles: compact — Retry leads only on a needs row', () => {
+    for (const level of ['needs', 'look', 'quiet'] as GitLevel[]) {
+      assert.strictEqual(roles(assessed(level, [fetchP]), { compact: true }).retryPrimary, level === 'needs', level);
+    }
+  })) p++; else f++;
+
+  if (test('gitKeyRoles: compact — Sync leads on work, never beside a fetch to retry', () => {
+    assert.strictEqual(roles(assessed('quiet', []), { compact: true, work: true }).syncPrimary, true);
+    assert.strictEqual(roles(assessed('quiet', []), { compact: true, work: false }).syncPrimary, false);
+    assert.strictEqual(roles(assessed('look', [fetchP]), { compact: true, work: true }).syncPrimary, false);
+    assert.strictEqual(roles(assessed('look', [fetchP]), { compact: true, work: false }).syncPrimary, false);
+  })) p++; else f++;
+
+  if (test('gitKeyRoles: not compact, bare → neither key leads', () => {
+    assert.deepStrictEqual(roles(assessed('needs', [fetchP], ['push']), { bare: true }), { retry: true, retryPrimary: false, syncPrimary: false });
+    assert.strictEqual(roles(assessed('look', [pushP], ['push']), { bare: true }).syncPrimary, false);
+  })) p++; else f++;
+
+  if (test('gitKeyRoles: not compact, not bare → Retry leads; Sync leads only with no fetch problem, a non-quiet level and verbs', () => {
+    assert.strictEqual(roles(assessed('look', [fetchP])).retryPrimary, true);
+    assert.strictEqual(roles(assessed('look', [pushP], ['push'])).syncPrimary, true);
+    assert.strictEqual(roles(assessed('look', [fetchP, pushP], ['push'])).syncPrimary, false, 'fetch problem');
+    assert.strictEqual(roles(assessed('quiet', [pushP], ['push'])).syncPrimary, false, 'quiet');
+    assert.strictEqual(roles(assessed('look', [pushP], [])).syncPrimary, false, 'no verbs');
   })) p++; else f++;
 
   console.log(`\n  ${p} passed, ${f} failed`);
