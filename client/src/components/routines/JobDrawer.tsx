@@ -133,6 +133,7 @@ export default function JobDrawer({ mode, row, confirmDelete, existing, ctl, sen
   };
 
   const title = mode === 'new' ? 'New job' : readOnly ? 'View job' : 'Edit job';
+  const permNote = permissionNote(text, ctl.permission);
   return (
     <div className="rtn-back" onClick={() => { if (!keepOpen.current) onClose(); }}>
       <aside className="rtn-drawer" role="dialog" aria-label={title} onClick={e => e.stopPropagation()}>
@@ -207,6 +208,7 @@ export default function JobDrawer({ mode, row, confirmDelete, existing, ctl, sen
                 {reading ?? <JobRows key={`${kind}:${loaded?.mtimeMs ?? ''}`} text={text} onText={edit} errors={errors} readOnly={readOnly} ctl={ctl} onFile={() => setView('file')}
                   hostNext={checkedText === text ? check?.nextAt : undefined} />}
                 {errors.length === 0 && check?.summary && <span className="rtn-vmsg ok">Valid · {check.summary}</span>}
+                {permNote !== null && <span className="rtn-vmsg warn">{permNote}</span>}
               </div>
             ) : (
               <label className="rtn-field">
@@ -220,7 +222,7 @@ export default function JobDrawer({ mode, row, confirmDelete, existing, ctl, sen
                   <span className="rtn-vmsg err">{errors.map(e => (e.line > 0 ? `line ${e.line}: ${e.message}` : e.message)).join(' · ')}</span>
                 )}
                 {errors.length === 0 && check?.summary && <span className="rtn-vmsg ok">Valid · {check.summary}</span>}
-                {permissionNote(text, ctl.permission) !== null && <span className="rtn-vmsg warn">{permissionNote(text, ctl.permission)}</span>}
+                {permNote !== null && <span className="rtn-vmsg warn">{permNote}</span>}
               </label>
             )}
             {diskChanged && (

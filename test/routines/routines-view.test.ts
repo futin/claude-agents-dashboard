@@ -710,6 +710,21 @@ export function run(): number {
     assert.match(source, /\{gone && \(\s*<div className="rtn-vmsg warn">/);
   });
 
+  t('the permission warning comes from permissionNote() in both drawer views; JobRows keeps no copy of it (#672)', () => {
+    const rows = fs.readFileSync(new URL('../../client/src/components/routines/JobRows.tsx', import.meta.url), 'utf8');
+    assert.ok(!rows.includes('bypassPermissions is refused here'), 'JobRows carries its own copy of REFUSED');
+    const control = rows.slice(rows.indexOf('function PermissionControl('), rows.indexOf('function LimitsControl('));
+    assert.ok(control.length > 0 && !control.includes('rtn-vmsg warn'), 'PermissionControl renders its own warning');
+    const source = fs.readFileSync(new URL('../../client/src/components/routines/JobDrawer.tsx', import.meta.url), 'utf8');
+    assert.match(source, /const permNote = permissionNote\(text, ctl\.permission\);/);
+    const formAt = source.indexOf("view === 'form' ? (");
+    const fileAt = source.indexOf(') : (', formAt);
+    assert.ok(formAt !== -1 && fileAt !== -1, 'the form/file ternary moved');
+    const render = /\{permNote !== null && <span className="rtn-vmsg warn">\{permNote\}<\/span>\}/;
+    assert.match(source.slice(formAt, fileAt), render, 'the Form view does not render the permission note');
+    assert.match(source.slice(fileAt, source.indexOf('</label>', fileAt)), render, 'the File view does not render the permission note');
+  });
+
   t('the timeout rule lives in shared/routine-file.ts: the form and the boot code keep no copy', () => {
     const form = fs.readFileSync(new URL('../../client/src/lib/routineForm.ts', import.meta.url), 'utf8');
     assert.ok(!form.includes('([smh])'), 'the grammar is imported');
