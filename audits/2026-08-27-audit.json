@@ -1,0 +1,694 @@
+{
+  "schema": 1,
+  "imported": {
+    "from": "2026-08-27-audit.md",
+    "at": "2026-11-30T21:47:05.235Z"
+  },
+  "runId": "20260827T000000-nogit",
+  "repo": "~/Documents/custom-projects/claude-agents-dashboard",
+  "scope": ".",
+  "commit": null,
+  "date": "2026-08-27",
+  "tier": "quick",
+  "serial": false,
+  "mode": {},
+  "dims": {
+    "run": [
+      "architecture",
+      "fe-be",
+      "tests",
+      "docs",
+      "bugs",
+      "security"
+    ],
+    "skipped": [
+      {
+        "dim": "db",
+        "reason": "deps, schemaPaths, sqlFiles, queryHits all empty — no database in this repo"
+      }
+    ]
+  },
+  "priorReport": null,
+  "reportPath": "audits/2026-08-27-audit.md",
+  "overall": {
+    "grade": "F",
+    "bump": false
+  },
+  "census": {
+    "files": 270,
+    "loc": {
+      "total": 73046,
+      "source": null,
+      "docs": null
+    },
+    "topLanguages": [
+      [
+        "ts",
+        23306
+      ],
+      [
+        "md",
+        22927
+      ],
+      [
+        "json",
+        10277
+      ],
+      [
+        "html",
+        7342
+      ],
+      [
+        "tsx",
+        4166
+      ]
+    ],
+    "deadCode": null,
+    "stamps": []
+  },
+  "notCovered": [
+    "**db — skipped entirely.** Census reason: `deps`, `schemaPaths`, `sqlFiles` and `queryHits` are all empty. This repo reads JSONL transcripts off disk and has no database. Grade `—`, not A: nobody looked.",
+    "**139 of 270 files were in no sampling list.** Quick tier samples the biggest and highest-churn files per dimension; 131 distinct files were read. Re-run with `/audit deep` to widen this.",
+    "**22 of 36 flagged docs went unreported.** The `docs` auditor was handed all 36 docs with dead links or stale citations and returned 14 findings within its 15-line cap. There are more dead links than this report lists.",
+    "**The census emitted 50 of 170 cross-imports** (`crossImports` is capped at 50), so the `fe-be` A grade rests on a sample of the boundary, not all of it.",
+    "**No `*.tsx` test coverage exists at all**, so no auditor could assess client component test quality — only its absence.",
+    "**Deep tier was not run.** Its Glob enumeration path is untested by this audit.",
+    "`inventory.skippedForSize` is 0 — no file was excluded from content stats for size.",
+    "No census section failed; churn data is present (this is a git work tree)."
+  ],
+  "unparsed": [],
+  "dimensions": {
+    "architecture": {
+      "grade": "B",
+      "C": 0,
+      "I": 0,
+      "M": 1,
+      "summary": "Both Important findings refuted on verification",
+      "buckets": null
+    },
+    "fe-be": {
+      "grade": "A",
+      "C": 0,
+      "I": 0,
+      "M": 0,
+      "summary": "Ran and found nothing at this tier",
+      "buckets": null
+    },
+    "tests": {
+      "grade": "F",
+      "C": 0,
+      "I": 6,
+      "M": 2,
+      "summary": "Six handler-layer coverage gaps upheld",
+      "buckets": null
+    },
+    "docs": {
+      "grade": "F",
+      "C": 0,
+      "I": 0,
+      "M": 14,
+      "summary": "Fourteen dead links, all in generated learning guides",
+      "buckets": null
+    },
+    "bugs": {
+      "grade": "C",
+      "C": 0,
+      "I": 2,
+      "M": 0,
+      "summary": "Includes the shared serveStatic finding",
+      "buckets": null
+    },
+    "security": {
+      "grade": "C",
+      "C": 0,
+      "I": 1,
+      "M": 0,
+      "summary": "The shared serveStatic finding",
+      "buckets": null
+    }
+  },
+  "findings": [
+    {
+      "id": "F-20260827T000000-nogit-1",
+      "severity": "Important",
+      "dimensions": [
+        "security",
+        "bugs"
+      ],
+      "file": "server/index.ts",
+      "line": 83,
+      "claim": "serveStatic's traversal guard is a bare string prefix, so a sibling directory whose name merely starts with dist escapes confinement",
+      "evidence": "clientDist has no trailing separator, so path.join(clientDist, '../dist-secret/x') → .../client/dist-secret/x, which .startsWith(clientDist) returns true for",
+      "failureScenario": "serveStatic passes raw req.url — never decoded, never normalized — into a clean that only strips leading slashes, then path.join(clientDist, clean) collapses the .. segments. The guard !filePath.startsWith(clientDist) then compares strings with no separator check, so any path landing in a sibling directory whose name begins with dist passes it. A leftover client/dist-old, client/dist.bak, or client/dist-ssr build artifact would be served to any unauthenticated GET instead of falling back to index.html. This server binds all interfaces, so the listener is not necessarily local-only.",
+      "verification": "UPHELD — Verified with node that the join yields the escaping path and that .startsWith returns true; confirmed no upstream code strips .. or adds a separator.",
+      "status": "new",
+      "firstSeen": "2026-08-27",
+      "cited": [
+        {
+          "path": "server/index.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20260827T000000-nogit-2",
+      "severity": "Important",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "server/api.ts",
+      "line": 613,
+      "claim": "serveRemoteAnswerToggle — the app's own doc comment calls it \"the only runtime kill switch\" — has zero handler-level coverage of its 403/409 gating or released count",
+      "evidence": "grep for the name across test/.ts returns no matches",
+      "failureScenario": "A regression in the toggle's gating or its released count would ship undetected. spawn-endpoint.test.ts exercises the same kill-switch gate, but only as it affects serveSpawn/serveSpawnStop — never this handler's own logic.",
+      "verification": "UPHELD — The name appears only in server/api.ts and server/index.ts; no test reaches it directly, over a socket, or through another handler.",
+      "status": "new",
+      "firstSeen": "2026-08-27",
+      "cited": [
+        {
+          "path": "server/api.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20260827T000000-nogit-3",
+      "severity": "Important",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "server/api.ts",
+      "line": 110,
+      "claim": "serveSessions (110), serveSessionDetail (169), serveSessionChat (209) — the three read endpoints behind the main dashboard view — have no handler-level coverage",
+      "evidence": "grep for all three across test/.ts returns no matches",
+      "failureScenario": "The underlying lib functions (scanSessions, readAgentsCached, readChatTail/After/Before, scanOverrides) are unit-tested, but the handler layer above them — argument parsing, paging params, error mapping — is not, so a break there passes CI.",
+      "verification": "UPHELD — Confirmed by reading api.ts:110-249 and every test file; decode-path.test.ts imports only decodePath. No test boots the real router against /api/sessions the way spawn-endpoint.test.ts does for spawn.",
+      "status": "new",
+      "firstSeen": "2026-08-27",
+      "cited": [
+        {
+          "path": "server/api.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20260827T000000-nogit-4",
+      "severity": "Important",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "server/api.ts",
+      "line": 639,
+      "claim": "serveQuestionWait (639), servePlanWait (712), serveMessageWait (787) — the hold-and-wait endpoints behind remote answering — are untested at the handler layer",
+      "evidence": "grep for each name across test/.ts returns no matches",
+      "failureScenario": "pending.test.ts, plans.test.ts and messages.test.ts exercise the store layer through an in-memory waiter() stand-in. The handlers add token/enabled checks, body parsing, sessionExists, res.on('close') wiring and maybeSend calls — none of it covered. This is the path the phone actually uses.",
+      "verification": "UPHELD — Confirmed by reading the three handlers and all test files: no test constructs real IncomingMessage/ServerResponse objects or requests those routes.",
+      "status": "new",
+      "firstSeen": "2026-08-27",
+      "cited": [
+        {
+          "path": "server/api.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20260827T000000-nogit-5",
+      "severity": "Important",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "server/api.ts",
+      "line": 688,
+      "claim": "serveSessionAnswer (688), serveSessionPlanAnswer (758), serveSessionMessageAnswer (835) — the write endpoints that resolve a held wait — are untested",
+      "evidence": "grep for each name across test/.ts returns no matches",
+      "failureScenario": "The store-level answer() functions are tested; the handler wrappers are not — config.remoteAnswer gate, tokenOk, ID_RE, readJsonBody, and the status-code switch mapping ok/not-found/mismatch/default. A wrong status code here strands a waiting session.",
+      "verification": "UPHELD — Confirmed no test invokes the three handlers directly, via the router, or through an HTTP harness.",
+      "status": "new",
+      "firstSeen": "2026-08-27",
+      "cited": [
+        {
+          "path": "server/api.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20260827T000000-nogit-6",
+      "severity": "Important",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "client/src/components/SessionRow.tsx",
+      "line": 24,
+      "claim": "chatTab()'s precedence (question > plan > reply > permission > chat) has zero coverage, and no .test.tsx exists anywhere under client/",
+      "evidence": "find test -iname \".tsx\" and grep for SessionRow both return empty",
+      "failureScenario": "A regression swapping the plan/reply order would send the drawer to the wrong tab with nothing to catch it. The skeptic found this is worse than reported: server/lib/scan.ts implements a parallel precedence for status, and its remotePlan/planIds branch has no test case either — so the same swap goes undetected on both sides of the boundary.",
+      "verification": "UPHELD — chatTab is private and unimported; no test references SessionRow.",
+      "status": "new",
+      "firstSeen": "2026-08-27",
+      "cited": [
+        {
+          "path": "client/src/components/SessionRow.tsx"
+        }
+      ]
+    },
+    {
+      "id": "F-20260827T000000-nogit-7",
+      "severity": "Important",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "server/api.ts",
+      "line": 1140,
+      "claim": "serveAnalytics (1140), serveManagementIndex (1080), serveManagementProject (1100) — the whole /api/analytics and /api/management/ handler surface — have no direct coverage",
+      "evidence": "grep for each name across test/.ts returns no matches",
+      "failureScenario": "management.test.ts and analytics.test.ts import only the lib modules; nothing exercises the request-level path, so a routing or serialization break in either surface ships.",
+      "verification": "UPHELD — Confirmed no test starts the HTTP server or requests those paths.",
+      "status": "new",
+      "firstSeen": "2026-08-27",
+      "cited": [
+        {
+          "path": "server/api.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20260827T000000-nogit-8",
+      "severity": "Important",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": ".env.example",
+      "line": 13,
+      "claim": "Copying .env.example to .env as the file itself instructs silently sets maxSessions to 5, not the documented default of 10, because this one line is left uncommented",
+      "evidence": ".env.example:13 is active MAX_SESSIONS=5 while config.ts:92 defines DEFAULTS.MAX_SESSIONS: 10 and docs/workflows/configuration.md:19 documents 10",
+      "failureScenario": "A new contributor follows the file's own \"Copy to .env and adjust. All values optional (defaults shown)\" instruction and gets half the documented session cap, with the docs still claiming 10. Either comment the line out or correct the documented default.",
+      "verification": "UPHELD — It is the sole uncommented setting among 20+ commented ones (lines 7-124); parseEnv skips # lines but reads active ones, feeding 5 into toPosInt(src('MAX_SESSIONS'), DEFAULTS.MAX_SESSIONS). Nothing downstream corrects it.",
+      "status": "new",
+      "firstSeen": "2026-08-27",
+      "cited": [
+        {
+          "path": ".env.example"
+        }
+      ]
+    },
+    {
+      "id": "F-20260827T000000-nogit-9",
+      "severity": "Minor",
+      "dimensions": [
+        "architecture"
+      ],
+      "file": "server/lib/chat.ts",
+      "line": 69,
+      "claim": "REMOTE_MESSAGE_RE hardcodes the exact prose messages.ts:61 composeReason generates, duplicated rather than imported, so a wording edit in one silently stops matching in the other (self-acknowledged in the comment; pinned only by chat.test.ts)",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-08-27",
+      "cited": [
+        {
+          "path": "server/lib/chat.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20260827T000000-nogit-10",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "server/api.ts",
+      "line": 864,
+      "claim": "servePermissionNotify (864) and serveNotifyEvent (898) validate sessionId/event shape inline, but that inline validation is never exercised",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-08-27",
+      "cited": [
+        {
+          "path": "server/api.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20260827T000000-nogit-11",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "server/lib/config.ts",
+      "line": 181,
+      "claim": "isDockerContainer has no coverage though it silently flips the SKIP_PROC_SCAN default inside containers",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-08-27",
+      "cited": [
+        {
+          "path": "server/lib/config.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20260827T000000-nogit-12",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/guides/learning/dictation/README.md",
+      "line": 84,
+      "claim": "../../../client/src/components/MicButton.tsx — three ../ from four levels deep; resolves to docs/client/...",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-08-27",
+      "cited": [
+        {
+          "path": "docs/guides/learning/dictation/README.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20260827T000000-nogit-13",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/guides/learning/dictation/guide/recorder-lifecycle.md",
+      "line": 210,
+      "claim": "../../../../client/src/lib/dictation.ts — four ../ from five levels deep",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-08-27",
+      "cited": [
+        {
+          "path": "docs/guides/learning/dictation/guide/recorder-lifecycle.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20260827T000000-nogit-14",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/guides/learning/dictation/guide/render-gate.md",
+      "line": 47,
+      "claim": "../../../subsystems/remote-access.md — needs one more ../ to reach docs/",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-08-27",
+      "cited": [
+        {
+          "path": "docs/guides/learning/dictation/guide/render-gate.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20260827T000000-nogit-15",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/guides/learning/dictation/guide/why-local-whisper.md",
+      "line": 22,
+      "claim": "../../../../.claude/CLAUDE.md resolves to docs/.claude/CLAUDE.md",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-08-27",
+      "cited": [
+        {
+          "path": "docs/guides/learning/dictation/guide/why-local-whisper.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20260827T000000-nogit-16",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/guides/learning/hooks/README.md",
+      "line": 201,
+      "claim": "../../../server/lib/pending.ts resolves to docs/server/...",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-08-27",
+      "cited": [
+        {
+          "path": "docs/guides/learning/hooks/README.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20260827T000000-nogit-17",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/guides/learning/hooks/README.md",
+      "line": 215,
+      "claim": "../../../docs/subsystems/remote-answer.md — redundant docs/ prefix → docs/docs/...",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-08-27",
+      "cited": [
+        {
+          "path": "docs/guides/learning/hooks/README.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20260827T000000-nogit-18",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/guides/learning/hooks/guide/answer-channel.md",
+      "line": 25,
+      "claim": "Cites server/lib/pending.ts:150-151; the file's own link at line 82 uses a 4-level hop into docs/scripts/...",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-08-27",
+      "cited": [
+        {
+          "path": "docs/guides/learning/hooks/guide/answer-channel.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20260827T000000-nogit-19",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/guides/learning/hooks/guide/config.md",
+      "line": 97,
+      "claim": "../../../../server/lib/settings.ts resolves to docs/server/...",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-08-27",
+      "cited": [
+        {
+          "path": "docs/guides/learning/hooks/guide/config.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20260827T000000-nogit-20",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/guides/learning/hooks/guide/fail-open.md",
+      "line": 198,
+      "claim": "../../../../docs/workflows — redundant docs/ prefix",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-08-27",
+      "cited": [
+        {
+          "path": "docs/guides/learning/hooks/guide/fail-open.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20260827T000000-nogit-21",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/guides/learning/hooks/guide/held-socket.md",
+      "line": 61,
+      "claim": "../../../../server/lib/pending.ts resolves to docs/server/...",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-08-27",
+      "cited": [
+        {
+          "path": "docs/guides/learning/hooks/guide/held-socket.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20260827T000000-nogit-22",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/guides/learning/hooks/guide/lifecycle.md",
+      "line": 139,
+      "claim": "../../../../server/lib/messages.ts resolves to docs/server/...",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-08-27",
+      "cited": [
+        {
+          "path": "docs/guides/learning/hooks/guide/lifecycle.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20260827T000000-nogit-23",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/guides/learning/hooks/guide/stop-loop.md",
+      "line": 153,
+      "claim": "../../../../server/lib/chat.ts resolves to docs/server/...",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-08-27",
+      "cited": [
+        {
+          "path": "docs/guides/learning/hooks/guide/stop-loop.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20260827T000000-nogit-24",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/superpowers/specs/2026-08-16-dictation-design.md",
+      "line": 25,
+      "claim": "../../shared/types.ts resolves to docs/shared/types.ts",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-08-27",
+      "cited": [
+        {
+          "path": "docs/superpowers/specs/2026-08-16-dictation-design.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20260827T000000-nogit-25",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/superpowers/specs/2026-08-16-remote-message-design.md",
+      "line": 108,
+      "claim": "../../server/lib/notify.ts resolves to docs/server/...",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-08-27",
+      "cited": [
+        {
+          "path": "docs/superpowers/specs/2026-08-16-remote-message-design.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20260827T000000-nogit-26",
+      "severity": "Important",
+      "dimensions": [
+        "architecture"
+      ],
+      "file": "server/api.ts",
+      "line": 1,
+      "claim": "God file: 1152 LOC carrying 9+ distinct responsibilities",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "REFUTED — api.ts is a thin HTTP route-handler layer, not a file where the responsibilities are implemented. Each of its ~30 exported functions is 12-90 lines, validates input, then delegates to a dedicated lib/ module; the domain logic already lives across 27 lib modules totalling 7,261 LOC, and server/index.ts is a hand-rolled router dispatching to these handlers by path. The 20 lib imports are evidence that separation of concerns has been done, not that it is missing. Its size reflects endpoint count.",
+      "status": "refuted",
+      "firstSeen": "2026-08-27",
+      "cited": [
+        {
+          "path": "server/api.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20260827T000000-nogit-27",
+      "severity": "Important",
+      "dimensions": [
+        "architecture"
+      ],
+      "file": "server/lib/pending.ts",
+      "line": 251,
+      "claim": "Wait-store state machine duplicated near-verbatim across three files",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "REFUTED as stated — the duplication is real between pending.ts and plans.ts, but the claim of a 3-file, 4-function cluster is false: messages.ts has no sweepDecided at all. Its analogous release path is sweepIdle (line 195), which is materially different — it skips headless entries, calls backAtDesk() directly instead of taking an injected movedOn callback, and settles as 'released' rather than 'dismissed'. A code comment states the difference is deliberate.",
+      "status": "refuted",
+      "firstSeen": "2026-08-27",
+      "cited": [
+        {
+          "path": "server/lib/pending.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20260827T000000-nogit-28",
+      "severity": "Important",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "server/lib/config.ts",
+      "line": 137,
+      "claim": "toBool has zero test coverage anywhere",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "REFUTED — the grep proved only that no test names toBool, not that it is uncovered. test/scan.test.ts:91-101 toggles SKIP_PROC_SCAN and asserts skipProcScan flips, exercising the \"true\" branch and not just the default; test/transcribe.test.ts:352 and test/spawn-endpoint.test.ts:154,162 set REMOTE_ANSWER=false and assert on the result. All reach toBool through loadConfig.",
+      "status": "refuted",
+      "firstSeen": "2026-08-27",
+      "cited": [
+        {
+          "path": "server/lib/config.ts"
+        }
+      ]
+    }
+  ],
+  "cost": null
+}

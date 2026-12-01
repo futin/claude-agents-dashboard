@@ -6,7 +6,12 @@
  * - a 30s timer that runs only while the page is visible
  * - going visible polls at once and restarts the timer, so the next poll is a full interval later; going hidden drops the timer
  * - the returned stop function unsubscribes and drops the timer, so nothing fires after the view unmounts
+ *
+ * It also holds what each poll asks for and what its answer does (`gitStatsUrl`, `gitStatsAnswer`): the first poll takes the server's last read, a stale
+ * answer polls again at once, a fresh one stamps the clocks.
  */
+import type { GitStatsResponse } from '../../../shared/types';
+
 export const GIT_POLL_MS = 30_000;
 
 export interface GitPollDeps {
@@ -46,4 +51,28 @@ export function startGitPoll(d: GitPollDeps): () => void {
     if (d.isVisible()) { d.poll(); arm(); }
   });
   return () => { off(); disarm(); };
+}
+
+/** The client clock's lead over the server's at the moment a payload arrived; adding it to a server-stamped time gives that time on the client's clock. Network latency is folded in. */
+export function skewOf(generatedAt: number, receiptMs: number): number {
+  return receiptMs - generatedAt;
+}
+
+/** The first poll takes the server's last read (`stale=ok`) so the page paints at once; every later one asks for a fresh read. */
+export function gitStatsUrl(first: boolean): string {
+  return first ? '/api/git-stats?stale=ok' : '/api/git-stats';
+}
+
+/** A body the view can draw; anything else is a failed poll. */
+export function isGitStatsBody(x: unknown): x is GitStatsResponse {
+  return !!x && typeof x === 'object' && Array.isArray((x as { repos?: unknown }).repos);
+}
+
+/**
+ * What a drawable answer does beyond being shown. A stale read polls again straight away for a fresh one and stamps nothing: its `generatedAt` says nothing
+ * about the clocks, and it answers nothing the user just did. A fresh one stamps the receipt time and the clock skew, and asks for nothing more.
+ */
+export function gitStatsAnswer(body: GitStatsResponse, receiptMs: number): { stamp: { updatedAt: number; skewMs: number } | null; followUp: boolean } {
+  if (body.stale) return { stamp: null, followUp: true };
+  return { stamp: { updatedAt: receiptMs, skewMs: skewOf(body.generatedAt, receiptMs) }, followUp: false };
 }

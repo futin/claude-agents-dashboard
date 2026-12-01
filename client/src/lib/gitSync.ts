@@ -117,6 +117,19 @@ export function parseSyncRuns(raw: unknown): SyncRuns {
   return out;
 }
 
+/**
+ * The Sync key's disabled rule: a running sync's key stays live (it opens the chat), an idle one waits out any launch POST in flight, and launching or
+ * unseen is always disabled. `blocked` is the split's own reason: no spawn on this host, or a quick op running on this repo. Its twin is
+ * `quickMenu(...).sync.enabled`, which also disables a running repo's menu item while a POST is out — the one known disagreement, pinned in
+ * `test/git/git-sync-client.test.ts`.
+ */
+export function syncKeyDisabled(phase: SyncPhase | null, s: { pending: boolean; blocked: boolean }): boolean {
+  if (s.blocked) return true;
+  if (phase?.kind === 'running') return false;
+  const idle = phase === null || phase.kind === 'ended' || phase.kind === 'failed';
+  return !idle || s.pending;
+}
+
 export function syncButtonText(phase: SyncPhase | null, pending: boolean): string {
   if (pending) return 'Starting…';
   if (!phase) return 'Sync';

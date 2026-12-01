@@ -7,13 +7,14 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { quickMenu, quickSyncState, type QuickCtx } from '../../client/src/lib/gitQuick.js';
 import { reconcileRuns } from '../../client/src/lib/gitSyncRuns.js';
 import type { LaunchingSession, RepoGitStats, Session, SessionsResponse } from '../../shared/types.js';
 import { DEFAULT_SETTINGS } from '../../client/src/lib/settings.js';
 import { EFFORTS, MODELS, NAME_CAP, NAME_RE } from '../../client/src/lib/spawnOptions.js';
 import {
   GIT_SYNC_PROMPT, SYNC_NEEDS_TOKEN, SYNC_NEVER_SEEN_TTL_MS, SYNC_RUNS_KEY, SYNC_UNSEEN_TTL_MS,
-  canSync, parseSyncRuns, runFor, syncButtonText, syncFailedText, syncKeyLabel, syncLaunchErrorText, syncPhase, syncRequest, syncSessionName,
+  canSync, parseSyncRuns, runFor, syncButtonText, syncFailedText, syncKeyDisabled, syncKeyLabel, syncLaunchErrorText, syncPhase, syncRequest, syncSessionName,
   type SyncPhase, type SyncRun,
 } from '../../client/src/lib/gitSync.js';
 
@@ -353,6 +354,58 @@ export function run(): number {
     assert.strictEqual(syncKeyLabel({ kind: 'ended' }, false, { verbs: [] }), 'Sync');
     assert.strictEqual(syncKeyLabel({ kind: 'failed', error: null }, false, { label: 'Clean up via Sync' }), 'Clean up via Sync');
     assert.strictEqual(syncKeyLabel(null, false, { verbs: ['push'], label: 'Clean up via Sync' }), 'Clean up via Sync');
+  })) p++; else f++;
+
+  // ── syncKeyDisabled: the Sync key's rule, and its twin in the quick menu ───
+  const PHASES: (SyncPhase | null)[] = [
+    null, { kind: 'launching' }, { kind: 'unseen' }, { kind: 'running', session: session('s1', 'working') }, { kind: 'ended' }, { kind: 'failed', error: null },
+  ];
+  const kindOf = (ph: SyncPhase | null) => ph?.kind ?? 'null';
+  const phaseOf = (k: string) => PHASES.find(ph => kindOf(ph) === k) ?? null;
+
+  if (test('syncKeyDisabled: null, ended and failed with nothing pending or blocked → enabled', () => {
+    for (const k of ['null', 'ended', 'failed']) assert.strictEqual(syncKeyDisabled(phaseOf(k), { pending: false, blocked: false }), false, k);
+  })) p++; else f++;
+
+  if (test('syncKeyDisabled: launching and unseen → disabled even with nothing pending', () => {
+    for (const k of ['launching', 'unseen']) assert.strictEqual(syncKeyDisabled(phaseOf(k), { pending: false, blocked: false }), true, k);
+  })) p++; else f++;
+
+  if (test('syncKeyDisabled: idle with a launch POST pending → disabled', () => {
+    assert.strictEqual(syncKeyDisabled(null, { pending: true, blocked: false }), true);
+  })) p++; else f++;
+
+  if (test('syncKeyDisabled: running with another POST pending → enabled (the key opens its chat)', () => {
+    assert.strictEqual(syncKeyDisabled(phaseOf('running'), { pending: true, blocked: false }), false);
+  })) p++; else f++;
+
+  if (test('syncKeyDisabled: blocked → disabled in every phase', () => {
+    for (const ph of PHASES) {
+      for (const pending of [false, true]) assert.strictEqual(syncKeyDisabled(ph, { pending, blocked: true }), true, `${kindOf(ph)} pending=${pending}`);
+    }
+  })) p++; else f++;
+
+  const repo = okRepo('r');
+  const menuCtx = (ph: SyncPhase | null, pending: boolean, quickRunning: boolean): QuickCtx => ({
+    writeAccess: 'open', tokenRequired: false, tokenStored: true, syncAvailable: true, syncState: quickSyncState(ph, false), quickRunning, syncPending: pending,
+  });
+
+  if (test('syncKeyDisabled vs quickMenu: KNOWN DISAGREEMENT pinned — running + a POST pending leaves the key enabled and the menu item disabled', () => {
+    const ph = phaseOf('running');
+    assert.strictEqual(syncKeyDisabled(ph, { pending: true, blocked: false }), false);
+    assert.strictEqual(quickMenu(repo, menuCtx(ph, true, false)).sync.enabled, false);
+  })) p++; else f++;
+
+  if (test('syncKeyDisabled vs quickMenu: agree on every other phase × pending × quick-op combination', () => {
+    for (const ph of PHASES) {
+      for (const pending of [false, true]) {
+        for (const quickRunning of [false, true]) {
+          if (kindOf(ph) === 'running' && pending && !quickRunning) continue;
+          const key = !syncKeyDisabled(ph, { pending, blocked: quickRunning });
+          assert.strictEqual(key, quickMenu(repo, menuCtx(ph, pending, quickRunning)).sync.enabled, `${kindOf(ph)} pending=${pending} quick=${quickRunning}`);
+        }
+      }
+    }
   })) p++; else f++;
 
   console.log(`\n  ${p} passed, ${f} failed`);

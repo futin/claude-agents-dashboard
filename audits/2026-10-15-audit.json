@@ -1,0 +1,977 @@
+{
+  "schema": 1,
+  "imported": {
+    "from": "2026-10-15-audit.md",
+    "at": "2026-11-30T21:47:05.235Z"
+  },
+  "runId": "20261015T000000-nogit",
+  "repo": "~/Documents/custom-projects/claude-agents-dashboard",
+  "scope": ".",
+  "commit": null,
+  "date": "2026-10-15",
+  "tier": "quick",
+  "serial": false,
+  "mode": {},
+  "dims": {
+    "run": [
+      "architecture",
+      "fe-be",
+      "tests",
+      "docs",
+      "bugs",
+      "security"
+    ],
+    "skipped": [
+      {
+        "dim": "db",
+        "reason": "db.deps, schemaPaths, sqlFiles, queryHits all empty — no datastore"
+      }
+    ]
+  },
+  "priorReport": "audits/2026-08-27-audit.md",
+  "reportPath": "audits/2026-10-15-audit.md",
+  "overall": {
+    "grade": "F",
+    "bump": false
+  },
+  "census": {
+    "files": 574,
+    "loc": null,
+    "topLanguages": [
+      [
+        "ts",
+        63165
+      ],
+      [
+        "md",
+        35981
+      ],
+      [
+        "html",
+        16571
+      ],
+      [
+        "mjs",
+        10364
+      ],
+      [
+        "json",
+        10309
+      ]
+    ],
+    "deadCode": null,
+    "stamps": []
+  },
+  "notCovered": [
+    "**db** skipped: no datastore. `db.deps`, `db.schemaPaths`, `db.sqlFiles` and `db.queryHits` are all empty.",
+    "Quick tier: 187 distinct paths were handed to auditors out of `inventory.fileCount` 574, so about 387 files were in no sampling list. The docs auditors also read each flagged doc's `staleAgainst` targets, which are not counted here. `client/src/components/**` (all but `SettingsView.tsx`, `App.tsx`, `AsideBoard`/`HeaderAccount` touches) and `plugin/` were essentially unread. `/audit deep` would cover them.",
+    "No auditor hit its 15-line cap. The most any returned was 13 (docs shard 1), so the reference-docs list is likely incomplete. 26 reference docs are stale per the stamps, and the auditor spot-checked the 7 highest-drift ones.",
+    "`docs/superpowers/` (specs, plans, reviews) was treated as records of a moment, not drift, per the repo's own convention.",
+    "Census dead-link hits that are false positives: `docs/subsystems/chat.md` → `server/api.ts` is inside a code span (line 179). The dictation plan's `?:blank_audio|…` is a regex. The two remaining hits are in `docs/superpowers/` and were not graded.",
+    "`inventory.skippedForSize`: 0.",
+    "The census flagged `meta.workspaces.type: pnpm`, but `pnpm-workspace.yaml` holds only `allowBuilds`. This is not a monorepo, so no package question was asked.",
+    "Tooling note: the audit skill's `census.mjs` prints nothing (exit 0) when invoked through the `~/.claude/skills` symlink, because its `import.meta.url` main-module check compares against the unresolved `argv[1]`. This run invoked it through `realpath`."
+  ],
+  "unparsed": [],
+  "dimensions": {
+    "architecture": {
+      "grade": "F",
+      "C": 0,
+      "I": 2,
+      "M": 9,
+      "summary": "Nine of the Minors are backend-efficiency findings from the focused server shard",
+      "buckets": null
+    },
+    "fe-be": {
+      "grade": "C",
+      "C": 0,
+      "I": 1,
+      "M": 2,
+      "summary": "Settings POST reply drops staleEnvKeys",
+      "buckets": null
+    },
+    "tests": {
+      "grade": "D",
+      "C": 0,
+      "I": 1,
+      "M": 4,
+      "summary": "Includes one still-open Minor from 2026-08-27; the six prior handler-coverage Importants are fixed",
+      "buckets": null
+    },
+    "docs": {
+      "grade": "F",
+      "C": 0,
+      "I": 0,
+      "M": 17,
+      "summary": "All Minor: 13 wrong claims in reference docs, 4 in the hooks study guide",
+      "buckets": null
+    },
+    "bugs": {
+      "grade": "F",
+      "C": 1,
+      "I": 2,
+      "M": 1,
+      "summary": "One request kills the server",
+      "buckets": null
+    },
+    "security": {
+      "grade": "C",
+      "C": 0,
+      "I": 2,
+      "M": 0,
+      "summary": "CSRF and DNS rebinding against the open-by-default posture",
+      "buckets": null
+    }
+  },
+  "findings": [
+    {
+      "id": "F-20261015T000000-nogit-1",
+      "severity": "Critical",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "server/index.ts",
+      "line": 185,
+      "claim": "One unauthenticated request whose path is //, /// or //% kills the whole dashboard process. The request listener calls new URL(req.url, 'http://local') with no guard, and that call throws synchronously.",
+      "evidence": "Node's HTTP parser hands req.url === \"//\" to the listener (checked with a raw-socket GET // HTTP/1.1). new URL('//', 'http://local') throws ERR_INVALID_URL. index.ts:147 says no uncaughtException handler exists, so the throw escapes the listener (the same failure class decodePath was added to stop). The server binds every interface.",
+      "failureScenario": "anything on the LAN or tailnet sends GET //%zz HTTP/1.1 to :4173 or :5174 (a scanner, a typo'd curl, a crawler), and the API process exits. Every held hook socket drops with it. The orchestrator watchdog's POST /api/spawn recovery path goes too.",
+      "verification": "UPHELD. The call is the unguarded first statement of the listener. node -e on v22.23.1 throws for //, //%zz and //[, and '//' is truthy, so the || '/' fallback does nothing. Nothing catches the throw: there is no try/catch in createRequestListener, http.createServer does not catch listener throws, and the only process handler is unhandledRejection (line 76).",
+      "status": "new",
+      "firstSeen": "2026-10-15",
+      "cited": [
+        {
+          "path": "server/index.ts"
+        }
+      ],
+      "fix": "wrap the new URL call (or the whole listener body) in try/catch and reply 400."
+    },
+    {
+      "id": "F-20261015T000000-nogit-2",
+      "severity": "Important",
+      "dimensions": [
+        "architecture"
+      ],
+      "file": "client/src/hooks/usePersistedState.ts",
+      "line": 10,
+      "claim": "The answer-token auth path is copied into 12 places (11 hooks plus SettingsView.tsx:156). Each copy makes its own usePersistedState('dashboard.answerToken') call, and that hook has no cross-instance sync. So a token typed into one panel is not seen by the hooks mounted next to it. Concrete case in the chat drawer: MicButton's dictation gets a 403, the user enters the token in MessagePanel, and the next dictation (or a PlanPanel/ResumePanel send) is still sent with the old empty token. It keeps failing and re-asking for the token until the drawer remounts.",
+      "evidence": "usePersistedState.ts:11-30 reads localStorage once at mount and only ever writes, with no storage-event or shared store. ChatDrawer.tsx:108-110 mounts usePendingQuestion, usePendingPlan and usePendingMessage, each with its own token state (usePendingMessage.ts:39, usePendingPlan.ts:41, usePendingQuestion.ts:43). MicButton (inside MessagePanel and ResumePanel) uses useDictation.ts:31, and ResumePanel uses useSpawn.ts:37. Each of MessagePanel.tsx:100, PlanPanel.tsx:206 and ResumePanel.tsx:69 calls only its own hook's setToken. The hazard is documented in useSpawn.ts:15-21 (\"would not see this write until the panel remounted\") and useStopSession.ts:20-22, but the fix was applied inside each hook and never across them. The Bearer header is also hand-built in useSpawn.ts:44, useDictation.ts:78, useStopSession.ts:40, useGitFetch.ts:38, useRemoteAnswer.ts:50, useOpenFolder.ts:31, useServerSettings.ts:69, usePins.ts:53 and :79, usePendingPlan.ts:94, usePendingMessage.ts:92 and usePendingQuestion.ts:100.",
+      "failureScenario": "with ANSWER_TOKEN set, a phone user hits a 403 on dictation and enters the token in the message panel. Dictation and plan answers in the same drawer keep 403ing until the drawer is closed and reopened.",
+      "verification": "UPHELD. The value is read once in a lazy init, with no listener or context. The tokenRef in the usePending hooks mirrors only that hook's own copy. Correction: ResumePanel mounts conditionally, so it may pick up the fresh value.",
+      "status": "new",
+      "firstSeen": "2026-10-15",
+      "cited": [
+        {
+          "path": "client/src/hooks/usePersistedState.ts"
+        }
+      ],
+      "fix": "one useAnswerToken() backed by a module store, or useSyncExternalStore over localStorage plus the storage event, and one authHeaders() helper."
+    },
+    {
+      "id": "F-20261015T000000-nogit-3",
+      "severity": "Important",
+      "dimensions": [
+        "architecture"
+      ],
+      "file": "server/lib/usage-ledger.ts",
+      "line": 412,
+      "claim": "The ledger's first \"seeding\" tick reads every transcript on the machine from byte 0, then throws away everything it parsed. This happens on every server start and every time recording is switched back on (resetLedgerRecorder at :501).",
+      "evidence": "A new cursor starts at offset: 0 (:414). collectEvents then does Buffer.alloc(size - offset) and readSync of the whole file (:418-421) and JSON.parses every line. Then recordLedgerTick returns at :508 without using any of it (\"seeding tick\"). On this machine that is 4,111 .jsonl files, about 2.8 GB, the largest 23 MB, all read synchronously inside the usage fetch, which blocks the event loop. Seeding only needs cursor.offset = size. The :500 comment says reseeding is cheap, and docs/subsystems/usage-limits.md:756 does not mention this cost. Each later 60 s tick also stats every file twice: statRef inside listUsageTranscripts and fs.statSync again at :407.",
+      "failureScenario": "with usage recording on, every server restart blocks the event loop while it reads about 2.8 GB synchronously. Polls, held hook sockets and push all stall.",
+      "verification": "UPHELD, with a caveat: this only applies when the opt-in recordUsageHistory is on (DEFAULT_RECORD_USAGE_HISTORY = false, settings.ts:68). cursors is an in-memory Map that is never loaded from disk. listTranscripts has no lookback filter, and the seeding branch (:507-509) discards the parsed events. The 4,111-file / 2.8 GB figure is the auditor's own measurement and was not re-measured here.",
+      "status": "new",
+      "firstSeen": "2026-10-15",
+      "cited": [
+        {
+          "path": "server/lib/usage-ledger.ts"
+        }
+      ],
+      "fix": "on seeding, set cursor.offset = size without reading."
+    },
+    {
+      "id": "F-20261015T000000-nogit-4",
+      "severity": "Important",
+      "dimensions": [
+        "fe-be"
+      ],
+      "file": "server/api.ts",
+      "line": 1018,
+      "claim": "POST /api/settings answers with a different shape from GET /api/settings. The client swaps its whole state for the POST reply, so the \"restart to pick up .env changes\" warning disappears after any setting is saved.",
+      "evidence": "GET (api.ts:588) fills staleEnvKeys: staleEnvKeys(), but POST sends { ...next, notifyAvailable } where next comes from setSettings, which returns getSettings() with a hard-coded staleEnvKeys: [] (server/lib/settings.ts:249,301). useServerSettings.ts:78 calls setState((await res.json()) as ServerSettings), and SettingsView.tsx:104/279 draws the warning from server.state?.staleEnvKeys. Scenario: edit NTFY_TOPIC in .env, open Settings and the warning shows; toggle any switch and the warning is gone, while pushes still go to the old topic.",
+      "failureScenario": "",
+      "verification": "UPHELD. The client fetches GET only once, in its mount effect, and never again after a save.",
+      "status": "new",
+      "firstSeen": "2026-10-15",
+      "cited": [
+        {
+          "path": "server/api.ts"
+        }
+      ],
+      "fix": "build the POST reply the same way as GET (staleEnvKeys: staleEnvKeys()), ideally with satisfies ServerSettings on both (see the fe-be Minor at api.ts:1581)."
+    },
+    {
+      "id": "F-20261015T000000-nogit-5",
+      "severity": "Important",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "server/api.ts",
+      "line": 1008,
+      "claim": "The token gate on POST /api/settings (serveSettingsWrite) is untested. Every write route next to it has a no-bearer 403 test, but this one does not.",
+      "evidence": "test/api-body.test.ts:117,134,146,158 all call withEnvFile('', …), so ANSWER_TOKEN is empty and tokenOk always passes. Compare test/api-pins.test.ts:64 and test/api-wait-endpoints.test.ts:78, which do test the 403.",
+      "failureScenario": "if someone drops the tokenOk check from serveSettingsWrite, pnpm test stays green, and anyone on the LAN can turn off push or change the answer window.",
+      "verification": "UPHELD. No generic write-route loop includes /api/settings. api-reject-log covers only /api/remote-answer and /api/notify/test.",
+      "status": "new",
+      "firstSeen": "2026-10-15",
+      "cited": [
+        {
+          "path": "server/api.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261015T000000-nogit-6",
+      "severity": "Important",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "server/lib/agents-cache.ts",
+      "line": 89,
+      "claim": "Once the cache holds 32 files, each new entry evicts itself as soon as it is inserted. After that, every readAgentsCached call for a new transcript re-reads the whole file on every 3s detail or scan poll.",
+      "evidence": "freshEntry() sets lastUsed: 0, then cache.set and evictIfNeeded() run before line 97 sets entry.lastUsed = Date.now(). The eviction picks the smallest lastUsed, which is the new entry at 0. The rest of the call then works on an entry that is no longer in the map, so the cache stays fixed on the first 32 files the process saw.",
+      "failureScenario": "a long-running server has seen more than 32 transcripts. Opening any newer session's detail panel then re-reads that whole transcript every refresh tick.",
+      "verification": "UPHELD. The strict < scan evicts the new key. Callers are useSessionDetail's interval → GET /api/sessions/:id (api.ts:218) and scan.ts:311 in the 3s list poll. The LRU test (agents-cache.test.ts:234) only checks that size ≤ 32, so it misses this.",
+      "status": "new",
+      "firstSeen": "2026-10-15",
+      "cited": [
+        {
+          "path": "server/lib/agents-cache.ts"
+        }
+      ],
+      "fix": "set lastUsed = Date.now() in freshEntry (or before evictIfNeeded), and add a test that a 33rd insert survives."
+    },
+    {
+      "id": "F-20261015T000000-nogit-7",
+      "severity": "Important",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "server/api.ts",
+      "line": 1464,
+      "claim": "After a resume fails, retrying it is refused with 409 already resuming for 5 minutes, even though nothing is running.",
+      "evidence": "listLaunching() also returns failed entries, which it keeps for FAIL_TTL_MS (5 min, spawn.ts). The check listLaunching().some(e => e.sessionId === rid) does not filter on state === 'launching', unlike the rate-limit check at api.ts:1407. docs/subsystems/spawn.md:188 says only a resume \"already in flight\" should get that reply.",
+      "failureScenario": "",
+      "verification": "UPHELD. toPublic keeps the sessionId on failed entries (spawn.ts:499), and nothing evicts them before the TTL. The only test (spawn-endpoint.test.ts:353-362) covers the in-flight case.",
+      "status": "new",
+      "firstSeen": "2026-10-15",
+      "cited": [
+        {
+          "path": "server/api.ts"
+        }
+      ],
+      "fix": "add && e.state === 'launching', and add a test for a retry after a failure."
+    },
+    {
+      "id": "F-20261015T000000-nogit-8",
+      "severity": "Important",
+      "dimensions": [
+        "security"
+      ],
+      "file": "server/api.ts",
+      "line": 501,
+      "claim": "Any website the user visits can trigger the write routes when ANSWER_TOKEN is empty, which is the default (a CSRF hole). Nothing checks Origin or Sec-Fetch-Site, and request bodies are parsed as JSON whatever their Content-Type, so a cross-origin no-cors POST with text/plain goes straight through without a preflight",
+      "evidence": "tokenOk returns true on !config.answerToken, and DEFAULTS.ANSWER_TOKEN is '' (server/lib/config.ts:132). readJsonBody (server/api.ts:345-349) calls JSON.parse without checking the content-type. With CLAUDE_BIN set, a malicious page that POSTs /api/spawn with {project:<dirName>, prompt, permissionMode:'auto'} starts a real claude session running the attacker's prompt, and the default SPAWN_MAX_PERMISSION is 'auto' (config.ts:144). With the defaults (REMOTE_ANSWER true) it can still POST to pins, settings, answer, plan-answer and message-answer. The documented posture (docs/subsystems/remote-access.md) only covers LAN and tailnet clients, not requests carried by the user's browser.",
+      "failureScenario": "the user browses any page while the dashboard runs with CLAUDE_BIN set and no token. The page fires a fetch('http://localhost:4173/api/spawn', {method:'POST', mode:'no-cors', body}), and a claude -p session runs the attacker's prompt in auto mode.",
+      "verification": "UPHELD. Nothing in server/ reads Origin, Referer or Sec-Fetch-, or sets CORS headers. The only content-type check is the audio check in transcribe (api.ts:412).",
+      "status": "new",
+      "firstSeen": "2026-10-15",
+      "cited": [
+        {
+          "path": "server/api.ts"
+        }
+      ],
+      "fix": "cheapest first. (a) Reject a POST whose Sec-Fetch-Site is cross-site, or whose Origin is present and not one of the dashboard's own origins. (b) Require Content-Type: application/json on JSON routes, which forces a CORS preflight that the server never answers. Either one closes it without touching the LAN-trust model."
+    },
+    {
+      "id": "F-20261015T000000-nogit-9",
+      "severity": "Important",
+      "dimensions": [
+        "security"
+      ],
+      "file": "server/index.ts",
+      "line": 181,
+      "claim": "The production server never checks the Host header, so DNS rebinding lets any website read the open read routes: full transcripts, /api/configs/file bodies and /api/git-stats. It also exposes the exact project dirNames the spawn CSRF above needs",
+      "evidence": "createRequestListener dispatches every route without looking at req.headers.host. The Vite dev server keeps its Host guard, and docs/subsystems/remote-access.md:74 calls that guard a DNS-rebinding defence, but the :4173 prod listener has no equivalent.",
+      "failureScenario": "",
+      "verification": "UPHELD. No headers.host, headers.origin or x-forwarded-host read exists anywhere in server/. remote-access.md names DNS rebinding only for the dev guard (73-79), so the prod gap is neither documented nor accepted.",
+      "status": "new",
+      "firstSeen": "2026-10-15",
+      "cited": [
+        {
+          "path": "server/index.ts"
+        }
+      ],
+      "fix": "allowlist the Host header in prod (localhost, LAN IPs, .ts.net, plus an env-configurable extra list for tunnels), mirroring Vite's allowedHosts."
+    },
+    {
+      "id": "F-20261015T000000-nogit-10",
+      "severity": "Minor",
+      "dimensions": [
+        "architecture"
+      ],
+      "file": "server/lib/scan.ts",
+      "line": 148,
+      "claim": "listTranscripts stats every transcript ever written, then drops the ones outside the lookback afterwards (:532). Several handlers repeat this full sweep on their own 3 s polls.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-10-15",
+      "cited": [
+        {
+          "path": "server/lib/scan.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261015T000000-nogit-11",
+      "severity": "Minor",
+      "dimensions": [
+        "architecture"
+      ],
+      "file": "server/lib/scan.ts",
+      "line": 667,
+      "claim": "Every sessions poll runs three synchronous subprocesses, and one is redundant. countClaudeProcesses forks a second ps to count what liveCwds already parsed in the same poll.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-10-15",
+      "cited": [
+        {
+          "path": "server/lib/scan.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261015T000000-nogit-12",
+      "severity": "Minor",
+      "dimensions": [
+        "architecture"
+      ],
+      "file": "server/lib/scan.ts",
+      "line": 548,
+      "claim": "The kaizen log is read and parsed from scratch on every 3 s poll, with no mtime cache.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-10-15",
+      "cited": [
+        {
+          "path": "server/lib/scan.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261015T000000-nogit-13",
+      "severity": "Minor",
+      "dimensions": [
+        "architecture"
+      ],
+      "file": "server/lib/notify.ts",
+      "line": 233,
+      "claim": "To get one session's display name, each push runs a full scanSessions(config), which includes the full transcript stat sweep, ps, lsof, a second ps, a log read and up to 2×maxSessions 256 KB tail reads.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-10-15",
+      "cited": [
+        {
+          "path": "server/lib/notify.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261015T000000-nogit-14",
+      "severity": "Minor",
+      "dimensions": [
+        "architecture"
+      ],
+      "file": "server/api.ts",
+      "line": 1662,
+      "claim": "Each GET /api/pins recomputes the same project list about 3 times and enumerates every transcript up to 5 times.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-10-15",
+      "cited": [
+        {
+          "path": "server/api.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261015T000000-nogit-15",
+      "severity": "Minor",
+      "dimensions": [
+        "architecture"
+      ],
+      "file": "server/lib/analytics.ts",
+      "line": 49,
+      "claim": "Analytics breaks the repo's own id-resolution rule. It takes whichever half of a split session readdir returns first.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-10-15",
+      "cited": [
+        {
+          "path": "server/lib/analytics.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261015T000000-nogit-16",
+      "severity": "Minor",
+      "dimensions": [
+        "architecture"
+      ],
+      "file": "server/lib/compact-window.ts",
+      "line": 38,
+      "claim": "The lowest-level transcript parser depends on the configs/management module only for a one-line path helper (claudeHome), which creates a runtime import cycle.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-10-15",
+      "cited": [
+        {
+          "path": "server/lib/compact-window.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261015T000000-nogit-17",
+      "severity": "Minor",
+      "dimensions": [
+        "architecture"
+      ],
+      "file": "server/lib/pending.ts",
+      "line": 354,
+      "claim": "The three RAM wait stores each copy the same register/settle/cancel/reaper machinery, and each runs its own 5 s reaper that spawns ioreg.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-10-15",
+      "cited": [
+        {
+          "path": "server/lib/pending.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261015T000000-nogit-18",
+      "severity": "Minor",
+      "dimensions": [
+        "architecture"
+      ],
+      "file": "server/api.ts",
+      "line": 614,
+      "claim": "api.ts mixes routing with about 300 lines of pure usage-domain composition, so pure tests have to load the whole server.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-10-15",
+      "cited": [
+        {
+          "path": "server/api.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261015T000000-nogit-19",
+      "severity": "Minor",
+      "dimensions": [
+        "fe-be"
+      ],
+      "file": "server/api.ts",
+      "line": 1581,
+      "claim": "The server never checks most route bodies against the shared types, so contract drift like the settings finding above still compiles.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-10-15",
+      "cited": [
+        {
+          "path": "server/api.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261015T000000-nogit-20",
+      "severity": "Minor",
+      "dimensions": [
+        "fe-be"
+      ],
+      "file": "client/src/hooks/useConfigs.ts",
+      "line": 55,
+      "claim": "useProjectScope saves the server's error reply as if it were a real project scope, so a failed or 404 project load shows up as a project with no config at all.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-10-15",
+      "cited": [
+        {
+          "path": "client/src/hooks/useConfigs.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261015T000000-nogit-21",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "server/api.ts",
+      "line": 582,
+      "claim": "GET /api/settings (serveSettingsRead) has no test, so nothing pins its promise that the ntfy topic is never returned.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-10-15",
+      "cited": [
+        {
+          "path": "server/api.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261015T000000-nogit-22",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "test/notify.test.ts",
+      "line": 289,
+      "claim": "The test \"a rejecting sender never escapes maybeSend\" never checks that the rejecting sender was actually called.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-10-15",
+      "cited": [
+        {
+          "path": "test/notify.test.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261015T000000-nogit-23",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "test/scan.test.ts",
+      "line": 134,
+      "claim": "isDockerContainer is only tested on its false branch, and that test depends on the host it runs on.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-10-15",
+      "cited": [
+        {
+          "path": "test/scan.test.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261015T000000-nogit-24",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "README.md",
+      "line": 94,
+      "claim": "Says the 5h / Week account rate-limit bars sit in the Sessions aside. They now render in the shell's account chip.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-10-15",
+      "cited": [
+        {
+          "path": "README.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20261015T000000-nogit-25",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "README.md",
+      "line": 48,
+      "claim": "The Features list has no entry for the Management section, and README never links docs/subsystems/git-stats.md.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-10-15",
+      "cited": [
+        {
+          "path": "README.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20261015T000000-nogit-26",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "README.md",
+      "line": 103,
+      "claim": "Describes the Usage tab with two sub-tabs. The third, History, is missing.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-10-15",
+      "cited": [
+        {
+          "path": "README.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20261015T000000-nogit-27",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/overview.md",
+      "line": 144,
+      "claim": "The repo layout, and .claude/CLAUDE.md:59, miss a second runtime-shared module: shared/gitUpstream.ts.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-10-15",
+      "cited": [
+        {
+          "path": "docs/overview.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20261015T000000-nogit-28",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/overview.md",
+      "line": 258,
+      "claim": "The hooks/ inventory leaves out useAccount.ts and useGitFetch.ts.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-10-15",
+      "cited": [
+        {
+          "path": "docs/overview.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20261015T000000-nogit-29",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/overview.md",
+      "line": 92,
+      "claim": "The /api/settings row leaves out the Git fetch interval (gitFetchSecs).",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-10-15",
+      "cited": [
+        {
+          "path": "docs/overview.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20261015T000000-nogit-30",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/settings.md",
+      "line": 3,
+      "claim": "Calls Settings \"The fourth section tab\". It is the sixth.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-10-15",
+      "cited": [
+        {
+          "path": "docs/subsystems/settings.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20261015T000000-nogit-31",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/settings.md",
+      "line": 18,
+      "claim": "The Shared page list leaves out the Git fetch card.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-10-15",
+      "cited": [
+        {
+          "path": "docs/subsystems/settings.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20261015T000000-nogit-32",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/settings.md",
+      "line": 244,
+      "claim": "Says \"The text scale is body { zoom: … }\". The code applies it to .shell.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-10-15",
+      "cited": [
+        {
+          "path": "docs/subsystems/settings.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20261015T000000-nogit-33",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/settings.md",
+      "line": 324,
+      "claim": "The POST /api/settings body is missing recordUsageHistory? and gitFetchSecs?, and the HTTP table is missing POST /api/pins/order.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-10-15",
+      "cited": [
+        {
+          "path": "docs/subsystems/settings.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20261015T000000-nogit-34",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/settings.md",
+      "line": 90,
+      "claim": "Says the app writes only two stores to disk, which contradicts its own lines 64-65 and overview.md:43.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-10-15",
+      "cited": [
+        {
+          "path": "docs/subsystems/settings.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20261015T000000-nogit-35",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/push-notify.md",
+      "line": 236,
+      "claim": "Names a type NotifyContext that does not exist. The real one is PredicateContext.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-10-15",
+      "cited": [
+        {
+          "path": "docs/subsystems/push-notify.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20261015T000000-nogit-36",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/workflows/configuration.md",
+      "line": 43,
+      "claim": "The \"full .env reference\" leaves out SYNC_PERMISSION_MODE.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-10-15",
+      "cited": [
+        {
+          "path": "docs/workflows/configuration.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20261015T000000-nogit-37",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/guides/learning/hooks/guide/stop-loop.md",
+      "line": 153,
+      "claim": "Teaches a REMOTE_MESSAGE_RE copy in chat.ts that no longer exists. remote-message-prose.ts now owns the wrapper.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-10-15",
+      "cited": [
+        {
+          "path": "docs/guides/learning/hooks/guide/stop-loop.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20261015T000000-nogit-38",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/guides/learning/hooks/guide/stop-loop.md",
+      "line": 205,
+      "claim": "The quoted sweepIdle() shows replaced logic (idleSecs). The current code gates on backAtDesk() and has a headless exemption.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-10-15",
+      "cited": [
+        {
+          "path": "docs/guides/learning/hooks/guide/stop-loop.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20261015T000000-nogit-39",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "server/lib/remoteState.ts",
+      "line": 15,
+      "claim": "A code comment says the remote-answer toggle \"is the only thing this app writes to disk\". That is false, and the hooks guide quotes it.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-10-15",
+      "cited": [
+        {
+          "path": "server/lib/remoteState.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261015T000000-nogit-40",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/guides/learning/hooks/guide/held-socket.md",
+      "line": 38,
+      "claim": "The file:line labels across the hooks study guide have drifted. For example, the excerpt labelled api.ts:506-512 now lives at about api.ts:1070.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-10-15",
+      "cited": [
+        {
+          "path": "docs/guides/learning/hooks/guide/held-socket.md"
+        }
+      ]
+    },
+    {
+      "id": "F-20261015T000000-nogit-41",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "server/index.ts",
+      "line": 124,
+      "claim": "serveStatic calls existsSync then statSync in the sync listener. A file deleted between the two (pnpm build while serving) throws ENOENT, which is the same process-killing class as the Critical.",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "new",
+      "firstSeen": "2026-10-15",
+      "cited": [
+        {
+          "path": "server/index.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20260827T000000-nogit-10",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "server/api.ts",
+      "line": 1279,
+      "claim": "servePermissionNotify (1279) and serveNotifyEvent (1320) check sessionId and event shape inline, and no test reaches that validation",
+      "evidence": "",
+      "failureScenario": "",
+      "verification": "",
+      "status": "still-open",
+      "firstSeen": "2026-08-27",
+      "cited": [
+        {
+          "path": "server/api.ts"
+        }
+      ]
+    }
+  ],
+  "cost": null
+}
