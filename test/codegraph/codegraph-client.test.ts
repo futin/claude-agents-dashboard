@@ -20,7 +20,7 @@ import {
   ROW_REREAD, ROW_REREAD_SUB, ROW_SYNC_ALL, ROW_SYNC_ALL_NEEDS_TOKEN_SUB, ROW_SYNC_ALL_NONE_SUB, changesFact, codegraphKeyAria, fullCount, indexedAge,
   languagesFact, lastIndexedFact, rowSyncAllSub, watcherFact, watchersValue,
 } from '../../client/src/lib/codegraphText.js';
-import { CODEGRAPH_FAST_POLL_MS, hasLiveRun, runNote } from '../../client/src/lib/codegraphPoll.js';
+import { CODEGRAPH_FAST_POLL_MS, hasLiveRun, runNote, runSequential } from '../../client/src/lib/codegraphPoll.js';
 import { READ_ONLY_TEXT } from '../../client/src/lib/writeRefusal.js';
 import { shortenHome } from '../../client/src/lib/pins.js';
 import { GIT_NO_PINS } from '../../client/src/lib/gitStatsText.js';
@@ -30,6 +30,11 @@ import {
 
 function test(name: string, fn: () => void): boolean {
   try { fn(); console.log('  ✓ ' + name); return true; }
+  catch (e) { console.log('  ✗ ' + name); console.log('    ' + (e as Error).message); return false; }
+}
+
+async function testAsync(name: string, fn: () => Promise<void>): Promise<boolean> {
+  try { await fn(); console.log('  ✓ ' + name); return true; }
   catch (e) { console.log('  ✗ ' + name); console.log('    ' + (e as Error).message); return false; }
 }
 
@@ -60,7 +65,7 @@ function okRepo(name: string, s: Partial<CodegraphStats> = {}, over: Partial<Ok>
 function keysOf(r: CodegraphRepo): string[] { return codegraphProblems(r).map(p => p.key); }
 function levelOf(r: CodegraphRepo) { return codegraphLevelOf(r, codegraphProblems(r)); }
 
-export function run(): number {
+export async function run(): Promise<number> {
   let p = 0, f = 0;
   console.log('\ncodegraph client logic');
 
@@ -468,6 +473,30 @@ export function run(): number {
   if (test('codegraphWhyLine: no problems → the building line while building, else up to date', () => {
     assert.strictEqual(codegraphWhyLine(assess({ ...base('a'), state: 'building', root: '/p/a' }), '/p'), CODEGRAPH_BUILDING_LINE);
     assert.strictEqual(codegraphWhyLine(assess(okRepo('a')), '/p'), CODEGRAPH_UP_TO_DATE);
+  })) p++; else f++;
+
+  // ── runSequential: Sync all behind's walk ────────────────────────────────
+  const recorder = (answers: boolean[]) => {
+    const calls: string[] = [];
+    return { calls, post: async (t: string) => { calls.push(t); return answers[calls.length - 1] ?? true; } };
+  };
+
+  if (await testAsync('runSequential: every POST goes through → all posted in order, stoppedAt null', async () => {
+    const r = recorder([true, true, true]);
+    assert.deepStrictEqual(await runSequential(['a', 'b', 'c'], r.post), { posted: 3, stoppedAt: null });
+    assert.deepStrictEqual(r.calls, ['a', 'b', 'c']);
+  })) p++; else f++;
+
+  if (await testAsync('runSequential: the second POST refused → stops there, the third never posted', async () => {
+    const r = recorder([true, false, true]);
+    assert.deepStrictEqual(await runSequential(['a', 'b', 'c'], r.post), { posted: 2, stoppedAt: 'b' });
+    assert.deepStrictEqual(r.calls, ['a', 'b']);
+  })) p++; else f++;
+
+  if (await testAsync('runSequential: no targets → nothing posted', async () => {
+    const r = recorder([]);
+    assert.deepStrictEqual(await runSequential([], r.post), { posted: 0, stoppedAt: null });
+    assert.deepStrictEqual(r.calls, []);
   })) p++; else f++;
 
   console.log(`\n  ${p} passed, ${f} failed`);
