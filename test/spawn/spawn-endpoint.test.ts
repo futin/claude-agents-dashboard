@@ -592,6 +592,48 @@ export async function run(): Promise<number> {
     });
   }));
 
+  // #674: the permission mode the session was launched under, from the CLI's `permissionMode` on its user records.
+  const modeRec = (permissionMode: string): object => ({ type: 'user', permissionMode, message: { role: 'user', content: 'go' } });
+  const modeFlag = (args: string[]): string | undefined => {
+    const i = args.indexOf('--permission-mode');
+    return i === -1 ? undefined : args[i + 1];
+  };
+
+  check(await testAsync('a resume with no mode keeps plan — not auto', async () => {
+    await withResumeHome('CLAUDE_BIN=/bin/echo\n', async cfg => {
+      assert.equal(modeFlag(await resumeArgsAfter(cfg, [modeRec('plan')])), 'plan');
+    });
+  }));
+
+  check(await testAsync('a resume with no mode keeps acceptEdits, the newest record winning', async () => {
+    await withResumeHome('CLAUDE_BIN=/bin/echo\n', async cfg => {
+      assert.equal(modeFlag(await resumeArgsAfter(cfg, [modeRec('plan'), modeRec('acceptEdits')])), 'acceptEdits');
+    });
+  }));
+
+  check(await testAsync('a mode the resume request names wins over the transcript', async () => {
+    await withResumeHome('CLAUDE_BIN=/bin/echo\n', async cfg => {
+      assert.equal(modeFlag(await resumeArgsAfter(cfg, [modeRec('auto')], { permissionMode: 'plan' })), 'plan');
+    });
+  }));
+
+  check(await testAsync('a recorded bypassPermissions resumes at the ceiling, never above it', async () => {
+    await withResumeHome('CLAUDE_BIN=/bin/echo\n', async cfg => {
+      assert.equal(modeFlag(await resumeArgsAfter(cfg, [modeRec('bypassPermissions')])), 'auto', 'the default ceiling is auto');
+    });
+    await withResumeHome('CLAUDE_BIN=/bin/echo\nSPAWN_MAX_PERMISSION=bypassPermissions\n', async cfg => {
+      assert.equal(modeFlag(await resumeArgsAfter(cfg, [modeRec('bypassPermissions')])), 'bypassPermissions');
+    });
+  }));
+
+  check(await testAsync('a recorded default or unknown mode, or none, resumes at auto as before', async () => {
+    for (const records of [[modeRec('default')], [modeRec('turbo')], []]) {
+      await withResumeHome('CLAUDE_BIN=/bin/echo\n', async cfg => {
+        assert.equal(modeFlag(await resumeArgsAfter(cfg, records)), 'auto');
+      });
+    }
+  }));
+
   /* ---------------------------------------------------------- surface: desktop */
 
   /** What the fake opener saw, and a switch that makes its next calls reject. */
