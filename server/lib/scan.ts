@@ -158,8 +158,22 @@ export function sessionSurface(entrypoint: string | null | undefined): SessionSu
   return entrypoint === HEADLESS_ENTRYPOINT || entrypoint === DASHBOARD_ENTRYPOINT ? 'dashboard' : 'local';
 }
 
+/** `statRef` calls since the last {@link resetStatRefCount}: a test reads it to count what a walk stat-ed. */
+let statRefCalls = 0;
+
+/** Test seam: how many transcript files have been stat-ed since {@link resetStatRefCount}. */
+export function statRefCount(): number {
+  return statRefCalls;
+}
+
+/** Test seam: zero {@link statRefCount}. */
+export function resetStatRefCount(): void {
+  statRefCalls = 0;
+}
+
 /** One transcript file as a ref, or null when it is gone or not a file. */
 function statRef(full: string, dirName: string): TranscriptRef | null {
+  statRefCalls++;
   let stat: fs.Stats;
   try {
     stat = fs.statSync(full);
@@ -196,17 +210,80 @@ function forEachJsonlName(root: string, visit: (name: string, dir: string, dirNa
 }
 
 /**
- * List every `.jsonl` transcript with its mtime, across all project dirs.
- * Directory mtime cannot narrow the **stats**: an append does not move it, so a session still writing to an old file would lose its row — every file is
- * stat-ed on every walk. It does gate the **readdir**: an entry added, removed or renamed moves it, so each dir is re-read only then (`dir-cache.ts`).
+ * Which files a tiered walk stats (#662). Directory mtime cannot replace the per-file stat — an append moves the file's mtime, not its dir's — so a walk
+ * given tiers still stats every file it has never seen and every **hot** one (last-seen mtime within `hotAfterMs` of the walk's clock), but re-stats the
+ * **cold** rest round-robin: `ceil(coldCount × elapsed / coldCycleMs)` of them per walk, least recently stat-ed first, the whole cold set once `elapsed`
+ * reaches the cycle. Every other cold file is answered from its remembered ref. Accepted lag: an append to a file idle longer than `hotAfterMs` reaches
+ * the listing at most one cycle late, and the re-stat that sees it makes it hot again. Owned by the caller ({@link createStatTiers}), one per root.
  */
-export function listTranscripts(root: string): TranscriptRef[] {
-  const results: TranscriptRef[] = [];
-  forEachJsonlName(root, (name, dir, dirName) => {
-    const ref = statRef(path.join(dir, name), dirName);
-    if (ref) results.push(ref);
-  });
-  return results;
+export interface StatTiers {
+  readonly hotAfterMs: number;
+  readonly coldCycleMs: number;
+  /** Per file: the ref its last stat produced, and the walk clock of that stat. */
+  readonly seen: Map<string, { ref: TranscriptRef; statAtMs: number }>;
+  /** The clock of the last walk, null before the first. */
+  lastWalkMs: number | null;
+}
+
+export function createStatTiers(opts: { hotAfterMs: number; coldCycleMs: number }): StatTiers {
+  return { hotAfterMs: opts.hotAfterMs, coldCycleMs: opts.coldCycleMs, seen: new Map(), lastWalkMs: null };
+}
+
+/** One enumerated file, with whatever its caller needs back alongside the ref. */
+interface Candidate { full: string; dirName: string }
+
+/**
+ * Stat `cands` — all of them without `tiers`, else the subset {@link StatTiers} picks — and return each one still present with its ref, in input order.
+ * With tiers, the state is updated: refreshed refs, files no longer enumerated dropped, a file whose stat fails dropped and left out.
+ */
+function statCandidates<T extends Candidate>(cands: readonly T[], tiers: StatTiers | undefined, nowMs: number): [T, TranscriptRef][] {
+  const out: [T, TranscriptRef][] = [];
+  if (!tiers) {
+    for (const c of cands) {
+      const ref = statRef(c.full, c.dirName);
+      if (ref) out.push([c, ref]);
+    }
+    return out;
+  }
+  const cold: T[] = [];
+  const restat = new Set<string>();
+  for (const c of cands) {
+    const prev = tiers.seen.get(c.full);
+    if (!prev || nowMs - prev.ref.mtimeMs < tiers.hotAfterMs) restat.add(c.full);
+    else cold.push(c);
+  }
+  const elapsed = tiers.lastWalkMs === null ? Infinity : Math.max(0, nowMs - tiers.lastWalkMs);
+  const budget = elapsed >= tiers.coldCycleMs ? cold.length : Math.min(cold.length, Math.ceil(cold.length * elapsed / tiers.coldCycleMs));
+  if (budget > 0) {
+    const due = budget === cold.length ? cold : [...cold].sort((a, b) => tiers.seen.get(a.full)!.statAtMs - tiers.seen.get(b.full)!.statAtMs).slice(0, budget);
+    for (const c of due) restat.add(c.full);
+  }
+  const listed = new Set<string>();
+  for (const c of cands) {
+    listed.add(c.full);
+    if (!restat.has(c.full)) {
+      out.push([c, tiers.seen.get(c.full)!.ref]);
+      continue;
+    }
+    const ref = statRef(c.full, c.dirName);
+    if (!ref) { tiers.seen.delete(c.full); continue; }
+    tiers.seen.set(c.full, { ref, statAtMs: nowMs });
+    out.push([c, ref]);
+  }
+  for (const file of tiers.seen.keys()) if (!listed.has(file)) tiers.seen.delete(file);
+  tiers.lastWalkMs = nowMs;
+  return out;
+}
+
+/**
+ * List every `.jsonl` transcript with its mtime, across all project dirs. Readdirs are gated by directory mtime: an entry added, removed or renamed moves
+ * it, so each dir is re-read only then (`dir-cache.ts`), and a new file is seen — and stat-ed — on the very next walk. Without `tiers` every file is stat-ed
+ * on every walk, so the listing is never stale; with them a walk stats only what {@link StatTiers} picks, and `nowMs` is its clock.
+ */
+export function listTranscripts(root: string, tiers?: StatTiers, nowMs: number = Date.now()): TranscriptRef[] {
+  const cands: Candidate[] = [];
+  forEachJsonlName(root, (name, dir, dirName) => { cands.push({ full: path.join(dir, name), dirName }); });
+  return statCandidates(cands, tiers, nowMs).map(([, ref]) => ref);
 }
 
 /** A transcript that carries spend, and whose session it belongs to. */

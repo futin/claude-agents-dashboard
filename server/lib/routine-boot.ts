@@ -13,7 +13,7 @@ import { createLogReader, pruneArchives, rotateIfLarge } from './routine-log.js'
 import { sendRoutineEvent } from './notify.js';
 import { notifyRoutineRuns, seedRoutineNotify } from './routine-notify.js';
 import { applyReconcile, installedWrapper, startReconcileWatchers, stopReconcileWatchers } from './routine-reconcile.js';
-import { claimOwner, createProbe, isOwner, readJobs, releaseOwner, sweepLocks, wrapperAlive, writePinsSnapshot } from './routine-store.js';
+import { claimOwner, createProbe, isOwner, readJobs, releaseOwner, sweepLocks, wrapperAlive, writePinsSnapshotWhenReady } from './routine-store.js';
 import type { Probe } from './routine-store.js';
 import { foldTickCaps } from './tick-caps.js';
 
@@ -22,7 +22,7 @@ export interface RoutineDeps {
   claimOwner: typeof claimOwner;
   importSharedJobs: typeof importSharedJobs;
   sweepLocks: typeof sweepLocks;
-  writePinsSnapshot: typeof writePinsSnapshot;
+  writePinsSnapshot: typeof writePinsSnapshotWhenReady;
   rotateIfLarge: typeof rotateIfLarge;
   pruneArchives: typeof pruneArchives;
   applyReconcile: typeof applyReconcile;
@@ -40,7 +40,7 @@ export const defaultDeps: RoutineDeps = {
   // Only once the installed plugin has `run-routine.mjs`: until then the old wrapper still fires and writes to `~/.claude/schedules`, so moving that
   // folder would split the run log in two. Both sides read the old folder while it is the only one, so waiting costs nothing.
   migrateLegacyState: (config) => installedWrapper() !== null && migrateLegacyState(config),
-  claimOwner, importSharedJobs, sweepLocks, writePinsSnapshot, rotateIfLarge, pruneArchives, applyReconcile, startReconcileWatchers, stopReconcileWatchers,
+  claimOwner, importSharedJobs, sweepLocks, writePinsSnapshot: writePinsSnapshotWhenReady, rotateIfLarge, pruneArchives, applyReconcile, startReconcileWatchers, stopReconcileWatchers,
   createLogReader, seedRoutineNotify, notifyRoutineRuns, sendRoutineEvent, foldTickCaps, releaseOwner
 };
 
@@ -145,7 +145,10 @@ export function startRoutines(config: Config, deps: RoutineDeps = defaultDeps): 
     } else if (r.why === 'overlap') console.log(`[dashboard] routines: job import skipped — ${routineDirs(config).routines} overlaps ${OLD_SHARED_DIRS.join(' or ')}`);
   });
   step('lock sweep', () => { deps.sweepLocks(config); });
-  step('pins snapshot', () => { deps.writePinsSnapshot(config); });
+  // Fire-and-forget: the snapshot waits for the startup warms, which `server/index.ts` starts before this runs (#662).
+  step('pins snapshot', () => {
+    void deps.writePinsSnapshot(config).catch((e: unknown) => { console.error('[dashboard] routines pins snapshot failed:', (e as Error).message); });
+  });
   const rotate = (): void => {
     const dir = routineDirs(config).runs;
     deps.rotateIfLarge(dir);

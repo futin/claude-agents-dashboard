@@ -286,9 +286,9 @@ server/
                   and `sharedProcProbe` is the one async
                   `ps`/`lsof` probe those readers and GET /api/sessions/:id share (joined while in flight, reused for `PROBE_TTL_MS`)
   lib/transcript-listing.ts  the one held transcript listing every request path reads (≤ 1 s old for the poll, ≤ 3 s for the rest): `sharedListing`,
-                  `publishListing`, `resolveTranscript` for id lookups
+                  `publishListing`, `resolveTranscript` for id lookups; its walks tier their stats (files idle > 7 d re-stat-ed over 30 s)
   lib/dir-cache.ts  `cachedEntries`: a directory's entries, re-read only when its mtime or inode moved (and never within `RACY_MS` of the mtime) —
-                  every transcript walk in scan.ts lists dirs through it, while still stat-ing every file
+                  every transcript walk in scan.ts lists dirs through it; the file stats are scan.ts's (all, or tiered when given `StatTiers`)
   lib/account.ts      `~/.claude.json` → `oauthAccount` as display strings, behind GET /api/account; fail-open to null
   lib/releases.ts     GET /api/releases: release-kit's memoised tag reader, pointed at the checkout, plus two test seams
   lib/analyze.ts  whole-session post-mortem → SessionAnalysis

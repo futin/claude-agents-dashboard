@@ -22,7 +22,7 @@ import path from 'node:path';
 import { setImmediate as yieldToLoop } from 'node:timers/promises';
 
 import { parseFrontmatter } from '../../shared/frontmatter.js';
-import { archivedSessionIds } from './archived.js';
+import { archivedSessionIds, desktopStoreReady } from './archived.js';
 import { claudeHome, claudeJsonPath, defaultClaudeRoots, isClaudeOwned, isUnder } from './paths.js';
 import { listTranscripts, projectsRoot } from './scan.js';
 import type { TranscriptRef } from './scan.js';
@@ -164,7 +164,7 @@ export interface ProjectsOptions {
   pinnedDirs?: ReadonlySet<string> | null;
   /**
    * Roots whose cwds are never offered for pinning — see {@link defaultClaudeRoots}. {@link listOlderProjects}: omitted ⇒ that default.
-   * {@link listRecentProjects}: omitted ⇒ no filter, given ⇒ a cwd under one is dropped even when pinned; the API passes the default (`pinListOptions`), so
+   * {@link listRecentProjects}: omitted ⇒ no filter, given ⇒ a cwd under one is dropped even when pinned; the API passes the default (`readyPinListOptions` / `pinResolveOptions`), so
    * a scratchpad or scratch workspace is never listed, spawnable or pinnable. A test seam as much as an option: every fixture cwd lives under `os.tmpdir()`.
    */
   claudeRoots?: readonly string[];
@@ -764,6 +764,19 @@ export function projectCwdsReady(): Promise<void> {
   return cwdWarm || Promise.resolve();
 }
 
+/**
+ * Test seam: install a cwd warm that stays in flight until the returned function is called, so a test can prove a pin reader waits for
+ * {@link projectCwdsReady} instead of parsing project dirs on the request path (#662).
+ */
+export function holdCwdWarm(): () => void {
+  let release!: () => void;
+  const held: Promise<void> = new Promise<void>(r => { release = r; }).finally(() => {
+    if (cwdWarm === held) cwdWarm = null;
+  });
+  cwdWarm = held;
+  return release;
+}
+
 /** Forget the cwd cache and any running warm (tests). */
 export function resetProjectCwdsCache(): void {
   cwdCache.clear();
@@ -937,13 +950,43 @@ export function isListedProjectPath(dir: string): boolean {
 }
 
 /**
+ * The startup warms every pin reader leans on: the cwd cache each pin list parses into, and the desktop store the archived ids come from. Awaited, so a
+ * read that lands during either warm answers late instead of doing the warm's whole pass inline on the event loop (#559, #619, #662). Never rejects.
+ */
+export async function pinWarmsReady(): Promise<void> {
+  await Promise.all([projectCwdsReady(), desktopStoreReady()]);
+}
+
+/**
  * The options every pin-row reader builds its rows with — `GET /api/pins`, the routine pin snapshot, the Git view and its fetch, the CodeGraph view — so a
  * pin reads the same `path` and `listed` in all of them. The Claude roots are the #447 rule: a pin under a scratchpad or `~/.claude` is never listed. One
- * function, because the four hand copies that preceded it each dropped `claudeRoots` and read such a pin as listed (#580).
+ * function, because the four hand copies that preceded it each dropped `claudeRoots` and read such a pin as listed (#580). Private: a reader outside this
+ * module reaches it only through {@link readyPinListOptions}, which waits for the warms first (#662, pinned by `test/guards/pin-options.test.ts`).
  */
-export function pinListOptions(pins: readonly string[]): ProjectsOptions {
+function pinListOptions(pins: readonly string[]): ProjectsOptions {
   return {
     archivedIds: archivedSessionIds(),
+    pinnedDirs: new Set(pins),
+    claudeRoots: defaultClaudeRoots(),
+    transcripts: sharedListing(projectsRoot()),
+  };
+}
+
+/** {@link pinListOptions} once {@link pinWarmsReady} has resolved: the one way a pin-row reader builds its options. */
+export async function readyPinListOptions(pins: readonly string[]): Promise<ProjectsOptions> {
+  await pinWarmsReady();
+  return pinListOptions(pins);
+}
+
+/**
+ * The options the by-name resolvers — {@link resolveProject} and {@link servablePathsFor} — take: the pin-row options minus the archive filter, since a
+ * project whose last session was archived in the desktop app can still be opened and spawned in. Builds `archivedIds: null` without sweeping the desktop
+ * store at all, rather than sweeping it and discarding the result (#662). Waits for the same warms.
+ */
+export async function pinResolveOptions(pins: readonly string[]): Promise<ProjectsOptions> {
+  await pinWarmsReady();
+  return {
+    archivedIds: null,
     pinnedDirs: new Set(pins),
     claudeRoots: defaultClaudeRoots(),
     transcripts: sharedListing(projectsRoot()),

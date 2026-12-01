@@ -520,7 +520,7 @@ The filter is applied at the **call sites**, not inside `listTranscripts()`: `ap
 `archivedIds: archivedSessionIds()` into `scanSessions` and into `listRecentProjects`
 ([configs](configs.md)), the same injected-Set pattern as `pendingIds`. Two other readers
 deliberately keep seeing archived transcripts — `analytics.ts` `listReports` through
-`listTranscripts` (a kaizen entry must still resolve its transcript), and the `api.ts` id lookups
+the held listing (`sharedListing`, each ref it uses stat-ed again; a kaizen entry must still resolve its transcript), and the `api.ts` id lookups
 behind the transcript and chat panels through `resolveTranscript` (a panel already open would 404 for no gain).
 `usage-ledger.ts` is unfiltered for the same kind of reason — token history is not rewritten
 by a delete — but it no longer calls `listTranscripts` at all: it reads `scan.ts`
@@ -556,17 +556,16 @@ ledger, which gets them through the `listUsageTranscripts` wrapper — and
 read — a plain `find` would serve the abandoned half to the detail or [chat](chat.md) panel.
 It walks the directory names and stats only the matches, because an id lookup needs no other file's mtime.
 
-**The poll stats every transcript, on purpose.** `listTranscripts` is one `statSync` per file per scan, and neither way to skip those stats holds up. Filtering on
-directory mtime loses rows: an append does not move it, and in 87 of 92 project dirs the newest transcript was more than 1 s newer than its dir (2026-11-03, WSL2). And
-knowing a file is still old takes a stat, because any old file can be appended to, so skipping needs a cache with a re-check interval or file watchers: about 3 ms saved
-of a roughly 70 ms poll (431 of 527 transcripts older than 48 h, 2026-11-03, WSL2), in exchange for a resumed old session appearing up to one interval late.
+**Directory mtime cannot replace the per-file stat.** An append does not move it: in 87 of 92 project dirs the newest transcript was more than 1 s newer
+than its dir (2026-11-03, WSL2). Knowing a file is still old takes a stat, because any old file can be appended to — so the held listing *tiers* its stats
+instead of skipping them (below, #662).
 
 **The readdirs are cached by directory mtime** (`server/lib/dir-cache.ts`, #541). Re-reading directories that had not changed, not the stats, was most of
 the walk: on 2026-11-24 (macOS, 366 project dirs, 3,477 top-level transcripts) `listTranscripts` took 57 ms warm, 32 ms of it the `readdirSync` of every project
 dir and 8.7 ms the stats. A directory's mtime does move when an entry is added, removed or renamed, so `cachedEntries(dir)` stats the dir and serves the held
 entry list while its `mtimeMs` and `ino` are unchanged — and only when that list was read at least `RACY_MS` (2 s) after the mtime, git's "racily clean" rule,
 so a coarse-mtime filesystem (1 s on HFS+ and some WSL or network mounts) cannot hide an entry created in the same tick as the read. Re-reading a dir drops
-the held lists of child dirs it no longer names. Every file is still stat-ed every walk, so an append to an old file shows on the next poll exactly as before.
+the held lists of child dirs it no longer names. A walk without tiers still stats every file, so there an append to an old file shows on the next walk.
 After, on the same machine (2026-11-24, macOS, 367 project dirs, 3,480 top-level transcripts): `listTranscripts` 52 → 16 ms warm median, and
 `findTranscript`'s no-refs name walk 35 → 1.2 ms. Two smaller per-poll costs went with it: `subagentRunning` keeps each subagent file's verdict against
 its `mtimeMs` and `size` and re-parses only a file that changed (entries leave once the file passes `SUBAGENT_STALL_MS`), and launch adoption's
@@ -589,11 +588,26 @@ was taken. `sharedListing(root, nowMs, maxAgeMs)` serves it while it is at most 
 second tab and the hub's sessions tile polling inside the same second share one walk, as they share the process probe. Every other reader takes the
 default `LISTING_MAX_AGE_MS` (3 s, the default poll interval). Its readers: the `api.ts` id lookups through
 `resolveTranscript` (session detail, spend, chat, `sessionExists`, PR, the routine-run resolve, the row endpoint), and every pin and project list —
-`pinListOptions` (`management.ts`) carries the listing, so a pin toggle's membership check, `pins.json` snapshot and reply share one walk, and
+`readyPinListOptions` (`management.ts`) carries the listing, so a pin toggle's membership check, `pins.json` snapshot and reply share one walk, and
 `git-stats.ts`, `git-fetch.ts`, `codegraph-store.ts` and `routine-store.ts` build their `listPinRows` options through it too — one option set, Claude
 roots included, so a pin reads the same `listed` in all of them (#580). One pin toggle went from 43–55 ms warm to 7.5–14 ms
-(2026-11-15, WSL2, 656 transcripts). `listTranscripts` stays the fresh walk (every file stat-ed, readdirs gated by `dir-cache.ts`); `test/guards/transcript-walks.test.ts` pins the few files that may walk the whole tree — a
-`listTranscripts(` or `listUsageTranscripts(` call, or a `findTranscript(` given no refs.
+(2026-11-15, WSL2, 656 transcripts). `listTranscripts(root)` with no tier state stays the fresh walk (every file stat-ed, readdirs gated by `dir-cache.ts`); `test/guards/transcript-walks.test.ts` pins the few files that may walk the whole tree — a
+`listTranscripts(` or `listUsageTranscripts(` call, or a `findTranscript(` given no refs. `analytics.ts` reads the held listing and stats again only the
+refs its reports use, so a report never keys its cache on a lagged size. The usage ledger is the one reader that must not take the held listing: its
+window sum drops any event at or before the previous tick, so bytes a lagged listing hides past a tick are lost, not counted late — it keeps its own
+untiered walk, once a tick ([usage limits](usage-limits.md)).
+
+**The held listing tiers its stats** (`StatTiers` in `scan.ts`, owned by `transcript-listing.ts`, #662). A file never seen, or last seen with an mtime
+within `HOT_AFTER_MS` (7 days) of the walk's clock, is stat-ed on every walk. The rest — the cold tier — is re-stat-ed round-robin: each walk stats
+`ceil(cold × elapsed / COLD_CYCLE_MS)` of them, least recently stat-ed first, and the whole cold set once a `COLD_CYCLE_MS` (30 s) has passed since the
+previous walk; every other cold file is answered from its remembered ref. A file the readdir no longer names leaves on that walk, and a stat that fails
+drops it. Seven days is well above the poll's 48 h default lookback, so at any `LOOKBACK_HOURS` under 168 every row the poll shows is hot (a
+longer lookback can show a cold row, whose held size and mtime may then be a cycle old). **Accepted lag:** an append to a transcript idle
+for more than 7 days reaches the listing up to 30 s late — a session resumed into one shows its row (and its new mtime) that much later — and the re-stat
+that sees it makes it hot again. Readers that go on to read the file (`resolveTranscript`, `readTranscript`, `analytics.ts`) stat it again themselves,
+so they never see a lagged size. On 2026-12-01 (macOS, 3,538 top-level transcripts, 311 touched in 7 days) a walk at the poll's 1 s cadence went from
+3,538 stats in 13.3 ms (median) to 419 stats — 311 hot plus a 108-file cold slice — in 7.1 ms. `resetListingCache` drops the tier state with the held
+listing.
 
 `resolveTranscript` takes the held refs for the id, stats each again so size and mtime are current, drops the gone ones and reduces with
 `newestPerId`; an id the listing lacks falls back to `findTranscript`'s name walk, so a session created after the listing is found on its first

@@ -30,7 +30,8 @@ import { BASELINE_MS, joinIntervals, separationBands } from './lib/usage-rate.js
 import { localOffsetMinutes } from './lib/usage-forecast.js';
 import { blankUsageProfile, emptyHistory, emptyRates, shapeUsageProfile, shapeUsageRates } from './lib/usage-shape.js';
 import {
-  listOlderProjects, listPinRows, listRecentProjects, pinListOptions, projectCwdsReady, readGlobalScope, readProjectScope, readServableFile, resolveProject, servablePathsFor
+  listOlderProjects, listPinRows, listRecentProjects, pinResolveOptions, pinWarmsReady, readGlobalScope, readProjectScope, readServableFile, readyPinListOptions,
+  resolveProject, servablePathsFor
 } from './lib/management.js';
 import type { ProjectsOptions } from './lib/management.js';
 import { claudeHome } from './lib/paths.js';
@@ -1176,7 +1177,11 @@ export async function serveSpawn(config: Config, req: IncomingMessage, res: Serv
   const parsed = parseSpawnRequest(body, config.spawnMaxPermission);
   if (!parsed.ok) return sendBadBody(res, { error: parsed.error });
 
-  if (parsed.surface === 'desktop') return spawnDesktop(config, body, parsed, res);
+  // Both startup warms, before any check reads the pins or the desktop store (`resumeTarget`'s desktop-owned ids) — and before the cap is counted below, so
+  // the count and `launch()` stay one synchronous step. Resolving with `archivedIds: null` sweeps no store at all (#662).
+  const options = await pinResolveOptions(getPinnedProjects());
+
+  if (parsed.surface === 'desktop') return spawnDesktop(config, body, parsed, options, res);
 
   if (!probeSpawn(config)) return sendJson(res, 404, { error: 'spawn unavailable' });
   // A trimmed fresh launch lists the project's plugins, the one await past parse. It runs here, before the cap is counted, so the count and `launch()`
@@ -1185,7 +1190,7 @@ export async function serveSpawn(config: Config, req: IncomingMessage, res: Serv
   let trim: Record<string, false> | null = null;
   if (!parsed.resumeId && parsed.trim) {
     try {
-      fresh = resolveSpawnProject(config, body);
+      fresh = resolveSpawnProject(config, body, options);
       if (!('refuse' in fresh)) trim = await trimMap(config, fresh, parsed.trim.keep, spawnEnv(config, false));
     } catch (e) {
       console.error('[dashboard] spawn failed:', (e as Error).message);
@@ -1227,7 +1232,7 @@ export async function serveSpawn(config: Config, req: IncomingMessage, res: Serv
       sessionId = launch(config, ref, { ...parsed.input, effort, ...(settingsFile ? { settingsFile } : {}) }, rid);
       clearHandOverFailed(rid);
     } else {
-      const ref = fresh ?? resolveSpawnProject(config, body);
+      const ref = fresh ?? resolveSpawnProject(config, body, options);
       if ('refuse' in ref) return sendJson(res, 400, { error: ref.refuse });
       // The trim file is named by the session id, so a trimmed launch mints the id itself.
       const id = randomUUID();
@@ -1249,11 +1254,11 @@ export async function serveSpawn(config: Config, req: IncomingMessage, res: Serv
  * The slot is taken only once the request is known to be launchable, so a refused one never holds a place the next request needs.
  */
 async function spawnDesktop(
-  config: Config, body: Partial<SpawnRequest>, parsed: Extract<ParseResult, { ok: true }>, res: ServerResponse
+  config: Config, body: Partial<SpawnRequest>, parsed: Extract<ParseResult, { ok: true }>, options: ProjectsOptions, res: ServerResponse
 ): Promise<void> {
   if (!desktopAvailable()) return sendJson(res, 501, { error: 'desktop app unavailable' });
   const rid = parsed.resumeId;
-  if (!rid) return launchForDesktop(config, body, parsed, res);
+  if (!rid) return launchForDesktop(config, body, parsed, options, res);
 
   try {
     // No cwd needed: the resume link names the session, not a folder.
@@ -1286,7 +1291,7 @@ async function spawnDesktop(
 
 /** A fresh desktop launch: the headless launch's own gates and `launch()`, then the hand-over watch. Answers with the id so the chat drawer can follow the first turn. */
 function launchForDesktop(
-  config: Config, body: Partial<SpawnRequest>, parsed: Extract<ParseResult, { ok: true }>, res: ServerResponse
+  config: Config, body: Partial<SpawnRequest>, parsed: Extract<ParseResult, { ok: true }>, options: ProjectsOptions, res: ServerResponse
 ): void {
   if (!probeSpawn(config)) return sendJson(res, 404, { error: 'spawn unavailable' });
   if (listLaunching().filter(e => e.state === 'launching').length >= MAX_LAUNCHING) {
@@ -1294,7 +1299,7 @@ function launchForDesktop(
   }
   let sessionId: string;
   try {
-    const ref = resolveSpawnProject(config, body);
+    const ref = resolveSpawnProject(config, body, options);
     if ('refuse' in ref) return sendJson(res, 400, { error: ref.refuse });
     sessionId = launch(config, ref, { ...parsed.input, oneShot: true, remoteControl: false, kickoff: true });
   } catch (e) {
@@ -1305,10 +1310,10 @@ function launchForDesktop(
   sendJson(res, 200, { surface: 'desktop', sessionId } satisfies SpawnResponse);
 }
 
-/** `body.project` through `resolveProject`'s membership check, or the 400 text naming it. */
-function resolveSpawnProject(config: Config, body: Partial<SpawnRequest>): ProjectRef | { refuse: string } {
+/** `body.project` through `resolveProject`'s membership check against `options` ({@link pinResolveOptions}, awaited by the caller), or the 400 text naming it. */
+function resolveSpawnProject(config: Config, body: Partial<SpawnRequest>, options: ProjectsOptions): ProjectRef | { refuse: string } {
   const projectName = typeof body.project === 'string' ? body.project : '';
-  const ref = resolveProject(config, projectName, pinOptions());
+  const ref = resolveProject(config, projectName, options);
   // Named, but bounded: the body cap is 64KB, and every other rejection in
   // this file answers with a fixed string.
   return ref ?? { refuse: `unknown project: ${projectName.slice(0, 60)}` };
@@ -1319,7 +1324,8 @@ const STILL_RUNNING: SpawnError = 'session is still running';
 
 /**
  * The checks a headless resume and a hand-over share, in order, ending at the first refusal; otherwise the transcript to resume. `requireCwd` is the
- * headless resume's: its child runs in the session's cwd, while a hand-over's link carries no folder.
+ * headless resume's: its child runs in the session's cwd, while a hand-over's link carries no folder. Synchronous on purpose: its one caller,
+ * {@link serveSpawn}, has already awaited the desktop-store warm (through `pinResolveOptions`) before any check here sweeps that store (#662).
  */
 function resumeTarget(rid: string, requireCwd: boolean):
   | { refuse: { status: number; error: string } }
@@ -1484,7 +1490,7 @@ export async function serveConfigsIndex(config: Config, res: ServerResponse): Pr
   try {
     const [global, projects] = await Promise.all([
       readGlobalScope(),
-      Promise.resolve(listRecentProjects(config, pinListOptions(getPinnedProjects())))
+      readyPinListOptions(getPinnedProjects()).then(options => listRecentProjects(config, options))
     ]);
     data = { generatedAt: new Date().toISOString(), global, projects };
   } catch (e) {
@@ -1502,7 +1508,7 @@ export async function serveConfigsIndex(config: Config, res: ServerResponse): Pr
 export async function serveConfigsProject(config: Config, dirName: string, res: ServerResponse): Promise<void> {
   if (!ID_RE.test(dirName)) return sendJson(res, 400, { ...emptyScope('project'), error: true });
   try {
-    const ref = resolveProject(config, dirName, pinOptions());
+    const ref = resolveProject(config, dirName, await pinResolveOptions(getPinnedProjects()));
     if (!ref) return sendJson(res, 404, { ...emptyScope('project'), error: true });
     sendJson(res, 200, await readProjectScope(ref.path, ref.dirName));
   } catch (e) {
@@ -1520,7 +1526,7 @@ export async function serveConfigsFile(config: Config, rawPath: string, res: Ser
   const fail = (code: number) => sendJson(res, code, { path: p, content: '', size: 0, truncated: false, error: true });
   if (!p || !p.startsWith('/') || p.includes('..')) return fail(400);
   try {
-    const allowed = await servablePathsFor(p, config, pinOptions());
+    const allowed = await servablePathsFor(p, config, await pinResolveOptions(getPinnedProjects()));
     if (!allowed.has(p)) return fail(403);
     const file = await readServableFile(p, allowed);
     if (!file) return fail(404);
@@ -1532,15 +1538,6 @@ export async function serveConfigsFile(config: Config, rawPath: string, res: Ser
 }
 
 /* ------------------------------------------------------- pins endpoints */
-
-/**
- * The stored pins (#161) as `pinListOptions` builds them for every pin-row reader, minus the archive filter: `resolveProject` and `servablePathsFor` resolve
- * one project by name, and a project whose last session was archived in the desktop app can still be opened and spawned in. Read per request —
- * `settings.ts` caches the pins and `transcript-listing.ts` the walk, so this costs nothing.
- */
-function pinOptions(): ProjectsOptions {
-  return { ...pinListOptions(getPinnedProjects()), archivedIds: null };
-}
 
 let pinsPayloadOverride: ((config: Config) => PinsResponse) | null = null;
 
@@ -1556,20 +1553,24 @@ export function overridePinRows(fn: ((config: Config) => ReturnType<typeof listP
   pinRowsOverride = fn;
 }
 
-/** The stored pins as rows, the same read `GET /api/pins` makes for `pinned`. Throws when the listing does; every caller answers that as a 500. */
-function readPinRows(config: Config): ReturnType<typeof listPinRows> {
+/**
+ * The stored pins as rows, the same read `GET /api/pins` makes for `pinned`, once the startup warms have settled. Rejects when the listing throws; every
+ * caller answers that as a 500.
+ */
+async function readPinRows(config: Config): Promise<ReturnType<typeof listPinRows>> {
   if (pinRowsOverride) return pinRowsOverride(config);
-  return listPinRows(config, getPinnedProjects(), pinListOptions(getPinnedProjects()));
+  const pins = getPinnedProjects();
+  return listPinRows(config, pins, await readyPinListOptions(pins));
 }
 
 /**
- * A project Claude made for itself (a scratch workspace, a dir under `~/.claude`) is on no list at all (`pinListOptions`). A pin stored there before that
+ * A project Claude made for itself (a scratch workspace, a dir under `~/.claude`) is on no list at all (`readyPinListOptions`). A pin stored there before that
  * rule still shows under `pinned`, unlisted — that is where it can be removed.
  */
-function pinsPayload(config: Config): PinsResponse {
+async function pinsPayload(config: Config): Promise<PinsResponse> {
   if (pinsPayloadOverride) return pinsPayloadOverride(config);
   // One listing for all three lists, which used to enumerate the tree five times between them.
-  const options = pinListOptions(getPinnedProjects());
+  const options = await readyPinListOptions(getPinnedProjects());
   return {
     pinned: listPinRows(config, getPinnedProjects(), options),
     recent: listRecentProjects(config, options).filter(r => !r.pinned),
@@ -1578,19 +1579,10 @@ function pinsPayload(config: Config): PinsResponse {
   };
 }
 
-/**
- * The startup warms the pins read leans on: the cwd cache every pin list parses into, and the desktop store `pinListOptions` reads the archived ids
- * from. Awaited, so a read during either warm answers late instead of doing the warm's whole pass inline. Never rejects.
- */
-function pinWarmsReady(): Promise<unknown> {
-  return Promise.all([projectCwdsReady(), desktopStoreReady()]);
-}
-
 /** `GET /api/pins` — the stored pins plus the recent and older projects offered for pinning (#161). */
 export async function servePinsRead(config: Config, res: ServerResponse): Promise<void> {
   try {
-    await pinWarmsReady();
-    sendJson(res, 200, pinsPayload(config));
+    sendJson(res, 200, await pinsPayload(config));
   } catch (e) {
     console.error('[dashboard] pins read failed:', (e as Error).message);
     sendJson(res, 500, { error: 'pins read failed' });
@@ -1640,9 +1632,9 @@ export async function serveGitQuick(config: Config, req: IncomingMessage, res: S
     return sendBadBody(res, { error: "expected {dirName: string, op: 'pull' | 'push'}" });
   }
   const { dirName, op } = body as GitQuickRequest;
-  let rows: ReturnType<typeof readPinRows>;
+  let rows: Awaited<ReturnType<typeof readPinRows>>;
   try {
-    rows = readPinRows(config);
+    rows = await readPinRows(config);
   } catch (e) {
     console.error('[dashboard] git quick failed:', (e as Error).message);
     return sendJson(res, 500, { error: 'pins read failed' });
@@ -1706,19 +1698,19 @@ export async function serveCodegraphRun(config: Config, req: IncomingMessage, re
  * The owner keeps `pins.json` current for the routine wrapper, which never calls the dashboard (spec §The job file, Pins on disk). Called here rather
  * than from `settings.ts`, which `management.ts` imports. The pin change already stands, so a failed snapshot is logged, not answered.
  */
-function snapshotPins(config: Config): void {
+async function snapshotPins(config: Config): Promise<void> {
   if (!isOwner()) return;
-  try { writePinsSnapshot(config); } catch (e) { console.error('[dashboard] pins snapshot failed:', (e as Error).message); }
+  try { writePinsSnapshot(config, await readPinRows(config)); } catch (e) { console.error('[dashboard] pins snapshot failed:', (e as Error).message); }
 }
 
 /**
  * The reply to a pin write already on disk. The routes are dispatched unawaited, so a throw here would leave the request open forever. A 200 without the payload
  * is what the client reads as no reply, hence the 500 whose `saved` says the change stood.
  */
-function sendPinsSaved(config: Config, res: ServerResponse): void {
+async function sendPinsSaved(config: Config, res: ServerResponse): Promise<void> {
   let payload: PinsResponse;
   try {
-    payload = pinsPayload(config);
+    payload = await pinsPayload(config);
   } catch (e) {
     console.error('[dashboard] pins reload after write failed:', (e as Error).message);
     return sendJson(res, 500, { error: 'Saved, but the pin list could not be re-read — reopen to refresh.', saved: true } satisfies PinsSavedError);
@@ -1744,7 +1736,7 @@ export async function servePinsWrite(config: Config, req: IncomingMessage, res: 
   if (pinned) {
     let known: boolean;
     try {
-      const options = pinListOptions(getPinnedProjects());
+      const options = await readyPinListOptions(getPinnedProjects());
       known = [...listRecentProjects(config, options), ...listOlderProjects(config, options)]
         .some(r => r.dirName === dirName);
     } catch (e) {
@@ -1754,8 +1746,8 @@ export async function servePinsWrite(config: Config, req: IncomingMessage, res: 
     if (!known) return sendJson(res, 404, { error: 'no such project' });
   }
   if (setPinned(dirName, pinned) === null) return sendJson(res, 409, { error: 'pin limit reached' });
-  snapshotPins(config);
-  sendPinsSaved(config, res);
+  await snapshotPins(config);
+  await sendPinsSaved(config, res);
 }
 
 /**
@@ -1770,8 +1762,8 @@ export async function servePinsOrder(config: Config, req: IncomingMessage, res: 
     return sendBadBody(res, { error: 'expected {order: string[]}' });
   }
   if (setPinOrder(body.order) === null) return sendJson(res, 409, { error: 'pins changed — reload' });
-  snapshotPins(config);
-  sendPinsSaved(config, res);
+  await snapshotPins(config);
+  await sendPinsSaved(config, res);
 }
 
 /**
@@ -1790,9 +1782,9 @@ export async function serveOpenFolder(config: Config, req: IncomingMessage, res:
   if (openFolderPlatform() !== 'darwin') return sendJson(res, 501, { error: 'open folder needs macOS' });
   // A pin's path is absolute; a relative or `-`-prefixed value never names one, so it is refused before the pin list is even read.
   if (!nodePath.isAbsolute(path)) return sendJson(res, 403, { error: 'not a pinned project' satisfies OpenFolderError });
-  let rows: ReturnType<typeof readPinRows>;
+  let rows: Awaited<ReturnType<typeof readPinRows>>;
   try {
-    rows = readPinRows(config);
+    rows = await readPinRows(config);
   } catch (e) {
     console.error(`[dashboard] open folder failed: ${(e as Error).message}`);
     return sendJson(res, 500, { error: 'pins read failed' });
@@ -1828,8 +1820,8 @@ function refuseRoutineWrite(res: ServerResponse, name?: string): boolean {
 }
 
 /** The pins as the wrapper will see them in `pins.json`, for `checkPins`: the same rows `GET /api/pins` lists. */
-function pinSnapshot(config: Config): PinSnapshot[] {
-  return readPinRows(config)
+async function pinSnapshot(config: Config): Promise<PinSnapshot[]> {
+  return (await readPinRows(config))
     .map(r => ({ dirName: r.dirName, name: r.name, path: r.path, listed: r.listed }));
 }
 
@@ -1837,17 +1829,17 @@ function pinSnapshot(config: Config): PinSnapshot[] {
  * `parseJob` plus the ambiguous-pin check against the pins of this machine now — what PUT, POST and `/validate` all run. A pin read that throws is not
  * caught here: a validation that cannot see the pins must not report "no pin errors", so each caller answers it as a 500 through {@link validateOr500}.
  */
-function validateRoutineText(config: Config, name: string, text: string): { job: RoutineJob | null; errors: JobError[] } {
+async function validateRoutineText(config: Config, name: string, text: string): Promise<{ job: RoutineJob | null; errors: JobError[] }> {
   const parsed = parseJob(name, text, machineName(config).name);
   if (!parsed.job) return parsed;
-  const pinErrors = checkPins(parsed.job, pinSnapshot(config));
+  const pinErrors = checkPins(parsed.job, await pinSnapshot(config));
   return pinErrors.length > 0 ? { job: null, errors: pinErrors } : parsed;
 }
 
 /** {@link validateRoutineText}, or null once a throw has been answered `500 {error: 'validate failed'}`. */
-function validateOr500(config: Config, name: string, text: string, res: ServerResponse): ReturnType<typeof validateRoutineText> | null {
+async function validateOr500(config: Config, name: string, text: string, res: ServerResponse): Promise<Awaited<ReturnType<typeof validateRoutineText>> | null> {
   try {
-    return validateRoutineText(config, name, text);
+    return await validateRoutineText(config, name, text);
   } catch (e) {
     console.error('[dashboard] routine validate failed:', (e as Error).message);
     sendJson(res, 500, { error: 'validate failed' });
@@ -1966,7 +1958,7 @@ export async function serveRoutineWrite(config: Config, name: string, req: Incom
   const stored = readJobs(dir, machineName(config).name).find(s => s.name === name);
   if (!stored) return sendJson(res, 404, { error: 'no such job' });
   if (body.mtimeMs !== undefined && body.mtimeMs !== stored.mtimeMs) return sendJson(res, 409, { error: 'changed' satisfies RoutineWriteError });
-  const checked = validateOr500(config, name, body.text, res);
+  const checked = await validateOr500(config, name, body.text, res);
   if (!checked) return;
   const { job, errors } = checked;
   if (!job) return sendJson(res, 422, { errors } satisfies RoutineErrorsResponse);
@@ -1990,7 +1982,7 @@ export async function serveRoutineCreate(config: Config, req: IncomingMessage, r
   if (refuseRoutineWrite(res, name)) return;
   const dir = routineDirs(config).routines;
   if (readJobs(dir, machineName(config).name).some(s => s.name === name)) return sendJson(res, 409, { error: 'exists' satisfies RoutineWriteError });
-  const checked = validateOr500(config, name, text, res);
+  const checked = await validateOr500(config, name, text, res);
   if (!checked) return;
   const { job, errors } = checked;
   if (!job) return sendJson(res, 422, { errors } satisfies RoutineErrorsResponse);
@@ -2127,7 +2119,7 @@ export async function serveRoutineValidate(config: Config, req: IncomingMessage,
   const body = await readJsonBody(req) as Unvalidated<RoutineValidateRequest> | null;
   if (!body || typeof body !== 'object' || typeof body.text !== 'string') return sendBadBody(res, { error: 'expected {text: string}' });
   const name = typeof body.name === 'string' ? body.name : 'untitled';
-  const checked = validateOr500(config, name, body.text, res);
+  const checked = await validateOr500(config, name, body.text, res);
   if (!checked) return;
   const { job, errors } = checked;
   sendJson(res, 200, { errors, summary: job ? routineSummary(job) : null, nextAt: job ? nextFire(job, new Date()) : null } satisfies RoutineValidateResponse);
@@ -2138,9 +2130,11 @@ export async function serveRoutineValidate(config: Config, req: IncomingMessage,
  * the chat drawer with it. No lookback, the liveness set null (fail open) but this server's stop marks applied, no wait sets, and none of the list's skips, so a run the list would hide
  * still opens. `404` only when no transcript exists.
  */
-export function serveSessionRow(config: Config, id: string, res: ServerResponse): void {
+export async function serveSessionRow(config: Config, id: string, res: ServerResponse): Promise<void> {
   if (!ID_RE.test(id)) return sendJson(res, 400, { error: 'bad id' });
   try {
+    // The desktop-owned ids below sweep the store: wait for the startup warm rather than classify it here, as the sessions poll does (#662).
+    await desktopStoreReady();
     const ref = resolveTranscript(projectsRoot(), id);
     if (!ref) return sendJson(res, 404, { error: 'no such session' });
     const row = sessionFromRef(ref, {

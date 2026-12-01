@@ -25,7 +25,10 @@
  * (#159) — a later edit moves only sessions first seen after it. What the files
  * said at a session's start is not recoverable either: a session the dashboard
  * first sees after an edit, or after a server restart (the pins live in memory),
- * gets the value current at that first sight.
+ * gets the value current at that first sight. The pins are bounded (#662): a
+ * transcript `readTranscript` finds gone drops its pin, and past `FROZEN_MAX`
+ * the least recently read pin is evicted — an evicted transcript re-resolves on
+ * its next read exactly as one first seen after a restart does.
  *
  * Every file is cached by `mtimeMs` + `size`: one `stat` per file per poll in
  * the steady state. A missing, unreadable or malformed file contributes nothing
@@ -49,7 +52,11 @@ const MANAGED_PATH = process.platform === 'darwin'
 interface Entry { mtimeMs: number; size: number; value: Record<string, any> | null }
 
 const cache = new Map<string, Entry>();
+/** 4 × `TRANSCRIPT_MEMO_MAX` (`transcript.ts`): far above the sessions any poll shows, so eviction only ever reaches long-idle transcripts. */
+export const FROZEN_MAX = 4096;
+/** Insertion-ordered oldest first; a hit moves its entry to the newest end, so the first key is always the least recently read. */
 const frozen = new Map<string, { size: number; value: Snapshot }>();
+let frozenMax = FROZEN_MAX;
 let reads = 0;
 let homeOverride: string | null = null;
 let managedOverride: string | null = null;
@@ -144,11 +151,25 @@ export function frozenCompactWindow(filePath: string, size: number, projectDir: 
   const hit = frozen.get(filePath);
   if (hit && size >= hit.size) {
     hit.size = size;
+    frozen.delete(filePath);
+    frozen.set(filePath, hit);
     return windowFor(hit.value, modelId);
   }
   const value = snapshot(projectDir);
+  frozen.delete(filePath);
   frozen.set(filePath, { size, value });
+  while (frozen.size > frozenMax) frozen.delete(frozen.keys().next().value as string);
   return windowFor(value, modelId);
+}
+
+/** Drop `filePath`'s pin: `readTranscript` calls it when the transcript is gone, so a deleted session holds no memory. */
+export function forgetCompactWindow(filePath: string): void {
+  frozen.delete(filePath);
+}
+
+/** Test seam: change the pin cap; null restores {@link FROZEN_MAX}. */
+export function setFrozenCompactMax(n: number | null): void {
+  frozenMax = n === null ? FROZEN_MAX : n;
 }
 
 /** Test seam: the home `sessionCompactWindow` reads when no `homeDir` is passed (null restores `os.homedir()`). */
@@ -168,7 +189,7 @@ export function resetCompactWindowCache(): void {
   reads = 0;
 }
 
-/** Test seam: how many times a settings file was actually read off disk. */
-export function compactWindowStats(): { entries: number; reads: number } {
-  return { entries: cache.size, reads };
+/** Test seam: cached settings files, reads off disk, and pinned transcripts. */
+export function compactWindowStats(): { entries: number; reads: number; frozen: number } {
+  return { entries: cache.size, reads, frozen: frozen.size };
 }

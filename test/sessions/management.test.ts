@@ -512,7 +512,7 @@ export async function run(): Promise<number> {
     assert.deepStrictEqual(mgmt.listRecentProjects(cfg, { root, now: NOW }).map(r => r.path), [scratch, repo]);
   }));
 
-  tally(await test('pinListOptions: every key /api/pins needs — a Claude-root pin reads listed:false, an ordinary one listed:true (#447, #580)', async () => {
+  tally(await test('readyPinListOptions: every key /api/pins needs — a Claude-root pin reads listed:false, an ordinary one listed:true (#447, #580)', async () => {
     const home = makeHome();
     const prev = process.env.HOME;
     process.env.HOME = home;
@@ -529,7 +529,7 @@ export async function run(): Promise<number> {
       const pins = [plant(scratch), plant(repo)];
       paths.overrideClaudeRoots([fakeRoot]);
       resetListingCache();
-      const opts = mgmt.pinListOptions(pins);
+      const opts = await mgmt.readyPinListOptions(pins);
       assert.deepStrictEqual([...(opts.pinnedDirs ?? [])], pins);
       assert.ok(opts.archivedIds instanceof Set, 'archivedIds is the archive set, not omitted');
       assert.deepStrictEqual(mgmt.listPinRows({ lookbackHours: 24 }, pins, opts).map(r => [r.path, r.listed]), [[scratch, false], [repo, true]]);

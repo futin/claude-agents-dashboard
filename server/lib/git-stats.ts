@@ -14,7 +14,7 @@ import type { Config } from './config.js';
 import { GIT_ENV, gitBin } from './git-bin.js';
 import { getFetchClock, lastFetchFor } from './git-fetch.js';
 import { hasOrigin, repoIdentity } from './git-identity.js';
-import { listPinRows, pinListOptions } from './management.js';
+import { listPinRows, readyPinListOptions } from './management.js';
 import { getPinnedProjects } from './settings.js';
 
 /** Exit code and output of one git call. Rejects only when git could not be spawned or outlived its timeout; a non-zero exit resolves. */
@@ -490,7 +490,7 @@ export async function readGitStatsOrLast(config: Partial<Config>): Promise<GitSt
 async function readAll(config: Partial<Config>): Promise<GitStatsResponse> {
   // The same options `GET /api/pins` builds its `pinned` rows with, so a pin resolves to the same path in both.
   const pinned = getPinnedProjects();
-  const pins = listPinRows(config, pinned, pinListOptions(pinned));
+  const pins = listPinRows(config, pinned, await readyPinListOptions(pinned));
   const run = runner;
   const repos = await Promise.all(pins.map(pin => readRepo(pin, run, memo)));
 

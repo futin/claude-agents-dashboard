@@ -13,14 +13,14 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { PinRow } from '../../shared/types.js';
 import type { Config } from '../../server/lib/config.js';
 import {
-  bootId, claimOwner, createProbe, deleteJob, isOwner, readJobs, releaseOwner, sweepLocks, wrapperAlive, writeJob, writePinsSnapshot, RoutineStoreError
+  bootId, claimOwner, createProbe, deleteJob, isOwner, readJobs, releaseOwner, sweepLocks, wrapperAlive, writeJob, writePinsSnapshot, writePinsSnapshotWhenReady, RoutineStoreError
 } from '../../server/lib/routine-store.js';
 import type { Probe } from '../../server/lib/routine-store.js';
 import { encodeProjectDir } from '../../server/lib/management.js';
 import { overrideClaudeRoots } from '../../server/lib/paths.js';
 import { resetSettings, setPinned } from '../../server/lib/settings.js';
 import { resetListingCache } from '../../server/lib/transcript-listing.js';
-import { userRecord } from '../api-harness.js';
+import { testAsync, userRecord } from '../api-harness.js';
 
 function test(name: string, fn: () => void): boolean {
   try { fn(); console.log('  ✓ ' + name); return true; }
@@ -76,9 +76,10 @@ function writeLock(state: string, job: string, text: string): string {
   return f;
 }
 
-export function run(): number {
+export async function run(): Promise<number> {
   let p = 0, f = 0;
   const t = (name: string, fn: () => void): void => { if (test(name, fn)) p++; else f++; };
+  const ta = async (name: string, fn: () => Promise<void>): Promise<void> => { if (await testAsync(name, fn)) p++; else f++; };
 
   t('readJobs: two valid files, one invalid, a .txt ignored, sorted by name with mtime', () => {
     const dir = tmp();
@@ -186,7 +187,7 @@ export function run(): number {
     } finally { h.done(); }
   });
 
-  t('writePinsSnapshot: with no rows given it reads the stored pin list (none stored -> [])', () => {
+  await ta('writePinsSnapshotWhenReady: reads the stored pin list (none stored -> [])', async () => {
     const h = homed();
     const cwd = process.cwd();
     const prevStateDir = process.env.DASHBOARD_STATE_DIR;
@@ -196,12 +197,12 @@ export function run(): number {
     // The settings module caches the pin list, and any earlier writePinsSnapshot call filled it from the previous state dir's settings file.
     resetSettings();
     try {
-      writePinsSnapshot(config());
+      await writePinsSnapshotWhenReady(config());
       assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(h.state, 'pins.json'), 'utf8')), []);
     } finally { process.chdir(cwd); if (prevStateDir === undefined) delete process.env.DASHBOARD_STATE_DIR; else process.env.DASHBOARD_STATE_DIR = prevStateDir; resetSettings(); h.done(); }
   });
 
-  t('writePinsSnapshot: a pin under a Claude root is listed:false, an ordinary pin listed:true, the way /api/pins reads them (#447, #580)', () => {
+  await ta('writePinsSnapshotWhenReady: a pin under a Claude root is listed:false, an ordinary pin listed:true, the way /api/pins reads them (#447, #580)', async () => {
     const h = homed();
     const cwd = process.cwd();
     const prevStateDir = process.env.DASHBOARD_STATE_DIR;
@@ -223,7 +224,7 @@ export function run(): number {
       const repo = plant(path.join(h.home, 'repo'));
       overrideClaudeRoots([path.join(h.home, 'claude-root')]);
       resetListingCache();
-      writePinsSnapshot(config());
+      await writePinsSnapshotWhenReady(config());
       const rows = JSON.parse(fs.readFileSync(path.join(h.state, 'pins.json'), 'utf8')) as { dirName: string; listed: boolean }[];
       assert.deepStrictEqual(rows.map(r => [r.dirName, r.listed]), [[scratch, false], [repo, true]]);
     } finally { overrideClaudeRoots(null); resetListingCache(); process.chdir(cwd); if (prevStateDir === undefined) delete process.env.DASHBOARD_STATE_DIR; else process.env.DASHBOARD_STATE_DIR = prevStateDir; resetSettings(); h.done(); }
@@ -423,4 +424,4 @@ export function run(): number {
   return f;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) process.exit(run() > 0 ? 1 : 0);
+if (import.meta.url === `file://${process.argv[1]}`) process.exit((await run()) > 0 ? 1 : 0);

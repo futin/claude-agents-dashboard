@@ -72,10 +72,14 @@ control (the type is a column now, not a collapsible header) and the
   come from transcript cwds (same lookback as sessions, except pinned ones — below), deduped by cwd, newest-first.
   The two cwds are read once per transcript and kept in memory against its mtime and size (`transcriptCwds` in `management.ts`), so a list rebuild parses
   only the transcripts written since the last one; parsing all ~300 newest transcripts (2026-11-10) took 1.5–2.4s and stalled the server for every request.
-  The server fills that cache at startup (`warmProjectCwds`, yielding between dirs, every dir's newest transcript at any age), and `GET /api/pins` and
-  `GET /api/git-stats` await a warm still in flight (`projectCwdsReady`, plus the desktop-store warm) instead of parsing inline. Accepted gap: a dir whose
-  newest transcript is archived is warmed on that transcript, so the reader's next-newest costs one parse on the first request. The other pin-row readers
-  (the git-fetch timer, the CodeGraph and routine stores) are not gated.
+  The server fills that cache at startup (`warmProjectCwds`, yielding between dirs, every dir's newest transcript at any age), and starts it, with the
+  desktop-store warm (`warmDesktopStore`), before the routines boot. **Every** pin-row and desktop-store reader awaits both warms while either is in
+  flight (`pinWarmsReady`, #662) instead of doing their pass inline on the event loop: the pin-row readers through `readyPinListOptions` — `GET /api/pins`,
+  the pin writes and their `pins.json` snapshot, `GET /api/configs`, `GET /api/git-stats`, the git-fetch timer, the Sync menu, open-folder, the CodeGraph
+  store and routine validation — and the by-name resolvers (`GET /api/configs/project` and `/file`, spawn) through `pinResolveOptions`, which sweeps no
+  desktop store at all (`resolveProject` never reads the archive set). `GET /api/sessions/:id/row` awaits the desktop warm alone. `pinListOptions`, the
+  synchronous builder, is private to `management.ts`; `test/guards/pin-options.test.ts` fails on a call anywhere else. Accepted gap: a dir whose newest
+  transcript is archived is warmed on that transcript, so the reader's next-newest costs one parse on the first request.
   Each dir publishes the cwd **it is named for**: of the newest transcript's launch and
   newest cwds, the one whose `encodeProjectDir` spelling equals the dirName. A session that
   chdir'd into a worktree drifts away from the dir it is filed under *and* writes into the
@@ -123,7 +127,7 @@ control (the type is a column now, not a collapsible header) and the
   under a Claude root (`defaultClaudeRoots`: `os.tmpdir()` and its realpath, `/tmp`, `/private/tmp` —
   session scratchpads — plus `~/.claude` and `~/Library/Application Support/Claude`, the desktop app's
   scratch workspaces) and anything failing bug-21. Every API caller of `listRecentProjects` passes those roots too
-  (`pinListOptions` in `management.ts`, which every pin-row reader builds its options with), so a Claude-root cwd is on no list at all — not the
+  (`readyPinListOptions` in `management.ts`, which every pin-row reader builds its options with), so a Claude-root cwd is on no list at all — not the
   launch select, not the index, not
   `GET /api/pins` — and is neither spawnable nor pinnable; a pin stored under one before that rule reads `listed: false`
   under `pinned`, where it can be unpinned. Called directly, `listRecentProjects` filters roots only when given them. The 30 days cap only what is *offered*; a pin already made stays
