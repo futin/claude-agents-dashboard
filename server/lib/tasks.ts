@@ -110,6 +110,8 @@ function applySignal(entry: Entry, sig: PlanSignal): void {
   if (sig.kind === 'plan') {
     const key = path.basename(sig.path);
     if (entry.plan?.key === key) {
+      // A path still carrying an unexpanded `$VAR` names no readable file; it must not replace one that may.
+      if (sig.path.includes('$') && !entry.plan.path.includes('$')) return;
       entry.plan.path = sig.path;
       entry.plan.base = sig.base;
       return;

@@ -58,11 +58,13 @@ export function stripPlanToken(raw: string): string {
 
 /**
  * `$NAME` and `${NAME}` in `token`, from the last plain `NAME=value` assigned before `at` in `command`: a ledger written as `SP=/abs; … plan: $SP/p.md`
- * names a file that can be read. Any other variable is left as written.
+ * names a file that can be read. `$PWD` unassigned there is `base`, the dir the command runs in — `review-package $PWD/docs/p.md` is how the SDD controller
+ * names the plan, and left literal it became the plan's newest path, so its headings went unread (a 12-task plan shown as 1/2, 2026-12-01). Any other
+ * variable is left as written.
  */
-function expandVars(token: string, command: string, at: number): string {
+function expandVars(token: string, command: string, at: number, base: string | null): string {
   if (!token.includes('$')) return token;
-  const vars = new Map<string, string>();
+  const vars = new Map<string, string>(base ? [['PWD', base]] : []);
   for (const m of command.matchAll(ASSIGN_RE)) {
     if ((m.index ?? 0) >= at) break;
     vars.set(m[1], m[2].replace(/^(["'])([\s\S]*)\1$/, '$2'));
@@ -107,7 +109,7 @@ export function planSignals(name: string, input: Record<string, unknown>, record
     // A Bash command's own assignments resolve its variables; `at` is where the token sits in `command`.
     const command = name === 'Bash' ? str(input.command) : '';
     const addPlan = (raw: string, base: string | null, at = 0): void => {
-      const p = planPath(raw, (token) => expandVars(token, command, at));
+      const p = planPath(raw, (token) => expandVars(token, command, at, base));
       if (p) plans.push({ kind: 'plan', path: p, base });
     };
 
