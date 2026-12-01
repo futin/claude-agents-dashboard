@@ -387,7 +387,8 @@ drawer shows) and `routineLock` (the read-only and missing-token lock, with its 
   writes `enabled: true` and **Save, keep paused** writes `false`, a New job whose schedule is Manual has a single **Save** (`enabled: true`; nothing
   installs either way), and an edit has one **Save and reconcile**, which writes the text as it stands.
   Delete confirms inside it; a file changed on disk while it is open shows `on disk changed` and refuses Save until reloaded.
-  Under File, a claude job that runs at `acceptEdits` or `auto` shows an amber note. The mode is the runner's own pick (`routinePermission` in
+  In both views, a claude job that runs at `acceptEdits` or `auto` shows one amber note, `permissionNote` (`client/src/lib/routines.ts`), under the
+  form or the textarea; the Permission row carries no copy of its own (#672). The mode is the runner's own pick (`routinePermission` in
   `client/src/lib/routines.ts`): the file's `permission-mode`, else the host's `SYNC_PERMISSION_MODE`, clamped to `SPAWN_MAX_PERMISSION`, both read
   off `/api/health`. `plan` shows nothing.
 - **Run now:** `RunNowPopover` lists the job's pins with each one's last outcome (a sheet on a phone); a step's `run again` is `/run` with `only: [repo]`.
