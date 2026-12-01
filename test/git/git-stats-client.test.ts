@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import type { FetchClock, GitBranch, RepoGitStats } from '../../shared/types.js';
+import type { FetchClock, GitBranch, GitStatsResponse, RepoGitStats } from '../../shared/types.js';
 import { OWNED_KEYS } from '../../client/src/hooks/useSettings.js';
 import { DEFAULT_GIT_LAYOUT, GIT_LAYOUTS, WIDE_ONLY_GIT_LAYOUTS, drawableGitLayout, gitLayoutsFor, isGitLayout, parseGitLayout } from '../../client/src/lib/gitLayouts.js';
 import {
@@ -22,7 +22,7 @@ import {
 import { formatAgo } from '../../client/src/lib/format.js';
 import type { GitAssessed, GitLevel, GitProblem } from '../../client/src/lib/gitLevels.js';
 import { GIT_BAR_HALF_PX, GIT_BAR_MIN_PX, gitBarMax, gitBarWidth } from '../../client/src/lib/gitBar.js';
-import { GIT_POLL_MS, startGitPoll } from '../../client/src/lib/gitPoll.js';
+import { GIT_POLL_MS, gitStatsAnswer, gitStatsUrl, isGitStatsBody, startGitPoll } from '../../client/src/lib/gitPoll.js';
 import {
   FETCH_FOLLOW_MS, GIT_FETCH_OPTIONS, countdownText, createFollowTracker, createPollGate, fetchFailureOf, fetchKeyState, fetchKeyStateOf, fetchReading, fetchStartBlocked, followUp, skewOf,
   syncReading,
@@ -514,6 +514,29 @@ export function run(): number {
     assert.strictEqual(gitInspectorAgoText(okRepo('a', { fetchedAtMs: null }), clockOf()), 'never');
     const at = Date.now() - 5 * 60_000;
     assert.strictEqual(gitInspectorAgoText(okRepo('a', { fetchedAtMs: at }), clockOf()), formatAgo(at));
+  })) p++; else f++;
+
+  // ── the stale-first poll: what each request asks for, what each answer does ─
+  if (test('gitStatsUrl: the first poll takes the stale read, every later one a fresh read', () => {
+    assert.strictEqual(gitStatsUrl(true), '/api/git-stats?stale=ok');
+    assert.strictEqual(gitStatsUrl(false), '/api/git-stats');
+  })) p++; else f++;
+
+  const T = 1_700_000_000_000;
+  const body: GitStatsResponse = { repos: [okRepo('a')], fetch: clockOf(), generatedAt: T - 2_000 };
+
+  if (test('gitStatsAnswer: a stale body stamps nothing and polls again at once', () => {
+    assert.deepStrictEqual(gitStatsAnswer({ ...body, stale: true }, T), { stamp: null, followUp: true });
+  })) p++; else f++;
+
+  if (test('gitStatsAnswer: a fresh body stamps the receipt and the skew, and asks for nothing more', () => {
+    assert.deepStrictEqual(gitStatsAnswer(body, T), { stamp: { updatedAt: T, skewMs: skewOf(T - 2_000, T) }, followUp: false });
+    assert.strictEqual(skewOf(T - 2_000, T), 2_000);
+  })) p++; else f++;
+
+  if (test('isGitStatsBody: only an object with a repos array', () => {
+    for (const x of [null, {}, { repos: 'x' }]) assert.strictEqual(isGitStatsBody(x), false, JSON.stringify(x));
+    assert.strictEqual(isGitStatsBody({ repos: [], fetch: clockOf(), generatedAt: T }), true);
   })) p++; else f++;
 
   console.log(`\n  ${p} passed, ${f} failed`);
