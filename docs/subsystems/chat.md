@@ -344,7 +344,8 @@ the field to supply ([remote-access](remote-access.md)).
   `my`↔`your`), capitalised. A trigger with nothing after it answers `Yes`, and `What next?`-style questions yield nothing. **Marker**: a session spawned
   with the marker prompt ([spawn](spawn.md#the-suggestion-marker-suggestmarker)) ends an offering turn with `<!-- suggest: reply -->`, and the server lifts
   the last one's content. `extractMarker` strips every single-line marker from the message text **in every mode**, `off` and `echo` included, so a
-  session launched under `marker` never shows the comment after the setting changes; a marker alone on its line goes with the line. Both are capped at
+  session launched under `marker` never shows the comment after the setting changes; a marker alone on its line goes with the line. A marker quoted inside an inline code span or a fenced block is left as text and never
+  counts. Both are capped at
   `SUGGESTION_CAP` (1000) characters.
   The empty box shows the suggestion as its placeholder, and a dashed `.qp-suggest` chip under it is the tap target for phones (its `Tab` hint hides
   on a coarse pointer). Tab with text in the box, or Shift+Tab, moves focus as usual.

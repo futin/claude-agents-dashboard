@@ -49,6 +49,12 @@ export function run(): number {
     assert.strictEqual(m.suggestions?.echo, undefined);
   })) p++; else f++;
 
+  if (test('assistant text with an offer and a marker: both suggestion sources set, marker stripped from text', () => {
+    const m = parseChatRecord(asstRec('a1', [{ type: 'text', text: 'Should I push?\n<!-- suggest: Yes, push -->' }]))!;
+    assert.strictEqual(m.text, 'Should I push?');
+    assert.deepStrictEqual(m.suggestions, { echo: 'Push', marker: 'Yes, push' });
+  })) p++; else f++;
+
   if (test('assistant text ending in Should I go ahead? sets suggestions.echo', () => {
     const m = parseChatRecord(asstRec('a1', [{ type: 'text', text: 'Plan is ready.\n\nShould I go ahead?' }]))!;
     assert.strictEqual(m.suggestions?.echo, 'Go ahead');

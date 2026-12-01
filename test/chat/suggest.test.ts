@@ -92,6 +92,22 @@ export function run(): number {
     assert.strictEqual(extractMarker(`x\n<!-- suggest: ${'a'.repeat(1200)} -->`).marker?.length, SUGGESTION_CAP);
   })) p++; else f++;
 
+  if (test('marker: quoted in an inline code span is left as text and never counts', () => {
+    const t = 'The marker is `<!-- suggest: Yes -->` and is stripped.';
+    assert.deepStrictEqual(extractMarker(t), { text: t, marker: null });
+  })) p++; else f++;
+
+  if (test('marker: inside a fenced block (``` or ~~~, closed or not) is left as text', () => {
+    for (const t of ['Syntax:\n```\n<!-- suggest: Yes -->\n```\nDone.', 'Syntax:\n~~~md\n<!-- suggest: Yes -->\n~~~', 'Syntax:\n```\n<!-- suggest: Yes -->']) {
+      assert.deepStrictEqual(extractMarker(t), { text: t, marker: null }, t);
+    }
+  })) p++; else f++;
+
+  if (test('marker: a real one after a fenced quote wins; the quote stays, the real line goes', () => {
+    const quote = 'Syntax:\n```\n<!-- suggest: Yes -->\n```';
+    assert.deepStrictEqual(extractMarker(`${quote}\n<!-- suggest: Ship it -->`), { text: quote, marker: 'Ship it' });
+  })) p++; else f++;
+
   console.log(`\n${p} passed, ${f} failed`);
   return f;
 }

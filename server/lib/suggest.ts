@@ -11,14 +11,49 @@ const MARKER_RE = new RegExp(MARKER, 'gi');
 /** A marker alone on its line goes with the line, so it leaves no blank behind and no other blank run in the text is touched. */
 const MARKER_LINE_RE = new RegExp(`^[ \\t]*${MARKER}[ \\t]*(?:\\n|$)`, 'gim');
 
-/** The text minus every single-line `<!-- suggest: … -->` (a marker alone on its line goes with the line), and the LAST one's content, or null when none or empty. */
+const FENCE_RE = /^ {0,3}(`{3,}|~{3,})/;
+const SPAN_RE = /(`+)(?!`)[^\n]*?(?<!`)\1(?!`)/g;
+
+/** Same-length copy of `text` with fenced blocks (an unclosed one runs to the end) and inline code spans filled with `_`, newlines kept, so no marker inside them matches. */
+function maskCode(text: string): string {
+  let fence: { ch: string; len: number } | null = null;
+  return text.split('\n').map(line => {
+    const m = FENCE_RE.exec(line);
+    if (fence) {
+      if (m && m[1][0] === fence.ch && m[1].length >= fence.len && !line.slice(m[0].length).trim()) fence = null;
+      return '_'.repeat(line.length);
+    }
+    if (m) { fence = { ch: m[1][0], len: m[1].length }; return '_'.repeat(line.length); }
+    return line.replace(SPAN_RE, x => '_'.repeat(x.length));
+  }).join('\n');
+}
+
+/** `text` with the given index ranges cut out. */
+function cutRanges(text: string, ranges: Array<[number, number]>): string {
+  let out = '', at = 0;
+  for (const [from, to] of ranges.sort((x, y) => x[0] - y[0])) {
+    if (from < at) continue;
+    out += text.slice(at, from);
+    at = to;
+  }
+  return out + text.slice(at);
+}
+
+/**
+ * The text minus every single-line `<!-- suggest: … -->` (a marker alone on its line goes with the line), and the LAST one's content, or null when none or empty.
+ * A marker quoted inside an inline code span or a fenced block is not one: it stays in the text and never counts.
+ */
 export function extractMarker(text: string): { text: string; marker: string | null } {
+  const masked = maskCode(text);
   let marker: string | null = null;
-  let found = false;
-  for (const m of text.matchAll(MARKER_RE)) { found = true; marker = m[1].trim() || null; }
-  if (!found) return { text, marker: null };
-  const stripped = text.replace(MARKER_LINE_RE, '').replace(MARKER_RE, '').trim();
-  return { text: stripped, marker: marker ? marker.slice(0, SUGGESTION_CAP) : null };
+  const ranges: Array<[number, number]> = [];
+  for (const m of masked.matchAll(MARKER_LINE_RE)) ranges.push([m.index!, m.index! + m[0].length]);
+  for (const m of masked.matchAll(MARKER_RE)) {
+    ranges.push([m.index!, m.index! + m[0].length]);
+    marker = text.slice(m.index!, m.index! + m[0].length).replace(MARKER_RE, '$1').trim() || null;
+  }
+  if (!ranges.length) return { text, marker: null };
+  return { text: cutRanges(text, ranges).trim(), marker: marker ? marker.slice(0, SUGGESTION_CAP) : null };
 }
 
 const TRIGGER_RE = /\b(?:do you want me to|would you like me to|want me to|should i|shall i|do you want to|would you like to)\b/i;
