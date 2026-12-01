@@ -30,10 +30,13 @@ export interface Step { label: string; cmd: string; args: string[] }
 // Checked first, and they win over the extension: these change how the suites run (run-all.ts, run-some.ts, this file, the workflow), so no subset of the
 // suites can vouch for them. `.github/pull_request_template.md` is a .md file and still lands here.
 const FULL_PREFIXES = ['scripts/', 'test/', '.github/'];
+// Docs by location whatever the extension: `audits/` holds the audit skill's records (`*.md` reports, `*.json` run records, `coverage.json`), which the
+// audit-manager board reads and nothing in this repo imports or tests — so an audit-only PR is not a reason for the full gate.
+const DOCS_PREFIXES = ['docs/', 'audits/'];
 
 export function classify(file: string): Scope {
   if (FULL_PREFIXES.some(p => file.startsWith(p))) return 'full';
-  return file.startsWith('docs/') || file.endsWith('.md') ? 'docs' : 'full';
+  return DOCS_PREFIXES.some(p => file.startsWith(p)) || file.endsWith('.md') ? 'docs' : 'full';
 }
 
 /** The widest scope of the change's files. No list (not a PR, or the diff could not be read) and an empty one are both `full` — an empty diff is a sign

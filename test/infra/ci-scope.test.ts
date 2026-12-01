@@ -36,6 +36,11 @@ export function run(): number {
     }
   }));
 
+  r(test('classify: audits/** is docs whatever the extension', () => {
+    for (const file of ['audits/2026-11-29-audit.md', 'audits/2026-11-29-audit.json', 'audits/coverage.json']) assert.strictEqual(classify(file), 'docs', file);
+    assert.strictEqual(scopeOf(['audits/2026-11-29-audit.json', 'audits/coverage.json']), 'docs');
+  }));
+
   r(test('classify: scripts/, test/ and .github/ are full even when they are markdown', () => {
     for (const file of ['scripts/notes.md', 'test/fixtures/a.md', '.github/pull_request_template.md']) assert.strictEqual(classify(file), 'full', file);
   }));
