@@ -6,7 +6,7 @@ import path from 'node:path';
 
 import {
   FAIL_TTL_MS, LAUNCH_TTL_MS, NAME_CAP, PERMISSION_MODES, PROMPT_CAP, PROMPT_PREVIEW_CAP,
-  DESKTOP_KICKOFF_PROMPT, STDERR_TAIL_CAP, STOP_GRACE_MS, adoptLaunched, buildSpawnArgs, clampPermission, escalateStop,
+  DESKTOP_KICKOFF_PROMPT, SUGGEST_MARKER_PROMPT, STDERR_TAIL_CAP, STOP_GRACE_MS, adoptLaunched, buildSpawnArgs, clampPermission, escalateStop,
   forceStopSession, hasLiveChild, launch, launchEntryState, listLaunching, parseSpawnRequest, probeSpawn, resetLaunches, stoppedSessions,
   resetSpawnProbe, setGroupKiller, setSpawner, stopSession, stopStates
 } from '../../server/lib/spawn.js';
@@ -439,6 +439,20 @@ export function run(): number {
     assert.deepStrictEqual(withKickoff, [...buildSpawnArgs({ ...base, kickoff: true }), '--settings', '/s/x.json']);
     const resumed = buildSpawnArgs({ ...base, resume: true, settingsFile: '/s/x.json' });
     assert.deepStrictEqual(resumed.slice(-2), ['--settings', '/s/x.json']);
+  })) p++; else f++;
+
+  if (test('suggestMarker appends the marker prompt pair, fresh and resume; settingsFile stays last; kickoff wins', () => {
+    const base = { sessionId: UUID, prompt: 'hi', permissionMode: 'auto' as const, model: 'opus', name: 'n', remoteControl: true };
+    const pair = ['--append-system-prompt', SUGGEST_MARKER_PROMPT, '--system-prompt-snapshot', 'off'];
+    assert.deepStrictEqual(buildSpawnArgs({ ...base, suggestMarker: true }), [...buildSpawnArgs(base), ...pair]);
+    assert.deepStrictEqual(buildSpawnArgs({ ...base, resume: true, suggestMarker: true }), [...buildSpawnArgs({ ...base, resume: true }), ...pair]);
+    assert.deepStrictEqual(buildSpawnArgs({ ...base, suggestMarker: true, settingsFile: '/s/x.json' }), [...buildSpawnArgs(base), ...pair, '--settings', '/s/x.json']);
+    const kick = buildSpawnArgs({ ...base, suggestMarker: true, kickoff: true });
+    assert.deepStrictEqual(kick, buildSpawnArgs({ ...base, kickoff: true }));
+    assert.strictEqual(kick.filter(a => a === '--append-system-prompt').length, 1);
+    assert.strictEqual(kick[kick.indexOf('--append-system-prompt') + 1], DESKTOP_KICKOFF_PROMPT);
+    assert.ok(!buildSpawnArgs(base).includes('--append-system-prompt'));
+    assert.ok(SUGGEST_MARKER_PROMPT.includes('<!-- suggest:') && SUGGEST_MARKER_PROMPT.split(/\s+/).length <= 70);
   })) p++; else f++;
 
   if (test('no settingsFile: argv carries no --settings, for every flag combination', () => {

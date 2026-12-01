@@ -569,6 +569,26 @@ export function run(): number {
     });
   })) p++; else f++;
 
+  if (test('suggestionSource: defaults to echo; marker and off round-trip a restart; unknown stored value reads echo; bad patch refused whole', () => {
+    inTmpCwd(dir => {
+      assert.strictEqual(getSettings().suggestionSource, 'echo');
+      for (const v of ['marker', 'off'] as const) {
+        assert.strictEqual(setSettings({ suggestionSource: v })?.suggestionSource, v);
+        resetSettings();
+        assert.strictEqual(getSettings().suggestionSource, v);
+      }
+      assert.strictEqual(setSettings({ idleSecs: 30, suggestionSource: 'bogus' } as never), null);
+      assert.strictEqual(getSettings().suggestionSource, 'off');
+      assert.strictEqual(getSettings().idleSecs, DEFAULT_IDLE_SECS);
+      for (const bad of [42, 'bogus', null]) {
+        fs.writeFileSync(path.join(dir, SETTINGS_FILE), JSON.stringify({ idleSecs: 15, suggestionSource: bad }), 'utf8');
+        resetSettings();
+        assert.strictEqual(getSettings().suggestionSource, 'echo', String(bad));
+        assert.strictEqual(getSettings().idleSecs, 15);
+      }
+    });
+  })) p++; else f++;
+
   /* #161: pinned projects — the third key of the same store. */
 
   if (test('pinnedProjects: no key, or a non-array, reads as [] and the other keys still load', () => {

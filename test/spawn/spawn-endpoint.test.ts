@@ -30,12 +30,13 @@ import { register as registerPlan, resetStore as resetPlans } from '../../server
 import { resetState } from '../../server/lib/remoteState.js';
 import {
   LAUNCH_TTL_MS, MAX_LAUNCHING, adoptLaunched, launch, listLaunching, probeSpawn, resetLaunches,
-  resetSpawnProbe, setGroupKiller, setSpawner, stopSession
+  SUGGEST_MARKER_PROMPT, resetSpawnProbe, setGroupKiller, setSpawner, stopSession
 } from '../../server/lib/spawn.js';
 import { setPsRunner } from '../../server/lib/scan.js';
 import { resetArchivedCache } from '../../server/lib/archived.js';
 import { DESKTOP_RAIL_MAX, handOverInFlight, overrideDesktop, reserveDesktopLaunch, resetDesktopProbe, resetDesktopRail } from '../../server/lib/desktop.js';
 import { handOverFailedIds, markHandOverFailed, resetHandOvers, watchedHandOvers } from '../../server/lib/handover.js';
+import { resetSettings, setSettings } from '../../server/lib/settings.js';
 import { overrideClaudeRoots } from '../../server/lib/paths.js';
 import { setPluginLister, trimDir, writeTrimFile } from '../../server/lib/plugin-trim.js';
 import { withServer } from '../api-harness.js';
@@ -711,6 +712,19 @@ export async function run(): Promise<number> {
     });
   }));
 
+  check(await testAsync('suggestionSource marker never reaches a desktop fresh launch: the only --append-system-prompt is the kickoff', async () => {
+    await withDesktop('CLAUDE_BIN=/bin/echo\n', 'darwin', async cfg => {
+      const calls: string[][] = [];
+      setSpawner(((_c: string, args: string[]) => { calls.push(args.slice()); return new FakeChild() as unknown as ChildProcess; }) as Spawner);
+      try {
+        setSettings({ suggestionSource: 'marker' });
+        assert.equal((await spawnReq(cfg, { project: '-fake-proj', prompt: 'x', surface: 'desktop' })).status, 200);
+        assert.equal(calls[0].filter(a => a === '--append-system-prompt').length, 1);
+        assert.ok(!calls[0].includes(SUGGEST_MARKER_PROMPT));
+      } finally { resetSettings(); }
+    });
+  }));
+
   check(await testAsync('desktop off macOS is 501 "desktop app unavailable", and nothing is opened', async () => {
     await withDesktop('CLAUDE_BIN=/bin/echo\n', 'linux', async (cfg, d) => {
       const reply = await spawnReq(cfg, { project: '-fake-proj', prompt: 'x', surface: 'desktop' });
@@ -977,6 +991,28 @@ export async function run(): Promise<number> {
       assert.equal(reply.status, 200);
       assert.ok(!t.calls[0].includes('--settings'));
       assert.equal(t.listed(), 0);
+    });
+  }));
+
+  check(await testAsync('suggestionSource marker puts the marker prompt on untrimmed fresh, trimmed fresh (--settings last) and resume launches; echo and off never', async () => {
+    await withTrim(async (cfg, t) => {
+      const has = (a: string[]): boolean => a.includes('--append-system-prompt') && a[a.indexOf('--append-system-prompt') + 1] === SUGGEST_MARKER_PROMPT;
+      try {
+        setSettings({ suggestionSource: 'marker' });
+        assert.equal((await spawnReq(cfg, { project: '-fake-proj', prompt: 'x' })).status, 200);
+        assert.equal((await spawnReq(cfg, { project: '-fake-proj', prompt: 'x', trimPlugins: true })).status, 200);
+        assert.equal((await spawnReq(cfg, { prompt: 'go on', resume: RES_ID })).status, 200);
+        assert.equal(t.calls.length, 3);
+        for (const c of t.calls) assert.ok(has(c), c.join(' '));
+        assert.equal(t.calls[1][t.calls[1].length - 2], '--settings', 'the trimmed launch keeps --settings last');
+        for (const mode of ['echo', 'off'] as const) {
+          resetLaunches();
+          t.calls.length = 0;
+          setSettings({ suggestionSource: mode });
+          assert.equal((await spawnReq(cfg, { project: '-fake-proj', prompt: 'x' })).status, 200);
+          assert.ok(!t.calls[0].includes('--append-system-prompt'), mode);
+        }
+      } finally { resetSettings(); }
     });
   }));
 

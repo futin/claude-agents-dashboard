@@ -74,6 +74,11 @@ export const NAME_CAP = 60;
  * Appended to a fresh desktop launch's system prompt (`SpawnInput.kickoff`), so its headless first turn ends quickly and the hand-over fires within
  * seconds instead of after the whole task (docs/subsystems/spawn.md §Launching in the desktop app). Fixed text: it lands in argv, which `ps` shows.
  */
+export const SUGGEST_MARKER_PROMPT =
+  'When you end your turn waiting on the user\'s decision, or offering a next step, make the very last line of your reply your recommended answer in ' +
+  'the user\'s voice, short (80 characters at most), as <!-- suggest: the reply -->. Leave it out when you are not waiting on or offering anything. ' +
+  'Never mention it.';
+
 export const DESKTOP_KICKOFF_PROMPT =
   'This session moves to the Claude desktop app as soon as this turn ends, and the user continues it there. Keep this first turn short. ' +
   'If the request is a quick question you can answer in a few steps, answer it. Otherwise do not start the work: reply with a brief plan of how ' +
@@ -144,6 +149,11 @@ export interface SpawnInput {
    * instruction to stop early.
    */
   kickoff?: boolean;
+  /**
+   * Append {@link SUGGEST_MARKER_PROMPT} (same `--system-prompt-snapshot off` pair as the kickoff) so the turn ends with a `<!-- suggest: … -->` comment
+   * the chat drawer lifts into its Tab suggestion. Ignored with `kickoff`: that launch moves to the app, which has wrap_up.
+   */
+  suggestMarker?: boolean;
   /**
    * A plugin-trimmed launch: argv ends `--settings <file>`, the file `server/lib/plugin-trim.ts` wrote. Set by `serveSpawn` only, never from the request
    * body — a client-sent path is dropped by {@link parseSpawnRequest} (docs/subsystems/spawn.md §Plugin trim).
@@ -295,6 +305,7 @@ export function buildSpawnArgs(input: SpawnInput): string[] {
     if (input.name) args.push(input.name);
   }
   if (input.kickoff) args.push('--append-system-prompt', DESKTOP_KICKOFF_PROMPT, '--system-prompt-snapshot', 'off');
+  else if (input.suggestMarker) args.push('--append-system-prompt', SUGGEST_MARKER_PROMPT, '--system-prompt-snapshot', 'off');
   // Exactly one `--settings`: the flags do not stack, only the last one applies (futin/backlog-manager#625, probe 1).
   if (input.settingsFile) args.push('--settings', input.settingsFile);
   return args;

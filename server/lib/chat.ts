@@ -26,6 +26,7 @@
 
 import fs from 'node:fs';
 
+import { SUGGESTION_CAP, echoSuggestion, extractMarker } from './suggest.js';
 import { unwrapRemoteMessage } from './remote-message-prose.js';
 import { describeTool, isConversationRecord } from './transcript.js';
 import type { ChatMessage, ChatToolCall, SessionChat } from '../../shared/types.js';
@@ -76,7 +77,6 @@ export type ChatPage = Omit<SessionChat, 'id'>;
 /** The Desktop app's end-of-turn tool; its `actions` are the next-step buttons. */
 const WRAP_UP_TOOL = 'mcp__ccd_turn__wrap_up';
 /** A button's text is ≤300 chars by the tool's own schema; this only bounds a malformed one. */
-const SUGGESTION_CAP = 1000;
 
 /**
  * The reply a wrap_up recommends: `actions[0]`, the primary button, and only when it is a reply. An app action (`action: 'commit'` …) has no text to
@@ -171,6 +171,14 @@ export function parseChatRecord(rec: any, caps: ChatCaps = DEFAULT_CAPS): ChatMe
   }
 
   text = text.replace(SYSTEM_REMINDER_RE, '').trim();
+  // Both suggestions read the whole text, so they run before the cap cuts a closing question off.
+  let suggestions: ChatMessage['suggestions'];
+  if (role === 'assistant') {
+    const lifted = extractMarker(text);
+    text = lifted.text;
+    const echo = echoSuggestion(text);
+    if (echo || lifted.marker) suggestions = { ...(echo ? { echo } : {}), ...(lifted.marker ? { marker: lifted.marker } : {}) };
+  }
   if (!text && tools.length === 0) return null;
 
   const textTruncated = text.length > caps.text;
@@ -182,7 +190,8 @@ export function parseChatRecord(rec: any, caps: ChatCaps = DEFAULT_CAPS): ChatMe
     ts: typeof rec.timestamp === 'string' ? rec.timestamp : null,
     text,
     textTruncated,
-    tools
+    tools,
+    ...(suggestions ? { suggestions } : {})
   };
 }
 

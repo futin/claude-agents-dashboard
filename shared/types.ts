@@ -1093,7 +1093,16 @@ export interface ChatMessage {
   text: string;
   textTruncated: boolean;
   tools: ChatToolCall[];
+  /**
+   * Candidate Tab replies for a `claude -p` turn, which has no wrap_up button: `echo` is the closing yes/no offer turned into the accepting reply,
+   * `marker` the `<!-- suggest: … -->` comment the session was asked to end with. Absent when neither exists; assistant messages only. Both are
+   * always computed; `ServerSettings.suggestionSource` picks one client-side.
+   */
+  suggestions?: { echo?: string; marker?: string };
 }
+
+/** Where the chat composer's Tab suggestion comes from when no wrap_up gave one: nowhere, the echoed closing offer, or the session's own marker. */
+export type SuggestionSource = 'off' | 'echo' | 'marker';
 
 /**
  * Payload of `GET /api/sessions/:id/chat` — a page of the session's chat history.
@@ -1291,6 +1300,11 @@ export interface ServerSettings {
    */
   launchSurfaceDefault: LaunchSurface;
   /**
+   * Which source feeds the chat composer's Tab suggestion for a `claude -p` session. Shared, not per-device: `marker` also changes what the server
+   * launches (a system-prompt addition), so it cannot be a browser preference. A wrap_up suggestion wins in every mode, `off` included.
+   */
+  suggestionSource: SuggestionSource;
+  /**
    * Writes from a tailnet peer pass without `ANSWER_TOKEN`. On by default. Shared because the write gate on the server reads it; turning it off from a
    * tailnet device locks that device out of its own next write. See docs/subsystems/remote-access.md.
    */
@@ -1339,7 +1353,7 @@ export interface ServerSettings {
  * `ServerSettings` so a renamed field breaks the build on both sides; the server-derived fields (`notifyAvailable`, `usageAvailable`, …) are not in it.
  */
 export type ServerSettingsPatch =
-  Partial<Pick<ServerSettings, 'idleSecs' | 'answerSecs' | 'recordUsageHistory' | 'gitFetchSecs' | 'trustTailnet' | 'launchSurfaceDefault'>> & { notify?: NotifyPatch };
+  Partial<Pick<ServerSettings, 'idleSecs' | 'answerSecs' | 'recordUsageHistory' | 'gitFetchSecs' | 'trustTailnet' | 'launchSurfaceDefault' | 'suggestionSource'>> & { notify?: NotifyPatch };
 
 /** Where an overriding `CLAUDE_DASHBOARD_*` variable was found. */
 export interface EnvOverride {
@@ -1383,6 +1397,8 @@ export interface HealthResponse extends RemoteAnswerState {
   desktopAvailable?: boolean;
   /** Mirrors `ServerSettings.launchSurfaceDefault`, so the launch form can preselect without a second fetch. Absent on an older server. */
   launchSurfaceDefault?: LaunchSurface;
+  /** Mirrors `ServerSettings.suggestionSource`, so the chat drawer needs no second fetch. Absent on an older server, which the client reads as `echo`. */
+  suggestionSource?: SuggestionSource;
   /**
    * True when a whisper model and CLI are both present. Engine availability
    * only — it deliberately does not fold in `remoteAnswer`, even though the

@@ -571,6 +571,7 @@ export function serveHealth(config: Config, res: ServerResponse, req: IncomingMe
     idleSecs: settings.idleSecs,
     answerSecs: settings.answerSecs,
     launchSurfaceDefault: settings.launchSurfaceDefault,
+    suggestionSource: settings.suggestionSource,
     origin: classifyOrigin(req.socket?.remoteAddress, req.headers, config.allowedHosts),
     writeAccess: access,
     tokenRequired: access === 'token',
@@ -769,7 +770,7 @@ export async function serveSettingsWrite(
   const next = setSettings(body);
   if (!next) {
     return sendBadBody(res, {
-      error: `expected {idleSecs?: number, answerSecs?: number, notify?: NotifyPolicy, recordUsageHistory?: boolean, gitFetchSecs?: ${GIT_FETCH_SECS.join('|')}, trustTailnet?: boolean, launchSurfaceDefault?: 'dashboard'|'desktop'}`
+      error: `expected {idleSecs?: number, answerSecs?: number, notify?: NotifyPolicy, recordUsageHistory?: boolean, gitFetchSecs?: ${GIT_FETCH_SECS.join('|')}, trustTailnet?: boolean, launchSurfaceDefault?: 'dashboard'|'desktop', suggestionSource?: 'off'|'echo'|'marker'}`
     });
   }
   sendJson(res, 200, settingsBody(config, next));
@@ -1211,6 +1212,8 @@ export async function serveSpawn(config: Config, req: IncomingMessage, res: Serv
   // process — all can throw on an unexpected failure, and this handler is
   // void-dispatched from an async function in index.ts, so an uncaught throw
   // here would be an unhandled rejection (process death) rather than a 500.
+  // Read at launch time, so a switch of the setting reaches the very next launch.
+  const suggestMarker = getSettings().suggestionSource === 'marker';
   let sessionId: string;
   try {
     if (parsed.resumeId) {
@@ -1235,7 +1238,7 @@ export async function serveSpawn(config: Config, req: IncomingMessage, res: Serv
         : parsed.input.permissionMode;
       // A resume keeps the plugin set its first launch had, whatever this request asks: the trim file that launch wrote, or none.
       const settingsFile = existingTrimFile(rid) ?? undefined;
-      sessionId = launch(config, ref, { ...parsed.input, effort, permissionMode, ...(settingsFile ? { settingsFile } : {}) }, rid);
+      sessionId = launch(config, ref, { ...parsed.input, effort, permissionMode, suggestMarker, ...(settingsFile ? { settingsFile } : {}) }, rid);
       clearHandOverFailed(rid);
     } else {
       const ref = fresh ?? resolveSpawnProject(config, body, options);
@@ -1243,7 +1246,9 @@ export async function serveSpawn(config: Config, req: IncomingMessage, res: Serv
       // The trim file is named by the session id, so a trimmed launch mints the id itself.
       const id = randomUUID();
       const settingsFile = trim ? writeTrimFile(id, trim) : null;
-      sessionId = settingsFile ? launch(config, ref, { ...parsed.input, settingsFile }, undefined, id) : launch(config, ref, parsed.input);
+      sessionId = settingsFile
+        ? launch(config, ref, { ...parsed.input, suggestMarker, settingsFile }, undefined, id)
+        : launch(config, ref, { ...parsed.input, suggestMarker });
     }
   } catch (e) {
     console.error('[dashboard] spawn failed:', (e as Error).message);

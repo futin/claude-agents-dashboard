@@ -40,6 +40,37 @@ export function run(): number {
   console.log('\n=== chat.ts ===\n');
   let p = 0, f = 0;
 
+  /* ---------------------------------------------- parseChatRecord: reply suggestions */
+
+  if (test('assistant text ending in a marker: comment stripped from text, suggestions.marker set', () => {
+    const m = parseChatRecord(asstRec('a1', [{ type: 'text', text: 'All done.\n\n<!-- suggest: Ship it -->' }]))!;
+    assert.strictEqual(m.text, 'All done.');
+    assert.strictEqual(m.suggestions?.marker, 'Ship it');
+    assert.strictEqual(m.suggestions?.echo, undefined);
+  })) p++; else f++;
+
+  if (test('assistant text ending in Should I go ahead? sets suggestions.echo', () => {
+    const m = parseChatRecord(asstRec('a1', [{ type: 'text', text: 'Plan is ready.\n\nShould I go ahead?' }]))!;
+    assert.strictEqual(m.suggestions?.echo, 'Go ahead');
+    assert.strictEqual(m.text, 'Plan is ready.\n\nShould I go ahead?');
+  })) p++; else f++;
+
+  if (test('a closing question past caps.text still yields the echo suggestion', () => {
+    const m = parseChatRecord(asstRec('a1', [{ type: 'text', text: 'x'.repeat(500) + '\n\nShould I go ahead?' }]), { text: 100, toolBody: 100 })!;
+    assert.strictEqual(m.textTruncated, true);
+    assert.strictEqual(m.text.length, 100);
+    assert.strictEqual(m.suggestions?.echo, 'Go ahead');
+  })) p++; else f++;
+
+  if (test('a user record never gets suggestions, a record with neither has no suggestions key', () => {
+    assert.ok(!('suggestions' in parseChatRecord(userRec('u1', 'Should I go ahead?'))!));
+    assert.ok(!('suggestions' in parseChatRecord(asstRec('a1', [{ type: 'text', text: 'Pushed the branch.' }]))!));
+  })) p++; else f++;
+
+  if (test('an assistant record that is only a marker and has no tools is dropped', () => {
+    assert.strictEqual(parseChatRecord(asstRec('a1', [{ type: 'text', text: '<!-- suggest: Yes -->' }])), null);
+  })) p++; else f++;
+
   /* ---------------------------------------------- parseChatRecord (pure) */
 
   if (test('user record with string content', () => {

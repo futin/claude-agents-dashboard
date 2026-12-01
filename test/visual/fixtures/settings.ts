@@ -7,6 +7,7 @@ export const settings: ServerSettings = {
   recordUsageHistory: true,
   gitFetchSecs: 300,
   launchSurfaceDefault: 'dashboard',
+  suggestionSource: 'echo',
   trustTailnet: true,
   persisted: true,
   idleOverride: null,
