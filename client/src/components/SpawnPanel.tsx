@@ -12,7 +12,7 @@ import { appendTranscript } from '../lib/dictation';
 import { DESKTOP_HANDOVER_NOTE, initialSurface, offeredSurfaces } from '../lib/launchSurface';
 import {
   EFFORTS, MODELS, NAME_CAP, PERMISSION_MODE_LABEL, PERMISSION_MODES, PROMPT_CAP,
-  allowedPermissionModes, buildSpawnRequest, defaultPermissionMode
+  allowedPermissionModes, buildSpawnRequest, defaultPermissionMode, nameProblem
 } from '../lib/spawnOptions';
 import type { LaunchSurface, PermissionMode, SpawnResponse } from '../../../shared/types';
 
@@ -128,7 +128,8 @@ export default function SpawnPanel({ onClose, onLaunched, spawnMaxPermission, sp
     ? `This host limits launches to '${ceilingLabel}' or below (SPAWN_MAX_PERMISSION).`
     : undefined;
 
-  const canLaunch = !pending && surface !== null && prompt.trim() !== '' && selectedProject !== '';
+  const nameIssue = nameProblem(name);
+  const canLaunch = !pending && surface !== null && prompt.trim() !== '' && selectedProject !== '' && nameIssue === null;
 
   // ✕ is refused mid-launch, so no exit can unmount the request's own `pending` guard.
   function close(): void {
@@ -263,8 +264,10 @@ export default function SpawnPanel({ onClose, onLaunched, spawnMaxPermission, sp
               placeholder="optional"
               value={name}
               disabled={lockDefaults}
+              aria-invalid={nameIssue !== null}
               onChange={e => setName(e.target.value)}
             />
+            {nameIssue && <span className="sp-note sp-error">{nameIssue}</span>}
           </label>
 
           <div className="sp-row">

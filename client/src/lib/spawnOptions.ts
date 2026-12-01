@@ -44,6 +44,17 @@ export const NAME_CAP = 60;
 /** Mirrors server/lib/spawn.ts's NAME_RE: a name outside it is dropped by the server without a word. `test/git/git-sync-client.test.ts` pins the parity. */
 export const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9 ._-]*$/;
 
+/**
+ * Why the launch sheet refuses `name`, or `null` when it may be sent. The server drops a name outside NAME_RE or past NAME_CAP without a word, so the form
+ * checks the trimmed name `buildSpawnRequest` sends; an empty name is fine, the field is optional.
+ */
+export function nameProblem(name: string): string | null {
+  const t = name.trim();
+  if (t === '' || (t.length <= NAME_CAP && NAME_RE.test(t))) return null;
+  if (t.length > NAME_CAP) return `At most ${NAME_CAP} characters.`;
+  return 'Letters, digits, spaces and . _ - only, starting with a letter or digit.';
+}
+
 /** Mirrors server/lib/spawn.ts's PROMPT_CAP; pinned by `test/spawn/spawn-options.test.ts`. Also the resume composer's cap: a resume POSTs `/api/spawn`. */
 export const PROMPT_CAP = 4000;
 

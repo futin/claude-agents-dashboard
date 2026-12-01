@@ -823,6 +823,8 @@ rather than rejected, so a client sending a field this server version doesn't re
 an older build, or a newer one — still launches with the rest of the request honored. A
 `name` must also *start* with a letter or digit, so a name can never itself look like a
 flag (`-p` used to pass the charset and become the value of `-n`).
+The launch sheet checks the same name rule through `nameProblem` (`client/src/lib/spawnOptions.ts`) and disables Launch with an inline note under
+the field, so the server-side drop only bites a client that is not the form.
 
 ⚠️ **Route order.** `/api/spawn/:id/stop` is matched by an anchored regex checked
 *above* the exact-string `/api/spawn` check in `index.ts` — the same trap the
