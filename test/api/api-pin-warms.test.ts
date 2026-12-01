@@ -14,6 +14,7 @@ import {
   appSessionsRoot, archivedSessionIds, desktopClassifications, holdDesktopWarm, resetArchivedCache
 } from '../../server/lib/archived.js';
 import { encodeProjectDir, holdCwdWarm, resetProjectCwdsCache, warmProjectCwds } from '../../server/lib/management.js';
+import { overrideOpenFolder } from '../../server/lib/open-folder.js';
 import { overrideClaudeRoots } from '../../server/lib/paths.js';
 import { resetSettings } from '../../server/lib/settings.js';
 import { transcriptMemoStats } from '../../server/lib/transcript.js';
@@ -73,6 +74,8 @@ async function settlesWithin(reply: Promise<Reply>, ms: number): Promise<boolean
 
 async function withFixture(fn: (h: Harness, p: { dirName: string; id: string; file: string; records: string[] }) => Promise<void>): Promise<void> {
   overrideClaudeRoots([]);
+  // open-folder answers 501 off macOS before it reads pins, so CI's Linux runner never reached the await; pin the gate and stub `open` instead.
+  overrideOpenFolder({ platform: 'darwin', run: async () => {} });
   try {
     await withServer(ENV, async h => {
       resetSettings();
@@ -92,6 +95,7 @@ async function withFixture(fn: (h: Harness, p: { dirName: string; id: string; fi
     });
   } finally {
     overrideClaudeRoots(null);
+    overrideOpenFolder({ platform: null, run: null });
   }
 }
 
