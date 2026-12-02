@@ -122,6 +122,12 @@ export async function run(): Promise<number> {
     assert.deepStrictEqual(rows.map(x => [x.title, x.subtitle]), [['dash', 'opus · ctx 42%'], ['Fix', 'main · opus · ctx 42%']]);
   }));
 
+  check(await testAsync("subtitle drops an empty model: scan sends '' before the first assistant record, never null", async () => {
+    const r = await get(OK, [session({ model: '', gitBranch: 'main' }), session({ id: 'b', model: '', gitBranch: null })])('/api/hub/widgets/sessions');
+    const rows = (r?.json as { rows: { subtitle: string }[] }).rows;
+    assert.deepStrictEqual(rows.map(x => x.subtitle), ['main · ctx 42%', 'ctx 42%']);
+  }));
+
   check(await testAsync('row open is /?session=<encoded id>; no total, no actions', async () => {
     const r = await get(OK, [session({}), session({ id: 'a b' })])('/api/hub/widgets/sessions');
     const json = r?.json as { rows: Record<string, unknown>[] };

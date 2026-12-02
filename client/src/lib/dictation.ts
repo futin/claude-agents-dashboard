@@ -6,6 +6,7 @@
  * hooks/useDictation.ts instead.
  */
 
+import { replyError } from './postWrite';
 import { READ_ONLY_TEXT, refusalKind } from './writeRefusal';
 
 /**
@@ -78,12 +79,15 @@ export function appendTranscript(existing: string, incoming: string, cap: number
 }
 
 /**
- * What a non-ok `POST /api/transcribe` says to the user. `reply` is the parsed body, read only on a 403. 429 is checked first: a single-flight refusal
- * is the answer whatever the body says.
+ * What a non-ok `POST /api/transcribe` says to the user. `reply` is the parsed body. 429 is checked first: a single-flight refusal is the answer
+ * whatever the body says. A 404 `remote answers disabled` names the pill, since the mic also shows in the spawn and resume forms, which stay on screen
+ * with it off; any other reply carrying the server's `{ error }` shows it after `transcription failed: `.
  */
 export function transcribeErrorText(status: number, reply: unknown): string {
   if (status === 429) return 'another clip is transcribing';
   if (refusalKind(status, reply) === 'read-only') return READ_ONLY_TEXT;
   if (status === 403) return 'token needed — tap send to enter it';
-  return 'transcription failed';
+  const error = replyError(reply);
+  if (status === 404 && error === 'remote answers disabled') return 'remote answers are off — turn them on to dictate';
+  return error ? `transcription failed: ${error}` : 'transcription failed';
 }

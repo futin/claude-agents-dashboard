@@ -77,8 +77,8 @@ remote as a held question.
 - **Supersede is the revise loop.** A rejected plan comes straight back as a new
   `ExitPlanMode` call; `register` supersedes the old entry and the panel resets on the new
   `planId`.
-- **⚠️ Route order:** `/plan` and `/plan-answer` are `$`-anchored and must stay above the
-  `:id` detail regex in `index.ts` — same trap as chat and question.
+- **Route matching:** `/plan` and `/plan-answer` are `$`-anchored on the pathname in `index.ts`, like the `:id` detail route and the chat and
+  question routes.
 - **A verdict on the terminal card releases the hold.** The approval card renders
   *concurrently* with the hook, and when it wins the CLI abandons the hook without killing
   it — `curl` stays connected, so nothing closes the socket and no verdict arrives. Without

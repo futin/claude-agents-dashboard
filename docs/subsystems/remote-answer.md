@@ -9,7 +9,7 @@ path — see [remote-message](remote-message.md). Per-machine hook installation 
 [remote-answer-setup](../workflows/remote-answer-setup.md).
 
 **This doc is the home of the hold machinery all three holds share** — question, plan and reply. It owns the `lib/idle.ts` `backAtDesk()` policy, the
-`PanelHead` / `MinimisedPanel` chrome and `lib/panelCollapse.ts`, the `holdKind` precedence in `lib/holds.ts`, and the `$`-anchored route-order trap in
+`PanelHead` / `MinimisedPanel` chrome and `lib/panelCollapse.ts`, the `holdKind` precedence in `lib/holds.ts`, and the `$`-anchored route matching in
 `server/index.ts`. [remote-plan](remote-plan.md) and [remote-message](remote-message.md) document only their own deltas and link here for the rest.
 
 ## How it works
@@ -198,10 +198,8 @@ already decide this?" versus "is the user back?".
   values are deliberately **not** matched against option labels — that is what makes the
   free-text "Other…" work, mirroring the terminal dialog's always-present Other. So a question takes at most its own option count **+ 1** values (the `+ 1`
   is Other): a 4-option multi-select answered with every option and Other is legal, and an option-less question takes exactly its one Other answer.
-- **⚠️ Route order:** the detail regex `/^\/api\/sessions\/([^/?]+)/` in `index.ts`
-  swallows `/api/sessions/:id/<anything>` — the `question` and `answer` matches **must**
-  stay above it (same trap as the chat route). They are `$`-anchored on `u.pathname` so
-  it can't recur.
+- **Route matching:** the `question` and `answer` matches are `$`-anchored on `u.pathname`, and so is the detail route in `index.ts`, which used to
+  swallow `/api/sessions/:id/<anything>`; a sub-path no route claims is a 404 JSON.
 - **⚠️ Path safety:** unchanged from every other endpoint — `ID_RE` plus resolution
   against the enumerated file names (`resolveTranscript(projectsRoot(), id)`: the held listing, else `findTranscript`'s walk), **never joined into a path**. The store is
   keyed in memory.

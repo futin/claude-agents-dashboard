@@ -105,6 +105,24 @@ export async function run(): Promise<number> {
       { status: 0, ok: false, refusal: null, body: undefined });
   }));
 
+  tally(await test("a 2xx text/html reply (an older server's SPA fall-through) is not ok, never a success", async () => {
+    const fetchImpl = (async () => ({
+      status: 200, ok: true, headers: new Headers({ 'content-type': 'text/html' }),
+      json: () => Promise.reject(new SyntaxError('Unexpected token <'))
+    }) as unknown as Response) as unknown as typeof fetch;
+    assert.deepStrictEqual(await postWrite('/api/sessions/s1/stop', { token: '', fetchImpl }),
+      { status: 200, ok: false, refusal: null, body: undefined });
+  }));
+
+  tally(await test('a 2xx application/json reply is unchanged by the html guard', async () => {
+    const fetchImpl = (async () => ({
+      status: 200, ok: true, headers: new Headers({ 'content-type': 'application/json' }),
+      json: async () => ({ stopped: true })
+    }) as unknown as Response) as unknown as typeof fetch;
+    assert.deepStrictEqual(await postWrite('/api/x', { token: '', body: {}, fetchImpl }),
+      { status: 200, ok: true, refusal: null, body: { stopped: true } });
+  }));
+
   tally(await test('replyError reads a string error, the empty one included', async () => {
     assert.strictEqual(replyError({ error: 'x' }), 'x');
     assert.strictEqual(replyError({ error: '' }), '');

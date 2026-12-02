@@ -56,6 +56,8 @@ export async function postWrite(url: string, { token, body, raw, method = 'POST'
   } catch {
     return { status: 0, ok: false, refusal: null, body: undefined };
   }
+  // No API route answers HTML: a 2xx `text/html` is an older server's SPA fall-through for a route it lacks (version skew), never a success.
+  if (res.ok && (res.headers?.get?.('content-type') ?? '').includes('text/html')) return { status: res.status, ok: false, refusal: null, body: undefined };
   const reply: unknown = await res.json().catch(() => undefined);
   return { status: res.status, ok: res.ok, refusal: refusalKind(res.status, reply), body: reply };
 }

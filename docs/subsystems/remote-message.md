@@ -194,8 +194,8 @@ scan to find it — so rejecting on an unknown session would drop the common cas
 reasoning as `serveNotifyEvent`. The id is still shape-checked (`ID_RE`) and never joined
 into a path; the store is keyed in memory, same as the other two.
 
-**⚠️ Route order:** `/message` and `/message-answer` are `$`-anchored and sit above the
-`:id` detail regex in `index.ts` — same trap as chat, question, and plan.
+**Route matching:** `/message` and `/message-answer` are `$`-anchored on the pathname in `index.ts`, like the `:id` detail route and the chat,
+question and plan routes.
 
 ## Invariants
 

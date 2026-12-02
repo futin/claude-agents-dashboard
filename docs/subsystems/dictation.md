@@ -140,9 +140,7 @@ one is a reason to ever wire the mic straight to send.
 | 500 | `ffmpeg` (`transcode`) or `whisper-cli` (`engine`) exited non-zero |
 | 504 | either spawn ran past its 30s timeout |
 
-⚠️ `/api/transcribe` is a plain `pathname` match in `index.ts`, sitting beside
-`/api/notify/test` — well above the `/api/sessions/:id` detail regex. None of that regex's
-route-ordering traps apply here.
+`/api/transcribe` is a plain `pathname` match in `index.ts`, sitting beside `/api/notify/test`.
 
 ## The engine probe: cached, and what `transcribe` on `/api/health` means
 
@@ -161,7 +159,9 @@ even though the endpoint 404s on both. That's deliberate, not a missed AND: a
 `MessagePanel` cannot be on screen with remote answers off in the first place (the toggle
 calls `dismissAllMessages()`, and the panel goes `gone`), so the mic has no surface to
 render on regardless of what this flag says. Folding `remoteAnswer` in here would just
-create a second, worse copy of state `useRemoteAnswer` already owns.
+create a second, worse copy of state `useRemoteAnswer` already owns. The mic in `SpawnPanel` and `ResumePanel` *can* be on screen with the pill off,
+so `transcribeErrorText` (`client/src/lib/dictation.ts`) names the cause for that 404: `remote answers are off — turn them on to dictate`. Any other
+refusal carrying the server's `{ error }` shows it after `transcription failed: ` (`clip too large`, `no transcription engine`, …).
 
 **Why `/api/health` publishes this to callers with no token at all.** `serveHealth` needs
 no `Authorization` header — it never did, since `origin`, `idleSecs`, and `answerSecs`

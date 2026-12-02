@@ -32,7 +32,8 @@ function usageBars({ usage, status }: UsageState): { bars: GaugeBar[] } {
 }
 
 function sessionRow(s: Session) {
-  const subtitle = [s.gitBranch, s.model, `ctx ${Math.round(s.contextPct)}%`].filter((p): p is string => p !== null).join(' · ');
+  // `model` is '' (never null) until the first assistant record names one, so an empty part is dropped too.
+  const subtitle = [s.gitBranch, s.model, `ctx ${Math.round(s.contextPct)}%`].filter((p): p is string => p !== null && p !== '').join(' · ');
   return { id: s.id, title: s.sessionName ?? s.project, subtitle, status: STATUS[s.status], open: `/?session=${encodeURIComponent(s.id)}` };
 }
 
