@@ -22,7 +22,7 @@ function test(name: string, fn: () => void): boolean {
 
 /** Run a child that imports the module, plants a fixture, reports, then ends the way `ending` says. */
 function child(dir: string, ending: string): { root: string; fixture: string; existed: boolean; status: number | null } {
-  const script = path.join(dir, `child-${Math.random().toString(36).slice(2)}.ts`);
+  const script = path.join(dir, `child-${Math.random().toString(36).slice(2)}.mts`);
   fs.writeFileSync(script, [
     `import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';`,
     `import { TEST_TMP_ROOT } from ${JSON.stringify(MODULE)};`,

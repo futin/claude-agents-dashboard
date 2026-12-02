@@ -16,8 +16,8 @@
   "reporter": ["text-summary", "json-summary"],
   "report-dir": "coverage",
   "check-coverage": true,
-  "statements": 68,
-  "branches": 91,
-  "functions": 77,
-  "lines": 68
+  "statements": 73,
+  "branches": 92,
+  "functions": 91,
+  "lines": 73
 }

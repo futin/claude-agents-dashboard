@@ -1,7 +1,7 @@
 /**
  * Pins `pnpm test:coverage` (#687): one c8 process over all three suites — `test/run-all.ts`, kaizen's and git-sync's `node --test` suites — so the report
  * is one merged table, git-sync is counted once rather than reading 0% because its tests live outside `pnpm test`, and a failing suite or a total under
- * its threshold exits non-zero. The suite globs are read from `test` and `test:skills`, so a suite moved there and not here fails at once.
+ * its threshold exits non-zero, and a file loaded under two transforms fails `scripts/coverage-transforms.ts`. The suite globs are read from `test` and `test:skills`, so a suite moved there and not here fails at once.
  */
 import assert from 'node:assert';
 import fs from 'node:fs';
@@ -64,8 +64,14 @@ export function run(): number {
 
   ok('test:coverage exits non-zero when any one suite fails, not only the last', () => {
     const exits = [...cov.matchAll(/(\w+)=\$\?/g)].map(m => m[1]);
-    assert.strictEqual(exits.length, 3, `each suite's exit is captured: ${cov}`);
+    assert.strictEqual(exits.length, 4, `each suite's exit and the transform check's are captured: ${cov}`);
     for (const v of exits) assert.ok(cov.includes(`[ $${v} -eq 0 ]`), `$${v} is checked in: ${cov}`);
+  });
+
+  ok('test:coverage runs the transform check after every suite, on the directory c8 collects into', () => {
+    const check = cov.indexOf('tsx scripts/coverage-transforms.ts "$NODE_V8_COVERAGE"');
+    assert.ok(check > 0, `the check runs on $NODE_V8_COVERAGE in: ${cov}`);
+    for (const needle of ['tsx test/run-all.ts', ...nodeTestGlobs(cov)]) assert.ok(cov.indexOf(needle) < check, `${needle} runs before the check`);
   });
 
   ok('.c8rc.json gates all four metrics over --all', () => {

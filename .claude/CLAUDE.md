@@ -36,8 +36,10 @@ read it (plus the relevant `docs/subsystems/*.md`) *before* changing an area. `d
 - `pnpm test:skills` — git-sync's own `node --test` suite (~4 min, 2026-10-01), kept out of `pnpm test` for its length. **Required green for any change
   under `plugin/skills/git-sync/`.**
 - `pnpm test:coverage` — `test/run-all.ts`, kaizen's and git-sync's `node --test` suites under one c8 process: one merged report (`coverage/`, gitignored)
-  that exits non-zero when a suite fails or a total falls under its floor in `.c8rc.json`. The floors are a ratchet, not the goal: today's merged totals
-  rounded down (68 statements, 91 branches, 77 functions, 68 lines, measured 2026-12-01), raised as coverage lands until all four reach 90 (#687). Local
+  that exits non-zero when a suite fails, a total falls under its floor in `.c8rc.json`, or `scripts/coverage-transforms.ts` finds a file loaded under
+  two transforms (c8 would merge those into wrong numbers — a child script written outside the repo is `.mts`, never `.ts`). The floors are a ratchet,
+  not the goal: today's merged totals rounded down (73 statements, 92 branches, 91 functions, 73 lines, measured 2026-12-02), raised as coverage lands
+  until all four reach 90 (#687). Local
   only, not in CI yet: ~30 min on this machine (2026-12-01), git-sync alone ~12 of it.
 - `pnpm test:visual` — Playwright screenshot, overflow and contrast suite over the built client with a mocked API (`docs/subsystems/visual-tests.md`).
   On demand, **macOS only**, not part of `pnpm test`; re-baseline with `pnpm test:visual --update-snapshots` (no `--`).
