@@ -321,7 +321,7 @@ export async function run(): Promise<number> {
     await withServer(`${ENV}NTFY_TOPIC=t178\n`, async h => {
       const sent: NotifyPayload[] = [];
       setSender(payload => { sent.push(payload); });
-      setLabelResolver(() => 'proj');
+      setLabelResolver(() => ({ repo: 'proj', name: null }));
       setIdleSource(() => null);
       try {
         setSettings({ notify: { enabled: true, events: { stop: true }, requireRemoteAnswer: false, requireAfk: false, requireAutoMode: false } });
@@ -338,7 +338,7 @@ export async function run(): Promise<number> {
         await until(() => messageSessionIds().has(ID), 'the ordinary wait registers');
         await h.req('/api/notify/event', { method: 'POST', body: JSON.stringify({ sessionId: ID, event: 'stop' }) });
         assert.equal(sent.length, 2);
-        assert.match(sent[0].body, /finished — reply window open/);
+        assert.match(sent[0].body, /^Finished — reply window open$/);
         held.abort();
         await until(() => !messageSessionIds().has(ID), 'the ordinary wait is released');
       } finally {
@@ -384,7 +384,7 @@ export async function run(): Promise<number> {
       h.plant(ID);
       const sent: NotifyPayload[] = [];
       setSender(payload => { sent.push(payload); });
-      setLabelResolver(() => 'proj');
+      setLabelResolver(() => ({ repo: 'proj', name: null }));
       setIdleSource(() => null);
       try {
         setSettings({ notify: { enabled: true, events: { stop: true }, requireRemoteAnswer: false, requireAfk: false, requireAutoMode: false } });
@@ -429,7 +429,7 @@ export async function run(): Promise<number> {
         h.plant(ID);
         const sent: NotifyPayload[] = [];
         setSender(payload => { sent.push(payload); });
-        setLabelResolver(() => 'proj');
+        setLabelResolver(() => ({ repo: 'proj', name: null }));
         setIdleSource(() => null);
         try {
           setSettings({
