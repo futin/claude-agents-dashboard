@@ -13,7 +13,7 @@
     "tunnel": "tsx scripts/tailnet.ts",
     "test": "tsx test/run-all.ts; repo=$?; node --test plugin/skills/kaizen/test/*.test.mjs; skill=$?; [ $repo -eq 0 ] && [ $skill -eq 0 ]",
     "test:skills": "node --test plugin/skills/git-sync/test/*.test.mjs",
-    "test:coverage": "c8 sh -c 'tsx test/run-all.ts; repo=$?; node --test plugin/skills/kaizen/test/*.test.mjs; kaizen=$?; node --test plugin/skills/git-sync/test/*.test.mjs; skills=$?; [ $repo -eq 0 ] && [ $kaizen -eq 0 ] && [ $skills -eq 0 ]'",
+    "test:coverage": "c8 sh -c 'tsx test/run-all.ts; repo=$?; node --test plugin/skills/kaizen/test/*.test.mjs; kaizen=$?; node --test plugin/skills/git-sync/test/*.test.mjs; skills=$?; tsx scripts/coverage-transforms.ts \"$NODE_V8_COVERAGE\"; mixed=$?; [ $repo -eq 0 ] && [ $kaizen -eq 0 ] && [ $skills -eq 0 ] && [ $mixed -eq 0 ]'",
     "test:visual": "playwright test",
     "test:visual:report": "playwright show-report",
     "plugin:gen": "tsx scripts/gen-plugin-lib.ts",

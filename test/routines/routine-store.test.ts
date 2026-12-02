@@ -143,7 +143,7 @@ export async function run(): Promise<number> {
     const B = 'b'.repeat(1_000_000);
     writeJob(dir, 'big', A);
     const done = path.join(dir, '.done');
-    const script = path.join(tmp(), 'writer.ts');
+    const script = path.join(tmp(), 'writer.mts');
     fs.writeFileSync(script, [
       `import fs from 'node:fs';`,
       `import { writeJob } from ${JSON.stringify(pathToFileURL(path.join(REPO, 'server', 'lib', 'routine-store.ts')).href)};`,

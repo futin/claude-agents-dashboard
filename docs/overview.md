@@ -455,6 +455,8 @@ test/             node-assert tests over backend + client domain logic, one leve
                   no line anywhere
                   `pnpm test:coverage` runs run-all.ts and both plugin `node --test` suites under one c8
                   process: one merged report in coverage/, gated by the ratchet floors in .c8rc.json (#687)
+                  and by scripts/coverage-transforms.ts, which fails when a file ran under two transforms
+                  (a .ts child written outside the repo runs as CommonJS — write it as .mts)
   visual/         the Playwright suite behind `pnpm test:visual` (config in playwright.config.ts at the
                   root): mocked API, screenshots, overflow and contrast (subsystems/visual-tests.md)
 .github/workflows/  ci.yml (the PR gate) and release.yml (tags and publishes each release) — workflows/ci.md
@@ -481,6 +483,8 @@ scripts/          install-hooks.sh (`pnpm hooks:install`), ask-remote-hook.sh,
                   ci-scope.ts — CI's one check command: full typecheck/build/test, or on a
                   docs-only PR just the suites that read the changed docs, run through
                   test/run-some.ts (workflows/ci.md §Scoped checks),
+                  coverage-transforms.ts — `pnpm test:coverage`'s check that every repo
+                  file ran as one transform across the run's processes, so c8's merge is sound,
                   gen-plugin-lib.ts (`pnpm plugin:gen`) — transpiles the sources in its
                   LIB_MODULES list (shared/{cron,frontmatter,routine-file}.ts and
                   server/lib/{agents,subagent-usage,usage-line,transcript-record,paths,transcript-text}.ts)
