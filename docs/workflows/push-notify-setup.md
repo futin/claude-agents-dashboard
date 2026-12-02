@@ -218,7 +218,7 @@ So both steps matter, and the second is the one everybody forgets:
 
 Do **not** try to tell them apart by the notification's title. The service worker titles it
 `Ye(message, defaultTitle)` — the topic is only the *fallback*, used when the message has no
-title of its own, and these pushes always set one (`Claude Code`). Both paths therefore look
+title of its own, and these pushes always set one (the session's repo). Both paths therefore look
 identical on screen.
 
 ### ⚠️ macOS shows two identical "Google Chrome" rows, and only one delivers
