@@ -7,8 +7,8 @@ import fs from 'node:fs';
 
 import {
   busyAdd, busyRemove, canRunAgain, chipClass, costDelta, createPollSeq, focusRunNote, foreachLine, formatStat, groupRunsByDay, isFanOut, jobTemplate, jobsSubtitle, launchdLabel, medianMs, nameProblem,
-  readForeach, dayBars, failedCount, fanChip, nextFire, shellJobMs, nextText, reconcileChip, reconcilePreview, rowText, runClock, dotTone, topFailure, jobPins, pinOutcome, stepErrLine, runErrLine, runKicker, runPill, runRowErr, runsQueryString, setRepos,
-  pausedLook, permissionNote, routinePermission, splitNext, splitSteps, stepErrText, stepName, stepPill, stepTook, successRate, topTokenShare, withLate, writeFailureText
+  readForeach, dayBars, failedCount, fanChip, nextFire, shellJobMs, nextText, reconcileChip, reconcilePreview, rowText, runClock, dotTone, topFailure, jobPins, pinOutcome, stepErrLine, runErrLine, runKicker, runPill, runRowErr, runRowNote, runsQueryString, setRepos,
+  pausedLook, permissionNote, routinePermission, splitNext, splitSteps, stepErrText, stepNote, stepOutLine, stepName, stepPill, stepTook, successRate, topTokenShare, withLate, writeFailureText
 } from '../../client/src/lib/routines.js';
 import { nextSessionRow } from '../../client/src/lib/chatRow.js';
 import { READ_ONLY_TEXT } from '../../client/src/lib/writeRefusal.js';
@@ -670,6 +670,32 @@ export function run(): number {
     const fan = mkRun({ state: 'failed', error: null, total: 2, steps: [step({ index: 0, repo: 'a', outcome: 'failed', tail: 'boom' }), step({ index: 1, repo: 'b' })] });
     assert.strictEqual(isFanOut(fan), true);
     assert.strictEqual(runRowErr(fan), null);
+  });
+
+  t('stepOutLine: only an ok step with output has one, its last non-blank line', () => {
+    assert.strictEqual(stepOutLine(step({ outcome: 'ok', tail: '/r/report.md\nui-kit: deleted 2 docs, PR x \n\n' })), 'ui-kit: deleted 2 docs, PR x');
+    assert.strictEqual(stepOutLine(step({ outcome: 'ok', tail: null })), null);
+    assert.strictEqual(stepOutLine(step({ outcome: 'ok', tail: ' \n ' })), null);
+    assert.strictEqual(stepOutLine(step({ outcome: 'failed', tail: 'boom' })), null);
+    assert.strictEqual(stepOutLine(step({ outcome: null, tail: 'half' })), null);
+  });
+
+  t('stepNote: the error wins; an ok step falls back to its output line', () => {
+    assert.deepStrictEqual(stepNote(step({ outcome: 'failed', tail: 'boom' })), { text: 'boom', err: true });
+    assert.deepStrictEqual(stepNote(step({ outcome: 'ok', tail: 'done' })), { text: 'done', err: false });
+    assert.strictEqual(stepNote(step({ outcome: 'ok', tail: null })), null);
+  });
+
+  t('runRowNote: a one-step run (a fan-out of one too) shows its ok line; two steps or a run error do not borrow it', () => {
+    const solo = mkRun({ state: 'ok', error: null, steps: [step({ outcome: 'ok', tail: 'ok line' })] });
+    assert.deepStrictEqual(runRowNote(solo), { text: 'ok line', err: false });
+    const fanOne = mkRun({ state: 'ok', error: null, total: 1, steps: [step({ repo: 'ui-kit', outcome: 'ok', tail: 'ui-kit: nothing to delete' })] });
+    assert.strictEqual(isFanOut(fanOne), true);
+    assert.deepStrictEqual(runRowNote(fanOne), { text: 'ui-kit: nothing to delete', err: false });
+    const two = mkRun({ state: 'ok', error: null, total: 2, steps: [step({ index: 0, repo: 'a', outcome: 'ok', tail: 'a' }), step({ index: 1, repo: 'b', outcome: 'ok', tail: 'b' })] });
+    assert.strictEqual(runRowNote(two), null);
+    assert.deepStrictEqual(runRowNote(mkRun({ state: 'failed', error: 'lost', steps: [step({ outcome: 'ok', tail: 'x' })] })), { text: 'lost', err: true });
+    assert.deepStrictEqual(runRowNote(mkRun({ state: 'failed', error: null, steps: [step({ outcome: 'failed', tail: 'boom' })] })), { text: 'boom', err: true });
   });
 
   t('canRunAgain: a failed or timed-out repo step of an idle job, for the owner; each condition alone turns it off', () => {

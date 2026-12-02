@@ -720,6 +720,23 @@ export function stepErrText(step: RoutineStep): string | null {
   return step.outcome !== null && step.outcome !== 'ok' ? stepErrLine(step) : null;
 }
 
+/**
+ * An ok step's last non-blank output line, or null: the outcome a shell routine prints last (`ui-kit: deleted 2 docs, PR …`), shown muted where a
+ * failed step shows {@link stepErrText}. Only an ok step with a `tail` has one — a claude step keeps no tail.
+ */
+export function stepOutLine(step: RoutineStep): string | null {
+  if (step.outcome !== 'ok') return null;
+  return step.tail?.split(/\r?\n/).map(l => l.trim()).filter(Boolean).pop() ?? null;
+}
+
+/** A step's line under its name: {@link stepErrText}, else {@link stepOutLine}; `err` says which, for its class. */
+export function stepNote(step: RoutineStep): { text: string; err: boolean } | null {
+  const err = stepErrText(step);
+  if (err !== null) return { text: err, err: true };
+  const out = stepOutLine(step);
+  return out !== null ? { text: out, err: false } : null;
+}
+
 /** A step's duration: its own `ms`, else the time since it started while its run is in flight and it has no outcome yet, else `—`. */
 export function stepTook(step: RoutineStep, run: Pick<RoutineRun, 'state'>, now: Date): string {
   if (step.ms !== null) return formatStat(step.ms, 'ms');
@@ -741,6 +758,17 @@ export function runErrLine(run: RoutineRun): string | null {
 export function runRowErr(run: RoutineRun): string | null {
   const only = !isFanOut(run) ? run.steps[0] ?? null : null;
   return runErrLine(run) ?? (only ? stepErrText(only) : null);
+}
+
+/**
+ * The Runs list run row's line: {@link runRowErr}, else a one-step run's (fan-out of one included) {@link stepOutLine}, so a single-repo routine's
+ * outcome reads without unfolding. A run of two or more steps shows each step's line in its fold instead.
+ */
+export function runRowNote(run: RoutineRun): { text: string; err: boolean } | null {
+  const err = runRowErr(run);
+  if (err !== null) return { text: err, err: true };
+  const out = run.steps.length === 1 && run.total <= 1 ? stepOutLine(run.steps[0]) : null;
+  return out !== null ? { text: out, err: false } : null;
 }
 
 /** Whether a step offers `run again` on its repo alone: a failed or timed-out repo step of a job this owner can run, not running now. */

@@ -3385,7 +3385,7 @@ button.chip[aria-pressed="true"]{color:var(--ink);background:var(--strip-hi)}
 .rtn-card.rtn-clip{overflow:hidden}
 .rtn-muted{color:var(--ink3)}
 .rtn-strong{color:var(--ink);font-weight:500}
-.rtn-err{display:block;font-size:11px;color:var(--ink3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.rtn-err,.rtn-out{display:block;font-size:11px;color:var(--ink3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .rtn-spacer{flex:1}
 .rtn-legend{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;font-size:12px;color:var(--ink2);padding:0 6px}
 .rtn-focus-note{font-size:12px;padding:0 6px 8px;overflow-wrap:anywhere}

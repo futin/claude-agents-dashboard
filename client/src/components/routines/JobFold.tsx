@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import type { RoutineJobRow, RoutineRun, RoutineStep } from '../../../../shared/types';
 import { useRoutineRuns } from '../../hooks/useRoutineRuns';
 import {
-  canRunAgain, chipClass, formatStat, medianMs, runErrLine, runKicker, splitSteps, stepErrText, stepName, stepPill, stepTook, successRate
+  canRunAgain, chipClass, formatStat, medianMs, runErrLine, runKicker, splitSteps, stepNote, stepName, stepPill, stepTook, successRate
 } from '../../lib/routines';
 import type { RoutineCtl } from './ctl';
 import SessionLink from './SessionLink';
@@ -69,7 +69,7 @@ function FoldRun({ run, row, ctl, first }: { run: RoutineRun; row: RoutineJobRow
 /** One step: repo, duration, pill, cost and model (desktop only), then `run again` and `session →` where they apply. */
 function StepLine({ step, run, row, ctl }: { step: RoutineStep; run: RoutineRun; row: RoutineJobRow | null; ctl: RoutineCtl }) {
   const pill = stepPill(step, run.state);
-  const err = stepErrText(step);
+  const note = stepNote(step);
   const again = canRunAgain(step, row, ctl.owner);
   const name = stepName(step, run);
   const took = stepTook(step, run, ctl.now);
@@ -78,7 +78,7 @@ function StepLine({ step, run, row, ctl }: { step: RoutineStep; run: RoutineRun;
     <div className="rtn-run">
       <span className="rtn-cell">
         <span className="rtn-strong">{name}</span>
-        {err && <span className="rtn-err">{err}</span>}
+        {note && <span className={note.err ? 'rtn-err' : 'rtn-out'}>{note.text}</span>}
       </span>
       <span className="rtn-hide">{took}</span>
       <span><span className={chipClass(pill.tone)}>{pill.text}</span></span>
