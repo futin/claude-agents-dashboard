@@ -41,6 +41,8 @@ export interface GitAssessed {
 /** A branch this far behind the base, or untouched this long, is a candidate for deleting. */
 export const STALE_BEHIND = 20;
 export const STALE_IDLE_MS = 604_800_000;
+/** The stale rule as the UI states it, built from {@link STALE_BEHIND} so a new threshold reaches every label. */
+export const STALE_RULE_TEXT = `≥ ${STALE_BEHIND} behind or idle a week`;
 
 export const GIT_LEVELS: { key: GitLevel; label: string }[] = [
   { key: 'needs', label: 'Needs you' },
@@ -65,6 +67,19 @@ export function gitPlural(n: number, word: string): string {
 
 export function isStaleBranch(b: GitBranch, nowMs: number): boolean {
   return (b.behind ?? 0) >= STALE_BEHIND || nowMs - b.lastCommitMs >= STALE_IDLE_MS;
+}
+
+export type GitBranchCol = 'agent' | 'ready' | 'drift' | 'stale' | 'notrunk';
+
+/**
+ * The Branches layout column for `b`: a live agent first, then stale, then by distance from the trunk. `behind === null` means the repo has no trunk, so
+ * the distance is unknown and the branch is neither Ready nor Drifting.
+ */
+export function gitBranchColumn(repo: RepoGitStats, b: GitBranch, sessions: readonly Session[], nowMs: number): GitBranchCol {
+  if (agentOn(repo, b.name, sessions)) return 'agent';
+  if (isStaleBranch(b, nowMs)) return 'stale';
+  if (b.behind === null) return 'notrunk';
+  return b.behind === 0 ? 'ready' : 'drift';
 }
 
 /** Path containment by segment, so `/p/ab` is not under `/p/a`. */
@@ -149,7 +164,7 @@ export function gitProblems(repo: RepoGitStats, sessions: readonly Session[], no
   if (r.branch === null) out.push({ sev: 1, k: 'detached', short: `detached at ${r.detachedSha}`, text: `HEAD detached at ${r.detachedSha}` });
 
   const stale = r.branches.filter(b => isStaleBranch(b, nowMs)).length;
-  if (stale > 0) out.push({ sev: 1, k: 'stale', short: gitPlural(stale, 'stale branch'), text: `${gitPlural(stale, 'stale branch')} (≥ ${STALE_BEHIND} behind or idle a week)` });
+  if (stale > 0) out.push({ sev: 1, k: 'stale', short: gitPlural(stale, 'stale branch'), text: `${gitPlural(stale, 'stale branch')} (${STALE_RULE_TEXT})` });
 
   // Array.prototype.sort is stable, so equal severities keep the build order above.
   return out.sort((a, b) => b.sev - a.sev);

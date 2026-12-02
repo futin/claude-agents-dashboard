@@ -139,6 +139,7 @@ export function run(): number {
     assert.strictEqual(gitMoreText(8), '+3 more');
     assert.strictEqual(gitNotShownText(60), '10 more not shown (over 50)');
     assert.strictEqual(gitMergedText(7), '7 merged branches hidden');
+    assert.strictEqual(gitMergedText(1), '1 merged branch hidden');
   })) p++; else f++;
 
   if (test('non-ok states: missing with a path, missing without, not-git, error', () => {

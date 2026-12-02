@@ -343,7 +343,8 @@ static under reduced motion) that opens a popover, leftwards from the chip's rig
   draws Inbox, and a stored Matrix comes back with the width.
 - **Inspector** — a ranked repo list beside a pane for the picked one: four check tiles, its active and stale branches, Open folder and the keys. The pane
   stacks under the list on a phone.
-- **Branches** — a board of every branch in four columns (Agent on it, Ready, Drifting, Stale), each branch a paper card.
+- **Branches** — a board of every branch in four columns (Agent on it, Ready, Drifting, Stale), plus a No trunk column only while a trunk-less repo
+  has a branch, each branch a paper card.
 
 Four levels carry one rule wherever a repo appears: **amber** needs you (uncommitted work, a failed fetch, or the current branch behind its upstream),
 **mustard** worth a look (unpushed commits, a diverged trunk), **green** all good, **`--ink3`** can't read. Uncommitted work under a working agent is

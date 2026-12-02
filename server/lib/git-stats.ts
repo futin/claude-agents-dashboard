@@ -7,6 +7,7 @@
  */
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 import type { GitBranch, GitStatsResponse, PinRow, RepoGitStats } from '../../shared/types.js';
@@ -17,8 +18,11 @@ import { hasOrigin, repoIdentity } from './git-identity.js';
 import { listPinRows, readyPinListOptions } from './management.js';
 import { getPinnedProjects } from './settings.js';
 
-/** Exit code and output of one git call. Rejects only when git could not be spawned or outlived its timeout; a non-zero exit resolves. */
-export type GitRunner = (cwd: string, args: string[]) => Promise<{ code: number; stdout: string; stderr: string }>;
+/**
+ * Exit code and output of one git call. Rejects only when git could not be spawned or outlived its timeout; a non-zero exit resolves. `env` is laid over
+ * the runner's own environment for this call only.
+ */
+export type GitRunner = (cwd: string, args: string[], env?: Record<string, string>) => Promise<{ code: number; stdout: string; stderr: string }>;
 
 /** `rev-list --left-right --count <base>...<ref>`: commits only on `<ref>` (ahead) and only on the base (behind). */
 export type AheadBehind = { ahead: number; behind: number };
@@ -59,14 +63,14 @@ export class GitTimeoutError extends Error {
 export function makeGitRunner(opts: { timeoutMs?: number; bin?: string } = {}): GitRunner {
   const timeoutMs = opts.timeoutMs ?? GIT_TIMEOUT_MS;
   const binOf = opts.bin !== undefined ? () => Promise.resolve(opts.bin as string) : gitBin;
-  return async (cwd, args) => {
+  return async (cwd, args, env) => {
     const bin = await binOf();
     return new Promise((resolve, reject) => {
       let timedOut = false;
       const child = execFile(
         bin,
         args,
-        { cwd, env: { ...process.env, ...GIT_ENV }, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 },
+        { cwd, env: { ...process.env, ...GIT_ENV, ...env }, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 },
         (err, stdout, stderr) => {
           clearTimeout(timer);
           if (!err) return resolve({ code: 0, stdout, stderr });
@@ -273,9 +277,9 @@ async function readMainWorktree(git: (dir: string, args: string[]) => Promise<{ 
 
 async function readGitFacts(base: { dirName: string; name: string; path: string | null }, cwd: string, run: GitRunner, memo: GitMemo): Promise<RepoGitStats> {
   // Tags a rejection with the args it came from, so a timeout message can name the subcommand.
-  const git = async (dir: string, args: string[]) => {
+  const git = async (dir: string, args: string[], env?: Record<string, string>) => {
     try {
-      return await run(dir, args);
+      return await run(dir, args, env);
     } catch (err) {
       if (err && typeof err === 'object') Object.assign(err, { args });
       throw err;
@@ -352,7 +356,7 @@ async function readGitFacts(base: { dirName: string; name: string; path: string 
       }
       const full = `refs/heads/${ref.name}`;
       const entry = await counts(full, ref.sha, baseRef);
-      if (entry.merged === undefined) entry.merged = entry.ahead === 0 || (await patchEquivalent(expect0, toplevel, baseRef.ref, full));
+      if (entry.merged === undefined) entry.merged = entry.ahead === 0 || (await patchEquivalent(git, expect0, toplevel, baseRef.ref, full));
       if (entry.merged) mergedCount++;
       else unmerged.push({ ref, counts: entry });
     }
@@ -419,23 +423,63 @@ async function resolveRef(run: GitRunner, cwd: string, ref: string): Promise<{ r
   return r.code === 0 && r.stdout.trim() ? { ref, sha: r.stdout.trim() } : null;
 }
 
+/** The prefix of the scratch dir under `os.tmpdir()` each containment gate makes and removes. Exported for the test that checks it is gone. */
+export const GATE_PREFIX = 'cad-git-gate-';
+
+type GitCall = (dir: string, args: string[], env?: Record<string, string>) => Promise<{ code: number; stdout: string; stderr: string }>;
+
 /**
- * git-sync's M2 proof (`patchEquivalence`), re-implemented: every commit on `ref` past `base` has a patch-equivalent commit in `base`. Cherry skips merge
- * commits, so any merge in the range refuses the proof, since a merge can carry real work cherry never sees. An empty cherry list never proves anything.
- * Cherry runs first: an unmerged branch almost always fails it, and that saves the merges walk.
+ * git-sync's M2 proof (`mergeProof`: `patchEquivalence` then `netDiffContained`), re-implemented: every commit on `ref` past `base` has a
+ * patch-equivalent commit in `base`, AND the branch's net change since its merge-base is already contained in `base`. Cherry skips merge commits, so any
+ * merge in the range refuses the proof, since a merge can carry real work cherry never sees. An empty cherry list never proves anything. Cherry runs
+ * first: an unmerged branch almost always fails it, and that saves the merges walk and the gate.
  *
- * A timeout in either call means "not proven", so the branch is shown rather than the repo failed: cherry's cost grows with how far the branch is behind,
+ * A timeout anywhere means "not proven", so the branch is shown rather than the repo failed: cherry's cost grows with how far the branch is behind,
  * and that verdict is memoised like any other, so a stale branch far behind the trunk costs one timeout per sha move, not one per poll. Any other error
  * still propagates.
  */
-async function patchEquivalent(expect0: (dir: string, args: string[]) => Promise<string>, cwd: string, base: string, ref: string): Promise<boolean> {
+async function patchEquivalent(git: GitCall, expect0: (dir: string, args: string[]) => Promise<string>, cwd: string, base: string, ref: string): Promise<boolean> {
   try {
     const lines = (await expect0(cwd, ['cherry', base, ref])).split('\n').filter(Boolean);
     if (lines.length === 0 || lines.some(l => !l.startsWith('-'))) return false;
-    return (await expect0(cwd, ['rev-list', '--merges', `${base}..${ref}`])).trim() === '';
+    if ((await expect0(cwd, ['rev-list', '--merges', `${base}..${ref}`])).trim() !== '') return false;
+    return await netDiffContained(git, cwd, base, ref);
   } catch (err) {
     if ((err as { code?: unknown }).code === 'ETIMEDOUT') return false;
     throw err;
+  }
+}
+
+/**
+ * git-sync's containment gate (`netDiffContained`, R11a), re-implemented: patch ids ignore whitespace (and, before git 2.39, file modes), so cherry alone
+ * would call a whitespace-only behavioural edit merged when the trunk picked it with different whitespace. The gate reverse-applies the branch's net patch
+ * against `base`'s tree in a scratch index; it applies cleanly only when every hunk is already in `base`, byte for byte. Any non-zero exit means "not
+ * proven". The repo is never written: the index is a scratch file under `os.tmpdir()`, and the gate refuses outright when the runner does not hand git
+ * that index, since a `read-tree` without it would overwrite the repo's own.
+ */
+async function netDiffContained(git: GitCall, cwd: string, base: string, ref: string): Promise<boolean> {
+  const mb = await git(cwd, ['merge-base', base, ref]);
+  if (mb.code !== 0) return false;
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), GATE_PREFIX));
+  try {
+    const patch = path.join(scratch, 'net.patch');
+    const diff = await git(cwd, [
+      'diff-tree', '-r', '-p', '--binary', '--full-index', '-U3', '--no-renames', '--no-ext-diff', '--no-textconv', '--no-color',
+      '--ignore-submodules=none', '--submodule=short', '--src-prefix=a/', '--dst-prefix=b/', `--output=${patch}`, mb.stdout.trim(), ref,
+    ]);
+    if (diff.code !== 0) return false;
+    // The branch nets to no change at all (an add-then-revert pair, both picked): nothing to contain, and older git's apply rejects an empty patch.
+    if (fs.statSync(patch).size === 0) return true;
+
+    const index = path.join(scratch, 'index');
+    const env = { GIT_INDEX_FILE: index };
+    const where = await git(cwd, ['rev-parse', '--git-path', 'index'], env);
+    if (where.code !== 0 || path.resolve(cwd, where.stdout.trim()) !== index) return false;
+    if ((await git(cwd, ['read-tree', base], env)).code !== 0) return false;
+    const check = await git(cwd, ['-c', 'apply.ignoreWhitespace=no', 'apply', '--cached', '--check', '-R', '-p1', '--whitespace=nowarn', patch], env);
+    return check.code === 0 && !/ has type \d+, expected \d+/.test(check.stderr);
+  } finally {
+    fs.rmSync(scratch, { recursive: true, force: true });
   }
 }
 

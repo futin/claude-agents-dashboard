@@ -3,11 +3,14 @@
  * React and no DOM.
  */
 import assert from 'node:assert';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import type { FetchError, GitBranch, RepoGitStats, Session } from '../../shared/types.js';
 import {
-  GIT_LEVELS, GIT_LEVEL_DOT, GIT_LEVEL_RANK, GIT_LEVEL_STATUS, STALE_BEHIND, STALE_IDLE_MS,
-  agentOn, assessGitRepo, gitKeyRoles, gitLevelOf, gitPlural, gitProblems, gitSentence, gitSyncVerbs, isStaleBranch, rankGitRepos,
+  GIT_LEVELS, GIT_LEVEL_DOT, GIT_LEVEL_RANK, GIT_LEVEL_STATUS, STALE_BEHIND, STALE_IDLE_MS, STALE_RULE_TEXT,
+  agentOn, assessGitRepo, gitBranchColumn, gitKeyRoles, gitLevelOf, gitPlural, gitProblems, gitSentence, gitSyncVerbs, isStaleBranch, rankGitRepos,
   type GitAssessed, type GitLevel, type GitProblem,
 } from '../../client/src/lib/gitLevels.js';
 
@@ -199,6 +202,27 @@ export function run(): number {
     assert.strictEqual(isStaleBranch(branch('b', { behind: 19 }), NOW), false);
     assert.strictEqual(isStaleBranch(branch('b', { behind: null, lastCommitMs: NOW - 7 * DAY }), NOW), true);
     assert.strictEqual(isStaleBranch(branch('b', { behind: null, lastCommitMs: NOW - 7 * DAY + 1 }), NOW), false);
+  })) p++; else f++;
+
+  if (test('STALE_RULE_TEXT is the rule built from STALE_BEHIND, and neither component spells the literal any more', () => {
+    assert.strictEqual(STALE_RULE_TEXT, '≥ 20 behind or idle a week');
+    const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+    for (const file of ['GitInspector.tsx', 'GitBranches.tsx']) {
+      const src = fs.readFileSync(path.join(root, 'client/src/components/management', file), 'utf8');
+      assert.ok(!src.includes('≥ 20'), `${file} still hard-codes the stale threshold`);
+    }
+  })) p++; else f++;
+
+  // ── branch column ──────────────────────────────────────────────────────────
+  if (test('gitBranchColumn: agent first, then stale, then no trunk (behind null), ready (0), drift', () => {
+    const r = okRepo('a', { branches: [branch('feat')] });
+    const col = (over: Partial<GitBranch>, ss: Session[] = []) => gitBranchColumn(r, branch('feat', over), ss, NOW);
+    assert.strictEqual(col({ behind: null, lastCommitMs: NOW - DAY }), 'notrunk');
+    assert.strictEqual(col({ behind: null, lastCommitMs: NOW - 7 * DAY }), 'stale');
+    assert.strictEqual(col({ behind: 0 }), 'ready');
+    assert.strictEqual(col({ behind: 3, lastCommitMs: NOW - DAY }), 'drift');
+    assert.strictEqual(col({ behind: 20 }), 'stale');
+    assert.strictEqual(col({ behind: null }, [sess({ projectPath: '/p/a' })]), 'agent');
   })) p++; else f++;
 
   // ── session join ───────────────────────────────────────────────────────────

@@ -6,10 +6,12 @@
 import assert from 'node:assert';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 import {
   GIT_ENV,
+  GATE_PREFIX,
   GitTimeoutError,
   defaultGitRunner,
   makeGitRunner,
@@ -39,10 +41,10 @@ interface Spy {
 function spy(inner: GitRunner = defaultGitRunner): Spy {
   const s: Spy = { calls: [], maxInFlight: 0, run: async () => ({ code: 0, stdout: '', stderr: '' }) };
   let inFlight = 0;
-  s.run = async (cwd, args) => {
+  s.run = async (cwd, args, env) => {
     s.calls.push(args);
     s.maxInFlight = Math.max(s.maxInFlight, ++inFlight);
-    try { return await inner(cwd, args); } finally { inFlight--; }
+    try { return await inner(cwd, args, env); } finally { inFlight--; }
   };
   return s;
 }
@@ -90,9 +92,9 @@ function slowAndPicked(fx: GitFixture): string {
 }
 
 /** The real runner, except `git cherry` against `refs/heads/slow` outlives its timeout. */
-const slowCherry: GitRunner = async (cwd, args) => {
+const slowCherry: GitRunner = async (cwd, args, env) => {
   if (args[0] === 'cherry' && args.includes('refs/heads/slow')) throw new GitTimeoutError(5000);
-  return defaultGitRunner(cwd, args);
+  return defaultGitRunner(cwd, args, env);
 };
 
 export async function run(): Promise<number> {
@@ -491,6 +493,85 @@ export async function run(): Promise<number> {
     });
   }));
 
+  check(await test('cherry-picked commit also passes the containment gate: an apply --check runs against a scratch index', async () => {
+    await withGitFixture(async fx => {
+      const work = cleanClone(fx);
+      fx.git(work, ['checkout', '-q', '-b', 'feat']);
+      fx.commit(work, 'pick me');
+      fx.git(work, ['checkout', '-q', 'main']);
+      fx.commit(work, 'main moves');
+      fx.git(work, ['cherry-pick', 'feat']);
+      fx.git(work, ['push', '-q', 'origin', 'main']);
+      const indexBefore = fs.readFileSync(path.join(work, '.git', 'index'));
+      const seen: (string | undefined)[] = [];
+      const run: GitRunner = async (cwd, args, env) => {
+        if (args.includes('apply')) seen.push(env?.GIT_INDEX_FILE);
+        return defaultGitRunner(cwd, args, env);
+      };
+      const r = ok(await read(work, run));
+      assert.strictEqual(r.mergedCount, 1);
+      assert.strictEqual(seen.length, 1, 'the gate should run one apply --check');
+      const index = seen[0];
+      assert.ok(index !== undefined && index.startsWith(path.join(os.tmpdir(), GATE_PREFIX)), `apply should read a scratch index, got ${index}`);
+      assert.ok(!fs.existsSync(path.dirname(index)), 'the scratch dir should be gone after the read');
+      assert.ok(fs.readFileSync(path.join(work, '.git', 'index')).equals(indexBefore), 'the repo index must be untouched');
+    });
+  }));
+
+  for (const cfg of [null, '[apply]\n\tignoreWhitespace = change\n']) {
+    check(await test(`whitespace-only behavioural edit picked onto main with other whitespace → shown, not merged${cfg ? ' (apply.ignoreWhitespace=change globally)' : ''}`, async () => {
+      await withGitFixture(async fx => {
+        const work = cleanClone(fx);
+        const py = (indent: string) => ({ 'f.py': `def f(x):\n    if x:\n        a()\n${indent}b()\n` });
+        fx.commit(work, 'f four', py('    '));
+        fx.git(work, ['push', '-q', 'origin', 'main']);
+        fx.git(work, ['checkout', '-q', '-b', 'feat']);
+        fx.commit(work, 'f eight', py('        '));
+        fx.git(work, ['checkout', '-q', 'main']);
+        fx.commit(work, 'f tab', py('\t'));
+        fx.git(work, ['push', '-q', 'origin', 'main']);
+        assert.ok(fx.git(work, ['cherry', 'origin/main', 'feat']).startsWith('-'), 'fixture: cherry should call feat patch-equivalent');
+        let run: GitRunner = defaultGitRunner;
+        if (cfg) {
+          const global = fx.p('global.gitconfig');
+          fs.writeFileSync(global, cfg);
+          run = (cwd, args, env) => defaultGitRunner(cwd, args, { ...env, GIT_CONFIG_GLOBAL: global });
+        }
+        const r = ok(await read(work, run));
+        assert.deepStrictEqual(
+          { branches: r.branches.map(b => b.name), unmergedTotal: r.unmergedTotal, mergedCount: r.mergedCount },
+          { branches: ['feat'], unmergedTotal: 1, mergedCount: 0 },
+        );
+      });
+    }));
+  }
+
+  check(await test('the gate\'s apply times out → cherry-picked branch shown, repo ok', async () => {
+    await withGitFixture(async fx => {
+      const work = slowAndPicked(fx);
+      const run: GitRunner = async (cwd, args, env) => {
+        if (args.includes('apply')) throw new GitTimeoutError(5000);
+        return defaultGitRunner(cwd, args, env);
+      };
+      const r = ok(await read(work, run));
+      assert.deepStrictEqual(r.branches.map(b => b.name).sort(), ['picked', 'slow']);
+      assert.strictEqual(r.mergedCount, 0);
+    });
+  }));
+
+  check(await test('a runner that drops the per-call env → the gate refuses (branch shown) and the repo index is untouched', async () => {
+    await withGitFixture(async fx => {
+      const work = slowAndPicked(fx);
+      const indexBefore = fs.readFileSync(path.join(work, '.git', 'index'));
+      const calls: string[][] = [];
+      const envBlind: GitRunner = async (cwd, args) => { calls.push(args); return defaultGitRunner(cwd, args); };
+      const r = ok(await read(work, envBlind));
+      assert.strictEqual(r.mergedCount, 0);
+      assert.ok(!calls.some(a => a.includes('read-tree') || a.includes('apply')), 'no read-tree or apply without the scratch index');
+      assert.ok(fs.readFileSync(path.join(work, '.git', 'index')).equals(indexBefore), 'the repo index must be untouched');
+    });
+  }));
+
   check(await test('2 commits squash-merged as 1 → shown as unmerged, ahead 2 (the accepted error)', async () => {
     await withGitFixture(async fx => {
       const work = cleanClone(fx);
@@ -615,7 +696,7 @@ export async function run(): Promise<number> {
       const wt = fx.p('wt-side');
       fx.git(work, ['worktree', 'add', '-q', '-b', 'side', wt]);
       fx.commit(wt, 'on side');
-      const s = spy(async (cwd, args) => (args[0] === 'worktree' ? { code: 129, stdout: '', stderr: 'error: unknown switch' } : defaultGitRunner(cwd, args)));
+      const s = spy(async (cwd, args, env) => (args[0] === 'worktree' ? { code: 129, stdout: '', stderr: 'error: unknown switch' } : defaultGitRunner(cwd, args, env)));
       const branches = ok(await read(work, s.run)).branches;
       assert.ok(s.calls.some(a => a[0] === 'worktree'), 'the worktree list call was made');
       assert.strictEqual(branches.find(b => b.name === 'feat')?.worktreePath, null);
@@ -770,9 +851,9 @@ export async function run(): Promise<number> {
         fx.commit(work, `${b} work`);
       }
       fx.git(work, ['checkout', '-q', 'main']);
-      const countsOfC: GitRunner = async (cwd, args) => {
+      const countsOfC: GitRunner = async (cwd, args, env) => {
         if (args[0] === 'rev-list' && args[1] === '--left-right' && args[args.length - 1].endsWith('...refs/heads/c')) throw new GitTimeoutError(5000);
-        return defaultGitRunner(cwd, args);
+        return defaultGitRunner(cwd, args, env);
       };
       const stale = `${work}\0${'0'.repeat(40)}\0${'1'.repeat(40)}`;
       const memo: GitMemo = new Map([[stale, { ahead: 0, behind: 0 }]]);
@@ -792,9 +873,9 @@ export async function run(): Promise<number> {
   check(await test('cherry fails with a non-timeout error → repo error, not swallowed', async () => {
     await withGitFixture(async fx => {
       const work = slowAndPicked(fx);
-      const exploding: GitRunner = async (cwd, args) => {
+      const exploding: GitRunner = async (cwd, args, env) => {
         if (args[0] === 'cherry') throw new Error('cherry exploded');
-        return defaultGitRunner(cwd, args);
+        return defaultGitRunner(cwd, args, env);
       };
       const r = await read(work, exploding);
       assert.deepStrictEqual(r.state === 'error' ? r.message : r.state, 'cherry exploded');
@@ -856,9 +937,9 @@ export async function run(): Promise<number> {
     await withGitFixture(async fx => {
       const work = cleanClone(fx);
       let first = true;
-      const vanishing: GitRunner = async (cwd, args) => {
+      const vanishing: GitRunner = async (cwd, args, env) => {
         if (first) { first = false; fs.rmSync(work, { recursive: true, force: true }); }
-        return defaultGitRunner(cwd, args);
+        return defaultGitRunner(cwd, args, env);
       };
       const r = await read(work, vanishing);
       assert.deepStrictEqual(r, { dirName: '-dir-repo', name: 'repo', path: work, state: 'missing' });

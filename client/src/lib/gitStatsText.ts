@@ -177,7 +177,7 @@ export function gitNotShownText(unmergedTotal: number): string {
 }
 
 export function gitMergedText(mergedCount: number): string {
-  return `${mergedCount} merged branches hidden`;
+  return `${mergedCount} merged ${mergedCount === 1 ? 'branch' : 'branches'} hidden`;
 }
 
 /** The one sentence that replaces a non-`ok` repo's body, so broken numbers are never drawn. */

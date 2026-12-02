@@ -1,18 +1,18 @@
 import { formatAgo } from '../../lib/format';
-import { agentOn, assessGitRepo, isStaleBranch } from '../../lib/gitLevels';
+import { STALE_RULE_TEXT, agentOn, assessGitRepo, gitBranchColumn, type GitBranchCol } from '../../lib/gitLevels';
 import { gitCompareUrl } from '../../lib/gitLinks';
 import { fetchTroubleWord, gitShownFetchError } from '../../lib/gitStatsText';
 import type { OkRepo } from '../../lib/gitSync';
 import { GitAgentChip, GitBranchDv, GitSyncButton, GitWorktreeBadge } from './GitParts';
 import type { GitLayoutProps } from './gitLayoutProps';
 
-type Col = 'agent' | 'ready' | 'drift' | 'stale';
-
-const COLS: { key: Col; label: string; hint: string }[] = [
+const COLS: { key: GitBranchCol; label: string; hint: string }[] = [
   { key: 'agent', label: 'Agent on it', hint: 'a live session has it checked out' },
   { key: 'ready', label: 'Ready', hint: '0 behind trunk, nothing to rebase' },
   { key: 'drift', label: 'Drifting', hint: 'behind trunk, still recent' },
-  { key: 'stale', label: 'Stale', hint: '≥ 20 behind or idle a week' },
+  { key: 'stale', label: 'Stale', hint: STALE_RULE_TEXT },
+  // Shown only when it holds a branch, so a layout with every repo on a trunk keeps its four columns.
+  { key: 'notrunk', label: 'No trunk', hint: 'repo has no trunk, behind unknown' },
 ];
 
 /**
@@ -21,12 +21,12 @@ const COLS: { key: Col; label: string; hint: string }[] = [
  */
 export default function GitBranches({ repos, sessions, nowMs, sync, quick, setLayout }: GitLayoutProps) {
   const assessed = repos.map(r => assessGitRepo(r, sessions, nowMs));
-  const items: { col: Col; repo: OkRepo; b: OkRepo['branches'][number]; a: (typeof assessed)[number] }[] = [];
+  const items: { col: GitBranchCol; repo: OkRepo; b: OkRepo['branches'][number]; a: (typeof assessed)[number] }[] = [];
   for (const a of assessed) {
     if (a.repo.state !== 'ok') continue;
     const repo = a.repo;
     for (const b of repo.branches) {
-      const col: Col = agentOn(repo, b.name, sessions) ? 'agent' : isStaleBranch(b, nowMs) ? 'stale' : b.behind === 0 ? 'ready' : 'drift';
+      const col = gitBranchColumn(repo, b, sessions, nowMs);
       items.push({ col, repo, b, a });
     }
   }
@@ -37,6 +37,7 @@ export default function GitBranches({ repos, sessions, nowMs, sync, quick, setLa
       <div className="git-bb-cols">
         {COLS.map(c => {
           const mine = items.filter(i => i.col === c.key);
+          if (c.key === 'notrunk' && mine.length === 0) return null;
           return (
             <div key={c.key} className="git-bb-col">
               <div className="git-bb-ch"><b>{c.label}</b> <span className="git-age">{mine.length}</span><span className="git-bb-hint">{c.hint}</span></div>

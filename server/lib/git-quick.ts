@@ -45,10 +45,12 @@ export async function runQuickOp(pin: { name: string; toplevel: string }, op: Gi
     ({ op, repo: pin.name, parts, refusal, detail, timedOut });
 
   const gitRun = (cwd: string, args: string[]) => run(cwd, args, LOCAL_ENV);
-  const id = await repoIdentity(pin.toplevel, gitRun);
-  if (!id.ok) return answer('not-ok');
+  // The runner rejects when git cannot spawn, a deleted pin folder (ENOENT on its cwd) included; before the lock nothing is attempted yet, so that is a
+  // refusal like any other.
+  const id = await repoIdentity(pin.toplevel, gitRun).catch(() => null);
+  if (!id?.ok) return answer('not-ok');
   const { toplevel, commonDir } = id;
-  const origin = await hasOrigin(pin.toplevel, gitRun);
+  const origin = await hasOrigin(pin.toplevel, gitRun).catch(() => null);
   if (origin === null) return answer('not-ok');
   if (!origin) return answer('no-origin');
 
