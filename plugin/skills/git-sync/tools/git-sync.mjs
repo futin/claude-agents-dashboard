@@ -857,13 +857,27 @@ export function ghStatus(repo) {
   return status
 }
 
-// §5 M4: is `branch` (whose current tip is `tip`) covered by a GitHub PR? An `open` PR protects the branch from every deletion bucket
-// regardless of what M1-M3 find (§5's bucket table); `merged-at-tip` is one more way into the merged bucket for the case none of those catch —
-// a squash GitHub performed server-side whose rebuilt commit doesn't patch-match the original, because GitHub's own squash message or diff
-// order differs from git's. A MERGED PR whose head has since moved is proof only as `merged-below-tip` (R39): its head is an ancestor of the tip
-// and every commit added after it is already on `origin/<trunk>` (`aboveMergedHead`); a tip that diverged from the head is not proof. The PR must
-// have merged into the trunk (R15): a stacked PR merged into `feat/base` put the work in that branch, not in the trunk, and M4 is only ever
-// consulted when M1-M3 already found the tip missing from the trunk — exactly that case.
+// R43, M5: is `tip` one of the commits inside merged PR `pr`, below its final head? The number of commits in `tip..head` when it is, `null` when
+// not. This is the branch whose PR got more commits after the local branch last moved — pushed from the other machine, or added on GitHub — and then
+// merged by squash or rebase, so no commit of the tip's is on the trunk and the head is not below the tip (R39 needs that). The head comes from `gh`'s
+// JSON, so it reaches git only as a full sha, and the PR number only as a positive integer inside the refspec. When the head object is not in this
+// repo yet, one `git fetch` of `refs/pull/<n>/head` brings it in, writing no ref and no FETCH_HEAD (a shared file another run may be reading); a fetch
+// that fails, or that brings in some other commit, leaves the head missing, which proves nothing.
+function belowPrHead(ctx, pr, tip) {
+  const head = pr.headRefOid
+  if (head === tip || !Number.isSafeInteger(pr.number) || pr.number <= 0) return null
+  const hasHead = () => git(ctx.root, ['cat-file', '-e', `${head}^{commit}`], { env: ctx.env }).status === 0
+  if (!hasHead()) {
+    git(ctx.root, [...SAFE_MUTATE_CONFIG, 'fetch', '--no-tags', '--no-write-fetch-head', 'origin', `refs/pull/${pr.number}/head`], { env: ctx.env })
+    if (!hasHead()) return null
+  }
+  if (git(ctx.root, ['merge-base', '--is-ancestor', tip, head], { env: ctx.env }).status !== 0) return null
+  return Number(gitOk(ctx.root, ['rev-list', '--count', `${tip}..${head}`], { env: ctx.env }))
+}
+
+// §5 M4/M5: the GitHub PRs for `branch`, asked once per branch. An `open` PR protects the branch from every deletion bucket regardless of what M1-M3
+// find (§5's bucket table), so `{ state: 'open' }` ends it there; otherwise `merged` holds the PRs merged into the trunk (R15: a stacked PR merged
+// into `feat/base` put the work in that branch, not in the trunk), which `prVerdict` judges against each tip on its own (R43).
 //
 // A root whose `gh` is `absent` is not asked again: ENOENT is deterministic, so it costs one spawn attempt per survey rather than one per branch.
 // Any other failure is this branch's alone (R17): an `unavailable` answer poisoning the cache would silently drop every later branch's open-PR
@@ -871,39 +885,61 @@ export function ghStatus(repo) {
 //
 // GitHub only: a GitLab or self-hosted remote has no such lookup, so `remoteKind` is checked before ever touching a child process, not after a
 // failed one — the brief's "otherwise none without spawning".
-export function prLookup(repo, branch, tip) {
-  if (repo.remoteKind !== 'github') return { state: 'none', number: null }
-  if (ghStatusCache.get(repo.root) === 'absent') return { state: 'unavailable', number: null }
+function prList(repo, branch) {
+  const none = { state: 'none', number: null, merged: [] }
+  if (repo.remoteKind !== 'github') return none
+  if (ghStatusCache.get(repo.root) === 'absent') return { ...none, state: 'unavailable' }
 
   const { status, prs } = runGhPrList(repo, ['--head', branch])
   if (status !== 'unavailable' || !ghStatusCache.has(repo.root)) ghStatusCache.set(repo.root, status)
-  if (status !== 'ok') return { state: 'unavailable', number: null }
+  if (status !== 'ok') return { ...none, state: 'unavailable' }
 
   const open = prs.find((pr) => pr.state === 'OPEN')
-  if (open) return { state: 'open', number: open.number }
-  const merged = prs.filter((pr) => pr.state === 'MERGED' && pr.baseRefName === repo.trunk)
-  const mergedAtTip = merged.find((pr) => pr.headRefOid === tip)
-  if (mergedAtTip) return { state: 'merged-at-tip', number: mergedAtTip.number }
-  // R39: a head below the tip, with every later commit already on the published trunk. The head comes from `gh`'s JSON, so it reaches git only
-  // as a full sha; a missing `origin/<trunk>` or object (R12) proves nothing.
+  if (open) return { ...none, state: 'open', number: open.number }
+  const merged = prs.filter((pr) => pr.state === 'MERGED' && pr.baseRefName === repo.trunk && typeof pr.headRefOid === 'string' && FULL_SHA.test(pr.headRefOid))
+  return { ...none, merged }
+}
+
+// §5 M4/M5: does one of `list`'s merged PRs prove `tip`? `merged-at-tip` (M4) is one more way into the merged bucket for the case M1-M3 miss — a
+// squash GitHub performed server-side whose rebuilt commit doesn't patch-match the original, because GitHub's own squash message or diff order
+// differs from git's. `merged-below-tip` (M4, R39): the head is an ancestor of the tip and every commit added after it is already on
+// `origin/<trunk>` (`aboveMergedHead`). `merged-above-tip` (M5, R43): the tip is an ancestor of the head, the PR having grown after the branch last
+// moved here (`belowPrHead`). A tip that diverged from every head is not proof. An open, failed or absent lookup answers as itself, for every tip.
+function prVerdict(repo, list, tip) {
+  if (list.state !== 'none') return { state: list.state, number: list.number }
+  const atTip = list.merged.find((pr) => pr.headRefOid === tip)
+  if (atTip) return { state: 'merged-at-tip', number: atTip.number }
+  const guarded = (fn) => {
+    try {
+      return fn()
+    } catch (err) {
+      if (!(err instanceof GitError)) throw err
+      return null
+    }
+  }
+  // R39: a head below the tip, with every later commit already on the published trunk; a missing `origin/<trunk>` or object (R12) proves nothing.
   const ref = `refs/remotes/origin/${repo.trunk}`
   if (refExists(repo, ref)) {
-    for (const pr of merged) {
-      if (typeof pr.headRefOid !== 'string' || !FULL_SHA.test(pr.headRefOid)) continue
-      let extra = null
-      try {
-        extra = aboveMergedHead(repo, pr.headRefOid, tip, ref)
-      } catch (err) {
-        if (!(err instanceof GitError)) throw err
-      }
+    for (const pr of list.merged) {
+      const extra = guarded(() => aboveMergedHead(repo, pr.headRefOid, tip, ref))
       if (extra !== null) return { state: 'merged-below-tip', number: pr.number, extra }
     }
+  }
+  for (const pr of list.merged) {
+    const behind = guarded(() => belowPrHead(repo, pr, tip))
+    if (behind !== null) return { state: 'merged-above-tip', number: pr.number, behind }
   }
   return { state: 'none', number: null }
 }
 
-// Both answers `prLookup` gives for a merged PR that proves the tip (M4): its head is the tip, or below it with the rest already on the trunk (R39).
-const prMerged = (state) => state === 'merged-at-tip' || state === 'merged-below-tip'
+// §5 M4/M5: is `branch` (whose current tip is `tip`) covered by a GitHub PR? `prList` and `prVerdict` in one, for a caller with one tip to judge.
+export function prLookup(repo, branch, tip) {
+  return prVerdict(repo, prList(repo, branch), tip)
+}
+
+// The proof each `prVerdict` answer gives a tip, when it gives one: M4 for a PR head at or below the tip (R39), M5 for a head above it (R43).
+const PR_PROOF = { 'merged-at-tip': 'M4', 'merged-below-tip': 'M4', 'merged-above-tip': 'M5' }
+const PR_PROOFS = new Set(Object.values(PR_PROOF))
 
 // Is the trunk reachable only through a pull request? One `gh api` read of the branch's active rules — the endpoint merges every ruleset that applies,
 // so a `pull_request` rule anywhere shows up in the one array. A non-GitHub remote or a downgraded repo answers without spawning anything and is never
@@ -1065,8 +1101,11 @@ export function listStashes(repo) {
 }
 
 const PROOF_LABELS = { M1: 'merge or fast-forward', M2: 'rebase or cherry-pick', M3: 'squash' }
-const m4Label = (pr, trunk) =>
-  pr.state === 'merged-below-tip' ? `PR #${pr.number} + ${plural(pr.extra, 'later commit')} already on ${trunk}` : `PR #${pr.number}`
+function prLabel(pr, trunk) {
+  if (pr.state === 'merged-below-tip') return `PR #${pr.number} + ${plural(pr.extra, 'later commit')} already on ${trunk}`
+  if (pr.state === 'merged-above-tip') return `PR #${pr.number}, whose head is ${plural(pr.behind, 'commit')} past this tip`
+  return `PR #${pr.number}`
+}
 // The superseded reason doubles as the decision-round option's description (`branchOption`), so it says why deleting is safe.
 function supersededReason(files, trunk) {
   if (files === 0) return `superseded: no changed files since it left ${trunk}`
@@ -1097,8 +1136,8 @@ function refsUnder(repo, prefix) {
 // (R12), and no proof is the safe answer, never a crash.
 //
 // Merged means every present tip is proven (Review Focus 1): this box can have merged `feat` while the other one pushed more onto `origin/feat`, and
-// deleting both would lose that work. M4 (GitHub's merged-PR head equal to a tip) only fills in when M1–M3 left something unproven, and only for a
-// single unproven tip, since one PR head can't equal two different ones. The same `prLookup` answers the open-PR check, so it runs for every record.
+// deleting both would lose that work. M4 and M5 (a merged PR whose head is at, below or above a tip) only fill in for the tips M1–M3 left unproven,
+// each judged on its own (R43). The same `prList` answers the open-PR check, so it runs for every record.
 // When that lookup failed on a GitHub remote (R17), nothing is proven at all: an open PR can't be ruled out, and §5 never offers an open-PR branch
 // for deletion, so the record takes its unproven bucket with `PR status unknown (gh failed)` appended to the reason. `gh` being absent is the
 // exception — that is the machine's standing situation, not a failed check, so M1–M3 stand and the survey's `gh: 'absent'` carries the caveat.
@@ -1180,18 +1219,21 @@ export function branchRecords(repo, worktrees = listWorktrees(repo), trunkPrOnly
     const tips = [local?.sha, remote?.sha].filter(Boolean)
     const unproven = [...new Set(tips.filter((sha) => proofOf(sha) === null))]
 
-    const pr = prLookup(repo, name, unproven.length === 1 ? unproven[0] : tips[0])
-    // The record's proof is the local tip's (the remote's when there is no local); M4 stands in for whichever single tip only the PR proves.
-    const m4 = unproven.length === 1 && prMerged(pr.state)
+    const pr = prList(repo, name)
+    // R43: the PR lookup judges each tip M1–M3 left unproven on its own — a local tip behind the PR's head (M5) while the remote tip is that head (M4)
+    // is the common shape — and the record is merged only when every one of them is proven. The record's proof is the local tip's (the remote's when
+    // there is no local).
+    const verdicts = new Map(unproven.map((sha) => [sha, prVerdict(repo, pr, sha)]))
+    const prProof = (sha) => PR_PROOF[verdicts.get(sha)?.state] ?? null
     const prUnknown = pr.state === 'unavailable' && ghStatus(repo) !== 'absent'
-    const proof = !prUnknown && (unproven.length === 0 || m4) ? (proofOf(tips[0]) ?? 'M4') : null
-    let reason = proof ? `merged: ${proof === 'M4' ? m4Label(pr, repo.trunk) : PROOF_LABELS[proof]} (${proof})` : null
+    const proof = !prUnknown && unproven.every(prProof) ? (proofOf(tips[0]) ?? prProof(tips[0])) : null
+    let reason = proof ? `merged: ${PROOF_LABELS[proof] ?? prLabel(verdicts.get(tips[0]), repo.trunk)} (${proof})` : null
     // #598: each tip also carries its own proof, so a deletion names the proof of the tip it deletes — `proof` above is the local tip's, and a
-    // remote tip only M4 proves would otherwise reach apply labelled M1 and never get its PR re-check. Null on both tips of an unmerged record.
-    const tipProof = (sha) => (proof ? (proofOf(sha) ?? (m4 && sha === unproven[0] ? 'M4' : null)) : null)
+    // remote tip only a PR proves would otherwise reach apply labelled M1 and never get its PR re-check. Null on both tips of an unmerged record.
+    const tipProof = (sha) => (proof ? (proofOf(sha) ?? prProof(sha)) : null)
     if (local) local.proof = tipProof(local.sha)
     if (remote) remote.proof = tipProof(remote.sha)
-    // R38: superseded only where nothing proved merged and the PR lookup answered; every tip M1–M4 left unproven must hold, and the first of them
+    // R38: superseded only where nothing proved merged and the PR lookup answered; every tip M1–M5 left unproven must hold, and the first of them
     // (the local one when both are) names the file count.
     const sup = !prUnknown && !proof && unproven.length > 0 ? unproven.map(supersededOf) : null
     const superseded = sup && sup.every(Boolean) ? sup[0] : null
@@ -1986,8 +2028,8 @@ function localTipNow(r, name) {
 // survey proved against the local trunk because phase 6 normally publishes it — but when that push was refused (red checks, a rejection) the work
 // would otherwise live only on a trunk the other machine cannot see. A successful phase-6 push has already moved `origin/<trunk>` (git updates the
 // tracking ref on push), so the normal flow still deletes what it merged this run. A missing ref or object makes `mergeProof` throw (R12), which
-// proves nothing. The PR lookup stands in only where the survey's own proof was M4, and only a merged-at-tip answer counts (an open PR, `none`
-// or a failed `gh` all keep the branch).
+// proves nothing. The PR lookup stands in only where the survey's own proof was M4 or M5, and only an answer that proves the tip counts, M4's or
+// M5's (an open PR, `none` or a failed `gh` all keep the branch).
 function mergedOnOrigin(r, action, sha) {
   const ref = `refs/remotes/origin/${r.trunk}`
   if (!refExists(r, ref)) return false
@@ -1997,7 +2039,7 @@ function mergedOnOrigin(r, action, sha) {
     if (!(err instanceof GitError)) throw err
     return false
   }
-  return action.proof === 'M4' && prMerged(prLookup(r, action.target, sha).state)
+  return PR_PROOFS.has(action.proof) && PR_PROOF[prLookup(r, action.target, sha).state] !== undefined
 }
 
 // R38: a `superseded` deletion re-proves the tip it is about to delete the same way — merged on `origin/<trunk>` by M1–M3, or every changed file
