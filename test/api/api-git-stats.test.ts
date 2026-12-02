@@ -131,7 +131,7 @@ export async function run(): Promise<number> {
       const b = plantProject(h, 'b', repoWithBranch(fx, 'repo-b'));
       setPinned(a, true);
       setPinned(b, true);
-      overrideGitRunner((cwd, args) => cwd === aDir ? Promise.reject(new GitTimeoutError(5000)) : defaultGitRunner(cwd, args));
+      overrideGitRunner((cwd, args, env) => cwd === aDir ? Promise.reject(new GitTimeoutError(5000)) : defaultGitRunner(cwd, args, env));
 
       const body = await get(h);
       const [ra, rb] = body.repos;
@@ -164,10 +164,10 @@ export async function run(): Promise<number> {
       setPinned(b, true);
       // A pause on every call keeps the first read in flight for far longer than the second request needs to arrive.
       const calls: string[][] = [];
-      const slow: GitRunner = async (cwd, args) => {
+      const slow: GitRunner = async (cwd, args, env) => {
         calls.push(args);
         await new Promise(r => setTimeout(r, 40));
-        return defaultGitRunner(cwd, args);
+        return defaultGitRunner(cwd, args, env);
       };
       overrideGitRunner(slow);
 
@@ -186,7 +186,7 @@ export async function run(): Promise<number> {
       const dir = repoWithBranch(fx, 'repo-a');
       setPinned(plantProject(h, 'a', dir), true);
       const calls: string[][] = [];
-      overrideGitRunner((cwd, args) => { calls.push(args); return defaultGitRunner(cwd, args); });
+      overrideGitRunner((cwd, args, env) => { calls.push(args); return defaultGitRunner(cwd, args, env); });
       const reads = () => calls.filter(c => c.includes('--show-toplevel')).length;
 
       // No read has finished yet, so there is nothing old to answer with: the first one is fresh.

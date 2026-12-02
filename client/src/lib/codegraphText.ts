@@ -97,6 +97,8 @@ export function formatDbSize(bytes: number): string {
   let value = bytes / 1024;
   let i = 0;
   while (value >= 1024 && i < units.length - 1) { value /= 1024; i++; }
+  // The unit is picked on the value as it prints, as in compactCount: 1023.5 KB would otherwise round to `1024 KB`.
+  if (value >= 1023.5 && i < units.length - 1) { value /= 1024; i++; }
   return `${value >= 10 ? Math.round(value) : value.toFixed(1)} ${units[i]}`;
 }
 

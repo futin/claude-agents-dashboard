@@ -221,6 +221,35 @@ export async function run(): Promise<number> {
     });
   }));
 
+  check(await test('a pinned folder deleted after pinning → not-ok for pull and push, no rejection', async () => {
+    await withRepo(async ({ fx }) => {
+      const gone = fx.clone(fx.bare('gone.git'), 'gone');
+      fs.rmSync(gone, { recursive: true, force: true });
+      for (const op of ['pull', 'push'] as const) {
+        const r = await runQuickOp(pin(gone), op);
+        assert.deepStrictEqual({ refusal: r.refusal, parts: r.parts }, { refusal: 'not-ok', parts: [] });
+      }
+    });
+  }));
+
+  check(await test('a runner that rejects with ENOENT on the identity probe → not-ok, no rejection', async () => {
+    await withRepo(async ({ work }) => {
+      overrideQuickRunner(() => Promise.reject(Object.assign(new Error('spawn git ENOENT'), { code: 'ENOENT' })));
+      const r = await runQuickOp(pin(work), 'pull');
+      assert.deepStrictEqual({ refusal: r.refusal, parts: r.parts }, { refusal: 'not-ok', parts: [] });
+    });
+  }));
+
+  check(await test('a runner that rejects with ENOENT on the origin probe only → not-ok, no rejection', async () => {
+    await withRepo(async ({ work }) => {
+      const s = spy(c => (c.args[0] === 'remote' ? Promise.reject(Object.assign(new Error('spawn git ENOENT'), { code: 'ENOENT' })) : undefined));
+      overrideQuickRunner(s.run);
+      const r = await runQuickOp(pin(work), 'push');
+      assert.deepStrictEqual({ refusal: r.refusal, parts: r.parts }, { refusal: 'not-ok', parts: [] });
+      assert.ok(s.calls.some(c => c.args[0] === 'remote'), 'the origin probe should have run');
+    });
+  }));
+
   check(await test('push feat/x 2 ahead → one push part of 2 to origin/feat/x; origin matches local', async () => {
     await withRepo(async ({ fx, work, other }) => {
       trackedBranch(fx, work, other, 'feat/x');

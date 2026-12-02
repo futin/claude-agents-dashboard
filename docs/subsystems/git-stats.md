@@ -75,7 +75,8 @@ the reader; unlike the fetch, it writes local refs and the working tree — but 
   included, share it) — `repoIdentity`'s realpathed common dir, the same key fetch-all groups by. A quick op refuses `fetch-running` while fetch-all is in flight and `busy` while its repo's lock is held; both checks and the lock
   run with no await between them, so two requests cannot both pass and fetch-all cannot start in the gap. Fetch-all waits for every held lock inside its in-flight
   promise, so no new lock is taken while it waits, and the timer skips a tick while any lock is held.
-- **Preconditions**, each a refusal with its own copy: a readable repo with an `origin` (`not-ok`, `no-origin`); no merge, rebase, cherry-pick, revert
+- **Preconditions**, each a refusal with its own copy: a readable repo with an `origin` (`not-ok`, `no-origin`; a pin whose git cannot even spawn — the
+  folder was deleted — is `not-ok` too, never a rejected request); no merge, rebase, cherry-pick, revert
   or bisect in progress (`in-progress`); a checked-out branch (`detached`); something to do (`nothing`). The server re-reads all of it; the client's menu
   rules (`client/src/lib/gitQuick.ts`) only decide what is offered.
 - **Push** pushes the checked-out branch to its configured upstream, only when that upstream is on `origin` and is not `origin/<trunk>`, with an explicit
@@ -136,19 +137,29 @@ that origin already merged look unmerged. Two corners follow:
 A branch is hidden (counted in `mergedCount`) when either holds:
 
 1. **ahead is 0**: it is an ancestor of the base. This includes a branch cut at the base's tip with no commits of its own; it has nothing to show yet.
-2. **Patch-equivalent** (git-sync's M2 test, re-implemented): `git cherry <base> <branch>` prints at least one line, **every line is `-`**, *and*
-   `git rev-list --merges <base>..<branch>` is empty.
+2. **Patch-equivalent and contained** (git-sync's M2 test plus its containment gate, both re-implemented): `git cherry <base> <branch>` prints at least one
+   line, **every line is `-`**, `git rev-list --merges <base>..<branch>` is empty, *and* the branch's net change since its merge-base is already in the
+   base (the gate, below).
 
 The no-merges rule is what makes the cherry test safe. `git cherry` skips merge commits, so a branch whose patches all appear on the base but which **also
 carries a merge commit** would pass the cherry check while the merge may carry real work; a non-empty `rev-list --merges` refuses it, and it is shown. The
 "at least one line" rule is belt and braces: cherry prints nothing only for a branch that is ahead by merge commits alone, which the no-merges rule already
-refuses. Cherry runs first because an unmerged branch almost always fails it, which saves the merges walk.
+refuses. Cherry runs first because an unmerged branch almost always fails it, which saves the merges walk and the gate.
 
-**Accepted error:** a multi-commit branch that was squash-merged as one commit has no patch-equivalent per commit, so it is **shown** as unmerged. The proof
-errs only toward showing a branch, never toward hiding one.
+**The containment gate** is git-sync's `netDiffContained`, which its `mergeProof` puts after every patch-id proof. Patch ids ignore whitespace (and, before git
+2.39, file modes), so cherry alone would hide a branch whose behavioural whitespace edit — a Python re-indent — reached the trunk with different whitespace;
+git-sync would refuse to call that branch merged, and the dashboard would still count it under Prune. The gate writes the branch's net patch
+(`diff-tree -p --binary --full-index` from the merge-base to the branch) to a scratch file, reads the base's tree into a scratch index (`GIT_INDEX_FILE`, a
+`mkdtemp` dir under `os.tmpdir()` removed afterwards), and runs `apply --cached --check -R` with `apply.ignoreWhitespace=no` forced, so the user's own apply
+config cannot loosen it. The branch is proven only when the patch reverse-applies cleanly and no hunk reports a mode mismatch; an empty net patch is proven
+outright. The repo is never written: before `read-tree` the gate asks `rev-parse --git-path index` and refuses unless git reports the scratch index, so a
+runner that drops the per-call env (a test wrapper) costs a proof, never the repo's real index. Any non-zero exit in the gate means "not proven".
 
-A timeout inside the proof (the cherry or the merges walk) means "not proven", the same direction: the branch is shown with its counts instead of the repo
-going to `error`, and that verdict is memoised like a computed one, while any other failure or a timeout elsewhere still errors the repo, keeping in the memo
+**Accepted error:** a multi-commit branch that was squash-merged as one commit has no patch-equivalent per commit, so it is **shown** as unmerged. With the
+gate, the proof errs only toward showing a branch, never toward hiding one git-sync would keep.
+
+A timeout inside the proof (the cherry, the merges walk or any gate call) means "not proven", the same direction: the branch is shown with its counts
+instead of the repo going to `error`, and that verdict is memoised like a computed one, while any other failure or a timeout elsewhere still errors the repo, keeping in the memo
 the entries computed before the throw but pruning nothing until a read finishes.
 
 ## Worktrees and `FETCH_HEAD`
@@ -237,7 +248,7 @@ Unpin / Open folder controls), so none fetches for itself, and they share `GitPa
 | Inbox     | the default. Four level tiles that filter on click (the pick kept per device in `management.gitInboxFilter`, swept by Settings › Reset; a stored value that is not a level reads as all, `gitInboxFilter`), then the loud repos (Needs you, Worth a look) as ranked panels with a verdict, the rest of the problems as steps and keys, and a closed-by-default branch list; All good and Can't read are one dashed box of lines |
 | Matrix    | wide-only, and drawn in Sessions › List's table (a dot column, name over branch, hairline rules, `.cbtn`-shaped keys). One ranked row per repo against six columns from `client/src/lib/gitMatrixCells.ts` — Working tree · Push · Pull · Prune · Open branches · Fetched. Push and Pull name each branch with commits to move (trunk first, then the checked-out one), Prune counts `mergedCount`, Open branches is a `plain` count of unmerged ones with stale as a note; only `bad` and `meh` are pills, and any in the first four columns turns the row's Sync key primary (`matrixRowHasWork`). A header's second line counts repos with work in that column (`matrixHeaderCount`); a click, Enter or Space on the row opens that repo's branches as one expanded row; a dead repo is one `na` cell and Unpin |
 | Inspector | the ranked repo list beside a pane for the picked one: four check tiles, Active and Stale branches, a footer of merged and stale counts, Open folder and the keys. The pick defaults to the top repo; on a phone the pane stacks under the list and scrolls into view |
-| Branches  | a board of every listed branch of every `ok` repo in four columns, first fit wins: Agent on it, Stale, Ready (0 behind), Drifting; non-`ok` pins fall into one note line with an Open Inbox link |
+| Branches  | a board of every listed branch of every `ok` repo in four columns, first fit wins (`gitBranchColumn`): Agent on it, Stale, then a fifth No trunk column — drawn only when it holds a branch — for a repo with no trunk (`behind` null), Ready (0 behind), Drifting; non-`ok` pins fall into one note line with an Open Inbox link |
 
 **The levels rule** (`client/src/lib/gitLevels.ts`, replacing the old triage grouping). Each repo is read into problems, each with a severity: **3** needs you
 (a failed fetch other than `lock`, uncommitted work, the current branch behind its upstream), **2** worth a look (unpushed commits, a diverged trunk, a gone

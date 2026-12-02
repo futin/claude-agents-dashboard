@@ -2,7 +2,7 @@ import { useRef, useState, type KeyboardEvent } from 'react';
 
 import { gitBarMax } from '../../lib/gitBar';
 import { originData, stateCheck, trunk, workingTree, yourBranch, type GitCheck } from '../../lib/gitChecks';
-import { GIT_LEVEL_STATUS, agentOn, gitPlural, isStaleBranch, rankGitRepos, type GitAssessed } from '../../lib/gitLevels';
+import { GIT_LEVEL_STATUS, STALE_RULE_TEXT, agentOn, gitPlural, isStaleBranch, rankGitRepos, type GitAssessed } from '../../lib/gitLevels';
 import { gitBranchChipText, gitFetchedText, gitInspectorAgoText, gitWhyLine } from '../../lib/gitStatsText';
 import type { OkRepo } from '../../lib/gitSync';
 import { revealPane } from '../../lib/revealPane';
@@ -119,7 +119,7 @@ function Pane({ a, ctx }: { a: GitAssessed; ctx: GitLayoutProps }) {
           </div>
           {st.length > 0 && (
             <div className="git-in-sec">
-              <div className="git-in-hd"><b>Stale</b><span>{`${st.length} · ≥ 20 behind or idle a week`}</span></div>
+              <div className="git-in-hd"><b>Stale</b><span>{`${st.length} · ${STALE_RULE_TEXT}`}</span></div>
               {st.map(b => <GitInBranchRow key={b.name} repo={ok} b={b} max={max} nowMs={nowMs} sessions={sessions} />)}
             </div>
           )}

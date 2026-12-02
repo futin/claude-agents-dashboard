@@ -261,6 +261,14 @@ export async function run(): Promise<number> {
     assert.strictEqual(formatDbSize(3 * 1024 ** 3), '3.0 GB');
   })) p++; else f++;
 
+  if (test('formatDbSize: the unit is picked on the rounded value, so [1023.5, 1024) of a unit prints 1.0 of the next', () => {
+    assert.strictEqual(formatDbSize(1_048_063), '1023 KB');
+    assert.strictEqual(formatDbSize(1_048_064), '1.0 MB');
+    assert.strictEqual(formatDbSize(1_048_575), '1.0 MB');
+    assert.strictEqual(formatDbSize(1024 ** 3 - 1), '1.0 GB');
+    assert.strictEqual(formatDbSize(1023.5 * 1024 ** 2), '1.0 GB');
+  })) p++; else f++;
+
   if (test('extractorCell: v27, v26 -> v27, and a dash for an unstamped index', () => {
     assert.strictEqual(extractorCell(stats()), 'v27');
     assert.strictEqual(extractorCell(stats({ builtWithExtractionVersion: 26 })), 'v26 → v27');
