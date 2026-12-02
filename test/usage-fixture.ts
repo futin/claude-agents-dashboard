@@ -35,6 +35,8 @@ export interface UsageFixtureOptions {
   oldLinesWithoutReq?: boolean;
   /** Write the transcripts that spent the ledger's tokens. */
   transcripts?: boolean;
+  /** The instant the record ends at; the real clock by default. */
+  now?: number;
 }
 
 export interface UsageFixture {
@@ -70,8 +72,10 @@ export function writeUsageFixture(opts: UsageFixtureOptions): UsageFixture {
   const proj = path.join(root, '-tmp-usage-fixture');
   fs.mkdirSync(proj, { recursive: true });
 
-  const now = Date.now();
-  const start = now - opts.days * DAY;
+  const now = opts.now ?? Date.now();
+  // Ticks sit mid-slot (hh:m5:00), never at the clock's own phase: a request line is written up to ~75 s before its tick, and a tick in the first
+  // 75 s after a UTC midnight would put its transcripts in one day and its ledger line in the next — the audit's per-day rows would then disagree.
+  const start = Math.floor((now - opts.days * DAY) / TICK) * TICK + TICK / 2;
   const weekBoundary = start + (opts.days * DAY) / 2;
   const [a, b] = opts.models;
 

@@ -410,6 +410,24 @@ export function run(): number {
     return { status: r.status ?? -1, out: (r.stdout ?? '') + (r.stderr ?? '') };
   };
 
+  if (test('fixture: whatever the clock phase, no request line falls in a different UTC day from its ledger tick', () => {
+    const midnight = Math.floor(Date.now() / DAY_MS) * DAY_MS;
+    let checked = 0;
+    for (let k = 0; k < 20; k++) {
+      const probe = writeUsageFixture({ days: 0.05, models: ['claude-opus-5'], transcripts: true, now: midnight + k * 37_000 + 30 * MIN });
+      const ticks = fs.readFileSync(path.join(probe.dir, LEDGER_FILE), 'utf8').trim().split('\n').map(l => JSON.parse(l).t as number);
+      const stamps = fs.readdirSync(path.join(probe.root, '-tmp-usage-fixture'))
+        .flatMap(name => fs.readFileSync(path.join(probe.root, '-tmp-usage-fixture', name), 'utf8').split('\n'))
+        .filter(l => l.trim() !== '').map(l => JSON.parse(l)).filter(r => r.type === 'assistant').map(r => Date.parse(r.timestamp));
+      for (const ts of stamps) {
+        const tick = ticks.find(t => t >= ts)!;
+        checked++;
+        assert.strictEqual(Math.floor(ts / DAY_MS), Math.floor(tick / DAY_MS), `k=${k}: line ${new Date(ts).toISOString()} vs tick ${new Date(tick).toISOString()}`);
+      }
+    }
+    assert.ok(checked > 1000, `only ${checked} request lines checked`);
+  })) p++; else f++;
+
   if (test('report ledger: a ledger written from the same spend as the transcripts reconciles every day, exit 0', () => {
     const { status, out } = report('ledger', '--days', '7');
     assert.strictEqual(status, 0, out);
