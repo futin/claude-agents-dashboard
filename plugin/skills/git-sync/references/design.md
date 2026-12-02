@@ -72,8 +72,10 @@ A branch is **merged** when any one proof holds:
 | M2 | rebase, cherry-pick | `git cherry <ref> <tip>` lists no `+` commit |
 | M3 | squash merge | a synthetic commit carrying the tip's tree with the merge-base as its only parent is patch-equivalent to something in `<ref>` (the `git cherry` check again) |
 | M4 | merged PR | GitHub only, when `gh` is installed and authenticated: a merged PR whose base is the trunk and whose head SHA equals the current tip, or is an ancestor of it with every commit from head to tip already on `origin/<trunk>` (R39). A tip that diverged from the PR head is not proof. |
+| M5 | merged PR that grew after the tip | GitHub only, as M4: a merged PR whose base is the trunk and whose final head has the tip as an ancestor — the PR got more commits after the branch last moved here (R43). The head is fetched from `refs/pull/<n>/head` when this repo lacks it. |
 
-A `[gone]` upstream is never proof on its own.
+A `[gone]` upstream is never proof on its own. Each present tip (local, remote) needs its own proof; M4 and M5 judge each tip against the branch's
+merged PRs separately, so a local tip M5 proves and a remote tip at the PR head that M3 or M4 proves make a merged branch (R42, R43).
 
 A branch no proof holds for is **superseded** (R38) when its work reached the trunk by content alone: every path it changed since its merge-base with
 `origin/<trunk>` is identical there (same mode and blob, or absent on both sides for a deletion). A branch with no changed paths at all — an empty
@@ -85,8 +87,8 @@ Buckets, first match wins:
 
 | Bucket | Condition | Outcome |
 | --- | --- | --- |
-| `protected` | has an open PR (M4's lookup), is checked out in a locked worktree, or is the current HEAD | never offered for deletion |
-| `merged` | any of M1–M4 | offered for deletion in one confirmation |
+| `protected` | has an open PR (the PR lookup of M4 and M5), is checked out in a locked worktree, or is the current HEAD | never offered for deletion |
+| `merged` | any of M1–M5 | offered for deletion in one confirmation |
 | `superseded` | no merge proof, every unproven tip superseded | asked on its own; the user ticks which to delete; never pushed, never deleted unattended |
 | `gone-unproven` | upstream is gone, no proof | asked, whatever its age, labelled "remote deleted, not provably merged" |
 | `abandoned` | unmerged, and the newer of its local and remote tip committer dates is older than the stale threshold (default 30 days) | asked; the user picks which to delete |
@@ -177,7 +179,7 @@ model reads a log tail only when a check fails. A `.nvmrc` that does not match t
 ## 10. Safety invariants
 
 1. Never delete a branch that is the trunk, the current HEAD, checked out in a worktree that is not being removed in the same action, or `protected`.
-2. `delete-local` of a `merged` branch re-proves M1–M4 at apply time; of a `superseded` one, re-proves M1–M3 or superseded on `origin/<trunk>`
+2. `delete-local` of a `merged` branch re-proves M1–M5 at apply time; of a `superseded` one, re-proves M1–M3 or superseded on `origin/<trunk>`
    (`not-superseded-on-origin` otherwise); of a user-picked branch, re-checks that the tip still equals `expectTip`. Any failing skips the action. A `remove-worktree` on the `merged` basis re-proves the worktree's HEAD the same way, on `origin/<trunk>`.
 3. `delete-remote` uses a lease on the expected remote tip, so a branch the other machine has since pushed to is not deleted.
 4. `push-branch` never forces; a non-fast-forward rejection is reported.
@@ -218,6 +220,11 @@ stub returning canned JSON. Commit dates are fixed with `GIT_COMMITTER_DATE`. Ca
   not; an open PR classifies `protected`.
 - Relaxed M4 (R39): a PR merged at head H plus one later commit whose change reached the trunk separately — by content or by cherry-pick — is merged; the
   same with the later commit not on the trunk is neither merged nor superseded; a PR merged into another branch proves nothing.
+- M5 (R43): a local tip below the final head of a squash-merged PR is merged, the head fetched from `refs/pull/<n>/head` with no ref or FETCH_HEAD
+  written; with the remote tip still at that head, each tip keeps its own proof (local M5, remote M3 or M4). An open PR stays `protected`; a PR closed
+  unmerged, a PR into another base, a tip with a commit the head lacks, an unfetchable head and a PR number that is not a positive integer prove
+  nothing. `apply` re-proves M5 live and keeps the branch when the PR no longer proves it, and `--auto-merged` still asks about the branch's dirty
+  worktree.
 - Superseded (R38): a docs branch landed byte for byte inside a bigger squash; a tip that diverged from its merged PR's head with all its files on the
   trunk (superseded, not merged); a branch holding one empty commit; a deletion the trunk also made. A file that differs on the trunk keeps the branch
   `active` or `abandoned`; an open PR keeps it `protected`. It gets its own question, never `unattended`, deletes with basis `superseded`, and `apply`
@@ -350,6 +357,19 @@ Rulings made while the tasks were implemented that change behaviour this spec de
   `proof` for a survey.json written before this. Before it, a branch whose local tip was M1–M3-proven but whose remote tip rested on M4 planned both
   deletions as the local tip's proof, so `apply` never ran the remote tip's PR re-check and skipped that deletion as `not-merged-on-origin` every time.
   `apply` is unchanged: it still re-proves every tip live (R16).
+- R43 — M5, a merged PR that grew past the tip (2026-12-02): a merged PR into the trunk, found by head ref name like M4, proves a tip that is an
+  ancestor of the PR's final head. backlog-manager kept five merged branches as `gone-unproven` (execute/464 #467, execute/469 #490, execute/503 #537,
+  execute/541 #544, jira-detail-tabs #579): each PR got more commits after the local branch last moved and merged by squash, so M1–M3 find none of the
+  tip's commits on the trunk, and M4 only accepts a head at or below the tip. The tip's own content may not be on the trunk byte for byte (a later
+  PR commit may rework it), which is why this is a PR proof and not a content proof: the PR that held the tip merged into the trunk, and GitHub keeps
+  `refs/pull/<n>/head`, so every deleted commit stays fetchable and the recovery line still names it. When this repo lacks the head, `git fetch
+  --no-tags --no-write-fetch-head origin refs/pull/<n>/head` brings its objects in and writes no ref and no FETCH_HEAD, so survey still changes no
+  ref; a failed fetch proves nothing. The PR number reaches the refspec only as a positive integer and the head only as a full sha. `prLookup` now
+  asks `gh` once per branch (`prList`) and judges each tip M1–M3 left unproven on its own (`prVerdict`): `merged-at-tip` and `merged-below-tip` are M4,
+  the new `merged-above-tip` is M5, and the record is merged only when every unproven tip is proven. Before this, M4 stood in for one unproven tip
+  only, so a local tip below the PR head with the remote tip at that head was never merged. `apply` re-proves an action labelled M4 or M5 with the
+  same lookup and accepts either answer. M5 branches join the merged set like any other, so `--auto-merged` and `unattended` delete them, and the
+  merged set still leaves out a branch with a dirty worktree: `--auto-merged` asks about that worktree, while `unattended` removes it as R37 says.
 - Phase B (2026-10-15): PR-only trunks — `main` of the dashboard repo accepts changes only through a pull request, so git-sync reads the trunk's rules
   (§6), never pushes a PR-only trunk, and offers to carry its local commits to a PR branch (`carry-trunk`, invariant 11). The design and the rest of the
   release pipeline are in `docs/superpowers/specs/2026-10-15-release-pipeline-design.md`.

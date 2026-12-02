@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import {
-  AUTO_MODES, maybeSend, ntfyHeaders, resetNotify, resolveLabel, routineClickUrl, sendRoutineEvent, sendTest, sendTickCappedEvent, sendUsageEvent,
+  AUTO_MODES, maybeSend, ntfyHeaders, resetNotify, resolveSessionLabel, routineClickUrl, sendRoutineEvent, sendTest, sendTickCappedEvent, sendUsageEvent,
   notifySettled, setIdleSource, setLabelResolver, setRequest, setSender, shouldNotify, tickCanSend, tickCappedClickUrl, usageCanSend, usageClickUrl
 } from '../../server/lib/notify.js';
 import { atDesk } from '../../server/lib/idle.js';
@@ -82,7 +82,7 @@ async function inTmpCwd(fn: (sent: NotifyPayload[]) => void | Promise<void>): Pr
     resetEnvBaseline();
     setSender(payload => { sent.push(payload); });
     // Otherwise every delivery test scans the developer's real ~/.claude/projects.
-    setLabelResolver(() => 'demo-project');
+    setLabelResolver(() => ({ repo: 'demo-project', name: null }));
     await fn(sent);
   } finally {
     process.chdir(prev);
@@ -228,8 +228,8 @@ export async function run(): Promise<number> {
     setSettings({ notify: { enabled: true, events: { stop: true } } });
     maybeSend(conf(), 'stop', { sessionId: SID });
     assert.strictEqual(sent.length, 1);
-    assert.strictEqual(sent[0].title, 'Claude Code');
-    assert.match(sent[0].body, /task finished$/);
+    assert.strictEqual(sent[0].title, 'demo-project');
+    assert.strictEqual(sent[0].body, 'Task finished');
   }))) p++; else f++;
 
   if (await testAsync('maybeSend is silent when the policy fails', () => inTmpCwd(sent => {
@@ -268,24 +268,40 @@ export async function run(): Promise<number> {
     assert.strictEqual(sent[0].click, '');
   }))) p++; else f++;
 
-  if (await testAsync('the label reaches the body', () => inTmpCwd(sent => {
-    setSettings({ notify: { enabled: true, events: { stop: true } } });
-    maybeSend(conf(), 'stop', { sessionId: SID });
-    assert.strictEqual(sent[0].body, 'demo-project — task finished');
+  // The title is the repo, never a fixed 'Claude Code': Lookout's icon and the OS's "from Lookout" line already say where the push came from, and on a
+  // watch the title is most of what fits.
+  if (await testAsync('the repo is the title and the event alone is the body of an unnamed session', () => inTmpCwd(sent => {
+    setSettings({ notify: { enabled: true, events: { question: true } } });
+    maybeSend(conf(), 'question', { sessionId: SID });
+    assert.deepStrictEqual([sent[0].title, sent[0].body], ['demo-project', 'Question waiting']);
+  }))) p++; else f++;
+
+  if (await testAsync('a named session puts its name on the body\'s second line', () => inTmpCwd(sent => {
+    setLabelResolver(() => ({ repo: 'demo-project', name: 'fix lookout push' }));
+    setSettings({ notify: { enabled: true, events: { plan: true } } });
+    maybeSend(conf(), 'plan', { sessionId: SID });
+    assert.deepStrictEqual([sent[0].title, sent[0].body], ['demo-project', 'Plan waiting for review\nfix lookout push']);
+  }))) p++; else f++;
+
+  if (await testAsync('a session named after its repo does not repeat the name', () => inTmpCwd(sent => {
+    setLabelResolver(() => ({ repo: 'demo-project', name: 'demo-project' }));
+    setSettings({ notify: { enabled: true, events: { permission: true } } });
+    maybeSend(conf(), 'permission', { sessionId: SID });
+    assert.strictEqual(sent[0].body, 'Permission dialog open');
   }))) p++; else f++;
 
   if (await testAsync('a phrase override replaces the stock event phrase', () => inTmpCwd(sent => {
     setSettings({ notify: { enabled: true, events: { stop: true } } });
-    maybeSend(conf(), 'stop', { sessionId: SID, phrase: 'finished — reply window open' });
+    maybeSend(conf(), 'stop', { sessionId: SID, phrase: 'Finished — reply window open' });
     assert.strictEqual(sent.length, 1);
-    assert.strictEqual(sent[0].body, 'demo-project — finished — reply window open');
+    assert.deepStrictEqual([sent[0].title, sent[0].body], ['demo-project', 'Finished — reply window open']);
   }))) p++; else f++;
 
   // The one case that exercises the real lookup, so the fallback is covered
   // rather than stubbed. Reads one listing; no id this shaped can ever match.
   if (test('an unknown session falls back to a short id', () => {
     resetNotify();
-    assert.strictEqual(resolveLabel(conf(), 'deadbeef-0000-0000-0000-000000000000'), 'deadbeef');
+    assert.deepStrictEqual(resolveSessionLabel(conf(), 'deadbeef-0000-0000-0000-000000000000'), { repo: 'deadbeef', name: null });
   })) p++; else f++;
 
   // #312: the label is read from the one transcript, not from a scan's top rows — a named session past the
@@ -305,7 +321,8 @@ export async function run(): Promise<number> {
     write(id, [user('/x/proj'), { type: 'custom-title', customTitle: 'my-name', sessionId: id }], (Date.now() - 100 * 3600_000) / 1000);
     for (let i = 0; i < 3; i++) write(`newer-${i}`, [user('/x/proj')]);
     const c = conf({ lookbackHours: 48, maxSessions: 2 });
-    assert.strictEqual(resolveLabel(c, id, root), 'my-name');
+    // Not a git checkout, so the repo falls back to the folder name.
+    assert.deepStrictEqual(resolveSessionLabel(c, id, root), { repo: 'proj', name: 'my-name' });
   })) p++; else f++;
 
   if (await testAsync('a throwing sender never escapes maybeSend', () => inTmpCwd(() => {
@@ -369,9 +386,9 @@ export async function run(): Promise<number> {
       assert.strictEqual(got.length, 1);
       assert.strictEqual(got[0].method, 'POST');
       assert.strictEqual(got[0].url, '/test-topic');
-      assert.strictEqual(got[0].headers.title, 'Claude Code');
+      assert.strictEqual(got[0].headers.title, 'Test push');
       assert.strictEqual(got[0].headers.tags, 'robot');
-      assert.strictEqual(got[0].body, 'Test push — notifications are working');
+      assert.strictEqual(got[0].body, 'Notifications are working');
     })))) p++; else f++;
 
   if (await testAsync('the real transport: a refusal reports the first line of ntfy\'s body', () => withRealTransport(() =>

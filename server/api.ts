@@ -1004,7 +1004,7 @@ export async function serveMessageWait(config: Config, req: IncomingMessage, res
     maybeSend(config, 'stop', {
       sessionId,
       permissionMode: typeof body.permissionMode === 'string' ? body.permissionMode : undefined,
-      phrase: 'finished — reply window open'
+      phrase: 'Finished — reply window open'
     });
   }
 }

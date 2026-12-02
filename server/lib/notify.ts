@@ -148,12 +148,12 @@ export interface SendResult {
  */
 export type Sender = (payload: NotifyPayload, config: Config) => void | Promise<SendResult>;
 
-/** One phrase per event. The only prose the user receives. */
+/** One phrase per event, the session push's body line. The only prose the user receives. */
 const PHRASE: Record<NotifyEvent, string> = {
-  question: 'question waiting',
-  plan: 'plan waiting for review',
-  permission: 'permission dialog open',
-  stop: 'task finished',
+  question: 'Question waiting',
+  plan: 'Plan waiting for review',
+  permission: 'Permission dialog open',
+  stop: 'Task finished',
   'routine-failed': 'routine failed',
   'tick-capped': 'backlog tick blocked',
   'usage-limit': '5-hour limit reached',
@@ -176,7 +176,7 @@ type RequestFn = (url: URL, options: https.RequestOptions, callback: (res: Incom
 
 let sender: Sender | null = null;
 let request: RequestFn = https.request;
-let labelResolver: ((config: Config, sessionId: string) => string) | null = null;
+let labelResolver: ((config: Config, sessionId: string) => SessionLabel) | null = null;
 let idleSource: (() => IdleReading) | null = null;
 /** Sends that had to await an idle reading and have not yet delivered or given up — what {@link notifySettled} waits on. */
 const deferred = new Set<Promise<void>>();
@@ -199,7 +199,7 @@ export function setRequest(fn: RequestFn | null): void {
   request = fn ?? https.request;
 }
 
-export function setLabelResolver(fn: ((config: Config, sessionId: string) => string) | null): void {
+export function setLabelResolver(fn: ((config: Config, sessionId: string) => SessionLabel) | null): void {
   labelResolver = fn;
 }
 
@@ -228,6 +228,12 @@ export function resetNotify(): void {
   idleSource = null;
 }
 
+/** What a session push names: `repo` is its title, `name` (the session's custom title, when it has one) its body's second line. */
+export interface SessionLabel {
+  repo: string;
+  name: string | null;
+}
+
 /**
  * Human label for a session. Every caller has an id and none has a name — the
  * hooks cannot know it and the registration handlers never needed it — so it is
@@ -237,16 +243,26 @@ export function resetNotify(): void {
  * lookback still gets its name. Called only after the predicate has passed, so
  * the read is never paid for a push that will not be sent. `root` is a test seam.
  */
-export function resolveLabel(config: Config, sessionId: string, root = projectsRoot()): string {
+export function resolveSessionLabel(config: Config, sessionId: string, root = projectsRoot()): SessionLabel {
   if (labelResolver) return labelResolver(config, sessionId);
   try {
     const ref = findTranscript(root, sessionId);
     const row = ref ? sessionFromRef(ref, { now: Date.now(), activeWindowMin: config.activeWindowMin, liveCwds: null, lessons: null }) : null;
-    if (row) return row.sessionName || row.project;
+    // `repo` names a worktree's main checkout, so a push from `zen-joliot-19719c` reads as the repo it belongs to.
+    if (row) return { repo: row.repo ?? row.project, name: row.sessionName };
   } catch {
     /* read failed — a poor label beats no push */
   }
-  return sessionId.slice(0, 8);
+  return { repo: sessionId.slice(0, 8), name: null };
+}
+
+/**
+ * A session push: the repo as title, the event as body, and the session's name on a second line when it has one that differs from the repo. No fixed
+ * 'Claude Code' title — the receiving app's icon already says that, and a watch shows little more than the title.
+ */
+export function sessionPayload(label: SessionLabel, phrase: string): { title: string; body: string } {
+  const name = label.name && label.name !== label.repo ? label.name : null;
+  return { title: label.repo, body: name ? `${phrase}\n${name}` : phrase };
 }
 
 /**
@@ -463,7 +479,7 @@ export function maybeSend(
 
     // Exactly one publish, to exactly one topic — see `routePush`.
     const phoneClick = clickUrl(config, ctx.sessionId);
-    const payload = () => ({ title: 'Claude Code', body: `${resolveLabel(config, ctx.sessionId)} — ${ctx.phrase ?? PHRASE[event]}`, tags: TAGS[event] });
+    const payload = () => ({ ...sessionPayload(resolveSessionLabel(config, ctx.sessionId), ctx.phrase ?? PHRASE[event]), tags: TAGS[event] });
     if (!settings.notify.requireAfk) {
       routeAndDeliver(config, phoneClick, settings.idleSecs, readIdle, payload);
       return;
@@ -598,8 +614,8 @@ export async function sendTest(config: Config): Promise<string> {
     const route = await routePush(config, '', getSettings().idleSecs, idleSource ?? readIdleSecs);
     const result = await deliver(
       {
-        title: 'Claude Code',
-        body: 'Test push — notifications are working',
+        title: 'Test push',
+        body: 'Notifications are working',
         tags: 'robot',
         click: route.click,
         topic: route.topic
