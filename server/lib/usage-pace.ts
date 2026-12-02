@@ -204,10 +204,12 @@ export function recordAndPace(win: PaceWindow, rl: RateLimit, now = Date.now()):
 
   // ── Correct the trailing slope into an active rate, where it can be. ──
   let ratePerHour = pace.ratePerHour;
+  let corrected = false;
   if (activeTimeSource && trusted) {
     const recent = samples.filter((s) => s.t >= now - cfg.lookbackMs);
     const activeMs = activeTimeSource(recent[0].t, now);
     if (activeMs != null) {
+      corrected = true;
       const delta = recent[recent.length - 1].utilization - recent[0].utilization;
       if (activeMs >= MIN_ACTIVE_MS) {
         ratePerHour = Math.max(0, delta / (activeMs / HOUR_MS));
@@ -236,7 +238,11 @@ export function recordAndPace(win: PaceWindow, rl: RateLimit, now = Date.now()):
     offsetMinutes: localOffsetMinutes(now)
   };
   const flat = walkForward({ ...base, profile: flatProfile(1) });
-  const shaped = trusted ? walkForward({ ...base, profile: trusted }) : flat;
+  // Shape the walk only when the rate above is per active hour. With the active time unmeasured (recording just switched on, the ring still
+  // empty for up to the lookback) the raw wall slope stands, already diluted by idle hours, so walking it with learned weights would discount
+  // idle a second time — the contract in shared/types.ts says the raw slope pairs with dutyCycle 1.
+  const shapedProfile = corrected ? trusted : null;
+  const shaped = shapedProfile ? walkForward({ ...base, profile: shapedProfile }) : flat;
 
   return {
     ...rl,
@@ -244,6 +250,6 @@ export function recordAndPace(win: PaceWindow, rl: RateLimit, now = Date.now()):
     projectedExhaustAt: iso(shaped.exhaustAtMs),
     pessimisticExhaustAt: iso(flat.exhaustAtMs),
     dutyCycle: shaped.dutyCycle,
-    forecastConfidence: trusted ? confidenceOf(trusted) : 'none'
+    forecastConfidence: shapedProfile ? confidenceOf(shapedProfile) : 'none'
   };
 }

@@ -204,9 +204,43 @@ export function run(): number {
     assert.strictEqual(rl.projectedExhaustAt, null);
   })) p++; else f++;
 
+  if (test('a trusted profile with the active time not measured yet keeps the flat walk: wall slope, dutyCycle 1', () => {
+    // Recording switched on under a running server: the trusted profile loads from disk, but the ring is empty for up
+    // to the 6h lookback, so the source answers null. The wall slope stands, so the walk must not discount idle again.
+    for (const src of [() => null, null] as const) {
+      pace.resetPaceStore();
+      pace.setForecastProfile(flatProfile(0.25));
+      pace.setActiveTimeSource(src);
+      // The 0.5 %/h wall slope reaches 100% at 114h, before this reset, so there is a projection to compare; the window anchor (reset − 7d) still
+      // sits before the first sample, so neither is pruned.
+      const resetsAt = new Date(NOW + 160 * H).toISOString();
+      pace.recordAndPace('sevenDay', { utilization: 40, resetsAt }, NOW - 6 * H);
+      const rl = pace.recordAndPace('sevenDay', { utilization: 43, resetsAt }, NOW);
+      const label = src === null ? 'no source' : 'source answers null';
+      assert.ok(Math.abs(rl.ratePerHour! - 0.5) < 1e-9, `${label}: wall slope expected, got ${rl.ratePerHour}`);
+      assert.strictEqual(rl.dutyCycle, 1, `${label}: dutyCycle`);
+      assert.ok(rl.projectedExhaustAt, `${label}: expected a projection`);
+      assert.strictEqual(rl.projectedExhaustAt, rl.pessimisticExhaustAt, `${label}: projection must be the flat one`);
+      assert.strictEqual(rl.forecastConfidence, 'none', `${label}: the shaped forecast was not used`);
+    }
+  })) p++; else f++;
+
+  if (test('mirror: the same trusted profile with the active time measured still walks shaped', () => {
+    pace.resetPaceStore();
+    pace.setForecastProfile(flatProfile(0.25));
+    pace.setActiveTimeSource(() => 1 * H);
+    const resetsAt = new Date(NOW + 48 * H).toISOString();
+    pace.recordAndPace('sevenDay', { utilization: 40, resetsAt }, NOW - 6 * H);
+    const rl = pace.recordAndPace('sevenDay', { utilization: 43, resetsAt }, NOW);
+    assert.strictEqual(rl.ratePerHour, 3);
+    assert.ok(rl.dutyCycle! < 1, `expected a learned duty cycle, got ${rl.dutyCycle}`);
+    assert.notStrictEqual(rl.forecastConfidence, 'none');
+  })) p++; else f++;
+
   if (test('a night-heavy profile pushes the weekly projection out past the flat one', () => {
     pace.resetPaceStore();
-    pace.setActiveTimeSource(null);
+    // The whole hour active: the correction runs (rate unchanged at 5 %/h), which is what licenses the shaped walk.
+    pace.setActiveTimeSource(() => 1 * H);
     // Half the hours idle → the profile walk must reach 100% strictly later.
     pace.setForecastProfile(flatProfile(0.5));
     const resetsAt = new Date(NOW + 120 * H).toISOString();

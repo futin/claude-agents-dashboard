@@ -1,6 +1,10 @@
 import assert from 'node:assert';
 
 import { postWrite, replyError } from '../../client/src/lib/postWrite.js';
+import { openFolderNote } from '../../client/src/lib/openFolder.js';
+import { runNote } from '../../client/src/lib/codegraphPoll.js';
+import { replyOutcome } from '../../client/src/lib/pendingReply.js';
+import { settingsSaveFailure } from '../../client/src/lib/serverSettingsSave.js';
 
 function test(name: string, fn: () => Promise<void>): Promise<boolean> {
   return fn().then(
@@ -103,6 +107,36 @@ export async function run(): Promise<number> {
     const fetchImpl = (() => Promise.reject(new TypeError('Failed to fetch'))) as unknown as typeof fetch;
     assert.deepStrictEqual(await postWrite('/x', { token: 't', raw: { body: 'clip', contentType: 'audio/webm' }, fetchImpl }),
       { status: 0, ok: false, refusal: null, body: undefined });
+  }));
+
+  tally(await test("a 2xx text/html reply (an older server's SPA fall-through) is not ok, never a success", async () => {
+    const fetchImpl = (async () => ({
+      status: 200, ok: true, headers: new Headers({ 'content-type': 'text/html' }),
+      json: () => Promise.reject(new SyntaxError('Unexpected token <'))
+    }) as unknown as Response) as unknown as typeof fetch;
+    assert.deepStrictEqual(await postWrite('/api/sessions/s1/stop', { token: '', fetchImpl }),
+      { status: 0, ok: false, refusal: null, body: undefined });
+  }));
+
+  tally(await test('the html guard\'s result is a failure to every caller that keys success on status, not ok', async () => {
+    const fetchImpl = (async () => ({
+      status: 200, ok: true, headers: new Headers({ 'content-type': 'text/html; charset=utf-8' }),
+      json: () => Promise.reject(new SyntaxError('Unexpected token <'))
+    }) as unknown as Response) as unknown as typeof fetch;
+    const r = await postWrite('/api/open-folder', { token: '', body: {}, fetchImpl });
+    assert.notStrictEqual(openFolderNote(r.status, r.body ?? null), null);
+    assert.notStrictEqual(runNote(r.status, r.body, 'x', 'sync'), null);
+    assert.notStrictEqual(replyOutcome(r), 'ok');
+    assert.notStrictEqual(settingsSaveFailure(r.status), null);
+  }));
+
+  tally(await test('a 2xx application/json reply is unchanged by the html guard', async () => {
+    const fetchImpl = (async () => ({
+      status: 200, ok: true, headers: new Headers({ 'content-type': 'application/json' }),
+      json: async () => ({ stopped: true })
+    }) as unknown as Response) as unknown as typeof fetch;
+    assert.deepStrictEqual(await postWrite('/api/x', { token: '', body: {}, fetchImpl }),
+      { status: 200, ok: true, refusal: null, body: { stopped: true } });
   }));
 
   tally(await test('replyError reads a string error, the empty one included', async () => {

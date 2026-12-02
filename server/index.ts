@@ -194,6 +194,12 @@ export function parseRequestUrl(raw: string | undefined): URL | null {
   }
 }
 
+/** An /api path no route claims. */
+function notFound(res: http.ServerResponse): void {
+  res.writeHead(404, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+  res.end(JSON.stringify({ error: 'not found' }));
+}
+
 /** A URL segment that failed to decode (see `decodePath`). */
 function badRequest(res: http.ServerResponse): void {
   res.writeHead(400, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
@@ -211,9 +217,9 @@ function refuse(res: http.ServerResponse, error: string): void {
  *
  * A factory rather than a bare listener so the routes can be driven over a real
  * socket with a throwaway config — `test/api-*.test.ts` exercise the handlers
- * *through* this table, which is the only way the route-order traps documented
- * below (chat before detail, question/answer before detail, …) are covered by
- * anything. The production server binds the module-level config, unchanged.
+ * *through* this table, which is the only way its shape — every id-scoped
+ * `/api/sessions/:id/*` route anchored, an `/api` path no route claims a 404 —
+ * is covered by anything. The production server binds the module-level config, unchanged.
  */
 export function createRequestListener(config: Config): http.RequestListener {
   const hub = createDashboardHub(config);
@@ -407,11 +413,7 @@ export function createRequestListener(config: Config): http.RequestListener {
       return void serveTranscribe(config, req, res);
     }
     // Spawn a new headless session (see server/lib/spawn.ts). The id-scoped stop
-    // route is anchored (`$`) and checked before the exact-path `/api/spawn`
-    // check below it — the same route-order trap the chat/question/plan/message
-    // regexes further down all document, kept here even though `===` equality
-    // can't itself be prefix-swallowed, so the ordering stays defensive if that
-    // check ever changes shape.
+    // route is anchored (`$`), like every id-scoped route below.
     const spawnStop = u.pathname.match(/^\/api\/spawn\/([^/]+)\/stop$/);
     if (spawnStop) {
       if (req.method !== 'POST') return methodNotAllowed(res);
@@ -423,15 +425,13 @@ export function createRequestListener(config: Config): http.RequestListener {
       if (req.method !== 'POST') return methodNotAllowed(res);
       return void serveSpawn(config, req, res);
     }
-    // A routine run's `session →`: any transcript, whatever its age. Before the detail regex, which would swallow it.
+    // A routine run's `session →`: any transcript, whatever its age.
     const row = u.pathname.match(/^\/api\/sessions\/([^/]+)\/row$/);
     if (row) {
       const id = decodePath(row[1]);
       if (id === null) return badRequest(res);
       return void serveSessionRow(config, id, res);
     }
-    // Like the chat route below, these must be matched before the detail regex,
-    // whose `[^/?]+` would otherwise swallow `/api/sessions/:id/<anything>`.
     const question = u.pathname.match(/^\/api\/sessions\/([^/]+)\/question$/);
     if (question) {
       const id = decodePath(question[1]);
@@ -464,10 +464,7 @@ export function createRequestListener(config: Config): http.RequestListener {
       if (id === null) return badRequest(res);
       return void serveSessionPlanAnswer(config, id, req, res);
     }
-    // Stop a session this dashboard spawned (server/lib/spawn.ts). Same
-    // route-order rule as its neighbours: it must precede the detail regex
-    // below, whose `[^/?]+` would otherwise swallow `/api/sessions/:id/stop`
-    // and answer it with session detail.
+    // Stop a session this dashboard spawned (server/lib/spawn.ts).
     const stop = u.pathname.match(/^\/api\/sessions\/([^/]+)\/stop$/);
     if (stop) {
       if (req.method !== 'POST') return methodNotAllowed(res);
@@ -488,8 +485,6 @@ export function createRequestListener(config: Config): http.RequestListener {
       if (id === null) return badRequest(res);
       return void serveSessionMessageAnswer(config, id, req, res);
     }
-    // Chat route must be matched before the detail regex below, whose `[^/?]+`
-    // would otherwise swallow `/api/sessions/:id/chat` and answer with agents.
     const chat = req.url && req.url.match(/^\/api\/sessions\/([^/?]+)\/chat(?:[?#]|$)/);
     if (chat) {
       const id = decodePath(chat[1]);
@@ -502,20 +497,21 @@ export function createRequestListener(config: Config): http.RequestListener {
       if (id === null) return badRequest(res);
       return void serveSessionSpend(id, res);
     }
-    // Detail route must be matched before the generic prefix below, which would
-    // otherwise swallow `/api/sessions/:id`.
-    const detail = req.url && req.url.match(/^\/api\/sessions\/([^/?]+)/);
+    // Anchored on the pathname: an unknown `/api/sessions/:id/<sub>`, under any
+    // method, falls to the 404 below instead of answering 200 with detail.
+    const detail = u.pathname.match(/^\/api\/sessions\/([^/]+)$/);
     if (detail) {
       const id = decodePath(detail[1]);
       if (id === null) return badRequest(res);
       return void serveSessionDetail(config, id, res);
     }
-    if (req.url && req.url.startsWith('/api/sessions')) {
+    if (u.pathname === '/api/sessions') {
       // Query params carry the Settings page's per-device scan knobs (limit /
-      // lookback / active). The detail regex above needs a slash, so a bare
-      // `/api/sessions?limit=20` still lands here.
+      // lookback / active), read from the search params, never the path.
       return void serveSessions(config, res, u.searchParams);
     }
+    // No route matched: an /api path is a 404, never the SPA shell — a 200 index.html reads as success to a write under version skew.
+    if (u.pathname === '/api' || u.pathname.startsWith('/api/')) return notFound(res);
     return serveStatic(req.url || '/', res);
   };
   return listener;

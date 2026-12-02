@@ -149,9 +149,10 @@ what the route will answer.
 (DNS rebinding) and a cross-site state-changing request (CSRF) are both a 403. Loopback, IP literals and single-label names always pass; a public
 tunnel's name needs `ALLOWED_HOSTS` ([configuration](workflows/configuration.md)), which Vite's `allowedHosts` reads too.
 
-⚠️ Route order in `index.ts` is load-bearing: the `:id` detail regex would swallow
-`/api/sessions/:id/chat|spend|row|question|answer|plan|pr|plan-answer|stop|message|message-answer`, so
-all of those matches sit above it.
+⚠️ Every `/api` route in `index.ts` matches on the whole pathname: the `:id` detail route is `$`-anchored, so it cannot answer
+`/api/sessions/:id/chat|spend|row|question|answer|plan|pr|plan-answer|stop|message|message-answer` or any other sub-path, and an `/api` path no route
+claims is a 404 JSON `{ error: 'not found' }`, never the static handler's SPA shell — a 200 `index.html` used to read as success to a write sent to a
+route the server lacks (a tab and a server on different checkouts). `postWrite` also reads a 2xx `text/html` reply, an older server's shell, as `status: 0`, not ok — the shape of a request that never got an answer.
 
 ⚠️ Every `:id` route decodes its segment through `decodePath` in `index.ts`, never
 `decodeURIComponent` directly. A malformed escape (a lone `%ZZ`) throws a `URIError`

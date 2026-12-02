@@ -812,9 +812,9 @@ export interface RateLimit {
    * lookback's delta is divided by the active time the recorder actually
    * measured, so idle hours don't dilute it. Multiply by {@link dutyCycle} to
    * get a per-*wall*-hour figure — printing `ratePerHour × 24` as a daily rate
-   * overstates it by `1/dutyCycle`. With recording off there is no measurement,
-   * the raw wall slope stands, and `dutyCycle` is 1 — so the same arithmetic
-   * still holds.
+   * overstates it by `1/dutyCycle`. With recording off, or on but with the span
+   * not measured yet, there is no measurement, the raw wall slope stands, and
+   * `dutyCycle` is 1 — so the same arithmetic still holds.
    */
   ratePerHour?: number | null;
   /**

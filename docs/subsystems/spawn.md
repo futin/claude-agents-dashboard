@@ -849,10 +849,8 @@ flag (`-p` used to pass the charset and become the value of `-n`).
 The launch sheet checks the same name rule through `nameProblem` (`client/src/lib/spawnOptions.ts`) and disables Launch with an inline note under
 the field, so the server-side drop only bites a client that is not the form.
 
-⚠️ **Route order.** `/api/spawn/:id/stop` is matched by an anchored regex checked
-*above* the exact-string `/api/spawn` check in `index.ts` — the same trap the
-chat/question/plan/message routes further down all document, kept defensive here even
-though a plain `===` can't itself be prefix-swallowed the way a looser regex could.
+**Route matching.** `/api/spawn/:id/stop` is a `$`-anchored regex on the pathname, checked above the exact-string `/api/spawn` check in `index.ts`,
+like every id-scoped route there.
 
 ## ⚠️ The `decodePath` fix reaches beyond this feature
 
@@ -911,7 +909,7 @@ rest of the app already takes, aimed at a bigger target:
   changes — leaving the house, joining a café network — and infers coverage. It also kept
   the new panel internally coherent, since the `MicButton` inside `SpawnPanel` POSTs
   `/api/transcribe`, which was already gated: with the pill off, the mic 404'd while the
-  Launch button beside it still fired. Note what this is *not*: an auth boundary.
+  Launch button beside it still fired (its error now names the pill, `docs/subsystems/dictation.md`). Note what this is *not*: an auth boundary.
   `REMOTE_ANSWER` defaults to `true`, and anyone who can flip the pill off can flip it back
   on. `HealthResponse.spawnAvailable` stays a pure capability probe (`probeSpawn`,
   `CLAUDE_BIN` alone) and is deliberately *not* ANDed with the toggle — same split

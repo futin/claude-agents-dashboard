@@ -304,7 +304,9 @@ clock, the raw endpoint slope is idle-diluted, and the walk would then discount 
 *second* time through the weights — a double discount that reads as a systematically
 optimistic forecast, worst in the first hours after you resume work. With recording off
 there is no measurement, the raw slope stands, and `dutyCycle` is 1, so the numbers are
-exactly today's. A rise the recorder saw no active time for is a recording gap, so rate
+exactly today's. The same holds with recording on but the span not measured yet (switched on under a running server, the ring empty for up to the
+6 h lookback, so the source answers `null`): the walk is shaped only when the active-rate correction actually ran, otherwise it is the flat one,
+`dutyCycle` 1 and `forecastConfidence` `none`, even with a trusted profile on disk. A rise the recorder saw no active time for is a recording gap, so rate
 and projection both go `null` rather than inventing a number.
 
 **The active basis and the learned weights are one unit — both are gated on

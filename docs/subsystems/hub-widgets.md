@@ -42,7 +42,7 @@ serves, so the two routes cannot disagree about a row's status; the row count is
 |---|---|
 | `id` | `id` |
 | `sessionName ?? project` | `title` |
-| `gitBranch`, `model`, `contextPct` | `subtitle`: `<branch> · <model> · ctx <rounded>%`, a null branch left out |
+| `gitBranch`, `model`, `contextPct` | `subtitle`: `<branch> · <model> · ctx <rounded>%`, a null branch or an empty model (`''` before the first assistant record) left out |
 | `working` / `question` / `incomplete` / `idle` | `status`: `running` / `warn` / `error` / `idle` |
 | `id` | `open`: `/?session=<encodeURIComponent(id)>`, the board's deep link |
 

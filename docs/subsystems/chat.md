@@ -386,9 +386,8 @@ this figure does not, because transcripts are append-only, a replayed turn dedup
   walk of the directory names that stats only the ones matching the id, so the
   file path only ever comes from an enumeration and is **never joined into a path** (same philosophy as
   `serveSessionDetail` / the configs file endpoint, `serveConfigsFile`).
-- **⚠️ Route order:** the detail regex `/^\/api\/sessions\/([^/?]+)/` in `index.ts` also
-  matches `/api/sessions/:id/chat` and `/api/sessions/:id/spend` and would answer them with agents — both matches
-  **must** stay above it. So must the PR card's `$`-anchored `/api/sessions/:id/pr` match.
+- **Route matching:** the detail route in `index.ts` is `$`-anchored on the pathname (`/^\/api\/sessions\/([^/]+)$/`), so it cannot answer
+  `/api/sessions/:id/chat`, `/spend` or the PR card's `/pr`; a sub-path no route claims is a 404 JSON.
 
 <!-- docs-sync:
   sources:

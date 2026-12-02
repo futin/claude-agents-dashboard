@@ -209,11 +209,66 @@ export async function run(): Promise<number> {
     });
   }));
 
-  check(await testAsync('GET /api/management (the dropped old path) no longer answers JSON', async () => {
+  check(await testAsync('GET /api/management (the dropped old path) is a 404 JSON, not the SPA shell', async () => {
     await withServer(ENV, async h => {
       const reply = await h.req('/api/management');
-      // Unknown /api/* paths fall through to serveStatic, so the status is whatever the static server says; only the type matters.
-      assert.ok(!String(reply.headers['content-type'] ?? '').includes('application/json'), `got ${reply.headers['content-type']}`);
+      assert.equal(reply.status, 404);
+      assert.equal(reply.json?.error, 'not found');
+      assert.equal(reply.headers['cache-control'], 'no-store');
+    });
+  }));
+
+  /* ------------------------------------------- unknown /api/* routing (#681) */
+
+  check(await testAsync('an unknown /api path is 404 JSON under any method, and bare /api too', async () => {
+    await withServer(ENV, async h => {
+      for (const [method, p] of [['GET', '/api/nope'], ['POST', '/api/nope'], ['DELETE', '/api/nope/deeper'], ['GET', '/api']] as const) {
+        const reply = await h.req(p, { method });
+        assert.equal(reply.status, 404, `${method} ${p}`);
+        assert.equal(reply.json?.error, 'not found', `${method} ${p}`);
+      }
+    });
+  }));
+
+  check(await testAsync('POST /api/sessions/<id>/nope is 404, not the session detail answering 200', async () => {
+    await withServer(ENV, async h => {
+      h.plant(ID);
+      const reply = await h.req(`/api/sessions/${ID}/nope`, { method: 'POST' });
+      assert.equal(reply.status, 404);
+      assert.equal(reply.json?.error, 'not found');
+    });
+  }));
+
+  check(await testAsync('GET /api/sessions/<id> is still the detail route, with or without a query', async () => {
+    await withServer(ENV, async h => {
+      h.plant(ID);
+      for (const p of [`/api/sessions/${ID}`, `/api/sessions/${ID}?x=1`]) {
+        const reply = await h.req(p);
+        assert.equal(reply.status, 200, p);
+        assert.ok(reply.json && reply.json.error === undefined, `${p}: ${reply.raw.slice(0, 80)}`);
+      }
+    });
+  }));
+
+  check(await testAsync('GET /api/sessions?limit=5 is still the list; /api/sessionsX is not', async () => {
+    await withServer(ENV, async h => {
+      const list = await h.req('/api/sessions?limit=5');
+      assert.equal(list.status, 200);
+      assert.ok(Array.isArray(list.json?.sessions));
+      const near = await h.req('/api/sessionsX');
+      assert.equal(near.status, 404);
+      assert.equal(near.json?.error, 'not found');
+    });
+  }));
+
+  check(await testAsync('a non-API path still reaches the static handler (SPA shell when built, the build hint when not)', async () => {
+    await withServer(ENV, async h => {
+      for (const p of ['/', '/some/spa/route']) {
+        const reply = await h.req(p);
+        const builtShell = reply.status === 200 && reply.raw.startsWith('<!DOCTYPE html>');
+        const buildHint = reply.status === 404 && reply.raw.startsWith('Not found. Run `pnpm build`');
+        assert.ok(builtShell || buildHint, `${p}: status ${reply.status}, body ${JSON.stringify(reply.raw.slice(0, 80))}`);
+      }
     });
   }));
 

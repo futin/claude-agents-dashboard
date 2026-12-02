@@ -88,9 +88,19 @@ export function run(): number {
     assert.equal(transcribeErrorText(403, { error: 'bad token' }), 'token needed — tap send to enter it');
   }));
 
-  check(test('every other failure is a generic one', () => {
+  check(test('a 404 remote answers disabled names the pill as the cause', () => {
+    assert.equal(transcribeErrorText(404, { error: 'remote answers disabled' }), 'remote answers are off — turn them on to dictate');
+  }));
+
+  check(test("any other refusal carrying the server's reason shows it", () => {
+    assert.equal(transcribeErrorText(404, { error: 'no transcription engine' }), 'transcription failed: no transcription engine');
+    assert.equal(transcribeErrorText(413, { error: 'clip too large' }), 'transcription failed: clip too large');
+  }));
+
+  check(test('a failure with no reason, a network one included, is the generic one', () => {
     assert.equal(transcribeErrorText(500, undefined), 'transcription failed');
     assert.equal(transcribeErrorText(413, undefined), 'transcription failed');
+    assert.equal(transcribeErrorText(0, undefined), 'transcription failed');
   }));
 
   console.log(`\n  ${ok}/${total} passed`);
