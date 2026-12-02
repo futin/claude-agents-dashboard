@@ -67,16 +67,40 @@ export function git(root, args, opts = {}) {
     GIT_MERGE_AUTOEDIT: 'no',
   }
   delete env.GIT_EXTERNAL_DIFF
+  // `opts.timeoutMs` is for the calls that talk to the network (gitNetTimeoutMs): GIT_TERMINAL_PROMPT stops a prompt, not a stalled transport. It takes
+  // runCheck's shape — its own process group, SIGKILLed whole on a timeout, so an `ssh` or `git-remote-https` grandchild dies with git.
+  const timed = opts.timeoutMs > 0
   const result = spawnSync('git', ['-C', root, '-c', 'color.ui=never', '-c', 'core.quotepath=off', ...args], {
     env,
     encoding: 'utf8',
     maxBuffer: SPAWN_MAX_BUFFER,
+    ...(timed ? { timeout: opts.timeoutMs, killSignal: 'SIGKILL', detached: true } : {}),
   })
+  if (timed && (result.error?.code === 'ETIMEDOUT' || (result.signal === 'SIGKILL' && result.status === null))) {
+    if (result.pid) {
+      try {
+        process.kill(-result.pid, 'SIGKILL')
+      } catch {
+        // Nothing left in the group to clean up.
+      }
+    }
+    return { status: 1, stdout: '', stderr: `git ${args.join(' ')}: timed out after ${opts.timeoutMs} ms` }
+  }
   // spawnSync sets `.error` (and leaves `.status` null) when the binary itself can't be
   // launched at all. Folding that into a synthetic failure keeps this function's contract —
   // never throws, always returns {status, stdout, stderr} — true for every caller.
   if (result.error) return { status: 1, stdout: '', stderr: String(result.error) }
   return { status: result.status, stdout: result.stdout ?? '', stderr: result.stderr ?? '' }
+}
+
+// The bound on a git call that talks to the network (fetch, push): 5 minutes, longer than any healthy fetch or push and shorter than a routine's own
+// timeout. `GIT_SYNC_GIT_NET_TIMEOUT_MS` is a test hook, like `GIT_SYNC_CHECK_TIMEOUT_MS`: the sandboxed env first, then `process.env` (the CLI path).
+const DEFAULT_GIT_NET_TIMEOUT_MS = 300_000
+
+export function gitNetTimeoutMs(env) {
+  const raw = env?.GIT_SYNC_GIT_NET_TIMEOUT_MS ?? process.env.GIT_SYNC_GIT_NET_TIMEOUT_MS
+  const n = Number(raw)
+  return Number.isFinite(n) && n > 0 ? n : DEFAULT_GIT_NET_TIMEOUT_MS
 }
 
 export class GitError extends Error {
@@ -582,7 +606,7 @@ function sync(ctx) {
   // `reference-transaction` hook can fail it exactly the way it fails a checkout or a rebase, and
   // gets the same guard for the same reason (hand-verified: without it, that hook makes `fetch`
   // itself exit non-zero here, well before sync ever reaches a checkout or a rebase to protect).
-  const fetchResult = git(ctx.root, [...SAFE_MUTATE_CONFIG, 'fetch', '--all', '--prune'], { env: ctx.env })
+  const fetchResult = git(ctx.root, [...SAFE_MUTATE_CONFIG, 'fetch', '--all', '--prune'], { env: ctx.env, timeoutMs: gitNetTimeoutMs(ctx.env) })
   if (fetchResult.status !== 0) {
     throw new Stop('fetch-failed', { root: ctx.root, stderr: fetchResult.stderr.trim() })
   }
@@ -868,7 +892,10 @@ function belowPrHead(ctx, pr, tip) {
   if (head === tip || !Number.isSafeInteger(pr.number) || pr.number <= 0) return null
   const hasHead = () => git(ctx.root, ['cat-file', '-e', `${head}^{commit}`], { env: ctx.env }).status === 0
   if (!hasHead()) {
-    git(ctx.root, [...SAFE_MUTATE_CONFIG, 'fetch', '--no-tags', '--no-write-fetch-head', 'origin', `refs/pull/${pr.number}/head`], { env: ctx.env })
+    git(ctx.root, [...SAFE_MUTATE_CONFIG, 'fetch', '--no-tags', '--no-write-fetch-head', 'origin', `refs/pull/${pr.number}/head`], {
+      env: ctx.env,
+      timeoutMs: gitNetTimeoutMs(ctx.env),
+    })
     if (!hasHead()) return null
   }
   if (git(ctx.root, ['merge-base', '--is-ancestor', tip, head], { env: ctx.env }).status !== 0) return null
@@ -1962,7 +1989,7 @@ function pushTrunk(ctx) {
   const pushResult = git(
     ctx.root,
     [...SAFE_MUTATE_CONFIG, 'push', 'origin', `refs/heads/${r.trunk}:refs/heads/${r.trunk}`],
-    { env: ctx.env },
+    { env: ctx.env, timeoutMs: gitNetTimeoutMs(ctx.env) },
   )
   if (pushResult.status !== 0) return { pushed: false, reason: 'rejected', ahead, detail: pushResult.stderr.trim() }
 
@@ -2116,7 +2143,7 @@ function pushBranch(r, a) {
 
 function pushWithUpstream(r, name) {
   const ref = `refs/heads/${name}`
-  return git(r.root, [...SAFE_MUTATE_CONFIG, 'push', '--no-follow-tags', '-u', 'origin', `${ref}:${ref}`], { env: r.env })
+  return git(r.root, [...SAFE_MUTATE_CONFIG, 'push', '--no-follow-tags', '-u', 'origin', `${ref}:${ref}`], { env: r.env, timeoutMs: gitNetTimeoutMs(r.env) })
 }
 
 // Invariant 3: the delete carries a lease on the remote tip the survey saw, with the expected value spelled out so it is checked against origin
@@ -2129,7 +2156,7 @@ function deleteRemote(ctx, r, a) {
   if (a.basis === 'merged' && !mergedOnOrigin(r, a, a.expectTip)) return ['skipped', 'not-merged-on-origin']
   if (a.basis === 'superseded' && !supersededOnOrigin(r, a.expectTip)) return ['skipped', 'not-superseded-on-origin']
   const ref = `refs/heads/${a.target}`
-  const res = git(r.root, [...SAFE_MUTATE_CONFIG, 'push', `--force-with-lease=${ref}:${a.expectTip}`, 'origin', `:${ref}`], { env: r.env })
+  const res = git(r.root, [...SAFE_MUTATE_CONFIG, 'push', `--force-with-lease=${ref}:${a.expectTip}`, 'origin', `:${ref}`], { env: r.env, timeoutMs: gitNetTimeoutMs(r.env) })
   if (res.status !== 0) return /stale info/.test(res.stderr) ? ['skipped', 'lease-failed'] : ['failed', 'rejected', res.stderr.trim()]
   logDeletion(ctx, a.target, 'remote', a.expectTip)
   // R30: `sha` rides on the Result itself — the tip actually deleted — so `report` can build its recovery line straight from this run's

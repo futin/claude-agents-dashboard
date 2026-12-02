@@ -534,6 +534,28 @@ export async function run(): Promise<number> {
     assert.strictEqual(se.why, 'error: unknown model nope');
   }));
 
+  // #682: a claude step's stdout/stderr were kept whole (only shell and `when:` steps were trimmed), and `combined` doubled them. The wrapper runs under
+  // a 64 MB heap here, so ~100 MB of stderr kept whole runs it out of memory before the step ends; trimmed to its tail it finishes, last line intact.
+  const NOISY = 'head -c 100000000 /dev/zero | tr "\\0" "x" >&2\necho >&2';
+  const SMALL_HEAP = { NODE_OPTIONS: '--max-old-space-size=64' };
+  tally(await test('a claude step writing ~100 MB of stderr then a valid result ends ok under a 64 MB heap (stderr is tail-trimmed)', () => {
+    const fx = setup();
+    claudeJob(fx, 'think');
+    fs.writeFileSync(fx.claude, `#!/bin/bash\ncat > /dev/null\n${NOISY}\nprintf "%s" "$FAKE_RESULT"\n`, { mode: 0o755 });
+    assert.strictEqual(wrap(fx, ['think', '--trigger', 'manual'], SMALL_HEAP).code, 0);
+    assert.strictEqual(ofKind(log(fx), 'step-end')[0].outcome, 'ok');
+  }));
+
+  tally(await test('a claude step writing ~100 MB of stderr and no JSON fails with stderr\'s last line as why (the tail survives the trim)', () => {
+    const fx = setup();
+    claudeJob(fx, 'think');
+    fs.writeFileSync(fx.claude, `#!/bin/bash\ncat > /dev/null\n${NOISY}\necho "fatal: the distinctive last line" >&2\nexit 1\n`, { mode: 0o755 });
+    assert.strictEqual(wrap(fx, ['think', '--trigger', 'manual'], SMALL_HEAP).code, 1);
+    const se = ofKind(log(fx), 'step-end')[0];
+    assert.strictEqual(se.outcome, 'failed');
+    assert.strictEqual(se.why, 'fatal: the distinctive last line');
+  }));
+
   tally(await test('permission-mode: bypassPermissions → refused why "invalid: <line>: …", no start, nothing launched', () => {
     const fx = setup();
     claudeJob(fx, 'think', ['permission-mode: bypassPermissions']);
