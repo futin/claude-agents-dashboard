@@ -230,3 +230,25 @@ test('B3.4 a downgraded repo with no survey is still not-allowed, not pr-only (g
   assert.equal(pushResult.json.reason, 'not-allowed')
   assert.equal(pushResult.json.detail, undefined)
 })
+
+// #682: the trunk push talks to the network too, so a stalled transport ends as an ordinary `rejected` with the timeout in `detail`, not a hung run.
+// Only the push URL goes through the fake ssh, so the remote still reads as GitHub and the push is allowed.
+test('B3.5 a stalled push transport: rejected once the network timeout passes, timeout in detail, origin unchanged', (t) => {
+  const w = world(t)
+  w.rules([])
+  const before = originTip(w, 'main')
+  w.commit(w.a, { file: 'feature.txt', content: 'x\n', msg: 'add feature' })
+  assert.equal(w.cli(w.a, ['survey']).json.trunkPrOnly, false)
+  w.cli(w.a, ['verify'])
+  const sleeper = path.join(w.root, 'stalled-ssh')
+  fs.writeFileSync(sleeper, '#!/bin/sh\nexec /bin/sleep 60\n', { mode: 0o755 })
+  w.git(w.a, 'remote', 'set-url', '--push', 'origin', 'ssh://git@github.com/example/demo.git')
+
+  const start = Date.now()
+  const pushResult = w.cli(w.a, ['push-trunk'], { GIT_SSH_COMMAND: `'${sleeper}'`, GIT_SYNC_GIT_NET_TIMEOUT_MS: '500' })
+  assert.ok(Date.now() - start < 10_000, `push-trunk took ${Date.now() - start} ms`)
+  assert.equal(pushResult.json.pushed, false)
+  assert.equal(pushResult.json.reason, 'rejected')
+  assert.match(pushResult.json.detail, /timed out after 500 ms/)
+  assert.equal(originTip(w, 'main'), before)
+})

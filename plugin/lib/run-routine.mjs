@@ -381,9 +381,11 @@ class Wrapper {
       let killTimer = null;
       const child = spawn(cmd, args, { ...opts, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
       this.child = child;
-      const keep = (s, chunk) => { const t = s + chunk; return combine && t.length > 1_000_000 ? t.slice(-500_000) : t; };
-      child.stdout.on('data', (c) => { const s = c.toString(); stdout = keep(stdout, s); combined = keep(combined, s); });
-      child.stderr.on('data', (c) => { const s = c.toString(); stderr = keep(stderr, s); combined = keep(combined, s); });
+      // Every stream is tail-trimmed, a claude step's too: its readers want only the JSON result and the last lines, and an hour of stderr is unbounded.
+      // `combined` is built only for the steps that read it (shell and `when:`).
+      const keep = (s, chunk) => { const t = s + chunk; return t.length > 1_000_000 ? t.slice(-500_000) : t; };
+      child.stdout.on('data', (c) => { const s = c.toString(); stdout = keep(stdout, s); if (combine) combined = keep(combined, s); });
+      child.stderr.on('data', (c) => { const s = c.toString(); stderr = keep(stderr, s); if (combine) combined = keep(combined, s); });
       child.stdin.on('error', () => { /* the child exited without reading its prompt */ });
       child.stdin.end(input ?? '');
       const groupAlive = () => {
@@ -419,7 +421,7 @@ class Wrapper {
         };
         poll();
       };
-      child.on('error', (e) => { stderr += `${e.message}\n`; combined += `${e.message}\n`; settle(null, null); });
+      child.on('error', (e) => { stderr += `${e.message}\n`; if (combine) combined += `${e.message}\n`; settle(null, null); });
       // 'close' waits for every holder of the pipes; a backgrounded grandchild may hold them long after the child exits.
       child.on('exit', (code, signal) => {
         if (outcome) settle(code, signal);

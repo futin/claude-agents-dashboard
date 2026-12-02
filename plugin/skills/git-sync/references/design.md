@@ -277,6 +277,8 @@ Each was settled while the implementation plan was written; where one differs fr
 - `push-trunk` not pushing is `ok: true` with a `reason`, never a stop.
 - `verify` runs every check even after one fails, so the report shows all of them.
 - `GIT_SYNC_CHECK_TIMEOUT_MS` overrides the 10-minute check timeout; it is a test-only hook, not a user setting.
+- The git calls that talk to the network — `sync`'s fetch, the PR-head fetch, the trunk push, a branch push and a remote delete — time out after 5 minutes,
+  their whole process group SIGKILLed, and fail the way any non-zero exit fails there (#682). `GIT_SYNC_GIT_NET_TIMEOUT_MS` overrides it, a test-only hook.
 - A downgraded survey omits remote-only records altogether.
 - A deleted remote branch's recovery line is `git push origin <sha>:refs/heads/<name>`.
 - `sync` rebases onto the fetched `origin/<trunk>` instead of running `git pull`, so the user's `pull.*` config cannot pick the strategy.

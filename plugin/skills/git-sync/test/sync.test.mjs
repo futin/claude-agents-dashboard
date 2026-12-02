@@ -5,7 +5,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
-import { git } from '../tools/git-sync.mjs'
+import { git, gitNetTimeoutMs } from '../tools/git-sync.mjs'
 import { world } from './world.mjs'
 
 test('T4.1 fast-forwards onto origin/<trunk> and switches off the starting branch', (t) => {
@@ -81,6 +81,30 @@ test('T4.5 an unreachable origin stops with fetch-failed', (t) => {
   assert.equal(result.json.ok, false)
   assert.equal(result.json.stop, 'fetch-failed')
   assert.ok(result.json.detail.stderr.length > 0)
+})
+
+// #682: a stalled transport (ssh stuck mid-handshake, a hung proxy) used to block the fetch, and with it the whole run, for as long as the outer
+// session lived. The fake ssh sleeps 60 s; the network bound, cut to 500 ms through its test hook, ends the fetch long before that.
+test('T4.5b a stalled origin transport stops with fetch-failed once the network timeout passes, naming the timeout', (t) => {
+  const w = world(t)
+  const sleeper = path.join(w.root, 'stalled-ssh')
+  fs.writeFileSync(sleeper, '#!/bin/sh\nexec /bin/sleep 60\n', { mode: 0o755 })
+  w.git(w.a, 'remote', 'set-url', 'origin', 'ssh://example.invalid/x.git')
+
+  const start = Date.now()
+  const result = w.cli(w.a, ['sync'], { GIT_SSH_COMMAND: `'${sleeper}'`, GIT_SYNC_GIT_NET_TIMEOUT_MS: '500' })
+  assert.ok(Date.now() - start < 10_000, `sync took ${Date.now() - start} ms`)
+  assert.equal(result.json.ok, false)
+  assert.equal(result.json.stop, 'fetch-failed')
+  assert.match(result.json.detail.stderr, /timed out after 500 ms/)
+})
+
+test('T4.5c gitNetTimeoutMs: a positive number wins; unset, zero, negative or non-numeric falls back to 5 minutes', () => {
+  assert.equal(gitNetTimeoutMs({ GIT_SYNC_GIT_NET_TIMEOUT_MS: '500' }), 500)
+  for (const v of [undefined, '0', '-1', 'abc']) {
+    const env = v === undefined ? {} : { GIT_SYNC_GIT_NET_TIMEOUT_MS: v }
+    assert.equal(gitNetTimeoutMs(env), 300_000, String(v))
+  }
 })
 
 test('T4.6 fetch --prune removes a remote-tracking branch deleted on the other box', (t) => {
