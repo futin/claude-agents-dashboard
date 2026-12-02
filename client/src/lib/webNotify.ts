@@ -136,7 +136,7 @@ export function touchSeen(
   for (const [id, kind] of baseline) seen.set(notifyKey({ id, label: '', kind }), now);
 }
 
-/** Phrased to match `PHRASE` in `server/lib/notify.ts`, so the away channel and this one read alike. */
+/** The event wording of `PHRASE` in `server/lib/notify.ts`, with the label inline: this banner's title is the fixed `NOTIFY_TITLE`, not the repo. */
 export function notifyBody(t: NotifyTarget): string {
   if (t.kind === 'question') return `${t.label} — question waiting`;
   if (t.kind === 'plan') return `${t.label} — plan waiting for review`;

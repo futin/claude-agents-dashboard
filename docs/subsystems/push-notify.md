@@ -241,28 +241,26 @@ the phone.
 
 ## What a push contains
 
-Title `Claude Code`, body `<session label> — <event phrase>`. Never question text, plan
-markdown, tool names, or any transcript content — the dashboard is where content is read.
-`PredicateContext` deliberately has no field that could carry it, and a test asserts the
-visible payload stays clean.
+Title `<repo>`, body `<event phrase>`, plus the session's name on a second line when it has one that differs from the repo (`sessionPayload`). No fixed
+`Claude Code` title: Lookout's icon and the OS's "from Lookout" line already say where a push came from, and on an Apple Watch the title is most of what
+fits. Never question text, plan markdown, tool names, or any transcript content — the dashboard is where content is read. `PredicateContext` deliberately
+has no field that could carry it, and a test asserts the visible payload stays clean.
 
-| Event | Body |
+| Event | Body (line 1) |
 |---|---|
-| `question` | `<label> — question waiting` |
-| `plan` | `<label> — plan waiting for review` |
-| `permission` | `<label> — permission dialog open` |
-| `stop` | `<label> — task finished`, or `<label> — finished — reply window open` on the [reply-window](remote-message.md) hold route |
+| `question` | `Question waiting` |
+| `plan` | `Plan waiting for review` |
+| `permission` | `Permission dialog open` |
+| `stop` | `Task finished`, or `Finished — reply window open` on the [reply-window](remote-message.md) hold route |
 
-`ctx.phrase` is the one per-send override this table's default `PHRASE[event]` lookup
-allows — `maybeSend` uses it when given, so the same `stop` event reads differently
-depending on which route produced it, without becoming another event type.
+`ctx.phrase` is the one per-send override this table's default `PHRASE[event]` lookup allows — `maybeSend` uses it when given, so the same `stop` event
+reads differently depending on which route produced it, without becoming another event type. A failed turn pushes `Task finished` like a good one: no hook
+event tells the two apart today.
 
-The label is `sessionName || project` of one row built the way `GET /api/sessions/:id/row`
-builds it — `findTranscript` for the id, then `sessionFromRef` with no liveness probe, no wait
-sets and none of the list's skips — resolved *after* the predicate passes so the read is never
-paid for a push that will not be sent. No scan runs, so a session outside the list's top rows
-or its lookback still gets its name. An id with no transcript falls back to its first 8
-characters.
+`resolveSessionLabel` reads both parts off one row built the way `GET /api/sessions/:id/row` builds it — `findTranscript` for the id, then `sessionFromRef`
+with no liveness probe, no wait sets and none of the list's skips — resolved *after* the predicate passes so the read is never paid for a push that will not
+be sent. The title is `repo ?? project`, so a worktree session reads as its main checkout. No scan runs, so a session outside the list's top rows or its
+lookback still gets its name. An id with no transcript falls back to its first 8 characters as the title and no name.
 
 ## The fifth event: `routine-failed`
 

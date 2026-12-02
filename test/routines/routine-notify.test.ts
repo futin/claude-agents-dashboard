@@ -62,7 +62,7 @@ function world(fn: (ctx: { sent: NotifyPayload[]; state: string }) => void, owne
     process.env.HOME = home;
     resetSettings(); resetState(); resetNotify(); resetEnvBaseline(); resetRoutineNotify(); releaseOwner();
     setSender(p => { sent.push(p); });
-    setLabelResolver(() => 'demo');
+    setLabelResolver(() => ({ repo: 'demo', name: null }));
     setSettings({ notify: { enabled: true, events: { 'routine-failed': true } } });
     if (owner) assert.strictEqual(claimOwner(conf()), 'owner');
     fn({ sent, state: path.join(home, '.claude', 'routines') });

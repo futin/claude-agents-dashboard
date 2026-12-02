@@ -152,7 +152,7 @@ export async function run(): Promise<number> {
     resetState();
     resetNotify();
     setSender(() => { /* fire-and-forget: the outcome is what's under test */ });
-    setLabelResolver(() => 'demo-project');
+    setLabelResolver(() => ({ repo: 'demo-project', name: null }));
     setIdleSource(() => 10); // at the desk
     setSettings({ idleSecs: 60 });
   }

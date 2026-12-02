@@ -106,7 +106,7 @@ function shell(name: string, fn: (s: Shell) => void): boolean {
     resetNotify();
     resetEnvBaseline();
     setSender(payload => { sent.push(payload); });
-    setLabelResolver(() => 'demo-project');
+    setLabelResolver(() => ({ repo: 'demo-project', name: null }));
     writeProfile(home, { emailAddress: ACC, hasExtraUsageEnabled: false });
     setUsageAlertsHome(home);
     setUsageAlertsFile(file);
