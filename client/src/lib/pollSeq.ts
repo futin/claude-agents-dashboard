@@ -44,7 +44,16 @@ export function createLatest(): { next(): number; cancel(): void; isLatest(seq: 
 /** Clears a legitimately slow answer: a too-short bound would turn a slow board into one that never updates. The cost is a hang taking this long to show. */
 export const POLL_TIMEOUT_MS = 30_000;
 
-/** `fetch` for a guarded poll. The signal also fails a stalled body read, so the hook's `res.json()` is bounded too; a timeout reads as any other failed poll. */
-export function pollFetch(url: string, timeoutMs = POLL_TIMEOUT_MS): Promise<Response> {
+/**
+ * `fetch` for a one-shot GET (a page load, a click), bounded like a poll: a server that accepts the socket and goes quiet would otherwise leave the hook on
+ * its loading state for good. The signal also fails a stalled body read, so the caller's `res.json()` is bounded too; a timeout rejects like any failed
+ * fetch. Every GET a hook in `client/src/hooks/` sends goes through this or {@link pollFetch} (`test/guards/poll-hooks.test.ts`).
+ */
+export function boundedFetch(url: string, timeoutMs = POLL_TIMEOUT_MS): Promise<Response> {
   return fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+}
+
+/** `fetch` for a guarded poll: {@link boundedFetch} under the name the poll hooks read, so the two bounds cannot drift. A timeout reads as any failed poll. */
+export function pollFetch(url: string, timeoutMs = POLL_TIMEOUT_MS): Promise<Response> {
+  return boundedFetch(url, timeoutMs);
 }

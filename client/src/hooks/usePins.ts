@@ -4,6 +4,7 @@ import { useAnswerToken } from './useAnswerToken';
 import { postWrite } from '../lib/postWrite';
 import { pinWriteOutcome, settleReorder } from '../lib/pinWrite';
 import { applyPinOrder } from '../lib/pins';
+import { boundedFetch } from '../lib/pollSeq';
 import type { PinOrderRequest, PinWriteRequest, PinsResponse } from '../../../shared/types';
 
 export interface PinsControl {
@@ -39,7 +40,7 @@ export function usePins(): PinsControl {
 
   useEffect(() => {
     let live = true;
-    fetch('/api/pins')
+    boundedFetch('/api/pins')
       .then(res => res.json() as Promise<PinsResponse>)
       .then(body => { if (live && Array.isArray(body?.pinned)) setPins(body); })
       .catch(() => { /* leave null — both UIs then hide what depends on it */ });
@@ -70,7 +71,7 @@ export function usePins(): PinsControl {
     if (before) setPins({ ...before, pinned: applyPinOrder(before.pinned, order) });
     try {
       const outcome = pinWriteOutcome(await postWrite('/api/pins/order', { token, body: { order } satisfies PinOrderRequest }));
-      const settled = await settleReorder(outcome, before, () => fetch('/api/pins'));
+      const settled = await settleReorder(outcome, before, () => boundedFetch('/api/pins'));
       if ('pins' in settled) setPins(settled.pins ?? null);
       return settled.text;
     } finally {

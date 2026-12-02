@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 
+import { boundedFetch } from '../lib/pollSeq';
 import { usableProfile } from '../lib/usageBody';
 import type { UsageProfileResponse } from '../../../shared/types';
 
@@ -27,7 +28,7 @@ export function useUsageProfile(): UsageProfileState {
 
   useEffect(() => {
     let alive = true;
-    fetch('/api/usage/profile')
+    boundedFetch('/api/usage/profile')
       .then(res => res.json() as Promise<UsageProfileResponse>)
       .then(profile => {
         // A short cell array would render a torn grid, and an `error: true` body is the route's fail-open catch: both read as an error rather than

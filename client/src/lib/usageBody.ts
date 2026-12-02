@@ -19,3 +19,12 @@ export function usableProfile(body: UsageProfileResponse | null | undefined): Us
 export function usableHistory(body: UsageHistoryResponse | null | undefined): UsageHistoryResponse | null {
   return body != null && Array.isArray(body.fiveHour) && Array.isArray(body.weekly) && Array.isArray(body.gaps) && !body.error ? body : null;
 }
+
+/**
+ * What the history hook keeps on screen when a fetch throws: the body it last applied, but only when that body was fetched for the range now asked for.
+ * After a range change the old body belongs to a different key, so it is dropped and the "could not be read" note shows under the new range's button.
+ * Keyed on the requested `days` (`prevDays`), never `prev.days`, so a server that clamps the range cannot make the check lie.
+ */
+export function historyOnFailure(prev: UsageHistoryResponse | null, prevDays: number | null, days: number): UsageHistoryResponse | null {
+  return prevDays === days ? prev : null;
+}

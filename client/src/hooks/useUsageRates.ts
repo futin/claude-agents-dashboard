@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 
+import { boundedFetch } from '../lib/pollSeq';
 import { usableRates } from '../lib/usageBody';
 import type { UsageRatesResponse } from '../../../shared/types';
 
@@ -27,7 +28,7 @@ export function useUsageRates(): UsageRatesState {
 
   useEffect(() => {
     let alive = true;
-    fetch('/api/usage/rates')
+    boundedFetch('/api/usage/rates')
       .then(res => res.json() as Promise<UsageRatesResponse>)
       .then(rates => {
         // An `error: true` body is the route's fail-open catch, not "recording off" — it reads as could-not-be-read, like a thrown fetch.

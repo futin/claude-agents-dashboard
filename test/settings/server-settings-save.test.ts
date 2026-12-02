@@ -3,6 +3,9 @@
  * and the in-flight multiset behind each row's `saving…`. `useServerSettings` only applies these. Pure, so no React and no DOM.
  */
 import assert from 'node:assert';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import type { ServerSettings } from '../../shared/types.js';
 import type { WriteResult } from '../../client/src/lib/postWrite.js';
@@ -68,6 +71,23 @@ export function run(): number {
     assert.strictEqual(acceptSnapshot(1, 2), true);
     assert.strictEqual(acceptSnapshot(2, 1), false);
     assert.strictEqual(acceptSnapshot(2, 2), false);
+  }));
+
+  // #679: the mount GET takes a number from the saves' counter, so whichever lands first, the newer snapshot wins.
+  check(test('acceptSnapshot: a mount GET (1) answering after a save (2) is dropped; answering before it, the save still applies', () => {
+    const GET = 1, SAVE = 2;
+    assert.strictEqual(acceptSnapshot(SAVE, GET), false, 'save answered first: the older GET must not overwrite it');
+    assert.strictEqual(acceptSnapshot(GET, SAVE), true, 'GET answered first: the save that follows must still apply');
+    assert.strictEqual(acceptSnapshot(0, GET), true, 'no save landed (or it failed): the GET applies');
+  }));
+
+  check(test('useServerSettings: the mount GET is ordered with the saves through acceptSnapshot', () => {
+    const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+    const src = fs.readFileSync(path.join(root, 'client', 'src', 'hooks', 'useServerSettings.ts'), 'utf8');
+    const mount = src.slice(src.indexOf('useEffect('), src.indexOf('const save = useCallback'));
+    assert.ok(mount.length > 0, 'mount effect not found in useServerSettings.ts');
+    assert.match(mount, /\+\+issued\.current/, 'the mount GET takes no number from the save counter');
+    assert.match(mount, /acceptSnapshot\(applied\.current,\s*seq\)/, 'the mount GET applies its body without acceptSnapshot');
   }));
 
   console.log(`\nserver-settings-save: ${pass}/${total} passed`);

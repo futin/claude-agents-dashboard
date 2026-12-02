@@ -202,6 +202,8 @@ the user never touched — while the row actually saving showed nothing. A new r
 shared flag reintroduces exactly that. The in-flight keys are held as a multiset so two
 overlapping saves can't have the first response clear the second's indicator (`addSavingKeys` / `removeSavingKeys` in
 `client/src/lib/serverSettingsSave.ts`, beside `settingsSaveOutcome`, the 403 mapping).
+Overlapping answers are ordered by send order (`acceptSnapshot`), and the page's first `GET /api/settings` takes its number from the same counter as the
+saves, so a slow first read that lands after a save's answer cannot put the row back to the pre-save value (#679).
 
 Hooks installed by **symlink** (the documented install) pick the new script up automatically.
 A copied hook must be re-copied.

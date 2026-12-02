@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 
+import { boundedFetch } from '../lib/pollSeq';
 import type { AnalyticsResponse } from '../../../shared/types';
 
 /**
@@ -31,7 +32,7 @@ export function useAnalytics() {
   useEffect(() => {
     let alive = true;
     setState(prev => ({ data: prev.data, loading: true, error: false }));
-    fetch('/api/analytics')
+    boundedFetch('/api/analytics')
       .then(res => res.json() as Promise<AnalyticsResponse>)
       .then(data => {
         if (alive) setState(prev => settleAnalytics(prev.data, data));
