@@ -14,7 +14,7 @@ import type {
   RoutinesResponse,
 } from '../../../shared/types';
 import { copyText } from './clipboard';
-import { READ_ONLY_TEXT, refusalKind } from './writeRefusal';
+import { READ_ONLY_TEXT, needsTokenText, refusalKind } from './writeRefusal';
 
 /** The chip colours a pill may take; `run` is the cyan "in flight" one the mock draws, `dim` the dashed one. */
 export type PillTone = 'green' | 'amber' | 'red' | 'mustard' | 'run' | 'dim';
@@ -432,7 +432,7 @@ const RUN_CONFLICT_TEXT: Record<RoutineRunConflict, (what: string) => string> = 
 export function writeFailureText(what: string, status: number, body: unknown): string {
   const kind = refusalKind(status, body);
   if (kind === 'read-only') return READ_ONLY_TEXT;
-  if (kind === 'token') return `${what} needs the Answer token — set it under Settings › Local › Connection.`;
+  if (kind === 'token') return needsTokenText(what);
   if (status === 0) return `${what} failed: the server did not answer.`;
   const error = body !== null && typeof body === 'object' ? (body as { error?: unknown }).error : undefined;
   if (status === 409 && error === WRITE_ERROR.notOwner) return 'Another server owns the routines on this machine; this one only reads.';

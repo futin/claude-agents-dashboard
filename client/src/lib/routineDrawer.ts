@@ -3,9 +3,9 @@
  * `test/routines/routine-drawer.test.ts` can drive them. `JobDrawer` and `RoutinesView` call these and keep only the refs and effects.
  */
 import type { RoutineJobRow, WriteAccess } from '../../../shared/types';
-import { READ_ONLY_TEXT } from './writeRefusal';
+import { READ_ONLY_TEXT, needsTokenText } from './writeRefusal';
 
-export const NEEDS_TOKEN = 'Routine changes need the Answer token — set it under Settings › Local › Connection.';
+export const NEEDS_TOKEN = needsTokenText('Routine changes', 'need');
 
 /** The drawer `RoutinesView` holds open: a new job, or an edit of one by name. */
 export type RoutineDrawerState = { mode: 'new' } | { mode: 'edit'; name: string; confirmDelete: boolean };

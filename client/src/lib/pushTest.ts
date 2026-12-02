@@ -5,11 +5,11 @@
  * was not JSON (a proxy's HTML 502) still reads as an answer: `postWrite` reports `status: 0` only when nothing answered at all.
  */
 import { replyError, type WriteResult } from './postWrite';
-import { READ_ONLY_TEXT } from './writeRefusal';
+import { READ_ONLY_TEXT, needsTokenText } from './writeRefusal';
 import type { NotifyTestResponse } from '../../../shared/types';
 
 /** The token hint, in the same shape as `FETCH_NEEDS_TOKEN` and `SYNC_NEEDS_TOKEN`. */
-export const PUSH_TEST_NEEDS_TOKEN = 'Test push needs the Answer token — set it under Settings › Local › Connection.';
+export const PUSH_TEST_NEEDS_TOKEN = needsTokenText('Test push');
 
 export function pushTestText(result: WriteResult): string {
   if (result.refusal === 'read-only') return READ_ONLY_TEXT;

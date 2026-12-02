@@ -1,7 +1,7 @@
 /**
- * Keeps three client copies folded into one each (#642): the token-carrying write (`lib/postWrite.ts`), the token prompt (`components/TokenPrompt.tsx`,
- * its sentence in `lib/answerToken.ts`) and the narrow-window pick reveal (`lib/revealPane.ts`, the tier from `useNarrow`). A fourth copy of any of them
- * fails here, naming the file.
+ * Keeps four client copies folded into one each (#642, #678): the token-carrying write (`lib/postWrite.ts`), the token prompt (`components/TokenPrompt.tsx`,
+ * its sentence in `lib/answerToken.ts`), the narrow-window pick reveal (`lib/revealPane.ts`, the tier from `useNarrow`) and where the Answer token is set
+ * (`TOKEN_SETTING` in `lib/writeRefusal.ts`). A second copy of any of them fails here, naming the file.
  */
 import assert from 'node:assert';
 import fs from 'node:fs';
@@ -72,6 +72,11 @@ export function run(): number {
 
   if (test('no component reads prefers-reduced-motion or a max-width: revealPane and useNarrow own those', () => {
     assertOnlyIn(/prefers-reduced-motion|max-width:/, [], 'reads a media query itself — use revealPane and useNarrow', 'components/');
+  })) p++; else f++;
+
+  if (test('where the Answer token is set is written only in lib/writeRefusal.ts', () => {
+    assertOnlyIn(/Local › Connection|dashboard token/, ['lib/writeRefusal.ts'],
+      'writes the token location or the old token name itself — use needsTokenText or TOKEN_SETTING from lib/writeRefusal.ts');
   })) p++; else f++;
 
   console.log(`\n  ${p} passed, ${f} failed`);

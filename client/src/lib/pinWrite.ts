@@ -4,10 +4,10 @@
 
 import { NETWORK_TEXT, replyError } from './postWrite';
 import type { WriteResult } from './postWrite';
-import { READ_ONLY_TEXT } from './writeRefusal';
+import { READ_ONLY_TEXT, TOKEN_SETTING } from './writeRefusal';
 import type { PinsResponse, PinsSavedError } from '../../../shared/types';
 
-export const TOKEN_TEXT = 'The server refused the request — set the Answer token under Settings › Local › Connection.';
+export const TOKEN_TEXT = `The server refused the request — set the Answer token under ${TOKEN_SETTING}.`;
 /** A 2xx is the server saying it stored the write, so a reply without the list is `saved`, never a network failure. */
 export const SAVED_NO_LIST_TEXT = 'Saved — reload to see the latest pins.';
 export { NETWORK_TEXT };

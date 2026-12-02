@@ -29,9 +29,13 @@ export function run(): number {
     assert.equal(openFolderNote(403, { error: 'read-only from this network' }), READ_ONLY_TEXT);
   }));
 
-  check(test('any other 403 is a folder the pin list no longer shows', () => {
-    assert.equal(openFolderNote(403, null), NOT_PINNED);
-    assert.equal(openFolderNote(403, { error: 'not pinned' }), NOT_PINNED);
+  check(test('the pinned-project 403 is a folder the pin list no longer shows', () => {
+    assert.equal(openFolderNote(403, { error: 'not a pinned project' }), NOT_PINNED);
+  }));
+
+  check(test('a 403 with an unreadable or unknown body asks for the token, as on every other write route', () => {
+    assert.equal(openFolderNote(403, null), TOKEN_NOTE);
+    assert.equal(openFolderNote(403, { error: 'not pinned' }), TOKEN_NOTE);
   }));
 
   check(test('a 501 is a server not running on macOS', () => {

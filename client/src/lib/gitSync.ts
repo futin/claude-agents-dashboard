@@ -7,6 +7,7 @@ import type { HealthResponse, RepoGitStats, Session, SessionsResponse, SpawnRequ
 import { LIMITS, type Settings } from './settings';
 import { UNREADABLE_LAUNCH_REPLY } from './spawnResponse';
 import { NAME_CAP } from './spawnOptions';
+import { needsTokenText } from './writeRefusal';
 
 export type OkRepo = Extract<RepoGitStats, { state: 'ok' }>;
 
@@ -26,7 +27,7 @@ export const SYNC_UNSEEN_TTL_MS = 24 * 60 * 60 * 1000;
  */
 export const SYNC_NEVER_SEEN_TTL_MS = 10 * 60 * 1000;
 
-export const SYNC_NEEDS_TOKEN = 'Sync needs the Answer token — set it under Settings › Local › Connection.';
+export const SYNC_NEEDS_TOKEN = needsTokenText('Sync');
 
 /** One launched sync, remembered per device under its repo's toplevel. */
 export interface SyncRun {
