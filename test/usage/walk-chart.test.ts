@@ -6,6 +6,7 @@ import {
   yHead, zeroY
 } from '../../client/src/lib/walkChart.js';
 import type { HeadSeg } from '../../client/src/lib/walkChart.js';
+import { cellTitle } from '../../client/src/lib/usageProfile.js';
 import type { ForecastStep, UsageProfileCell } from '../../shared/types.js';
 
 function test(name: string, fn: () => void): boolean {
@@ -308,6 +309,16 @@ export function run(): number {
     };
     assert.ok(stepTitle(s, cell({ observedMin: 300 })).includes('weight 62% — measured, 5 weeks'));
     assert.ok(stepTitle(s, cell({ observedMin: 60 })).includes('measured, 1 week'), 'singular');
+  })) p++; else f++;
+
+  if (test('stepTitle: a partial second week is not a second week, as in the heatmap (#680)', () => {
+    const s: ForecastStep = {
+      t: '2026-08-30T09:00:00Z', gain: 1.33, cum: 52.1, weight: 0.62, learned: true, hourOfWeek: 0
+    };
+    assert.ok(stepTitle(s, cell({ observedMin: 90 })).includes('measured, 1 week'), '90 min');
+    assert.ok(stepTitle(s, cell({ observedMin: 119 })).includes('measured, 1 week'), '119 min');
+    assert.ok(stepTitle(s, cell({ observedMin: 120 })).includes('measured, 2 weeks'), '120 min');
+    assert.ok(cellTitle(cell({ weight: 0.62, observedMin: 90 }), 0, 9).includes('1 week of evidence'), 'the heatmap counts the same cell the same way');
   })) p++; else f++;
 
   if (test('stepTitle: an hour past empty counts what is owed, not what is left', () => {

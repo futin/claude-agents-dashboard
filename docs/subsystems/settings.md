@@ -170,7 +170,9 @@ no env-var fallback chain — it reads the same shared file the hooks pull from,
 inside the process that owns it. **Away after** therefore now drives both a hook-side gate
 and this sweep, from the one number.
 Its box, like every `NumberField` (`client/src/components/settings/SettingsRow.tsx`), commits on blur, and a box left blank or unreadable reverts to
-the stored value instead of committing `Number('') === 0`, which would switch the away check off (`parseNumberDraft`, #519).
+the stored value instead of committing `Number('') === 0`, which would switch the away check off (`parseNumberDraft`, #519). The number it commits is
+rounded and clamped to the row's bounds first (`commitNumberDraft`), an unchanged number commits nothing, and on blur the box drops the typed text and shows
+the stored value — so a clamped `500`, a rounded `5.4` or a save the server refused never stays on screen as if it were in effect (#680).
 
 ⚠️ **The env var winning is a real trap**, because `~/.claude/settings.json` commonly sets these
 in its `env` block — and then changing the number here does nothing, silently. `detectEnvOverride`

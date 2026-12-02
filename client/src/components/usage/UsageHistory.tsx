@@ -6,7 +6,7 @@ import type { TipHandlers } from '../../hooks/useFloatingTip';
 import { useFloatingTip } from '../../hooks/useFloatingTip';
 import { usePersistedState } from '../../hooks/usePersistedState';
 import { useUsageHistory } from '../../hooks/useUsageHistory';
-import { HISTORY_RANGES, dayTip, fmtHeld, fmtPct, historyDays, historyFigures, weekRows } from '../../lib/usageHistory';
+import { HISTORY_RANGES, dayTip, fmtHeld, fmtPct, historyDays, historyFigures, recordingNotice, weekRows } from '../../lib/usageHistory';
 import type { WeekDay, WeekRow } from '../../lib/usageHistory';
 import type { StatTile } from '../../lib/usageProfile';
 import { RowHead, Sheet, StatStrip } from './Sheet';
@@ -173,8 +173,7 @@ export function UsageHistory() {
     );
   }
 
-  const hasData = history.fiveHour.length > 0 || history.weekly.length > 0;
-  const lastT = history.fiveHour.reduce((last, win) => Math.max(last, win.lastT), 0);
+  const notice = recordingNotice(history);
   const weeklyRows = [...history.weekly].reverse();
 
   return (
@@ -182,15 +181,14 @@ export function UsageHistory() {
       <div className="up-tip" ref={tipRef} role="tooltip" aria-hidden="true" />
       {rangeSwitch}
 
-      {!history.recording && !hasData && (
+      {notice?.kind === 'empty' && (
         <div className="up-off">
           Usage recording is <b>off</b>, so nothing has been recorded. Turn on <b>Record usage history</b> in Settings — the history fills in from
           the next sample.
         </div>
       )}
-      {!history.recording && hasData && lastT > 0 && (
-        <p className="note">Recording is off — the history ends at {fmtWhen(lastT)}.</p>
-      )}
+      {notice?.kind === 'ends' && <p className="note">Recording is off — the history ends at {fmtWhen(notice.t)}.</p>}
+      {notice?.kind === 'off' && <p className="note">Recording is off.</p>}
 
       <StatStrip tiles={historyTiles(history)} />
 

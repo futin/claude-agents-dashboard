@@ -193,7 +193,7 @@ export default function SpawnPanel({ onClose, onLaunched, spawnMaxPermission, sp
                 <button type="button" className={desktop ? '' : 'on'} aria-pressed={!desktop} disabled={pending} onClick={() => { setPicked('dashboard'); clearError(); }}>
                   Dashboard
                 </button>
-                <button type="button" className={desktop ? 'on' : ''} aria-pressed={desktop} disabled={pending} onClick={() => setPicked('desktop')}>
+                <button type="button" className={desktop ? 'on' : ''} aria-pressed={desktop} disabled={pending} onClick={() => { setPicked('desktop'); clearError(); }}>
                   Desktop
                 </button>
               </span>

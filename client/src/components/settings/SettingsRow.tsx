@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type { ReactNode, SelectHTMLAttributes } from 'react';
 
 import type { SettingsScope } from '../../lib/settings';
@@ -145,27 +146,40 @@ export function parseNumberDraft(raw: string): number | null {
 }
 
 /**
+ * The number a NumberField commits for its raw text: the parsed draft rounded to an integer and clamped to `[min, max]` — the value the store keeps,
+ * so the box can show what was stored — or null when the text holds no number.
+ */
+export function commitNumberDraft(raw: string, min: number, max: number): number | null {
+  const n = parseNumberDraft(raw);
+  if (n === null) return null;
+  return Math.min(max, Math.max(min, Math.round(n)));
+}
+
+/**
  * A bounded integer input. Commits on blur so half-typed numbers never clamp
- * mid-keystroke; a box left blank or unreadable reverts to the committed value
- * instead. The unit sits inside the box, so the box is the wrapper and the
- * input inside it is borderless.
+ * mid-keystroke. The typed text is a draft only while the box is being edited:
+ * on blur it is dropped, so the box shows the stored value again — the clamped
+ * or rounded number, the server's own after a refused save, the committed one
+ * for a blank box. The unit sits inside the box, so the box is the wrapper and
+ * the input inside it is borderless.
  */
 export function NumberField({
   value, min, max, unit, onCommit
 }: { value: number; min: number; max: number; unit?: string; onCommit: (v: number) => void }) {
+  const [draft, setDraft] = useState<string | null>(null);
   return (
     <span className="set-field">
       <input
         type="number"
-        defaultValue={value}
+        value={draft ?? String(value)}
         min={min}
         max={max}
-        key={value} /* re-seed when the value changes from elsewhere (e.g. Reset) */
+        onChange={e => setDraft(e.currentTarget.value)}
         onBlur={e => {
-          const n = parseNumberDraft(e.currentTarget.value);
-          // `key={value}` cannot re-seed here — the value did not change — so put the committed one back by hand.
-          if (n === null) e.currentTarget.value = String(value);
-          else onCommit(n);
+          const n = commitNumberDraft(e.currentTarget.value, min, max);
+          setDraft(null);
+          // An unchanged number commits nothing, so tabbing through Settings fires no writes.
+          if (n !== null && n !== value) onCommit(n);
         }}
         onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }}
       />
