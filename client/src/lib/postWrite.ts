@@ -14,7 +14,7 @@ import { refusalKind } from './writeRefusal';
 export const NETWORK_TEXT = 'Could not reach the server.';
 
 export interface WriteResult {
-  /** The HTTP status, or 0 when the request never got an answer. */
+  /** The HTTP status, or 0 when the request never got an API answer: a network failure, or an older server's 2xx SPA shell. */
   status: number;
   ok: boolean;
   /** Which kind of 403 this was (`refusalKind`); null for any other status, and for the pinned-project 403, which no token fixes. */
@@ -56,8 +56,9 @@ export async function postWrite(url: string, { token, body, raw, method = 'POST'
   } catch {
     return { status: 0, ok: false, refusal: null, body: undefined };
   }
-  // No API route answers HTML: a 2xx `text/html` is an older server's SPA fall-through for a route it lacks (version skew), never a success.
-  if (res.ok && (res.headers?.get?.('content-type') ?? '').includes('text/html')) return { status: res.status, ok: false, refusal: null, body: undefined };
+  // No API route answers HTML: a 2xx `text/html` is an older server's SPA fall-through for a route it lacks (version skew), never a success. Its status
+  // is reported as 0, not 200, because several callers key success on `status === 200` rather than on `ok`.
+  if (res.ok && (res.headers?.get?.('content-type') ?? '').includes('text/html')) return { status: 0, ok: false, refusal: null, body: undefined };
   const reply: unknown = await res.json().catch(() => undefined);
   return { status: res.status, ok: res.ok, refusal: refusalKind(res.status, reply), body: reply };
 }
