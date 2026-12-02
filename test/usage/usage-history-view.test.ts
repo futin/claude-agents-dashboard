@@ -1,10 +1,10 @@
 /**
- * The Usage → History view's pure helpers: the coverage figure, the figure strip and the weekly-fill rows.
+ * The Usage → History view's pure helpers: the coverage figure, the figure strip, the weekly-fill rows and the recording-off notice.
  */
 
 import assert from 'node:assert';
 
-import { coveragePct, historyFigures, weekRows } from '../../client/src/lib/usageHistory.js';
+import { coveragePct, historyFigures, recordingNotice, weekRows } from '../../client/src/lib/usageHistory.js';
 import type { UsageHistoryResponse, UsageHistoryWindow } from '../../shared/types.js';
 
 function test(name: string, fn: () => void): boolean {
@@ -166,6 +166,28 @@ export function run(): number {
     assert.strictEqual(rows[0].startT, null);
     assert.ok(rows[0].key.startsWith('unscoped-'));
     assert.strictEqual(rows[0].days[rows[0].days.length - 1].toT, MON + DAY + 2 * H);
+  })) p++; else f++;
+
+  const ended = (lastT: number): UsageHistoryWindow => ({ resetsAt: null, firstT: 0, lastT, peakPct: 10, segments: [[{ t: lastT, pct: 10 }]] });
+
+  if (test('recordingNotice: recording on says nothing', () => {
+    assert.strictEqual(recordingNotice(resp({ recording: true, fiveHour: [ended(300)] })), null);
+  })) p++; else f++;
+
+  if (test('recordingNotice: off with no windows of either kind is the empty box', () => {
+    assert.deepStrictEqual(recordingNotice(resp({ recording: false })), { kind: 'empty' });
+  })) p++; else f++;
+
+  if (test('recordingNotice: off with weekly windows only still says where the history ends (#680)', () => {
+    assert.deepStrictEqual(recordingNotice(resp({ recording: false, weekly: [ended(500)] })), { kind: 'ends', t: 500 });
+  })) p++; else f++;
+
+  if (test('recordingNotice: the end is the latest reading across both kinds', () => {
+    assert.deepStrictEqual(recordingNotice(resp({ recording: false, fiveHour: [ended(300)], weekly: [ended(700)] })), { kind: 'ends', t: 700 });
+  })) p++; else f++;
+
+  if (test('recordingNotice: off with windows but no reading time still says recording is off', () => {
+    assert.deepStrictEqual(recordingNotice(resp({ recording: false, fiveHour: [ended(0)], weekly: [ended(0)] })), { kind: 'off' });
   })) p++; else f++;
 
   console.log('\n  ' + p + ' passed, ' + f + ' failed');

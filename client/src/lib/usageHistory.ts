@@ -57,6 +57,21 @@ export function historyFigures(resp: UsageHistoryResponse): HistoryFigures {
   };
 }
 
+/**
+ * What the view says about recording being off: `null` while it is on; `empty` when nothing was ever recorded in the range; `ends` with the latest
+ * reading's time when windows exist — read across BOTH kinds, since a range can hold weekly readings and no five-hour window (#680); `off` when windows
+ * exist but none carries a reading time, so the view still says recording is off rather than nothing.
+ */
+export type RecordingNotice = null | { kind: 'empty' } | { kind: 'ends'; t: number } | { kind: 'off' };
+
+export function recordingNotice(resp: UsageHistoryResponse): RecordingNotice {
+  if (resp.recording) return null;
+  const windows = [...resp.fiveHour, ...resp.weekly];
+  if (windows.length === 0) return { kind: 'empty' };
+  const t = windows.reduce((last, win) => Math.max(last, win.lastT), 0);
+  return t > 0 ? { kind: 'ends', t } : { kind: 'off' };
+}
+
 export interface WeekDay {
   /** Segment start: the row's `firstT`, or a local midnight. */
   fromT: number;

@@ -367,7 +367,8 @@ export function stepTitle(step: ForecastStep, cell: UsageProfileCell | undefined
   if (!step.learned) {
     lines.push(`weight ${pct} — assumed (no evidence)`);
   } else {
-    const weeks = Math.round((cell?.observedMin ?? 0) / 60);
+    // Floored like the heatmap's `cellTitle` (usageProfile.ts): a partial second week is not a second week.
+    const weeks = Math.floor((cell?.observedMin ?? 0) / 60);
     lines.push(`weight ${pct} — measured, ${weeks === 1 ? '1 week' : `${weeks} weeks`}`);
   }
   return lines.join('\n');

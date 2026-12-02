@@ -555,7 +555,8 @@ Usage → **History** (`client/src/components/usage/UsageHistory.tsx`) answers "
   That body is `emptyHistory(days, since, now, true)` (`lib/usage-shape.ts`), and `usableHistory` (`client/src/lib/usageBody.ts`) refuses it, so the view
   shows only "The usage history could not be read." — never "Usage recording is off" beside it (#640).
 - **Served with recording off.** Switching `recordUsageHistory` off stops new samples; it does not hide the past. The body carries `recording`, and the view
-  says "Recording is off — the history ends at …" rather than going blank. (`/api/usage/rates` does go empty with recording off, because its fit also needs the
+  says "Recording is off — the history ends at …" rather than going blank — the latest reading across the five-hour **and** weekly windows, so a range
+  holding weekly readings only still gets the note (`recordingNotice`, `client/src/lib/usageHistory.ts`, #680). (`/api/usage/rates` does go empty with recording off, because its fit also needs the
   ledger; this view needs only the log.)
 - **Reading.** `readSamplesSince` in `lib/usage-history.ts` reads backwards from the end in 256 KB chunks, each byte read and parsed once, and stops after
   the first chunk holding a sample older than the range, at the top of the file, or at the 32 MB cap (#540). Measured on this machine 2026-10-01: about
