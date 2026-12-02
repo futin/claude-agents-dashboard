@@ -1,6 +1,7 @@
 /**
  * Every timed client poll follows the `pollSeq` rule (`client/src/lib/pollSeq.ts`): its request goes through `pollFetch`, so it carries the 30s bound the
  * skip relies on. A hook that runs a `setInterval` and also calls a bare `fetch(` fails here by name, unless the allowlist below says why its fetch is no poll.
+ * And since #679 no hook calls a bare `fetch(` at all: a one-shot GET goes through `boundedFetch`, so a stalled server cannot leave a page loading for good.
  */
 import assert from 'node:assert';
 import fs from 'node:fs';
@@ -23,6 +24,15 @@ const ALLOWED: Record<string, string> = {};
 export function bareFetchInTimedHook(src: string): boolean {
   const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
   return /\bsetInterval\s*\(/.test(code) && /(?<![\w$])fetch\s*\(/.test(code);
+}
+
+/** Hooks allowed a bare `fetch(` outside any timer, each with the reason. A new entry needs one as concrete. */
+const BARE_FETCH_ALLOWED: Record<string, string> = {};
+
+/** True when the source calls `fetch` directly anywhere (`window.fetch(` included; `boundedFetch(`, `pollFetch(`, `postWrite(` not). Comments are stripped first. */
+export function bareFetch(src: string): boolean {
+  const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
+  return /(?<![\w$])fetch\s*\(/.test(code);
 }
 
 export function run(): number {
@@ -61,12 +71,35 @@ export function run(): number {
     }
   }));
 
-  // Mirror case: the guard is about timed polls, not every fetch in the folder.
-  r(test('a hook that fetches without a timer (useConfigs.ts) does not trip the guard', () => {
+  // Mirror case: the timed-poll guard is about timed polls, not every fetch in the folder.
+  r(test('a hook that fetches without a timer (useConfigs.ts) does not trip the timed-poll guard', () => {
     const src = fs.readFileSync(path.join(HOOKS, 'useConfigs.ts'), 'utf8');
-    assert.match(src, /(?<![\w$])fetch\s*\(/, 'useConfigs.ts no longer calls fetch — pick another untimed fetching hook for this case');
+    assert.match(src, /(?<![\w$])boundedFetch\s*\(/, 'useConfigs.ts no longer calls boundedFetch — pick another untimed fetching hook for this case');
     assert.doesNotMatch(src, /\bsetInterval\s*\(/);
     assert.strictEqual(bareFetchInTimedHook(src), false);
+  }));
+
+  r(test('the bare-fetch scanner flags fetch and window.fetch, and passes boundedFetch, pollFetch, postWrite and a commented fetch', () => {
+    assert.strictEqual(bareFetch(`await fetch('/x');`), true);
+    assert.strictEqual(bareFetch(`await window.fetch('/x');`), true);
+    assert.strictEqual(bareFetch(`await boundedFetch('/x');`), false);
+    assert.strictEqual(bareFetch(`await pollFetch('/x');`), false);
+    assert.strictEqual(bareFetch(`await postWrite('/x', { token, body });`), false);
+    assert.strictEqual(bareFetch(`// was fetch('/x')\n/* fetch('/y') */\nawait boundedFetch('/x');`), false);
+  }));
+
+  r(test('no hook calls a bare fetch: every GET goes through boundedFetch or pollFetch, every write through postWrite', () => {
+    const bad = files.filter(n => !(n in BARE_FETCH_ALLOWED) && bareFetch(fs.readFileSync(path.join(HOOKS, n), 'utf8')));
+    assert.deepStrictEqual(bad, [],
+      `${bad.join(', ')}: a bare fetch has no timeout, so a stalled server leaves the hook loading for good — use boundedFetch (client/src/lib/pollSeq.ts), ` +
+      'or add the file to BARE_FETCH_ALLOWED in test/guards/poll-hooks.test.ts with a reason');
+  }));
+
+  r(test('every bare-fetch allowlist entry still names a hook that calls a bare fetch (no dead entries)', () => {
+    for (const n of Object.keys(BARE_FETCH_ALLOWED)) {
+      assert.ok(files.includes(n), `${n} is allowlisted but no longer exists`);
+      assert.ok(bareFetch(fs.readFileSync(path.join(HOOKS, n), 'utf8')), `${n} is allowlisted but no longer needs it`);
+    }
   }));
 
   console.log(`\n  ${p} passed, ${f} failed`);

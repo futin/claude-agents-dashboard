@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 
+import { boundedFetch } from '../lib/pollSeq';
 import type { HealthResponse } from '../../../shared/types';
 
 /**
@@ -20,7 +21,7 @@ let cached: Promise<boolean> | null = null;
 
 function read(): Promise<boolean> {
   if (!cached) {
-    const attempt = fetch('/api/health')
+    const attempt = boundedFetch('/api/health')
       .then(res => {
         // A non-2xx with a parseable JSON body would otherwise resolve (not
         // reject) below and cache a `false` forever — indistinguishable from
