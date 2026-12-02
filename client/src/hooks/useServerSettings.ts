@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useAnswerToken } from './useAnswerToken';
+import { boundedFetch } from '../lib/pollSeq';
 import { postWrite } from '../lib/postWrite';
 import { acceptSnapshot, addSavingKeys, removeSavingKeys, settingsSaveOutcome } from '../lib/serverSettingsSave';
 import type { NotifyPatch, ServerSettings, ServerSettingsPatch } from '../../../shared/types';
@@ -55,11 +56,16 @@ export function useServerSettings(): ServerSettingsControl {
 
   useEffect(() => {
     let live = true;
+    // Numbered from the saves' counter: a save sent after this GET answers with a newer snapshot, so a slow GET landing last must not overwrite it.
+    const seq = ++issued.current;
     void (async () => {
       try {
-        const res = await fetch('/api/settings');
+        const res = await boundedFetch('/api/settings');
         const body = (await res.json()) as ServerSettings;
-        if (live && typeof body?.idleSecs === 'number') setState(body);
+        if (live && typeof body?.idleSecs === 'number' && acceptSnapshot(applied.current, seq)) {
+          applied.current = seq;
+          setState(body);
+        }
       } catch {
         /* leave null — the page hides the row rather than showing a wrong value */
       }

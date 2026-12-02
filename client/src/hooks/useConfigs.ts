@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { acceptIndex, projectScopeOf } from '../lib/configsEntries';
+import { boundedFetch } from '../lib/pollSeq';
 import type { FileContent, ManagementIndex, ScopeConfig } from '../../../shared/types';
 
 /**
@@ -29,7 +30,7 @@ export function useConfigsIndex(refreshKey: number, active = true): IndexState {
     if (!active) return;
     let alive = true;
     setState(prev => ({ index: prev.index, loading: true, error: false }));
-    fetch('/api/configs')
+    boundedFetch('/api/configs')
       .then(res => res.json() as Promise<ManagementIndex>)
       .then(index => {
         if (alive) setState(prev => ({ index: acceptIndex(prev.index, index), loading: false, error: index.error === true }));
@@ -55,7 +56,7 @@ export function useProjectScope(dirName: string | null, refreshKey: number): Sco
     if (key === null || dirName === null || cache.current.has(key)) return;
     let alive = true;
     // A failure is cached like a scope, flagged `error`, so the view says so instead of "loading scope…" forever; ↻ changes the key and retries.
-    fetch(`/api/configs/project?dir=${encodeURIComponent(dirName)}`)
+    boundedFetch(`/api/configs/project?dir=${encodeURIComponent(dirName)}`)
       .then(async res => projectScopeOf(res.ok, await res.json().catch(() => undefined)), () => projectScopeOf(false, undefined))
       .then(scope => {
         if (!alive) return;
@@ -101,7 +102,7 @@ export function useFileContent(path: string | null, refreshKey = 0): FileState {
     }
     let alive = true;
     setState(prev => ({ file: samePath ? prev.file : null, loading: true, error: false }));
-    fetch(`/api/configs/file?path=${encodeURIComponent(path)}`)
+    boundedFetch(`/api/configs/file?path=${encodeURIComponent(path)}`)
       .then(res => res.json() as Promise<FileContent>)
       .then(file => {
         if (!alive) return;

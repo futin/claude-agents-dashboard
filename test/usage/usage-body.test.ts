@@ -1,6 +1,6 @@
 import assert from 'node:assert';
 
-import { usableHistory, usableProfile, usableRates } from '../../client/src/lib/usageBody.js';
+import { historyOnFailure, usableHistory, usableProfile, usableRates } from '../../client/src/lib/usageBody.js';
 import { blankUsageProfile, emptyHistory, emptyRates } from '../../server/lib/usage-shape.js';
 import type { UsageHistoryResponse, UsageHistoryWindow, UsageProfileResponse, UsageRatesResponse } from '../../shared/types.js';
 
@@ -86,6 +86,26 @@ export function run(): number {
     assert.strictEqual(usableHistory({} as UsageHistoryResponse), null);
     const { gaps: _gaps, ...noGaps } = emptyHistory(7, SINCE, NOW);
     assert.strictEqual(usableHistory(noGaps as UsageHistoryResponse), null);
+  });
+
+  // #679: a thrown fetch keeps the body on screen only when it belongs to the range now asked for.
+  t('historyOnFailure: a failed refetch of the same range keeps the body', () => {
+    const prev = emptyHistory(7, SINCE, NOW);
+    assert.strictEqual(historyOnFailure(prev, 7, 7), prev);
+  });
+
+  t('historyOnFailure: a failed range change drops the old range’s body', () => {
+    assert.strictEqual(historyOnFailure(emptyHistory(7, SINCE, NOW), 7, 90), null);
+  });
+
+  t('historyOnFailure: nothing applied yet (no body, or no recorded range) stays null', () => {
+    assert.strictEqual(historyOnFailure(null, 7, 7), null);
+    assert.strictEqual(historyOnFailure(emptyHistory(7, SINCE, NOW), null, 7), null);
+  });
+
+  t('historyOnFailure: keyed on the requested days, not the body’s own days (a clamped answer still counts as the same range)', () => {
+    const clamped = emptyHistory(30, SINCE, NOW);
+    assert.strictEqual(historyOnFailure(clamped, 90, 90), clamped);
   });
 
   const failedCount = results.filter(r => !r).length;
