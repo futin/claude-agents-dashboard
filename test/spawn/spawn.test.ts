@@ -988,13 +988,66 @@ export function run(): number {
     const children: FakeChild[] = [];
     setSpawner(fakeSpawner([], children));
     try {
-      launch(cfg(), REF, baseInput({ resume: true }), UUID);
-      // Code 0 leaves a `launching` entry alone (a fast run can beat the scan),
-      // so the entry is still there — but its child is not.
+      const id = launch(cfg(), REF, baseInput());
+      // A fresh launch's clean exit is left `launching` (a fast run can beat the
+      // scan); with no scan ever adopting it, only the TTL removes it.
       children[0].exitCode = 0;
       children[0].emit('exit', 0, null);
+      assert.strictEqual(launchEntryState(id), 'launching');
       assert.strictEqual(listLaunching(Date.now() + LAUNCH_TTL_MS + 1).length, 0);
+      assert.strictEqual(launchEntryState(id), null);
       assert.strictEqual(stopStates().size, 0);
+    } finally { setSpawner(null); }
+  })) p++; else f++;
+
+  // #675: a resume's transcript already existed, so a clean exit leaves nothing to adopt — waiting out the TTL only 409'd the next resume and held a cap slot.
+  if (test('a resume whose child exits 0 leaves the store at once', () => {
+    resetLaunches();
+    const children: FakeChild[] = [];
+    setSpawner(fakeSpawner([], children));
+    try {
+      launch(cfg(), REF, baseInput({ resume: true }), UUID);
+      children[0].exitCode = 0;
+      children[0].emit('exit', 0, null);
+      assert.deepStrictEqual(listLaunching(), []);
+      assert.strictEqual(launchEntryState(UUID), null);
+      assert.strictEqual(stopStates().size, 0);
+    } finally { setSpawner(null); }
+  })) p++; else f++;
+
+  if (test('a fresh launch whose child exits 0 is still left for adoption', () => {
+    resetLaunches();
+    const children: FakeChild[] = [];
+    setSpawner(fakeSpawner([], children));
+    try {
+      const id = launch(cfg(), REF, baseInput());
+      children[0].exitCode = 0;
+      children[0].emit('exit', 0, null);
+      const rows = listLaunching();
+      assert.strictEqual(rows.length, 1);
+      assert.strictEqual(rows[0].state, 'launching');
+      assert.strictEqual(adoptLaunched([id]), 0);
+      assert.deepStrictEqual(listLaunching(), []);
+    } finally { setSpawner(null); }
+  })) p++; else f++;
+
+  if (test('an older child\'s clean exit does not delete the newer resume for the same id', () => {
+    resetLaunches();
+    const children: FakeChild[] = [];
+    setSpawner(fakeSpawner([], children));
+    try {
+      launch(cfg(), REF, baseInput({ resume: true }), UUID);   // C1
+      launch(cfg(), REF, baseInput({ resume: true }), UUID);   // C2 replaces C1's entry
+      assert.strictEqual(children.length, 2);
+      children[0].exitCode = 0;
+      children[0].emit('exit', 0, null);
+      const rows = listLaunching();
+      assert.strictEqual(rows.length, 1);
+      assert.strictEqual(rows[0].state, 'launching');
+      // Still C2's: its own clean exit is what removes it.
+      children[1].exitCode = 0;
+      children[1].emit('exit', 0, null);
+      assert.deepStrictEqual(listLaunching(), []);
     } finally { setSpawner(null); }
   })) p++; else f++;
 
