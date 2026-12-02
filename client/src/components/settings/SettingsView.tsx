@@ -18,7 +18,7 @@ import {
   type SpawnDefaultEffort, type SpawnDefaultModel, type ThemeId
 } from '../../lib/settings';
 import { GIT_FETCH_OPTIONS } from '../../lib/gitClock';
-import { READ_ONLY_TEXT } from '../../lib/writeRefusal';
+import { READ_ONLY_TEXT, TOKEN_SETTING } from '../../lib/writeRefusal';
 import { postWrite } from '../../lib/postWrite';
 import { pushTestText } from '../../lib/pushTest';
 import { ANSWER_SECS_MAX, ANSWER_SECS_MIN, IDLE_SECS_MAX } from '../../lib/settingsBounds';
@@ -392,7 +392,7 @@ export default function SettingsView() {
                       <span>⚠</span>
                       <span>
                         The server refused the request. Set the <b>Answer token</b> under{' '}
-                        <b>Local › Connection</b> and try again.
+                        <b>{TOKEN_SETTING}</b> and try again.
                       </span>
                     </div>
                   )}

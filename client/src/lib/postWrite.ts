@@ -17,7 +17,7 @@ export interface WriteResult {
   /** The HTTP status, or 0 when the request never got an answer. */
   status: number;
   ok: boolean;
-  /** Which kind of 403 this was (`refusalKind`); null for any other status. */
+  /** Which kind of 403 this was (`refusalKind`); null for any other status, and for the pinned-project 403, which no token fixes. */
   refusal: 'token' | 'read-only' | null;
   /** The parsed reply, or `undefined` when there was none or it was not JSON. */
   body: unknown;

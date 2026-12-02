@@ -1,8 +1,11 @@
-/** `refusalKind`: tell a read-only network apart from a token refusal, off the 403's status and body alone. `refusalFlags`: what each kind sets. */
+/**
+ * `refusalKind`: tell a read-only network apart from a token refusal, and both apart from the pinned-project 403, off the 403's status and body alone.
+ * `refusalFlags`: what each kind sets. `needsTokenText`: the one token sentence.
+ */
 
 import assert from 'node:assert';
 
-import { READ_ONLY_TEXT, refusalFlags, refusalKind } from '../../client/src/lib/writeRefusal.js';
+import { READ_ONLY_TEXT, needsTokenText, refusalFlags, refusalKind } from '../../client/src/lib/writeRefusal.js';
 
 function test(name: string, fn: () => void): boolean {
   try { fn(); console.log('  ✓ ' + name); return true; }
@@ -27,6 +30,9 @@ export function run(): number {
     test('the match is exact, case included', () => {
       assert.equal(refusalKind(403, { error: 'Read-only from this network' }), 'token');
     }),
+    test('the pinned-project 403 is not a refusal: the write gate passed, and no token fixes it', () => {
+      assert.equal(refusalKind(403, { error: 'not a pinned project' }), null);
+    }),
     test('any status but 403 is not a refusal', () => {
       assert.equal(refusalKind(404, { error: 'read-only from this network' }), null);
       assert.equal(refusalKind(200, {}), null);
@@ -36,6 +42,10 @@ export function run(): number {
     }),
     test('a read-only refusal sets read-only and clears the token prompt', () => {
       assert.deepStrictEqual(refusalFlags('read-only'), { needsToken: false, readOnly: true });
+    }),
+    test('the token sentence names the action and where the token is set', () => {
+      assert.equal(needsTokenText('X'), 'X needs the Answer token — set it under Settings › Local › Connection.');
+      assert.equal(needsTokenText('X', 'need'), 'X need the Answer token — set it under Settings › Local › Connection.');
     }),
     test('the read-only sentence is the spec copy', () => {
       assert.equal(READ_ONLY_TEXT, 'Read-only from this network: open the dashboard through Tailscale, or set ANSWER_TOKEN.');

@@ -2,6 +2,7 @@ import type { FetchClock, FetchError, GitBranch, RepoGitStats } from '../../../s
 import { gitUpstreamShown } from '../../../shared/gitUpstream';
 import { formatAgo } from './format';
 import type { GitAssessed } from './gitLevels';
+import { TOKEN_SETTING, needsTokenText } from './writeRefusal';
 
 /**
  * Every string of the Git sub-view's copy table (spec §6), kept out of the components so a wording change is one edit and the exact text is testable.
@@ -43,8 +44,8 @@ export const SYNC_ROW_SUB = 're-reads the repos on disk · every 30s';
 export const SYNC_ROW_FAILED_SUB = "couldn't update · retrying every 30s";
 export const FETCH_ROW_BASE = 'git fetch origin';
 export const FETCH_ROW_OFF_SUB = 'auto-fetch off · Settings › Shared';
-export const FETCH_NEEDS_TOKEN = 'Fetch all needs the Answer token — set it under Settings › Local › Connection.';
-export const FETCH_REFUSED = 'fetch refused: bad token — check it under Settings › Local › Connection.';
+export const FETCH_NEEDS_TOKEN = needsTokenText('Fetch all');
+export const FETCH_REFUSED = `fetch refused: bad token — check it under ${TOKEN_SETTING}.`;
 export const FETCH_START_FAILED = "couldn't start the fetch";
 /** Before the first answer arrives — the same muted "Loading…" Management › Projects shows while its scan runs. */
 export const GIT_LOADING = 'Loading…';

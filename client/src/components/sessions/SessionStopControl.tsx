@@ -3,6 +3,7 @@ import { useState } from 'react';
 import type { StopState } from '../../../../shared/types';
 import { stopControl } from '../../lib/stopControl';
 import { useStopSession } from '../../hooks/useStopSession';
+import { needsTokenText } from '../../lib/writeRefusal';
 
 /**
  * The two-stage Stop control: `Stop session` arms, `Really stop?` sends the graceful stop, `Force stop` once the server reports `stopping`. One component for
@@ -38,7 +39,7 @@ export function SessionStopControl({ sessionId, stopState, showBadge = false }: 
       {ctl.cancel && (
         <button type="button" className="stop-cancel" onClick={() => setConfirming(false)}>Cancel</button>
       )}
-      {needsToken && <span className="stop-msg">Needs the dashboard token — set it in Settings › Local › Connection.</span>}
+      {needsToken && <span className="stop-msg">{needsTokenText('Stop')}</span>}
       {!needsToken && error && <span className="stop-msg">{error}</span>}
     </div>
   );

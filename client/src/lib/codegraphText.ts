@@ -3,6 +3,7 @@ import { ageAt } from './format';
 import type { CodegraphAssessed, CodegraphKindKey, CodegraphProblem } from './codegraphLevels';
 import { GIT_NO_PINS, KEY_NOW } from './gitStatsText';
 import { shortenHome } from './pins';
+import { needsTokenText } from './writeRefusal';
 
 /**
  * Every string of the CodeGraph view (design spec §Client and the §Levels copy table), as named constants and small functions, so no component spells one
@@ -38,7 +39,7 @@ export const CODEGRAPH_KEY_SYNCING = 'Syncing';
 export const CODEGRAPH_KEY_REINDEX = 'Reindex';
 export const CODEGRAPH_KEY_REINDEXING = 'Reindexing';
 export const CODEGRAPH_CONFIRM_CANCEL = 'Cancel';
-export const CODEGRAPH_NEEDS_TOKEN = 'Sync and Reindex need the Answer token — set it under Settings › Local › Connection.';
+export const CODEGRAPH_NEEDS_TOKEN = needsTokenText('Sync and Reindex', 'need');
 
 /** The two chips that do not belong to a problem: the dashed one a pending repo carries, and the one a watched repo shows. */
 export const CODEGRAPH_CHIP_NO_WATCHER = 'no watcher';

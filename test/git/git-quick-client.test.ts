@@ -222,7 +222,7 @@ export async function run(): Promise<number> {
   // Request failures
   check(test('failure lines: read-only, bad token, failed; a 403 maps through refusalKind', () => {
     assert.deepStrictEqual(quickFailureLine('claude-global', 'read-only'), { text: `claude-global: ${READ_ONLY_TEXT}`, tone: 'warn' });
-    assert.deepStrictEqual(quickFailureLine('claude-global', 'bad-token'), { text: 'claude-global: the server refused the Answer token.', tone: 'warn' });
+    assert.deepStrictEqual(quickFailureLine('claude-global', 'bad-token'), { text: 'claude-global: the server refused the Answer token — set it under Settings › Local › Connection.', tone: 'warn' });
     assert.deepStrictEqual(quickFailureLine('claude-global', 'failed'), { text: 'claude-global: the request failed.', tone: 'warn' });
     assert.strictEqual(quickFailureKind(403, { error: 'read-only from this network' }), 'read-only');
     assert.strictEqual(quickFailureKind(403, { error: 'bad token' }), 'bad-token');
