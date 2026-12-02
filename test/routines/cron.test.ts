@@ -1,7 +1,16 @@
 import assert from 'node:assert';
 
-import { describeCron, isManualCron, lastBefore, nextAfter, parseCron, toCalendarIntervals } from '../../shared/cron.js';
+import * as shared from '../../shared/cron.js';
 import type { Cron } from '../../shared/cron.js';
+
+// Every case runs twice: against the source, and against `plugin/lib/cron.mjs`, the transpiled copy the routine wrapper runs under plain node. The guard
+// in test/guards/plugin-manifest.test.ts proves the copy is today's transpile; this proves the transpile behaves the same.
+type CronModule = typeof shared;
+let { describeCron, isManualCron, lastBefore, nextAfter, parseCron, toCalendarIntervals }: CronModule = shared;
+function use(m: CronModule): void {
+  ({ describeCron, isManualCron, lastBefore, nextAfter, parseCron, toCalendarIntervals } = m);
+}
+const PLUGIN_COPY = new URL('../../plugin/lib/cron.mjs', import.meta.url).href;
 
 function test(name: string, fn: () => void): boolean {
   try { fn(); console.log('  ✓ ' + name); return true; }
@@ -31,8 +40,8 @@ function inZone(tz: string, fn: () => void): void {
 const utc = (y: number, mo: number, d: number, h: number, mi = 0): Date => new Date(Date.UTC(y, mo - 1, d, h, mi));
 const iso = (d: Date | null): string | null => (d === null ? null : d.toISOString());
 
-export function run(): number {
-  console.log('\n=== cron.ts ===\n');
+function cases(label: string): number {
+  console.log(`\n=== ${label} ===\n`);
   let p = 0, f = 0;
 
   if (test('isManualCron: true only for the literal "manual" after trimming; case-sensitive, and a cron is not manual', () => {
@@ -309,8 +318,16 @@ export function run(): number {
     assert.strictEqual(iso(lastBefore(c, utc(2026, 3, 8, 7, 0))), '2026-03-08T06:30:00.000Z');
   }))) p++; else f++;
 
-  console.log(`\ncron: ${p} passed, ${f} failed`);
+  console.log(`\n${label}: ${p} passed, ${f} failed`);
   return f;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) process.exit(run() > 0 ? 1 : 0);
+export async function run(): Promise<number> {
+  use(shared);
+  let failed = cases('cron.ts');
+  use(await import(PLUGIN_COPY) as CronModule);
+  try { failed += cases('plugin/lib/cron.mjs'); } finally { use(shared); }
+  return failed;
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) process.exit((await run()) > 0 ? 1 : 0);

@@ -450,7 +450,7 @@ vite.config.ts    dev proxy /api → backend; reuses the server config loader;
 test/             node-assert tests over backend + client domain logic, one level of feature folders:
                   api, sessions, chat, spawn, usage, git, codegraph, routines, notify, hooks, analytics,
                   settings, ui, infra, plus guards/ for the source guards that read across the repo.
-                  Helpers (api-harness.ts, fs-bytes.ts, git-fixture.ts, tmp-root.ts, suites.ts) and the runners stay at the
+                  Helpers (api-harness.ts, fs-bytes.ts, git-fixture.ts, tmp-root.ts, suites.ts, usage-fixture.ts) and the runners stay at the
                   root; run-all.ts runs every *.test.ts suites.ts finds outside visual/, so a new suite needs
                   no line anywhere
                   `pnpm test:coverage` runs run-all.ts and both plugin `node --test` suites under one c8
