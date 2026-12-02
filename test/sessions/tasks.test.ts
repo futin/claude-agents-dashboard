@@ -91,6 +91,17 @@ const header = (root: string, planPath: string): string =>
 /** One ledger line appended the way the controller does. */
 const ledger = (root: string, line: string): string => bash(root, `W=.superpowers/sdd/p; printf '${line}\\n' >> "$W/progress.md"`);
 
+/**
+ * The `api-request-blob` replay Claude Code 2.1.302 writes after a real record: the same `message`, with `hash` and `sessionId` but no `cwd`, `uuid` or
+ * `timestamp` (live transcript bf3a6881, 2026-12-01). Applied to every line of `text`.
+ */
+function blob(text: string): string {
+  return text.split('\n').filter(Boolean).map((l) => {
+    const rec = JSON.parse(l) as Record<string, unknown>;
+    return line({ type: 'api-request-blob', hash: 'h' + ++useSeq, sessionId: 's', message: rec.message });
+  }).join('');
+}
+
 /** The task list of a case that has no plan: the plan half of the result must be null, so every pre-plan case also proves the fold adds nothing. */
 function rt(file: string): SessionTask[] | null {
   const r = readSessionTasks(file, null);
@@ -498,6 +509,29 @@ export function run(): number {
     const unknown = transcript(header(root, 'docs/p.md') + bash(root, 'bash scripts/review-package $NOPE/docs/p.md 1') + agent(root, 'Implement Task 2: x'));
     assert.deepStrictEqual(subjects(readSessionTasks(unknown, null).tasks), ['A', 'B', 'C']);
     assert.deepStrictEqual(statuses(readSessionTasks(unknown, null).tasks), ['pending', 'in_progress', 'pending']);
+  })) p++; else f++;
+
+  if (test('P22. an api-request-blob replay of a worktree-relative plan call keeps the plan resolved against the worktree', () => {
+    // #676: the blob carries no cwd, so folding it nulled the plan base and the plan, present only in the worktree, lost its headings.
+    const worktree = planRoot({ p: ['A', 'B'] });
+    const project = fs.mkdtempSync(path.join(dir, 'proj-'));
+    const head = header(worktree, 'docs/p.md');
+    const r = readSessionTasks(transcript(head + result('toolu_none', undefined) + blob(head)), project);
+    assert.deepStrictEqual(subjects(r.tasks), ['A', 'B']);
+  })) p++; else f++;
+
+  if (test('P23. an api-request-blob replay of a confirmed TaskCreate leaves nothing pending: a later answer to its id adds no task', () => {
+    // #676: the replayed call re-armed its id, so any later line naming it was folded as the TaskCreate's answer again.
+    const c = createCall('A');
+    const file = transcript(c.text + result(c.useId, { task: { id: '1', subject: 'A' } }) + blob(c.text) + result(c.useId, { task: { id: '2', subject: 'A' } }));
+    assert.deepStrictEqual(rt(file)?.map((t) => t.id), ['1']);
+  })) p++; else f++;
+
+  if (test('P24. records without a type, as old transcripts and fixtures write them, still fold', () => {
+    const c = createCall('A');
+    const untyped = (text: string): string => { const { type: _type, ...rest } = JSON.parse(text) as Record<string, unknown>; return line(rest); };
+    const file = transcript(untyped(c.text) + untyped(result(c.useId, { task: { id: '1', subject: 'A' } })));
+    assert.deepStrictEqual(subjects(rt(file)), ['A']);
   })) p++; else f++;
 
   console.log('\nPassed: ' + p + '  Failed: ' + f + '\n');

@@ -20,6 +20,7 @@ import path from 'node:path';
 import type { SessionTask, TaskStatus } from '../../shared/types.js';
 import { FOLD_CHUNK_BYTES, foldLines } from './jsonl-tail.js';
 import { composePlanTasks, planSignals, readPlanHeadings, resetPlanCache, resolvePlanFile, type PlanSignal } from './plan-progress.js';
+import { isConversationRecord } from './transcript-record.js';
 
 /** Most bytes per read (MiB, as `record-cache.ts`): `jsonl-tail.ts`'s chunk, named here for the tests that pin a chunk boundary. */
 export const CHUNK_BYTES = FOLD_CHUNK_BYTES;
@@ -144,6 +145,8 @@ function foldLine(entry: Entry, line: Buffer): void {
 
   let rec: any;
   try { rec = JSON.parse(line.toString('utf8')); } catch { return; }
+  // An api-request-blob replays a turn with no cwd: folding it nulls a plan's base and re-arms an answered Task id (#676).
+  if (!isConversationRecord(rec)) return;
   const content = rec?.message?.content;
   if (!Array.isArray(content)) return;
 
