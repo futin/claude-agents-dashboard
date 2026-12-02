@@ -300,8 +300,9 @@ same permission ladder and ceiling, prompt still stdin-only — with these diffe
 **The store treats a resume entry specially.** Its id names a transcript that already
 exists, so `adoptLaunched` skips it — adoption-on-scan would delete the entry on the first
 poll and swallow any failure before the UI could render it. A resume entry leaves the
-store the ordinary ways instead: `LAUNCH_TTL_MS` (60s) while `launching`, `FAIL_TTL_MS`
-after a failure, or `stopSession`. Two visible consequences: a `launching` resume holds one
+store the ordinary ways instead: a clean (code 0) exit while still `launching` — its transcript was on disk before the child started, so nothing is left to
+adopt (#675) — `LAUNCH_TTL_MS` (60s) while `launching`, `FAIL_TTL_MS`
+after a failure, or `stopSession`. Two visible consequences: a `launching` resume whose child is still running holds one
 of the `MAX_LAUNCHING` slots for up to 60s (so resumes count toward the accident rail,
 which is right — they are real processes), and the client (`SessionsView`, through `phantomRows` in `client/src/lib/filterSort.ts`) hides a
 `launching` resume phantom — the real row is the progress indicator — while still
@@ -486,6 +487,7 @@ whole of the widening, and it is what makes a later stop possible at all.
 | `launching` | deleted | `adoptLaunched(ids)` sees the id on disk with the child already gone (#521) |
 | `launching` | `running` | `listLaunching(now)` passes `LAUNCH_TTL_MS` **and the child is still alive** |
 | `launching` | deleted | past `LAUNCH_TTL_MS` with the child already gone |
+| `launching` | deleted | the child of a **resume** entry exits 0 (#675) — a fresh launch's clean exit waits for adoption or the TTL instead |
 | `running` | deleted | the child's `'exit'`/`'close'`, whatever the code |
 
 **Two routes in, and the split is load-bearing.** A resume's id names a transcript that

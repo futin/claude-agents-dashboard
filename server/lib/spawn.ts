@@ -497,7 +497,7 @@ interface Entry {
    * This launch resumes an existing session rather than starting one — its id
    * already names a transcript on disk, so `adoptLaunched` must skip it (the
    * first poll would otherwise delete it instantly, swallowing any failure).
-   * It leaves the store via the same TTLs, `stopSession`, or a failure.
+   * It leaves the store via a clean (code 0) exit while `launching`, the same TTLs, `stopSession`, or a failure.
    */
   resume: boolean;
   /** The live child, for {@link stopSession}. Null only in the (rare) synchronous-throw path. */
@@ -632,6 +632,20 @@ function dropIfRunning(sessionId: string, child: ChildProcess): boolean {
   if (entry.escalateTimer) clearTimeout(entry.escalateTimer);
   entries.delete(sessionId);
   if (entry.stopRequestedAtMs !== undefined || entry.forceStopped) stopped.set(sessionId, Date.now());
+  return true;
+}
+
+/**
+ * Drop a `launching` resume entry whose child exited 0, reporting whether it did. A resume's transcript already existed, so a clean exit leaves
+ * nothing for adoption to find — and `adoptLaunched` skips resumes anyway — so without this the entry lingered for `LAUNCH_TTL_MS`, refusing the next
+ * resume with 409 `already resuming` and holding a `MAX_LAUNCHING` slot (#675). Same id-reuse guard as `dropIfRunning`.
+ */
+function dropCleanResume(sessionId: string, child: ChildProcess): boolean {
+  const entry = entries.get(sessionId);
+  if (!entry || !entry.resume || entry.state !== 'launching') return false;
+  if (!ownedBy(entry, child)) return false;
+  if (entry.escalateTimer) clearTimeout(entry.escalateTimer);
+  entries.delete(sessionId);
   return true;
 }
 
@@ -790,10 +804,12 @@ export function launch(
     // failed" phantom because it ended nonzero (or because the user stopped it,
     // which exits by signal) would be a lie about a launch that plainly worked.
     if (dropIfRunning(sessionId, child)) return;
-    // A clean (code 0) exit is left alone: a fast run can finish before the
-    // next scan ever sees it, and the transcript — not the exit — is what
-    // matters then. Adoption or the launching-state TTL settle it from here.
-    if (code === 0) return;
+    // A clean (code 0) exit of a fresh launch is left alone: a fast run can
+    // finish before the next scan ever sees it, and the transcript — not the
+    // exit — is what matters then. Adoption or the launching-state TTL settle
+    // it from here. A resume has no such gap (its transcript already existed),
+    // so its clean exit settles the entry now.
+    if (code === 0) { dropCleanResume(sessionId, child); return; }
     fail(sessionId, code ?? undefined, stderrTail || (signal ? `terminated by signal ${signal}` : `exited with code ${code}`), child);
   });
   child.on('close', (code, signal) => {
@@ -884,7 +900,7 @@ export function adoptLaunched(ids: string[]): number {
     // in a scan proves nothing — adopting it here would swallow a failure
     // before the user's next poll could ever render it. Resume entries reach
     // `running` from the other end, via the TTL promotion in `listLaunching`,
-    // and otherwise leave through `stopSession` or a failure.
+    // and otherwise leave through a clean exit, `stopSession` or a failure.
     const entry = entries.get(id);
     if (!entry || entry.resume || entry.state !== 'launching') continue;
     // A child that exited 0 while launching was left for adoption to settle (the `'exit'` handler). Promoting it would leak a `running` entry nothing

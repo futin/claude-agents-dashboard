@@ -425,6 +425,23 @@ export async function run(): Promise<number> {
     });
   }));
 
+  // #675: a clean resume exit settles the entry at once, so the next resume of that session is not refused for the rest of LAUNCH_TTL_MS.
+  check(await testAsync('a resume after the previous resume exited 0 is NOT 409 — the clean exit left nothing in flight', async () => {
+    await withResumeHome('CLAUDE_BIN=/bin/echo\n', async cfg => {
+      const children: FakeChild[] = [];
+      setSpawner(fakeSpawner(children));
+      const body = JSON.stringify({ prompt: 'continue', resume: RES_ID });
+      const first = await post((req, res) => void serveSpawn(cfg, req, res), body);
+      assert.equal(first.status, 200);
+      children[0].exitCode = 0;
+      children[0].emit('exit', 0, null);
+
+      const again = await post((req, res) => void serveSpawn(cfg, req, res), body);
+      assert.equal(again.status, 200, 'a finished resume must not read as one in flight');
+      assert.equal(children.length, 2);
+    });
+  }));
+
   // The mirror of the case above: a `failed` row lingers for FAIL_TTL_MS so the
   // UI can explain itself, but it holds no process, so it must not block a retry.
   check(await testAsync('a resume retried after the previous resume failed is NOT 409 — a failed row holds no process', async () => {
