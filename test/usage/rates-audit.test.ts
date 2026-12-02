@@ -24,6 +24,7 @@ import {
 } from '../../scripts/lib/transcript-audit.js';
 import { rateSurface } from '../../server/lib/usage-rate.js';
 import type { Acc, AuditRecord } from '../../scripts/lib/transcript-audit.js';
+import { writeUsageFixture } from '../usage-fixture.js';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SCRIPT = path.join(REPO, 'scripts', 'rates-audit.ts');
@@ -389,6 +390,88 @@ export function run(): number {
     const { status, stdout, stderr } = ledgerDays('7');
     assert.strictEqual(status, 0, stdout + stderr);
     assert.ok(stdout.includes('ledger — 7 complete UTC days'), stdout);
+  })) p++; else f++;
+
+  // ── the five reports, end to end over test/usage-fixture.ts's generated record ──
+
+  const fx = writeUsageFixture({ days: 2.9, models: ['claude-opus-5', 'claude-fable-5'], transcripts: true });
+  // What offbook counts and the rebuild never prices: an API error, a compaction boundary and the summary that follows it.
+  const errTs = Date.now() - 60 * MIN;
+  fs.appendFileSync(path.join(fx.root, '-tmp-usage-fixture', 'desk.jsonl'), [
+    { type: 'assistant', timestamp: new Date(errTs).toISOString(), entrypoint: 'claude-desktop', sessionId: 'desk', isApiErrorMessage: true,
+      message: { role: 'assistant', model: 'claude-opus-5', content: [{ type: 'text', text: 'API Error: 529 overloaded' }] } },
+    { type: 'system', subtype: 'compact_boundary', timestamp: new Date(errTs).toISOString(), entrypoint: 'claude-desktop', sessionId: 'desk',
+      compactMetadata: { trigger: 'auto' } },
+    { type: 'user', isCompactSummary: true, timestamp: new Date(errTs).toISOString(), entrypoint: 'claude-desktop', sessionId: 'desk',
+      message: { role: 'user', content: 'summary' } }
+  ].map(r => JSON.stringify(r)).join('\n') + '\n');
+  const report = (...args: string[]): { status: number; out: string } => {
+    const r = spawnSync('npx', ['tsx', SCRIPT, ...args, '--root', fx.root, '--dir', fx.dir, '--tz', 'UTC'], { cwd: REPO, encoding: 'utf8' });
+    return { status: r.status ?? -1, out: (r.stdout ?? '') + (r.stderr ?? '') };
+  };
+
+  if (test('fixture: whatever the clock phase, no request line falls in a different UTC day from its ledger tick', () => {
+    const midnight = Math.floor(Date.now() / DAY_MS) * DAY_MS;
+    let checked = 0;
+    for (let k = 0; k < 20; k++) {
+      const probe = writeUsageFixture({ days: 0.05, models: ['claude-opus-5'], transcripts: true, now: midnight + k * 37_000 + 30 * MIN });
+      const ticks = fs.readFileSync(path.join(probe.dir, LEDGER_FILE), 'utf8').trim().split('\n').map(l => JSON.parse(l).t as number);
+      const stamps = fs.readdirSync(path.join(probe.root, '-tmp-usage-fixture'))
+        .flatMap(name => fs.readFileSync(path.join(probe.root, '-tmp-usage-fixture', name), 'utf8').split('\n'))
+        .filter(l => l.trim() !== '').map(l => JSON.parse(l)).filter(r => r.type === 'assistant').map(r => Date.parse(r.timestamp));
+      for (const ts of stamps) {
+        const tick = ticks.find(t => t >= ts)!;
+        checked++;
+        assert.strictEqual(Math.floor(ts / DAY_MS), Math.floor(tick / DAY_MS), `k=${k}: line ${new Date(ts).toISOString()} vs tick ${new Date(tick).toISOString()}`);
+      }
+    }
+    assert.ok(checked > 1000, `only ${checked} request lines checked`);
+  })) p++; else f++;
+
+  if (test('report ledger: a ledger written from the same spend as the transcripts reconciles every day, exit 0', () => {
+    const { status, out } = report('ledger', '--days', '7');
+    assert.strictEqual(status, 0, out);
+    assert.ok(/ claude-opus-5 .* 1\.000\n/.test(out), out);
+    assert.ok(out.includes('OK — every row over the floor reconciles within ±5%.'), out);
+  })) p++; else f++;
+
+  if (test('report surfaces: desktop and headless bins land in the current window, and driftRow runs on both ledgers', () => {
+    const { status, out } = report('surfaces');
+    assert.strictEqual(status, 0, out);
+    const current = out.slice(out.indexOf('  current window'));
+    assert.ok(/\n {2}claude-desktop +\d+/.test(current) && /\n {2}sdk-cli +\d+/.test(current), out);
+    assert.ok(/\n {2}real +baseline/.test(out) && /\n {2}rebuilt +baseline/.test(out), out);
+    assert.ok(/claude-desktop +weekday|claude-desktop +weekend/.test(out), out);
+  })) p++; else f++;
+
+  if (test('report modifiers: one row per UTC day with the speed, tier and effort shares the records carry', () => {
+    const { status, out } = report('modifiers', '--days', '7');
+    assert.strictEqual(status, 0, out);
+    assert.ok(out.includes('speed   standard=100.0%') && out.includes('tier    standard=100.0%') && out.includes('effort  high=100.0%'), out);
+  })) p++; else f++;
+
+  if (test('report offbook: per entrypoint, with the API error, the compaction and its summary counted', () => {
+    const { status, out } = report('offbook', '--days', '7');
+    assert.strictEqual(status, 0, out);
+    assert.ok(/claude-desktop: 1 sessions, \d+ assistant lines, 1 without usage, 1 API errors/.test(out), out);
+    assert.ok(out.includes('errors      API Error: 529 overloaded=1'), out);
+    assert.ok(out.includes('compactions auto=1 (boundaries by trigger), 1 summaries'), out);
+    assert.ok(/sdk-cli: 1 sessions, \d+ assistant lines, 0 without usage, 0 API errors/.test(out), out);
+  })) p++; else f++;
+
+  if (test('report gap: both sides priced at the same rate read 1.00x and every covariate table prints', () => {
+    const { status, out } = report('gap');
+    assert.strictEqual(status, 0, out);
+    assert.ok(out.includes('ratio       1.00x'), out);
+    assert.ok(out.includes('3.1 mode') && /\n {2}verdict: /.test(out), out);
+  })) p++; else f++;
+
+  if (test('report: no subcommand, or an unknown one, prints the usage line and exits 2', () => {
+    for (const args of [[], ['nope']]) {
+      const { status, out } = report(...args);
+      assert.strictEqual(status, 2, out);
+      assert.ok(out.includes('usage: tsx scripts/rates-audit.ts <ledger|surfaces|modifiers|offbook|gap>'), out);
+    }
   })) p++; else f++;
 
   console.log(`\n  ${p} passed, ${f} failed`);
