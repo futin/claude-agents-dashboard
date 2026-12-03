@@ -31,7 +31,7 @@ import { surfacePill } from '../lib/surface';
 import { ctxWarn } from '../lib/contextWarn';
 import { isAgentTool } from '../lib/agentTool';
 import { copyText } from '../lib/clipboard';
-import { atTail, scrollAnchor } from '../lib/chatScroll';
+import { followsAfterScroll, scrollAnchor } from '../lib/chatScroll';
 import type { ChatMessage, Session, SuggestionSource } from '../../../shared/types';
 
 /** Summary hint for tools whose full body renders as a block (`ChatToolCall.body`). */
@@ -119,7 +119,9 @@ function SessionIdCopy({ id }: { id: string }) {
  *
  * Scroll behaviour: an append only auto-scrolls when the reader was already at
  * the bottom (so reading history isn't yanked away); a prepend restores the
- * previous position by the height the new page added.
+ * previous position by the height the new page added. Only the reader scrolling
+ * up stops the following: a scroll event that lands after the box shrank under
+ * an unmoved reader keeps them on the tail (`followsAfterScroll`, #695).
  *
  * A pinned wait panel FLOATS over the transcript rather than pushing it: the
  * body and `.chat-pinned` are siblings in `.chat-stack`, and the pinned layer
@@ -179,6 +181,8 @@ export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAv
   const bodyRef = useRef<HTMLDivElement>(null);
   const pinnedRef = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
+  /** The last scroll position the drawer wrote or saw — a scroll event below it is the reader scrolling up. */
+  const lastTop = useRef(0);
   /** scrollHeight captured just before an older page is requested. */
   const preHeight = useRef(0);
   /** First message's uuid last render — a change means a prepend landed. */
@@ -226,6 +230,8 @@ export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAv
       if (anchor.rearm) atBottom.current = true;
       el.scrollTop = el.scrollHeight;
     } else if (anchor.kind === 'shift') el.scrollTop += anchor.by;
+    // Read back: the browser clamps the write.
+    lastTop.current = el.scrollTop;
   }, [shown, mode]);
 
   // The pinned layer covers the transcript's bottom edge, so the transcript
@@ -240,7 +246,10 @@ export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAv
     const measure = () => {
       body.style.setProperty('--pinned-h', pinned.offsetHeight + 'px');
       // The pad grew under the reader; keep the tail where they were reading it.
-      if (atBottom.current) body.scrollTop = body.scrollHeight;
+      if (atBottom.current) {
+        body.scrollTop = body.scrollHeight;
+        lastTop.current = body.scrollTop;
+      }
     };
     measure();
     const ro = new ResizeObserver(measure);
@@ -254,7 +263,12 @@ export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAv
   function onScroll() {
     const el = bodyRef.current;
     if (!el) return;
-    atBottom.current = atTail(el.scrollHeight, el.scrollTop, el.clientHeight);
+    // Who moved it matters: our own tail write's event can land after the band above grew, reading 65px short with nobody having scrolled (#695).
+    atBottom.current = followsAfterScroll({
+      following: atBottom.current, scrollTop: el.scrollTop, lastTop: lastTop.current,
+      scrollHeight: el.scrollHeight, clientHeight: el.clientHeight
+    });
+    lastTop.current = el.scrollTop;
   }
 
   function onOlder() {

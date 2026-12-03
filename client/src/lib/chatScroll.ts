@@ -5,6 +5,8 @@
  * - **A filter change jumps to the live tail** and re-arms following: the whole list changed, so the old position means nothing.
  * - **A page prepended by "load older" keeps the reader's place**, by adding the height the page added — never yanking to the tail, even for a reader there.
  * - **Otherwise a reader at the tail stays at the tail** as new turns arrive, and a reader scrolled up is left where they are.
+ * - **Only the reader stops following.** A scroll event turns following off only when the position moved up; one that lands after the box shrank under a
+ *   reader who did not move (the phone band above the transcript growing as its cards answer) keeps them following, so the resize re-pin still runs (#695).
  */
 
 /** Distance from the bottom (px) still counted as "following the tail". */
@@ -13,6 +15,22 @@ export const FOLLOW_SLACK = 40;
 /** Whether the transcript is scrolled to (within `FOLLOW_SLACK` of) its bottom. */
 export function atTail(scrollHeight: number, scrollTop: number, clientHeight: number): boolean {
   return scrollHeight - scrollTop - clientHeight < FOLLOW_SLACK;
+}
+
+/**
+ * Whether the reader still follows the tail after one scroll event. At the tail they do, whatever came before — scrolling back down re-arms. Away from it
+ * they keep following only if they already were and `scrollTop` did not go below `lastTop`, the last position the drawer wrote or saw: the box or the
+ * content changed under them, they did not scroll up.
+ */
+export function followsAfterScroll(input: {
+  following: boolean;
+  scrollTop: number;
+  lastTop: number;
+  scrollHeight: number;
+  clientHeight: number;
+}): boolean {
+  if (atTail(input.scrollHeight, input.scrollTop, input.clientHeight)) return true;
+  return input.following && input.scrollTop >= input.lastTop;
 }
 
 /**

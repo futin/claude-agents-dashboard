@@ -250,7 +250,10 @@ request for it and `/api/sessions/:id/chat` knows nothing of it. Three behaviour
   fails at 30s instead of holding its slot. Scroll: an append
   auto-scrolls only when the reader was already within 40px of the bottom; a prepend
   restores position by the height the new page added (`scrollHeight` captured at click
-  time, prepend detected by a changed first-message uuid). Those rules, and the filter-change jump to the tail, are `scrollAnchor` and `atTail` in
+  time, prepend detected by a changed first-message uuid). Only the reader scrolling up stops the following: a scroll event turns it off only when
+  `scrollTop` fell below the last position the drawer wrote or saw, so the event of the drawer's own tail write, landing after the phone band above the
+  transcript grew as its spend and PR cards answered, no longer reads the shrunk box as "scrolled away" and skips the resize re-pin (#695). Those rules,
+  and the filter-change jump to the tail, are `scrollAnchor`, `followsAfterScroll` and `atTail` in
   `client/src/lib/chatScroll.ts` (node-tested in `test/chat/chat-scroll.test.ts`); `ChatDrawer` keeps the refs and applies what they return. ⚠️ That restore needs
   `overflow-anchor:none` on `.chat-body`: Chrome's **scroll anchoring** performs the same
   correction on its own, so with it on the adjustment lands twice and the transcript jumps a
