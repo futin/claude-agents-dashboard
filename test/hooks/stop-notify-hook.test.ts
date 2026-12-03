@@ -23,6 +23,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { failMissingTools, missingTools } from '../hook-tools.js';
+
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const HOOK = path.join(REPO, 'scripts', 'stop-notify-hook.sh');
 
@@ -101,13 +103,8 @@ export async function run(): Promise<number> {
   console.log('\n=== stop-notify-hook.sh: CLAUDE_DASHBOARD_ONESHOT / BM_ORCH_RUN / CLAUDE_DASHBOARD_REFRESH / background work / HEADLESS ===\n');
   let p = 0, f = 0;
 
-  for (const tool of ['jq', 'curl']) {
-    if (spawnSync(tool, ['--version']).status !== 0) {
-      console.log(`  ⚠ SKIPPED — ${tool} is not installed, and the hook exits before deciding`);
-      console.log('    without it. These cases did not run.');
-      return 0;
-    }
-  }
+  const missing = missingTools(['jq', 'curl']);
+  if (missing.length > 0) return failMissingTools(missing, 'the hook exits before deciding without them');
 
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'stop-hook-home-'));
   try {

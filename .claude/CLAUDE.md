@@ -158,6 +158,8 @@ filling them with nothing.
   path (they default to `learning-docs/…`) — answer with `docs/guides/`. A guide only appears
   on the sibling **guide-manager** board once its `bin/register.js` has registered it; nothing
   in this repo indexes `docs/guides/`.
+  A change that moves code a guide or deck quotes fails `test/guards/guide-tools.test.ts`; the fix is the guide's `tools/citations.mjs --fix` then
+  `tools/build.mjs`, or a verbatim re-copy of the deck's excerpt — never a moved provenance stamp.
 - A guide's `tools/*.mjs` must find the repo root by **walking up for `package.json`**, never a
   fixed `../..` hop count — a fixed count silently repoints the next time a guide moves and
   every citation reports as `gone`. This has bitten twice.

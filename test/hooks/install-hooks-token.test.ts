@@ -34,6 +34,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { failMissingTools, missingTools } from '../hook-tools.js';
+
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 /** A scratch checkout: real `scripts/`, everything else symlinked back. */
@@ -161,13 +163,8 @@ function test(name: string, fn: () => void): boolean {
 export function run(): number {
   console.log('\n=== install-hooks.sh: the token block (env-value.ts call site) ===\n');
 
-  // The script hard-requires jq for the settings merge and exits before the
-  // token block without it. Report that loudly rather than passing vacuously.
-  if (spawnSync('jq', ['--version'], { encoding: 'utf8' }).status !== 0) {
-    console.log('  ⚠ SKIPPED — jq is not installed, and install-hooks.sh exits before');
-    console.log('    the token block without it. These cases did not run.');
-    return 0;
-  }
+  const missing = missingTools(['jq']);
+  if (missing.length > 0) return failMissingTools(missing, 'install-hooks.sh exits before the token block without it');
 
   let p = 0, f = 0;
   const s = makeScratch();

@@ -150,7 +150,7 @@ Docker, CI, a second dashboard on another port. But a silently-losing UI control
 experience, so the server *detects* the override and the UI says so:
 
 ```ts
-// server/lib/settings.ts:245
+// server/lib/settings.ts:255
 export function detectEnvOverride(name: string, homeDir?: string): EnvOverride | null {
 ```
 

@@ -16,6 +16,11 @@ import { testAsync, withServer } from '../api-harness.js';
 
 const ENV = 'SHOW_USAGE=false\nSKIP_PROC_SCAN=true\n';
 
+/** Blanks `/* … *\/` and `// …` comments; `://` inside a URL string is left alone. Same rule as `test/guards/outbound.test.ts`. */
+function stripComments(text: string): string {
+  return text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
+}
+
 /** One row per `decodePath` call site that takes an id or a name out of the URL. POST where the route refuses other methods before decoding. */
 const ROUTES: [method: string, pathname: string][] = [
   ['POST', '/api/routines/%ZZ/run'],
@@ -40,11 +45,26 @@ export async function run(): Promise<number> {
   let ok = 0, total = 0;
   const check = (r: boolean): void => { total++; if (r) ok++; };
 
-  // The table above is only complete while it has one row per site. A 16th route added with `decodePath` fails here until it gets its row.
-  check(await testAsync('the table has one row per id-scoped decodePath site in server/index.ts', async () => {
-    const src = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'server', 'index.ts'), 'utf8');
-    const sites = src.match(/const (?:id|name) = decodePath\(/g) ?? [];
+  const src = stripComments(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'server', 'index.ts'), 'utf8'));
+
+  // The table above is only complete while it has one row per site. A site is a `decodePath` call on a route-regex capture (`decodePath(<match>[<n>])`),
+  // whatever it is bound to; the static-file decode takes no capture and is not one. A new route with `decodePath` fails here until it gets its row.
+  check(await testAsync('the table has one row per route-capture decodePath call in server/index.ts', async () => {
+    const sites = src.match(/\bdecodePath\(\s*[A-Za-z_$][\w$]*\s*\[\s*\d+\s*\]\s*\)/g) ?? [];
     assert.strictEqual(sites.length, ROUTES.length);
+  }));
+
+  // A bare `decodeURIComponent` anywhere else in the file is a site the table above cannot see and the routes below never send a bad id to.
+  check(await testAsync('server/index.ts calls decodeURIComponent exactly once, inside decodePath', async () => {
+    const start = src.indexOf('export function decodePath(');
+    assert.ok(start >= 0, 'export function decodePath( not found in server/index.ts');
+    const close = src.indexOf('\n}', start);
+    assert.ok(close >= 0, 'decodePath has no closing brace at column 0');
+    const body = src.slice(start, close + 2);
+    const rest = src.slice(0, start) + src.slice(close + 2);
+    const calls = (text: string): number => (text.match(/\bdecodeURIComponent\s*\(/g) ?? []).length;
+    assert.strictEqual(calls(body), 1, 'decodePath no longer calls decodeURIComponent once');
+    assert.strictEqual(calls(rest), 0, 'server/index.ts calls decodeURIComponent outside decodePath');
   }));
 
   const threw: string[] = [];

@@ -19,6 +19,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { failMissingTools, missingTools } from '../hook-tools.js';
+
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SID = 'run-1';
 
@@ -114,13 +116,8 @@ export async function run(): Promise<number> {
   console.log('\n=== remote hooks: autopilot opt-out ===\n');
   let p = 0, f = 0;
 
-  for (const tool of ['jq', 'curl']) {
-    if (spawnSync(tool, ['--version']).status !== 0) {
-      console.log(`  ⚠ SKIPPED — ${tool} is not installed, and the hooks exit before deciding`);
-      console.log('    without it. These cases did not run.');
-      return 0;
-    }
-  }
+  const missing = missingTools(['jq', 'curl']);
+  if (missing.length > 0) return failMissingTools(missing, 'the hooks exit before deciding without them');
 
   for (const hook of HOOKS) {
     if (await ok(`${hook.name}: status running → silent exit 0, no request at all`, () => withEnv({ [`${SID}.json`]: state('running') }, async (dash, home) => {

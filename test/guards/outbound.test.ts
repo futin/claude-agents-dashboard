@@ -79,9 +79,35 @@ const LAUNCH_CALL = new RegExp(`(?<![\\w$.])(?:${LAUNCH_CALLEES.join('|')})\\s*\
 /** `bin: 'gh'`, `bin = 'codegraph'` (a default), `const bin = opts.bin ?? 'git'`: a runner told which program to launch. */
 const BIN_LITERAL = /\bbin\s*(?::|=(?!=))\s*(?:[\w$.]+\s*\?\?\s*)?(['"])([\w./-]+)\1/g;
 
+/** child_process's own launch functions — the only callees the receiver pass below matches; the runner seams are bare calls, never members. */
+const CP_LAUNCH_CALLEES = ['execFile', 'execFileSync', 'spawn', 'spawnSync', 'exec', 'execSync', 'fork'];
+
 /**
- * Per file, the programs it names to launch: a string literal as the first argument of a launch call (`LAUNCH_CALLEES`) or as a runner's `bin`. A program
- * named only through config (`config.claudeBin`, the whisper and ffmpeg bins) is not a literal and is not seen. Files naming none are absent.
+ * The names a file binds the child_process module itself to at runtime: `import * as X`, a default `import X` (alone or beside `{ … }`), and
+ * `const|let X = [await] import|require('child_process')`, bare or `node:`. Type-only imports bind nothing.
+ */
+function cpReceivers(src: string): string[] {
+  const names = new Set<string>();
+  const isCp = /^['"](?:node:)?child_process['"]$/;
+  for (const m of src.matchAll(/\bimport\s+([^'";]*?)\s*\bfrom\s*(['"][^'"]+['"])/g)) {
+    if (typeOnly(m[1]) || !isCp.test(m[2])) continue;
+    const clause = m[1].trim();
+    const ns = clause.match(/\*\s*as\s+([A-Za-z_$][\w$]*)/);
+    if (ns) names.add(ns[1]);
+    const def = clause.match(/^([A-Za-z_$][\w$]*)\s*(?:,|$)/);
+    if (def) names.add(def[1]);
+  }
+  for (const m of src.matchAll(/\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:await\s+)?(?:import|require)\s*\(\s*['"](?:node:)?child_process['"]\s*\)/g)) {
+    names.add(m[1]);
+  }
+  return [...names];
+}
+
+/**
+ * Per file, the programs it names to launch: a string literal as the first argument of a launch call (`LAUNCH_CALLEES`) or as a runner's `bin`, plus one
+ * passed to a child_process function called through the module itself (`cp.execFile('curl', …)` after `import * as cp`), which the bare pattern's
+ * lookbehind skips so that `/x/.exec('ps')` stays out. A program named only through config (`config.claudeBin`, the whisper and ffmpeg bins) is not a
+ * literal and is not seen. Files naming none are absent.
  */
 export function scanCommands(files: Record<string, string>): Record<string, string[]> {
   const out: Record<string, string[]> = {};
@@ -90,6 +116,10 @@ export function scanCommands(files: Record<string, string>): Record<string, stri
     const found = new Set<string>();
     for (const m of src.matchAll(LAUNCH_CALL)) found.add(m[2]);
     for (const m of src.matchAll(BIN_LITERAL)) found.add(m[2]);
+    for (const recv of cpReceivers(src)) {
+      const member = new RegExp(`(?<![\\w$.])${recv.replace(/\$/g, '\\$')}\\s*\\.\\s*(?:${CP_LAUNCH_CALLEES.join('|')})\\s*\\(\\s*(['"\`])([\\w./-]+)\\1`, 'g');
+      for (const m of src.matchAll(member)) found.add(m[2]);
+    }
     if (found.size > 0) out[rel] = [...found].sort();
   }
   return out;
@@ -165,6 +195,7 @@ export function run(): number {
     ['a type-only import does not count', `import type { ChildProcess } from 'node:child_process';`, []],
     ['a commented import does not count', `// import { spawn } from 'node:child_process';`, []],
     ['a dynamic import counts', `const cp = await import('node:child_process');`, ['a.ts']],
+    ['a namespace import counts', `import * as cp from 'node:child_process';`, ['a.ts']],
   ];
   for (const [name, src, want] of launcherCases) {
     if (test(`launcher scanner: ${name}`, () => {
@@ -181,6 +212,12 @@ export function run(): number {
     ['a regex .exec( does not count', `const m = /x/.exec('ps');`, {}],
     ['a run( whose first argument is not a literal does not count', `await run(toplevel, ['push', 'origin']);`, {}],
     ['a commented launch does not count', `// execFile('curl', [url])`, {}],
+    ['a launch through a namespace import counts', `import * as cp from 'node:child_process'; cp.execFile('curl', [url]);`, { 'a.ts': ['curl'] }],
+    ['a launch through a default import, literal on the next line, counts', `import cp from 'child_process'; cp.spawn(\n 'curl', []);`, { 'a.ts': ['curl'] }],
+    ['a launch through a dynamic import counts', `const cp = await import('node:child_process'); cp.execFileSync('curl');`, { 'a.ts': ['curl'] }],
+    ['a launch through a namespace bound as child_process counts', `import * as child_process from 'node:child_process'; child_process.spawn('curl');`, { 'a.ts': ['curl'] }],
+    ['a member launch on a receiver that is not child_process does not count', `other.execFile('curl', []);`, {}],
+    ['a seam name called through child_process does not count', `import * as cp from 'node:child_process'; cp.run('curl');`, {}],
   ];
   for (const [name, src, want] of commandCases) {
     if (test(`command scanner: ${name}`, () => {

@@ -9,7 +9,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { compareSessions } from '../kaizen.mjs'
+import { compareSessions, resolveField } from '../kaizen.mjs'
 
 const KAIZEN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../kaizen.mjs')
 
@@ -103,6 +103,55 @@ test('a session starting on the since date itself counts as before, the next mid
   const c = compareSessions({ root, project: 'proj', since: '2026-10-01', fieldPath: 'errorSignals.retries' })
   assert.deepEqual(c.before.values.map(v => v.session), [onDay])
   assert.deepEqual(c.after.values.map(v => v.session), [midnight])
+})
+
+// resolveField's three array arms: a numeric index, the byTool element whose `tool` matches, and the bySubagent element whose `type` matches.
+test('resolveField: a numeric segment indexes an array, and an index out of range is missing', () => {
+  assert.equal(resolveField({ list: [{ v: 1 }, { v: 7 }] }, 'list.1.v'), 7)
+  assert.equal(resolveField({ list: [{ v: 1 }] }, 'list.5.v'), null)
+})
+
+test('resolveField: a bySubagent segment picks the element by type, and a type the session never ran is missing', () => {
+  const a = { bySubagent: [{ type: 'Explore', tokens: 1200 }, { type: 'Plan', tokens: 300 }] }
+  assert.equal(resolveField(a, 'bySubagent.Explore.tokens'), 1200)
+  assert.equal(resolveField(a, 'bySubagent.Missing.tokens'), null)
+  assert.equal(resolveField(a, 'bySubagent.Explore.type'), null, 'a path ending on a string is not a number')
+})
+
+test('resolveField: a byTool segment picks the element by tool', () => {
+  assert.equal(resolveField({ byTool: [{ tool: 'Bash', count: 3 }] }, 'byTool.Bash.count'), 3)
+})
+
+test('resolveField: a NaN or Infinity leaf is missing', () => {
+  assert.equal(resolveField({ x: NaN }, 'x'), null)
+  assert.equal(resolveField({ x: Infinity }, 'x'), null)
+})
+
+/** A main-session transcript for `cwd` at `iso` whose one call is a synchronous Explore subagent that reports `tokens` total tokens. */
+function exploreSession(root, cwd, iso, tokens) {
+  const dir = path.join(root, cwd.replace(/[^A-Za-z0-9]/g, '-'))
+  fs.mkdirSync(dir, { recursive: true })
+  const id = `s${String(seq++).padStart(4, '0')}`
+  const t0 = Date.parse(iso)
+  const ts = (k) => new Date(t0 + 1000 * k).toISOString()
+  const recs = [
+    { type: 'user', cwd, timestamp: ts(0), message: { role: 'user', content: 'go' } },
+    { type: 'assistant', cwd, timestamp: ts(1), message: { id: `msg_${id}`, role: 'assistant', model: 'm', content: [{ type: 'tool_use', id: `t_${id}`, name: 'Agent', input: { subagent_type: 'Explore', description: 'look' } }], usage: { input_tokens: 1, output_tokens: 1 } } },
+    { type: 'user', cwd, timestamp: ts(2), toolUseResult: { status: 'completed', agentId: `a_${id}`, totalTokens: tokens }, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `t_${id}`, content: 'done' }] } }
+  ]
+  fs.writeFileSync(path.join(dir, `${id}.jsonl`), recs.map(r => JSON.stringify(r)).join('\n') + '\n')
+  return id
+}
+
+test('compareSessions: bySubagent.Explore.tokens resolves on the side whose sessions ran an Explore subagent', () => {
+  const { root } = world()
+  ;[1, 1, 1].forEach((r, i) => session(root, '/w/proj', day(`09-2${i + 1}`), r))
+  exploreSession(root, '/w/proj', day('10-02'), 1200)
+  exploreSession(root, '/w/proj', day('10-03'), 1800)
+  const c = compareSessions({ root, project: 'proj', since: '2026-10-01', fieldPath: 'bySubagent.Explore.tokens' })
+  assert.ok(c.after.n > 0, 'the Explore sessions resolve the path')
+  assert.deepEqual(c.after.values.map(v => v.value), [1200, 1800])
+  assert.equal(c.before.n, 0, 'sessions with no subagent are missing, not 0')
 })
 
 const cli = (home, args) => {

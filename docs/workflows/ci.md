@@ -30,7 +30,8 @@ they can break: a PR that touches only docs never needs `tsc` or `vite build` (n
 - **`audits/` is docs whatever the extension.** The audit skill writes its reports there with `*.json` run records and `coverage.json` beside them; the
   audit-manager board reads them and no code or suite here does, so an audit-only PR takes the docs scope instead of the full gate.
 - **Docs are not test-free.** `docs-links.test.ts` walks `docs/`, `README.md` and `.claude/CLAUDE.md` for dead links, `plugin-manifest.test.ts` pins what lives under `plugin/`,
-  kaizen's `skill.test.mjs` reads its `SKILL.md`, and a handful more read `CLAUDE.md`. A docs-only PR still runs those, so a doc that breaks a guard is red
+  kaizen's `skill.test.mjs` reads its `SKILL.md`, `guide-tools.test.ts` runs every study guide's `citations.mjs` and `check.mjs` and `verify-deck.mjs`
+  over every tutor deck under `docs/guides/`, and a handful more read `CLAUDE.md`. A docs-only PR still runs those, so a doc that breaks a guard is red
   on the PR, not on `main`.
 - **Which suites "name" a file** is found by scanning the suites' source at run time — no hand-kept list. A path piece counts when it is bounded by quotes or
   slashes on a code line (comment lines are dropped): the file's top-level directory (`'docs'`, which `docs-links` joins from), its parent, the file
@@ -71,7 +72,7 @@ docker run --rm --name ci-linux --user root -v "$PWD":/src-ro:ro node:22 bash -c
 ```
 
 Three container differences from the runner are undone on purpose: the local `node:22` image has no `git` (the git-state suites spawn it) and no
-`jq` (the hook suites print `⚠ SKIPPED` and pass without it), and `/.dockerenv` exists, which flips `loadConfig`'s Docker
+`jq` (the hook suites fail without it, naming the missing tool — `test/hook-tools.ts`), and `/.dockerenv` exists, which flips `loadConfig`'s Docker
 detection. Its default-value test follows detection since #310, so it no longer fails there, but removing the marker keeps the container's defaults the
 runner's. The runner is a VM with git and jq, so none of these applies there. Compare the `✓` count with a macOS run.
 

@@ -20,6 +20,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { failMissingTools, missingTools } from '../hook-tools.js';
+
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 /** The six installed link names — `LINKS` in the script. */
@@ -160,10 +162,8 @@ function test(name: string, fn: () => void): boolean {
 export function run(): number {
   console.log('\n=== install-hooks.sh: the settings.json merge — refusals, install, re-install, --uninstall, --dry-run, --force ===\n');
 
-  if (spawnSync('jq', ['--version'], { encoding: 'utf8' }).status !== 0) {
-    console.log('  ⚠ SKIPPED — jq is not installed, and install-hooks.sh exits before the merge without it. These cases did not run.');
-    return 0;
-  }
+  const missing = missingTools(['jq']);
+  if (missing.length > 0) return failMissingTools(missing, 'install-hooks.sh exits before the merge without it');
 
   let p = 0, f = 0;
   const fresh = (fn: (s: Scratch) => void) => () => { const s = makeScratch(); try { fn(s); } finally { s.cleanup(); } };

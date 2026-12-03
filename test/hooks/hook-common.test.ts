@@ -16,6 +16,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { failMissingTools, missingTools } from '../hook-tools.js';
+
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SCRIPTS = path.join(REPO, 'scripts');
 const COMMON = path.join(SCRIPTS, 'hook-common.sh');
@@ -79,12 +81,8 @@ export async function run(): Promise<number> {
   console.log('\n=== hook-common.sh ===\n');
   let p = 0, f = 0;
 
-  for (const tool of ['jq', 'curl']) {
-    if (spawnSync(tool, ['--version']).status !== 0) {
-      console.log(`  ⚠ SKIPPED — ${tool} is not installed, and the hooks exit before deciding without it. These cases did not run.`);
-      return 0;
-    }
-  }
+  const missing = missingTools(['jq', 'curl']);
+  if (missing.length > 0) return failMissingTools(missing, 'the hooks exit before deciding without them');
 
   if (await ok('no hook defines dash_curl or autopilot_running itself, and each sources hook-common.sh', () => {
     for (const hook of HOOKS) {
