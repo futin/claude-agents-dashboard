@@ -24,16 +24,25 @@ const longPins: PinsResponse = {
   }))
 };
 
-/** Pin buttons whose centre is on screen but whose hit lands on something else — the dead ones. */
-function deadPins(page: Page): Promise<string[]> {
-  return page.evaluate(() => [...document.querySelectorAll<HTMLElement>('.pj-view .qp-term')].flatMap((b) => {
-    const r = b.getBoundingClientRect();
-    const x = r.x + r.width / 2;
-    const y = r.y + r.height / 2;
-    if (r.width === 0 || y < 0 || y > innerHeight) return [];
-    const hit = document.elementFromPoint(x, y);
-    return hit && (hit === b || b.contains(hit)) ? [] : [`${b.closest('li,.pj-srw')?.textContent?.slice(0, 40)} → ${hit?.tagName}.${hit?.className}`];
-  }));
+/**
+ * The Projects view's pin buttons: how many rendered (`found`), how many had their centre on screen and were hit-tested (`checked`), and which of those
+ * the hit landed on something else — the dead ones. `found` and `checked` are what keep an empty `dead` from passing over a selector that matched nothing.
+ */
+function pinHits(page: Page): Promise<{ found: number; checked: number; dead: string[] }> {
+  return page.evaluate(() => {
+    const buttons = [...document.querySelectorAll<HTMLElement>('.pj-view .qp-term')];
+    let checked = 0;
+    const dead = buttons.flatMap((b) => {
+      const r = b.getBoundingClientRect();
+      const x = r.x + r.width / 2;
+      const y = r.y + r.height / 2;
+      if (r.width === 0 || y < 0 || y > innerHeight) return [];
+      checked++;
+      const hit = document.elementFromPoint(x, y);
+      return hit && (hit === b || b.contains(hit)) ? [] : [`${b.closest('li,.pj-srw')?.textContent?.slice(0, 40)} → ${hit?.tagName}.${hit?.className}`];
+    });
+    return { found: buttons.length, checked, dead };
+  });
 }
 
 const CASES = [
@@ -57,7 +66,10 @@ for (const { width, contentWidth } of CASES) {
         view: document.querySelector('.pj-view')!.getBoundingClientRect().bottom
       }));
       expect(box.doc, 'the fixture must outgrow the viewport or this case proves nothing').toBeGreaterThan(VIEWPORT_HEIGHT * 1.5);
-      expect(await deadPins(page)).toEqual([]);
+      const pinsSeen = await pinHits(page);
+      expect(pinsSeen.found, `every one of longPins.older's ${longPins.older.length} rows renders a pin button`).toBeGreaterThanOrEqual(longPins.older.length);
+      expect(pinsSeen.checked, 'at least one pin must sit on screen after the scroll, or the hit test below checked nothing').toBeGreaterThanOrEqual(1);
+      expect(pinsSeen.dead, 'pins on screen whose hit lands on something else').toEqual([]);
       expect(box.wrap, '.wrap must hold the whole Projects view').toBeGreaterThanOrEqual(box.view);
     });
   }

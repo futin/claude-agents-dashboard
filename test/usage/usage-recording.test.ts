@@ -8,7 +8,7 @@
  * for a recorder so the tick can be fired by hand rather than waited for.
  */
 
-import assert from 'node:assert';
+import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -85,7 +85,7 @@ export function run(): number {
       plantLog(dir);
       startUsageRecording(() => {}, dir);
       const five = recordAndPace('fiveHour', { utilization: 20, resetsAt: FIVE_RESET }, NOW);
-      assert.notEqual(five.ratePerHour, null, 'the seeded -20 min sample gives the 5h window its span');
+      assert.strictEqual(typeof five.ratePerHour, 'number', 'the seeded -20 min sample gives the 5h window its span');
       assert.ok(Math.abs((five.ratePerHour as number) - 15) < 1e-9, `5% over 20 min is 15%/h, got ${five.ratePerHour}`);
     });
   })) p++; else f++;
@@ -125,7 +125,7 @@ export function run(): number {
       assert.ok(setSettings({ recordUsageHistory: false }));
       // Off: the source answers null, so the raw wall slope stands — 2% over 35 min.
       const off = weekly();
-      assert.notEqual(off, null, 'with recording off the source must answer null and leave the wall slope');
+      assert.strictEqual(typeof off, 'number', 'with recording off the source must answer null and leave the wall slope');
       assert.ok(Math.abs((off as number) - 2 / (35 / 60)) < 1e-9, `expected the wall slope, got ${off}`);
     });
   })) p++; else f++;
