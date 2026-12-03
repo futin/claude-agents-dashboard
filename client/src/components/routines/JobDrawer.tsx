@@ -10,7 +10,7 @@ import type { RoutineWriteControl } from '../../hooks/useRoutineWrite';
 import { postWrite } from '../../lib/postWrite';
 import { drawerGate } from '../../lib/routineDrawer';
 import { FIELDS, UNREADABLE } from '../../lib/routineForm';
-import { jobTemplate, launchdLabel, nameProblem, permissionNote, type JobKind } from '../../lib/routines';
+import { jobErrorsText, jobTemplate, launchdLabel, nameProblem, permissionNote, type JobKind } from '../../lib/routines';
 import type { RoutineCtl } from './ctl';
 import JobRows from './JobRows';
 
@@ -219,7 +219,7 @@ export default function JobDrawer({ mode, row, confirmDelete, existing, ctl, sen
                     onChange={e => edit(e.target.value)} />
                 )}
                 {errors.length > 0 && (
-                  <span className="rtn-vmsg err">{errors.map(e => (e.line > 0 ? `line ${e.line}: ${e.message}` : e.message)).join(' · ')}</span>
+                  <span className="rtn-vmsg err">{jobErrorsText(errors)}</span>
                 )}
                 {errors.length === 0 && check?.summary && <span className="rtn-vmsg ok">Valid · {check.summary}</span>}
                 {permNote !== null && <span className="rtn-vmsg warn">{permNote}</span>}

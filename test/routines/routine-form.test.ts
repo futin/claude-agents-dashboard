@@ -9,10 +9,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
-  FIELDS, UNREADABLE, cronFor, fmValue, formKind, frontmatterReadable, reposFlip, reposPickList, reposSwitch, routeErrors, scheduleEdit, schedulePick, setKey, switchPreset, timeoutUnitView, timeoutWithUnit, validMinute, validTime, visibleFields
+  FIELDS, UNREADABLE, cronFor, defaultTimeoutText, fmValue, formKind, frontmatterReadable, reposFlip, reposPickList, reposSwitch, routeErrors, scheduleEdit, schedulePick, setKey, switchPreset, timeoutUnitView, timeoutWithUnit, validMinute, validTime, visibleFields
 } from '../../client/src/lib/routineForm.js';
 import { jobTemplate, setRepos } from '../../client/src/lib/routines.js';
-import { PERMISSION_MODES, parseJob } from '../../shared/routine-file.js';
+import { PERMISSION_MODES, TIMEOUT_RE, parseJob } from '../../shared/routine-file.js';
 import type { Schedule } from '../../client/src/lib/routineForm.js';
 import { findRepoRoot } from '../guards/docs-links.test.js';
 
@@ -585,6 +585,27 @@ export function run(): number {
     const v = { mode: 'pick' as const, picks: ['a', 'b'], cwd: '' };
     assert.deepStrictEqual(reposFlip(v, 'a'), { mode: 'pick', picks: ['b'], cwd: '' });
     assert.deepStrictEqual(reposFlip(v, 'c'), { mode: 'pick', picks: ['a', 'b', 'c'], cwd: '' });
+  });
+
+  t('defaultTimeoutText: the largest unit that divides exactly, defaulting to the shared 1h', () => {
+    assert.strictEqual(defaultTimeoutText(), '1h');
+    assert.strictEqual(defaultTimeoutText(7_200_000), '2h');
+    assert.strictEqual(defaultTimeoutText(5_400_000), '90m', '1.5h is not whole hours');
+    assert.strictEqual(defaultTimeoutText(60_000), '1m');
+    assert.strictEqual(defaultTimeoutText(90_000), '90s');
+  });
+
+  t('defaultTimeoutText: every result is a value the timeout field accepts (TIMEOUT_RE)', () => {
+    for (const ms of [undefined, 7_200_000, 5_400_000, 60_000, 90_000]) {
+      const text = defaultTimeoutText(ms);
+      assert.ok(TIMEOUT_RE.test(text), `${text} matches TIMEOUT_RE`);
+    }
+  });
+
+  t('JobRows.tsx: the blank-timeout hint derives its figure, no `the 1h default` literal', () => {
+    const rows = fs.readFileSync(new URL('../../client/src/components/routines/JobRows.tsx', import.meta.url), 'utf8');
+    assert.ok(rows.includes('Blank timeout = the '), 'the hint is still there');
+    assert.ok(!rows.includes('the 1h default'), 'the literal figure is gone');
   });
 
   console.log(`\n  ${p} passed, ${f} failed`);
