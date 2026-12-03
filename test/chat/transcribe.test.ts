@@ -7,10 +7,11 @@ import path from 'node:path';
 import { loadConfig } from '../../server/lib/config.js';
 import {
   buildFfmpegArgs, buildWhisperArgs, extForMime, isTranscribing, parseOutput, probeTranscribe, resetProbe,
-  setSpawnTimeoutMs, transcribe
+  setProbeClock, setProbeTimeoutMs, setSpawnTimeoutMs, transcribe
 } from '../../server/lib/transcribe.js';
 import { resetState } from '../../server/lib/remoteState.js';
 import { readBinaryBody, serveTranscribe } from '../../server/api.js';
+import { readTranscribeAvailable, resetTranscribeCache } from '../../client/src/hooks/useTranscribeAvailable.js';
 
 function test(name: string, fn: () => void): boolean {
   try { fn(); console.log('  ✓ ' + name); return true; }
@@ -24,6 +25,24 @@ function withEnvFile(body: string, fn: (cfg: ReturnType<typeof loadConfig>) => v
   fs.writeFileSync(envPath, body);
   try { fn(loadConfig({ envPath })); }
   finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
+
+/** Run `fn` with `console.warn` captured instead of printed, and hand back each line it wrote. */
+function quietWarn(fn: () => void): string[] {
+  const lines: string[] = [];
+  const prev = console.warn;
+  console.warn = (...args: unknown[]): void => { lines.push(args.map(String).join(' ')); };
+  try { fn(); } finally { console.warn = prev; }
+  return lines;
+}
+
+/** Stub `globalThis.fetch` with a `/api/health` that answers `transcribe`, counting calls; `restore` puts the real one back and clears the hook's cache. */
+function stubHealthFetch(transcribe: boolean): { n: number; restore: () => void } {
+  const prev = globalThis.fetch;
+  const calls = { n: 0, restore: (): void => { globalThis.fetch = prev; resetTranscribeCache(); } };
+  resetTranscribeCache();
+  globalThis.fetch = (async () => { calls.n++; return new Response(JSON.stringify({ transcribe }), { status: 200 }); }) as typeof fetch;
+  return calls;
 }
 
 /** A throwaway executable that exits 0 and prints nothing. */
@@ -252,19 +271,113 @@ export async function run(): Promise<number> {
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   }));
 
-  check(test('probe caches — a later config change is not re-read', () => {
+  check(test('probe keeps a cached false for 60 s, even after the config changes', () => {
     resetProbe();
-    withEnvFile('', cfg => assert.equal(probeTranscribe(cfg), false));
+    let t = 1_000_000;
+    setProbeClock(() => t);
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-probe3-'));
+    try {
+      quietWarn(() => withEnvFile('', cfg => assert.equal(probeTranscribe(cfg), false)));
+      const model = path.join(dir, 'ggml.bin');
+      fs.writeFileSync(model, 'x');
+      const bin = stubBin(dir, 'whisper-stub');
+      t += 59_999;
+      // Same process, no resetProbe(), inside the backoff: the cached `false` must still win.
+      withEnvFile(`WHISPER_MODEL=${model}\nWHISPER_BIN=${bin}\n`, cfg =>
+        assert.equal(probeTranscribe(cfg), false));
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); setProbeClock(null); resetProbe(); }
+  }));
+
+  check(test('probe re-probes after 60 s and returns true once the engine is there', () => {
+    resetProbe();
+    let t = 1_000_000;
+    setProbeClock(() => t);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-probe4-'));
+    try {
+      quietWarn(() => withEnvFile('', cfg => assert.equal(probeTranscribe(cfg), false)));
+      const model = path.join(dir, 'ggml.bin');
+      fs.writeFileSync(model, 'x');
+      const bin = stubBin(dir, 'whisper-stub');
+      t += 60_000;
+      withEnvFile(`WHISPER_MODEL=${model}\nWHISPER_BIN=${bin}\n`, cfg =>
+        assert.equal(probeTranscribe(cfg), true));
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); setProbeClock(null); resetProbe(); }
+  }));
+
+  check(test('probe never re-probes a true result', () => {
+    resetProbe();
+    let t = 1_000_000;
+    setProbeClock(() => t);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-probe5-'));
     try {
       const model = path.join(dir, 'ggml.bin');
       fs.writeFileSync(model, 'x');
       const bin = stubBin(dir, 'whisper-stub');
-      // Same process, no resetProbe(): the cached `false` must win.
       withEnvFile(`WHISPER_MODEL=${model}\nWHISPER_BIN=${bin}\n`, cfg =>
-        assert.equal(probeTranscribe(cfg), false));
-    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+        assert.equal(probeTranscribe(cfg), true));
+      t += 120_000;
+      const warned = quietWarn(() => withEnvFile('', cfg => assert.equal(probeTranscribe(cfg), true)));
+      assert.deepEqual(warned, []);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); setProbeClock(null); resetProbe(); }
+  }));
+
+  check(test('probe timeout counts as present, and says so once', () => {
     resetProbe();
+    setProbeTimeoutMs(100);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-probe6-'));
+    try {
+      const model = path.join(dir, 'ggml.bin');
+      fs.writeFileSync(model, 'x');
+      // A binary that exec'd and ran, just slowly: the cold start #692 saw.
+      const bin = stubBin(dir, 'whisper-slow', '#!/bin/bash\nexec sleep 5\n');
+      const warned = quietWarn(() => withEnvFile(`WHISPER_MODEL=${model}\nWHISPER_BIN=${bin}\n`, cfg =>
+        assert.equal(probeTranscribe(cfg), true)));
+      assert.equal(warned.length, 1);
+      assert.match(warned[0], /whisper probe timed out after 0\.1s; treating the binary as present/);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); setProbeTimeoutMs(null); resetProbe(); }
+  }));
+
+  check(test('probe logs a failure reason once per distinct reason', () => {
+    resetProbe();
+    let t = 1_000_000;
+    setProbeClock(() => t);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-probe7-'));
+    try {
+      const model = path.join(dir, 'ggml.bin');
+      fs.writeFileSync(model, 'x');
+      const missing = path.join(dir, 'nothing-here');
+      const warned = quietWarn(() => {
+        for (let i = 0; i < 3; i++) {
+          withEnvFile(`WHISPER_MODEL=${model}\nWHISPER_BIN=${missing}\n`, cfg => assert.equal(probeTranscribe(cfg), false));
+          t += 60_000;
+        }
+        withEnvFile('', cfg => assert.equal(probeTranscribe(cfg), false));
+        t += 60_000;
+        withEnvFile(`WHISPER_MODEL=${path.join(dir, 'gone.bin')}\n`, cfg => assert.equal(probeTranscribe(cfg), false));
+      });
+      assert.equal(warned.length, 3, warned.join('\n'));
+      assert.match(warned[0], /ENOENT/);
+      assert.match(warned[1], /WHISPER_MODEL unset/);
+      assert.match(warned[2], /gone\.bin/);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); setProbeClock(null); resetProbe(); }
+  }));
+
+  check(await testAsync('client read fetches again after a false answer', async () => {
+    const calls = stubHealthFetch(false);
+    try {
+      assert.equal(await readTranscribeAvailable(), false);
+      assert.equal(await readTranscribeAvailable(), false);
+      assert.equal(calls.n, 2);
+    } finally { calls.restore(); }
+  }));
+
+  check(await testAsync('client read memoises a true answer', async () => {
+    const calls = stubHealthFetch(true);
+    try {
+      assert.equal(await readTranscribeAvailable(), true);
+      assert.equal(await readTranscribeAvailable(), true);
+      assert.equal(calls.n, 1);
+    } finally { calls.restore(); }
   }));
 
   check(await testAsync('transcribe returns parsed text from the stubbed engine', async () => {
