@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert';
 
-import { createChatPaging } from '../../client/src/lib/chatPaging.js';
+import { CHAT_KEEP_MAX, createChatPaging, trimDue } from '../../client/src/lib/chatPaging.js';
 
 function test(name: string, fn: () => void): boolean {
   try { fn(); console.log('  ✓ ' + name); return true; }
@@ -152,6 +152,18 @@ export function run(): number {
     assert.strictEqual(c.endOlder(stale, page({ headOffset: 0 })), 'stale');
     assert.strictEqual(c.beginOlder(), null, 'fresh request still owns the slot');
     assert.strictEqual(c.endOlder(fresh, page({ headOffset: 0 })), 'prepend');
+  })) p++; else f++;
+
+  if (test('trimDue: over CHAT_KEEP_MAX and following the tail re-tails; at the cap or scrolled up it does not', () => {
+    assert.strictEqual(trimDue(500, true), false);
+    assert.strictEqual(trimDue(501, true), true);
+    assert.strictEqual(trimDue(501, false), false);
+    assert.strictEqual(trimDue(10_000, false), false);
+  })) p++; else f++;
+
+  if (test('CHAT_KEEP_MAX is whole server pages of 100 and more than one, so a re-tail never re-tails on the next append', () => {
+    assert.strictEqual(CHAT_KEEP_MAX % 100, 0);
+    assert.ok(CHAT_KEEP_MAX > 100);
   })) p++; else f++;
 
   console.log(`\n  ${p} passed, ${f} failed`);

@@ -9,7 +9,7 @@ function test(name: string, fn: () => void): boolean {
 }
 
 /** A same-filter render; each case overrides what it is about. */
-const base = { modeChanged: false, prevFirst: 'a', first: 'a', atBottom: false, scrollHeight: 1800, preHeight: 1200 };
+const base = { modeChanged: false, prevFirst: 'a', first: 'a', atBottom: false, scrollHeight: 1800, preHeight: 1200, prependPending: false };
 
 export function run(): number {
   console.log('\n=== chatScroll.ts ===\n');
@@ -26,8 +26,22 @@ export function run(): number {
   })) p++; else f++;
 
   if (test('scrollAnchor: a prepended page shifts by the height it added, even for a reader at the tail', () => {
-    assert.deepStrictEqual(scrollAnchor({ ...base, prevFirst: 'b', first: 'a', atBottom: false }), { kind: 'shift', by: 600 });
-    assert.deepStrictEqual(scrollAnchor({ ...base, prevFirst: 'b', first: 'a', atBottom: true }), { kind: 'shift', by: 600 });
+    assert.deepStrictEqual(scrollAnchor({ ...base, prevFirst: 'b', first: 'a', atBottom: false, prependPending: true }), { kind: 'shift', by: 600 });
+    assert.deepStrictEqual(scrollAnchor({ ...base, prevFirst: 'b', first: 'a', atBottom: true, prependPending: true }), { kind: 'shift', by: 600 });
+  })) p++; else f++;
+
+  if (test('scrollAnchor: first id changed with a load-older pending, scrollHeight 1500, preHeight 1000 → shift by 500', () => {
+    assert.deepStrictEqual(
+      scrollAnchor({ ...base, prevFirst: 'b', first: 'a', scrollHeight: 1500, preHeight: 1000, prependPending: true }), { kind: 'shift', by: 500 });
+  })) p++; else f++;
+
+  if (test('scrollAnchor: first id changed with no load-older pending (a re-tail) → tail and re-arm, for a reader at the tail and one scrolled up', () => {
+    assert.deepStrictEqual(scrollAnchor({ ...base, prevFirst: 'b', first: 'z', atBottom: true }), { kind: 'tail', rearm: true });
+    assert.deepStrictEqual(scrollAnchor({ ...base, prevFirst: 'b', first: 'z', atBottom: false }), { kind: 'tail', rearm: true });
+  })) p++; else f++;
+
+  if (test('scrollAnchor: a filter change wins over a pending load-older → tail and re-arm', () => {
+    assert.deepStrictEqual(scrollAnchor({ ...base, modeChanged: true, prevFirst: 'b', first: 'a', prependPending: true }), { kind: 'tail', rearm: true });
   })) p++; else f++;
 
   if (test('scrollAnchor: the first render goes to the tail only for a reader following it', () => {
@@ -40,8 +54,9 @@ export function run(): number {
     assert.deepStrictEqual(scrollAnchor({ ...base, atBottom: false }), { kind: 'stay' });
   })) p++; else f++;
 
-  if (test('scrollAnchor: a list emptied on the same filter reads as a prepend (today\'s behaviour, pinned)', () => {
-    assert.deepStrictEqual(scrollAnchor({ ...base, prevFirst: 'a', first: null }), { kind: 'shift', by: 600 });
+  if (test('scrollAnchor: a list emptied on the same filter lands at the tail, unless a load-older is pending (then it still shifts)', () => {
+    assert.deepStrictEqual(scrollAnchor({ ...base, prevFirst: 'a', first: null }), { kind: 'tail', rearm: true });
+    assert.deepStrictEqual(scrollAnchor({ ...base, prevFirst: 'a', first: null, prependPending: true }), { kind: 'shift', by: 600 });
   })) p++; else f++;
 
   // The phone band above the transcript growing under a reader at the tail (#695): clientHeight 557 → 492 → 456 in the fixture's terms.

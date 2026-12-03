@@ -5,6 +5,7 @@ import { useSettings } from './useSettings';
 import { postWrite } from '../lib/postWrite';
 import { afterDismiss, afterPoll, afterSend, canSend, replyOutcome } from '../lib/pendingReply';
 import { createPollSeq, pollFetch } from '../lib/pollSeq';
+import { documentVisibility, startVisiblePoll } from '../lib/visiblePoll';
 import type { ReplyOutcome, ReplyPatch, ReplyPhase } from '../lib/pendingReply';
 import type { SessionMessage, SessionPlan, SessionQuestion } from '../../../shared/types';
 
@@ -114,11 +115,10 @@ export function usePendingReply<P extends PendingPollPath, S extends string>(
       if (step.fresh) onFreshRef.current?.();
     }
 
-    void poll();
-    const timer = setInterval(() => void poll(), refreshMs);
+    const stop = startVisiblePoll({ ...documentVisibility(), poll: () => void poll(), intervalMs: refreshMs });
     return () => {
       live = false;
-      clearInterval(timer);
+      stop();
     };
   }, [id, pollPath, sentPhase, refreshMs]);
 

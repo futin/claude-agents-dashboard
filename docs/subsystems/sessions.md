@@ -7,6 +7,10 @@ params, so a changed row count or window takes effect on the next tick. A tick t
 skipped (`createPollSeq`, `client/src/lib/pollSeq.ts`), so a slow scan can never land after a newer one and step the board backwards. Only a request settling frees
 that skip, so each one carries a 30s bound (`pollFetch`, the same file): a hung scan fails there, the rail's foot turns to `disconnected — server stopped?`, and the next
 tick's success turns it back. The Routines polls, the PR card and the chat drawer use it as well.
+The Sessions-side polls — `useSessions` and the drawer's chat, detail, spend, PR and pending-reply polls — pause while the tab is hidden and poll at once on
+return (`startVisiblePoll`, `client/src/lib/visiblePoll.ts`), so a forgotten or backgrounded tab stops costing the server a scan every 3s. `useSessions` keeps
+polling hidden only while Settings → Local › Notify this browser is on (`SessionsView` passes `whileHidden`): the browser banners ride that poll, and their
+whole point is a tab you are not looking at (`docs/subsystems/push-notify.md`). GitView's `useSessions` and every drawer poll pause unconditionally.
 A scan that throws on the server answers 200 with `error: true` and no rows; `useSessions` keeps the last good rows instead (`acceptSessions`,
 `client/src/lib/sessionsPoll.ts`), takes only `launching`, `usage` and `usageStatus` from the new body, and the rail's foot reads `scan failed — showing the last
 good snapshot`. With no good snapshot yet the board says the scan failed instead of "Loading…", and GitView's Sync tracking never sees the empty list.

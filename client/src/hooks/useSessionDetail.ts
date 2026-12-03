@@ -3,11 +3,12 @@ import { useEffect, useState } from 'react';
 import { useSettings } from './useSettings';
 import { createPollSeq, pollFetch } from '../lib/pollSeq';
 import { EMPTY_DETAIL, nextDetail, type DetailState } from '../lib/sessionDetail';
+import { documentVisibility, startVisiblePoll } from '../lib/visiblePoll';
 
 /**
  * Fetch `/api/sessions/:id` (a session's subagent activity) while that session is selected, polling on the Settings page's interval (3s by default).
  * Full-file read on the server, so it only runs on selection — and, like the other poll hooks, a tick is skipped while a fetch is out (`createPollSeq`),
- * each fetch is bounded (`pollFetch`), and only the newest answer is applied. A failed answer keeps the last good snapshot (`nextDetail`): `failed` is set
+ * each fetch is bounded (`pollFetch`), only the newest answer is applied, and no tick runs while the tab is hidden (`startVisiblePoll`). A failed answer keeps the last good snapshot (`nextDetail`): `failed` is set
  * only when the id's first answer failed, so one transient 404 or 500 never replaces an agent list already on screen.
  */
 export function useSessionDetail(id: string | null): DetailState {
@@ -31,11 +32,10 @@ export function useSessionDetail(id: string | null): DetailState {
         });
     };
 
-    poll();
-    const timer = setInterval(poll, refreshMs);
+    const stop = startVisiblePoll({ ...documentVisibility(), poll, intervalMs: refreshMs });
     return () => {
       alive = false;
-      clearInterval(timer);
+      stop();
     };
   }, [id, refreshMs]);
 
