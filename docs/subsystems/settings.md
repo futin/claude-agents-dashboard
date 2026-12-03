@@ -163,12 +163,11 @@ dashboard's value, then the hook's own default — so an old server, a stopped s
 payload all behave exactly as they did before this existed. `TIMEOUT_S` is resolved *after* the
 probe for that reason, not at the top of the script with `DASH`.
 
-`idleSecs` has a second consumer that isn't a hook at all: while a reply window is held,
-`server/lib/messages.ts` polls `getSettings().idleSecs` directly, server-side, every 5s to
-decide whether to auto-release it (see [remote-message](remote-message.md)). No round trip,
-no env-var fallback chain — it reads the same shared file the hooks pull from, just from
-inside the process that owns it. **Away after** therefore now drives both a hook-side gate
-and this sweep, from the one number.
+`idleSecs` has a second consumer that isn't a hook at all: while any wait is held, one 5-second `setInterval` in `server/lib/wait-store.ts`, shared by all
+three wait stores (held questions, held plans and reply windows), calls `backAtDesk()` in `server/lib/idle.ts` once per tick, and that reads
+`getSettings().idleSecs` server-side to decide whether to release them all (see [remote-answer](remote-answer.md) and [remote-message](remote-message.md)).
+No round trip, no env-var fallback chain — it reads the same shared file the hooks pull from, just from inside the process that owns it. **Away after**
+therefore drives both a hook-side gate and this server-side sweep, from the one number.
 Its box, like every `NumberField` (`client/src/components/settings/SettingsRow.tsx`), commits on blur, and a box left blank or unreadable reverts to
 the stored value instead of committing `Number('') === 0`, which would switch the away check off (`parseNumberDraft`, #519). The number it commits is
 rounded and clamped to the row's bounds first (`commitNumberDraft`), an unchanged number commits nothing, and on blur the box drops the typed text and shows
@@ -390,7 +389,7 @@ a value the rows never reflect.
 
 - [view-persistence](view-persistence.md) — the other localStorage keys, and the Reset button's blast radius
 - [remote-answer](remote-answer.md) — the three gates, of which `idleSecs` is the third, and the wait `answerSecs` sizes
-- [remote-message](remote-message.md) — a third wait `answerSecs` now sizes, plus the auto-release sweep that reads `idleSecs` directly
+- [remote-message](remote-message.md) — a third wait `answerSecs` now sizes, released by the same `wait-store.ts` sweep (shared by all three stores) that reads `idleSecs` through `backAtDesk()`
 - [push-notify](push-notify.md) — where the `notify` policy is actually acted on
 - [configuration](../workflows/configuration.md) — the `.env` defaults these settings override
 

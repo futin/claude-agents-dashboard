@@ -40,7 +40,7 @@ interface Props {
  * Top-level section switch: live sessions monitor · account usage forecast · management (Projects | Git) ·
  * Claude configs · session analytics · settings. A rail down the left edge on desktop; below
  * `sm` (640px) the same rail becomes a menu panel that drops out of a top bar —
- * wordmark left, ☰ right — see docs/superpowers/specs/2026-08-15-side-rail-nav-design.md.
+ * wordmark left, ☰ right — see docs/subsystems/breakpoints.md.
  *
  * The phone menu is the *same* markup as the rail, not a second navigation:
  * one `.rail` element, repositioned. That is what lets the trees come with it —

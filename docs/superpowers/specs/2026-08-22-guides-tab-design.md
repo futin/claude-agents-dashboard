@@ -9,6 +9,9 @@ makes decks readable on the phone over the tailnet without GitHub Pages.
 
 Status: **approved 2026-08-22** (via dashboard remote answer; recommendations stand —
 iframe viewer, no deep link in v1).
+Removed: the feature was deleted on 2026-08-26 in `4bc4cd6`. `GET /api/guides`, `GET /guides/<relPath>`, `server/lib/guides.ts`, `guidesDir`/`GUIDES_DIR`,
+`GuidesView` and `useGuides` no longer exist. Guides now live under `docs/guides/` and are listed by the sibling guide-manager board (root `CLAUDE.md`,
+§Where things go).
 
 ## Why this instead of GitHub Pages
 
