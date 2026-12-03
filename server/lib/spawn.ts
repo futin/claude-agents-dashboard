@@ -14,7 +14,8 @@
  * itself:
  *
  *   4. `probeSpawn` — is a `claude` binary configured and runnable? Cached
- *      for the process lifetime, mirroring `probeTranscribe` in `transcribe.ts`.
+ *      for the process lifetime, failure included (`probeTranscribe` in
+ *      `transcribe.ts` retries a failure once a minute; this one does not).
  *   5. `launch` — mints a session id, registers the store entry, spawns
  *      detached with the prompt piped to stdin, and returns immediately.
  *   6. `listLaunching` / `adoptLaunched` / `stopSession` — the store's read,
@@ -340,8 +341,8 @@ function computeSpawnProbe(config: Config): boolean {
 
 /**
  * Is spawning a new session available? Cached for the process lifetime — one
- * spawn per server run, never one per request, the same reasoning as
- * `probeTranscribe`. False, without ever invoking a process, when
+ * spawn per server run, never one per request. Unlike `probeTranscribe`, a
+ * failure is cached too. False, without ever invoking a process, when
  * `config.claudeBin` is empty — the "unset means off" rule every optional
  * feature in this config follows (`whisperModel`, `ntfyTopic`, …).
  */

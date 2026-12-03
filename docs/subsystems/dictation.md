@@ -144,15 +144,18 @@ one is a reason to ever wire the mic straight to send.
 
 ## The engine probe: cached, and what `transcribe` on `/api/health` means
 
-`probeTranscribe` runs once — after confirming `WHISPER_MODEL` points at a real file, a
-single `spawnSync(whisperBin, ['-h'], {timeout: 2000, stdio: 'ignore'})` — and caches the
-boolean for the process's lifetime. `/api/health` itself is polled every 15s by
-`useRemoteAnswer` (`POLL_MS` in `useRemoteAnswer.ts`) for the remote-answer toggle;
-`useTranscribeAvailable`, the hook that actually reads this field, does not poll at all — it
-fetches `/api/health` once per page load and memoizes the promise, since a *completed*
-answer cannot change without a server restart. Either way, re-running the probe on every
-request would spawn a process for no new information, which is exactly what the cache above
-prevents.
+`probeTranscribe` checks that `WHISPER_MODEL` points at a real file, then runs one `spawnSync(whisperBin, ['-h'], {timeout: 2000, stdio: 'ignore'})`.
+The exit status is ignored: the question is whether the binary is there and executable. A missing or non-executable binary fails at once (`ENOENT`,
+`EACCES`), so a **timeout counts as present** — `spawnSync` only times out a process it managed to exec, and a cold `whisper-cli` on a loaded machine
+has taken 12.2 s to answer `-h` (2026-12-01, #692). The 2 s ceiling now bounds only how long the first `/api/health` blocks, never the answer.
+
+**Success is cached for the process lifetime; a failure is retried at most once a minute.** A `true` is final — the engine does not go away — so the
+normal case spawns once per server run. A `false` is re-probed on the first call at least 60 s (`PROBE_RETRY_MS`) after the last probe, so a server with
+no engine spawns at most one `-h` a minute, and only while something calls `/api/health`. Every failure logs one `dictation unavailable: <reason>` line
+on stderr (`WHISPER_MODEL unset`, the missing model path, or the binary's spawn error code), once per distinct reason, and a timeout that counted as
+present logs `whisper probe timed out after 2s; treating the binary as present`. `/api/health` itself is polled every 15s by `useRemoteAnswer`
+(`POLL_MS` in `useRemoteAnswer.ts`) for the remote-answer toggle; `useTranscribeAvailable`, the hook that actually reads this field, does not poll — it
+fetches on mount and memoises only a `true`, so after a `false` the next composer to mount asks again and the mic comes back without a page reload.
 
 **`transcribe` reports engine availability only — it does not fold in `remoteAnswer`**,
 even though the endpoint 404s on both. That's deliberate, not a missed AND: a
@@ -181,9 +184,9 @@ What the token *does* gate is a spawn per request. `serveTranscribe` checks `rem
 unauthenticated caller is refused at 403 before any audio is read or any per-request
 process spawns. That is not the
 same as "no spawn is reachable without a token": the capability probe itself (previous
-section) is cached for the process's lifetime and also runs behind the unauthenticated
-`GET /api/health`, so it alone can be triggered with no token at all — a one-time
-`whisper-cli -h`, never `ffmpeg` or a per-clip `whisper-cli` run. That ordering is about
+section) caches its success for the process lifetime, retries a failure at most once a minute, and also runs behind the unauthenticated
+`GET /api/health`, so it alone can be triggered with no token at all — one `whisper-cli -h` per server run, or at most one a minute while the probe
+fails, never `ffmpeg` or a per-clip `whisper-cli` run. That ordering is about
 keeping the auth boundary where every other route behind the write gate keeps it — not about hiding whether the
 capability exists.
 

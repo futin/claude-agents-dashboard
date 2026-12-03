@@ -58,44 +58,77 @@ export function parseOutput(stdout: string): string {
     .trim();
 }
 
-/** Probe result for this process. `null` = not probed yet. */
-let probed: boolean | null = null;
+/** How long the availability probe's `-h` may run. It now bounds only how long the first `/api/health` blocks, never the answer. */
+const PROBE_TIMEOUT_MS = 2_000;
+/** A failed probe is re-run on the first call at least this long after it, so a slow cold start cannot hide the mic until restart. */
+const PROBE_RETRY_MS = 60_000;
 
-/** Drop the cached probe. Tests only — a running server never changes engines. */
+/** `null` = not probed yet; `true` is final; a failure records when it was probed, for the backoff. */
+let probed: true | { at: number } | null = null;
+/** The last failure reason logged, so the once-a-minute retry does not repeat the same line. */
+let lastReason: string | null = null;
+let probeTimeoutMs = PROBE_TIMEOUT_MS;
+let now: () => number = Date.now;
+
+/** Drop the cached probe and the last logged reason. Tests only. */
 export function resetProbe(): void {
   probed = null;
+  lastReason = null;
 }
 
-function computeProbe(config: Config): boolean {
-  if (!config.whisperModel) return false;
+/** Test seam: a shorter `-h` ceiling, so the timeout path runs in milliseconds. `null` restores {@link PROBE_TIMEOUT_MS}. */
+export function setProbeTimeoutMs(ms: number | null): void {
+  probeTimeoutMs = ms ?? PROBE_TIMEOUT_MS;
+}
+
+/** Test seam: the clock the retry backoff reads, so a test need not sleep 60 s. `null` restores `Date.now`. */
+export function setProbeClock(fn: (() => number) | null): void {
+  now = fn ?? Date.now;
+}
+
+type ProbeResult = { ok: true; timedOut: boolean } | { ok: false; reason: string };
+
+function computeProbe(config: Config): ProbeResult {
+  if (!config.whisperModel) return { ok: false, reason: 'WHISPER_MODEL unset' };
   try {
-    if (!fs.statSync(config.whisperModel).isFile()) return false;
+    if (!fs.statSync(config.whisperModel).isFile()) return { ok: false, reason: `model file missing: ${config.whisperModel}` };
   } catch {
-    return false;
+    return { ok: false, reason: `model file missing: ${config.whisperModel}` };
   }
-  // `!error` rather than `status === 0`: this asks "is the binary there and
-  // executable", not "does this build agree about -h". Version-proof, and
-  // ENOENT/timeout both land in `error`.
+  // The question is "is the binary there and executable", not "does this build agree about -h", so the exit status is ignored. A missing or
+  // non-executable binary fails at once (ENOENT, EACCES); ETIMEDOUT means spawnSync exec'd it and it ran, just slowly — a cold start, so present.
   try {
-    return !spawnSync(config.whisperBin, ['-h'], { timeout: 2_000, stdio: 'ignore' }).error;
-  } catch {
-    return false;
+    const { error } = spawnSync(config.whisperBin, ['-h'], { timeout: probeTimeoutMs, stdio: 'ignore' });
+    if (!error) return { ok: true, timedOut: false };
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ETIMEDOUT') return { ok: true, timedOut: true };
+    return { ok: false, reason: `binary spawn failed: ${config.whisperBin} (${code ?? error.message})` };
+  } catch (e) {
+    return { ok: false, reason: `binary spawn failed: ${config.whisperBin} (${(e as NodeJS.ErrnoException).code ?? (e as Error).message})` };
   }
 }
 
 /**
- * Is dictation available? Cached for the process lifetime: one spawn per server
- * run, never one per request. `/api/health` — which carries this flag — is
- * polled every 15s by `useRemoteAnswer` (`POLL_MS` in `useRemoteAnswer.ts`) for
- * the remote-answer toggle; `useTranscribeAvailable`, the hook that actually
- * reads this field, does not poll at all — it fetches once per page load and
- * memoises the result. Either way, re-running the probe on every request would
- * spawn a process for no new information, which is exactly what this cache
- * prevents.
+ * Is dictation available? Success is cached for the process lifetime — the engine does not go away — so the normal case spawns once per server run.
+ * A failure is retried on the first call at least {@link PROBE_RETRY_MS} after the last probe, so an engine that was slow or missing at startup comes
+ * back without a restart, and a server with no engine spawns at most one probe a minute, and only while something calls `/api/health`
+ * (`useRemoteAnswer` polls it every 15 s; `useTranscribeAvailable` fetches it on mount). A failure logs its reason once per distinct reason.
  */
 export function probeTranscribe(config: Config): boolean {
-  if (probed === null) probed = computeProbe(config);
-  return probed;
+  if (probed === true) return true;
+  if (probed !== null && now() - probed.at < PROBE_RETRY_MS) return false;
+  const result = computeProbe(config);
+  if (result.ok) {
+    if (result.timedOut) console.warn(`whisper probe timed out after ${probeTimeoutMs / 1000}s; treating the binary as present`);
+    probed = true;
+    return true;
+  }
+  if (result.reason !== lastReason) {
+    console.warn(`dictation unavailable: ${result.reason}`);
+    lastReason = result.reason;
+  }
+  probed = { at: now() };
+  return false;
 }
 
 /** Per-spawn wall-clock ceiling. A 120s clip transcribes in seconds. */
