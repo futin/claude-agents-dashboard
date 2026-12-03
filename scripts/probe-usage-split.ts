@@ -61,7 +61,7 @@ import {
 import type { RateFloors } from '../server/lib/usage-rate.js';
 import { assistantUsage } from '../server/lib/usage-line.js';
 
-import { parseDays } from './lib/cli-args.js';
+import { flagValue, parseDays } from './lib/cli-args.js';
 
 /** No floor: the probe reports the evidence itself rather than hiding it. */
 const NO_FLOOR: RateFloors = { minIntervals: 1, minUtil: 0, minDays: 0 };
@@ -71,13 +71,9 @@ const pool = (i: Parameters<typeof rateFor>[0], m: string, from: number, to: num
 const DAY_MS = 86_400_000;
 const MTOK = 1_000_000;
 
-function arg(name: string): string | undefined {
-  const i = process.argv.indexOf('--' + name);
-  return i === -1 ? undefined : process.argv[i + 1];
-}
 const RECONSTRUCT = process.argv.includes('--reconstruct');
 const WEEKLY = process.argv.includes('--weekly');
-const DIR = arg('dir') ?? dashboardStateDir();
+const DIR = flagValue('dir') ?? dashboardStateDir();
 const DAYS = parseDays(3);
 
 /**

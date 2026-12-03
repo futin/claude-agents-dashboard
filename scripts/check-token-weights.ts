@@ -30,7 +30,7 @@ import { listUsageTranscripts, projectsRoot } from '../server/lib/scan.js';
 import { CHECKED_MODEL_PREFIXES, longestPrefixMatch, weightsFor } from '../server/lib/usage-ledger.js';
 import { assistantUsage, tokenCount } from '../server/lib/usage-line.js';
 
-import { parseDays } from './lib/cli-args.js';
+import { flagValue, parseDays } from './lib/cli-args.js';
 
 const DAY_MS = 86_400_000;
 
@@ -60,11 +60,6 @@ export interface ModelStats {
   cc5m: number;
   cc1h: number;
   cr: number;
-}
-
-function arg(name: string): string | undefined {
-  const i = process.argv.indexOf('--' + name);
-  return i === -1 ? undefined : process.argv[i + 1];
 }
 
 function emptyStats(): ModelStats {
@@ -125,7 +120,7 @@ function pct(n: number, d: number): string {
 }
 
 function main(): void {
-  const ROOT = arg('root') ?? projectsRoot();
+  const ROOT = flagValue('root') ?? projectsRoot();
   const DAYS = parseDays(7);
 
   const sinceMs = Date.now() - DAYS * DAY_MS;

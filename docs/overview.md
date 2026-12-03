@@ -512,7 +512,8 @@ scripts/          install-hooks.sh (`pnpm hooks:install`), ask-remote-hook.sh,
                   re-derives the Token-value inputs from transcripts: `ledger`
                   exits 1 when the ledger misses ±5% of a day's spend, and
                   `surfaces` / `modifiers` / `offbook` / `gap` report; pipeline in lib/transcript-audit.ts;
-                  these last three parse `--days` through lib/cli-args.ts (exit 2 on a bad value)
+                  these last three read every flag through lib/cli-args.ts (`flagValue`, `flagValues`, `parseDays`; exit 2 on a
+                  missing or bad value)
 .claude-plugin/marketplace.json  the repo as a plugin marketplace — one plugin, sourced from plugin/
 plugin/           the installable Claude Code plugin (`/plugin install`, README §Install the skills);
                   plain JS skills, never imported by server/ or client/ at runtime
