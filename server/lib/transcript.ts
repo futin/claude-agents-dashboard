@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import { findCompactPreTokens, forgetCompactHistory, resolveCompactPreTokens } from './compact-history.js';
 import { forgetCompactWindow, frozenCompactWindow } from './compact-window.js';
 import { findModelIdentity, forgetModelIdentity, resolveModelIdentity } from './model-identity.js';
+import { openAhead } from './open-ahead.js';
 import { findTitle, forgetTitle, resolveSessionTitle } from './title-cache.js';
 import { isConversationRecord } from './transcript-record.js';
 
@@ -533,12 +534,32 @@ export function sliceClock(): () => Promise<void> {
   };
 }
 
-/** Run `step` over `items` in {@link sliceClock} slices. */
-async function inSlices<T>(items: readonly T[], step: (item: T) => void): Promise<void> {
+/** Run `step` over `items` in {@link sliceClock} slices, opening ahead (`open-ahead.ts`) each file `coldFile` names — the ones the step will read. */
+async function inSlices<T>(items: readonly T[], coldFile: (item: T) => string | null, step: (item: T) => void): Promise<void> {
   const tick = sliceClock();
   for (const item of items) {
+    const file = coldFile(item);
+    if (file !== null) await openAhead(file);
     step(item);
     await tick();
+  }
+}
+
+/** True when {@link launchCwd} would answer `file` at `size` from the origin cache, reading nothing. */
+function originHolds(file: string, size: number): boolean {
+  const prev = originCache.get(file);
+  return prev !== undefined && size >= prev.size && prev.cwd !== null;
+}
+
+/** True when {@link readTranscript} would answer `file` from the tail memo; one stat, which `readTranscript` repeats. */
+function memoHolds(file: string): boolean {
+  const prev = memo.get(file);
+  if (!prev) return false;
+  try {
+    const st = fs.statSync(file);
+    return prev.size === st.size && prev.mtimeMs === st.mtimeMs;
+  } catch {
+    return false;
   }
 }
 
@@ -547,7 +568,7 @@ async function inSlices<T>(items: readonly T[], step: (item: T) => void): Promis
  * before `scanCandidates`, whose synchronous loop then reads no head: cold, that loop read one 16 KB head per transcript in the lookback in one turn.
  */
 export async function warmLaunchCwds(refs: readonly { file: string; size: number }[]): Promise<void> {
-  await inSlices(refs, ref => {
+  await inSlices(refs, ref => originHolds(ref.file, ref.size) ? null : ref.file, ref => {
     const before = originHeadReads;
     launchCwd(ref.file, ref.size);
     originWarmHeadReads += originHeadReads - before;
@@ -559,7 +580,7 @@ export async function warmLaunchCwds(refs: readonly { file: string; size: number
  * over the candidate pool before `scanSessions`, whose rows then hit the memo instead of each parsing a 256 KB tail in the same turn.
  */
 export async function warmTranscripts(files: readonly string[]): Promise<void> {
-  await inSlices(files, file => {
+  await inSlices(files, file => memoHolds(file) ? null : file, file => {
     const before = memoScans;
     readTranscript(file);
     memoWarmScans += memoScans - before;

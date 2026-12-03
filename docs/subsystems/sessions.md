@@ -188,8 +188,11 @@ The scan's other cold reads are warmed the same way, in this order (`warmPoll` i
 below), then one 16 KB head per transcript in the lookback (`warmLaunchCwds` in `transcript.ts` over `lookbackRefs` in `scan.ts`, the list
 `scanCandidates`' project pre-filter reads `launchCwd` from), then the folds, then each candidate's 256 KB tail (`warmTranscripts`, into the tail memo the
 rows read through `readTranscript`). Each warm does the same reads into the same cache the scan would, a few files per event-loop turn: it yields once 8 ms
-of work is spent (`sliceClock`). On 2026-12-03 (macOS, 3,700 transcripts) a cold first poll's longest event-loop block went from 558–660 ms on `main` to
-59–123 ms; every block over 100 ms carried at most 12 ms of process CPU, so it was the machine's load (averages 11–28 on 10 cores), not the scan's work.
+of work is spent (`sliceClock`). Each warm also opens a file its cache misses asynchronously first (`openAhead`, `server/lib/open-ahead.ts`), as do
+the desktop-store warm and the startup cwd warm: on this machine an on-access scanner held single `openSync` calls 45–102 ms (2026-12-03), and the async
+open moves that wait to the threadpool, so the read's own open finds the verdict cached (sync opens then peaked at 23–38 ms). On 2026-12-03 (macOS, 3,700
+transcripts, load averages 10–26 on 10 cores) a cold first poll's longest event-loop block went from 533–660 ms on `main` to 40–113 ms over 16 runs,
+three of them above 100 ms.
 
 - **A result confirms the call.** A `TaskCreate` becomes a task only when its result carries `toolUseResult.task.id`, and a `TaskUpdate` applies only on
   `success: true` — a call that failed validation changes nothing. A call whose result never arrives (a session killed mid-call) stays pending and is never

@@ -288,6 +288,7 @@ server/
                   and the hub's sessions tile both serve; it reads transcript-listing.ts's listing at most `POLL_LISTING_MAX_AGE_MS` (1 s) old,
                   and `sharedProcProbe` is the one async
                   `ps`/`lsof` probe those readers and GET /api/sessions/:id share (joined while in flight, reused for `PROBE_TTL_MS`)
+  lib/open-ahead.ts  `openAhead`: an async open-and-close the warms run before a cold file's sync read, so a slow open waits off the event loop
   lib/transcript-listing.ts  the one held transcript listing every request path reads (≤ 1 s old for the poll, ≤ 3 s for the rest): `sharedListing`,
                   `publishListing`, `resolveTranscript` for id lookups; its walks tier their stats (files idle > 7 d re-stat-ed over 30 s), and a
                   root's first walk is made in slices by `warmListing`

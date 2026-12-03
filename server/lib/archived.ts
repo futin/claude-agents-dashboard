@@ -35,6 +35,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { setImmediate as yieldToLoop } from 'node:timers/promises';
 
+import { openAhead } from './open-ahead.js';
+
 export interface ArchivedOptions {
   /** Store root override (tests). Wins over homeDir. */
   root?: string;
@@ -295,7 +297,10 @@ async function classifyStore(options: ArchivedOptions): Promise<void> {
     const root = options.root || appSessionsRoot(options.homeDir);
     for (const rec of listRecords(root)) {
       const cached = cache.get(rec.file);
-      if (!cached || cached.mtimeMs < rec.mtimeMs) cache.set(rec.file, { mtimeMs: rec.mtimeMs, ...classifyRecord(rec.file) });
+      if (!cached || cached.mtimeMs < rec.mtimeMs) {
+        await openAhead(rec.file);
+        cache.set(rec.file, { mtimeMs: rec.mtimeMs, ...classifyRecord(rec.file) });
+      }
       await yieldToLoop();
     }
   } catch {

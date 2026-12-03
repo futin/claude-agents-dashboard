@@ -23,6 +23,7 @@ import path from 'node:path';
 
 import type { SessionTask, TaskStatus } from '../../shared/types.js';
 import { FOLD_CHUNK_BYTES, foldLines, foldLinesInSlices } from './jsonl-tail.js';
+import { openAhead } from './open-ahead.js';
 import { composePlanTasks, planSignals, readPlanHeadings, resetPlanCache, resolvePlanFile, type PlanSignal } from './plan-progress.js';
 import { isConversationRecord } from './transcript-record.js';
 
@@ -267,6 +268,7 @@ async function warmOne(filePath: string): Promise<void> {
   if (!entry) entry = insertEntry(filePath);
   else { cache.delete(filePath); cache.set(filePath, entry); }
 
+  await openAhead(filePath);
   const result = await foldLinesInSlices(filePath, entry, size, line => foldLine(entry!, line), {
     sliceBytes: warmSliceBytes, onRead: n => { bytesRead += n; warmBytesRead += n; }
   });

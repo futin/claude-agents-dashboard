@@ -27,6 +27,7 @@ import { claudeHome, claudeJsonPath, defaultClaudeRoots, isClaudeOwned, isUnder 
 import { listTranscripts, projectsRoot } from './scan.js';
 import type { TranscriptRef } from './scan.js';
 import { sharedListing, warmListing } from './transcript-listing.js';
+import { openAhead } from './open-ahead.js';
 import { readTranscript } from './transcript.js';
 import { linkedWorktreeGitdir } from './worktree-repo.js';
 import type { Config } from './config.js';
@@ -811,6 +812,8 @@ async function parseNewestCwds(root: string): Promise<void> {
   try {
     await warmListing(root);
     for (const t of newestPerDir(sharedListing(root), () => true).values()) {
+      const hit = cwdCache.get(t.file);
+      if (!hit || hit.mtimeMs !== t.mtimeMs || hit.size !== t.size) await openAhead(t.file);
       transcriptCwds(t);
       await yieldToLoop();
     }
