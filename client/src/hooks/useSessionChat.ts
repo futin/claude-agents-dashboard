@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useSettings } from './useSettings';
-import { createChatPaging } from '../lib/chatPaging';
+import { createChatPaging, trimDue } from '../lib/chatPaging';
 import { pollFetch } from '../lib/pollSeq';
 import { chatQuery } from '../lib/settings';
+import { documentVisibility, startVisiblePoll } from '../lib/visiblePoll';
 import type { ChatMessage, SessionChat } from '../../../shared/types';
 
 export interface ChatState {
@@ -15,7 +16,8 @@ export interface ChatState {
   loading: boolean;
   loadingOlder: boolean;
   error: boolean;
-  loadOlder: () => Promise<void>;
+  /** Resolves true when a page was prepended, false when nothing was asked or the page was dropped. */
+  loadOlder: () => Promise<boolean>;
 }
 
 /**
@@ -23,9 +25,10 @@ export interface ChatState {
  * appended since, every 3s. Paging is by byte offset (see `lib/chat.ts`):
  * `cursor` walks forward for the tail, `headOffset` backwards for older pages.
  * Both live in `createChatPaging`, outside React state, so the poll always sees
- * the latest without re-arming.
+ * the latest without re-arming. Ticks stop while the tab is hidden (`lib/visiblePoll.ts`), and an append that would pass `CHAT_KEEP_MAX` while
+ * `followingTail()` says the reader is at the tail re-tails instead (`trimDue`).
  */
-export function useSessionChat(id: string): ChatState {
+export function useSessionChat(id: string, opts: { followingTail?: () => boolean } = {}): ChatState {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -35,6 +38,11 @@ export function useSessionChat(id: string): ChatState {
   /** Byte offsets plus the one-poll-at-a-time and per-tail epoch rules — see `lib/chatPaging.ts`. */
   const [paging] = useState(createChatPaging);
   const { settings: { refreshMs, chatFullText } } = useSettings();
+  // A ref, so a new getter each render does not restart the poll.
+  const followingTail = useRef(opts.followingTail);
+  followingTail.current = opts.followingTail;
+  /** `messages.length` as the last state update left it, readable from the poll without a stale closure. */
+  const count = useRef(0);
 
   /** `cursor` is the paging param; `chatQuery` bolts the truncation flag on. */
   const get = useCallback(async (cursor: string): Promise<SessionChat | null> => {
@@ -49,6 +57,7 @@ export function useSessionChat(id: string): ChatState {
 
   useEffect(() => {
     let live = true;
+    count.current = 0;
     setMessages([]);
     setHasMore(false);
     setLoading(true);
@@ -67,6 +76,7 @@ export function useSessionChat(id: string): ChatState {
         setError(true);
         return;
       }
+      count.current = page!.messages.length;
       setMessages(page!.messages);
       setHasMore(page!.hasMore);
       setError(false);
@@ -80,33 +90,45 @@ export function useSessionChat(id: string): ChatState {
       const next = paging.endPoll(ticket, page);
       // Transcript truncated/rotated — our cursor means nothing now.
       if (next === 'reset') void tail();
-      else if (next === 'append' && page!.messages.length) setMessages(cur => cur.concat(page!.messages));
+      else if (next === 'append' && page!.messages.length) {
+        // Over the cap at the tail: the newest page replaces the array instead. `tail` leaves `loading` alone, so the old list stays up until it lands.
+        if (trimDue(count.current + page!.messages.length, followingTail.current?.() ?? false)) void tail();
+        else {
+          count.current += page!.messages.length;
+          setMessages(cur => cur.concat(page!.messages));
+        }
+      }
     }
 
     void tail();
     // A retry leaves `loading` alone, so the error text stays up until one lands, with no flash of "Loading chat…".
-    const timer = setInterval(() => void (paging.retryDue() ? tail() : poll()), refreshMs);
+    const stop = startVisiblePoll({
+      ...documentVisibility(), poll: () => void (paging.retryDue() ? tail() : poll()), intervalMs: refreshMs, pollOnStart: false
+    });
     return () => {
       live = false;
-      clearInterval(timer);
+      stop();
     };
     // Retuning the rate — or flipping the truncation toggle, which re-keys
     // `get` — re-tails the drawer. Harmless, and it's what you want after
     // toggling: the page has to be refetched to gain the text the server cut.
   }, [get, refreshMs, paging]);
 
-  const loadOlder = useCallback(async () => {
+  const loadOlder = useCallback(async (): Promise<boolean> => {
     const ticket = paging.beginOlder();
-    if (!ticket) return;
+    if (!ticket) return false;
     setLoadingOlder(true);
     const page = await get('before=' + ticket.before);
     const next = paging.endOlder(ticket, page);
     // A stale page belongs to a transcript this drawer has re-tailed away from; its spinner was already cleared by the re-tail.
-    if (next === 'stale') return;
+    if (next === 'stale') return false;
     setLoadingOlder(false);
-    if (next !== 'prepend') return;
+    if (next !== 'prepend') return false;
     setHasMore(page!.hasMore);
-    if (page!.messages.length) setMessages(cur => page!.messages.concat(cur));
+    if (!page!.messages.length) return false;
+    count.current += page!.messages.length;
+    setMessages(cur => page!.messages.concat(cur));
+    return true;
   }, [get, paging]);
 
   return { messages, hasMore, loading, loadingOlder, error, loadOlder };

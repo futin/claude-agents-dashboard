@@ -247,10 +247,16 @@ request for it and `/api/sessions/:id/chat` knows nothing of it. Three behaviour
   is dropped instead of merged into the new transcript; and a failed tail retries. `endTail` answers `land`, `stale` or `failed`, and `failed` — no page, or
   `error: true`, whose cursor 0 must never become `?after=0` — keeps the polls held and arms `retryDue`, so the next tick re-tails where it would have polled.
   The retry leaves `loading` alone, so the error text stays up until one lands. Every request goes through `pollFetch` (`client/src/lib/pollSeq.ts`), so a hung one
-  fails at 30s instead of holding its slot. Scroll: an append
+  fails at 30s instead of holding its slot. The drawer's polls (chat, detail, spend, PR, pending replies) pause while the tab is hidden and poll at once on
+  return (`client/src/lib/visiblePoll.ts`). The array is capped at `CHAT_KEEP_MAX` = 500 messages (five server pages) while the reader follows the tail: an
+  append that would pass it re-tails instead (`trimDue`), so the newest page replaces the array and "load older" walks back from its `headOffset` — a message
+  carries no byte offset, so the oldest cannot be dropped in place. A reader scrolled up is never re-tailed under; the array may grow past the cap while they
+  read. Scroll: an append
   auto-scrolls only when the reader was already within 40px of the bottom; a prepend
   restores position by the height the new page added (`scrollHeight` captured at click
-  time, prepend detected by a changed first-message uuid). Only the reader moving the position stops the following: a scroll event away from the tail turns
+  time, prepend detected by a changed first-message uuid while a "load older" is pending — `prependPending`, set on the click and cleared once the page
+  lands or is dropped). A first message that changes with none pending is a re-tail (a reset transcript, or the cap), which replaced the list: it lands at
+  the tail and re-arms following. Only the reader moving the position stops the following: a scroll event away from the tail turns
   it off only when `scrollTop` moved off the last position the drawer wrote or saw, so the event of the drawer's own tail write, landing after the phone band above the
   transcript grew as its spend and PR cards answered, no longer reads the shrunk box as "scrolled away" and skips the resize re-pin (#695). Those rules,
   and the filter-change jump to the tail, are `scrollAnchor`, `followsAfterScroll` and `atTail` in

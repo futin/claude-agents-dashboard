@@ -51,6 +51,39 @@ export async function run(): Promise<number> {
     await r.unmount();
   }));
 
+  tally(await test('useSessions: a hidden tab polls nothing and polls at once on return; whileHidden keeps the interval running hidden', async () => {
+    let visibility: 'visible' | 'hidden' = 'visible';
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibility });
+    const flip = (v: 'visible' | 'hidden') => act(async () => {
+      visibility = v;
+      document.dispatchEvent(new dom.window.Event('visibilitychange') as unknown as Event);
+    });
+    try {
+      dom.onFetch(() => ({ sessions: [] }));
+      const r = await renderHook(() => useSessions({}), undefined);
+      await flip('hidden');
+      assert.strictEqual(dom.intervals(), 0, 'hidden drops the timer');
+      let before = dom.calls.length;
+      await dom.tick();
+      assert.strictEqual(dom.calls.length, before, 'a hidden tab does not poll');
+      await flip('visible');
+      assert.strictEqual(dom.calls.length, before + 1, 'going visible polls at once');
+      assert.strictEqual(dom.intervals(), 1);
+      await r.unmount();
+
+      const w = await renderHook(() => useSessions({ whileHidden: true }), undefined);
+      await flip('hidden');
+      assert.strictEqual(dom.intervals(), 1, 'whileHidden keeps the timer');
+      before = dom.calls.length;
+      await dom.tick();
+      assert.strictEqual(dom.calls.length, before + 1, 'whileHidden polls while hidden');
+      await w.unmount();
+      assert.strictEqual(dom.intervals(), 0);
+    } finally {
+      visibility = 'visible';
+    }
+  }));
+
   tally(await test('useSessionDetail: no id fetches nothing; an id polls its encoded URL; a bad body after a good one keeps the good one', async () => {
     const before = dom.calls.length;
     const none = await renderHook(() => useSessionDetail(null), undefined);

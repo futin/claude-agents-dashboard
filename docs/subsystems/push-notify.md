@@ -90,7 +90,8 @@ is the channel that has none of them:
    to the shell, which would poll every 3s on every section and turn a contained feature into a
    shell-wide change.
 3. **Hidden tabs are throttled.** A background tab's timers can stretch to ~1/minute, so a
-   banner can be up to a minute late.
+   banner can be up to a minute late. The Sessions poll is not paused while hidden when this switch is on (`useSessions`' `whileHidden`), so that
+   throttling is the whole story.
 4. **iOS gets nothing**, on purpose. `Notification` does not exist in a WebKit tab, so the whole
    Settings group is absent there rather than present and dead — a switch that reads On while
    nothing can fire was the original bug. ntfy is that platform's channel.

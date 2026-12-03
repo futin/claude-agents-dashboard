@@ -60,7 +60,8 @@ export function SessionsView({ onLink }: {
   const [view, setView] = usePersistedState<View>('dashboard.view', DEFAULT_VIEW);
   // The project facet is filtered by the server, before its row limit, so a project with no session among the newest N still fills the list;
   // `applyView` re-applies it harmlessly, and covers the one poll still in flight from before the pick.
-  const { data, connected, scanFailed } = useSessions({ projects: view.projects });
+  // Browser notifications ride this poll and exist for a tab nobody is looking at, so it keeps running hidden while they are on (docs/subsystems/push-notify.md).
+  const { data, connected, scanFailed } = useSessions({ projects: view.projects, whileHidden: settings.notifyBrowser });
   const working = data?.sessions.some(s => s.status === 'working') ?? false;
   useEffect(() => { onLink?.({ connected, working, scanFailed }); }, [connected, working, scanFailed, onLink]);
   // The shape gets its own key rather than riding in `view`: it is not a

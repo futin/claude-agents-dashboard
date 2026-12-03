@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 
 import { createPollSeq, pollFetch } from '../lib/pollSeq';
 import { acceptSpend } from '../lib/sessionSpend';
+import { documentVisibility, startVisiblePoll } from '../lib/visiblePoll';
 import { useSettings } from './useSettings';
 import type { SessionSpend } from '../../../shared/types';
 
@@ -33,11 +34,10 @@ export function useSessionSpend(id: string): SessionSpend | null {
       }
     }
 
-    poll();
-    const timer = setInterval(poll, refreshMs);
+    const stop = startVisiblePoll({ ...documentVisibility(), poll: () => void poll(), intervalMs: refreshMs });
     return () => {
       alive = false;
-      clearInterval(timer);
+      stop();
     };
   }, [id, refreshMs]);
 

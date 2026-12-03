@@ -2,6 +2,7 @@
  * Every timed client poll follows the `pollSeq` rule (`client/src/lib/pollSeq.ts`): its request goes through `pollFetch`, so it carries the 30s bound the
  * skip relies on. A hook that runs a `setInterval` and also calls a bare `fetch(` fails here by name, unless the allowlist below says why its fetch is no poll.
  * And since #679 no hook calls a bare `fetch(` at all: a one-shot GET goes through `boundedFetch`, so a stalled server cannot leave a page loading for good.
+ * The Sessions-side polls schedule through `startVisiblePoll` (`client/src/lib/visiblePoll.ts`), never a bare `setInterval(`, so a hidden tab stops them.
  */
 import assert from 'node:assert';
 import fs from 'node:fs';
@@ -24,6 +25,15 @@ const ALLOWED: Record<string, string> = {};
 export function bareFetchInTimedHook(src: string): boolean {
   const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
   return /\bsetInterval\s*\(/.test(code) && /(?<![\w$])fetch\s*\(/.test(code);
+}
+
+/** The Sessions-side poll hooks: each must pause while the tab is hidden. */
+const VISIBLE_POLL_HOOKS = ['useSessions.ts', 'useSessionChat.ts', 'useSessionDetail.ts', 'useSessionSpend.ts', 'usePullRequest.ts', 'usePendingReply.ts'];
+
+/** True when the source schedules through `startVisiblePoll(` and runs no bare `setInterval(`. Comments are stripped first. */
+export function pollsWhileVisible(src: string): boolean {
+  const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
+  return /\bstartVisiblePoll\s*\(/.test(code) && !/\bsetInterval\s*\(/.test(code);
 }
 
 /** Hooks allowed a bare `fetch(` outside any timer, each with the reason. A new entry needs one as concrete. */
@@ -77,6 +87,20 @@ export function run(): number {
     assert.match(src, /(?<![\w$])boundedFetch\s*\(/, 'useConfigs.ts no longer calls boundedFetch — pick another untimed fetching hook for this case');
     assert.doesNotMatch(src, /\bsetInterval\s*\(/);
     assert.strictEqual(bareFetchInTimedHook(src), false);
+  }));
+
+  r(test('the visible-poll scanner flags a bare setInterval and passes startVisiblePoll, with a commented setInterval ignored', () => {
+    assert.strictEqual(pollsWhileVisible(`poll();\nconst timer = setInterval(poll, 3000);`), false);
+    assert.strictEqual(pollsWhileVisible(`const stop = startVisiblePoll({ ...documentVisibility(), poll, intervalMs: 3000 });\nsetInterval(poll, 3000);`), false);
+    assert.strictEqual(pollsWhileVisible(`const stop = startVisiblePoll({ ...documentVisibility(), poll, intervalMs: 3000 });`), true);
+    assert.strictEqual(pollsWhileVisible(`// was setInterval(poll, 3000)\nconst stop = startVisiblePoll({ poll });`), true);
+  }));
+
+  r(test('every Sessions-side poll hook schedules through startVisiblePoll and calls no setInterval', () => {
+    const bad = VISIBLE_POLL_HOOKS.filter(n => !pollsWhileVisible(fs.readFileSync(path.join(HOOKS, n), 'utf8')));
+    assert.deepStrictEqual(bad, [],
+      `${bad.join(', ')}: a Sessions-side poll must pause while the tab is hidden — schedule it with startVisiblePoll (client/src/lib/visiblePoll.ts), ` +
+      'not a bare setInterval');
   }));
 
   r(test('the bare-fetch scanner flags fetch and window.fetch, and passes boundedFetch, pollFetch, postWrite and a commented fetch', () => {

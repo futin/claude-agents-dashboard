@@ -141,7 +141,9 @@ export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAv
   /** Same poll (`HealthResponse.suggestionSource`) — which text source feeds Tab; absent on an older server ⇒ echo. */
   suggestionSource?: SuggestionSource;
 }) {
-  const { messages, hasMore, loading, loadingOlder, error, loadOlder } = useSessionChat(session.id);
+  const atBottom = useRef(true);
+  // The cap re-tails only a reader following the tail (`trimDue`, lib/chatPaging.ts).
+  const { messages, hasMore, loading, loadingOlder, error, loadOlder } = useSessionChat(session.id, { followingTail: () => atBottom.current });
   const spend = useSessionSpend(session.id);
   const spendView = spend && spendCard(spend);
   const question = usePendingQuestion(session.id);
@@ -180,11 +182,12 @@ export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAv
 
   const bodyRef = useRef<HTMLDivElement>(null);
   const pinnedRef = useRef<HTMLDivElement>(null);
-  const atBottom = useRef(true);
   /** The last scroll position the drawer wrote or saw — a scroll event that moved off it, away from the tail, is the reader's. */
   const lastTop = useRef(0);
   /** scrollHeight captured just before an older page is requested. */
   const preHeight = useRef(0);
+  /** A "load older" is out: only then does a new first message read as a prepend — otherwise a re-tail replaced the list (`scrollAnchor`). */
+  const prependPending = useRef(false);
   /** First message's uuid last render — a change means a prepend landed. */
   const firstId = useRef<string | null>(null);
   /** Filter at last render — a change re-anchors instead of looking like a prepend. */
@@ -222,10 +225,11 @@ export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAv
     const first = shown.length ? shown[0].uuid : null;
     const anchor = scrollAnchor({
       modeChanged: prevMode.current !== mode, prevFirst: firstId.current, first,
-      atBottom: atBottom.current, scrollHeight: el.scrollHeight, preHeight: preHeight.current
+      atBottom: atBottom.current, scrollHeight: el.scrollHeight, preHeight: preHeight.current, prependPending: prependPending.current
     });
     prevMode.current = mode;
     firstId.current = first;
+    if (anchor.kind === 'shift') prependPending.current = false;
     if (anchor.kind === 'tail') {
       if (anchor.rearm) atBottom.current = true;
       el.scrollTop = el.scrollHeight;
@@ -233,6 +237,10 @@ export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAv
     // Read back: the browser clamps the write.
     lastTop.current = el.scrollTop;
   }, [shown, mode]);
+
+  // A prepend the filter hides never changes the first shown message, so no render consumes the flag; once the page has landed (`loadingOlder` off in
+  // the same commit), it is cleared here, after the layout effect above had its chance to read it.
+  useEffect(() => { if (!loadingOlder) prependPending.current = false; }, [messages, loadingOlder]);
 
   // The pinned layer covers the transcript's bottom edge, so the transcript
   // pads by exactly its height — a panel appearing, a textarea growing a line
@@ -274,7 +282,9 @@ export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAv
   function onOlder() {
     const el = bodyRef.current;
     preHeight.current = el ? el.scrollHeight : 0;
-    void loadOlder();
+    prependPending.current = true;
+    // A page dropped, stale or empty never renders, so the flag must not wait for one: the next re-tail would read as a prepend.
+    void loadOlder().then(prepended => { if (!prepended) prependPending.current = false; });
   }
 
   return (

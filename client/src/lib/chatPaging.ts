@@ -7,7 +7,18 @@
  * - **An epoch per (re)tail.** Every request carries the epoch it was issued in; once `retail()` bumps it, an answer from before is dropped without touching
  *   the new tail's offsets or in-flight slots.
  * - **A failed tail retries.** Polls are held until a tail lands, so a tail that fails arms a retry for the next tick instead; only a re-tail could free them.
+ * - **The array is capped by re-tailing.** A message carries no byte offset, so the oldest cannot be dropped in place without breaking "load older". Once an
+ *   append would leave more than `CHAT_KEEP_MAX` messages and the reader follows the tail (`trimDue`), the hook re-tails instead: the newest page replaces
+ *   the array and resets the head offset, so "load older" walks back from there. A reader scrolled up is never re-tailed under.
  */
+
+/** Most messages the drawer holds while following the tail: five server pages (`CHAT_PAGE_MESSAGES = 100`, `server/lib/chat.ts`). */
+export const CHAT_KEEP_MAX = 500;
+
+/** Whether an array of `count` messages is re-tailed: over the cap, and only while the reader follows the tail. */
+export function trimDue(count: number, followingTail: boolean): boolean {
+  return count > CHAT_KEEP_MAX && followingTail;
+}
 
 /** The fields of a `SessionChat` page the bookkeeping reads. */
 export interface ChatPageOffsets {

@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { useSettings } from './useSettings';
 import { createPollSeq, pollFetch } from '../lib/pollSeq';
 import { acceptSessions } from '../lib/sessionsPoll';
 import { scanQuery } from '../lib/settings';
+import { documentVisibility, startVisiblePoll } from '../lib/visiblePoll';
 import type { SessionsResponse } from '../../../shared/types';
 
 export interface SessionsState {
@@ -21,18 +22,23 @@ export interface SessionsState {
  * Poll `/api/sessions` on the interval the Settings page sets (3s by default).
  * Returns the latest snapshot + link health.
  *
+ * Ticks stop while the tab is hidden and one runs at once on return (`lib/visiblePoll.ts`), unless `whileHidden` keeps the plain interval — SessionsView
+ * sets it while browser notifications are on, since they ride this poll (`docs/subsystems/push-notify.md`).
+ *
  * The row count, time windows and project filter ride along as query params rather than server
  * config, so they're per-device and take effect on the very next tick — see
  * `server/api.ts` `scanOverrides`.
  */
-export function useSessions(opts: { enabled?: boolean; limit?: number; projects?: readonly string[] } = {}): SessionsState {
+export function useSessions(
+  opts: { enabled?: boolean; limit?: number; projects?: readonly string[]; whileHidden?: boolean } = {}
+): SessionsState {
   const [state, setState] = useState<SessionsState>({ data: null, connected: true, scanFailed: false });
-  const timer = useRef<ReturnType<typeof setInterval>>();
   const { settings } = useSettings();
   const query = scanQuery(settings, opts.limit, opts.projects);
   const { refreshMs } = settings;
   // Off = no fetch and no timer, and the last payload is dropped so a later start cannot show a stale one. SessionsView never passes it.
   const enabled = opts.enabled ?? true;
+  const whileHidden = opts.whileHidden ?? false;
 
   useEffect(() => {
     if (!enabled) {
@@ -56,15 +62,14 @@ export function useSessions(opts: { enabled?: boolean; limit?: number; projects?
       }
     }
 
-    poll();
-    timer.current = setInterval(poll, refreshMs);
+    const stop = startVisiblePoll({ ...documentVisibility(), poll: () => void poll(), intervalMs: refreshMs, whileHidden });
     return () => {
       alive = false;
-      if (timer.current) clearInterval(timer.current);
+      stop();
     };
-    // Changing either restarts the loop, so a new interval or row count shows up
+    // Changing any restarts the loop, so a new interval, row count or hidden-tab rule shows up
     // immediately instead of on the next natural tick.
-  }, [query, refreshMs, enabled]);
+  }, [query, refreshMs, enabled, whileHidden]);
 
   return state;
 }
