@@ -14,6 +14,7 @@ import path from 'node:path';
 import type { AgentJob } from '../../shared/types.js';
 import { subagentDirOf } from './subagent-usage.js';
 import { describeTool, readTail } from './transcript.js';
+import { contentText } from './transcript-text.js';
 
 export interface SubagentFacts {
   /** From meta `requestShape`; null when it says neither `background` nor `foreground`, so the caller keeps the reducer's value. */
@@ -55,22 +56,6 @@ function readMeta(metaPath: string): { background: boolean | null; model: string
   return { background, model };
 }
 
-/** Plain text of a message's content: a string, or its text blocks and tool_result texts joined. */
-function messageText(content: unknown): string {
-  if (typeof content === 'string') return content;
-  if (!Array.isArray(content)) return '';
-  let out = '';
-  for (const b of content) {
-    if (!b || typeof b !== 'object') continue;
-    if (b.type === 'text' && typeof b.text === 'string') out += b.text;
-    else if (b.type === 'tool_result') {
-      if (typeof b.content === 'string') out += b.content;
-      else if (Array.isArray(b.content)) for (const x of b.content) if (x && typeof x.text === 'string') out += x.text;
-    }
-  }
-  return out;
-}
-
 function isAssistant(rec: any): boolean {
   return rec.type === 'assistant' || (!rec.type && rec.message?.role === 'assistant');
 }
@@ -92,13 +77,13 @@ function formatTool(block: any): string {
  * mentions "rate limit" is not one, and an API error of another kind (`server_error`, `authentication_failed`) has no class here.
  */
 function classify(rec: any): SubagentFacts['blockedReason'] {
-  const text = messageText(rec.message?.content);
+  const text = contentText(rec.message?.content);
   if (rec.isApiErrorMessage === true) {
     return rec.error === 'rate_limit' || /429|rate limit|usage limit/i.test(text) ? 'rate-limit' : null;
   }
   if (!isUser(rec)) return null;
   const content = rec.message?.content;
-  if (Array.isArray(content) && content.some((b: any) => b && b.type === 'tool_result' && messageText([b]).includes('The tool use was rejected'))) {
+  if (Array.isArray(content) && content.some((b: any) => b && b.type === 'tool_result' && contentText([b]).includes('The tool use was rejected'))) {
     return 'rejected';
   }
   if (text.trimStart().startsWith('[Request interrupted')) return 'interrupted';
