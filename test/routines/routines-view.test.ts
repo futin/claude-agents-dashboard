@@ -6,7 +6,7 @@ import assert from 'node:assert';
 import fs from 'node:fs';
 
 import {
-  busyAdd, busyRemove, canRunAgain, chipClass, costDelta, createPollSeq, focusRunNote, foreachLine, formatStat, groupRunsByDay, isFanOut, jobTemplate, jobsSubtitle, launchdLabel, medianMs, nameProblem,
+  busyAdd, busyRemove, canRunAgain, chipClass, costDelta, createPollSeq, focusRunNote, foldRuns, foreachLine, formatStat, groupRunsByDay, isFanOut, jobErrorText, jobErrorsText, jobTemplate, jobsSubtitle, launchdLabel, medianMs, nameProblem,
   readForeach, dayBars, failedCount, fanChip, nextFire, shellJobMs, nextText, reconcileChip, reconcilePreview, rowText, runClock, dotTone, topFailure, jobPins, pinOutcome, stepErrLine, runErrLine, runKicker, runPill, runRowErr, runRowNote, runsQueryString, setRepos,
   pausedLook, permissionNote, routinePermission, splitNext, splitSteps, stepErrText, stepNote, stepOutLine, stepName, stepPill, stepTook, successRate, topTokenShare, withLate, writeFailureText
 } from '../../client/src/lib/routines.js';
@@ -893,6 +893,58 @@ export function run(): number {
 
   if (test('failedCount: failed plus lost', () => {
     assert.strictEqual(failedCount(stats({ failed: 2, lost: 1 })), 3);
+  })) p++; else f++;
+
+  if (test('jobErrorText: `line N: ` for a line-level error, the bare message for line 0 or below', () => {
+    assert.strictEqual(jobErrorText({ line: 0, message: 'no frontmatter' }), 'no frontmatter');
+    assert.strictEqual(jobErrorText({ line: 3, message: 'bad cron' }), 'line 3: bad cron');
+    assert.strictEqual(jobErrorText({ line: 1, message: 'x' }), 'line 1: x', 'line 1 is a real line');
+    assert.strictEqual(jobErrorText({ line: -1, message: 'x' }), 'x');
+  })) p++; else f++;
+
+  if (test('jobErrorsText: each error through jobErrorText, joined with ` · `; none is empty', () => {
+    assert.strictEqual(jobErrorsText([]), '');
+    assert.strictEqual(jobErrorsText([{ line: 2, message: 'a' }, { line: 0, message: 'b' }]), 'line 2: a · b');
+  })) p++; else f++;
+
+  if (test('routines components: no inline JobError line rule; the ledger cell no longer drops the line', () => {
+    const dir = new URL('../../client/src/components/routines/', import.meta.url);
+    const files = fs.readdirSync(dir).filter(n => n.endsWith('.tsx'));
+    for (const n of ['JobFold.tsx', 'JobRows.tsx', 'JobDrawer.tsx', 'JobLedger.tsx']) assert.ok(files.includes(n), `${n} is read`);
+    const copies = files.filter(n => fs.readFileSync(new URL(n, dir), 'utf8').includes('e.line > 0'));
+    assert.deepStrictEqual(copies, []);
+    const ledger = fs.readFileSync(new URL('JobLedger.tsx', dir), 'utf8');
+    assert.ok(!ledger.includes('errors[0]?.message'), 'the ledger cell goes through jobErrorText');
+  })) p++; else f++;
+
+  if (test('foldRuns: live run first, fetched order kept, deduped by id, cut to the cap', () => {
+    const [a, b, c, d] = ['a', 'b', 'c', 'd'].map(id => mkRun({ id }));
+    const r = mkRun({ id: 'live', state: 'running' });
+    const r2 = mkRun({ id: 'live', state: 'ok' });
+    const ids = (runs: RoutineRun[]): string[] => runs.map(x => x.id);
+    assert.deepStrictEqual(ids(foldRuns(null, [a, b, c, d], 3)), ['a', 'b', 'c']);
+    assert.deepStrictEqual(foldRuns(null, undefined, 3), []);
+    assert.deepStrictEqual(ids(foldRuns(r, undefined, 3)), ['live']);
+    assert.deepStrictEqual(ids(foldRuns(r, [a, b, c], 3)), ['live', 'a', 'b'], 'the live run pushes the oldest out');
+    const head = foldRuns(r, [r2, a, b], 3);
+    assert.deepStrictEqual(ids(head), ['live', 'a', 'b']);
+    assert.strictEqual(head[0], r, 'the live object is kept, not the fetched copy');
+    assert.deepStrictEqual(ids(foldRuns(r, [a, r2, b, c], 3)), ['live', 'a', 'b'], 'dedupe works mid-list');
+    assert.deepStrictEqual(ids(foldRuns(null, [a, b], 3)), ['a', 'b']);
+  })) p++; else f++;
+
+  if (test('foldRuns: never mutates the fetched list', () => {
+    const fetched = ['a', 'live', 'b'].map(id => mkRun({ id }));
+    const before = [...fetched];
+    foldRuns(mkRun({ id: 'live' }), fetched, 2);
+    assert.strictEqual(fetched.length, 3);
+    fetched.forEach((x, i) => assert.strictEqual(x, before[i]));
+  })) p++; else f++;
+
+  if (test('JobFold.tsx: builds its run list through foldRuns', () => {
+    const fold = fs.readFileSync(new URL('../../client/src/components/routines/JobFold.tsx', import.meta.url), 'utf8');
+    assert.ok(fold.includes('foldRuns('));
+    assert.ok(!fold.includes('.filter(r => r.id !== row.running?.id)'));
   })) p++; else f++;
 
   console.log(`\n  ${p} passed, ${f} failed`);

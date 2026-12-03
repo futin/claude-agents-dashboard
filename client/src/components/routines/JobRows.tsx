@@ -3,11 +3,11 @@ import { useId, useState } from 'react';
 import { PERMISSION_MODES, type JobError } from '../../../../shared/routine-file';
 import { useDraft } from '../../hooks/useDraft';
 import {
-  FIELDS, UNREADABLE, formKind, frontmatterReadable, reposFlip, reposPickList, reposSwitch, routeErrors, scheduleEdit, schedulePick, timeoutUnitView, timeoutWithUnit, visibleFields,
+  FIELDS, UNREADABLE, defaultTimeoutText, formKind, frontmatterReadable, reposFlip, reposPickList, reposSwitch, routeErrors, scheduleEdit, schedulePick, timeoutUnitView, timeoutWithUnit, visibleFields,
   type FieldDef, type FieldId, type FormKind, type Limits, type ModelEffort, type Permission, type Repos, type Schedule, type ScheduleStep,
   type Summary, type TimeoutUnit, type Tools
 } from '../../lib/routineForm';
-import { jobPins } from '../../lib/routines';
+import { jobErrorsText, jobPins } from '../../lib/routines';
 import { EFFORTS, MODELS } from '../../lib/spawnOptions';
 import Chevron from '../Chevron';
 import type { RoutineCtl } from './ctl';
@@ -157,7 +157,7 @@ function LimitsControl({ v, kind, disabled, put }: { v: Limits; kind: FormKind; 
           </div>
         </div>
       </div>
-      <div className="rtn-f-hint">Blank timeout = the 1h default.</div>
+      <div className="rtn-f-hint">Blank timeout = the {defaultTimeoutText()} default.</div>
       {kind === 'claude' && (
         <>
           <div className="rtn-field rtn-f-last rtn-f-gate">
@@ -295,7 +295,7 @@ export default function JobRows({ text, onText, errors, readOnly, ctl, onFile, h
         </div>
       )}
       {rest.length > 0 && (
-        <span className="rtn-vmsg err">{rest.map(e => (e.line > 0 ? `line ${e.line}: ${e.message}` : e.message)).join(' · ')}</span>
+        <span className="rtn-vmsg err">{jobErrorsText(rest)}</span>
       )}
     </>
   );

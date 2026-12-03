@@ -369,7 +369,9 @@ drawer shows) and `routineLock` (the read-only and missing-token lock, with its 
 - **Jobs:** the stats band (`StatsBand`) and the ledger (`JobLedger`, one row per file, with `JobFold` for the unfolded stats and last three runs and
   `JobMenu` for Edit, Run now on one repo, Pause or Resume, Reveal in Finder, Copy launchd label and Delete).
   The band's figures and the ledger's fan-out chip are pure functions in `client/src/lib/routines.ts`: `dayBars` (the Runs tile's day bars), `failedCount`
-  (a lost run counts as failed), `shellJobMs` (the Wall time tile's shell share) and `fanChip` (`× n pinned`, `× n` or the single cwd's basename).
+  (a lost run counts as failed), `shellJobMs` (the Wall time tile's shell share) and `fanChip` (`× n pinned`, `× n` or the single cwd's basename),
+  `jobErrorText` / `jobErrorsText` (a JobError's display: `line N: ` prefix unless line 0, shared by the fold, the drawer, the form rows and the ledger's
+  schedule cell) and `foldRuns` (the fold's last-three run list, live run first, deduped by id).
 - **Reconcile** (owner only, Jobs page) applies nothing on its first click: it POSTs `/api/routines/reconcile` without `apply` and shows the dry plan
   under the toolbar (`.rtn-plan`, built by `reconcilePreview`: each change's action, name and why, or `Nothing to do`). **Apply** POSTs `{apply: true}`,
   which re-plans on the server, and closes the plan; **Cancel** closes it. Apply is disabled when only `pending` changes are planned.

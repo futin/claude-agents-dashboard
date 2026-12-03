@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import type { RoutineJobRow } from '../../../../shared/types';
 import { describeCron, isManualCron, parseCron } from '../../../../shared/cron';
-import { chipClass, dotTone, fanChip, jobPins, pausedLook, rowText, splitNext, withLate } from '../../lib/routines';
+import { chipClass, dotTone, fanChip, jobErrorText, jobPins, pausedLook, rowText, splitNext, withLate } from '../../lib/routines';
 import Chevron from '../Chevron';
 import type { RoutineCtl } from './ctl';
 import JobFold from './JobFold';
@@ -77,7 +77,7 @@ function Row({ row, ctl, folded, onFold, menu, setMenu }: {
   }, [menu]);
 
   const cron = job ? parseCron(job.cron) : null;
-  const when = cron?.ok ? describeCron(cron.cron) : job?.cron ?? row.errors[0]?.message ?? 'invalid file';
+  const when = cron?.ok ? describeCron(cron.cron) : job?.cron ?? (row.errors[0] ? jobErrorText(row.errors[0]) : 'invalid file');
   const fan = job ? fanChip(job.foreach, job.cwd, ctl.pins) : null;
 
   const runBtn = runnable && (row.running

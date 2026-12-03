@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import type { RoutineJobRow, RoutineRun, RoutineStep } from '../../../../shared/types';
 import { useRoutineRuns } from '../../hooks/useRoutineRuns';
 import {
-  canRunAgain, chipClass, formatStat, medianMs, runErrLine, runKicker, splitSteps, stepNote, stepName, stepPill, stepTook, successRate
+  canRunAgain, chipClass, foldRuns, formatStat, jobErrorsText, medianMs, runErrLine, runKicker, splitSteps, stepNote, stepName, stepPill, stepTook, successRate
 } from '../../lib/routines';
 import type { RoutineCtl } from './ctl';
 import SessionLink from './SessionLink';
@@ -18,7 +18,7 @@ const OK_LINES = 4;
 export default function JobFold({ row, ctl, runBtn }: { row: RoutineJobRow; ctl: RoutineCtl; runBtn: ReactNode }) {
   const { data, error } = useRoutineRuns({ days: ctl.days, job: row.name, outcome: '', runner: '' });
   const s = data?.stats;
-  const runs = [...(row.running ? [row.running] : []), ...(data?.runs ?? []).filter(r => r.id !== row.running?.id)].slice(0, RUNS_SHOWN);
+  const runs = foldRuns(row.running, data?.runs, RUNS_SHOWN);
   const path = `${ctl.dir.replace(/\/+$/, '')}/${row.name}.md`;
 
   return (
@@ -36,7 +36,7 @@ export default function JobFold({ row, ctl, runBtn }: { row: RoutineJobRow; ctl:
         <div className="rtn-fstats rtn-muted">{error ? 'Couldn’t load this job’s runs.' : 'Loading runs…'}</div>
       )}
       {row.errors.length > 0 && (
-        <div className="rtn-vmsg err">{row.errors.map(e => (e.line > 0 ? `line ${e.line}: ${e.message}` : e.message)).join(' · ')}</div>
+        <div className="rtn-vmsg err">{jobErrorsText(row.errors)}</div>
       )}
       {data && runs.length === 0 && <div className="rtn-muted">No runs in the last {ctl.days}d.</div>}
       {runs.map((run, i) => <FoldRun key={run.id} run={run} row={row} ctl={ctl} first={i === 0} />)}
