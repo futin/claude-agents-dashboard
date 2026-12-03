@@ -947,7 +947,7 @@ export const TAIL_BYTES = 262_144;</pre>
     same distinction <code>observedWeeks</code> makes for decay.</p>
     <p>The trade-off is that the log's timestamps are irregular, so anything charting it has
     to handle uneven spacing rather than assuming a fixed cadence.</p>
-<pre>// usage-history.ts:483-493
+<pre>// usage-history.ts:460-470
 export function shouldWrite(
   prev: UsageSample | null,
   next: UsageSample,
@@ -963,22 +963,24 @@ export function shouldWrite(
 
   <div class="card card-concept">
     <h2>Where the files live, and why not <code>cwd</code></h2>
-    <p>Both paths are resolved through <code>repoRoot</code>, which walks up from this
-    module's own directory looking for a <code>package.json</code>. It deliberately does not
-    use <code>process.cwd()</code>, even though <code>settings.ts</code> next door does.</p>
-    <p>The asymmetry is about the cost of being wrong. A settings file that resets when you
-    start the server from a different directory is an annoyance you notice immediately. A
+    <p>Both paths are resolved through <code>dashboardStateDir()</code> (<code>server/lib/paths.ts</code>):
+    <code>DASHBOARD_STATE_DIR</code> when it is set, else <code>repoRoot</code>, which walks up
+    from that module's own directory looking for a <code>package.json</code>. It deliberately
+    does not use <code>process.cwd()</code> — and since #643 neither does any other dashboard
+    state file, <code>settings.ts</code>'s included.</p>
+    <p>The reason is the cost of being wrong. A settings file that resets when you start the
+    server from a different directory is an annoyance you notice immediately. A
     <em>history</em> file that does the same thing is weeks of learning silently replaced by
     an empty one, with no error and nothing in the UI to say so — you would only find out
-    when the forecast quietly went back to flat-rate. So the two files use different
-    strategies on purpose.</p>
+    when the forecast quietly went back to flat-rate. The price is that <code>process.chdir</code>
+    no longer isolates a test: tests point <code>DASHBOARD_STATE_DIR</code> at a tmpdir instead.</p>
     <p>Note the failure mode of the walk itself: it stops when <code>path.dirname</code>
     stops changing, and falls back to <code>process.cwd()</code> at the filesystem root
     rather than throwing. An unreadable directory is caught and the walk continues. This is
     the same rule the repo's guide tooling follows — walk up for a marker, never a fixed
     <code>../..</code> hop count, because a fixed count silently repoints the moment a file
     moves.</p>
-<pre>// usage-history.ts:428-440
+<pre>// server/lib/paths.ts:75-87
 export function repoRoot(startDir: string = import.meta.dirname): string {
   let dir = startDir;
   for (;;) {
@@ -1054,7 +1056,7 @@ export function repoRoot(startDir: string = import.meta.dirname): string {
     the usage refresh, so with no browser open nothing would be sampled and the recorded
     history would describe when the dashboard was <em>watched</em> rather than when work
     happened.</p>
-<pre>// usage-history.ts:876-885
+<pre>// usage-history.ts:853-862
     stopUsageRecording();
     timer = setInterval(() =&gt; {
       // Re-read on every tick: flipping the toggle in Settings takes effect

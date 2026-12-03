@@ -227,11 +227,14 @@
     effect's teardown. The tab is lazily loaded and can be unmounted mid-flight, and setting
     state after that is the classic React warning. Note too that the <code>catch</code>
     keeps the <em>previous</em> profile rather than clearing it — a failed refetch should not
-    blank a grid the user is reading.</p>
-<pre>// useUsageProfile.ts:28-42
+    blank a grid the user is reading. The request goes through <code>boundedFetch</code>
+    rather than a bare <code>fetch</code>, so a server that accepts the socket and then goes
+    quiet ends in that same error state after 30 seconds instead of leaving the panel
+    loading for good.</p>
+<pre>// useUsageProfile.ts:29-43
   useEffect(() =&gt; {
     let alive = true;
-    fetch('/api/usage/profile')
+    boundedFetch('/api/usage/profile')
       .then(res =&gt; res.json() as Promise&lt;UsageProfileResponse&gt;)
       .then(profile =&gt; {
         // A short cell array would render a torn grid, and an `error: true` body is the route's fail-open catch: both read as an error rather than
