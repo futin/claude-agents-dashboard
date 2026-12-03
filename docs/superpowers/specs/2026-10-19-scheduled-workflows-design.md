@@ -6,6 +6,9 @@ drawn and dropped). Brainstormed 2026-10-19; every "theirs" decision below was a
 document wins: screen 6 is the existing `ChatDrawer` unchanged — its `schedule · git-sync-all` chip, `Open in Sessions` and `Run lookout again` are
 not built (the drawer has no such controls and does not know the job; `run again` lives in the fold), and the mechanics board's `~/.claude/schedule-runs/mac.jsonl` is `~/.claude/schedules/runs/mac.jsonl` below.
 
+Renamed: the section was renamed Schedules → Routines on 2026-10-23. The paths in this spec are the pre-rename names; the mapping to today's names lives in
+[routines](../../subsystems/routines.md#renamed-from-schedules-2026-10-23).
+
 ## Intent
 
 The same chores come round on both of this user's machines and get done by hand or forgotten: pull every pinned repo before work, run `/git-sync` across the

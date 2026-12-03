@@ -134,7 +134,8 @@ Around that table sits a precedence ladder; the first arm that matches wins:
 
 1. A held remote question (`pendingIds`), a held plan (`planIds`) or a held reply window (`messageIds`, the Stop hook) → `question`. These sit above the
    dead gate: a hook holding a socket open right now is stronger proof of life than the per-cwd `lsof` view.
-2. Dead process (no live cwd matches, see below) → `idle`.
+2. Dead process → `idle`: no live cwd matches (see below), **or** this server's own Stop left a stop mark for the session (`stoppedSessions()`) and no
+   transcript record is newer than that mark.
 3. A permission dialog open in the terminal (`permissionWaits`, from the Notification hook), believed only until a newer transcript message → `question`.
 4. `waitingOnQuestion` in the transcript → `question`.
 5. Recent and unfinished → `working`.
@@ -174,7 +175,9 @@ through `scan-snapshot.ts`'s `sharedProcProbe`: a call joins a probe still runni
   behind a `claude` symlink, so every session under it read dead. `ps` reports the launcher path, which ends in `claude` for both install flavours.
 - **Granularity is per-cwd** (claude doesn't hold the `.jsonl` open and exposes no
   session id in argv/env), so two sessions in the same directory can't be told
-  apart — a dead one there still reads live.
+  apart — a dead one there still reads live. One exception: a session this dashboard stopped reads dead even in a shared cwd, because the spawn store
+  keeps a RAM-only stop mark per id (`stoppedSessions()`, [spawn](../subsystems/spawn.md#stop-marks-a-stopped-row-reads-dead-even-in-a-shared-cwd)) until a
+  newer record (a resume) clears it. The mark lives in RAM only, so a server restart forgets it.
 - **Fail-open**: `composeLiveCwds` returns `null`, which skips the gate, when `ps` failed, `ps` matched no pid, `lsof` produced nothing usable, or pids
   matched but `lsof` named no cwd. A non-zero `lsof` exit still counts when it printed stdout (`usableLsofStdout`): lsof exits 1 on processes it may not
   inspect after printing the rest; a timeout or signal kill does not count. Injectable via `ScanOptions.liveCwds` for tests; `skipProcScan` also

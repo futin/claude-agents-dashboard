@@ -12,6 +12,7 @@ simply has no panel, which is the correct offline/public degradation for free.
 Status: **on hold 2026-08-22** — deliberately not approved with the other two; revisit
 after the Guides tab ships. Depends on the Guides tab
 (`2026-08-22-guides-tab-design.md`); independent of the Q&A cards spec.
+Removed: the Guides tab this depends on was deleted on 2026-08-26 (`4bc4cd6`) and never shipped, so this spec has no host.
 
 ## Why `claude -p` and not the Anthropic API
 

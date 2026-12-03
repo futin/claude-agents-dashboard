@@ -87,7 +87,7 @@ the mic, iOS puts up "Allow microphone?", you hesitate, and the panel dies under
 dialog.
 
 ```ts
-// client/src/hooks/useDictation.ts:98-110  (comment elided)
+// client/src/hooks/useDictation.ts:97-109  (comment elided)
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       if (!liveRef.current) {
