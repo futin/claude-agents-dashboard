@@ -142,7 +142,8 @@ export function run(): number {
     assert.equal(r.tr.cwd, home);
   }))) p++; else f++;
 
-  if (test(`launchRailFull: false at ${MAX_LAUNCHING - 1} launching, true at ${MAX_LAUNCHING}, false when the extra entries failed`, () => withHome(({ cfg, children }) => {
+  const railName = `launchRailFull: false at ${MAX_LAUNCHING - 1} launching, true at ${MAX_LAUNCHING}, false when the extra entries failed`;
+  if (test(railName, () => withHome(({ cfg, children }) => {
     for (let i = 0; i < MAX_LAUNCHING - 1; i++) launch(cfg, REF, { prompt: `slot ${i}`, permissionMode: 'auto' });
     assert.equal(launchRailFull(), false);
     launch(cfg, REF, { prompt: 'last slot', permissionMode: 'auto' });

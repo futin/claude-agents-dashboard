@@ -475,6 +475,18 @@ export async function run(): Promise<number> {
     assert.strictEqual(mgmt.isListedProjectPath(file), false, 'a file is not a project dir');
   }));
 
+  tally(await test('isListedProjectPath: a worktree of a bare repo or a --separate-git-dir checkout is dropped', async () => {
+    const base = makeProject();
+    for (const rel of [path.join('proj.git', 'worktrees', 'feat'), path.join('gitdirs', 'proj', 'worktrees', 'feat')]) {
+      const gitdir = path.join(base, rel);
+      fs.mkdirSync(gitdir, { recursive: true });
+      const wt = path.join(base, 'elsewhere', rel.split(path.sep)[0]);
+      fs.mkdirSync(wt, { recursive: true });
+      put(wt, '.git', `gitdir: ${gitdir}\n`);
+      assert.strictEqual(mgmt.isListedProjectPath(wt), false, rel);
+    }
+  }));
+
   tally(await test('isListedProjectPath: anything inside a worktrees or .worktrees dir is dropped, whatever its .git; the dir itself is kept', async () => {
     const base = makeProject();
     const clone = path.join(base, 'ab', 'worktrees', 'v1', 'repo');

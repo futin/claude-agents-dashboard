@@ -28,6 +28,7 @@ import { listTranscripts, projectsRoot } from './scan.js';
 import type { TranscriptRef } from './scan.js';
 import { sharedListing } from './transcript-listing.js';
 import { readTranscript } from './transcript.js';
+import { linkedWorktreeGitdir } from './worktree-repo.js';
 import type { Config } from './config.js';
 import type {
   ConfigItem, FileContent, HookInfo, McpServerInfo, PinRow, PluginInfo, ProjectRef, ScopeConfig, SettingsFileInfo, SkillFile
@@ -949,7 +950,7 @@ export function listPinRows(config: Partial<Config>, dirNames: readonly string[]
  * `.worktrees` (`.claude/worktrees/x`, an A/B harness's `ab/worktrees/v1/repo`), which catches a full clone parked there and a leftover dir whose `.git`
  * file is already gone; a dir that is itself named so is kept. Everything else is kept, failing open: a `.git`
  * dir, no `.git` at all, a submodule's `.git` file (`gitdir: ../.git/modules/sub`), or one that cannot be read or
- * has no `gitdir:` line. Pure `fs`, no `git` subprocess.
+ * has no `gitdir:` line (`linkedWorktreeGitdir`, worktree-repo.ts). Pure `fs`, no `git` subprocess.
  */
 export function isListedProjectPath(dir: string): boolean {
   if (path.resolve(dir).split(path.sep).slice(0, -1).some(seg => seg === 'worktrees' || seg === '.worktrees')) return false;
@@ -958,18 +959,7 @@ export function isListedProjectPath(dir: string): boolean {
   } catch {
     return false;
   }
-  const dotGit = path.join(dir, '.git');
-  let text: string;
-  try {
-    if (!fs.statSync(dotGit).isFile()) return true;
-    text = fs.readFileSync(dotGit, 'utf8');
-  } catch {
-    return true;
-  }
-  const m = /^gitdir:\s*(.+?)\s*$/m.exec(text);
-  if (!m) return true;
-  const gitdir = path.resolve(dir, m[1]);
-  return path.basename(path.dirname(gitdir)) !== 'worktrees';
+  return linkedWorktreeGitdir(dir) === null;
 }
 
 /**

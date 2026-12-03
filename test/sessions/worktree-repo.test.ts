@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { clearRepoNameMemo, repoNameFor } from '../../server/lib/worktree-repo.js';
+import { clearRepoNameMemo, linkedWorktreeGitdir, repoNameFor } from '../../server/lib/worktree-repo.js';
 
 function test(name: string, fn: () => void): boolean {
   try { clearRepoNameMemo(); fn(); console.log('  ✓ ' + name); return true; }
@@ -58,6 +58,51 @@ export function run(): number {
     fs.mkdirSync(sub, { recursive: true });
     fs.writeFileSync(path.join(sub, '.git'), 'gitdir: ../.git/modules/sub\n');
     assert.strictEqual(repoNameFor(sub), null);
+  })) p++; else f++;
+
+  /** A worktree dir `<base>/elsewhere/feat` whose `.git` file points at `<base>/<gitdir>`; returns both resolved paths. */
+  function linked(gitdirRel: string): { wt: string; gitdir: string } {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-wtrepo-'));
+    const gitdir = path.join(base, gitdirRel);
+    fs.mkdirSync(gitdir, { recursive: true });
+    const wt = path.join(base, 'elsewhere', 'feat');
+    fs.mkdirSync(wt, { recursive: true });
+    fs.writeFileSync(path.join(wt, '.git'), `gitdir: ${gitdir}\n`);
+    return { wt, gitdir };
+  }
+
+  if (test('a worktree of a bare repo names the repo without its .git suffix', () => {
+    assert.strictEqual(repoNameFor(linked(path.join('proj.git', 'worktrees', 'feat')).wt), 'proj');
+  })) p++; else f++;
+
+  if (test('a worktree of a --separate-git-dir checkout names the git dir', () => {
+    assert.strictEqual(repoNameFor(linked(path.join('gitdirs', 'proj', 'worktrees', 'feat')).wt), 'proj');
+  })) p++; else f++;
+
+  if (test('linkedWorktreeGitdir: the resolved gitdir for all three worktree layouts', () => {
+    const layouts = [path.join('proj', '.git', 'worktrees', 'feat'), path.join('proj.git', 'worktrees', 'feat'), path.join('gitdirs', 'proj', 'worktrees', 'feat')];
+    for (const rel of layouts) {
+      const { wt, gitdir } = linked(rel);
+      assert.strictEqual(linkedWorktreeGitdir(wt), gitdir, rel);
+    }
+  })) p++; else f++;
+
+  if (test('linkedWorktreeGitdir: null for a .git dir, no .git, a .git file without gitdir:, and a submodule', () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-wtrepo-'));
+    const repo = path.join(base, 'repo');
+    fs.mkdirSync(path.join(repo, '.git'), { recursive: true });
+    const plain = path.join(base, 'plain');
+    fs.mkdirSync(plain);
+    const empty = path.join(base, 'empty');
+    fs.mkdirSync(empty);
+    fs.writeFileSync(path.join(empty, '.git'), 'not a pointer\n');
+    const sub = path.join(base, 'parent', 'sub');
+    fs.mkdirSync(sub, { recursive: true });
+    fs.writeFileSync(path.join(sub, '.git'), 'gitdir: ../.git/modules/sub\n');
+    assert.strictEqual(linkedWorktreeGitdir(repo), null, '.git dir');
+    assert.strictEqual(linkedWorktreeGitdir(plain), null, 'no .git');
+    assert.strictEqual(linkedWorktreeGitdir(empty), null, 'no gitdir: line');
+    assert.strictEqual(linkedWorktreeGitdir(sub), null, 'submodule');
   })) p++; else f++;
 
   if (test('a deleted .claude/worktrees/<name> falls back to the path shape', () => {
