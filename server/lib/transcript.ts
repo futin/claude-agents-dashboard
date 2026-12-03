@@ -5,10 +5,11 @@
 
 import fs from 'node:fs';
 
-import { findCompactPreTokens, resolveCompactPreTokens } from './compact-history.js';
+import { findCompactPreTokens, forgetCompactHistory, resolveCompactPreTokens } from './compact-history.js';
 import { forgetCompactWindow, frozenCompactWindow } from './compact-window.js';
-import { findModelIdentity, resolveModelIdentity } from './model-identity.js';
-import { findTitle, resolveSessionTitle } from './title-cache.js';
+import { findModelIdentity, forgetModelIdentity, resolveModelIdentity } from './model-identity.js';
+import { openAhead } from './open-ahead.js';
+import { findTitle, forgetTitle, resolveSessionTitle } from './title-cache.js';
 import { isConversationRecord } from './transcript-record.js';
 
 import type { Activity, ApiErrorState } from '../../shared/types.js';
@@ -199,19 +200,45 @@ interface OriginEntry {
 /**
  * A transcript's launch cwd never changes, and the scan re-reads every session
  * every 3s — so the head read happens once per file, not once per poll.
+ * Least-recently-used past {@link ORIGIN_MAX} entries, and a transcript found gone is dropped (#721), so a long-running server holds one entry per
+ * transcript it still sees, not one per transcript it ever saw.
  */
 const originCache = new Map<string, OriginEntry>();
 let originHeadReads = 0;
+/** The part of {@link originHeadReads} {@link warmLaunchCwds} made — a test reads it to prove the poll's synchronous scan read no head. */
+let originWarmHeadReads = 0;
+/** Most launch cwds held. Far above the transcripts one lookback lists, so in steady state nothing the scan uses is evicted. */
+export const ORIGIN_MAX = 4096;
+let originMax = ORIGIN_MAX;
+
+/** Remember `entry` as the newest use of `filePath`, evicting the least recently used past the cap. */
+function putOrigin(filePath: string, entry: OriginEntry): void {
+  originCache.delete(filePath);
+  originCache.set(filePath, entry);
+  while (originCache.size > originMax) originCache.delete(originCache.keys().next().value as string);
+}
+
+/** Forget a transcript's launch cwd — it is gone from disk. */
+export function forgetOrigin(filePath: string): void {
+  originCache.delete(filePath);
+}
 
 /** Test seam: drop all remembered launch cwds. */
 export function resetOriginCache(): void {
   originCache.clear();
   originHeadReads = 0;
+  originWarmHeadReads = 0;
+}
+
+/** Test seam: change the origin cache's entry cap; null restores {@link ORIGIN_MAX}. */
+export function setOriginCacheMax(n: number | null): void {
+  originMax = n === null ? ORIGIN_MAX : n;
+  while (originCache.size > originMax) originCache.delete(originCache.keys().next().value as string);
 }
 
 /** Test seam: how many times we actually went to disk for a head window. */
-export function originCacheStats(): { entries: number; headReads: number } {
-  return { entries: originCache.size, headReads: originHeadReads };
+export function originCacheStats(): { entries: number; headReads: number; warmHeadReads: number } {
+  return { entries: originCache.size, headReads: originHeadReads, warmHeadReads: originWarmHeadReads };
 }
 
 /** Oldest record carrying a string `cwd`, scanning the given lines forward. */
@@ -244,7 +271,7 @@ function resolveOriginCwd(
   if (prev) {
     // Shrunk ⇒ rotated or truncated; nothing we remembered describes this file.
     if (tail.size >= prev.size) {
-      originCache.set(filePath, { cwd: prev.cwd, size: tail.size });
+      putOrigin(filePath, { cwd: prev.cwd, size: tail.size });
       return prev.cwd;
     }
     originCache.delete(filePath);
@@ -255,7 +282,7 @@ function resolveOriginCwd(
   originHeadReads++;
   // A partial trailing line can't parse, so no need to trim the window's end.
   const cwd = firstCwd(head.text.split('\n'), 0);
-  originCache.set(filePath, { cwd, size: tail.size });
+  putOrigin(filePath, { cwd, size: tail.size });
   return cwd;
 }
 
@@ -267,12 +294,19 @@ function resolveOriginCwd(
  */
 export function launchCwd(filePath: string, size: number): string | null {
   const prev = originCache.get(filePath);
-  if (prev && size >= prev.size && prev.cwd !== null) return prev.cwd;
+  if (prev && size >= prev.size && prev.cwd !== null) {
+    putOrigin(filePath, prev);
+    return prev.cwd;
+  }
   const head = readHead(filePath, HEAD_BYTES);
-  if (!head) return null;
+  if (!head) {
+    // Unreadable now — most often deleted; a remembered cwd would outlive the file.
+    originCache.delete(filePath);
+    return null;
+  }
   originHeadReads++;
   const cwd = firstCwd(head.text.split('\n'), 0);
-  if (cwd !== null) originCache.set(filePath, { cwd, size: head.size });
+  if (cwd !== null) putOrigin(filePath, { cwd, size: head.size });
   return cwd;
 }
 
@@ -405,23 +439,36 @@ let memoMax = TRANSCRIPT_MEMO_MAX;
 const memo = new Map<string, { size: number; mtimeMs: number; scan: TailScan }>();
 let memoScans = 0;
 let memoHits = 0;
+/** The part of {@link memoScans} {@link warmTranscripts} made. */
+let memoWarmScans = 0;
 
 /** Test seam: forget every memoised tail scan and zero the counters. */
 export function resetTranscriptMemo(): void {
   memo.clear();
   memoScans = 0;
   memoHits = 0;
+  memoWarmScans = 0;
 }
 
 /** Test seam: tail scans actually performed, memo hits, and entries held. */
-export function transcriptMemoStats(): { scans: number; hits: number; entries: number } {
-  return { scans: memoScans, hits: memoHits, entries: memo.size };
+export function transcriptMemoStats(): { scans: number; hits: number; entries: number; warmScans: number } {
+  return { scans: memoScans, hits: memoHits, entries: memo.size, warmScans: memoWarmScans };
 }
 
 /** Test seam: change the memo's entry cap; null restores {@link TRANSCRIPT_MEMO_MAX}. */
 export function setTranscriptMemoMax(n: number | null): void {
   memoMax = n === null ? TRANSCRIPT_MEMO_MAX : n;
   while (memo.size > memoMax) memo.delete(memo.keys().next().value as string);
+}
+
+/** Drop everything the per-transcript caches hold for a file that is gone (#721): the memo, the compact window, the origin and the three record caches. */
+function forgetTranscript(filePath: string): void {
+  memo.delete(filePath);
+  forgetCompactWindow(filePath);
+  forgetOrigin(filePath);
+  forgetTitle(filePath);
+  forgetModelIdentity(filePath);
+  forgetCompactHistory(filePath);
 }
 
 /**
@@ -434,8 +481,8 @@ export function readTranscript(
 ): ParsedTranscript | null {
   const custom = Number.isInteger(options.tailBytes) && (options.tailBytes as number) > 0 && options.tailBytes !== DEFAULT_TAIL_BYTES;
   let st: fs.Stats;
-  try { st = fs.statSync(filePath); } catch { memo.delete(filePath); forgetCompactWindow(filePath); return null; }
-  if (!st.isFile()) { memo.delete(filePath); forgetCompactWindow(filePath); return null; }
+  try { st = fs.statSync(filePath); } catch { forgetTranscript(filePath); return null; }
+  if (!st.isFile()) { forgetTranscript(filePath); return null; }
 
   let scan: TailScan | null;
   const prev = custom ? undefined : memo.get(filePath);
@@ -463,6 +510,81 @@ export function readTranscript(
   );
   const contextPct = win > 0 ? Math.min(100, Math.round((fields.tokens / win) * 1000) / 10) : 0;
   return { ...fields, contextWindow: win, contextPct };
+}
+
+/** How long an async warm below may run before it yields to the event loop. */
+const WARM_SLICE_MS = 8;
+let warmSliceMs = WARM_SLICE_MS;
+
+/** Test seam: a different slice; 0 yields after every file. `null` restores {@link WARM_SLICE_MS}. */
+export function setWarmSliceMs(ms: number | null): void {
+  warmSliceMs = ms ?? WARM_SLICE_MS;
+}
+
+/**
+ * A slice timer for an async warm: await the function it returns after each unit of work, and it yields to the event loop once a slice's time
+ * ({@link setWarmSliceMs}) is spent, so no single turn runs past the slice by more than one unit.
+ */
+export function sliceClock(): () => Promise<void> {
+  let since = performance.now();
+  return async () => {
+    if (performance.now() - since < warmSliceMs) return;
+    await new Promise(resolve => setImmediate(resolve));
+    since = performance.now();
+  };
+}
+
+/** Run `step` over `items` in {@link sliceClock} slices, opening ahead (`open-ahead.ts`) each file `coldFile` names — the ones the step will read. */
+async function inSlices<T>(items: readonly T[], coldFile: (item: T) => string | null, step: (item: T) => void): Promise<void> {
+  const tick = sliceClock();
+  for (const item of items) {
+    const file = coldFile(item);
+    if (file !== null) await openAhead(file);
+    step(item);
+    await tick();
+  }
+}
+
+/** True when {@link launchCwd} would answer `file` at `size` from the origin cache, reading nothing. */
+function originHolds(file: string, size: number): boolean {
+  const prev = originCache.get(file);
+  return prev !== undefined && size >= prev.size && prev.cwd !== null;
+}
+
+/** True when {@link readTranscript} would answer `file` from the tail memo; one stat, which `readTranscript` repeats. */
+function memoHolds(file: string): boolean {
+  const prev = memo.get(file);
+  if (!prev) return false;
+  try {
+    const st = fs.statSync(file);
+    return prev.size === st.size && prev.mtimeMs === st.mtimeMs;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Fill the origin cache for `refs` the way {@link launchCwd} would, a few files per event-loop turn (#721). The sessions poll runs it over the lookback
+ * before `scanCandidates`, whose synchronous loop then reads no head: cold, that loop read one 16 KB head per transcript in the lookback in one turn.
+ */
+export async function warmLaunchCwds(refs: readonly { file: string; size: number }[]): Promise<void> {
+  await inSlices(refs, ref => originHolds(ref.file, ref.size) ? null : ref.file, ref => {
+    const before = originHeadReads;
+    launchCwd(ref.file, ref.size);
+    originWarmHeadReads += originHeadReads - before;
+  });
+}
+
+/**
+ * Fill the tail memo for `files` the way {@link readTranscript} would, one file at a time with yields between slices (#721). The sessions poll runs it
+ * over the candidate pool before `scanSessions`, whose rows then hit the memo instead of each parsing a 256 KB tail in the same turn.
+ */
+export async function warmTranscripts(files: readonly string[]): Promise<void> {
+  await inSlices(files, file => memoHolds(file) ? null : file, file => {
+    const before = memoScans;
+    readTranscript(file);
+    memoWarmScans += memoScans - before;
+  });
 }
 
 /** The expensive half of {@link readTranscript}: read the tail and run the newest-first scan. Nested objects are frozen, since the memo shares them. */

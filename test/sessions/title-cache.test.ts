@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+import { createRecordCache } from '../../server/lib/record-cache.js';
 import * as tc from '../../server/lib/title-cache.js';
 import * as tr from '../../server/lib/transcript.js';
 
@@ -252,6 +253,46 @@ export function run(): number {
     fs.writeFileSync(file, TITLE('After') + padding(DEEP));
     assert.strictEqual(tr.readTranscript(file)!.sessionName, 'After');
     assert.strictEqual(tc.titleCacheStats().fullScans, 2);
+  })) p++; else f++;
+
+  // ── #721: every record cache is LRU-capped (test 27) ──
+  const capWorld = () => {
+    const c = createRecordCache('"m"', (rec: any) => (typeof rec.m === 'string' ? rec.m : null));
+    // B on disk with its record below a 100-byte "tail window", so a resolve that knows nothing must full-scan.
+    const b = writeFixture(line({ m: 'b' }) + filler(200));
+    return { c, b, size: fs.statSync(b).size };
+  };
+  if (test('record cache past its cap evicts the least recently used: a later resolve for the evicted file full-scans', () => {
+    const { c, b, size } = capWorld();
+    c.setMax(2);
+    c.resolve('/x/A', 'a', 100, size);
+    c.resolve(b, 'b', 100, size);
+    c.resolve('/x/A', null, size, size);         // a hit: covered range, refreshes A
+    c.resolve('/x/C', 'c', 100, size);           // past the cap: B, the least recently used, goes
+    assert.strictEqual(c.stats().entries, 2);
+    assert.strictEqual(c.stats().fullScans, 0);
+    assert.strictEqual(c.resolve(b, null, 100, size), 'b');
+    assert.strictEqual(c.stats().fullScans, 1);
+  })) p++; else f++;
+
+  if (test('mirror: under the cap the same resolve is answered from memory, with no full scan', () => {
+    const { c, b, size } = capWorld();
+    c.resolve('/x/A', 'a', 100, size);
+    c.resolve(b, 'b', 100, size);
+    c.resolve('/x/A', null, size, size);
+    c.resolve('/x/C', 'c', 100, size);
+    assert.strictEqual(c.stats().entries, 3);
+    assert.strictEqual(c.resolve(b, null, 100, size), 'b');
+    assert.strictEqual(c.stats().fullScans, 0);
+  })) p++; else f++;
+
+  if (test('record cache forget drops one file only', () => {
+    const { c, b, size } = capWorld();
+    c.resolve('/x/A', 'a', 100, size);
+    c.resolve(b, 'b', 100, size);
+    c.forget('/x/A');
+    assert.strictEqual(c.stats().entries, 1);
+    assert.strictEqual(c.resolve(b, null, 100, size), 'b');
   })) p++; else f++;
 
   console.log('\n  ' + p + ' passed, ' + f + ' failed');

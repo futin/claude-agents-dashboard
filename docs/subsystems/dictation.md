@@ -144,10 +144,12 @@ one is a reason to ever wire the mic straight to send.
 
 ## The engine probe: cached, and what `transcribe` on `/api/health` means
 
-`probeTranscribe` checks that `WHISPER_MODEL` points at a real file, then runs one `spawnSync(whisperBin, ['-h'], {timeout: 2000, stdio: 'ignore'})`.
-The exit status is ignored: the question is whether the binary is there and executable. A missing or non-executable binary fails at once (`ENOENT`,
-`EACCES`), so a **timeout counts as present** — `spawnSync` only times out a process it managed to exec, and a cold `whisper-cli` on a loaded machine
-has taken 12.2 s to answer `-h` (2026-12-01, #692). The 2 s ceiling now bounds only how long the first `/api/health` blocks, never the answer.
+`probeTranscribe` checks that `WHISPER_MODEL` points at a real file, then spawns `whisperBin -h` as an **async** child (`stdio: 'ignore'`, SIGKILLed after
+2 s) and returns a promise — the caller that asks first waits on it, the event loop never does (#721). Concurrent callers share one child, and the server
+kicks the probe at startup, so the first `/api/health` normally finds it settled. The exit status is ignored: the question is whether the binary is there
+and executable. A missing or non-executable binary fails at once (an `error` event, `ENOENT` or `EACCES`), so a **timeout counts as present** — only a
+process that was exec'd can run out the clock, and a cold `whisper-cli` on a loaded machine has taken 12.2 s to answer `-h` (2026-12-01, #692). The 2 s
+ceiling bounds only how long the first asker waits, never the answer.
 
 **Success is cached for the process lifetime; a failure is retried at most once a minute.** A `true` is final — the engine does not go away — so the
 normal case spawns once per server run. A `false` is re-probed on the first call at least 60 s (`PROBE_RETRY_MS`) after the last probe, so a server with

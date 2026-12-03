@@ -8,6 +8,10 @@
  * The read loop is `jsonl-tail.ts`'s `foldLines`: bytes split on `0x0A` before decoding, chunked, a line longer than a chunk carried whole, and only the
  * file's own unterminated last line deferred to the next poll.
  *
+ * The sessions poll reads it synchronously, row by row inside `scanSessions`, so a cold fold of a large transcript would hold the event loop for the whole
+ * file. `warmSessionTasks` folds the poll's candidate rows first, in slices with a yield between them (`foldLinesInSlices`), and `scanSnapshot` awaits it,
+ * so the scan's own `readSessionTasks` finds each entry folded and reads only the appended tail (#721).
+ *
  * The same fold also collects plan signals (`plan-progress.ts`): which superpowers plan the session executes and which of its tasks are running or done.
  * Current models never call TaskCreate, so when a plan yields rows it is the list, and the TaskCreate list is the fallback.
  *
@@ -18,7 +22,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import type { SessionTask, TaskStatus } from '../../shared/types.js';
-import { FOLD_CHUNK_BYTES, foldLines } from './jsonl-tail.js';
+import { FOLD_CHUNK_BYTES, foldLines, foldLinesInSlices } from './jsonl-tail.js';
+import { openAhead } from './open-ahead.js';
 import { composePlanTasks, planSignals, readPlanHeadings, resetPlanCache, resolvePlanFile, type PlanSignal } from './plan-progress.js';
 import { isConversationRecord } from './transcript-record.js';
 
@@ -75,6 +80,8 @@ interface Entry {
 
 const cache = new Map<string, Entry>();
 let bytesRead = 0;
+/** The part of {@link bytesRead} the warm read, so a test can tell the sliced warm's reads from the scan's synchronous ones. */
+let warmBytesRead = 0;
 
 const isObject = (v: unknown): v is Record<string, any> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const nonEmpty = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null);
@@ -172,6 +179,18 @@ function foldFrom(fd: number, entry: Entry, size: number): void {
   foldLines(fd, entry, size, line => foldLine(entry, line), { chunkBytes: CHUNK_BYTES, onRead: n => { bytesRead += n; } });
 }
 
+function freshEntry(): Entry {
+  return { offset: 0, size: 0, pending: new Map(), tasks: new Map(), created: false, plan: null, heldDone: new Set(), heldLive: null };
+}
+
+/** Insert a fresh entry for `filePath` as the newest, evicting the least recently used past {@link MAX_ENTRIES}. */
+function insertEntry(filePath: string): Entry {
+  const entry = freshEntry();
+  cache.set(filePath, entry);
+  if (cache.size > MAX_ENTRIES) cache.delete(cache.keys().next().value!);
+  return entry;
+}
+
 /** The plan file is read here, not in the fold, so an amended plan shows on the next poll even when the transcript did not grow. */
 function snapshot(entry: Entry, projectPath: string | null): TaskState {
   const { plan } = entry;
@@ -219,11 +238,7 @@ export function readSessionTasks(filePath: string, projectPath: string | null): 
     return entry ? snapshot(entry, projectPath) : none;
   }
 
-  if (!entry) {
-    entry = { offset: 0, size: 0, pending: new Map(), tasks: new Map(), created: false, plan: null, heldDone: new Set(), heldLive: null };
-    cache.set(filePath, entry);
-    if (cache.size > MAX_ENTRIES) cache.delete(cache.keys().next().value!);
-  }
+  if (!entry) entry = insertEntry(filePath);
   try {
     foldFrom(fd, entry, size);
     entry.size = size;
@@ -235,14 +250,65 @@ export function readSessionTasks(filePath: string, projectPath: string | null): 
   return snapshot(entry, projectPath);
 }
 
+/** Warms in flight, by file: a second warm of the same file waits on the first instead of folding the same bytes again. */
+const warming = new Map<string, Promise<void>>();
+
+/**
+ * Fold one file up to its current size in slices, leaving its entry where {@link readSessionTasks} looks for it. Skips a file whose entry is already within
+ * one slice of its size: the sync read's tail fold of that is no longer than one slice. Every slice resumes from the entry's own `offset`, so a sync read
+ * landing between two slices just advances it and the warm carries on from there. A file that shrank under the warm drops its entry (if still cached) for
+ * the next read to start over; an evicted entry is finished as an orphan and never re-inserted.
+ */
+async function warmOne(filePath: string): Promise<void> {
+  let size: number;
+  try { size = fs.statSync(filePath).size; } catch { return; }
+  let entry = cache.get(filePath);
+  if (entry && size < entry.size) { cache.delete(filePath); entry = undefined; }
+  if (entry && size - entry.offset <= warmSliceBytes) return;
+  if (!entry) entry = insertEntry(filePath);
+  else { cache.delete(filePath); cache.set(filePath, entry); }
+
+  await openAhead(filePath);
+  const result = await foldLinesInSlices(filePath, entry, size, line => foldLine(entry!, line), {
+    sliceBytes: warmSliceBytes, onRead: n => { bytesRead += n; warmBytesRead += n; }
+  });
+  if (result.status === 'done') { if (entry.size < size) entry.size = size; return; }
+  if (cache.get(filePath) === entry) cache.delete(filePath);
+}
+
+/**
+ * Fold every file in `files` up to its current size, one slice per event-loop turn, so the {@link readSessionTasks} calls that follow read only what was
+ * appended since. Files are warmed one after another (parallel slices would interleave but multiply peak memory). Never rejects: a file that fails keeps
+ * what it folded, and its sync read resumes from there.
+ */
+export async function warmSessionTasks(files: readonly string[]): Promise<void> {
+  for (const file of files) {
+    let run = warming.get(file);
+    if (!run) {
+      const started: Promise<void> = warmOne(file).catch(() => {}).finally(() => { if (warming.get(file) === started) warming.delete(file); });
+      run = started;
+      warming.set(file, run);
+    }
+    await run;
+  }
+}
+
+let warmSliceBytes = FOLD_CHUNK_BYTES;
+
+/** Test seam: the slice size the warm folds with; `undefined` restores {@link FOLD_CHUNK_BYTES}. */
+export function _setTaskWarmSliceBytes(n?: number): void { warmSliceBytes = n ?? FOLD_CHUNK_BYTES; }
+
 /** Test seam: forget every file. */
 export function resetTaskCache(): void {
   cache.clear();
+  warming.clear();
+  warmSliceBytes = FOLD_CHUNK_BYTES;
   resetPlanCache();
   bytesRead = 0;
+  warmBytesRead = 0;
 }
 
-/** Test seam: entries held, and bytes read from disk since the last reset. */
-export function taskCacheStats(): { entries: number; bytesRead: number } {
-  return { entries: cache.size, bytesRead };
+/** Test seam: entries held, bytes read from disk since the last reset, and how many of those the sliced warm read. */
+export function taskCacheStats(): { entries: number; bytesRead: number; warmBytesRead: number } {
+  return { entries: cache.size, bytesRead, warmBytesRead };
 }

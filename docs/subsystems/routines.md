@@ -233,7 +233,9 @@ only process that runs a job. In order:
    A live pid from this boot whose command line is `run-routine <job>` (or the pre-rename `run-schedule <job>`) makes it append
    `refused` (`running`) and exit **75**; any other lock is stale and taken over, and the reader shows that run as lost. That test and the boot comparison
    are `isWrapperCommand` and `sameBoot` in `shared/routine-file.ts`, the same two the server's lock sweep runs. The boot id is the seconds of
-   `sysctl -n kern.boottime` on mac and `/proc/sys/kernel/random/boot_id` on WSL.
+   `sysctl -n kern.boottime` on mac and `/proc/sys/kernel/random/boot_id` on WSL. The wrapper and the server (`bootId()` in `routine-store.ts`) both run
+   `sysctl` with a 2 s timeout and memoise the first non-null id for the process, since the boot id cannot change under a running process (#721); a null
+   is not kept, so a failed read is retried. `test/guards/exec-timeout.test.ts` fails on an `execFileSync` in either file without a `timeout`.
 3. A scheduled fire more than 10 minutes after its slot is marked `late` (never a manual one).
 4. Compute the steps, append `start`, then per step: run the `when:` gate if the job has one (`bash -c` in the step's cwd and env, its own process
    group, killed at 60 s), then `step-start` — with a `session` only when the step will launch — launch in its own process group, wait (kill at

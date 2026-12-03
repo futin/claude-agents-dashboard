@@ -14,7 +14,7 @@
  * in the last 7 days. `resolveTranscript` (which re-stats what it returns) and `readTranscript` (which stats the file itself) are unaffected.
  */
 
-import { createStatTiers, findTranscript, listTranscripts, restatRef } from './scan.js';
+import { createStatTiers, findTranscript, listTranscripts, listTranscriptsInSlices, restatRef } from './scan.js';
 import type { StatTiers, TranscriptRef } from './scan.js';
 
 /** How old a held listing may be and still be served — the sessions poll interval, so a polling tab keeps it fresh. */
@@ -29,6 +29,10 @@ export const COLD_CYCLE_MS = 30_000;
 let held: { root: string; refs: readonly TranscriptRef[]; atMs: number } | null = null;
 /** The tier state the held listing's walks share, for the same one root. */
 let tiers: { root: string; state: StatTiers } | null = null;
+/** The first walk {@link warmListing} is making, shared by every call for its root until it settles. */
+let warming: { root: string; run: Promise<void> } | null = null;
+let walks = 0;
+let slicedWalks = 0;
 
 /** The held listing of `root` when it is at most `maxAgeMs` old, else a fresh tiered walk, held and returned. */
 export function sharedListing(root: string, nowMs: number = Date.now(), maxAgeMs: number = LISTING_MAX_AGE_MS): readonly TranscriptRef[] {
@@ -38,11 +42,42 @@ export function sharedListing(root: string, nowMs: number = Date.now(), maxAgeMs
   }
   if (!tiers || tiers.root !== root) tiers = { root, state: createStatTiers({ hotAfterMs: HOT_AFTER_MS, coldCycleMs: COLD_CYCLE_MS }) };
   const refs = listTranscripts(root, tiers.state, nowMs);
+  walks++;
   held = { root, refs, atMs: nowMs };
   return refs;
 }
 
 /** Hold a listing the caller already took. */
+/**
+ * The walk {@link sharedListing} would make, made ahead in slices when it is a root's first (#721): that one stats every file, so the sessions poll and
+ * the startup warms await this before their synchronous `sharedListing`, which then finds the listing held. A held listing inside `maxAgeMs`, or tiers
+ * a walk already seeded (so the next walk is cheap), make it a no-op; concurrent calls for one root share one walk. Rejects only if the walk throws.
+ */
+export function warmListing(root: string, nowMs: number = Date.now(), maxAgeMs: number = LISTING_MAX_AGE_MS): Promise<void> {
+  if (held && held.root === root) {
+    const age = nowMs - held.atMs;
+    if (age >= 0 && age <= maxAgeMs) return Promise.resolve();
+  }
+  if (tiers && tiers.root === root && tiers.state.lastWalkMs !== null) return Promise.resolve();
+  if (warming && warming.root === root) return warming.run;
+  if (!tiers || tiers.root !== root) tiers = { root, state: createStatTiers({ hotAfterMs: HOT_AFTER_MS, coldCycleMs: COLD_CYCLE_MS }) };
+  const state = tiers.state;
+  const run: Promise<void> = listTranscriptsInSlices(root, state, nowMs).then(refs => {
+    slicedWalks++;
+    // A reset while the walk ran dropped these tiers; the refs it read are then not this cache's to publish.
+    if (tiers?.state === state) held = { root, refs, atMs: nowMs };
+  }).finally(() => {
+    if (warming?.run === run) warming = null;
+  });
+  warming = { root, run };
+  return run;
+}
+
+/** Test seam: walks since the last {@link resetListingCache} — synchronous ones in `sharedListing`, sliced ones in {@link warmListing}. */
+export function listingWalkStats(): { walks: number; slicedWalks: number } {
+  return { walks, slicedWalks };
+}
+
 export function publishListing(root: string, refs: readonly TranscriptRef[], atMs: number = Date.now()): void {
   held = { root, refs, atMs };
 }
@@ -51,6 +86,9 @@ export function publishListing(root: string, refs: readonly TranscriptRef[], atM
 export function resetListingCache(): void {
   held = null;
   tiers = null;
+  warming = null;
+  walks = 0;
+  slicedWalks = 0;
 }
 
 /**

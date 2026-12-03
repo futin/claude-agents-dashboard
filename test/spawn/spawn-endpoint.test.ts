@@ -753,7 +753,7 @@ export async function run(): Promise<number> {
 
   check(await testAsync('with no claude CLI a fresh desktop launch is 404 "spawn unavailable", while a hand-over still opens', async () => {
     await withDesktop('', 'darwin', async (cfg, d) => {
-      assert.equal(probeSpawn(cfg), false, 'the fixture must have no spawnable CLI');
+      assert.equal(await probeSpawn(cfg), false, 'the fixture must have no spawnable CLI');
       const desk = await spawnReq(cfg, { project: '-fake-proj', prompt: 'x', surface: 'desktop' });
       assert.equal(desk.status, 404);
       assert.equal(desk.json?.error, 'spawn unavailable');

@@ -3,12 +3,16 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { parsePrTitle, readSessionPr, resetPrDetectCache } from '../../server/lib/pr-detect.js';
+import { _setFoldSliceBytes } from '../../server/lib/jsonl-tail.js';
+import { parsePrTitle, readSessionPr, readSessionPrAsync, resetPrDetectCache, type DetectedPr } from '../../server/lib/pr-detect.js';
 
-function test(name: string, fn: () => void): boolean {
-  try { fn(); console.log('  ✓ ' + name); return true; }
+async function test(name: string, fn: () => void | Promise<void>): Promise<boolean> {
+  try { await fn(); console.log('  ✓ ' + name); return true; }
   catch (e) { console.log('  ✗ ' + name); console.log('    ' + (e as Error).message); return false; }
 }
+
+/** The reader every case runs through: the sync `readSessionPr` (wrapped) and `readSessionPrAsync` must give the same answer on every fixture (#721). */
+type Reader = (file: string) => Promise<DetectedPr | null>;
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-pr-detect-'));
 let fileSeq = 0;
@@ -52,81 +56,80 @@ const pushOutput = (url: string): string =>
 
 const created = (n: number, url = `${REPO}/pull/${n}`) => ({ pr: { number: n, url, action: 'created' } });
 
-export function run(): number {
-  console.log('\n=== pr-detect ===\n');
+async function cases(read: Reader): Promise<number> {
   let p = 0, f = 0;
 
-  if (test('D1. a gitOperation create is the PR, with its title and record cwd', () => {
+  if (await test('D1. a gitOperation create is the PR, with its title and record cwd', async () => {
     const file = transcript(bash(`git push -u origin fix/x && gh pr create --title "Fix: a" --body x`, pushOutput(`${REPO}/pull/57`),
       { gitOperation: created(57), cwd: '/wt/x' }));
-    assert.deepStrictEqual(readSessionPr(file), { url: `${REPO}/pull/57`, number: 57, title: 'Fix: a', cwd: '/wt/x' });
+    assert.deepStrictEqual((await read(file)), { url: `${REPO}/pull/57`, number: 57, title: 'Fix: a', cwd: '/wt/x' });
   })) p++; else f++;
 
-  if (test('D2. the newest create wins across both signals, in transcript order', () => {
+  if (await test('D2. the newest create wins across both signals, in transcript order', async () => {
     const a = transcript(bash('gh pr create --fill', `${REPO}/pull/57`, { gitOperation: created(57) }) + bash('gh pr create --fill', `${REPO}/pull/58`));
-    assert.strictEqual(readSessionPr(a)?.number, 58);
+    assert.strictEqual((await read(a))?.number, 58);
     const b = transcript(bash('gh pr create --fill', `${REPO}/pull/58`) + bash('gh pr create --fill', `${REPO}/pull/59`, { gitOperation: created(59) }));
-    assert.strictEqual(readSessionPr(b)?.number, 59);
+    assert.strictEqual((await read(b))?.number, 59);
   })) p++; else f++;
 
-  if (test('D3. a call with a gitOperation record ignores the URLs in its own text', () => {
+  if (await test('D3. a call with a gitOperation record ignores the URLs in its own text', async () => {
     const file = transcript(bash('gh pr create --fill', `${REPO}/pull/99`, { gitOperation: created(57) }));
-    assert.strictEqual(readSessionPr(file)?.url, `${REPO}/pull/57`);
+    assert.strictEqual((await read(file))?.url, `${REPO}/pull/57`);
   })) p++; else f++;
 
-  if (test('D4. the parse finds the URL in compound commands, never the pull/new hint', () => {
+  if (await test('D4. the parse finds the URL in compound commands, never the pull/new hint', async () => {
     const heredoc = `cat > /tmp/b <<'EOF'\nbody\nEOF\ngh pr create --title "x" --body-file /tmp/b`;
     const a = transcript(bash(heredoc, pushOutput('https://github.com/o/r/pull/12')));
-    assert.deepStrictEqual(readSessionPr(a), { url: 'https://github.com/o/r/pull/12', number: 12, title: 'x', cwd: CWD });
+    assert.deepStrictEqual((await read(a)), { url: 'https://github.com/o/r/pull/12', number: 12, title: 'x', cwd: CWD });
     const b = transcript(bash('git push && gh pr create --fill | tail -3', 'Warning: 1 uncommitted change\nhttps://github.com/o/r/pull/13', { blocks: true }));
-    assert.strictEqual(readSessionPr(b)?.number, 13);
+    assert.strictEqual((await read(b))?.number, 13);
     const c = transcript(bash('cd x && gh pr create -R other/repo --fill', 'https://github.com/other/repo/pull/5'));
-    assert.strictEqual(readSessionPr(c)?.url, 'https://github.com/other/repo/pull/5');
+    assert.strictEqual((await read(c))?.url, 'https://github.com/other/repo/pull/5');
     const d = transcript(bash('git push && gh pr create --fill', pushOutput('a pull request already exists')));
-    assert.strictEqual(readSessionPr(d), null);
+    assert.strictEqual((await read(d)), null);
   })) p++; else f++;
 
-  if (test('D5. two PR URLs in one result: the last one', () => {
+  if (await test('D5. two PR URLs in one result: the last one', async () => {
     const file = transcript(bash('gh pr create --fill', 'see https://github.com/o/r/pull/3\nhttps://github.com/o/r/pull/4\n'));
-    assert.strictEqual(readSessionPr(file)?.number, 4);
+    assert.strictEqual((await read(file))?.number, 4);
   })) p++; else f++;
 
-  if (test('D6. a failed create contributes nothing', () => {
+  if (await test('D6. a failed create contributes nothing', async () => {
     const a = transcript(bash('gh pr create --fill', 'Exit code 1\nhttps://github.com/o/r/pull/4', { isError: true }));
-    assert.strictEqual(readSessionPr(a), null);
+    assert.strictEqual((await read(a)), null);
     const b = transcript(bash('gh pr create --fill', 'pull request create failed: GraphQL: No commits between main and x'));
-    assert.strictEqual(readSessionPr(b), null);
+    assert.strictEqual((await read(b)), null);
   })) p++; else f++;
 
-  if (test('D7. gh pr view of another PR is not a create', () => {
+  if (await test('D7. gh pr view of another PR is not a create', async () => {
     const file = transcript(bash('gh pr view 123', 'title: x\nurl: https://github.com/o/r/pull/123'));
-    assert.strictEqual(readSessionPr(file), null);
+    assert.strictEqual((await read(file)), null);
   })) p++; else f++;
 
-  if (test('D8. a pr-link record never counts', () => {
+  if (await test('D8. a pr-link record never counts', async () => {
     const file = transcript(line({ type: 'pr-link', prNumber: 3, prUrl: 'https://github.com/o/r/pull/3', prRepository: 'o/r' }));
-    assert.strictEqual(readSessionPr(file), null);
+    assert.strictEqual((await read(file)), null);
   })) p++; else f++;
 
-  if (test('D9. a URL only in assistant text or a user prompt never counts', () => {
+  if (await test('D9. a URL only in assistant text or a user prompt never counts', async () => {
     const file = transcript(
       line({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'Opened https://github.com/o/r/pull/8 via gh pr create' }] } }) +
       line({ type: 'user', message: { role: 'user', content: 'gh pr create gave https://github.com/o/r/pull/9' } }));
-    assert.strictEqual(readSessionPr(file), null);
+    assert.strictEqual((await read(file)), null);
   })) p++; else f++;
 
-  if (test('D10. a gitOperation pr that is not a create decides alone: nothing, and no parse', () => {
+  if (await test('D10. a gitOperation pr that is not a create decides alone: nothing, and no parse', async () => {
     const file = transcript(bash('gh pr create --fill', 'https://github.com/o/r/pull/10', { gitOperation: { pr: { number: 10, url: 'https://github.com/o/r/pull/10', action: 'merged' } } }));
-    assert.strictEqual(readSessionPr(file), null);
+    assert.strictEqual((await read(file)), null);
   })) p++; else f++;
 
-  if (test('D11. a gitOperation create on another host is kept as is', () => {
+  if (await test('D11. a gitOperation create on another host is kept as is', async () => {
     const url = 'https://ghe.example.com/o/r/pull/4';
     const file = transcript(bash('gh pr create --fill', url, { gitOperation: created(4, url) }));
-    assert.deepStrictEqual(readSessionPr(file), { url, number: 4, title: null, cwd: CWD });
+    assert.deepStrictEqual((await read(file)), { url, number: 4, title: null, cwd: CWD });
   })) p++; else f++;
 
-  if (test('D12. parsePrTitle reads the six in-scope forms and nothing else', () => {
+  if (await test('D12. parsePrTitle reads the six in-scope forms and nothing else', async () => {
     assert.strictEqual(parsePrTitle('gh pr create --title "Fix: a" --body x'), 'Fix: a');
     assert.strictEqual(parsePrTitle(`gh pr create --title 'b c'`), 'b c');
     assert.strictEqual(parsePrTitle('gh pr create --title=d --fill'), 'd');
@@ -138,35 +141,35 @@ export function run(): number {
     assert.strictEqual(parsePrTitle('gh pr create --fill'), null);
   })) p++; else f++;
 
-  if (test('D13. an append is folded without a reset; a replaced file is re-read from the start', () => {
+  if (await test('D13. an append is folded without a reset; a replaced file is re-read from the start', async () => {
     const file = transcript(bash('git status', 'clean'));
-    assert.strictEqual(readSessionPr(file), null);
+    assert.strictEqual((await read(file)), null);
     fs.appendFileSync(file, bash('gh pr create --fill', `${REPO}/pull/60`, { gitOperation: created(60) }));
-    assert.strictEqual(readSessionPr(file)?.number, 60);
+    assert.strictEqual((await read(file))?.number, 60);
     fs.writeFileSync(file, bash('gh pr create --fill', 'https://github.com/o/r/pull/2'));
-    assert.strictEqual(readSessionPr(file)?.number, 2);
+    assert.strictEqual((await read(file))?.number, 2);
   })) p++; else f++;
 
-  if (test('D14. a missing file is null; an unreadable one throws', () => {
+  if (await test('D14. a missing file is null; an unreadable one throws', async () => {
     resetPrDetectCache();
-    assert.strictEqual(readSessionPr(path.join(dir, 'nope.jsonl')), null);
+    assert.strictEqual((await read(path.join(dir, 'nope.jsonl'))), null);
     if (process.getuid?.() === 0) return; // root reads mode 000
     const file = transcript(bash('gh pr create --fill', `${REPO}/pull/61`, { gitOperation: created(61) }));
     fs.chmodSync(file, 0);
-    try { assert.throws(() => readSessionPr(file)); } finally { fs.chmodSync(file, 0o644); }
+    try { await assert.rejects(async () => { await read(file); }); } finally { fs.chmodSync(file, 0o644); }
   })) p++; else f++;
 
-  if (test('D15. a last line still being written is not folded until its newline lands', () => {
+  if (await test('D15. a last line still being written is not folded until its newline lands', async () => {
     const whole = bash('gh pr create --fill', `${REPO}/pull/62`, { gitOperation: created(62) });
     const file = transcript(whole.slice(0, -1));
-    assert.strictEqual(readSessionPr(file), null);
+    assert.strictEqual((await read(file)), null);
     fs.appendFileSync(file, '\n');
-    assert.strictEqual(readSessionPr(file)?.number, 62);
+    assert.strictEqual((await read(file))?.number, 62);
   })) p++; else f++;
 
-  if (test('D16. a malformed line is skipped and the create after it still counts', () => {
+  if (await test('D16. a malformed line is skipped and the create after it still counts', async () => {
     const file = transcript(bash('git status', 'clean') + '{"type":"user", broken\n' + bash('gh pr create --fill', `${REPO}/pull/63`, { gitOperation: created(63) }));
-    assert.strictEqual(readSessionPr(file)?.number, 63);
+    assert.strictEqual((await read(file))?.number, 63);
   })) p++; else f++;
 
   for (const bad of [
@@ -181,31 +184,43 @@ export function run(): number {
     'https://github.com@evil.example/o/r/pull/1',
     'https://github.com/o/r/pull/1"><b>',
   ]) {
-    if (test(`D17. a gitOperation create at ${JSON.stringify(bad)} is no PR`, () => {
+    if (await test(`D17. a gitOperation create at ${JSON.stringify(bad)} is no PR`, async () => {
       const file = transcript(bash('gh pr create --fill', 'x', { gitOperation: created(1, bad) }));
-      assert.strictEqual(readSessionPr(file), null);
+      assert.strictEqual((await read(file)), null);
     })) p++; else f++;
   }
 
-  if (test('D18. a rejected create leaves an earlier valid PR the newest', () => {
+  if (await test('D18. a rejected create leaves an earlier valid PR the newest', async () => {
     const url = 'https://github.com/o/r/pull/3';
     const file = transcript(bash('gh pr create --fill', url, { gitOperation: created(3, url) }) + bash('gh pr create --fill', 'x', { gitOperation: created(4, 'javascript:alert(1)') }));
-    assert.strictEqual(readSessionPr(file)?.url, url);
+    assert.strictEqual((await read(file))?.url, url);
   })) p++; else f++;
 
-  if (test('D19. a rejected create still decides its call alone: no parse of its text', () => {
+  if (await test('D19. a rejected create still decides its call alone: no parse of its text', async () => {
     const file = transcript(bash('gh pr create --fill', 'https://github.com/o/r/pull/5', { gitOperation: created(5, 'javascript:alert(1)') }));
-    assert.strictEqual(readSessionPr(file), null);
+    assert.strictEqual((await read(file)), null);
   })) p++; else f++;
 
-  if (test('D20. a gitOperation create on another host with a port is kept with that exact URL', () => {
+  if (await test('D20. a gitOperation create on another host with a port is kept with that exact URL', async () => {
     const url = 'https://ghe.example.com:8443/o/r/pull/4';
     const file = transcript(bash('gh pr create --fill', url, { gitOperation: created(4, url) }));
-    assert.strictEqual(readSessionPr(file)?.url, url);
+    assert.strictEqual((await read(file))?.url, url);
   })) p++; else f++;
 
   console.log('\nPassed: ' + p + '  Failed: ' + f + '\n');
   return f;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) process.exit(run() > 0 ? 1 : 0);
+export async function run(): Promise<number> {
+  console.log('\n=== pr-detect (readSessionPr) ===\n');
+  let failed = await cases(async file => readSessionPr(file));
+  // A 64-byte slice splits every `gh pr create` call from its result across slices, so the async reader is proved at slice boundaries too.
+  for (const slice of [64, undefined]) {
+    console.log(`\n=== pr-detect (readSessionPrAsync, slice ${slice ?? 'default'}) ===\n`);
+    _setFoldSliceBytes(slice);
+    try { failed += await cases(readSessionPrAsync); } finally { _setFoldSliceBytes(); }
+  }
+  return failed;
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) process.exit((await run()) > 0 ? 1 : 0);

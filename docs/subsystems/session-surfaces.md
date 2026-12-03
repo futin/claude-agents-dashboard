@@ -173,7 +173,7 @@ hand-over of a `dashboard` session, and for a fresh desktop launch once its firs
 
 **`Session.desktopOwned`** marks a session the app now holds, so the dashboard offers neither a headless resume nor a second hand-over for it. It is set
 from `desktopLiveSessionIds()` (`server/lib/archived.ts`): the `cliSessionId` of every registry record that is not archived, a second verdict from the
-same pass over the same files as `archivedSessionIds` — one mtime-keyed cache, so the second of the two calls a poll makes opens no record, and the server
+same pass over the same files as `archivedSessionIds` — one mtime-keyed cache, read once per poll for both sets (`desktopStoreIds`, #721), and the server
 warms it at startup (`warmDesktopStore`). Its failure direction is the **inverse** of the archive verdict's: a wrong "archived" hides a
 row, so that verdict fails open to "not archived"; a wrong "not owned" admits a second writer on one transcript, so this reader treats a record as live
 unless `isArchived` is exactly `true` and only ever adds an id. What it cannot read (no root, an unreadable or malformed record, no string `cliSessionId`)

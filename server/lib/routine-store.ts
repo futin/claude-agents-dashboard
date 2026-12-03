@@ -109,14 +109,11 @@ export async function writePinsSnapshotWhenReady(config: Config): Promise<void> 
   writePinsSnapshot(config, listPinRows(config, pins, await readyPinListOptions(pins)));
 }
 
-/**
- * The boot id exactly as the wrapper computes it (`bootId()` in `plugin/lib/run-routine.mjs`): the `sec` of `sysctl -n kern.boottime` on macOS, the trimmed
- * `/proc/sys/kernel/random/boot_id` elsewhere, null when neither reads. A lock or owner file from another boot is stale whatever pid it names.
- */
-export function bootId(): string | null {
+/** The boot id as the OS reports it, read fresh: `sysctl` bounded by a 2 s timeout, which throws like any other failure and so reads as null. */
+function readBootId(): string | null {
   try {
     if (process.platform === 'darwin') {
-      const out = execFileSync('sysctl', ['-n', 'kern.boottime'], { encoding: 'utf8' });
+      const out = execFileSync('sysctl', ['-n', 'kern.boottime'], { encoding: 'utf8', timeout: 2000 });
       const m = out.match(/sec = (\d+)/);
       return m ? m[1] : out.trim();
     }
@@ -124,6 +121,28 @@ export function bootId(): string | null {
   } catch {
     return null;
   }
+}
+
+let bootReader: () => string | null = readBootId;
+let bootMemo: string | null = null;
+
+/** Test seam: forget the memoised boot id, and optionally read it through `reader` instead of the OS; `null` restores the OS read. */
+export function resetBootId(reader?: (() => string | null) | null): void {
+  bootMemo = null;
+  if (reader !== undefined) bootReader = reader ?? readBootId;
+}
+
+/**
+ * The boot id exactly as the wrapper computes it (`bootId()` in `plugin/lib/run-routine.mjs`): the `sec` of `sysctl -n kern.boottime` on macOS, the trimmed
+ * `/proc/sys/kernel/random/boot_id` elsewhere, null when neither reads. A lock or owner file from another boot is stale whatever pid it names.
+ * The first non-null answer is kept for the process lifetime — a boot id cannot change under a running process — so the lock sweep pays one `sysctl`
+ * per server run, not one per call (#721); a null is not kept, so a transient failure is retried.
+ */
+export function bootId(): string | null {
+  if (bootMemo !== null) return bootMemo;
+  const id = bootReader();
+  if (id !== null) bootMemo = id;
+  return id;
 }
 
 /** The process seam: tests pass a fake, never a real foreign pid. */

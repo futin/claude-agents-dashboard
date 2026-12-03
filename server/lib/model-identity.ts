@@ -42,6 +42,11 @@ export function resolveModelIdentity(
   return identities.resolve(filePath, tailId, tailStart, size);
 }
 
+/** Forget the remembered model identity of a transcript that is gone (`readTranscript`, #721). */
+export function forgetModelIdentity(filePath: string): void {
+  identities.forget(filePath);
+}
+
 /** Test seam: drop all remembered identities. */
 export function resetModelIdentityCache(): void {
   identities.reset();

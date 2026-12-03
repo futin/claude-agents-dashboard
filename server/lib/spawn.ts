@@ -47,7 +47,7 @@
  * tests. No test ever spawns a real `claude` CLI.
  */
 
-import { spawn as nodeSpawn, spawnSync } from 'node:child_process';
+import { spawn as nodeSpawn } from 'node:child_process';
 import type { ChildProcess, SpawnOptions } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 
@@ -321,22 +321,35 @@ export function buildSpawnArgs(input: SpawnInput): string[] {
 /** Per-probe wall-clock ceiling. `claude --version` returns almost instantly; this is a safety rail, not an expected wait. */
 const PROBE_TIMEOUT_MS = 5_000;
 
-/** Probe result for this process. `null` = not probed yet. Mirrors `transcribe.ts`'s `probed`. */
-let spawnProbed: boolean | null = null;
+/** Probe result for this process, as the promise of it, so concurrent callers share one child. `null` = not probed yet. */
+let spawnProbed: Promise<boolean> | null = null;
+let spawnProbeTimeoutMs = PROBE_TIMEOUT_MS;
 
 /** Drop the cached probe. Tests only — a running server never changes its CLI binary mid-flight. */
 export function resetSpawnProbe(): void {
   spawnProbed = null;
 }
 
-function computeSpawnProbe(config: Config): boolean {
-  if (!config.claudeBin) return false;
-  try {
-    const result = spawnSync(config.claudeBin, ['--version'], { timeout: PROBE_TIMEOUT_MS, stdio: 'ignore' });
-    return result.status === 0 && !result.error;
-  } catch {
-    return false;
-  }
+/** Test seam: a shorter probe ceiling, so the timeout path runs in milliseconds. `null` restores {@link PROBE_TIMEOUT_MS}. */
+export function setSpawnProbeTimeoutMs(ms: number | null): void {
+  spawnProbeTimeoutMs = ms ?? PROBE_TIMEOUT_MS;
+}
+
+/** `claude --version` as an async child (#721): the request that first asks waits on it, the event loop does not. True only on exit status 0. */
+function computeSpawnProbe(config: Config): Promise<boolean> {
+  if (!config.claudeBin) return Promise.resolve(false);
+  return new Promise(resolve => {
+    let child: ChildProcess;
+    try {
+      child = nodeSpawn(config.claudeBin, ['--version'], { stdio: 'ignore' });
+    } catch {
+      resolve(false);
+      return;
+    }
+    const timer = setTimeout(() => { child.kill('SIGKILL'); resolve(false); }, spawnProbeTimeoutMs);
+    child.once('error', () => { clearTimeout(timer); resolve(false); });
+    child.once('exit', code => { clearTimeout(timer); resolve(code === 0); });
+  });
 }
 
 /**
@@ -344,9 +357,10 @@ function computeSpawnProbe(config: Config): boolean {
  * spawn per server run, never one per request. Unlike `probeTranscribe`, a
  * failure is cached too. False, without ever invoking a process, when
  * `config.claudeBin` is empty — the "unset means off" rule every optional
- * feature in this config follows (`whisperModel`, `ntfyTopic`, …).
+ * feature in this config follows (`whisperModel`, `ntfyTopic`, …). The server
+ * kicks it at startup, so the first request normally finds it settled.
  */
-export function probeSpawn(config: Config): boolean {
+export function probeSpawn(config: Config): Promise<boolean> {
   if (spawnProbed === null) spawnProbed = computeSpawnProbe(config);
   return spawnProbed;
 }

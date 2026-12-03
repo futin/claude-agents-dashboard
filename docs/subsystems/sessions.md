@@ -177,6 +177,23 @@ of 256 files (`MAX_ENTRIES`): every device polls with its own `?limit=` (up to `
 the cap must exceed that union — an LRU smaller than a cyclic working set re-folds every file in full on every poll (#635). Eviction then reaches only
 sessions no device shows, and one that comes back re-folds in full.
 
+**A cold fold never runs on the poll's synchronous path** (#721). `scanSessions` calls `readSessionTasks` row by row, synchronously, so a cold fold of a
+multi-megabyte transcript there held the event loop for the whole file. `scanSnapshot` therefore awaits `warmSessionTasks` over exactly the scan's
+candidate pool (`scanCandidates` in `scan.ts`, the same selection the scan itself makes) before it scans: the warm folds each file through
+`foldLinesInSlices` (`jsonl-tail.ts`, 1 MB slices with a yield between them) into the same cache entry, and two warms of one file share one fold. The scan's
+own calls then read only what was appended since. The server also kicks `warmDefaultSessionTasks` at startup beside the desktop-store warm, for the
+unfiltered default rows, so the first poll after a restart usually finds the folds done.
+
+The scan's other cold reads are warmed the same way, in this order (`warmPoll` in `scan-snapshot.ts`): the root's first listing walk (`warmListing`,
+below), then one 16 KB head per transcript in the lookback (`warmLaunchCwds` in `transcript.ts` over `lookbackRefs` in `scan.ts`, the list
+`scanCandidates`' project pre-filter reads `launchCwd` from), then the folds, then each candidate's 256 KB tail (`warmTranscripts`, into the tail memo the
+rows read through `readTranscript`). Each warm does the same reads into the same cache the scan would, a few files per event-loop turn: it yields once 8 ms
+of work is spent (`sliceClock`). Each warm also opens a file its cache misses asynchronously first (`openAhead`, `server/lib/open-ahead.ts`), as do
+the desktop-store warm and the startup cwd warm: on this machine an on-access scanner held single `openSync` calls 45–102 ms (2026-12-03), and the async
+open moves that wait to the threadpool, so the read's own open finds the verdict cached (sync opens then peaked at 23–38 ms). On 2026-12-03 (macOS, 3,700
+transcripts, load averages 10–26 on 10 cores) a cold first poll's longest event-loop block went from 533–660 ms on `main` to 40–113 ms over 16 runs,
+three of them above 100 ms.
+
 - **A result confirms the call.** A `TaskCreate` becomes a task only when its result carries `toolUseResult.task.id`, and a `TaskUpdate` applies only on
   `success: true` — a call that failed validation changes nothing. A call whose result never arrives (a session killed mid-call) stays pending and is never
   applied.
@@ -288,6 +305,9 @@ Invariants:
 
 - **Coverage never expires** — transcripts are append-only, so "already searched" stays
   true forever. A file that *shrank* was rotated or truncated and drops its entry.
+- **The entries do expire, by count** (#721): each cache is an LRU of `RECORD_CACHE_MAX` (4096) files, and `readTranscript` finding a transcript gone drops
+  its title, model-identity and compact-history entries (`forgetTranscript` in `transcript.ts`), so a server that runs for weeks holds one entry per
+  transcript still on disk, not one per transcript it ever saw. An evicted file that comes back is searched again from its tail.
 - **An append that outruns the tail window searches only the gap** (#541): `[size − RECORD_SLACK, tailStart)` against the remembered size, stitched onto the
   covered range — a hit there is newer than anything remembered, a miss keeps the remembered answer. The `RECORD_SLACK` overlap re-reaches a record that was
   still being written at the old size, whose partial line was never parsed. Only a file with no entry, or one that shrank, is scanned from byte 0.
@@ -513,6 +533,8 @@ Two properties make it affordable and safe:
   not classify the whole store on the request path — measured 2026-11-25 at 1,646 records, 227 MB, a cold pass of both readers cost ~5.6 s.
   `scanSnapshot` awaits a warm still in flight (`desktopStoreReady`) before it reads the store, so a poll that lands during the warm answers late
   instead of sweeping the rest of the store inline; a second `warmDesktopStore` call while one runs shares it, and one after it settles starts a new pass.
+  A poll then sweeps the store **once** (`desktopStoreIds`, #721), taking both the archived and the live set from that one pass; before, each reader
+  re-stat-ed every record.
   The two synchronous readers in `api.ts` (the resume refusal and the single-row read) are not gated: they run on a click, not on the poll.
 - **Fail open.** Missing store (every non-macOS host), unreadable file, malformed JSON,
   absent flag → empty set, nothing hidden. Wrongly hiding a live session is the harmful
@@ -521,8 +543,8 @@ Two properties make it affordable and safe:
   `desktopLiveSessionIds` reads the same records with the **inverse** fail direction — it names the sessions the app holds open (`Session.desktopOwned`),
   where a false "not owned" admits a second writer, so an absent or odd `isArchived` counts as live. See [session surfaces](session-surfaces.md).
 
-The filter is applied at the **call sites**, not inside `listTranscripts()`: `api.ts` passes
-`archivedIds: archivedSessionIds()` into `scanSessions` and into `listRecentProjects`
+The filter is applied at the **call sites**, not inside `listTranscripts()`: `scan-snapshot.ts` passes
+`desktopStoreIds().archived` into `scanSessions`, and `management.ts` passes `archivedSessionIds()` into `listRecentProjects`
 ([configs](configs.md)), the same injected-Set pattern as `pendingIds`. Two other readers
 deliberately keep seeing archived transcripts — `analytics.ts` `listReports` through
 the held listing (`sharedListing`, each ref it uses stat-ed again; a kaizen entry must still resolve its transcript), and the `api.ts` id lookups
@@ -544,7 +566,8 @@ Archived ids are dropped before the sort, so a deleted session doesn't eat a poo
 **Project filter before the cap.** `?project=` (repeatable; `projectParams` in `api.ts` → `ScanOptions.projects`) narrows the pool *before* the slice, so a
 project with no session among the newest `maxSessions` overall still fills its rows; without it the toolbar's Project facet could only hide rows the
 payload already had. The pre-filter cannot afford `readTranscript`'s 256 KB tail on every transcript in the lookback (226 at 7 days, 2026-10-21), so it
-names each one's project from `launchCwd` — the 16 KB head read, cached per file in `originCache` alongside `resolveOriginCwd`. A transcript whose head
+names each one's project from `launchCwd` — the 16 KB head read, cached per file in `originCache` alongside `resolveOriginCwd` (an LRU of `ORIGIN_MAX`, 4096
+files, that drops a transcript found gone, #721). A transcript whose head
 holds no cwd yet stays a candidate, and every parsed row is checked against the set again, so the cheap name only decides what gets parsed, never what is
 shown. Those still-unknown transcripts get a `maxSessions * 2` pool of their own beside the matching ones' (#481): sharing one pool, a run of recent
 headless transcripts with no cwd yet could fill it ahead of every match and leave the filtered board short of rows. The same pass builds `SessionsResponse.projects` — every project in the lookback, plus the rows' own — which is what the picker offers.
@@ -613,6 +636,12 @@ that sees it makes it hot again. Readers that go on to read the file (`resolveTr
 so they never see a lagged size. On 2026-12-01 (macOS, 3,538 top-level transcripts, 311 touched in 7 days) a walk at the poll's 1 s cadence went from
 3,538 stats in 13.3 ms (median) to 419 stats — 311 hot plus a 108-file cold slice — in 7.1 ms. `resetListingCache` drops the tier state with the held
 listing.
+
+**A root's first walk is made in slices** (`warmListing`, #721). With no tier state yet every file is stat-ed, about 100 ms in one turn over 3,700
+transcripts (2026-12-03), so `scanSnapshot`, `warmDefaultSessionTasks` and the startup cwd warm (`warmProjectCwds`) await `warmListing` before their
+`sharedListing`: it walks through `listTranscriptsInSlices` (`scan.ts`), yielding between dirs and stats, seeds the tiers exactly as a synchronous first
+walk would and holds the result, so the `sharedListing` after it serves that. Concurrent calls for one root share the walk; a held listing inside the max
+age, or tiers already seeded, make it a no-op — a seeded walk stats only the hot and due files, which `sharedListing` does in one turn.
 
 `resolveTranscript` takes the held refs for the id, stats each again so size and mtime are current, drops the gone ones and reduces with
 `newestPerId`; an id the listing lacks falls back to `findTranscript`'s name walk, so a session created after the listing is found on its first

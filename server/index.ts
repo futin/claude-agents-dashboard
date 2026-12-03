@@ -57,6 +57,9 @@ import { createDashboardHub } from './lib/hub-widgets.js';
 import { startGitFetchTimer } from './lib/git-fetch.js';
 import { warmDesktopStore } from './lib/archived.js';
 import { warmProjectCwds } from './lib/management.js';
+import { warmDefaultSessionTasks } from './lib/scan-snapshot.js';
+import { probeSpawn } from './lib/spawn.js';
+import { probeTranscribe } from './lib/transcribe.js';
 import { crossSiteWrite, hostAllowed } from './lib/request-guard.js';
 import { armUsageAlerts } from './lib/usage-alerts.js';
 import { startUsageRecording } from './lib/usage-history.js';
@@ -261,7 +264,10 @@ export function createRequestListener(config: Config): http.RequestListener {
       return void serveAnalytics(config, res);
     }
     if (u.pathname === '/api/health') {
-      return void serveHealth(config, res, req);
+      return void serveHealth(config, res, req).catch(e => {
+        console.error('[dashboard] health failed:', (e as Error).message);
+        if (!res.headersSent) { res.writeHead(500); res.end(); }
+      });
     }
     // Where a tapped desk notification lands, to be dismissed (see api.ts).
     if (u.pathname === '/api/dismiss') {
@@ -559,6 +565,11 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     void warmDesktopStore().catch(() => {});
     // Same, for the cwd cache: without it the first /api/pins or /api/git-stats after a restart parses every project dir's newest transcript inline (#619).
     void warmProjectCwds().catch(() => {});
+    // And the task folds of the default rows: without it the first poll folds each candidate's whole transcript in its own turn (#721).
+    void warmDefaultSessionTasks(config);
+    // Both CLI probes are async children now (#721); started here, the first /api/health normally finds them settled. Neither rejects.
+    void probeSpawn(config);
+    void probeTranscribe(config);
 
     // Opt-in (`ROUTINES_OWNER`); a server that loses the owner claim, or never makes it, only reads (routines spec §Owning server). After the two warms
     // above, so its boot pins snapshot waits on them instead of running both passes inline (#662).

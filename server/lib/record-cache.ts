@@ -58,6 +58,10 @@ export interface RecordCache<T> {
    * @param size      file size the tail was read from
    */
   resolve(filePath: string, tailHit: T | null, tailStart: number, size: number): T | null;
+  /** Drop what is remembered for one file — it is gone from disk. */
+  forget(filePath: string): void;
+  /** Test seam: change this instance's entry cap; no argument restores {@link RECORD_CACHE_MAX}. */
+  setMax(n?: number): void;
   /** Test seam: drop everything remembered. */
   reset(): void;
   /**
@@ -66,8 +70,18 @@ export interface RecordCache<T> {
   stats(): { entries: number; fullScans: number; gapScans: number; bytesScanned: number };
 }
 
+/** Most files one record cache holds, least-recently-used out past it (#721) — far above the transcripts one lookback lists. */
+export const RECORD_CACHE_MAX = 4096;
+
 export function createRecordCache<T>(marker: string, extract: (rec: any) => T | null): RecordCache<T> {
   const cache = new Map<string, Entry<T>>();
+  let max = RECORD_CACHE_MAX;
+  /** Remember `entry` as the newest use of `filePath`; every resolve that answers re-puts its entry, so a hit refreshes it too. */
+  const put = (filePath: string, entry: Entry<T>): void => {
+    cache.delete(filePath);
+    cache.set(filePath, entry);
+    while (cache.size > max) cache.delete(cache.keys().next().value as string);
+  };
   let fullScans = 0;
   let gapScans = 0;
   let bytesScanned = 0;
@@ -151,7 +165,7 @@ export function createRecordCache<T>(marker: string, extract: (rec: any) => T | 
 
     // The tail window is the newest bytes, so a hit there wins outright.
     if (tailHit !== null) {
-      cache.set(filePath, { value: tailHit, scannedFrom: tailStart, size });
+      put(filePath, { value: tailHit, scannedFrom: tailStart, size });
       return tailHit;
     }
 
@@ -159,7 +173,7 @@ export function createRecordCache<T>(marker: string, extract: (rec: any) => T | 
     // window with no gap, [entry.scannedFrom, size) is covered and the remembered
     // answer is still the newest one there is.
     if (entry && entry.size >= tailStart) {
-      cache.set(filePath, { ...entry, size });
+      put(filePath, { ...entry, size });
       return entry.value;
     }
 
@@ -183,14 +197,14 @@ export function createRecordCache<T>(marker: string, extract: (rec: any) => T | 
         }
       }
       const value = found !== null ? found : entry.value;
-      cache.set(filePath, { value, scannedFrom: entry.scannedFrom, size });
+      put(filePath, { value, scannedFrom: entry.scannedFrom, size });
       return value;
     }
 
     // Nothing remembered: establish coverage from byte 0, once per file.
     if (tailStart <= 0) {
       // The tail already was the whole file; the miss is authoritative.
-      cache.set(filePath, { value: null, scannedFrom: 0, size });
+      put(filePath, { value: null, scannedFrom: 0, size });
       return null;
     }
 
@@ -208,13 +222,18 @@ export function createRecordCache<T>(marker: string, extract: (rec: any) => T | 
       }
     }
 
-    cache.set(filePath, { value: found, scannedFrom: 0, size });
+    put(filePath, { value: found, scannedFrom: 0, size });
     return found;
   }
 
   return {
     findInLines,
     resolve,
+    forget(filePath) { cache.delete(filePath); },
+    setMax(n) {
+      max = n ?? RECORD_CACHE_MAX;
+      while (cache.size > max) cache.delete(cache.keys().next().value as string);
+    },
     reset() { cache.clear(); fullScans = 0; gapScans = 0; bytesScanned = 0; },
     stats() { return { entries: cache.size, fullScans, gapScans, bytesScanned }; }
   };

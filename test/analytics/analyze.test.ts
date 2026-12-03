@@ -5,11 +5,24 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 
 import { readAgents } from '../../server/lib/agents.js';
-import { analyzeSession } from '../../server/lib/analyze.js';
+import { analyzeSession as analyzeSync, analyzeSessionAsync } from '../../server/lib/analyze.js';
+import { _setFoldSliceBytes } from '../../server/lib/jsonl-tail.js';
 import { extractResults } from '../../server/lib/tool-output-replay.js';
 
 function test(name: string, fn: () => void): boolean {
   try { fn(); console.log('  ✓ ' + name); return true; }
+  catch (e) { console.log('  ✗ ' + name); console.log('    ' + (e as Error).message); return false; }
+}
+
+/** Every (file, id) a case analysed, so the async reader can be checked against the sync one on the same fixtures afterwards (#721). */
+const analysed = new Map<string, { file: string; id?: string }>();
+function analyzeSession(file: string, id?: string): ReturnType<typeof analyzeSync> {
+  analysed.set(`${file}\0${id ?? ''}`, { file, id });
+  return analyzeSync(file, id);
+}
+
+async function testAsync(name: string, fn: () => Promise<void>): Promise<boolean> {
+  try { await fn(); console.log('  ✓ ' + name); return true; }
   catch (e) { console.log('  ✗ ' + name); console.log('    ' + (e as Error).message); return false; }
 }
 
@@ -91,7 +104,7 @@ function taskRec(id: string, type: string, iso: string) {
   return { timestamp: iso, message: { role: 'assistant', content: [{ type: 'tool_use', id, name: 'Task', input: { subagent_type: type, description: 'do' } }] } };
 }
 
-export function run(): number {
+export async function run(): Promise<number> {
   console.log('\n=== analyze.ts ===\n');
   let p = 0, f = 0;
 
@@ -922,8 +935,65 @@ export function run(): number {
     })) p++; else f++;
   }
 
+  // ── #721: analyzeSessionAsync is the same fold read in slices — the sync reader is its oracle ──
+  const bothAgree = async (file: string, id?: string): Promise<void> => {
+    const want = analyzeSync(file, id);
+    assert.ok(want !== undefined);
+    assert.deepStrictEqual(await analyzeSessionAsync(file, id), want, file);
+  };
+  for (const [label, slice] of [['64-byte slices', 64], ['the default slice', undefined]] as const) {
+    if (await testAsync(`analyzeSessionAsync deep-equals analyzeSession on every fixture above, at ${label}`, async () => {
+      assert.ok(analysed.size > 50, `only ${analysed.size} fixtures recorded`);
+      _setFoldSliceBytes(slice);
+      try {
+        for (const { file, id } of analysed.values()) await bothAgree(file, id);
+      } finally { _setFoldSliceBytes(); }
+    })) p++; else f++;
+  }
+
+  if (await testAsync('a final record with no trailing newline is analysed by both readers, and its mirror with one too', async () => {
+    const recs = [
+      usageRec({ input_tokens: 10, output_tokens: 5 }, '2026-07-01T10:00:00Z', { id: 'm1' }),
+      usageRec({ input_tokens: 20, output_tokens: 7 }, '2026-07-01T10:00:01Z', { id: 'm2', model: 'claude-sonnet-4-5' })
+    ];
+    const bare = fixture(recs);
+    const ended = fixture(recs);
+    fs.appendFileSync(ended, '\n');
+    _setFoldSliceBytes(64);
+    try {
+      for (const file of [bare, ended]) {
+        const a = await analyzeSessionAsync(file);
+        assert.deepStrictEqual(a, analyzeSync(file));
+        // The last record's turn and model are counted, so the unterminated line was read.
+        assert.strictEqual(a!.totals.output, 12);
+        assert.ok(a!.models.includes('claude-sonnet-4-5'));
+      }
+    } finally { _setFoldSliceBytes(); }
+  })) p++; else f++;
+
+  if (await testAsync('a multibyte character straddling a slice boundary decodes the same in both readers', async () => {
+    // Pad the first line so that 'é' (2 bytes) and '🙂' (4 bytes) land across a 64-byte boundary for some padding length.
+    for (let pad = 0; pad < 8; pad++) {
+      const text = 'x'.repeat(pad) + 'é🙂é🙂é🙂é🙂é🙂é🙂é🙂é🙂';
+      const file = fixture([
+        { timestamp: '2026-07-01T10:00:00Z', cwd: '/tmp/' + text, message: { role: 'user', content: text } },
+        usageRec({ input_tokens: 1 }, '2026-07-01T10:00:01Z', { id: 'm1' })
+      ]);
+      _setFoldSliceBytes(64);
+      try {
+        const a = await analyzeSessionAsync(file);
+        assert.deepStrictEqual(a, analyzeSync(file));
+        assert.strictEqual(a!.cwd, '/tmp/' + text);
+      } finally { _setFoldSliceBytes(); }
+    }
+  })) p++; else f++;
+
+  if (await testAsync('analyzeSessionAsync on a missing file → null', async () => {
+    assert.strictEqual(await analyzeSessionAsync('/no/such/transcript.jsonl'), null);
+  })) p++; else f++;
+
   console.log('\nPassed: ' + p + '  Failed: ' + f + '\n');
   return f;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) process.exit(run() > 0 ? 1 : 0);
+if (import.meta.url === `file://${process.argv[1]}`) process.exit((await run()) > 0 ? 1 : 0);

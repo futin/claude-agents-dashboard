@@ -16,7 +16,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { analyzeSession } from './analyze.js';
+import { analyzeSessionAsync } from './analyze.js';
 import { findTranscriptByPrefix, projectsRoot, restatRef } from './scan.js';
 import type { TranscriptRef } from './scan.js';
 import { subagentDirOf } from './subagent-usage.js';
@@ -69,11 +69,11 @@ function analysisKey(ref: TranscriptRef): string {
 const analysisCache = new Map<string, { key: string; analysis: SessionAnalysis }>();
 
 /** The memoised analysis when the transcript and its subagent dir are unchanged, else a fresh one. A null result is never stored. */
-function cachedAnalysis(ref: TranscriptRef): SessionAnalysis | null {
+async function cachedAnalysis(ref: TranscriptRef): Promise<SessionAnalysis | null> {
   const key = analysisKey(ref);
   const hit = analysisCache.get(ref.file);
   if (hit && hit.key === key) return hit.analysis;
-  const analysis = analyzeSession(ref.file, ref.id);
+  const analysis = await analyzeSessionAsync(ref.file, ref.id);
   if (analysis) analysisCache.set(ref.file, { key, analysis });
   else analysisCache.delete(ref.file);
   return analysis;
@@ -95,8 +95,11 @@ export function _analyticsCacheSize(): number {
  * (null if the transcript is gone), memoised while the transcript and its subagent dir are
  * unchanged. The report's other fields are rebuilt every call — the log can change while
  * the transcript does not. Fails open to [] only at the caller.
+ *
+ * A cold analysis reads its transcript one slice per event-loop turn ({@link analyzeSessionAsync}, #721), and the reports are built one after another,
+ * so the first visit to Analytics never holds the loop for a whole transcript, nor reads every transcript at once.
  */
-export function listReports(limit: number, opts: { homeDir?: string } = {}): AnalyticsReport[] {
+export async function listReports(limit: number, opts: { homeDir?: string } = {}): Promise<AnalyticsReport[]> {
   const { lessons, statuses, verdicts } = readLogEvents(logPath(opts.homeDir));
   const recent = recentLessons(lessons, limit);
   if (!recent.length) { analysisCache.clear(); return []; }
@@ -106,15 +109,16 @@ export function listReports(limit: number, opts: { homeDir?: string } = {}): Ana
   const transcripts = sharedListing(projectsRoot(opts.homeDir));
   const looked = new Set<string>();
 
-  const reports = recent.map(entry => {
+  const reports: AnalyticsReport[] = [];
+  for (const entry of recent) {
     const held = ID_RE.test(entry.idPrefix)
       ? findTranscriptByPrefix(transcripts, entry.idPrefix)
       : undefined;
     const ref = held ? restatRef(held) ?? undefined : undefined;
     if (ref) looked.add(ref.file);
-    const analysis = ref ? cachedAnalysis(ref) : null;
+    const analysis = ref ? await cachedAnalysis(ref) : null;
     const sessionId = ref?.id ?? entry.idPrefix;
-    return {
+    reports.push({
       sessionId,
       project: projectName(analysis?.cwd ?? null, entry.project),
       cwd: analysis?.cwd ?? null,
@@ -126,8 +130,8 @@ export function listReports(limit: number, opts: { homeDir?: string } = {}): Ana
       ...(entry.none ? { lessonNone: true } : {}),
       lessonStatus: statusForSession(statuses, sessionId),
       lessonVerdict: verdictForSession(verdicts, sessionId)
-    };
-  });
+    });
+  }
   // Bound: a session that dropped out of the last N is released.
   for (const file of analysisCache.keys()) if (!looked.has(file)) analysisCache.delete(file);
   return reports;

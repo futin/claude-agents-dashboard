@@ -195,7 +195,8 @@ server/
   lib/entrypoint.ts  the transcript `entrypoint` labels read or stamped: `sdk-cli`, and `claude-agents-dashboard` under SPAWN_OWN_ENTRYPOINT
   lib/request-guard.ts  pure pre-route checks: `hostAllowed` (DNS rebinding) and `crossSiteWrite` (CSRF)
   lib/transcript.ts  tail-reads a transcript → tokens/model/window/activity; the tail scan is memoised per file by size and mtime (LRU, 1024),
-                  the window and percent recomputed per call
+                  the window and percent recomputed per call; `warmLaunchCwds` and `warmTranscripts` fill the head and tail caches in slices
+                  before the poll's synchronous scan
   lib/transcript-record.ts  `isConversationRecord`, the api-request-blob filter; a zero-import leaf transcript.ts re-exports, generated for /kaizen
   lib/transcript-text.ts  a message's, a tool_result's and a human turn's text, `approxTokens`, `isErrorResult` — the zero-import leaf analyze.ts and
                   agents.ts share, generated into `plugin/lib/transcript-text.mjs` for /kaizen
@@ -287,8 +288,10 @@ server/
                   and the hub's sessions tile both serve; it reads transcript-listing.ts's listing at most `POLL_LISTING_MAX_AGE_MS` (1 s) old,
                   and `sharedProcProbe` is the one async
                   `ps`/`lsof` probe those readers and GET /api/sessions/:id share (joined while in flight, reused for `PROBE_TTL_MS`)
+  lib/open-ahead.ts  `openAhead`: an async open-and-close the warms run before a cold file's sync read, so a slow open waits off the event loop
   lib/transcript-listing.ts  the one held transcript listing every request path reads (≤ 1 s old for the poll, ≤ 3 s for the rest): `sharedListing`,
-                  `publishListing`, `resolveTranscript` for id lookups; its walks tier their stats (files idle > 7 d re-stat-ed over 30 s)
+                  `publishListing`, `resolveTranscript` for id lookups; its walks tier their stats (files idle > 7 d re-stat-ed over 30 s), and a
+                  root's first walk is made in slices by `warmListing`
   lib/dir-cache.ts  `cachedEntries`: a directory's entries, re-read only when its mtime or inode moved (and never within `RACY_MS` of the mtime) —
                   every transcript walk in scan.ts lists dirs through it; the file stats are scan.ts's (all, or tiered when given `StatTiers`)
   lib/account.ts      `~/.claude.json` → `oauthAccount` as display strings, behind GET /api/account; fail-open to null
@@ -305,7 +308,7 @@ server/
                   and session-spend.ts
   lib/usage-line.ts  the one parse of an assistant usage line (id, model, ts, four counts); usage-ledger, session-spend,
                   analyze, scripts/lib/transcript-audit.ts and scripts/check-token-weights.ts each keep their own gates on it
-  lib/jsonl-tail.ts  byte-offset JSONL follower: foldLines, the chunked read loop of all seven followers (tasks.ts, pr-detect.ts,
+  lib/jsonl-tail.ts  byte-offset JSONL follower: foldLines (and foldLinesInSlices, the same fold yielding between slices), the chunked read loop of all seven followers (tasks.ts, pr-detect.ts,
                   usage-ledger.ts, routine-log.ts, routine-run.ts directly; agents-cache.ts and session-spend.ts through followJsonl)
   lib/sessionAnalyticsLog.ts  parses ~/.claude/session-analytics-log.md
   lib/analytics.ts  reader for the Analytics tab

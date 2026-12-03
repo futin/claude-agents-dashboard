@@ -4,10 +4,15 @@ import os from 'node:os';
 import path from 'node:path';
 
 import type { SessionTask } from '../../shared/types.js';
-import { CHUNK_BYTES, MAX_ENTRIES, readSessionTasks, resetTaskCache, taskCacheStats } from '../../server/lib/tasks.js';
+import { _setTaskWarmSliceBytes, CHUNK_BYTES, MAX_ENTRIES, readSessionTasks, resetTaskCache, taskCacheStats, warmSessionTasks } from '../../server/lib/tasks.js';
 
 function test(name: string, fn: () => void): boolean {
   try { fn(); console.log('  ✓ ' + name); return true; }
+  catch (e) { console.log('  ✗ ' + name); console.log('    ' + (e as Error).message); return false; }
+}
+
+async function testAsync(name: string, fn: () => Promise<void>): Promise<boolean> {
+  try { await fn(); console.log('  ✓ ' + name); return true; }
   catch (e) { console.log('  ✗ ' + name); console.log('    ' + (e as Error).message); return false; }
 }
 
@@ -112,7 +117,7 @@ function rt(file: string): SessionTask[] | null {
 const subjects = (t: SessionTask[] | null): string[] | null => t && t.map((x) => x.subject);
 const statuses = (t: SessionTask[] | null): string[] | null => t && t.map((x) => x.status);
 
-export function run(): number {
+export async function run(): Promise<number> {
   console.log('\n=== tasks.ts ===\n');
   let p = 0, f = 0;
 
@@ -534,8 +539,54 @@ export function run(): number {
     assert.deepStrictEqual(subjects(rt(file)), ['A']);
   })) p++; else f++;
 
+
+  // warmSessionTasks — the sliced warm the sessions poll awaits before its synchronous scan (#721).
+  /** A transcript with confirmed creates, an update and a plan ledger, so both halves of the fold have something to say. */
+  const warmBody = (root: string): string =>
+    create('1', 'A') + create('2', 'B') + update({ taskId: '1', status: 'in_progress' }) + header(root, 'docs/w.md') + ledger(root, 'Task 1: complete');
+
+  if (await testAsync('W1. warm then read: the same TaskState as a cold read, and the read itself reads 0 bytes', async () => {
+    const root = planRoot({ w: ['One', 'Two'] });
+    const body = warmBody(root);
+    const cold = readSessionTasks(transcript(body), root);
+    const file = transcript(body);
+    _setTaskWarmSliceBytes(64);
+    await warmSessionTasks([file]);
+    const before = taskCacheStats().bytesRead;
+    assert.strictEqual(before, fs.statSync(file).size, 'the warm read the file once');
+    assert.deepStrictEqual(readSessionTasks(file, root), cold);
+    assert.strictEqual(taskCacheStats().bytesRead, before, 'the read after the warm read nothing');
+  })) p++; else f++;
+
+  if (await testAsync('W2. after a warm, an append is all the next read reads', async () => {
+    const root = planRoot({ w: ['One', 'Two'] });
+    const file = transcript(warmBody(root));
+    await warmSessionTasks([file]);
+    const before = taskCacheStats().bytesRead;
+    const more = update({ taskId: '2', status: 'completed' });
+    fs.appendFileSync(file, more);
+    const r = readSessionTasks(file, null);
+    assert.strictEqual(taskCacheStats().bytesRead - before, Buffer.byteLength(more));
+    assert.ok(r.tasks !== null);
+  })) p++; else f++;
+
+  if (await testAsync('W3. two concurrent warms of one file read its bytes once in total', async () => {
+    const root = planRoot({ w: ['One', 'Two'] });
+    const file = transcript(warmBody(root));
+    _setTaskWarmSliceBytes(64);
+    await Promise.all([warmSessionTasks([file]), warmSessionTasks([file])]);
+    assert.strictEqual(taskCacheStats().bytesRead, fs.statSync(file).size);
+    assert.strictEqual(taskCacheStats().entries, 1);
+  })) p++; else f++;
+
+  if (await testAsync('W4. a missing file warms to nothing and does not reject', async () => {
+    resetTaskCache();
+    await warmSessionTasks([path.join(dir, 'no-such.jsonl')]);
+    assert.strictEqual(taskCacheStats().entries, 0);
+  })) p++; else f++;
+
   console.log('\nPassed: ' + p + '  Failed: ' + f + '\n');
   return f;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) process.exit(run() > 0 ? 1 : 0);
+if (import.meta.url === `file://${process.argv[1]}`) process.exit((await run()) > 0 ? 1 : 0);

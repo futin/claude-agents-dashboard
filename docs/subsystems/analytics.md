@@ -146,7 +146,9 @@ line's project tag.
   `subagents/` dir as `name:mtimeMs:size` — the dir is in the key because a synchronous Agent call writes its subagent transcript while the main
   transcript sits unchanged. A hit returns the stored `SessionAnalysis`; a miss re-runs it; a `null` is never stored, so an unreadable transcript is
   retried next request; entries for sessions the call did not look up are dropped. Only the analysis is memoised — `lessonStatus`, `lessonVerdict`
-  and the rest are rebuilt from the log every call. `analyzeSession` itself reads and parses the main transcript once: the agent-launch reducer
+  and the rest are rebuilt from the log every call. A miss runs `analyzeSessionAsync`, which folds the main transcript in 1 MB slices with a yield
+  between them (`foldLinesInSlices`, #721), so a cold `/api/analytics` over long transcripts never holds the event loop; `analyzeSession` is the
+  synchronous twin the tests hold it equal to. Either reads and parses the main transcript once: the agent-launch reducer
   (`agents.ts` `parseRecordEvents` / `applyEvent`) is fed from its own line loop. A miss reads only the subagent bytes appended since the last
   fold, through `session-spend.ts`'s cache (above). `analysis` is `null` when the transcript is gone.
 - **`reviewDue`** = lessons other than `none` ones exist AND no `review:` marker within 7 days

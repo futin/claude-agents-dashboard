@@ -27,6 +27,24 @@ function withEnvFile(body: string, fn: (cfg: ReturnType<typeof loadConfig>) => v
   finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
 
+/** {@link withEnvFile} for an async `fn`: the .env outlives it. */
+async function withEnvFileAsync(body: string, fn: (cfg: ReturnType<typeof loadConfig>) => Promise<unknown>): Promise<void> {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-tr-'));
+  const envPath = path.join(dir, '.env');
+  fs.writeFileSync(envPath, body);
+  try { await fn(loadConfig({ envPath })); }
+  finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
+
+/** {@link quietWarn} for an async `fn`: console.warn stays captured until it settles. */
+async function quietWarnAsync(fn: () => Promise<unknown>): Promise<string[]> {
+  const lines: string[] = [];
+  const prev = console.warn;
+  console.warn = (...args: unknown[]): void => { lines.push(args.map(String).join(' ')); };
+  try { await fn(); } finally { console.warn = prev; }
+  return lines;
+}
+
 /** Run `fn` with `console.warn` captured instead of printed, and hand back each line it wrote. */
 function quietWarn(fn: () => void): string[] {
   const lines: string[] = [];
@@ -237,74 +255,74 @@ export async function run(): Promise<number> {
     assert.equal(parseOutput('(silence)'), '');
   }));
 
-  check(test('probe is false with no model configured', () => {
+  check(await testAsync('probe is false with no model configured', async () => {
     resetProbe();
-    withEnvFile('', cfg => assert.equal(probeTranscribe(cfg), false));
+    await withEnvFileAsync('', async cfg => assert.equal(await probeTranscribe(cfg), false));
   }));
 
-  check(test('probe is false when the model file is missing', () => {
+  check(await testAsync('probe is false when the model file is missing', async () => {
     resetProbe();
-    withEnvFile('WHISPER_MODEL=/nope/missing.bin\n', cfg =>
-      assert.equal(probeTranscribe(cfg), false));
+    await withEnvFileAsync('WHISPER_MODEL=/nope/missing.bin\n', async cfg =>
+      assert.equal(await probeTranscribe(cfg), false));
   }));
 
-  check(test('probe is true with a real model file and a runnable binary', () => {
+  check(await testAsync('probe is true with a real model file and a runnable binary', async () => {
     resetProbe();
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-probe-'));
     try {
       const model = path.join(dir, 'ggml.bin');
       fs.writeFileSync(model, 'x');
       const bin = stubBin(dir, 'whisper-stub');
-      withEnvFile(`WHISPER_MODEL=${model}\nWHISPER_BIN=${bin}\n`, cfg =>
-        assert.equal(probeTranscribe(cfg), true));
+      await withEnvFileAsync(`WHISPER_MODEL=${model}\nWHISPER_BIN=${bin}\n`, async cfg =>
+        assert.equal(await probeTranscribe(cfg), true));
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   }));
 
-  check(test('probe is false when the binary does not exist', () => {
+  check(await testAsync('probe is false when the binary does not exist', async () => {
     resetProbe();
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-probe2-'));
     try {
       const model = path.join(dir, 'ggml.bin');
       fs.writeFileSync(model, 'x');
-      withEnvFile(`WHISPER_MODEL=${model}\nWHISPER_BIN=${path.join(dir, 'nothing-here')}\n`, cfg =>
-        assert.equal(probeTranscribe(cfg), false));
+      await withEnvFileAsync(`WHISPER_MODEL=${model}\nWHISPER_BIN=${path.join(dir, 'nothing-here')}\n`, async cfg =>
+        assert.equal(await probeTranscribe(cfg), false));
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   }));
 
-  check(test('probe keeps a cached false for 60 s, even after the config changes', () => {
+  check(await testAsync('probe keeps a cached false for 60 s, even after the config changes', async () => {
     resetProbe();
     let t = 1_000_000;
     setProbeClock(() => t);
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-probe3-'));
     try {
-      quietWarn(() => withEnvFile('', cfg => assert.equal(probeTranscribe(cfg), false)));
+      await quietWarnAsync(async () => await withEnvFileAsync('', async cfg => assert.equal(await probeTranscribe(cfg), false)));
       const model = path.join(dir, 'ggml.bin');
       fs.writeFileSync(model, 'x');
       const bin = stubBin(dir, 'whisper-stub');
       t += 59_999;
       // Same process, no resetProbe(), inside the backoff: the cached `false` must still win.
-      withEnvFile(`WHISPER_MODEL=${model}\nWHISPER_BIN=${bin}\n`, cfg =>
-        assert.equal(probeTranscribe(cfg), false));
+      await withEnvFileAsync(`WHISPER_MODEL=${model}\nWHISPER_BIN=${bin}\n`, async cfg =>
+        assert.equal(await probeTranscribe(cfg), false));
     } finally { fs.rmSync(dir, { recursive: true, force: true }); setProbeClock(null); resetProbe(); }
   }));
 
-  check(test('probe re-probes after 60 s and returns true once the engine is there', () => {
+  check(await testAsync('probe re-probes after 60 s and returns true once the engine is there', async () => {
     resetProbe();
     let t = 1_000_000;
     setProbeClock(() => t);
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-probe4-'));
     try {
-      quietWarn(() => withEnvFile('', cfg => assert.equal(probeTranscribe(cfg), false)));
+      await quietWarnAsync(async () => await withEnvFileAsync('', async cfg => assert.equal(await probeTranscribe(cfg), false)));
       const model = path.join(dir, 'ggml.bin');
       fs.writeFileSync(model, 'x');
       const bin = stubBin(dir, 'whisper-stub');
       t += 60_000;
-      withEnvFile(`WHISPER_MODEL=${model}\nWHISPER_BIN=${bin}\n`, cfg =>
-        assert.equal(probeTranscribe(cfg), true));
+      await withEnvFileAsync(`WHISPER_MODEL=${model}\nWHISPER_BIN=${bin}\n`, async cfg =>
+        assert.equal(await probeTranscribe(cfg), true));
     } finally { fs.rmSync(dir, { recursive: true, force: true }); setProbeClock(null); resetProbe(); }
   }));
 
-  check(test('probe never re-probes a true result', () => {
+  check(await testAsync('probe never re-probes a true result', async () => {
     resetProbe();
     let t = 1_000_000;
     setProbeClock(() => t);
@@ -313,15 +331,15 @@ export async function run(): Promise<number> {
       const model = path.join(dir, 'ggml.bin');
       fs.writeFileSync(model, 'x');
       const bin = stubBin(dir, 'whisper-stub');
-      withEnvFile(`WHISPER_MODEL=${model}\nWHISPER_BIN=${bin}\n`, cfg =>
-        assert.equal(probeTranscribe(cfg), true));
+      await withEnvFileAsync(`WHISPER_MODEL=${model}\nWHISPER_BIN=${bin}\n`, async cfg =>
+        assert.equal(await probeTranscribe(cfg), true));
       t += 120_000;
-      const warned = quietWarn(() => withEnvFile('', cfg => assert.equal(probeTranscribe(cfg), true)));
+      const warned = await quietWarnAsync(async () => await withEnvFileAsync('', async cfg => assert.equal(await probeTranscribe(cfg), true)));
       assert.deepEqual(warned, []);
     } finally { fs.rmSync(dir, { recursive: true, force: true }); setProbeClock(null); resetProbe(); }
   }));
 
-  check(test('probe timeout counts as present, and says so once', () => {
+  check(await testAsync('probe timeout counts as present, and says so once', async () => {
     resetProbe();
     setProbeTimeoutMs(100);
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-probe6-'));
@@ -330,14 +348,34 @@ export async function run(): Promise<number> {
       fs.writeFileSync(model, 'x');
       // A binary that exec'd and ran, just slowly: the cold start #692 saw.
       const bin = stubBin(dir, 'whisper-slow', '#!/bin/bash\nexec sleep 5\n');
-      const warned = quietWarn(() => withEnvFile(`WHISPER_MODEL=${model}\nWHISPER_BIN=${bin}\n`, cfg =>
-        assert.equal(probeTranscribe(cfg), true)));
+      const warned = await quietWarnAsync(async () => await withEnvFileAsync(`WHISPER_MODEL=${model}\nWHISPER_BIN=${bin}\n`, async cfg =>
+        assert.equal(await probeTranscribe(cfg), true)));
       assert.equal(warned.length, 1);
       assert.match(warned[0], /whisper probe timed out after 0\.1s; treating the binary as present/);
     } finally { fs.rmSync(dir, { recursive: true, force: true }); setProbeTimeoutMs(null); resetProbe(); }
   }));
 
-  check(test('probe logs a failure reason once per distinct reason', () => {
+  check(await testAsync('probe runs off the event loop, and callers that arrive while it runs share one child (#721)', async () => {
+    resetProbe();
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-probe8-'));
+    try {
+      const model = path.join(dir, 'ggml.bin');
+      fs.writeFileSync(model, 'x');
+      const counter = path.join(dir, 'count');
+      const bin = stubBin(dir, 'whisper-slowish', `#!/bin/bash\necho x >> "${counter}"\nsleep 0.5\nexit 0\n`);
+      await withEnvFileAsync(`WHISPER_MODEL=${model}\nWHISPER_BIN=${bin}\n`, async cfg => {
+        const order: string[] = [];
+        const a = probeTranscribe(cfg).then(v => { order.push('probe'); return v; });
+        const b = probeTranscribe(cfg);
+        setImmediate(() => order.push('immediate'));
+        assert.deepEqual(await Promise.all([a, b]), [true, true]);
+        assert.deepEqual(order, ['immediate', 'probe']);
+      });
+      assert.equal(fs.readFileSync(counter, 'utf8').split('\n').filter(Boolean).length, 1);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); resetProbe(); }
+  }));
+
+  check(await testAsync('probe logs a failure reason once per distinct reason', async () => {
     resetProbe();
     let t = 1_000_000;
     setProbeClock(() => t);
@@ -346,14 +384,14 @@ export async function run(): Promise<number> {
       const model = path.join(dir, 'ggml.bin');
       fs.writeFileSync(model, 'x');
       const missing = path.join(dir, 'nothing-here');
-      const warned = quietWarn(() => {
+      const warned = await quietWarnAsync(async () => {
         for (let i = 0; i < 3; i++) {
-          withEnvFile(`WHISPER_MODEL=${model}\nWHISPER_BIN=${missing}\n`, cfg => assert.equal(probeTranscribe(cfg), false));
+          await withEnvFileAsync(`WHISPER_MODEL=${model}\nWHISPER_BIN=${missing}\n`, async cfg => assert.equal(await probeTranscribe(cfg), false));
           t += 60_000;
         }
-        withEnvFile('', cfg => assert.equal(probeTranscribe(cfg), false));
+        await withEnvFileAsync('', async cfg => assert.equal(await probeTranscribe(cfg), false));
         t += 60_000;
-        withEnvFile(`WHISPER_MODEL=${path.join(dir, 'gone.bin')}\n`, cfg => assert.equal(probeTranscribe(cfg), false));
+        await withEnvFileAsync(`WHISPER_MODEL=${path.join(dir, 'gone.bin')}\n`, async cfg => assert.equal(await probeTranscribe(cfg), false));
       });
       assert.equal(warned.length, 3, warned.join('\n'));
       assert.match(warned[0], /ENOENT/);

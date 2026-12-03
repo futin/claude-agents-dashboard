@@ -45,6 +45,11 @@ export function resolveSessionTitle(
   return titles.resolve(filePath, tailTitle, tailStart, size);
 }
 
+/** Forget the remembered title of a transcript that is gone (`readTranscript`, #721). */
+export function forgetTitle(filePath: string): void {
+  titles.forget(filePath);
+}
+
 /** Test seam: drop all remembered titles. */
 export function resetTitleCache(): void {
   titles.reset();

@@ -13,7 +13,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { PinRow } from '../../shared/types.js';
 import type { Config } from '../../server/lib/config.js';
 import {
-  bootId, claimOwner, createProbe, deleteJob, isOwner, readJobs, releaseOwner, sweepLocks, wrapperAlive, writeJob, writePinsSnapshot, writePinsSnapshotWhenReady, RoutineStoreError
+  bootId, claimOwner, resetBootId, createProbe, deleteJob, isOwner, readJobs, releaseOwner, sweepLocks, wrapperAlive, writeJob, writePinsSnapshot, writePinsSnapshotWhenReady, RoutineStoreError
 } from '../../server/lib/routine-store.js';
 import type { Probe } from '../../server/lib/routine-store.js';
 import { encodeProjectDir } from '../../server/lib/management.js';
@@ -80,6 +80,25 @@ export async function run(): Promise<number> {
   let p = 0, f = 0;
   const t = (name: string, fn: () => void): void => { if (test(name, fn)) p++; else f++; };
   const ta = async (name: string, fn: () => Promise<void>): Promise<void> => { if (await testAsync(name, fn)) p++; else f++; };
+
+  t('bootId reads the boot source once and keeps it; a null is not kept; the reset seam reads again (#721)', () => {
+    let reads = 0;
+    let answer: string | null = null;
+    resetBootId(() => { reads++; return answer; });
+    try {
+      assert.strictEqual(bootId(), null);
+      assert.strictEqual(bootId(), null);
+      assert.strictEqual(reads, 2, 'a null is retried');
+      answer = '1733000000';
+      assert.strictEqual(bootId(), '1733000000');
+      answer = 'changed';
+      assert.strictEqual(bootId(), '1733000000');
+      assert.strictEqual(reads, 3, 'the first non-null is kept');
+      resetBootId();
+      assert.strictEqual(bootId(), 'changed');
+      assert.strictEqual(reads, 4);
+    } finally { resetBootId(null); }
+  });
 
   t('readJobs: two valid files, one invalid, a .txt ignored, sorted by name with mtime', () => {
     const dir = tmp();
@@ -400,7 +419,7 @@ export async function run(): Promise<number> {
   t('drift guard: the wrapper source still holds the boot id, ps and lock-shape expressions this module mirrors', () => {
     const src = fs.readFileSync(WRAPPER, 'utf8');
     for (const needle of [
-      `execFileSync('sysctl', ['-n', 'kern.boottime'], { encoding: 'utf8' })`,
+      `execFileSync('sysctl', ['-n', 'kern.boottime'], { encoding: 'utf8', timeout: 2000 })`,
       'out.match(/sec = (\\d+)/)',
       `m ? m[1] : out.trim()`,
       `fs.readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim()`,
