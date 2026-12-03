@@ -584,6 +584,16 @@ export const PROMPT_PREVIEW_CAP = 120;
 export const MAX_LAUNCHING = 4;
 
 /**
+ * The accident rail: N POSTs would otherwise be N live `claude` processes on the account's real quota. `listLaunching()` is also what expires stale
+ * entries, so a burst that has already aged out doesn't hold the door shut. Only `'launching'` rows count: a `failed` one lingers for FAIL_TTL_MS
+ * (5 min) so the UI can explain itself, holds no process, and must not lock the user out of launching. Both spawn handlers ask it at the same point —
+ * after their last await, so the count and `launch()` stay one synchronous step (docs/subsystems/spawn.md) — and answer the 429 themselves.
+ */
+export function launchRailFull(): boolean {
+  return listLaunching().filter(e => e.state === 'launching').length >= MAX_LAUNCHING;
+}
+
+/**
  * `state` is passed in rather than read off `e` so the compiler enforces what
  * the charter asserts: `'running'` is internal-only and never crosses into the
  * public `LaunchingSession` union. `listLaunching`, the sole caller, has already

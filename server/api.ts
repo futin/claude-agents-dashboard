@@ -11,12 +11,12 @@ import nodePath from 'node:path';
 
 import type { HubHandler } from 'lookout-widgets';
 
-import { launchRowIds, liveSessionIds, projectsRoot, sessionFromRef, sessionSurface } from './lib/scan.js';
+import { launchRowIds, projectsRoot, sessionFromRef } from './lib/scan.js';
 import { scanSnapshot, sharedProcProbe } from './lib/scan-snapshot.js';
 import { resolveTranscript, sharedListing } from './lib/transcript-listing.js';
 import { readSessionAnalyticsLog } from './lib/sessionAnalyticsLog.js';
 import { desktopLiveSessionIds, desktopStoreReady } from './lib/archived.js';
-import { lastSessionEffort, lastSessionPermissionMode, readTranscript } from './lib/transcript.js';
+import { lastSessionEffort, lastSessionPermissionMode } from './lib/transcript.js';
 import { buildSessionDetail } from './lib/session-detail.js';
 import { readSessionRegistry } from './lib/session-registry.js';
 import { readSessionSpendAsync } from './lib/session-spend.js';
@@ -62,6 +62,7 @@ import {
 import { clearHandOverFailed, handOverFailedIds, watchHandOver } from './lib/handover.js';
 import { openFolder, openFolderPlatform, revealFile } from './lib/open-folder.js';
 import { runQuickOp } from './lib/git-quick.js';
+import { resumeTarget } from './lib/resume-target.js';
 import { ANY_PR_RE, readSessionPr } from './lib/pr-detect.js';
 import { readPrStatus } from './lib/pr-status.js';
 import { readGitStats, readGitStatsOrLast } from './lib/git-stats.js';
@@ -70,7 +71,7 @@ import { classifyOrigin, resolvePeer } from './lib/origin.js';
 import { releasesPayload } from './lib/releases.js';
 import { extForMime, isTranscribing, probeTranscribe, transcribe } from './lib/transcribe.js';
 import {
-  EFFORTS, MAX_LAUNCHING, PERMISSION_MODES, adoptLaunched, clampPermission, forceStopSession, hasLiveChild, launch, listLaunching, parseSpawnRequest,
+  EFFORTS, PERMISSION_MODES, adoptLaunched, clampPermission, forceStopSession, launch, launchRailFull, listLaunching, parseSpawnRequest,
   probeSpawn, spawnEnv, stopSession, stoppedSessions, type ParseResult
 } from './lib/spawn.js';
 import { existingTrimFile, trimMap, writeTrimFile } from './lib/plugin-trim.js';
@@ -1166,7 +1167,7 @@ export async function serveNotifyTest(
  * that can see a session started from a terminal, by a second dashboard, or
  * before the last restart). Two more see the desktop app, whose `claude` child carries no id in its argv: its live registry records
  * (`desktopLiveSessionIds`, 409 `session is open in the desktop app`) and, for the seconds before the app writes one, the hand-over mark in
- * `desktop.ts` (409 `already resuming`). See docs/subsystems/spawn.md.
+ * `desktop.ts` (409 `already resuming`). The chain is `resumeTarget` (server/lib/resume-target.ts); see docs/subsystems/spawn.md.
  */
 export async function serveSpawn(config: Config, req: IncomingMessage, res: ServerResponse): Promise<void> {
   if (!getState(config).remoteAnswer) return sendJson(res, 404, { error: 'remote answers disabled' });
@@ -1198,13 +1199,8 @@ export async function serveSpawn(config: Config, req: IncomingMessage, res: Serv
       return sendJson(res, 500, { error: 'spawn failed' });
     }
   }
-  // The accident rail (see MAX_LAUNCHING in server/lib/spawn.ts): N POSTs would
-  // otherwise be N live `claude` processes on the account's real quota.
-  // `listLaunching()` is also what expires stale entries, so a burst that has
-  // already aged out doesn't hold the door shut. Only `'launching'` rows count:
-  // a `failed` one lingers for FAIL_TTL_MS (5 min) so the UI can explain
-  // itself, holds no process, and must not lock the user out of launching.
-  if (listLaunching().filter(e => e.state === 'launching').length >= MAX_LAUNCHING) {
+  // The accident rail (`launchRailFull`, server/lib/spawn.ts).
+  if (launchRailFull()) {
     return sendJson(res, 429, { error: 'too many launches in flight' });
   }
 
@@ -1306,7 +1302,7 @@ function launchForDesktop(
   config: Config, body: Partial<SpawnRequest>, parsed: Extract<ParseResult, { ok: true }>, options: ProjectsOptions, res: ServerResponse
 ): void {
   if (!probeSpawn(config)) return sendJson(res, 404, { error: 'spawn unavailable' });
-  if (listLaunching().filter(e => e.state === 'launching').length >= MAX_LAUNCHING) {
+  if (launchRailFull()) {
     return sendJson(res, 429, { error: 'too many launches in flight' });
   }
   let sessionId: string;
@@ -1329,55 +1325,6 @@ function resolveSpawnProject(config: Config, body: Partial<SpawnRequest>, option
   // Named, but bounded: the body cap is 64KB, and every other rejection in
   // this file answers with a fixed string.
   return ref ?? { refuse: `unknown project: ${projectName.slice(0, 60)}` };
-}
-
-/** The 409 every live-process check below answers; the client words it (`resumeErrorText`). */
-const STILL_RUNNING: SpawnError = 'session is still running';
-
-/**
- * The checks a headless resume and a hand-over share, in order, ending at the first refusal; otherwise the transcript to resume. `requireCwd` is the
- * headless resume's: its child runs in the session's cwd, while a hand-over's link carries no folder. Synchronous on purpose: its one caller,
- * {@link serveSpawn}, has already awaited the desktop-store warm (through `pinResolveOptions`) before any check here sweeps that store (#662).
- */
-function resumeTarget(rid: string, requireCwd: boolean):
-  | { refuse: { status: number; error: string } }
-  | { t: NonNullable<ReturnType<typeof resolveTranscript>>; tr: NonNullable<ReturnType<typeof readTranscript>> } {
-  const refuse = (status: number, error: string) => ({ refuse: { status, error } });
-  // Membership check against the enumerated transcripts, same posture as
-  // resolveProject: the id never becomes a path by joining.
-  const t = resolveTranscript(projectsRoot(), rid);
-  if (!t) return refuse(400, 'unknown session');
-  const tr = readTranscript(t.file);
-  // Only `dashboard`-pill sessions (`sessionSurface`: `sdk-cli` or `claude-agents-dashboard`): a terminal
-  // session is terminal-owned, and resuming one here could race a still-
-  // open interactive session on the same transcript.
-  if (!tr || sessionSurface(tr.entrypoint) !== 'dashboard') return refuse(400, 'only dashboard sessions can be resumed');
-  if (requireCwd && !tr.cwd) return refuse(400, 'session has no working directory');
-  // A held question, plan, or reply window means the process is alive —
-  // resuming now would put a second writer on the same session.
-  if (getPending(rid) || getPendingPlan(rid) || getPendingMessage(rid)) return refuse(409, STILL_RUNNING);
-  // A held socket is only *one* way to be alive. A session this server
-  // spawned can be mid-tool-call, or lingering after its turn (measured at
-  // 90s+), holding nothing at all — and the row shows `incomplete`, which
-  // the resume composer offers. Launching then would put a second `claude`
-  // on one transcript AND replace the live entry in the store, dropping the
-  // first child's kill handle. The store knows, so ask it.
-  if (hasLiveChild(rid)) return refuse(409, STILL_RUNNING);
-  // And the store can only answer for children *this* process spawned. A
-  // session started from a terminal, by a second dashboard, or before the
-  // last restart still reads `dashboard` and still offers resume, so the
-  // fallback is the argv itself: `--session-id` / `--resume` carry the id.
-  // Ordered second because the store is free and exact while this costs a
-  // `ps`. A `null` probe means "could not answer" — never a refusal. Synchronous and fresh, not the poll's shared probe: up to 1 s old, that one
-  // could miss a session launched inside that second.
-  if (liveSessionIds()?.has(rid)) return refuse(409, STILL_RUNNING);
-  // `'launching'` only, as at the cap: a `failed` row for this id lingers
-  // FAIL_TTL_MS for display, holds no process, and must not refuse a retry.
-  if (listLaunching().some(e => e.sessionId === rid && e.state === 'launching')) return refuse(409, 'already resuming');
-  // Imported into the desktop app but not yet continued there: the transcript still reads `dashboard` and the app's child carries no id in its argv,
-  // so only the app's own registry can say so (archived.ts).
-  if (desktopLiveSessionIds().has(rid)) return refuse(409, 'session is open in the desktop app');
-  return { t, tr };
 }
 
 /**

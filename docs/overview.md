@@ -340,6 +340,8 @@ server/
                   one — the fourth session write path, and the first the dashboard initiates;
                   also owns stopping one (graceful SIGTERM, grace window, escalation)
                   (see docs/subsystems/spawn.md)
+  lib/resume-target.ts  `resumeTarget`, the refusal chain a headless resume and a desktop hand-over share
+                  (see docs/subsystems/spawn.md)
   lib/plugin-trim.ts  the `--settings` file behind a plugin-trimmed spawn (`trimPlugins`):
                   headless.json allowlist, `claude plugin list --json` inventory, deny map
                   (see docs/subsystems/spawn.md §Plugin trim)
