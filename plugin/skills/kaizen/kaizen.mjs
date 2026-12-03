@@ -843,7 +843,9 @@ function prefixKeys(lines, start) {
     if (t != null) { prompts.add(promptKey(rec, t)); continue; }
     if (rec.message.role === 'assistant' && typeof rec.message.id === 'string' && rec.message.id) msgIds.add(rec.message.id);
   }
-  return { msgIds, isPrefixPrompt: (rec, t) => prompts.has(promptKey(rec, t)) };
+  // `firstSeen` adds as it checks, so a prompt typed inside the slice that a later compaction writes again also counts once.
+  const firstSeen = (rec, t) => { const k = promptKey(rec, t); if (prompts.has(k)) return false; prompts.add(k); return true; };
+  return { msgIds, firstSeen };
 }
 
 /**
@@ -979,7 +981,7 @@ function skillSessionFacts(text, outcomeRe, { start = 0, anywhere = false, sidec
         continue;
       }
       const typed = typedPrompt(rec);
-      if (typed != null) { if (!pre || (i > start && !pre.isPrefixPrompt(rec, typed))) userPrompts++; continue; }
+      if (typed != null) { if (!pre || (i > start && pre.firstSeen(rec, typed))) userPrompts++; continue; }
       if (!Array.isArray(msg.content)) continue;
       for (const b of msg.content) {
         if (!b || b.type !== 'tool_result' || typeof b.tool_use_id !== 'string' || seenResult.has(b.tool_use_id) || preSlice.has(b.tool_use_id)) continue;

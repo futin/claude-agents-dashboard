@@ -398,6 +398,27 @@ test('--anywhere: a compaction replay of the turns before the invocation adds no
   assert.equal(s.invocations, 1)
 })
 
+test('--anywhere: a typed prompt after the invocation, replayed by a later compaction, counts once', () => {
+  const { root } = world()
+  const slice = [
+    { type: 'assistant', message: { id: 'm1', role: 'assistant', model: 'claude-x', usage: out(1), content: [{ type: 'tool_use', id: 'tu_skill', name: 'Skill', input: { skill: 'doc-review' } }] } },
+    { type: 'user', uuid: 'u2', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tu_skill', content: 'ok' }] } },
+    { type: 'user', uuid: 'u3', message: { role: 'user', content: 'now fix it' } },
+    { type: 'assistant', message: { id: 'm2', role: 'assistant', model: 'claude-x', usage: out(1), content: [{ type: 'text', text: 'fixed' }] } }
+  ]
+  const b = tx(root).prompt('hi', { uuid: 'u1' })
+  for (const r of slice) b.raw(r)
+  b.raw({ type: 'system', subtype: 'compact_boundary', compactMetadata: { trigger: 'auto' } })
+    .raw({ type: 'user', isCompactSummary: true, message: { role: 'user', content: 'summary of the session' } })
+    .prompt('hi', { uuid: 'u1' })
+  for (const r of slice) b.raw(r)
+  b.turn({ id: 'm3', usage: out(10) }).write()
+  const [s] = anywhere(root, 'doc-review').sessions
+  assert.equal(s.userPrompts, 1)
+  assert.equal(s.tokens.main.output, 12)
+  assert.equal(s.turns, 3)
+})
+
 test('--anywhere: an invoking turn split over two records, its text block first, still counts in the slice', () => {
   const { root } = world()
   const usage = out(10)
