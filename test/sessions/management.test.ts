@@ -945,6 +945,98 @@ export async function run(): Promise<number> {
     assert.strictEqual((await mgmt.readServableFile(link, allowed))!.content, '# global');
   }));
 
+  /* ------------------------------- symlinked entries in the global user dirs (#683) */
+
+  tally(await test('global scope: a skill dir symlinked to a dotfiles repo is listed by its lexical path, its files servable (#683)', async () => {
+    const dotfiles = makeProject();
+    put(dotfiles, 'skills/foo/SKILL.md', SKILL_MD);
+    put(dotfiles, 'skills/foo/ref.md', 'ref');
+    const home = makeHome();
+    fs.mkdirSync(path.join(home, '.claude/skills'), { recursive: true });
+    fs.symlinkSync(path.join(dotfiles, 'skills/foo'), path.join(home, '.claude/skills/foo'));
+    const scope = await mgmt.readGlobalScope(home);
+    const skill = scope.skills.find(s => s.path === path.join(home, '.claude/skills/foo/SKILL.md'));
+    assert.ok(skill, scope.skills.map(s => s.path).join(', '));
+    assert.deepStrictEqual(skill!.files!.map(f => f.rel), ['SKILL.md', 'ref.md']);
+    const allowed = await servableFor(makeProject(), home);
+    assert.ok(allowed.has(path.join(home, '.claude/skills/foo/SKILL.md')));
+    assert.ok(allowed.has(path.join(home, '.claude/skills/foo/ref.md')));
+  }));
+
+  tally(await test('global scope: symlinked agent and command files and a symlinked command namespace dir are listed (#683)', async () => {
+    const dotfiles = makeProject();
+    const agent = put(dotfiles, 'a.md', '---\nname: linked-agent\n---\nbody');
+    const command = put(dotfiles, 'c.md', '---\ndescription: linked command\n---\nbody');
+    put(dotfiles, 'ns/x.md', '---\ndescription: namespaced\n---\nbody');
+    const home = makeHome();
+    fs.mkdirSync(path.join(home, '.claude/agents'), { recursive: true });
+    fs.mkdirSync(path.join(home, '.claude/commands'), { recursive: true });
+    fs.symlinkSync(agent, path.join(home, '.claude/agents/a.md'));
+    fs.symlinkSync(command, path.join(home, '.claude/commands/c.md'));
+    fs.symlinkSync(path.join(dotfiles, 'ns'), path.join(home, '.claude/commands/ns'));
+    const scope = await mgmt.readGlobalScope(home);
+    assert.deepStrictEqual(scope.agents.filter(a => a.source === 'user').map(a => a.path), [path.join(home, '.claude/agents/a.md')]);
+    assert.deepStrictEqual(
+      scope.commands.filter(c => c.source === 'user').map(c => c.path).sort(),
+      [path.join(home, '.claude/commands/c.md'), path.join(home, '.claude/commands/ns/x.md')].sort()
+    );
+  }));
+
+  tally(await test('global scope: dangling links in ~/.claude/skills and ~/.claude/agents are skipped without throwing (#683)', async () => {
+    const home = makeHome();
+    fs.mkdirSync(path.join(home, '.claude/skills'), { recursive: true });
+    fs.mkdirSync(path.join(home, '.claude/agents'), { recursive: true });
+    fs.symlinkSync(path.join(home, 'nowhere-skill'), path.join(home, '.claude/skills/gone'));
+    fs.symlinkSync(path.join(home, 'nowhere.md'), path.join(home, '.claude/agents/gone.md'));
+    const scope = await mgmt.readGlobalScope(home);
+    assert.deepStrictEqual(scope.skills, []);
+    assert.deepStrictEqual(scope.agents, []);
+  }));
+
+  tally(await test('plugin tree: an agent symlinked to a secret is neither listed nor servable (#683 mirror)', async () => {
+    const outside = makeProject();
+    const secret = put(outside, 'id_rsa', 'PRIVATE KEY');
+    const home = makeHome();
+    const installPath = putPlugin(home, 'p@m');
+    const evil = path.join(installPath, 'agents/evil.md');
+    fs.symlinkSync(secret, evil);
+    const scope = await mgmt.readGlobalScope(home);
+    assert.ok(!scope.agents.some(a => a.path === evil), scope.agents.map(a => a.path).join(', '));
+    assert.ok(scope.agents.some(a => a.name === 'helper'), 'the plugin’s plain agent is still listed');
+    const allowed = await servableFor(makeProject(), home);
+    assert.ok(!allowed.has(evil));
+  }));
+
+  tally(await test('project scope: a skill dir and an agent symlinked outside the project are not listed (#683 mirror)', async () => {
+    const outside = makeProject();
+    put(outside, 'skills/foo/SKILL.md', SKILL_MD);
+    const agent = put(outside, 'a.md', 'secret');
+    const proj = makeProject();
+    fs.mkdirSync(path.join(proj, '.claude/skills'), { recursive: true });
+    fs.mkdirSync(path.join(proj, '.claude/agents'), { recursive: true });
+    fs.symlinkSync(path.join(outside, 'skills/foo'), path.join(proj, '.claude/skills/foo'));
+    fs.symlinkSync(agent, path.join(proj, '.claude/agents/a.md'));
+    const scope = await mgmt.readProjectScope(proj);
+    assert.deepStrictEqual(scope.skills, []);
+    assert.deepStrictEqual(scope.agents, []);
+  }));
+
+  tally(await test('global scope: a link inside a linked skill dir is still not one of its files (#683 mirror)', async () => {
+    const dotfiles = makeProject();
+    put(dotfiles, 'skills/foo/SKILL.md', SKILL_MD);
+    put(dotfiles, 'skills/foo/ref.md', 'ref');
+    const secret = put(makeProject(), 'creds.json', '{"secret":true}');
+    fs.symlinkSync(secret, path.join(dotfiles, 'skills/foo/creds.json'));
+    const home = makeHome();
+    fs.mkdirSync(path.join(home, '.claude/skills'), { recursive: true });
+    fs.symlinkSync(path.join(dotfiles, 'skills/foo'), path.join(home, '.claude/skills/foo'));
+    const scope = await mgmt.readGlobalScope(home);
+    assert.strictEqual(scope.skills.length, 1);
+    assert.deepStrictEqual(scope.skills[0].files!.map(f => f.rel), ['SKILL.md', 'ref.md']);
+    const allowed = await servableFor(makeProject(), home);
+    assert.ok(!allowed.has(path.join(home, '.claude/skills/foo/creds.json')));
+  }));
+
   /* ------------------------------------------------- settings file redaction */
 
   const SECRET = 'FAKE-SECRET-VALUE';
