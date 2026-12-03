@@ -32,7 +32,9 @@ export function DetailPane({ entry, groupTitle }: Props) {
     return (
       <div className="mdetail">
         {groupTitle !== null ? <div className="mdetail-type">{typeLabel(groupTitle)}</div> : null}
-        <HookDetail hook={entry.hook} />
+        {/* `key` on the entry: switching hooks has to reset the fold and the Code/Preview pick, not carry one file's reading
+            state onto the next. Not the path: most hooks share one declaredIn (#683). */}
+        <HookDetail key={entry.key} hook={entry.hook} />
       </div>
     );
   }

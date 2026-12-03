@@ -213,6 +213,11 @@ control (the type is a column now, not a collapsible header) and the
   no token. That is why it refuses every link rather than only links that leave the tree, at the cost of an in-repo `CLAUDE.md -> AGENTS.md` not being
   listed. A link above the root (macOS's `/var`) is fine. The global scope and the memory store (both under `~/.claude`) are deliberately not
   confined — a dotfiles setup links `~/.claude/CLAUDE.md` out on purpose.
+- **The global user dirs follow links; plugin and project trees never do (#683).** `readSkillsDir` and `readMdDir` take an opt-in `followLinks` that only
+  `readGlobalScope` passes, for `~/.claude/{skills,agents,commands,rules}`: a skill dir, agent, command or command namespace that is a symlink (a dotfiles
+  setup) is listed under its lexical path, never its realpath, so the servable set holds exactly the path the client asks for. A dangling link is skipped.
+  Plugin trees stay unfollowed because a plugin is third-party code nothing filters the way `unlinkedUnder` filters a project — `agents/x.md ->
+  ~/.ssh/id_rsa` there would become servable — and links *inside* a skill dir stay skipped in every scope, a followed global one included.
 
 <!-- docs-sync:
   sources:

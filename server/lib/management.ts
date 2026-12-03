@@ -247,18 +247,35 @@ async function readSkillFiles(skillDir: string): Promise<SkillFile[]> {
 }
 
 /**
+ * What one `readdir` entry is, for the two directory walkers below. A `Dirent` describes a symlink itself, never its target, so a link answers
+ * `null` unless `followLinks` is set; then it answers from `stat` (through the link), and `null` again for a dangling one.
+ */
+async function entryKind(dir: string, e: fs.Dirent, followLinks: boolean): Promise<'dir' | 'file' | null> {
+  if (!e.isSymbolicLink()) return e.isDirectory() ? 'dir' : e.isFile() ? 'file' : null;
+  if (!followLinks) return null;
+  try {
+    const stat = await fsp.stat(path.join(dir, e.name));
+    return stat.isDirectory() ? 'dir' : stat.isFile() ? 'file' : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Skill dirs: each subdir containing a SKILL.md. `files` is the whole skill
  * directory (see readSkillFiles), set only when there is more than SKILL.md —
- * a single-file skill stays exactly as it was.
+ * a single-file skill stays exactly as it was. `followLinks` lists a skill dir
+ * that is itself a symlink (see unlinkedUnder for who may pass it).
  */
-export async function readSkillsDir(dir: string, source: string): Promise<ConfigItem[]> {
+export async function readSkillsDir(dir: string, source: string, followLinks = false): Promise<ConfigItem[]> {
   let entries: fs.Dirent[];
   try {
     entries = await fsp.readdir(dir, { withFileTypes: true });
   } catch {
     return [];
   }
-  const items = await Promise.all(entries.filter(e => e.isDirectory()).map(async e => {
+  const kinds = await Promise.all(entries.map(e => entryKind(dir, e, followLinks)));
+  const items = await Promise.all(entries.filter((_, i) => kinds[i] === 'dir').map(async e => {
     const skillDir = path.join(dir, e.name);
     const file = path.join(skillDir, 'SKILL.md');
     const text = await readTextIfFile(file);
@@ -281,9 +298,10 @@ const TOML_DESC_RE = /^description\s*=\s*"([^"]*)"/m;
 /**
  * Flat + one-level-nested `*.md` files (commands can be namespaced in
  * subdirs), plus `*.toml` (plugin command defs; name = stem, description
- * from a trivially greppable `description = "…"` line).
+ * from a trivially greppable `description = "…"` line). `followLinks` lists
+ * linked files and recurses into linked dirs (`depth` bounds a link cycle).
  */
-export async function readMdDir(dir: string, source: string, depth = 2): Promise<ConfigItem[]> {
+export async function readMdDir(dir: string, source: string, depth = 2, followLinks = false): Promise<ConfigItem[]> {
   let entries: fs.Dirent[];
   try {
     entries = await fsp.readdir(dir, { withFileTypes: true });
@@ -292,10 +310,11 @@ export async function readMdDir(dir: string, source: string, depth = 2): Promise
   }
   const items = await Promise.all(entries.map(async (e): Promise<ConfigItem[]> => {
     const full = path.join(dir, e.name);
-    if (e.isDirectory()) {
-      return depth > 1 ? readMdDir(full, source, depth - 1) : [];
+    const kind = await entryKind(dir, e, followLinks);
+    if (kind === 'dir') {
+      return depth > 1 ? readMdDir(full, source, depth - 1, followLinks) : [];
     }
-    if (!e.isFile()) return [];
+    if (kind !== 'file') return [];
     const stem = e.name.replace(/\.(md|toml)$/, '');
     if (e.name.endsWith('.md')) {
       const text = await readTextIfFile(full);
@@ -576,10 +595,11 @@ export async function readGlobalScope(homeDir?: string): Promise<ScopeConfig> {
     ? settingsJson.enabledPlugins as Record<string, unknown> : {};
 
   const [skills, agents, commands, rules, memory, plugins, { hooks, existing }, claudeJson] = await Promise.all([
-    readSkillsDir(path.join(home, 'skills'), 'user'),
-    readMdDir(path.join(home, 'agents'), 'user', 1),
-    readMdDir(path.join(home, 'commands'), 'user'),
-    readMdDir(path.join(home, 'rules'), 'user', 1),
+    // The user's own dirs follow links (a dotfiles setup); plugin and project trees never do — see unlinkedUnder.
+    readSkillsDir(path.join(home, 'skills'), 'user', true),
+    readMdDir(path.join(home, 'agents'), 'user', 1, true),
+    readMdDir(path.join(home, 'commands'), 'user', 2, true),
+    readMdDir(path.join(home, 'rules'), 'user', 1, true),
     memoryItems([path.join(home, 'CLAUDE.md')], 'user'),
     readPlugins(home, enabledMap),
     settingsHooks(home, 'user', [hooksDir]),
@@ -609,6 +629,9 @@ export async function readGlobalScope(homeDir?: string): Promise<ScopeConfig> {
  * `CLAUDE.md -> .env`, a gitignored secret inside the repo itself, and whatever the project scanners emit becomes servable to LAN peers with no
  * token. So every link is refused, an in-repo `CLAUDE.md -> AGENTS.md` included; only links above root (macOS's `/var`) are allowed. The global
  * scope is never confined: ~/.claude is the user's own, and a dotfiles setup links it out on purpose. A path or root that does not resolve fails.
+ * So the global user dirs (skills, agents, commands, rules) pass `followLinks` to their readers (#683), while plugin trees and project `.claude/`
+ * dirs never do: a plugin is third-party code nothing filters the way this filters a project, so `agents/x.md -> ~/.ssh/id_rsa` there would become
+ * servable. Links *inside* a skill dir stay skipped in every scope (readSkillFiles).
  */
 async function unlinkedUnder(root: string): Promise<(p: string) => Promise<boolean>> {
   let real: string | null = null;
