@@ -8,7 +8,7 @@
  */
 import { isManualCron, nextAfter, parseCron } from '../../../shared/cron';
 import { frontmatterFence, frontmatterKeyIndex, scalarEnd, writeFrontmatterLine, type FrontmatterFence } from '../../../shared/frontmatter';
-import { LABEL_PREFIX, NAME_RE, PERMISSION_MODES, RESERVED, clampPermission, inlineList, unquote, type RoutineMode } from '../../../shared/routine-file';
+import { LABEL_PREFIX, NAME_RE, PERMISSION_MODES, RESERVED, clampPermission, inlineList, unquote, type JobError, type RoutineMode } from '../../../shared/routine-file';
 import type {
   PermissionMode, ReconcileChange, RoutineJob, RoutineJobRow, RoutineRun, RoutineRunConflict, RoutineRunsQuery, RoutineStats, RoutineStep, RoutineWriteError,
   RoutinesResponse,
@@ -630,6 +630,25 @@ export function dotTone(pill: Pill, enabled: boolean): 'ok' | 'warn' | 'bad' | '
     case 'mustard': return 'lost';
     default: return '';
   }
+}
+
+/** One validator error as the drawer, the fold and the ledger show it: `line N: message`, or the bare message for a file-level error (line 0). */
+export function jobErrorText(e: JobError): string {
+  return e.line > 0 ? `line ${e.line}: ${e.message}` : e.message;
+}
+
+/** A file's validator errors on one line, each through `jobErrorText`, joined with ` · `. */
+export function jobErrorsText(errors: readonly JobError[]): string {
+  return errors.map(jobErrorText).join(' · ');
+}
+
+/**
+ * The fold's run list: the live run first, then the fetched history without the live run's own copy (the live object carries the current step state),
+ * cut to `cap`. `fetched` undefined is a runs query that has not answered yet.
+ */
+export function foldRuns(running: RoutineRun | null, fetched: readonly RoutineRun[] | undefined, cap: number): RoutineRun[] {
+  const rest = (fetched ?? []).filter(r => r.id !== running?.id);
+  return (running ? [running, ...rest] : rest).slice(0, cap);
 }
 
 /** The Success tile's second line: the job behind most of the window's failed or lost runs, `7 of 9 failures: lookout`; null when none failed. */

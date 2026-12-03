@@ -375,7 +375,7 @@ const limits: FieldDef<Limits> = {
     const parts: string[] = [];
     // max-turns and the gate only mean something to claude; a shell or kind-less job shows the timeout alone.
     if (ctx.kind === 'claude') parts.push(v.maxTurns ? `${v.maxTurns} turns` : 'No turn limit');
-    parts.push(v.timeout ? `${v.timeout} timeout` : `${DEFAULT_TIMEOUT_MS / 3_600_000}h timeout (default)`);
+    parts.push(v.timeout ? `${v.timeout} timeout` : `${defaultTimeoutText()} timeout (default)`);
     if (ctx.kind === 'claude' && v.when) parts.push('gated');
     const set = (ctx.kind === 'claude' && (v.maxTurns || v.when)) || v.timeout;
     return { text: parts.join(' · '), tone: set ? 'set' : 'dim' };
@@ -383,6 +383,17 @@ const limits: FieldDef<Limits> = {
 };
 
 export type TimeoutUnit = 's' | 'm' | 'h';
+
+/**
+ * A timeout in ms as the timeout field would accept it: the largest of `h`, `m`, `s` that divides it exactly (`3_600_000` → `1h`, `5_400_000` → `90m`).
+ * Defaults to the shared `DEFAULT_TIMEOUT_MS`, so the hint and the Limits summary follow it. A fraction of a second rounds down.
+ */
+export function defaultTimeoutText(ms: number = DEFAULT_TIMEOUT_MS): string {
+  const s = Math.floor(ms / 1000);
+  if (s > 0 && s % 3600 === 0) return `${s / 3600}h`;
+  if (s > 0 && s % 60 === 0) return `${s / 60}m`;
+  return `${s}s`;
+}
 
 /**
  * What the Limits row shows for a timeout: the amount, the pressed unit and the unit a typed amount commits with. The file's unit wins; with no timeout
