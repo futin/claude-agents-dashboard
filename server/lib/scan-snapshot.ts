@@ -11,11 +11,12 @@ import { messageSessionIds } from './messages.js';
 import { pendingSessionIds, sweepDecided as sweepDecidedPending } from './pending.js';
 import { permissionWaits } from './permissions.js';
 import { planSessionIds, sweepDecided as sweepDecidedPlans } from './plans.js';
-import { lastMessageMs, probeProcesses, projectsRoot, scanCandidates, scanSessions } from './scan.js';
-import type { ProcProbe, TranscriptRef } from './scan.js';
+import { lastMessageMs, lookbackRefs, probeProcesses, projectsRoot, scanCandidates, scanSessions } from './scan.js';
+import type { ProcProbe, ScanOptions, TranscriptRef } from './scan.js';
 import { stopStates, stoppedSessions } from './spawn.js';
 import { warmSessionTasks } from './tasks.js';
-import { sharedListing } from './transcript-listing.js';
+import { warmLaunchCwds, warmTranscripts } from './transcript.js';
+import { sharedListing, warmListing } from './transcript-listing.js';
 import type { SessionsResponse } from '../../shared/types.js';
 
 /**
@@ -87,9 +88,21 @@ export async function warmDefaultSessionTasks(config: Config): Promise<void> {
   try {
     await desktopStoreReady();
     const root = projectsRoot();
+    await warmListing(root, probeClock(), POLL_LISTING_MAX_AGE_MS);
     const transcripts = sharedListing(root, probeClock(), POLL_LISTING_MAX_AGE_MS);
-    await warmSessionTasks(scanCandidates(config, { archivedIds: desktopStoreIds().archived, root, transcripts }).candidates.map(t => t.file));
+    await warmPoll(config, { archivedIds: desktopStoreIds().archived, root, transcripts });
   } catch { /* best-effort: the poll's own warm covers what this missed */ }
+}
+
+/**
+ * Everything the synchronous scan would otherwise read cold, read first in slices (#721): the lookback's heads (`scanCandidates`' project pre-filter),
+ * then the candidate pool's task folds and tails (`scanSessions`' rows). The scan after it then reads only what was appended since.
+ */
+async function warmPoll(config: Config, options: ScanOptions): Promise<void> {
+  await warmLaunchCwds(lookbackRefs(config, options));
+  const files = scanCandidates(config, options).candidates.map(t => t.file);
+  await warmSessionTasks(files);
+  await warmTranscripts(files);
 }
 
 /** One scan of the session rows with every RAM-store injection applied — what `/api/sessions` serves before launches and usage are attached. */
@@ -102,15 +115,17 @@ export async function scanSnapshot(config: Config, projects?: ReadonlySet<string
   const root = projectsRoot();
   // One listing shared by the sweep and the scan: the held listing every request path reads (`transcript-listing.ts`), walked afresh once it is over
   // POLL_LISTING_MAX_AGE_MS old. A held one may predate this request's probe by up to that age; the poll accepts that lag, as it does the probe's TTL.
+  // A root's first walk stats every file, so it is made in slices first (`warmListing`, #721).
+  await warmListing(root, probeClock(), POLL_LISTING_MAX_AGE_MS);
   const transcripts = sharedListing(root, probeClock(), POLL_LISTING_MAX_AGE_MS);
   // Before the scan, not after: a wait the terminal already decided must not
   // colour this tick's row blue either.
   sweepTerminalDecisions(root, transcripts);
   // One sweep of the desktop app's store for both id sets (#721): two readers each re-stat every record.
   const desktop = desktopStoreIds();
-  // The scan below folds every candidate row's task list synchronously; a cold one (the first poll after a restart, a newly listed session) would hold
-  // the loop for the whole file. Fold exactly the scan's candidate pool in slices first, so the scan reads only what was appended since (#721).
-  await warmSessionTasks(scanCandidates(config, { archivedIds: desktop.archived, projects, root, transcripts }).candidates.map(t => t.file));
+  // The scan below reads heads, task folds and tails synchronously; cold (the first poll after a restart, a newly listed session) that held the loop for
+  // whole files. Read exactly what it will read in slices first (#721).
+  await warmPoll(config, { archivedIds: desktop.archived, projects, root, transcripts });
   // pendingIds comes from the RAM store, not disk: a question held by the
   // AskUserQuestion hook is flagged on its row before the transcript knows
   // about it, so it's visible without opening the chat drawer. planIds and

@@ -54,7 +54,7 @@ export function run(): number {
       const file = write('a', [user('hi', '2026-11-27T10:00:00Z'), assistant('2026-11-27T10:00:01Z')]);
       const one = readTranscript(file);
       const two = readTranscript(file);
-      assert.deepStrictEqual(transcriptMemoStats(), { scans: 1, hits: 1, entries: 1 });
+      assert.deepStrictEqual(transcriptMemoStats(), { scans: 1, hits: 1, entries: 1, warmScans: 0 });
       assert.deepStrictEqual(two, one);
       assert.notStrictEqual(two, one);
     });
@@ -113,9 +113,9 @@ export function run(): number {
       readTranscript(file);
       assert.strictEqual(transcriptMemoStats().scans, 1);
       readTranscript(file, { tailBytes: 1024 });
-      assert.deepStrictEqual(transcriptMemoStats(), { scans: 2, hits: 0, entries: 1 });
+      assert.deepStrictEqual(transcriptMemoStats(), { scans: 2, hits: 0, entries: 1, warmScans: 0 });
       readTranscript(file);
-      assert.deepStrictEqual(transcriptMemoStats(), { scans: 2, hits: 1, entries: 1 });
+      assert.deepStrictEqual(transcriptMemoStats(), { scans: 2, hits: 1, entries: 1, warmScans: 0 });
     });
   });
 
@@ -124,9 +124,9 @@ export function run(): number {
       const [a, b, c] = ['a', 'b', 'c'].map(n => write(n, [user(n, '2026-11-27T10:00:00Z')]));
       setTranscriptMemoMax(2);
       readTranscript(a); readTranscript(b); readTranscript(a); readTranscript(c);
-      assert.deepStrictEqual(transcriptMemoStats(), { scans: 3, hits: 1, entries: 2 });
+      assert.deepStrictEqual(transcriptMemoStats(), { scans: 3, hits: 1, entries: 2, warmScans: 0 });
       readTranscript(a);
-      assert.deepStrictEqual(transcriptMemoStats(), { scans: 3, hits: 2, entries: 2 });
+      assert.deepStrictEqual(transcriptMemoStats(), { scans: 3, hits: 2, entries: 2, warmScans: 0 });
       readTranscript(b);
       assert.strictEqual(transcriptMemoStats().scans, 4);
     });

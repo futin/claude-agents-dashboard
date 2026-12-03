@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFile, execFileSync } from 'node:child_process';
 
-import { launchCwd, readTranscript } from './transcript.js';
+import { launchCwd, readTranscript, sliceClock } from './transcript.js';
 import { readAgentsCached } from './agents-cache.js';
 import { cachedEntries } from './dir-cache.js';
 import { SUBAGENT_DIR } from './subagent-usage.js';
@@ -30,7 +30,7 @@ export interface TranscriptRef {
   size: number;
 }
 
-interface ScanOptions {
+export interface ScanOptions {
   homeDir?: string;
   now?: number;
   root?: string;
@@ -284,6 +284,34 @@ export function listTranscripts(root: string, tiers?: StatTiers, nowMs: number =
   const cands: Candidate[] = [];
   forEachJsonlName(root, (name, dir, dirName) => { cands.push({ full: path.join(dir, name), dirName }); });
   return statCandidates(cands, tiers, nowMs).map(([, ref]) => ref);
+}
+
+/**
+ * {@link listTranscripts} for a `tiers` no walk has seeded yet, in slices (#721): that first walk reads every dir and stats every file — ~100 ms over
+ * 3700 transcripts on this machine (2026-12-03) — so it yields between dirs and between stats instead of holding the loop for all of it. It seeds
+ * `tiers` exactly as a synchronous first walk would. Given seeded tiers it is the synchronous walk, which then stats only the hot and due files.
+ */
+export async function listTranscriptsInSlices(root: string, tiers: StatTiers, nowMs: number = Date.now()): Promise<TranscriptRef[]> {
+  if (tiers.lastWalkMs !== null) return listTranscripts(root, tiers, nowMs);
+  const tick = sliceClock();
+  const cands: Candidate[] = [];
+  for (const d of cachedEntries(root)) {
+    if (!d.isDir) continue;
+    const dir = path.join(root, d.name);
+    for (const name of jsonlNames(dir)) cands.push({ full: path.join(dir, name), dirName: d.name });
+    await tick();
+  }
+  const refs: TranscriptRef[] = [];
+  for (const c of cands) {
+    const ref = statRef(c.full, c.dirName);
+    if (ref) {
+      tiers.seen.set(c.full, { ref, statAtMs: nowMs });
+      refs.push(ref);
+    }
+    await tick();
+  }
+  tiers.lastWalkMs = nowMs;
+  return refs;
 }
 
 /** A transcript that carries spend, and whose session it belongs to. */
@@ -907,6 +935,28 @@ export interface ScanCandidates {
 }
 
 /**
+ * Every transcript the scan considers, before the pool is cut: archived ids dropped, the lookback window applied, one ref per id, newest first. The
+ * project pre-filter in {@link scanCandidates} reads one head per ref here, so the sessions poll warms those heads over exactly this list first (#721).
+ */
+export function lookbackRefs(config: Partial<Config>, options: ScanOptions = {}): TranscriptRef[] {
+  const cfg = config || {};
+  const lookbackHours = (cfg.lookbackHours ?? 0) > 0 ? (cfg.lookbackHours as number) : 48;
+  const lookbackMs = lookbackHours * 60 * 60 * 1000;
+  const now = Number.isFinite(options.now) ? (options.now as number) : Date.now();
+  const root = options.root || projectsRoot(options.homeDir);
+  const archived = options.archivedIds || null;
+  // Deduped by id *before* the slice: a session split across two project dirs
+  // (see `newestPerId`) would otherwise spend two pool slots on itself and be
+  // pushed as two `Session`s with the same id — one row per half, parsed from
+  // different halves, so reading `working` and `idle` at once.
+  return newestPerId(
+    (options.transcripts ?? listTranscripts(root))
+      .filter(t => !archived || !archived.has(t.id))
+      .filter(t => now - t.mtimeMs <= lookbackMs))
+    .sort((a, b) => b.mtimeMs - a.mtimeMs);
+}
+
+/**
  * The candidate pool {@link scanSessions} parses rows from, from the same inputs it reads: archived ids dropped, the lookback window applied, one ref per
  * id, newest first, then `maxSessions * 2` of them — or, under a project filter, that many matching and that many still-unknown refs. Exported so the
  * sessions poll (`scan-snapshot.ts`) can warm the task folds of exactly these files before the synchronous scan runs (#721). It is the pool, not the
@@ -915,12 +965,8 @@ export interface ScanCandidates {
 export function scanCandidates(config: Partial<Config>, options: ScanOptions = {}): ScanCandidates {
   const cfg = config || {};
   const maxSessions = (cfg.maxSessions ?? 0) > 0 ? (cfg.maxSessions as number) : 5;
-  const lookbackHours = (cfg.lookbackHours ?? 0) > 0 ? (cfg.lookbackHours as number) : 48;
-
   const now = Number.isFinite(options.now) ? (options.now as number) : Date.now();
-  const root = options.root || projectsRoot(options.homeDir);
-
-  const lookbackMs = lookbackHours * 60 * 60 * 1000;
+  const inLookback = lookbackRefs(config, { ...options, now });
 
   // Candidate POOL, not the display count: the two skips below (no messages,
   // slash-command-only) can only be decided after parsing, so a slice of exactly
@@ -928,17 +974,7 @@ export function scanCandidates(config: Partial<Config>, options: ScanOptions = {
   // phantoms on a maxSessions=5 config showed 3 rows. Over-fetch, then hold the
   // real cap in the loop. Costs extra readTranscript calls only when phantoms
   // exist; with none, the loop breaks at maxSessions like before.
-  // Archived first, so a deleted session doesn't eat a pool slot either.
-  const archived = options.archivedIds || null;
-  // Deduped by id *before* the slice: a session split across two project dirs
-  // (see `newestPerId`) would otherwise spend two pool slots on itself and be
-  // pushed as two `Session`s with the same id — one row per half, parsed from
-  // different halves, so reading `working` and `idle` at once.
-  const inLookback = newestPerId(
-    (options.transcripts ?? listTranscripts(root))
-      .filter(t => !archived || !archived.has(t.id))
-      .filter(t => now - t.mtimeMs <= lookbackMs))
-    .sort((a, b) => b.mtimeMs - a.mtimeMs);
+  // Archived first, so a deleted session doesn't eat a pool slot either (`lookbackRefs`).
 
   // Project of every transcript in the lookback from the cached head read alone (`launchCwd`), never the tail parse: this runs over all of them each
   // poll, ~226 at a 7-day lookback (2026-10-21). null = the head holds no cwd yet, so the project is unknown until the row is parsed. The dashboard's own

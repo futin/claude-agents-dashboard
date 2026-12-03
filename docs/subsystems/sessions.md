@@ -184,6 +184,13 @@ candidate pool (`scanCandidates` in `scan.ts`, the same selection the scan itsel
 own calls then read only what was appended since. The server also kicks `warmDefaultSessionTasks` at startup beside the desktop-store warm, for the
 unfiltered default rows, so the first poll after a restart usually finds the folds done.
 
+The scan's other cold reads are warmed the same way, in this order (`warmPoll` in `scan-snapshot.ts`): the root's first listing walk (`warmListing`,
+below), then one 16 KB head per transcript in the lookback (`warmLaunchCwds` in `transcript.ts` over `lookbackRefs` in `scan.ts`, the list
+`scanCandidates`' project pre-filter reads `launchCwd` from), then the folds, then each candidate's 256 KB tail (`warmTranscripts`, into the tail memo the
+rows read through `readTranscript`). Each warm does the same reads into the same cache the scan would, a few files per event-loop turn: it yields once 8 ms
+of work is spent (`sliceClock`). On 2026-12-03 (macOS, 3,700 transcripts) a cold first poll's longest event-loop block went from 558–660 ms on `main` to
+59–123 ms; every block over 100 ms carried at most 12 ms of process CPU, so it was the machine's load (averages 11–28 on 10 cores), not the scan's work.
+
 - **A result confirms the call.** A `TaskCreate` becomes a task only when its result carries `toolUseResult.task.id`, and a `TaskUpdate` applies only on
   `success: true` — a call that failed validation changes nothing. A call whose result never arrives (a session killed mid-call) stays pending and is never
   applied.
@@ -626,6 +633,12 @@ that sees it makes it hot again. Readers that go on to read the file (`resolveTr
 so they never see a lagged size. On 2026-12-01 (macOS, 3,538 top-level transcripts, 311 touched in 7 days) a walk at the poll's 1 s cadence went from
 3,538 stats in 13.3 ms (median) to 419 stats — 311 hot plus a 108-file cold slice — in 7.1 ms. `resetListingCache` drops the tier state with the held
 listing.
+
+**A root's first walk is made in slices** (`warmListing`, #721). With no tier state yet every file is stat-ed, about 100 ms in one turn over 3,700
+transcripts (2026-12-03), so `scanSnapshot`, `warmDefaultSessionTasks` and the startup cwd warm (`warmProjectCwds`) await `warmListing` before their
+`sharedListing`: it walks through `listTranscriptsInSlices` (`scan.ts`), yielding between dirs and stats, seeds the tiers exactly as a synchronous first
+walk would and holds the result, so the `sharedListing` after it serves that. Concurrent calls for one root share the walk; a held listing inside the max
+age, or tiers already seeded, make it a no-op — a seeded walk stats only the hot and due files, which `sharedListing` does in one turn.
 
 `resolveTranscript` takes the held refs for the id, stats each again so size and mtime are current, drops the gone ones and reduces with
 `newestPerId`; an id the listing lacks falls back to `findTranscript`'s name walk, so a session created after the listing is found on its first

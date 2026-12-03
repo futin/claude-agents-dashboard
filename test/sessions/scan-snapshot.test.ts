@@ -11,8 +11,9 @@ import { testAsync, userRecord, withServer } from '../api-harness.js';
 import { appSessionsRoot, desktopSweeps, resetArchivedCache, warmDesktopStore } from '../../server/lib/archived.js';
 import { resetTaskCache, taskCacheStats } from '../../server/lib/tasks.js';
 import { POLL_LISTING_MAX_AGE_MS, resetProcProbeCache, scanSnapshot } from '../../server/lib/scan-snapshot.js';
-import { resetListingCache } from '../../server/lib/transcript-listing.js';
+import { listingWalkStats, resetListingCache } from '../../server/lib/transcript-listing.js';
 import { setProbeExec, type ProbeExec } from '../../server/lib/scan.js';
+import { originCacheStats, resetOriginCache, resetTranscriptMemo, transcriptMemoStats } from '../../server/lib/transcript.js';
 import { markHandOverFailed, resetHandOvers } from '../../server/lib/handover.js';
 import { pendingSessionIds, register as registerQuestion } from '../../server/lib/pending.js';
 import { planSessionIds, register as registerPlan } from '../../server/lib/plans.js';
@@ -198,6 +199,31 @@ export async function run(): Promise<number> {
       const snap = await scanSnapshot(h.cfg);
       assert.equal(desktopSweeps(), 1);
       assert.equal(snap.sessions.length, 1);
+    });
+  }));
+
+  check(await testAsync('a cold poll\'s head reads and tail scans are all the warms\', so the synchronous scan reads no head and parses no tail (#721)', async () => {
+    await withServer(ENV, async h => {
+      ['hw-1', 'hw-2', 'hw-3'].forEach(id => h.plant(id));
+      resetOriginCache();
+      resetTranscriptMemo();
+      const rows = (await scanSnapshot(h.cfg)).sessions;
+      assert.equal(rows.length, 3);
+      const heads = originCacheStats(), tails = transcriptMemoStats();
+      assert.ok(heads.headReads > 0 && tails.scans > 0, 'the poll read nothing at all');
+      assert.equal(heads.warmHeadReads, heads.headReads, 'a head was read by the synchronous scan');
+      assert.equal(tails.warmScans, tails.scans, 'a tail was parsed by the synchronous scan');
+    });
+  }));
+
+  check(await testAsync('a cold poll walks the listing in slices, never in one synchronous walk (#721)', async () => {
+    await withServer(ENV, async h => {
+      h.plant('lw-1');
+      resetListingCache();
+      try {
+        assert.deepStrictEqual((await scanSnapshot(h.cfg)).sessions.map(s => s.id), ['lw-1']);
+        assert.deepStrictEqual(listingWalkStats(), { walks: 0, slicedWalks: 1 });
+      } finally { resetListingCache(); }
     });
   }));
 
