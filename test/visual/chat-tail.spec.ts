@@ -11,17 +11,22 @@ test('sessions · daylight · 375 · chat drawer stays on the tail when the band
   await stage(page, { section: 'sessions', theme: 'daylight', width: 375, contentWidth: 'fixed', query: '?session=' + FIXTURE_SESSION_ID });
   await expect(page.locator('.chat-body')).toBeVisible();
 
-  // Step 10px off the tail and let it settle, so the next tail write is a real move with a scroll event behind it.
+  // Settle on the tail through a scroll event of its own, so the drawer has seen this exact position (`lastTop`).
   await page.evaluate(async () => {
     const body = document.querySelector<HTMLElement>('.chat-body')!;
+    const frames = () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));
     body.scrollTop = body.scrollHeight - body.clientHeight - 10;
-    await new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+    await frames();
+    body.scrollTop = body.scrollHeight;
+    await frames();
   });
 
   await page.evaluate(() => {
     const body = document.querySelector<HTMLElement>('.chat-body')!;
     const side = document.querySelector<HTMLElement>('.chat-side')!;
-    // One task: the tail write queues a scroll event, and the band grows before the next rendering update dispatches it.
+    // One task, the drawer's own tail write in the real app: the position leaves and comes back to the tail it last saw, which queues a scroll event
+    // carrying that same position, and the band grows before the next rendering update dispatches it.
+    body.scrollTop -= 10;
     body.scrollTop = body.scrollHeight;
     side.style.paddingBottom = '65px';
   });

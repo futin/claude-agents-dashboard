@@ -63,6 +63,10 @@ export function run(): number {
     assert.strictEqual(followsAfterScroll({ following: true, scrollTop: 60, lastTop: 130, scrollHeight: 651, clientHeight: 456 }), false);
   })) p++; else f++;
 
+  if (test('followsAfterScroll: the reader scrolled down but stopped off the tail (200 > 130, gap 66) → stops following', () => {
+    assert.strictEqual(followsAfterScroll({ following: true, scrollTop: 200, lastTop: 130, scrollHeight: 758, clientHeight: 492 }), false);
+  })) p++; else f++;
+
   if (test('followsAfterScroll: not following, position unchanged, gap 65 → a resize does not re-arm a reader in history', () => {
     assert.strictEqual(followsAfterScroll({ ...still, following: false, clientHeight: 456 }), false);
   })) p++; else f++;

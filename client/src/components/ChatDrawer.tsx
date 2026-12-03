@@ -119,8 +119,8 @@ function SessionIdCopy({ id }: { id: string }) {
  *
  * Scroll behaviour: an append only auto-scrolls when the reader was already at
  * the bottom (so reading history isn't yanked away); a prepend restores the
- * previous position by the height the new page added. Only the reader scrolling
- * up stops the following: a scroll event that lands after the box shrank under
+ * previous position by the height the new page added. Only the reader moving
+ * the position stops the following: a scroll event that lands after the box shrank under
  * an unmoved reader keeps them on the tail (`followsAfterScroll`, #695).
  *
  * A pinned wait panel FLOATS over the transcript rather than pushing it: the
@@ -181,7 +181,7 @@ export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAv
   const bodyRef = useRef<HTMLDivElement>(null);
   const pinnedRef = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
-  /** The last scroll position the drawer wrote or saw — a scroll event below it is the reader scrolling up. */
+  /** The last scroll position the drawer wrote or saw — a scroll event that moved off it, away from the tail, is the reader's. */
   const lastTop = useRef(0);
   /** scrollHeight captured just before an older page is requested. */
   const preHeight = useRef(0);
