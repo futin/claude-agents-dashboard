@@ -20,15 +20,9 @@
  */
 
 import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 
 import type { AccountProfile } from '../../shared/types.js';
-
-/** `homeDir` is injectable so a test can point this at a fixture home. */
-function accountFile(homeDir?: string): string {
-  return path.join(homeDir || os.homedir(), '.claude.json');
-}
+import { claudeJsonPath } from './paths.js';
 
 /**
  * The plan labels worth printing, keyed by `userRateLimitTier`. A table and not
@@ -101,7 +95,7 @@ export function clearAccountCache(): void {
  * The signed-in profile, or `null` when there isn't one to read. Never throws.
  */
 export function readAccountProfile(homeDir?: string): AccountProfile | null {
-  const file = accountFile(homeDir);
+  const file = claudeJsonPath(homeDir);
   let key: string;
   try {
     const st = fs.statSync(file);

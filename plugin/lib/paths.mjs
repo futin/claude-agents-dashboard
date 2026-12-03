@@ -18,7 +18,10 @@ export function claudeHome(homeDir) {
     const configDir = process.env.CLAUDE_CONFIG_DIR?.trim();
     return configDir ? path.resolve(configDir) : path.join(os.homedir(), '.claude');
 }
-/** `~/.claude.json` — a sibling of {@link claudeHome}, not inside it. Read for its `mcpServers` only; never servable. */
+/**
+ * `~/.claude.json` — a sibling of {@link claudeHome}, not inside it. Read for its `mcpServers` (`management.ts`) and its `oauthAccount` (`account.ts`);
+ * never servable. `homeDir` is injectable so a test can point it at a fixture home.
+ */
 export function claudeJsonPath(homeDir) {
     return path.join(homeDir || os.homedir(), '.claude.json');
 }

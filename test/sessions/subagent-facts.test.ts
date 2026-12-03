@@ -111,6 +111,23 @@ export function run(): number {
     }
   })) p++; else f++;
 
+  if (test('12b: tool_result and content-array text read through the shared transcript-text reader', () => {
+    const rejectedText = "The user doesn't want to proceed with this tool use. The tool use was rejected.";
+    const cases: [unknown[], string | null, string][] = [
+      // an image beside the text block adds nothing and hides nothing
+      [[{ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1',
+        content: [{ type: 'text', text: rejectedText }, { type: 'image', source: {} }] }] } }], 'rejected', 'text + image tool_result'],
+      // delta, pinned on purpose: a bare string block inside a content array now counts (contentText accepts it)
+      [[{ type: 'user', message: { role: 'user', content: ['[Request interrupted by user]'] } }], 'interrupted', 'bare string block']
+    ];
+    for (const [recs, want, label] of cases) {
+      _resetSubagentFactsMemo();
+      const { main, dir } = session();
+      fs.writeFileSync(path.join(dir, 'agent-a1.jsonl'), jsonl(recs));
+      assert.strictEqual(readSubagentFacts(main, 'a1', true).blockedReason, want, label);
+    }
+  })) p++; else f++;
+
   if (test('13: a finished subagent gets blockedReason null, rate-limit tail or not', () => {
     const { main, dir } = session();
     fs.writeFileSync(path.join(dir, 'agent-a1.jsonl'), jsonl([rateLimit]));

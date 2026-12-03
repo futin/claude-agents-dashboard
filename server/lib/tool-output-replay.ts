@@ -17,6 +17,7 @@
  */
 
 import { isConversationRecord } from './transcript.js';
+import { isErrorResult, toolResultText } from './transcript-text.js';
 
 /** Bytes of the deny reason read-guard would return instead of the file — the one-line message naming the ranged read to run. An estimate. */
 export const DENY_MESSAGE_BYTES = 200;
@@ -116,13 +117,6 @@ export interface ReplaySummary {
   bashByKind: BashKindRow[];
 }
 
-/** Flatten a tool_result block's content to its text (content is string | block[]); image and other non-text blocks add nothing. */
-function resultText(b: any): string {
-  if (typeof b.content === 'string') return b.content;
-  if (Array.isArray(b.content)) return b.content.map((x: any) => (x && x.type === 'text' && typeof x.text === 'string' ? x.text : '')).join('');
-  return '';
-}
-
 /** Take up to `lines` lines from one end of `text`, then cap that slice at `maxBytes` UTF-8 bytes. Returns its byte length. */
 function sideBytes(lines: string[], maxBytes: number): number {
   return Math.min(Buffer.byteLength(lines.join('\n')), maxBytes);
@@ -193,13 +187,13 @@ export function extractResults(text: string, opts: { scope: Scope }): ResultRow[
         const p = pending.get(b.tool_use_id);
         if (!p) continue;
         pending.delete(b.tool_use_id);
-        const textOut = resultText(b);
+        const textOut = toolResultText(b);
         const row: ResultRow = {
           tool: p.tool,
           kind: p.kind,
           bytes: Buffer.byteLength(textOut),
           ranged: p.ranged,
-          isError: b.is_error === true || /<tool_use_error>/i.test(textOut),
+          isError: isErrorResult(b),
           turnsAfter: 0,
           trimmedBytes: trimmedSize(textOut),
           scope: opts.scope

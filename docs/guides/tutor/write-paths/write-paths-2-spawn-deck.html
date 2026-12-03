@@ -158,7 +158,7 @@
     that starts with dashes and treats it as the next option, not as the previous one's value.</p>
     <p>So the prompt goes somewhere the flag parser never looks. <code>launch</code> writes it to
     the child's stdin and closes the stream:</p>
-<pre>// spawn.ts:791-792
+<pre>// spawn.ts:801-802
   child.stdin?.write(input.prompt);
   child.stdin?.end();</pre>
     <p>The obvious alternative — append the prompt to argv, quote it carefully — fails because
@@ -176,7 +176,7 @@
  *    which re-tokenizes it — the exact step that turns a value into code if
  *    it contains a quote, `;`, `$(...)`, or a stray space. Array-form `spawn`</pre>
     <p>The actual call keeps that promise, and the option that would break it is simply absent:</p>
-<pre>// spawn.ts:775
+<pre>// spawn.ts:785
     child = doSpawn(config.claudeBin, args, { cwd: ref.path, env, detached: true, stdio: ['pipe', 'ignore', 'pipe'] });</pre>
     <p><code>shell: true</code> is genuinely tempting: it is what lets you write
     <code>cd dir &amp;&amp; claude …</code>, expand a <code>~</code>, or glob a path. Every one of
@@ -464,7 +464,7 @@ export function clampPermission(requested: unknown, ceiling: unknown): Permissio
     <h2>Register first, spawn second</h2>
     <p>The store entry is created <em>before</em> the process is, which looks backwards until you
     ask where a synchronous failure would otherwise be recorded:</p>
-<pre>// spawn.ts:764-779 (compacted here)
+<pre>// spawn.ts:774-789 (compacted here)
   entries.set(sessionId, entry);
   …
   let child: ChildProcess;
@@ -490,7 +490,7 @@ export function clampPermission(requested: unknown, ceiling: unknown): Permissio
     <h2>Two environment variables, deleted on purpose</h2>
     <p>The child inherits this server's environment with two keys removed, and each set back only to a value
     this server chose:</p>
-<pre>// spawn.ts:711-715
+<pre>// spawn.ts:721-725
   const env = { ...process.env };
   delete env.CLAUDE_CODE_ENTRYPOINT;
   if (config.spawnOwnEntrypoint) env.CLAUDE_CODE_ENTRYPOINT = DASHBOARD_ENTRYPOINT;
@@ -522,7 +522,7 @@ export function clampPermission(requested: unknown, ceiling: unknown): Permissio
     stdin/stderr streams, and a nonzero <code>'exit'</code> — and all four route through one
     function, safe to call twice or after the entry is gone (spawn.ts:609-622).</p>
     <p>The third of those is the one worth slowing down for:</p>
-<pre>// spawn.ts:788-790
+<pre>// spawn.ts:798-800
   child.stdin?.on('error', err =&gt; {
     fail(sessionId, undefined, errMessage(err), child);
   });</pre>
@@ -690,14 +690,14 @@ export function clampPermission(requested: unknown, ceiling: unknown): Permissio
   <div class="card card-concept">
     <h2>No reaper, because someone is already looking</h2>
     <p>Here is the direct contrast with the other three paths, in the code's own words:</p>
-<pre>// spawn.ts:849-852
+<pre>// spawn.ts:859-862
  * Expiry is evaluated lazily here rather than on a timer: `pending.ts`/
  * `plans.ts`/`messages.ts` each need a reaper because nothing else would ever
  * read their entries, but the dashboard already polls every 3s, so the next
  * `listLaunching` call is strictly simpler and cannot hold the process open.</pre>
     <p>Expiry is a side effect of being read. Both TTLs are checked inside the loop that builds
     the response, and an expired entry is dealt with on the way past:</p>
-<pre>// spawn.ts:859-876 (compacted here)
+<pre>// spawn.ts:869-886 (compacted here)
   for (const [id, entry] of entries) {
     …
     if (entry.state === 'running') continue;
@@ -827,7 +827,7 @@ export function clampPermission(requested: unknown, ceiling: unknown): Permissio
     <h2>The scanner is the witness</h2>
     <p>The store never looks at the filesystem. The sessions handler, which has just scanned it,
     hands over the ids it saw:</p>
-<pre>// api.ts:156-169 (compacted here)
+<pre>// api.ts:157-170 (compacted here)
   // Adopt before listing: a launch id that just showed up in `sessions` must
   // not also be reported as still `launching` in the same poll. Attached on
   …
@@ -876,7 +876,7 @@ export function clampPermission(requested: unknown, ceiling: unknown): Permissio
   <div class="card card-concept">
     <h2>The witness that proves nothing</h2>
     <p>Adoption has one exception, and it is the case where the evidence is worthless:</p>
-<pre>// spawn.ts:900-906
+<pre>// spawn.ts:910-916
     // A resume entry's id names a transcript that already exists, so seeing it
     // in a scan proves nothing — adopting it here would swallow a failure
     // before the user's next poll could ever render it. Resume entries reach
@@ -903,7 +903,7 @@ export function clampPermission(requested: unknown, ceiling: unknown): Permissio
     <h2>Stopping a launch is a deletion, not a state</h2>
     <p>Stopping goes through <code>stopSession</code>, and for an entry still launching it signals the child
     and removes the entry in the same breath:</p>
-<pre>// spawn.ts:949-959
+<pre>// spawn.ts:959-969
 export function stopSession(id: string, now: number = Date.now()): StopResult {
   const entry = entries.get(id);
   if (!entry || !entry.child || entry.state === 'failed') return 'not-found';
@@ -973,7 +973,7 @@ export function stopSession(id: string, now: number = Date.now()): StopResult {
       the ordering as a rule with its reason attached: "Adopt before listing: a launch id that just
       showed up in <code>sessions</code> must not also be reported as still <code>launching</code> in
       the same poll."</p>
-<pre>// api.ts:168-169
+<pre>// api.ts:169-170
   adoptLaunched(adopt);
   data.launching = listLaunching();</pre>
       <p>The same call is attached to the error snapshot too, because "a failed scan is exactly when

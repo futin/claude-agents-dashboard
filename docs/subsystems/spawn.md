@@ -715,7 +715,7 @@ app, through its `claude://resume` link, and `SpawnResponse` is the union `{surf
   - **In memory only.** A server restart drops every watch; the session then stays a dashboard one.
 - **The link goes through `open` as one argv entry** (`execFile('open', [url])`, 5s timeout, no shell): these routes are reachable from LAN and the
   tailnet. This is a launched local program, not a new outbound kind (`.claude/CLAUDE.md` Code rules).
-- **Check order** is `desktopAvailable` (501) first for both shapes. A hand-over then runs `resumeTarget` → rail; the slot is taken only after the request is
+- **Check order** is `desktopAvailable` (501) first for both shapes. A hand-over then runs `resumeTarget` (`server/lib/resume-target.ts`) → rail; the slot is taken only after the request is
   known to be launchable, so a refused request never holds a place the next one needs. `resumeTarget` is the headless resume's check chain extracted and
   shared, plus one more 409 at its end (below); a hand-over additionally checks the mark, see next.
 - **Availability.** `desktopAvailable()` is true on macOS (`process.platform === 'darwin'`) **and** a `stat` of `/Applications/Claude.app` succeeding,
@@ -801,7 +801,7 @@ uses — this machine and a trusted tailnet pass with no token, anyone else need
 `ANSWER_TOKEN` (read-only when none is set) — and behind the same remote-answer toggle (below).
 
 **The concurrency cap.** `MAX_LAUNCHING` (4, in `server/lib/spawn.ts` beside the other
-caps) is the headless rail, checked once the request is parsed and before any project or transcript work — a trimmed fresh launch alone resolves its project and plugin inventory first ([§Plugin trim](#plugin-trim-trimplugins)) — (it used to run before the body was read; the
+caps, read through `launchRailFull()` there) is the headless rail, checked once the request is parsed and before any project or transcript work — a trimmed fresh launch alone resolves its project and plugin inventory first ([§Plugin trim](#plugin-trim-trimplugins)) — (it used to run before the body was read; the
 `surface` in the body now decides which rail applies, so the body comes first). The desktop surface has its own rail,
 [below](#launching-in-the-desktop-app). It is **not** a security boundary — a
 caller with launch rights can simply prompt one session into spawning more — it is the

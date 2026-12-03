@@ -85,6 +85,33 @@ export function run(): number {
     assert.deepStrictEqual(rows.map(r => r.isError), [true, true]);
   })) p++; else f++;
 
+  if (test('text + image content is the text alone; plain text is not an error', () => {
+    const rows = extractResults(jsonl([
+      use('m1', [{ id: 'a', name: 'mcp__x__y' }, { id: 'b', name: 'Bash' }]),
+      result('a', [{ type: 'text', text: 'a' }, { type: 'image', source: {} }]),
+      result('b', 'all fine')
+    ]), { scope: 'main' });
+    assert.deepStrictEqual(rows.map(r => r.bytes), [1, 8]);
+    assert.deepStrictEqual(rows.map(r => r.isError), [false, false]);
+  })) p++; else f++;
+
+  if (test('<tool_use_error> inside block-array content marks an error too', () => {
+    const rows = extractResults(jsonl([
+      use('m1', [{ id: 'a', name: 'Read' }]),
+      result('a', [{ type: 'text', text: '<tool_use_error>nope</tool_use_error>' }])
+    ]), { scope: 'main' });
+    assert.deepStrictEqual(rows.map(r => r.isError), [true]);
+  })) p++; else f++;
+
+  // Delta, pinned on purpose: the shared toolResultText keeps any inner block carrying a string `.text`, whatever its type.
+  if (test('an inner block of a non-text type with a string text contributes it', () => {
+    const rows = extractResults(jsonl([
+      use('m1', [{ id: 'a', name: 'mcp__x__y' }]),
+      result('a', [{ type: 'other', text: 'x' }])
+    ]), { scope: 'main' });
+    assert.strictEqual(rows[0].bytes, 1);
+  })) p++; else f++;
+
   if (test('a tool_result replayed after compaction is counted once', () => {
     const rows = extractResults(jsonl([
       use('m1', [{ id: 't1', name: 'Bash' }]),

@@ -54,19 +54,7 @@ import {
   stratify, surfaceLabel, walkTranscripts
 } from './lib/transcript-audit.js';
 import type { Acc, AuditFile, AuditRecord, Bin, Covariate, LabelledBin } from './lib/transcript-audit.js';
-import { parseDays } from './lib/cli-args.js';
-
-function arg(name: string): string | undefined {
-  const i = process.argv.indexOf('--' + name);
-  return i === -1 ? undefined : process.argv[i + 1];
-}
-
-/** Every value of a repeatable flag, in order. */
-function args(name: string): string[] {
-  const out: string[] = [];
-  for (let i = 0; i < process.argv.length - 1; i++) if (process.argv[i] === '--' + name) out.push(process.argv[i + 1]);
-  return out;
-}
+import { flagValue, flagValues, parseDays } from './lib/cli-args.js';
 
 /** The first bare word that is not a flag's value — `pnpm audit:rates -- surfaces` may pass the `--` through. */
 function subcommand(): string | undefined {
@@ -80,12 +68,12 @@ function subcommand(): string | undefined {
 }
 
 const SUB = subcommand();
-const ROOT = arg('root') ?? projectsRoot();
-const ROOTS = args('root').length > 0 ? args('root') : [ROOT];
-const DIR = arg('dir');
+const ROOT = flagValue('root') ?? projectsRoot();
+const ROOTS = flagValues('root').length > 0 ? flagValues('root') : [ROOT];
+const DIR = flagValue('dir');
 const DAYS = parseDays(7);
-const MODEL = arg('model') ?? 'claude-opus-5';
-const TZ = arg('tz') ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+const MODEL = flagValue('model') ?? 'claude-opus-5';
+const TZ = flagValue('tz') ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
 const NOW = Date.now();
 
 /** Σutil under this is ±33% rounding noise, so a row that thin is suppressed and counted. */

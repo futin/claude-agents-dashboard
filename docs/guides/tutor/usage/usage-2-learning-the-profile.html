@@ -980,7 +980,7 @@ export function shouldWrite(
     the same rule the repo's guide tooling follows — walk up for a marker, never a fixed
     <code>../..</code> hop count, because a fixed count silently repoints the moment a file
     moves.</p>
-<pre>// server/lib/paths.ts:75-87
+<pre>// server/lib/paths.ts:78-90
 export function repoRoot(startDir: string = import.meta.dirname): string {
   let dir = startDir;
   for (;;) {
