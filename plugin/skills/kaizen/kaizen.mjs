@@ -820,15 +820,43 @@ function skillInvocationAnywhere(text, skill) {
 }
 
 /**
+ * What the main chain wrote before line `start`: message.ids and typed-prompt keys (uuid, else the text). A compaction writes that prefix
+ * again after its boundary with the same ids, so the slice walks skip anything keyed here — the invoking record's own message.id and prompt excepted,
+ * since a turn split over several records may put an earlier block of it just before `start`.
+ */
+function prefixKeys(lines, start) {
+  const msgIds = new Set(), prompts = new Set();
+  const promptKey = (rec, t) => (typeof rec.uuid === 'string' ? rec.uuid : `text:${t}`);
+  for (let i = 0; i <= start && i < lines.length; i++) {
+    const trimmed = lines[i].trim();
+    if (!trimmed) continue;
+    let rec;
+    try { rec = JSON.parse(trimmed); } catch { continue; }
+    if (!isMainTurn(rec)) continue;
+    if (i === start) {
+      if (typeof rec.message.id === 'string') msgIds.delete(rec.message.id);
+      const t = typedPrompt(rec);
+      if (t != null) prompts.add(promptKey(rec, t));
+      continue;
+    }
+    const t = typedPrompt(rec);
+    if (t != null) { prompts.add(promptKey(rec, t)); continue; }
+    if (rec.message.role === 'assistant' && typeof rec.message.id === 'string' && rec.message.id) msgIds.add(rec.message.id);
+  }
+  return { msgIds, isPrefixPrompt: (rec, t) => prompts.has(promptKey(rec, t)) };
+}
+
+/**
  * The `--anywhere` slice from line `start` on, over main-chain records: usage summed once per message.id (a compaction replay counts once), turns and
  * models from the turns that carry usage (analyzeSession's rule), tool calls by distinct tool_use id, every tool_use id the slice emitted (the subagent
- * attribution key), and the last timestamp.
+ * attribution key), and the last timestamp. A replayed copy of a pre-invocation record (`prefixKeys`) adds nothing.
  */
 function sliceFacts(text, start) {
   const t = emptyTotals();
   const seenTurn = new Set(), uses = new Set(), models = new Set(), toolCalls = {};
   let turns = 0, lastTs = null, anon = 0;
   const lines = text.split('\n');
+  const pre = prefixKeys(lines, start);
   for (let i = start; i < lines.length; i++) {
     const trimmed = lines[i].trim();
     if (!trimmed) continue;
@@ -836,6 +864,7 @@ function sliceFacts(text, start) {
     try { rec = JSON.parse(trimmed); } catch { continue; }
     if (rec && typeof rec.timestamp === 'string' && (!lastTs || rec.timestamp > lastTs)) lastTs = rec.timestamp;
     if (!isMainTurn(rec) || rec.message.role !== 'assistant') continue;
+    if (typeof rec.message.id === 'string' && pre.msgIds.has(rec.message.id)) continue;
     const key = typeof rec.message.id === 'string' && rec.message.id ? rec.message.id : `#anon${anon++}`;
     const u = assistantUsage(rec);
     if (u && !seenTurn.has(key)) {
@@ -888,7 +917,8 @@ function sinkKey(call) {
 /**
  * The walk analyzeSession does not do: preload before the first turn, typed prompts, error messages, output per sink, and the outcome capture.
  * `start` (line index) begins the walk at an `--anywhere` invocation: earlier records count for nothing, and a result whose call came before it is not a
- * slice sink; with `anywhere`, the invoking prompt itself is not counted in userPrompts. `sidechain` keeps a subagent's own records (`--subagent`).
+ * slice sink; with `anywhere`, the invoking prompt itself is not counted in userPrompts, and a compaction's replay of the records before `start`
+ * (`prefixKeys`) counts for nothing either. `sidechain` keeps a subagent's own records (`--subagent`).
  */
 function skillSessionFacts(text, outcomeRe, { start = 0, anywhere = false, sidechain = false } = {}) {
   const preload = new Map();
@@ -905,6 +935,7 @@ function skillSessionFacts(text, outcomeRe, { start = 0, anywhere = false, sidec
   };
 
   const lines = text.split('\n');
+  const pre = anywhere ? prefixKeys(lines, start) : null;
   for (let i = 0; i < lines.length; i++) {
     const trimmed = lines[i].trim();
     if (!trimmed) continue;
@@ -915,6 +946,7 @@ function skillSessionFacts(text, outcomeRe, { start = 0, anywhere = false, sidec
       for (const b of Array.isArray(rec.message?.content) ? rec.message.content : []) if (b && b.type === 'tool_use' && typeof b.id === 'string') preSlice.add(b.id);
       continue;
     }
+    if (pre && rec.message?.role === 'assistant' && typeof rec.message.id === 'string' && pre.msgIds.has(rec.message.id)) continue;
     const before = firstTurnCtx === null;
     if (rec.type === 'attachment' && rec.attachment && typeof rec.attachment === 'object') {
       if (!before) continue;
@@ -946,7 +978,8 @@ function skillSessionFacts(text, outcomeRe, { start = 0, anywhere = false, sidec
         if (before) { const t = contentText(msg.content); addPreload(t.startsWith('Base directory for this skill') ? 'skill_body' : 'meta', t.length); }
         continue;
       }
-      if (typedPrompt(rec) != null) { if (!anywhere || i > start) userPrompts++; continue; }
+      const typed = typedPrompt(rec);
+      if (typed != null) { if (!pre || (i > start && !pre.isPrefixPrompt(rec, typed))) userPrompts++; continue; }
       if (!Array.isArray(msg.content)) continue;
       for (const b of msg.content) {
         if (!b || b.type !== 'tool_result' || typeof b.tool_use_id !== 'string' || seenResult.has(b.tool_use_id) || preSlice.has(b.tool_use_id)) continue;

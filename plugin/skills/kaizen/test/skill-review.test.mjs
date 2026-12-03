@@ -369,6 +369,47 @@ test('--anywhere: subagents count only when their meta names a tool_use inside t
   assert.equal(s.wholeSession.billableApprox, 3 + 7 + 50 + 1000)
 })
 
+test('--anywhere: a compaction replay of the turns before the invocation adds nothing to the slice', () => {
+  const { root } = world()
+  const u = (n) => ({ ...out(n), input_tokens: 0 })
+  const prefix = [
+    { type: 'user', uuid: 'u_hi', message: { role: 'user', content: 'hi' } },
+    { type: 'assistant', message: { id: 'msg_A', role: 'assistant', model: 'claude-x', usage: u(100), content: [{ type: 'text', text: 'VERDICT: early' }, { type: 'tool_use', id: 'tu_before', name: 'Agent', input: { description: 'early' } }] } },
+    { type: 'user', uuid: 'u_r1', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tu_before', content: 'boom', is_error: true }] } },
+    { type: 'assistant', message: { id: 'msg_S', role: 'assistant', model: 'claude-x', usage: u(10), content: [{ type: 'tool_use', id: 'tu_skill', name: 'Skill', input: { skill: 'doc-review' } }] } },
+    { type: 'user', uuid: 'u_r2', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tu_skill', content: 'ok' }] } }
+  ]
+  const b = tx(root)
+  for (const r of prefix) b.raw(r)
+  b.raw({ type: 'system', subtype: 'compact_boundary', compactMetadata: { trigger: 'auto' } })
+    .raw({ type: 'user', isCompactSummary: true, message: { role: 'user', content: 'summary of the session' } })
+  for (const r of prefix) b.raw(r)
+  const id = b.turn({ id: 'msg_end', usage: u(1) }).write()
+  subagent(root, '/w/proj', id, [out(1000)], { agentType: 'x', toolUseId: 'tu_before' })
+  const [s] = anywhere(root, 'doc-review', { outcome: 'VERDICT: (\\w+)' }).sessions
+  assert.equal(s.tokens.main.output, 11)
+  assert.equal(s.turns, 2)
+  assert.equal(s.tokens.subagents.count, 0)
+  assert.deepEqual(s.toolCalls, { Skill: 1 })
+  assert.equal(s.errors, 0)
+  assert.equal(s.userPrompts, 0)
+  assert.equal(s.humanContinued, false)
+  assert.equal(s.outcome, null)
+  assert.equal(s.invocations, 1)
+})
+
+test('--anywhere: an invoking turn split over two records, its text block first, still counts in the slice', () => {
+  const { root } = world()
+  const usage = out(10)
+  tx(root).prompt('hi').turn({ usage: out(100) })
+    .raw({ type: 'assistant', message: { id: 'msg_S', role: 'assistant', model: 'claude-x', usage, content: [{ type: 'text', text: 'reviewing' }] } })
+    .raw({ type: 'assistant', message: { id: 'msg_S', role: 'assistant', model: 'claude-x', usage, content: [{ type: 'tool_use', id: 'tu_skill', name: 'Skill', input: { skill: 'doc-review' } }] } })
+    .turn({ usage: out(1) }).write()
+  const [s] = anywhere(root, 'doc-review').sessions
+  assert.equal(s.tokens.main.output, 11)
+  assert.equal(s.turns, 2)
+})
+
 test('--anywhere: two invocations count 2 and the slice starts at the first', () => {
   const { root } = world()
   tx(root).prompt('hi').turn({ usage: out(100) }).turn({ usage: out(1), tools: skillCall('doc-review', 'a') }).turn({ usage: out(1) })
