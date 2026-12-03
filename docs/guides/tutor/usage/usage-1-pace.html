@@ -738,11 +738,12 @@ let activeTimeSource: ((sinceMs: number, untilMs: number) =&gt; number | null) |
     <p>Changing the denominator introduces a failure mode the wall slope never had: the
     denominator can be near zero. If the recorder measured two seconds of active time while
     utilization rose 3%, the division yields thousands of percent per hour.</p>
-    <pre>// usage-pace.ts:207-222
+    <pre>// usage-pace.ts:208-224
   if (activeTimeSource &amp;&amp; trusted) {
     const recent = samples.filter((s) =&gt; s.t &gt;= now - cfg.lookbackMs);
     const activeMs = activeTimeSource(recent[0].t, now);
     if (activeMs != null) {
+      corrected = true;
       const delta = recent[recent.length - 1].utilization - recent[0].utilization;
       if (activeMs &gt;= MIN_ACTIVE_MS) {
         ratePerHour = Math.max(0, delta / (activeMs / HOUR_MS));
@@ -913,7 +914,7 @@ let activeTimeSource: ((sinceMs: number, untilMs: number) =&gt; number | null) |
     <h2>Run it twice: the estimate and the pessimistic edge</h2>
     <p>A single projected timestamp hides how much guessing produced it. So the walk runs
     twice per fetch, over the same base inputs, differing only in the profile:</p>
-    <pre>// usage-pace.ts:229-248
+    <pre>// usage-pace.ts:231-254
   const base = {
     nowMs: now,
     utilization: rl.utilization,
@@ -924,7 +925,11 @@ let activeTimeSource: ((sinceMs: number, untilMs: number) =&gt; number | null) |
     offsetMinutes: localOffsetMinutes(now)
   };
   const flat = walkForward({ ...base, profile: flatProfile(1) });
-  const shaped = trusted ? walkForward({ ...base, profile: trusted }) : flat;
+  // Shape the walk only when the rate above is per active hour. With the active time unmeasured (recording just switched on, the ring still
+  // empty for up to the lookback) the raw wall slope stands, already diluted by idle hours, so walking it with learned weights would discount
+  // idle a second time — the contract in shared/types.ts says the raw slope pairs with dutyCycle 1.
+  const shapedProfile = corrected ? trusted : null;
+  const shaped = shapedProfile ? walkForward({ ...base, profile: shapedProfile }) : flat;
 
   return {
     ...rl,
@@ -932,12 +937,13 @@ let activeTimeSource: ((sinceMs: number, untilMs: number) =&gt; number | null) |
     projectedExhaustAt: iso(shaped.exhaustAtMs),
     pessimisticExhaustAt: iso(flat.exhaustAtMs),
     dutyCycle: shaped.dutyCycle,
-    forecastConfidence: trusted ? confidenceOf(trusted) : 'none'
+    forecastConfidence: shapedProfile ? confidenceOf(shapedProfile) : 'none'
   };</pre>
     <p><code>flatProfile(1)</code> weights every hour 1.0 — "you work every remaining hour",
     the pessimistic edge, and also exactly the pre-forecast arithmetic
     (<code>usage-forecast.ts:111-118</code>). <code>shaped</code> uses the learned weights.
-    Without a trusted profile the two are the same object, so the pair degrades to one tick
+    Without a trusted profile — or with a trusted one but no measured active time, so the rate
+    is still the raw wall slope — the two are the same object, so the pair degrades to one tick
     and no claim of extra knowledge.</p>
     <p>The bad alternative is publishing one number and a confidence label beside it. Two
     timestamps are strictly more informative: the reader sees the actual span of the

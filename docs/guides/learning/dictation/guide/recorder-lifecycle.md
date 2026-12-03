@@ -146,7 +146,7 @@ does not merely release the mic — it triggers the recorder's own stop handler 
 out:
 
 ```ts
-// client/src/hooks/useDictation.ts:113-116
+// client/src/hooks/useDictation.ts:112-115
       rec.onstop = () => {
         stopTracks();
         void upload(new Blob(chunks, { type: rec.mimeType || mimeType || 'audio/mp4' }));

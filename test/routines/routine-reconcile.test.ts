@@ -11,7 +11,7 @@ import path from 'node:path';
 
 import type { Config } from '../../server/lib/config.js';
 import {
-  applyReconcile, CRON_END, CRON_LINE_MAX, CRON_START, LABEL_PREFIX, PLAN_TTL_MS, PLUGIN_ID, lastReconcile, planReconcile, planReconcileCached,
+  applyReconcile, CRON_END, CRON_LINE_MAX, CRON_START, installedWrapper, LABEL_PREFIX, PLAN_TTL_MS, PLUGIN_ID, lastReconcile, planReconcile, planReconcileCached,
   renderCronEnv, renderCronLine, renderPlist, realRunner, resetReconcileCache, scheduled, setReconcileHost, setRoutineRunner, startReconcileWatchers,
   stopReconcileWatchers, LEGACY_CRON_END, LEGACY_CRON_START, LEGACY_LABEL_PREFIX
 } from '../../server/lib/routine-reconcile.js';
@@ -173,6 +173,36 @@ async function withWorld(over: Partial<Config>, fn: (w: World) => Promise<void>,
 }
 
 const actions = (r: ReconcileReport): string[] => r.changes.map((c) => `${c.name}:${c.action}:${c.why}`);
+
+/**
+ * A tmp `HOME` holding `installed_plugins.json` and a wrapper under each of `wrappers` (dirs relative to that HOME). `file(home)` returns the file's
+ * text, so install paths can sit inside the tmp HOME. `withWorld` writes one fixed user record; these cases vary the record itself. `CLAUDE_CONFIG_DIR`
+ * is cleared because `claudeHome()` reads it before `HOME`.
+ */
+function withInstalls(file: (home: string) => string, wrappers: string[], fn: (home: string) => void): void {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'routine-wrapper-'));
+  const saved = { HOME: process.env.HOME, CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR };
+  process.env.HOME = home;
+  delete process.env.CLAUDE_CONFIG_DIR;
+  try {
+    const dir = path.join(home, '.claude', 'plugins');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'installed_plugins.json'), file(home));
+    for (const w of wrappers) {
+      const wrapper = path.join(home, w, 'lib', 'run-routine.mjs');
+      fs.mkdirSync(path.dirname(wrapper), { recursive: true });
+      fs.writeFileSync(wrapper, '// wrapper\n');
+    }
+    fn(home);
+  } finally {
+    for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+}
+
+/** `installed_plugins.json` text whose `PLUGIN_ID` entry is `entries`, or which has no entry at all when `entries` is `undefined`. */
+const pluginsFile = (entries: unknown): string =>
+  JSON.stringify({ version: 2, plugins: entries === undefined ? {} : { [PLUGIN_ID]: entries } });
 
 /** Installs `pull-pins` through a first apply and resets the call log, so the case starts from a loaded, identical job. */
 async function installed(w: World): Promise<void> {
@@ -908,6 +938,39 @@ export async function run(): Promise<number> {
     } finally {
       process.off('uncaughtException', onUncaught);
     }
+  }));
+
+  // installedWrapper picks the record readInstall picks — the user-scope one, else the first — and answers null for every malformed shape.
+  const lib = (home: string, dir: string): string => path.join(home, dir, 'lib', 'run-routine.mjs');
+
+  check(await test('installedWrapper: the user record wins over an earlier project record', () => {
+    withInstalls((h) => pluginsFile([{ scope: 'project', installPath: path.join(h, 'A') }, { scope: 'user', installPath: path.join(h, 'B') }]),
+      ['A', 'B'], (h) => assert.strictEqual(installedWrapper(), lib(h, 'B')));
+  }));
+
+  check(await test('installedWrapper: with no user record, the first record wins', () => {
+    withInstalls((h) => pluginsFile([{ scope: 'project', installPath: path.join(h, 'A') }, { scope: 'local', installPath: path.join(h, 'B') }]),
+      ['A', 'B'], (h) => assert.strictEqual(installedWrapper(), lib(h, 'A')));
+  }));
+
+  check(await test('installedWrapper: a user record whose installPath is 42, null or missing is null, not a throw', () => {
+    for (const rec of [{ scope: 'user', installPath: 42 }, { scope: 'user', installPath: null }, { scope: 'user' }]) {
+      withInstalls(() => pluginsFile([rec]), ['A'], () => assert.strictEqual(installedWrapper(), null, JSON.stringify(rec)));
+    }
+  }));
+
+  check(await test('installedWrapper: an installPath with no lib/run-routine.mjs under it is null', () => {
+    withInstalls((h) => pluginsFile([{ scope: 'user', installPath: path.join(h, 'A') }]), [], () => assert.strictEqual(installedWrapper(), null));
+  }));
+
+  check(await test('installedWrapper: an empty, non-array or absent plugin entry is null', () => {
+    for (const entries of [[], {}, undefined]) {
+      withInstalls(() => pluginsFile(entries), ['A'], () => assert.strictEqual(installedWrapper(), null, JSON.stringify(entries) ?? 'absent'));
+    }
+  }));
+
+  check(await test('installedWrapper: installed_plugins.json that is not JSON is null', () => {
+    withInstalls(() => '{ not json', ['A'], () => assert.strictEqual(installedWrapper(), null));
   }));
 
   console.log(`\nroutine-reconcile: ${ok_}/${total} passed`);
