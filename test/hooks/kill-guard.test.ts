@@ -31,6 +31,8 @@ import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { failMissingTools, missingTools } from '../hook-tools.js';
+
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const HOOK = path.join(REPO, 'scripts', 'kill-guard-hook.sh');
 
@@ -240,11 +242,8 @@ export function run(): number {
   console.log('\n=== kill-guard-hook.sh: broad pkill/killall, and pgrep feeding kill, is refused ===\n');
   let p = 0, f = 0;
 
-  if (spawnSync('jq', ['--version']).status !== 0) {
-    console.log('  ⚠ SKIPPED — jq is not installed, and the hook exits before deciding');
-    console.log('    without it. These cases did not run.');
-    return 0;
-  }
+  const missing = missingTools(['jq']);
+  if (missing.length > 0) return failMissingTools(missing, 'the hook exits before deciding without it');
 
   for (const cmd of DENIED) {
     if (ok(`denies: ${cmd}`, () => {

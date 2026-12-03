@@ -60,7 +60,8 @@ export function run(): number {
     assert.deepStrictEqual(rich.files!.map(f => f.rel), ['SKILL.md', 'references/api.md', 'scripts/run.sh']);
     assert.deepStrictEqual(rich.files!.map(f => f.fileKind), ['markdown', 'markdown', 'text']);
     assert.deepStrictEqual(rich.files!.map(f => f.size), [10, 20, 30]);
-    if (solo.kind === 'file') assert.strictEqual(solo.files, undefined);
+    assert.strictEqual(solo.kind, 'file');
+    assert.strictEqual(solo.files, undefined);
   })) p++; else f++;
 
   if (test('filterEntries matches a skill on one of its file rels', () => {
@@ -104,7 +105,8 @@ export function run(): number {
     assert.strictEqual(a.subgroup, 'PreToolUse');
     assert.strictEqual(a.filePath, '/s.json');
     assert.strictEqual(b.label, 'Stop');
-    if (b.kind === 'hook') assert.strictEqual(b.hook.scriptPath, '/x.sh');
+    assert.strictEqual(b.kind, 'hook');
+    assert.strictEqual(b.hook.scriptPath, '/x.sh');
     assert.strictEqual(b.subgroup, 'Stop');
     assert.strictEqual(b.filePath, '/x.sh');
     assert.notStrictEqual(a.key, b.key);
@@ -145,7 +147,8 @@ export function run(): number {
     const entries = g.find(x => x.title === 'Settings')!.entries;
     assert.strictEqual(entries.length, 1);
     assert.strictEqual(entries[0].label, 'settings.json');
-    if (entries[0].kind === 'file') assert.strictEqual(entries[0].fileKind, 'json');
+    assert.strictEqual(entries[0].kind, 'file');
+    assert.strictEqual(entries[0].fileKind, 'json');
   })) p++; else f++;
 
   if (test('plugins: label name, badge shows disabled, filePath = manifest (null when absent)', () => {

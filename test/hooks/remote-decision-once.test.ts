@@ -20,6 +20,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { failMissingTools, missingTools } from '../hook-tools.js';
+
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 /** First line of the full banner, and of the one-line retraction printed when the mode turns off. */
@@ -79,12 +81,8 @@ export async function run(): Promise<number> {
   console.log('\n=== remote-decision-hook.sh: banner once per session ===\n');
   let p = 0, f = 0;
 
-  for (const tool of ['jq', 'curl']) {
-    if (spawnSync(tool, ['--version']).status !== 0) {
-      console.log(`  ⚠ SKIPPED — ${tool} is not installed, and the hook exits before deciding without it. These cases did not run.`);
-      return 0;
-    }
-  }
+  const missing = missingTools(['jq', 'curl']);
+  if (missing.length > 0) return failMissingTools(missing, 'the hook exits before deciding without them');
 
   if (await ok('first prompt prints the full banner; the second prompt of the same session prints nothing', async r => {
     const first = await r.hook(prompt('s1'));

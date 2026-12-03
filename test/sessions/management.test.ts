@@ -1601,10 +1601,18 @@ export async function run(): Promise<number> {
     await a;
   }));
 
-  tally(await test('warmProjectCwds on an absent root resolves without throwing', async () => {
+  tally(await test('warmProjectCwds on an absent root resolves without throwing and leaves the cwd readers empty', async () => {
     mgmt.resetProjectCwdsCache();
-    await mgmt.warmProjectCwds({ root: path.join(os.tmpdir(), 'cad-mroot-absent-' + Date.now()) });
+    const NOW = Date.parse('2026-11-28T12:00:00Z');
+    const root = path.join(os.tmpdir(), 'cad-mroot-absent-' + Date.now());
+    const first = mgmt.warmProjectCwds({ root });
+    await first;
     await mgmt.projectCwdsReady();
+    assert.deepStrictEqual(mgmt.listRecentProjects({ lookbackHours: 24 }, { root, now: NOW }), []);
+    // The mirror of 'two calls while one runs return the same promise': once the warm settles it clears itself, so the next call starts a new pass.
+    const second = mgmt.warmProjectCwds({ root });
+    assert.notStrictEqual(second, first, 'a settled warm was handed out again instead of starting a new pass');
+    await second;
   }));
 
   console.log(`\nmanagement: ${p} passed, ${f} failed`);

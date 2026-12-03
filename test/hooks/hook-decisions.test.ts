@@ -27,6 +27,7 @@ import { fileURLToPath } from 'node:url';
 
 import { until, withServer } from '../api-harness.js';
 import { pendingSessionIds } from '../../server/lib/pending.js';
+import { failMissingTools, missingTools } from '../hook-tools.js';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -115,12 +116,8 @@ export async function run(): Promise<number> {
   let p = 0, f = 0;
   const tally = (passed: boolean) => { if (passed) p++; else f++; };
 
-  for (const tool of ['jq', 'curl']) {
-    if (spawnSync(tool, ['--version']).status !== 0) {
-      console.log(`  ⚠ SKIPPED — ${tool} is not installed, and the hooks exit before deciding without it. These cases did not run.`);
-      return 0;
-    }
-  }
+  const missing = missingTools(['jq', 'curl']);
+  if (missing.length > 0) return failMissingTools(missing, 'the hooks exit before deciding without them');
 
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'hook-decisions-'));
   try {
