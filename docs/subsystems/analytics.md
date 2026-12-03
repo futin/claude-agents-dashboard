@@ -279,6 +279,21 @@ returned — no backend change, so the read-only invariant above still holds.
   file under `<session>/subagents/`, claimed or not. Per-session rows plus a cohort summary of medians; a lesson it leads to is tagged
   `[skill:<name>]`, so `--trend` follows the skill as its own group and `--compare` (no such project dir) cannot judge it. Kaizen-only, tested in
   `plugin/skills/kaizen/test/skill-review.test.mjs`; over the 2,219 transcripts on this machine it took 6.9 s for 100 runs (2026-11-14).
+- **`--skill <name> --anywhere` widens that cohort to a skill run mid-flow** (doc-review after writing-plans, ui-verify as a plan's last task), which
+  the first-prompt rule never sees. It keeps every session whose main chain invokes the skill anywhere — a typed prompt or a `Skill` call, sidechain
+  records excluded — after a raw-text prefilter on the bare name, reading whole files. Each row is the slice from the first invocation on: main-chain
+  usage once per `message.id`, plus the subagents whose `.meta.json` `toolUseId` names a `tool_use` inside the slice (one with no sidecar is counted
+  in `subagentsUnattributed` and left out), with `wholeSession` beside it, `invocations`, and `ctxAtInvocation` in place of `firstTurnCtx`; no
+  `preload`. A lesson it leads to is tagged `[skill-anywhere:<name>]`, so its slice figures never join the `[skill:<name>]` series. Over the 640
+  transcripts on the WSL machine, `--skill doc-review 50 --anywhere` scanned all 640 and found 4 sessions in 5.2 s (2026-12-03).
+- **`kaizen.mjs --subagent <agentType> [N] [--outcome <regex>]` is a per-run cohort of one named subagent type** (doc-review's `doc-reviewer`). It walks
+  `<project>/<session>/subagents/agent-*.meta.json`, keeps the runs whose `agentType` matches exactly, newest first by transcript mtime, skips any
+  written in the last five minutes, and keeps a run copied under two sessions (same `agentId` and first timestamp) once. Each row reads the run's own
+  transcript — `analyzeSession` with its kaizen-only `{ sidechain: true }` option, since every subagent record is a sidechain one — for tokens, turns,
+  tool calls, errors, whole vs ranged `Read`s, token-turns and sinks, plus the sidecar's `description`, `finished` and requested model. The verdict
+  is the run's last `SubagentHandback` message (`handback`, cut to 500 characters); `--outcome` matches that message only. A lesson it leads to is
+  tagged `[subagent:<agentType>]`. Tested in `plugin/skills/kaizen/test/subagent-review.test.mjs`; on the WSL machine it read 451 sidecars and
+  returned the 4 doc-reviewer runs in 0.25 s (2026-12-03).
 - **⚠️ Log grammar (the contract with `/kaizen` — four line shapes, all append-only):**
 
   ```

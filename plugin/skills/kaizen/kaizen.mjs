@@ -12,8 +12,11 @@
  *   node kaizen.mjs --budget [<file>] [<heading>] [<bytes>]   section size vs budget (default ~/.claude/CLAUDE.md, ## Learnings, 4000)
  *   node kaizen.mjs --compare <project> <since YYYY-MM-DD> <field.path>
  *                                           one analysis field's median over the project's sessions before vs after a date
- *   node kaizen.mjs --skill <name> [N] [--outcome <regex>]
- *                                           the newest N (default 50) finished sessions whose first prompt ran the skill, per session and summed
+ *   node kaizen.mjs --skill <name> [N] [--outcome <regex>] [--anywhere]
+ *                                           the newest N (default 50) finished sessions whose first prompt ran the skill, per session and summed;
+ *                                           --anywhere: every session that ran it at any point, costed from the first invocation on
+ *   node kaizen.mjs --subagent <agentType> [N] [--outcome <regex>]
+ *                                           the newest N (default 50) finished runs of one named subagent type, per run and summed
  *
  * PROVENANCE: GENERATED from claude-agents-dashboard server/lib/*.ts into ../../lib/*.mjs by `pnpm plugin:gen`, and test/guards/plugin-manifest.test.ts
  * fails on a stale copy — the subagent parse (`readAgents`, agents.ts), the subagent totals helpers and the launch ↔ transcript pairing rule
@@ -27,7 +30,8 @@
  * jsonl-tail.ts). Generating them needs analyze.ts split from its cache modules first. The parity cases in test/analytics/analyze.test.ts
  * are their guard.
  * Exception: `--trend` is kaizen-only, has no TS twin, and is tested by spawning this file (test/analytics/kaizen-trend.test.ts); so are `--compare`, tested in
- * test/compare.test.mjs, `--budget`, tested in test/budget.test.mjs, and `--skill`, tested in test/skill-review.test.mjs. `--latest`'s resolver,
+ * test/compare.test.mjs, `--budget`, tested in test/budget.test.mjs, `--skill`, tested in test/skill-review.test.mjs, and `--subagent`, tested in
+ * test/subagent-review.test.mjs. `--latest`'s resolver,
  * `resolveLatest`, has a TS twin in scripts/lib/latest-session.ts; it and the CLI's path, session-id and usage errors are tested in test/latest.test.mjs.
  * Counting compaction replays once (#174), skipping compact summaries and reading compact_boundary for neverCompacted are in that
  * source too (#226), pinned by its parity tests. Kaizen-only by decision: the `compactions` block — a lesson input with no dashboard
@@ -42,7 +46,7 @@ import { StringDecoder } from 'node:string_decoder';
 import { fileURLToPath } from 'node:url';
 
 import { readAgents } from '../../lib/agents.mjs';
-import { addTotals, emptyTotals, settleSubagentSpend, subagentDirOf } from '../../lib/subagent-usage.mjs';
+import { addTotals, emptyTotals, settleSubagentSpend, SUBAGENT_DIR, subagentDirOf } from '../../lib/subagent-usage.mjs';
 import { assistantUsage } from '../../lib/usage-line.mjs';
 import { isConversationRecord } from '../../lib/transcript-record.mjs';
 import { claudeHome, normCwd } from '../../lib/paths.mjs';
@@ -157,7 +161,9 @@ function lifetimeTarget(b) {
   }
 }
 
-export function analyzeSession(filePath, id) {
+// `sidechain: true` is kaizen-only (`--subagent`): a subagent's own transcript is all sidechain records, which the main-chain filter below would drop.
+// Off by default, so the parity cases in test/analytics/analyze.test.ts see the TS twin's fold unchanged.
+export function analyzeSession(filePath, id, { sidechain = false } = {}) {
   let text;
   try { text = fs.readFileSync(filePath, 'utf8'); } catch { return null; }
 
@@ -222,7 +228,7 @@ export function analyzeSession(filePath, id) {
     const ts = typeof rec.timestamp === 'string' ? rec.timestamp : null;
     if (ts) { if (!minTs || ts < minTs) minTs = ts; if (!maxTs || ts > maxTs) maxTs = ts; }
     if (!cwd && typeof rec.cwd === 'string') cwd = rec.cwd;
-    if (rec.isSidechain === true) continue;
+    if (rec.isSidechain === true && !sidechain) continue;
 
     if (rec.compactMetadata && typeof rec.compactMetadata === 'object') {
       settleLife();
@@ -774,6 +780,84 @@ function invokesSkill(command, skill) {
   return skill.includes(':') ? command === skill || command === bareName(skill) : bareName(command) === skill;
 }
 
+/** A main-chain conversation record: not a subagent's, not a compaction summary, not an api-request-blob replay. */
+const isMainTurn = (rec) => !!rec && typeof rec === 'object' && rec.isSidechain !== true && rec.isCompactSummary !== true && isConversationRecord(rec) && !!rec.message;
+
+/**
+ * `--anywhere`: the first main-chain record anywhere in the transcript that invokes `skill` — a typed prompt (`via: 'prompt'`) or a Skill tool call
+ * (`via: 'skill-tool'`) — as `{ via, args, line, at, invocations }`, or null. `line` is that record's 0-based line index, `at` its timestamp (or null),
+ * and `invocations` counts distinct invocations: Skill calls by tool_use id, so a turn written in several copies counts once, plus matching typed prompts.
+ * A typed slash command for another skill does not end the search — a mid-session run comes after other skills by definition.
+ */
+function skillInvocationAnywhere(text, skill) {
+  let first = null;
+  const uses = new Set(), prompts = new Set();
+  const lines = text.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = lines[i].trim();
+    if (!trimmed) continue;
+    let rec;
+    try { rec = JSON.parse(trimmed); } catch { continue; }
+    if (!isMainTurn(rec)) continue;
+    const at = typeof rec.timestamp === 'string' ? rec.timestamp : null;
+    const t = typedPrompt(rec);
+    if (t != null) {
+      const inv = parseInvocation(t);
+      if (inv && invokesSkill(inv.command, skill)) {
+        prompts.add(typeof rec.uuid === 'string' ? rec.uuid : `#${i}`);
+        first ??= { via: 'prompt', args: inv.args, line: i, at };
+      }
+      continue;
+    }
+    if (rec.message.role !== 'assistant' || !Array.isArray(rec.message.content)) continue;
+    for (const b of rec.message.content) {
+      if (!(b && b.type === 'tool_use' && b.name === 'Skill' && typeof b.input?.skill === 'string' && invokesSkill(b.input.skill, skill))) continue;
+      uses.add(typeof b.id === 'string' ? b.id : `#${i}`);
+      first ??= { via: 'skill-tool', args: typeof b.input.args === 'string' ? b.input.args.trim() : '', line: i, at };
+    }
+  }
+  return first && { ...first, invocations: uses.size + prompts.size };
+}
+
+/**
+ * The `--anywhere` slice from line `start` on, over main-chain records: usage summed once per message.id (a compaction replay counts once), turns and
+ * models from the turns that carry usage (analyzeSession's rule), tool calls by distinct tool_use id, every tool_use id the slice emitted (the subagent
+ * attribution key), and the last timestamp.
+ */
+function sliceFacts(text, start) {
+  const t = emptyTotals();
+  const seenTurn = new Set(), uses = new Set(), models = new Set(), toolCalls = {};
+  let turns = 0, lastTs = null, anon = 0;
+  const lines = text.split('\n');
+  for (let i = start; i < lines.length; i++) {
+    const trimmed = lines[i].trim();
+    if (!trimmed) continue;
+    let rec;
+    try { rec = JSON.parse(trimmed); } catch { continue; }
+    if (rec && typeof rec.timestamp === 'string' && (!lastTs || rec.timestamp > lastTs)) lastTs = rec.timestamp;
+    if (!isMainTurn(rec) || rec.message.role !== 'assistant') continue;
+    const key = typeof rec.message.id === 'string' && rec.message.id ? rec.message.id : `#anon${anon++}`;
+    const u = assistantUsage(rec);
+    if (u && !seenTurn.has(key)) {
+      const combined = u.tok.in + u.tok.out + u.tok.cc + u.tok.cr;
+      if (combined > 0) {
+        seenTurn.add(key);
+        t.input += u.tok.in; t.output += u.tok.out; t.cacheCreation += u.tok.cc; t.cacheRead += u.tok.cr;
+        turns++;
+        if (u.model) models.add(u.model);
+      }
+    }
+    for (const b of Array.isArray(rec.message.content) ? rec.message.content : []) {
+      if (!(b && b.type === 'tool_use' && typeof b.name === 'string')) continue;
+      if (typeof b.id === 'string') { if (uses.has(b.id)) continue; uses.add(b.id); }
+      toolCalls[b.name] = (toolCalls[b.name] ?? 0) + 1;
+    }
+  }
+  t.combined = t.input + t.output + t.cacheCreation + t.cacheRead;
+  t.billableApprox = t.input + t.output + t.cacheCreation;
+  return { main: t, turns, models: [...models], toolCalls, uses, lastTs };
+}
+
 function leafChars(v) {
   if (typeof v === 'string') return v.length;
   if (Array.isArray(v)) return v.reduce((s, x) => s + leafChars(x), 0);
@@ -801,14 +885,18 @@ function sinkKey(call) {
   return call.name;
 }
 
-/** The walk analyzeSession does not do: preload before the first turn, typed prompts, error messages, output per sink, and the outcome capture. */
-function skillSessionFacts(text, outcomeRe) {
+/**
+ * The walk analyzeSession does not do: preload before the first turn, typed prompts, error messages, output per sink, and the outcome capture.
+ * `start` (line index) begins the walk at an `--anywhere` invocation: earlier records count for nothing, and a result whose call came before it is not a
+ * slice sink; with `anywhere`, the invoking prompt itself is not counted in userPrompts. `sidechain` keeps a subagent's own records (`--subagent`).
+ */
+function skillSessionFacts(text, outcomeRe, { start = 0, anywhere = false, sidechain = false } = {}) {
   const preload = new Map();
   const addPreload = (kind, chars) => {
     const p = preload.get(kind) ?? { kind, count: 0, chars: 0 };
     p.count++; p.chars += chars; preload.set(kind, p);
   };
-  const pending = new Map(), seenUse = new Set(), seenResult = new Set(), sinks = new Map(), errors = [];
+  const pending = new Map(), seenUse = new Set(), seenResult = new Set(), sinks = new Map(), errors = [], preSlice = new Set();
   let firstTurnCtx = null, userPrompts = 0, outcome = null;
   const capture = (t) => {
     if (!outcomeRe || outcome !== null) return;
@@ -816,12 +904,17 @@ function skillSessionFacts(text, outcomeRe) {
     if (m) outcome = m[1] ?? m[0];
   };
 
-  for (const line of text.split('\n')) {
-    const trimmed = line.trim();
+  const lines = text.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = lines[i].trim();
     if (!trimmed) continue;
     let rec;
     try { rec = JSON.parse(trimmed); } catch { continue; }
-    if (!rec || typeof rec !== 'object' || rec.isSidechain === true || rec.compactMetadata || rec.isCompactSummary === true) continue;
+    if (!rec || typeof rec !== 'object' || (rec.isSidechain === true && !sidechain) || rec.compactMetadata || rec.isCompactSummary === true) continue;
+    if (i < start) {
+      for (const b of Array.isArray(rec.message?.content) ? rec.message.content : []) if (b && b.type === 'tool_use' && typeof b.id === 'string') preSlice.add(b.id);
+      continue;
+    }
     const before = firstTurnCtx === null;
     if (rec.type === 'attachment' && rec.attachment && typeof rec.attachment === 'object') {
       if (!before) continue;
@@ -853,10 +946,10 @@ function skillSessionFacts(text, outcomeRe) {
         if (before) { const t = contentText(msg.content); addPreload(t.startsWith('Base directory for this skill') ? 'skill_body' : 'meta', t.length); }
         continue;
       }
-      if (typedPrompt(rec) != null) { userPrompts++; continue; }
+      if (typedPrompt(rec) != null) { if (!anywhere || i > start) userPrompts++; continue; }
       if (!Array.isArray(msg.content)) continue;
       for (const b of msg.content) {
-        if (!b || b.type !== 'tool_result' || typeof b.tool_use_id !== 'string' || seenResult.has(b.tool_use_id)) continue;
+        if (!b || b.type !== 'tool_result' || typeof b.tool_use_id !== 'string' || seenResult.has(b.tool_use_id) || preSlice.has(b.tool_use_id)) continue;
         seenResult.add(b.tool_use_id);
         const call = pending.get(b.tool_use_id);
         pending.delete(b.tool_use_id);
@@ -873,6 +966,7 @@ function skillSessionFacts(text, outcomeRe) {
 }
 
 function skillRun(t, outcomeRe) {
+  if (t.line != null) return anywhereRun(t, outcomeRe);
   const a = analyzeSession(t.file, t.id);
   let text;
   try { text = fs.readFileSync(t.file, 'utf8'); } catch { return null; }
@@ -883,7 +977,7 @@ function skillRun(t, outcomeRe) {
   for (const s of subs) addTotals(sub, s.usage);
   const main = { input: a.totals.input, cacheCreation: a.totals.cacheCreation, cacheRead: a.totals.cacheRead, output: a.totals.output, billableApprox: a.totals.billableApprox, combined: a.totals.combined };
   const preload = f.preload.map(p => ({ kind: p.kind, count: p.count, approxTokens: Math.round(p.chars / 4) })).sort((x, y) => y.approxTokens - x.approxTokens || x.kind.localeCompare(y.kind));
-  const sinks = f.sinks.map(s => ({ key: s.key, tool: s.tool, calls: s.calls, approxTokens: Math.round(s.chars / 4) })).sort((x, y) => y.approxTokens - x.approxTokens || x.key.localeCompare(y.key));
+  const sinks = rankSinks(f.sinks);
   const row = {
     id: t.id, project: a.cwd ? path.basename(normCwd(a.cwd)) : null, startedAt: a.startedAt, durationMs: a.durationMs, args: t.args, via: t.via,
     userPrompts: f.userPrompts, humanContinued: f.userPrompts > 1, models: a.models, turns: a.perTurn.count,
@@ -899,10 +993,73 @@ function skillRun(t, outcomeRe) {
   return { row, errors: f.errors, sinks };
 }
 
+const kindsOf = (x) => ({ input: x.input, cacheCreation: x.cacheCreation, cacheRead: x.cacheRead, output: x.output, billableApprox: x.billableApprox, combined: x.combined });
+const rankSinks = (ss) => ss.map(s => ({ key: s.key, tool: s.tool, calls: s.calls, approxTokens: Math.round(s.chars / 4) }))
+  .sort((x, y) => y.approxTokens - x.approxTokens || x.key.localeCompare(y.key));
+
+/** An `--anywhere` row: the slice from the first invocation, with the whole-session figure beside it. Fields are listed in the plan of #734. */
+function anywhereRun(t, outcomeRe) {
+  const a = analyzeSession(t.file, t.id);
+  let text;
+  try { text = fs.readFileSync(t.file, 'utf8'); } catch { return null; }
+  if (!a) return null;
+  const f = skillSessionFacts(text, outcomeRe, { start: t.line, anywhere: true });
+  const sl = sliceFacts(text, t.line);
+  const subs = readSubagentUsage(t.file);
+  const all = emptyTotals(), sub = emptyTotals();
+  let count = 0, unattributed = 0;
+  for (const s of subs) {
+    addTotals(all, s.usage);
+    if (s.toolUseId == null) unattributed++;
+    else if (sl.uses.has(s.toolUseId)) { addTotals(sub, s.usage); count++; }
+  }
+  const sinks = rankSinks(f.sinks);
+  const dur = t.at && sl.lastTs ? Date.parse(sl.lastTs) - Date.parse(t.at) : null;
+  const row = {
+    id: t.id, project: a.cwd ? path.basename(normCwd(a.cwd)) : null, startedAt: t.at, durationMs: Number.isFinite(dur) ? dur : null, at: t.at,
+    args: t.args, via: t.via, invocations: t.invocations,
+    userPrompts: f.userPrompts, humanContinued: f.userPrompts > 0, models: sl.models, turns: sl.turns,
+    tokens: {
+      main: kindsOf(sl.main), subagents: { count, ...kindsOf(sub) },
+      billableApprox: sl.main.billableApprox + sub.billableApprox, combined: sl.main.combined + sub.combined
+    },
+    wholeSession: { billableApprox: a.totals.billableApprox + all.billableApprox, combined: a.totals.combined + all.combined },
+    subagentsUnattributed: unattributed,
+    ctxAtInvocation: f.firstTurnCtx,
+    toolCalls: sl.toolCalls, errors: f.errors.length,
+    topSinks: sinks.slice(0, 3).map(s => ({ key: s.key, approxTokens: s.approxTokens }))
+  };
+  if (outcomeRe) row.outcome = f.outcome;
+  return { row, errors: f.errors, sinks };
+}
+
 const medianOrNull = (xs) => { const v = xs.filter(x => typeof x === 'number'); return v.length ? median(v) : null; };
 const tally = (keys) => keys.reduce((m, k) => (m[k] = (m[k] ?? 0) + 1, m), {});
 
-function skillSummary(runs, withOutcome) {
+/** Error groups keyed by tool + normalised message, counted per call and per `unit` (session or run), with up to three example ids. */
+function errorGroups(runs, idOf, unit) {
+  const errors = new Map();
+  for (const { row, errors: es } of runs) for (const e of es) {
+    const key = `${e.tool}\u0000${e.message}`;
+    const g = errors.get(key) ?? { tool: e.tool, message: e.message, count: 0, ids: [] };
+    g.count++;
+    if (!g.ids.includes(idOf(row))) g.ids.push(idOf(row));
+    errors.set(key, g);
+  }
+  return [...errors.values()]
+    .sort((a, b) => b.count - a.count || b.ids.length - a.ids.length || a.tool.localeCompare(b.tool) || a.message.localeCompare(b.message))
+    .slice(0, SKILL_TOP).map(g => ({ tool: g.tool, message: g.message, count: g.count, [unit]: g.ids.length, examples: g.ids.slice(0, 3) }));
+}
+function sinkGroups(runs) {
+  const sinks = new Map();
+  for (const { sinks: ss } of runs) for (const s of ss) {
+    const g = sinks.get(s.key) ?? { key: s.key, tool: s.tool, calls: 0, approxTokens: 0 };
+    g.calls += s.calls; g.approxTokens += s.approxTokens; sinks.set(s.key, g);
+  }
+  return [...sinks.values()].sort((a, b) => b.approxTokens - a.approxTokens || a.key.localeCompare(b.key)).slice(0, SKILL_TOP);
+}
+
+function skillSummary(runs, withOutcome, anywhere = false) {
   const rows = runs.map(r => r.row);
   const starts = rows.map(r => r.startedAt).filter(Boolean).sort();
   const sumKinds = (pick) => {
@@ -913,22 +1070,10 @@ function skillSummary(runs, withOutcome) {
   const toolCalls = {};
   for (const r of rows) for (const [k, n] of Object.entries(r.toolCalls)) toolCalls[k] = (toolCalls[k] ?? 0) + n;
 
+  // An --anywhere row has no preload: what loaded before a mid-session invocation describes the session, not the skill.
   const preloadKinds = new Map();
-  for (const r of rows) for (const p of r.preload) { if (!preloadKinds.has(p.kind)) preloadKinds.set(p.kind, []); preloadKinds.get(p.kind).push(p.approxTokens); }
-
-  const errors = new Map();
-  for (const { row, errors: es } of runs) for (const e of es) {
-    const key = `${e.tool}\u0000${e.message}`;
-    const g = errors.get(key) ?? { tool: e.tool, message: e.message, count: 0, ids: [] };
-    g.count++;
-    if (!g.ids.includes(row.id)) g.ids.push(row.id);
-    errors.set(key, g);
-  }
-  const sinks = new Map();
-  for (const { sinks: ss } of runs) for (const s of ss) {
-    const g = sinks.get(s.key) ?? { key: s.key, tool: s.tool, calls: 0, approxTokens: 0 };
-    g.calls += s.calls; g.approxTokens += s.approxTokens; sinks.set(s.key, g);
-  }
+  for (const r of rows) for (const p of r.preload ?? []) { if (!preloadKinds.has(p.kind)) preloadKinds.set(p.kind, []); preloadKinds.get(p.kind).push(p.approxTokens); }
+  const ctxKey = anywhere ? 'ctxAtInvocation' : 'firstTurnCtx';
 
   const summary = {
     sessions: rows.length, firstStartedAt: starts[0] ?? null, lastStartedAt: starts.at(-1) ?? null,
@@ -940,17 +1085,17 @@ function skillSummary(runs, withOutcome) {
     },
     median: {
       durationMs: medianOrNull(rows.map(r => r.durationMs)), billableApprox: medianOrNull(rows.map(r => r.tokens.billableApprox)),
-      combined: medianOrNull(rows.map(r => r.tokens.combined)), firstTurnCtx: medianOrNull(rows.map(r => r.firstTurnCtx)),
-      preloadApproxTokens: medianOrNull(rows.map(r => r.preloadApproxTokens)), turns: medianOrNull(rows.map(r => r.turns)),
+      combined: medianOrNull(rows.map(r => r.tokens.combined)), [ctxKey]: medianOrNull(rows.map(r => r[ctxKey])),
+      ...(anywhere ? {} : { preloadApproxTokens: medianOrNull(rows.map(r => r.preloadApproxTokens)) }), turns: medianOrNull(rows.map(r => r.turns)),
       toolCalls: medianOrNull(rows.map(r => Object.values(r.toolCalls).reduce((s, n) => s + n, 0)))
     },
-    preload: [...preloadKinds].map(([kind, xs]) => ({ kind, sessions: xs.length, medianApproxTokens: median(xs) }))
-      .sort((a, b) => b.medianApproxTokens - a.medianApproxTokens || a.kind.localeCompare(b.kind)),
+    ...(anywhere ? {} : {
+      preload: [...preloadKinds].map(([kind, xs]) => ({ kind, sessions: xs.length, medianApproxTokens: median(xs) }))
+        .sort((a, b) => b.medianApproxTokens - a.medianApproxTokens || a.kind.localeCompare(b.kind))
+    }),
     toolCalls,
-    errors: [...errors.values()]
-      .sort((a, b) => b.count - a.count || b.ids.length - a.ids.length || a.tool.localeCompare(b.tool) || a.message.localeCompare(b.message))
-      .slice(0, SKILL_TOP).map(g => ({ tool: g.tool, message: g.message, count: g.count, sessions: g.ids.length, examples: g.ids.slice(0, 3) })),
-    sinks: [...sinks.values()].sort((a, b) => b.approxTokens - a.approxTokens || a.key.localeCompare(b.key)).slice(0, SKILL_TOP)
+    errors: errorGroups(runs, r => r.id, 'sessions'),
+    sinks: sinkGroups(runs)
   };
   if (withOutcome) {
     const key = (r) => r.outcome ?? '(none)';
@@ -960,19 +1105,25 @@ function skillSummary(runs, withOutcome) {
       const rs = rows.filter(r => key(r) === k);
       summary.byOutcome[k] = {
         sessions: rs.length, medianDurationMs: medianOrNull(rs.map(r => r.durationMs)), medianBillable: medianOrNull(rs.map(r => r.tokens.billableApprox)),
-        medianCombined: medianOrNull(rs.map(r => r.tokens.combined)), medianFirstTurnCtx: medianOrNull(rs.map(r => r.firstTurnCtx))
+        medianCombined: medianOrNull(rs.map(r => r.tokens.combined)),
+        [anywhere ? 'medianCtxAtInvocation' : 'medianFirstTurnCtx']: medianOrNull(rs.map(r => r[ctxKey]))
       };
     }
   }
   return summary;
 }
 
+/** Whole-file text of a transcript, or null when unreadable. */
+function readText(file) { try { return fs.readFileSync(file, 'utf8'); } catch { return null; } }
+
 /**
  * The newest `limit` finished sessions under `root` whose first typed prompt invokes `skill`, by transcript mtime, newest first. A transcript written in
  * the last five minutes is left out as possibly live (`skippedActive`). `outcome` is a regex source: each row's `outcome` is its first capture group
  * (or the whole match) from the first tool result or assistant text that matches, and the summary tallies them.
+ * `anywhere` widens the cohort to every session that invokes the skill at any point on the main chain, each costed from its first invocation on (the
+ * slice) with the whole-session figure beside it. The whole file is read — there is no head cap — after a raw-text prefilter on the skill's bare name.
  */
-export function reviewSkill({ root, skill, limit = SKILL_DEFAULT_LIMIT, outcome = null, now = Date.now() }) {
+export function reviewSkill({ root, skill, limit = SKILL_DEFAULT_LIMIT, outcome = null, now = Date.now(), anywhere = false }) {
   const outcomeRe = outcome == null ? null : new RegExp(outcome);
   const cands = listTranscripts(root).sort((a, b) => b.mtimeMs - a.mtimeMs || a.id.localeCompare(b.id));
   const picked = [];
@@ -980,22 +1131,207 @@ export function reviewSkill({ root, skill, limit = SKILL_DEFAULT_LIMIT, outcome 
   for (const t of cands) {
     if (picked.length >= limit) break;
     scanned++;
-    const inv = skillInvocation(t.file, skill);
+    let inv;
+    if (anywhere) {
+      const text = readText(t.file);
+      inv = text != null && text.includes(bareName(skill)) ? skillInvocationAnywhere(text, skill) : null;
+    } else inv = skillInvocation(t.file, skill);
     if (!inv) continue;
     if (now - t.mtimeMs < SKILL_ACTIVE_MS) { skippedActive++; continue; }
-    picked.push({ ...t, args: inv.args, via: inv.via });
+    picked.push({ ...t, ...inv });
   }
   const runs = picked.map(t => skillRun(t, outcomeRe)).filter(Boolean);
+  const notes = [
+    'tokens.billableApprox = input + output + cacheCreation, main plus subagents; combined adds cacheRead. Subagents are every transcript under <session>/subagents/, each summed once per message.id.',
+    'firstTurnCtx is measured (input + cache_creation + cache_read of the first assistant turn). preload[].approxTokens is estimated — the text-bearing fields of each record before that turn at chars ÷ 4 — so firstTurnCtx minus preloadApproxTokens is roughly the tool schemas and any system prompt the transcript did not record.',
+    'via is how the run started: "prompt" (a typed /skill) or "skill-tool" (a request in plain words the reply answered by calling the Skill tool). A skill-tool run loads the skill body after the first turn, so its firstTurnCtx and preload carry no skill_body — compare preload within one via, not across.',
+    'durationMs runs from the first to the last record, so a session a person continued (humanContinued) reads long; judge time on the others.',
+    'sinks and topSinks size each tool result at chars ÷ 4; errors fold digits and hex runs to N and key on the first 100 characters.'
+  ];
+  if (anywhere) {
+    notes[0] = 'tokens cover the slice from the first invocation to the end of the transcript: main-chain usage once per message.id, plus the subagents whose .meta.json toolUseId names a tool_use inside the slice. A subagent with no sidecar cannot be placed and is left out (subagentsUnattributed counts it). billableApprox = input + output + cacheCreation; combined adds cacheRead.';
+    notes[1] = 'ctxAtInvocation is measured (input + cache_creation + cache_read of the first assistant turn at or after the invocation). wholeSession is the whole-session total, main plus every subagent — the default cohort\'s figure, for context; never compare a slice with it as if they were the same unit.';
+    notes[2] = 'via names how the FIRST invocation was made: "prompt" (a typed /skill) or "skill-tool" (a Skill tool call). invocations counts distinct invocations; a session that ran the skill twice is one row sliced from the first. userPrompts counts typed prompts after the invocation, so humanContinued is userPrompts > 0.';
+    notes[3] = 'startedAt and at are the invocation record\'s timestamp; durationMs runs from it to the last record, so a session a person continued (humanContinued) reads long; judge time on the others.';
+  }
   return {
-    skill, limit, outcome, scanned, skippedActive,
-    summary: skillSummary(runs, outcomeRe != null),
+    skill, limit, outcome, ...(anywhere ? { anywhere: true } : {}), scanned, skippedActive,
+    summary: skillSummary(runs, outcomeRe != null, anywhere),
     sessions: runs.map(r => r.row),
+    notes
+  };
+}
+
+/* ------------------------------------------------ one named subagent type, per run (`--subagent`) */
+
+// `/kaizen skill` for a skill that dispatches a named subagent (doc-review's doc-reviewer) also reviews the subagent's own runs: one row per run, read
+// from its transcript and `.meta.json` sidecar alone. These agents end with an empty final text — the verdict lives in their SubagentHandback call.
+const HANDBACK_CAP = 500;
+
+/** Every `<root>/<project>/<session>/subagents/agent-<id>.meta.json`, as the paths beside it. */
+function listSubagentMetas(root) {
+  const out = [];
+  const dirsOf = (dir) => { try { return fs.readdirSync(dir, { withFileTypes: true }).filter(d => d.isDirectory()).map(d => d.name); } catch { return []; } };
+  for (const project of dirsOf(root)) {
+    for (const session of dirsOf(path.join(root, project))) {
+      const sub = path.join(root, project, session, SUBAGENT_DIR);
+      let names;
+      try { names = fs.readdirSync(sub); } catch { continue; }
+      for (const name of names) {
+        const m = /^agent-(.+)\.meta\.json$/.exec(name);
+        if (m) out.push({ meta: path.join(sub, name), file: path.join(sub, `agent-${m[1]}.jsonl`), agentId: m[1], sessionId: session });
+      }
+    }
+  }
+  return out;
+}
+
+/** The facts of one run's own transcript that neither analyzeSession nor skillSessionFacts gives: models, turns, reads, the handback, the first timestamp. */
+function subagentWalk(text) {
+  const models = new Set(), turnIds = new Set(), readCalls = new Map(), seenResult = new Set();
+  const reads = { whole: 0, ranged: 0, wholeChars: 0, rangedChars: 0 };
+  let handback = null, firstTs = null, anon = 0;
+  for (const line of text.split('\n')) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    let rec;
+    try { rec = JSON.parse(trimmed); } catch { continue; }
+    if (!rec || typeof rec !== 'object') continue;
+    if (firstTs == null && typeof rec.timestamp === 'string') firstTs = rec.timestamp;
+    if (!isConversationRecord(rec) || !rec.message) continue;
+    const msg = rec.message;
+    if (msg.role === 'assistant') {
+      turnIds.add(typeof msg.id === 'string' && msg.id ? msg.id : `#anon${anon++}`);
+      if (typeof msg.model === 'string' && msg.model) models.add(msg.model);
+      for (const b of Array.isArray(msg.content) ? msg.content : []) {
+        if (!b || b.type !== 'tool_use') continue;
+        if (b.name === 'Read' && typeof b.id === 'string') {
+          const input = b.input && typeof b.input === 'object' ? b.input : {};
+          readCalls.set(b.id, input.offset !== undefined || input.limit !== undefined);
+        }
+        if (b.name === 'SubagentHandback' && typeof b.input?.message === 'string') handback = b.input.message;
+      }
+    } else if (msg.role === 'user' && Array.isArray(msg.content)) {
+      for (const b of msg.content) {
+        if (!b || b.type !== 'tool_result' || typeof b.tool_use_id !== 'string' || seenResult.has(b.tool_use_id) || !readCalls.has(b.tool_use_id)) continue;
+        seenResult.add(b.tool_use_id);
+        const chars = toolResultText(b).length;
+        if (readCalls.get(b.tool_use_id)) { reads.ranged++; reads.rangedChars += chars; } else { reads.whole++; reads.wholeChars += chars; }
+      }
+    }
+  }
+  return {
+    models: [...models], turns: turnIds.size, handback, firstTs,
+    reads: { whole: reads.whole, ranged: reads.ranged, wholeApproxTokens: Math.round(reads.wholeChars / 4), rangedApproxTokens: Math.round(reads.rangedChars / 4) }
+  };
+}
+
+function subagentRun(c, text, outcomeRe) {
+  const a = analyzeSession(c.file, c.agentId, { sidechain: true });
+  if (!a) return null;
+  const f = skillSessionFacts(text, null, { sidechain: true });
+  const w = subagentWalk(text);
+  const sinks = rankSinks(f.sinks);
+  const meta = c.metaJson;
+  const str = (v) => (typeof v === 'string' && v ? v : null);
+  const row = {
+    agentId: c.agentId, sessionId: c.sessionId, project: a.cwd ? path.basename(normCwd(a.cwd)) : null, startedAt: a.startedAt, durationMs: a.durationMs,
+    description: str(meta.description), finished: typeof meta.finished === 'boolean' ? meta.finished : null,
+    requestedModel: str(meta.model) ?? str(meta.pickedEffortModel),
+    models: w.models, tokens: kindsOf(sumSubagentTranscript(text)), turns: w.turns,
+    toolCalls: Object.fromEntries(a.byTool.map(x => [x.tool, x.count])), errors: f.errors.length,
+    reads: w.reads, tokenTurns: a.contextLifetime.tokenTurns,
+    topSinks: sinks.slice(0, 3).map(s => ({ key: s.key, approxTokens: s.approxTokens })),
+    handback: w.handback == null ? null : w.handback.slice(0, HANDBACK_CAP)
+  };
+  if (outcomeRe) {
+    const m = w.handback == null ? null : outcomeRe.exec(w.handback);
+    row.outcome = m ? (m[1] ?? m[0]) : null;
+  }
+  return { row, errors: f.errors, sinks };
+}
+
+function subagentSummary(runs, withOutcome, duplicates, skippedActive) {
+  const rows = runs.map(r => r.row);
+  const starts = rows.map(r => r.startedAt).filter(Boolean).sort();
+  const tokens = { input: 0, cacheCreation: 0, cacheRead: 0, output: 0, billableApprox: 0, combined: 0 };
+  const reads = { whole: 0, ranged: 0, wholeApproxTokens: 0, rangedApproxTokens: 0 };
+  const toolCalls = {};
+  for (const r of rows) {
+    for (const k of Object.keys(tokens)) tokens[k] += r.tokens[k];
+    for (const k of Object.keys(reads)) reads[k] += r.reads[k];
+    for (const [k, n] of Object.entries(r.toolCalls)) toolCalls[k] = (toolCalls[k] ?? 0) + n;
+  }
+  const summary = {
+    runs: rows.length, duplicates, skippedActive, firstStartedAt: starts[0] ?? null, lastStartedAt: starts.at(-1) ?? null,
+    projects: tally(rows.map(r => r.project ?? '(unknown)')), models: tally(rows.flatMap(r => r.models)),
+    tokens,
+    median: {
+      durationMs: medianOrNull(rows.map(r => r.durationMs)), billableApprox: medianOrNull(rows.map(r => r.tokens.billableApprox)),
+      combined: medianOrNull(rows.map(r => r.tokens.combined)), turns: medianOrNull(rows.map(r => r.turns)),
+      toolCalls: medianOrNull(rows.map(r => Object.values(r.toolCalls).reduce((s, n) => s + n, 0))), tokenTurns: medianOrNull(rows.map(r => r.tokenTurns))
+    },
+    reads, toolCalls,
+    errors: errorGroups(runs, r => r.agentId, 'runs'),
+    sinks: sinkGroups(runs)
+  };
+  if (withOutcome) {
+    const key = (r) => r.outcome ?? '(none)';
+    summary.outcomes = tally(rows.map(key));
+    summary.byOutcome = {};
+    for (const k of Object.keys(summary.outcomes)) {
+      const rs = rows.filter(r => key(r) === k);
+      summary.byOutcome[k] = {
+        runs: rs.length, medianDurationMs: medianOrNull(rs.map(r => r.durationMs)), medianBillable: medianOrNull(rs.map(r => r.tokens.billableApprox)),
+        medianCombined: medianOrNull(rs.map(r => r.tokens.combined))
+      };
+    }
+  }
+  return summary;
+}
+
+/**
+ * The newest `limit` finished runs of the subagent type `agentType` under `root`: every `<project>/<session>/subagents/agent-*.meta.json` whose
+ * `agentType` is exactly the argument, newest first by its transcript's mtime. A run written in the last five minutes is left out (`skippedActive`);
+ * a run copied under two sessions (same agentId and first timestamp) is kept once (`duplicates`). `outcome` is a regex source matched against the
+ * full SubagentHandback message only; `scanned` counts the meta files read.
+ */
+export function reviewSubagent({ root, agentType, limit = SKILL_DEFAULT_LIMIT, outcome = null, now = Date.now() }) {
+  const outcomeRe = outcome == null ? null : new RegExp(outcome);
+  const metas = listSubagentMetas(root);
+  const cands = [];
+  for (const m of metas) {
+    let metaJson;
+    try { metaJson = JSON.parse(fs.readFileSync(m.meta, 'utf8')); } catch { continue; }
+    if (!metaJson || typeof metaJson !== 'object' || metaJson.agentType !== agentType) continue;
+    let stat;
+    try { stat = fs.statSync(m.file); } catch { continue; }
+    cands.push({ ...m, metaJson, mtimeMs: stat.mtimeMs });
+  }
+  cands.sort((a, b) => b.mtimeMs - a.mtimeMs || a.file.localeCompare(b.file));
+  const runs = [], seen = new Set();
+  let skippedActive = 0, duplicates = 0;
+  for (const c of cands) {
+    if (runs.length >= limit) break;
+    if (now - c.mtimeMs < SKILL_ACTIVE_MS) { skippedActive++; continue; }
+    const text = readText(c.file);
+    if (text == null) continue;
+    const key = `${c.agentId}\u0000${subagentWalk(text).firstTs ?? ''}`;
+    if (seen.has(key)) { duplicates++; continue; }
+    seen.add(key);
+    const r = subagentRun(c, text, outcomeRe);
+    if (r) runs.push(r);
+  }
+  return {
+    agentType, limit, outcome, scanned: metas.length, skippedActive, duplicates,
+    summary: subagentSummary(runs, outcomeRe != null, duplicates, skippedActive),
+    runs: runs.map(r => r.row),
     notes: [
-      'tokens.billableApprox = input + output + cacheCreation, main plus subagents; combined adds cacheRead. Subagents are every transcript under <session>/subagents/, each summed once per message.id.',
-      'firstTurnCtx is measured (input + cache_creation + cache_read of the first assistant turn). preload[].approxTokens is estimated — the text-bearing fields of each record before that turn at chars ÷ 4 — so firstTurnCtx minus preloadApproxTokens is roughly the tool schemas and any system prompt the transcript did not record.',
-      'via is how the run started: "prompt" (a typed /skill) or "skill-tool" (a request in plain words the reply answered by calling the Skill tool). A skill-tool run loads the skill body after the first turn, so its firstTurnCtx and preload carry no skill_body — compare preload within one via, not across.',
-      'durationMs runs from the first to the last record, so a session a person continued (humanContinued) reads long; judge time on the others.',
-      'sinks and topSinks size each tool result at chars ÷ 4; errors fold digits and hex runs to N and key on the first 100 characters.'
+      'One row per run of the subagent type, read from its own transcript and .meta.json only; the parent session is not costed.',
+      'Measured: tokens (summed once per message.id; billableApprox = input + output + cacheCreation, combined adds cacheRead), turns (distinct assistant message.id), toolCalls, errors, models (the message.model values the run recorded), durationMs. From the sidecar as written: description, finished, requestedModel (meta.model, else meta.pickedEffortModel). finished: true does not mean the run delivered — a run that died on an API error can carry it.',
+      'Estimated at chars ÷ 4: reads (a Read is ranged when its input has offset or limit), sinks / topSinks, and tokenTurns (each tool result\'s tokens times the run\'s turns after it).',
+      `The verdict lives in handback — the run's last SubagentHandback message, cut to ${HANDBACK_CAP} characters — because these agents end with an empty final text. outcome (with --outcome) matches the full handback only, never tool results or text.`,
+      'A run copied under two session dirs (same agentId and first timestamp) is kept once; duplicates counts the rest.'
     ]
   };
 }
@@ -1007,8 +1343,9 @@ const PROJECT_RE = /^(?!\.\.?$)[^/\s\]]+$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const FIELD_PATH_RE = /^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*$/;
 const SKILL_NAME_RE = /^[A-Za-z0-9._-]+(?::[A-Za-z0-9._-]+)?$/;
-const SKILL_USAGE = 'usage: node kaizen.mjs --skill <name | plugin:name> [N 1-9999] [--outcome <regex>]';
-const USAGE = 'usage: node kaizen.mjs <session-id | /abs/path.jsonl | --latest | --trend [/abs/log.md] | --compare <project> <since YYYY-MM-DD> <field.path> | --budget [<file>] [<heading>] [<bytes>] | --skill <name> [N] [--outcome <regex>]>';
+const SKILL_USAGE = 'usage: node kaizen.mjs --skill <name | plugin:name> [N 1-9999] [--outcome <regex>] [--anywhere]';
+const SUBAGENT_USAGE = 'usage: node kaizen.mjs --subagent <agentType> [N 1-9999] [--outcome <regex>]';
+const USAGE = 'usage: node kaizen.mjs <session-id | /abs/path.jsonl | --latest | --trend [/abs/log.md] | --compare <project> <since YYYY-MM-DD> <field.path> | --budget [<file>] [<heading>] [<bytes>] | --skill <name> [N] [--outcome <regex>] [--anywhere] | --subagent <agentType> [N] [--outcome <regex>]>';
 function die(msg) { console.error(msg); process.exit(1); }
 
 function main() {
@@ -1029,16 +1366,32 @@ function main() {
 
   if (arg === '--skill') {
     const rest = process.argv.slice(3);
-    let name, limit = SKILL_DEFAULT_LIMIT, outcome = null, sawLimit = false;
+    let name, limit = SKILL_DEFAULT_LIMIT, outcome = null, sawLimit = false, anywhere = false;
     for (let i = 0; i < rest.length; i++) {
       if (rest[i] === '--outcome') { if (i + 1 >= rest.length) die(SKILL_USAGE); outcome = rest[++i]; }
+      else if (rest[i] === '--anywhere') { if (name === undefined || anywhere) die(SKILL_USAGE); anywhere = true; }
       else if (name === undefined) name = rest[i];
       else if (!sawLimit && /^[1-9]\d{0,3}$/.test(rest[i])) { limit = Number(rest[i]); sawLimit = true; }
       else die(SKILL_USAGE);
     }
     if (!name || !SKILL_NAME_RE.test(name)) die(SKILL_USAGE);
     if (outcome != null) { try { new RegExp(outcome); } catch (e) { die(`invalid --outcome regex: ${e.message}`); } }
-    process.stdout.write(JSON.stringify(reviewSkill({ root: path.join(claudeHome(), 'projects'), skill: name, limit, outcome }), null, 2) + '\n');
+    process.stdout.write(JSON.stringify(reviewSkill({ root: path.join(claudeHome(), 'projects'), skill: name, limit, outcome, anywhere }), null, 2) + '\n');
+    return;
+  }
+
+  if (arg === '--subagent') {
+    const rest = process.argv.slice(3);
+    let agentType, limit = SKILL_DEFAULT_LIMIT, outcome = null, sawLimit = false;
+    for (let i = 0; i < rest.length; i++) {
+      if (rest[i] === '--outcome') { if (i + 1 >= rest.length) die(SUBAGENT_USAGE); outcome = rest[++i]; }
+      else if (agentType === undefined) agentType = rest[i];
+      else if (!sawLimit && /^[1-9]\d{0,3}$/.test(rest[i])) { limit = Number(rest[i]); sawLimit = true; }
+      else die(SUBAGENT_USAGE);
+    }
+    if (!agentType || !SKILL_NAME_RE.test(agentType)) die(SUBAGENT_USAGE);
+    if (outcome != null) { try { new RegExp(outcome); } catch (e) { die(`invalid --outcome regex: ${e.message}`); } }
+    process.stdout.write(JSON.stringify(reviewSubagent({ root: path.join(claudeHome(), 'projects'), agentType, limit, outcome }), null, 2) + '\n');
     return;
   }
 
