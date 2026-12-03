@@ -135,6 +135,11 @@ for (const c of CASES) {
   test(title(c), async ({ page }) => {
     await stage(page, c);
     if (c.kind === 'releases') await openReleases(page);
+    // `isReady` can hold while the board still shows, before the drawer has opened (#695): wait for the thing the shot photographs.
+    if (c.kind === 'detail') {
+      await expect(page.locator('.chat-body')).toBeVisible();
+      await expect.poll(() => isReady(page), { timeout: 5000, message: 'the chat drawer never settled' }).toBe(true);
+    }
     // The drawer is `position: fixed`, so its shots are the viewport: a full-page shot would append the board scrolled out beneath it.
     await expect(page).toHaveScreenshot(title(c).replaceAll(' · ', '-') + '.png', {
       fullPage: c.kind !== 'releases',
