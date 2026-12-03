@@ -6,6 +6,7 @@ import path from 'node:path';
 import * as ch from '../../server/lib/compact-history.js';
 import * as cw from '../../server/lib/compact-window.js';
 import * as mi from '../../server/lib/model-identity.js';
+import * as tc from '../../server/lib/title-cache.js';
 import * as tr from '../../server/lib/transcript.js';
 
 function test(name: string, fn: () => void): boolean {
@@ -426,6 +427,68 @@ export function run(): number {
     assert.strictEqual(p.originCwd, '/a/repo');
     assert.strictEqual(p.cwd, '/a/repo/sub');
     assert.strictEqual(tr.originCacheStats().headReads, 0);
+  })) p++; else f++;
+
+  // ── #721: the origin cache is LRU-capped, and a transcript found gone is dropped ──
+  const originFile = (cwd: string, extra = ''): string => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-ol-'));
+    const file = path.join(dir, 's.jsonl');
+    fs.writeFileSync(file, JSON.stringify({ type: 'attachment', cwd, timestamp: '2026-09-01T10:00:00Z' }) + '\n' + extra);
+    return file;
+  };
+  const sizeOf = (file: string): number => fs.statSync(file).size;
+
+  if (test('origin cache past its cap evicts the least recently used: A, B, A, C keeps A and C', () => {
+    tr.resetOriginCache();
+    tr.setOriginCacheMax(2);
+    try {
+      const [a, b, c] = ['/a', '/b', '/c'].map(cwd => originFile(cwd));
+      assert.strictEqual(tr.launchCwd(a, sizeOf(a)), '/a');
+      assert.strictEqual(tr.launchCwd(b, sizeOf(b)), '/b');
+      assert.strictEqual(tr.launchCwd(a, sizeOf(a)), '/a');
+      assert.strictEqual(tr.launchCwd(c, sizeOf(c)), '/c');
+      assert.strictEqual(tr.originCacheStats().entries, 2);
+      assert.strictEqual(tr.originCacheStats().headReads, 3);
+      // A was used after B, so B went: A is still served from memory, B re-reads its head.
+      assert.strictEqual(tr.launchCwd(a, sizeOf(a)), '/a');
+      assert.strictEqual(tr.originCacheStats().headReads, 3, 'A was evicted instead of B');
+      assert.strictEqual(tr.launchCwd(b, sizeOf(b)), '/b');
+      assert.strictEqual(tr.originCacheStats().headReads, 4);
+    } finally { tr.setOriginCacheMax(null); tr.resetOriginCache(); }
+  })) p++; else f++;
+
+  if (test('a launch cwd whose transcript is gone is dropped when launchCwd next reads its head', () => {
+    tr.resetOriginCache();
+    const a = originFile('/gone');
+    const b = originFile('/kept');
+    assert.strictEqual(tr.launchCwd(a, sizeOf(a)), '/gone');
+    assert.strictEqual(tr.launchCwd(b, sizeOf(b)), '/kept');
+    assert.strictEqual(tr.originCacheStats().entries, 2);
+    fs.rmSync(a);
+    // Size 0 is below the remembered size, so the call goes to the head — the path a read of a vanished file takes.
+    assert.strictEqual(tr.launchCwd(a, 0), null);
+    assert.strictEqual(tr.originCacheStats().entries, 1);
+    tr.resetOriginCache();
+  })) p++; else f++;
+
+  if (test('readTranscript of a gone transcript drops its origin, title and model-identity entries', () => {
+    tr.resetOriginCache();
+    tc.resetTitleCache();
+    mi.resetModelIdentityCache();
+    const line = (r: unknown) => JSON.stringify(r) + '\n';
+    const body = Array.from({ length: 20 }, (_, i) => line(pad(i))).join('');
+    const a = originFile('/a/repo', body);
+    const b = originFile('/b/repo', body);
+    for (const file of [a, b]) assert.ok(tr.readTranscript(file, { tailBytes: 400 }));
+    const before = { o: tr.originCacheStats().entries, t: tc.titleCacheStats().entries, m: mi.modelIdentityCacheStats().entries };
+    assert.deepStrictEqual(before, { o: 2, t: 2, m: 2 });
+    fs.rmSync(a);
+    assert.strictEqual(tr.readTranscript(a, { tailBytes: 400 }), null);
+    assert.deepStrictEqual({ o: tr.originCacheStats().entries, t: tc.titleCacheStats().entries, m: mi.modelIdentityCacheStats().entries },
+      { o: 1, t: 1, m: 1 });
+    tr.resetOriginCache();
+    tc.resetTitleCache();
+    mi.resetModelIdentityCache();
   })) p++; else f++;
 
   const IDENT = (id: string) => ({

@@ -8,7 +8,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { testAsync, userRecord, withServer } from '../api-harness.js';
-import { appSessionsRoot, resetArchivedCache, warmDesktopStore } from '../../server/lib/archived.js';
+import { appSessionsRoot, desktopSweeps, resetArchivedCache, warmDesktopStore } from '../../server/lib/archived.js';
+import { resetTaskCache, taskCacheStats } from '../../server/lib/tasks.js';
 import { POLL_LISTING_MAX_AGE_MS, resetProcProbeCache, scanSnapshot } from '../../server/lib/scan-snapshot.js';
 import { resetListingCache } from '../../server/lib/transcript-listing.js';
 import { setProbeExec, type ProbeExec } from '../../server/lib/scan.js';
@@ -169,6 +170,34 @@ export async function run(): Promise<number> {
       void warmDesktopStore().then(() => { warmDone = true; });
       await scanSnapshot(h.cfg);
       assert.equal(warmDone, true, 'the poll answered before the warm finished');
+    });
+  }));
+
+
+  check(await testAsync('scanSnapshot warms every row\'s task fold first, so the scan\'s own task reads read nothing (#721)', async () => {
+    await withServer(ENV, async h => {
+      const files = ['tw-1', 'tw-2', 'tw-3'].map(id => h.plant(id));
+      resetTaskCache();
+      const rows = (await scanSnapshot(h.cfg)).sessions;
+      assert.equal(rows.length, 3);
+      assert.equal(taskCacheStats().entries, 3);
+      // Every byte was read exactly once — by the warm — so the scan's synchronous readSessionTasks calls read none.
+      const total = files.reduce((n, f) => n + fs.statSync(f).size, 0);
+      assert.equal(taskCacheStats().warmBytesRead, total);
+      assert.equal(taskCacheStats().bytesRead, total);
+    });
+  }));
+
+  check(await testAsync('one poll sweeps the desktop store once, for both the archived and the live ids (#721)', async () => {
+    await withServer(ENV, async h => {
+      h.plant('sweep-1');
+      const dir = path.join(appSessionsRoot(h.home), 'install-1', 'account-1');
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 'local_s1.json'), JSON.stringify({ sessionId: 'local_s1', cliSessionId: 'sweep-1', isArchived: false }));
+      resetArchivedCache();
+      const snap = await scanSnapshot(h.cfg);
+      assert.equal(desktopSweeps(), 1);
+      assert.equal(snap.sessions.length, 1);
     });
   }));
 

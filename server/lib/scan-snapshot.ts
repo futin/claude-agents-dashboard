@@ -4,16 +4,17 @@
  * not in the router: a lib module importing `api.ts` would close a cycle through every route the router pulls in.
  */
 
-import { archivedSessionIds, desktopLiveSessionIds, desktopStoreReady } from './archived.js';
+import { desktopStoreIds, desktopStoreReady } from './archived.js';
 import type { Config } from './config.js';
 import { handOverFailedIds } from './handover.js';
 import { messageSessionIds } from './messages.js';
 import { pendingSessionIds, sweepDecided as sweepDecidedPending } from './pending.js';
 import { permissionWaits } from './permissions.js';
 import { planSessionIds, sweepDecided as sweepDecidedPlans } from './plans.js';
-import { lastMessageMs, probeProcesses, projectsRoot, scanSessions } from './scan.js';
+import { lastMessageMs, probeProcesses, projectsRoot, scanCandidates, scanSessions } from './scan.js';
 import type { ProcProbe, TranscriptRef } from './scan.js';
 import { stopStates, stoppedSessions } from './spawn.js';
+import { warmSessionTasks } from './tasks.js';
 import { sharedListing } from './transcript-listing.js';
 import type { SessionsResponse } from '../../shared/types.js';
 
@@ -78,6 +79,19 @@ export function sharedProcProbe(config: Config): Promise<ProcProbe | null> {
   return run;
 }
 
+/**
+ * The task warm the server kicks at startup beside the desktop-store and cwd warms: the default rows' task folds (no project filter, the configured
+ * `maxSessions`) over the held listing, so the first poll usually finds them done. Never rejects.
+ */
+export async function warmDefaultSessionTasks(config: Config): Promise<void> {
+  try {
+    await desktopStoreReady();
+    const root = projectsRoot();
+    const transcripts = sharedListing(root, probeClock(), POLL_LISTING_MAX_AGE_MS);
+    await warmSessionTasks(scanCandidates(config, { archivedIds: desktopStoreIds().archived, root, transcripts }).candidates.map(t => t.file));
+  } catch { /* best-effort: the poll's own warm covers what this missed */ }
+}
+
 /** One scan of the session rows with every RAM-store injection applied — what `/api/sessions` serves before launches and usage are attached. */
 export async function scanSnapshot(config: Config, projects?: ReadonlySet<string> | null): Promise<SessionsResponse> {
   // A desktop-store warm still running (the first poll after a restart) is awaited, not raced: reading the store now would classify every record the
@@ -92,6 +106,11 @@ export async function scanSnapshot(config: Config, projects?: ReadonlySet<string
   // Before the scan, not after: a wait the terminal already decided must not
   // colour this tick's row blue either.
   sweepTerminalDecisions(root, transcripts);
+  // One sweep of the desktop app's store for both id sets (#721): two readers each re-stat every record.
+  const desktop = desktopStoreIds();
+  // The scan below folds every candidate row's task list synchronously; a cold one (the first poll after a restart, a newly listed session) would hold
+  // the loop for the whole file. Fold exactly the scan's candidate pool in slices first, so the scan reads only what was appended since (#721).
+  await warmSessionTasks(scanCandidates(config, { archivedIds: desktop.archived, projects, root, transcripts }).candidates.map(t => t.file));
   // pendingIds comes from the RAM store, not disk: a question held by the
   // AskUserQuestion hook is flagged on its row before the transcript knows
   // about it, so it's visible without opening the chat drawer. planIds and
@@ -110,8 +129,8 @@ export async function scanSnapshot(config: Config, projects?: ReadonlySet<string
     planIds: planSessionIds(),
     messageIds: messageSessionIds(),
     permissionWaits: permissionWaits(),
-    archivedIds: archivedSessionIds(),
-    desktopOwnedIds: desktopLiveSessionIds(),
+    archivedIds: desktop.archived,
+    desktopOwnedIds: desktop.live,
     handOverFailedIds: handOverFailedIds(),
     // stopStates is the same injection again, and the only one that is not a
     // hint about a wait: it says which rows this server can actually signal,

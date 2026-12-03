@@ -6,8 +6,8 @@ import path from 'node:path';
 import { _analyticsCacheSize, _resetAnalyticsCache, listReports, reviewStatus } from '../../server/lib/analytics.js';
 import { analyzeSession } from '../../server/lib/analyze.js';
 
-function test(name: string, fn: () => void): boolean {
-  try { fn(); console.log('  ✓ ' + name); return true; }
+async function test(name: string, fn: () => void | Promise<void>): Promise<boolean> {
+  try { await fn(); console.log('  ✓ ' + name); return true; }
   catch (e) { console.log('  ✗ ' + name); console.log('    ' + (e as Error).message); return false; }
 }
 
@@ -42,17 +42,19 @@ function turn(cwd: string, iso: string) {
 const logLine = (date: string, project: string, id: string, lesson: string) =>
   `- ${date} [${project}] ${id}: 160 billable (1.16k ctx), top cost Read. Lesson: ${lesson}`;
 
-export function run(): number {
+export async function run(): Promise<number> {
   console.log('analytics.test.ts');
   let ok = 0, n = 0;
-  const t = (name: string, fn: () => void) => { n++; if (test(name, fn)) ok++; };
+  // Cases run in order, each after the one before it settled: they share the module's analysis cache.
+  let chain = Promise.resolve();
+  const t = (name: string, fn: () => void | Promise<void>) => { chain = chain.then(async () => { n++; if (await test(name, fn)) ok++; }); };
 
-  t('logged session → enriched report (lesson + live analysis)', () => {
+  t('logged session → enriched report (lesson + live analysis)', async () => {
     const home = fakeHome({
       sessionAnalyticsLog: logLine('2026-07-12', 'demo', 'abc12345', 'keep it tight.'),
       transcripts: { 'abc12345-0000-1111-2222-333344445555': [turn('/tmp/demo', '2026-07-12T10:00:00.000Z')] }
     });
-    const reports = listReports(5, { homeDir: home });
+    const reports = await listReports(5, { homeDir: home });
     assert.equal(reports.length, 1);
     const r = reports[0];
     assert.equal(r.sessionId, 'abc12345-0000-1111-2222-333344445555'); // resolved from prefix
@@ -66,7 +68,7 @@ export function run(): number {
   // #312: a session split across two project dirs (a `cd` into a worktree) resolves to its live half, whichever
   // dir `readdirSync` yields first — so run it with the halves' dir names both ways round.
   for (const [oldDir, newDir] of [['-a-old', '-z-new'], ['-z-old', '-a-new']]) {
-    t(`split session → the newer half's cwd (old half in ${oldDir})`, () => {
+    t(`split session → the newer half's cwd (old half in ${oldDir})`, async () => {
       const home = fakeHome({ sessionAnalyticsLog: logLine('2026-07-12', 'demo', 'split123', 'one id, two dirs.') });
       const id = 'split123-0000-1111-2222-333344445555';
       const write = (dirName: string, cwd: string, mtimeSec: number) => {
@@ -78,15 +80,15 @@ export function run(): number {
       };
       write(oldDir, '/old', 1_000_000);
       write(newDir, '/new', 2_000_000);
-      const reports = listReports(5, { homeDir: home });
+      const reports = await listReports(5, { homeDir: home });
       assert.equal(reports.length, 1);
       assert.equal(reports[0].cwd, '/new');
     });
   }
 
-  t('missing transcript → lesson kept, analysis null, project from log', () => {
+  t('missing transcript → lesson kept, analysis null, project from log', async () => {
     const home = fakeHome({ sessionAnalyticsLog: logLine('2026-07-12', 'ghostproj', 'deadbeef', 'still logged.') });
-    const reports = listReports(5, { homeDir: home });
+    const reports = await listReports(5, { homeDir: home });
     assert.equal(reports.length, 1);
     assert.equal(reports[0].analysis, null);
     assert.equal(reports[0].lesson, 'still logged.');
@@ -94,7 +96,7 @@ export function run(): number {
     assert.equal(reports[0].sessionId, 'deadbeef'); // falls back to the prefix
   });
 
-  t('newest-first, deduped by session, capped by limit', () => {
+  t('newest-first, deduped by session, capped by limit', async () => {
     const home = fakeHome({
       sessionAnalyticsLog: [
         logLine('2026-07-10', 'demo', 'aaaa1111', 'old lesson for a.'),
@@ -103,21 +105,21 @@ export function run(): number {
         logLine('2026-07-13', 'demo', 'aaaa1111', 'NEW lesson for a.')
       ].join('\n')
     });
-    const all = listReports(10, { homeDir: home });
+    const all = await listReports(10, { homeDir: home });
     assert.deepEqual(all.map(r => r.sessionId), ['aaaa1111', 'cccc3333', 'bbbb2222']); // a newest (re-logged), deduped
     assert.equal(all[0].lesson, 'NEW lesson for a.');
-    const capped = listReports(2, { homeDir: home });
+    const capped = await listReports(2, { homeDir: home });
     assert.deepEqual(capped.map(r => r.sessionId), ['aaaa1111', 'cccc3333']);
   });
 
-  t('no session-analytics-log → []', () => {
+  t('no session-analytics-log → []', async () => {
     const home = fakeHome({});
-    assert.deepEqual(listReports(5, { homeDir: home }), []);
+    assert.deepEqual(await listReports(5, { homeDir: home }), []);
   });
 
   // --- lesson lifecycle + review sweep ------------------------------------
 
-  t('status line rides along on the report; unstatused lesson stays open', () => {
+  t('status line rides along on the report; unstatused lesson stays open', async () => {
     const home = fakeHome({
       sessionAnalyticsLog: [
         logLine('2026-07-12', 'demo', 'abc12345', 'keep it tight.'),
@@ -126,7 +128,7 @@ export function run(): number {
       ].join('\n'),
       transcripts: { 'abc12345-0000-1111-2222-333344445555': [turn('/tmp/demo', '2026-07-12T10:00:00.000Z')] }
     });
-    const byId = Object.fromEntries(listReports(5, { homeDir: home }).map(r => [r.sessionId.slice(0, 8), r]));
+    const byId = Object.fromEntries((await listReports(5, { homeDir: home })).map(r => [r.sessionId.slice(0, 8), r]));
     // Matched against the RESOLVED full session id, not just the logged prefix.
     assert.deepEqual(byId['abc12345'].lessonStatus, {
       status: 'actioned', date: '2026-08-01', note: 'added to project CLAUDE.md'
@@ -134,7 +136,7 @@ export function run(): number {
     assert.equal(byId['dddd4444'].lessonStatus, null);
   });
 
-  t('verdict line rides along on the report; a session without one carries null', () => {
+  t('verdict line rides along on the report; a session without one carries null', async () => {
     const home = fakeHome({
       sessionAnalyticsLog: [
         logLine('2026-07-12', 'demo', 'abc12345', 'keep it tight.'),
@@ -144,7 +146,7 @@ export function run(): number {
       ].join('\n'),
       transcripts: { 'abc12345-0000-1111-2222-333344445555': [turn('/tmp/demo', '2026-07-12T10:00:00.000Z')] }
     });
-    const byId = Object.fromEntries(listReports(5, { homeDir: home }).map(r => [r.sessionId.slice(0, 8), r]));
+    const byId = Object.fromEntries((await listReports(5, { homeDir: home })).map(r => [r.sessionId.slice(0, 8), r]));
     assert.deepEqual(byId['abc12345'].lessonVerdict, {
       verdict: 'helped', date: '2026-08-20', note: 'errorSignals.retries median 4 → 1 over 5 sessions (before 5)'
     });
@@ -152,26 +154,26 @@ export function run(): number {
     assert.equal(byId['dddd4444'].lessonVerdict, null);
   });
 
-  t('a status line alone never creates a report', () => {
+  t('a status line alone never creates a report', async () => {
     const home = fakeHome({ sessionAnalyticsLog: '- 2026-08-01 [demo] abc12345: status actioned — no lesson logged' });
-    assert.deepEqual(listReports(5, { homeDir: home }), []);
+    assert.deepEqual(await listReports(5, { homeDir: home }), []);
   });
 
-  t('reviewStatus: empty log is never due', () => {
+  t('reviewStatus: empty log is never due', async () => {
     const home = fakeHome({});
     assert.deepEqual(reviewStatus({ homeDir: home, now: new Date('2026-08-09T00:00:00Z') }), {
       lastReviewAt: null, reviewDue: false
     });
   });
 
-  t('reviewStatus: lessons but no marker → due', () => {
+  t('reviewStatus: lessons but no marker → due', async () => {
     const home = fakeHome({ sessionAnalyticsLog: logLine('2026-07-12', 'demo', 'abc12345', 'x.') });
     const s = reviewStatus({ homeDir: home, now: new Date('2026-08-09T00:00:00Z') });
     assert.equal(s.lastReviewAt, null);
     assert.equal(s.reviewDue, true);
   });
 
-  t('reviewStatus: 7-day boundary', () => {
+  t('reviewStatus: 7-day boundary', async () => {
     const home = fakeHome({
       sessionAnalyticsLog: [
         logLine('2026-07-12', 'demo', 'abc12345', 'x.'),
@@ -184,7 +186,7 @@ export function run(): number {
     assert.equal(at('2026-08-08T12:00:00Z').lastReviewAt, '2026-08-01');
   });
 
-  t('reviewStatus: `none` lessons are born closed — a log of only them is never due', () => {
+  t('reviewStatus: `none` lessons are born closed — a log of only them is never due', async () => {
     const nones = [
       logLine('2026-07-12', 'demo', 'abc12345', 'none — routine, nothing new.'),
       logLine('2026-07-13', 'demo', 'dddd4444', 'None - x')
@@ -195,7 +197,7 @@ export function run(): number {
     assert.equal(reviewStatus({ homeDir: fakeHome({ sessionAnalyticsLog: withOne }), now }).reviewDue, true);
   });
 
-  t('report: a tailed lesson carries its fields and clean text; a none lesson is flagged, not open', () => {
+  t('report: a tailed lesson carries its fields and clean text; a none lesson is flagged, not open', async () => {
     const home = fakeHome({
       sessionAnalyticsLog: [
         logLine('2026-07-12', 'demo', 'abc12345',
@@ -203,7 +205,7 @@ export function run(): number {
         logLine('2026-07-13', 'demo', 'dddd4444', 'none — nothing new.')
       ].join('\n')
     });
-    const byId = Object.fromEntries(listReports(5, { homeDir: home }).map(r => [r.sessionId.slice(0, 8), r]));
+    const byId = Object.fromEntries((await listReports(5, { homeDir: home })).map(r => [r.sessionId.slice(0, 8), r]));
     assert.equal(byId['abc12345'].lesson, 'read less.');
     assert.deepEqual(byId['abc12345'].lessonFields, {
       cue: 'big reads', component: 'habit', evidence: 'byTool[Read]', confidence: 'low', confidenceReason: 'one session'
@@ -222,7 +224,7 @@ export function run(): number {
     const file = path.join(home, '.claude', 'projects', '-tmp-demo', `${SID}.jsonl`);
     return { home, file, subDir: path.join(file.replace(/\.jsonl$/, ''), 'subagents') };
   };
-  const first = (home: string) => listReports(5, { homeDir: home })[0];
+  const first = async (home: string) => (await listReports(5, { homeDir: home }))[0];
   const appendRec = (file: string, rec: unknown) => fs.appendFileSync(file, '\n' + JSON.stringify(rec));
   /** A finished sync Agent launch the subagent file `agent-sub1.jsonl` belongs to. */
   const agentWorld = () => [
@@ -234,93 +236,94 @@ export function run(): number {
   const subUsage = (id: string, inp: number) =>
     JSON.stringify({ isSidechain: true, timestamp: '2026-07-12T10:00:05.000Z', message: { role: 'assistant', id, usage: { input_tokens: inp, output_tokens: 0 }, content: [] } });
 
-  t('cache: an unchanged transcript returns the memoised analysis object', () => {
+  t('cache: an unchanged transcript returns the memoised analysis object', async () => {
     const { home, file } = cacheHome([turn('/tmp/demo', '2026-07-12T10:00:00.000Z')]);
-    const a1 = first(home).analysis;
-    const a2 = first(home).analysis;
+    const a1 = (await first(home)).analysis;
+    const a2 = (await first(home)).analysis;
     assert.ok(a1);
     assert.strictEqual(a2, a1);
     assert.deepStrictEqual(a1, analyzeSession(file, SID));
   });
 
-  t('cache: appending to the main transcript re-runs the analysis', () => {
+  t('cache: appending to the main transcript re-runs the analysis', async () => {
     const { home, file } = cacheHome([turn('/tmp/demo', '2026-07-12T10:00:00.000Z')]);
-    const a1 = first(home).analysis!;
+    const a1 = (await first(home)).analysis!;
     appendRec(file, {
       timestamp: '2026-07-12T10:01:00.000Z',
       message: { role: 'assistant', id: 'msg_more', model: 'claude-opus-4-8', usage: { input_tokens: 100 }, content: [] }
     });
-    const a2 = first(home).analysis!;
+    const a2 = (await first(home)).analysis!;
     assert.notStrictEqual(a2, a1);
     assert.equal(a2.totals.input, a1.totals.input + 100);
     assert.equal(a2.perTurn.count, a1.perTurn.count + 1);
   });
 
-  t('cache: a subagent file alone re-runs the analysis, and so does appending to it', () => {
+  t('cache: a subagent file alone re-runs the analysis, and so does appending to it', async () => {
     const { home, file, subDir } = cacheHome(agentWorld());
     const st = fs.statSync(file);
-    const a1 = first(home).analysis!;
+    const a1 = (await first(home)).analysis!;
     assert.equal(a1.subagentTotals.usage.combined, 0);
     fs.mkdirSync(subDir, { recursive: true });
     fs.writeFileSync(path.join(subDir, 'agent-sub1.jsonl'), subUsage('m1', 700));
     assert.equal(fs.statSync(file).mtimeMs, st.mtimeMs);
     assert.equal(fs.statSync(file).size, st.size);
-    const a2 = first(home).analysis!;
+    const a2 = (await first(home)).analysis!;
     assert.notStrictEqual(a2, a1);
     assert.equal(a2.subagentTotals.usage.combined, 700);
     fs.appendFileSync(path.join(subDir, 'agent-sub1.jsonl'), '\n' + subUsage('m2', 50));
-    const a3 = first(home).analysis!;
+    const a3 = (await first(home)).analysis!;
     assert.notStrictEqual(a3, a2);
     assert.equal(a3.subagentTotals.usage.combined, 750);
   });
 
-  t('cache: a .meta.json sidecar alone re-runs the analysis', () => {
+  t('cache: a .meta.json sidecar alone re-runs the analysis', async () => {
     const { home, subDir } = cacheHome(agentWorld());
-    const a1 = first(home).analysis;
+    const a1 = (await first(home)).analysis;
     fs.mkdirSync(subDir, { recursive: true });
     fs.writeFileSync(path.join(subDir, 'agent-sub1.meta.json'), JSON.stringify({ toolUseId: 'toolu_S' }));
-    assert.notStrictEqual(first(home).analysis, a1);
+    assert.notStrictEqual((await first(home)).analysis, a1);
   });
 
-  t('cache: a null analysis is never stored — an unreadable transcript is retried', () => {
+  t('cache: a null analysis is never stored — an unreadable transcript is retried', async () => {
     if (process.getuid?.() === 0) { console.log('    (skipped: root reads a 000 file)'); return; }
     const { home, file } = cacheHome([turn('/tmp/demo', '2026-07-12T10:00:00.000Z')]);
     const before = fs.statSync(file);
     fs.chmodSync(file, 0o000);
     try {
-      assert.equal(first(home).analysis, null);
+      assert.equal((await first(home)).analysis, null);
       assert.equal(_analyticsCacheSize(), 0);
     } finally {
       fs.chmodSync(file, 0o644);
     }
     assert.equal(fs.statSync(file).mtimeMs, before.mtimeMs);
-    assert.ok(first(home).analysis);
+    assert.ok((await first(home)).analysis);
   });
 
-  t('cache: bounded to the sessions the latest call looked up', () => {
+  t('cache: bounded to the sessions the latest call looked up', async () => {
     _resetAnalyticsCache();
     const ids = ['aaaa1111', 'bbbb2222', 'cccc3333'];
     const home = fakeHome({
       sessionAnalyticsLog: ids.map((id, i) => logLine(`2026-07-1${i + 1}`, 'demo', id, `lesson ${i}.`)).join('\n'),
       transcripts: Object.fromEntries(ids.map(id => [`${id}-0000-1111-2222-333344445555`, [turn('/tmp/demo', '2026-07-12T10:00:00.000Z')]]))
     });
-    const all = listReports(3, { homeDir: home });
+    const all = await listReports(3, { homeDir: home });
     assert.equal(_analyticsCacheSize(), 3);
-    const one = listReports(1, { homeDir: home });
+    const one = await listReports(1, { homeDir: home });
     assert.equal(_analyticsCacheSize(), 1);
     assert.strictEqual(one[0].analysis, all.find(r => r.sessionId === one[0].sessionId)!.analysis); // the newest one kept its memo
   });
 
-  t('cache: only the analysis is memoised — report fields read the log live', () => {
+  t('cache: only the analysis is memoised — report fields read the log live', async () => {
     const { home } = cacheHome([turn('/tmp/demo', '2026-07-12T10:00:00.000Z')]);
-    const r1 = first(home);
+    const r1 = (await first(home));
     assert.equal(r1.lessonStatus, null);
     fs.appendFileSync(path.join(home, '.claude', 'session-analytics-log.md'), '\n- 2026-08-01 [demo] abc12345: status actioned — done');
-    const r2 = first(home);
+    const r2 = (await first(home));
     assert.strictEqual(r2.analysis, r1.analysis);
     assert.equal(r2.lessonStatus?.status, 'actioned');
   });
 
+  await chain;
   console.log(`  ${ok}/${n}`);
   return n - ok;
 }

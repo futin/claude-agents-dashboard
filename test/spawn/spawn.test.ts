@@ -8,7 +8,7 @@ import {
   FAIL_TTL_MS, LAUNCH_TTL_MS, NAME_CAP, PERMISSION_MODES, PROMPT_CAP, PROMPT_PREVIEW_CAP,
   DESKTOP_KICKOFF_PROMPT, SUGGEST_MARKER_PROMPT, STDERR_TAIL_CAP, STOP_GRACE_MS, adoptLaunched, buildSpawnArgs, clampPermission, escalateStop,
   forceStopSession, hasLiveChild, launch, launchEntryState, listLaunching, parseSpawnRequest, probeSpawn, resetLaunches, stoppedSessions,
-  resetSpawnProbe, setGroupKiller, setSpawner, stopSession, stopStates
+  resetSpawnProbe, setGroupKiller, setSpawnProbeTimeoutMs, setSpawner, stopSession, stopStates
 } from '../../server/lib/spawn.js';
 import { toPermissionMode } from '../../server/lib/config.js';
 import type { Config } from '../../server/lib/config.js';
@@ -19,6 +19,24 @@ import type { ChildProcess } from 'node:child_process';
 function test(name: string, fn: () => void): boolean {
   try { fn(); console.log('  ✓ ' + name); return true; }
   catch (e) { console.log('  ✗ ' + name); console.log('    ' + (e as Error).message); return false; }
+}
+
+async function testAsync(name: string, fn: () => Promise<void>): Promise<boolean> {
+  try { await fn(); console.log('  ✓ ' + name); return true; }
+  catch (e) { console.log('  ✗ ' + name); console.log('    ' + (e as Error).message); return false; }
+}
+
+/** A stand-in CLI that runs `body` (bash), appending a line to `counterFile` first, so a test can count its runs. */
+function scriptBin(dir: string, name: string, counterFile: string, body: string): string {
+  const p = path.join(dir, name);
+  fs.writeFileSync(p, `#!/bin/bash\necho x >> "${counterFile}"\n${body}\n`);
+  fs.chmodSync(p, 0o755);
+  return p;
+}
+
+/** Whether `pid` names a live process (a reaped child no longer does). */
+function alive(pid: number): boolean {
+  try { process.kill(pid, 0); return true; } catch { return false; }
 }
 
 /** Fixed test uuid — the exact value doesn't matter, only that it's echoed verbatim. */
@@ -153,7 +171,7 @@ function baseInput(over: Partial<Omit<SpawnInput, 'sessionId'>> = {}): Omit<Spaw
   return { prompt: 'do the thing', permissionMode: 'auto', ...over };
 }
 
-export function run(): number {
+export async function run(): Promise<number> {
   console.log('\n=== spawn.ts ===\n');
   let p = 0, f = 0;
 
@@ -551,17 +569,17 @@ export function run(): number {
 
   resetSpawnProbe();
 
-  if (test('probeSpawn: /bin/echo stands in for a working CLI', () => {
+  if (await testAsync('probeSpawn: /bin/echo stands in for a working CLI', async () => {
     resetSpawnProbe();
-    assert.strictEqual(probeSpawn(cfg({ claudeBin: '/bin/echo' })), true);
+    assert.strictEqual(await probeSpawn(cfg({ claudeBin: '/bin/echo' })), true);
   })) p++; else f++;
 
-  if (test('probeSpawn: a nonexistent binary is false', () => {
+  if (await testAsync('probeSpawn: a nonexistent binary is false', async () => {
     resetSpawnProbe();
-    assert.strictEqual(probeSpawn(cfg({ claudeBin: '/nonexistent/claude' })), false);
+    assert.strictEqual(await probeSpawn(cfg({ claudeBin: '/nonexistent/claude' })), false);
   })) p++; else f++;
 
-  if (test('probeSpawn: empty claudeBin never runs a process; the cache holds across configs; reset re-invokes', () => {
+  if (await testAsync('probeSpawn: empty claudeBin never runs a process; the cache holds across configs; reset re-invokes', async () => {
     resetSpawnProbe();
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-spawn-probe-'));
     try {
@@ -569,23 +587,84 @@ export function run(): number {
       const bin = countingBin(dir, 'claude-stub', counter);
 
       // An unconfigured server must not shell out at all.
-      assert.strictEqual(probeSpawn(cfg({ claudeBin: '' })), false);
+      assert.strictEqual(await probeSpawn(cfg({ claudeBin: '' })), false);
       assert.strictEqual(countLines(counter), 0);
 
       // First real probe of a working binary: true, exactly one invocation.
       resetSpawnProbe();
-      assert.strictEqual(probeSpawn(cfg({ claudeBin: bin })), true);
+      assert.strictEqual(await probeSpawn(cfg({ claudeBin: bin })), true);
       assert.strictEqual(countLines(counter), 1);
 
       // A different config on a later call: the cached true wins, no re-invoke.
-      assert.strictEqual(probeSpawn(cfg({ claudeBin: '/nonexistent/other-claude' })), true);
+      assert.strictEqual(await probeSpawn(cfg({ claudeBin: '/nonexistent/other-claude' })), true);
       assert.strictEqual(countLines(counter), 1);
 
       // resetSpawnProbe drops the cache: the next call re-invokes.
       resetSpawnProbe();
-      assert.strictEqual(probeSpawn(cfg({ claudeBin: bin })), true);
+      assert.strictEqual(await probeSpawn(cfg({ claudeBin: bin })), true);
       assert.strictEqual(countLines(counter), 2);
     } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+      resetSpawnProbe();
+    }
+  })) p++; else f++;
+
+  // #721: the probe is an async child — the request waits on it, the event loop does not.
+  if (await testAsync('probeSpawn: a CLI that takes 1 s to answer never holds the event loop, and two callers share one run', async () => {
+    resetSpawnProbe();
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-spawn-probe-'));
+    try {
+      const counter = path.join(dir, 'count');
+      const bin = scriptBin(dir, 'slow-claude', counter, 'sleep 1\nexit 0');
+      const order: string[] = [];
+      const probe = probeSpawn(cfg({ claudeBin: bin })).then(v => { order.push('probe'); return v; });
+      const second = probeSpawn(cfg({ claudeBin: bin }));
+      setImmediate(() => order.push('immediate'));
+      assert.strictEqual(await probe, true);
+      assert.strictEqual(await second, true);
+      assert.deepStrictEqual(order, ['immediate', 'probe']);
+      assert.strictEqual(countLines(counter), 1);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+      resetSpawnProbe();
+    }
+  })) p++; else f++;
+
+  if (await testAsync('probeSpawn: a CLI exiting 1 is false, and the failure is cached — no second run', async () => {
+    resetSpawnProbe();
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-spawn-probe-'));
+    try {
+      const counter = path.join(dir, 'count');
+      const bin = scriptBin(dir, 'bad-claude', counter, 'exit 1');
+      assert.strictEqual(await probeSpawn(cfg({ claudeBin: bin })), false);
+      assert.strictEqual(await probeSpawn(cfg({ claudeBin: bin })), false);
+      assert.strictEqual(countLines(counter), 1);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+      resetSpawnProbe();
+    }
+  })) p++; else f++;
+
+  if (await testAsync('probeSpawn: a CLI that hangs past the probe ceiling is false within ~2 s, and its process is killed', async () => {
+    resetSpawnProbe();
+    // 800 ms, not less: a cold bash start alone took over 200 ms on macOS (2026-12-03), and the pid file must be written before the kill.
+    setSpawnProbeTimeoutMs(800);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-spawn-probe-'));
+    try {
+      const counter = path.join(dir, 'count');
+      const pidFile = path.join(dir, 'pid');
+      // `exec`, so the pid written is the process the probe holds, not a shell parent of it.
+      const bin = scriptBin(dir, 'hung-claude', counter, `echo $$ > "${pidFile}"\nexec sleep 5`);
+      const t0 = Date.now();
+      assert.strictEqual(await probeSpawn(cfg({ claudeBin: bin })), false);
+      assert.ok(Date.now() - t0 < 2000, `took ${Date.now() - t0} ms`);
+      const pid = Number(fs.readFileSync(pidFile, 'utf8').trim());
+      assert.ok(pid > 0);
+      const deadline = Date.now() + 1000;
+      while (alive(pid) && Date.now() < deadline) await new Promise(r => setTimeout(r, 20));
+      assert.strictEqual(alive(pid), false, `pid ${pid} still running`);
+    } finally {
+      setSpawnProbeTimeoutMs(null);
       fs.rmSync(dir, { recursive: true, force: true });
       resetSpawnProbe();
     }

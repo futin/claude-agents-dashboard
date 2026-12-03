@@ -72,6 +72,7 @@ export function resetArchivedCache(): void {
   cache.clear();
   inFlight = null;
   classified = 0;
+  sweeps = 0;
 }
 
 /** Records classified since the last reset, warm and sweep alike: a test reads it to prove a request path classified nothing itself (#662). */
@@ -80,6 +81,14 @@ let classified = 0;
 /** Test seam: how many records {@link classifyRecord} has read since {@link resetArchivedCache}. */
 export function desktopClassifications(): number {
   return classified;
+}
+
+/** Store sweeps since the last reset: a test reads it to prove one poll lists the store once, not once per reader. */
+let sweeps = 0;
+
+/** Test seam: how many times {@link sweep} has listed the store since {@link resetArchivedCache}. */
+export function desktopSweeps(): number {
+  return sweeps;
 }
 
 /**
@@ -196,6 +205,7 @@ function readPrefix(file: string): string | null {
  * Records the app deleted for real (or another store root's, in tests) must not keep answering from the cache.
  */
 function sweep(root: string): void {
+  sweeps++;
   const seen = new Set<string>();
   for (const rec of listRecords(root)) {
     seen.add(rec.file);
@@ -234,13 +244,24 @@ export function archivedSessionIds(options: ArchivedOptions = {}): ReadonlySet<s
 /**
  * Transcript ids (`cliSessionId`) of every session the app holds in a non-archived record: the sessions a second writer must not touch.
  *
- * Empty when the store is absent. Same sweep as {@link archivedSessionIds}, over the same cache, so the second of the two calls a poll makes opens no
- * record. HOME is resolved at call time (`appSessionsRoot`), so a test can point it at a fixture.
+ * Empty when the store is absent. Same sweep as {@link archivedSessionIds}, over the same cache: calling both re-lists and re-stats the whole store a
+ * second time (opening no record), so a caller that wants both sets calls {@link desktopStoreIds} instead. HOME is resolved at call time
+ * (`appSessionsRoot`), so a test can point it at a fixture.
  */
 export function desktopLiveSessionIds(options: ArchivedOptions = {}): ReadonlySet<string> {
   const root = options.root || appSessionsRoot(options.homeDir);
   sweep(root);
   return project(root, 'liveId');
+}
+
+/**
+ * Both projections of one sweep: the archived ids ({@link archivedSessionIds}) and the live ids ({@link desktopLiveSessionIds}). What the sessions poll
+ * calls, so it stats the store once per poll rather than once per set.
+ */
+export function desktopStoreIds(options: ArchivedOptions = {}): { archived: ReadonlySet<string>; live: ReadonlySet<string> } {
+  const root = options.root || appSessionsRoot(options.homeDir);
+  sweep(root);
+  return { archived: project(root, 'archivedId'), live: project(root, 'liveId') };
 }
 
 /** The warm now running, held so a second call and {@link desktopStoreReady} share it; cleared when it settles. */

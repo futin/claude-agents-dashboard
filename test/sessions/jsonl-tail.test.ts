@@ -7,11 +7,24 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { createTail, foldLines, followJsonl } from '../../server/lib/jsonl-tail.js';
+import { createTail, foldLines, foldLinesInSlices, followJsonl } from '../../server/lib/jsonl-tail.js';
 
 function test(name: string, fn: () => void): boolean {
   try { fn(); console.log('  ✓ ' + name); return true; }
   catch (e) { console.log('  ✗ ' + name); console.log('    ' + (e as Error).message); return false; }
+}
+
+async function testAsync(name: string, fn: () => Promise<void>): Promise<boolean> {
+  try { await fn(); console.log('  ✓ ' + name); return true; }
+  catch (e) { console.log('  ✗ ' + name); console.log('    ' + (e as Error).message); return false; }
+}
+
+/** A fresh file holding `content`, removed after `fn`. */
+async function withFile(content: string | Buffer, fn: (file: string) => Promise<void>): Promise<void> {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-jsonl-slices-'));
+  const file = path.join(dir, 'f.jsonl');
+  fs.writeFileSync(file, content);
+  try { await fn(file); } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
 
 /** Write `content` to a fresh file, fold `[from, size)` with `chunkBytes`, and report what came out. */
@@ -38,7 +51,7 @@ function fold(content: string | Buffer, opts: { from?: number; chunkBytes?: numb
   return { lines, offset: cursor.offset, bytesRead, size, rest, error };
 }
 
-export function run(): number {
+export async function run(): Promise<number> {
   console.log('\n=== jsonl-tail.ts (foldLines, followJsonl) ===\n');
   let p = 0, f = 0;
   const r = (ok: boolean) => { if (ok) p++; else f++; };
@@ -139,6 +152,89 @@ export function run(): number {
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  }));
+
+
+  // foldLinesInSlices — the async, one-slice-per-turn form (#721).
+  const tenLines = Array.from({ length: 10 }, (_, i) => JSON.stringify({ n: i, pad: 'x'.repeat(i * 3) })).join('\n') + '\n{"tail":';
+
+  r(await testAsync('sliced fold, slice 64: same lines, same offset and same trailing fragment as foldLines over the same span', async () => {
+    await withFile(tenLines, async file => {
+      const oracle = fold(tenLines);
+      const lines: string[] = [];
+      const cursor = { offset: 0 };
+      const got = await foldLinesInSlices(file, cursor, fs.statSync(file).size, l => lines.push(l.toString('utf8')), { sliceBytes: 64 });
+      assert.strictEqual(got.status, 'done');
+      assert.deepStrictEqual(lines, oracle.lines);
+      assert.strictEqual(cursor.offset, oracle.offset);
+      assert.strictEqual(got.status === 'done' && got.rest.toString(), oracle.rest!.toString());
+    });
+  }));
+
+  r(await testAsync('sliced fold: a 300-byte line under a 64-byte slice is delivered whole, once, and the fold ends', async () => {
+    const long = 'y'.repeat(300);
+    await withFile(`a\n${long}\nb\n`, async file => {
+      const lines: string[] = [];
+      const cursor = { offset: 0 };
+      let bytes = 0;
+      const got = await foldLinesInSlices(file, cursor, fs.statSync(file).size, l => lines.push(l.toString('utf8')),
+        { sliceBytes: 64, onRead: n => { bytes += n; } });
+      assert.strictEqual(got.status, 'done');
+      assert.deepStrictEqual(lines, ['a', long, 'b']);
+      assert.strictEqual(cursor.offset, fs.statSync(file).size);
+      assert.strictEqual(bytes, fs.statSync(file).size, 'the long line is extended slice by slice, never re-read');
+    });
+  }));
+
+  r(await testAsync('sliced fold yields: a setImmediate queued before the call runs before the fold settles', async () => {
+    const kb = Array.from({ length: 40 }, (_, i) => `{"i":${i},"p":"${'z'.repeat(16)}"}`).join('\n') + '\n';
+    assert.ok(kb.length >= 1024);
+    await withFile(kb, async file => {
+      let ran = false;
+      setImmediate(() => { ran = true; });
+      let ranBeforeSettle: boolean | null = null;
+      await foldLinesInSlices(file, { offset: 0 }, fs.statSync(file).size, () => {}, { sliceBytes: 64 }).then(() => { ranBeforeSettle = ran; });
+      assert.strictEqual(ranBeforeSettle, true);
+    });
+  }));
+
+  r(await testAsync('sliced fold: a file truncated under the fold reports shrunk and delivers nothing past the slice it was in', async () => {
+    const forty = Array.from({ length: 8 }, (_, i) => `{"i":${i},"p":"${'q'.repeat(28)}"}`).join('\n') + '\n';
+    await withFile(forty, async file => {
+      const size = fs.statSync(file).size;
+      const lines: string[] = [];
+      const got = await foldLinesInSlices(file, { offset: 0 }, size, l => {
+        if (lines.length === 0) fs.truncateSync(file, 0);
+        lines.push(l.toString('utf8'));
+      }, { sliceBytes: 64 });
+      assert.strictEqual(got.status, 'shrunk');
+      assert.strictEqual(lines.length, 1, 'only the line already read in the first slice');
+    });
+  }));
+
+  r(await testAsync('sliced fold: a missing file resolves gone, never rejects', async () => {
+    const got = await foldLinesInSlices(path.join(os.tmpdir(), 'cad-no-such-file-' + process.pid + '.jsonl'), { offset: 0 }, 100, () => {});
+    assert.deepStrictEqual(got, { status: 'gone' });
+  }));
+
+  r(await testAsync('sliced fold: a sync fold that advances the cursor between slices is resumed from, so no line is delivered twice', async () => {
+    await withFile(tenLines, async file => {
+      const size = fs.statSync(file).size;
+      const lines: string[] = [];
+      const cursor = { offset: 0 };
+      let stepped = false;
+      const run = foldLinesInSlices(file, cursor, size, l => lines.push(l.toString('utf8')), { sliceBytes: 64 });
+      setImmediate(() => {
+        const fd = fs.openSync(file, 'r');
+        // Part of the way only, so the async fold still has slices left to read after it.
+        try { foldLines(fd, cursor, Math.min(size, cursor.offset + 100), l => lines.push(l.toString('utf8'))); stepped = true; } finally { fs.closeSync(fd); }
+      });
+      const got = await run;
+      assert.ok(stepped);
+      assert.strictEqual(got.status, 'done');
+      assert.deepStrictEqual(lines, fold(tenLines).lines);
+      assert.strictEqual(got.status === 'done' && got.rest.toString(), '{"tail":');
+    });
   }));
 
   console.log(`\n  ${p} passed, ${f} failed`);

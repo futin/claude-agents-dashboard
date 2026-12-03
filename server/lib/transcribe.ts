@@ -7,7 +7,8 @@
  * spawns a real engine — see docs/subsystems/dictation.md.
  */
 
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -58,13 +59,15 @@ export function parseOutput(stdout: string): string {
     .trim();
 }
 
-/** How long the availability probe's `-h` may run. It now bounds only how long the first `/api/health` blocks, never the answer. */
+/** How long the availability probe's `-h` may run. It bounds only how long the first `/api/health` waits, never the answer, and never blocks the loop. */
 const PROBE_TIMEOUT_MS = 2_000;
 /** A failed probe is re-run on the first call at least this long after it, so a slow cold start cannot hide the mic until restart. */
 const PROBE_RETRY_MS = 60_000;
 
 /** `null` = not probed yet; `true` is final; a failure records when it was probed, for the backoff. */
 let probed: true | { at: number } | null = null;
+/** The probe running now, shared by every caller that arrives while it runs. */
+let inflight: Promise<boolean> | null = null;
 /** The last failure reason logged, so the once-a-minute retry does not repeat the same line. */
 let lastReason: string | null = null;
 let probeTimeoutMs = PROBE_TIMEOUT_MS;
@@ -73,6 +76,7 @@ let now: () => number = Date.now;
 /** Drop the cached probe and the last logged reason. Tests only. */
 export function resetProbe(): void {
   probed = null;
+  inflight = null;
   lastReason = null;
 }
 
@@ -88,7 +92,7 @@ export function setProbeClock(fn: (() => number) | null): void {
 
 type ProbeResult = { ok: true; timedOut: boolean } | { ok: false; reason: string };
 
-function computeProbe(config: Config): ProbeResult {
+async function computeProbe(config: Config): Promise<ProbeResult> {
   if (!config.whisperModel) return { ok: false, reason: 'WHISPER_MODEL unset' };
   try {
     if (!fs.statSync(config.whisperModel).isFile()) return { ok: false, reason: `model file missing: ${config.whisperModel}` };
@@ -96,39 +100,52 @@ function computeProbe(config: Config): ProbeResult {
     return { ok: false, reason: `model file missing: ${config.whisperModel}` };
   }
   // The question is "is the binary there and executable", not "does this build agree about -h", so the exit status is ignored. A missing or
-  // non-executable binary fails at once (ENOENT, EACCES); ETIMEDOUT means spawnSync exec'd it and it ran, just slowly — a cold start, so present.
-  try {
-    const { error } = spawnSync(config.whisperBin, ['-h'], { timeout: probeTimeoutMs, stdio: 'ignore' });
-    if (!error) return { ok: true, timedOut: false };
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === 'ETIMEDOUT') return { ok: true, timedOut: true };
-    return { ok: false, reason: `binary spawn failed: ${config.whisperBin} (${code ?? error.message})` };
-  } catch (e) {
-    return { ok: false, reason: `binary spawn failed: ${config.whisperBin} (${(e as NodeJS.ErrnoException).code ?? (e as Error).message})` };
-  }
+  // non-executable binary fails at once (ENOENT, EACCES, as an `error` event); a timeout means it was exec'd and ran, just slowly — a cold start, so
+  // present. An async child (#721), so a slow cold start holds the request that asked, never the event loop.
+  const failed = (e: unknown): ProbeResult =>
+    ({ ok: false, reason: `binary spawn failed: ${config.whisperBin} (${(e as NodeJS.ErrnoException).code ?? (e as Error).message})` });
+  return new Promise(resolve => {
+    let child: ChildProcess;
+    try {
+      child = spawn(config.whisperBin, ['-h'], { stdio: 'ignore' });
+    } catch (e) {
+      resolve(failed(e));
+      return;
+    }
+    let settled = false;
+    const done = (r: ProbeResult): void => { if (!settled) { settled = true; clearTimeout(timer); resolve(r); } };
+    const timer = setTimeout(() => { child.kill('SIGKILL'); done({ ok: true, timedOut: true }); }, probeTimeoutMs);
+    child.once('error', e => done(failed(e)));
+    child.once('exit', () => done({ ok: true, timedOut: false }));
+  });
 }
 
 /**
  * Is dictation available? Success is cached for the process lifetime — the engine does not go away — so the normal case spawns once per server run.
  * A failure is retried on the first call at least {@link PROBE_RETRY_MS} after the last probe, so an engine that was slow or missing at startup comes
  * back without a restart, and a server with no engine spawns at most one probe a minute, and only while something calls `/api/health`
- * (`useRemoteAnswer` polls it every 15 s; `useTranscribeAvailable` fetches it on mount). A failure logs its reason once per distinct reason.
+ * (`useRemoteAnswer` polls it every 15 s; `useTranscribeAvailable` fetches it on mount). A failure logs its reason once per distinct reason. Callers
+ * that arrive while a probe runs share it. The server kicks it at startup, so the first `/api/health` normally finds it settled.
  */
-export function probeTranscribe(config: Config): boolean {
-  if (probed === true) return true;
-  if (probed !== null && now() - probed.at < PROBE_RETRY_MS) return false;
-  const result = computeProbe(config);
-  if (result.ok) {
-    if (result.timedOut) console.warn(`whisper probe timed out after ${probeTimeoutMs / 1000}s; treating the binary as present`);
-    probed = true;
-    return true;
-  }
-  if (result.reason !== lastReason) {
-    console.warn(`dictation unavailable: ${result.reason}`);
-    lastReason = result.reason;
-  }
-  probed = { at: now() };
-  return false;
+export function probeTranscribe(config: Config): Promise<boolean> {
+  if (probed === true) return Promise.resolve(true);
+  if (probed !== null && now() - probed.at < PROBE_RETRY_MS) return Promise.resolve(false);
+  if (inflight) return inflight;
+  const run = computeProbe(config).then(result => {
+    if (result.ok) {
+      if (result.timedOut) console.warn(`whisper probe timed out after ${probeTimeoutMs / 1000}s; treating the binary as present`);
+      probed = true;
+      return true;
+    }
+    if (result.reason !== lastReason) {
+      console.warn(`dictation unavailable: ${result.reason}`);
+      lastReason = result.reason;
+    }
+    probed = { at: now() };
+    return false;
+  }).finally(() => { if (inflight === run) inflight = null; });
+  inflight = run;
+  return run;
 }
 
 /** Per-spawn wall-clock ceiling. A 120s clip transcribes in seconds. */

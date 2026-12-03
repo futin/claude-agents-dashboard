@@ -912,7 +912,7 @@ rest of the app already takes, aimed at a bigger target:
   Launch button beside it still fired (its error now names the pill, `docs/subsystems/dictation.md`). Note what this is *not*: an auth boundary.
   `REMOTE_ANSWER` defaults to `true`, and anyone who can flip the pill off can flip it back
   on. `HealthResponse.spawnAvailable` stays a pure capability probe (`probeSpawn`,
-  `CLAUDE_BIN` alone) and is deliberately *not* ANDed with the toggle — same split
+  `CLAUDE_BIN` alone; an async `claude --version` child, SIGKILLed after 5 s, its promise cached for the process and kicked at server start, #721) and is deliberately *not* ANDed with the toggle — same split
   `transcribe` uses on that same payload, where the mic hides on capability and 404s on
   policy.
 - **Off by default.** `CLAUDE_BIN` is empty out of the box — the same "unset means off"

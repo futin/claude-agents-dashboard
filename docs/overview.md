@@ -305,7 +305,7 @@ server/
                   and session-spend.ts
   lib/usage-line.ts  the one parse of an assistant usage line (id, model, ts, four counts); usage-ledger, session-spend,
                   analyze, scripts/lib/transcript-audit.ts and scripts/check-token-weights.ts each keep their own gates on it
-  lib/jsonl-tail.ts  byte-offset JSONL follower: foldLines, the chunked read loop of all seven followers (tasks.ts, pr-detect.ts,
+  lib/jsonl-tail.ts  byte-offset JSONL follower: foldLines (and foldLinesInSlices, the same fold yielding between slices), the chunked read loop of all seven followers (tasks.ts, pr-detect.ts,
                   usage-ledger.ts, routine-log.ts, routine-run.ts directly; agents-cache.ts and session-spend.ts through followJsonl)
   lib/sessionAnalyticsLog.ts  parses ~/.claude/session-analytics-log.md
   lib/analytics.ts  reader for the Analytics tab

@@ -75,10 +75,19 @@ function resolveMachine() {
   return 'wsl';
 }
 
+// The first non-null boot id, kept for the process lifetime; null is not kept, so a transient failure retries. Same value as routine-store.ts's bootId(),
+// which `sameBoot` compares against; the 2 s timeout keeps a wedged `sysctl` from holding the lock step (#721).
+let bootMemo = null;
 function bootId() {
+  if (bootMemo !== null) return bootMemo;
+  bootMemo = readBootId();
+  return bootMemo;
+}
+
+function readBootId() {
   try {
     if (process.platform === 'darwin') {
-      const out = execFileSync('sysctl', ['-n', 'kern.boottime'], { encoding: 'utf8' });
+      const out = execFileSync('sysctl', ['-n', 'kern.boottime'], { encoding: 'utf8', timeout: 2000 });
       const m = out.match(/sec = (\d+)/);
       return m ? m[1] : out.trim();
     }

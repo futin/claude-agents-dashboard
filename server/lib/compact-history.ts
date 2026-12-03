@@ -41,6 +41,11 @@ export function resolveCompactPreTokens(
   return boundaries.resolve(filePath, tailHit, tailStart, size);
 }
 
+/** Forget the remembered compaction of a transcript that is gone (`readTranscript`, #721). */
+export function forgetCompactHistory(filePath: string): void {
+  boundaries.forget(filePath);
+}
+
 /** Test seam: drop all remembered compactions. */
 export function resetCompactHistoryCache(): void {
   boundaries.reset();

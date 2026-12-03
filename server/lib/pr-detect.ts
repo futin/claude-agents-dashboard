@@ -11,13 +11,15 @@
  * Same incremental fold as `tasks.ts` (`jsonl-tail.ts`'s `foldLines`): the file is read once, the offset reached is remembered, and later polls read
  * only what was appended.
  * Unlike `readSessionTasks`, an I/O error other than a missing file throws, because the one caller is the `/pr` endpoint and it answers 500.
+ * That endpoint reads through `readSessionPrAsync`, which folds in slices (`foldLinesInSlices`) so a cold read of a large transcript never holds the event
+ * loop for the whole file (#721); the sync `readSessionPr` stays as its test oracle.
  *
  * Design: docs/superpowers/specs/2026-10-24-chat-pr-card-design.md §How a PR is found.
  */
 
 import fs from 'node:fs';
 
-import { foldLines } from './jsonl-tail.js';
+import { foldLines, foldLinesInSlices } from './jsonl-tail.js';
 
 const MAX_ENTRIES = 64;
 const CREATE_CMD = 'gh pr create';
@@ -161,7 +163,55 @@ export function readSessionPr(filePath: string): DetectedPr | null {
   return entry.newest;
 }
 
+/** Folds in flight, by file: a second async reader waits on the first, then folds only what was appended since, never the same bytes twice. */
+const inflight = new Map<string, Promise<unknown>>();
+
+/**
+ * {@link readSessionPr} for the HTTP route: the same answer from the same cache, folded at most one slice per event-loop turn. Rejects where the sync read
+ * throws. A file that shrank under the fold drops its entry and is folded again from the start; an entry evicted mid-fold is finished as an orphan.
+ */
+export async function readSessionPrAsync(filePath: string): Promise<DetectedPr | null> {
+  for (;;) {
+    // Single-flight: wait out the fold in flight (its failure is ours too), then fold only what was appended since.
+    for (let busy = inflight.get(filePath); busy; busy = inflight.get(filePath)) await busy;
+
+    let size: number;
+    try {
+      size = fs.statSync(filePath).size;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') { cache.delete(filePath); return null; }
+      throw e;
+    }
+
+    let entry = cache.get(filePath);
+    if (entry && size < entry.size) { cache.delete(filePath); entry = undefined; }
+    if (entry && size === entry.offset) return entry.newest;
+    if (!entry) {
+      entry = { offset: 0, size: 0, pending: new Map(), newest: null };
+      cache.set(filePath, entry);
+      if (cache.size > MAX_ENTRIES) cache.delete(cache.keys().next().value!);
+    }
+
+    const folding = entry;
+    const run = foldLinesInSlices(filePath, folding, size, line => foldLine(folding, line));
+    inflight.set(filePath, run);
+    let result: Awaited<typeof run>;
+    try {
+      result = await run;
+    } finally {
+      if (inflight.get(filePath) === run) inflight.delete(filePath);
+    }
+    if (result.status === 'done') {
+      if (folding.size < size) folding.size = size;
+      return folding.newest;
+    }
+    if (cache.get(filePath) === folding) cache.delete(filePath);
+    if (result.status === 'gone') return null;
+  }
+}
+
 /** Test seam: forget every file. */
 export function resetPrDetectCache(): void {
   cache.clear();
+  inflight.clear();
 }

@@ -5,10 +5,10 @@
 
 import fs from 'node:fs';
 
-import { findCompactPreTokens, resolveCompactPreTokens } from './compact-history.js';
+import { findCompactPreTokens, forgetCompactHistory, resolveCompactPreTokens } from './compact-history.js';
 import { forgetCompactWindow, frozenCompactWindow } from './compact-window.js';
-import { findModelIdentity, resolveModelIdentity } from './model-identity.js';
-import { findTitle, resolveSessionTitle } from './title-cache.js';
+import { findModelIdentity, forgetModelIdentity, resolveModelIdentity } from './model-identity.js';
+import { findTitle, forgetTitle, resolveSessionTitle } from './title-cache.js';
 import { isConversationRecord } from './transcript-record.js';
 
 import type { Activity, ApiErrorState } from '../../shared/types.js';
@@ -199,14 +199,37 @@ interface OriginEntry {
 /**
  * A transcript's launch cwd never changes, and the scan re-reads every session
  * every 3s — so the head read happens once per file, not once per poll.
+ * Least-recently-used past {@link ORIGIN_MAX} entries, and a transcript found gone is dropped (#721), so a long-running server holds one entry per
+ * transcript it still sees, not one per transcript it ever saw.
  */
 const originCache = new Map<string, OriginEntry>();
 let originHeadReads = 0;
+/** Most launch cwds held. Far above the transcripts one lookback lists, so in steady state nothing the scan uses is evicted. */
+export const ORIGIN_MAX = 4096;
+let originMax = ORIGIN_MAX;
+
+/** Remember `entry` as the newest use of `filePath`, evicting the least recently used past the cap. */
+function putOrigin(filePath: string, entry: OriginEntry): void {
+  originCache.delete(filePath);
+  originCache.set(filePath, entry);
+  while (originCache.size > originMax) originCache.delete(originCache.keys().next().value as string);
+}
+
+/** Forget a transcript's launch cwd — it is gone from disk. */
+export function forgetOrigin(filePath: string): void {
+  originCache.delete(filePath);
+}
 
 /** Test seam: drop all remembered launch cwds. */
 export function resetOriginCache(): void {
   originCache.clear();
   originHeadReads = 0;
+}
+
+/** Test seam: change the origin cache's entry cap; null restores {@link ORIGIN_MAX}. */
+export function setOriginCacheMax(n: number | null): void {
+  originMax = n === null ? ORIGIN_MAX : n;
+  while (originCache.size > originMax) originCache.delete(originCache.keys().next().value as string);
 }
 
 /** Test seam: how many times we actually went to disk for a head window. */
@@ -244,7 +267,7 @@ function resolveOriginCwd(
   if (prev) {
     // Shrunk ⇒ rotated or truncated; nothing we remembered describes this file.
     if (tail.size >= prev.size) {
-      originCache.set(filePath, { cwd: prev.cwd, size: tail.size });
+      putOrigin(filePath, { cwd: prev.cwd, size: tail.size });
       return prev.cwd;
     }
     originCache.delete(filePath);
@@ -255,7 +278,7 @@ function resolveOriginCwd(
   originHeadReads++;
   // A partial trailing line can't parse, so no need to trim the window's end.
   const cwd = firstCwd(head.text.split('\n'), 0);
-  originCache.set(filePath, { cwd, size: tail.size });
+  putOrigin(filePath, { cwd, size: tail.size });
   return cwd;
 }
 
@@ -267,12 +290,19 @@ function resolveOriginCwd(
  */
 export function launchCwd(filePath: string, size: number): string | null {
   const prev = originCache.get(filePath);
-  if (prev && size >= prev.size && prev.cwd !== null) return prev.cwd;
+  if (prev && size >= prev.size && prev.cwd !== null) {
+    putOrigin(filePath, prev);
+    return prev.cwd;
+  }
   const head = readHead(filePath, HEAD_BYTES);
-  if (!head) return null;
+  if (!head) {
+    // Unreadable now — most often deleted; a remembered cwd would outlive the file.
+    originCache.delete(filePath);
+    return null;
+  }
   originHeadReads++;
   const cwd = firstCwd(head.text.split('\n'), 0);
-  if (cwd !== null) originCache.set(filePath, { cwd, size: head.size });
+  if (cwd !== null) putOrigin(filePath, { cwd, size: head.size });
   return cwd;
 }
 
@@ -424,6 +454,16 @@ export function setTranscriptMemoMax(n: number | null): void {
   while (memo.size > memoMax) memo.delete(memo.keys().next().value as string);
 }
 
+/** Drop everything the per-transcript caches hold for a file that is gone (#721): the memo, the compact window, the origin and the three record caches. */
+function forgetTranscript(filePath: string): void {
+  memo.delete(filePath);
+  forgetCompactWindow(filePath);
+  forgetOrigin(filePath);
+  forgetTitle(filePath);
+  forgetModelIdentity(filePath);
+  forgetCompactHistory(filePath);
+}
+
 /**
  * Read a transcript and return usage, metadata, and current activity. An unchanged file (same size and mtime as the last default-tail read) is served
  * from the memo without reading a byte; the window and percent are still computed on every call.
@@ -434,8 +474,8 @@ export function readTranscript(
 ): ParsedTranscript | null {
   const custom = Number.isInteger(options.tailBytes) && (options.tailBytes as number) > 0 && options.tailBytes !== DEFAULT_TAIL_BYTES;
   let st: fs.Stats;
-  try { st = fs.statSync(filePath); } catch { memo.delete(filePath); forgetCompactWindow(filePath); return null; }
-  if (!st.isFile()) { memo.delete(filePath); forgetCompactWindow(filePath); return null; }
+  try { st = fs.statSync(filePath); } catch { forgetTranscript(filePath); return null; }
+  if (!st.isFile()) { forgetTranscript(filePath); return null; }
 
   let scan: TailScan | null;
   const prev = custom ? undefined : memo.get(filePath);

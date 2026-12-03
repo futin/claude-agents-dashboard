@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { archivedSessionIds, appSessionsRoot, desktopLiveSessionIds, resetArchivedCache, warmDesktopStore, desktopStoreReady } from '../../server/lib/archived.js';
+import { archivedSessionIds, appSessionsRoot, desktopLiveSessionIds, desktopStoreIds, desktopSweeps, resetArchivedCache, warmDesktopStore, desktopStoreReady } from '../../server/lib/archived.js';
 import * as scan from '../../server/lib/scan.js';
 import * as mgmt from '../../server/lib/management.js';
 import { listReports } from '../../server/lib/analytics.js';
@@ -244,7 +244,7 @@ export async function run(): Promise<number> {
 
   /* ------------------------------------------------------------------ reports */
 
-  t('listReports still resolves a transcript whose session is archived', () => {
+  await at('listReports still resolves a transcript whose session is archived', async () => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-ahome-'));
     const projDir = path.join(home, '.claude', 'projects', '-tmp-demo');
     fs.mkdirSync(projDir, { recursive: true });
@@ -260,7 +260,7 @@ export async function run(): Promise<number> {
     );
     // The store says this session is archived; analytics must not care.
     archivedSessionIds({ root: makeStore([{ local: 'u1', cliSessionId: id, isArchived: true }]) });
-    const reports = listReports(5, { homeDir: home });
+    const reports = await listReports(5, { homeDir: home });
     assert.equal(reports.length, 1);
     assert.equal(reports[0].sessionId, id);
     assert.ok(reports[0].analysis, 'analysis still computed for an archived session');
@@ -280,6 +280,17 @@ export async function run(): Promise<number> {
   t('desktopLiveSessionIds: live and flag-absent records count, archived / id-less / malformed do not', () => {
     resetArchivedCache();
     assert.deepEqual([...desktopLiveSessionIds({ root: liveFixture() })].sort(), ['a', 'c']);
+  });
+
+  t('desktopStoreIds: one sweep, the same two sets archivedSessionIds and desktopLiveSessionIds answer (#721)', () => {
+    const root = liveFixture();
+    resetArchivedCache();
+    const both = desktopStoreIds({ root });
+    assert.equal(desktopSweeps(), 1);
+    assert.deepEqual([...both.archived].sort(), [...archivedSessionIds({ root })].sort());
+    assert.deepEqual([...both.live].sort(), [...desktopLiveSessionIds({ root })].sort());
+    assert.deepEqual([...both.archived], ['b']);
+    assert.deepEqual([...both.live].sort(), ['a', 'c']);
   });
 
   t('desktopLiveSessionIds: a non-boolean isArchived is live (only true archives)', () => {

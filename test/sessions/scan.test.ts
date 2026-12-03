@@ -1911,6 +1911,46 @@ export function run(): number {
     finally { scan.setPsRunner(null); }
   })) p++; else f++;
 
+
+  /* ------------------------------------------ scanCandidates: the pool the poll's task warm folds (#721) */
+
+  if (test('scanCandidates: archived, out-of-lookback and duplicate refs dropped; the maxSessions*2 newest left, newest first; every row among them', () => {
+    const now = Date.now();
+    const recs = (cwd: string) => [metaRec(cwd, 'main'), at(assistantDone(), new Date(now - 60_000).toISOString())];
+    const root = makeRoot([
+      { dirName: '-a', id: 'dup', records: recs('/x/alpha'), mtimeMs: now - 60_000 },
+      { dirName: '-b', id: 'dup', records: recs('/x/alpha'), mtimeMs: now - 30_000 },
+      { dirName: '-a', id: 'arch', records: recs('/x/alpha'), mtimeMs: now - 10_000 },
+      { dirName: '-a', id: 'old', records: recs('/x/alpha'), mtimeMs: now - 100 * 3600_000 },
+      ...[1, 2, 3, 4, 5].map(i => ({ dirName: '-a', id: `c${i}`, records: recs('/x/alpha'), mtimeMs: now - (60 + i) * 60_000 }))
+    ]);
+    const opts = { ...listingOpts, root, now, archivedIds: new Set(['arch']) };
+    const cfg = { maxSessions: 2, lookbackHours: 48 };
+    const pool = scan.scanCandidates(cfg, opts).candidates;
+    assert.deepStrictEqual(pool.map(t => t.id), ['dup', 'c1', 'c2', 'c3']);
+    assert.ok(pool[0]!.file.includes(path.sep + '-b' + path.sep), 'the newer half of the duplicated id');
+    const rows = scan.scanSessions(cfg, opts).sessions;
+    assert.ok(rows.length > 0);
+    for (const r of rows) assert.ok(pool.some(t => t.id === r.id), r.id);
+  })) p++; else f++;
+
+  if (test('scanCandidates under a project filter: the wanted project\'s refs and unknown-project refs, each pool capped at maxSessions*2', () => {
+    const now = Date.now();
+    const iso = new Date(now - 60_000).toISOString();
+    let k = 0;
+    const spec = (id: string, records: unknown[]) => ({ dirName: '-p', id, records, mtimeMs: now - ++k * 60_000 });
+    const root = makeRoot([
+      ...[1, 2, 3, 4, 5].map(i => spec(`al${i}`, [metaRec('/x/alpha', 'main'), at(assistantDone(), iso)])),
+      ...[1, 2, 3].map(i => spec(`be${i}`, [metaRec('/x/beta', 'main'), at(assistantDone(), iso)])),
+      ...[1, 2, 3, 4, 5].map(i => spec(`un${i}`, [at(assistantDone(), iso)]))
+    ]);
+    const opts = { ...listingOpts, root, now, projects: new Set(['alpha']) };
+    const pool = scan.scanCandidates({ maxSessions: 2, lookbackHours: 48 }, opts).candidates.map(t => t.id);
+    assert.deepStrictEqual(pool.filter(id => id.startsWith('al')), ['al1', 'al2', 'al3', 'al4']);
+    assert.deepStrictEqual(pool.filter(id => id.startsWith('un')), ['un1', 'un2', 'un3', 'un4']);
+    assert.deepStrictEqual(pool.filter(id => id.startsWith('be')), []);
+  })) p++; else f++;
+
   console.log('\nPassed: ' + p + '  Failed: ' + f + '\n');
   return f;
 }

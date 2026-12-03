@@ -12,6 +12,9 @@
  *    next read; if the newline-less tail parses as JSON it is a complete record (a strict prefix of a JSON document never parses), so it is consumed.
  *    That EOF rule holds only at the file's real end: a follow told its span stops short (`eof: false`) only buffers the fragment.
  *
+ * `foldLinesInSlices` is the async form for request paths: the same fold, one slice per event-loop turn (tasks.ts, pr-detect.ts and analyze.ts warm or
+ * read through it; agents-cache.ts keeps its own sliced follow over `followJsonl`).
+ *
  * Truncation is the caller's to detect (`size < tail.offset`), because whatever it
  * derived from the consumed bytes has to be reset along with the tail.
  */
@@ -70,6 +73,71 @@ export function foldLines(
     carry = buf.subarray(start);
   }
   return carry;
+}
+
+let sliceBytes = FOLD_CHUNK_BYTES;
+const nextTurn = (): Promise<void> => new Promise(resolve => setImmediate(resolve));
+
+/** Test seam: the most bytes {@link foldLinesInSlices} reads per event-loop turn; `undefined` restores {@link FOLD_CHUNK_BYTES}. */
+export function _setFoldSliceBytes(n?: number): void { sliceBytes = n ?? FOLD_CHUNK_BYTES; }
+
+export interface SliceFoldOptions {
+  /** Most bytes per slice (one event-loop turn); default the {@link _setFoldSliceBytes} value, {@link FOLD_CHUNK_BYTES} unless a test changed it. */
+  sliceBytes?: number;
+  /** As {@link FoldOptions.carry}: the fragment an earlier call handed back, so reading resumes after it. */
+  carry?: Buffer;
+  /** As {@link FoldOptions.onRead}. */
+  onRead?: (bytes: number) => void;
+}
+
+/**
+ * What {@link foldLinesInSlices} found: `done` with the newline-less fragment after the last delivered line (as {@link foldLines} returns it), `shrunk`
+ * when a slice read nothing although the span was not finished — the file was truncated or replaced under the fold, so whatever the caller derived is
+ * stale and starts over — or `gone` when the file could not be opened because it no longer exists.
+ */
+export type SliceFoldResult = { status: 'done'; rest: Buffer } | { status: 'shrunk' } | { status: 'gone' };
+
+/**
+ * {@link foldLines} over `[cursor.offset, size)` of `filePath`, at most one slice per event-loop turn with a `setImmediate` yield between slices, so a cold
+ * read of a large transcript never holds the loop for more than a slice (#721, the shape #563 gave `agents-cache.ts`). Same contract: raw Buffer lines,
+ * `cursor.offset` advances only past delivered lines, the trailing fragment is returned, not consumed.
+ *
+ * Every slice resumes from `cursor.offset` as it stands after the yield, never a remembered offset: a synchronous fold that advanced the same cursor
+ * between two slices is picked up where it stopped, and the fragment carried from the slice before it is dropped (it was read from an offset that is no
+ * longer the cursor's). A line longer than a slice is carried and extended by the next slice, never re-read. Rejects on any I/O error but `ENOENT` at
+ * open; `cursor.offset` then marks the last line delivered whole, as with {@link foldLines}.
+ */
+export async function foldLinesInSlices(
+  filePath: string, cursor: { offset: number }, size: number, onLine: (line: Buffer) => void, opts: SliceFoldOptions = {}
+): Promise<SliceFoldResult> {
+  let fd: number;
+  try {
+    fd = fs.openSync(filePath, 'r');
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return { status: 'gone' };
+    throw e;
+  }
+  try {
+    const slice = Math.max(1, opts.sliceBytes ?? sliceBytes);
+    let carry = opts.carry ?? Buffer.alloc(0);
+    for (;;) {
+      const from = cursor.offset + carry.length;
+      if (from >= size) break;
+      const end = Math.min(size, from + slice);
+      let read = 0;
+      carry = foldLines(fd, cursor, end, onLine, {
+        carry, chunkBytes: slice, onRead: n => { read += n; opts.onRead?.(n); }
+      });
+      if (read === 0) return { status: 'shrunk' };
+      if (end >= size) break;
+      const mark = cursor.offset;
+      await nextTurn();
+      if (cursor.offset !== mark) carry = Buffer.alloc(0);
+    }
+    return { status: 'done', rest: carry };
+  } finally {
+    try { fs.closeSync(fd); } catch { /* nothing left to do */ }
+  }
 }
 
 function consumeLine(lineBuf: Buffer, onRecord: (rec: any) => void): void {

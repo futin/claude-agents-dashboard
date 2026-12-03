@@ -63,7 +63,7 @@ import { clearHandOverFailed, handOverFailedIds, watchHandOver } from './lib/han
 import { openFolder, openFolderPlatform, revealFile } from './lib/open-folder.js';
 import { runQuickOp } from './lib/git-quick.js';
 import { resumeTarget } from './lib/resume-target.js';
-import { ANY_PR_RE, readSessionPr } from './lib/pr-detect.js';
+import { ANY_PR_RE, readSessionPrAsync } from './lib/pr-detect.js';
 import { readPrStatus } from './lib/pr-status.js';
 import { readGitStats, readGitStatsOrLast } from './lib/git-stats.js';
 import { readCodegraph, startCodegraphRun } from './lib/codegraph-store.js';
@@ -343,6 +343,10 @@ export function readBody(req: IncomingMessage, cap: number): Promise<ReadBody> {
     req.on('end', () => finish({ ok: true, bytes: Buffer.concat(chunks) }));
     req.on('error', () => finish({ ok: false, reason: 'aborted' }));
     req.on('aborted', () => finish({ ok: false, reason: 'aborted' }));
+    // A handler that awaited before reading (`serveTranscribe`'s async engine probe, #721) can start after the client hung up: 'aborted' and 'error'
+    // have already fired, and without these two the read would wait for an 'end' that never comes. 'close' after a whole body is a no-op (`done`).
+    req.on('close', () => finish({ ok: false, reason: 'aborted' }));
+    if (req.destroyed) finish({ ok: false, reason: 'aborted' });
   });
 }
 
@@ -408,7 +412,7 @@ export async function serveTranscribe(
 ): Promise<void> {
   if (!getState(config).remoteAnswer) return sendJson(res, 404, { error: 'remote answers disabled' });
   if (refuseWrite(config, req, res)) return;
-  if (!probeTranscribe(config)) return sendJson(res, 404, { error: 'no transcription engine' });
+  if (!(await probeTranscribe(config))) return sendJson(res, 404, { error: 'no transcription engine' });
   // Cheap pre-buffer peek: refuse a second caller before its audio is ever
   // read into memory, rather than after (see docs/subsystems/dictation.md).
   // This is an optimisation, not the authority — the `busy` mapping below,
@@ -563,7 +567,9 @@ function sessionExists(id: string): boolean {
  * after this probe (`ask-remote-hook.sh`), and a second round trip to fetch two
  * integers would add latency to every question they intercept.
  */
-export function serveHealth(config: Config, res: ServerResponse, req: IncomingMessage): void {
+export async function serveHealth(config: Config, res: ServerResponse, req: IncomingMessage): Promise<void> {
+  // Both probes are async children (#721), kicked at startup; awaited together, so a cold first call waits on the slower one, not their sum.
+  const [transcribe, spawnAvailable] = await Promise.all([probeTranscribe(config), probeSpawn(config)]);
   const settings = getSettings();
   const { access } = requestWriteAccess(config, req);
   sendJson(res, 200, {
@@ -576,8 +582,8 @@ export function serveHealth(config: Config, res: ServerResponse, req: IncomingMe
     origin: classifyOrigin(req.socket?.remoteAddress, req.headers, config.allowedHosts),
     writeAccess: access,
     tokenRequired: access === 'token',
-    transcribe: probeTranscribe(config),
-    spawnAvailable: probeSpawn(config),
+    transcribe,
+    spawnAvailable,
     desktopAvailable: desktopAvailable(),
     spawnMaxPermission: config.spawnMaxPermission,
     syncPermissionMode: clampPermission(config.syncPermissionMode, config.spawnMaxPermission)
@@ -924,7 +930,7 @@ export async function serveSessionPr(id: string, res: ServerResponse): Promise<v
 
   try {
     const ref = resolveTranscript(projectsRoot(), id);
-    const detected = ref ? readSessionPr(ref.file) : null;
+    const detected = ref ? await readSessionPrAsync(ref.file) : null;
     if (!detected) return sendJson(res, 200, { id, pr: null } satisfies SessionPrResponse);
 
     const { live, unavailable } = await readPrStatus(detected.url, detected.cwd);
@@ -1185,7 +1191,7 @@ export async function serveSpawn(config: Config, req: IncomingMessage, res: Serv
 
   if (parsed.surface === 'desktop') return spawnDesktop(config, body, parsed, options, res);
 
-  if (!probeSpawn(config)) return sendJson(res, 404, { error: 'spawn unavailable' });
+  if (!(await probeSpawn(config))) return sendJson(res, 404, { error: 'spawn unavailable' });
   // A trimmed fresh launch lists the project's plugins, the one await past parse. It runs here, before the cap is counted, so the count and `launch()`
   // below stay one synchronous step: two concurrent POSTs can never both pass the rail while one waits on the inventory (§Plugin trim).
   let fresh: ProjectRef | { refuse: string } | undefined;
@@ -1298,10 +1304,10 @@ async function spawnDesktop(
 }
 
 /** A fresh desktop launch: the headless launch's own gates and `launch()`, then the hand-over watch. Answers with the id so the chat drawer can follow the first turn. */
-function launchForDesktop(
+async function launchForDesktop(
   config: Config, body: Partial<SpawnRequest>, parsed: Extract<ParseResult, { ok: true }>, options: ProjectsOptions, res: ServerResponse
-): void {
-  if (!probeSpawn(config)) return sendJson(res, 404, { error: 'spawn unavailable' });
+): Promise<void> {
+  if (!(await probeSpawn(config))) return sendJson(res, 404, { error: 'spawn unavailable' });
   if (launchRailFull()) {
     return sendJson(res, 429, { error: 'too many launches in flight' });
   }
@@ -2119,10 +2125,10 @@ export async function serveSessionRow(config: Config, id: string, res: ServerRes
  * sole producer. Not polled; fetched on section mount and manual refresh. Fails
  * open to an empty list.
  */
-export function serveAnalytics(config: Config, res: ServerResponse): void {
+export async function serveAnalytics(config: Config, res: ServerResponse): Promise<void> {
   const body: AnalyticsResponse = { generatedAt: new Date().toISOString(), keep: config.analyticsKeep, reports: [] };
   try {
-    body.reports = listReports(config.analyticsKeep);
+    body.reports = await listReports(config.analyticsKeep);
     const review = reviewStatus();
     body.lastReviewAt = review.lastReviewAt;
     body.reviewDue = review.reviewDue;

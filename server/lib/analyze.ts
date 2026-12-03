@@ -43,6 +43,7 @@
 import fs from 'node:fs';
 
 import { applyEvent, createScanState, parseRecordEvents, toAgentJobs } from './agents.js';
+import { foldLinesInSlices, type SliceFoldResult } from './jsonl-tail.js';
 import { readSubagentUsage } from './session-spend.js';
 import { settleSubagentSpend } from './subagent-usage.js';
 import { isConversationRecord } from './transcript.js';
@@ -71,18 +72,17 @@ const NEVER_COMPACTED_PEAK = 250_000;
 /** A turn below this fraction of the running peak is a compaction: context only ever grows between them, and compaction cuts it several-fold. */
 const COMPACTION_DROP_RATIO = 0.5;
 
-/**
- * Read a transcript and return whole-session facts. Null if the file can't be
- * read. Never throws on malformed lines — bad records are skipped.
- */
-export function analyzeSession(filePath: string, id?: string): SessionAnalysis | null {
-  let text: string;
-  try {
-    text = fs.readFileSync(filePath, 'utf8');
-  } catch {
-    return null;
-  }
+/** Whole-session facts built one transcript line at a time: `line` takes each line's text (newline stripped), `finish` settles and returns them. */
+export interface SessionAccumulator {
+  line(text: string): void;
+  finish(): SessionAnalysis;
+}
 
+/**
+ * The fold behind {@link analyzeSession} and {@link analyzeSessionAsync}, so the two readers cannot disagree: they differ only in how they read the file.
+ * `filePath` names the analysis and locates its subagent transcripts, read in `finish`. Never throws on malformed lines — bad records are skipped.
+ */
+export function createSessionAccumulator(filePath: string, id?: string): SessionAccumulator {
   let input = 0, output = 0, cacheCreation = 0, cacheRead = 0;
   const models = new Set<string>();
   const toolMap = new Map<string, ToolStat>();
@@ -119,11 +119,11 @@ export function analyzeSession(filePath: string, id?: string): SessionAnalysis |
   // ones included — so it runs before any of the skips below; skipping one changes bySubagent.
   const agentScan = createScanState();
 
-  for (const line of text.split('\n')) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
+  const feed = (text: string): void => {
+    const trimmed = text.trim();
+    if (!trimmed) return;
     let rec: any;
-    try { rec = JSON.parse(trimmed); } catch { continue; }
+    try { rec = JSON.parse(trimmed); } catch { return; }
     for (const ev of parseRecordEvents(rec)) applyEvent(agentScan, ev);
 
     const ts = typeof rec.timestamp === 'string' ? rec.timestamp : null;
@@ -135,16 +135,16 @@ export function analyzeSession(filePath: string, id?: string): SessionAnalysis |
 
     // Only older transcripts replay a subagent turn here; counting one would
     // double against bySubagent (the agent scan above). Skip for main-agent facts.
-    if (rec.isSidechain === true) continue;
+    if (rec.isSidechain === true) return;
 
     // Same predicate kaizen.mjs uses, so the two cannot disagree on what a boundary is.
-    if (rec.compactMetadata && typeof rec.compactMetadata === 'object') { sawBoundary = true; continue; }
+    if (rec.compactMetadata && typeof rec.compactMetadata === 'object') { sawBoundary = true; return; }
     // The summary quotes the user's earlier messages, so it must not reach the correction heuristic below.
-    if (rec.isCompactSummary === true) continue;
+    if (rec.isCompactSummary === true) return;
 
-    if (!isConversationRecord(rec)) continue;
+    if (!isConversationRecord(rec)) return;
     const msg = rec.message;
-    if (!msg) continue;
+    if (!msg) return;
     const content = msg.content;
 
     if (msg.role === 'assistant') {
@@ -219,67 +219,112 @@ export function analyzeSession(filePath: string, id?: string): SessionAnalysis |
       const t = rec.isMeta === true ? '' : userText(msg).replace(SYSTEM_REMINDER_RE, '');
       if (t && !t.includes('<task-notification>') && !t.includes('<agent-message') && !HARNESS_TURN_RE.test(t) && CORRECTION_RE.test(t)) userCorrections++;
     }
-  }
-
-  // Settle the per-tool token split now that every record of every turn is in:
-  // one turn's output_tokens divided across all of that turn's tool blocks.
-  for (const t of turns.values()) {
-    if (t.tools.length === 0) continue;
-    const share = t.out / t.tools.length;
-    for (const name of t.tools) getTool(name).approxOutputTokens += share;
-  }
-
-  const combined = input + output + cacheCreation + cacheRead;
-  const byTool = [...toolMap.values()]
-    .map(s => ({ ...s, approxOutputTokens: Math.round(s.approxOutputTokens), resultTokens: Math.round(s.resultTokens) }))
-    // resultTokens leads: it is measured per call, and it is what grows the
-    // context every later turn replays. approxOutputTokens is a split estimate.
-    .sort((a, b) => b.resultTokens - a.resultTokens || b.approxOutputTokens - a.approxOutputTokens || b.count - a.count);
-
-  const { agents, subagentTotals } = settleSubagentSpend(toAgentJobs(agentScan), readSubagentUsage(filePath));
-
-  const errorSignals: ErrorSignals = { toolErrors, retries, userCorrections };
-
-  const notes: string[] = [
-    'combined includes cache_read (replayed cached prompt, billed ~10%); lead with billableApprox for real cost.',
-    'byTool.approxOutputTokens splits each turn\'s output tokens evenly across its tool calls — approximate; the transcript has no per-tool token field.',
-    'byTool.resultTokens is what each tool injected into context: its tool_result text sized at chars ÷ 4, summed per call (not split), error text included, images not counted. The firmer per-tool figure and byTool\'s sort key — but it is context growth, not assistant output; cite both and never add them.',
-    'errorSignals.userCorrections is a keyword heuristic over human-typed text (meta records, harness-written turns and system-reminder blocks skipped) — noisy both ways, not an accuracy score.',
-    'perTurn.neverCompacted: true when the peak turn tops 250k combined (a 200k window compacts near 160k — the transcript records no window, so that part is inferred) and the session never compacted. Compaction is read from main-chain compact_boundary records; for transcripts without them, a turn below half the running peak counts as one.'
-  ];
-  if (subagentTotals.count > 0) {
-    notes.push('Subagent tokens are summed from each subagent\'s own transcript and are separate from main-agent totals; whole-session total = totals.combined + subagentTotals.tokens. subagentTotals.usage splits them by class — lead with its billableApprox for cost.');
-  }
-  if (subagentTotals.fallbackCount > 0) {
-    notes.push(`${subagentTotals.fallbackCount} subagent(s) have no complete transcript and are counted at the harness figure (their final context size) — a lower bound.`);
-  }
-  if (subagentTotals.unknownTokenCount > 0) {
-    notes.push(`${subagentTotals.unknownTokenCount} subagent(s) have unknown token totals (still running or old transcript).`);
-  }
-
-  const durationMs = minTs && maxTs ? Date.parse(maxTs) - Date.parse(minTs) : null;
-
-  return {
-    id: id || filePath.replace(/^.*\//, '').replace(/\.jsonl$/, ''),
-    file: filePath,
-    cwd,
-    models: [...models],
-    startedAt: minTs,
-    endedAt: maxTs,
-    durationMs: Number.isFinite(durationMs as number) ? durationMs : null,
-    totals: { input, output, cacheCreation, cacheRead, combined, billableApprox: input + output + cacheCreation },
-    perTurn: {
-      count: turnCount,
-      avgCombined: turnCount > 0 ? Math.round(sumCombined / turnCount) : 0,
-      maxCombined,
-      maxTurnIndex,
-      neverCompacted: maxCombined > NEVER_COMPACTED_PEAK && !compacted && !sawBoundary
-    },
-    byTool,
-    bySubagent: agents,
-    subagentTotals,
-    serverTools: { webSearch: serverWebSearch, webFetch: serverWebFetch },
-    errorSignals,
-    notes
   };
+
+  const finish = (): SessionAnalysis => {
+    // Settle the per-tool token split now that every record of every turn is in:
+    // one turn's output_tokens divided across all of that turn's tool blocks.
+    for (const t of turns.values()) {
+      if (t.tools.length === 0) continue;
+      const share = t.out / t.tools.length;
+      for (const name of t.tools) getTool(name).approxOutputTokens += share;
+    }
+
+    const combined = input + output + cacheCreation + cacheRead;
+    const byTool = [...toolMap.values()]
+      .map(s => ({ ...s, approxOutputTokens: Math.round(s.approxOutputTokens), resultTokens: Math.round(s.resultTokens) }))
+      // resultTokens leads: it is measured per call, and it is what grows the
+      // context every later turn replays. approxOutputTokens is a split estimate.
+      .sort((a, b) => b.resultTokens - a.resultTokens || b.approxOutputTokens - a.approxOutputTokens || b.count - a.count);
+
+    const { agents, subagentTotals } = settleSubagentSpend(toAgentJobs(agentScan), readSubagentUsage(filePath));
+
+    const errorSignals: ErrorSignals = { toolErrors, retries, userCorrections };
+
+    const notes: string[] = [
+      'combined includes cache_read (replayed cached prompt, billed ~10%); lead with billableApprox for real cost.',
+      'byTool.approxOutputTokens splits each turn\'s output tokens evenly across its tool calls — approximate; the transcript has no per-tool token field.',
+      'byTool.resultTokens is what each tool injected into context: its tool_result text sized at chars ÷ 4, summed per call (not split), error text included, images not counted. The firmer per-tool figure and byTool\'s sort key — but it is context growth, not assistant output; cite both and never add them.',
+      'errorSignals.userCorrections is a keyword heuristic over human-typed text (meta records, harness-written turns and system-reminder blocks skipped) — noisy both ways, not an accuracy score.',
+      'perTurn.neverCompacted: true when the peak turn tops 250k combined (a 200k window compacts near 160k — the transcript records no window, so that part is inferred) and the session never compacted. Compaction is read from main-chain compact_boundary records; for transcripts without them, a turn below half the running peak counts as one.'
+    ];
+    if (subagentTotals.count > 0) {
+      notes.push('Subagent tokens are summed from each subagent\'s own transcript and are separate from main-agent totals; whole-session total = totals.combined + subagentTotals.tokens. subagentTotals.usage splits them by class — lead with its billableApprox for cost.');
+    }
+    if (subagentTotals.fallbackCount > 0) {
+      notes.push(`${subagentTotals.fallbackCount} subagent(s) have no complete transcript and are counted at the harness figure (their final context size) — a lower bound.`);
+    }
+    if (subagentTotals.unknownTokenCount > 0) {
+      notes.push(`${subagentTotals.unknownTokenCount} subagent(s) have unknown token totals (still running or old transcript).`);
+    }
+
+    const durationMs = minTs && maxTs ? Date.parse(maxTs) - Date.parse(minTs) : null;
+
+    return {
+      id: id || filePath.replace(/^.*\//, '').replace(/\.jsonl$/, ''),
+      file: filePath,
+      cwd,
+      models: [...models],
+      startedAt: minTs,
+      endedAt: maxTs,
+      durationMs: Number.isFinite(durationMs as number) ? durationMs : null,
+      totals: { input, output, cacheCreation, cacheRead, combined, billableApprox: input + output + cacheCreation },
+      perTurn: {
+        count: turnCount,
+        avgCombined: turnCount > 0 ? Math.round(sumCombined / turnCount) : 0,
+        maxCombined,
+        maxTurnIndex,
+        neverCompacted: maxCombined > NEVER_COMPACTED_PEAK && !compacted && !sawBoundary
+      },
+      byTool,
+      bySubagent: agents,
+      subagentTotals,
+      serverTools: { webSearch: serverWebSearch, webFetch: serverWebFetch },
+      errorSignals,
+      notes
+    };
+  };
+
+  return { line: feed, finish };
+}
+
+/**
+ * Read a transcript and return whole-session facts. Null if the file can't be read. Never throws on malformed lines — bad records are skipped. Reads the
+ * whole file in one turn: for the CLIs (`scripts/session-analytics.ts`, `scripts/lib/latest-session.ts`) and as the oracle of
+ * {@link analyzeSessionAsync}, which the server's Analytics view uses instead.
+ */
+export function analyzeSession(filePath: string, id?: string): SessionAnalysis | null {
+  let text: string;
+  try {
+    text = fs.readFileSync(filePath, 'utf8');
+  } catch {
+    return null;
+  }
+  const acc = createSessionAccumulator(filePath, id);
+  for (const line of text.split('\n')) acc.line(line);
+  return acc.finish();
+}
+
+/**
+ * {@link analyzeSession} for the server: the same answer, read at most one slice per event-loop turn (`foldLinesInSlices`), so a large transcript never
+ * holds the loop for the whole read (#721). The sync reader also analyses a final line with no newline, so the fold's trailing fragment is fed last. Null
+ * where the sync reader returns null; a file that shrinks under the read is read again from the start.
+ */
+export async function analyzeSessionAsync(filePath: string, id?: string): Promise<SessionAnalysis | null> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    let size: number;
+    try { size = fs.statSync(filePath).size; } catch { return null; }
+    const acc = createSessionAccumulator(filePath, id);
+    let result: SliceFoldResult;
+    try {
+      result = await foldLinesInSlices(filePath, { offset: 0 }, size, line => acc.line(line.toString('utf8')));
+    } catch {
+      return null;
+    }
+    if (result.status === 'gone') return null;
+    if (result.status === 'shrunk') continue;
+    if (result.rest.length > 0) acc.line(result.rest.toString('utf8'));
+    return acc.finish();
+  }
+  return null;
 }

@@ -158,7 +158,7 @@
     that starts with dashes and treats it as the next option, not as the previous one's value.</p>
     <p>So the prompt goes somewhere the flag parser never looks. <code>launch</code> writes it to
     the child's stdin and closes the stream:</p>
-<pre>// spawn.ts:801-802
+<pre>// spawn.ts:815-816
   child.stdin?.write(input.prompt);
   child.stdin?.end();</pre>
     <p>The obvious alternative — append the prompt to argv, quote it carefully — fails because
@@ -176,7 +176,7 @@
  *    which re-tokenizes it — the exact step that turns a value into code if
  *    it contains a quote, `;`, `$(...)`, or a stray space. Array-form `spawn`</pre>
     <p>The actual call keeps that promise, and the option that would break it is simply absent:</p>
-<pre>// spawn.ts:785
+<pre>// spawn.ts:799
     child = doSpawn(config.claudeBin, args, { cwd: ref.path, env, detached: true, stdio: ['pipe', 'ignore', 'pipe'] });</pre>
     <p><code>shell: true</code> is genuinely tempting: it is what lets you write
     <code>cd dir &amp;&amp; claude …</code>, expand a <code>~</code>, or glob a path. Every one of
@@ -232,7 +232,7 @@ const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9 ._-]*$/;</pre>
       <div class="quiz-option" data-correct="true">
         <button class="quiz-option-btn">It travels on stdin, never argv</button>
         <p class="quiz-feedback">Correct. <code>launch</code> writes it to <code>child.stdin</code>
-        and ends the stream (spawn.ts:709-710). The CLI's option parser reads argv, never stdin, so
+        and ends the stream (spawn.ts:723-724). The CLI's option parser reads argv, never stdin, so
         no value there can be mistaken for a flag.</p>
       </div>
       <div class="quiz-option" data-correct="false">
@@ -464,7 +464,7 @@ export function clampPermission(requested: unknown, ceiling: unknown): Permissio
     <h2>Register first, spawn second</h2>
     <p>The store entry is created <em>before</em> the process is, which looks backwards until you
     ask where a synchronous failure would otherwise be recorded:</p>
-<pre>// spawn.ts:774-789 (compacted here)
+<pre>// spawn.ts:788-803 (compacted here)
   entries.set(sessionId, entry);
   …
   let child: ChildProcess;
@@ -480,7 +480,7 @@ export function clampPermission(requested: unknown, ceiling: unknown): Permissio
     never explain.</p>
     <p>The <code>stdio</code> triple is deliberate too — stdin piped because the prompt goes there,
     stdout ignored because nothing reads it, stderr piped because a failure's only explanation
-    arrives on it. And <code>detached: true</code> with <code>child.unref()</code> at spawn.ts:759
+    arrives on it. And <code>detached: true</code> with <code>child.unref()</code> at spawn.ts:773
     is what lets the child outlive this server rather than dying with it.</p>
     <p>The trade-off is an entry that can describe a process which never existed. That is why
     <code>fail</code> tolerates being called on an id that is already gone.</p>
@@ -490,7 +490,7 @@ export function clampPermission(requested: unknown, ceiling: unknown): Permissio
     <h2>Two environment variables, deleted on purpose</h2>
     <p>The child inherits this server's environment with two keys removed, and each set back only to a value
     this server chose:</p>
-<pre>// spawn.ts:721-725
+<pre>// spawn.ts:735-739
   const env = { ...process.env };
   delete env.CLAUDE_CODE_ENTRYPOINT;
   if (config.spawnOwnEntrypoint) env.CLAUDE_CODE_ENTRYPOINT = DASHBOARD_ENTRYPOINT;
@@ -520,9 +520,9 @@ export function clampPermission(requested: unknown, ceiling: unknown): Permissio
     <p>Failure can reach the store from four independent places — a synchronous throw from the
     spawner, the child's own <code>'error'</code> event, an <code>'error'</code> on the
     stdin/stderr streams, and a nonzero <code>'exit'</code> — and all four route through one
-    function, safe to call twice or after the entry is gone (spawn.ts:609-622).</p>
+    function, safe to call twice or after the entry is gone (spawn.ts:623-636).</p>
     <p>The third of those is the one worth slowing down for:</p>
-<pre>// spawn.ts:798-800
+<pre>// spawn.ts:812-814
   child.stdin?.on('error', err =&gt; {
     fail(sessionId, undefined, errMessage(err), child);
   });</pre>
@@ -540,7 +540,7 @@ export function clampPermission(requested: unknown, ceiling: unknown): Permissio
       refines the message with whatever arrived since. It cannot become the sole path: a spawn that
       never started at all fires no <code>'exit'</code> and reaches <code>'close'</code> with a
       synthetic negative libuv code, and refining on that would clobber the far better message the
-      <code>'error'</code> handler already set — which is why the guard at spawn.ts:752 checks all
+      <code>'error'</code> handler already set — which is why the guard at spawn.ts:766 checks all
       three of tail, non-null code, and positive code.</p>
     </details>
   </div>
@@ -584,17 +584,17 @@ export function clampPermission(requested: unknown, ceiling: unknown): Permissio
       <div class="quiz-option" data-correct="false">
         <button class="quiz-option-btn">A <code>failed</code> entry carrying exit code 0</button>
         <p class="quiz-feedback">The exit handler returns early on <code>code === 0</code>
-        (spawn.ts:729), so nothing is ever marked failed. A clean exit is not a failure to report.</p>
+        (spawn.ts:743), so nothing is ever marked failed. A clean exit is not a failure to report.</p>
       </div>
       <div class="quiz-option" data-correct="true">
         <button class="quiz-option-btn">Nothing; adoption or a TTL settles it</button>
         <p class="quiz-feedback">Correct. A fast run can finish before the next scan ever sees it,
-        and the transcript, not the exit, is what matters then (spawn.ts:726-728).</p>
+        and the transcript, not the exit, is what matters then (spawn.ts:740-742).</p>
       </div>
       <div class="quiz-option" data-correct="false">
         <button class="quiz-option-btn">The exit handler deletes the entry immediately</button>
         <p class="quiz-feedback">The exit handler deletes only a <code>running</code> entry — one a
-        scan already adopted (spawn.ts:725). This one is still <code>launching</code>, so the handler
+        scan already adopted (spawn.ts:739). This one is still <code>launching</code>, so the handler
         falls through to the clean-exit check and leaves it for a TTL to settle.</p>
       </div>
       <div class="quiz-option" data-correct="false">
@@ -611,7 +611,7 @@ export function clampPermission(requested: unknown, ceiling: unknown): Permissio
     <details class="qa-item">
       <summary>Why <code>delete env.CLAUDE_CODE_ENTRYPOINT</code> rather than assigning <code>undefined</code>?</summary>
       <p>Because the assignment relies on behaviour nobody promised.
-      <code>spawn.ts:679-681</code> records the measurement and the conclusion together: "this Node
+      <code>spawn.ts:693-695</code> records the measurement and the conclusion together: "this Node
       build happens to omit undefined-valued keys (measured), but that is filtering behaviour to not
       lean on — an absent key needs no guarantee at all." An <code>undefined</code> value would work
       until a Node release passed the key through as the literal string
@@ -622,20 +622,20 @@ export function clampPermission(requested: unknown, ceiling: unknown): Permissio
     <details class="qa-item">
       <summary><code>stdio</code> is <code>['pipe', 'ignore', 'pipe']</code> — why capture stderr but throw stdout away?</summary>
       <p>Because only one of them tells you something the transcript won't. stderr is kept as a
-      bounded tail (<code>spawn.ts:712-715</code>, capped by <code>STDERR_TAIL_CAP</code> at
-      <code>spawn.ts:477-478</code>) purely so a failed launch can explain itself. stdout of a
+      bounded tail (<code>spawn.ts:726-729</code>, capped by <code>STDERR_TAIL_CAP</code> at
+      <code>spawn.ts:491-492</code>) purely so a failed launch can explain itself. stdout of a
       <code>claude -p</code> run is the session's own output, and the store's charter
-      (<code>spawn.ts:414-417</code>) refuses to duplicate that: "the transcript stays the single
+      (<code>spawn.ts:428-431</code>) refuses to duplicate that: "the transcript stays the single
       source of truth". Piping it would mean buffering a whole session's output in the server's
       memory to re-derive something already on disk.</p>
     </details>
     <details class="qa-item">
       <summary>All four failure paths call <code>fail</code> — can't two fire and record the failure twice?</summary>
       <p>They can both fire; there is nothing to corrupt when they do. <code>fail</code>
-      (<code>spawn.ts:609-622</code>) looks the entry up and returns immediately when it is gone — or when it
+      (<code>spawn.ts:623-636</code>) looks the entry up and returns immediately when it is gone — or when it
       belongs to a newer child that reuses the id — then simply overwrites <code>state</code>, <code>exitCode</code>, <code>error</code> and
       <code>failedAtMs</code> — assignment, not accumulation. The doc comment at
-      <code>spawn.ts:631-633</code> makes that a stated property: all four "route through
+      <code>spawn.ts:645-647</code> makes that a stated property: all four "route through
       <code>fail</code>, which is safe to call more than once (or after the entry is gone)". The
       presence guard is what stops a late <code>exit</code> resurrecting an entry that already left the
       store.</p>
@@ -658,7 +658,7 @@ export function clampPermission(requested: unknown, ceiling: unknown): Permissio
     <p class="eyebrow">Section 4 · The store</p>
     <h2>A store defined by what it refuses to be</h2>
     <p>The store's doc comment opens with a charter, and what it refuses is the part worth reading:</p>
-<pre>// spawn.ts:451-461
+<pre>// spawn.ts:465-475
  * RAM-only store of launches still being watched. Charter: explain the first
  * ~3 seconds of a launch, report ones that never became a real session — and,
  * since the Stop control, **hold the live `ChildProcess` handle for as long as
@@ -680,9 +680,9 @@ export function clampPermission(requested: unknown, ceiling: unknown): Permissio
     reality with no way to tell which side is wrong.</p>
     <p>The one widening is the child's handle, kept for as long as the child lives so the session can be
     stopped. Persisting pids instead was refused: a pid recorded before a restart may belong to something else
-    by the time anyone presses Stop, while a handle cannot be stale (spawn.ts:421-427).</p>
+    by the time anyone presses Stop, while a handle cannot be stale (spawn.ts:435-441).</p>
     <p>The accepted cost is stated plainly in the comment: a restart drops every entry, live
-    children included (spawn.ts:429-431). A launch in flight across a server restart becomes invisible — until the
+    children included (spawn.ts:443-445). A launch in flight across a server restart becomes invisible — until the
     scanner finds its transcript, which is the only claim this design was ever making — and its row has no Stop
     control.</p>
   </div>
@@ -690,14 +690,14 @@ export function clampPermission(requested: unknown, ceiling: unknown): Permissio
   <div class="card card-concept">
     <h2>No reaper, because someone is already looking</h2>
     <p>Here is the direct contrast with the other three paths, in the code's own words:</p>
-<pre>// spawn.ts:859-862
+<pre>// spawn.ts:873-876
  * Expiry is evaluated lazily here rather than on a timer: `pending.ts`/
  * `plans.ts`/`messages.ts` each need a reaper because nothing else would ever
  * read their entries, but the dashboard already polls every 3s, so the next
  * `listLaunching` call is strictly simpler and cannot hold the process open.</pre>
     <p>Expiry is a side effect of being read. Both TTLs are checked inside the loop that builds
     the response, and an expired entry is dealt with on the way past:</p>
-<pre>// spawn.ts:869-886 (compacted here)
+<pre>// spawn.ts:883-900 (compacted here)
   for (const [id, entry] of entries) {
     …
     if (entry.state === 'running') continue;
@@ -724,7 +724,7 @@ export function clampPermission(requested: unknown, ceiling: unknown): Permissio
     <h2>A rail against accidents, not attackers</h2>
     <p><code>MAX_LAUNCHING</code> caps in-flight launches at four, and the comment is unusually
     careful to say what kind of limit it is <em>not</em>:</p>
-<pre>// spawn.ts:573-580
+<pre>// spawn.ts:587-594
  *  - **`'launching'` only.** A `failed` entry lingers for `FAIL_TTL_MS`
  *    (5 minutes) purely so the UI can explain itself, and it holds no process
  *    at all — letting it hold a slot would lock a user out of launching for
@@ -771,7 +771,7 @@ export function clampPermission(requested: unknown, ceiling: unknown): Permissio
         <button class="quiz-option-btn">It depends on whether any of them failed</button>
         <p class="quiz-feedback">A <code>failed</code> entry deliberately holds no slot: it lingers
         for <code>FAIL_TTL_MS</code> only so the UI can explain itself, and counting it would lock
-        the user out for five minutes (spawn.ts:520-524).</p>
+        the user out for five minutes (spawn.ts:534-538).</p>
       </div>
     </div>
   </div>
@@ -781,7 +781,7 @@ export function clampPermission(requested: unknown, ceiling: unknown): Permissio
     <details class="qa-item">
       <summary>Why doesn't a <code>failed</code> entry count toward <code>MAX_LAUNCHING</code>?</summary>
       <p>Because the rail bounds concurrent <em>processes</em>, and a failed entry holds none.
-      <code>spawn.ts:520-524</code> works the alternative through: a failed row lingers for
+      <code>spawn.ts:534-538</code> works the alternative through: a failed row lingers for
       <code>FAIL_TTL_MS</code> only so the UI can explain itself, so counting it would "lock a user
       out of launching for five minutes after four transient failures, with a 429 that explains
       nothing." The filter is visible at the call site — <code>api.ts:1175</code> counts only
@@ -791,16 +791,16 @@ export function clampPermission(requested: unknown, ceiling: unknown): Permissio
     <details class="qa-item">
       <summary>Why two TTLs — 60 seconds for a launching entry, five minutes for a failed one?</summary>
       <p>They answer different questions. <code>LAUNCH_TTL_MS</code>
-      (<code>spawn.ts:486</code>) bounds how long an entry can claim to be starting — roughly "adoption should
+      (<code>spawn.ts:500</code>) bounds how long an entry can claim to be starting — roughly "adoption should
       have happened by now"; past it the entry is promoted if its child lives and dropped if not.
-      <code>FAIL_TTL_MS</code> (<code>spawn.ts:504</code>) bounds how long an explanation stays
+      <code>FAIL_TTL_MS</code> (<code>spawn.ts:518</code>) bounds how long an explanation stays
       readable for a phone that isn't looking yet. They are measured from different instants, too:
       <code>failedAtMs</code> is stored separately "so <code>FAIL_TTL_MS</code> measures
-      time-since-failure, not time-since-launch" (<code>spawn.ts:453</code>).</p>
+      time-since-failure, not time-since-launch" (<code>spawn.ts:467</code>).</p>
     </details>
     <details class="qa-item">
       <summary>Why does <code>listLaunching</code> take <code>now</code> as a parameter instead of reading the clock?</summary>
-      <p>So expiry is testable without faking time. <code>spawn.ts:770-771</code> says it directly:
+      <p>So expiry is testable without faking time. <code>spawn.ts:784-785</code> says it directly:
       "<code>now</code> is a parameter, not <code>Date.now()</code> read internally, so a test can
       simulate elapsed time without faking the clock." A test proves the 60-second and 5-minute rules
       by calling <code>listLaunching(start + 61_000)</code> — no timer, no clock monkey-patching, no
@@ -876,7 +876,7 @@ export function clampPermission(requested: unknown, ceiling: unknown): Permissio
   <div class="card card-concept">
     <h2>The witness that proves nothing</h2>
     <p>Adoption has one exception, and it is the case where the evidence is worthless:</p>
-<pre>// spawn.ts:910-916
+<pre>// spawn.ts:924-930
     // A resume entry's id names a transcript that already exists, so seeing it
     // in a scan proves nothing — adopting it here would swallow a failure
     // before the user's next poll could ever render it. Resume entries reach
@@ -903,7 +903,7 @@ export function clampPermission(requested: unknown, ceiling: unknown): Permissio
     <h2>Stopping a launch is a deletion, not a state</h2>
     <p>Stopping goes through <code>stopSession</code>, and for an entry still launching it signals the child
     and removes the entry in the same breath:</p>
-<pre>// spawn.ts:959-969
+<pre>// spawn.ts:973-983
 export function stopSession(id: string, now: number = Date.now()): StopResult {
   const entry = entries.get(id);
   if (!entry || !entry.child || entry.state === 'failed') return 'not-found';
@@ -922,7 +922,7 @@ export function stopSession(id: string, now: number = Date.now()): StopResult {
     "it broke".</p>
     <p>Widening that union to a third state is the obvious fix, and the store does not take it: the public
     type is a contract the handler and the client already consume, and even the internal <code>running</code>
-    state never crosses into it (spawn.ts:444-450).</p>
+    state never crosses into it (spawn.ts:458-464).</p>
     <p>The one thing the deletion leaves behind is a timestamp in <code>stopped</code>, a separate
     map the session scan reads so the row stops claiming <code>working</code> once the user has
     stopped it; it records that a stop happened, not the launch.</p>
@@ -930,7 +930,7 @@ export function stopSession(id: string, now: number = Date.now()): StopResult {
     guarantee, and the store has kept no entry to correct if the child ignores it. The later
     <code>exit</code> finds nothing and no-ops through <code>fail</code>'s presence guard — the same
     path any exit takes after a TTL drop. An adopted session is stopped differently: SIGTERM to its process
-    group, a five-second grace, then SIGKILL (spawn.ts:848-852) — and that entry stays until the exit handler
+    group, a five-second grace, then SIGKILL (spawn.ts:862-866) — and that entry stays until the exit handler
     drops it, so the row can honestly say <code>stopping</code>.</p>
   </div>
 
@@ -983,14 +983,14 @@ export function stopSession(id: string, now: number = Date.now()): StopResult {
       <summary>After <code>stopSession</code> deletes a launching entry, the child's <code>exit</code> still fires. What happens then?</summary>
       <p>Nothing — and that is by construction, not luck. The <code>exit</code> handler first asks
       <code>dropIfRunning</code>, which is false for an id that has left the map, then calls <code>fail</code>,
-      whose first lines look the entry up and return if it is gone (<code>spawn.ts:610-611</code>). One
+      whose first lines look the entry up and return if it is gone (<code>spawn.ts:624-625</code>). One
       two-line check covers a stop and a TTL drop alike, which is why neither path needs to detach the child's
-      listeners on the way out. The <code>ownedBy</code> check beside it (<code>spawn.ts:617</code>) stops an old
+      listeners on the way out. The <code>ownedBy</code> check beside it (<code>spawn.ts:631</code>) stops an old
       child's late exit from failing a newer entry that reuses its id.</p>
     </details>
     <details class="qa-item">
       <summary><code>stopSession</code> answers <code>not-found</code> for a launch that already failed — why can't you stop it?</summary>
-      <p>There is nothing left to signal. <code>stopSession</code> (<code>spawn.ts:841-843</code>) answers
+      <p>There is nothing left to signal. <code>stopSession</code> (<code>spawn.ts:855-857</code>) answers
       <code>not-found</code> for an "unknown id, a <code>failed</code> entry, or an entry with no child handle", and
       signals nothing. A failed entry's process is already gone, so the only thing a stop could do is delete a row
       the UI is deliberately keeping for five minutes to explain itself. The handler turns that into a 404

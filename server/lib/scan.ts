@@ -894,10 +894,27 @@ function pickerProjectOf(cwd: string, claudeRoots: readonly string[]): string | 
 }
 
 /** Build the ranked session snapshot. */
-export function scanSessions(config: Partial<Config>, options: ScanOptions = {}): SessionsResponse {
+/** The rows a scan may render, before any is parsed: see {@link scanCandidates}. */
+export interface ScanCandidates {
+  /** The candidate pool, newest first: every ref the row loop may parse, at most `maxSessions * 2` per pool. */
+  candidates: TranscriptRef[];
+  /** Project of every transcript in the lookback, from the cached head read alone; null = unknown until the row is parsed, '' = no picker project. */
+  projectOf: Map<TranscriptRef, string | null>;
+  /** The `?project=` filter, null when there is none. */
+  wanted: ReadonlySet<string> | null;
+  maxSessions: number;
+  now: number;
+}
+
+/**
+ * The candidate pool {@link scanSessions} parses rows from, from the same inputs it reads: archived ids dropped, the lookback window applied, one ref per
+ * id, newest first, then `maxSessions * 2` of them — or, under a project filter, that many matching and that many still-unknown refs. Exported so the
+ * sessions poll (`scan-snapshot.ts`) can warm the task folds of exactly these files before the synchronous scan runs (#721). It is the pool, not the
+ * rows: the row loop skips refs that parse to nothing and stops at `maxSessions`, so a warm over it may fold up to twice the rows shown.
+ */
+export function scanCandidates(config: Partial<Config>, options: ScanOptions = {}): ScanCandidates {
   const cfg = config || {};
   const maxSessions = (cfg.maxSessions ?? 0) > 0 ? (cfg.maxSessions as number) : 5;
-  const activeWindowMin = (cfg.activeWindowMin ?? 0) > 0 ? (cfg.activeWindowMin as number) : 5;
   const lookbackHours = (cfg.lookbackHours ?? 0) > 0 ? (cfg.lookbackHours as number) : 48;
 
   const now = Number.isFinite(options.now) ? (options.now as number) : Date.now();
@@ -947,6 +964,15 @@ export function scanSessions(config: Partial<Config>, options: ScanOptions = {})
       else if (wanted.has(p) && matched < maxSessions * 2) { matched++; candidates.push(t); }
     }
   } else candidates = inLookback.slice(0, maxSessions * 2);
+
+  return { candidates, projectOf, wanted, maxSessions, now };
+}
+
+export function scanSessions(config: Partial<Config>, options: ScanOptions = {}): SessionsResponse {
+  const cfg = config || {};
+  const activeWindowMin = (cfg.activeWindowMin ?? 0) > 0 ? (cfg.activeWindowMin as number) : 5;
+  const { candidates, projectOf, wanted, maxSessions, now } = scanCandidates(cfg, options);
+  const claudeRoots = options.claudeRoots ?? defaultClaudeRoots(options.homeDir);
 
   const proc = options.skipProcScan ? null : options.proc ?? null;
   // Set of cwds with a live `claude` process. null = probe skipped/unavailable
