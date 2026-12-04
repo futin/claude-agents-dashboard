@@ -7,7 +7,9 @@ import { useHideOnScroll } from '../hooks/useHideOnScroll';
 import { useNarrow } from '../hooks/useNarrow';
 import { useConfigsScope } from '../hooks/useConfigsScope';
 import { useSettings } from '../hooks/useSettings';
-import { formatInterval, type Settings } from '../lib/settings';
+import {
+  MANAGEMENT_TAB_OPTIONS, ROUTINES_TAB_OPTIONS, SETTINGS_TAB_OPTIONS, USAGE_TAB_OPTIONS, formatInterval, type Settings
+} from '../lib/settings';
 
 interface Props {
   section: Section;
@@ -80,17 +82,18 @@ const ICONS: Record<Section, JSX.Element> = {
 /**
  * The sections whose sub-views are a *fixed* list, and the per-device setting
  * each tree writes: Usage (Forecast / Token value / History), Routines (Jobs / Runs), Management (Git / Projects)
- * and Settings (Local / Shared), drawn from one table so a third gets the same tree for one line.
+ * and Settings (Local / Shared), drawn from one table so a third gets the same tree for one line. The lists themselves live in `lib/settings.ts`
+ * (`*_TAB_OPTIONS`), which `clampSettings` and the Usage band read too, so the tree and the accepted values cannot drift.
  * Claude Configs' tree is the third destination but not a fixed list — its rows
  * are the scanned projects — so it has its own component below.
  */
 type SubKey = 'usageTab' | 'managementTab' | 'routinesTab' | 'settingsTab';
-interface SubNav<K extends SubKey> { key: K; items: { value: Settings[K]; label: string }[] }
+interface SubNav<K extends SubKey> { key: K; items: readonly { value: Settings[K]; label: string }[] }
 const SUBNAV: Partial<Record<Section, SubNav<'usageTab'> | SubNav<'managementTab'> | SubNav<'routinesTab'> | SubNav<'settingsTab'>>> = {
-  usage: { key: 'usageTab', items: [{ value: 'forecast', label: 'Forecast' }, { value: 'rates', label: 'Token value' }, { value: 'history', label: 'History' }] },
-  management: { key: 'managementTab', items: [{ value: 'git', label: 'Git' }, { value: 'projects', label: 'Projects' }] },
-  routines: { key: 'routinesTab', items: [{ value: 'jobs', label: 'Jobs' }, { value: 'runs', label: 'Runs' }] },
-  settings: { key: 'settingsTab', items: [{ value: 'local', label: 'Local' }, { value: 'shared', label: 'Shared' }] }
+  usage: { key: 'usageTab', items: USAGE_TAB_OPTIONS },
+  management: { key: 'managementTab', items: MANAGEMENT_TAB_OPTIONS },
+  routines: { key: 'routinesTab', items: ROUTINES_TAB_OPTIONS },
+  settings: { key: 'settingsTab', items: SETTINGS_TAB_OPTIONS }
 };
 
 /**

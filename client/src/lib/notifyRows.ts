@@ -1,7 +1,7 @@
 /**
  * notifyRows.ts — the Settings page's push-event rows and when each one is usable. Pure — tested (`test/notify/notify-rows.test.ts`).
  */
-import type { NotifyEvent, NotifyPolicy } from '../../../shared/types';
+import type { NoneMissing, NotifyEvent, NotifyPolicy } from '../../../shared/types';
 
 export interface NotifyEventRow {
   key: NotifyEvent;
@@ -10,7 +10,7 @@ export interface NotifyEventRow {
 }
 
 /** The push events, ordered by how much they matter when you are away. */
-export const NOTIFY_EVENT_ROWS: readonly NotifyEventRow[] = [
+export const NOTIFY_EVENT_ROWS = [
   { key: 'question', name: 'Question waiting', hint: 'A session is asking something you can answer from the dashboard.' },
   { key: 'permission', name: 'Permission dialog open', hint: 'A terminal permission dialog is blocking a session until you return.' },
   { key: 'plan', name: 'Plan waiting for review', hint: 'A proposed plan is held for a remote send-back.' },
@@ -31,7 +31,10 @@ export const NOTIFY_EVENT_ROWS: readonly NotifyEventRow[] = [
     name: 'Usage limit reset',
     hint: 'The 5-hour window you hit has reset. Ignores the three conditions below. Needs Record usage history (Usage forecast).'
   }
-];
+] as const satisfies readonly NotifyEventRow[];
+
+/** Fails `pnpm typecheck` when a `NotifyEvent` has no row, so Settings never ships an event without its toggle. */
+type NotifyEventRowsComplete = NoneMissing<Exclude<NotifyEvent, (typeof NOTIFY_EVENT_ROWS)[number]['key']>>;
 
 const USAGE_EVENTS: ReadonlySet<NotifyEvent> = new Set(['usage-limit', 'usage-reset']);
 
