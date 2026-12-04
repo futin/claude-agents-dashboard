@@ -975,7 +975,7 @@ export async function pinWarmsReady(): Promise<void> {
 }
 
 /**
- * The options every pin-row reader builds its rows with — `GET /api/pins`, the routine pin snapshot, the Git view and its fetch, the CodeGraph view — so a
+ * The options every pin-row reader builds its rows with — `GET /api/pins`, the routine pin snapshot, the Git view and its fetch — so a
  * pin reads the same `path` and `listed` in all of them. The Claude roots are the #447 rule: a pin under a scratchpad or `~/.claude` is never listed. One
  * function, because the four hand copies that preceded it each dropped `claudeRoots` and read such a pin as listed (#580). Private: a reader outside this
  * module reaches it only through {@link readyPinListOptions}, which waits for the warms first (#662, pinned by `test/guards/pin-options.test.ts`).

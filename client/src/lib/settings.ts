@@ -46,7 +46,7 @@ export type SettingsScope = 'local' | 'shared';
 /** Which page the Settings section shows: one per storage backend, nothing else. */
 export type SettingsTab = SettingsScope;
 /** Which sub-view the Management section opens on. */
-export type ManagementTab = 'git' | 'projects' | 'codegraph';
+export type ManagementTab = 'git' | 'projects';
 /** Which sub-view the Routines section opens on. */
 export type RoutinesTab = 'jobs' | 'runs';
 /** The day windows the Routines stats band and Runs list read: the server's `ROUTINE_WINDOWS`. */
@@ -246,8 +246,7 @@ type UsageTabOptionsComplete = NoneMissing<Exclude<UsageTab, (typeof USAGE_TAB_O
 
 export const MANAGEMENT_TAB_OPTIONS = [
   { value: 'git', label: 'Git' },
-  { value: 'projects', label: 'Projects' },
-  { value: 'codegraph', label: 'CodeGraph' }
+  { value: 'projects', label: 'Projects' }
 ] as const satisfies readonly { value: ManagementTab; label: string }[];
 type ManagementTabOptionsComplete = NoneMissing<Exclude<ManagementTab, (typeof MANAGEMENT_TAB_OPTIONS)[number]['value']>>;
 

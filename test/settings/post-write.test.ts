@@ -2,7 +2,6 @@ import assert from 'node:assert';
 
 import { postWrite, replyError } from '../../client/src/lib/postWrite.js';
 import { openFolderNote } from '../../client/src/lib/openFolder.js';
-import { runNote } from '../../client/src/lib/codegraphPoll.js';
 import { replyOutcome } from '../../client/src/lib/pendingReply.js';
 import { settingsSaveFailure } from '../../client/src/lib/serverSettingsSave.js';
 
@@ -125,7 +124,6 @@ export async function run(): Promise<number> {
     }) as unknown as Response) as unknown as typeof fetch;
     const r = await postWrite('/api/open-folder', { token: '', body: {}, fetchImpl });
     assert.notStrictEqual(openFolderNote(r.status, r.body ?? null), null);
-    assert.notStrictEqual(runNote(r.status, r.body, 'x', 'sync'), null);
     assert.notStrictEqual(replyOutcome(r), 'ok');
     assert.notStrictEqual(settingsSaveFailure(r.status), null);
   }));

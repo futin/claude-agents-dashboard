@@ -77,7 +77,7 @@ export async function run(): Promise<number> {
     assert.strictEqual(typeof seq.next(false), 'number');
   }))) p++; else f++;
 
-  // The Git and CodeGraph views' gate reopens only in a request's `.finally`, so a hung request kept it shut for good (#406).
+  // The Git view's gate reopens only in a request's `.finally`, so a hung request kept it shut for good (#406).
   if (await test('a hung request frees the poll gate once its bound runs out', () => withServer(silent, async url => {
     const gate = createPollGate();
     assert.strictEqual(gate.request(), 'run');
@@ -89,7 +89,7 @@ export async function run(): Promise<number> {
     assert.strictEqual(gate.request(), 'run');
   }))) p++; else f++;
 
-  const hooks = ['useSessions', 'usePullRequest', 'useRoutines', 'useRoutineRuns', 'useSessionChat', 'useGitStats', 'useCodegraph', 'usePendingReply'];
+  const hooks = ['useSessions', 'usePullRequest', 'useRoutines', 'useRoutineRuns', 'useSessionChat', 'useGitStats', 'usePendingReply'];
   for (const hook of hooks) {
     if (await test(`${hook} polls through pollFetch, never a bare fetch`, () => {
       const source = fs.readFileSync(path.join(REPO, 'client/src/hooks', `${hook}.ts`), 'utf8');

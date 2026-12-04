@@ -81,7 +81,7 @@ const ICONS: Record<Section, JSX.Element> = {
 
 /**
  * The sections whose sub-views are a *fixed* list, and the per-device setting
- * each tree writes: Usage (Forecast / Token value / History), Routines (Jobs / Runs), Management (Git / Projects / CodeGraph)
+ * each tree writes: Usage (Forecast / Token value / History), Routines (Jobs / Runs), Management (Git / Projects)
  * and Settings (Local / Shared), drawn from one table so a third gets the same tree for one line. The lists themselves live in `lib/settings.ts`
  * (`*_TAB_OPTIONS`), which `clampSettings` and the Usage band read too, so the tree and the accepted values cannot drift.
  * Claude Configs' tree is the third destination but not a fixed list — its rows

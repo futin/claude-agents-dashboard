@@ -63,7 +63,7 @@ export function run(): number {
 
   if (test('shared/types.ts declares the request bodies this guard is about', () => {
     for (const n of [
-      'NotifyPatch', 'NotifyEventRequest', 'OpenFolderRequest', 'CodegraphRunRequest', 'GitQuickRequest', 'SpawnRequest',
+      'NotifyPatch', 'NotifyEventRequest', 'OpenFolderRequest', 'GitQuickRequest', 'SpawnRequest',
       'RemoteAnswerRequest', 'HookWaitRequest', 'MessageWaitRequest', 'PermissionNotifyRequest', 'SessionStopRequest', 'PinWriteRequest', 'PinOrderRequest',
       'RoutineWriteRequest', 'RoutineCreateRequest', 'RoutinePatch', 'RoutineReconcileRequest', 'RoutineRunRequest', 'RoutineRevealRequest',
       'RoutineValidateRequest',

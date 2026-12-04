@@ -1237,7 +1237,7 @@ export interface PermissionNotifyRequest {
   permissionMode?: string;
 }
 
-/** A write that answers nothing but its success: the answer, plan-answer and message-answer routes, the notify hooks, a codegraph run, a reveal. */
+/** A write that answers nothing but its success: the answer, plan-answer and message-answer routes, the notify hooks, a reveal. */
 export interface OkResponse { ok: true }
 
 /** A JSON request body the server has parsed but not yet validated: every key of `T` optional and `unknown`, so each read names a field `T` declares. */
@@ -2192,80 +2192,6 @@ export interface GitQuickResponse {
   detail: string | null;
   timedOut: boolean;
 }
-
-/** What a codegraph run does: `sync` applies pending changes, `reindex` rebuilds the whole graph. */
-export type CodegraphRunKind = 'sync' | 'reindex';
-
-/** A run in flight on one repo: ours, or a rebuild started from a terminal. */
-export interface CodegraphRun {
-  kind: CodegraphRunKind;
-  startedAtMs: number;
-}
-
-/** How the last run on a repo ended, so a failed sync stays visible after it is over. */
-export interface CodegraphLastRun {
-  kind: CodegraphRunKind;
-  ok: boolean;
-  endedAtMs: number;
-  message: string;
-}
-
-/** The CLI's `index.state`; a CLI `null` (index older than the marker) is read as `complete`. */
-export type CodegraphIndexState = 'indexing' | 'complete' | 'partial' | 'failed';
-
-/** The fields of `codegraph status --json` the view uses; the client never sees raw CLI output. */
-export interface CodegraphStats {
-  lastIndexedMs: number | null;
-  fileCount: number;
-  nodeCount: number;
-  edgeCount: number;
-  dbSizeBytes: number;
-  nodesByKind: Record<string, number>;
-  languages: string[];
-  pending: { added: number; modified: number; removed: number };
-  worktreeMismatch: { worktreeRoot: string; indexRoot: string } | null;
-  version: string;
-  indexState: CodegraphIndexState;
-  reindexRecommended: boolean;
-  /** Null for an index built before the CLI stamped its version. */
-  builtWithVersion: string | null;
-  builtWithExtractionVersion: number | null;
-  currentExtractionVersion: number | null;
-}
-
-/** One pinned project's codegraph state: `ok` carries stats, `building` is a rebuild with no good stats yet. */
-export type CodegraphRepo = {
-  dirName: string;
-  name: string;
-  path: string | null;
-  watching: boolean;
-  watcherSinceMs: number | null;
-  rebuildLive: boolean;
-  run: CodegraphRun | null;
-  lastRun: CodegraphLastRun | null;
-} & (
-  | { state: 'ok'; root: string; stats: CodegraphStats }
-  | { state: 'building'; root: string }
-  | { state: 'none' }
-  | { state: 'missing' }
-  | { state: 'error'; root: string; message: string }
-);
-
-/** Payload of `GET /api/codegraph`: one entry per pin, in pin order; `cli: 'missing'` is said once for the page. */
-export interface CodegraphResponse {
-  generatedAt: number;
-  cli: 'ok' | 'missing';
-  repos: CodegraphRepo[];
-}
-
-/** Body of `POST /api/codegraph/run`. */
-export interface CodegraphRunRequest {
-  dirName: string;
-  kind: CodegraphRunKind;
-}
-
-/** The `error` of a store refusal from `POST /api/codegraph/run`: 403, 404 and 409 in that order (`CODEGRAPH_RUN_REFUSALS`, `server/api.ts`). */
-export type CodegraphRunRefusal = 'not a pinned project' | 'not indexed' | 'already running';
 
 /** Payload of `GET /api/configs`. */
 export interface ManagementIndex {

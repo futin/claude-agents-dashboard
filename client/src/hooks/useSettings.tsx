@@ -30,16 +30,16 @@ export const OWNED_KEYS = [
   'management.gitLayout',
   // Management › Projects' layout: live, like the Git one above.
   'management.projectsLayout',
-  // Management › CodeGraph's layout: live, like the two above.
-  'management.codegraphLayout',
-  // The Git and CodeGraph Inbox tile filters: live, like the layouts above.
-  'management.gitInboxFilter', 'management.codegraphInboxFilter',
+  // The Git Inbox tile filter: live, like the layouts above.
+  'management.gitInboxFilter',
   // Usage › History's range.
   'usage.historyDays',
   // The What's new unseen dot: ui-kit's useWhatsNew writes it raw under LAST_SEEN_KEY (lib/releases.ts), and reseeds it without a dot once cleared.
   'dashboard.releases.lastSeen',
   // The pre-rename keys: nothing writes them now (D13, no migration), but Reset still sweeps what an older build left behind.
-  'management.scope', 'management.type', 'management.collapsed'
+  'management.scope', 'management.type', 'management.collapsed',
+  // The removed CodeGraph sub-view's layout and Inbox filter: nothing writes them now either, but Reset sweeps what a device that used it kept.
+  'management.codegraphLayout', 'management.codegraphInboxFilter'
 ];
 
 /**

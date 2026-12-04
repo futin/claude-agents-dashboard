@@ -3,16 +3,16 @@
  * `read-only from this network` when no token is set, so nothing the caller types can unlock the write — a token prompt would be a dead end there.
  */
 
-import type { CodegraphRunRefusal, OpenFolderError, WriteRefusalError } from '../../../shared/types';
+import type { OpenFolderError, WriteRefusalError } from '../../../shared/types';
 
 /** The read-only 403 body, typed by the shared union so a reworded refusal fails the typecheck here as well as in `refuseWrite`. */
 const READ_ONLY_ERROR: WriteRefusalError = 'read-only from this network';
 
 /**
- * The 403 that `POST /api/open-folder` and `POST /api/codegraph/run` send after the write gate has passed: the dirName is not a pin, and no token fixes that.
- * Typed by the literal both route unions share, so a reworded server string fails the typecheck here.
+ * The 403 that `POST /api/open-folder` sends after the write gate has passed: the dirName is not a pin, and no token fixes that.
+ * Typed by the route's own union, so a reworded server string fails the typecheck here.
  */
-const NOT_PINNED: OpenFolderError & CodegraphRunRefusal = 'not a pinned project';
+const NOT_PINNED: OpenFolderError = 'not a pinned project';
 
 /** Shown wherever a token prompt would be, when the network is read-only. */
 export const READ_ONLY_TEXT = 'Read-only from this network: open the dashboard through Tailscale, or set ANSWER_TOKEN.';
