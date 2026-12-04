@@ -131,7 +131,7 @@ export function gitFetchedText(repo: OkRepo, clock: FetchClock | undefined): { t
 /** What a quiet repo's Inspector row says when it has no note to show. */
 export const GIT_CLEAN_LINE = 'clean · in step';
 
-/** The Inspector row's one line about a repo (twin of `codegraphWhyLine`): a quiet repo's first note in short, else the clean line; any other level its worst problem. */
+/** The Inspector row's one line about a repo: a quiet repo's first note in short, else the clean line; any other level its worst problem. */
 export function gitWhyLine(a: GitAssessed): string {
   return a.level === 'quiet' ? a.problems[0]?.short ?? GIT_CLEAN_LINE : a.problems[0].text;
 }
