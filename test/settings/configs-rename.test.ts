@@ -67,7 +67,7 @@ export function run(): number {
   })) p++; else f++;
 
   if (test('OWNED_KEYS covers the configs.* keys and still sweeps the old management.* leftovers', () => {
-    for (const k of ['configs.collapsed', 'configs.type', 'configs.scope', 'management.scope', 'management.type', 'management.collapsed']) {
+    for (const k of ['configs.collapsed', 'configs.type', 'configs.item', 'configs.scope', 'management.scope', 'management.type', 'management.collapsed']) {
       assert.ok(OWNED_KEYS.includes(k), `${k} missing from OWNED_KEYS`);
     }
   })) p++; else f++;

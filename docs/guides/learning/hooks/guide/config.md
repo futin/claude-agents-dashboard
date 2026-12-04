@@ -69,7 +69,7 @@ The UI guards it from the other end. The field takes the server's own bounds, mi
 every value the store keeps, up to 1800s:
 
 ```tsx
-// client/src/components/settings/SettingsView.tsx:338-344
+// client/src/components/settings/SettingsView.tsx:359-365
                     <NumberField
                       value={server.state.answerSecs}
                       min={ANSWER_SECS_MIN}

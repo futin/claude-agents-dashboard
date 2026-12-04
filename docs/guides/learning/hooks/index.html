@@ -848,7 +848,7 @@ async function afkClausePasses(policy: NotifyPolicy, ctx: PredicateContext): Pro
 # raising it past ~615s means raising this number too.</code></pre>
 <p>If the CLI's <code>timeout</code> is smaller than the window, <strong>the CLI kills the hook mid-wait</strong> — which degrades to the terminal dialog. Even a misconfigured ladder fails safe.</p>
 <p>The UI guards it from the other end. The field takes the server's own bounds, mirrored in <code>client/src/lib/settingsBounds.ts</code>, so it offers every value the store keeps, up to 1800s:</p>
-<pre><code>// client/src/components/settings/SettingsView.tsx:338-344
+<pre><code>// client/src/components/settings/SettingsView.tsx:359-365
                     &lt;NumberField
                       value={server.state.answerSecs}
                       min={ANSWER_SECS_MIN}

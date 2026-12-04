@@ -37,7 +37,8 @@ What is left is three levels, so the page is **three columns**:
   content (SKILL.md, hook script, settings.json, …). A **skill that ships more than
   SKILL.md** gets a file rail beside the viewer — the whole skill directory (references,
   scripts, agents, docs), any file of which opens in place. Single-file skills keep the
-  plain path + viewer. Clicking the open item again closes the column.
+  plain path + viewer. Clicking the open item again closes the column. The open item is persisted (`configs.item`, its entry key), so a reload
+  reopens the same file column; a stored key the scope no longer holds opens nothing, and a restored item does not scroll into view — only a pick does.
 
 Columns 1 and 2 are **fixed** (190px / 420px): a column that is wide until you pick
 something and narrow after jumps out from under the row you just clicked. Below `xl`
