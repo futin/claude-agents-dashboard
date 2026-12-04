@@ -69,14 +69,16 @@ the reader; unlike the fetch, it writes local refs and the working tree — but 
 - **Route.** `POST /api/git-quick {dirName, op: 'pull' | 'push'}`, behind `refuseWrite` like `POST /api/git-fetch`. A body that is not that shape is 400,
   a `dirName` that names no pin with a path is 404 — any such pin, unlisted ones included (a linked-worktree pin with `listed: false`), because
   the Git view draws every pin with a path and the menu must reach git for the same set, `busy` and `fetch-running` refusals are 409, everything else answers 200 with a
-  `GitQuickResponse` (`refusal` plus `parts`); a pin list that cannot be read is 500 `pins read failed`, a throw from the op is 500 `git quick failed`,
+  `GitQuickResponse` (`refusal` plus `parts`); a pin list that cannot be read is 500 `pins read failed`, a throw from the op is 500 `git quick failed` and closes the Git Stats window all the same,
   any other method 405.
 - **One op per repo, never beside fetch-all.** `server/lib/git-locks.ts` holds one lock per git **common dir** (two pins in one repo, a linked worktree
   included, share it) — `repoIdentity`'s realpathed common dir, the same key fetch-all groups by. A quick op refuses `fetch-running` while fetch-all is in flight and `busy` while its repo's lock is held; both checks and the lock
   run with no await between them, so two requests cannot both pass and fetch-all cannot start in the gap. Fetch-all waits for every held lock inside its in-flight
   promise, so no new lock is taken while it waits, and the timer skips a tick while any lock is held.
 - **Preconditions**, each a refusal with its own copy: a readable repo with an `origin` (`not-ok`, `no-origin`; a pin whose git cannot even spawn — the
-  folder was deleted — is `not-ok` too, never a rejected request); no merge, rebase, cherry-pick, revert
+  folder was deleted — is `not-ok` too, never a rejected request, and so is one whose git stops spawning once the lock is taken, unless a fast-forward
+  already landed, which is then reported as its part; a push, pull fetch, fast-forward or trunk move that cannot spawn is `fetch-failed` or a failed part
+  carrying the spawn error, like any other git failure); no merge, rebase, cherry-pick, revert
   or bisect in progress (`in-progress`); a checked-out branch (`detached`); something to do (`nothing`). The server re-reads all of it; the client's menu
   rules (`client/src/lib/gitQuick.ts`) only decide what is offered.
 - **Push** pushes the checked-out branch to its configured upstream, only when that upstream is on `origin` and is not `origin/<trunk>`, with an explicit
