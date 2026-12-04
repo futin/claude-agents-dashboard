@@ -85,7 +85,7 @@ Git | Projects, and the two routes fall through to the server's generic `/api` 4
   git, maps a stored pinned to projects and a stored codegraph to git"):
   - `clampSettings({ managementTab: 'codegraph' }).managementTab === 'git'`, message "the removed CodeGraph sub-view falls back to Git".
   
-  And a new case in the suite that already covers `OWNED_KEYS` (find it with `git grep -n OWNED_KEYS test`; if none, add it to `client-settings.test.ts`):
+  And a new case in `client-settings.test.ts` (the only `OWNED_KEYS` case today is in `codegraph-client.test.ts:461`, which this task deletes):
   - `OWNED_KEYS` includes `'management.codegraphLayout'` and `'management.codegraphInboxFilter'` ("Reset still sweeps the retired CodeGraph keys").
 
 - [ ] **Step 2: Run, expect the first to fail** — `pnpm tsx test/settings/client-settings.test.ts`: the codegraph case FAILS (it is still a valid tab);
@@ -123,7 +123,7 @@ Git | Projects, and the two routes fall through to the server's generic `/api` 4
 - Consumes: Task 1 — no client import of any `Codegraph*` type.
 - Produces: none.
 
-- [ ] **Step 1: Write the failing tests** in `test/api/api-management-analytics.test.ts`, next to the existing unclaimed-`/api`-path case:
+- [ ] **Step 1: Write the failing tests** in `test/api/api-management-analytics.test.ts`, next to the existing dropped-path case (`GET /api/management … is a 404 JSON`, :212):
   - `GET /api/codegraph` → status 404, JSON body `{ error: 'not found' }`.
   - `POST /api/codegraph/run` with body `{ dirName: 'x', kind: 'sync' }` → status 404, same body (not 403: no route claims it, so the write gate never runs).
 
@@ -167,6 +167,7 @@ Git | Projects, and the two routes fall through to the server's generic `/api` 4
 - Modify: `README.md:19,42,142,276` — drop "and CodeGraph index status", the table row, the Management bullet, and `codegraph` / "CodeGraph" from the
   launched-programs sentence
 - Modify: `docs/subsystems/configs.md:78`, `remote-access.md:60,67`, `sessions.md:620`, `settings.md:54` (`managementTab` is `git` | `projects`),
+  `docs/workflows/configuration.md:33` (drop "codegraph runs" from the `REMOTE_ANSWER` row's list of writes that keep working),
   `view-persistence.md:54,80–85` (Git | Projects; the two codegraph keys become "retired, Reset still sweeps them" in the same sentence that names the
   pre-rename keys)
 
