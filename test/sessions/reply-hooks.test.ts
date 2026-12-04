@@ -1,0 +1,275 @@
+/** The chat drawer's three reply panels mounted in a browser, with the API answered by a stub: `usePendingQuestion`, `usePendingPlan` and
+ * `usePendingMessage`, all three over `usePendingReply`. The URL each polls and posts to, the body each reply and dismissal sends, every answer and refusal
+ * a POST can get back, the guards that refuse a send, what a later poll does to an accepted banner, a session switch, and the poll stopping on unmount. */
+import assert from 'node:assert';
+
+import { act } from 'react';
+
+import { installDom, json, renderHook, test, type Dom } from '../client-dom.js';
+
+const question = (questionId: string) => ({ questionId, askedAt: '2026-12-04T00:00:00Z', questions: [] });
+const plan = (planId: string) => ({ planId, askedAt: '2026-12-04T00:00:00Z', plan: '# plan' });
+const message = (messageId: string) => ({ messageId, askedAt: '2026-12-04T00:00:00Z', expiresAt: '2026-12-04T00:05:00Z' });
+
+export async function run(): Promise<number> {
+  console.log('\n=== reply hooks ===\n');
+  const dom: Dom = installDom();
+  const { usePendingQuestion } = await import('../../client/src/hooks/usePendingQuestion.js');
+  const { usePendingPlan } = await import('../../client/src/hooks/usePendingPlan.js');
+  const { usePendingMessage } = await import('../../client/src/hooks/usePendingMessage.js');
+  const { answerTokenStore } = await import('../../client/src/lib/answerToken.js');
+  let p = 0, f = 0;
+  const tally = (ok: boolean) => { if (ok) p++; else f++; };
+  const flush = () => act(async () => { for (let i = 0; i < 6; i++) await new Promise(r => setImmediate(r)); });
+  let visibility: 'visible' | 'hidden' = 'visible';
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibility });
+  const bodyOf = (i = -1) => JSON.parse(String(dom.calls.at(i)!.init?.body)) as Record<string, unknown>;
+  const auth = (i = -1) => (dom.calls.at(i)!.init?.headers as Record<string, string> | undefined)?.Authorization;
+  const posts = () => dom.calls.filter(c => c.init?.method === 'POST');
+
+  /** Route the poll to `poll()` and every POST to `answer()`, both swappable mid-case. */
+  const routes = (poll: () => unknown, answer: () => unknown = () => json({ ok: true })) => {
+    const r = { poll, answer };
+    dom.onFetch((_url, init) => (init?.method === 'POST' ? r.answer() : r.poll()));
+    return r;
+  };
+
+  // ── usePendingQuestion ──────────────────────────────────────────────────
+
+  tally(await test('usePendingQuestion: polls the encoded session URL; a submit posts the answers with the token, lands submitted and keeps the labels', async () => {
+    answerTokenStore.set('tok');
+    dom.calls.length = 0;
+    routes(() => ({ id: 's/1', pending: question('q1') }));
+    const r = await renderHook((id: string) => usePendingQuestion(id), 's/1');
+    assert.strictEqual(dom.calls[0]!.url, '/api/sessions/s%2F1/question');
+    assert.deepStrictEqual(r.result.current.pending, question('q1'));
+    assert.strictEqual(r.result.current.phase, 'idle');
+
+    await act(async () => { await r.result.current.submit([{ index: 0, selected: ['A', 'B'] }, { index: 1, selected: ['C'] }]); });
+    const post = dom.calls.at(-1)!;
+    assert.strictEqual(post.url, '/api/sessions/s%2F1/answer');
+    assert.deepStrictEqual(bodyOf(), { questionId: 'q1', answers: [{ index: 0, selected: ['A', 'B'] }, { index: 1, selected: ['C'] }] });
+    assert.strictEqual(auth(), 'Bearer tok');
+    assert.strictEqual(r.result.current.phase, 'submitted');
+    assert.deepStrictEqual(r.result.current.sentLabels, ['A, B', 'C']);
+    await r.unmount();
+  }));
+
+  tally(await test('usePendingQuestion: the submitted banner outlives the emptied store; a new question id resets the phase and clears the labels', async () => {
+    const rt = routes(() => ({ id: 's1', pending: question('q1') }));
+    const r = await renderHook((id: string) => usePendingQuestion(id), 's1');
+    await act(async () => { await r.result.current.submit([{ index: 0, selected: ['Yes'] }]); });
+    assert.strictEqual(r.result.current.phase, 'submitted');
+
+    rt.poll = () => ({ id: 's1', pending: null });
+    await dom.tick();
+    assert.strictEqual(r.result.current.pending, null);
+    assert.strictEqual(r.result.current.phase, 'submitted', 'an accepted banner stays once the entry clears');
+    assert.deepStrictEqual(r.result.current.sentLabels, ['Yes']);
+
+    rt.poll = () => ({ id: 's1', pending: question('q2') });
+    await dom.tick();
+    assert.strictEqual(r.result.current.phase, 'idle');
+    assert.deepStrictEqual(r.result.current.sentLabels, [], 'a fresh question clears what was sent for the last one');
+    await r.unmount();
+  }));
+
+  tally(await test('usePendingQuestion: a token 403, a read-only 403, a 409, a 404, a 500 and a network failure each leave their phase and flags', async () => {
+    const rt = routes(() => ({ id: 's1', pending: question('q1') }));
+    const r = await renderHook((id: string) => usePendingQuestion(id), 's1');
+    const submit = () => act(async () => { await r.result.current.submit([{ index: 0, selected: ['x'] }]); });
+
+    rt.answer = () => json({ error: 'bad token' }, 403);
+    await submit();
+    assert.deepStrictEqual([r.result.current.phase, r.result.current.needsToken, r.result.current.readOnly], ['idle', true, false]);
+    assert.deepStrictEqual(r.result.current.sentLabels, [], 'a refused submit records no labels');
+
+    rt.answer = () => json({ error: 'read-only from this network' }, 403);
+    await submit();
+    assert.deepStrictEqual([r.result.current.phase, r.result.current.needsToken, r.result.current.readOnly], ['idle', false, true]);
+
+    rt.answer = () => json({}, 500);
+    await submit();
+    assert.deepStrictEqual([r.result.current.phase, r.result.current.readOnly], ['idle', true], 'a 500 leaves the flags as they were');
+
+    rt.answer = () => { throw new Error('offline'); };
+    await submit();
+    assert.strictEqual(r.result.current.phase, 'idle');
+
+    rt.answer = () => json({ ok: true });
+    await submit();
+    assert.deepStrictEqual([r.result.current.phase, r.result.current.needsToken, r.result.current.readOnly], ['submitted', false, false],
+      'a success clears both flags');
+
+    for (const status of [409, 404]) {
+      rt.poll = () => ({ id: 's1', pending: question(`q-${status}`) });
+      await dom.tick();
+      assert.strictEqual(r.result.current.phase, 'idle');
+      rt.answer = () => json({}, status);
+      await submit();
+      assert.strictEqual(r.result.current.phase, 'gone', `${status} means the question on screen is over`);
+    }
+    rt.poll = () => ({ id: 's1', pending: null });
+    await dom.tick();
+    assert.strictEqual(r.result.current.phase, 'idle', 'a gone panel resets once the store empties');
+    await r.unmount();
+  }));
+
+  tally(await test('usePendingQuestion: nothing pending, or a POST already out, refuses the send without a fetch', async () => {
+    dom.calls.length = 0;
+    const rt = routes(() => ({ id: 's1', pending: null }));
+    const r = await renderHook((id: string) => usePendingQuestion(id), 's1');
+    await act(async () => { await r.result.current.submit([{ index: 0, selected: ['x'] }]); await r.result.current.dismiss(); });
+    assert.strictEqual(posts().length, 0, 'no pending question, no POST');
+
+    rt.poll = () => ({ id: 's1', pending: question('q1') });
+    await dom.tick();
+    let release: (res: Response) => void = () => {};
+    rt.answer = () => new Promise<Response>(res => { release = res; });
+    const before = posts().length;
+    let first: Promise<void> = Promise.resolve();
+    await act(async () => { first = r.result.current.submit([{ index: 0, selected: ['x'] }]); });
+    assert.strictEqual(r.result.current.phase, 'submitting');
+    await act(async () => { void r.result.current.submit([{ index: 0, selected: ['y'] }]); void r.result.current.dismiss(); });
+    assert.strictEqual(posts().length, before + 1, 'a second press while submitting sends nothing');
+    release(json({ ok: true }));
+    await act(async () => { await first; });
+    assert.strictEqual(r.result.current.phase, 'submitted');
+    await r.unmount();
+  }));
+
+  tally(await test('usePendingQuestion: a dismiss posts dismiss and drops the panel; a refused one sets only its own flag; a 409 is gone', async () => {
+    const rt = routes(() => ({ id: 's1', pending: question('q1') }));
+    const r = await renderHook((id: string) => usePendingQuestion(id), 's1');
+    rt.answer = () => json({ error: 'read-only from this network' }, 403);
+    await act(async () => { await r.result.current.dismiss(); });
+    assert.deepStrictEqual(bodyOf(), { questionId: 'q1', dismiss: true });
+    assert.deepStrictEqual([r.result.current.phase, r.result.current.readOnly, r.result.current.needsToken], ['idle', true, false]);
+
+    rt.answer = () => json({ error: 'bad token' }, 403);
+    await act(async () => { await r.result.current.dismiss(); });
+    assert.deepStrictEqual([r.result.current.readOnly, r.result.current.needsToken], [true, true], 'a dismiss refusal leaves the other flag as it was');
+
+    rt.answer = () => json({}, 500);
+    await act(async () => { await r.result.current.dismiss(); });
+    assert.deepStrictEqual([r.result.current.phase, r.result.current.pending?.questionId], ['idle', 'q1'], 'a 500 keeps the panel');
+
+    rt.answer = () => json({}, 409);
+    await act(async () => { await r.result.current.dismiss(); });
+    assert.strictEqual(r.result.current.phase, 'gone');
+
+    rt.poll = () => ({ id: 's1', pending: question('q2') });
+    await dom.tick();
+    rt.answer = () => json({ ok: true });
+    await act(async () => { await r.result.current.dismiss(); });
+    assert.deepStrictEqual([r.result.current.phase, r.result.current.pending], ['idle', null], 'a dismissed panel goes without waiting for the poll');
+    assert.deepStrictEqual([r.result.current.readOnly, r.result.current.needsToken], [true, true], 'a dismiss success touches neither flag');
+    await r.unmount();
+  }));
+
+  tally(await test('usePendingQuestion: a failed or error poll keeps the last snapshot; setToken reaches the next POST', async () => {
+    const rt = routes(() => ({ id: 's1', pending: question('q1') }));
+    const r = await renderHook((id: string) => usePendingQuestion(id), 's1');
+    rt.poll = () => { throw new Error('offline'); };
+    await dom.tick();
+    assert.strictEqual(r.result.current.pending?.questionId, 'q1');
+    rt.poll = () => ({ id: 's1', pending: null, error: true });
+    await dom.tick();
+    assert.strictEqual(r.result.current.pending?.questionId, 'q1', 'an error body is not an empty store');
+    rt.poll = () => new Response('not json', { status: 200 });
+    await dom.tick();
+    assert.strictEqual(r.result.current.pending?.questionId, 'q1');
+
+    await act(async () => { r.result.current.setToken('fresh'); });
+    await act(async () => { await r.result.current.submit([{ index: 0, selected: ['x'] }]); });
+    assert.strictEqual(auth(), 'Bearer fresh');
+    await r.unmount();
+  }));
+
+  tally(await test('usePendingQuestion: a session switch clears the panel and polls the new id; unmount and hidden drop the poll timer', async () => {
+    const rt = routes(() => ({ id: 's1', pending: question('q1') }));
+    const r = await renderHook((id: string) => usePendingQuestion(id), 's1');
+    await act(async () => { await r.result.current.submit([{ index: 0, selected: ['x'] }]); });
+    assert.strictEqual(r.result.current.phase, 'submitted');
+
+    let release: (v: unknown) => void = () => {};
+    rt.poll = () => new Promise(res => { release = res; });
+    await r.rerender('s2');
+    assert.strictEqual(dom.calls.at(-1)!.url, '/api/sessions/s2/question');
+    assert.deepStrictEqual([r.result.current.pending, r.result.current.phase, r.result.current.sentLabels], [null, 'idle', []]);
+    release({ id: 's2', pending: question('q9') });
+    await flush();
+    assert.strictEqual(r.result.current.pending?.questionId, 'q9');
+    assert.strictEqual(dom.intervals(), 1);
+
+    visibility = 'hidden';
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    assert.strictEqual(dom.intervals(), 0, 'a hidden tab drops the timer');
+    visibility = 'visible';
+    const before = dom.calls.length;
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    await flush();
+    assert.strictEqual(dom.calls.length, before + 1, 'coming back polls at once');
+    assert.strictEqual(dom.intervals(), 1);
+
+    await r.unmount();
+    assert.strictEqual(dom.intervals(), 0);
+  }));
+
+  // ── usePendingPlan ──────────────────────────────────────────────────────
+
+  tally(await test('usePendingPlan: polls /plan; a reject posts the feedback and lands sent; blank feedback sends nothing; a dismiss posts verdict dismiss', async () => {
+    const rt = routes(() => ({ id: 's1', pending: plan('p1') }));
+    const r = await renderHook((id: string) => usePendingPlan(id), 's1');
+    assert.strictEqual(dom.calls.at(-1)!.url, '/api/sessions/s1/plan');
+    assert.strictEqual(r.result.current.pending?.plan, '# plan');
+
+    const before = posts().length;
+    await act(async () => { await r.result.current.reject('   '); });
+    assert.strictEqual(posts().length, before, 'blank feedback is refused before the fetch');
+
+    await act(async () => { await r.result.current.reject('split step 2'); });
+    assert.strictEqual(dom.calls.at(-1)!.url, '/api/sessions/s1/plan-answer');
+    assert.deepStrictEqual(bodyOf(), { planId: 'p1', verdict: 'reject', feedback: 'split step 2' });
+    assert.strictEqual(r.result.current.phase, 'sent');
+
+    rt.poll = () => ({ id: 's1', pending: plan('p2') });
+    await dom.tick();
+    assert.strictEqual(r.result.current.phase, 'idle');
+    rt.answer = () => json({ error: 'bad token' }, 403);
+    await act(async () => { await r.result.current.dismiss(); });
+    assert.deepStrictEqual(bodyOf(), { planId: 'p2', verdict: 'dismiss' });
+    assert.strictEqual(r.result.current.needsToken, true);
+    await r.unmount();
+  }));
+
+  // ── usePendingMessage ───────────────────────────────────────────────────
+
+  tally(await test('usePendingMessage: polls /message; a send posts the text and lands sent; blank text sends nothing; a dismiss posts dismiss', async () => {
+    const rt = routes(() => ({ id: 's1', pending: message('m1') }));
+    const r = await renderHook((id: string) => usePendingMessage(id), 's1');
+    assert.strictEqual(dom.calls.at(-1)!.url, '/api/sessions/s1/message');
+    assert.strictEqual(r.result.current.pending?.expiresAt, '2026-12-04T00:05:00Z');
+
+    const before = posts().length;
+    await act(async () => { await r.result.current.send(''); });
+    assert.strictEqual(posts().length, before);
+
+    await act(async () => { await r.result.current.send('carry on'); });
+    assert.strictEqual(dom.calls.at(-1)!.url, '/api/sessions/s1/message-answer');
+    assert.deepStrictEqual(bodyOf(), { messageId: 'm1', text: 'carry on' });
+    assert.strictEqual(r.result.current.phase, 'sent');
+
+    rt.poll = () => ({ id: 's1', pending: message('m2') });
+    await dom.tick();
+    rt.answer = () => json({ ok: true });
+    await act(async () => { await r.result.current.dismiss(); });
+    assert.deepStrictEqual(bodyOf(), { messageId: 'm2', dismiss: true });
+    assert.deepStrictEqual([r.result.current.phase, r.result.current.pending], ['idle', null]);
+    await r.unmount();
+  }));
+
+  await dom.restore();
+  console.log(`\n  ${p} passed, ${f} failed`);
+  return f;
+}
