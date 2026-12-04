@@ -10,7 +10,7 @@ import { fmtWalkHour, headroomOf, wallClock, wallDayKey } from './walkChart';
  * no second derivation and no second fetch. The chart answers "when", the rows
  * answer "out of what" — how many hours each day contributes, how many of them
  * the profile expects to be worked, and whether that day's weights were
- * measured or the weekly mean standing in.
+ * measured or the weekly mean standing in (or, on the flat walk of an uncorrected rate, an assumed 1 — `fallbackWeight`).
  *
  * **Slices, not hours.** The walk's first entry covers only the rest of the
  * current clock hour and its last only the part of an hour before the reset, so
@@ -170,11 +170,21 @@ export function walkRows(
  * believe the row, and "measured, then the mean" is the honest answer for every
  * mix — the split within a day is the heatmap's business, not this table's.
  */
-export function weightSource(row: { learned: number; slices: number }, globalMean: number): string {
+export function weightSource(row: { learned: number; slices: number }, globalMean: number, fallback = globalMean): string {
+  const atMean = fallback === globalMean;
   if (row.slices === 0) return '—';
   if (row.learned === row.slices) return 'measured weights';
-  if (row.learned === 0) return `weekly mean ${globalMean.toFixed(2)}`;
-  return 'measured, then the mean';
+  if (row.learned === 0) return atMean ? `weekly mean ${globalMean.toFixed(2)}` : `assumed ${fallback.toFixed(2)}`;
+  return atMean ? 'measured, then the mean' : 'measured, then assumed';
+}
+
+/**
+ * The weight the walk gave its unlearned steps. That is `globalMean` on a shaped walk, but the server walks flat at 1 when the weekly rate was not
+ * corrected to an active rate (#749), so the table must not call those hours "the mean". A walk with no unlearned step answers `globalMean`.
+ */
+export function fallbackWeight(walk: readonly { weight: number; learned: boolean }[], globalMean: number): number {
+  const step = walk.find((s) => !s.learned);
+  return step ? step.weight : globalMean;
 }
 
 /**

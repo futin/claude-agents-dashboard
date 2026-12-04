@@ -1,6 +1,6 @@
 import assert from 'node:assert';
 
-import { headBarPct, hrs, walkRowNote, walkRows, walkTotalsNote, weightSource } from '../../client/src/lib/walkRows.js';
+import { fallbackWeight, headBarPct, hrs, walkRowNote, walkRows, walkTotalsNote, weightSource } from '../../client/src/lib/walkRows.js';
 import type { ForecastStep } from '../../shared/types.js';
 
 function test(name: string, fn: () => void): boolean {
@@ -147,6 +147,20 @@ export function run(): number {
     assert.strictEqual(weightSource({ learned: 0, slices: 24 }, 0.31), 'weekly mean 0.31');
     assert.strictEqual(weightSource({ learned: 5, slices: 24 }, 0.31), 'measured, then the mean');
     assert.strictEqual(weightSource({ learned: 0, slices: 0 }, 0.31), '—');
+  })) p++; else f++;
+
+  if (test('weightSource says "assumed", not "the mean", when the fallback weight is not the mean (#749)', () => {
+    assert.strictEqual(weightSource({ learned: 0, slices: 24 }, 0.5, 1), 'assumed 1.00');
+    assert.strictEqual(weightSource({ learned: 5, slices: 24 }, 0.5, 1), 'measured, then assumed');
+    assert.strictEqual(weightSource({ learned: 24, slices: 24 }, 0.5, 1), 'measured weights');
+    assert.strictEqual(weightSource({ learned: 0, slices: 24 }, 0.5, 0.5), 'weekly mean 0.50', 'a fallback equal to the mean is the mean');
+  })) p++; else f++;
+
+  if (test('fallbackWeight reads the weight the walk gave its unlearned steps', () => {
+    assert.strictEqual(fallbackWeight([{ weight: 0.5, learned: true }, { weight: 1, learned: false }], 0.5), 1, 'the flat walk of an uncorrected rate');
+    assert.strictEqual(fallbackWeight([{ weight: 0.8, learned: true }, { weight: 0.5, learned: false }], 0.5), 0.5, 'a shaped walk falls back to the mean');
+    assert.strictEqual(fallbackWeight([{ weight: 0.8, learned: true }], 0.5), 0.5, 'no unlearned step: the mean');
+    assert.strictEqual(fallbackWeight([], 0.31), 0.31);
   })) p++; else f++;
 
   if (test('headBarPct drains from full to empty and never escapes 0…100', () => {
