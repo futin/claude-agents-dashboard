@@ -202,7 +202,7 @@ persisted: a re-proposed plan always arrives expanded.
 
 ## Install
 
-`pnpm hooks:install` covers this hook and the other five
+`pnpm hooks:install` covers this hook and the other six
 ([hooks-setup](../workflows/hooks-setup.md)); by hand it is:
 
 ```bash

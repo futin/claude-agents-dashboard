@@ -21,7 +21,8 @@ import { failMissingTools, missingTools } from '../hook-tools.js';
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SCRIPTS = path.join(REPO, 'scripts');
 const COMMON = path.join(SCRIPTS, 'hook-common.sh');
-const HOOKS = ['ask-remote-hook.sh', 'plan-remote-hook.sh', 'permission-notify-hook.sh', 'stop-notify-hook.sh', 'remote-decision-hook.sh'];
+const HOOKS = ['ask-remote-hook.sh', 'plan-remote-hook.sh', 'permission-notify-hook.sh', 'stop-notify-hook.sh', 'remote-decision-hook.sh',
+  'stop-failure-hook.sh'];
 
 /** One payload per hook that, with a reachable dashboard, makes it send a request — the visible sign it got past the preamble. */
 const PAYLOADS: Record<string, Record<string, unknown>> = {
@@ -29,7 +30,8 @@ const PAYLOADS: Record<string, Record<string, unknown>> = {
   'plan-remote-hook.sh': { session_id: 's1', permission_mode: 'auto', tool_name: 'ExitPlanMode', tool_input: { plan: 'p' } },
   'permission-notify-hook.sh': { session_id: 's1', permission_mode: 'auto', hook_event_name: 'PermissionRequest', tool_name: 'Bash' },
   'stop-notify-hook.sh': { session_id: 's1', permission_mode: 'auto', stop_hook_active: false },
-  'remote-decision-hook.sh': { session_id: 's1', permission_mode: 'auto', hook_event_name: 'UserPromptSubmit' }
+  'remote-decision-hook.sh': { session_id: 's1', permission_mode: 'auto', hook_event_name: 'UserPromptSubmit' },
+  'stop-failure-hook.sh': { session_id: 's1', hook_event_name: 'StopFailure', error: 'rate_limit' }
 };
 
 async function ok(name: string, fn: () => void | Promise<void>): Promise<boolean> {

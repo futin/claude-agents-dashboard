@@ -106,7 +106,7 @@ with exactly the granularity the user picks events at:
 | `question` | `POST /api/questions/wait` | `serveQuestionWait`, after the wait registers |
 | `plan` | `POST /api/plans/wait` | `servePlanWait`, after the wait registers |
 | `permission` | `POST /api/permissions/notify` | `servePermissionNotify` |
-| `stop` | `POST /api/notify/event` **or** `POST /api/messages/wait` | `scripts/stop-notify-hook.sh` — the plain fallback route at the desk / feature off, the [reply-window](remote-message.md) hold route away with remote answers on (headless sessions take the hold route at the desk too, unless an orchestrator run owns them or it is a one-shot launch) |
+| `stop` | `POST /api/notify/event` **or** `POST /api/messages/wait` | `scripts/stop-notify-hook.sh` — the plain fallback route at the desk / feature off, the [reply-window](remote-message.md) hold route away with remote answers on (headless sessions take the hold route at the desk too, unless an orchestrator run owns them or it is a one-shot launch); `scripts/stop-failure-hook.sh` — a turn an API error ended, `POST /api/notify/event` with `failure` (below) |
 
 `POST /api/notify/event` accepts exactly these four (`HookNotifyEvent` in `shared/types.ts`); the server-side events — `routine-failed`, `tick-capped`,
 `usage-limit`, `usage-reset` — are refused there with 400 `bad event`. All four session routes sit behind the write gate (`refuseWrite`), so a hook off loopback that cannot read the token file reaches
@@ -253,10 +253,19 @@ has no field that could carry it, and a test asserts the visible payload stays c
 | `plan` | `Plan waiting for review` |
 | `permission` | `Permission dialog open` |
 | `stop` | `Task finished`, or `Finished — reply window open` on the [reply-window](remote-message.md) hold route |
+| `stop` (failed turn) | `Turn failed — <kind>`, `<kind>` from the fixed `failurePhrase` table in `server/lib/notify.ts` (`rate limit`, `API overloaded`, `API server error`, `auth failed`, …; anything else `API error`), tagged `warning` |
 
-`ctx.phrase` is the one per-send override this table's default `PHRASE[event]` lookup allows — `maybeSend` uses it when given, so the same `stop` event
-reads differently depending on which route produced it, without becoming another event type. A failed turn pushes `Task finished` like a good one: no hook
-event tells the two apart today.
+`ctx.phrase` and `ctx.tags` are the per-send overrides of this table's default `PHRASE[event]` and `TAGS[event]` lookups — `maybeSend` uses them when given,
+so the same `stop` event reads differently depending on which route produced it, without becoming another event type.
+
+A failed turn is told apart from a finished one. When an API error (rate limit, overload, auth or billing, a 5xx) ends a turn, the CLI fires `StopFailure`
+**instead of** `Stop` (measured on CLI 2.1.333, 2026-12-03), so `stop-notify-hook.sh` never runs. The dashboard's own `StopFailure` hook,
+`scripts/stop-failure-hook.sh`, posts `{sessionId, event: 'stop', failure: <error enum>}` to `POST /api/notify/event`, and the route sends `stop` with
+`failurePhrase(failure)` and the `warning` tag — the same `stop` checkbox and gate, no event of its own. Two differences from a finished turn: the
+`StopFailure` payload has no permission mode, so the route reads the one the transcript last recorded (`lastSessionPermissionMode`) for `requireAutoMode`,
+failing closed when there is none; and the push is sent even mid phone-conversation, because a failed turn leaves no reply in the chat. The enum is only a
+lookup key — the route never echoes it — and the hook never reads `last_assistant_message` or `error_details`, which carry the CLI's error text and the API
+host. `StopFailure` is fire-and-forget (the CLI ignores the hook's output), so a failed turn never opens the reply-window hold.
 
 `resolveSessionLabel` reads both parts off one row built the way `GET /api/sessions/:id/row` builds it — `findTranscript` for the id, then `sessionFromRef`
 with no liveness probe, no wait sets and none of the list's skips — resolved *after* the predicate passes so the read is never paid for a push that will not

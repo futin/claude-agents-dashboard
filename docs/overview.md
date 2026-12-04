@@ -458,7 +458,8 @@ test/             node-assert tests over backend + client domain logic, one leve
 .github/workflows/  ci.yml (the PR gate) and release.yml (tags and publishes each release) — workflows/ci.md
 scripts/          install-hooks.sh (`pnpm hooks:install`), ask-remote-hook.sh,
                   plan-remote-hook.sh, permission-notify-hook.sh,
-                  remote-decision-hook.sh, stop-notify-hook.sh (all five source
+                  remote-decision-hook.sh, stop-notify-hook.sh, stop-failure-hook.sh
+                  (StopFailure → the "Turn failed" push; all six source
                   hook-common.sh beside their real path: DASH, TOKEN_FILE, dash_curl,
                   autopilot_running; never linked itself),
                   kill-guard-hook.sh (refuses broad pkill/killall/pgrep-fed kill — see
@@ -553,7 +554,7 @@ that area:
 - [configuration](workflows/configuration.md) — the `.env` / hook-side variable reference
 - [ci](workflows/ci.md) — the PR gate: `ci / checks`, `ci / pr-title`, `ci / skills` from release-kit's reusable workflow, and the `main-pr-only` ruleset
 - [docker](workflows/docker.md) — running in containers, dev + prod
-- [hooks-setup](workflows/hooks-setup.md) — `pnpm hooks:install`: all six hooks (eight `settings.json` entries — permission-notify and remote-decision register twice), one command
+- [hooks-setup](workflows/hooks-setup.md) — `pnpm hooks:install`: all seven hooks (nine `settings.json` entries — permission-notify and remote-decision register twice), one command
 - [remote-answer-setup](workflows/remote-answer-setup.md) — per-machine hook install
 - [push-notify-setup](workflows/push-notify-setup.md) — ntfy topic, phone subscription, Stop hook
 - [dictation-setup](workflows/dictation-setup.md) — installing whisper.cpp and a model, and the HTTPS tunnel phone use needs

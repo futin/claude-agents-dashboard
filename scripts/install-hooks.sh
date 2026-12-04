@@ -1,8 +1,8 @@
 #!/bin/bash
-# install-hooks.sh — wire this repo's six Claude Code hooks into the user's
+# install-hooks.sh — wire this repo's seven Claude Code hooks into the user's
 # own ~/.claude, so a teammate gets remote answers, remote plans, remote
-# replies, permission notices, the away-mode injection and the broad-kill guard
-# with one command instead of six symlinks and eight settings entries copied out
+# replies, permission notices, failed-turn pushes, the away-mode injection and the broad-kill guard
+# with one command instead of seven symlinks and nine settings entries copied out
 # of five docs.
 #
 # Registration is USER-GLOBAL on purpose, and that is the whole reason this is
@@ -63,6 +63,7 @@ ask-remote-hook.sh|ask-remote.sh
 plan-remote-hook.sh|plan-remote.sh
 permission-notify-hook.sh|permission-notify.sh
 stop-notify-hook.sh|stop-notify.sh
+stop-failure-hook.sh|stop-failure.sh
 remote-decision-hook.sh|remote-decision.sh
 kill-guard-hook.sh|kill-guard.sh
 "
@@ -80,6 +81,10 @@ kill-guard-hook.sh|kill-guard.sh
 # session, and SessionStart re-prints it after compaction, resume or /clear, when
 # the earlier copy may have left the context.
 #
+# stop-failure's 10s is enough: StopFailure is fire-and-forget (the CLI ignores
+# its output), and the hook makes one capped curl call nobody waits on. A CLI
+# older than 2.1.308 has no such event and ignores the key.
+#
 # kill-guard is the odd one out: every other hook here exists to get a question
 # to the user's phone, while that one exists to keep this repo's own dev server
 # alive when a session in some OTHER repo reaches for `pkill`. It is installed
@@ -92,6 +97,7 @@ PermissionRequest|ExitPlanMode|plan-remote.sh|630
 PermissionRequest||permission-notify.sh|5
 Notification||permission-notify.sh|5
 Stop||stop-notify.sh|630
+StopFailure||stop-failure.sh|10
 UserPromptSubmit||remote-decision.sh|5
 SessionStart|compact|resume|clear|remote-decision.sh|5
 "

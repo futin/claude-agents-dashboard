@@ -38,6 +38,7 @@ const POSTING_HOOKS: { script: string; payload: Record<string, unknown>; postPat
   { script: 'stop-notify-hook.sh', payload: { session_id: 's1', stop_hook_active: false, permission_mode: 'auto' }, postPath: '/api/messages/wait' },
   { script: 'permission-notify-hook.sh', payload: { session_id: 's1', hook_event_name: 'PermissionRequest', tool_name: 'Bash', permission_mode: 'auto' },
     postPath: '/api/permissions/notify' },
+  { script: 'stop-failure-hook.sh', payload: { session_id: 's1', hook_event_name: 'StopFailure', error: 'rate_limit' }, postPath: '/api/notify/event' },
 ];
 
 /** The first line of each banner remote-decision-hook.sh can print. */

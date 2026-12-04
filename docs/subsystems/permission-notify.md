@@ -95,7 +95,7 @@ reads `idle`, not a permanent blue dot. Below `remoteQuestion`, `remotePlan` and
 
 ## Install (manual, user-consented)
 
-`pnpm hooks:install` does both registrations below, plus the other five hooks
+`pnpm hooks:install` does both registrations below, plus the other six hooks
 ([hooks-setup](../workflows/hooks-setup.md)). It is still user-consented: a command you run,
 not something a clone wires for you. By hand:
 

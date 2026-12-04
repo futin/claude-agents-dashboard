@@ -8,7 +8,7 @@
  *
  *   - a file that is not exactly one JSON object is refused up front, byte-identical afterwards, no backup, no links — in every mode;
  *   - a valid object jq cannot merge our rows into is refused per row (install and `--uninstall`), never written, links untouched;
- *   - a valid file installs, and with our eight entries taken back out it is the user's file again, key order included — install, re-install and
+ *   - a valid file installs, and with our nine entries taken back out it is the user's file again, key order included — install, re-install and
  *     `--uninstall` alike, foreign hooks sharing a matcher group with ours kept in that group;
  *   - `--dry-run` writes nothing, `--force` is what replaces a real file on a link path, and the default `~/.claude` keeps the literal `$HOME` commands.
  */
@@ -25,7 +25,7 @@ import { failMissingTools, missingTools } from '../hook-tools.js';
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 /** The six installed link names — `LINKS` in the script. */
-const LINK_NAMES = ['ask-remote.sh', 'plan-remote.sh', 'permission-notify.sh', 'stop-notify.sh', 'remote-decision.sh', 'kill-guard.sh'];
+const LINK_NAMES = ['ask-remote.sh', 'plan-remote.sh', 'permission-notify.sh', 'stop-notify.sh', 'remote-decision.sh', 'kill-guard.sh', 'stop-failure.sh'];
 
 interface Scratch {
   repo: string;
@@ -87,6 +87,7 @@ const ENTRY_ROWS: [string, string, string][] = [
   ['PermissionRequest', '', 'permission-notify.sh'],
   ['Notification', '', 'permission-notify.sh'],
   ['Stop', '', 'stop-notify.sh'],
+  ['StopFailure', '', 'stop-failure.sh'],
   ['UserPromptSubmit', '', 'remote-decision.sh'],
   ['SessionStart', 'compact|resume|clear', 'remote-decision.sh'],
 ];
@@ -213,7 +214,7 @@ export function run(): number {
     assertRefused(s, body, ['--uninstall']);
   }))) p++; else f++;
 
-  if (test('a valid file keeps every user key and gains all eight entries, with a backup', fresh(s => {
+  if (test('a valid file keeps every user key and gains all nine entries, with a backup', fresh(s => {
     fs.writeFileSync(s.settings, JSON.stringify({ model: 'opus', permissions: { allow: ['Bash(ls)'] }, hooks: { Stop: [{ hooks: [{ type: 'command', command: 'mine' }] }] } }));
     const r = install(s);
     assert.strictEqual(r.status, 0, r.out);
@@ -222,7 +223,7 @@ export function run(): number {
     assert.deepStrictEqual(after.permissions, { allow: ['Bash(ls)'] });
     const cmds = commands(after);
     assert.ok(cmds.includes('mine'), 'a hook the user registered is kept');
-    assert.strictEqual(cmds.length, 9, `eight entries plus the user's own, got:\n${cmds.join('\n')}`);
+    assert.strictEqual(cmds.length, 10, `nine entries plus the user's own, got:\n${cmds.join('\n')}`);
     assert.strictEqual(backups(s).length, 1);
     assert.strictEqual(links(s).length, LINK_NAMES.length);
     const again = install(s);
@@ -235,11 +236,11 @@ export function run(): number {
       setup();
       const r = install(s);
       assert.strictEqual(r.status, 0, r.out);
-      assert.strictEqual(commands(JSON.parse(fs.readFileSync(s.settings, 'utf8'))).length, 8);
+      assert.strictEqual(commands(JSON.parse(fs.readFileSync(s.settings, 'utf8'))).length, 9);
     }
   }))) p++; else f++;
 
-  if (test('install into a user’s file adds each of the eight entries once, and taking them back out leaves their file, key order included', fresh(s => {
+  if (test('install into a user’s file adds each of the nine entries once, and taking them back out leaves their file, key order included', fresh(s => {
     write(s, FOREIGN);
     const r = install(s);
     assert.strictEqual(r.status, 0, r.out);
@@ -249,6 +250,16 @@ export function run(): number {
     const group = (ev: string, m?: string) => after.hooks![ev].find(g => g.matcher === m)!.hooks.map(h => h.command);
     assert.deepStrictEqual(group('PreToolUse', 'Bash'), ['my-bash-guard', ourCmd(s, 'kill-guard.sh')], 'kill-guard joins the user’s Bash group, after theirs');
     assert.deepStrictEqual(group('Stop'), ['my-stop', ourCmd(s, 'stop-notify.sh')], 'stop-notify joins the user’s matcher-less Stop group');
+  }))) p++; else f++;
+
+  if (test('StopFailure → stop-failure.sh with timeout 10 after install, and gone after --uninstall (#735)', fresh(s => {
+    write(s, FOREIGN);
+    assert.strictEqual(install(s).status, 0);
+    const entry = read(s).hooks!.StopFailure?.flatMap(g => g.hooks).find(h => h.command === ourCmd(s, 'stop-failure.sh'));
+    assert.ok(entry, 'a StopFailure entry for stop-failure.sh');
+    assert.strictEqual(entry.timeout, 10);
+    assert.strictEqual(install(s, '--uninstall').status, 0);
+    assert.strictEqual(read(s).hooks?.StopFailure, undefined, 'the whole StopFailure event goes when ours was its only entry');
   }))) p++; else f++;
 
   if (test('a re-install leaves the file byte-identical — no duplicate, no second backup, a hand-tuned timeout kept', fresh(s => {
@@ -374,7 +385,7 @@ export function run(): number {
     const r = installAtHome(s, home);
     assert.strictEqual(r.status, 0, r.out);
     const cmds = commands(JSON.parse(fs.readFileSync(path.join(home, '.claude', 'settings.json'), 'utf8')));
-    assert.strictEqual(cmds.length, 8);
+    assert.strictEqual(cmds.length, 9);
     assert.deepStrictEqual([...new Set(cmds)].sort(), LINK_NAMES.map(n => `bash "$HOME/.claude/hooks/${n}"`).sort());
     const again = installAtHome(s, home);
     assert.strictEqual(again.status, 0, again.out);

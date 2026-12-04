@@ -23,7 +23,7 @@ import assert from 'node:assert';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { testAsync, until, withServer } from '../api-harness.js';
+import { testAsync, until, userRecord, withServer } from '../api-harness.js';
 import { messageSessionIds } from '../../server/lib/messages.js';
 import { pendingSessionIds } from '../../server/lib/pending.js';
 import { permissionWaits, resetPermissions } from '../../server/lib/permissions.js';
@@ -407,6 +407,120 @@ export async function run(): Promise<number> {
         const reply = await h.req('/api/notify/event', { method: 'POST', body: JSON.stringify({ sessionId: GHOST, event: 'stop' }) });
         assert.equal(reply.status, 200);
         assert.equal(sent.length, 1);
+      } finally {
+        resetNotify();
+        resetSettings();
+      }
+    });
+  }));
+
+  /* ------------------------------------------ a failed turn's push (#735) */
+
+  /** Notify on, `stop` on, every other layer off but the ones a case passes in. */
+  const stopPolicy = (over: Record<string, boolean> = {}) =>
+    setSettings({ notify: { enabled: true, events: { stop: true }, requireRemoteAnswer: false, requireAfk: false, requireAutoMode: false, ...over } });
+
+  check(await testAsync('POST /api/notify/event with failure: one Turn failed push tagged warning; without it, Task finished with white_check_mark', async () => {
+    await withServer(`${ENV}NTFY_TOPIC=tfail\n`, async h => {
+      const sent: NotifyPayload[] = [];
+      setSender(payload => { sent.push(payload); });
+      setLabelResolver(() => ({ repo: 'proj', name: null }));
+      setIdleSource(() => null);
+      try {
+        stopPolicy();
+        const failed = await h.req('/api/notify/event', { method: 'POST', body: JSON.stringify({ sessionId: ID, event: 'stop', failure: 'rate_limit' }) });
+        assert.equal(failed.status, 200);
+        assert.equal(sent.length, 1);
+        assert.equal(sent[0].body, 'Turn failed — rate limit');
+        assert.equal(sent[0].tags, 'warning');
+
+        // The mirror: no failure key is the ordinary stop push, untouched.
+        await h.req('/api/notify/event', { method: 'POST', body: JSON.stringify({ sessionId: ID, event: 'stop' }) });
+        assert.equal(sent.length, 2);
+        assert.equal(sent[1].body, 'Task finished');
+        assert.equal(sent[1].tags, 'white_check_mark');
+      } finally {
+        resetNotify();
+        resetSettings();
+      }
+    });
+  }));
+
+  check(await testAsync('POST /api/notify/event: a non-string, non-stop or 65-character failure is 400 bad failure and pushes nothing', async () => {
+    await withServer(`${ENV}NTFY_TOPIC=tfail\n`, async h => {
+      const sent: NotifyPayload[] = [];
+      setSender(payload => { sent.push(payload); });
+      setLabelResolver(() => ({ repo: 'proj', name: null }));
+      setIdleSource(() => null);
+      try {
+        stopPolicy();
+        setSettings({ notify: { events: { question: true } } });
+        const bodies = [
+          { sessionId: ID, event: 'stop', failure: 42 },
+          { sessionId: ID, event: 'question', failure: 'rate_limit' },
+          { sessionId: ID, event: 'stop', failure: 'a'.repeat(65) }
+        ];
+        for (const body of bodies) {
+          const reply = await h.req('/api/notify/event', { method: 'POST', body: JSON.stringify(body) });
+          assert.equal(reply.status, 400, `${JSON.stringify(body)} must be refused`);
+          assert.equal(reply.json?.error, 'bad failure');
+        }
+        assert.equal(sent.length, 0, 'a refused failure must never push');
+        // The mirror of the length cap: 64 characters is taken.
+        const ok = await h.req('/api/notify/event', { method: 'POST', body: JSON.stringify({ sessionId: ID, event: 'stop', failure: 'a'.repeat(64) }) });
+        assert.equal(ok.status, 200);
+        assert.equal(sent.length, 1);
+        assert.equal(sent[0].body, 'Turn failed — API error');
+      } finally {
+        resetNotify();
+        resetSettings();
+      }
+    });
+  }));
+
+  check(await testAsync('POST /api/notify/event with failure and no permissionMode: requireAutoMode reads the mode from the transcript', async () => {
+    await withServer(`${ENV}NTFY_TOPIC=tfail\n`, async h => {
+      const sent: NotifyPayload[] = [];
+      setSender(payload => { sent.push(payload); });
+      setLabelResolver(() => ({ repo: 'proj', name: null }));
+      setIdleSource(() => null);
+      const AUTO = '33333333-3333-4333-8333-333333333333';
+      const MANUAL = '44444444-4444-4444-8444-444444444444';
+      try {
+        stopPolicy({ requireAutoMode: true });
+        h.plant(AUTO, [{ ...(userRecord(`${AUTO}-u1`, 'go', h.home) as object), permissionMode: 'auto' }]);
+        h.plant(MANUAL, [{ ...(userRecord(`${MANUAL}-u1`, 'go', h.home) as object), permissionMode: 'default' }]);
+        const post = (sessionId: string) =>
+          h.req('/api/notify/event', { method: 'POST', body: JSON.stringify({ sessionId, event: 'stop', failure: 'rate_limit' }) });
+
+        assert.equal((await post(AUTO)).status, 200);
+        assert.equal(sent.length, 1, 'an auto-mode transcript opens the gate');
+        assert.equal(sent[0].body, 'Turn failed — rate limit');
+
+        assert.equal((await post(MANUAL)).status, 200);
+        assert.equal(sent.length, 1, 'a default-mode transcript keeps it shut');
+        assert.equal((await post(GHOST)).status, 200);
+        assert.equal(sent.length, 1, 'no transcript at all fails closed');
+      } finally {
+        resetNotify();
+        resetSettings();
+      }
+    });
+  }));
+
+  check(await testAsync('POST /api/notify/event with failure from a token-refresh session: 200 and no push', async () => {
+    await withServer(`${ENV}NTFY_TOPIC=tfail\n`, async h => {
+      const sent: NotifyPayload[] = [];
+      setSender(payload => { sent.push(payload); });
+      setLabelResolver(() => ({ repo: 'proj', name: null }));
+      setIdleSource(() => null);
+      try {
+        stopPolicy();
+        const REFRESH = '22222222-2222-4222-8222-222222222222';
+        plantRefresh(h.home, REFRESH);
+        const reply = await h.req('/api/notify/event', { method: 'POST', body: JSON.stringify({ sessionId: REFRESH, event: 'stop', failure: 'rate_limit' }) });
+        assert.equal(reply.status, 200);
+        assert.equal(sent.length, 0);
       } finally {
         resetNotify();
         resetSettings();

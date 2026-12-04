@@ -53,8 +53,8 @@ read it (plus the relevant `docs/subsystems/*.md`) *before* changing an area. `d
   `plugin/skills/git-sync/**` (`docs/workflows/ci.md`). A docs-only PR runs only the suites that read the changed docs (`scripts/ci-scope.ts`,
   `docs/workflows/ci.md` §Scoped checks). **CI is the full-suite gate — never re-run the whole `pnpm test` locally just before a push.** Push
   and let CI run it; locally run only the suites the change (or a merge of `main`) touched. Why: `~/.claude/session-analytics-log.md`, 2026-10-15.
-- `pnpm hooks:install` — symlinks the six hook scripts into `~/.claude/hooks`, merges the
-  eight `settings.json` entries. Idempotent; `-- --dry-run` / `-- --uninstall` / `-- --force`.
+- `pnpm hooks:install` — symlinks the seven hook scripts into `~/.claude/hooks`, merges the
+  nine `settings.json` entries. Idempotent; `-- --dry-run` / `-- --uninstall` / `-- --force`.
   Registration is user-global **on purpose** — project-scoped hooks would answer only
   sessions started in this repo, and `kill-guard.sh` would guard only the repo that isn't
   running the `pkill` (`docs/workflows/hooks-setup.md`).
