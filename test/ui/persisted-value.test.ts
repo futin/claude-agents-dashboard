@@ -3,7 +3,6 @@ import assert from 'node:assert';
 import { createPersistedSync, listenPersisted, readPersisted, writePersisted } from '../../client/src/lib/persistedValue.js';
 import { historyDays } from '../../client/src/lib/usageHistory.js';
 import { gitInboxFilter } from '../../client/src/lib/gitLevels.js';
-import { codegraphInboxFilter } from '../../client/src/lib/codegraphLevels.js';
 
 function test(name: string, fn: () => void): boolean {
   try { fn(); console.log('  ✓ ' + name); return true; }
@@ -214,11 +213,6 @@ export function run(): number {
     assert.strictEqual(gitInboxFilter('needs'), 'needs');
     assert.strictEqual(gitInboxFilter('dead'), 'dead');
     assert.strictEqual(gitInboxFilter('all'), 'all');
-    assert.strictEqual(codegraphInboxFilter(45), 'all');
-    assert.strictEqual(codegraphInboxFilter('bogus'), 'all');
-    assert.strictEqual(codegraphInboxFilter('dead'), 'all', 'dead is Git’s level, not CodeGraph’s');
-    assert.strictEqual(codegraphInboxFilter('none'), 'none');
-    assert.strictEqual(codegraphInboxFilter('look'), 'look');
   });
 
   console.log(`\n  ${p} passed, ${f} failed`);

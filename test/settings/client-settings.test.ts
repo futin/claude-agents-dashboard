@@ -121,14 +121,21 @@ export function run(): number {
     assert.strictEqual(clampSettings({ settingsTab: 7 }).settingsTab, 'local');
   })) p++; else f++;
 
-  // The Management section's sub-view (Git | Projects | CodeGraph), picked like the other two.
-  if (test('the Management sub-tab defaults to git, accepts projects and git, and maps a stored pinned to projects', () => {
+  // The Management section's sub-view (Git | Projects), picked like the other two.
+  if (test('the Management sub-tab defaults to git, accepts projects and git, maps a stored pinned to projects and a stored codegraph to git', () => {
     assert.strictEqual(DEFAULT_SETTINGS.managementTab, 'git');
     assert.strictEqual(clampSettings({}).managementTab, 'git');
     assert.strictEqual(clampSettings({ managementTab: 'nonsense' }).managementTab, 'git');
     assert.strictEqual(clampSettings({ managementTab: 'projects' }).managementTab, 'projects');
     assert.strictEqual(clampSettings({ managementTab: 'pinned' }).managementTab, 'projects', 'a stored \'pinned\' is the renamed sub-view');
     assert.strictEqual(clampSettings({ managementTab: 'git' }).managementTab, 'git');
+    assert.strictEqual(clampSettings({ managementTab: 'codegraph' }).managementTab, 'git', 'the removed CodeGraph sub-view falls back to Git');
+  })) p++; else f++;
+
+  // CodeGraph's two per-device keys outlive the view on devices that used it; Reset must still clear them.
+  if (test('Reset still sweeps the retired CodeGraph keys', () => {
+    assert.ok(OWNED_KEYS.includes('management.codegraphLayout'));
+    assert.ok(OWNED_KEYS.includes('management.codegraphInboxFilter'));
   })) p++; else f++;
 
   // Routines was a Management sub-view before it became its own section: a device that stored it lands on the default, Git.

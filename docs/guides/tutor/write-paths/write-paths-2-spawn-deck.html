@@ -827,7 +827,7 @@ export function clampPermission(requested: unknown, ceiling: unknown): Permissio
     <h2>The scanner is the witness</h2>
     <p>The store never looks at the filesystem. The sessions handler, which has just scanned it,
     hands over the ids it saw:</p>
-<pre>// api.ts:157-170 (compacted here)
+<pre>// api.ts:156-169 (compacted here)
   // Adopt before listing: a launch id that just showed up in `sessions` must
   // not also be reported as still `launching` in the same poll. Attached on
   …
@@ -973,7 +973,7 @@ export function stopSession(id: string, now: number = Date.now()): StopResult {
       the ordering as a rule with its reason attached: "Adopt before listing: a launch id that just
       showed up in <code>sessions</code> must not also be reported as still <code>launching</code> in
       the same poll."</p>
-<pre>// api.ts:169-170
+<pre>// api.ts:168-169
   adoptLaunched(adopt);
   data.launching = listLaunching();</pre>
       <p>The same call is attached to the error snapshot too, because "a failed scan is exactly when

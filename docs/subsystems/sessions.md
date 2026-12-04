@@ -617,7 +617,7 @@ second tab and the hub's sessions tile polling inside the same second share one 
 default `LISTING_MAX_AGE_MS` (3 s, the default poll interval). Its readers: the `api.ts` id lookups through
 `resolveTranscript` (session detail, spend, chat, `sessionExists`, PR, the routine-run resolve, the row endpoint), and every pin and project list —
 `readyPinListOptions` (`management.ts`) carries the listing, so a pin toggle's membership check, `pins.json` snapshot and reply share one walk, and
-`git-stats.ts`, `git-fetch.ts`, `codegraph-store.ts` and `routine-store.ts` build their `listPinRows` options through it too — one option set, Claude
+`git-stats.ts`, `git-fetch.ts` and `routine-store.ts` build their `listPinRows` options through it too — one option set, Claude
 roots included, so a pin reads the same `listed` in all of them (#580). One pin toggle went from 43–55 ms warm to 7.5–14 ms
 (2026-11-15, WSL2, 656 transcripts). `listTranscripts(root)` with no tier state stays the fresh walk (every file stat-ed, readdirs gated by `dir-cache.ts`); `test/guards/transcript-walks.test.ts` pins the few files that may walk the whole tree — a
 `listTranscripts(` or `listUsageTranscripts(` call, or a `findTranscript(` given no refs. `analytics.ts` reads the held listing and stats again only the

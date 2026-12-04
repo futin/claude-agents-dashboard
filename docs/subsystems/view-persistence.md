@@ -51,7 +51,7 @@ override it (see `dashboard.section` below).
   flash of the previously-open one. Whichever of the two wins is passed through `isSection`
   first, so a value naming a section this build no longer has (the removed Guides tab) lands
   on `sessions` rather than falling through `App.tsx`'s chain to Settings. The id
-  `management` is the Management tab (Git | Projects | CodeGraph); before the Claude Configs rename it named what is now
+  `management` is the Management tab (Git | Projects); before the Claude Configs rename it named what is now
   Claude Configs, and a stored one is not migrated — it opens the new tab. A stored `schedules`, the section's id before Schedules became Routines, is
   read as `routines` (`startSection` in `lib/deepLink.ts`, which `App.tsx` calls), so that device keeps its place.
   A `?session=` deep link outranks both and forces
@@ -77,12 +77,10 @@ override it (see `dashboard.section` below).
   `management.projectsLayout` (which of Management › Projects' three shapes, Tiles | Columns | Lists, the switcher was left on, a bare `ProjectsLayout` string
   guarded by `isProjectsLayout` on read, default `tiles`; per device, an `OWNED_KEYS` entry so Reset sweeps it, no Settings picker; unlike Git's, it is never
   coerced on a narrow window — see [settings](settings.md));
-  `management.codegraphLayout` (which of Management › CodeGraph's Inbox | Matrix | Inspector the switcher was left on, a bare string read through
-  `parseCodegraphLayout`, default `inbox`; a phone draws Inbox for a stored `matrix` without overwriting it; an `OWNED_KEYS` entry, so Reset sweeps it —
-  see [codegraph](codegraph.md));
-  `management.gitInboxFilter` and `management.codegraphInboxFilter` (which level tile the Git and CodeGraph Inboxes were left filtering on, read through
-  `gitInboxFilter` / `codegraphInboxFilter`, so anything but `all` or a level falls back to `all`; in `OWNED_KEYS` — see [git-stats](git-stats.md),
-  [codegraph](codegraph.md));
+  `management.gitInboxFilter` (which level tile the Git Inbox was left filtering on, read through `gitInboxFilter`, so anything but `all` or a level
+  falls back to `all`; in `OWNED_KEYS` — see [git-stats](git-stats.md));
+  `management.codegraphLayout` and `management.codegraphInboxFilter` (retired with the CodeGraph sub-view: nothing reads or writes them, but they stay in
+  `OWNED_KEYS` so Reset clears what a device that used it kept);
   `usage.historyDays` (Usage › History's 7d / 30d / 90d range, read through `historyDays`, so any other value falls back to 7; in `OWNED_KEYS` — see
   [usage-limits](usage-limits.md));
   `management.syncRuns` (the Git Sync runs this device launched, keyed by repo — see [git-stats](git-stats.md); live state, so Reset leaves it);

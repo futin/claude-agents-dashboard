@@ -32,7 +32,6 @@ const SID = '11111111-1111-4111-8111-111111111111';
  * fails the key check below until it gets a row here, and with it a test that it refuses an untrusted caller (#592).
  */
 const GATED_ROUTES: Record<string, [method: string, path: string]> = {
-  serveCodegraphRun: ['POST', '/api/codegraph/run'],
   serveGitFetch: ['POST', '/api/git-fetch'],
   serveGitQuick: ['POST', '/api/git-quick'],
   serveHub: ['POST', '/api/hub/widgets/sessions/actions/x'],

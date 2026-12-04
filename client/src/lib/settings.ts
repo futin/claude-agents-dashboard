@@ -46,7 +46,7 @@ export type SettingsScope = 'local' | 'shared';
 /** Which page the Settings section shows: one per storage backend, nothing else. */
 export type SettingsTab = SettingsScope;
 /** Which sub-view the Management section opens on. */
-export type ManagementTab = 'git' | 'projects' | 'codegraph';
+export type ManagementTab = 'git' | 'projects';
 /** Which sub-view the Routines section opens on. */
 export type RoutinesTab = 'jobs' | 'runs';
 /** The day windows the Routines stats band and Runs list read: the server's `ROUTINE_WINDOWS`. */
@@ -256,7 +256,7 @@ const SPAWN_MODELS: SpawnDefaultModel[] = ['', ...MODELS];
 const SPAWN_EFFORTS: SpawnDefaultEffort[] = ['', ...EFFORTS];
 const USAGE_TABS: UsageTab[] = ['forecast', 'rates', 'history'];
 const SETTINGS_TABS: SettingsTab[] = ['local', 'shared'];
-const MANAGEMENT_TABS: ManagementTab[] = ['git', 'projects', 'codegraph'];
+const MANAGEMENT_TABS: ManagementTab[] = ['git', 'projects'];
 const ROUTINES_TABS: RoutinesTab[] = ['jobs', 'runs'];
 const RUN_OUTCOMES: RoutineRunFilters['outcome'][] = ['', 'failed', 'lost'];
 const RUN_RUNNERS: RoutineRunFilters['runner'][] = ['', 'claude', 'shell'];

@@ -89,8 +89,6 @@ docs:
     kind: subsystem
   - path: docs/workflows/ci.md
     kind: workflow
-  - path: docs/subsystems/codegraph.md
-    kind: subsystem
   - path: docs/subsystems/routines.md
     kind: subsystem
 overlap-ok:

@@ -10,7 +10,7 @@ of `pnpm test`. Design and plan: [2026-10-01-visual-regression-design.md](../sup
 
 | Spec | Cases | What |
 |---|---|---|
-| `views.spec.ts` | 104 shots + 1 count check | each of the 7 `SECTIONS` views at 12 states, plus Sessions with the chat drawer open (`?session=`) at 375 and 1280 (each waits for `.chat-body`, since `isReady` can hold before the drawer has opened, #695) and in the Triage layout at 375 and 1280, Git's Matrix (1280), Inspector and Branches (375 and 1280), CodeGraph's Inbox, Matrix and Inspector (1280) and Inbox at 375 with a stored Matrix (the phone draws Inbox), and Projects' Tiles, Columns (1280) and Lists (375) with a gone pin, Routines' Runs page at 375 and 1280, and the What's new drawer opened from the version chip at 375 and 1280 |
+| `views.spec.ts` | 100 shots + 1 count check | each of the 7 `SECTIONS` views at 12 states, plus Sessions with the chat drawer open (`?session=`) at 375 and 1280 (each waits for `.chat-body`, since `isReady` can hold before the drawer has opened, #695) and in the Triage layout at 375 and 1280, Git's Matrix (1280), Inspector and Branches (375 and 1280), and Projects' Tiles, Columns (1280) and Lists (375) with a gone pin, Routines' Runs page at 375 and 1280, and the What's new drawer opened from the version chip at 375 and 1280 |
 | `layout.spec.ts` | 56 overflow + 7 contrast | overflow: 7 views × 8 daylight tiers; contrast: 7 views, daylight, 1280, axe `color-contrast` |
 | `stage.spec.ts` | 24 | the staging itself: seeded theme beats the default, clock, UTC, DPR 1, font loaded, deep link, every section reachable; the chat drawer's two-stage stop control in its sidecar at 1280 and 375 (armed and cancelled, never fired, since the mock serves no `/stop`), and no stop control on a session this dashboard did not spawn; the drawer head's desktop hand-over button at 1280 and 375 (an idle `dashboard` session under a long name, via a `/api/sessions` override: no overflow, no overlap, the title and pill give way) and its `Stop it first` note on the working session at 375; the launch form's Dashboard \| Desktop picker at 1280 and 375 (Desktop greys out the name and drops the permission-ceiling note) — the health fixture carries `desktopAvailable: true` so these render |
 | `chat-tail.spec.ts` | 1 | the chat drawer at 375: its own tail write and the phone band growing in one task must still leave the transcript on its tail — the scroll event that write queues used to read the shrunk box as scrolled away (#695); non-pixel, the gap is polled below 1px |
@@ -18,7 +18,7 @@ of `pnpm test`. Design and plan: [2026-10-01-visual-regression-design.md](../sup
 | `mock-api.spec.ts` | 5 | the mock: 404 for no fixture, 405 for writes, query ignored, exact path beats `:param`, off-origin refused |
 
 The 12 states per view are daylight at the six `fixed` tiers (375, 640, 768, 1024, 1280, 1536 — each tier's `min-width` from [breakpoints](breakpoints.md),
-375 for the phone base) and the two `full` tiers (1537, 1921), plus midnight, amber, graphite and nightshift at 1280. 12 × 7 + 2 + 2 + 5 + 4 + 3 + 2 + 2 = 104;
+375 for the phone base) and the two `full` tiers (1537, 1921), plus midnight, amber, graphite and nightshift at 1280. 12 × 7 + 2 + 2 + 5 + 3 + 2 + 2 = 100;
 `views.spec.ts` asserts that number, so a new `SECTIONS` entry fails until the matrix and its baselines are reconsidered. Comparison is zero-tolerance:
 `maxDiffPixels: 0`, `threshold: 0`, animations disabled, caret hidden, full page — except the two What's new shots,
 which are the viewport, since the drawer is `position: fixed`. The exceptions to zero tolerance start with the two 1280 projects shots (tiles, columns): they set
@@ -35,7 +35,6 @@ Sessions layout (`board` when omitted); the two Triage shots use it, because Tri
 entries of the fixture map for one test — `scroll-hit.spec.ts` uses all three to stage a long Projects list without touching the shared fixtures. The Git-only
 `gitSessions` override (`fixtures/git-sessions.ts`, the sessions payload plus an idle session on `lumen-cli`, so the session join draws all three agent chips)
 and `pinsWithGone` (`fixtures/pins.ts`, a pin whose folder is gone, for the `Folder gone` chip) ride in the same way, on the Git and Projects shots only.
-The CodeGraph shots pass `managementTab: 'codegraph'` and need no override: `fixtures/codegraph.ts` is the shared `/api/codegraph` answer, seven pins in seven states (two that need you, one worth a look, two all good of which one is mid-rebuild, and two not indexed).
 `fixtures/routines.ts` answers `/api/routines` and `/api/routines/runs`: five job files, one per state the ledger tells apart (a file that does not parse, a
 `claude` fan-out over the pins, a failed single-repo job, a paused `shell` job, one running now), and one run in each run
 state, so both pages draw every chip without a per-test override.

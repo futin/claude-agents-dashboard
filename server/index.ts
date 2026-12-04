@@ -44,7 +44,7 @@ import {
   serveRemoteAnswerToggle, servePermissionNotify,
   servePlanWait, serveSessionPlan, serveSessionPlanAnswer, serveSessionPr,
   serveMessageWait, serveSessionMessage, serveSessionMessageAnswer,
-  serveSettingsRead, serveSettingsWrite, servePinsRead, servePinsWrite, servePinsOrder, serveGitStats, serveGitFetch, serveGitQuick, serveCodegraph, serveCodegraphRun,
+  serveSettingsRead, serveSettingsWrite, servePinsRead, servePinsWrite, servePinsOrder, serveGitStats, serveGitFetch, serveGitQuick,
   serveNotifyEvent, serveNotifyTest,
   serveTranscribe, serveSpawn, serveSpawnStop, serveSessionStop, serveUsageProfile, serveUsageRates, serveUsageHistory,
   serveAccount, serveReleases, serveHub, serveOpenFolder,
@@ -347,14 +347,6 @@ export function createRequestListener(config: Config): http.RequestListener {
     if (u.pathname === '/api/git-quick') {
       if (req.method !== 'POST') return methodNotAllowed(res);
       return void serveGitQuick(config, req, res);
-    }
-    // Read-only codegraph state of the pinned repos, and the one write beside it: a Sync or Reindex, POST-only and behind the write gate inside the handler.
-    if (u.pathname === '/api/codegraph') {
-      return void serveCodegraph(config, res, u.searchParams.get('fresh') === '1');
-    }
-    if (u.pathname === '/api/codegraph/run') {
-      if (req.method !== 'POST') return methodNotAllowed(res);
-      return void serveCodegraphRun(config, req, res);
     }
     // Who the CLI is signed in as + the two rate windows, on one small body the
     // header account chip polls on its own 30s clock from every section.
