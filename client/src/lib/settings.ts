@@ -21,7 +21,7 @@
 import {
   DEFAULT_LAYOUT, WIDE_ONLY_LAYOUTS, isLayout, layoutsFor, type Layout
 } from './filterSort';
-import type { RoutineRunsQuery, RoutineRunsWindow } from '../../../shared/types';
+import type { NoneMissing, RoutineRunsQuery, RoutineRunsWindow } from '../../../shared/types';
 import { SECTIONS, type Section } from './sections';
 import { EFFORTS, MODELS } from './spawnOptions';
 
@@ -232,6 +232,37 @@ export function layoutOptions(narrow: boolean): { value: DefaultLayout; label: s
   ];
 }
 
+/**
+ * The sub-views of each tabbed section, in rail order with their rail labels: the one list `SideRail`'s tree, the Usage band title and `clampSettings`
+ * all read. The first entry is the section's default and what a click on its rail row lands on. Each `NoneMissing` alias fails `pnpm typecheck` when a
+ * list leaves out a member of its union.
+ */
+export const USAGE_TAB_OPTIONS = [
+  { value: 'forecast', label: 'Forecast' },
+  { value: 'rates', label: 'Token value' },
+  { value: 'history', label: 'History' }
+] as const satisfies readonly { value: UsageTab; label: string }[];
+type UsageTabOptionsComplete = NoneMissing<Exclude<UsageTab, (typeof USAGE_TAB_OPTIONS)[number]['value']>>;
+
+export const MANAGEMENT_TAB_OPTIONS = [
+  { value: 'git', label: 'Git' },
+  { value: 'projects', label: 'Projects' },
+  { value: 'codegraph', label: 'CodeGraph' }
+] as const satisfies readonly { value: ManagementTab; label: string }[];
+type ManagementTabOptionsComplete = NoneMissing<Exclude<ManagementTab, (typeof MANAGEMENT_TAB_OPTIONS)[number]['value']>>;
+
+export const ROUTINES_TAB_OPTIONS = [
+  { value: 'jobs', label: 'Jobs' },
+  { value: 'runs', label: 'Runs' }
+] as const satisfies readonly { value: RoutinesTab; label: string }[];
+type RoutinesTabOptionsComplete = NoneMissing<Exclude<RoutinesTab, (typeof ROUTINES_TAB_OPTIONS)[number]['value']>>;
+
+export const SETTINGS_TAB_OPTIONS = [
+  { value: 'local', label: 'Local' },
+  { value: 'shared', label: 'Shared' }
+] as const satisfies readonly { value: SettingsTab; label: string }[];
+type SettingsTabOptionsComplete = NoneMissing<Exclude<SettingsTab, (typeof SETTINGS_TAB_OPTIONS)[number]['value']>>;
+
 /** The full picker — the desktop one, and the set `clampSettings` accepts. */
 export const LAYOUT_OPTIONS: { value: DefaultLayout; label: string }[] = layoutOptions(false);
 
@@ -254,10 +285,11 @@ const THEME_IDS = THEMES.map(t => t.id);
 const LANDINGS: Landing[] = LANDING_OPTIONS.map(o => o.value);
 const SPAWN_MODELS: SpawnDefaultModel[] = ['', ...MODELS];
 const SPAWN_EFFORTS: SpawnDefaultEffort[] = ['', ...EFFORTS];
-const USAGE_TABS: UsageTab[] = ['forecast', 'rates', 'history'];
-const SETTINGS_TABS: SettingsTab[] = ['local', 'shared'];
-const MANAGEMENT_TABS: ManagementTab[] = ['git', 'projects', 'codegraph'];
-const ROUTINES_TABS: RoutinesTab[] = ['jobs', 'runs'];
+/** Derived from the rail's sub-tab lists, so the offered set and the accepted set cannot drift. */
+const USAGE_TABS: UsageTab[] = USAGE_TAB_OPTIONS.map(o => o.value);
+const SETTINGS_TABS: SettingsTab[] = SETTINGS_TAB_OPTIONS.map(o => o.value);
+const MANAGEMENT_TABS: ManagementTab[] = MANAGEMENT_TAB_OPTIONS.map(o => o.value);
+const ROUTINES_TABS: RoutinesTab[] = ROUTINES_TAB_OPTIONS.map(o => o.value);
 const RUN_OUTCOMES: RoutineRunFilters['outcome'][] = ['', 'failed', 'lost'];
 const RUN_RUNNERS: RoutineRunFilters['runner'][] = ['', 'claude', 'shell'];
 

@@ -4,11 +4,11 @@ import GitView from './GitView';
 import ProjectsView from './ProjectsView';
 
 /**
- * The Management section: three sub-views, **Projects**, **Git** and **CodeGraph**.
+ * The Management section: three sub-views, in rail order **Git**, **Projects** and **CodeGraph**.
  *
  * Which one is showing is the per-device `managementTab`, picked from the
  * rail's tree at every width — the same swap Usage and Settings make, so there
- * is no switch on the page itself. Projects is the default, and what a click
+ * is no switch on the page itself. Git is the default, and what a click
  * on Management in the rail lands on (the first item of its tree).
  *
  * Git is the local state of the pinned repos (`GitView`, which owns the poll,

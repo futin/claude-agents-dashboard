@@ -4,8 +4,8 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
-  DEFAULT_SETTINGS, LANDING_OPTIONS, LAYOUT_OPTIONS, LIMITS, THEMES,
-  chatQuery, clampSettings, formatInterval, layoutForWidth, layoutOptions,
+  DEFAULT_SETTINGS, LANDING_OPTIONS, LAYOUT_OPTIONS, LIMITS, MANAGEMENT_TAB_OPTIONS, ROUTINES_TAB_OPTIONS, SETTINGS_TAB_OPTIONS, THEMES,
+  USAGE_TAB_OPTIONS, chatQuery, clampSettings, formatInterval, layoutForWidth, layoutOptions,
   resolveLayout, scanQuery, type DefaultLayout
 } from '../../client/src/lib/settings.js';
 import { DEFAULT_LAYOUT, LAYOUTS } from '../../client/src/lib/filterSort.js';
@@ -473,6 +473,37 @@ export function run(): number {
     assert.strictEqual(settingsSaveFailure(400), 'The server refused that value — the setting was not saved.');
     assert.strictEqual(settingsSaveFailure(500), "Couldn't save the setting (HTTP 500).");
     assert.strictEqual(settingsSaveFailure(0), "Couldn't reach the server — the setting was not saved.");
+  })) p++; else f++;
+
+  // The four sub-tab lists are the one source the rail's tree, the Usage band and `clampSettings` read (#724).
+  const TAB_LISTS = [
+    { key: 'usageTab', list: USAGE_TAB_OPTIONS, values: ['forecast', 'rates', 'history'] },
+    { key: 'managementTab', list: MANAGEMENT_TAB_OPTIONS, values: ['git', 'projects', 'codegraph'] },
+    { key: 'routinesTab', list: ROUTINES_TAB_OPTIONS, values: ['jobs', 'runs'] },
+    { key: 'settingsTab', list: SETTINGS_TAB_OPTIONS, values: ['local', 'shared'] }
+  ] as const;
+
+  if (test('each sub-tab options list covers its union exactly once, in rail order', () => {
+    for (const { key, list, values } of TAB_LISTS) {
+      const got = list.map(o => o.value as string);
+      assert.strictEqual(new Set(got).size, got.length, `${key}: a duplicate value`);
+      assert.deepStrictEqual(got, values, key);
+    }
+  })) p++; else f++;
+
+  if (test('the Usage and Management sub-tab labels are the rail text, verbatim', () => {
+    assert.deepStrictEqual(USAGE_TAB_OPTIONS.map(o => o.label), ['Forecast', 'Token value', 'History']);
+    assert.deepStrictEqual(MANAGEMENT_TAB_OPTIONS.map(o => o.label), ['Git', 'Projects', 'CodeGraph']);
+  })) p++; else f++;
+
+  if (test('every listed sub-tab survives clampSettings, so none is forced back to the default', () => {
+    for (const { key, list } of TAB_LISTS) {
+      for (const { value } of list) assert.strictEqual(clampSettings({ [key]: value })[key], value, `${key}: ${value}`);
+    }
+  })) p++; else f++;
+
+  if (test('each sub-tab default is its list\'s first entry, the one a click on the rail row lands on', () => {
+    for (const { key, list } of TAB_LISTS) assert.strictEqual(DEFAULT_SETTINGS[key], list[0].value, key);
   })) p++; else f++;
 
   console.log(`\n  ${p} passed, ${f} failed`);
