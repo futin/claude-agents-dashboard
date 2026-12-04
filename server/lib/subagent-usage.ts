@@ -68,30 +68,35 @@ export function claimTranscript<T>(
  * harness figure is the better (lower-bound) answer. A running launch stays unknown, as does a finished one with neither. A transcript no launch claims
  * is not a subagent this session can account for, and is left out rather than risk counting one twice. A `resumed` row is left out too: its runs write
  * into the transcript the original launch already claims. Two rows can still claim one transcript — a sync result naming an agentId already claimed —
- * so a file joins `usage` and `tokens` once. Pure: `analyze.ts` and kaizen each pass their own reader's files.
+ * so each row keeps its own figure while the totals settle per claimed transcript: the file's sum when it covers the largest harness figure among its
+ * finished rows, else that largest figure as one fallback. A finished row that claims no file falls back on its own. Pure: `analyze.ts` and kaizen each
+ * pass their own reader's files.
  */
 export function settleSubagentSpend(launches: AgentJob[], files: SubagentFileUsage[]): { agents: AgentJob[]; subagentTotals: SubagentTotals } {
   const byAgentId = new Map(files.map(f => [f.agentId, f]));
   const byToolUseId = new Map(files.filter(f => f.toolUseId).map(f => [f.toolUseId as string, f]));
   const usage = emptyTotals();
-  const added = new Set<string>();
+  // Per claimed file: the largest harness figure among its finished rows (null when none carries one).
+  const claimed = new Map<string, { file: SubagentFileUsage; maxHarness: number | null }>();
   let tokens = 0, fallbackCount = 0, unknownTokenCount = 0;
   const agents = launches.filter(a => !a.resumed).map(a => {
     const file = claimTranscript(a, id => byAgentId.get(id), id => byToolUseId.get(id));
     let figure: number | null = null;
     if (a.status === 'done') {
-      if (file && file.usage.combined > 0 && file.usage.combined >= (a.tokens ?? 0)) {
-        figure = file.usage.combined;
-        // The row still shows what its launch read; only the totals skip a file another row already counted.
-        if (!added.has(file.agentId)) { added.add(file.agentId); addTotals(usage, file.usage); tokens += figure; }
-      } else if (a.tokens != null) {
-        figure = a.tokens;
-        fallbackCount++;
-        tokens += figure;
-      }
+      if (file && file.usage.combined > 0 && file.usage.combined >= (a.tokens ?? 0)) figure = file.usage.combined;
+      else if (a.tokens != null) figure = a.tokens;
+      if (file) {
+        const c = claimed.get(file.agentId) ?? { file, maxHarness: null };
+        if (a.tokens != null) c.maxHarness = Math.max(c.maxHarness ?? a.tokens, a.tokens);
+        claimed.set(file.agentId, c);
+      } else if (figure != null) { fallbackCount++; tokens += figure; }
     }
     if (figure == null) unknownTokenCount++;
     return { ...a, tokens: figure };
   });
+  for (const { file, maxHarness } of claimed.values()) {
+    if (file.usage.combined > 0 && file.usage.combined >= (maxHarness ?? 0)) { addTotals(usage, file.usage); tokens += file.usage.combined; }
+    else if (maxHarness != null) { tokens += maxHarness; fallbackCount++; }
+  }
   return { agents, subagentTotals: { count: agents.length, tokens, usage, fallbackCount, unknownTokenCount } };
 }
