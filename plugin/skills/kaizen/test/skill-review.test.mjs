@@ -44,18 +44,22 @@ function tx(root, { cwd = '/w/proj', start = '2026-11-10T10:00:00Z' } = {}) {
     meta(content) { return b.prompt(content, { isMeta: true }) },
     attach(attachment) { recs.push({ type: 'attachment', cwd, timestamp: ts(), attachment }); return b },
     /** One assistant turn: optional text, optional tool calls `[name, input, resultText, isError]`, each followed by its result record. */
-    turn({ id: mid = `msg_${id}_${n}`, usage = { input_tokens: 1, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 1 }, text, tools = [], model = 'claude-x', copies = 1 } = {}) {
+    turn({ id: mid = `msg_${id}_${n}`, usage = { input_tokens: 1, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 1 }, text, tools = [], model = 'claude-x', copies = 1, sidechain = false } = {}) {
       const content = []
       if (text) content.push({ type: 'text', text })
-      const calls = tools.map(([name, input], i) => ({ type: 'tool_use', id: `tu_${id}_${n}_${i}`, name, input }))
+      // An optional fifth tuple element names the tool_use id, so a subagent's meta sidecar can point at it.
+      const calls = tools.map(([name, input, , , useId], i) => ({ type: 'tool_use', id: useId ?? `tu_${id}_${n}_${i}`, name, input }))
       content.push(...calls)
       const at = ts()
-      for (let c = 0; c < copies; c++) recs.push({ type: 'assistant', cwd, timestamp: at, message: { id: mid, role: 'assistant', model, content, usage } })
+      const side = sidechain ? { isSidechain: true } : {}
+      for (let c = 0; c < copies; c++) recs.push({ type: 'assistant', cwd, timestamp: at, ...side, message: { id: mid, role: 'assistant', model, content, usage } })
       tools.forEach(([, , out = 'ok', err = false], i) => {
         recs.push({ type: 'user', cwd, timestamp: ts(), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: calls[i].id, content: out, is_error: err }] } })
       })
       return b
     },
+    /** A record written as given (with a timestamp of its own unless it is an `api-request-blob`, which carries none). */
+    raw(rec) { recs.push(rec.type === 'api-request-blob' ? { cwd, ...rec } : { cwd, timestamp: ts(), ...rec }); return b },
     write(ageMs = 2 * HOUR) {
       const dir = path.join(root, cwd.replace(/[^A-Za-z0-9]/g, '-'))
       fs.mkdirSync(dir, { recursive: true })
@@ -69,12 +73,14 @@ function tx(root, { cwd = '/w/proj', start = '2026-11-10T10:00:00Z' } = {}) {
   return b
 }
 
-/** One subagent transcript under `<session>/subagents/` — only its usage matters here. */
-function subagent(root, cwd, sessionId, usages) {
+/** One subagent transcript under `<session>/subagents/` — only its usage matters here. `meta`, when given, is written as its `.meta.json` sidecar. */
+function subagent(root, cwd, sessionId, usages, meta) {
   const dir = path.join(root, cwd.replace(/[^A-Za-z0-9]/g, '-'), sessionId, 'subagents')
   fs.mkdirSync(dir, { recursive: true })
   const lines = usages.map((u, i) => JSON.stringify({ type: 'assistant', isSidechain: true, message: { id: `sub_${i}`, role: 'assistant', model: 'claude-sub', content: [], usage: u } }))
-  fs.writeFileSync(path.join(dir, `agent-a${seq++}.jsonl`), lines.join('\n') + '\n')
+  const name = `agent-a${seq++}`
+  fs.writeFileSync(path.join(dir, `${name}.jsonl`), lines.join('\n') + '\n')
+  if (meta) fs.writeFileSync(path.join(dir, `${name}.meta.json`), JSON.stringify(meta))
 }
 
 const cmd = (name, args = '') => `<command-message>${name.replace(/^\//, '')}</command-message>\n<command-name>${name}</command-name>\n<command-args>${args}</command-args>`
@@ -299,5 +305,249 @@ test('CLI: a bad name, N or regex is a usage error with nothing on stdout', () =
     assert.notEqual(r.status, 0, args.join(' '))
     assert.equal(r.stdout, '', args.join(' '))
     assert.ok(r.stderr.length > 0, args.join(' '))
+  }
+})
+
+/* ------------------------------------------------ --anywhere: the skill invoked at any point on the main chain (#734) */
+
+const anywhere = (root, skill, opts = {}) => review(root, skill, { anywhere: true, ...opts })
+const out = (n) => ({ input_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: n })
+const skillCall = (skill, args) => [['Skill', args === undefined ? { skill } : { skill, args }]]
+
+test('--anywhere: a Skill call in the fifth turn of another skill\'s session is a run; the default cohort does not see it', () => {
+  const { root } = world()
+  const id = tx(root).prompt(cmd('/brainstorming')).turn().turn().turn().turn().turn({ tools: skillCall('doc-review') }).turn().write()
+  assert.equal(review(root, 'doc-review').summary.sessions, 0)
+  const r = anywhere(root, 'doc-review')
+  assert.equal(r.anywhere, true)
+  assert.deepEqual(r.sessions.map(s => s.id), [id])
+  assert.equal(r.sessions[0].via, 'skill-tool')
+  assert.equal(r.sessions[0].invocations, 1)
+})
+
+test('--anywhere: a typed /doc-review as the third typed prompt is a prompt run with its args', () => {
+  const { root } = world()
+  tx(root).prompt('hello').turn().prompt('more').turn().prompt(cmd('/doc-review', 'plan.md')).turn().write()
+  const [s] = anywhere(root, 'doc-review').sessions
+  assert.equal(s.via, 'prompt')
+  assert.equal(s.args, 'plan.md')
+})
+
+test('--anywhere: tokens cover the slice from the invocation; wholeSession keeps the whole-session figure', () => {
+  const { root } = world()
+  tx(root).prompt('hi').turn({ usage: out(100) }).turn({ usage: out(100) }).turn({ usage: out(100) })
+    .turn({ usage: out(10), tools: skillCall('doc-review') }).turn({ usage: out(10) }).write()
+  const [s] = anywhere(root, 'doc-review').sessions
+  assert.equal(s.tokens.main.output, 20)
+  assert.equal(s.tokens.billableApprox, 20)
+  assert.equal(s.wholeSession.combined, 320)
+  assert.equal(s.wholeSession.billableApprox, 320)
+  assert.equal(s.turns, 2)
+})
+
+test('--anywhere: a turn written in several copies inside the slice counts once', () => {
+  const { root } = world()
+  tx(root).prompt('hi').turn({ usage: out(100) }).turn({ usage: out(10), tools: skillCall('doc-review') }).turn({ usage: out(5), copies: 2 }).write()
+  const [s] = anywhere(root, 'doc-review').sessions
+  assert.equal(s.tokens.main.output, 15)
+  assert.equal(s.turns, 2)
+})
+
+test('--anywhere: subagents count only when their meta names a tool_use inside the slice; one with no sidecar is unattributed', () => {
+  const { root } = world()
+  const id = tx(root).prompt('hi').turn({ usage: out(1), tools: [['Agent', { description: 'early' }, 'ok', false, 'tu_before']] })
+    .turn({ usage: out(1), tools: skillCall('doc-review') })
+    .turn({ usage: out(1), tools: [['Agent', { description: 'late' }, 'ok', false, 'tu_after']] }).write()
+  subagent(root, '/w/proj', id, [out(7)], { agentType: 'doc-reviewer', toolUseId: 'tu_after' })
+  subagent(root, '/w/proj', id, [out(50)], { agentType: 'x', toolUseId: 'tu_before' })
+  subagent(root, '/w/proj', id, [out(1000)])
+  const [s] = anywhere(root, 'doc-review').sessions
+  assert.equal(s.tokens.subagents.count, 1)
+  assert.equal(s.tokens.subagents.output, 7)
+  assert.equal(s.tokens.billableApprox, 2 + 7)
+  assert.equal(s.subagentsUnattributed, 1)
+  assert.equal(s.wholeSession.billableApprox, 3 + 7 + 50 + 1000)
+})
+
+test('--anywhere: a compaction replay of the turns before the invocation adds nothing to the slice', () => {
+  const { root } = world()
+  const u = (n) => ({ ...out(n), input_tokens: 0 })
+  const prefix = [
+    { type: 'user', uuid: 'u_hi', message: { role: 'user', content: 'hi' } },
+    { type: 'assistant', message: { id: 'msg_A', role: 'assistant', model: 'claude-x', usage: u(100), content: [{ type: 'text', text: 'VERDICT: early' }, { type: 'tool_use', id: 'tu_before', name: 'Agent', input: { description: 'early' } }] } },
+    { type: 'user', uuid: 'u_r1', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tu_before', content: 'boom', is_error: true }] } },
+    { type: 'assistant', message: { id: 'msg_S', role: 'assistant', model: 'claude-x', usage: u(10), content: [{ type: 'tool_use', id: 'tu_skill', name: 'Skill', input: { skill: 'doc-review' } }] } },
+    { type: 'user', uuid: 'u_r2', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tu_skill', content: 'ok' }] } }
+  ]
+  const b = tx(root)
+  for (const r of prefix) b.raw(r)
+  b.raw({ type: 'system', subtype: 'compact_boundary', compactMetadata: { trigger: 'auto' } })
+    .raw({ type: 'user', isCompactSummary: true, message: { role: 'user', content: 'summary of the session' } })
+  for (const r of prefix) b.raw(r)
+  const id = b.turn({ id: 'msg_end', usage: u(1) }).write()
+  subagent(root, '/w/proj', id, [out(1000)], { agentType: 'x', toolUseId: 'tu_before' })
+  const [s] = anywhere(root, 'doc-review', { outcome: 'VERDICT: (\\w+)' }).sessions
+  assert.equal(s.tokens.main.output, 11)
+  assert.equal(s.turns, 2)
+  assert.equal(s.tokens.subagents.count, 0)
+  assert.deepEqual(s.toolCalls, { Skill: 1 })
+  assert.equal(s.errors, 0)
+  assert.equal(s.userPrompts, 0)
+  assert.equal(s.humanContinued, false)
+  assert.equal(s.outcome, null)
+  assert.equal(s.invocations, 1)
+})
+
+test('--anywhere: a typed prompt after the invocation, replayed by a later compaction, counts once', () => {
+  const { root } = world()
+  const slice = [
+    { type: 'assistant', message: { id: 'm1', role: 'assistant', model: 'claude-x', usage: out(1), content: [{ type: 'tool_use', id: 'tu_skill', name: 'Skill', input: { skill: 'doc-review' } }] } },
+    { type: 'user', uuid: 'u2', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tu_skill', content: 'ok' }] } },
+    { type: 'user', uuid: 'u3', message: { role: 'user', content: 'now fix it' } },
+    { type: 'assistant', message: { id: 'm2', role: 'assistant', model: 'claude-x', usage: out(1), content: [{ type: 'text', text: 'fixed' }] } }
+  ]
+  const b = tx(root).prompt('hi', { uuid: 'u1' })
+  for (const r of slice) b.raw(r)
+  b.raw({ type: 'system', subtype: 'compact_boundary', compactMetadata: { trigger: 'auto' } })
+    .raw({ type: 'user', isCompactSummary: true, message: { role: 'user', content: 'summary of the session' } })
+    .prompt('hi', { uuid: 'u1' })
+  for (const r of slice) b.raw(r)
+  b.turn({ id: 'm3', usage: out(10) }).write()
+  const [s] = anywhere(root, 'doc-review').sessions
+  assert.equal(s.userPrompts, 1)
+  assert.equal(s.tokens.main.output, 12)
+  assert.equal(s.turns, 3)
+})
+
+test('--anywhere: an invoking turn split over two records, its text block first, still counts in the slice', () => {
+  const { root } = world()
+  const usage = out(10)
+  tx(root).prompt('hi').turn({ usage: out(100) })
+    .raw({ type: 'assistant', message: { id: 'msg_S', role: 'assistant', model: 'claude-x', usage, content: [{ type: 'text', text: 'reviewing' }] } })
+    .raw({ type: 'assistant', message: { id: 'msg_S', role: 'assistant', model: 'claude-x', usage, content: [{ type: 'tool_use', id: 'tu_skill', name: 'Skill', input: { skill: 'doc-review' } }] } })
+    .turn({ usage: out(1) }).write()
+  const [s] = anywhere(root, 'doc-review').sessions
+  assert.equal(s.tokens.main.output, 11)
+  assert.equal(s.turns, 2)
+})
+
+test('--anywhere: two invocations count 2 and the slice starts at the first', () => {
+  const { root } = world()
+  tx(root).prompt('hi').turn({ usage: out(100) }).turn({ usage: out(1), tools: skillCall('doc-review', 'a') }).turn({ usage: out(1) })
+    .turn({ usage: out(1), tools: skillCall('doc-review', 'b') }).write()
+  const [s] = anywhere(root, 'doc-review').sessions
+  assert.equal(s.invocations, 2)
+  assert.equal(s.args, 'a')
+  assert.equal(s.turns, 3)
+  assert.equal(s.tokens.main.output, 3)
+})
+
+test('--anywhere: ctxAtInvocation is the first turn at or after the invocation, and the row carries no preload', () => {
+  const { root } = world()
+  const big = { input_tokens: 1000, cache_creation_input_tokens: 1000, cache_read_input_tokens: 1000, output_tokens: 1 }
+  tx(root).prompt('hi').turn({ usage: big }).prompt(cmd('/doc-review'))
+    .turn({ usage: { input_tokens: 3, cache_creation_input_tokens: 5, cache_read_input_tokens: 7, output_tokens: 1 } }).write()
+  const [s] = anywhere(root, 'doc-review').sessions
+  assert.equal(s.ctxAtInvocation, 15)
+  for (const k of ['preload', 'preloadApproxTokens', 'firstTurnCtx']) assert.ok(!(k in s), k)
+})
+
+test('--anywhere: a qualified name matches itself and the bare command, never another plugin\'s skill of that name', () => {
+  const { root } = world()
+  const qualified = tx(root).prompt('x').turn({ tools: skillCall('backlog-manager:doc-review') }).write(1 * HOUR)
+  const bare = tx(root).prompt('x').turn().prompt('/doc-review').turn().write(2 * HOUR)
+  tx(root).prompt('x').turn({ tools: skillCall('other:doc-review') }).write(3 * HOUR)
+  assert.deepEqual(anywhere(root, 'backlog-manager:doc-review').sessions.map(s => s.id), [qualified, bare])
+})
+
+test('--anywhere: a Skill call inside a sidechain record is not a run', () => {
+  const { root } = world()
+  tx(root).prompt('x').turn({ sidechain: true, tools: skillCall('doc-review') }).turn().write()
+  assert.equal(anywhere(root, 'doc-review').summary.sessions, 0)
+})
+
+test('--anywhere: a transcript without the skill name is skipped but still counted as scanned', () => {
+  const { root } = world()
+  tx(root).prompt('nothing here').turn().write(1 * HOUR)
+  tx(root).prompt('x').turn({ tools: skillCall('doc-review') }).write(2 * HOUR)
+  const r = anywhere(root, 'doc-review')
+  assert.equal(r.scanned, 2)
+  assert.equal(r.summary.sessions, 1)
+})
+
+test('without --anywhere a row keeps exactly today\'s keys', () => {
+  const { root } = world()
+  tx(root).prompt('/tick').turn().write()
+  const r = review(root, 'tick')
+  assert.ok(!('anywhere' in r))
+  assert.deepEqual(Object.keys(r.sessions[0]), ['id', 'project', 'startedAt', 'durationMs', 'args', 'via', 'userPrompts', 'humanContinued', 'models', 'turns',
+    'tokens', 'firstTurnCtx', 'preload', 'preloadApproxTokens', 'toolCalls', 'errors', 'topSinks'])
+})
+
+test('--anywhere: a Skill turn written twice, and replayed in an api-request-blob, is one invocation', () => {
+  const { root } = world()
+  const call = { type: 'tool_use', id: 'tu_once', name: 'Skill', input: { skill: 'doc-review' } }
+  tx(root).prompt('x').turn({ copies: 2, tools: [['Skill', { skill: 'doc-review' }, 'ok', false, 'tu_once']] })
+    .raw({ type: 'api-request-blob', message: { id: 'blob', role: 'assistant', content: [call] } }).turn().write()
+  assert.equal(anywhere(root, 'doc-review').sessions[0].invocations, 1)
+})
+
+test('--anywhere: userPrompts counts typed prompts after the invocation; one marks the session as human-continued', () => {
+  const { root } = world()
+  const none = tx(root).prompt('x').turn({ tools: skillCall('doc-review') }).turn().write(1 * HOUR)
+  const one = tx(root).prompt('x').turn({ tools: skillCall('doc-review') }).prompt('thanks, now fix it').turn().write(2 * HOUR)
+  // A typed /doc-review is the invocation itself, not a prompt after it.
+  const typed = tx(root).prompt('x').turn().prompt(cmd('/doc-review')).turn().write(3 * HOUR)
+  const rows = Object.fromEntries(anywhere(root, 'doc-review').sessions.map(s => [s.id, s]))
+  assert.equal(rows[typed].userPrompts, 0)
+  assert.equal(rows[typed].humanContinued, false)
+  assert.equal(rows[none].userPrompts, 0)
+  assert.equal(rows[none].humanContinued, false)
+  assert.equal(rows[one].userPrompts, 1)
+  assert.equal(rows[one].humanContinued, true)
+})
+
+test('--anywhere: at and startedAt are the invocation\'s timestamp; durationMs runs from it to the last record', () => {
+  const { root } = world()
+  // Records at :00 (prompt), :01–:04 (turns), :05 (the Skill turn), :06 (its result), :07–:09 (turns).
+  tx(root, { start: '2026-11-10T10:00:00Z' }).prompt('x').turn().turn().turn().turn().turn({ tools: skillCall('doc-review') }).turn().turn().turn().write()
+  const [s] = anywhere(root, 'doc-review').sessions
+  assert.equal(s.at, '2026-11-10T10:00:05.000Z')
+  assert.equal(s.startedAt, '2026-11-10T10:00:05.000Z')
+  assert.equal(s.durationMs, 4000)
+})
+
+test('--anywhere: the summary is computed over slice rows, with ctxAtInvocation and no preload', () => {
+  const { root } = world()
+  const pre = { input_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 999 }
+  tx(root, { cwd: '/w/a' }).prompt('x').turn({ usage: pre }).turn({ usage: out(10), tools: skillCall('doc-review') }).write(1 * HOUR)
+  tx(root, { cwd: '/w/a' }).prompt('x').turn({ usage: pre }).turn({ usage: out(20), model: 'claude-y', tools: skillCall('doc-review') }).write(2 * HOUR)
+  tx(root, { cwd: '/w/b' }).prompt('x').turn({ usage: pre }).turn({ usage: out(60), tools: skillCall('doc-review') }).write(3 * HOUR)
+  const r = anywhere(root, 'doc-review', { outcome: 'never-matches' })
+  const { summary } = r
+  assert.equal(summary.median.billableApprox, 20)
+  assert.deepEqual(summary.projects, { a: 2, b: 1 })
+  assert.deepEqual(summary.models, { 'claude-x': 2, 'claude-y': 1 })
+  assert.ok('ctxAtInvocation' in summary.median)
+  assert.ok(!('firstTurnCtx' in summary.median))
+  assert.ok(!('preloadApproxTokens' in summary.median))
+  assert.ok(!('preload' in summary))
+  assert.ok('medianCtxAtInvocation' in summary.byOutcome['(none)'])
+  assert.ok(!('medianFirstTurnCtx' in summary.byOutcome['(none)']))
+  assert.equal(r.anywhere, true)
+  assert.ok(r.notes.some(n => n.includes('wholeSession')))
+})
+
+test('CLI: --anywhere once is accepted in any position after the name; twice is a usage error', () => {
+  const { home, root } = world()
+  tx(root).prompt('x').turn({ text: 'v', tools: skillCall('x') }).write()
+  const ok = cli(home, ['x', '10', '--anywhere', '--outcome', 'v'])
+  assert.equal(ok.status, 0, ok.stderr)
+  assert.equal(JSON.parse(ok.stdout).anywhere, true)
+  for (const args of [['x', '--anywhere', '--anywhere'], ['--anywhere', 'x']]) {
+    const r = cli(home, args)
+    assert.equal(r.status, 1, args.join(' '))
+    assert.equal(r.stdout, '')
+    assert.match(r.stderr, /usage: node kaizen\.mjs --skill .*\[--anywhere\]/)
   }
 })
