@@ -149,6 +149,16 @@ export default function SettingsView() {
           title="Settings · Shared"
           sub="Stored by the dashboard server. One change here shows up on every device, and steers the hooks that run outside any browser."
         />
+        {/* Every server-backed control below is drawn only once the server's settings are read; this says why they are missing. */}
+        {server.loadFailed && (
+          <div className="set-warn">
+            <span>⚠</span>
+            <span>
+              Couldn’t read the server’s settings, so these controls are hidden rather than shown with values the server may not hold.
+              Reopen this page to retry.
+            </span>
+          </div>
+        )}
 
         {/* Hand-balanced: the nine push rows on their own, the shorter
             cards stacked beside them. */}
@@ -167,12 +177,14 @@ export default function SettingsView() {
                     : 'Pushes to your phone through ntfy, so alerts arrive with the browser closed. Tapping one opens that session’s chat.'
                 }
               >
-                <Segmented
-                  value={notify?.enabled ? 'on' : 'off'}
-                  options={ON_OFF}
-                  disabled={pushUnconfigured}
-                  onChange={v => void server.saveNotify({ enabled: v === 'on' })}
-                />
+                {notify && (
+                  <Segmented
+                    value={notify.enabled ? 'on' : 'off'}
+                    options={ON_OFF}
+                    disabled={pushUnconfigured}
+                    onChange={v => void server.saveNotify({ enabled: v === 'on' })}
+                  />
+                )}
               </SettingsRow>
 
               {/* The one thing the server can check for free: whether a topic is set at
@@ -192,16 +204,18 @@ export default function SettingsView() {
               )}
 
               {NOTIFY_EVENT_ROWS.map(row => {
-                // Still loading: nothing is known to be missing, so nothing is disabled — the same posture as `pushUnconfigured`.
+                // Unread: no note for the hint, and the control below is not drawn at all.
                 const state = server.state ? notifyRowState(row.key, server.state) : { disabled: false, note: null };
                 return (
                   <SettingsRow key={row.key} name={row.name} hint={state.note ?? row.hint}>
-                    <Segmented
-                      value={notify?.events[row.key] ? 'on' : 'off'}
-                      options={ON_OFF}
-                      disabled={state.disabled}
-                      onChange={v => void server.saveNotify({ events: { [row.key]: v === 'on' } })}
-                    />
+                    {notify && (
+                      <Segmented
+                        value={notify.events[row.key] ? 'on' : 'off'}
+                        options={ON_OFF}
+                        disabled={state.disabled}
+                        onChange={v => void server.saveNotify({ events: { [row.key]: v === 'on' } })}
+                      />
+                    )}
                   </SettingsRow>
                 );
               })}
@@ -210,24 +224,28 @@ export default function SettingsView() {
                 name="Only while accepting remote answers"
                 hint="Ties pushes to the Remote answers switch, so one toggle covers both."
               >
-                <Segmented
-                  value={notify?.requireRemoteAnswer ? 'on' : 'off'}
-                  options={ON_OFF}
-                  disabled={pushUnconfigured}
-                  onChange={v => void server.saveNotify({ requireRemoteAnswer: v === 'on' })}
-                />
+                {notify && (
+                  <Segmented
+                    value={notify.requireRemoteAnswer ? 'on' : 'off'}
+                    options={ON_OFF}
+                    disabled={pushUnconfigured}
+                    onChange={v => void server.saveNotify({ requireRemoteAnswer: v === 'on' })}
+                  />
+                )}
               </SettingsRow>
 
               <SettingsRow
                 name="Only when I'm away"
                 hint={`No push until you've been away from the keyboard for ${server.state?.idleSecs ?? 60}s — the same threshold the remote-answer hooks use.`}
               >
-                <Segmented
-                  value={notify?.requireAfk ? 'on' : 'off'}
-                  options={ON_OFF}
-                  disabled={pushUnconfigured}
-                  onChange={v => void server.saveNotify({ requireAfk: v === 'on' })}
-                />
+                {notify && (
+                  <Segmented
+                    value={notify.requireAfk ? 'on' : 'off'}
+                    options={ON_OFF}
+                    disabled={pushUnconfigured}
+                    onChange={v => void server.saveNotify({ requireAfk: v === 'on' })}
+                  />
+                )}
               </SettingsRow>
 
               {afkWarning && (
@@ -249,12 +267,14 @@ export default function SettingsView() {
                 name="Only in auto permission modes"
                 hint="Limits pushes to sessions running as auto, bypassPermissions or dontAsk. Older CLIs don't report the mode, so permission-dialog pushes stop too."
               >
-                <Segmented
-                  value={notify?.requireAutoMode ? 'on' : 'off'}
-                  options={ON_OFF}
-                  disabled={pushUnconfigured}
-                  onChange={v => void server.saveNotify({ requireAutoMode: v === 'on' })}
-                />
+                {notify && (
+                  <Segmented
+                    value={notify.requireAutoMode ? 'on' : 'off'}
+                    options={ON_OFF}
+                    disabled={pushUnconfigured}
+                    onChange={v => void server.saveNotify({ requireAutoMode: v === 'on' })}
+                  />
+                )}
               </SettingsRow>
 
               {staleEnv.length > 0 && (
@@ -420,11 +440,13 @@ export default function SettingsView() {
                 name="Record usage history"
                 hint="Samples your account usage to disk so the weekly forecast can learn which hours you actually work. While on, the server contacts Anthropic about once a minute even with no browser open. Needs ~2 weeks of data before the forecast improves."
               >
-                <Segmented
-                  value={server.state?.recordUsageHistory ? 'on' : 'off'}
-                  options={ON_OFF}
-                  onChange={v => void server.save({ recordUsageHistory: v === 'on' })}
-                />
+                {server.state && (
+                  <Segmented
+                    value={server.state.recordUsageHistory ? 'on' : 'off'}
+                    options={ON_OFF}
+                    onChange={v => void server.save({ recordUsageHistory: v === 'on' })}
+                  />
+                )}
               </SettingsRow>
             </SettingsGroup>
 
@@ -433,12 +455,14 @@ export default function SettingsView() {
                 name="Auto-fetch"
                 hint={'Runs git fetch origin for each pinned repo on this interval, only while a Git view is open on some device. Never pulls, never asks for a password or passphrase: a repo that needs one shows "needs auth".'}
               >
-                <Segmented
-                  value={server.state?.gitFetchSecs ?? 0}
-                  options={GIT_FETCH_OPTIONS}
-                  className="git-fetch-seg"
-                  onChange={v => void server.save({ gitFetchSecs: v })}
-                />
+                {server.state && (
+                  <Segmented
+                    value={server.state.gitFetchSecs}
+                    options={GIT_FETCH_OPTIONS}
+                    className="git-fetch-seg"
+                    onChange={v => void server.save({ gitFetchSecs: v })}
+                  />
+                )}
               </SettingsRow>
             </SettingsGroup>
 
@@ -447,23 +471,27 @@ export default function SettingsView() {
                 name="New sessions open in"
                 hint={`${LAUNCH_DEFAULT_HINT} ${remote.state?.desktopAvailable === true ? LAUNCH_DEFAULT_DESKTOP_NOTE : LAUNCH_DEFAULT_DESKTOP_MISSING}`}
               >
-                <Select
-                  value={server.state?.launchSurfaceDefault ?? 'dashboard'}
-                  onChange={e => void server.save({ launchSurfaceDefault: e.target.value as LaunchSurface })}
-                >
-                  <option value="dashboard">Dashboard</option>
-                  <option value="desktop">Desktop</option>
-                </Select>
+                {server.state && (
+                  <Select
+                    value={server.state.launchSurfaceDefault}
+                    onChange={e => void server.save({ launchSurfaceDefault: e.target.value as LaunchSurface })}
+                  >
+                    <option value="dashboard">Dashboard</option>
+                    <option value="desktop">Desktop</option>
+                  </Select>
+                )}
               </SettingsRow>
               <SettingsRow name="Reply suggestion" hint={SUGGESTION_SOURCE_HINT}>
-                <Select
-                  value={server.state?.suggestionSource ?? 'echo'}
-                  onChange={e => void server.save({ suggestionSource: e.target.value as SuggestionSource })}
-                >
-                  <option value="off">Off</option>
-                  <option value="echo">Echo the closing question</option>
-                  <option value="marker">Model-written marker</option>
-                </Select>
+                {server.state && (
+                  <Select
+                    value={server.state.suggestionSource}
+                    onChange={e => void server.save({ suggestionSource: e.target.value as SuggestionSource })}
+                  >
+                    <option value="off">Off</option>
+                    <option value="echo">Echo the closing question</option>
+                    <option value="marker">Model-written marker</option>
+                  </Select>
+                )}
               </SettingsRow>
             </SettingsGroup>
           </div>
