@@ -358,7 +358,9 @@ part) returns the 168 cells, the fallback mean, the confidence, and the walk beh
 current projection — **never raw samples and never file paths**, the same posture as
 `NTFY_TOPIC` never leaving the server. That still holds after the history view landed: the recorded series
 has its own endpoint, `GET /api/usage/history`, so this body never grows samples. It re-runs the *same* `walkForward` that produced
-the projection, so the inspector cannot drift from what it discloses.
+the projection, with the profile the projection chose: when the weekly limit's `forecastConfidence` is `'none'` — the rate is a raw wall slope
+not yet corrected to an active rate — it walks flat, as the header did, and marks no step measured; otherwise it walks the learned profile. So the
+inspector cannot drift from what it discloses.
 Since the re-skin pass it also carries the window's **own** two facts — `utilizationPct` and
 `resetsAt` — and the walk's `dutyCycle`. All three were already in scope at the call site
 or already returned by `walkForward`, and all three are stated by the page before any
@@ -428,7 +430,8 @@ Two things the grid alone cannot do:
     the weekly mean standing in — above the rule and below it alike. Not a reversal of the
     encoding, a split of it: the forecast genuinely counts an unlearned hour at
     `globalMean`, and that pessimistic edge is deliberate; only the ink says which hours
-    are a measurement. This needs a per-step bit the walk did not carry, so `ForecastStep`
+    are a measurement. The one exception is the flat walk of an uncorrected rate (§The inspector): every step is unlearned at weight 1, not
+    `globalMean`, so the walk table names those hours "assumed 1.00" rather than "weekly mean". This needs a per-step bit the walk did not carry, so `ForecastStep`
     gained `cum`, `weight` and `learned` — `learned` separately from `weight` because a
     measured `1.0` and a fallback `1.0` are the same number and different statements, and
     `cum` server-side because the response has no `utilization` to seed a client

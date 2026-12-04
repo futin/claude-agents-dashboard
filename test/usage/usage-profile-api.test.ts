@@ -2,7 +2,7 @@ import assert from 'node:assert';
 
 import { blankUsageProfile, shapeUsageProfile } from '../../server/lib/usage-shape.js';
 import { emptyState } from '../../server/lib/usage-history.js';
-import { HOURS_PER_WEEK } from '../../server/lib/usage-forecast.js';
+import { HOURS_PER_WEEK, flatProfile, walkForward } from '../../server/lib/usage-forecast.js';
 import type { ProfileState } from '../../server/lib/usage-history.js';
 
 function test(name: string, fn: () => void): boolean {
@@ -230,6 +230,79 @@ export function run(): number {
     assert.strictEqual(r.walk[4].weight, 0.7, 'and falls back to the mean');
     assert.strictEqual(r.walk[5].learned, false, 'at the floor but unfolded is still not measured');
     assert.strictEqual(r.walk[5].weight, 0.7);
+  })) p++; else f++;
+
+  // ── The walk follows the projection's own correction decision (#749) ──
+  // usage-pace.ts walks the weekly rate with the learned profile only when it corrected the wall slope into an active rate, and records that as
+  // forecastConfidence. An uncorrected slope ('none') is already diluted by idle hours, so the inspector must walk it flat, as the header did.
+
+  const trustedState = (): ProfileState => {
+    const state = emptyState();
+    for (let i = 0; i < 12; i++) state.buckets[i] = bucket({ weight: 0.5, weekStamp: '2026-W36', lifetimeObservedMin: 600 });
+    state.observedWeeks = ['2026-W36'];
+    return state;
+  };
+
+  if (test('uncorrected weekly rate walks flat', () => {
+    const r = shapeUsageProfile({
+      recording: true,
+      state: trustedState(),
+      weekly: { utilization: 10, resetsAt: new Date(SUN_00 + 12 * H).toISOString(), ratePerHour: 1, forecastConfidence: 'none' },
+      nowMs: SUN_00,
+      offsetMinutes: 0
+    });
+    assert.strictEqual(r.walk.length, 12);
+    assert.strictEqual(r.dutyCycle, 1);
+    assert.ok(r.walk.every((s) => s.weight === 1), 'every step walks at weight 1');
+    assert.ok(r.walk.every((s) => s.learned === false), 'no step of a flat walk is measured');
+    assert.strictEqual(r.walk[r.walk.length - 1].cum, 22);
+    assert.strictEqual(r.exhaustAt, null);
+  })) p++; else f++;
+
+  if (test('header and inspector agree on exhaustAt in the uncorrected case', () => {
+    const resetsAtMs = SUN_00 + 12 * H;
+    const r = shapeUsageProfile({
+      recording: true,
+      state: trustedState(),
+      weekly: { utilization: 90, resetsAt: new Date(resetsAtMs).toISOString(), ratePerHour: 2, forecastConfidence: 'none' },
+      nowMs: SUN_00,
+      offsetMinutes: 0
+    });
+    const header = walkForward({
+      nowMs: SUN_00, utilization: 90, activeRatePerHour: 2, profile: flatProfile(1), resetsAtMs, offsetMinutes: 0
+    });
+    assert.strictEqual(r.exhaustAt, new Date(header.exhaustAtMs as number).toISOString());
+    assert.strictEqual(r.exhaustAt, new Date(SUN_00 + 5 * H).toISOString());
+    assert.strictEqual(r.dutyCycle, header.dutyCycle);
+    assert.strictEqual(r.dutyCycle, 1);
+  })) p++; else f++;
+
+  for (const conf of ['thin', 'ok'] as const) {
+    if (test(`corrected rate ('${conf}') still walks shaped`, () => {
+      const r = shapeUsageProfile({
+        recording: true,
+        state: trustedState(),
+        weekly: { utilization: 10, resetsAt: new Date(SUN_00 + 12 * H).toISOString(), ratePerHour: 1, forecastConfidence: conf },
+        nowMs: SUN_00,
+        offsetMinutes: 0
+      });
+      assert.ok(r.walk.every((s) => s.weight === 0.5), 'the trusted weights shape the walk');
+      assert.ok(r.walk.every((s) => s.learned === true), 'and every trusted step is measured');
+      assert.strictEqual(r.dutyCycle, 0.5);
+    })) p++; else f++;
+  }
+
+  if (test("cells and confidence still describe the learned grid under 'none'", () => {
+    const r = shapeUsageProfile({
+      recording: true,
+      state: trustedState(),
+      weekly: { utilization: 10, resetsAt: new Date(SUN_00 + 12 * H).toISOString(), ratePerHour: 1, forecastConfidence: 'none' },
+      nowMs: SUN_00,
+      offsetMinutes: 0
+    });
+    assert.strictEqual(r.confidence, 'thin', '12 trusted buckets is under TRUSTED_OK');
+    assert.strictEqual(r.cells[0].weight, 0.5);
+    assert.strictEqual(r.globalMean, 0.5);
   })) p++; else f++;
 
   // ── walkAbsent: four branches that all produce the same empty array ──

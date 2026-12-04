@@ -253,11 +253,14 @@ export interface ForecastStep {
    * drift this shape is meant to make impossible.
    */
   cum: number;
-  /** The weight actually used for this hour, 0–1 (globalMean when untrusted). */
+  /**
+   * The weight actually used for this hour, 0–1: globalMean when untrusted — or 1 on every step when the weekly rate was not corrected to an
+   * active rate (`forecastConfidence: 'none'`), since the inspector then walks flat as the projection did.
+   */
   weight: number;
   /**
    * True when {@link weight} came from the bucket; false when it is the
-   * fallback. Deliberately not derivable from `weight`: a measured `1.0` and a
+   * fallback, and false on every step of the flat walk an uncorrected rate gets. Deliberately not derivable from `weight`: a measured `1.0` and a
    * fallback `1.0` are the same number and different statements, and deriving
    * it client-side would mean re-implementing `hourOfWeek` timezone arithmetic
    * in the browser.

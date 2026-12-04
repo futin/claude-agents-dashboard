@@ -13,7 +13,7 @@ import {
   joinPoints, pctX, pctY, pointsAttr, segAreaPath, stepTitle, VIEW_H, walkWidth, yHead, zeroY,
   type HeadScale
 } from '../../lib/walkChart';
-import { headBarPct, hrs, walkRowNote, walkRows, walkTotalsNote, weightSource, type WalkTable } from '../../lib/walkRows';
+import { fallbackWeight, headBarPct, hrs, walkRowNote, walkRows, walkTotalsNote, weightSource, type WalkTable } from '../../lib/walkRows';
 import { InfoDot } from './ReadingAids';
 import { Band, Definitions, RowHead, Sheet, SheetDivider, StatStrip } from './Sheet';
 
@@ -82,7 +82,9 @@ import { Band, Definitions, RowHead, Sheet, SheetDivider, StatStrip } from './Sh
  * - **Ink says evidence, position says quantity.** Solid is a measured weight,
  *   dashed is the weekly mean standing in — above the rule and below it alike.
  *   The curve's *height* is unchanged by which: the forecast genuinely counts an
- *   unlearned hour at `globalMean`, and that pessimistic edge is deliberate.
+ *   unlearned hour at `globalMean`, and that pessimistic edge is deliberate —
+ *   except on the flat walk of an uncorrected rate, where every hour is unlearned
+ *   at 1 (#749) and the table says "assumed" rather than "the mean".
  *   With no learned buckets at all the whole line is dashed, which is the honest
  *   picture.
  * - **One SVG with a `viewBox`, `preserveAspectRatio="none"` and
@@ -231,7 +233,7 @@ function WalkLegend({ tip }: { tip: (key: ProfileTerm, label: string) => React.R
 }
 
 /** The same walk as rows: one local day each, plus the row to the reset. */
-function WalkTableRows({ table, globalMean }: { table: WalkTable; globalMean: number }) {
+function WalkTableRows({ table, globalMean, fallback }: { table: WalkTable; globalMean: number; fallback: number }) {
   const { rows, totals, startHead } = table;
   return (
     <table className="dt stack">
@@ -255,7 +257,7 @@ function WalkTableRows({ table, globalMean }: { table: WalkTable; globalMean: nu
             </td>
             <td data-l="Hours" className="n">{hrs(r.hours)}</td>
             <td data-l="Active h" className="n">{r.activeHours.toFixed(1)}</td>
-            <td data-l="Weight source" className="src">{weightSource(r, globalMean)}</td>
+            <td data-l="Weight source" className="src">{weightSource(r, globalMean, fallback)}</td>
             <td data-l="Spent" className="n">{fmtPts(r.spent)}</td>
             <td data-l="Left" className={r.endHead < 0 ? 'n over' : 'n'}>{fmtLeft(r.endHead)}</td>
             <td className="barcell">
@@ -272,7 +274,7 @@ function WalkTableRows({ table, globalMean }: { table: WalkTable; globalMean: nu
           <td data-l="Hours" className="n">{hrs(totals.hours)}</td>
           <td data-l="Active h" className="n">{totals.activeHours.toFixed(1)}</td>
           <td data-l="Weight source" className="src">
-            {totals.learned} measured · {totals.slices - totals.learned} at the mean
+            {totals.learned} measured · {totals.slices - totals.learned} {fallback === globalMean ? 'at the mean' : 'assumed'}
           </td>
           <td data-l="Spent" className="n">{fmtPts(totals.spent)}</td>
           <td data-l="Left" className={totals.endHead < 0 ? 'n over' : 'n'}>{fmtLeft(totals.endHead)}</td>
@@ -452,7 +454,7 @@ export function UsageProfile() {
               sub={`The same ${hrs(table.totals.hours)} hours the curve walks, grouped by day`}
               right={<span className="chip">Daily rows</span>}
             />
-            <WalkTableRows table={table} globalMean={globalMean} />
+            <WalkTableRows table={table} globalMean={globalMean} fallback={fallbackWeight(walk, globalMean)} />
           </>
         )}
       </Sheet>
