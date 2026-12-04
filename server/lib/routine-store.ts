@@ -171,6 +171,21 @@ export function wrapperAlive(pid: number, job: string, probe: Probe = createProb
   return cmd === null ? null : isWrapperCommand(cmd, job);
 }
 
+/**
+ * Whether a command line is a dashboard server's: some whitespace token is `server/index.ts` or ends in `/server/index.ts`, which every launch shape
+ * (`tsx watch`, `tsx`, the Docker `CMD`) passes to the node child whose pid `owner.json` records.
+ */
+export function isServerCommand(command: string): boolean {
+  return command.trim().split(/\s+/).some(t => t === 'server/index.ts' || t.endsWith('/server/index.ts'));
+}
+
+/** Whether `pid` is a live dashboard server; null when its command line cannot be read, which `claimOwner` treats as a live owner. */
+function ownerAlive(pid: number, probe: Probe): boolean | null {
+  if (!probe.alive(pid)) return false;
+  const cmd = probe.command(pid);
+  return cmd === null ? null : isServerCommand(cmd);
+}
+
 function readJson(text: string): Record<string, unknown> | null {
   try {
     const v: unknown = JSON.parse(text);
@@ -236,9 +251,11 @@ export function isOwner(): boolean {
 }
 
 /**
- * Take `<state>/owner.json` (`{ pid, bootId, cwd, port, at }`) when this server opted in and the file is absent or names a dead pid or another boot. Returns
- * `{ ownedBy: '<cwd>:<port>' }` of a live owner, which is what the chip reads. A server that never opted in, or runs under the `ROUTINES_STATE_ROOT` seam
- * (the wrapper does not carry the seam, so such a server must never install jobs), answers `{ ownedBy: '' }` / `{ ownedBy: 'seam' }` and writes nothing.
+ * Take `<state>/owner.json` (`{ pid, bootId, cwd, port, at }`) when this server opted in and the file is absent or names a dead pid, another boot, or a
+ * pid reused by a process that is not a dashboard server (`server/index.ts`) — a SIGKILLed owner never releases the file. A live pid whose command line
+ * cannot be read stays the owner: two owners would both install OS jobs. Returns `{ ownedBy: '<cwd>:<port>' }` of a live owner, which is what the chip
+ * reads. A server that never opted in, or runs under the `ROUTINES_STATE_ROOT` seam (the wrapper does not carry the seam, so such a server must never
+ * install jobs), answers `{ ownedBy: '' }` / `{ ownedBy: 'seam' }` and writes nothing.
  */
 export function claimOwner(config: Config, probe: Probe = createProbe()): 'owner' | { ownedBy: string } {
   if (!config.routinesOwner) return { ownedBy: '' };
@@ -251,7 +268,7 @@ export function claimOwner(config: Config, probe: Probe = createProbe()): 'owner
   const liveForeign = (text: string): Record<string, unknown> | null => {
     const held = readJson(text);
     if (!held || !validPid(held.pid) || held.pid === process.pid || !sameBoot(held.bootId, mine)) return null;
-    return probe.alive(held.pid) ? held : null;
+    return ownerAlive(held.pid, probe) === false ? null : held;
   };
   try {
     for (let attempt = 0; attempt < 3; attempt++) {
