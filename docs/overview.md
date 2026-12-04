@@ -259,12 +259,13 @@ server/
                   dashboard's own state files go (`DASHBOARD_STATE_DIR` when set, else `repoRoot()`, the walk up for `package.json`); the Claude root is
                   `CLAUDE_CONFIG_DIR` when set, as the hooks read it; `normCwd`. Generated into `plugin/lib/paths.mjs` for kaizen
   lib/git-bin.ts      the one git binary both git runners launch (`gitBin()`, the `--exec-path` probe asked once per process), plus `GIT_ENV`
-  lib/git-stats.ts    read-only git reader for the pinned repos: runner, trunk, memoised branch counts + merged proof
+  lib/git-stats.ts    read-only git reader for the pinned repos: runner, trunk, memoised branch counts + merged proof, facts cache, 25 s shared window
   lib/git-fetch.ts    the Git fetch: detached `git fetch origin` per common dir, error classifier, watched-only timer + clock
   lib/git-quick.ts    the Sync menu's Pull and Push: fast-forward-only pull and push of one pinned repo, never forced, hooks run
   lib/git-locks.ts    one lock per git common dir, shared by git-quick and the fetch-all wait
-  lib/git-identity.ts  `repoIdentity` (toplevel + realpathed common dir) and `hasOrigin` — the one probe git-quick, git-fetch and git-stats share;
-                  takes the caller's runner, launches nothing itself
+  lib/git-identity.ts  `repoIdentity` (toplevel + realpathed common and per-worktree git dirs) and `hasOrigin` — the one probe git-quick, git-fetch and
+                  git-stats share; takes the caller's runner, launches nothing itself
+  lib/git-fingerprint.ts  stat-only print of a repo's `.git` (refs, HEAD, index, config, worktrees); git-stats skips every launch but `status` while it holds
   lib/worktree-repo.ts  `Session.repo`: the main checkout's name for a session launched in a linked git worktree (see subsystems/sessions.md)
   lib/open-folder.ts  `open <path>` through `execFile`, behind POST /api/open-folder (the pin-membership gate is in api.ts); `revealFile` is `open -R <file>` for the Routines menu's Reveal in Finder
   lib/routine-config.ts  machine name (`mac`/`wsl`), the jobs and state-root folders, and `routineEnv` — the environment baked into every installed job and `/run` spawn

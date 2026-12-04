@@ -518,8 +518,12 @@ export function run(): number {
   })) p++; else f++;
 
   // ── the stale-first poll: what each request asks for, what each answer does ─
-  if (test('gitStatsUrl: the first poll takes the stale read, every later one a fresh read', () => {
+  if (test('case 22 — gitStatsUrl: the first poll takes the stale read; later ones ask fresh=1 only when the user asked', () => {
     assert.strictEqual(gitStatsUrl(true), '/api/git-stats?stale=ok');
+    assert.strictEqual(gitStatsUrl(true, true), '/api/git-stats?stale=ok');
+    assert.strictEqual(gitStatsUrl(true, false), '/api/git-stats?stale=ok');
+    assert.strictEqual(gitStatsUrl(false, true), '/api/git-stats?fresh=1');
+    assert.strictEqual(gitStatsUrl(false, false), '/api/git-stats');
     assert.strictEqual(gitStatsUrl(false), '/api/git-stats');
   })) p++; else f++;
 

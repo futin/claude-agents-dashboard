@@ -11,20 +11,22 @@ import fs from 'node:fs';
 export type IdentityRun = (cwd: string, args: string[]) => Promise<{ code: number; stdout: string }>;
 
 /**
- * `ok` with the toplevel (as git spells it, from the caller's path) and the REALPATHED common dir — the key every per-repo lock and group takes. Otherwise
+ * `ok` with the toplevel (as git spells it, from the caller's path), the REALPATHED common dir — the key every per-repo lock and group takes — and the
+ * realpathed per-worktree git dir (`<common>/worktrees/<name>` for a linked worktree, the common dir otherwise), whose `HEAD` and `index` are this
+ * checkout's own. Otherwise
  * why not: `not-git` when rev-parse exits non-zero (no repo there), `malformed` when it exits 0 but a line is missing or the common dir does not resolve.
  */
-export type RepoIdentity = { ok: true; toplevel: string; commonDir: string } | { ok: false; reason: 'not-git' | 'malformed' };
+export type RepoIdentity = { ok: true; toplevel: string; commonDir: string; gitDir: string } | { ok: false; reason: 'not-git' | 'malformed' };
 
-/** `git rev-parse --path-format=absolute --show-toplevel --git-common-dir` from `cwd`, with the common dir realpathed. Rejects only when `run` rejects. */
+/** `git rev-parse --path-format=absolute --show-toplevel --git-common-dir --absolute-git-dir` from `cwd`, both dirs realpathed. Rejects only when `run` rejects. */
 export async function repoIdentity(cwd: string, run: IdentityRun): Promise<RepoIdentity> {
   // `--path-format` applies to the options after it; `--show-toplevel` is absolute anyway.
-  const r = await run(cwd, ['rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir']);
+  const r = await run(cwd, ['rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir', '--absolute-git-dir']);
   if (r.code !== 0) return { ok: false, reason: 'not-git' };
-  const [toplevel, rawCommon] = r.stdout.split('\n').map(l => l.trim());
-  if (!toplevel || !rawCommon) return { ok: false, reason: 'malformed' };
+  const [toplevel, rawCommon, rawGitDir] = r.stdout.split('\n').map(l => l.trim());
+  if (!toplevel || !rawCommon || !rawGitDir) return { ok: false, reason: 'malformed' };
   try {
-    return { ok: true, toplevel, commonDir: fs.realpathSync(rawCommon) };
+    return { ok: true, toplevel, commonDir: fs.realpathSync(rawCommon), gitDir: fs.realpathSync(rawGitDir) };
   } catch {
     return { ok: false, reason: 'malformed' };
   }

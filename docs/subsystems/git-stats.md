@@ -5,8 +5,8 @@ unmerged work and how far they are from the trunk, and when the remote-tracking 
 reader is `server/lib/git-stats.ts`; the payload types (`RepoGitStats`, `GitBranch`, `GitStatsResponse`) are in `shared/types.ts`. Design record:
 `docs/superpowers/specs/2026-10-01-git-stats-design.md`.
 
-Repo paths come from `listPinRows` (the same rows `GET /api/pins` serves), never from the request: the route takes no parameters and, like the read routes
-beside it, does not check the method. Git must be **2.31 or newer** (`rev-parse --path-format=absolute`).
+Repo paths come from `listPinRows` (the same rows `GET /api/pins` serves), never from the request: the route's only parameters are `stale=ok` and `fresh=1`
+(below), and like the read routes beside it, it does not check the method. Git must be **2.31 or newer** (`rev-parse --path-format=absolute`).
 
 ## The reader stays read-only
 
@@ -24,7 +24,7 @@ rejects `GitTimeoutError`.
 
 The default runner launches the binary `git --exec-path` names (`gitBin()` in `lib/git-bin.ts`, asked once per process), falling back to plain `git`.
 The fetch runner (`makeFetchRunner`, and so every Sync-menu call through it) launches the same answer when no `bin` is given. On macOS
-`/usr/bin/git` is an xcrun shim that looks the real binary up on every call, roughly tripling what starting one costs; one read of 11 pins is ~90 calls, and
+`/usr/bin/git` is an xcrun shim that looks the real binary up on every call, roughly tripling what starting one costs; one full read of 11 pins is ~90 calls, and
 the shim took it from ~0.5s to ~1.2s (2026-11-10). Elsewhere `<exec-path>/git` is the binary `git` already resolves to.
 
 ## The fetch
@@ -190,16 +190,50 @@ branch unmemoised). The memo is module-level and outlives a request:
 - That rule is about the reader's own calls. The fetch is a second process per repo by design (D13): it can collide with your own git or with a Sync run's
   `fetch --all --prune`, which then stops with `fetch-failed` and is pressed again. The window is one fetch (~0.5s) per repo per interval, accepted rather
   than detected.
-- A request that arrives while a read is in flight gets the **same promise**, so a second tab or the ↻ button never starts a second round.
-- `?stale=ok` (`readGitStatsOrLast`) answers the last finished read at once, marked `stale: true` with the fetch clock as it is now, and starts a fresh
-  read behind it. Only the view's first poll sends it: a reopened page paints without waiting for ~90 git calls, then polls again at once and joins the read
+- A request that arrives while a read is in flight gets the **same promise**, `fresh` or not, so a second tab or the ↻ button never starts a second round.
+- `?stale=ok` (`readGitStatsOrLast`) answers the last finished read at once, marked `stale: true` with the fetch clock as it is now, and starts a `fresh`
+  read behind it. Only the view's first poll sends it: a reopened page paints without waiting for a full read, then polls again at once and joins the read
   that answer started. With no finished read yet it is the fresh read itself; `overrideGitRunner` clears the kept read.
+
+## Launches per poll: the facts cache and the shared window (#747)
+
+The memo alone left ~9.5 launches per repo per read, every read. On this Mac with Management › Git open in one tab plus Lookout's Git tile and 11 pins, the
+server launched **3,344 git processes in 681 s, ≈ 4.9/s** (`eslogger`, 2026-12-04, #746). Two layers bring that down; the steady state with nothing changing
+is **one `git status` per pin per 30 s** plus one warm full read (~9 launches) per pin per 15 min — 759 launches over a simulated 30 min with 11 pins
+and three readers, 0.42/s (test case 21 in `test/api/api-git-stats.test.ts`, 2026-12-04). A live `eslogger` re-measure has not been run yet.
+
+**The `.git` fingerprint** (`server/lib/git-fingerprint.ts`). `repoIdentity` asks for the toplevel, the common dir and the per-worktree git dir in one
+`rev-parse`; `gitFingerprint` then `stat`s, without launching anything, everything under `.git` the view reads — the `.git` entry itself (a `.git` file whole,
+a `.git` directory by inode only, because git creates `index.lock` and `FETCH_HEAD` in it), this checkout's `HEAD` and `index`, `packed-refs`, `config`,
+`reftable/tables.list` (the common dir's and this checkout's own, where a reftable repo keeps a linked worktree's HEAD), every directory under `refs/heads` and `refs/remotes` recursively, and `worktrees/` plus each `worktrees/<name>/HEAD` and `worktrees/<name>/reftable/tables.list` — and hashes
+the stamps. The refs walk is what sees a nested branch move: a loose ref is written by lockfile and rename, which bumps only its own directory's mtime
+(`refs/heads/feat/` for `feat/x`). Working-tree edits touch none of it (the reader runs `status` with `GIT_OPTIONAL_LOCKS=0`), which is why `status` still
+runs every poll.
+
+**The facts cache** (`FactsCache`, keyed by pin path). A full read stores everything but `uncommitted`, `fetchedAtMs` and `lastFetch` beside the identity
+and the print it took right after `repoIdentity`. The next read of that pin re-takes the print; if it matches and the entry is younger than
+`FACTS_MAX_AGE_MS` (**15 min**, a safety net for anything the print cannot see; at 5 min the age-outs alone put 11 pins over the budget), the read is **one launch**, `status --porcelain=v1 -z
+--untracked-files=normal`, with `fetchedAtMs` and `lastFetch` re-read from disk and memory. Anything else is a full read, which replaces the entry. Taking the
+print before the read's own calls means a ref that moves during a full read moves the print away from the stored one, so the next read is full again. A
+read that errors, a pin that is gone or not a repo, and an unpinned path drop their entry; a skipped repo still answers `ok` with its toplevel, so the memo's
+cross-repo prune keeps its keys.
+
+**The shared window** (`readGitStats`, `GIT_SHARED_MS` = **25 s**, the client's 30 s poll minus 5 s). Within 25 s of the last finished read, over the same
+pin list and with no fetch ended since (the fetch clock's `lastEndedMs` is compared), every reader gets that read again with the fetch clock as it is now
+and no `stale` flag — a current read, shared. One tab still re-reads on every poll; a second tab, Lookout's tile (`hub-widgets.ts` calls `readGitStats`
+like any reader) and follow-up polls in between share it. `?fresh=1` skips the window (it still joins a read in flight); any other value is ignored, like
+`stale`. A `POST /api/git-quick` that got past the 409s closes the window (`invalidateGitStatsWindow`), since even a pull that found nothing ran a fetch.
+The close bumps a generation: a read that was already in flight still answers its own callers but does not reopen the window, and a `fresh=1` that arrives
+while it runs waits it out and reads again rather than joining it. The facts' age runs on the same clock as the window (`overrideGitStatsClock`).
 
 ## Tests
 
-`overrideGitRunner(run | null)` swaps the runner behind the route process-wide (the `overrideClaudeRoots` pattern); `gitStatsMemoKeys()` exposes the memo to
-tests and nothing else. `test/git/git-stats.test.ts` drives `readRepo` over real repos built by `test/git-fixture.ts`; `test/api/api-git-stats.test.ts` drives the
-route.
+`overrideGitRunner(run | null)` swaps the runner behind the route process-wide (the `overrideClaudeRoots` pattern) and clears the kept read, the shared
+window and the facts cache; `overrideGitStatsClock(now | null)` swaps the clock the window and `generatedAt` read; `gitStatsMemoKeys()` and
+`gitStatsFactsKeys()` expose the memo and the facts cache to tests and nothing else. `test/git/git-stats.test.ts` drives `readRepo` over real repos built by
+`test/git-fixture.ts`; `test/git/git-stats-facts.test.ts` drives it with a facts cache (`readRepo`'s `{ facts, now }` options) and a recording runner;
+`test/git/git-fingerprint.test.ts` mutates real repos and checks the print; `test/api/api-git-stats.test.ts` drives the route, the window and the launch
+budget.
 
 The fetch has the same kind of seams: `overrideFetchRunner(run | null)` swaps its runner, `overrideFetchClock(now | null)` its clock, and `resetGitFetch()`
 clears the clock, the in-flight promise, the verdicts and the watched stamp. `test/git/git-fetch.test.ts` runs real fetches against `GitFixture` bare origins (no
@@ -217,7 +251,9 @@ the 30s, and going hidden drops the timer, so a backgrounded tab makes no reques
 against injected timer and visibility functions so `test/git/git-stats-client.test.ts` drives it with fakes; the hook only hands it `document` and `window`.
 `startGitPoll` also reports when it next fires, which the hook exposes as `nextPollAtMs` beside `polling` and `skewMs` (client receipt minus the payload's
 `generatedAt`; every server clock is read shifted by it). A `refresh()` asked while a poll is out queues one more poll after it, so a poll that predates a
-fetch is never the last word. The mount's poll asks for `?stale=ok`, and on a `stale` answer the hook shows it, leaves `updatedAt` and `skewMs` alone (an
+fetch is never the last word. A `refresh()` poll — Local sync `now`, the poll after a Fetch all or a quick pull/push, and the one it queues — asks for
+`?fresh=1`, so it never gets the server's shared copy of a read that predates what the user just did; the timer's, the visibility and the follow-up polls
+do not. The mount's poll asks for `?stale=ok`, and on a `stale` answer the hook shows it, leaves `updatedAt` and `skewMs` alone (an
 old `generatedAt` says nothing about the clocks) and polls again at once. Which URL a poll asks for and what its answer does are `gitStatsUrl` and
 `gitStatsAnswer` in `gitPoll.ts`, beside `isGitStatsBody` and `skewOf`. A failed poll keeps the last payload and sets `error`. Before the first payload the body reads a muted "Loading…", as
 Management › Projects does; a first poll that fails turns it into "Couldn't load git stats. Retrying every 30s."

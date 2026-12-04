@@ -148,6 +148,7 @@ export async function run(): Promise<number> {
     release(json({ repos: [{ n: 2 }], stale: false, generatedAt: Date.now() }));
     await flush();
     assert.strictEqual(dom.calls.length, before + 2, 'exactly one queued poll runs after it');
+    assert.deepStrictEqual(dom.calls.slice(before).map(c => c.url), ['/api/git-stats?fresh=1', '/api/git-stats?fresh=1'], 'case 23: refresh() and the poll it queued ask fresh');
     assert.deepStrictEqual(r.result.current.data?.repos, [{ n: 3 }]);
     assert.strictEqual(r.result.current.error, false);
     assert.strictEqual(r.result.current.polling, false);
@@ -164,6 +165,7 @@ export async function run(): Promise<number> {
     assert.strictEqual(dom.intervals(), 1);
     await dom.tick();
     assert.strictEqual(dom.calls.length, n + 2, 'the timer polls');
+    assert.deepStrictEqual(dom.calls.slice(n).map(c => c.url), ['/api/git-stats', '/api/git-stats'], 'case 23: the visibility and timer polls do not ask fresh');
     await r.unmount();
   }));
 

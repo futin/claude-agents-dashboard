@@ -13,6 +13,7 @@ import path from 'node:path';
 import type { GitBranch, GitStatsResponse, PinRow, RepoGitStats } from '../../shared/types.js';
 import type { Config } from './config.js';
 import { GIT_ENV, gitBin } from './git-bin.js';
+import { gitFingerprint, type GitDirs } from './git-fingerprint.js';
 import { getFetchClock, lastFetchFor } from './git-fetch.js';
 import { hasOrigin, repoIdentity } from './git-identity.js';
 import { listPinRows, readyPinListOptions } from './management.js';
@@ -40,6 +41,32 @@ export type MemoEntry = AheadBehind & { merged?: boolean };
 export type GitMemo = Map<string, MemoEntry>;
 
 type RepoGitStatsOk = Extract<RepoGitStats, { state: 'ok' }>;
+
+/** What a full read learns that only moves when `.git` moves: everything but the working-tree count and the two fetch readings (#747). */
+export type RepoFacts = Omit<RepoGitStatsOk, 'dirName' | 'name' | 'path' | 'uncommitted' | 'fetchedAtMs' | 'lastFetch'>;
+
+/** One pin's last full read, kept while its `.git` print holds. */
+export interface FactsEntry {
+  identity: GitDirs;
+  fingerprint: string;
+  takenAtMs: number;
+  facts: RepoFacts;
+}
+
+/** Keyed by the pin's path. */
+export type FactsCache = Map<string, FactsEntry>;
+
+/**
+ * A full read at least this often even when the print holds: the net under a change an mtime missed. 15 min, not 5: each age-out costs a warm full read
+ * (~9 launches per pin), and at 5 min those alone put 11 pins at ~0.66 launches/s, over the 0.5/s budget (#747, test case 21).
+ */
+export const FACTS_MAX_AGE_MS = 15 * 60_000;
+
+/** `readRepo`'s optional cache and clock. Without `facts` every read is a full one, as before #747. */
+export interface ReadRepoOptions {
+  facts?: FactsCache;
+  now?: () => number;
+}
 
 /** The most branches one repo serves; `unmergedTotal` counts the rest. */
 export const MAX_BRANCHES = 50;
@@ -190,18 +217,27 @@ async function newestFetchHead(commonDir: string): Promise<number | null> {
  * One pin's git state. Never rejects: a git failure becomes that repo's `error` state so the other repos in the response are unaffected. The folder is
  * stat'd before any git runs, and calls run strictly one after another, so a pinned repo never has more than one git process alive on its behalf.
  */
-export async function readRepo(pin: PinRow, run: GitRunner, memo: GitMemo): Promise<RepoGitStats> {
+export async function readRepo(pin: PinRow, run: GitRunner, memo: GitMemo, opts: ReadRepoOptions = {}): Promise<RepoGitStats> {
   const base = { dirName: pin.dirName, name: pin.name, path: pin.path };
+  const cache = opts.facts;
+  const now = opts.now ?? Date.now;
   if (pin.path === null) return { ...base, state: 'missing' };
   try {
-    if (!(await fs.promises.stat(pin.path)).isDirectory()) return { ...base, state: 'missing' };
+    if (!(await fs.promises.stat(pin.path)).isDirectory()) {
+      cache?.delete(pin.path);
+      return { ...base, state: 'missing' };
+    }
   } catch {
+    cache?.delete(pin.path);
     return { ...base, state: 'missing' };
   }
 
   try {
-    return await readGitFacts(base, pin.path, run, memo);
+    const hit = cache ? await readFromFacts(base, pin.path, cache, run, now) : null;
+    if (hit) return hit;
+    return await readGitFacts(base, pin.path, run, memo, cache, now);
   } catch (err) {
+    cache?.delete(pin.path);
     // A missing cwd fails the spawn with the same ENOENT as a missing git binary, so a folder deleted since the stat would read as "git not found".
     if ((err as { code?: unknown }).code === 'ENOENT' && !(await isDirectory(pin.path))) return { ...base, state: 'missing' };
     return { ...base, state: 'error', message: errorMessage(err) };
@@ -275,9 +311,9 @@ async function readMainWorktree(git: (dir: string, args: string[]) => Promise<{ 
   return realpathOr(wt.slice('worktree '.length));
 }
 
-async function readGitFacts(base: { dirName: string; name: string; path: string | null }, cwd: string, run: GitRunner, memo: GitMemo): Promise<RepoGitStats> {
-  // Tags a rejection with the args it came from, so a timeout message can name the subcommand.
-  const git = async (dir: string, args: string[], env?: Record<string, string>) => {
+/** The runner wrapped twice: `git` tags a rejection with the args it came from (so a timeout names the subcommand), `expect0` throws on a non-zero exit. */
+function gitCalls(run: GitRunner): { git: GitCall; expect0: (dir: string, args: string[]) => Promise<string> } {
+  const git: GitCall = async (dir, args, env) => {
     try {
       return await run(dir, args, env);
     } catch (err) {
@@ -290,11 +326,46 @@ async function readGitFacts(base: { dirName: string; name: string; path: string 
     if (r.code !== 0) throw new GitCallError(`git ${args[0]} exited ${r.code}${r.stderr.trim() ? `: ${r.stderr.trim().split('\n')[0]}` : ''}`);
     return r.stdout;
   };
+  return { git, expect0 };
+}
+
+// Untracked mode pinned to `normal` (the default) so a user's `status.showUntrackedFiles=all` cannot turn one untracked directory into one per file.
+const STATUS_ARGS = ['status', '--porcelain=v1', '-z', '--untracked-files=normal'];
+
+/**
+ * The skip path (#747): the pin's last full read when its `.git` print still holds and the read is younger than {@link FACTS_MAX_AGE_MS}, with only
+ * `git status` run for the working-tree count. Null when a full read is due. The print is taken before `status` runs, so a ref that moves during it
+ * shows next poll.
+ */
+async function readFromFacts(base: { dirName: string; name: string; path: string | null }, pinPath: string, cache: FactsCache, run: GitRunner, now: () => number): Promise<RepoGitStats | null> {
+  const entry = cache.get(pinPath);
+  if (!entry || now() - entry.takenAtMs >= FACTS_MAX_AGE_MS) return null;
+  const print = await gitFingerprint(entry.identity);
+  if (print === null || print !== entry.fingerprint) return null;
+  const { expect0 } = gitCalls(run);
+  const uncommitted = countStatusEntries(await expect0(entry.identity.toplevel, STATUS_ARGS));
+  return {
+    ...base,
+    ...entry.facts,
+    uncommitted,
+    fetchedAtMs: await newestFetchHead(entry.identity.commonDir),
+    lastFetch: lastFetchFor(entry.identity.toplevel),
+  };
+}
+
+async function readGitFacts(base: { dirName: string; name: string; path: string | null }, cwd: string, run: GitRunner, memo: GitMemo, cache?: FactsCache, now: () => number = Date.now): Promise<RepoGitStats> {
+  const { git, expect0 } = gitCalls(run);
+  const startedAtMs = now();
 
   const where = await repoIdentity(cwd, git);
-  if (!where.ok && where.reason === 'not-git') return { ...base, state: 'not-git' };
+  if (!where.ok && where.reason === 'not-git') {
+    cache?.delete(cwd);
+    return { ...base, state: 'not-git' };
+  }
   if (!where.ok) throw new GitCallError('git rev-parse printed no toplevel');
-  const { toplevel, commonDir } = where;
+  const { toplevel, commonDir, gitDir } = where;
+  // Taken before every other call, so a ref that moves while this read runs reads as a change next poll rather than being absorbed into the print.
+  const print = cache ? await gitFingerprint({ toplevel, gitDir, commonDir }) : null;
 
   // Every later call runs from the toplevel: the pin may be a subdirectory, and `status` paths are toplevel-relative either way.
   let branch: string | null = null;
@@ -304,8 +375,7 @@ async function readGitFacts(base: { dirName: string; name: string; path: string 
   else if (head.code === 1) detachedSha = (await expect0(toplevel, ['rev-parse', '--short', 'HEAD'])).trim();
   else throw new GitCallError(`git symbolic-ref exited ${head.code}`);
 
-  // Untracked mode pinned to `normal` (the default) so a user's `status.showUntrackedFiles=all` cannot turn one untracked directory into one per file.
-  const uncommitted = countStatusEntries(await expect0(toplevel, ['status', '--porcelain=v1', '-z', '--untracked-files=normal']));
+  const uncommitted = countStatusEntries(await expect0(toplevel, STATUS_ARGS));
 
   const locals = parseLocalRefs(await expect0(toplevel, ['for-each-ref', `--format=${LOCAL_REF_FORMAT}`, 'refs/heads']));
   const origin = await hasOrigin(toplevel, git);
@@ -394,14 +464,12 @@ async function readGitFacts(base: { dirName: string; name: string; path: string 
   const trunkWt = localTrunk?.worktreePath ?? null;
   const trunkCheckedOutElsewhere = trunkWt !== null && (await realpathOr(trunkWt)) !== (await realpathOr(toplevel));
 
-  return {
-    ...base,
+  const facts: RepoFacts = {
     state: 'ok',
     toplevel,
     branch,
     detachedSha,
     onTrunk: branch !== null && branch === trunk,
-    uncommitted,
     trunk,
     hasOrigin: origin,
     originUrl,
@@ -409,12 +477,15 @@ async function readGitFacts(base: { dirName: string; name: string; path: string 
     trunkRefs: trunk === null ? null : { local: localTrunk !== undefined, origin: originTrunk !== null },
     trunkCheckedOutElsewhere,
     currentVsUpstream,
-    fetchedAtMs: await newestFetchHead(commonDir),
-    lastFetch: lastFetchFor(toplevel),
     branches,
     unmergedTotal: unmerged.length,
     mergedCount,
   };
+  if (cache) {
+    if (print !== null) cache.set(cwd, { identity: { toplevel, gitDir, commonDir }, fingerprint: print, takenAtMs: startedAtMs, facts });
+    else cache.delete(cwd);
+  }
+  return { ...base, ...facts, uncommitted, fetchedAtMs: await newestFetchHead(commonDir), lastFetch: lastFetchFor(toplevel) };
 }
 
 /** The sha `ref` points at, or null when it does not exist. */
@@ -490,6 +561,16 @@ let runner: GitRunner = defaultGitRunner;
 export function overrideGitRunner(run: GitRunner | null): void {
   runner = run ?? defaultGitRunner;
   last = null;
+  shared = null;
+  factsCache.clear();
+}
+
+/** Each pin's last full read, kept while its `.git` print holds (#747). Pruned to the pinned paths after every read. */
+const factsCache: FactsCache = new Map();
+
+/** The facts cache's keys (pin paths). Test-only, like {@link gitStatsMemoKeys}. */
+export function gitStatsFactsKeys(): string[] {
+  return [...factsCache.keys()];
 }
 
 /** The memo that outlives one API read, so a poll with no sha moved makes only the cheap calls. */
@@ -503,13 +584,77 @@ export function gitStatsMemoKeys(): string[] {
 let inFlight: Promise<GitStatsResponse> | null = null;
 
 /**
- * Every pinned project's git state, in pin order. A call that arrives while a read is in flight gets that read's promise, so a slow cold poll is never
- * doubled by a second tab or the ↻ button. Repos run in parallel; each keeps its own calls strictly sequential (see {@link readRepo}).
+ * How long a finished read answers every reader that does not ask for `fresh` (#747): the client's 30 s poll minus 5 s, so one tab still re-reads on every
+ * poll while a second tab, Lookout's Git tile or a follow-up poll in between share it.
  */
-export function readGitStats(config: Partial<Config>): Promise<GitStatsResponse> {
-  if (inFlight) return inFlight;
-  const read = readAll(config)
-    .then(body => { last = body; return body; })
+export const GIT_SHARED_MS = 25_000;
+
+let clock: () => number = Date.now;
+
+/** Test seam: the clock the shared window and `generatedAt` read, or the real one with `null`. */
+export function overrideGitStatsClock(fn: (() => number) | null): void {
+  clock = fn ?? Date.now;
+}
+
+/**
+ * The read the window shares, with what it was read against: the pins it covered and the fetch clock's `lastEndedMs` when it started. A different pin list
+ * or a fetch that ended since means the inputs moved, so the window no longer holds.
+ */
+let shared: { body: GitStatsResponse; atMs: number; pinKey: string; fetchEndedMs: number | null } | null = null;
+
+/** Close the shared window, so the next read is a real one. `POST /api/git-quick` calls it once an op ran: the refs moved under the last read. */
+export function invalidateGitStatsWindow(): void {
+  shared = null;
+  generation++;
+}
+
+/** Bumped by {@link invalidateGitStatsWindow}: a read that started under an older generation may predate the change, so it neither opens the window nor
+ * serves a `fresh` caller. */
+let generation = 0;
+let inFlightGeneration = 0;
+
+type Pins = ReturnType<typeof listPinRows>;
+
+async function readPins(config: Partial<Config>): Promise<Pins> {
+  // The same options `GET /api/pins` builds its `pinned` rows with, so a pin resolves to the same path in both.
+  const pinned = getPinnedProjects();
+  return listPinRows(config, pinned, await readyPinListOptions(pinned));
+}
+
+function pinKeyOf(pins: Pins): string {
+  return JSON.stringify(pins.map(p => [p.dirName, p.path]));
+}
+
+/**
+ * Every pinned project's git state, in pin order. Within {@link GIT_SHARED_MS} of the last finished read, over the same pins and with no fetch ended since,
+ * the answer is that read again with the fetch clock as it is now — unless `fresh`, which the user's own Local sync asks for. A call that arrives while a
+ * read is in flight gets that read's promise, `fresh` or not, so a slow cold poll is never doubled by a second tab or the ↻ button. Repos run in parallel;
+ * each keeps its own calls strictly sequential (see {@link readRepo}).
+ */
+export async function readGitStats(config: Partial<Config>, opts: { fresh?: boolean } = {}): Promise<GitStatsResponse> {
+  if (inFlight) {
+    // A `fresh` caller after an invalidation wants a read that started after it, not one that may predate the op: wait that one out, then read.
+    if (!(opts.fresh && inFlightGeneration !== generation)) return inFlight;
+    await inFlight.catch(() => undefined);
+    return readGitStats(config, opts);
+  }
+  let pins: Pins | undefined;
+  const win = shared;
+  if (!opts.fresh && win && clock() - win.atMs < GIT_SHARED_MS && getFetchClock().lastEndedMs === win.fetchEndedMs) {
+    pins = await readPins(config);
+    if (pinKeyOf(pins) === win.pinKey && shared === win) return { ...win.body, fetch: getFetchClock() };
+  }
+  if (inFlight) return readGitStats(config, opts);
+  const fetchEndedMs = getFetchClock().lastEndedMs;
+  const gen = generation;
+  inFlightGeneration = gen;
+  const read = readAll(config, pins)
+    .then(({ body, pinKey }) => {
+      last = body;
+      // Only a read that started after the last invalidation may be shared: one in flight across a quick op would show the refs as they were before it.
+      if (gen === generation) shared = { body, atMs: body.generatedAt, pinKey, fetchEndedMs };
+      return body;
+    })
     .finally(() => { inFlight = null; });
   inFlight = read;
   return read;
@@ -526,17 +671,18 @@ let last: GitStatsResponse | null = null;
 export async function readGitStatsOrLast(config: Partial<Config>): Promise<GitStatsResponse> {
   if (!last) return readGitStats(config);
   const body: GitStatsResponse = { ...last, fetch: getFetchClock(), stale: true };
-  // After this answer is written: a read spawns ~90 git processes, and each spawn holds the event loop, so starting it first delayed the reply ~450ms.
-  setImmediate(() => { readGitStats(config).catch(() => {}); });
+  // After this answer is written: a full read spawns ~10 git processes per repo, and each spawn holds the event loop, so starting it first delayed the
+  // reply. `fresh`, since the follow-up poll this answer triggers wants a real read to join, not the window's copy of the one just answered.
+  setImmediate(() => { readGitStats(config, { fresh: true }).catch(() => {}); });
   return body;
 }
 
-async function readAll(config: Partial<Config>): Promise<GitStatsResponse> {
-  // The same options `GET /api/pins` builds its `pinned` rows with, so a pin resolves to the same path in both.
-  const pinned = getPinnedProjects();
-  const pins = listPinRows(config, pinned, await readyPinListOptions(pinned));
+async function readAll(config: Partial<Config>, known?: Pins): Promise<{ body: GitStatsResponse; pinKey: string }> {
+  const pins = known ?? await readPins(config);
   const run = runner;
-  const repos = await Promise.all(pins.map(pin => readRepo(pin, run, memo)));
+  const repos = await Promise.all(pins.map(pin => readRepo(pin, run, memo, { facts: factsCache, now: clock })));
+  const pinPaths = new Set(pins.map(pin => pin.path));
+  for (const key of [...factsCache.keys()]) if (!pinPaths.has(key)) factsCache.delete(key);
 
   // `readRepo` replaces the entries of the repo it reads, so only a repo that is no longer read is left to drop. When a repo errored its toplevel is
   // unknown, and dropping on a guess would throw away a healthy repo's entries, so that read keeps everything and the next clean one prunes.
@@ -544,5 +690,5 @@ async function readAll(config: Partial<Config>): Promise<GitStatsResponse> {
     const live = new Set(repos.flatMap(r => (r.state === 'ok' ? [r.toplevel] : [])));
     for (const key of memo.keys()) if (!live.has(key.slice(0, key.indexOf('\0')))) memo.delete(key);
   }
-  return { repos, fetch: getFetchClock(), generatedAt: Date.now() };
+  return { body: { repos, fetch: getFetchClock(), generatedAt: clock() }, pinKey: pinKeyOf(pins) };
 }

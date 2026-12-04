@@ -218,7 +218,7 @@ export async function run(): Promise<number> {
       pin(link); pin(wt);
       // The git here realpaths both lines itself, so the probe from the link is canned the way a git that does not resolve spells it: `<link>/.git`.
       // From the worktree it is the real `<a>/.git`. Keyed raw, that was two groups and two fetches; keyed by the realpath, one.
-      const s = spy(c => (c.cwd === link && c.args.includes('--git-common-dir') ? answer(0, '', `${link}\n${path.join(link, '.git')}\n`) : undefined));
+      const s = spy(c => (c.cwd === link && c.args.includes('--git-common-dir') ? answer(0, '', `${link}\n${path.join(link, '.git')}\n${path.join(link, '.git')}\n`) : undefined));
       overrideFetchRunner(s.run);
       await fetchAll(cfg);
       assert.strictEqual(s.fetches().length, 1, `one repo, one fetch: ${JSON.stringify(s.fetches().map(c => c.cwd))}`);
