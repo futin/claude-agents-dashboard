@@ -819,6 +819,9 @@ function skillInvocationAnywhere(text, skill) {
   return first && { ...first, invocations: uses.size + prompts.size };
 }
 
+/** A typed prompt's identity across a compaction's replay: its uuid, else its text. */
+const promptKey = (rec, t) => (typeof rec.uuid === 'string' ? rec.uuid : `text:${t}`);
+
 /**
  * What the main chain wrote before line `start`: message.ids and typed-prompt keys (uuid, else the text). A compaction writes that prefix
  * again after its boundary with the same ids, so the slice walks skip anything keyed here — the invoking record's own message.id and prompt excepted,
@@ -826,7 +829,6 @@ function skillInvocationAnywhere(text, skill) {
  */
 function prefixKeys(lines, start) {
   const msgIds = new Set(), prompts = new Set();
-  const promptKey = (rec, t) => (typeof rec.uuid === 'string' ? rec.uuid : `text:${t}`);
   for (let i = 0; i <= start && i < lines.length; i++) {
     const trimmed = lines[i].trim();
     if (!trimmed) continue;
@@ -938,6 +940,8 @@ function skillSessionFacts(text, outcomeRe, { start = 0, anywhere = false, sidec
 
   const lines = text.split('\n');
   const pre = anywhere ? prefixKeys(lines, start) : null;
+  // Without `pre`, a compaction that replays a typed prompt under its own uuid would count it twice (#751).
+  const seenPrompts = new Set();
   for (let i = 0; i < lines.length; i++) {
     const trimmed = lines[i].trim();
     if (!trimmed) continue;
@@ -981,7 +985,10 @@ function skillSessionFacts(text, outcomeRe, { start = 0, anywhere = false, sidec
         continue;
       }
       const typed = typedPrompt(rec);
-      if (typed != null) { if (!pre || (i > start && pre.firstSeen(rec, typed))) userPrompts++; continue; }
+      if (typed != null) {
+        if (pre ? i > start && pre.firstSeen(rec, typed) : !seenPrompts.has(promptKey(rec, typed)) && seenPrompts.add(promptKey(rec, typed))) userPrompts++;
+        continue;
+      }
       if (!Array.isArray(msg.content)) continue;
       for (const b of msg.content) {
         if (!b || b.type !== 'tool_result' || typeof b.tool_use_id !== 'string' || seenResult.has(b.tool_use_id) || preSlice.has(b.tool_use_id)) continue;

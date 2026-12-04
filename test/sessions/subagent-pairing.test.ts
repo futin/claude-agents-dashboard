@@ -94,6 +94,48 @@ export function run(): number {
     assert.strictEqual(r.subagentTotals.count, 2);
   })) p++; else f++;
 
+  // #751: two rows on one file where one row's harness figure exceeds the file sum used to add the file AND that figure — the agent twice.
+  if (test('settleSubagentSpend: one of two rows above the file settles the agent once, by its harness figure', () => {
+    const r = settleSubagentSpend(
+      [job({ id: 't1', agentId: 'a1', tokens: 5000 }), job({ id: 't2', agentId: 'a1', tokens: 9000 })],
+      [file('a1', 7000)],
+    );
+    assert.deepStrictEqual(r.agents.map(a => a.tokens), [7000, 9000]);
+    assert.strictEqual(r.subagentTotals.tokens, 9000);
+    assert.strictEqual(r.subagentTotals.usage.combined, 0);
+    assert.strictEqual(r.subagentTotals.fallbackCount, 1);
+  })) p++; else f++;
+
+  if (test('settleSubagentSpend: the same two rows reversed settle to the same totals', () => {
+    const r = settleSubagentSpend(
+      [job({ id: 't2', agentId: 'a1', tokens: 9000 }), job({ id: 't1', agentId: 'a1', tokens: 5000 })],
+      [file('a1', 7000)],
+    );
+    assert.deepStrictEqual(r.agents.map(a => a.tokens), [9000, 7000]);
+    assert.strictEqual(r.subagentTotals.tokens, 9000);
+    assert.strictEqual(r.subagentTotals.usage.combined, 0);
+    assert.strictEqual(r.subagentTotals.fallbackCount, 1);
+  })) p++; else f++;
+
+  if (test('settleSubagentSpend: two rows both above the file fall back once, on the larger figure', () => {
+    const r = settleSubagentSpend(
+      [job({ id: 't1', agentId: 'a1', tokens: 9000 }), job({ id: 't2', agentId: 'a1', tokens: 8000 })],
+      [file('a1', 7000)],
+    );
+    assert.deepStrictEqual(r.agents.map(a => a.tokens), [9000, 8000]);
+    assert.strictEqual(r.subagentTotals.tokens, 9000);
+    assert.strictEqual(r.subagentTotals.fallbackCount, 1);
+  })) p++; else f++;
+
+  if (test('settleSubagentSpend: two rows on two different files, each by fallback, both count', () => {
+    const r = settleSubagentSpend(
+      [job({ id: 't1', agentId: 'a1', tokens: 9000 }), job({ id: 't2', agentId: 'a2', tokens: 8000 })],
+      [file('a1', 7000), file('a2', 300)],
+    );
+    assert.strictEqual(r.subagentTotals.tokens, 17000);
+    assert.strictEqual(r.subagentTotals.fallbackCount, 2);
+  })) p++; else f++;
+
   if (test('settleSubagentSpend: a file no launch claims is left out of the totals', () => {
     const r = settleSubagentSpend([job({ id: 't1', agentId: 'a1' })], [file('a1', 100), file('orphan', 50_000, 'tu-x')]);
     assert.strictEqual(r.subagentTotals.tokens, 100);

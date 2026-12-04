@@ -208,6 +208,25 @@ test('user prompts count only what a person typed; more than one marks the sessi
   assert.equal(r.summary.humanContinued, 1)
 })
 
+test('a typed prompt a compaction replays under its own uuid counts once on the default path (#751)', () => {
+  const { root } = world()
+  tx(root).prompt('/tick', { uuid: 'u1' }).turn()
+    .raw({ type: 'system', subtype: 'compact_boundary', compactMetadata: { trigger: 'auto' } })
+    .raw({ type: 'user', isCompactSummary: true, message: { role: 'user', content: 'summary of the session' } })
+    .prompt('/tick', { uuid: 'u1' }).turn()
+    .write(1 * HOUR)
+  const r = review(root, 'tick')
+  assert.deepEqual(r.sessions.map(s => [s.userPrompts, s.humanContinued]), [[1, false]])
+  assert.equal(r.summary.humanContinued, 0)
+})
+
+test('the same text typed under two uuids counts twice on the default path: the key is the uuid, not the text', () => {
+  const { root } = world()
+  tx(root).prompt('/tick').turn().prompt('yes', { uuid: 'u2' }).turn().prompt('yes', { uuid: 'u3' }).turn().write(1 * HOUR)
+  const r = review(root, 'tick')
+  assert.deepEqual(r.sessions.map(s => [s.userPrompts, s.humanContinued]), [[3, true]])
+})
+
 test('errors group by tool and message prefix with digits and hex folded, with counts and example sessions', () => {
   const { root } = world()
   const a = tx(root).prompt('/tick')
