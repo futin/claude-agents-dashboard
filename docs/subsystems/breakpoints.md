@@ -7,7 +7,7 @@ their own numbers: `hooks/useNarrow.ts` exports `NARROW_PX` (767.98, the `md` de
 tier — which shapes the switcher offers, which options a `<select>` lists) and
 `SHELL_NARROW_PX` (639.98, the `sm` shell tier — which of its two homes the account chip
 is drawn in, see [account-header](account-header.md)). The stacked-layout scroll in
-`components/configs/ConfigsView.tsx` and the Management inspectors reads `NARROW_PX` through `useNarrow` and scrolls with `lib/revealPane.ts`,
+`components/configs/ConfigsView.tsx` and the Git inspector read `NARROW_PX` through `useNarrow` and scrolls with `lib/revealPane.ts`,
 with no literal of its own. Each is fractional so it is a
 true complement of the CSS's `min-width`, with no gap at fractional viewport widths. Design and migration history:
 [2026-09-15-breakpoint-ladder-design.md](../superpowers/specs/2026-09-15-breakpoint-ladder-design.md).
