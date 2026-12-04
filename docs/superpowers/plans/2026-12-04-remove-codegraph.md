@@ -41,6 +41,7 @@ Git | Projects, and the two routes fall through to the server's generic `/api` 4
 | `docs/subsystems/spawn.md` | the measured SIGTERM row names the processes that were running then |
 | `test/sessions/management.test.ts`, `test/settings/configs-entries.test.ts` | `codegraph` is just the sample MCP server name in a Claude Configs fixture |
 | `test/guards/outbound.test.ts` | only the synthetic-source example in the runner-parser case (`function r(bin = 'codegraph')`); the `COMMANDS` entry goes |
+| `docs/subsystems/view-persistence.md` | names the two retired keys Reset still sweeps (Task 4) |
 | `client/src/hooks/useSettings.tsx` | the two retired localStorage keys, kept in `OWNED_KEYS` so Reset sweeps them (Task 1) |
 | `test/settings/client-settings.test.ts` | the case proving a stored `managementTab: 'codegraph'` falls back to `git` (Task 1) |
 
@@ -73,10 +74,17 @@ Git | Projects, and the two routes fall through to the server's generic `/api` 4
 - Modify: `client/src/lib/writeRefusal.ts:6,12,15` — `NOT_PINNED` typed by `OpenFolderError` alone; comment names only `POST /api/open-folder`
 - Modify: `client/src/styles.css` — delete the `── Management › CodeGraph ──` block (≈ lines 3299–3340, every `.cg-*` rule plus `.git-chip.cg-chip-run`,
   `.git-sync.cg-live`, `.git-mx tr.cg-mx-confirm`, `.git-mx .cg-num`); rewrite the Routines block comment (≈ line 3341) so it no longer cites the codegraph chip
-- Modify comments only: `client/src/lib/gitStatsText.ts:134` (drop "twin of `codegraphWhyLine`"), `client/src/lib/revealPane.ts:3` ("the Git inspector")
+- Modify comments only: `client/src/styles.css:1556` (the Analytics lesson-line comment names `.cg-facts`; describe the grid without that class),
+  `client/src/lib/gitStatsText.ts:134` (drop "twin of `codegraphWhyLine`"), `client/src/lib/revealPane.ts:3` ("the Git inspector")
 - Modify tests: `test/settings/post-write.test.ts` (drop the `runNote` import and its one assertion at :128), `test/ui/persisted-value.test.ts` (drop the
   `codegraphInboxFilter` import and its case at :217–221), `test/git/poll-fetch.test.ts:80,92` (drop `useCodegraph` from the hook list, comment → "The Git
   view's gate"), `test/settings/client-settings.test.ts:124` (see Step 1)
+- Modify: `test/visual/views.spec.ts` — the three `codegraph-*` members of the `kind` union (:19), the `CG` const (:66–71) and its four rows with their
+  comment (:95–100), the shot-count docblock (drop "4 codegraph layouts") and `EXPECTED_SHOTS` 104 → 100. Here, not in Task 3: `tsconfig.json` includes
+  `test`, and `test/visual/stage.ts:26` types the rows' `managementTab` as `ManagementTab`, so the `'codegraph'` rows break `pnpm typecheck` at Step 4
+- Delete: `test/visual/__screenshots__/management-daylight-{1280-codegraph-inbox,1280-codegraph-inspector,1280-codegraph-matrix,375-codegraph-inbox}.png`
+- Modify: `docs/subsystems/visual-tests.md:13,21,38` — 104 → 100 shots at :13; drop the `+ 4` term from :21's sum (total 100); delete :38's
+  CodeGraph-shots paragraph
 
 **Interfaces:**
 - Produces: `ManagementTab = 'git' | 'projects'`. Task 2 relies on no client file importing a `Codegraph*` type from `shared/types.ts` after this task.
@@ -117,10 +125,12 @@ Git | Projects, and the two routes fall through to the server's generic `/api` 4
 - Modify tests/guards: `test/api/api-pin-warms.test.ts:65` (drop the row), `test/api/api-write-trust.test.ts:35` (drop `serveCodegraphRun`),
   `test/guards/write-paths.test.ts:40` (drop `'serveCodegraphRun'`), `test/guards/request-types.test.ts:66` (drop `'CodegraphRunRequest'`),
   `test/guards/outbound.test.ts:134` (drop the `server/lib/codegraph.ts` `COMMANDS` entry; keep the :210 parser example)
+- Delete: `test/visual/fixtures/codegraph.ts`; Modify: `test/visual/fixtures/index.ts:6,56` (import and the `/api/codegraph` entry). Here, not in Task 3:
+  the fixture imports `CodegraphRepo` / `CodegraphResponse` / `CodegraphStats` (:10), which this task deletes
 - Modify: `.claude/CLAUDE.md:95–96` — delete the `lib/codegraph.ts` launches clause (the outbound guard reads this list; it must name no file that is gone)
 
 **Interfaces:**
-- Consumes: Task 1 — no client import of any `Codegraph*` type.
+- Consumes: Task 1 — no client or test import of any `Codegraph*` type, the visual fixture aside (deleted here).
 - Produces: none.
 
 - [ ] **Step 1: Write the failing tests** in `test/api/api-management-analytics.test.ts`, next to the existing dropped-path case (`GET /api/management … is a 404 JSON`, :212):
@@ -140,21 +150,14 @@ Git | Projects, and the two routes fall through to the server's generic `/api` 4
 
 - [ ] **Step 5: Commit** — `feat(api)!: remove GET /api/codegraph and POST /api/codegraph/run`.
 
-### Task 3: Visual suite
+### Task 3: Visual suite — run and re-baseline
 
-**Files:**
-- Delete: `test/visual/fixtures/codegraph.ts`, `test/visual/__screenshots__/management-daylight-{1280-codegraph-inbox,1280-codegraph-inspector,
-  1280-codegraph-matrix,375-codegraph-inbox}.png`
-- Modify: `test/visual/fixtures/index.ts:6,56` (import and the `/api/codegraph` entry)
-- Modify: `test/visual/views.spec.ts` — the three `codegraph-*` members of the `kind` union (:19), the `CG` const (:70) and its four rows with their
-  comment (:95–100), the shot-count docblock (drop "4 codegraph layouts") and `EXPECTED_SHOTS` 104 → 100
-- Modify: `docs/subsystems/visual-tests.md:13,38` — 104 → 100 shots; delete the CodeGraph-shots paragraph
+The suite's file edits landed in Tasks 1–2 (typecheck needs them there); this task proves them.
 
-- [ ] **Step 1: Delete and modify** the files above.
-- [ ] **Step 2: Run** `pnpm build && pnpm test:visual` (macOS). Expected: the count check passes at 100. If any other baseline fails, open its diff: a
+- [ ] **Step 1: Run** `pnpm build && pnpm test:visual` (macOS). Expected: the count check passes at 100. If any other baseline fails, open its diff: a
   change confined to the Management rail tree (two sub-items instead of three) is expected — re-baseline with `pnpm test:visual --update-snapshots` and
   read each updated PNG before committing it. Any other diff is a bug in Task 1; stop and fix it there.
-- [ ] **Step 3: Commit** — `test(visual): drop the CodeGraph shots`.
+- [ ] **Step 2: Commit** any re-baselined PNGs — `test(visual): re-baseline after the CodeGraph removal`; nothing to commit if none changed.
 
 ### Task 4: Docs and repo metadata
 
