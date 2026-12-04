@@ -1,7 +1,7 @@
 /**
  * A browser for client hook and component tests: a happy-dom window installed as the globals the client reads (`window`, `document`, `localStorage`, …),
- * a `fetch` stub that answers from a handler and records every call, intervals that run only when a test says so, and `renderHook`, which mounts a hook
- * through react-dom inside `act`.
+ * a `fetch` stub that answers from a handler and records every call, intervals that run only when a test says so, `renderHook`, which mounts a hook
+ * through react-dom inside `act`, and `render` with `click` / `typeInto` / `keyDown` / `blur` for a component tree, queried by its CSS class names.
  *
  * The globals exist only between `installDom()` and its `restore()`, both inside one suite's `run()`: `test/run-all.ts` imports every suite before the
  * first `run()`, and runs them one at a time, so a `window` set at module level would change what every later-imported module sees. For the same reason
@@ -43,7 +43,7 @@ export async function settle(): Promise<void> {
 
 const GLOBALS = [
   'window', 'document', 'navigator', 'localStorage', 'sessionStorage', 'location', 'history', 'HTMLElement', 'HTMLInputElement', 'HTMLTextAreaElement',
-  'Element', 'Node', 'Text', 'Event', 'CustomEvent', 'KeyboardEvent', 'MouseEvent', 'PointerEvent', 'StorageEvent', 'MutationObserver',
+  'Element', 'Node', 'Text', 'Event', 'CustomEvent', 'KeyboardEvent', 'MouseEvent', 'FocusEvent', 'PointerEvent', 'StorageEvent', 'MutationObserver',
   'ResizeObserver', 'IntersectionObserver', 'getComputedStyle', 'matchMedia', 'requestAnimationFrame', 'cancelAnimationFrame', 'DOMParser'
 ] as const;
 
@@ -145,6 +145,72 @@ export async function renderHook<P, R>(hook: (props: P) => R, props: NoInfer<P>,
       container.remove();
     }
   };
+}
+
+export interface Mounted {
+  /** The div the element rendered into, attached to `document.body`. Query it by the stable CSS class names (`.qp-send`), as the visual suite does. */
+  container: HTMLElement;
+  rerender(element: ReactElement): Promise<void>;
+  unmount(): Promise<void>;
+}
+
+/** Mount a component tree under `installDom()`'s window and let its first effects and fetches settle — `renderHook`'s counterpart for components. */
+export async function render(element: ReactElement): Promise<Mounted> {
+  const { createRoot } = await import('react-dom/client');
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  await act(async () => { root.render(element); });
+  await settle();
+  return {
+    container,
+    async rerender(next) {
+      await act(async () => { root.render(next); });
+      await settle();
+    },
+    async unmount() {
+      await act(async () => { root.unmount(); });
+      container.remove();
+    }
+  };
+}
+
+/** `root.querySelector(selector)`, failing the case with the selector when nothing matches rather than handing back null. */
+export function $<E extends Element = HTMLElement>(root: ParentNode, selector: string): E {
+  const el = root.querySelector<E>(selector);
+  if (!el) throw new Error(`no element matches ${selector}`);
+  return el;
+}
+
+/** Click `el` the way a user does — a bubbling click event React's root listener sees — then let what it started settle. */
+export async function click(el: Element): Promise<void> {
+  await act(async () => { el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); });
+  await settle();
+}
+
+/**
+ * Put `text` in an input or textarea as typing would end up: the value set through the element prototype's own setter (React's value tracker would
+ * swallow a plain assignment as its own write) and one bubbling `input` event, which is what React's `onChange` listens to.
+ */
+export async function typeInto(el: HTMLInputElement | HTMLTextAreaElement, text: string): Promise<void> {
+  const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(proto, 'value')!.set!.call(el, text);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await settle();
+}
+
+/** Dispatch a bubbling `keydown` for `key` on `el` (Enter, Escape, …). */
+export async function keyDown(el: Element, key: string): Promise<void> {
+  await act(async () => { el.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })); });
+  await settle();
+}
+
+/** Move focus off `el` as React sees it: its `onBlur` listens to the bubbling `focusout`, which is sent whether or not `el` held focus. */
+export async function blur(el: HTMLElement): Promise<void> {
+  await act(async () => { el.dispatchEvent(new FocusEvent('focusout', { bubbles: true })); });
+  await settle();
 }
 
 /** The pass/fail wrapper every suite here uses, async so a case can await the hook. */

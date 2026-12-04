@@ -449,13 +449,17 @@ test/             node-assert tests over backend + client domain logic, one leve
                   no line anywhere
                   client-dom.ts mounts client hooks under a happy-dom window (devDependency, tests only): the globals live only inside
                   one suite's run(), fetch is a recording stub, and intervals fire only on tick() — the *-hooks.test.ts suites use it
+                  render() with click/typeInto/keyDown/blur mounts a component tree the same way, queried by its
+                  CSS class names — the *-components.test.ts suites use it
                   `pnpm test:coverage` runs run-all.ts and both plugin `node --test` suites under one c8
-                  process: one merged report in coverage/, gated by the ratchet floors in .c8rc.json (#687)
+                  process: one merged report in coverage/, gated by the ratchet floors in .c8rc.json (#687),
+                  by scripts/coverage-areas.ts's per-area floors (non-view code at 90, the views on a ratchet)
                   and by scripts/coverage-transforms.ts, which fails when a file ran under two transforms
                   (a .ts child written outside the repo runs as CommonJS — write it as .mts)
   visual/         the Playwright suite behind `pnpm test:visual` (config in playwright.config.ts at the
                   root): mocked API, screenshots, overflow and contrast (subsystems/visual-tests.md)
-.github/workflows/  ci.yml (the PR gate) and release.yml (tags and publishes each release) — workflows/ci.md
+.github/workflows/  ci.yml (the PR gate), coverage.yml (`pnpm test:coverage` on every push to main) and release.yml
+                  (tags and publishes each release) — workflows/ci.md
 scripts/          install-hooks.sh (`pnpm hooks:install`), ask-remote-hook.sh,
                   plan-remote-hook.sh, permission-notify-hook.sh,
                   remote-decision-hook.sh, stop-notify-hook.sh, stop-failure-hook.sh
@@ -482,6 +486,8 @@ scripts/          install-hooks.sh (`pnpm hooks:install`), ask-remote-hook.sh,
                   test/run-some.ts (workflows/ci.md §Scoped checks),
                   coverage-transforms.ts — `pnpm test:coverage`'s check that every repo
                   file ran as one transform across the run's processes, so c8's merge is sound,
+                  coverage-areas.ts — `pnpm test:coverage`'s per-area floors over c8's json-summary:
+                  the views (client/src/components/, App.tsx, main.tsx) apart from the rest,
                   gen-plugin-lib.ts (`pnpm plugin:gen`) — transpiles the sources in its
                   LIB_MODULES list (shared/{cron,frontmatter,routine-file}.ts and
                   server/lib/{agents,subagent-usage,usage-line,transcript-record,paths,transcript-text}.ts)

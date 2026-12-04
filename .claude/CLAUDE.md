@@ -37,10 +37,11 @@ read it (plus the relevant `docs/subsystems/*.md`) *before* changing an area. `d
   under `plugin/skills/git-sync/`.**
 - `pnpm test:coverage` — `test/run-all.ts`, kaizen's and git-sync's `node --test` suites under one c8 process: one merged report (`coverage/`, gitignored)
   that exits non-zero when a suite fails, a total falls under its floor in `.c8rc.json`, or `scripts/coverage-transforms.ts` finds a file loaded under
-  two transforms (c8 would merge those into wrong numbers — a child script written outside the repo is `.mts`, never `.ts`). The floors are a ratchet,
-  not the goal: today's merged totals rounded down (73 statements, 92 branches, 91 functions, 73 lines, measured 2026-12-02), raised as coverage lands
-  until all four reach 90 (#687). Local
-  only, not in CI yet: ~30 min on this machine (2026-12-01), git-sync alone ~12 of it.
+  two transforms (c8 would merge those into wrong numbers — a child script written outside the repo is `.mts`, never `.ts`). `.c8rc.json`'s whole-repo
+  floors are a ratchet (78 statements, 92 branches, 94 functions, 78 lines, measured 2026-12-04, rounded down); then `scripts/coverage-areas.ts` gates
+  each area on its own floors: everything but the views at 90 on all four, and the views (`client/src/components/`, `App.tsx`, `main.tsx`, 3.9%
+  statements on 2026-12-04) on a ratchet raised as component suites land (#744). Runs in CI on every push to `main` and on demand (`coverage.yml`), not on PRs:
+  ~30 min on this machine (2026-12-01), git-sync alone ~12 of it.
 - `pnpm test:visual` — Playwright screenshot, overflow and contrast suite over the built client with a mocked API (`docs/subsystems/visual-tests.md`).
   On demand, **macOS only**, not part of `pnpm test`; re-baseline with `pnpm test:visual --update-snapshots` (no `--`).
 - `pnpm plugin:sync` — reinstall the plugin once a `plugin/` change is pushed to `main`; the installed copy is a snapshot, not a link, so until this

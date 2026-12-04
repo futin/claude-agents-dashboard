@@ -17,6 +17,15 @@ for a non-API path (#214; an unmatched `/api` path is the router's own 404 JSON 
 Allowed title types: `feat`, `fix`, `perf` (these may carry `!`), and `docs`, `chore`, `test`, `refactor`, `ci`, `build` (these may not). The scope, if
 any, is lowercase `[a-z0-9-]`. A GitHub "Revert …" title fails until it is retitled.
 
+## Coverage
+
+`.github/workflows/coverage.yml` runs `pnpm test:coverage` on every push to `main` and on `workflow_dispatch` — not on PRs, and it is not one of the
+ruleset's required contexts: the merged run takes ~30 min on this machine (2026-12-01), against a few minutes for `ci / checks`. A merge that drops
+coverage under a floor turns that run red on `main`, and the next PR fixes it, as for the scoped-check backstop below. It fails when a suite fails, a
+merged total falls under its `.c8rc.json` floor, a file ran under two transforms (`scripts/coverage-transforms.ts`), or an area falls under its floor in
+`scripts/coverage-areas.ts`: everything but the views at 90 on all four metrics, the views (`client/src/components/`, `App.tsx`, `main.tsx`) on a
+ratchet. Raise a floor in the PR that lifts the number, never lower one to make a run pass. The floors were measured on macOS; the runner is Linux.
+
 ## Scoped checks
 
 `scripts/ci-scope.ts` is the one check command, ported from backlog-manager's `scripts/ci-scope.mjs`. It reads the PR's changed files and runs only what
