@@ -218,6 +218,23 @@ export async function run(): Promise<number> {
     });
   }));
 
+  // The CodeGraph view was removed; an old tab or script still calling its routes gets the generic miss, never the old answer or the SPA shell.
+  check(await testAsync('GET /api/codegraph (the removed CodeGraph read) is a 404 JSON', async () => {
+    await withServer(ENV, async h => {
+      const reply = await h.req('/api/codegraph');
+      assert.equal(reply.status, 404);
+      assert.equal(reply.json?.error, 'not found');
+    });
+  }));
+
+  check(await testAsync('POST /api/codegraph/run (the removed CodeGraph write) is a 404 JSON, not a write-gate 403', async () => {
+    await withServer(ENV, async h => {
+      const reply = await h.req('/api/codegraph/run', { method: 'POST', body: JSON.stringify({ dirName: 'x', kind: 'sync' }), headers: { 'content-type': 'application/json' } });
+      assert.equal(reply.status, 404);
+      assert.equal(reply.json?.error, 'not found');
+    });
+  }));
+
   /* ------------------------------------------- unknown /api/* routing (#681) */
 
   check(await testAsync('an unknown /api path is 404 JSON under any method, and bare /api too', async () => {

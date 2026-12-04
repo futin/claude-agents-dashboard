@@ -62,7 +62,6 @@ const ROUTES: Route[] = [
   { name: 'POST /api/git-quick', path: () => '/api/git-quick', method: 'POST', body: () => ({ dirName: '-not-pinned', op: 'pull' }), status: 404 },
   { name: 'POST /api/open-folder', path: () => '/api/open-folder', method: 'POST', body: () => ({ path: '/not/a/pin' }), status: 403 },
   { name: 'POST /api/routines/validate', path: () => '/api/routines/validate', method: 'POST', body: () => ({ name: 'nightly', text: job }), status: 200 },
-  { name: 'GET /api/codegraph', path: () => '/api/codegraph', status: 200 },
 ];
 
 /** Whether `reply` settles within `ms`. */
