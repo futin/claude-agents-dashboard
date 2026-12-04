@@ -15,7 +15,7 @@ import {
 } from './usage-rate.js';
 import type { ErrorBand, Interval } from './usage-rate.js';
 import { detectBoost, emptyBoost } from './usage-boost.js';
-import { HOURS_PER_WEEK, confidenceOf, walkForward } from './usage-forecast.js';
+import { HOURS_PER_WEEK, confidenceOf, flatProfile, walkForward } from './usage-forecast.js';
 import type {
   ModelRateRow, RateLimit, UsageCoverage, UsageHistoryResponse, UsageProfileCell, UsageProfileResponse, UsageRatesResponse
 } from '../../shared/types.js';
@@ -45,8 +45,10 @@ export function blankUsageProfile(offsetMinutes: number, error?: true): UsagePro
  * timezone — so every calendar edge is testable (test/usage/usage-profile-api.test.ts).
  *
  * The walk is re-run here with the *same* implementation that produced the
- * projection in `usage-pace.ts`, so the inspector can never drift from what it
- * claims to disclose. And it deliberately carries **no raw samples and no file
+ * projection in `usage-pace.ts`, and with the same profile: it follows the
+ * projection's `forecastConfidence`, walking flat when that is `'none'` — the
+ * rate was not corrected to an active rate, so the learned weights would
+ * discount idle time a second time. And it deliberately carries **no raw samples and no file
  * paths** — cells and the walk only, the same posture as `NTFY_TOPIC` never
  * leaving the server.
  *
@@ -112,11 +114,14 @@ export function shapeUsageProfile(opts: {
     };
   }
 
+  // Follow the projection's decision rather than re-deciding it: `usage-pace.ts` shapes the walk only when it corrected the wall slope into an
+  // active rate, and says so with `forecastConfidence`. An absent field keeps the shaped walk — every walkable weekly limit it returns carries one.
+  const flat = weekly!.forecastConfidence === 'none';
   const walked = walkForward({
     nowMs,
     utilization: weekly!.utilization as number,
     activeRatePerHour: rate as number,
-    profile,
+    profile: flat ? flatProfile(1) : profile,
     resetsAtMs,
     offsetMinutes
   });
@@ -131,7 +136,8 @@ export function shapeUsageProfile(opts: {
       gain: x.gain,
       cum: x.cum,
       weight: x.weight,
-      learned: x.learned,
+      // flatProfile trusts all 168 hours, so its steps would all read as measured; none of them is.
+      learned: flat ? false : x.learned,
       hourOfWeek: x.hw
     })),
     exhaustAt: walked.exhaustAtMs == null ? null : new Date(walked.exhaustAtMs).toISOString(),

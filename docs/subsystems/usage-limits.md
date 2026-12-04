@@ -358,7 +358,9 @@ part) returns the 168 cells, the fallback mean, the confidence, and the walk beh
 current projection — **never raw samples and never file paths**, the same posture as
 `NTFY_TOPIC` never leaving the server. That still holds after the history view landed: the recorded series
 has its own endpoint, `GET /api/usage/history`, so this body never grows samples. It re-runs the *same* `walkForward` that produced
-the projection, so the inspector cannot drift from what it discloses.
+the projection, with the profile the projection chose: when the weekly limit's `forecastConfidence` is `'none'` — the rate is a raw wall slope
+not yet corrected to an active rate — it walks flat, as the header did, and marks no step measured; otherwise it walks the learned profile. So the
+inspector cannot drift from what it discloses.
 Since the re-skin pass it also carries the window's **own** two facts — `utilizationPct` and
 `resetsAt` — and the walk's `dutyCycle`. All three were already in scope at the call site
 or already returned by `walkForward`, and all three are stated by the page before any
