@@ -51,7 +51,7 @@ the server's `ROUTINE_WINDOWS` is the same list; see [routines](routines.md#the-
 `{ outcome: '' | 'failed' | 'lost', runner: '' | 'claude' | 'shell', job }`, default all `''`; each field falls back to `''` on its own, and `job` takes any
 string, so a filter on a job deleted since still reads "no runs that match"), which Usage sub-tab
 opens (`forecast` | `rates` | `history`), which Management sub-view is showing (`managementTab`: `git` |
-`projects` | `codegraph`, default `git`, which is also where a main-row click on Management lands: `items[0]` of its tree), which Routines sub-view
+`projects`, default `git`; a stored `codegraph` from the removed sub-view reads as `git`, which is also where a main-row click on Management lands: `items[0]` of its tree), which Routines sub-view
 is showing (`routinesTab`: `jobs` | `runs`, default `jobs`, the same way), and which Settings page is showing (`settingsTab`: `local` |
 `shared`). A `settingsTab: 'pinned'` stored by an older release fails the validator and falls back to
 `local`. A `managementTab: 'pinned'` is the other case: that sub-view was renamed, not removed, so `clampSettings` reads it as `projects` and the device keeps its

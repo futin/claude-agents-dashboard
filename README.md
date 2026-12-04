@@ -16,7 +16,7 @@ Answer their questions, send follow-ups and launch new sessions from the browser
 - **Act from anywhere** — answer an `AskUserQuestion`, send a plan back for revision, or type (or dictate) a follow-up after a turn ends, from your
   phone. Pending permission prompts show up too, so you know which terminal to go back to.
 - **Start and schedule work** — launch a new headless `claude` session in any recent project, and run recurring jobs as OS-scheduled routines.
-- **Keep an eye on your repos** — local git state of your pinned projects, quick pull/push, a one-tap `/git-sync`, and CodeGraph index status.
+- **Keep an eye on your repos** — local git state of your pinned projects, quick pull/push, and a one-tap `/git-sync`.
 - **Know your limits** — the 5-hour and weekly rate-limit bars, with a forecast of when the current pace runs the window out.
 - **Learn from finished sessions** — token post-mortems and lessons from the bundled `/kaizen` skill, and a read-only browser for all your Claude config.
 - **Get pinged** — push notifications via [ntfy](https://ntfy.sh) when a session needs you, a turn finishes, a routine fails or a usage window resets.
@@ -39,7 +39,6 @@ Monitoring is **read-only and needs no setup in Claude Code**: everything comes 
 |------|---------|
 | `git` | Management › Git, Pull / Push / Sync |
 | [`gh`](https://cli.github.com), signed in | the PR card in the chat drawer |
-| [`codegraph`](docs/subsystems/codegraph.md) | Management › CodeGraph |
 | `whisper-cpp` + `ffmpeg` | [dictation](docs/workflows/dictation-setup.md) |
 | [Tailscale](https://tailscale.com) | phone access away from home, and the HTTPS that dictation needs |
 | [ntfy](https://ntfy.sh) app on your phone | [push notifications](docs/workflows/push-notify-setup.md) |
@@ -139,7 +138,6 @@ Answers, plan verdicts, messages and dictation are session write paths. All of t
   - **Git** ([git-stats](docs/subsystems/git-stats.md)): read-only local git state of each pinned repo — uncommitted work, unmerged branches and how far
     they are from the trunk — in four layouts (Inbox, Matrix, Inspector, Branches). An opt-in background `git fetch`, and a Sync button that launches a
     headless `/git-sync` session in that repo. Its menu also offers a fast-forward-only **Pull** and a **Push** of that one repo, never forced.
-  - **CodeGraph** ([codegraph](docs/subsystems/codegraph.md)): the `codegraph` CLI's index state of each pinned repo, with Sync and Reindex keys.
 
 ### Usage and limits
 
@@ -273,7 +271,7 @@ remote-control set above. The full picture is in [`docs/overview.md`](docs/overv
 - **Outbound calls:** exactly two kinds — the ntfy push (only when you configure a topic) and the usage-bar read from Anthropic's API (`SHOW_USAGE=false`
   turns it off). Besides those, the server runs local programs, none of them a third kind of call:
   - always, or as soon as the matching view or card is open: `ps` and `lsof` for session liveness on every scan; `security` for the keychain token and
-    `claude` for a token refresh while the usage bar is on; `git` and `codegraph` behind the Git and CodeGraph views; `gh pr view` behind the PR card; the
+    `claude` for a token refresh while the usage bar is on; `git` behind the Git view; `gh pr view` behind the PR card; the
     browser auto-open on `pnpm start`; `launchctl` or `crontab`, `pgrep`, `ps` and `sysctl` to install routines on start and check their runs;
   - only on a setting or a press: `git fetch` on the pinned repos when you turn the Git fetch timer on, the fetch and push behind Pull and Push, `claude`
     for spawns and routines, `ffmpeg` plus whisper for dictation, `ioreg` for the at-desk check behind pushes and held answers (macOS), and `open` for
