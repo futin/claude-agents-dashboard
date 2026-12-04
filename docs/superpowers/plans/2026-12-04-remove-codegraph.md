@@ -83,7 +83,7 @@ Git | Projects, and the two routes fall through to the server's generic `/api` 4
   comment (:95–100), the shot-count docblock (drop "4 codegraph layouts") and `EXPECTED_SHOTS` 104 → 100. Here, not in Task 3: `tsconfig.json` includes
   `test`, and `test/visual/stage.ts:26` types the rows' `managementTab` as `ManagementTab`, so the `'codegraph'` rows break `pnpm typecheck` at Step 4
 - Delete: `test/visual/__screenshots__/management-daylight-{1280-codegraph-inbox,1280-codegraph-inspector,1280-codegraph-matrix,375-codegraph-inbox}.png`
-- Modify: `docs/subsystems/visual-tests.md:13,21,38` — 104 → 100 shots at :13; drop the `+ 4` term from :21's sum (total 100); delete :38's
+- Modify: `docs/subsystems/visual-tests.md:13,21,38` — 104 → 100 shots at :13 and delete that row's clause listing the four CodeGraph shots; drop the `+ 4` term from :21's sum (total 100); delete :38's
   CodeGraph-shots paragraph
 
 **Interfaces:**
