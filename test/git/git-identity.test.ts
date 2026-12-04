@@ -32,11 +32,22 @@ export async function run(): Promise<number> {
   const linked = path.join(tmp, 'link');
   fs.symlinkSync(path.join(tmp, 'repo'), linked);
 
-  check(await test('repoIdentity: exit 0, two lines → both trimmed, the common dir realpathed through a symlink', async () => {
+  check(await test('repoIdentity: exit 0, three lines → all trimmed, the common and git dirs realpathed through a symlink', async () => {
     const calls: string[][] = [];
-    const id = await repoIdentity('/x', fake(0, `  ${linked}  \n  ${path.join(linked, '.git')}  \n`, calls));
-    assert.deepStrictEqual(id, { ok: true, toplevel: linked, commonDir: realCommon });
-    assert.deepStrictEqual(calls, [['rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir']]);
+    const id = await repoIdentity('/x', fake(0, `  ${linked}  \n  ${path.join(linked, '.git')}  \n  ${path.join(linked, '.git')}  \n`, calls));
+    assert.deepStrictEqual(id, { ok: true, toplevel: linked, commonDir: realCommon, gitDir: realCommon });
+    assert.deepStrictEqual(calls, [['rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir', '--absolute-git-dir']]);
+  }));
+
+  check(await test('repoIdentity: a linked worktree → gitDir is its own dir under the common dir', async () => {
+    const wtDir = path.join(realCommon, 'worktrees', 'wt');
+    fs.mkdirSync(wtDir, { recursive: true });
+    const id = await repoIdentity('/x', fake(0, `${tmp}/wt\n${realCommon}\n${wtDir}\n`));
+    assert.deepStrictEqual(id, { ok: true, toplevel: `${tmp}/wt`, commonDir: realCommon, gitDir: wtDir });
+  }));
+
+  check(await test('repoIdentity: exit 0 with two lines (no git dir) → malformed', async () => {
+    assert.deepStrictEqual(await repoIdentity('/x', fake(0, `${linked}\n${path.join(linked, '.git')}\n`)), { ok: false, reason: 'malformed' });
   }));
 
   check(await test('repoIdentity: exit 128 → not-git', async () => {

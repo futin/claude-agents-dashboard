@@ -65,7 +65,7 @@ import { runQuickOp } from './lib/git-quick.js';
 import { resumeTarget } from './lib/resume-target.js';
 import { ANY_PR_RE, readSessionPrAsync } from './lib/pr-detect.js';
 import { readPrStatus } from './lib/pr-status.js';
-import { readGitStats, readGitStatsOrLast } from './lib/git-stats.js';
+import { invalidateGitStatsWindow, readGitStats, readGitStatsOrLast } from './lib/git-stats.js';
 import { classifyOrigin, resolvePeer } from './lib/origin.js';
 import { releasesPayload } from './lib/releases.js';
 import { extForMime, isTranscribing, probeTranscribe, transcribe } from './lib/transcribe.js';
@@ -1577,7 +1577,8 @@ export async function servePinsRead(config: Config, res: ServerResponse): Promis
 }
 
 /**
- * `GET /api/git-stats` — the local git state of every pinned project (git-stats spec §3). One parameter, `stale=ok` ({@link readGitStatsOrLast}), and no method check, like the read routes beside it:
+ * `GET /api/git-stats` — the local git state of every pinned project (git-stats spec §3). Two parameters, `stale=ok` ({@link readGitStatsOrLast}) and
+ * `fresh=1` (skip the shared window, {@link readGitStats}); any other value of either is ignored. No method check, like the read routes beside it:
  * the repo paths come from the stored pins, never from the request. A repo that fails reports its own `error` state; only an unreadable pin list is a 500.
  * Every answer marks the Git view watched, which is what lets the fetch timer run (git-fetch spec D2).
  */
@@ -1585,7 +1586,7 @@ export async function serveGitStats(config: Config, params: URLSearchParams, res
   try {
     markGitWatched();
     await pinWarmsReady();
-    sendJson(res, 200, await (params.get('stale') === 'ok' ? readGitStatsOrLast(config) : readGitStats(config)));
+    sendJson(res, 200, await (params.get('stale') === 'ok' ? readGitStatsOrLast(config) : readGitStats(config, { fresh: params.get('fresh') === '1' })));
   } catch (e) {
     console.error('[dashboard] git stats read failed:', (e as Error).message);
     sendJson(res, 500, { error: 'git stats read failed' });
@@ -1631,6 +1632,9 @@ export async function serveGitQuick(config: Config, req: IncomingMessage, res: S
   if (!pin || pin.path === null) return sendJson(res, 404, { error: 'not a pinned project' });
   try {
     const answer = await runQuickOp({ name: pin.name, toplevel: pin.path }, op);
+    // Anything past the 409s may have moved a ref — a pull's own fetch included, even one that then found `nothing` — so the poll this answer queues must
+    // read, not get the shared window's copy (#747).
+    if (answer.refusal !== 'fetch-running' && answer.refusal !== 'busy') invalidateGitStatsWindow();
     sendJson(res, answer.refusal === 'fetch-running' || answer.refusal === 'busy' ? 409 : 200, answer);
   } catch (e) {
     console.error('[dashboard] git quick failed:', (e as Error).message);

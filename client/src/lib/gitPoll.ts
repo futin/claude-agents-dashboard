@@ -58,9 +58,13 @@ export function skewOf(generatedAt: number, receiptMs: number): number {
   return receiptMs - generatedAt;
 }
 
-/** The first poll takes the server's last read (`stale=ok`) so the page paints at once; every later one asks for a fresh read. */
-export function gitStatsUrl(first: boolean): string {
-  return first ? '/api/git-stats?stale=ok' : '/api/git-stats';
+/**
+ * The first poll takes the server's last read (`stale=ok`) so the page paints at once. After that, a poll the user asked for (`fresh`: Local sync, the poll
+ * after a Fetch all or a quick pull/push) skips the server's shared window with `fresh=1`; the timer's and the visibility polls may share a read another
+ * reader made in the last 25 s (#747).
+ */
+export function gitStatsUrl(first: boolean, fresh = false): string {
+  return first ? '/api/git-stats?stale=ok' : fresh ? '/api/git-stats?fresh=1' : '/api/git-stats';
 }
 
 /** A body the view can draw; anything else is a failed poll. */

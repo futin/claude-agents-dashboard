@@ -26,6 +26,7 @@ export interface GitStatsState {
  * `GET /api/git-stats` for the Management › Git sub-view. Mounted only while that sub-view is, so switching to Projects or leaving the section stops it. The
  * schedule — on mount (the server's last read first, then a fresh one), every 30s while the page is visible, at once on becoming visible — is `startGitPoll`'s, tested apart from the DOM; the in-flight
  * bookkeeping is `createPollGate`'s: a poll asked for during another runs once after it, because the one in flight may predate what the caller just did.
+ * `refresh()` polls ask for `fresh=1`; the timer's do not (`gitStatsUrl`).
  */
 export function useGitStats(): GitStatsState {
   const [data, setData] = useState<GitStatsResponse | null>(null);
@@ -41,11 +42,14 @@ export function useGitStats(): GitStatsState {
     const gate = createPollGate();
     // The first poll takes the server's last read (`gitStatsUrl`), then polls again straight away for a fresh one (`gitStatsAnswer`).
     let first = true;
+    // Set by `refresh()` and spent by the next poll that goes out — the queued one, when `refresh()` lands mid-poll.
+    let wantFresh = false;
     const run = () => {
       setPolling(true);
       let followUp = false;
-      const url = gitStatsUrl(first);
+      const url = gitStatsUrl(first, wantFresh);
       first = false;
+      wantFresh = false;
       pollFetch(url)
         .then(res => {
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -72,10 +76,13 @@ export function useGitStats(): GitStatsState {
           else setPolling(false);
         });
     };
-    const request = () => { if (gate.request() === 'run') run(); };
-    pollRef.current = request;
+    const request = (fresh = false) => {
+      if (fresh) wantFresh = true;
+      if (gate.request() === 'run') run();
+    };
+    pollRef.current = () => request(true);
     const stop = startGitPoll({
-      poll: request,
+      poll: () => request(),
       isVisible: () => document.visibilityState === 'visible',
       onVisibilityChange: cb => {
         document.addEventListener('visibilitychange', cb);
