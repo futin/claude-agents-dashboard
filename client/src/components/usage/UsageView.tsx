@@ -1,5 +1,5 @@
 import { useSettings } from '../../hooks/useSettings';
-import type { UsageTab } from '../../lib/settings';
+import { USAGE_TAB_OPTIONS, type UsageTab } from '../../lib/settings';
 import { Band } from './Sheet';
 import { UsageHistory } from './UsageHistory';
 import { UsageProfile } from './UsageProfile';
@@ -33,12 +33,6 @@ import { UsageRates } from './UsageRates';
  * Default export → its own lazy chunk, like every section but Sessions.
  */
 
-const TABS: { value: UsageTab; label: string }[] = [
-  { value: 'forecast', label: 'Forecast' },
-  { value: 'rates', label: 'Token value' },
-  { value: 'history', label: 'History' }
-];
-
 const SUBS: Record<UsageTab, string> = {
   forecast: 'The duty cycle behind the weekly projection in the header · recorded on this '
     + 'machine, folded weekly',
@@ -52,7 +46,7 @@ export default function UsageView() {
 
   return (
     <div className="usage-section">
-      <Band title={`Usage · ${TABS.find(t => t.value === tab)!.label}`} sub={SUBS[tab]} />
+      <Band title={`Usage · ${USAGE_TAB_OPTIONS.find(t => t.value === tab)?.label ?? tab}`} sub={SUBS[tab]} />
       {tab === 'forecast' ? <UsageProfile /> : tab === 'rates' ? <UsageRates /> : <UsageHistory />}
     </div>
   );

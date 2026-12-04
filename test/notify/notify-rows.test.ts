@@ -4,6 +4,7 @@
 import assert from 'node:assert';
 
 import { NOTIFY_EVENT_ROWS, notifyRowState } from '../../client/src/lib/notifyRows.js';
+import { NOTIFY_EVENTS } from '../../server/lib/settings.js';
 
 function test(name: string, fn: () => void): boolean {
   try { fn(); console.log('  ✓ ' + name); return true; }
@@ -17,6 +18,17 @@ const ON = { notifyAvailable: true, usageAvailable: true, recordUsageHistory: tr
 export function run(): number {
   let p = 0, f = 0;
   console.log('\n=== notifyRows.ts ===\n');
+
+  if (test('the rows cover the server\'s NOTIFY_EVENTS exactly, with no duplicate key', () => {
+    const keys: string[] = NOTIFY_EVENT_ROWS.map(r => r.key);
+    assert.deepStrictEqual([...keys].sort(), [...NOTIFY_EVENTS].sort());
+    assert.strictEqual(keys.length, new Set(keys).size, 'a duplicate row');
+  })) p++; else f++;
+
+  if (test('the rows keep their order, head to tail', () => {
+    assert.deepStrictEqual(NOTIFY_EVENT_ROWS.map(r => r.key),
+      ['question', 'permission', 'plan', 'stop', 'routine-failed', 'tick-capped', 'usage-limit', 'usage-reset']);
+  })) p++; else f++;
 
   if (test('Backlog tick blocked follows Routine failed, copy verbatim, and is disabled only by a missing topic', () => {
     const keys = NOTIFY_EVENT_ROWS.map(r => r.key);
