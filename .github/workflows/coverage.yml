@@ -1,0 +1,39 @@
+# The coverage gate (#687, docs/workflows/ci.md §Coverage): `pnpm test:coverage` on every push to main and on demand. It fails when a suite fails, a
+# merged total falls under its `.c8rc.json` floor, or an area falls under its floor in `scripts/coverage-areas.ts` (non-view code at 90, the view layer
+# on a ratchet). Not a PR check: the merged run takes ~30 min, so a PR stays on `ci.yml`'s faster gate and a merge that drops coverage turns main red.
+name: coverage
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push supersedes an older run: only the tip of main needs a verdict.
+concurrency:
+  group: coverage-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      # Full history, as the skills job checks out: git-sync's suite builds its fixtures with git.
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          # v5 defaults this on, and it then looks for the packageManager binary (pnpm) before corepack has installed it.
+          package-manager-cache: false
+      - name: Coverage
+        env:
+          COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile
+          pnpm test:coverage

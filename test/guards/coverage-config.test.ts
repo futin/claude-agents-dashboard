@@ -2,6 +2,7 @@
  * Pins `pnpm test:coverage` (#687): one c8 process over all three suites — `test/run-all.ts`, kaizen's and git-sync's `node --test` suites — so the report
  * is one merged table, git-sync is counted once rather than reading 0% because its tests live outside `pnpm test`, and a failing suite or a total under
  * its threshold exits non-zero, and a file loaded under two transforms fails `scripts/coverage-transforms.ts`. The suite globs are read from `test` and `test:skills`, so a suite moved there and not here fails at once.
+ * After c8, `scripts/coverage-areas.ts` gates the view layer and the rest on floors of their own, and `.github/workflows/coverage.yml` runs it all on main.
  */
 import assert from 'node:assert';
 import fs from 'node:fs';
@@ -93,6 +94,17 @@ export function run(): number {
       assert.ok(fs.existsSync(abs), `${file} is gone — drop it from exclude`);
       assert.ok(isTypeOnly(fs.readFileSync(abs, 'utf8')), `${file} has runtime code — it must be covered, not excluded`);
     }
+  });
+
+  ok('test:coverage runs the per-area check after c8, only when c8 passed, on the json-summary c8 writes', () => {
+    assert.ok(cov.endsWith("' && tsx scripts/coverage-areas.ts"), `the area check follows the c8 command: ${cov}`);
+    assert.ok((rc.reporter as string[]).includes('json-summary'), 'json-summary reporter, which coverage-areas.ts reads');
+  });
+
+  ok('coverage.yml runs pnpm test:coverage on every push to main and on demand', () => {
+    const wf = fs.readFileSync(path.join(root, '.github', 'workflows', 'coverage.yml'), 'utf8');
+    assert.match(wf, /^on:\n {2}push:\n {4}branches: \[main\]\n {2}workflow_dispatch:/m, 'push to main + workflow_dispatch');
+    assert.match(wf, /^\s+pnpm install --frozen-lockfile\n\s+pnpm test:coverage$/m, 'install, then the one coverage command');
   });
 
   ok('the report directory is gitignored', () => {
