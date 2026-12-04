@@ -171,6 +171,33 @@ const TAGS: Record<NotifyEvent, string> = {
   'usage-reset': 'arrows_counterclockwise'
 };
 
+/**
+ * The `StopFailure` hook's `error` value → the label its push names. The CLI enum, measured on 2.1.333 (2026-12-03); `unknown` and any value not
+ * listed fall to `API error` in {@link failurePhrase}.
+ */
+const FAILURE_LABELS: Record<string, string> = {
+  rate_limit: 'rate limit',
+  overloaded: 'API overloaded',
+  server_error: 'API server error',
+  authentication_failed: 'auth failed',
+  oauth_org_not_allowed: 'auth failed',
+  account_on_hold: 'account on hold',
+  verification_required: 'verification required',
+  billing_error: 'billing error',
+  invalid_request: 'invalid request',
+  model_not_found: 'model not found',
+  max_output_tokens: 'output token limit',
+  cloud_credential_error: 'cloud credentials'
+};
+
+/**
+ * The body line of a failed turn's push: `Turn failed — <label>`. The input is only ever a lookup key — it never appears in the output, so whatever
+ * a hook sends cannot reach the phone. `Object.hasOwn` keeps `__proto__` and `constructor` from resolving through the prototype.
+ */
+export function failurePhrase(kind: string): string {
+  return `Turn failed — ${Object.hasOwn(FAILURE_LABELS, kind) ? FAILURE_LABELS[kind] : 'API error'}`;
+}
+
 /** The request call `httpsSend` makes — `https.request`'s shape, narrowed to the one overload it uses. */
 type RequestFn = (url: URL, options: https.RequestOptions, callback: (res: IncomingMessage) => void) => ClientRequest;
 
@@ -452,11 +479,13 @@ function routeAndDeliver(
  * by a notification. A send that needs the idle reading (`requireAfk`, or a desk
  * topic to route between) finishes in a caught async continuation; one that does
  * not is delivered before this returns.
+ *
+ * `ctx.phrase` and `ctx.tags` replace the event's own body line and ntfy tags: a failed turn rides `stop`'s gate with {@link failurePhrase} and `warning`.
  */
 export function maybeSend(
   config: Config,
   event: NotifyEvent,
-  ctx: { sessionId: string; permissionMode?: string; phrase?: string }
+  ctx: { sessionId: string; permissionMode?: string; phrase?: string; tags?: string }
 ): void {
   try {
     if (!config.ntfyTopic) return;
@@ -479,7 +508,7 @@ export function maybeSend(
 
     // Exactly one publish, to exactly one topic — see `routePush`.
     const phoneClick = clickUrl(config, ctx.sessionId);
-    const payload = () => ({ ...sessionPayload(resolveSessionLabel(config, ctx.sessionId), ctx.phrase ?? PHRASE[event]), tags: TAGS[event] });
+    const payload = () => ({ ...sessionPayload(resolveSessionLabel(config, ctx.sessionId), ctx.phrase ?? PHRASE[event]), tags: ctx.tags ?? TAGS[event] });
     if (!settings.notify.requireAfk) {
       routeAndDeliver(config, phoneClick, settings.idleSecs, readIdle, payload);
       return;

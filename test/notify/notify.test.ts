@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import {
-  AUTO_MODES, maybeSend, ntfyHeaders, resetNotify, resolveSessionLabel, routineClickUrl, sendRoutineEvent, sendTest, sendTickCappedEvent, sendUsageEvent,
+  AUTO_MODES, failurePhrase, maybeSend, ntfyHeaders, resetNotify, resolveSessionLabel, routineClickUrl, sendRoutineEvent, sendTest, sendTickCappedEvent, sendUsageEvent,
   notifySettled, setIdleSource, setLabelResolver, setRequest, setSender, shouldNotify, tickCanSend, tickCappedClickUrl, usageCanSend, usageClickUrl
 } from '../../server/lib/notify.js';
 import { atDesk } from '../../server/lib/idle.js';
@@ -253,6 +253,47 @@ export async function run(): Promise<number> {
     for (const leak of ['bypassPermissions', SID]) {
       assert.ok(!visible.includes(leak), `visible payload must not contain ${leak}`);
     }
+  }))) p++; else f++;
+
+  /* ------------------------------------------------ a failed turn (#735) */
+
+  if (test('failurePhrase: rate_limit, server_error and oauth_org_not_allowed name their kind', () => {
+    assert.strictEqual(failurePhrase('rate_limit'), 'Turn failed — rate limit');
+    assert.strictEqual(failurePhrase('server_error'), 'Turn failed — API server error');
+    assert.strictEqual(failurePhrase('oauth_org_not_allowed'), 'Turn failed — auth failed');
+  })) p++; else f++;
+
+  if (test('failurePhrase: unknown, empty, prototype keys and arbitrary text all fall to API error and never echo the input', () => {
+    for (const kind of ['unknown', '', '__proto__', 'constructor', 'toString', 'Bearer sk-ant-secret']) {
+      assert.strictEqual(failurePhrase(kind), 'Turn failed — API error', `kind ${JSON.stringify(kind)}`);
+    }
+    assert.ok(!failurePhrase('Bearer sk-ant-secret').includes('sk-ant'));
+  })) p++; else f++;
+
+  if (test('failurePhrase: every row of the label table maps to its label', () => {
+    const table: Array<[string, string]> = [
+      ['rate_limit', 'rate limit'], ['overloaded', 'API overloaded'], ['server_error', 'API server error'],
+      ['authentication_failed', 'auth failed'], ['oauth_org_not_allowed', 'auth failed'], ['account_on_hold', 'account on hold'],
+      ['verification_required', 'verification required'], ['billing_error', 'billing error'], ['invalid_request', 'invalid request'],
+      ['model_not_found', 'model not found'], ['max_output_tokens', 'output token limit'], ['cloud_credential_error', 'cloud credentials'],
+      ['unknown', 'API error']
+    ];
+    for (const [kind, label] of table) assert.strictEqual(failurePhrase(kind), `Turn failed — ${label}`, kind);
+  })) p++; else f++;
+
+  if (await testAsync('maybeSend: ctx.tags and ctx.phrase replace the stop push’s tags and body line', () => inTmpCwd(sent => {
+    setSettings({ notify: { enabled: true, events: { stop: true } } });
+    maybeSend(conf(), 'stop', { sessionId: SID, phrase: 'Turn failed — rate limit', tags: 'warning' });
+    assert.strictEqual(sent.length, 1);
+    assert.strictEqual(sent[0].body.split('\n')[0], 'Turn failed — rate limit');
+    assert.strictEqual(sent[0].tags, 'warning');
+  }))) p++; else f++;
+
+  if (await testAsync('maybeSend: without ctx.tags a stop push keeps white_check_mark', () => inTmpCwd(sent => {
+    setSettings({ notify: { enabled: true, events: { stop: true } } });
+    maybeSend(conf(), 'stop', { sessionId: SID });
+    assert.strictEqual(sent.length, 1);
+    assert.strictEqual(sent[0].tags, 'white_check_mark');
   }))) p++; else f++;
 
   if (await testAsync('the click URL deep-links to the session', () => inTmpCwd(sent => {

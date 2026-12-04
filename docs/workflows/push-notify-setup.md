@@ -51,7 +51,7 @@ that you edited `.env` rather than `.env.example`.
 arrive on hooks you may already have; this one has nothing to ride on, because a finished
 turn registers nothing with the dashboard.
 
-> `pnpm hooks:install` installs this hook along with the other five —
+> `pnpm hooks:install` installs this hook along with the other six — `stop-failure-hook.sh`, the *turn failed* push, among them —
 > see [hooks-setup](hooks-setup.md).
 
 ```bash
@@ -103,6 +103,7 @@ hook installed produces silence, not an error.
 | *A plan is waiting* | `plan-remote-hook.sh` | [remote-plan](../subsystems/remote-plan.md#install) |
 | *A permission dialog opened* | `permission-notify-hook.sh` | [permission-notify](../subsystems/permission-notify.md#install-manual-user-consented) |
 | *A task finished* | `stop-notify-hook.sh` | step 5 above |
+| *A turn failed* (an API error ended it; rides the *task finished* switch) | `stop-failure-hook.sh` (`StopFailure`, timeout 10) | [hooks-setup](hooks-setup.md) |
 | *Routine failed* | no hook — the server folds the routine run log | [push-notify](../subsystems/push-notify.md#the-fifth-event-routine-failed) |
 | *Backlog tick blocked* | no hook — the same fold reads each tick's `last-decide.json`; this dashboard owns routines (`ROUTINES_OWNER`) | [push-notify](../subsystems/push-notify.md#the-backlog-tick-event-tick-capped) |
 | *5-hour limit reached* | no hook — `SHOW_USAGE` and **Record usage history** on | [push-notify](../subsystems/push-notify.md#the-usage-events-usage-limit-and-usage-reset) |

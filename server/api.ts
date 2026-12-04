@@ -52,7 +52,7 @@ import {
   getPendingMessage, register as registerMessage
 } from './lib/messages.js';
 import { notifyPermission } from './lib/permissions.js';
-import { maybeSend, sendTest } from './lib/notify.js';
+import { failurePhrase, maybeSend, sendTest } from './lib/notify.js';
 import { getState, setEnabled } from './lib/remoteState.js';
 import { GIT_FETCH_SECS, getPinnedProjects, getSettings, setPinOrder, setPinned, setSettings } from './lib/settings.js';
 import { fetchAll, markGitWatched } from './lib/git-fetch.js';
@@ -1090,7 +1090,7 @@ const HOOK_EVENTS: Record<HookNotifyEvent, true> = { question: true, stop: true,
 const isHookEvent = (v: unknown): v is HookNotifyEvent => typeof v === 'string' && Object.hasOwn(HOOK_EVENTS, v);
 
 /**
- * `POST /api/notify/event` — the `stop` hook's path in. Fire-and-forget like
+ * `POST /api/notify/event` — the `Stop` and `StopFailure` hooks' path in. Fire-and-forget like
  * `/api/permissions/notify`: the hook does not care what happens next, and a
  * push must never delay the end of a turn.
  *
@@ -1115,14 +1115,37 @@ export async function serveNotifyEvent(
 
   const event = body.event;
   if (!isHookEvent(event)) return sendJson(res, 400, { error: 'bad event' });
+  const failure = body.failure;
+  if (failure !== undefined && (typeof failure !== 'string' || event !== 'stop' || failure.length > 64)) {
+    return sendJson(res, 400, { error: 'bad failure' });
+  }
   // The token-renewal turn is plumbing nobody started — no event from it is worth a push (#178). Same backstop as `serveMessageWait`.
   if (isRefreshSession(sessionId)) return sendJson(res, 200, { ok: true } satisfies OkResponse);
 
-  maybeSend(config, event, {
-    sessionId,
-    permissionMode: typeof body.permissionMode === 'string' ? body.permissionMode : undefined
-  });
+  const sentMode = typeof body.permissionMode === 'string' ? body.permissionMode : undefined;
+  if (failure === undefined) {
+    maybeSend(config, event, { sessionId, permissionMode: sentMode });
+  } else {
+    // A failed turn rides `stop`'s gate. The `StopFailure` payload carries no permission mode, so `requireAutoMode` would close on every failure push:
+    // read the mode the transcript last recorded instead — only here, so the ordinary `stop` push pays no disk read.
+    maybeSend(config, 'stop', {
+      sessionId,
+      permissionMode: sentMode || recordedPermissionMode(sessionId),
+      phrase: failurePhrase(failure),
+      tags: 'warning'
+    });
+  }
   sendJson(res, 200, { ok: true } satisfies OkResponse);
+}
+
+/** The permission mode a session's transcript last recorded, or undefined — no transcript, no mode, or a read that threw (fail closed, like `requireAutoMode`). */
+function recordedPermissionMode(sessionId: string): string | undefined {
+  try {
+    const ref = resolveTranscript(projectsRoot(), sessionId);
+    return (ref && lastSessionPermissionMode(ref.file)) ?? undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** `POST /api/notify/test` — fire one push regardless of policy and report the outcome. */

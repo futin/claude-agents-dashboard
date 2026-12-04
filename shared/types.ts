@@ -1200,14 +1200,21 @@ export type NotifyPatch =
 export type HookNotifyEvent = Extract<NotifyEvent, 'question' | 'stop' | 'permission' | 'plan'>;
 
 /**
- * `POST /api/notify/event` — the `stop` hook's path into the notifier. It takes the four hook-driven events ({@link HookNotifyEvent}); `question`,
- * `permission` and `plan` mostly notify from the endpoint their hook already POSTs to, and the server-side events never come through here.
+ * `POST /api/notify/event` — the path into the notifier for the `Stop` hook (`scripts/stop-notify-hook.sh`) and the `StopFailure` hook
+ * (`scripts/stop-failure-hook.sh`); both are shell, not type-checked, so a rename here must be made there too. It takes the four hook-driven events
+ * ({@link HookNotifyEvent}); `question`, `permission` and `plan` mostly notify from the endpoint their hook already POSTs to, and the server-side events
+ * never come through here.
  */
 export interface NotifyEventRequest {
   sessionId: string;
   event: HookNotifyEvent;
-  /** From the hook payload; omitted where the event does not carry it. */
+  /** From the hook payload; omitted where the event does not carry it. A failed turn's route reads it from the transcript when absent. */
   permissionMode?: string;
+  /**
+   * The `StopFailure` hook's `error` value (a CLI enum such as `rate_limit`): this turn ended on an API error. Only valid with `event: 'stop'`, at most
+   * 64 characters. The server maps it to a fixed phrase and never echoes it.
+   */
+  failure?: string;
 }
 
 /**

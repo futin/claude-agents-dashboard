@@ -1,4 +1,4 @@
-# Installing the hooks, all six at once
+# Installing the hooks, all seven at once
 
 `pnpm hooks:install` wires this repo's hooks into your own `~/.claude`. It replaces the
 symlink-plus-settings-entry recipe that each of the five hook docs still carries, and it is
@@ -23,7 +23,7 @@ eating the flags.)
 
 ## What it does
 
-**Six symlinks** into `~/.claude/hooks/` — links, never copies, so `git pull` updates the
+**Seven symlinks** into `~/.claude/hooks/` — links, never copies, so `git pull` updates the
 hooks in place:
 
 | Repo script | Installed as |
@@ -32,14 +32,15 @@ hooks in place:
 | `scripts/plan-remote-hook.sh` | `plan-remote.sh` |
 | `scripts/permission-notify-hook.sh` | `permission-notify.sh` |
 | `scripts/stop-notify-hook.sh` | `stop-notify.sh` |
+| `scripts/stop-failure-hook.sh` | `stop-failure.sh` |
 | `scripts/remote-decision-hook.sh` | `remote-decision.sh` |
 | `scripts/kill-guard-hook.sh` | `kill-guard.sh` |
 
-`scripts/hook-common.sh` is not linked: the first five source it from beside their own real path (one `readlink` of the installed link), so it needs
-no link of its own and `--uninstall` has nothing more to remove. A checkout that predates it makes those five exit 0, like a missing hook. `kill-guard-hook.sh`
+`scripts/hook-common.sh` is not linked: every hook but `kill-guard-hook.sh` sources it from beside its own real path (one `readlink` of the installed link),
+so it needs no link of its own and `--uninstall` has nothing more to remove. A checkout that predates it makes those six exit 0, like a missing hook. `kill-guard-hook.sh`
 does not use it and stays self-contained.
 
-**Eight entries** in `~/.claude/settings.json`:
+**Nine entries** in `~/.claude/settings.json`:
 
 | Event | Matcher | Hook | Timeout |
 |---|---|---|---|
@@ -49,15 +50,20 @@ does not use it and stays self-contained.
 | `PermissionRequest` | — | `permission-notify.sh` | 5 |
 | `Notification` | — | `permission-notify.sh` | 5 |
 | `Stop` | — | `stop-notify.sh` | 630 |
+| `StopFailure` | — | `stop-failure.sh` | 10 |
 | `UserPromptSubmit` | — | `remote-decision.sh` | 5 |
 | `SessionStart` | `compact\|resume\|clear` | `remote-decision.sh` | 5 |
 
-Eight entries, six scripts: `permission-notify.sh` is registered twice on purpose —
+Nine entries, seven scripts: `permission-notify.sh` is registered twice on purpose —
 `PermissionRequest` is the live signal, `Notification` the legacy fallback
 ([permission-notify](../subsystems/permission-notify.md)) — and so is `remote-decision.sh`, which prints its banner once per session on
 `UserPromptSubmit` and re-prints it on `SessionStart` after compaction, resume or `/clear`
 ([remote-plan](../subsystems/remote-plan.md#once-per-session)). An install from before that second row needs one re-run of `pnpm hooks:install` to add
 it; without it the banner still prints on the first prompt, but a compacted session loses it until the mode flips.
+
+`stop-failure.sh` answers `StopFailure`, which the CLI fires **instead of** `Stop` when an API error ends a turn: it posts the error kind so the phone gets
+`Turn failed — <kind>` rather than silence ([push-notify](../subsystems/push-notify.md#what-a-push-contains)). The CLI ignores its output, so 10 s covers its
+one capped POST. A CLI older than 2.1.308 has no `StopFailure` event and ignores the entry.
 
 ### The odd one out: `kill-guard.sh`
 
@@ -150,7 +156,7 @@ Stop event*; that belongs behind a command someone chose to run, not behind `git
 
 ## Autopilot runs
 
-Three of the six hooks, `ask-remote.sh`, `plan-remote.sh` and `stop-notify.sh`, step aside while an `autopilot` run is in progress: each reads
+Three of the seven hooks, `ask-remote.sh`, `plan-remote.sh` and `stop-notify.sh`, step aside while an `autopilot` run is in progress: each reads
 `~/.claude/autopilot/<session_id>.json` (written by the `autopilot` CLI in claude-global) and does nothing when its `status` is `running` (`stop-notify.sh`
 still reports the turn that actually ends the run). Hooks on one event run in parallel and the CLI applies a deny or block only after every one has returned, so
 without this each autopilot gate deny and guard block would idle for the answer window and push to the phone for a run that must not ask. Every other status, a
@@ -160,11 +166,12 @@ dashboard checkout must be pulled together with the autopilot CLI (`sync.sh pull
 
 Two per-hook exceptions to "does nothing when `running`": `plan-remote.sh` does not step aside in plan mode (`permission_mode` `plan`), where the autopilot
 gate lets `ExitPlanMode` through and the approval card should still reach the phone; and `stop-notify.sh` also counts `blocked` with `blockPasses == 0` as
-running, because the CLI's Stop guard blocks in that state too.
+running, because the CLI's Stop guard blocks in that state too. `stop-failure.sh` has no autopilot check at all: the Stop guard cannot block a
+`StopFailure`, so the run really ended and its failure must reach the phone.
 
 ## Routine runs
 
-Five of the six hooks, `ask-remote.sh`, `plan-remote.sh`, `permission-notify.sh`, `stop-notify.sh` and `remote-decision.sh`, exit at once, before any health probe
+Six of the seven hooks, `ask-remote.sh`, `plan-remote.sh`, `permission-notify.sh`, `stop-notify.sh`, `stop-failure.sh` and `remote-decision.sh`, exit at once, before any health probe
 or POST, when `CLAUDE_DASHBOARD_ROUTINE` is set in the environment. `plugin/lib/run-routine.mjs` stamps `CLAUDE_DASHBOARD_ROUTINE=<job>` on every step it
 launches, and the claude steps also run with `AskUserQuestion` disallowed. An unattended step must never be held for `answerSecs`, never push "finished" (the
 routine's own failure push is the only one), and never be told by `remote-decision.sh` to "ask in prose" and end its turn doing nothing. The guard sits right after

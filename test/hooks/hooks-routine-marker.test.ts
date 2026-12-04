@@ -28,6 +28,7 @@ const HOOKS: { script: string; payload: Record<string, unknown> }[] = [
   { script: 'remote-decision-hook.sh', payload: { session_id: 's1', hook_event_name: 'UserPromptSubmit', permission_mode: 'auto' } },
   { script: 'plan-remote-hook.sh', payload: { session_id: 's1', tool_name: 'ExitPlanMode', tool_input: { plan: 'p' }, permission_mode: 'plan' } },
   { script: 'permission-notify-hook.sh', payload: { session_id: 's1', hook_event_name: 'PermissionRequest', tool_name: 'Bash', permission_mode: 'auto' } },
+  { script: 'stop-failure-hook.sh', payload: { session_id: 's1', hook_event_name: 'StopFailure', error: 'rate_limit' } },
 ];
 
 /** A dashboard that says remote answering is on, answers every other request `timeout`, and records the lot. */
