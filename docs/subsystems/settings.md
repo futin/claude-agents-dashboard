@@ -114,6 +114,11 @@ network` shows `READ_ONLY_TEXT` (`client/src/lib/writeRefusal.ts`) under Remote 
 (`useServerSettings`' `readOnly`). Any other failed save — a 400 for a value the server refused, a 500, no answer — shows one line there too
 (`saveError`, worded by `client/src/lib/serverSettingsSave.ts`) instead of the row snapping back in silence.
 
+Every server-backed control on the Shared page is drawn only once `GET /api/settings` has answered with a snapshot: until then the row keeps its name and
+hint and its control slot stays empty, so no row shows a default the server may not hold and no save can be sent before the warnings above can draw. When
+that one read throws, times out or answers without a snapshot, `useServerSettings`' `loadFailed` is set and one warning under the band says the controls are
+hidden and that reopening the page retries (#750). Test push stays drawn: it reads no setting.
+
 `pinnedProjects` (#161, default `[]`) rides in the same file: encoded project dir names that
 stay listed past `LOOKBACK_HOURS` (see [configs](configs.md) §Pinned projects). Its order is meaningful — Management › Projects, Management › Git and the
 Lookout git-pending tile all draw in it. `setPinned` appends a new pin; `setPinOrder` rewrites the whole order, and only as an exact permutation of the stored list. It is

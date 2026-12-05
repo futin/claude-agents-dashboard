@@ -12,6 +12,11 @@ export type SavingKey = keyof ServerSettingsPatch;
 export interface ServerSettingsControl {
   state: ServerSettings | null;
   /**
+   * The one GET threw, timed out or answered without a snapshot, and no save has filled `state` since. False while the GET is in flight, so it tells
+   * "could not read" apart from "still loading" — both read `state === null`.
+   */
+  loadFailed: boolean;
+  /**
    * Is *this* setting the one currently in flight?
    *
    * Keyed rather than a single boolean because every control on the page shares
@@ -49,6 +54,7 @@ export function useServerSettings(): ServerSettingsControl {
   const [needsToken, setNeedsToken] = useState(false);
   const [readOnly, setReadOnly] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [token] = useAnswerToken();
   /** Send order of the saves (`issued`) and of the snapshot on screen (`applied`), so an older answer arriving last cannot overwrite a newer one. */
   const issued = useRef(0);
@@ -62,12 +68,18 @@ export function useServerSettings(): ServerSettingsControl {
       try {
         const res = await boundedFetch('/api/settings');
         const body = (await res.json()) as ServerSettings;
-        if (live && typeof body?.idleSecs === 'number' && acceptSnapshot(applied.current, seq)) {
+        if (!live) return;
+        if (typeof body?.idleSecs !== 'number') {
+          // A 500's `{error}` included: no snapshot. A save that already answered has one on screen, so only an empty page reports the failure.
+          if (applied.current === 0) setLoadFailed(true);
+        } else if (acceptSnapshot(applied.current, seq)) {
           applied.current = seq;
           setState(body);
+          setLoadFailed(false);
         }
       } catch {
-        /* leave null — the page hides the row rather than showing a wrong value */
+        // Leave state null — the page hides the server-backed controls rather than showing a wrong value, and says why.
+        if (live && applied.current === 0) setLoadFailed(true);
       }
     })();
     return () => { live = false; };
@@ -90,6 +102,7 @@ export function useServerSettings(): ServerSettingsControl {
       if (outcome.state && acceptSnapshot(applied.current, seq)) {
         applied.current = seq;
         setState(outcome.state);
+        setLoadFailed(false);
       }
     } finally {
       setSavingKeys(prev => removeSavingKeys(prev, keys));
@@ -105,5 +118,5 @@ export function useServerSettings(): ServerSettingsControl {
     [save]
   );
 
-  return { state, isSaving, needsToken, readOnly, saveError, save, saveNotify };
+  return { state, loadFailed, isSaving, needsToken, readOnly, saveError, save, saveNotify };
 }

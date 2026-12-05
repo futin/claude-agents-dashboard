@@ -16,7 +16,8 @@ import {
   FACTS_MAX_AGE_MS, GIT_SHARED_MS, GitTimeoutError, defaultGitRunner, gitStatsFactsKeys, gitStatsMemoKeys, makeGitRunner, overrideGitRunner, overrideGitStatsClock,
 } from '../../server/lib/git-stats.js';
 import type { GitRunner } from '../../server/lib/git-stats.js';
-import { overrideFetchClock, resetGitFetch } from '../../server/lib/git-fetch.js';
+import { makeFetchRunner, overrideFetchClock, resetGitFetch } from '../../server/lib/git-fetch.js';
+import { QUICK_TIMEOUT_MS, overrideQuickRunner } from '../../server/lib/git-quick.js';
 import { encodeProjectDir } from '../../server/lib/management.js';
 import { overrideClaudeRoots } from '../../server/lib/paths.js';
 import { resetSettings, setPinOrder, setPinned } from '../../server/lib/settings.js';
@@ -338,6 +339,40 @@ export async function run(): Promise<number> {
       t += 1000;
       await get(h);
       assert.equal(launches() - before, 1, 'the quick op closed the window');
+    });
+  }));
+
+  check(await testAsync('case 19b: a quick pull whose merge cannot spawn, after its fetch ran, still closes the window (#752)', async () => {
+    await withGitStats(async (h, fx) => {
+      let t = 5_000_000;
+      overrideGitStatsClock(() => t);
+      const o = fx.bare('o.git');
+      const work = fx.clone(o, 'work');
+      const other = fx.clone(o, 'other');
+      fx.commit(other, 'theirs');
+      fx.git(other, ['push', '-q', 'origin', 'main']);
+      const dirName = plantProject(h, 'w', work);
+      setPinned(dirName, true);
+      let launches = 0;
+      overrideGitRunner((cwd, args, env) => { launches++; return defaultGitRunner(cwd, args, env); });
+      const inner = makeFetchRunner({ timeoutMs: QUICK_TIMEOUT_MS });
+      const hermetic = { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
+      overrideQuickRunner((cwd, args, env) => (args[0] === 'merge'
+        ? Promise.reject(Object.assign(new Error('spawn git EAGAIN'), { code: 'EAGAIN' }))
+        : inner(cwd, args, { ...env, ...hermetic })));
+      try {
+        await get(h);
+        const before = launches;
+        t += 1000;
+        const quick = await h.req('/api/git-quick', { method: 'POST', headers: WRITE, body: JSON.stringify({ dirName, op: 'pull' }) });
+        assert.equal(quick.status, 200, quick.raw);
+        t += 1000;
+        await get(h);
+        // Not exactly 1 as in case 19: the fetch moved origin/main, so the facts cache misses too and the read is a full one. A window copy is 0.
+        assert.ok(launches - before > 0, 'the failed quick op closed the window');
+      } finally {
+        overrideQuickRunner(null);
+      }
     });
   }));
 

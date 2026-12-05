@@ -67,10 +67,11 @@ override it (see `dashboard.section` below).
   [analytics](analytics.md));
   `dashboard.answerToken` (same JSON shape, but read through `useAnswerToken`'s shared store rather than `usePersistedState`, so every reader sees one
   write — see [remote-answer](remote-answer.md)); `configs.scope`,
-  `configs.type` (which of the type column's rows the item column is showing) and
-  `configs.collapsed` (see [configs](configs.md) — all three resolve during render,
-  so a scope that aged out, a type the filter emptied and a sub-group that no longer exists
-  fall back rather than stranding the page);
+  `configs.type` (which of the type column's rows the item column is showing),
+  `configs.item` (the open item's entry key, so a reload reopens its file column) and
+  `configs.collapsed` (see [configs](configs.md) — all four resolve during render,
+  so a scope that aged out, a type the filter emptied, an item that no longer exists and a sub-group that no longer exists
+  fall back rather than stranding the page; a stale `configs.item` opens nothing);
   `management.gitLayout` (which of Inbox | Matrix | Inspector | Branches the Git switcher was left on, a bare string read through `parseGitLayout`; a stored
   legacy `cards` / `table` / `triage` reads as `inbox` (the default) and the next pick overwrites it; a phone draws Inbox without overwriting a stored
   `matrix` — see [git-stats](git-stats.md));

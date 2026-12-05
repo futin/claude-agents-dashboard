@@ -26,7 +26,8 @@ import { revealPane } from '../../lib/revealPane';
  */
 export default function ConfigsView() {
   const { index, loading, error, projects, scope, refreshKey, refresh } = useConfigsScope();
-  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  // The open item persists beside the scope and type, so a reload reopens its file column; a key the scope no longer holds resolves to nothing below.
+  const [selectedKey, setSelectedKey] = usePersistedState<string | null>('configs.item', null);
   const [filter, setFilter] = useState('');
   const grid = useRef<HTMLDivElement>(null);
   const narrow = useNarrow();

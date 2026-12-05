@@ -370,6 +370,85 @@ export async function run(): Promise<number> {
     });
   }));
 
+  // A git child that cannot spawn once the lock is taken (#752): the op resolves — a refusal, or the parts it attempted — and leaves the lock free.
+  const eagain = (): Promise<Answer> => Promise.reject(Object.assign(new Error('spawn git EAGAIN'), { code: 'EAGAIN' }));
+  /** Runs `op` with a runner that rejects EAGAIN on the calls `when` picks, then proves a second op on the same repo is not `busy`. */
+  const spawnFailure = async (dir: string, op: 'pull' | 'push', when: (c: Call) => boolean): Promise<{ r: GitQuickResponse; calls: Call[] }> => {
+    const s = spy(c => (when(c) ? eagain() : undefined));
+    overrideQuickRunner(s.run);
+    const r = await runQuickOp(pin(dir), op);
+    assert.ok(s.calls.some(when), 'the failing call should have run');
+    overrideQuickRunner(spy().run);
+    assert.notStrictEqual((await runQuickOp(pin(dir), op)).refusal, 'busy', 'the lock should be released');
+    return { r, calls: s.calls };
+  };
+
+  check(await test('spawn failure on the in-progress probe → not-ok, no rejection, lock released', async () => {
+    await withRepo(async ({ work }) => {
+      const { r } = await spawnFailure(work, 'pull', c => c.args[0] === 'rev-parse' && c.args.includes('--git-path'));
+      assert.deepStrictEqual({ refusal: r.refusal, parts: r.parts }, { refusal: 'not-ok', parts: [] });
+    });
+  }));
+
+  check(await test('spawn failure inside promptlessEnv → not-ok, no rejection, lock released', async () => {
+    await withRepo(async ({ work }) => {
+      const { r } = await spawnFailure(work, 'pull', c => c.args.join(' ') === 'config --get core.sshCommand');
+      assert.deepStrictEqual({ refusal: r.refusal, parts: r.parts }, { refusal: 'not-ok', parts: [] });
+    });
+  }));
+
+  check(await test('spawn failure on fetch origin → fetch-failed carrying the error, lock released', async () => {
+    await withRepo(async ({ work }) => {
+      const { r } = await spawnFailure(work, 'pull', c => c.args.length === 2 && c.args[0] === 'fetch' && c.args[1] === 'origin');
+      assert.strictEqual(r.refusal, 'fetch-failed');
+      assert.ok(r.detail?.includes('EAGAIN'), JSON.stringify(r));
+    });
+  }));
+
+  check(await test('spawn failure on merge --ff-only → one failed ff part carrying the error, lock released', async () => {
+    await withRepo(async ({ fx, work, other }) => {
+      pushCommits(fx, other, 'main', 1);
+      const { r } = await spawnFailure(work, 'pull', c => c.args[0] === 'merge');
+      const [p, ...rest] = parts(r);
+      assert.strictEqual(rest.length, 0);
+      assert.ok(p.kind === 'ff' && !p.ok && p.timedOut === false && p.detail.includes('EAGAIN'), JSON.stringify(p));
+    });
+  }));
+
+  check(await test('spawn failure on the trunk-move probe after a fast-forward → the ff part is reported, not lost', async () => {
+    await withRepo(async ({ fx, work, other }) => {
+      trackedBranch(fx, work, other, 'feat/x');
+      pushCommits(fx, other, 'feat/x', 1);
+      fx.git(other, ['checkout', '-q', 'main']);
+      pushCommits(fx, other, 'main', 1);
+      const { r } = await spawnFailure(work, 'pull', c => c.args[0] === 'for-each-ref' && c.args.includes('--format=%(worktreepath)'));
+      assert.deepStrictEqual(parts(r), [{ kind: 'ff', branch: 'feat/x', target: 'origin/feat/x', ok: true, commits: 1 }]);
+      assert.strictEqual(sha(fx, work, 'HEAD'), sha(fx, other, 'feat/x'));
+    });
+  }));
+
+  check(await test('spawn failure on the trunk move → one failed move part carrying the error, lock released', async () => {
+    await withRepo(async ({ fx, work, other }) => {
+      pushCommits(fx, other, 'main', 2);
+      fx.git(work, ['checkout', '-q', '-b', 'feat/z']);
+      const { r } = await spawnFailure(work, 'pull', isRefspecFetch);
+      const [p, ...rest] = parts(r);
+      assert.strictEqual(rest.length, 0);
+      assert.ok(p.kind === 'move' && !p.ok && p.timedOut === false && p.detail.includes('EAGAIN'), JSON.stringify(p));
+    });
+  }));
+
+  check(await test('spawn failure on push → one failed push part carrying the error, lock released', async () => {
+    await withRepo(async ({ fx, work, other }) => {
+      trackedBranch(fx, work, other, 'feat/x');
+      fx.commit(work, 'a');
+      const { r } = await spawnFailure(work, 'push', c => c.args[0] === 'push');
+      const [p, ...rest] = parts(r);
+      assert.strictEqual(rest.length, 0);
+      assert.ok(p.kind === 'push' && !p.ok && p.timedOut === false && p.detail.includes('EAGAIN'), JSON.stringify(p));
+    });
+  }));
+
   console.log(`\ngit-quick: ${ok_}/${total} passed`);
   return total - ok_;
 }

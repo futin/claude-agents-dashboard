@@ -1637,6 +1637,8 @@ export async function serveGitQuick(config: Config, req: IncomingMessage, res: S
     if (answer.refusal !== 'fetch-running' && answer.refusal !== 'busy') invalidateGitStatsWindow();
     sendJson(res, answer.refusal === 'fetch-running' || answer.refusal === 'busy' ? 409 : 200, answer);
   } catch (e) {
+    // runQuickOp settles git failures itself (#752); a throw here came after the op started, so refs may have moved all the same.
+    invalidateGitStatsWindow();
     console.error('[dashboard] git quick failed:', (e as Error).message);
     sendJson(res, 500, { error: 'git quick failed' });
   }

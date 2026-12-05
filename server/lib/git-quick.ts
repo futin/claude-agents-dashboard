@@ -58,6 +58,11 @@ export async function runQuickOp(pin: { name: string; toplevel: string }, op: Gi
   if (fetchInFlight()) return answer('fetch-running');
   const release = tryLockRepo(commonDir);
   if (release === null) return answer('busy');
+  // A call whose result is the answer the user reads settles a spawn rejection into a failed result, so the existing failure path reports it.
+  const settle = (p: ReturnType<FetchRunner>): ReturnType<FetchRunner> =>
+    p.catch((e: unknown) => ({ code: -1, stdout: '', stderr: e instanceof Error ? e.message : String(e), timedOut: false }));
+  // Above the `try` so its `catch` can still report a fast-forward that already landed.
+  const parts: GitQuickPart[] = [];
   try {
     for (const name of IN_PROGRESS) {
       // Absolute: a relative `--git-path` is relative to the pin's cwd, which may be a subfolder of the toplevel.
@@ -97,20 +102,19 @@ export async function runQuickOp(pin: { name: string; toplevel: string }, op: Gi
       const c = await counts(`refs/heads/${branch}`, `refs/remotes/${upstream}`);
       if (c === null || c[0] === 0 || c[1] !== 0) return answer('nothing');
       if (env === null) return answer(null, [{ kind: 'push', branch, target: upstream, ok: false, timedOut: false, detail: '' }]);
-      const r = await run(toplevel, ['push', 'origin', `refs/heads/${branch}:refs/heads/${upstream.slice('origin/'.length)}`], env);
+      const r = await settle(run(toplevel, ['push', 'origin', `refs/heads/${branch}:refs/heads/${upstream.slice('origin/'.length)}`], env));
       return answer(null, [part('push', branch, upstream, r, c[0])]);
     }
 
     if (env === null) return answer('fetch-failed', [], '');
-    const fetched = await run(toplevel, ['fetch', 'origin'], env);
+    const fetched = await settle(run(toplevel, ['fetch', 'origin'], env));
     if (fetched.code !== 0 || fetched.timedOut) return answer('fetch-failed', [], fetched.timedOut ? '' : firstLine(fetched.stderr), fetched.timedOut);
 
-    const parts: GitQuickPart[] = [];
     const ffTarget = branch === trunk ? `origin/${trunk}` : upstream;
     if (ffTarget !== null) {
       const c = await counts('HEAD', `refs/remotes/${ffTarget}`);
       if (c !== null && c[1] > 0 && c[0] === 0) {
-        const r = await local(['merge', '--ff-only', '-q', `refs/remotes/${ffTarget}`]);
+        const r = await settle(local(['merge', '--ff-only', '-q', `refs/remotes/${ffTarget}`]));
         parts.push(part('ff', branch, ffTarget, r, c[1]));
       }
     }
@@ -122,13 +126,16 @@ export async function runQuickOp(pin: { name: string; toplevel: string }, op: Gi
         const c = await counts(`refs/heads/${trunk}`, `refs/remotes/origin/${trunk}`);
         if (c !== null && c[1] > 0 && c[0] === 0) {
           // A non-`+` refspec: git itself refuses a non-fast-forward or a branch checked out since the re-read above.
-          const r = await run(toplevel, ['fetch', 'origin', `${trunk}:${trunk}`], env);
+          const r = await settle(run(toplevel, ['fetch', 'origin', `${trunk}:${trunk}`], env));
           parts.push(part('move', trunk, `origin/${trunk}`, r, c[1]));
         }
       }
     }
 
     return parts.length > 0 ? answer(null, parts) : answer('nothing');
+  } catch {
+    // Any other in-lock call whose git could not spawn: the same refusal as before the lock, unless a fast-forward already landed — then that is reported.
+    return parts.length > 0 ? answer(null, parts) : answer('not-ok');
   } finally {
     release();
   }
