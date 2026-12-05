@@ -24,3 +24,6 @@ docs/superpowers/reviews/
 
 # c8 report and raw v8 data from `pnpm test:coverage`
 coverage/
+
+# CodeGraph index (database, daemon pid/socket/log) — generated per machine by the codegraph MCP server, never committed
+.codegraph/
