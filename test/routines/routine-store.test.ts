@@ -13,7 +13,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { PinRow } from '../../shared/types.js';
 import type { Config } from '../../server/lib/config.js';
 import {
-  bootId, claimOwner, resetBootId, createProbe, deleteJob, isOwner, readJobs, releaseOwner, sweepLocks, wrapperAlive, writeJob, writePinsSnapshot, writePinsSnapshotWhenReady, RoutineStoreError
+  bootId, claimOwner, resetBootId, createProbe, deleteJob, isOwner, isServerCommand, readJobs, releaseOwner, sweepLocks, wrapperAlive, writeJob, writePinsSnapshot, writePinsSnapshotWhenReady, RoutineStoreError
 } from '../../server/lib/routine-store.js';
 import type { Probe } from '../../server/lib/routine-store.js';
 import { encodeProjectDir } from '../../server/lib/management.js';
@@ -66,6 +66,8 @@ function fakeProbe(table: Record<number, string | null>): Probe {
 }
 
 const FOREIGN = 4_000_001;
+/** What a dashboard server's own pid runs: the node child `tsx server/index.ts` starts. */
+const SERVER_CMD = 'node /x/node_modules/tsx/dist/cli.mjs server/index.ts';
 const lockText = (pid: number, boot: string | null, job = 'x'): string => JSON.stringify({ pid, bootId: boot, job });
 
 function writeLock(state: string, job: string, text: string): string {
@@ -269,11 +271,55 @@ export async function run(): Promise<number> {
       fs.mkdirSync(h.state, { recursive: true });
       const text = JSON.stringify({ pid: FOREIGN, bootId: bootId(), cwd: '/work/tree', port: 4273, at: 'x' });
       fs.writeFileSync(path.join(h.state, 'owner.json'), text);
-      assert.deepStrictEqual(claimOwner(config(), fakeProbe({ [FOREIGN]: 'node server' })), { ownedBy: '/work/tree:4273' });
+      assert.deepStrictEqual(claimOwner(config(), fakeProbe({ [FOREIGN]: SERVER_CMD })), { ownedBy: '/work/tree:4273' });
       assert.strictEqual(isOwner(), false);
       assert.strictEqual(fs.readFileSync(path.join(h.state, 'owner.json'), 'utf8'), text);
       assert.deepStrictEqual(fs.readdirSync(h.state), ['owner.json']);
     } finally { releaseOwner(); h.done(); }
+  });
+
+  t('claimOwner: a live pid reused by a process that is not a dashboard server is taken over', () => {
+    const h = homed();
+    try {
+      fs.mkdirSync(h.state, { recursive: true });
+      fs.writeFileSync(path.join(h.state, 'owner.json'), JSON.stringify({ pid: FOREIGN, bootId: bootId(), cwd: '/killed', port: 4273, at: 'x' }));
+      assert.strictEqual(claimOwner(config(), fakeProbe({ [FOREIGN]: 'sleep 1000' })), 'owner');
+      assert.strictEqual(isOwner(), true);
+      assert.strictEqual(JSON.parse(fs.readFileSync(path.join(h.state, 'owner.json'), 'utf8')).pid, process.pid);
+      assert.deepStrictEqual(fs.readdirSync(h.state), ['owner.json']);
+    } finally { releaseOwner(); h.done(); }
+  });
+
+  t('claimOwner: a live pid whose command line cannot be read keeps the file', () => {
+    const h = homed();
+    try {
+      fs.mkdirSync(h.state, { recursive: true });
+      const text = JSON.stringify({ pid: FOREIGN, bootId: bootId(), cwd: '/work/tree', port: 4273, at: 'x' });
+      fs.writeFileSync(path.join(h.state, 'owner.json'), text);
+      assert.deepStrictEqual(claimOwner(config(), fakeProbe({ [FOREIGN]: null })), { ownedBy: '/work/tree:4273' });
+      assert.strictEqual(isOwner(), false);
+      assert.strictEqual(fs.readFileSync(path.join(h.state, 'owner.json'), 'utf8'), text);
+      assert.deepStrictEqual(fs.readdirSync(h.state), ['owner.json']);
+    } finally { releaseOwner(); h.done(); }
+  });
+
+  t('claimOwner: a live server run by absolute path from another worktree is a live owner', () => {
+    const h = homed();
+    try {
+      fs.mkdirSync(h.state, { recursive: true });
+      const text = JSON.stringify({ pid: FOREIGN, bootId: bootId(), cwd: '/home/u/wt', port: 4273, at: 'x' });
+      fs.writeFileSync(path.join(h.state, 'owner.json'), text);
+      const cmd = '/usr/bin/node --import file:///w/tsx/dist/loader.mjs /home/u/wt/server/index.ts';
+      assert.deepStrictEqual(claimOwner(config(), fakeProbe({ [FOREIGN]: cmd })), { ownedBy: '/home/u/wt:4273' });
+      assert.strictEqual(fs.readFileSync(path.join(h.state, 'owner.json'), 'utf8'), text);
+    } finally { releaseOwner(); h.done(); }
+  });
+
+  t('isServerCommand: a token that is or ends in /server/index.ts, and nothing near it', () => {
+    const yes = ['tsx server/index.ts', 'node --import file:///w/tsx/dist/loader.mjs /a/b/server/index.ts', SERVER_CMD, '  tsx server/index.ts\n'];
+    const no = ['node server', 'vim server/index.ts.bak', 'node myserver/index.ts', 'node server/index.tsx', 'node /a/b/server-index.ts', 'sleep 1000', ''];
+    for (const c of yes) assert.strictEqual(isServerCommand(c), true, c);
+    for (const c of no) assert.strictEqual(isServerCommand(c), false, c);
   });
 
   t('claimOwner: a dead pid, another boot, or an unreadable file is taken over', () => {

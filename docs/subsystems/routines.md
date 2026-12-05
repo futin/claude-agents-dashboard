@@ -141,7 +141,8 @@ and an injectable host.
 
 Pins, settings and the write routes are per checkout, and a second server from a worktree on another port is routine. Only one server per machine may
 install OS jobs, write `pins.json` or sweep locks, so a server opts in with `ROUTINES_OWNER=true` and then takes `owner.json` if it is absent or its pid is
-dead or from another boot. A second opted-in server that finds a live owner runs read-only.
+dead, from another boot, or reused by a process that is not a dashboard server (`server/index.ts`) — SIGKILL leaves the file behind. A pid whose
+command line cannot be read counts as live. A second opted-in server that finds a live owner runs read-only.
 
 | Server | `GET /api/routines` `owner` | Writes | Pushes |
 |---|---|---|---|
