@@ -1,4 +1,4 @@
-# hook-common.sh — the preamble the five dashboard hooks share. Sourced, never executed, and never linked by install-hooks.sh: each hook finds it beside
+# hook-common.sh — the preamble the six dashboard hooks share. Sourced, never executed, and never linked by install-hooks.sh: each hook finds it beside
 # its own real path. kill-guard-hook.sh does not source it on purpose — it is safety-critical and stays self-contained.
 #
 # Defines DASH, CLAUDE_DIR, TOKEN_FILE, dash_curl and autopilot_running. The two exits every hook starts with (CLAUDECODE, the routine marker) stay literal lines in
