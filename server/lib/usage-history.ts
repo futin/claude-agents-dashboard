@@ -773,6 +773,15 @@ export function recordTick(sample: UsageSample, dir?: string): void {
 }
 
 /**
+ * An entry that spans time the recorder did not sample: a rise too long to attribute (`ambiguous`), or a window change longer than one
+ * attributable interval. A long `idle` entry is measured — flat utilization within one window proves no usage — and a short `reset` is an ordinary
+ * rollover tick.
+ */
+function isUnmeasured(x: ClassifiedInterval): boolean {
+  return x.kind === 'ambiguous' || (x.kind === 'reset' && x.spanMs > MAX_ATTRIBUTABLE_MS);
+}
+
+/**
  * Active time the recorder actually observed inside `[sinceMs, untilMs]`, or
  * null when the ring does not cover that whole span.
  *
@@ -780,7 +789,9 @@ export function recordTick(sample: UsageSample, dir?: string): void {
  * undercount active time, and the caller divides by it — so the rate would come
  * out too high, in the pessimistic direction, silently. Coverage is walked
  * backwards from the newest entry and stops at the first hole, so a gap in the
- * middle disqualifies the answer too, not just a short back edge.
+ * middle disqualifies the answer too, not just a short back edge. A stretch the
+ * recorder did not sample is a hole too, even though the ring stays contiguous
+ * across it: see {@link isUnmeasured}.
  */
 export function observedActiveMs(sinceMs: number, untilMs: number): number | null {
   if (ring.length === 0) return null;
@@ -788,10 +799,12 @@ export function observedActiveMs(sinceMs: number, untilMs: number): number | nul
   const newest = sorted[sorted.length - 1];
   if (untilMs - newest.endMs > RING_FRONT_TOLERANCE_MS) return null;
 
-  // Walk back through contiguous entries; the first gap ends the coverage.
-  let coveredFrom = newest.endMs - newest.spanMs;
-  for (let i = sorted.length - 2; i >= 0; i--) {
+  // Walk back through contiguous measured entries; the first gap ends the coverage,
+  // and an unmeasured entry ends it at that entry's endMs.
+  let coveredFrom = newest.endMs;
+  for (let i = sorted.length - 1; i >= 0; i--) {
     if (sorted[i].endMs < coveredFrom) break; // a hole
+    if (isUnmeasured(sorted[i])) break;
     coveredFrom = Math.min(coveredFrom, sorted[i].endMs - sorted[i].spanMs);
   }
   if (coveredFrom > sinceMs) return null;
