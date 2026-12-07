@@ -88,6 +88,7 @@ the release workflow and are not read back.
     - client/src/components/ReleasesDrawer.tsx
     - client/src/components/SideRail.tsx
     - client/src/App.tsx
+    - package.json
   kind: subsystem
-  verified: e003ef84946e1e1c3e7332db5db094b7a05b4b12
+  verified: 592df526902e99858824ce751ba5b776996036d9
 -->
