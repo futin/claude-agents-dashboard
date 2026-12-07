@@ -52,6 +52,21 @@ export function run(): number {
     for (const [label, pr, registry, want] of cases) assert.strictEqual(parentLiveOf('S', pr, registry), want, label);
   })) p++; else f++;
 
+  if (test('17: two registry files sharing one sessionId keep both pids, and parentLiveOf finds the live one whichever comes first', () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-registry-'));
+    const dir = path.join(home, '.claude', 'sessions');
+    fs.mkdirSync(dir, { recursive: true });
+    // A resumed session: the dead first process left its entry behind, and the live one wrote its own under the same sessionId.
+    fs.writeFileSync(path.join(dir, '100.json'), JSON.stringify({ pid: 100, sessionId: 'S', cwd: '/a', kind: 'interactive' }));
+    fs.writeFileSync(path.join(dir, '200.json'), JSON.stringify({ pid: 200, sessionId: 'S', cwd: '/a', kind: 'interactive' }));
+    const reg = readSessionRegistry(home)!;
+    assert.deepStrictEqual([...(reg.get('S') ?? [])].sort(), ['100', '200']);
+    assert.strictEqual(parentLiveOf('S', probe([], ['100']), reg), true, 'live pid 100');
+    assert.strictEqual(parentLiveOf('S', probe([], ['200']), reg), true, 'live pid 200');
+    assert.strictEqual(parentLiveOf('S', probe([], ['200']), new Map([['S', ['dead', '200']]])), true, "['dead', live]");
+    assert.strictEqual(parentLiveOf('S', probe([], ['7']), reg), false, 'both dead');
+  })) p++; else f++;
+
   console.log('\nPassed: ' + p + '  Failed: ' + f + '\n');
   return f;
 }

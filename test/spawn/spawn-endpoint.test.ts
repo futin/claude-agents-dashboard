@@ -855,7 +855,7 @@ export async function run(): Promise<number> {
     });
   }));
 
-  check(await testAsync('a successful hand-over clears the failed mark', async () => {
+  check(await testAsync('a successful hand-over clears the failed mark (clearHandOverFailed, api.ts spawnDesktop)', async () => {
     await withDesktop('CLAUDE_BIN=/bin/echo\n', 'darwin', async cfg => {
       markHandOverFailed(RES_ID);
       assert.equal((await spawnReq(cfg, HAND_OVER)).status, 200);
@@ -875,7 +875,7 @@ export async function run(): Promise<number> {
     });
   }));
 
-  check(await testAsync('a headless resume clears the failed mark: the user chose to carry on here', async () => {
+  check(await testAsync('a headless resume clears the failed mark (clearHandOverFailed, api.ts serveSpawn): the user chose to carry on here', async () => {
     await withDesktop('CLAUDE_BIN=/bin/echo\n', 'darwin', async cfg => {
       setSpawner(fakeSpawner([]));
       markHandOverFailed(RES_ID);

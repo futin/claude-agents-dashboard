@@ -286,6 +286,23 @@ export function run(): number {
     assert.equal(s.subagents, 140);
   });
 
+  // Claude Code 2.1.302 replays each API request's turns as `api-request-blob` records: same role, content and usage, no uuid, no timestamp, and here no
+  // message.id, so only the record-type filter keeps the replay from counting as a turn of its own.
+  const blob = (rec: ReturnType<typeof turn>) => ({ type: 'api-request-blob', sessionId: 's', hash: 'h', message: rec.message });
+
+  t('main skips an api-request-blob replay of an id-less turn: its usage counts once', () => {
+    const real = turn(null, 10, 20, 30, 1000);
+    const f = fixture([real, blob(real)]);
+    assert.equal(readSessionSpend(f.main)!.main, 60);
+  });
+
+  t('a subagent replay that carries the same message.id counts once: the id is the subagent path’s only dedup, it has no blob filter', () => {
+    const f = fixture([launch('t1')]);
+    const real = turn('s1', 10, 10, 20, 0, SIDE);
+    f.agent('a1', [real, blob(real), turn('s1', 10, 10, 20, 0, SIDE)], 't1');
+    assert.equal(readSessionSpend(f.main)!.subagents, 40);
+  });
+
   const ok = results.filter(Boolean).length;
   console.log(`\n${ok}/${results.length} passed`);
   return results.length - ok;
