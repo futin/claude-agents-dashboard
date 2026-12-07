@@ -24,17 +24,32 @@ async function test(name: string, fn: () => Promise<void>): Promise<boolean> {
 const cfg = { claudeBin: 'bash', spawnMaxPermission: 'auto' } as Config;
 const REF: ProjectRef = { dirName: 'enc-demo', name: 'demo-project', path: process.cwd(), lastActiveMs: Date.now() };
 
-/** Time for bash to install its trap before any signal is sent — a SIGTERM that lands first would end the child and prove nothing. */
-const TRAP_SETTLE_MS = 300;
+/** The line the child writes to stderr once its trap is installed — a SIGTERM that lands before it would end the child and prove nothing. */
+const TRAPPED = 'trap-installed';
+/** How long the child may take to report its trap before the test gives up on it. */
+const TRAP_TIMEOUT_MS = 5_000;
 /** How long past the grace a stopped child may take to die before the test calls the escalation lost. */
 const DEATH_SLACK_MS = 1_500;
 
-const sleep = (ms: number): Promise<void> => new Promise(r => setTimeout(r, ms));
+/** Resolves once `child` has written the TRAPPED line to stderr, which `launch` pipes; rejects if it has not within TRAP_TIMEOUT_MS. */
+function trapInstalled(child: ChildProcess): Promise<void> {
+  return new Promise((resolve, reject) => {
+    let seen = '';
+    const t = setTimeout(() => reject(new Error(`the child never reported its trap within ${TRAP_TIMEOUT_MS} ms`)), TRAP_TIMEOUT_MS);
+    child.stderr?.on('data', (chunk: Buffer | string) => {
+      seen += String(chunk);
+      if (seen.includes(TRAPPED)) { clearTimeout(t); resolve(); }
+    });
+  });
+}
 
-/** A real `bash` that ignores SIGTERM, spawned exactly as `launch` asks (detached, so it leads its own group). */
+const trapped = new WeakMap<ChildProcess, Promise<void>>();
+
+/** A real `bash` that ignores SIGTERM, spawned exactly as `launch` asks (detached, so it leads its own group), and says so once the trap is set. */
 function trappingSpawner(children: ChildProcess[]): void {
   setSpawner((_command, _args, options) => {
-    const child = nodeSpawn('bash', ['-c', 'trap "" TERM; while :; do sleep 1; done'], options);
+    const child = nodeSpawn('bash', ['-c', `trap "" TERM; echo ${TRAPPED} >&2; while :; do sleep 1; done`], options);
+    trapped.set(child, trapInstalled(child));
     children.push(child);
     return child;
   });
@@ -45,7 +60,7 @@ async function runningChild(children: ChildProcess[]): Promise<{ id: string; chi
   const id = launch(cfg, REF, { prompt: 'x', permissionMode: 'auto' });
   assert.strictEqual(adoptLaunched([id]), 1);
   const child = children[children.length - 1];
-  await sleep(TRAP_SETTLE_MS);
+  await trapped.get(child);
   assert.strictEqual(child.exitCode, null, 'the child must be alive before the stop');
   return { id, child };
 }

@@ -9,6 +9,10 @@
  *
  * Source text, not behaviour, on purpose: the per-route behaviour is covered by the api-* suites (`api-write-trust.test.ts` sends every handler listed
  * here an untrusted caller); what nothing else pins is which handlers sit in which set, and that each gate call returns early.
+ *
+ * Both lists above come from the gate calls themselves, so a new write handler that never calls `refuseWrite` would be in neither and nothing would
+ * notice. The router (`server/index.ts`) is read too: every handler it dispatches on a non-GET method must be in one of the two lists or in
+ * `UNGATED_WRITES`, the routes left outside the gate on purpose (#772).
  */
 
 import assert from 'node:assert';
@@ -42,6 +46,43 @@ export const GATE_ONLY_WRITES = [
   'serveRoutinePatch', 'serveRoutineReconcile', 'serveRoutineReveal', 'serveRoutineRun', 'serveRoutineStop', 'serveRoutineWrite',
   'serveSettingsWrite',
 ];
+
+/**
+ * Non-GET routes that are ungated on purpose, each with why. A handler here must still be dispatched on a non-GET method and must not call the gate,
+ * so the list cannot outlive the route or hide a gated one.
+ */
+export const UNGATED_WRITES: Record<string, string> = {
+  serveRoutineValidate: 'POST /api/routines/validate parses a routine file and writes nothing (docs/subsystems/remote-access.md)',
+};
+
+/**
+ * Gated handlers the router dispatches on any method: `serveHub` takes every `/api/hub/` path and gates its own POST, so method discovery cannot see it.
+ */
+const METHOD_AGNOSTIC_GATED = ['serveHub'];
+
+/**
+ * The `serve*` handlers the request listener in `server/index.ts` dispatches on a method other than GET/HEAD. A route block starts at any 4-space `if (` or
+ * `const` line — `if (u.pathname === …)`, `const x = u.pathname.match(…)`, `const x = req.url && req.url.match(…)`; a handler call counts as a write when its own line tests `req.method === '<non-GET>'`, or,
+ * with no method on its line, when its block refuses everything but POST (`if (req.method !== 'POST') return methodNotAllowed`). A block that refuses
+ * everything but GET/HEAD, or names no method at all, is a read.
+ */
+export function routerWrites(indexSrc: string): string[] {
+  const start = indexSrc.indexOf('export function createRequestListener');
+  if (start < 0) throw new Error('createRequestListener not found in server/index.ts');
+  const lines = indexSrc.slice(start).split('\n');
+  const out = new Set<string>();
+  let postOnly = false;
+  for (const line of lines) {
+    if (/^ {4}(?:if \(|const )/.test(line)) postOnly = false;
+    if (/req\.method !== 'POST'\) return methodNotAllowed/.test(line)) postOnly = true;
+    const calls = [...line.matchAll(/\b(serve\w+)\(/g)].map((m) => m[1]);
+    if (calls.length === 0) continue;
+    const methods = [...line.matchAll(/req\.method === '(\w+)'/g)].map((m) => m[1]);
+    const write = methods.length > 0 ? methods.some((m) => m !== 'GET' && m !== 'HEAD') : postOnly;
+    if (write) for (const c of calls) out.add(c);
+  }
+  return [...out].sort();
+}
 
 /** Each exported `serve*` function's text, from its `export` line up to the next top-level `export`. */
 export function serveBodies(src: string): Map<string, string> {
@@ -101,6 +142,29 @@ export function run(): number {
   if (test('every gate call returns early: `if (refuseWrite(config, req, res)) return`', () => {
     assert.deepStrictEqual(bareGates(src), [], 'these handlers call the gate without returning on a refusal');
     assert.strictEqual((src.match(EARLY_RETURN) ?? []).length, src.split(GATE).length - 1, 'a gate call outside any serve* handler skips the early return');
+  })) p++; else f++;
+
+  const indexSrc = fs.readFileSync(path.join(root, 'server/index.ts'), 'utf8');
+  const routed = routerWrites(indexSrc);
+  const gated = new Set([...SESSION_WRITE_PATHS, ...GATE_ONLY_WRITES]);
+
+  if (test('every non-GET route the router dispatches is gated, or listed in UNGATED_WRITES', () => {
+    const loose = routed.filter((h) => !gated.has(h) && !(h in UNGATED_WRITES));
+    assert.deepStrictEqual(loose, [], 'these handlers take a write method but never call refuseWrite — gate them, or list them in UNGATED_WRITES with why');
+  })) p++; else f++;
+
+  if (test('router discovery reaches every gated handler (bar the method-agnostic hub)', () => {
+    const missed = [...gated].filter((h) => !routed.includes(h) && !METHOD_AGNOSTIC_GATED.includes(h)).sort();
+    assert.deepStrictEqual(missed, [], 'routerWrites no longer sees these gated handlers — the router shape changed under it');
+  })) p++; else f++;
+
+  if (test('UNGATED_WRITES names only routed, ungated handlers', () => {
+    const bodies = serveBodies(src);
+    for (const h of Object.keys(UNGATED_WRITES)) {
+      assert.ok(routed.includes(h), `${h} is no longer dispatched on a write method — drop it from UNGATED_WRITES`);
+      assert.ok(bodies.has(h), `${h} is not an exported serve* handler in server/api.ts`);
+      assert.ok(!bodies.get(h)!.includes(GATE), `${h} calls the gate now — move it to one of the gated lists`);
+    }
   })) p++; else f++;
 
   console.log(`\n  ${p} passed, ${f} failed`);

@@ -110,7 +110,7 @@ export async function run(): Promise<number> {
   }));
 
   check(await testAsync('A6. an unreadable transcript is 500 with error', async () => {
-    if (process.getuid?.() === 0) return; // root reads mode 000
+    if (process.getuid?.() === 0) { console.log('    (skipped: root reads mode 000)'); return; }
     fresh(null);
     await withServer(ENV, async h => {
       const file = h.plant(ID, createRecords(h.home));

@@ -153,7 +153,7 @@ async function cases(read: Reader): Promise<number> {
   if (await test('D14. a missing file is null; an unreadable one throws', async () => {
     resetPrDetectCache();
     assert.strictEqual((await read(path.join(dir, 'nope.jsonl'))), null);
-    if (process.getuid?.() === 0) return; // root reads mode 000
+    if (process.getuid?.() === 0) { console.log('    (skipped: root reads mode 000)'); return; }
     const file = transcript(bash('gh pr create --fill', `${REPO}/pull/61`, { gitOperation: created(61) }));
     fs.chmodSync(file, 0);
     try { await assert.rejects(async () => { await read(file); }); } finally { fs.chmodSync(file, 0o644); }
