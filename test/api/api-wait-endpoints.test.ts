@@ -32,6 +32,9 @@ import { resetNotify, setIdleSource, setLabelResolver, setSender } from '../../s
 import type { NotifyPayload } from '../../server/lib/notify.js';
 import { resetSettings, setSettings } from '../../server/lib/settings.js';
 import { refreshCwd } from '../../server/lib/token-refresh.js';
+import { launch, resetLaunches, setSpawner } from '../../server/lib/spawn.js';
+import { EventEmitter } from 'node:events';
+import type { ChildProcess } from 'node:child_process';
 
 const ID = '11111111-1111-4111-8111-111111111111';
 const ENV = 'SHOW_USAGE=false\nSKIP_PROC_SCAN=true\n';
@@ -48,6 +51,21 @@ function assertNothingHeld(where: string): void {
   assert.equal(pendingSessionIds().size, 0, `${where}: a question wait was registered`);
   assert.equal(planSessionIds().size, 0, `${where}: a plan wait was registered`);
   assert.equal(messageSessionIds().size, 0, `${where}: a message wait was registered`);
+}
+
+/**
+ * A live stand-in child for `spawn.ts`'s store: a pid, both exit codes null, and the stdin/stderr/unref surface `launch` touches. Never signalled —
+ * these cases only ask the store whether it holds the handle (#781).
+ */
+function fakeChild(): ChildProcess {
+  const child = Object.assign(new EventEmitter(), {
+    pid: 4242, exitCode: null, signalCode: null,
+    stdin: Object.assign(new EventEmitter(), { write: () => true, end: () => {} }),
+    stderr: new EventEmitter(),
+    unref() { return child; },
+    kill: () => true
+  });
+  return child as unknown as ChildProcess;
 }
 
 export async function run(): Promise<number> {
@@ -572,6 +590,89 @@ export async function run(): Promise<number> {
       });
     }));
   }
+
+  /* ------------------------------------- #781: a headless hold opens only for a child this server spawned */
+
+  const OWNED = '33333333-3333-4333-8333-333333333333';
+  const ownedLaunch = (h: { cfg: unknown }): void => {
+    setSpawner(() => fakeChild());
+    launch(h.cfg as Parameters<typeof launch>[0], { dirName: 'enc', name: 'p', path: '/tmp/p', lastActiveMs: Date.now() },
+      { prompt: 'x', permissionMode: 'auto' }, undefined, OWNED);
+  };
+
+  check(await testAsync('headless, not this server\'s child: answered `dismissed` at once, holds nothing, pushes "finished" once — none mid-conversation', async () => {
+    await withServer(`${ENV}NTFY_TOPIC=t781\n`, async h => {
+      const sent: NotifyPayload[] = [];
+      setSender(payload => { sent.push(payload); });
+      setLabelResolver(() => ({ repo: 'proj', name: null }));
+      setIdleSource(() => null);
+      resetLaunches();
+      try {
+        setSettings({ notify: { enabled: true, events: { stop: true }, requireRemoteAnswer: false, requireAfk: false, requireAutoMode: false } });
+        const first = await h.req('/api/messages/wait', { method: 'POST', body: JSON.stringify({ sessionId: ID, timeoutMs: 1_000, headless: true }) });
+        assert.equal(first.status, 200);
+        assert.equal(first.json?.status, 'dismissed');
+        assertNothingHeld('unowned headless');
+        assert.equal(sent.length, 1, 'the finished push still goes out');
+        assert.doesNotMatch(sent[0].body, /reply window open/, 'no window opened, so the push must not say one did');
+
+        const mid = await h.req('/api/messages/wait', {
+          method: 'POST', body: JSON.stringify({ sessionId: ID, timeoutMs: 1_000, headless: true, stopHookActive: true })
+        });
+        assert.equal(mid.json?.status, 'dismissed');
+        assert.equal(sent.length, 1, 'a mid-conversation stop never pushes');
+      } finally {
+        resetNotify();
+        resetSettings();
+      }
+    });
+  }));
+
+  check(await testAsync('headless, a live child this server spawned: the hold registers (the mirror of the refusal above)', async () => {
+    await withServer(ENV, async h => {
+      resetLaunches();
+      try {
+        ownedLaunch(h);
+        const held = h.open('/api/messages/wait', { body: JSON.stringify({ sessionId: OWNED, timeoutMs: 600_000, headless: true }) });
+        await until(() => messageSessionIds().has(OWNED), 'the owned headless wait registers');
+        held.abort();
+        await until(() => !messageSessionIds().has(OWNED), 'the owned wait is released');
+      } finally {
+        setSpawner(null);
+        resetLaunches();
+      }
+    });
+  }));
+
+  check(await testAsync('not headless, not this server\'s child: the hold registers, as before #781', async () => {
+    await withServer(ENV, async h => {
+      resetLaunches();
+      const held = h.open('/api/messages/wait', { body: JSON.stringify({ sessionId: ID, timeoutMs: 600_000, headless: false }) });
+      await until(() => messageSessionIds().has(ID), 'the terminal-backed wait registers');
+      held.abort();
+      await until(() => !messageSessionIds().has(ID), 'released');
+    });
+  }));
+
+  check(await testAsync('a token-refresh session sent headless still takes the refresh backstop first: dismissed, no push', async () => {
+    await withServer(`${ENV}NTFY_TOPIC=t781r\n`, async h => {
+      const sent: NotifyPayload[] = [];
+      setSender(payload => { sent.push(payload); });
+      setLabelResolver(() => ({ repo: 'proj', name: null }));
+      setIdleSource(() => null);
+      resetLaunches();
+      try {
+        setSettings({ notify: { enabled: true, events: { stop: true }, requireRemoteAnswer: false, requireAfk: false, requireAutoMode: false } });
+        plantRefresh(h.home, ID);
+        const reply = await h.req('/api/messages/wait', { method: 'POST', body: JSON.stringify({ sessionId: ID, headless: true }) });
+        assert.equal(reply.json?.status, 'dismissed');
+        assert.equal(sent.length, 0, 'the refresh turn never pushes, headless or not');
+      } finally {
+        resetNotify();
+        resetSettings();
+      }
+    });
+  }));
 
   console.log(`\n  ${ok}/${total} passed`);
   return total - ok;

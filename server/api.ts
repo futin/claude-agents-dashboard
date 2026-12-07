@@ -71,7 +71,7 @@ import { releasesPayload } from './lib/releases.js';
 import { extForMime, isTranscribing, probeTranscribe, transcribe } from './lib/transcribe.js';
 import {
   EFFORTS, PERMISSION_MODES, adoptLaunched, clampPermission, forceStopSession, launch, launchRailFull, listLaunching, parseSpawnRequest,
-  probeSpawn, spawnEnv, stopSession, stoppedSessions, type ParseResult
+  ownsLiveChild, probeSpawn, spawnEnv, stopSession, stoppedSessions, type ParseResult
 } from './lib/spawn.js';
 import { existingTrimFile, trimMap, writeTrimFile } from './lib/plugin-trim.js';
 import { staleEnvKeys, toPosInt, type Config } from './lib/config.js';
@@ -991,6 +991,15 @@ export async function serveMessageWait(config: Config, req: IncomingMessage, res
   // Backstop for a Stop hook installed before CLAUDE_DASHBOARD_REFRESH: the token-renewal turn is never held and never pushed (#178). `dismissed`, not an
   // error — any non-`answered` 200 makes the hook exit 0, while a non-2xx sends it to `notify_fallback` for a second, pointless round trip.
   if (isRefreshSession(sessionId)) return sendJson(res, 200, { status: 'dismissed' } satisfies MessageWaitResult);
+  // A headless session nobody here can answer (#781): no terminal, and not a child this server spawned — some other program's `claude -p`, waiting on
+  // the exit. Holding it would only stall that program for the whole answer window. Send the plain "finished" push the hook's `notify_fallback` would
+  // have sent, and answer `dismissed` so the hook exits 0 in one round trip.
+  if (body.headless === true && !ownsLiveChild(sessionId)) {
+    if (body.stopHookActive !== true) {
+      maybeSend(config, 'stop', { sessionId, permissionMode: typeof body.permissionMode === 'string' ? body.permissionMode : undefined });
+    }
+    return sendJson(res, 200, { status: 'dismissed' } satisfies MessageWaitResult);
+  }
 
   let messageId = '';
   res.on('close', () => { if (messageId) cancelMessage(sessionId, messageId); });

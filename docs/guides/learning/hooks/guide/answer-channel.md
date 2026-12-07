@@ -69,7 +69,7 @@ Nothing unifies the output formats. Each event wants its own:
 ```
 
 ```bash
-# scripts/stop-notify-hook.sh:206  (Stop — top level, no hookSpecificOutput at all)
+# scripts/stop-notify-hook.sh:212  (Stop — top level, no hookSpecificOutput at all)
 jq -cn --arg r "$REASON" '{decision: "block", reason: $r}'
 ```
 

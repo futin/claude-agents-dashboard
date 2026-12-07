@@ -8,7 +8,8 @@
 #     push trigger) and exit 0 — byte-for-byte the pre-feature behaviour;
 #     ("at the desk" is skipped for headless sessions — see HEADLESS below:
 #     a dashboard-spawned `claude -p` has no terminal, so the desk gives you
-#     no other way to reply and the hold must open regardless of idle);
+#     no other way to reply and the hold must open regardless of idle; the
+#     server declines a headless hold for a session it did not spawn, #781);
 #   away + remote answers on  → POST /api/messages/wait, held. A reply becomes
 #     {"decision":"block","reason":…} on stdout — the ONLY output shape the CLI
 #     accepts for a Stop block (verified against 2.1.233; reason is fed to the
@@ -143,9 +144,13 @@ HEALTH=$(curl -sf -m 1 "$DASH/api/health" 2>/dev/null) || exit 0
 # sends it. Placed after the remoteAnswer gate so a session that would not have
 # held anyway takes the same route it always did.
 #
-# This is NOT a blanket headless exemption and must not be widened into one. A
-# headless session a person started by hand is reachable on purpose, and the
-# comment above about there being no terminal to type into is still true of it.
+# The headless rule as a whole lives on the server (#781): `serveMessageWait`
+# declines a `headless: true` hold for any session `spawn.ts` does not hold a
+# live child for, and pushes "finished" itself. A `claude -p` typed in a
+# terminal has that terminal as its tty, so it is not headless here at all;
+# only a program-launched detached process is, and only the dashboard's own
+# children can be answered. This marker, and the one-shot one below, stay as
+# early exits so their callers skip the hold round trip.
 if [ -n "$BM_ORCH_RUN" ]; then
   notify_fallback
 fi
@@ -154,8 +159,9 @@ fi
 # spawns with `oneShot` (the Git Sync button, or the spawn form's "Close when
 # done"; spawn.ts deletes any inherited value first). A separate marker from
 # BM_ORCH_RUN because the owner differs: the person at the launch form, not an
-# orchestrator run. Follow-ups go through Resume. Same rule as above — never
-# widen this into a blanket headless exemption.
+# orchestrator run. Follow-ups go through Resume. The server would decline its
+# hold anyway only if it had lost the handle; a live one-shot child is still
+# this server's, so the marker is what keeps it from holding.
 if [ -n "$CLAUDE_DASHBOARD_ONESHOT" ]; then
   notify_fallback
 fi
