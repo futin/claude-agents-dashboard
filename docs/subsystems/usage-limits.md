@@ -362,7 +362,8 @@ current projection — **never raw samples and never file paths**, the same post
 has its own endpoint, `GET /api/usage/history`, so this body never grows samples. It re-runs the *same* `walkForward` that produced
 the projection, with the profile the projection chose: when the weekly limit's `forecastConfidence` is `'none'` — the rate is a raw wall slope
 not yet corrected to an active rate — it walks flat, as the header did, and marks no step measured; otherwise it walks the learned profile. So the
-inspector cannot drift from what it discloses.
+inspector cannot drift from what it discloses. A flat walk then reports `confidence: 'none'`, the value the header strip reads for the same window,
+while the cells still show the learned grid — `confidence` always describes the forecast the body walks, as it does with recording off.
 Since the re-skin pass it also carries the window's **own** two facts — `utilizationPct` and
 `resetsAt` — and the walk's `dutyCycle`. All three were already in scope at the call site
 or already returned by `walkForward`, and all three are stated by the page before any
