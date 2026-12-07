@@ -98,6 +98,50 @@ export async function run(): Promise<number> {
     assert.equal(rejectLines(lines).length, 1, 'a retrying hook must not flood the log');
   }));
 
+  check(await testAsync('the throttle expires: the same path logs again once REJECT_LOG_WINDOW_MS (60 s) has passed, not a millisecond sooner', async () => {
+    resetRejectedWriteLog();
+    const realNow = Date.now;
+    let now = realNow();
+    const lines = await captureErrors(async () => {
+      await withServer(`${ENV}ANSWER_TOKEN=${TOKEN}\n`, async h => {
+        const refuse = async (): Promise<void> => {
+          const reply = await h.req('/api/remote-answer', {
+            method: 'POST', body: JSON.stringify({ enabled: false }), headers: LAN
+          });
+          assert.equal(reply.status, 403);
+        };
+        Date.now = () => now;
+        try {
+          await refuse();
+          now += 59_999;
+          await refuse();
+          now += 1;
+          await refuse();
+        } finally { Date.now = realNow; }
+      });
+    });
+    assert.equal(rejectLines(lines).length, 2, `one line at t=0, none at 59 999 ms, one at 60 000 ms, got ${JSON.stringify(rejectLines(lines))}`);
+  }));
+
+  check(await testAsync('the throttle map clears at 256 paths, so a path it had silenced logs again', async () => {
+    resetRejectedWriteLog();
+    const lines = await captureErrors(async () => {
+      await withServer(`${ENV}ANSWER_TOKEN=${TOKEN}\n`, async h => {
+        const refuse = async (p: string): Promise<void> => {
+          const reply = await h.req(p, { method: 'POST', body: '{}', headers: LAN });
+          assert.equal(reply.status, 403, `precondition: ${p} is refused`);
+        };
+        await refuse('/api/remote-answer');
+        await refuse('/api/remote-answer');
+        // 255 more distinct paths fill the map to 256 keys; the 257th distinct path finds it full and clears it.
+        for (let i = 0; i < 256; i++) await refuse(`/api/hub/widgets/sessions/actions/a${i}`);
+        await refuse('/api/remote-answer');
+      });
+    });
+    const again = rejectLines(lines).filter(l => l.includes('POST /api/remote-answer '));
+    assert.equal(again.length, 2, `logged before the clear and again after it, got ${again.length}`);
+  }));
+
   check(await testAsync('a different path gets its own line — the throttle is per path', async () => {
     resetRejectedWriteLog();
     const lines = await captureErrors(async () => {
