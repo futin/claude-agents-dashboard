@@ -131,7 +131,7 @@ makes for the dashboard's own form: the resume call and both arms of the fresh o
 gets `--append-system-prompt SUGGEST_MARKER_PROMPT --system-prompt-snapshot off`, placed after every other flag and before the `--settings` pair, which stays
 last. The prompt asks the session, when it ends a turn waiting on the user's decision or offering a next step, to make the last line its recommended reply
 in the user's voice, 80 characters at most, as `<!-- suggest: … -->`, and never to mention it. `lib/suggest.ts` lifts it into the chat composer's Tab
-suggestion ([chat](chat.md#history-tail-and-the-modal)). It is ignored with `kickoff` (a desktop launch moves to the app, which has wrap_up, so there is
+suggestion ([chat](chat.md#the-pinned-panels-own-shapes)). It is ignored with `kickoff` (a desktop launch moves to the app, which has wrap_up, so there is
 never a second `--append-system-prompt`), and the desktop kickoff route and routine runs never set it.
 
 `--system-prompt-snapshot off` is there for the same trap as the desktop kickoff's: without it the CLI records the appended prompt and a later resume would
@@ -973,5 +973,5 @@ new reason:
     - client/src/lib/spawnOptions.ts
     - client/src/lib/surface.ts
   kind: subsystem
-  verified: 7d5299dfb834d5fb72479d2f4e012dd9728f9567
+  verified: e003ef84946e1e1c3e7332db5db094b7a05b4b12
 -->

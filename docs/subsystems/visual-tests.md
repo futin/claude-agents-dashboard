@@ -14,7 +14,7 @@ of `pnpm test`. Design and plan: [2026-10-01-visual-regression-design.md](../sup
 | `layout.spec.ts` | 56 overflow + 7 contrast | overflow: 7 views × 8 daylight tiers; contrast: 7 views, daylight, 1280, axe `color-contrast` |
 | `stage.spec.ts` | 24 | the staging itself: seeded theme beats the default, clock, UTC, DPR 1, font loaded, deep link, every section reachable; the chat drawer's two-stage stop control in its sidecar at 1280 and 375 (armed and cancelled, never fired, since the mock serves no `/stop`), and no stop control on a session this dashboard did not spawn; the drawer head's desktop hand-over button at 1280 and 375 (an idle `dashboard` session under a long name, via a `/api/sessions` override: no overflow, no overlap, the title and pill give way) and its `Stop it first` note on the working session at 375; the launch form's Dashboard \| Desktop picker at 1280 and 375 (Desktop greys out the name and drops the permission-ceiling note) — the health fixture carries `desktopAvailable: true` so these render |
 | `chat-tail.spec.ts` | 1 | the chat drawer at 375: its own tail write and the phone band growing in one task must still leave the transcript on its tail — the scroll event that write queues used to read the shrunk box as scrolled away (#695); non-pixel, the gap is polled below 1px |
-| `scroll-hit.spec.ts` | 9 + 1 mirror | Management › Projects with 60 offered projects, Tiles / Columns / Lists at 1280, 1536 and 1921 (`full`): scrolled to the bottom, every on-screen Pin must take the hit and `.wrap` must hold the whole view (#194); the mirror checks Analytics stays pinned to the viewport |
+| `scroll-hit.spec.ts` | 9 + 1 mirror | Management › Projects with 60 offered projects, Tiles / Columns / Lists at 1280, 1536 and 1921 (`full`): scrolled to the bottom, every on-screen Pin must take the hit — every row must render one and at least one must be on screen, so a selector matching nothing fails — and `.wrap` must hold the whole view (#194); the mirror checks Analytics stays pinned to the viewport |
 | `mock-api.spec.ts` | 5 | the mock: 404 for no fixture, 405 for writes, query ignored, exact path beats `:param`, off-origin refused |
 
 The 12 states per view are daylight at the six `fixed` tiers (375, 640, 768, 1024, 1280, 1536 — each tier's `min-width` from [breakpoints](breakpoints.md),
@@ -124,5 +124,5 @@ Dark-theme contrast is off: those themes are due for a redesign, and recording t
     - test/visual/tiers.ts
     - test/visual/fixtures/index.ts
   kind: subsystem
-  verified: 7b75ae1917c8e25249c5d0ab4e16f13da9a22b82
+  verified: e003ef84946e1e1c3e7332db5db094b7a05b4b12
 -->

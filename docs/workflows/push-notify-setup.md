@@ -316,10 +316,9 @@ disagree. The two rotate independently, which is the point of not deriving one f
 keeps existing on the ntfy server and anyone holding it keeps being able to publish to it —
 so the only thing that matters is that you stop listening to it.
 
-Pushes carry no transcript content by design — the body is a session label and a short
-phrase (see [what a push contains](../subsystems/push-notify.md#what-a-push-contains)) —
-but the label is your project name, and the tap-through link is your dashboard's address.
-Assume a leaked topic reveals both.
+Pushes carry no transcript content by design — the title is the session's repo and the body a short phrase, plus the session's name when it has one
+(see [what a push contains](../subsystems/push-notify.md#what-a-push-contains)) — but those name your repo and session, and the tap-through link is your
+dashboard's address. Assume a leaked topic reveals both.
 
 <!-- docs-sync:
   sources:
@@ -330,5 +329,5 @@ Assume a leaked topic reveals both.
     - .env.example
     - docker-compose.yml
   kind: workflow
-  verified: 7d5299dfb834d5fb72479d2f4e012dd9728f9567
+  verified: e003ef84946e1e1c3e7332db5db094b7a05b4b12
 -->

@@ -1206,7 +1206,7 @@ impossible, because that is the difference between "the model is missing a term"
 and "this data cannot see the term".
 
 ⚠️ **On this machine's data, the per-request hypothesis is refuted.** Run
-`pnpm probe:usage-split -- --dir . --reconstruct --days 3` — it replays the
+`pnpm probe:usage-split -- --reconstruct --days 3` (`--dir` now names a state dir; it defaults to `dashboardStateDir()`) — it replays the
 transcripts to synthesize counts for ledger lines written before counts existed,
 so the fit can be exercised before a day of live recording exists. Measured
 2026-09-02 over 407 usable intervals: `claude-opus-5` fits at 2.198 pt/Mtok +
@@ -1894,5 +1894,5 @@ Accepted limitations:
     - client/src/components/HeaderAccount.tsx
     - client/src/components/usage/
   kind: subsystem
-  verified: 7d5299dfb834d5fb72479d2f4e012dd9728f9567
+  verified: e003ef84946e1e1c3e7332db5db094b7a05b4b12
 -->

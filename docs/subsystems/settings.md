@@ -91,19 +91,19 @@ while nobody has Management › Git open — the timer fires only while the view
 always sends its own `surface`, and the server never applies it to a request that names none, so an API caller never inherits it. `/api/health` mirrors it
 (`launchSurfaceDefault`), so the form preselects without a second fetch. A hand-edited value outside the two reads back as `dashboard`, and a
 `POST /api/settings` patch carrying one is refused whole, like a bad `gitFetchSecs`. It is the **New sessions** card on the Shared page, after Git fetch,
-with one row, **New sessions open in** (Dashboard | Desktop). It shares its title with Local's New sessions card (the per-device model and effort defaults); the
+with two rows, **New sessions open in** (Dashboard | Desktop) and **Reply suggestion** (below). It shares its title with Local's New sessions card (the per-device model and effort defaults); the
 scope pill tells them apart. The hint is `launchSurface.ts`'s: `Preselects the launch form on every device.`, then
 `The desktop app is only on this Mac.` when the health poll reports the app, or `The desktop app was not found on the Mac running this dashboard.` when it
 does not. The row stays either way, because the setting is shared and may be changed from a device other than the Mac. When the host lacks a surface the
 form starts on the first one offered instead (`initialSurface`).
 
 `suggestionSource` (default **`echo`**; `off`, `echo` or `marker`) is the Shared setting behind the chat composer's Tab suggestion for `claude -p` sessions
-([chat](chat.md#history-tail-and-the-modal)), which never call the Desktop app's wrap_up: `echo` reads the turn's closing yes/no offer off the transcript
+([chat](chat.md#the-pinned-panels-own-shapes)), which never call the Desktop app's wrap_up: `echo` reads the turn's closing yes/no offer off the transcript
 (works on every existing transcript, no prompt), `marker` reads the `<!-- suggest: … -->` comment a session spawned under it was asked to end its turn with
 ([spawn](spawn.md#the-suggestion-marker-suggestmarker)), and `off` offers neither. A wrap_up suggestion wins in every mode, `off` included. It is Shared so
 every device compares the same source, and `/api/health` mirrors it (`suggestionSource`) so the composer needs no second fetch. A hand-edited value outside
 the three reads back as `echo`, and a `POST /api/settings` patch carrying one is refused whole. `serveSpawn` reads it at launch time: only `marker` adds
-the spawn flags, so a session launched or resumed after the switch follows the new value. It is the **Reply suggestion** row under Shared.
+the spawn flags, so a session launched or resumed after the switch follows the new value. It is the **Reply suggestion** row of the Shared page's New sessions card, after New sessions open in.
 
 `trustTailnet` (default **true**) decides whether a tailnet peer writes without `ANSWER_TOKEN` ([remote-access](remote-access.md#who-may-write)). It has to be
 Shared: the write gate on the server reads it on every request, through the same in-process cache `setSettings` updates, so flipping it takes effect without a
@@ -376,7 +376,7 @@ Worth knowing from this page's side:
 | Route | Purpose |
 |---|---|
 | `GET /api/settings` | the non-per-device settings + any detected override, plus `notifyAvailable`, `usageAvailable` and `staleEnvKeys` (names only — never the topic or token itself) |
-| `POST /api/settings` | change them (`{idleSecs?, answerSecs?, notify?, recordUsageHistory?, gitFetchSecs?, trustTailnet?, launchSurfaceDefault?}` — any subset); a gate-only write, like the other settings writes; replies with the same body as GET (`settingsBody`), `staleEnvKeys` included, since the client replaces its whole state with it |
+| `POST /api/settings` | change them (`{idleSecs?, answerSecs?, notify?, recordUsageHistory?, gitFetchSecs?, trustTailnet?, launchSurfaceDefault?, suggestionSource?}` — any subset); a gate-only write, like the other settings writes; replies with the same body as GET (`settingsBody`), `staleEnvKeys` included, since the client replaces its whole state with it |
 | `GET /api/pins` | `{pinned: PinRow[], recent: ProjectRef[], older: ProjectRef[], home}` — the stored pins (a dead one `listed: false`) and the projects on offer to pin: `recent` is the listed ones not yet pinned, `older` the 30-day tail past the lookback, both minus Claude's own dirs (scratchpads, scratch workspaces, `~/.claude`) |
 | `POST /api/pins` | `{dirName, pinned}` — gate-only write; a pin must name a recent or older project (404 otherwise), 409 past 50; an unpin takes any stored dir; answers with the fresh `GET` payload, or `500 {error, saved: true}` (`PinsSavedError`) when the write stood but the payload could not be rebuilt; a 500 without `saved` means the membership check threw and nothing was stored |
 | `POST /api/pins/order` | `{order: string[]}` — gate-only write; the whole pin list in its new order, 409 unless it is an exact permutation of the stored pins (no membership check: a permutation cannot add a dir); answers with the fresh `GET /api/pins` payload, or the same `500 {error, saved: true}`, on which `usePins.reorder` keeps its rows, since they already hold the stored order (`pinWriteOutcome`, `lib/pinWrite.ts`); on a 409 it re-reads the list and rolls back to the pre-drag rows only if that read fails (`settleReorder`, same file) |
@@ -410,5 +410,5 @@ a value the rows never reflect.
     - server/lib/settings.ts
     - client/index.html
   kind: subsystem
-  verified: 7d5299dfb834d5fb72479d2f4e012dd9728f9567
+  verified: e003ef84946e1e1c3e7332db5db094b7a05b4b12
 -->
