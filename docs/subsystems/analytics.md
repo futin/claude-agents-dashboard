@@ -138,11 +138,13 @@ line's project tag.
 - **How the reader works (`lib/analytics.ts`):** `readLogEvents` →
   `recentLessons(limit)` (dedupe by id-prefix, newest-first) → for each, resolve the
   transcript by **prefix-matching** the logged short id against one
-  `listTranscripts(projectsRoot())` through `scan.ts` `findTranscriptByPrefix` — the newest
+  `sharedListing(projectsRoot())` (the held listing the sessions poll keeps fresh, `transcript-listing.ts`, not a walk of its own) through `scan.ts`
+  `findTranscriptByPrefix` — the newest
   half per id, then the newest id, so a session split across two project dirs resolves to its
   live half (never joined into a path — same philosophy as
-  `serveSessionDetail`; validated with `ID_RE`) → `analyzeSession(ref.file, ref.id)`, memoised per transcript path. The memo key is the
-  main transcript's `mtimeMs` and `size` (already on the `TranscriptRef`), the session id, and every `agent-*.jsonl` / `agent-*.meta.json` in its
+  `serveSessionDetail`; validated with `ID_RE`) → `restatRef`, since a held ref can be a walk's age behind → `analyzeSessionAsync(ref.file, ref.id)`,
+  memoised per transcript path, the reports built one after another. The memo key is the
+  main transcript's `mtimeMs` and `size` (from that fresh stat), the session id, and every `agent-*.jsonl` / `agent-*.meta.json` in its
   `subagents/` dir as `name:mtimeMs:size` — the dir is in the key because a synchronous Agent call writes its subagent transcript while the main
   transcript sits unchanged. A hit returns the stored `SessionAnalysis`; a miss re-runs it; a `null` is never stored, so an unreadable transcript is
   retried next request; entries for sessions the call did not look up are dropped. Only the analysis is memoised — `lessonStatus`, `lessonVerdict`
@@ -274,7 +276,8 @@ returned — no backend change, so the read-only invariant above still holds.
   prompt is plain words, whose reply calls the `Skill` tool for it within its first three turns (each row's `via` says which: `prompt` or
   `skill-tool`; most `/audit` runs start the second way), skipping any
   written in the last five minutes as possibly live, and runs `analyzeSession` on each plus one more walk: the records before the first assistant turn
-  sized by kind (the preload), typed prompts (more than one marks a session a person continued), `is_error` results grouped by tool and digit-folded
+  sized by kind (the preload), typed prompts (keyed by uuid, else text, so one a compaction replays counts once, #751; more than one marks a
+  session a person continued), `is_error` results grouped by tool and digit-folded
   message, tool output per sink (`Read` by basename, `Skill` by skill name), and the optional outcome regex's first capture. Subagent tokens sum every
   file under `<session>/subagents/`, claimed or not. Per-session rows plus a cohort summary of medians; a lesson it leads to is tagged
   `[skill:<name>]`, so `--trend` follows the skill as its own group and `--compare` (no such project dir) cannot judge it. Kaizen-only, tested in
@@ -347,5 +350,5 @@ The live session meter (status line, `/compact` nudge, tool and subagent pane) u
     - client/src/hooks/useSettings.tsx
     - plugin/skills/kaizen/
   kind: subsystem
-  verified: 7d5299dfb834d5fb72479d2f4e012dd9728f9567
+  verified: e003ef84946e1e1c3e7332db5db094b7a05b4b12
 -->

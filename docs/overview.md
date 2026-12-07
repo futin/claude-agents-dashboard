@@ -98,7 +98,7 @@ remote-answer switch on, a **gate-only write** needs the gate alone ([who may wr
 | `POST /api/spawn/:id/stop` | SIGTERM a still-launching session's child (session write path — spawn) |
 | `POST /api/sessions/:id/stop` | stop a dashboard-spawned session at any point in its life — graceful by default, `{"force":true}` to skip the grace window; the row's button only ever calls this one (session write path — spawn) |
 | `POST /api/permissions/notify` | "a permission dialog is open" flag (display-only) (gate-only write) |
-| `POST /api/notify/event` | the Stop hook's push trigger — the other three session events notify from the endpoint they already POST to; takes only those four (`HookNotifyEvent`), a server-side event is 400 `bad event` (gate-only write) |
+| `POST /api/notify/event` | the `Stop` and `StopFailure` hooks' push trigger — the other three session events notify from the endpoint they already POST to; takes only those four (`HookNotifyEvent`), a server-side event is 400 `bad event`; an optional `failure` (only with `stop`, at most 64 chars, else 400 `bad failure`) makes it a failed-turn push (gate-only write) |
 | `POST /api/notify/test` | fire one push regardless of policy and report what ntfy said (gate-only write) |
 | `POST /api/remote-answer` | flip the remote-answer toggle (gate-only write) |
 | `GET /api/dismiss` | where a tapped desk push lands — a page that closes the tab it opened in; carries no deep link |
@@ -410,6 +410,8 @@ client/src/
                   Form view: one read/write/summary per row over the file text), routineDrawer (the job drawer's save and close gate, the shown row, the write lock), filterSort, analyticsFilterSort, chatFilter, chatRow (the Sessions drawer's session: the live poll row, else one fetched from `/api/sessions/:id/row` when the filtered poll lacks it; `liveFallbackId`, when that fetched row is the one shown and so re-fetched; and `nextSessionRow`, which re-fetched row a drawer keeps), chatPaging (the chat drawer's byte offsets: one
                   tail poll at a time, an epoch per re-tail, a retry after a failed tail), pollSeq (`createPollSeq`, the skip-while-in-flight rule useSessions, usePendingReply, useSessionDetail, useSessionSpend, useAccount, useRemoteAnswer and the Routines
                   polls share, `createLatest`, the newest-click-wins rule for a one-shot fetch, and `pollFetch`, the 30s bound every guarded poll's request carries — `boundedFetch` under the name a one-shot GET reads; no hook calls a bare `fetch`, `test/guards/poll-hooks.test.ts`),
+                  visiblePoll (`startVisiblePoll`, the Sessions-side poll schedule useSessions, useSessionChat, useSessionDetail, useSessionSpend, usePendingReply
+                  and usePullRequest share: the timer runs only while the tab is visible, going visible polls at once; `whileHidden` keeps the plain interval),
                   heldBody (which timeline body a pinned panel folds), markdown, configsEntries,
                   format, settings, persistedReset (Settings › Reset's reach into mounted usePersistedState holders), persistedValue (usePersistedState's storage half: parse, write, follow other tabs),
                   sections, deepLink, dictation, openFolder (the Open folder key's status → note), spawnOptions, textCaps (the composers' length caps and the chat drawer's truncation caps behind Settings' Chat messages hint, each the server's; pinned by `test/guards/client-server-caps.test.ts`), settingsBounds (Settings › Shared's number-field bounds, the server's, pinned by the same guard), spawnResponse (`parseSpawnResponse`, the `POST /api/spawn` 200 body → its `SpawnResponse` branch; `spawnOutcome`, what `useSpawn` applies for a result), launchSurface (which launch surfaces the form offers, its initial pick, and the desktop copy), pins, resume, pace, usageProfile,
@@ -577,5 +579,5 @@ that area:
     - vite.config.ts
     - package.json
   kind: overview
-  verified: 7d5299dfb834d5fb72479d2f4e012dd9728f9567
+  verified: e003ef84946e1e1c3e7332db5db094b7a05b4b12
 -->

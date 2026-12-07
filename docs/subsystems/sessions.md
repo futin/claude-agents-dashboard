@@ -105,7 +105,8 @@ The atoms in `sessions/atoms.tsx`, in every view that has room for them:
   user, project, local and managed settings files, as Claude Code caps it — unless context has already passed the cap, which proves it is not in force.
   Missing the per-model entry is what put an Opus 5.5 session at 201k on a 1M gauge: the top-level 200k was the only cap read, and 201k "proved" it gone.
   The settings are pinned per transcript the first time they are resolved, because a session loads its settings once, at start: a later edit moves only
-  sessions first seen after it. The model is not pinned, so a `/model` switch moves the cap with it. `CLAUDE_CODE_AUTO_COMPACT_WINDOW` in the dashboard's own env overrides all of it. Turns orange/red as it
+  sessions first seen after it. The pins are bounded: a transcript `readTranscript` finds gone drops its pin, and past `FROZEN_MAX` (4096) the least
+  recently read pin is evicted, so that transcript re-resolves on its next read as one first seen after a restart does. The model is not pinned, so a `/model` switch moves the cap with it. `CLAUDE_CODE_AUTO_COMPACT_WINDOW` in the dashboard's own env overrides all of it. Turns orange/red as it
   fills.
 - **Activity line** — the most recent tool call (e.g. `Edit server.ts`,
   `Task Explore: map the codebase`).
@@ -201,6 +202,9 @@ three of them above 100 ms.
   `task-start`, `task-done`, `review-package`, an Agent call, the two executing skills), or contains the id of a pending call (a `TaskUpdate`'s
   result says `taskId`, not `Task`). The hit is then checked against the exact block shape, so the words in message text, or a pending id in some other record,
   count for nothing.
+- **Only conversation records fold** (`isConversationRecord`, `server/lib/transcript-record.ts`). Claude Code 2.1.302's `api-request-blob` records replay
+  each turn with no `cwd`; folded, they nulled a worktree plan's base, so its headings went unread, and re-armed answered `TaskCreate` / `TaskUpdate` ids
+  as pending (#698). Records with no `type` still fold.
 - **Bytes are split on `0x0A` before decoding**, in the read loop every transcript follower shares (`foldLines` in `server/lib/jsonl-tail.ts`), and a line
   longer than the 1 MB read size is carried across chunks and delivered whole: single records run past it, so a record is assembled rather than stalling the
   fold. Only the file's own unterminated last line waits for the next poll.
@@ -209,8 +213,8 @@ three of them above 100 ms.
 - **Main transcript only.** Subagent transcripts are not folded and the legacy `TodoWrite` tool is ignored. A list whose tasks were all deleted is `[]`, which
   renders like `null`.
 
-The first fold of a file runs synchronously inside whichever `scanSessions` caller reaches it first (the sessions handler or the notify loop; they share the
-cache). Measured 2026-10-07 on this machine: the largest transcript, 23,023,739 B with no task records, took 37.6 ms on the first call and 0.1 ms on the second;
+Off the poll, a single-row read still folds synchronously: `sessionFromRef` from the row endpoint or from notify's `resolveSessionLabel` pays a cold fold
+inline, into the same cache the warm fills. Measured 2026-10-07 on this machine: the largest transcript, 23,023,739 B with no task records, took 37.6 ms on the first call and 0.1 ms on the second;
 a 5,883,377 B transcript holding 4 tasks took 9.9 ms, then 0.0 ms. Design and the record shapes it was measured over:
 [the spec](../superpowers/specs/2026-10-07-task-progress-design.md).
 With the plan markers added the same 23.0 MB transcript's first call took 132–148 ms and the second under 0.1 ms (measured 2026-10-07; the Agent calls that
@@ -446,8 +450,9 @@ either, still by **exact** equality per key — no containment matching, or one 
 to: an untruncated tail already holds the whole file, so the oldest decoded line *is* the first
 record. Only a truncated tail triggers `readHead(file, HEAD_BYTES)` (16 KB — a little over 2×
 the worst first-`cwd` offset measured across every transcript on this machine on 2026-09-02, 7,837 B), and
-that answer is memoized per path and dropped only when the file **shrinks** (rotation or
-truncation) — the same invalidation rule, for the same reason, as `title-cache.ts`. A head
+that answer is memoized per path and invalidated only when the file **shrinks** (rotation or
+truncation) — the same invalidation rule, for the same reason, as `title-cache.ts`. The entry itself goes when `readTranscript` finds the transcript gone,
+or past `ORIGIN_MAX` least-recently-used (#721, the project pre-filter below). A head
 window holding no `cwd` yields `originCwd: null` and falls open to the newest cwd alone, which
 is exactly the pre-bug-7 behaviour. `projectPath` (and so the row's project pill and the
 Settings project filter) is `originCwd ?? cwd` — the launch directory, which is the session's
@@ -835,5 +840,5 @@ Measured at the same scroll position in all three configurations: default `24 / 
     - client/src/hooks/useSessionDetail.ts
     - client/src/lib/filterSort.ts
   kind: subsystem
-  verified: 7d5299dfb834d5fb72479d2f4e012dd9728f9567
+  verified: e003ef84946e1e1c3e7332db5db094b7a05b4b12
 -->
