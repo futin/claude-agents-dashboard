@@ -70,7 +70,7 @@ import { classifyOrigin, resolvePeer } from './lib/origin.js';
 import { releasesPayload } from './lib/releases.js';
 import { extForMime, isTranscribing, probeTranscribe, transcribe } from './lib/transcribe.js';
 import {
-  EFFORTS, PERMISSION_MODES, adoptLaunched, clampPermission, forceStopSession, launch, launchRailFull, listLaunching, parseSpawnRequest,
+  EFFORTS, adoptLaunched, clampPermission, forceStopSession, launch, launchRailFull, listLaunching, parseSpawnRequest, resumePermission,
   ownsLiveChild, probeSpawn, spawnEnv, stopSession, stoppedSessions, type ParseResult
 } from './lib/spawn.js';
 import { existingTrimFile, trimMap, writeTrimFile } from './lib/plugin-trim.js';
@@ -1265,11 +1265,10 @@ export async function serveSpawn(config: Config, req: IncomingMessage, res: Serv
       const recorded = parsed.input.effort ? null : lastSessionEffort(t.file);
       const effort = recorded && (EFFORTS as readonly string[]).includes(recorded) ? recorded : parsed.input.effort;
       // The same for the permission mode: with none named, parse made it `auto`, so a plan or acceptEdits session came back from a follow-up with
-      // more permissions than it was launched with (#674). The recorded mode is clamped to today's ceiling, never escalating past it.
+      // more permissions than it was launched with (#674), and a `default` or `dontAsk` one too (#764). `resumePermission` keeps a ladder mode,
+      // clamped to today's ceiling, and resumes those two at `plan`.
       const recordedMode = typeof body.permissionMode === 'string' ? null : lastSessionPermissionMode(t.file);
-      const permissionMode = recordedMode && (PERMISSION_MODES as readonly string[]).includes(recordedMode)
-        ? clampPermission(recordedMode, config.spawnMaxPermission)
-        : parsed.input.permissionMode;
+      const permissionMode = resumePermission(recordedMode, config.spawnMaxPermission, parsed.input.permissionMode);
       // A resume keeps the plugin set its first launch had, whatever this request asks: the trim file that launch wrote, or none.
       const settingsFile = existingTrimFile(rid) ?? undefined;
       sessionId = launch(config, ref, { ...parsed.input, effort, permissionMode, suggestMarker, ...(settingsFile ? { settingsFile } : {}) }, rid);

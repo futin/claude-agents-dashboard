@@ -294,8 +294,10 @@ same permission ladder and ceiling, prompt still stdin-only — with these diffe
   launched as `plan` or `acceptEdits` used to come back from a composer follow-up with more permissions, and a `bypassPermissions` one with fewer. The
   server reads the CLI's `permissionMode` off the newest top-level main-chain `user` record in the 256KB tail, else the first in the 16KB head (a long
   `-p` turn can push the launch prompt out of the tail) — `lastSessionPermissionMode`, `server/lib/transcript.ts` — and, when it is one of
-  `PERMISSION_MODES`, passes `clampPermission(recorded, spawnMaxPermission)`: a session launched under a higher ceiling resumes at today's. A request
-  that names a mode wins; `default`, an unknown value or no record keeps parse's `auto`-or-ceiling, as before.
+  `PERMISSION_MODES`, passes `clampPermission(recorded, spawnMaxPermission)`: a session launched under a higher ceiling resumes at today's. A recorded
+  `default` or `dontAsk` resumes at `plan` (#764): those sessions ran with a person approving each tool, or with no tool past the read-only ones, so
+  parse's `auto` was an escalation, and `plan` is the one rung that grants nothing they lacked — the dashboard's plan approval still drives it. A request
+  that names a mode wins; an unknown value or no record keeps parse's `auto`-or-ceiling, as before (`resumePermission`, `server/lib/spawn.ts`).
 
 **The store treats a resume entry specially.** Its id names a transcript that already
 exists, so `adoptLaunched` skips it — adoption-on-scan would delete the entry on the first
@@ -303,8 +305,9 @@ poll and swallow any failure before the UI could render it. A resume entry leave
 store the ordinary ways instead: a clean (code 0) exit while still `launching` — its transcript was on disk before the child started, so nothing is left to
 adopt (#675) — `LAUNCH_TTL_MS` (60s) while `launching`, `FAIL_TTL_MS`
 after a failure, or `stopSession`. Two visible consequences: a `launching` resume whose child is still running holds one
-of the `MAX_LAUNCHING` slots for up to 60s (so resumes count toward the accident rail,
-which is right — they are real processes), and the client (`SessionsView`, through `phantomRows` in `client/src/lib/filterSort.ts`) hides a
+of the `MAX_LAUNCHING` slots for its first `RESUME_RAIL_MS` (3s) only — it counts toward the accident rail, since it is a real process, for the same
+window a fresh launch holds before adoption, then leaves the count while its entry lives on for the per-id 409 `already resuming` and the TTL (#764;
+counting it for its whole `launching` life let a few long resumes a minute answer the next launch 429) — and the client (`SessionsView`, through `phantomRows` in `client/src/lib/filterSort.ts`) hides a
 `launching` resume phantom — the real row is the progress indicator — while still
 rendering a `failed` one, which is the only signal a broken resume gets
 (`LaunchingSession.resume` carries the flag across the contract).
@@ -820,7 +823,8 @@ What it counts is narrow on both axes, and both are deliberate:
 - **The pre-adoption window only** — the ~3s until `adoptLaunched` sees the id on disk. So
   it bounds **rapid-fire POSTs**, not live sessions: ten launches a minute apart all
   succeed, because each has left the store before the next arrives. Capping live sessions
-  would need the session registry this store deliberately is not.
+  would need the session registry this store deliberately is not. A resume is never adopted, so it counts for its first `RESUME_RAIL_MS` (3s) instead
+  (#764, [§Resuming](#resuming-an-ended-session-resume)).
 
 `serveSpawn`'s check order: is the switch on (`getState`) → who's asking (`refuseWrite`) → read the body → is the request usable (`parseSpawnRequest`,
 pure — it decides fresh-vs-resume *and* headless-vs-desktop) → then, per surface:
@@ -912,9 +916,12 @@ rest of the app already takes, aimed at a bigger target:
   Launch button beside it still fired (its error now names the pill, `docs/subsystems/dictation.md`). Note what this is *not*: an auth boundary.
   `REMOTE_ANSWER` defaults to `true`, and anyone who can flip the pill off can flip it back
   on. `HealthResponse.spawnAvailable` stays a pure capability probe (`probeSpawn`,
-  `CLAUDE_BIN` alone; an async `claude --version` child, SIGKILLed after 5 s, its promise cached for the process and kicked at server start, #721) and is deliberately *not* ANDed with the toggle — same split
+  `CLAUDE_BIN` alone; an async `claude --version` child, SIGKILLed after 5 s, kicked at server start, #721) and is deliberately *not* ANDed with the toggle — same split
   `transcribe` uses on that same payload, where the mic hides on capability and 404s on
   policy.
+  The probe follows `probeTranscribe`'s policy (#764): success is cached for the process, a timeout counts as present (a slow cold start is still a
+  binary; one warning is logged), and a spawn error or non-zero exit is retried on the first call at least `PROBE_RETRY_MS` (60 s) later, so one slow
+  `claude --version` at boot no longer answers 404 `spawn unavailable` until restart. Callers that arrive mid-probe share one run.
 - **Off by default.** `CLAUDE_BIN` is empty out of the box — the same "unset means off"
   rule `NTFY_TOPIC` and `WHISPER_MODEL` already follow. A fresh clone cannot spawn
   anything until an operator deliberately names a binary.

@@ -13,9 +13,9 @@
  * Impure half — the cached CLI probe, the RAM-only launch store, and `launch`
  * itself:
  *
- *   4. `probeSpawn` — is a `claude` binary configured and runnable? Cached
- *      for the process lifetime, failure included (`probeTranscribe` in
- *      `transcribe.ts` retries a failure once a minute; this one does not).
+ *   4. `probeSpawn` — is a `claude` binary configured and runnable? Success
+ *      (or a timeout) is cached for the process lifetime; a failure is retried
+ *      once a minute, as `probeTranscribe` in `transcribe.ts` does (#764).
  *   5. `launch` — mints a session id, registers the store entry, spawns
  *      detached with the prompt piped to stdin, and returns immediately.
  *   6. `listLaunching` / `adoptLaunched` / `stopSession` — the store's read,
@@ -126,6 +126,17 @@ function modeIndex(value: unknown): number {
  */
 export function clampPermission(requested: unknown, ceiling: unknown): PermissionMode {
   return PERMISSION_MODES[Math.min(modeIndex(requested), modeIndex(ceiling))];
+}
+
+/**
+ * The mode a resume with no mode named runs under, from the one its transcript last recorded (#674, #764). A ladder mode is kept, clamped to `ceiling`.
+ * `default` and `dontAsk` — a person approving each tool, or no tool beyond the read-only ones — are off the ladder and resume at `plan`, its floor:
+ * the one mode that grants nothing they lacked. Anything else (`null`, an unknown value) keeps `fallback`, parse's `auto`-or-ceiling.
+ */
+export function resumePermission(recorded: string | null, ceiling: unknown, fallback: PermissionMode): PermissionMode {
+  if (recorded !== null && (PERMISSION_MODES as readonly string[]).includes(recorded)) return clampPermission(recorded, ceiling);
+  if (recorded === 'default' || recorded === 'dontAsk') return 'plan';
+  return fallback;
 }
 
 /** Untrusted input for a new headless launch, once a `sessionId` has been assigned. */
@@ -321,13 +332,20 @@ export function buildSpawnArgs(input: SpawnInput): string[] {
 /** Per-probe wall-clock ceiling. `claude --version` returns almost instantly; this is a safety rail, not an expected wait. */
 const PROBE_TIMEOUT_MS = 5_000;
 
-/** Probe result for this process, as the promise of it, so concurrent callers share one child. `null` = not probed yet. */
-let spawnProbed: Promise<boolean> | null = null;
-let spawnProbeTimeoutMs = PROBE_TIMEOUT_MS;
+/** A failed probe is re-run on the first call at least this long after it, so a slow or missing CLI at boot cannot disable spawn until restart. */
+const PROBE_RETRY_MS = 60_000;
 
-/** Drop the cached probe. Tests only — a running server never changes its CLI binary mid-flight. */
+/** `null` = not probed yet; `true` is final; a failure records when it was probed, for the backoff. */
+let spawnProbed: true | { at: number } | null = null;
+/** The probe running now, shared by every caller that arrives while it runs. */
+let spawnInflight: Promise<boolean> | null = null;
+let spawnProbeTimeoutMs = PROBE_TIMEOUT_MS;
+let spawnProbeNow: () => number = Date.now;
+
+/** Drop the cached probe and any run in flight. Tests only — a running server never changes its CLI binary mid-flight. */
 export function resetSpawnProbe(): void {
   spawnProbed = null;
+  spawnInflight = null;
 }
 
 /** Test seam: a shorter probe ceiling, so the timeout path runs in milliseconds. `null` restores {@link PROBE_TIMEOUT_MS}. */
@@ -335,34 +353,57 @@ export function setSpawnProbeTimeoutMs(ms: number | null): void {
   spawnProbeTimeoutMs = ms ?? PROBE_TIMEOUT_MS;
 }
 
-/** `claude --version` as an async child (#721): the request that first asks waits on it, the event loop does not. True only on exit status 0. */
-function computeSpawnProbe(config: Config): Promise<boolean> {
-  if (!config.claudeBin) return Promise.resolve(false);
+/** Test seam: the clock the retry backoff reads, so a test need not sleep 60 s. `null` restores `Date.now`. */
+export function setSpawnProbeClock(fn: (() => number) | null): void {
+  spawnProbeNow = fn ?? Date.now;
+}
+
+type SpawnProbeResult = { ok: true; timedOut: boolean } | { ok: false };
+
+/**
+ * `claude --version` as an async child (#721): the request that first asks waits on it, the event loop does not. Exit 0 is present; a timeout means the
+ * binary was exec'd and ran, just slowly — a cold start, so present too (the child is still killed); a spawn error or a non-zero exit is a failure.
+ */
+function computeSpawnProbe(config: Config): Promise<SpawnProbeResult> {
   return new Promise(resolve => {
     let child: ChildProcess;
     try {
       child = nodeSpawn(config.claudeBin, ['--version'], { stdio: 'ignore' });
     } catch {
-      resolve(false);
+      resolve({ ok: false });
       return;
     }
-    const timer = setTimeout(() => { child.kill('SIGKILL'); resolve(false); }, spawnProbeTimeoutMs);
-    child.once('error', () => { clearTimeout(timer); resolve(false); });
-    child.once('exit', code => { clearTimeout(timer); resolve(code === 0); });
+    let settled = false;
+    const done = (r: SpawnProbeResult): void => { if (!settled) { settled = true; clearTimeout(timer); resolve(r); } };
+    const timer = setTimeout(() => { child.kill('SIGKILL'); done({ ok: true, timedOut: true }); }, spawnProbeTimeoutMs);
+    child.once('error', () => done({ ok: false }));
+    child.once('exit', code => done(code === 0 ? { ok: true, timedOut: false } : { ok: false }));
   });
 }
 
 /**
- * Is spawning a new session available? Cached for the process lifetime — one
- * spawn per server run, never one per request. Unlike `probeTranscribe`, a
- * failure is cached too. False, without ever invoking a process, when
- * `config.claudeBin` is empty — the "unset means off" rule every optional
- * feature in this config follows (`whisperModel`, `ntfyTopic`, …). The server
- * kicks it at startup, so the first request normally finds it settled.
+ * Is spawning a new session available? Success is cached for the process lifetime — one spawn per server run in the normal case — and so is a
+ * timeout, which counts as present. A failure is retried on the first call at least {@link PROBE_RETRY_MS} after it (#764), the policy
+ * `probeTranscribe` follows, so a CLI that was slow or missing at boot comes back without a restart. Callers that arrive while a probe runs share it.
+ * False, without ever invoking a process, when `config.claudeBin` is empty — the "unset means off" rule every optional feature in this config follows
+ * (`whisperModel`, `ntfyTopic`, …). The server kicks it at startup, so the first request normally finds it settled.
  */
 export function probeSpawn(config: Config): Promise<boolean> {
-  if (spawnProbed === null) spawnProbed = computeSpawnProbe(config);
-  return spawnProbed;
+  if (!config.claudeBin) return Promise.resolve(false);
+  if (spawnProbed === true) return Promise.resolve(true);
+  if (spawnProbed !== null && spawnProbeNow() - spawnProbed.at < PROBE_RETRY_MS) return Promise.resolve(false);
+  if (spawnInflight) return spawnInflight;
+  const run = computeSpawnProbe(config).then(result => {
+    if (result.ok) {
+      if (result.timedOut) console.warn(`claude probe timed out after ${spawnProbeTimeoutMs / 1000}s; treating the binary as present`);
+      spawnProbed = true;
+      return true;
+    }
+    spawnProbed = { at: spawnProbeNow() };
+    return false;
+  }).finally(() => { if (spawnInflight === run) spawnInflight = null; });
+  spawnInflight = run;
+  return run;
 }
 
 /* ------------------------------------------------------------ launch store */
@@ -594,17 +635,28 @@ export const PROMPT_PREVIEW_CAP = 120;
  *    sessions — ten launches a minute apart all succeed, because each has left
  *    the store before the next arrives. Capping live sessions would need the
  *    session registry this store is explicitly not (see the charter above).
+ *    A resume is never adopted (its transcript already exists), so it counts
+ *    for its first {@link RESUME_RAIL_MS} instead, then leaves the count while
+ *    its entry lives on (#764).
  */
 export const MAX_LAUNCHING = 4;
 
 /**
+ * How long a resume entry counts toward {@link MAX_LAUNCHING}: one dashboard poll, the window a fresh launch holds before adoption. Past it the entry
+ * stays `'launching'` — the per-id 409 `already resuming` and the `LAUNCH_TTL_MS` promotion still read it — but no longer holds a slot.
+ */
+export const RESUME_RAIL_MS = 3_000;
+
+/**
  * The accident rail: N POSTs would otherwise be N live `claude` processes on the account's real quota. `listLaunching()` is also what expires stale
  * entries, so a burst that has already aged out doesn't hold the door shut. Only `'launching'` rows count: a `failed` one lingers for FAIL_TTL_MS
- * (5 min) so the UI can explain itself, holds no process, and must not lock the user out of launching. Both spawn handlers ask it at the same point —
- * after their last await, so the count and `launch()` stay one synchronous step (docs/subsystems/spawn.md) — and answer the 429 themselves.
+ * (5 min) so the UI can explain itself, holds no process, and must not lock the user out of launching. A resume row counts only for its first
+ * {@link RESUME_RAIL_MS}: nothing adopts it, so otherwise it would hold a slot until it exits or the 60 s TTL (#764). Both spawn handlers ask it at
+ * the same point — after their last await, so the count and `launch()` stay one synchronous step (docs/subsystems/spawn.md) — and answer the 429
+ * themselves.
  */
-export function launchRailFull(): boolean {
-  return listLaunching().filter(e => e.state === 'launching').length >= MAX_LAUNCHING;
+export function launchRailFull(now: number = Date.now()): boolean {
+  return listLaunching(now).filter(e => e.state === 'launching' && (!e.resume || now - e.startedAtMs < RESUME_RAIL_MS)).length >= MAX_LAUNCHING;
 }
 
 /**

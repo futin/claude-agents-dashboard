@@ -6,9 +6,10 @@ import path from 'node:path';
 
 import {
   FAIL_TTL_MS, LAUNCH_TTL_MS, NAME_CAP, PERMISSION_MODES, PROMPT_CAP, PROMPT_PREVIEW_CAP,
-  DESKTOP_KICKOFF_PROMPT, SUGGEST_MARKER_PROMPT, STDERR_TAIL_CAP, STOP_GRACE_MS, adoptLaunched, buildSpawnArgs, clampPermission, escalateStop,
-  forceStopSession, hasLiveChild, launch, ownsLiveChild, launchEntryState, listLaunching, parseSpawnRequest, probeSpawn, resetLaunches, stoppedSessions,
-  resetSpawnProbe, setGroupKiller, setSpawnProbeTimeoutMs, setSpawner, stopSession, stopStates
+  DESKTOP_KICKOFF_PROMPT, MAX_LAUNCHING, RESUME_RAIL_MS, SUGGEST_MARKER_PROMPT, STDERR_TAIL_CAP, STOP_GRACE_MS, adoptLaunched, buildSpawnArgs,
+  clampPermission, escalateStop, forceStopSession, hasLiveChild, launch, launchRailFull, ownsLiveChild, launchEntryState, listLaunching,
+  parseSpawnRequest, probeSpawn, resetLaunches, resumePermission, stoppedSessions, resetSpawnProbe, setGroupKiller, setSpawnProbeClock,
+  setSpawnProbeTimeoutMs, setSpawner, stopSession, stopStates
 } from '../../server/lib/spawn.js';
 import { toPermissionMode } from '../../server/lib/config.js';
 import type { Config } from '../../server/lib/config.js';
@@ -204,6 +205,23 @@ export async function run(): Promise<number> {
   for (const { requested, ceiling, expected, why } of LADDER) {
     if (test(`clampPermission(${JSON.stringify(requested)}, ${JSON.stringify(ceiling)}) -> ${expected} (${why})`, () => {
       assert.strictEqual(clampPermission(requested, ceiling), expected);
+    })) p++; else f++;
+  }
+
+  /* ----------------------------------------------------------- resumePermission */
+
+  // #764: a resume with no mode named takes the recorded one; `default`/`dontAsk` resume at the ladder's floor, never at parse's `auto`.
+  const RESUMES: Array<{ recorded: string | null; ceiling: unknown; fallback: PermissionMode; expected: PermissionMode }> = [
+    { recorded: 'plan', ceiling: 'auto', fallback: 'auto', expected: 'plan' },
+    { recorded: 'bypassPermissions', ceiling: 'auto', fallback: 'auto', expected: 'auto' },
+    { recorded: 'default', ceiling: 'bypassPermissions', fallback: 'auto', expected: 'plan' },
+    { recorded: 'dontAsk', ceiling: 'auto', fallback: 'auto', expected: 'plan' },
+    { recorded: 'turbo', ceiling: 'auto', fallback: 'auto', expected: 'auto' },
+    { recorded: null, ceiling: 'auto', fallback: 'acceptEdits', expected: 'acceptEdits' }
+  ];
+  for (const { recorded, ceiling, fallback, expected } of RESUMES) {
+    if (test(`resumePermission(${JSON.stringify(recorded)}, ${JSON.stringify(ceiling)}, ${JSON.stringify(fallback)}) -> ${expected}`, () => {
+      assert.strictEqual(resumePermission(recorded, ceiling, fallback), expected);
     })) p++; else f++;
   }
 
@@ -630,40 +648,80 @@ export async function run(): Promise<number> {
     }
   })) p++; else f++;
 
-  if (await testAsync('probeSpawn: a CLI exiting 1 is false, and the failure is cached — no second run', async () => {
+  // #764: a failure is retried after PROBE_RETRY_MS (60 s), as `probeTranscribe` does, so a slow cold start at boot cannot disable spawn until restart.
+  if (await testAsync('probeSpawn: a CLI exiting 1 is false; within 60 s no re-run; at +60 001 ms it re-runs', async () => {
     resetSpawnProbe();
+    let clock = 1_000_000;
+    setSpawnProbeClock(() => clock);
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-spawn-probe-'));
     try {
       const counter = path.join(dir, 'count');
       const bin = scriptBin(dir, 'bad-claude', counter, 'exit 1');
       assert.strictEqual(await probeSpawn(cfg({ claudeBin: bin })), false);
+      clock += 59_999;
       assert.strictEqual(await probeSpawn(cfg({ claudeBin: bin })), false);
-      assert.strictEqual(countLines(counter), 1);
+      assert.strictEqual(countLines(counter), 1, 'a failure inside the retry window must not re-run the probe');
+      clock += 2;
+      assert.strictEqual(await probeSpawn(cfg({ claudeBin: bin })), false);
+      assert.strictEqual(countLines(counter), 2, 'past the retry window the probe runs again');
     } finally {
+      setSpawnProbeClock(null);
       fs.rmSync(dir, { recursive: true, force: true });
       resetSpawnProbe();
     }
   })) p++; else f++;
 
-  if (await testAsync('probeSpawn: a CLI that hangs past the probe ceiling is false within ~2 s, and its process is killed', async () => {
+  if (await testAsync('probeSpawn: a nonexistent binary, then created, is true once the retry window passes', async () => {
+    resetSpawnProbe();
+    let clock = 1_000_000;
+    setSpawnProbeClock(() => clock);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-spawn-probe-'));
+    try {
+      const counter = path.join(dir, 'count');
+      const bin = path.join(dir, 'late-claude');
+      assert.strictEqual(await probeSpawn(cfg({ claudeBin: bin })), false);
+      countingBin(dir, 'late-claude', counter);
+      assert.strictEqual(await probeSpawn(cfg({ claudeBin: bin })), false, 'still inside the retry window');
+      clock += 60_001;
+      assert.strictEqual(await probeSpawn(cfg({ claudeBin: bin })), true);
+      assert.strictEqual(countLines(counter), 1);
+    } finally {
+      setSpawnProbeClock(null);
+      fs.rmSync(dir, { recursive: true, force: true });
+      resetSpawnProbe();
+    }
+  })) p++; else f++;
+
+  if (await testAsync('probeSpawn: a CLI that hangs past the probe ceiling counts as present, its process is killed, and it is not re-run', async () => {
     resetSpawnProbe();
     // 800 ms, not less: a cold bash start alone took over 200 ms on macOS (2026-12-03), and the pid file must be written before the kill.
     setSpawnProbeTimeoutMs(800);
+    let clock = 1_000_000;
+    setSpawnProbeClock(() => clock);
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-spawn-probe-'));
+    const warn = console.warn;
+    const warnings: string[] = [];
+    console.warn = (...args: unknown[]): void => { warnings.push(args.map(String).join(' ')); };
     try {
       const counter = path.join(dir, 'count');
       const pidFile = path.join(dir, 'pid');
       // `exec`, so the pid written is the process the probe holds, not a shell parent of it.
       const bin = scriptBin(dir, 'hung-claude', counter, `echo $$ > "${pidFile}"\nexec sleep 5`);
       const t0 = Date.now();
-      assert.strictEqual(await probeSpawn(cfg({ claudeBin: bin })), false);
+      assert.strictEqual(await probeSpawn(cfg({ claudeBin: bin })), true);
       assert.ok(Date.now() - t0 < 2000, `took ${Date.now() - t0} ms`);
       const pid = Number(fs.readFileSync(pidFile, 'utf8').trim());
       assert.ok(pid > 0);
       const deadline = Date.now() + 1000;
       while (alive(pid) && Date.now() < deadline) await new Promise(r => setTimeout(r, 20));
       assert.strictEqual(alive(pid), false, `pid ${pid} still running`);
+      assert.ok(warnings.some(w => w.includes('claude probe timed out')), JSON.stringify(warnings));
+      clock += 60_001;
+      assert.strictEqual(await probeSpawn(cfg({ claudeBin: bin })), true);
+      assert.strictEqual(countLines(counter), 1, 'a timeout is final, like a success');
     } finally {
+      console.warn = warn;
+      setSpawnProbeClock(null);
       setSpawnProbeTimeoutMs(null);
       fs.rmSync(dir, { recursive: true, force: true });
       resetSpawnProbe();
@@ -945,6 +1003,33 @@ export async function run(): Promise<number> {
       children[0].emit('exit', 0, null);
       const entry = listLaunching().find(e => e.sessionId === id)!;
       assert.strictEqual(entry.state, 'launching');
+    } finally { setSpawner(null); }
+  })) p++; else f++;
+
+  // #764: a resume holds a rail slot for its first RESUME_RAIL_MS only — `adoptLaunched` never settles it, so counting it until the TTL meant 60 s.
+  if (test(`launchRailFull: ${MAX_LAUNCHING} live resumes fill the rail at once, and free it past RESUME_RAIL_MS while still listed`, () => {
+    resetLaunches();
+    setSpawner(fakeSpawner([], []));
+    try {
+      const ids = Array.from({ length: MAX_LAUNCHING }, (_, i) => `2222222${i}-2222-4222-8222-222222222222`);
+      for (const id of ids) launch(cfg(), REF, baseInput({ resume: true }), id);
+      const first = Math.min(...listLaunching().map(e => e.startedAtMs));
+      const start = Math.max(...listLaunching().map(e => e.startedAtMs));
+      assert.strictEqual(launchRailFull(start), true);
+      assert.strictEqual(launchRailFull(first + RESUME_RAIL_MS - 1), true, 'the oldest resume still counts 1 ms before its window closes');
+      assert.strictEqual(launchRailFull(start + RESUME_RAIL_MS + 1), false);
+      const later = listLaunching(start + RESUME_RAIL_MS + 1);
+      assert.deepStrictEqual(later.map(e => e.state), ids.map(() => 'launching'), 'the entries live on for the per-id 409 and the TTL');
+    } finally { setSpawner(null); }
+  })) p++; else f++;
+
+  if (test(`launchRailFull: ${MAX_LAUNCHING} unadopted fresh launches still fill the rail past RESUME_RAIL_MS`, () => {
+    resetLaunches();
+    setSpawner(fakeSpawner([], []));
+    try {
+      for (let i = 0; i < MAX_LAUNCHING; i++) launch(cfg(), REF, baseInput());
+      const start = Math.max(...listLaunching().map(e => e.startedAtMs));
+      assert.strictEqual(launchRailFull(start + RESUME_RAIL_MS + 1), true);
     } finally { setSpawner(null); }
   })) p++; else f++;
 
