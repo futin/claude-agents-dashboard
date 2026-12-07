@@ -18,7 +18,7 @@ import { register as registerQuestion, resetStore as resetQuestions } from '../.
 import { register as registerPlan, resetStore as resetPlans } from '../../server/lib/plans.js';
 import { resumeTarget, STILL_RUNNING } from '../../server/lib/resume-target.js';
 import { setPsRunner } from '../../server/lib/scan.js';
-import { MAX_LAUNCHING, launch, launchRailFull, resetLaunches, setSpawner } from '../../server/lib/spawn.js';
+import { MAX_LAUNCHING, RESUME_RAIL_MS, launch, launchRailFull, listLaunching, resetLaunches, setSpawner } from '../../server/lib/spawn.js';
 import type { Spawner } from '../../server/lib/spawn.js';
 import type { ChildProcess } from 'node:child_process';
 import type { ProjectRef } from '../../shared/types.js';
@@ -133,6 +133,20 @@ export function run(): number {
     assert.deepEqual(refusal(resumeTarget(RES_ID, true)), { status: 409, error: 'already resuming' });
     children[0].emit('exit', 1, null);
     assert.equal(refusal(resumeTarget(RES_ID, true)), null, 'a failed row holds no process and must not refuse a retry');
+  }))) p++; else f++;
+
+  // #764: the rail lets a resume go after RESUME_RAIL_MS, but its entry stays 'launching', so a second resume of the same id is still refused.
+  if (test('a resume past RESUME_RAIL_MS no longer fills the rail, and still 409s a second resume of its id', () => withHome(({ cfg }) => {
+    launch(cfg, REF, { prompt: 'continue', permissionMode: 'auto', resume: true }, RES_ID);
+    const startedAtMs = listLaunching().find(e => e.sessionId === RES_ID)!.startedAtMs;
+    const realNow = Date.now;
+    Date.now = (): number => startedAtMs + RESUME_RAIL_MS + 1;
+    try {
+      assert.equal(launchRailFull(), false);
+      assert.deepEqual(refusal(resumeTarget(RES_ID, true)), { status: 409, error: 'already resuming' });
+    } finally {
+      Date.now = realNow;
+    }
   }))) p++; else f++;
 
   if (test('a clean dashboard transcript → { t, tr } with t.file the planted path', () => withHome(({ home, file }) => {

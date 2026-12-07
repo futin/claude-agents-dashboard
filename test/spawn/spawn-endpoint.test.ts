@@ -29,7 +29,7 @@ import { register as registerQuestion, resetStore as resetQuestions } from '../.
 import { register as registerPlan, resetStore as resetPlans } from '../../server/lib/plans.js';
 import { resetState } from '../../server/lib/remoteState.js';
 import {
-  LAUNCH_TTL_MS, MAX_LAUNCHING, adoptLaunched, launch, listLaunching, probeSpawn, resetLaunches,
+  LAUNCH_TTL_MS, MAX_LAUNCHING, RESUME_RAIL_MS, adoptLaunched, launch, listLaunching, probeSpawn, resetLaunches,
   SUGGEST_MARKER_PROMPT, resetSpawnProbe, setGroupKiller, setSpawner, stopSession
 } from '../../server/lib/spawn.js';
 import { setPsRunner } from '../../server/lib/scan.js';
@@ -255,6 +255,30 @@ export async function run(): Promise<number> {
       const reply = await post((req, res) => void serveSpawn(cfg, req, res), CAP_BODY);
       assert.equal(reply.status, 429);
       assert.equal(reply.json?.error, 'too many launches in flight');
+    });
+  }));
+
+  // #764: a resume leaves 'launching' only on exit, failure, stop or the 60 s TTL, so counting it for its whole life locked fresh launches out.
+  check(await testAsync(`${MAX_LAUNCHING} resumes in flight: 429 at once, NOT capped once RESUME_RAIL_MS has passed`, async () => {
+    await withEnv('CLAUDE_BIN=/bin/echo\n', async cfg => {
+      setSpawner(fakeSpawner());
+      for (let i = 0; i < MAX_LAUNCHING; i++) {
+        launch(cfg, REF, { prompt: `resume ${i}`, permissionMode: 'auto', resume: true }, `6666666${i}-6666-4666-8666-666666666666`);
+      }
+      const early = await post((req, res) => void serveSpawn(cfg, req, res), CAP_BODY);
+      assert.equal(early.status, 429, 'a burst of resumes still trips the rail');
+
+      const realNow = Date.now;
+      const offset = RESUME_RAIL_MS + 1;
+      Date.now = (): number => realNow() + offset;
+      try {
+        const reply = await post((req, res) => void serveSpawn(cfg, req, res), CAP_BODY);
+        assert.equal(reply.status, 400);
+        assert.equal(reply.json?.error, 'unknown project: no-such-project');
+      } finally {
+        Date.now = realNow;
+      }
+      assert.equal(listLaunching().filter(e => e.state === 'launching').length, MAX_LAUNCHING, 'the resume entries live on');
     });
   }));
 
@@ -644,8 +668,26 @@ export async function run(): Promise<number> {
     });
   }));
 
-  check(await testAsync('a recorded default or unknown mode, or none, resumes at auto as before', async () => {
-    for (const records of [[modeRec('default')], [modeRec('turbo')], []]) {
+  // #764: `default` and `dontAsk` sessions ran with every tool call approved by a person, so resuming them at `auto` was an escalation.
+  for (const mode of ['default', 'dontAsk']) {
+    check(await testAsync(`a recorded ${mode} resumes at plan, never auto — under any ceiling`, async () => {
+      await withResumeHome('CLAUDE_BIN=/bin/echo\n', async cfg => {
+        assert.equal(modeFlag(await resumeArgsAfter(cfg, [modeRec(mode)])), 'plan');
+      });
+      await withResumeHome('CLAUDE_BIN=/bin/echo\nSPAWN_MAX_PERMISSION=bypassPermissions\n', async cfg => {
+        assert.equal(modeFlag(await resumeArgsAfter(cfg, [modeRec(mode)])), 'plan');
+      });
+    }));
+  }
+
+  check(await testAsync('a mode the resume request names wins over a recorded default', async () => {
+    await withResumeHome('CLAUDE_BIN=/bin/echo\n', async cfg => {
+      assert.equal(modeFlag(await resumeArgsAfter(cfg, [modeRec('default')], { permissionMode: 'auto' })), 'auto');
+    });
+  }));
+
+  check(await testAsync('an unknown mode, or none, resumes at auto as before', async () => {
+    for (const records of [[modeRec('turbo')], []]) {
       await withResumeHome('CLAUDE_BIN=/bin/echo\n', async cfg => {
         assert.equal(modeFlag(await resumeArgsAfter(cfg, records)), 'auto');
       });
