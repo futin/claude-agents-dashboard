@@ -1,0 +1,1858 @@
+{
+  "schema": 1,
+  "runId": "20261207T120231-3af8473",
+  "repo": "/Users/andrejajevtic/Documents/custom-projects/claude-agents-dashboard",
+  "scope": ".",
+  "commit": "3af84734fa0ff902fbc35e7cabb27328024d0cdf",
+  "date": "2026-12-07",
+  "tier": "deep",
+  "serial": false,
+  "mode": {
+    "docs": {
+      "mode": "delta"
+    }
+  },
+  "dims": {
+    "run": [
+      "docs"
+    ],
+    "skipped": [
+      {
+        "dim": "architecture",
+        "reason": "not requested"
+      },
+      {
+        "dim": "fe-be",
+        "reason": "not requested"
+      },
+      {
+        "dim": "db",
+        "reason": "not requested"
+      },
+      {
+        "dim": "runtime",
+        "reason": "not requested"
+      },
+      {
+        "dim": "tests",
+        "reason": "not requested"
+      },
+      {
+        "dim": "bugs",
+        "reason": "not requested"
+      },
+      {
+        "dim": "security",
+        "reason": "not requested"
+      }
+    ]
+  },
+  "priorReport": "/Users/andrejajevtic/.audit-manager/improve/20261207T112635-docs-e003ef8/wt-r2/audits/2026-12-07-audit.md",
+  "reportPath": "/Users/andrejajevtic/.audit-manager/improve/20261207T112635-docs-e003ef8/wt-r2/audits/2026-12-07-audit-2.md",
+  "overall": {
+    "grade": "B",
+    "bump": false,
+    "score": 88
+  },
+  "census": {
+    "files": 893,
+    "loc": {
+      "total": 229999,
+      "source": 67853,
+      "docs": 14345
+    },
+    "topLanguages": [
+      [
+        "ts",
+        121976
+      ],
+      [
+        "json",
+        29522
+      ],
+      [
+        "md",
+        25967
+      ],
+      [
+        "html",
+        18177
+      ],
+      [
+        "mjs",
+        16858
+      ]
+    ],
+    "deadCode": {
+      "applicable": true,
+      "tools": {
+        "knip": "ran",
+        "jscpd": "ran"
+      }
+    },
+    "stamps": []
+  },
+  "notCovered": [
+    "docs scope follows docs/.docs-sync.yml: 33 planned, 10 out-of-scope entries",
+    "30 prior findings of dimensions not run this time carried not re-checked (dimension not run)",
+    "deep delta: docs skipped count 0 — all 33 planned docs were dispatched"
+  ],
+  "unparsed": [],
+  "dimensions": {
+    "docs": {
+      "grade": "B",
+      "score": 88,
+      "C": 0,
+      "I": 0,
+      "M": 2,
+      "buckets": {
+        "inScope": 33,
+        "changed": 33,
+        "dependents": 0,
+        "sample": 0,
+        "skipped": 0,
+        "dispatched": 33,
+        "read": 8,
+        "listed": 0,
+        "changedNotRead": 25,
+        "neverCovered": 6,
+        "oldestCoverage": "2026-12-01",
+        "readShare": 0.818,
+        "sampleOldest": null
+      }
+    }
+  },
+  "findings": [
+    {
+      "id": "F-20261207T103444-4fc4c12-1",
+      "severity": "Important",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "server/lib/usage-history.ts",
+      "line": 793,
+      "claim": "observedActiveMs counts an 'ambiguous' interval (a rise over more than 5 min with no sample in between) as covered time with zero active minutes. So when sampling stops inside one process while work goes on, and then resumes, the weekly rate gets divided by too little active time. The header then shows a weekly rate several times too high and an exhaustAt much too early, for up to the 6h lookback",
+      "evidence": "recordTick (usage-history.ts:752-757) pushes one ring entry spanning the whole gap since the last in-memory lastSample, which is never reset. Gaps come from recording being toggled off (usage.ts:405 skips recordTick), an expired token (usage.ts:380-398) or failed fetches, and classifyInterval:192 marks such an entry 'ambiguous'. The coverage walk at 792-796 checks only that entries are contiguous, never their kind, and the sum at 799-804 counts only 'active'. Then usage-pace.ts:212-217 gets a non-null activeMs at or above MIN_ACTIVE_MS and sets ratePerHour = delta / activeMs. The guard at 218-221 only catches activeMs below 1 min. Scenario: recording on and 1h worked 08:00-09:00 (+2% weekly). Recording off 09:00-11:00 while working (+4%), back on at 11:00. At 11:05 the 6h lookback shows delta about 6% over about 1h of active time, so 6%/h instead of about 2%/h. This breaks the function's own stated rule (782-783) that a partly measured lookback must return null rather than overstate the rate. The RING_FRONT_TOLERANCE guard (711-714) meant for exactly this toggle case stops helping after the first tick. No test covers a gap in the ring (test/usage/usage-history.test.ts:709-755)",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "server/lib/usage-history.ts"
+        },
+        {
+          "path": "server/lib/usage.ts"
+        },
+        {
+          "path": "server/lib/usage-pace.ts"
+        },
+        {
+          "path": "test/usage/usage-history.test.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261207T103444-4fc4c12-3",
+      "severity": "Minor",
+      "dimensions": [
+        "architecture"
+      ],
+      "file": "scripts/ask-remote-hook.sh",
+      "line": 63,
+      "claim": "The at-desk gate is copied by hand into three hooks. Each of ask-remote-hook.sh, plan-remote-hook.sh and stop-notify-hook.sh carries its own idle-threshold lookup, answer-window lookup and `ioreg` idle-time parse. The tested server copy (`parseIdleSecs`/`atDesk` in server/lib/idle.ts) does not cover them, and neither does the shared hook preamble, so a change to the rule has to be made three times in shell that no test reads.",
+      "evidence": "Near-identical code at ask-remote-hook.sh:63-85, plan-remote-hook.sh:76-96 and stop-notify-hook.sh:165-182, including the same `awk '/HIDIdleTime/ {print int($NF / 1000000000); exit}'` line. That awk line is already looser than the server's anchored regex `/\"HIDIdleTime\"\\s*=\\s*(\\d+)/` at server/lib/idle.ts:49. hook-common.sh:1-5 calls itself \"the preamble the five dashboard hooks share\" but defines only DASH, TOKEN_FILE, dash_curl and autopilot_running. test/notify/idle.test.ts covers only the server parse. The fallback defaults 60 and 600 repeat server/lib/settings.ts:45,50 in all three hooks.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "scripts/ask-remote-hook.sh"
+        },
+        {
+          "path": "scripts/plan-remote-hook.sh"
+        },
+        {
+          "path": "scripts/stop-notify-hook.sh"
+        },
+        {
+          "path": "server/lib/idle.ts"
+        },
+        {
+          "path": "scripts/hook-common.sh"
+        },
+        {
+          "path": "server/lib/settings.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261207T103444-4fc4c12-4",
+      "severity": "Minor",
+      "dimensions": [
+        "architecture",
+        "runtime"
+      ],
+      "file": "client/src/hooks/useSessionRow.ts",
+      "line": 33,
+      "claim": "The Sessions drawer's fallback-row poll (`useLiveSessionRow`) keeps running while the tab is hidden, which breaks the documented rule that Sessions-side polls pause when the tab is hidden. It escaped that rule because the guard checks a hand-written list of file names, and this poll lives in a file that is not on the list. While the drawer shows a session that the board poll does not include, a background tab requests `GET /api/sessions/:id/row` every `refreshMs` (3s by default). Each request runs `resolveTranscript` and fully parses the transcript (`server/api.ts:2083-2100`), and transcripts can be about 6 MB.",
+      "evidence": "useSessionRow.ts:33 starts a bare `setInterval(poll, refreshMs)` instead of using `startVisiblePoll`. SessionsView.tsx:176 mounts it through `useLiveSessionRow(liveFallbackId(chatId, data, fetchedChat), setFetchedChat)`. docs/subsystems/sessions.md:10-11 says the drawer's Sessions-side polls \"pause while the tab is hidden\" (`startVisiblePoll`). test/guards/poll-hooks.test.ts:31 `VISIBLE_POLL_HOOKS` lists six files and leaves out useSessionRow.ts, so the `pollsWhileVisible` check never looks at this poll.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "client/src/hooks/useSessionRow.ts"
+        },
+        {
+          "path": "client/src/components/SessionsView.tsx"
+        },
+        {
+          "path": "docs/subsystems/sessions.md",
+          "v": "53134d8f47644fc775e2f14a585f7c678a0cac64"
+        },
+        {
+          "path": "test/guards/poll-hooks.test.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261207T103444-4fc4c12-5",
+      "severity": "Minor",
+      "dimensions": [
+        "architecture"
+      ],
+      "file": "client/src/components/settings/SettingsView.tsx",
+      "line": 379,
+      "claim": "The Answer-window warning threshold (`answerSecs > 600`) and its `+ 15` margin are hand-copied literals. Nothing derives them from the hook timeout that scripts/install-hooks.sh actually installs (630s), and no guard ties the two together. The warning is already wrong for 601–615s: it says \"Above 600s the CLI kills the hook\" and tells the user to edit ~/.claude/settings.json, but the installed 630s timeout already covers answerSecs + 15. If the installed timeout changes, the warning goes on describing the old one.",
+      "evidence": "SettingsView.tsx:379 `server.state.answerSecs > 600` and :384 `{server.state.answerSecs + 15}`; install-hooks.sh ENTRIES sets `ask-remote.sh|630`, `plan-remote.sh|630` and `stop-notify.sh|630`; ask-remote-hook.sh:24 says only \"raising it past ~615s means raising this number too\"; ask-remote-hook.sh:106 uses `-m \"$((TIMEOUT_S + 15))\"`",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "client/src/components/settings/SettingsView.tsx"
+        },
+        {
+          "path": "scripts/ask-remote-hook.sh"
+        }
+      ]
+    },
+    {
+      "id": "F-20261207T103444-4fc4c12-6",
+      "severity": "Minor",
+      "dimensions": [
+        "architecture"
+      ],
+      "file": "server/lib/pr-detect.ts",
+      "line": 130,
+      "claim": "The sync `readSessionPr` has no production caller left, yet it keeps its own copy of the stat / shrink-reset / open / FIFO-evict cache logic that `readSessionPrAsync` repeats, so every change to the cache rules has to go into both copies.",
+      "evidence": "The only server caller is api.ts:932 → `readSessionPrAsync`. `readSessionPr` is imported only by test/sessions/pr-detect.test.ts:7,216, which runs it as a parity oracle (#721). jscpd flags pr-detect.ts:131-141 vs 176-186. Lines 140/151 and 187/192 repeat the same shrink check `size < entry.size → delete` and the same eviction `cache.delete(cache.keys().next().value!)` in each copy.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "server/lib/pr-detect.ts"
+        },
+        {
+          "path": "server/api.ts"
+        },
+        {
+          "path": "test/sessions/pr-detect.test.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261207T103444-4fc4c12-7",
+      "severity": "Minor",
+      "dimensions": [
+        "fe-be"
+      ],
+      "file": "server/lib/usage-shape.ts",
+      "line": 132,
+      "claim": "`GET /api/usage/profile` gives the forecast page two answers that contradict each other. It walks flat whenever the weekly RateLimit's forecastConfidence is 'none', but it still reports `confidence` from the learned profile. So the page can show Confidence \"ok\" next to a flat walk with Duty cycle 100% and every step learned:false, while the header pace strip reads the same window as confidence 'none'.",
+      "evidence": ":119 sets `flat = weekly!.forecastConfidence === 'none'` and walks `flatProfile(1)`, so `dutyCycle: walked.dutyCycle` at :149 is the flat walk's figure. :132 still sends `confidence: confidenceOf(profile)`. Trigger: turn recording on while a trusted profile is already on disk. usage-pace.ts:208-210 leaves `corrected` false while observedActiveMs is null (up to the 6 h lookback), so usage-pace.ts:243/:248 publish forecastConfidence 'none'. The client shows the profile's value as-is (client/src/lib/usageProfile.ts:470-475, warn only when not 'ok'), and the pace strip reads `rl.forecastConfidence` (client/src/lib/pace.ts:72).",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "server/lib/usage-shape.ts"
+        },
+        {
+          "path": "server/lib/usage-pace.ts"
+        },
+        {
+          "path": "client/src/lib/usageProfile.ts"
+        },
+        {
+          "path": "client/src/lib/pace.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261207T103444-4fc4c12-8",
+      "severity": "Minor",
+      "dimensions": [
+        "runtime"
+      ],
+      "file": "server/lib/notify.ts",
+      "line": 277,
+      "claim": "A hook-event push (question/plan/stop/permission POST) gets its label from sessionFromRef. That runs readSessionTasks (a synchronous fold from byte 0 when the transcript is not cached), readTranscript and subagentRunning, all in the handler's own tick, only to read repo, project and sessionName. A session outside the poll's warmed candidate pool (maxSessions*2) pays a cold whole-file read on the event loop. That is roughly 78 ms per 6 MB transcript, the same cost #721 took off the poll.",
+      "evidence": "notify.ts:511 payload thunk → resolveSessionLabel :273-279 → scan.ts:857 readSessionTasks → tasks.ts:177-179 foldLines from offset 0; runs synchronously from routeAndDeliver notify.ts:463-468 when no desk topic or requireAfk is set; callers api.ts:844,910,1010,1080,1127,1131",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "server/lib/notify.ts"
+        },
+        {
+          "path": "server/lib/scan.ts"
+        },
+        {
+          "path": "server/lib/tasks.ts"
+        },
+        {
+          "path": "server/api.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261207T103444-4fc4c12-9",
+      "severity": "Minor",
+      "dimensions": [
+        "runtime",
+        "bugs"
+      ],
+      "file": "server/lib/scan.ts",
+      "line": 454,
+      "claim": "`subagentVerdicts` keeps entries for sessions that leave the candidate pool, against its doc comment that the map only holds files written in the last 15 minutes.",
+      "evidence": "Entries are deleted only inside `subagentRunning` when it re-stats a file and finds it gone or stale (483, 485). `subagentRunning` runs only from the status ladder for candidate rows (841). Once a session ages out of the lookback/maxSessions pool, nothing revisits its `subagents/` dir, so its entries stay for the life of the process. The comment at 451-453 claims these entries are bounded to the last 15 minutes.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "server/lib/scan.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261207T103444-4fc4c12-10",
+      "severity": "Minor",
+      "dimensions": [
+        "runtime"
+      ],
+      "file": "server/lib/scan.ts",
+      "line": 497,
+      "claim": "The 3 s /api/sessions poll calls readAgentsCached synchronously. warmPoll warms task folds and tails but not the agents fold, so on the first poll after a restart each session parked on a running subagent folds its whole parent transcript on the event loop. That is about 78 ms per 6 MB (agents-cache.ts:26), and the folds add up when several sessions are parked.",
+      "evidence": "scan-snapshot.ts:101-106 warmPoll calls only warmLaunchCwds, warmSessionTasks and warmTranscripts; agents-cache.ts:209 readAgentsCached is the synchronous whole-file fold; its async sliced twin is not warmed here",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "server/lib/scan.ts"
+        },
+        {
+          "path": "server/lib/scan-snapshot.ts"
+        },
+        {
+          "path": "server/lib/agents-cache.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261112T000000-nogit-50",
+      "severity": "Minor",
+      "dimensions": [
+        "runtime"
+      ],
+      "file": "server/lib/usage-ledger.ts",
+      "line": 415,
+      "claim": "Once a minute, the ledger tick inside the usage fetch runs listUsageTranscripts synchronously across the whole corpus. That stats every top-level and subagent transcript, about 9,600 files on this machine (3,697 top-level and 5,916 subagent, counted 2026-12-07).",
+      "evidence": "Unchanged since last report: `collectEvents` still calls `listUsageTranscripts(root)` (scan.ts:341, one `statRef` per file) on every `recordLedgerTick`, which runs on each forced 60 s usage refresh (usage.ts:431). (was server/lib/usage-ledger.ts:411)",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-11-12",
+      "cited": [
+        {
+          "path": "server/lib/usage-ledger.ts"
+        },
+        {
+          "path": "server/lib/usage.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261207T103444-4fc4c12-11",
+      "severity": "Minor",
+      "dimensions": [
+        "runtime"
+      ],
+      "file": "server/lib/spawn.ts",
+      "line": 349,
+      "claim": "A `claude --version` probe that runs past 5 s resolves `false`, and `probeSpawn` (line 364) caches that failure for the whole process life. Launching and resuming sessions then return 404 `spawn unavailable` (api.ts:1216, 1332) until the server restarts.",
+      "evidence": "The probe starts at boot (index.ts:563), at the same moment as the desktop-store, project-cwd and session-task warms (index.ts:557-561), so a slow CLI start under that disk load hits the timeout. transcribe.ts:117 and :132 handle the same case the other way: a timeout counts as \"present\" and a failure is retried after 60 s, \"so a slow cold start cannot hide the mic until restart\" (transcribe.ts:64). The spawn probe gets neither fix.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "server/lib/spawn.ts"
+        },
+        {
+          "path": "server/lib/transcribe.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261207T103444-4fc4c12-12",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "client/src/hooks/useSessionChat.ts",
+      "line": 92,
+      "claim": "The chat drawer's live-tail hook has no behavioural test. Its sibling poll hooks do (test/sessions/session-hooks.test.ts). Its glue rules decide whether a re-tail happens and whether a spinner clears: a 'reset' re-tails, an over-cap append at the tail re-tails instead of concat, a re-tail clears a stranded loadingOlder spinner, and a 'stale' older page leaves the spinner alone. If one regresses, the chat duplicates or loses messages, or the \"load older\" spinner stays forever, and no suite fails.",
+      "evidence": ":92 `if (next === 'reset') void tail();`, :95 `if (trimDue(count.current + page!.messages.length, ...)) void tail();`, :69 `setLoadingOlder(false)` in tail, :124 `if (next === 'stale') return false;`. The hook appears in tests only by name in test/git/poll-fetch.test.ts:92 and test/guards/poll-hooks.test.ts:31 (source scans). No test renders it. ChatDrawer.tsx, which consumes it, has 24 commits in churnTop.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "client/src/hooks/useSessionChat.ts"
+        },
+        {
+          "path": "test/git/poll-fetch.test.ts"
+        },
+        {
+          "path": "test/guards/poll-hooks.test.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261207T103444-4fc4c12-13",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "client/src/hooks/usePinReorder.ts",
+      "line": 180,
+      "claim": "Projects' pin reorder hook (304 LOC) has no test. Three of its write guards are inline: a drag is refused while a Pin/Unpin is busy or the list is filtered, a release over the start writes nothing, and a key press is dropped while busy. The source comment names the failure each guard prevents (an order written under a Pin/Unpin), and nothing pins it.",
+      "evidence": ":180 `if (busy !== null || dragRef.current || !filterBlank) return;` with :179 \"without this a drag begun under a Pin/Unpin writes an order under it\". :175 `if (commit && d.dropAt !== null) void save(...)`. :230 `if (busy !== null || dragRef.current) return;`. A grep finds no reference to usePinReorder under test/. Only lib/pins.ts helpers are tested.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "client/src/hooks/usePinReorder.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261207T103444-4fc4c12-14",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "test/guards/poll-hooks.test.ts",
+      "line": 31,
+      "claim": "The guard says \"Sessions-side polls schedule through startVisiblePoll\", but it checks a hand-written list rather than discovering the hooks, and the list leaves out useLiveSessionRow. That hook keeps the Sessions drawer's fallback row live with a bare setInterval, so it keeps polling every refreshMs in a hidden tab, and the guard passes.",
+      "evidence": "VISIBLE_POLL_HOOKS = ['useSessions.ts','useSessionChat.ts','useSessionDetail.ts','useSessionSpend.ts','usePullRequest.ts','usePendingReply.ts']. client/src/hooks/useSessionRow.ts:33 has `const timer = setInterval(poll, refreshMs);`. SessionsView.tsx:176 calls `useLiveSessionRow(liveFallbackId(...), setFetchedChat)`.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "test/guards/poll-hooks.test.ts"
+        },
+        {
+          "path": "client/src/hooks/useSessionRow.ts"
+        },
+        {
+          "path": "client/src/components/SessionsView.tsx"
+        }
+      ]
+    },
+    {
+      "id": "F-20261207T103444-4fc4c12-15",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "client/src/hooks/useSessionRow.ts",
+      "line": 52,
+      "claim": "The rules in useSessionRow.open() are untested: the error text it shows for a 404 versus another failure, and the rule that a superseded open resolves null and never sets the row. A regression would show a failure on the wrong link, or let a late answer reopen a drawer the user closed, and no suite would fail.",
+      "evidence": ":56 `if (res.status === 404) return 'session transcript not found';`, :57 and :63 'could not open the session', :55/:60 `if (!latest.isLatest(mine)) return null;`. Neither error string, useSessionRow nor useLiveSessionRow appears anywhere under test/. RoutinesView.tsx:45 is the caller.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "client/src/hooks/useSessionRow.ts"
+        },
+        {
+          "path": "client/src/components/routines/RoutinesView.tsx"
+        }
+      ]
+    },
+    {
+      "id": "F-20261207T103444-4fc4c12-16",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "client/src/hooks/useDictation.ts",
+      "line": 66,
+      "claim": "Two of the hook's rules are inline and untested. The first turns a 200 reply into text: a non-string text gives 'transcription failed', an empty string gives 'nothing heard', otherwise the text is inserted. The second is the 120s auto-stop. test/chat/dictation.test.ts covers only the lib helpers (transcribeErrorText, micErrorMessage, pickMimeType). If either rule breaks, a dictation silently inserts nothing or records without bound.",
+      "evidence": ":66 `if (typeof text !== 'string') setError('transcription failed'); else if (!text) setError('nothing heard'); else onText(text);`. :45 `if (secs >= MAX_SECS) recorderRef.current?.stop();` with MAX_SECS=120 at :8. 'nothing heard' and MAX_SECS appear nowhere under test/.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "client/src/hooks/useDictation.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261207T103444-4fc4c12-17",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "server/lib/handover.ts",
+      "line": 79,
+      "claim": "The \"hand-over failed\" mark is never shown to clear in any test. clearHandOverFailed is called after a resume (server/api.ts:1267) and after a manual desktop hand-over succeeds (server/api.ts:1324). If either call were dropped or moved, the session row would keep showing \"hand-over failed\" after the user fixed it by hand, and every suite would stay green.",
+      "evidence": "A grep of test/ for clearHandOverFailed returns nothing. test/spawn/handover.test.ts and test/sessions/scan-snapshot.test.ts:57 only ever mark ids failed. The spawn-endpoint tests never check `handOverFailed` after a POST /api/spawn with resume, desktop or otherwise.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "server/lib/handover.ts"
+        },
+        {
+          "path": "test/sessions/scan-snapshot.test.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261207T103444-4fc4c12-18",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "docs/guides/tutor/tools/verify-deck.mjs",
+      "line": 412,
+      "claim": "The study-guide and tutor-deck checkers are only ever run against the real docs, and the test only requires exit 0. If the verbatim-excerpt check (verify-deck.mjs:395-412), the gone/moved exits (citations.mjs:182-188) or the final exit code (verify-deck.mjs:459) stopped failing, the guard would stay green while decks quoted stale code. The `--fix` label rewrite (citations.mjs:158-161), which writes into docs, is never run.",
+      "evidence": "test/guards/guide-tools.test.ts:88-94 runs each discovered checker with spawnSync and only throws when `r.status !== 0`. No test feeds a fixture deck or doc with a wrong excerpt, a gone citation or a moved label to show the checker returns non-zero.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "docs/guides/tutor/tools/verify-deck.mjs"
+        },
+        {
+          "path": "test/guards/guide-tools.test.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261207T103444-4fc4c12-19",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "server/lib/spend-tally.ts",
+      "line": 37,
+      "claim": "No test covers the api-request-blob filter in the main-transcript spend tally. If `|| !isConversationRecord(rec)` were deleted, every spend suite would stay green, while the drawer's spend figure would count each replayed assistant turn twice.",
+      "evidence": "Per test/analytics/analyze.test.ts:818-827, a blob replay carries `usage` and no `message.id`. That gives `id === null`, so `first` is true at spend-tally.ts:42-43 and the usage gets added again. None of the spend-path suites put an `api-request-blob` record in a fixture: session-spend.test.ts, agents-cache.test.ts, session-fold.test.ts and session-detail.test.ts. Blob fixtures exist only in analyze, chat, transcript, tasks and probe-usage-split. spend-tally.ts has no test file of its own, and the module is exercised only indirectly. onSubagentRecord (spend-tally.ts:48-58) has no blob filter at all, and no test pins either behaviour.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "server/lib/spend-tally.ts"
+        },
+        {
+          "path": "test/analytics/analyze.test.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261207T103444-4fc4c12-20",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "test/guards/poll-hooks.test.ts",
+      "line": 18,
+      "claim": "The \"no bare fetch\" rule (#679: a stalled server must not leave a page loading for good) only scans `client/src/hooks/`. A bare fetch in a component gets past it, and one already has: `client/src/components/routines/JobDrawer.tsx:73` loads the routine file with a plain `fetch` that has no timeout. When the server stalls, the edit drawer stays unloaded with no failure shown, and the suite stays green.",
+      "evidence": "`const HOOKS = path.join(ROOT, 'client', 'src', 'hooks');` and `files = fs.readdirSync(HOOKS)` (line 62) are the only inputs to the check at line 115. JobDrawer.tsx:73 has `fetch(\\`/api/routines/${encodeURIComponent(row.name)}\\`)` with no `boundedFetch` and no `AbortSignal.timeout`.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "test/guards/poll-hooks.test.ts"
+        },
+        {
+          "path": "client/src/components/routines/JobDrawer.tsx"
+        }
+      ]
+    },
+    {
+      "id": "F-20261207T103444-4fc4c12-21",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "test/guards/write-paths.test.ts",
+      "line": 73,
+      "claim": "A new POST/PUT/PATCH/DELETE handler that never calls `refuseWrite` passes every guard. `classify` drops any handler without the gate call, and api-write-trust's `GATED_ROUTES` keys come from the same two lists. Nothing lists the router's non-GET routes and requires each one to be gated or allowlisted as ungated on purpose.",
+      "evidence": "`if (gate < 0) continue;` in classify. In test/api/api-write-trust.test.ts:34, GATED_ROUTES is checked only against `[...SESSION_WRITE_PATHS, ...GATE_ONLY_WRITES]`. `POST /api/routines/validate` (server/index.ts:309, serveRoutineValidate) is already an ungated POST that no list records as intentional.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "test/guards/write-paths.test.ts"
+        },
+        {
+          "path": "test/api/api-write-trust.test.ts"
+        },
+        {
+          "path": "server/index.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261207T103444-4fc4c12-22",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "test/api/api-reject-log.test.ts",
+      "line": 86,
+      "claim": "The throttle is tested in one direction only: repeats inside the window stay quiet. Nothing checks that the same path is logged again after `REJECT_LOG_WINDOW_MS`. If the expiry check were inverted, or the line logged once per process lifetime, the suite would stay green. Later misconfigurations would then be silent, which is the bug-6 failure this log exists to prevent (server/api.ts:490-495).",
+      "evidence": "All eight cases call `resetRejectedWriteLog()` and send their requests within milliseconds. Date.now is never stubbed. The expiry check `now - last < REJECT_LOG_WINDOW_MS` and the 256-entry `rejectLogged.clear()` (server/api.ts:509-512) are never exercised.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "test/api/api-reject-log.test.ts"
+        },
+        {
+          "path": "server/api.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261207T103444-4fc4c12-23",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "test/api/api-session-pr.test.ts",
+      "line": 113,
+      "claim": "Case A6 (an unreadable transcript answers 500) returns early when run as root, but still prints ✓ and counts as passed. The 500 branch it covers goes unchecked with no visible skip. The Dockerfile sets no USER, so the dev container runs as root.",
+      "evidence": "`if (process.getuid?.() === 0) return; // root reads mode 000` sits inside `testAsync`, which logs ✓ for any fn that resolves. test/sessions/pr-detect.test.ts:156 has the same silent pattern, while tasks.test.ts:246 and analytics.test.ts:288 at least print \"(skipped: …)\".",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "test/api/api-session-pr.test.ts"
+        },
+        {
+          "path": "test/sessions/pr-detect.test.ts"
+        },
+        {
+          "path": "test/sessions/tasks.test.ts"
+        },
+        {
+          "path": "test/analytics/analytics.test.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261207T103444-4fc4c12-24",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "test/sessions/session-registry.test.ts",
+      "line": 27,
+      "claim": "No test covers two registry files that share one sessionId, which is the path in readSessionRegistry that adds a second pid (server/lib/session-registry.ts:31). If that line kept only the first or last pid, a stale <pid>.json left behind by a crashed run, sitting beside the resumed live one, would make parentLiveOf return false for a live session.",
+      "evidence": "Fixture at lines 33-36 writes exactly one valid entry per sessionId and asserts `new Map([['S', ['1']]])`. Every parentLiveOf case at lines 41-51 uses a single-pid registry (`reg = new Map([['S', ['42']]])`). Nothing feeds `['dead','live']` to check that `pids.some(...)` finds the live pid.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "test/sessions/session-registry.test.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261207T103444-4fc4c12-25",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "test/visual/stage.spec.ts",
+      "line": 177,
+      "claim": "The Desktop-lock check on the Remote control toggle tests the wrong button. It checks only `remote.first()`, the Off button, which is already pressed and changes nothing when clicked. The On button, the one that would actually change the setting, is never checked.",
+      "evidence": "In client/src/components/SpawnPanel.tsx:324-340 each button sets `disabled={lockToggles}` on its own, so dropping that prop from the On button alone leaves this case green. The user could then switch Remote control On for a desktop launch. The form would show On, but server/lib/spawn.ts:260 forces `remoteControl: false`. At :180 the Close-when-done check happens to cover the right button (its Off is the button that changes state), so only the Remote control half is open. Checking both buttons, e.g. `await expect(remote).toHaveCount(2)` and each one `toBeDisabled()`, closes it.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "test/visual/stage.spec.ts"
+        },
+        {
+          "path": "client/src/components/SpawnPanel.tsx"
+        },
+        {
+          "path": "server/lib/spawn.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261207T103444-4fc4c12-26",
+      "severity": "Minor",
+      "dimensions": [
+        "tests"
+      ],
+      "file": "test/spawn/spawn-stop.test.ts",
+      "line": 28,
+      "claim": "The SIGKILL escalation cases can pass without proving escalation. They assume bash has installed its SIGTERM trap after a fixed 300 ms sleep, and nothing checks that it actually did.",
+      "evidence": "`runningChild` (:44-:51) waits `TRAP_SETTLE_MS` and then asserts only that the child is still running (`exitCode === null`), not that the trap is in place. If bash has not yet run `trap \"\" TERM` (a loaded CI runner), the SIGTERM alone ends the child. Then the \"armed escalation SIGKILLs\" (:75), \"ordinary graceful stop SIGKILLs\" (:89) and \"backstop\" (:110) cases all pass through `diesWithin`, even if escalateStop never fires. That is the bug-28 regression this file exists to catch. The fix: have the child print a line after the trap is set, and wait for that line on stdout.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "test/spawn/spawn-stop.test.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261207T120231-3af8473-1",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "scripts/hook-common.sh",
+      "line": 1,
+      "claim": "The header comment says five dashboard hooks share hook-common.sh, but six hooks source it, and two docs say six",
+      "evidence": "hook-common.sh:1 reads \"the preamble the five dashboard hooks share\". Six scripts source it: ask-remote, plan-remote, permission-notify, stop-notify, remote-decision, and stop-failure-hook.sh, which #743 added. docs/overview.md:469 says \"all six source hook-common.sh\", and docs/workflows/hooks-setup.md:40 says \"makes those six exit 0\". The comment was not updated when stop-failure-hook.sh started sourcing the file.",
+      "failureScenario": "",
+      "verification": "unverified",
+      "status": "new",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "scripts/hook-common.sh"
+        },
+        {
+          "path": "docs/overview.md",
+          "v": "6e73b6e2279f69d1731d10e67474691e90ec29e7"
+        },
+        {
+          "path": "docs/workflows/hooks-setup.md",
+          "v": "8087c2b324e130fe7ce53810e3a9481271abc254"
+        }
+      ]
+    },
+    {
+      "id": "F-20261207T103444-4fc4c12-27",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/settings.md",
+      "line": 94,
+      "claim": "Says the Shared page's New sessions card has \"one row, **New sessions open in**\". Since #694 the card has a second row, Reply suggestion (`suggestionSource`), so a reader looking for the only row gets the card wrong. The doc's own line 106 even puts the Reply suggestion row under Shared, so the two lines disagree.",
+      "evidence": "client/src/components/settings/SettingsView.tsx:469-495: the `<SettingsGroup title=\"New sessions\">` on the Shared page holds two `SettingsRow`s, `name=\"New sessions open in\"` (:470) and `name=\"Reply suggestion\"` (:484). Both were added after the doc's verified commit 7d5299df (feat 953fed85).",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "resolved",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "docs/subsystems/settings.md",
+          "v": "2512751669f40176981785d31cfb486a1c88048a"
+        },
+        {
+          "path": "client/src/components/settings/SettingsView.tsx"
+        }
+      ]
+    },
+    {
+      "id": "F-20261207T103444-4fc4c12-28",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/settings.md",
+      "line": 379,
+      "claim": "The HTTP table gives the `POST /api/settings` body as `{idleSecs?, answerSecs?, notify?, recordUsageHistory?, gitFetchSecs?, trustTailnet?, launchSurfaceDefault?}` and calls it \"any subset\". It leaves out `suggestionSource`, which the route now accepts and checks, so a caller working from this table cannot set the Reply suggestion source.",
+      "evidence": "server/api.ts:779 the 400 message lists `suggestionSource?: 'off'|'echo'|'marker'` as a valid key. server/lib/settings.ts:341-345 `setSettings` parses `body.suggestionSource` and refuses the whole patch on a bad value. Both were added by 953fed85 (#694), after the doc's verified commit 7d5299df.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "resolved",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "docs/subsystems/settings.md",
+          "v": "2512751669f40176981785d31cfb486a1c88048a"
+        },
+        {
+          "path": "server/api.ts"
+        },
+        {
+          "path": "server/lib/settings.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261207T103444-4fc4c12-29",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/releases.md",
+      "line": 19,
+      "claim": "The doc gives release-kit's pin as `v1.4.0`, but the repo now pins `v1.6.0`. The doc-sync stamp will not flag this because `package.json` is not one of the doc's listed sources",
+      "evidence": "releases.md:19 says release-kit's `createReleasesReader` is \"pinned to an exact `vX.Y.Z` tag (`v1.4.0` as of 2026-10-29)\". package.json:44 now reads `\"release-kit\": \"github:futin/release-kit#v1.6.0\"`, changed in #731 (v1.5.0) and then #733 (v1.6.0). Neither PR touched releases.md. Its docs-sync `sources:` block (releases.md:84-91) lists no `package.json`, so the stale-doc check cannot catch this pin change.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "resolved",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "docs/subsystems/releases.md",
+          "v": "de52f4d04b495593ba8e1a338d0746bf52189360"
+        },
+        {
+          "path": "package.json"
+        }
+      ]
+    },
+    {
+      "id": "F-20261207T103444-4fc4c12-30",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "scripts/coverage-areas.ts",
+      "line": 6,
+      "claim": "A code comment and .claude/CLAUDE.md give different figures for the same 2026-12-04 view-coverage measurement, and the comment's figure is below the floor the same commit set",
+      "evidence": "coverage-areas.ts:6 says \"2.8% for the views\". .claude/CLAUDE.md:42-43 says views were at \"3.9% statements on 2026-12-04\". Both lines were written by the same commit (079cf0e0, #745). The views statements floor at coverage-areas.ts:35 is `statements: 3`, so a reading of 2.8% would have failed the gate as committed. The comment is the stale figure, and a reader cannot tell which number the ratchet started from.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "resolved",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "scripts/coverage-areas.ts"
+        },
+        {
+          "path": ".claude/CLAUDE.md",
+          "v": "f98f76449f928c3b2f8371494885a0f18340cd05"
+        }
+      ]
+    },
+    {
+      "id": "F-20261207T103444-4fc4c12-31",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": ".claude/CLAUDE.md",
+      "line": 1,
+      "claim": "not verified since 7b75ae1; its sources changed",
+      "evidence": "docs-sync: stale; changed: client/src/App.tsx, client/src/components/ChatDrawer.tsx, client/src/components/ComposerSuggestion.tsx, client/src/components/HeaderAccount.tsx, client/src/components/Markdown.tsx (+213 more)",
+      "failureScenario": "",
+      "verification": "docs-sync: verified current",
+      "status": "resolved",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": ".claude/CLAUDE.md",
+          "v": "f98f76449f928c3b2f8371494885a0f18340cd05"
+        }
+      ],
+      "key": "docs-sync:.claude/CLAUDE.md"
+    },
+    {
+      "id": "F-20261207T103444-4fc4c12-32",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "README.md",
+      "line": 1,
+      "claim": "not verified since 7d5299d; its sources changed",
+      "evidence": "docs-sync: stale; changed: client/src/components/ChatDrawer.tsx, client/src/components/SessionsView.tsx, client/src/components/SideRail.tsx, client/src/components/SpawnPanel.tsx, client/src/components/configs/ConfigsView.tsx (+155 more)",
+      "failureScenario": "",
+      "verification": "census-verified",
+      "status": "still-open",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "README.md",
+          "v": "ad4ef6996c1bff0ff9381e76ba46ba4e854c2e1f"
+        }
+      ],
+      "key": "docs-sync:README.md"
+    },
+    {
+      "id": "F-20261207T103444-4fc4c12-33",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/overview.md",
+      "line": 1,
+      "claim": "not verified since 7d5299d; its sources changed",
+      "evidence": "docs-sync: stale; changed: client/src/components/ChatDrawer.tsx, client/src/components/SessionsView.tsx, client/src/components/SideRail.tsx, client/src/components/SpawnPanel.tsx, client/src/components/configs/ConfigsView.tsx (+142 more)",
+      "failureScenario": "",
+      "verification": "docs-sync: verified current",
+      "status": "resolved",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "docs/overview.md",
+          "v": "6e73b6e2279f69d1731d10e67474691e90ec29e7"
+        }
+      ],
+      "key": "docs-sync:docs/overview.md"
+    },
+    {
+      "id": "F-20261207T103444-4fc4c12-34",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/account-header.md",
+      "line": 1,
+      "claim": "not verified since 7d5299d; its sources changed",
+      "evidence": "docs-sync: stale; changed: client/src/components/SideRail.tsx, client/src/styles.css, server/api.ts, server/index.ts, server/lib/account.ts (+1 more)",
+      "failureScenario": "",
+      "verification": "docs-sync: verified current",
+      "status": "resolved",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "docs/subsystems/account-header.md",
+          "v": "cb9ed4a532b42c25fd64642f67f6e352d85c59bd"
+        }
+      ],
+      "key": "docs-sync:docs/subsystems/account-header.md"
+    },
+    {
+      "id": "F-20261207T103444-4fc4c12-35",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/analytics.md",
+      "line": 1,
+      "claim": "not verified since 7d5299d; its sources changed",
+      "evidence": "docs-sync: stale; changed: client/src/hooks/useSettings.tsx, plugin/skills/kaizen/SKILL.md, plugin/skills/kaizen/kaizen.mjs, plugin/skills/kaizen/test/compare.test.mjs, plugin/skills/kaizen/test/latest.test.mjs (+7 more)",
+      "failureScenario": "",
+      "verification": "docs-sync: verified current",
+      "status": "resolved",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "docs/subsystems/analytics.md",
+          "v": "e634989d6176e03ff5964daf49afefe63d41e914"
+        }
+      ],
+      "key": "docs-sync:docs/subsystems/analytics.md"
+    },
+    {
+      "id": "F-20261207T103444-4fc4c12-36",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/breakpoints.md",
+      "line": 1,
+      "claim": "not verified since 7b75ae1; its sources changed",
+      "evidence": "docs-sync: stale; changed: client/src/components/configs/ConfigsView.tsx, client/src/styles.css, test/guards/breakpoints.test.ts",
+      "failureScenario": "",
+      "verification": "docs-sync: verified current",
+      "status": "resolved",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "docs/subsystems/breakpoints.md",
+          "v": "ee905dea53304122a7c084991754da805e070f35"
+        }
+      ],
+      "key": "docs-sync:docs/subsystems/breakpoints.md"
+    },
+    {
+      "id": "F-20261207T103444-4fc4c12-37",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/chat.md",
+      "line": 1,
+      "claim": "not verified since 7d5299d; its sources changed",
+      "evidence": "docs-sync: stale; changed: client/src/components/ChatDrawer.tsx, client/src/components/sessions/SessionStopControl.tsx, client/src/hooks/usePullRequest.ts, client/src/hooks/useSessionChat.ts, client/src/hooks/useSessionSpend.ts (+7 more)",
+      "failureScenario": "",
+      "verification": "docs-sync: verified current",
+      "status": "resolved",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "docs/subsystems/chat.md",
+          "v": "0d8f77e773c54cd237011f3878cae59c772816f5"
+        }
+      ],
+      "key": "docs-sync:docs/subsystems/chat.md"
+    },
+    {
+      "id": "F-20261207T103444-4fc4c12-38",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/configs.md",
+      "line": 1,
+      "claim": "not verified since 7d5299d; its sources changed",
+      "evidence": "docs-sync: stale; changed: client/src/components/configs/ConfigsView.tsx, client/src/components/configs/DetailPane.tsx, client/src/hooks/useConfigs.ts, client/src/lib/configsEntries.ts, server/api.ts (+1 more)",
+      "failureScenario": "",
+      "verification": "docs-sync: verified current",
+      "status": "resolved",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "docs/subsystems/configs.md",
+          "v": "13f1e3243961e1438decebe700200ecc97cb00ae"
+        }
+      ],
+      "key": "docs-sync:docs/subsystems/configs.md"
+    },
+    {
+      "id": "F-20261207T103444-4fc4c12-39",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/dictation.md",
+      "line": 1,
+      "claim": "not verified since 7b75ae1; its sources changed",
+      "evidence": "docs-sync: stale; changed: client/src/components/MessagePanel.tsx, client/src/hooks/useDictation.ts, client/src/hooks/useTranscribeAvailable.ts, client/src/lib/dictation.ts, server/api.ts (+2 more)",
+      "failureScenario": "",
+      "verification": "docs-sync: verified current",
+      "status": "resolved",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "docs/subsystems/dictation.md",
+          "v": "45cdcd4e8acdd1824218120b8992abaf34c26c5f"
+        }
+      ],
+      "key": "docs-sync:docs/subsystems/dictation.md"
+    },
+    {
+      "id": "F-20261207T103444-4fc4c12-40",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/git-stats.md",
+      "line": 1,
+      "claim": "not verified since 7d5299d; its sources changed",
+      "evidence": "docs-sync: stale; changed: client/src/components/management/GitBranches.tsx, client/src/components/management/GitInspector.tsx, client/src/components/management/GitParts.tsx, client/src/components/management/GitView.tsx, client/src/hooks/useGitStats.ts (+12 more)",
+      "failureScenario": "",
+      "verification": "docs-sync: verified current",
+      "status": "resolved",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "docs/subsystems/git-stats.md",
+          "v": "85decf7d7a3400f351f9356098b05f889b50ca75"
+        }
+      ],
+      "key": "docs-sync:docs/subsystems/git-stats.md"
+    },
+    {
+      "id": "F-20261207T103444-4fc4c12-41",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/hub-widgets.md",
+      "line": 1,
+      "claim": "not verified since 7b75ae1; its sources changed",
+      "evidence": "docs-sync: stale; changed: server/api.ts, server/index.ts, server/lib/hub-widgets.ts, server/lib/scan-snapshot.ts, test/infra/hub-widgets.test.ts",
+      "failureScenario": "",
+      "verification": "docs-sync: verified current",
+      "status": "resolved",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "docs/subsystems/hub-widgets.md",
+          "v": "d10cec2f629b6fdd6d964e26811cef3cd4ffecb3"
+        }
+      ],
+      "key": "docs-sync:docs/subsystems/hub-widgets.md"
+    },
+    {
+      "id": "F-20261207T103444-4fc4c12-42",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/permission-notify.md",
+      "line": 1,
+      "claim": "not verified since 7b75ae1; its sources changed",
+      "evidence": "docs-sync: stale; changed: client/src/components/sessions/atoms.tsx, scripts/permission-notify-hook.sh, server/index.ts, server/lib/scan.ts",
+      "failureScenario": "",
+      "verification": "docs-sync: verified current",
+      "status": "resolved",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "docs/subsystems/permission-notify.md",
+          "v": "b5c08f26307d2acaa7ca048d079efc0c0f788c30"
+        }
+      ],
+      "key": "docs-sync:docs/subsystems/permission-notify.md"
+    },
+    {
+      "id": "F-20261207T103444-4fc4c12-43",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/push-notify.md",
+      "line": 1,
+      "claim": "not verified since 7b75ae1; its sources changed",
+      "evidence": "docs-sync: stale; changed: client/src/components/settings/SettingsView.tsx, client/src/lib/deepLink.ts, scripts/stop-notify-hook.sh, server/api.ts, server/index.ts (+3 more)",
+      "failureScenario": "",
+      "verification": "docs-sync: verified current",
+      "status": "resolved",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "docs/subsystems/push-notify.md",
+          "v": "0b306166bc5fb9bf936f33b80ad281bb3fe664ab"
+        }
+      ],
+      "key": "docs-sync:docs/subsystems/push-notify.md"
+    },
+    {
+      "id": "F-20261207T103444-4fc4c12-44",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/releases.md",
+      "line": 1,
+      "claim": "not verified since 7b75ae1; its sources changed",
+      "evidence": "docs-sync: stale; changed: client/src/App.tsx, client/src/components/SideRail.tsx, server/api.ts, server/lib/releases.ts, shared/types.ts",
+      "failureScenario": "",
+      "verification": "docs-sync: verified current",
+      "status": "resolved",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "docs/subsystems/releases.md",
+          "v": "de52f4d04b495593ba8e1a338d0746bf52189360"
+        }
+      ],
+      "key": "docs-sync:docs/subsystems/releases.md"
+    },
+    {
+      "id": "F-20261207T103444-4fc4c12-45",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/remote-access.md",
+      "line": 1,
+      "claim": "not verified since 7b75ae1; its sources changed",
+      "evidence": "docs-sync: stale; changed: package.json, server/api.ts, server/lib/origin.ts",
+      "failureScenario": "",
+      "verification": "docs-sync: verified current",
+      "status": "resolved",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "docs/subsystems/remote-access.md",
+          "v": "da4225a64a3de3a89a9a8c70ac866f517317b4dd"
+        }
+      ],
+      "key": "docs-sync:docs/subsystems/remote-access.md"
+    },
+    {
+      "id": "F-20261207T103444-4fc4c12-46",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/remote-answer.md",
+      "line": 1,
+      "claim": "not verified since 7b75ae1; its sources changed",
+      "evidence": "docs-sync: stale; changed: client/src/components/QuestionPanel.tsx, client/src/components/sessions/atoms.tsx, client/src/hooks/usePendingReply.ts, client/src/hooks/useRemoteAnswer.ts, client/src/lib/answerToken.ts (+8 more)",
+      "failureScenario": "",
+      "verification": "docs-sync: verified current",
+      "status": "resolved",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "docs/subsystems/remote-answer.md",
+          "v": "3ca67031afe35bdcf8077997a993cafe4c44582a"
+        }
+      ],
+      "key": "docs-sync:docs/subsystems/remote-answer.md"
+    },
+    {
+      "id": "F-20261207T103444-4fc4c12-47",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/remote-message.md",
+      "line": 1,
+      "claim": "not verified since 7b75ae1; its sources changed",
+      "evidence": "docs-sync: stale; changed: client/src/components/MessagePanel.tsx, scripts/stop-notify-hook.sh, server/api.ts, server/index.ts, server/lib/scan.ts",
+      "failureScenario": "",
+      "verification": "docs-sync: verified current",
+      "status": "resolved",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "docs/subsystems/remote-message.md",
+          "v": "64278d61a8a27af2ccb144ac7201ebbb61f1fdbd"
+        }
+      ],
+      "key": "docs-sync:docs/subsystems/remote-message.md"
+    },
+    {
+      "id": "F-20261207T103444-4fc4c12-48",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/remote-plan.md",
+      "line": 1,
+      "claim": "not verified since 7b75ae1; its sources changed",
+      "evidence": "docs-sync: stale; changed: client/src/components/PlanPanel.tsx, scripts/plan-remote-hook.sh, scripts/remote-decision-hook.sh, server/api.ts, server/index.ts (+1 more)",
+      "failureScenario": "",
+      "verification": "docs-sync: verified current",
+      "status": "resolved",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "docs/subsystems/remote-plan.md",
+          "v": "a18f8298f8f6f1a07d4f05ee67206d4fbce79fcc"
+        }
+      ],
+      "key": "docs-sync:docs/subsystems/remote-plan.md"
+    },
+    {
+      "id": "F-20261207T103444-4fc4c12-49",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/routines.md",
+      "line": 1,
+      "claim": "not verified since 7d5299d; its sources changed",
+      "evidence": "docs-sync: stale; changed: client/src/components/routines/RoutinesView.tsx, client/src/lib/routines.ts, plugin/lib/run-routine.mjs, server/api.ts, server/index.ts (+5 more)",
+      "failureScenario": "",
+      "verification": "docs-sync: verified current",
+      "status": "resolved",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "docs/subsystems/routines.md",
+          "v": "6657e0f07dfc4d98f941c684bba51983bd712855"
+        }
+      ],
+      "key": "docs-sync:docs/subsystems/routines.md"
+    },
+    {
+      "id": "F-20261207T103444-4fc4c12-50",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/session-surfaces.md",
+      "line": 1,
+      "claim": "not verified since 7b75ae1; its sources changed",
+      "evidence": "docs-sync: stale; changed: client/src/components/ChatDrawer.tsx, client/src/components/sessions/atoms.tsx, server/lib/scan.ts, server/lib/transcript.ts, shared/types.ts",
+      "failureScenario": "",
+      "verification": "docs-sync: verified current",
+      "status": "resolved",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "docs/subsystems/session-surfaces.md",
+          "v": "da7314f11d8fcfb38a419e7d1452926a85209866"
+        }
+      ],
+      "key": "docs-sync:docs/subsystems/session-surfaces.md"
+    },
+    {
+      "id": "F-20261207T103444-4fc4c12-51",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/sessions.md",
+      "line": 1,
+      "claim": "not verified since 7d5299d; its sources changed",
+      "evidence": "docs-sync: stale; changed: client/src/components/SessionsView.tsx, client/src/hooks/useSessionDetail.ts, client/src/hooks/useSessions.ts, server/lib/archived.ts, server/lib/compact-history.ts (+9 more)",
+      "failureScenario": "",
+      "verification": "docs-sync: verified current",
+      "status": "resolved",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "docs/subsystems/sessions.md",
+          "v": "53134d8f47644fc775e2f14a585f7c678a0cac64"
+        }
+      ],
+      "key": "docs-sync:docs/subsystems/sessions.md"
+    },
+    {
+      "id": "F-20261207T103444-4fc4c12-52",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/settings.md",
+      "line": 1,
+      "claim": "not verified since 7d5299d; its sources changed",
+      "evidence": "docs-sync: stale; changed: client/src/components/settings/SettingsRow.tsx, client/src/components/settings/SettingsView.tsx, client/src/hooks/useServerSettings.ts, client/src/hooks/useSettings.tsx, client/src/lib/settings.ts (+1 more); 1 dead: chat.md#history-tail-and-the-modal (no such heading in the target doc)",
+      "failureScenario": "",
+      "verification": "docs-sync: verified current",
+      "status": "resolved",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "docs/subsystems/settings.md",
+          "v": "2512751669f40176981785d31cfb486a1c88048a"
+        }
+      ],
+      "key": "docs-sync:docs/subsystems/settings.md"
+    },
+    {
+      "id": "F-20261207T103444-4fc4c12-53",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/spawn.md",
+      "line": 1,
+      "claim": "not verified since 7d5299d; its sources changed",
+      "evidence": "docs-sync: stale; changed: client/src/components/ChatDrawer.tsx, client/src/components/SessionsView.tsx, client/src/components/SpawnPanel.tsx, client/src/components/sessions/SessionStopControl.tsx, client/src/lib/spawnOptions.ts (+6 more); 1 dead: chat.md#history-tail-and-the-modal (no such heading in the target doc)",
+      "failureScenario": "",
+      "verification": "docs-sync: verified current",
+      "status": "resolved",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "docs/subsystems/spawn.md",
+          "v": "91be9a8840ffe1a8dfc7abcb585beb0385dd300f"
+        }
+      ],
+      "key": "docs-sync:docs/subsystems/spawn.md"
+    },
+    {
+      "id": "F-20261207T103444-4fc4c12-54",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/usage-limits.md",
+      "line": 1,
+      "claim": "not verified since 7d5299d; its sources changed",
+      "evidence": "docs-sync: stale; changed: client/src/components/usage/UsageHistory.tsx, client/src/components/usage/UsageProfile.tsx, client/src/components/usage/UsageView.tsx, client/src/lib/usageRatesFormat.ts, client/src/lib/walkChart.ts (+7 more)",
+      "failureScenario": "",
+      "verification": "docs-sync: verified current",
+      "status": "resolved",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "docs/subsystems/usage-limits.md",
+          "v": "8379588f4a0d3ae768812667ae327f359b8b7c85"
+        }
+      ],
+      "key": "docs-sync:docs/subsystems/usage-limits.md"
+    },
+    {
+      "id": "F-20261207T103444-4fc4c12-55",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/view-persistence.md",
+      "line": 1,
+      "claim": "not verified since 7b75ae1; its sources changed",
+      "evidence": "docs-sync: stale; changed: client/src/App.tsx, client/src/components/SessionsView.tsx, client/src/components/analytics/AnalyticsView.tsx, client/src/components/settings/SettingsView.tsx, client/src/hooks/usePersistedState.ts (+5 more)",
+      "failureScenario": "",
+      "verification": "docs-sync: verified current",
+      "status": "resolved",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "docs/subsystems/view-persistence.md",
+          "v": "64414a1b8efbf3a97601d6511cad481945372b29"
+        }
+      ],
+      "key": "docs-sync:docs/subsystems/view-persistence.md"
+    },
+    {
+      "id": "F-20261207T103444-4fc4c12-56",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/subsystems/visual-tests.md",
+      "line": 1,
+      "claim": "not verified since 7b75ae1; its sources changed",
+      "evidence": "docs-sync: stale; changed: test/visual/chat-tail.spec.ts, test/visual/fixtures/index.ts, test/visual/scroll-hit.spec.ts, test/visual/views.spec.ts",
+      "failureScenario": "",
+      "verification": "docs-sync: verified current",
+      "status": "resolved",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "docs/subsystems/visual-tests.md",
+          "v": "74e43fe3cc72f6f00bd60e23e7395e7c0c2d463c"
+        }
+      ],
+      "key": "docs-sync:docs/subsystems/visual-tests.md"
+    },
+    {
+      "id": "F-20261207T103444-4fc4c12-57",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/workflows/configuration.md",
+      "line": 1,
+      "claim": "not verified since 7d5299d; its sources changed",
+      "evidence": "docs-sync: stale; changed: server/lib/transcript.ts",
+      "failureScenario": "",
+      "verification": "docs-sync: verified current",
+      "status": "resolved",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "docs/workflows/configuration.md",
+          "v": "4fcc3db3fee993839a0727fef748bf700baca969"
+        }
+      ],
+      "key": "docs-sync:docs/workflows/configuration.md"
+    },
+    {
+      "id": "F-20261207T103444-4fc4c12-58",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/workflows/dictation-setup.md",
+      "line": 1,
+      "claim": "not verified since 7b75ae1; its sources changed",
+      "evidence": "docs-sync: stale; changed: server/api.ts, server/lib/config.ts, server/lib/transcribe.ts",
+      "failureScenario": "",
+      "verification": "docs-sync: verified current",
+      "status": "resolved",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "docs/workflows/dictation-setup.md",
+          "v": "c8a6d7d2f3eefc4e3ff4ee19c7eda6e65a0e51b0"
+        }
+      ],
+      "key": "docs-sync:docs/workflows/dictation-setup.md"
+    },
+    {
+      "id": "F-20261207T103444-4fc4c12-59",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/workflows/hooks-setup.md",
+      "line": 1,
+      "claim": "not verified since 7b75ae1; its sources changed",
+      "evidence": "docs-sync: stale; changed: package.json, scripts/ask-remote-hook.sh, scripts/install-hooks.sh, scripts/kill-guard-hook.sh, scripts/permission-notify-hook.sh (+3 more)",
+      "failureScenario": "",
+      "verification": "docs-sync: verified current",
+      "status": "resolved",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "docs/workflows/hooks-setup.md",
+          "v": "8087c2b324e130fe7ce53810e3a9481271abc254"
+        }
+      ],
+      "key": "docs-sync:docs/workflows/hooks-setup.md"
+    },
+    {
+      "id": "F-20261207T103444-4fc4c12-60",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/workflows/push-notify-setup.md",
+      "line": 1,
+      "claim": "not verified since 7d5299d; its sources changed",
+      "evidence": "docs-sync: stale; changed: client/src/components/settings/SettingsView.tsx, server/lib/notify.ts",
+      "failureScenario": "",
+      "verification": "docs-sync: verified current",
+      "status": "resolved",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "docs/workflows/push-notify-setup.md",
+          "v": "cdb99f563a17dc7d2bd956c5528a877648594ffe"
+        }
+      ],
+      "key": "docs-sync:docs/workflows/push-notify-setup.md"
+    },
+    {
+      "id": "F-20261207T103444-4fc4c12-61",
+      "severity": "Minor",
+      "dimensions": [
+        "docs"
+      ],
+      "file": "docs/workflows/remote-answer-setup.md",
+      "line": 1,
+      "claim": "not verified since 7d5299d; its sources changed",
+      "evidence": "docs-sync: stale; changed: server/api.ts",
+      "failureScenario": "",
+      "verification": "docs-sync: verified current",
+      "status": "resolved",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "docs/workflows/remote-answer-setup.md",
+          "v": "3580456b1bc696781dfcfe9bdd83f76dea62d182"
+        }
+      ],
+      "key": "docs-sync:docs/workflows/remote-answer-setup.md"
+    },
+    {
+      "id": "F-20261207T103444-4fc4c12-62",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "client/src/components/management/GitInspector.tsx",
+      "line": 19,
+      "claim": "Git › Inspector does not persist the picked repo, while its sibling Git selections (layout, Inbox filter) do, so a reload or a layout switch silently drops the inspected repo back to the top-ranked one (uneven persistence)",
+      "evidence": "pick is plain useState<string | null>(null) falling back to ranked[0] (:19-21); GitView.tsx:58 usePersistedState('management.gitLayout') and GitInbox.tsx:18 usePersistedState('management.gitInboxFilter') persist; ConfigsView.tsx:30 persists its open item the same way ('configs.item'); dirName is a stable key, so the session-id churn reason that excuses Sessions/Analytics does not apply",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "client/src/components/management/GitInspector.tsx"
+        },
+        {
+          "path": "client/src/components/management/GitView.tsx"
+        },
+        {
+          "path": "client/src/components/management/GitInbox.tsx"
+        },
+        {
+          "path": "client/src/components/configs/ConfigsView.tsx"
+        }
+      ]
+    },
+    {
+      "id": "F-20261207T103444-4fc4c12-63",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "server/lib/spawn.ts",
+      "line": 607,
+      "claim": "Resume launches hold a MAX_LAUNCHING slot for up to 60 s, so a few resumes in a minute make the next launch fail with 429. This contradicts the rail's documented ~3 s pre-adoption window.",
+      "evidence": "`launchRailFull` counts every `'launching'` entry (607). `adoptLaunched` skips resume entries (`if (!entry || entry.resume || ...) continue`, 930). A resume leaves `'launching'` only through a clean exit (`dropCleanResume`, 668-675 via 837), a failure, a stop, or the TTL promotion past LAUNCH_TTL_MS=60 s (889). The MAX_LAUNCHING doc (592-596) says entries leave \"until `adoptLaunched` sees the id on disk\" after ~3 s. Scenario: 4 resumes in under 60 s, each turn running longer than a few seconds; the 5th POST /api/spawn gets 429.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "server/lib/spawn.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261207T103444-4fc4c12-64",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "server/api.ts",
+      "line": 1261,
+      "claim": "Resuming a session whose transcript recorded permission mode `default` (or `dontAsk`) relaunches it at `auto`, with more permissions than it ran under. This is the same escalation #674 fixed, but only plan/acceptEdits were covered",
+      "evidence": "`PERMISSION_MODES` (server/lib/spawn.ts:60) is `['plan','acceptEdits','auto','bypassPermissions']`. So `recordedMode && PERMISSION_MODES.includes(recordedMode)` is false for `default`, and line 1263 falls back to `parsed.input.permissionMode`, which parse sets to `auto` when the body names none (comment at api.ts:1258). `default` is common in this machine's transcripts: 1218 `\"permissionMode\":\"default\"` records vs 178 `plan` (counted 2026-12-07)",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "server/api.ts"
+        },
+        {
+          "path": "server/lib/spawn.ts"
+        }
+      ]
+    },
+    {
+      "id": "F-20261207T103444-4fc4c12-65",
+      "severity": "Minor",
+      "dimensions": [
+        "bugs"
+      ],
+      "file": "plugin/skills/git-sync/tools/git-sync.mjs",
+      "line": 439,
+      "claim": "stagedNames reads the NUL-separated staged list through gitOk, which trims stdout, so a first staged path with leading whitespace loses it; the secret/size scan then runs on a path that does not exist and quietly sees no added lines and a 0-byte blob",
+      "evidence": "gitOk returns `result.stdout.trim()` (:120). For a first staged file named \" creds.env\", the list comes back as \"creds.env\". addedLinesForPath (:453) then runs `diff --cached -U0 -- creds.env`, which matches nothing and exits 0, so no lines are scanned. blobSize (:465) `cat-file -s :creds.env` fails and returns 0. The file's content and size rules are skipped and stage-scan passes it.",
+      "failureScenario": "",
+      "verification": "not re-checked",
+      "status": "carried-not-run",
+      "reason": "dimension not run",
+      "firstSeen": "2026-12-07",
+      "cited": [
+        {
+          "path": "plugin/skills/git-sync/tools/git-sync.mjs"
+        }
+      ]
+    }
+  ],
+  "cost": {
+    "agents": 2,
+    "auditors": {
+      "inputTotal": 7079860,
+      "input": 180,
+      "cacheRead": 6869817,
+      "cacheCreation": 209863,
+      "output": 26669,
+      "messages": 90
+    },
+    "skeptics": {
+      "inputTotal": 0,
+      "input": 0,
+      "cacheRead": 0,
+      "cacheCreation": 0,
+      "output": 0,
+      "messages": 0
+    }
+  },
+  "state": {
+    "basis": [
+      "20260827T000000-nogit",
+      "20261015T000000-nogit",
+      "20261024T000000-nogit",
+      "20261030T000000-nogit",
+      "20261030T000001-nogit",
+      "20261112T000000-nogit",
+      "20261123T000000-nogit",
+      "20261125T000000-nogit",
+      "20261127T000000-nogit",
+      "20261129T000000-nogit",
+      "20261201T082643-19aaea3",
+      "20261204T164145-0dfa036",
+      "20261207T103444-4fc4c12",
+      "20261207T120231-3af8473"
+    ],
+    "overall": {
+      "grade": "B",
+      "score": 88,
+      "heldBy": "bugs"
+    },
+    "dims": {
+      "architecture": {
+        "status": "measured",
+        "depth": "audit",
+        "score": 94,
+        "grade": "A",
+        "C": 0,
+        "I": 0,
+        "M": 4,
+        "runId": "20261207T103444-4fc4c12",
+        "commit": "4fc4c1213a83978e28d67263f5eb1e5293b51e79",
+        "tier": "deep",
+        "inScope": 354,
+        "readShare": 0.345,
+        "changedSince": 1
+      },
+      "fe-be": {
+        "status": "measured",
+        "depth": "audit",
+        "score": 99,
+        "grade": "A",
+        "C": 0,
+        "I": 0,
+        "M": 1,
+        "runId": "20261207T103444-4fc4c12",
+        "commit": "4fc4c1213a83978e28d67263f5eb1e5293b51e79",
+        "tier": "deep",
+        "inScope": 307,
+        "readShare": 0.332,
+        "changedSince": 0
+      },
+      "tests": {
+        "status": "measured",
+        "depth": "audit",
+        "score": 82,
+        "grade": "B",
+        "C": 0,
+        "I": 0,
+        "M": 15,
+        "runId": "20261207T103444-4fc4c12",
+        "commit": "4fc4c1213a83978e28d67263f5eb1e5293b51e79",
+        "tier": "deep",
+        "inScope": 696,
+        "readShare": 0.178,
+        "changedSince": 5
+      },
+      "docs": {
+        "status": "measured",
+        "depth": "audit",
+        "score": 88,
+        "grade": "B",
+        "C": 0,
+        "I": 0,
+        "M": 2,
+        "runId": "20261207T120231-3af8473",
+        "commit": "3af84734fa0ff902fbc35e7cabb27328024d0cdf",
+        "tier": "deep",
+        "inScope": 33,
+        "readShare": 0.818,
+        "changedSince": 0
+      },
+      "bugs": {
+        "status": "measured",
+        "depth": "audit",
+        "score": 73,
+        "grade": "C",
+        "C": 0,
+        "I": 1,
+        "M": 5,
+        "runId": "20261207T103444-4fc4c12",
+        "commit": "4fc4c1213a83978e28d67263f5eb1e5293b51e79",
+        "tier": "deep",
+        "inScope": 354,
+        "readShare": 0.972,
+        "changedSince": 1
+      },
+      "security": {
+        "status": "measured",
+        "depth": "audit",
+        "score": 100,
+        "grade": "A",
+        "C": 0,
+        "I": 0,
+        "M": 0,
+        "runId": "20261207T103444-4fc4c12",
+        "commit": "4fc4c1213a83978e28d67263f5eb1e5293b51e79",
+        "tier": "deep",
+        "inScope": 354,
+        "readShare": 0.054,
+        "changedSince": 1
+      },
+      "runtime": {
+        "status": "measured",
+        "depth": "audit",
+        "score": 92,
+        "grade": "A",
+        "C": 0,
+        "I": 0,
+        "M": 6,
+        "runId": "20261207T103444-4fc4c12",
+        "commit": "4fc4c1213a83978e28d67263f5eb1e5293b51e79",
+        "tier": "deep",
+        "inScope": 355,
+        "readShare": 0.208,
+        "changedSince": 1
+      },
+      "db": {
+        "status": "not-applicable",
+        "reason": "no datastore in scope: db.deps, schemaPaths, sqlFiles and queryHits all empty",
+        "runId": "20261207T103444-4fc4c12"
+      }
+    }
+  }
+}
