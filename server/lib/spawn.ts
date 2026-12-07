@@ -1100,6 +1100,19 @@ export function hasLiveChild(id: string): boolean {
 }
 
 /**
+ * Did this server spawn `id`, and is that child still alive — whether or not the scan has adopted it yet?
+ *
+ * The Stop hook's headless-hold gate (`serveMessageWait`, #781). A headless session can only be answered from the dashboard when the dashboard is
+ * the one that launched it; any other program's `claude -p` is blocking on its exit with nobody to reply. Wider than {@link hasLiveChild} on purpose:
+ * a fresh launch stays `launching` until adoption, and a resume for all of `LAUNCH_TTL_MS`, and a short resumed reply turn reaches its first Stop
+ * inside that window. Answers false after a restart, which only costs a hold: the session stops normally and Resume still works.
+ */
+export function ownsLiveChild(id: string): boolean {
+  const entry = entries.get(id);
+  return !!entry && (entry.state === 'launching' || entry.state === 'running') && signalablePid(entry.child) !== null;
+}
+
+/**
  * The stop marks (see `stopped`), pruning any older than `ttlMs` first. The caller passes the scan's active window: past it the transcript reads stale
  * anyway, so the status ladder no longer needs the mark. `now` is a parameter for the tests, like `stopStates`'.
  */

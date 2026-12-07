@@ -177,9 +177,9 @@ closed to headless. The counter-exception is a session an **orchestrator run own
 `BM_ORCH_RUN` set in its environment: the hook calls `notify_fallback` for it before the
 idle check runs, so it never holds. Run-ownership is a property of the *caller*, which is
 why an env var has to carry it — the tty and entrypoint the hook inspects both describe the
-front end, and by those tests every one of these sessions is simply headless. Deliberately
-not a blanket headless exemption: a headless session a person started by hand is reachable
-on purpose and still holds. A one-shot launch (`CLAUDE_DASHBOARD_ONESHOT`, set by the dashboard's Close when done and on every Git Sync run)
+front end, and by those tests every one of these sessions is simply headless. Any other
+headless session the dashboard did not spawn is declined server-side and gets the same plain
+"finished" push ([remote-message](remote-message.md), #781). A one-shot launch (`CLAUDE_DASHBOARD_ONESHOT`, set by the dashboard's Close when done and on every Git Sync run)
 takes the same `notify_fallback` route, so it still pushes "finished". A routine step (`CLAUDE_DASHBOARD_ROUTINE=<job>`, set by the [routine wrapper](routines.md#the-wrapper)) is the other: the Stop hook exits on that marker too,
 so a 22:00 step is never held for `answerSecs` and never pushes "finished" — its own failure push below is the only one it can raise. The dashboard's own token-renewal turn
 (`CLAUDE_DASHBOARD_REFRESH`, [usage-limits](usage-limits.md)) is the one session that pushes nothing: the hook exits on the marker before the health probe,

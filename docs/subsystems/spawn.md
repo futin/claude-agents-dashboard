@@ -760,7 +760,7 @@ one seam for it, and nothing about `launch`'s own contract changes. Three differ
 
 | Piece | What it does |
 |---|---|
-| `server/lib/spawn.ts` | pure `buildSpawnArgs`/`clampPermission`/`parseSpawnRequest`, plus the impure `probeSpawn`/`launch`/`listLaunching`/`adoptLaunched`/`stopSession`/`forceStopSession`/`escalateStop`/`stopStates`/`hasLiveChild` and the RAM-only store |
+| `server/lib/spawn.ts` | pure `buildSpawnArgs`/`clampPermission`/`parseSpawnRequest`, plus the impure `probeSpawn`/`launch`/`listLaunching`/`adoptLaunched`/`stopSession`/`forceStopSession`/`escalateStop`/`stopStates`/`hasLiveChild`/`ownsLiveChild` and the RAM-only store (`ownsLiveChild` also gates the Stop hook's headless hold, [remote-message](remote-message.md)) |
 | `server/lib/plugin-trim.ts` | the [plugin trim](#plugin-trim-trimplugins): `readHeadlessConfig`/`parsePluginList` (the allowlist and its rule), `denyMap`, `trimMap` (the cached `claude plugin list --json` inventory, `setPluginLister` seam), `writeTrimFile` (write plus 30-day prune), `resolveTrimFile`, and `existingTrimFile` for a resume |
 | `spawnEnv` (`server/lib/spawn.ts`) | the env a launched child runs with, shared with the plugin-trim inventory so it sees the child's `@inline` plugins |
 | `spawnProcess` (`server/lib/spawn.ts`) | the `Spawner` seam as a function, exported for `routine-run.ts`'s wrapper launch; see [Routine runs](#routine-runs-the-other-detached-launch) |

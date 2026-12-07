@@ -305,7 +305,7 @@ return `The user answered via the dashboard (not the terminal dialog) — ${line
     hookEventName: "PermissionRequest",
     decision: { behavior: "deny", message: $r }
   }</code></pre>
-<pre><code># scripts/stop-notify-hook.sh:206  (Stop — top level, no hookSpecificOutput at all)
+<pre><code># scripts/stop-notify-hook.sh:212  (Stop — top level, no hookSpecificOutput at all)
 jq -cn --arg r "$REASON" '{decision: "block", reason: $r}'</code></pre>
 <p><code>PreToolUse</code> takes a flat <code>permissionDecision</code> string plus a sibling reason field. <code>PermissionRequest</code> takes a nested <code>decision</code> object with <code>behavior</code> and <code>message</code>. <code>Stop</code> takes neither wrapper — <code>decision</code> and <code>reason</code> at the top level.</p>
 <p><strong>Why the scripts hard-code these rather than sharing a helper:</strong> they were each verified against a specific CLI build, and the comments say so — <a href="../../../../scripts/stop-notify-hook.sh"><code>stop-notify-hook.sh:13-14</code></a> records <em>"the ONLY output shape the CLI accepts for a Stop block (verified against 2.1.233)"</em>. A shared emitter would hide which shape was confirmed where, and the shapes have no common structure to factor out anyway. Three call sites, three literals, three provenance notes.</p>
@@ -553,7 +553,7 @@ export function cancel(sessionId: string, questionId: string): void {
 # server skips the push you would not want mid-chat.</code></pre>
 <p>Bailing on that flag would cap the conversation at exactly <strong>one</strong> reply, because the second turn-end is by definition a mid-hook-conversation stop.</p>
 <p>So the flag changed jobs. It is no longer control flow; it is data:</p>
-<pre><code># scripts/stop-notify-hook.sh:184-190
+<pre><code># scripts/stop-notify-hook.sh:190-196
 BODY=$(jq -cn \
   --arg sid "$SESSION_ID" \
   --arg pm "$PERM_MODE" \

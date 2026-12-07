@@ -7,7 +7,7 @@ import path from 'node:path';
 import {
   FAIL_TTL_MS, LAUNCH_TTL_MS, NAME_CAP, PERMISSION_MODES, PROMPT_CAP, PROMPT_PREVIEW_CAP,
   DESKTOP_KICKOFF_PROMPT, SUGGEST_MARKER_PROMPT, STDERR_TAIL_CAP, STOP_GRACE_MS, adoptLaunched, buildSpawnArgs, clampPermission, escalateStop,
-  forceStopSession, hasLiveChild, launch, launchEntryState, listLaunching, parseSpawnRequest, probeSpawn, resetLaunches, stoppedSessions,
+  forceStopSession, hasLiveChild, launch, ownsLiveChild, launchEntryState, listLaunching, parseSpawnRequest, probeSpawn, resetLaunches, stoppedSessions,
   resetSpawnProbe, setGroupKiller, setSpawnProbeTimeoutMs, setSpawner, stopSession, stopStates
 } from '../../server/lib/spawn.js';
 import { toPermissionMode } from '../../server/lib/config.js';
@@ -768,6 +768,52 @@ export async function run(): Promise<number> {
       assert.strictEqual(adoptLaunched([id]), 1);
       assert.strictEqual(launchEntryState(id), 'running');
       assert.strictEqual(hasLiveChild(id), true);
+    } finally { setSpawner(null); }
+  })) p++; else f++;
+
+  /* ------------------------------------- #781: ownsLiveChild, the Stop hook's headless-hold gate */
+
+  if (test('ownsLiveChild: true for a live launch before and after adoption, false once the child exits', () => {
+    resetLaunches();
+    const children: FakeChild[] = [];
+    setSpawner(fakeSpawner([], children));
+    try {
+      const id = launch(cfg(), REF, baseInput());
+      assert.strictEqual(launchEntryState(id), 'launching');
+      assert.strictEqual(ownsLiveChild(id), true, 'a fresh launch not yet adopted is still this server\'s child');
+      assert.strictEqual(adoptLaunched([id]), 1);
+      assert.strictEqual(ownsLiveChild(id), true);
+      children[0].exitCode = 0;
+      assert.strictEqual(ownsLiveChild(id), false, 'a dead child is not owned');
+    } finally { setSpawner(null); }
+  })) p++; else f++;
+
+  if (test('ownsLiveChild: a resume inside LAUNCH_TTL_MS is owned, where hasLiveChild says no', () => {
+    resetLaunches();
+    const children: FakeChild[] = [];
+    setSpawner(fakeSpawner([], children));
+    try {
+      launch(cfg(), REF, baseInput({ resume: true }), UUID);
+      assert.strictEqual(launchEntryState(UUID), 'launching');
+      assert.strictEqual(hasLiveChild(UUID), false, 'the running-only predicate cannot see it yet');
+      assert.strictEqual(ownsLiveChild(UUID), true, 'a short resumed turn must still hold at its first Stop');
+    } finally { setSpawner(null); }
+  })) p++; else f++;
+
+  if (test('ownsLiveChild: false for an unknown id, a failed launch, and after resetLaunches', () => {
+    resetLaunches();
+    const children: FakeChild[] = [];
+    setSpawner(fakeSpawner([], children));
+    try {
+      assert.strictEqual(ownsLiveChild(UUID), false, 'never launched');
+      const failed = launch(cfg(), REF, baseInput());
+      children[0].emit('error', new Error('spawn claude-nope ENOENT'));
+      assert.strictEqual(launchEntryState(failed), 'failed');
+      assert.strictEqual(ownsLiveChild(failed), false, 'a failed entry is not owned');
+      const live = launch(cfg(), REF, baseInput());
+      assert.strictEqual(ownsLiveChild(live), true);
+      resetLaunches();
+      assert.strictEqual(ownsLiveChild(live), false, 'a restart drops the handle');
     } finally { setSpawner(null); }
   })) p++; else f++;
 
