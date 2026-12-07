@@ -744,6 +744,82 @@ export function run(): number {
     assert.strictEqual(observedActiveMs(MON_09 + MIN, MON_09 + 3 * MIN), 60_000);
   })) p++; else f++;
 
+  // ── recording gaps: the ring is contiguous by construction, so one entry can span hours nobody sampled (#763) ──
+
+  /** 40 → 41 over a minute, then nothing for two hours while usage rose to 45, then 46 a minute later. */
+  const tickAcrossGap = (dir: string) => {
+    recordTick(s(MON_09, 40), dir);
+    recordTick(s(MON_09 + MIN, 41), dir);
+    recordTick(s(MON_09 + 2 * H, 45), dir);           // one ambiguous entry spanning the gap
+    recordTick(s(MON_09 + 2 * H + MIN, 46), dir);
+  };
+
+  if (test('observedActiveMs: a gap with a rise inside the span returns null', () => {
+    const dir = fs.mkdtempSync(path.join(tmp, 'ring-gap-'));
+    resetRecorder();
+    tickAcrossGap(dir);
+    // Counting the gap as covered would divide the gap's usage by two measured minutes.
+    assert.strictEqual(observedActiveMs(MON_09, MON_09 + 2 * H + MIN), null);
+  })) p++; else f++;
+
+  if (test('observedActiveMs: a gap entirely before the span is ignored', () => {
+    const dir = fs.mkdtempSync(path.join(tmp, 'ring-gap-before-'));
+    resetRecorder();
+    recordTick(s(MON_09, 40), dir);
+    recordTick(s(MON_09 + MIN, 41), dir);
+    recordTick(s(MON_09 + 2 * H, 45), dir);
+    recordTick(s(MON_09 + 2 * H + MIN, 45), dir);
+    recordTick(s(MON_09 + 2 * H + 2 * MIN, 46), dir); // the one rising minute
+    recordTick(s(MON_09 + 2 * H + 3 * MIN, 46), dir);
+    recordTick(s(MON_09 + 2 * H + 4 * MIN, 46), dir);
+    recordTick(s(MON_09 + 2 * H + 5 * MIN, 46), dir);
+    assert.strictEqual(observedActiveMs(MON_09 + 2 * H, MON_09 + 2 * H + 5 * MIN), 60_000);
+  })) p++; else f++;
+
+  if (test('observedActiveMs: a gap overlapping sinceMs returns null', () => {
+    const dir = fs.mkdtempSync(path.join(tmp, 'ring-gap-overlap-'));
+    resetRecorder();
+    tickAcrossGap(dir);
+    assert.strictEqual(observedActiveMs(MON_09 + H, MON_09 + 2 * H + MIN), null);
+  })) p++; else f++;
+
+  if (test('observedActiveMs: a gap that is the newest entry returns null', () => {
+    const dir = fs.mkdtempSync(path.join(tmp, 'ring-gap-newest-'));
+    resetRecorder();
+    recordTick(s(MON_09, 40), dir);
+    recordTick(s(MON_09 + MIN, 41), dir);
+    recordTick(s(MON_09 + 2 * H + MIN, 45), dir);     // the gap closes on the newest tick
+    assert.strictEqual(observedActiveMs(MON_09 + 2 * H, MON_09 + 2 * H + MIN), null);
+  })) p++; else f++;
+
+  if (test('observedActiveMs: a long flat gap stays measured (idle proves no usage)', () => {
+    const dir = fs.mkdtempSync(path.join(tmp, 'ring-flat-gap-'));
+    resetRecorder();
+    recordTick(s(MON_09, 40), dir);
+    recordTick(s(MON_09 + 2 * H, 40), dir);
+    recordTick(s(MON_09 + 2 * H + MIN, 41), dir);
+    assert.strictEqual(observedActiveMs(MON_09, MON_09 + 2 * H + MIN), 60_000);
+  })) p++; else f++;
+
+  if (test('observedActiveMs: a long reset gap returns null', () => {
+    const dir = fs.mkdtempSync(path.join(tmp, 'ring-reset-gap-'));
+    resetRecorder();
+    recordTick(s(MON_09, 40, R1), dir);
+    recordTick(s(MON_09 + 2 * H, 5, R2), dir);        // the window changed while nobody sampled
+    recordTick(s(MON_09 + 2 * H + MIN, 6, R2), dir);
+    assert.strictEqual(observedActiveMs(MON_09, MON_09 + 2 * H + MIN), null);
+  })) p++; else f++;
+
+  if (test('observedActiveMs: a one-minute reset stays measured', () => {
+    const dir = fs.mkdtempSync(path.join(tmp, 'ring-short-reset-'));
+    resetRecorder();
+    recordTick(s(MON_09, 40, R1), dir);
+    recordTick(s(MON_09 + MIN, 41, R1), dir);         // active
+    recordTick(s(MON_09 + 2 * MIN, 5, R2), dir);      // an ordinary rollover tick
+    recordTick(s(MON_09 + 3 * MIN, 6, R2), dir);      // active
+    assert.strictEqual(observedActiveMs(MON_09, MON_09 + 3 * MIN), 120_000);
+  })) p++; else f++;
+
   if (test('recordTick: an idle tick teaches the profile without writing a line', () => {
     const dir = fs.mkdtempSync(path.join(tmp, 'tick-'));
     resetRecorder();
