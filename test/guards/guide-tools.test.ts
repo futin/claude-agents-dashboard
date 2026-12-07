@@ -3,11 +3,16 @@
  * quietly wrong. Discovery, not a list: each `docs/guides/learning/<guide>/tools/{citations,check}.mjs` and every deck `*.html` under
  * `docs/guides/tutor/` outside `tools/` (through `tutor/tools/verify-deck.mjs`), so a new guide or deck is checked with no edit here.
  *
+ * The checkers are tested too: a checker that always exits 0 would turn every case above green. Each guide's `citations.mjs` runs on a copy of its guide
+ * with a moved label, a gone citation and a rewritten excerpt, and `--fix` on the moved one; `verify-deck.mjs` runs on a copy of a deck with a wrong
+ * excerpt line, a gone citation and a moved range. Every mutation must exit non-zero, and every unmutated copy must exit 0 (#772).
+ *
  * The working tree is checked, not each doc's stamped commit: the labels track HEAD (#612, #647 re-pointed them while the stamps stayed), so a stamp-checked
  * gate would be red for good. The fix for a red case never moves a stamp — only a full `/study` or `/tutor` refresh may re-certify a doc at HEAD.
  */
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -72,6 +77,120 @@ function problemLines(out: string): string {
   return (hits.length > 0 ? hits : lines.filter((l) => l.trim()).slice(-8)).join('\n');
 }
 
+const node = (args: string[], cwd: string): { status: number | null; out: string } => {
+  const r = spawnSync(process.execPath, args, { cwd, encoding: 'utf8' });
+  return { status: r.status, out: (r.stdout ?? '') + (r.stderr ?? '') };
+};
+
+/** A fence label `# path:N-M` / `// path:N-M` with no parenthetical, so citations.mjs checks it in full. */
+const FENCE_LABEL = /^(\s*(?:#|\/\/)\s*)([\w./-]+):(\d+)-(\d+)\s*$/;
+
+/**
+ * A scratch repo that sees the real sources: the repo's `package.json` copied (citations.mjs walks up to it) and every other top-level entry but `docs`
+ * symlinked, with `guide` copied in at its own repo-relative path. Returns the copy's directory.
+ */
+function mirrorGuide(root: string, guide: string, tmp: string): string {
+  fs.copyFileSync(path.join(root, 'package.json'), path.join(tmp, 'package.json'));
+  for (const e of fs.readdirSync(root)) {
+    if (e === 'docs' || e === 'package.json' || e.startsWith('.')) continue;
+    fs.symlinkSync(path.join(root, e), path.join(tmp, e));
+  }
+  const copy = path.join(tmp, path.relative(root, guide));
+  fs.cpSync(guide, copy, { recursive: true });
+  return copy;
+}
+
+/** The first checked fence label in a doc `citations.mjs` reads (its source names the doc), as the doc's path and the label's line index. */
+function firstLabel(guide: string): { doc: string; at: number } {
+  const tool = fs.readFileSync(path.join(guide, 'tools', 'citations.mjs'), 'utf8');
+  const docs = [path.join(guide, 'README.md'), ...fs.readdirSync(path.join(guide, 'guide')).map((d) => path.join(guide, 'guide', d))]
+    .filter((d) => d.endsWith('.md') && tool.includes(`'${path.relative(guide, d)}'`));
+  for (const doc of docs) {
+    const lines = fs.readFileSync(doc, 'utf8').split('\n');
+    const at = lines.findIndex((l, i) => i > 0 && /^```/.test(lines[i - 1]) && FENCE_LABEL.test(l));
+    if (at > 0) return { doc, at };
+  }
+  throw new Error(`no checked fence label in ${guide}`);
+}
+
+/** Rewrites line `at` of `file` through `fn`. */
+function editLine(file: string, at: number, fn: (line: string) => string): void {
+  const lines = fs.readFileSync(file, 'utf8').split('\n');
+  lines[at] = fn(lines[at]);
+  fs.writeFileSync(file, lines.join('\n'));
+}
+
+/** Each mutation of one guide's citations.mjs, run on a fresh mirror; throws on the first that exits wrong. */
+function proveCitations(root: string, guide: string): void {
+  const cases: { name: string; mutate: (doc: string, at: number) => void; says?: RegExp; fix?: boolean }[] = [
+    { name: 'unmutated', mutate: () => {} },
+    { name: 'moved label', says: /\b1 (?:stale|moved)\b/, mutate: (doc, at) => editLine(doc, at, (l) => l.replace(FENCE_LABEL, (_m, pre, rel, a, b) => `${pre}${rel}:${+a + 40}-${+b + 40}`)), fix: true },
+    { name: 'gone citation', says: /\b1 gone\b/, mutate: (doc, at) => editLine(doc, at, (l) => l.replace(FENCE_LABEL, (_m, pre, _rel, a, b) => `${pre}server/no-such-file.ts:${a}-${b}`)) },
+    {
+      name: 'wrong excerpt', says: /\b1 gone\b/, mutate: (doc, at) => {
+        const lines = fs.readFileSync(doc, 'utf8').split('\n');
+        for (let i = at + 1; i < lines.length && !/^```/.test(lines[i]); i++) lines[i] = `// drifted excerpt line ${i}`;
+        fs.writeFileSync(doc, lines.join('\n'));
+      },
+    },
+  ];
+  for (const c of cases) {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'guide-tools-'));
+    try {
+      const copy = mirrorGuide(root, guide, tmp);
+      const { doc, at } = firstLabel(copy);
+      c.mutate(doc, at);
+      const tool = path.join(copy, 'tools', 'citations.mjs');
+      const r = node([tool], tmp);
+      const want = c.name === 'unmutated' ? 0 : 1;
+      if (r.status !== want) throw new Error(`${c.name}: exit ${r.status}, want ${want}\n${problemLines(r.out)}`);
+      if (c.says && !c.says.test(r.out)) throw new Error(`${c.name}: failed, but not with ${c.says}\n${problemLines(r.out)}`);
+      if (c.fix) {
+        const fixed = node([tool, '--fix'], tmp);
+        if (fixed.status !== 0) throw new Error(`${c.name}: --fix exit ${fixed.status}\n${problemLines(fixed.out)}`);
+        const after = node([tool], tmp);
+        if (after.status !== 0) throw new Error(`${c.name}: still failing after --fix\n${problemLines(after.out)}`);
+      }
+    } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  }
+}
+
+/** The first `<pre>` labelled with a full range and no "(compacted here)", as its label's offsets in `html`. */
+function firstPreLabel(html: string): { at: number; label: string; ref: string; from: number; to: number } {
+  const re = /<pre>\n?(\s*\/\/\s*)([\w./-]+):(\d+)-(\d+)\n/g;
+  const m = re.exec(html);
+  if (!m) throw new Error('no full-range <pre> label in the deck');
+  const label = m[0].slice(m[0].indexOf(m[1]));
+  return { at: m.index + m[0].indexOf(m[1]), label, ref: m[2], from: +m[3], to: +m[4] };
+}
+
+/** Each mutation of one deck, verified against the real repo from a scratch copy; throws on the first that exits wrong. */
+function proveDeck(root: string, verify: string, deck: string): void {
+  const html = fs.readFileSync(deck, 'utf8');
+  const { at, label, ref, from, to } = firstPreLabel(html);
+  const prefix = label.match(/^\s*\/\/\s*/)![0];
+  const swap = (next: string): string => html.slice(0, at) + next + html.slice(at + label.length);
+  const span = to - from + 1;
+  const cases: { name: string; text: string; says?: RegExp }[] = [
+    { name: 'unmutated', text: html },
+    // The excerpt's first line, edited: a quote that no longer matches its source.
+    { name: 'wrong excerpt', says: /FAIL .*not found verbatim/, text: html.slice(0, at + label.length) + html.slice(at + label.length).replace(/\n/, ' /* drifted */\n') },
+    { name: 'gone citation', says: /FAIL .*cannot read server\/no-such-file\.ts/, text: swap(`${prefix}server/no-such-file.ts:${from}-${to}\n`) },
+    { name: 'moved label', says: /FAIL .*(?:not found verbatim|out of bounds)/, text: swap(`${prefix}${ref}:${from + span}-${to + span}\n`) },
+  ];
+  for (const c of cases) {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'guide-tools-deck-'));
+    try {
+      const copy = path.join(tmp, path.basename(deck));
+      fs.writeFileSync(copy, c.text);
+      const r = node([verify, copy, root], root);
+      const ok = c.name === 'unmutated' ? r.status === 0 : r.status !== 0 && r.status !== null;
+      if (!ok) throw new Error(`${c.name}: exit ${r.status}\n${problemLines(r.out)}`);
+      if (c.says && !c.says.test(r.out)) throw new Error(`${c.name}: failed, but not with ${c.says}\n${problemLines(r.out)}`);
+    } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  }
+}
+
 export function run(): number {
   console.log('\n=== guide-tools (study guide and tutor deck checkers) ===\n');
   let p = 0, f = 0;
@@ -93,6 +212,18 @@ export function run(): number {
       }
     }));
   }
+
+  for (const g of guides.filter((d) => fs.existsSync(path.join(d, 'tools', 'citations.mjs')))) {
+    tally(test(`citations.mjs fails on a moved label, a gone citation and a wrong excerpt, and --fix repairs the move: ${path.relative(root, g)}`, () => {
+      proveCitations(root, g);
+    }));
+  }
+
+  const verify = path.join(root, 'docs', 'guides', 'tutor', 'tools', 'verify-deck.mjs');
+  tally(test('verify-deck.mjs fails on a wrong excerpt, a gone citation and a moved label', () => {
+    if (decks.length === 0) throw new Error('no deck to mutate');
+    proveDeck(root, verify, decks[0]);
+  }));
 
   console.log(`\n  ${p}/${p + f} passed`);
   return f;

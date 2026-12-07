@@ -174,10 +174,13 @@ for (const { width, open } of [{ width: 1280, open: '.newbtn' }, { width: 375, o
     await expect(name).toBeEnabled();
     const remote = form.locator('.set-seg[aria-label="Remote control"] button');
     const close = form.locator('.set-seg[aria-label="Close when done"] button');
-    await expect(remote.first()).toBeDisabled();
+    // Both buttons of each pair: the lock disables the whole toggle, and `first()` alone would pass with the On button left clickable.
+    await expect(remote).toHaveCount(2);
+    for (const b of await remote.all()) await expect(b).toBeDisabled();
     await expect(form.locator('.set-seg[aria-label="Remote control"] button.on')).toHaveText('Off');
     await expect(form.locator('.set-seg[aria-label="Close when done"] button.on')).toHaveText('On');
-    await expect(close.first()).toBeDisabled();
+    await expect(close).toHaveCount(2);
+    for (const b of await close.all()) await expect(b).toBeDisabled();
     await expect(form.locator('.sp-note', { hasText: DESKTOP_HANDOVER_NOTE })).toBeVisible();
     await expect(form.getByText('SPAWN_MAX_PERMISSION')).toHaveCount(1);
 
