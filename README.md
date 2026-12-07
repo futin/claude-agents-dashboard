@@ -172,8 +172,9 @@ Answers, plan verdicts, messages and dictation are session write paths. All of t
 ### Notifications
 
 - **[Push notifications](docs/subsystems/push-notify.md)** — the server publishes to an [ntfy](https://ntfy.sh) topic when a session needs you (question,
-  plan, permission dialog, finished turn), when a routine fails, when a backlog-tick job stops grooming at its review cap, and when the 5-hour usage limit is
-  reached and resets; tapping a session push opens that session's chat. Off by default, and the only channel that reaches you with the browser closed.
+  plan, permission dialog, finished turn, a turn that an API error ended), when a routine fails, when a backlog-tick job stops grooming at its review cap,
+  and when the 5-hour usage limit is reached and resets; tapping a session push opens that session's chat. Off by default, and the only channel that
+  reaches you with the browser closed.
   - **Desk topic:** set a second `NTFY_TOPIC_DESK` and the pushes that fire while you're actually at the keyboard go to that topic instead, so this machine
     rings and the phone stays quiet; that one carries no deep link — tapping it only dismisses.
   - **Browser banners:** in a browser that has the `Notification` API, Settings' **Notify this browser** adds an OS banner and one beep for the sessions
@@ -183,10 +184,10 @@ Answers, plan verdicts, messages and dictation are session write paths. All of t
 ### The app itself
 
 - **[Settings tab](docs/subsystems/settings.md)** — five themes (Daylight, Midnight Radar, Graphite, Amber CRT, Nightshift), density and text scale, which section
-  the app lands on, refresh rate, the scan knobs, the default model and effort for the launch panel and whether it starts on Dashboard or Desktop, the
-  browser-notification switch, the push-notification policy, usage-history recording, tailnet write trust, and the remote-answer idle threshold and answer
-  window — all editable in the app, no `.env` edit or rebuild. Two pages, one per store: Local (this browser) and Shared (the server's settings file). It
-  also names any `.env` key edited since the server started, because those are read once, at startup.
+  the app lands on, refresh rate, the scan knobs, the default model and effort for the launch panel and whether it starts on Dashboard or Desktop, where
+  the composer's suggested reply comes from, the browser-notification switch, the push-notification policy, usage-history recording, tailnet write trust,
+  and the remote-answer idle threshold and answer window — all editable in the app, no `.env` edit or rebuild. Two pages, one per store: Local (this
+  browser) and Shared (the server's settings file). It also names any `.env` key edited since the server started, because those are read once, at startup.
 - **[What's new](docs/subsystems/releases.md)** — the version chip at the foot of the side rail opens every release of the dashboard, newest first, read from
   the checkout's own release tags. Releases are cut once a night: one version per day, its notes grouped by area with a link to each PR.
 - **[Phone access & origin badge](docs/subsystems/remote-access.md)** — reach the dashboard over LAN, Tailscale, or a tunnel; a pill on the Board card shows
@@ -255,7 +256,7 @@ committed and pushed and `pnpm plugin:sync` has run. The script compares `plugin
 
 ## How it works
 
-1. The browser polls `GET /api/sessions` every 3 seconds.
+1. The browser polls `GET /api/sessions` every 3 seconds while its tab is visible (and while hidden too, when Settings' **Notify this browser** is on).
 2. The server lists the transcripts under `~/.claude/projects`, ranks them by recency, and tail-reads the last 256 KB of each — enough to derive tokens,
    model, context window, current activity and status. A `ps` + `lsof` pass marks sessions whose `claude` process has exited as idle.
 3. Detail views (subagents, chat pages, config, analytics) fetch lazily when you open them.
@@ -302,6 +303,7 @@ pnpm test        # node-assert tests over the domain logic, then the kaizen skil
 pnpm typecheck   # tsc --noEmit
 pnpm test:skills # git-sync's own suite, the slow one — only needed when you change plugin/skills/git-sync/
 pnpm test:visual # screenshot/overflow/contrast suite, macOS only; --update-snapshots re-baselines (docs/subsystems/visual-tests.md)
+pnpm test:coverage # every suite under one c8 run, gated on the coverage floors; CI runs it on main, not on PRs
 ```
 
 Layout: `server/` (Node + TypeScript), `client/` (Vite + React), `shared/` (the typed API contract both sides use), `test/`, and `plugin/` (the installable
