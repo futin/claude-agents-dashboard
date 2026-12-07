@@ -3,7 +3,7 @@
  *
  * `.c8rc.json`'s floors gate the whole merged report, which nothing is excluded from. That total mixes two very different areas: the view layer
  * (`client/src/components/`, `App.tsx`, `main.tsx`), which no unit suite mounted until the component suites began, and everything else, which the
- * node-assert and hook suites already cover. On 2026-12-04 the merged report read 78.2% statements overall: 95.5% for everything else, 2.8% for the views.
+ * node-assert and hook suites already cover. On 2026-12-04 the merged report read 78.47% statements overall: 95.47% for everything else, 3.95% for the views.
  * One floor over both either lets the covered code slide under cover of the views or never moves. So each area carries its own floors here: `non-view` at
  * 90 on all four metrics, and `views` as a ratchet raised as component suites land, until it too reaches 90 and the split can go (#744).
  */

@@ -230,5 +230,5 @@ control (the type is a column now, not a collapsible header) and the
     - client/src/hooks/useConfigsScope.tsx
     - client/src/lib/configsEntries.ts
   kind: subsystem
-  verified: 7d5299dfb834d5fb72479d2f4e012dd9728f9567
+  verified: e003ef84946e1e1c3e7332db5db094b7a05b4b12
 -->
