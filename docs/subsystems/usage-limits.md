@@ -306,7 +306,9 @@ optimistic forecast, worst in the first hours after you resume work. With record
 there is no measurement, the raw slope stands, and `dutyCycle` is 1, so the numbers are
 exactly today's. The same holds with recording on but the span not measured yet (switched on under a running server, the ring empty for up to the
 6 h lookback, so the source answers `null`): the walk is shaped only when the active-rate correction actually ran, otherwise it is the flat one,
-`dutyCycle` 1 and `forecastConfidence` `none`, even with a trusted profile on disk. A rise the recorder saw no active time for is a recording gap, so rate
+`dutyCycle` 1 and `forecastConfidence` `none`, even with a trusted profile on disk. A recording gap inside the lookback (an `ambiguous` interval, or a
+`reset` one longer than `MAX_ATTRIBUTABLE_MS`) also makes the source answer `null`: the ring stays contiguous across the gap, but nothing measured the
+active time inside it, so the raw slope stands until the gap leaves the lookback (#763). A rise the recorder saw no active time for is a recording gap, so rate
 and projection both go `null` rather than inventing a number.
 
 **The active basis and the learned weights are one unit — both are gated on
@@ -360,7 +362,8 @@ current projection — **never raw samples and never file paths**, the same post
 has its own endpoint, `GET /api/usage/history`, so this body never grows samples. It re-runs the *same* `walkForward` that produced
 the projection, with the profile the projection chose: when the weekly limit's `forecastConfidence` is `'none'` — the rate is a raw wall slope
 not yet corrected to an active rate — it walks flat, as the header did, and marks no step measured; otherwise it walks the learned profile. So the
-inspector cannot drift from what it discloses.
+inspector cannot drift from what it discloses. A flat walk then reports `confidence: 'none'`, the value the header strip reads for the same window,
+while the cells still show the learned grid — `confidence` always describes the forecast the body walks, as it does with recording off.
 Since the re-skin pass it also carries the window's **own** two facts — `utilizationPct` and
 `resetsAt` — and the walk's `dutyCycle`. All three were already in scope at the call site
 or already returned by `walkForward`, and all three are stated by the page before any

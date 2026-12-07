@@ -55,7 +55,9 @@ export function blankUsageProfile(offsetMinutes: number, error?: true): UsagePro
  * With recording off the learned cells are still returned (they are real
  * evidence, and this endpoint exists to disclose it) but `confidence` is `none`
  * and the walk is empty: nothing is feeding the forecast, so claiming otherwise
- * would be the dishonest option. The view leads with `recording: false`.
+ * would be the dishonest option. The view leads with `recording: false`. A walk the projection left uncorrected
+ * (`forecastConfidence: 'none'`) is the same situation reached another way: it walks flat, so it likewise reports `confidence: 'none'` while
+ * still returning the learned cells.
  */
 export function shapeUsageProfile(opts: {
   recording: boolean;
@@ -129,7 +131,8 @@ export function shapeUsageProfile(opts: {
     cells,
     offsetMinutes,
     globalMean: profile.globalMean,
-    confidence: confidenceOf(profile),
+    // The confidence of the forecast this body walks: a flat walk used none of the grid, so it reports 'none', the value the header strip reads.
+    confidence: flat ? 'none' : confidenceOf(profile),
     recording,
     walk: walked.steps.map((x) => ({
       t: new Date(x.tMs).toISOString(),
