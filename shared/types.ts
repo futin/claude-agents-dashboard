@@ -284,6 +284,10 @@ export interface UsageProfileResponse {
   offsetMinutes?: number;
   /** Fallback weight for untrusted buckets. */
   globalMean: number;
+  /**
+   * The confidence of the forecast this body walks: `'none'` when recording is off or the weekly walk is flat (`forecastConfidence: 'none'`),
+   * otherwise the learned profile's `confidenceOf`. {@link cells} always carry the grid itself.
+   */
   confidence: ForecastConfidence;
   /** False when the recording setting is off — the view says so rather than showing an empty grid. */
   recording: boolean;

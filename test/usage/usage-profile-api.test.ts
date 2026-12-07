@@ -292,7 +292,9 @@ export function run(): number {
     })) p++; else f++;
   }
 
-  if (test("cells and confidence still describe the learned grid under 'none'", () => {
+  // `confidence` describes the forecast this body walks (#765): a flat walk used none of the grid, so it reports 'none' — the header strip's value
+  // for the same window — while the cells and globalMean still disclose the learned grid.
+  if (test('a flat walk reports confidence none but still discloses the learned grid', () => {
     const r = shapeUsageProfile({
       recording: true,
       state: trustedState(),
@@ -300,9 +302,39 @@ export function run(): number {
       nowMs: SUN_00,
       offsetMinutes: 0
     });
-    assert.strictEqual(r.confidence, 'thin', '12 trusted buckets is under TRUSTED_OK');
+    assert.strictEqual(r.confidence, 'none');
     assert.strictEqual(r.cells[0].weight, 0.5);
     assert.strictEqual(r.globalMean, 0.5);
+  })) p++; else f++;
+
+  // The mirror: a shaped walk reports the grid's own confidenceOf, never the header's forecastConfidence copied through.
+  for (const conf of ['thin', 'ok', undefined] as const) {
+    if (test(`a shaped walk (forecastConfidence ${conf ?? 'absent'}) reports the grid's confidence`, () => {
+      const r = shapeUsageProfile({
+        recording: true,
+        state: trustedState(),
+        weekly: {
+          utilization: 10, resetsAt: new Date(SUN_00 + 12 * H).toISOString(), ratePerHour: 1,
+          ...(conf === undefined ? {} : { forecastConfidence: conf })
+        },
+        nowMs: SUN_00,
+        offsetMinutes: 0
+      });
+      assert.ok(r.walk.length > 0 && r.walk.every((s) => s.learned === true), 'the walk is shaped');
+      assert.strictEqual(r.confidence, 'thin', '12 trusted buckets is under TRUSTED_OK');
+    })) p++; else f++;
+  }
+
+  if (test('no walk (no-rate) with recording on keeps reporting the grid\'s confidence', () => {
+    const r = shapeUsageProfile({
+      recording: true,
+      state: trustedState(),
+      weekly: { utilization: 10, resetsAt: new Date(SUN_00 + 12 * H).toISOString(), ratePerHour: null, forecastConfidence: 'none' },
+      nowMs: SUN_00,
+      offsetMinutes: 0
+    });
+    assert.strictEqual(r.walkAbsent, 'no-rate');
+    assert.strictEqual(r.confidence, 'thin');
   })) p++; else f++;
 
   // ── walkAbsent: four branches that all produce the same empty array ──
