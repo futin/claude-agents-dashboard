@@ -41,12 +41,15 @@ import type {
 /** Gitignored, at the repo root (or under `DASHBOARD_STATE_DIR`) — never inside `~/.claude` (read-only under Docker). */
 export const SETTINGS_FILE = '.dashboard-settings.json';
 
-/** Matches the hooks' own fallback, so an unreachable server behaves identically. */
+/**
+ * Matches the hooks' own fallback (`hook_idle_secs`, `scripts/hook-common.sh`), so an unreachable server behaves identically;
+ * `test/hooks/hook-at-desk.test.ts` pins it.
+ */
 export const DEFAULT_IDLE_SECS = 60;
 /** An hour of idle is already absurd; past that it's a typo, not an intent. */
 export const MAX_IDLE_SECS = 3600;
 
-/** Matches the hooks' `CLAUDE_DASHBOARD_ANSWER_TIMEOUT` fallback, and `pending.ts`. */
+/** Matches the hooks' `CLAUDE_DASHBOARD_ANSWER_TIMEOUT` fallback (`hook_answer_secs`, pinned by `test/hooks/hook-at-desk.test.ts`), and `pending.ts`. */
 export const DEFAULT_ANSWER_SECS = 600;
 /** Mirrors `MIN_TIMEOUT_MS` / `MAX_TIMEOUT_MS` in `pending.ts` — the same window. */
 export const MIN_ANSWER_SECS = 5;

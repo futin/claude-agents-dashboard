@@ -20,7 +20,7 @@
 #   { "type": "command", "command": "bash \"$HOME/.claude/hooks/ask-remote.sh\"",
 #     "timeout": 630 }
 # The timeout MUST exceed the wait window, or the CLI kills the hook first. The
-# window is Settings → "Answer window" (600s default; it warns above 600 for this);
+# window is Settings → "Answer window" (600s default; it warns above 615 for this);
 # raising it past ~615s means raising this number too.
 #
 # Requires: curl, jq. See docs/subsystems/remote-answer.md in the dashboard repo.
@@ -60,29 +60,20 @@ HEALTH=$(curl -sf -m 1 "$DASH/api/health" 2>/dev/null) || exit 0
 # env var wins; otherwise the dashboard's Settings page owns it, carried on the
 # probe above so no extra round trip is needed. Anything non-numeric (old server,
 # odd payload) falls back to 60 rather than being trusted blind.
-IDLE_MIN_S="${CLAUDE_DASHBOARD_IDLE_SECS:-$(printf '%s' "$HEALTH" | jq -r '.idleSecs // 60')}"
-case "$IDLE_MIN_S" in ''|*[!0-9]*) IDLE_MIN_S=60 ;; esac
+IDLE_MIN_S=$(hook_idle_secs "$HEALTH")
 
 # How long the question then stays answerable in the dashboard before we give up
 # and let the terminal dialog appear. Resolved exactly like the idle threshold —
 # env var, then the dashboard's Settings page (same probe), then 600. Keep the
 # hook's own `timeout` in ~/.claude/settings.json above this + 15, or the CLI
 # kills the hook mid-wait (which just degrades to the terminal dialog).
-TIMEOUT_S="${CLAUDE_DASHBOARD_ANSWER_TIMEOUT:-$(printf '%s' "$HEALTH" | jq -r '.answerSecs // 600')}"
-case "$TIMEOUT_S" in ''|*[!0-9]*) TIMEOUT_S=600 ;; esac
+TIMEOUT_S=$(hook_answer_secs "$HEALTH")
 
 # 2. Are you at the keyboard? If so the terminal dialog wins — remote answering
-#    only kicks in once you've stepped away. macOS reports idle nanoseconds via
-#    IOHIDSystem (~40ms to read). If it can't be read (non-macOS, ioreg missing)
-#    we assume you ARE at the desk: never hide the dialog on a guess.
-if [ "$IDLE_MIN_S" != "0" ]; then
-  IDLE_S=$(ioreg -c IOHIDSystem 2>/dev/null \
-    | awk '/HIDIdleTime/ {print int($NF / 1000000000); exit}')
-  case "$IDLE_S" in
-    ''|*[!0-9]*) exit 0 ;;                          # unreadable → treat as at-desk
-    *) [ "$IDLE_S" -lt "$IDLE_MIN_S" ] && exit 0 ;; # at the desk → terminal dialog
-  esac
-fi
+#    only kicks in once you've stepped away. If the idle time can't be read
+#    (non-macOS, the reader missing) at_desk assumes you ARE at the desk: never
+#    hide the dialog on a guess.
+[ "$IDLE_MIN_S" != "0" ] && at_desk "$IDLE_MIN_S" && exit 0
 
 [ -n "$SESSION_ID" ] || exit 0
 

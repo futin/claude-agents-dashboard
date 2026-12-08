@@ -28,7 +28,7 @@ flowchart LR
 **Why the server owns the deadline rather than curl:**
 
 ```bash
-# scripts/ask-remote-hook.sh:103-105
+# scripts/ask-remote-hook.sh:94-96
 # 3. Register and wait. The server resolves this itself at the deadline, so
 #    curl's own cap is only a backstop for a hung server. A non-2xx, a reset
 #    (server restarted), or a timeout all mean: use the terminal dialog.
@@ -58,7 +58,7 @@ Every blocking script's header carries the same warning:
 ```bash
 # scripts/ask-remote-hook.sh:22-24
 # The timeout MUST exceed the wait window, or the CLI kills the hook first. The
-# window is Settings → "Answer window" (600s default; it warns above 600 for this);
+# window is Settings → "Answer window" (600s default; it warns above 615 for this);
 # raising it past ~615s means raising this number too.
 ```
 
@@ -79,30 +79,34 @@ every value the store keeps, up to 1800s:
                     />
 ```
 
-Above 600, it warns and names the exact number you would need:
+Above 615 (the installed 630 less the hooks' 15s margin), it warns and names the exact number you would need. Both numbers come from
+`client/src/lib/answerWindow.ts`, whose `HOOK_TIMEOUT_SECS` a test pins to the installer's 630:
 
 ```tsx
-// client/src/components/settings/SettingsView.tsx:359-368  (compacted here)
-{server.state.answerSecs > 600 && (
-  <div className="set-warn">
-    Above 600s the CLI kills the hook before the window closes, unless you also raise
-    <code>timeout</code> on the hook entry in <code>~/.claude/settings.json</code> to at least
-    <code>{server.state.answerSecs + 15}</code>. Until then it falls back to the terminal dialog early.
-  </div>
-)}
+// client/src/components/settings/SettingsView.tsx:381-390
+                  {needsHookTimeoutRaise(server.state.answerSecs) && (
+                    <div className="set-warn">
+                      <span>⚠</span>
+                      <span>
+                        Above {MAX_COVERED_ANSWER_SECS}s the CLI kills the hook before the window closes, unless you also raise{' '}
+                        <code>timeout</code> on the hook entry in <code>~/.claude/settings.json</code> to at least{' '}
+                        <code>{requiredHookTimeout(server.state.answerSecs)}</code>. Until then it falls back to the terminal dialog early.
+                      </span>
+                    </div>
+                  )}
 ```
 
 Meanwhile the server clamps to a *wider* bound:
 
 ```ts
-// server/lib/settings.ts:50-53
+// server/lib/settings.ts:53-56
 export const DEFAULT_ANSWER_SECS = 600;
 /** Mirrors `MIN_TIMEOUT_MS` / `MAX_TIMEOUT_MS` in `pending.ts` — the same window. */
 export const MIN_ANSWER_SECS = 5;
 export const MAX_ANSWER_SECS = 1800;
 ```
 
-**Why the UI warns at 600 but accepts up to 1800.** The *store* should not refuse a value that works perfectly well for someone who also raised their
+**Why the UI warns above 615 but accepts up to 1800.** The *store* should not refuse a value that works perfectly well for someone who also raised their
 hook timeout, so the hard bound lives on the server. The UI used to stop at 600, which left a value the server keeps unreachable from the field; since
 #487 it accepts the server's whole range and the advice lives in the warning instead, which names the hook `timeout` that makes the value safe.
 
@@ -117,15 +121,22 @@ hook timeout, so the hard bound lives on the server. The UI used to stop at 600,
 The cost of the gap is bounded and visible: your window ends early and you get the terminal
 dialog. That is the same outcome as every other failure in this subsystem.
 
-## 3. Precedence: three sources, resolved in one line of shell
+## 3. Precedence: three sources, resolved in one shared function
 
 ```bash
-# scripts/ask-remote-hook.sh:63
-IDLE_MIN_S="${CLAUDE_DASHBOARD_IDLE_SECS:-$(printf '%s' "$HEALTH" | jq -r '.idleSecs // 60')}"
+# scripts/hook-common.sh:52-59
+hook_idle_secs() { _hook_secs "$CLAUDE_DASHBOARD_IDLE_SECS" "$1" idleSecs 60; }
+hook_answer_secs() { _hook_secs "$CLAUDE_DASHBOARD_ANSWER_TIMEOUT" "$1" answerSecs 600; }
+_hook_secs() {
+  local LC_ALL=C v="$1"
+  [ -n "$v" ] || v="$(printf '%s' "$2" | jq -r --arg k "$3" '.[$k] // empty' 2>/dev/null)"
+  case "$v" in ''|*[!0-9]*) v="$4" ;; esac
+  printf '%s\n' "$v"
+}
 ```
 
-Read right-to-left: **exported env var → the dashboard's Settings (carried on the health
-probe) → hardcoded default.** The same one-liner shape resolves `answerSecs`.
+In order: **exported env var → the dashboard's Settings (carried on the health probe) → hardcoded default.** Each hook calls it as
+`IDLE_MIN_S=$(hook_idle_secs "$HEALTH")`, and the same function resolves `answerSecs`.
 
 **Why Settings rides on the health probe** rather than having its own endpoint:
 
@@ -150,7 +161,7 @@ Docker, CI, a second dashboard on another port. But a silently-losing UI control
 experience, so the server *detects* the override and the UI says so:
 
 ```ts
-// server/lib/settings.ts:255
+// server/lib/settings.ts:258
 export function detectEnvOverride(name: string, homeDir?: string): EnvOverride | null {
 ```
 
