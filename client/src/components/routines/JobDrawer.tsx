@@ -7,6 +7,7 @@ import type {
 import { useAnswerToken } from '../../hooks/useAnswerToken';
 import { useBackClose } from '../../hooks/useBackClose';
 import type { RoutineWriteControl } from '../../hooks/useRoutineWrite';
+import { boundedFetch } from '../../lib/pollSeq';
 import { postWrite } from '../../lib/postWrite';
 import { drawerGate } from '../../lib/routineDrawer';
 import { FIELDS, UNREADABLE } from '../../lib/routineForm';
@@ -70,7 +71,7 @@ export default function JobDrawer({ mode, row, confirmDelete, existing, ctl, sen
   const load = () => {
     if (!row) return;
     setLoadFailed(false);
-    fetch(`/api/routines/${encodeURIComponent(row.name)}`)
+    boundedFetch(`/api/routines/${encodeURIComponent(row.name)}`)
       .then(res => { if (!res.ok) throw new Error(`HTTP ${res.status}`); return res.json() as Promise<RoutineFile>; })
       .then(file => { setText(file.text); setLoaded({ text: file.text, mtimeMs: file.mtimeMs }); setServerErrors(null); setFailure(null); })
       .catch(() => setLoadFailed(true));

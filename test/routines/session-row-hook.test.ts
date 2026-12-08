@@ -94,6 +94,33 @@ export async function run(): Promise<number> {
     await h.unmount();
   }));
 
+  tally(await test('useSessionRow: a hidden tab drops the row poll; going visible polls the row at once and re-arms the timer', async () => {
+    let visibility: 'visible' | 'hidden' = 'visible';
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibility });
+    const flip = (v: 'visible' | 'hidden') => act(async () => {
+      visibility = v;
+      document.dispatchEvent(new dom.window.Event('visibilitychange') as unknown as Event);
+    });
+    try {
+      dom.onFetch(() => sess('s'));
+      const h = await renderHook(() => useSessionRow(), undefined);
+      await act(async () => { await h.result.current.open('s'); });
+      assert.strictEqual(dom.intervals(), 1);
+      await flip('hidden');
+      assert.strictEqual(dom.intervals(), 0, 'hidden drops the timer');
+      const before = dom.calls.length;
+      await dom.tick();
+      assert.strictEqual(dom.calls.length, before, 'a hidden tab does not poll the row');
+      await flip('visible');
+      assert.deepStrictEqual(dom.calls.slice(before).map(c => c.url), ['/api/sessions/s/row'], 'going visible polls the row once at once');
+      assert.strictEqual(dom.intervals(), 1);
+      await h.unmount();
+      assert.strictEqual(dom.intervals(), 0);
+    } finally {
+      visibility = 'visible';
+    }
+  }));
+
   await dom.restore();
   console.log(`\n  ${p} passed, ${f} failed`);
   return f;

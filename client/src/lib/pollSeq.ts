@@ -47,7 +47,7 @@ export const POLL_TIMEOUT_MS = 30_000;
 /**
  * `fetch` for a one-shot GET (a page load, a click), bounded like a poll: a server that accepts the socket and goes quiet would otherwise leave the hook on
  * its loading state for good. The signal also fails a stalled body read, so the caller's `res.json()` is bounded too; a timeout rejects like any failed
- * fetch. Every GET a hook in `client/src/hooks/` sends goes through this or {@link pollFetch} (`test/guards/poll-hooks.test.ts`).
+ * fetch. Every GET a hook or component sends goes through this or {@link pollFetch} (`test/guards/poll-hooks.test.ts`).
  */
 export function boundedFetch(url: string, timeoutMs = POLL_TIMEOUT_MS): Promise<Response> {
   return fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
