@@ -98,17 +98,20 @@ an optimization and buys nothing: the payload is a few kilobytes already buffere
 Two `case` statements, identical syntax, opposite conclusions:
 
 ```bash
-# scripts/ask-remote-hook.sh:81-84
-  case "$IDLE_S" in
-    ''|*[!0-9]*) exit 0 ;;                          # unreadable → treat as at-desk
-    *) [ "$IDLE_S" -lt "$IDLE_MIN_S" ] && exit 0 ;; # at the desk → terminal dialog
+# scripts/hook-common.sh:72-75
+  case "$idle" in
+    ''|*[!0-9]*) return 0 ;;
+    *) [ "$idle" -lt "$1" ] ;;
   esac
 ```
 
 ```bash
-# scripts/ask-remote-hook.sh:64
-case "$IDLE_MIN_S" in ''|*[!0-9]*) IDLE_MIN_S=60 ;; esac
+# scripts/hook-common.sh:57
+  case "$v" in ''|*[!0-9]*) v="$4" ;; esac
 ```
+
+Both live in `scripts/hook-common.sh`, shared by the three hooks that hold: the first is the end of `at_desk`, where a return of 0 means
+"at the desk", and the second is the end of the resolver behind `hook_idle_secs` and `hook_answer_secs`, where `$4` is the fallback (60 or 600).
 
 A bad **measurement** means *"I don't know whether you're there"* → don't act. A bad
 **setting** means *"I don't know your preference"* → use the sane default. The comment on the
@@ -128,11 +131,12 @@ blast radius.
 **a) `ask-remote-hook.sh` — unknown idle → do NOT intercept.**
 
 ```bash
-# scripts/ask-remote-hook.sh:74-77
+# scripts/ask-remote-hook.sh:72-76
 # 2. Are you at the keyboard? If so the terminal dialog wins — remote answering
-#    only kicks in once you've stepped away. macOS reports idle nanoseconds via
-#    IOHIDSystem (~40ms to read). If it can't be read (non-macOS, ioreg missing)
-#    we assume you ARE at the desk: never hide the dialog on a guess.
+#    only kicks in once you've stepped away. If the idle time can't be read
+#    (non-macOS, the reader missing) at_desk assumes you ARE at the desk: never
+#    hide the dialog on a guess.
+[ "$IDLE_MIN_S" != "0" ] && at_desk "$IDLE_MIN_S" && exit 0
 ```
 
 Cost of guessing wrong: a dialog hidden from someone sitting right there. **The session looks

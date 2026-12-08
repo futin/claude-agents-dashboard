@@ -154,14 +154,15 @@ theme change re-tail the drawer too.
 set an environment variable in another process, so the values have to be *pulled*.
 
 All three hooks already `curl /api/health` as their reachability probe, immediately before
-the idle check. So both numbers ride along on that one response and the hooks resolve:
+the idle check. So both numbers ride along on that one response, and each hook resolves them through two resolvers in `scripts/hook-common.sh`:
 
 ```bash
-IDLE_MIN_S="${CLAUDE_DASHBOARD_IDLE_SECS:-$(printf '%s' "$HEALTH" | jq -r '.idleSecs // 60')}"
-case "$IDLE_MIN_S" in ''|*[!0-9]*) IDLE_MIN_S=60 ;; esac
-TIMEOUT_S="${CLAUDE_DASHBOARD_ANSWER_TIMEOUT:-$(printf '%s' "$HEALTH" | jq -r '.answerSecs // 600')}"
-case "$TIMEOUT_S" in ''|*[!0-9]*) TIMEOUT_S=600 ;; esac
+IDLE_MIN_S=$(hook_idle_secs "$HEALTH")      # CLAUDE_DASHBOARD_IDLE_SECS, then .idleSecs, then 60
+TIMEOUT_S=$(hook_answer_secs "$HEALTH")     # CLAUDE_DASHBOARD_ANSWER_TIMEOUT, then .answerSecs, then 600
 ```
+
+Anything not all digits becomes the fallback. The two fallbacks equal `DEFAULT_IDLE_SECS` and `DEFAULT_ANSWER_SECS` in `server/lib/settings.ts`, and
+`test/hooks/hook-at-desk.test.ts` pins them equal.
 
 Zero extra round trips, and three fallbacks deep each: an explicit env var wins, then the
 dashboard's value, then the hook's own default — so an old server, a stopped server or a garbled
@@ -188,7 +189,9 @@ Detection only — the app never edits `settings.json`.
 `settings.json` entry (installed as `630`). A window above ~615s means the hook dies mid-wait,
 so the question or plan silently falls back to the terminal dialog early — and a reply window's
 session just stops early instead, with nothing left to fall back to. The UI therefore warns
-above 600 and names the hook timeout to raise. The field itself offers the server's own
+above 615 (the installed 630 less the hooks' 15s margin) and names the hook timeout to raise. Both numbers come
+from `client/src/lib/answerWindow.ts`, whose `HOOK_TIMEOUT_SECS` `test/hooks/answer-window.test.ts` pins to the
+installer's `ENTRIES`. The field itself offers the server's own
 **5–1800s** (`MIN/MAX_ANSWER_SECS`, mirroring `MIN/MAX_TIMEOUT_MS` in `pending.ts`; the client's
 copies are `client/src/lib/settingsBounds.ts`, pinned by `test/guards/client-server-caps.test.ts`),
 so a window with a matching hook timeout is not marked invalid (#436).

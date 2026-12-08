@@ -4,14 +4,14 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { _setFoldSliceBytes } from '../../server/lib/jsonl-tail.js';
-import { parsePrTitle, readSessionPr, readSessionPrAsync, resetPrDetectCache, type DetectedPr } from '../../server/lib/pr-detect.js';
+import { parsePrTitle, readSessionPrAsync, resetPrDetectCache, type DetectedPr } from '../../server/lib/pr-detect.js';
 
 async function test(name: string, fn: () => void | Promise<void>): Promise<boolean> {
   try { await fn(); console.log('  ✓ ' + name); return true; }
   catch (e) { console.log('  ✗ ' + name); console.log('    ' + (e as Error).message); return false; }
 }
 
-/** The reader every case runs through: the sync `readSessionPr` (wrapped) and `readSessionPrAsync` must give the same answer on every fixture (#721). */
+/** The reader every case runs through: `readSessionPrAsync`, once at a 64-byte slice and once at the default (#721). */
 type Reader = (file: string) => Promise<DetectedPr | null>;
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-pr-detect-'));
@@ -212,8 +212,7 @@ async function cases(read: Reader): Promise<number> {
 }
 
 export async function run(): Promise<number> {
-  console.log('\n=== pr-detect (readSessionPr) ===\n');
-  let failed = await cases(async file => readSessionPr(file));
+  let failed = 0;
   // A 64-byte slice splits every `gh pr create` call from its result across slices, so the async reader is proved at slice boundaries too.
   for (const slice of [64, undefined]) {
     console.log(`\n=== pr-detect (readSessionPrAsync, slice ${slice ?? 'default'}) ===\n`);

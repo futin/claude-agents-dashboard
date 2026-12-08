@@ -168,20 +168,14 @@ fi
 
 # Same three-way resolution as ask-remote-hook.sh: explicit env var wins, then
 # the dashboard's Settings (carried on the probe), then the default.
-IDLE_MIN_S="${CLAUDE_DASHBOARD_IDLE_SECS:-$(printf '%s' "$HEALTH" | jq -r '.idleSecs // 60')}"
-case "$IDLE_MIN_S" in ''|*[!0-9]*) IDLE_MIN_S=60 ;; esac
+IDLE_MIN_S=$(hook_idle_secs "$HEALTH")
 
 # At the keyboard → no hold (you can just type in the terminal). Unreadable
 # idle counts as at-desk — never park a session on a guess. Headless sessions
 # skip this gate entirely: there is no terminal to type into, so the dashboard
 # window is the only channel whether you are at the desk or not.
-if [ "$HEADLESS" != "true" ] && [ "$IDLE_MIN_S" != "0" ]; then
-  IDLE_S=$(ioreg -c IOHIDSystem 2>/dev/null \
-    | awk '/HIDIdleTime/ {print int($NF / 1000000000); exit}')
-  case "$IDLE_S" in
-    ''|*[!0-9]*) notify_fallback ;;
-    *) [ "$IDLE_S" -lt "$IDLE_MIN_S" ] && notify_fallback ;;
-  esac
+if [ "$HEADLESS" != "true" ] && [ "$IDLE_MIN_S" != "0" ] && at_desk "$IDLE_MIN_S"; then
+  notify_fallback
 fi
 
 TIMEOUT_S="${CLAUDE_DASHBOARD_ANSWER_TIMEOUT:-$(printf '%s' "$HEALTH" | jq -r '.answerSecs // 600')}"

@@ -41,8 +41,7 @@ you don't have one; keep any existing entry — hooks under one matcher run in p
 > ⚠️ That `timeout` **must** exceed the wait window (Settings → **Answer window**, or
 > `CLAUDE_DASHBOARD_ANSWER_TIMEOUT`; default 600s), or the CLI kills the hook first and the
 > window silently shrinks. The hooks and the Settings warning both state the floor as
-> `window + 15`; `630` is that floor for the 600s default with room to spare, which is why
-> Settings warns above 600s.
+> `window + 15`; `630` covers windows up to 615s, which is why Settings warns above 615s.
 
 **4. Verify the chain** without waiting for a real question:
 

@@ -12,14 +12,14 @@
  * only what was appended.
  * Unlike `readSessionTasks`, an I/O error other than a missing file throws, because the one caller is the `/pr` endpoint and it answers 500.
  * That endpoint reads through `readSessionPrAsync`, which folds in slices (`foldLinesInSlices`) so a cold read of a large transcript never holds the event
- * loop for the whole file (#721); the sync `readSessionPr` stays as its test oracle.
+ * loop for the whole file (#721).
  *
  * Design: docs/superpowers/specs/2026-10-24-chat-pr-card-design.md §How a PR is found.
  */
 
 import fs from 'node:fs';
 
-import { foldLines, foldLinesInSlices } from './jsonl-tail.js';
+import { foldLinesInSlices } from './jsonl-tail.js';
 
 const MAX_ENTRIES = 64;
 const CREATE_CMD = 'gh pr create';
@@ -121,54 +121,13 @@ function foldLine(entry: Entry, line: Buffer): void {
   }
 }
 
-/** Fold `[entry.offset, size)` (`foldLines`); `entry.offset` advances past whole lines only, so an unterminated last line waits for the next call. */
-function foldFrom(fd: number, entry: Entry, size: number): void {
-  foldLines(fd, entry, size, line => foldLine(entry, line));
-}
-
-/** The newest PR the session created; null when none or the file is gone. Throws on any other I/O error, keeping what was folded. */
-export function readSessionPr(filePath: string): DetectedPr | null {
-  let entry = cache.get(filePath);
-
-  let size: number;
-  try {
-    size = fs.statSync(filePath).size;
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') { cache.delete(filePath); return null; }
-    throw e;
-  }
-
-  if (entry && size < entry.size) { cache.delete(filePath); entry = undefined; }
-  if (entry && size === entry.offset) return entry.newest;
-
-  let fd: number;
-  try {
-    fd = fs.openSync(filePath, 'r');
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') { cache.delete(filePath); return null; }
-    throw e;
-  }
-
-  if (!entry) {
-    entry = { offset: 0, size: 0, pending: new Map(), newest: null };
-    cache.set(filePath, entry);
-    if (cache.size > MAX_ENTRIES) cache.delete(cache.keys().next().value!);
-  }
-  try {
-    foldFrom(fd, entry, size);
-    entry.size = size;
-  } finally {
-    try { fs.closeSync(fd); } catch { /* nothing left to do */ }
-  }
-  return entry.newest;
-}
-
 /** Folds in flight, by file: a second async reader waits on the first, then folds only what was appended since, never the same bytes twice. */
 const inflight = new Map<string, Promise<unknown>>();
 
 /**
- * {@link readSessionPr} for the HTTP route: the same answer from the same cache, folded at most one slice per event-loop turn. Rejects where the sync read
- * throws. A file that shrank under the fold drops its entry and is folded again from the start; an entry evicted mid-fold is finished as an orphan.
+ * The newest PR the session created, for the HTTP route; null when none or the file is gone. Rejects on any other I/O error, keeping what was folded.
+ * Folds at most one slice per event-loop turn, from the cache's remembered offset. A file that shrank under the fold drops its entry and is folded again
+ * from the start; an entry evicted mid-fold is finished as an orphan.
  */
 export async function readSessionPrAsync(filePath: string): Promise<DetectedPr | null> {
   for (;;) {
