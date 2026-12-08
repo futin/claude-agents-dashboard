@@ -24,7 +24,7 @@ const ALLOWED = new Set([
   'server/lib/transcript-listing.ts', // the shared listing's fallback walk
   'server/lib/management.ts', // `transcriptsOf`, for a caller that passes no listing
   'server/lib/usage-ledger.ts', // the usage ledger's own tick: it needs the subagent transcripts, and a lagged listing would drop spend (#662)
-  'server/lib/notify.ts', // `resolveSessionLabel`: one lookup per push actually sent, never per request
+  'server/lib/notify.ts', // `resolveSessionLabelAsync`: one lookup per push actually sent, never per request
   'server/lib/handover.ts', // `stepHandOver`: one lookup per hand-over poll step, bounded by HANDOVER_MAX_MS
 ]);
 

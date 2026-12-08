@@ -213,8 +213,8 @@ three of them above 100 ms.
 - **Main transcript only.** Subagent transcripts are not folded and the legacy `TodoWrite` tool is ignored. A list whose tasks were all deleted is `[]`, which
   renders like `null`.
 
-Off the poll, a single-row read still folds synchronously: `sessionFromRef` from the row endpoint or from notify's `resolveSessionLabel` pays a cold fold
-inline, into the same cache the warm fills. Measured 2026-10-07 on this machine: the largest transcript, 23,023,739 B with no task records, took 37.6 ms on the first call and 0.1 ms on the second;
+Off the poll, a single-row read from the row endpoint still folds synchronously: `sessionFromRef` pays a cold fold inline, into the same cache the warm
+fills. Notify's `resolveSessionLabelAsync` warms that one transcript in slices first (#790), so its `sessionFromRef` finds the fold up to date. Measured 2026-10-07 on this machine: the largest transcript, 23,023,739 B with no task records, took 37.6 ms on the first call and 0.1 ms on the second;
 a 5,883,377 B transcript holding 4 tasks took 9.9 ms, then 0.0 ms. Design and the record shapes it was measured over:
 [the spec](../superpowers/specs/2026-10-07-task-progress-design.md).
 With the plan markers added the same 23.0 MB transcript's first call took 132–148 ms and the second under 0.1 ms (measured 2026-10-07; the Agent calls that
