@@ -1,5 +1,6 @@
-import { useRef, useState, type KeyboardEvent } from 'react';
+import { useRef, type KeyboardEvent } from 'react';
 
+import { usePersistedState } from '../../hooks/usePersistedState';
 import { gitBarMax } from '../../lib/gitBar';
 import { originData, stateCheck, trunk, workingTree, yourBranch, type GitCheck } from '../../lib/gitChecks';
 import { GIT_LEVEL_STATUS, STALE_RULE_TEXT, agentOn, gitPlural, isStaleBranch, rankGitRepos, type GitAssessed } from '../../lib/gitLevels';
@@ -11,12 +12,13 @@ import type { GitLayoutProps } from './gitLayoutProps';
 
 /**
  * Inspector (management-redesign spec §4.5): the Sessions split, a ranked list of repos beside one repo in depth. The picked repo is whichever the list last
- * chose, falling back to the top-ranked one when it leaves the list; on a narrow window the pane stacks under the list, so a pick scrolls it into view.
+ * chose, kept per device under `management.gitInspectorRepo`, falling back to the top-ranked one when it leaves the list; on a narrow window the pane stacks
+ * under the list, so a pick scrolls it into view.
  */
 export default function GitInspector(props: GitLayoutProps) {
   const { repos, sessions, nowMs, clock, narrow } = props;
   const ranked = rankGitRepos(repos, sessions, nowMs);
-  const [pick, setPick] = useState<string | null>(null);
+  const [pick, setPick] = usePersistedState<string | null>('management.gitInspectorRepo', null);
   const paneRef = useRef<HTMLDivElement>(null);
   const cur = ranked.find(x => x.repo.dirName === pick) ?? ranked[0];
 
