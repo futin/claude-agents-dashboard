@@ -7,6 +7,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { world } from './world.mjs'
+import { gitRaw, GitError, scanStaged } from '../tools/git-sync.mjs'
 
 // Resolved once, the same way world.mjs resolves the real git binary, so the wrapper below can
 // proxy through to it for every call it isn't deliberately failing.
@@ -348,4 +349,37 @@ test('T3.15 every GitHub token shape is refused: gho_, ghp_, ghr_, ghs_, ghu_ an
     Object.keys(tokens).sort().map((p) => ({ path: p, reason: 'secret-content:github' })),
   )
   for (const token of Object.values(tokens)) assert.ok(!result.stdout.includes(token))
+})
+
+// #766: `-z` output read through `gitOk`'s trim lost the FIRST record's leading whitespace, so a first staged path ` creds.env` was scanned as
+// `creds.env` — no diff lines, a 0-byte blob, and the secret went through. A leading space sorts ahead of every letter, so each path here is first.
+test('T3.16 a first staged path with a leading space is still scanned for content under its real name', (t) => {
+  const w = world(t)
+  const awsToken = 'AK' + 'IA' + '1234ABCD1234ABCD'
+  fs.writeFileSync(path.join(w.a, ' creds.env'), `key=${awsToken}\n`)
+  const result = w.cli(w.a, ['stage-scan'])
+  assert.equal(result.json.ok, false)
+  assert.equal(result.json.stop, 'secret-or-junk-staged')
+  assert.deepEqual(result.json.detail.hits, [{ path: ' creds.env', reason: 'secret-content:aws' }])
+  assert.ok(!result.stdout.includes(awsToken))
+  assert.equal(w.git(w.a, 'diff', '--cached', '--name-only'), '')
+
+  assert.equal(w.git(w.a, 'add', '-A'), '')
+  assert.deepEqual(scanStaged(w.ctx(w.a)), [{ path: ' creds.env', reason: 'secret-content:aws' }])
+})
+
+test('T3.17 a first staged path with two leading spaces is still sized on its real blob', (t) => {
+  const w = world(t)
+  fs.writeFileSync(path.join(w.a, '  big.bin'), Buffer.alloc(10 * 1024 * 1024 + 1))
+  const result = w.cli(w.a, ['stage-scan'])
+  assert.equal(result.json.ok, false)
+  assert.deepEqual(result.json.detail.hits, [{ path: '  big.bin', reason: 'too-large' }])
+})
+
+test('T3.18 gitRaw returns stdout byte for byte and still throws GitError on failure', (t) => {
+  const w = world(t)
+  fs.writeFileSync(path.join(w.a, ' a'), 'x\n')
+  w.git(w.a, 'add', '-A')
+  assert.equal(gitRaw(w.a, ['diff', '--cached', '--name-only', '-z'], { env: w.env }), ' a\0')
+  assert.throws(() => gitRaw(w.a, ['rev-parse', '--verify', 'no-such-ref'], { env: w.env }), GitError)
 })

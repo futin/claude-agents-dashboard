@@ -120,6 +120,13 @@ export function gitOk(root, args, opts = {}) {
   return result.stdout.trim()
 }
 
+// `gitOk` without the trim, for every `-z` read: a path may begin with whitespace, and trimming strips it from the first record (#766).
+export function gitRaw(root, args, opts = {}) {
+  const result = git(root, args, opts)
+  if (result.status !== 0) throw new GitError(args, result.stderr)
+  return result.stdout
+}
+
 // Thrown by any phase that needs to stop the whole run; `main` is the only catcher, turning it
 // into the `ok:false` envelope instead of a stack trace. `detail` is free-form context for the
 // eventual report — a cwd, a branch name, a git stderr tail — whatever explains the stop.
@@ -423,10 +430,10 @@ export const SCAN_RULES = [
 // strips `GIT_EXTERNAL_DIFF` itself for defense in depth, so this belt-and-braces here even if that
 // changes later. `--no-color` and explicit prefixes are cheap insurance against `color.ui=always`
 // and `diff.noprefix` leaking into anything this function's callers still read as text.
-function scanDiff(ctx, args) {
+function scanDiff(ctx, args, { raw = false } = {}) {
   const env = { ...ctx.env }
   delete env.GIT_EXTERNAL_DIFF
-  return gitOk(
+  return (raw ? gitRaw : gitOk)(
     ctx.root,
     ['diff', '--no-ext-diff', '--no-textconv', '--no-color', '--src-prefix=a/', '--dst-prefix=b/', ...args],
     { env },
@@ -436,7 +443,7 @@ function scanDiff(ctx, args) {
 // `-z`-terminated so a path holding a literal newline (git would otherwise quote it) can never be
 // mis-split; empty stdout (nothing staged) must become `[]`, not `['']`, after the split.
 function stagedNames(ctx) {
-  const raw = scanDiff(ctx, ['--cached', '--name-only', '-z'])
+  const raw = scanDiff(ctx, ['--cached', '--name-only', '-z'], { raw: true })
   return raw === '' ? [] : raw.split('\0').filter(Boolean)
 }
 
@@ -645,7 +652,7 @@ function sync(ctx) {
   if (rebaseResult.status !== 0) {
     // Unmerged paths are read before `--abort` unwinds the in-progress rebase — afterwards there's
     // nothing left to diff.
-    const raw = gitOk(ctx.root, ['diff', '--name-only', '--diff-filter=U', '-z'], { env: ctx.env })
+    const raw = gitRaw(ctx.root, ['diff', '--name-only', '--diff-filter=U', '-z'], { env: ctx.env })
     const files = raw === '' ? [] : raw.split('\0').filter(Boolean)
     // `--abort` checks the tree back out to the pre-rebase tip internally, so it's exactly as capable
     // of triggering a hostile `post-checkout` (or being steered by a hostile `rebase.*`/`commit.gpgSign`)
@@ -1098,7 +1105,7 @@ function dirtyCount(repo, wtPath) {
 // Paths one tree-ish pair differs in, through the `diff-tree` plumbing for the reason `netDiffContained` gives: porcelain `diff.*` config
 // (relative, noprefix, external drivers) can't reshape the list. `-z` because a path can hold anything but a NUL.
 function changedPaths(repo, from, to) {
-  const out = gitOk(repo.root, ['diff-tree', '-r', '--name-only', '-z', '--no-renames', '--no-ext-diff', '--ignore-submodules=none', from, to], {
+  const out = gitRaw(repo.root, ['diff-tree', '-r', '--name-only', '-z', '--no-renames', '--no-ext-diff', '--ignore-submodules=none', from, to], {
     env: repo.env,
   })
   return out.split('\0').filter(Boolean)
@@ -1120,7 +1127,7 @@ export function listStashes(repo) {
     const baseSha = gitOk(repo.root, ['rev-parse', `${sha}^1`], opts)
     const paths = new Set([...changedPaths(repo, baseSha, sha), ...changedPaths(repo, baseSha, `${sha}^2`)])
     if (git(repo.root, ['rev-parse', '--verify', '-q', `${sha}^3^{commit}`], opts).status === 0) {
-      const untracked = gitOk(repo.root, ['ls-tree', '-r', '--full-tree', '--name-only', '-z', `${sha}^3`], opts)
+      const untracked = gitRaw(repo.root, ['ls-tree', '-r', '--full-tree', '--name-only', '-z', `${sha}^3`], opts)
       for (const p of untracked.split('\0').filter(Boolean)) paths.add(p)
     }
     return { sha, base: base === '(no branch)' ? null : base, baseSha, date: Number(ct), files: paths.size }
@@ -2231,7 +2238,7 @@ function stashBranchName(r, stash, pushing) {
 
 // A tree's files as path → `<mode> <oid>`. `-z` so no path is ever quoted or split, `--full-tree` so the listing never depends on a cwd.
 function treeEntries(r, rev) {
-  const out = gitOk(r.root, ['ls-tree', '-r', '-z', '--full-tree', rev], { env: r.env })
+  const out = gitRaw(r.root, ['ls-tree', '-r', '-z', '--full-tree', rev], { env: r.env })
   const entries = new Map()
   for (const rec of out.split('\0').filter(Boolean)) {
     const tab = rec.indexOf('\t')
@@ -2245,7 +2252,7 @@ function treeEntries(r, rev) {
 // full oids; the textconv/ext-diff/rename flags are spelled out because a user's diff config is exactly what this file never lets steer a parse.
 function treeChanges(r, from, to) {
   const args = ['diff-tree', '-r', '-z', '--raw', '--no-abbrev', '--no-renames', '--no-ext-diff', '--no-textconv', '--ignore-submodules=none', from, to]
-  const tokens = gitOk(r.root, args, { env: r.env }).split('\0')
+  const tokens = gitRaw(r.root, args, { env: r.env }).split('\0')
   const changes = new Map()
   for (let i = 0; i + 1 < tokens.length; i += 2) {
     const [, mode, , oid, status] = tokens[i].slice(1).split(' ')
