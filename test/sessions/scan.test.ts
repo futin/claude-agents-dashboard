@@ -1855,6 +1855,48 @@ export async function run(): Promise<number> {
     assert.strictEqual(scan.subagentCheckStats().entries, entries - 1);
   })) p++; else f++;
 
+  if (test('parentsWithFreshSubagents: a parent with a 1-minute-old agent file is returned; one past SUBAGENT_STALL_MS, none or a non-agent file is not', () => {
+    const fresh = subRoot('pfresh', '/a/pfresh', bgParent(), subBusy, 60 * 1000);
+    const ref = (root: string, id: string) => ({ file: path.join(root, '-a-' + id, id + '.jsonl'), id }) as scan.TranscriptRef;
+    assert.deepStrictEqual(scan.parentsWithFreshSubagents([ref(fresh.root, 'pfresh')], subNow), [fresh.parentFile]);
+    const stale = subRoot('pstale', '/a/pstale', bgParent(), subBusy, scan.SUBAGENT_STALL_MS + 1);
+    assert.deepStrictEqual(scan.parentsWithFreshSubagents([ref(stale.root, 'pstale')], subNow), []);
+    const bare = makeRoot([{ dirName: '-a-pbare', id: 'pbare', mtimeMs: subNow, records: [metaRec('/a/pbare', 'main')] }]);
+    assert.deepStrictEqual(scan.parentsWithFreshSubagents([ref(bare, 'pbare')], subNow), []);
+    const other = makeRoot([{ dirName: '-a-pother', id: 'pother', mtimeMs: subNow, records: [metaRec('/a/pother', 'main')] }]);
+    const otherDir = path.join(other, '-a-pother', 'pother', 'subagents');
+    fs.mkdirSync(otherDir, { recursive: true });
+    const notAgent = path.join(otherDir, 'journal.jsonl');
+    fs.writeFileSync(notAgent, JSON.stringify(assistantPending()));
+    fs.utimesSync(notAgent, (subNow - 60 * 1000) / 1000, (subNow - 60 * 1000) / 1000);
+    assert.deepStrictEqual(scan.parentsWithFreshSubagents([ref(other, 'pother')], subNow), []);
+  })) p++; else f++;
+
+  if (test('pruneSubagentVerdicts drops a verdict once its file is past SUBAGENT_STALL_MS, and keeps it at exactly the window', () => {
+    const { parentFile } = subRoot('prune', '/a/prune', bgParent(), subBusy, 60 * 1000);
+    scan.pruneSubagentVerdicts(Number.MAX_SAFE_INTEGER); // clear what earlier cases left, so this file's verdict is the only one held
+    assert.strictEqual(scan.subagentRunning(parentFile, 'prune', subNow), true);
+    const held = scan.subagentCheckStats().entries;
+    assert.strictEqual(held, 1);
+    const written = subNow - 60 * 1000;
+    scan.pruneSubagentVerdicts(written + scan.SUBAGENT_STALL_MS);
+    assert.strictEqual(scan.subagentCheckStats().entries, held, 'exactly at the window: kept');
+    scan.pruneSubagentVerdicts(written + scan.SUBAGENT_STALL_MS + 1);
+    assert.strictEqual(scan.subagentCheckStats().entries, held - 1, 'one ms past it: dropped');
+  })) p++; else f++;
+
+  if (test('a session that left the candidate pool has its verdicts dropped by a later scan past the window', () => {
+    const { root } = subRoot('gone', '/a/gone', bgParent(), subBusy, 60 * 1000);
+    scan.pruneSubagentVerdicts(Number.MAX_SAFE_INTEGER);
+    const baseline = scan.subagentCheckStats().entries;
+    assert.strictEqual(subScan(root), 'working');
+    assert.strictEqual(scan.subagentCheckStats().entries, baseline + 1, 'the scan holds the subagent verdict');
+    // Past the lookback the session is no candidate, so subagentRunning never visits its file again; only the per-scan prune can drop it.
+    const later = subNow + 25 * 60 * 60 * 1000;
+    for (let i = 0; i < 2; i++) scan.scanSessions({ maxSessions: 5, activeWindowMin: 5, lookbackHours: 24 }, { root, now: later, skipProcScan: true });
+    assert.strictEqual(scan.subagentCheckStats().entries, baseline);
+  })) p++; else f++;
+
   // #368: the usage-limit record Claude Code appends to the session and to each of its subagents.
   const limitRec = { type: 'assistant', isApiErrorMessage: true, error: 'rate_limit', quotaLimits: { resetsAt: 1789749000, rateLimitType: 'five_hour' },
     message: { role: 'assistant', model: '<synthetic>', stop_reason: 'stop_sequence', usage: { input_tokens: 0 }, content: [{ type: 'text', text: 'You\'ve hit your session limit' }] } };

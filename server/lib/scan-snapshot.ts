@@ -5,13 +5,14 @@
  */
 
 import { desktopStoreIds, desktopStoreReady } from './archived.js';
+import { readAgentsCachedAsync } from './agents-cache.js';
 import type { Config } from './config.js';
 import { handOverFailedIds } from './handover.js';
 import { messageSessionIds } from './messages.js';
 import { pendingSessionIds, sweepDecided as sweepDecidedPending } from './pending.js';
 import { permissionWaits } from './permissions.js';
 import { planSessionIds, sweepDecided as sweepDecidedPlans } from './plans.js';
-import { lastMessageMs, lookbackRefs, probeProcesses, projectsRoot, scanCandidates, scanSessions } from './scan.js';
+import { lastMessageMs, lookbackRefs, parentsWithFreshSubagents, probeProcesses, projectsRoot, scanCandidates, scanSessions } from './scan.js';
 import type { ProcProbe, ScanOptions, TranscriptRef } from './scan.js';
 import { stopStates, stoppedSessions } from './spawn.js';
 import { warmSessionTasks } from './tasks.js';
@@ -96,13 +97,16 @@ export async function warmDefaultSessionTasks(config: Config): Promise<void> {
 
 /**
  * Everything the synchronous scan would otherwise read cold, read first in slices (#721): the lookback's heads (`scanCandidates`' project pre-filter),
- * then the candidate pool's task folds and tails (`scanSessions`' rows). The scan after it then reads only what was appended since.
+ * then the candidate pool's task folds and tails (`scanSessions`' rows), then the agent fold of each candidate with a fresh subagent file — the parents
+ * `subagentRunning` may fold synchronously (#790). The scan after it then reads only what was appended since.
  */
 async function warmPoll(config: Config, options: ScanOptions): Promise<void> {
   await warmLaunchCwds(lookbackRefs(config, options));
-  const files = scanCandidates(config, options).candidates.map(t => t.file);
+  const candidates = scanCandidates(config, options).candidates;
+  const files = candidates.map(t => t.file);
   await warmSessionTasks(files);
   await warmTranscripts(files);
+  for (const file of parentsWithFreshSubagents(candidates, Date.now())) await readAgentsCachedAsync(file);
 }
 
 /** One scan of the session rows with every RAM-store injection applied — what `/api/sessions` serves before launches and usage are attached. */

@@ -486,7 +486,8 @@ export const SUBAGENT_STALL_MS = 15 * 60 * 1000;
 
 /**
  * Each subagent file's last verdict, keyed by path: reused while its `mtimeMs` and `size` hold, so an unchanged file is not re-parsed every poll.
- * Entries go when their file passes {@link SUBAGENT_STALL_MS}, which bounds the map to files written in the last 15 minutes.
+ * {@link pruneSubagentVerdicts} drops every entry past {@link SUBAGENT_STALL_MS} once per scan, which bounds the map to files written in the last 15
+ * minutes — including those of sessions that have left the candidate pool, whose files {@link subagentRunning} never visits again (#790).
  */
 const subagentVerdicts = new Map<string, { mtimeMs: number; size: number; unfinished: boolean }>();
 let subagentReads = 0;
@@ -533,6 +534,32 @@ export function subagentRunning(parentFile: string, sessionId: string, nowMs: nu
   if (!unfinished) return false;
   const jobs = readAgentsCached(parentFile);
   return !!jobs && jobs.some(j => j.status === 'running');
+}
+
+/**
+ * Drop every held subagent verdict whose file was last written more than {@link SUBAGENT_STALL_MS} before `nowMs`. `scanSessions` calls it once per
+ * pass: {@link subagentRunning} only evicts the files it visits, and a session that left the candidate pool is never visited again (#790).
+ */
+export function pruneSubagentVerdicts(nowMs: number): void {
+  for (const [file, v] of subagentVerdicts) if (nowMs - v.mtimeMs > SUBAGENT_STALL_MS) subagentVerdicts.delete(file);
+}
+
+/**
+ * The parents among `refs` with an `agent-*.jsonl` written within {@link SUBAGENT_STALL_MS} of `nowMs` — exactly the parents step 3 of
+ * {@link subagentRunning} may fold with the synchronous `readAgentsCached`. The poll's warm folds these first with the sliced reader, so the scan
+ * after it finds them cached (#790). One listing per parent through `dir-cache.ts`, one `stat` per agent file; no file is parsed.
+ */
+export function parentsWithFreshSubagents(refs: readonly TranscriptRef[], nowMs: number): string[] {
+  const out: string[] = [];
+  for (const ref of refs) {
+    const dir = path.join(path.dirname(ref.file), ref.id, SUBAGENT_DIR);
+    const fresh = cachedEntries(dir).some(({ name }) => {
+      if (!name.startsWith('agent-') || !name.endsWith('.jsonl')) return false;
+      try { return nowMs - fs.statSync(path.join(dir, name)).mtimeMs <= SUBAGENT_STALL_MS; } catch { return false; }
+    });
+    if (fresh) out.push(ref.file);
+  }
+  return out;
 }
 
 /**
@@ -1045,6 +1072,7 @@ export function scanSessions(config: Partial<Config>, options: ScanOptions = {})
   const cfg = config || {};
   const activeWindowMin = (cfg.activeWindowMin ?? 0) > 0 ? (cfg.activeWindowMin as number) : 5;
   const { candidates, projectOf, wanted, maxSessions, now } = scanCandidates(cfg, options);
+  pruneSubagentVerdicts(now);
   const claudeRoots = options.claudeRoots ?? defaultClaudeRoots(options.homeDir);
 
   const proc = options.skipProcScan ? null : options.proc ?? null;
