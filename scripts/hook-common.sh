@@ -1,8 +1,9 @@
 # hook-common.sh — the preamble the six dashboard hooks share. Sourced, never executed, and never linked by install-hooks.sh: each hook finds it beside
 # its own real path. kill-guard-hook.sh does not source it on purpose — it is safety-critical and stays self-contained.
 #
-# Defines DASH, CLAUDE_DIR, TOKEN_FILE, dash_curl and autopilot_running. The two exits every hook starts with (CLAUDECODE, the routine marker) stay literal lines in
-# each hook, because a sourced file that exits is harder to follow than the one line it would save.
+# Defines DASH, CLAUDE_DIR, TOKEN_FILE, dash_curl, autopilot_running and the at-desk gate (hook_idle_secs, hook_answer_secs, at_desk). The two exits
+# every hook starts with (CLAUDECODE, the routine marker) stay literal lines in each hook, because a sourced file that exits is harder to follow than the
+# one line it would save.
 
 # The API port, not Vite's: in dev the page is on :5174 but /api lives here.
 DASH="${CLAUDE_DASHBOARD_URL:-http://127.0.0.1:4173}"
@@ -40,4 +41,36 @@ autopilot_running() {
   local f="$HOME/.claude/autopilot/$sid.json"
   [ -f "$f" ] || return 1
   [ "$(jq -r "if $test then \"yes\" else \"no\" end" "$f" 2>/dev/null)" = "yes" ]
+}
+
+# hook_idle_secs <health-json> / hook_answer_secs <health-json>
+#
+# The idle threshold and the answer window, in seconds. An explicitly exported env var wins (CLAUDE_DASHBOARD_IDLE_SECS, CLAUDE_DASHBOARD_ANSWER_TIMEOUT);
+# otherwise the dashboard's Settings page owns it, carried on the /api/health probe so no extra round trip is needed; otherwise 60 and 600. Anything not
+# all digits (an old server, an odd payload, a typo in the env var) becomes that same fallback rather than being trusted blind. The two fallbacks equal
+# DEFAULT_IDLE_SECS and DEFAULT_ANSWER_SECS in server/lib/settings.ts, so an unreachable server behaves the same; test/hooks/hook-at-desk.test.ts pins both.
+hook_idle_secs() { _hook_secs "$CLAUDE_DASHBOARD_IDLE_SECS" "$1" idleSecs 60; }
+hook_answer_secs() { _hook_secs "$CLAUDE_DASHBOARD_ANSWER_TIMEOUT" "$1" answerSecs 600; }
+_hook_secs() {
+  local LC_ALL=C v="$1"
+  [ -n "$v" ] || v="$(printf '%s' "$2" | jq -r --arg k "$3" '.[$k] // empty' 2>/dev/null)"
+  case "$v" in ''|*[!0-9]*) v="$4" ;; esac
+  printf '%s\n' "$v"
+}
+
+# at_desk <idle-threshold-secs>
+#
+# Returns 0 when the user is at the keyboard, 1 when away. A threshold of 0 disables the gate and reads as away (always hold). macOS reports keyboard/mouse
+# idle in nanoseconds on IOHIDSystem (~40ms to read); only an exact `"HIDIdleTime" = <digits>` line counts, floored to the second — the same parse as
+# parseIdleSecs in server/lib/idle.ts. An unreadable reading (non-macOS, the tool missing, no such line) counts as AT the desk: never hide the terminal
+# dialog on a guess. Returns, never exits: each hook decides what being at the desk means for it.
+at_desk() {
+  local LC_ALL=C idle
+  [ "$1" = "0" ] && return 1
+  idle=$(ioreg -c IOHIDSystem 2>/dev/null | awk '!seen && match($0, /"HIDIdleTime"[ \t]*=[ \t]*[0-9]+/) {
+    v = substr($0, RSTART, RLENGTH); sub(/^[^=]*=[ \t]*/, "", v); printf "%d\n", int(v / 1000000000); seen = 1 }')
+  case "$idle" in
+    ''|*[!0-9]*) return 0 ;;
+    *) [ "$idle" -lt "$1" ] ;;
+  esac
 }

@@ -154,13 +154,11 @@ the hook POST's turn. The routine, usage and tick-cap pushes, whose payloads are
 `requireAfk` off does **not** make every event unconditional, and the difference is invisible
 from this module. `question` and `plan` reach `maybeSend` only because a hook POSTed to
 `/api/questions/wait` or `/api/plans/wait` — and `ask-remote.sh` / `plan-remote.sh` each run
-their *own* idle check before that POST:
+their *own* idle check before that POST, through `at_desk` in `scripts/hook-common.sh`:
 
 ```
 ask-remote.sh
-if [ "$IDLE_MIN_S" != "0" ]; then
-  IDLE_S=$(ioreg -c IOHIDSystem …)
-  *) [ "$IDLE_S" -lt "$IDLE_MIN_S" ] && exit 0 ;;   # at the desk → terminal dialog
+[ "$IDLE_MIN_S" != "0" ] && at_desk "$IDLE_MIN_S" && exit 0   # at the desk → terminal dialog
 ```
 
 At the desk the hook exits, the POST never happens, and the server never learns a question

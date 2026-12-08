@@ -81,7 +81,7 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 2rem 0; }
 <div class="shell">
   <div class="side">
     <label class="navlabel" for="navtoggle">☰ Contents</label>
-    <nav class="toc"><ul><li><a href="#README">Overview</a><ul><li><a href="#README--the-shape-of-the-whole-thing">The shape of the whole thing</a></li><li><a href="#README--the-five-scripts">The five scripts</a></li><li><a href="#README--chapters">Chapters</a></li><li><a href="#README--faq">FAQ</a></li><li><a href="#README--the-one-sentence-summary">The one-sentence summary</a></li></ul></li><li><a href="#lifecycle">The lifecycle and execution order</a><ul><li><a href="#lifecycle--1-what-a-hook-actually-is">1. What a hook actually is</a></li><li><a href="#lifecycle--2-one-real-turn-end-to-end">2. One real turn, end to end</a></li><li><a href="#lifecycle--3-userpromptsubmit-stdout-becomes-turn-context">3. <code>UserPromptSubmit</code> stdout becomes turn context</a></li><li><a href="#lifecycle--4-two-hooks-on-one-event-both-run-in-order">4. Two hooks on one event both run, in order</a></li><li><a href="#lifecycle--5-a-continued-turn-skips-the-front-of-the-lifecycle">5. A continued turn skips the front of the lifecycle</a></li><li><a href="#lifecycle--6-the-event-inventory-and-what-is-deliberately-missing">6. The event inventory, and what is deliberately missing</a></li></ul></li><li><a href="#answer-channel">The answer channel: deny + reason</a><ul><li><a href="#answer-channel--1-the-trick">1. The trick</a></li><li><a href="#answer-channel--2-three-events-three-json-shapes">2. Three events, three JSON shapes</a></li><li><a href="#answer-channel--3-the-reason-is-always-composed-server-side">3. The reason is always composed server-side</a></li><li><a href="#answer-channel--4-why-plans-can-only-be-rejected">4. Why plans can only be <em>rejected</em></a></li><li><a href="#answer-channel--5-askuserquestion-is-the-pivot-and-it-is-a-deliberate-choice">5. <code>AskUserQuestion</code> is the pivot, and it is a deliberate choice</a></li></ul></li><li><a href="#held-socket">The held socket</a><ul><li><a href="#held-socket--1-the-handler-that-deliberately-doesnt-respond">1. The handler that deliberately doesn't respond</a></li><li><a href="#held-socket--2-the-store-takes-an-injected-resolve-not-the-response">2. The store takes an injected <code>resolve</code>, not the response</a></li><li><a href="#held-socket--3-settle-is-the-entire-state-machine">3. <code>settle</code> is the entire state machine</a></li><li><a href="#held-socket--4-the-three-way-race">4. The three-way race</a></li><li><a href="#held-socket--5-no-locking-and-the-invariant-that-makes-that-safe">5. No locking, and the invariant that makes that safe</a></li><li><a href="#held-socket--6-four-stores-three-shapes">6. Four stores, three shapes</a></li><li><a href="#held-socket--7-permissionsts--the-instructive-outlier">7. <code>permissions.ts</code> — the instructive outlier</a></li></ul></li><li><a href="#stop-loop">The Stop-hook chat loop</a><ul><li><a href="#stop-loop--1-the-loop">1. The loop</a></li><li><a href="#stop-loop--2-stop_hook_active-was-demoted-from-a-guard-to-a-payload-field">2. <code>stop_hook_active</code> was demoted from a guard to a payload field</a></li><li><a href="#stop-loop--3-two-exits-and-the-old-behaviour-preserved-byte-for-byte">3. Two exits, and the old behaviour preserved byte-for-byte</a></li><li><a href="#stop-loop--4-background-work-aborts-before-anything-else">4. Background work aborts before anything else</a></li><li><a href="#stop-loop--5-the-prose-is-a-contract-between-two-modules">5. The prose is a contract between two modules</a></li><li><a href="#stop-loop--6-three-stores-one-reaper-policy">6. Three stores, one reaper policy</a></li></ul></li><li><a href="#fail-open">Fail-open, hook by hook</a><ul><li><a href="#fail-open--1-the-gate-stack">1. The gate stack</a></li><li><a href="#fail-open--2-why-the-arbitration-is-necessary-at-all">2. Why the arbitration is necessary at all</a></li><li><a href="#fail-open--3-the-complete-inventory">3. The complete inventory</a></li><li><a href="#fail-open--4-inputcat-comes-first-always">4. <code>INPUT=$(cat)</code> comes first, always</a></li><li><a href="#fail-open--5-the-measurementconfiguration-distinction">5. The measurement/configuration distinction</a></li><li><a href="#fail-open--6-three-call-sites-three-fail-directions-one-signal">6. Three call sites, three fail directions, one signal</a></li><li><a href="#fail-open--7-the-install-lives-outside-version-control">7. The install lives outside version control</a></li></ul></li><li><a href="#config">Timeouts, gates, and config precedence</a><ul><li><a href="#config--1-the-timeout-ladder">1. The timeout ladder</a></li><li><a href="#config--2-the-630-vs-600-constraint-enforced-from-both-ends">2. The 630 vs 600 constraint, enforced from both ends</a></li><li><a href="#config--3-precedence-three-sources-resolved-in-one-line-of-shell">3. Precedence: three sources, resolved in one line of shell</a></li><li><a href="#config--4-four-gate-stacks-people-conflate">4. Four gate stacks people conflate</a></li><li><a href="#config--5-the-values-in-one-table">5. The values, in one table</a></li></ul></li></ul></nav>
+    <nav class="toc"><ul><li><a href="#README">Overview</a><ul><li><a href="#README--the-shape-of-the-whole-thing">The shape of the whole thing</a></li><li><a href="#README--the-five-scripts">The five scripts</a></li><li><a href="#README--chapters">Chapters</a></li><li><a href="#README--faq">FAQ</a></li><li><a href="#README--the-one-sentence-summary">The one-sentence summary</a></li></ul></li><li><a href="#lifecycle">The lifecycle and execution order</a><ul><li><a href="#lifecycle--1-what-a-hook-actually-is">1. What a hook actually is</a></li><li><a href="#lifecycle--2-one-real-turn-end-to-end">2. One real turn, end to end</a></li><li><a href="#lifecycle--3-userpromptsubmit-stdout-becomes-turn-context">3. <code>UserPromptSubmit</code> stdout becomes turn context</a></li><li><a href="#lifecycle--4-two-hooks-on-one-event-both-run-in-order">4. Two hooks on one event both run, in order</a></li><li><a href="#lifecycle--5-a-continued-turn-skips-the-front-of-the-lifecycle">5. A continued turn skips the front of the lifecycle</a></li><li><a href="#lifecycle--6-the-event-inventory-and-what-is-deliberately-missing">6. The event inventory, and what is deliberately missing</a></li></ul></li><li><a href="#answer-channel">The answer channel: deny + reason</a><ul><li><a href="#answer-channel--1-the-trick">1. The trick</a></li><li><a href="#answer-channel--2-three-events-three-json-shapes">2. Three events, three JSON shapes</a></li><li><a href="#answer-channel--3-the-reason-is-always-composed-server-side">3. The reason is always composed server-side</a></li><li><a href="#answer-channel--4-why-plans-can-only-be-rejected">4. Why plans can only be <em>rejected</em></a></li><li><a href="#answer-channel--5-askuserquestion-is-the-pivot-and-it-is-a-deliberate-choice">5. <code>AskUserQuestion</code> is the pivot, and it is a deliberate choice</a></li></ul></li><li><a href="#held-socket">The held socket</a><ul><li><a href="#held-socket--1-the-handler-that-deliberately-doesnt-respond">1. The handler that deliberately doesn't respond</a></li><li><a href="#held-socket--2-the-store-takes-an-injected-resolve-not-the-response">2. The store takes an injected <code>resolve</code>, not the response</a></li><li><a href="#held-socket--3-settle-is-the-entire-state-machine">3. <code>settle</code> is the entire state machine</a></li><li><a href="#held-socket--4-the-three-way-race">4. The three-way race</a></li><li><a href="#held-socket--5-no-locking-and-the-invariant-that-makes-that-safe">5. No locking, and the invariant that makes that safe</a></li><li><a href="#held-socket--6-four-stores-three-shapes">6. Four stores, three shapes</a></li><li><a href="#held-socket--7-permissionsts--the-instructive-outlier">7. <code>permissions.ts</code> — the instructive outlier</a></li></ul></li><li><a href="#stop-loop">The Stop-hook chat loop</a><ul><li><a href="#stop-loop--1-the-loop">1. The loop</a></li><li><a href="#stop-loop--2-stop_hook_active-was-demoted-from-a-guard-to-a-payload-field">2. <code>stop_hook_active</code> was demoted from a guard to a payload field</a></li><li><a href="#stop-loop--3-two-exits-and-the-old-behaviour-preserved-byte-for-byte">3. Two exits, and the old behaviour preserved byte-for-byte</a></li><li><a href="#stop-loop--4-background-work-aborts-before-anything-else">4. Background work aborts before anything else</a></li><li><a href="#stop-loop--5-the-prose-is-a-contract-between-two-modules">5. The prose is a contract between two modules</a></li><li><a href="#stop-loop--6-three-stores-one-reaper-policy">6. Three stores, one reaper policy</a></li></ul></li><li><a href="#fail-open">Fail-open, hook by hook</a><ul><li><a href="#fail-open--1-the-gate-stack">1. The gate stack</a></li><li><a href="#fail-open--2-why-the-arbitration-is-necessary-at-all">2. Why the arbitration is necessary at all</a></li><li><a href="#fail-open--3-the-complete-inventory">3. The complete inventory</a></li><li><a href="#fail-open--4-inputcat-comes-first-always">4. <code>INPUT=$(cat)</code> comes first, always</a></li><li><a href="#fail-open--5-the-measurementconfiguration-distinction">5. The measurement/configuration distinction</a></li><li><a href="#fail-open--6-three-call-sites-three-fail-directions-one-signal">6. Three call sites, three fail directions, one signal</a></li><li><a href="#fail-open--7-the-install-lives-outside-version-control">7. The install lives outside version control</a></li></ul></li><li><a href="#config">Timeouts, gates, and config precedence</a><ul><li><a href="#config--1-the-timeout-ladder">1. The timeout ladder</a></li><li><a href="#config--2-the-630-vs-600-constraint-enforced-from-both-ends">2. The 630 vs 600 constraint, enforced from both ends</a></li><li><a href="#config--3-precedence-three-sources-resolved-in-one-shared-function">3. Precedence: three sources, resolved in one shared function</a></li><li><a href="#config--4-four-gate-stacks-people-conflate">4. Four gate stacks people conflate</a></li><li><a href="#config--5-the-values-in-one-table">5. The values, in one table</a></li></ul></li></ul></nav>
   </div>
   <main id="top">
     <h1>Claude Code hooks in this project — the learning guide</h1>
@@ -277,7 +277,7 @@ TOOL=$(printf '%s' "$INPUT" | jq -r '.tool_name // empty' 2&gt;/dev/null)
 <p>The keystone. Everything else in this subsystem is scaffolding around one idea.</p>
 <blockquote><p>Mental model: <strong>there is no Claude Code API for "here is the answer to that tool call."</strong> A <code>PreToolUse</code> hook can allow, deny, or stay silent — nothing more. So the project sends the answer through the only channel that exists: a denial whose <em>reason</em> states the choice.</p></blockquote>
 <h3 id="answer-channel--1-the-trick">1. The trick</h3>
-<pre><code># scripts/ask-remote-hook.sh:117-123
+<pre><code># scripts/ask-remote-hook.sh:108-114
 jq -cn --arg r "$REASON" '{
   hookSpecificOutput: {
     hookEventName: "PreToolUse",
@@ -296,22 +296,22 @@ return `The user answered via the dashboard (not the terminal dialog) — ${line
 <p>The cost is visible in the code rather than hidden: <code>composeReason</code> <strong>has</strong> to end with <em>"do not ask again"</em>, because a denied <code>AskUserQuestion</code> is otherwise an open invitation to retry. That sentence is load-bearing. Deleting it would produce a loop where every remote answer triggers the same question again.</p>
 <h3 id="answer-channel--2-three-events-three-json-shapes">2. Three events, three JSON shapes</h3>
 <p>Nothing unifies the output formats. Each event wants its own:</p>
-<pre><code># scripts/ask-remote-hook.sh:119-122  (PreToolUse — flat string)
+<pre><code># scripts/ask-remote-hook.sh:110-113  (PreToolUse — flat string)
     hookEventName: "PreToolUse",
     permissionDecision: "deny",
     permissionDecisionReason: $r
   }</code></pre>
-<pre><code># scripts/plan-remote-hook.sh:130-132  (PermissionRequest — nested object)
+<pre><code># scripts/plan-remote-hook.sh:121-123  (PermissionRequest — nested object)
     hookEventName: "PermissionRequest",
     decision: { behavior: "deny", message: $r }
   }</code></pre>
-<pre><code># scripts/stop-notify-hook.sh:212  (Stop — top level, no hookSpecificOutput at all)
+<pre><code># scripts/stop-notify-hook.sh:206  (Stop — top level, no hookSpecificOutput at all)
 jq -cn --arg r "$REASON" '{decision: "block", reason: $r}'</code></pre>
 <p><code>PreToolUse</code> takes a flat <code>permissionDecision</code> string plus a sibling reason field. <code>PermissionRequest</code> takes a nested <code>decision</code> object with <code>behavior</code> and <code>message</code>. <code>Stop</code> takes neither wrapper — <code>decision</code> and <code>reason</code> at the top level.</p>
 <p><strong>Why the scripts hard-code these rather than sharing a helper:</strong> they were each verified against a specific CLI build, and the comments say so — <a href="../../../../scripts/stop-notify-hook.sh"><code>stop-notify-hook.sh:13-14</code></a> records <em>"the ONLY output shape the CLI accepts for a Stop block (verified against 2.1.233)"</em>. A shared emitter would hide which shape was confirmed where, and the shapes have no common structure to factor out anyway. Three call sites, three literals, three provenance notes.</p>
 <h3 id="answer-channel--3-the-reason-is-always-composed-server-side">3. The reason is always composed server-side</h3>
 <p>Every one of the three scripts pulls <code>.reason</code> out of the HTTP response and prints it verbatim. None of them writes prose. From <code>ask-remote-hook.sh</code>:</p>
-<pre><code># scripts/ask-remote-hook.sh:114-116
+<pre><code># scripts/ask-remote-hook.sh:105-107
 # 4. Inject. This block is the only mechanism-specific part of the feature —
 #    swap it if a native "answer the tool call" path ever lands. The reason is
 #    composed server-side (pending.ts composeReason), never here.</code></pre>
@@ -553,7 +553,7 @@ export function cancel(sessionId: string, questionId: string): void {
 # server skips the push you would not want mid-chat.</code></pre>
 <p>Bailing on that flag would cap the conversation at exactly <strong>one</strong> reply, because the second turn-end is by definition a mid-hook-conversation stop.</p>
 <p>So the flag changed jobs. It is no longer control flow; it is data:</p>
-<pre><code># scripts/stop-notify-hook.sh:190-196
+<pre><code># scripts/stop-notify-hook.sh:184-190
 BODY=$(jq -cn \
   --arg sid "$SESSION_ID" \
   --arg pm "$PERM_MODE" \
@@ -734,23 +734,25 @@ command -v jq &gt; /dev/null 2&gt;&amp;1 || exit 0</code></pre>
 <p><strong>The bad alternative</strong> — check the cheap conditions first, before reading stdin — looks like an optimization and buys nothing: the payload is a few kilobytes already buffered in the pipe.</p>
 <h3 id="fail-open--5-the-measurementconfiguration-distinction">5. The measurement/configuration distinction</h3>
 <p>Two <code>case</code> statements, identical syntax, opposite conclusions:</p>
-<pre><code># scripts/ask-remote-hook.sh:81-84
-  case "$IDLE_S" in
-    ''|*[!0-9]*) exit 0 ;;                          # unreadable → treat as at-desk
-    *) [ "$IDLE_S" -lt "$IDLE_MIN_S" ] &amp;&amp; exit 0 ;; # at the desk → terminal dialog
+<pre><code># scripts/hook-common.sh:72-75
+  case "$idle" in
+    ''|*[!0-9]*) return 0 ;;
+    *) [ "$idle" -lt "$1" ] ;;
   esac</code></pre>
-<pre><code># scripts/ask-remote-hook.sh:64
-case "$IDLE_MIN_S" in ''|*[!0-9]*) IDLE_MIN_S=60 ;; esac</code></pre>
+<pre><code># scripts/hook-common.sh:57
+  case "$v" in ''|*[!0-9]*) v="$4" ;; esac</code></pre>
+<p>Both live in <code>scripts/hook-common.sh</code>, shared by the three hooks that hold: the first is the end of <code>at_desk</code>, where a return of 0 means "at the desk", and the second is the end of the resolver behind <code>hook_idle_secs</code> and <code>hook_answer_secs</code>, where <code>$4</code> is the fallback (60 or 600).</p>
 <p>A bad <strong>measurement</strong> means <em>"I don't know whether you're there"</em> → don't act. A bad <strong>setting</strong> means <em>"I don't know your preference"</em> → use the sane default. The comment on the second is explicit that this is a choice: <em>"Anything non-numeric (old server, odd payload) falls back to 60 rather than being trusted blind."</em></p>
 <p><strong>Why not fail-open on bad config too</strong> (i.e. treat an unparseable threshold as "always wait")? Because that would silently <em>enable</em> the feature everywhere on a malformed payload — an old dashboard version that doesn't send <code>idleSecs</code> would start intercepting every question on every machine. Defaulting to 60 keeps the behaviour conservative and predictable.</p>
 <h3 id="fail-open--6-three-call-sites-three-fail-directions-one-signal">6. Three call sites, three fail directions, one signal</h3>
 <p>The same unreadable-idle measurement is handled three ways, and each is right for its own blast radius.</p>
 <p><strong>a) <code>ask-remote-hook.sh</code> — unknown idle → do NOT intercept.</strong></p>
-<pre><code># scripts/ask-remote-hook.sh:74-77
+<pre><code># scripts/ask-remote-hook.sh:72-76
 # 2. Are you at the keyboard? If so the terminal dialog wins — remote answering
-#    only kicks in once you've stepped away. macOS reports idle nanoseconds via
-#    IOHIDSystem (~40ms to read). If it can't be read (non-macOS, ioreg missing)
-#    we assume you ARE at the desk: never hide the dialog on a guess.</code></pre>
+#    only kicks in once you've stepped away. If the idle time can't be read
+#    (non-macOS, the reader missing) at_desk assumes you ARE at the desk: never
+#    hide the dialog on a guess.
+[ "$IDLE_MIN_S" != "0" ] &amp;&amp; at_desk "$IDLE_MIN_S" &amp;&amp; exit 0</code></pre>
 <p>Cost of guessing wrong: a dialog hidden from someone sitting right there. <strong>The session looks hung for up to ten minutes.</strong></p>
 <p><strong>b) <code>notify.ts</code> — unknown idle → DO push.</strong></p>
 <pre><code>// server/lib/notify.ts:89-97
@@ -832,7 +834,7 @@ async function afkClausePasses(policy: NotifyPolicy, ctx: PredicateContext): Pro
        font-family="ui-monospace, SFMono-Regular, Menlo, monospace"><text x="95" y="291">5s … 1800s</text></g><g fill="var(--fg)" font-size="12"><text x="188" y="286">clampTimeout bound</text></g><text x="188" y="302" fill="var(--muted)" font-size="11" text-anchor="start">owner: pending.ts</text><text x="520" y="60" fill="var(--muted)" font-size="11" text-anchor="middle">each layer is</text><text x="520" y="76" fill="var(--muted)" font-size="11" text-anchor="middle">strictly larger</text><text x="520" y="92" fill="var(--muted)" font-size="11" text-anchor="middle">than the one</text><text x="520" y="108" fill="var(--muted)" font-size="11" text-anchor="middle">it guards</text></svg></div><p class="caption">Getting the ladder wrong degrades to the terminal dialog — never to a broken session.</p>
 <div class="tablewrap"><table><thead><tr><th>Layer</th><th>Value</th><th>Owner</th><th>What it guards against</th></tr></thead><tbody><tr><td>Health probe</td><td><code>curl -m 1</code></td><td>the hook</td><td>A hung or absent dashboard adding latency to every prompt</td></tr><tr><td>The window</td><td><code>TIMEOUT_S</code>, default 600s</td><td>the server's <code>setTimeout</code></td><td>Waiting forever for an answer that isn't coming</td></tr><tr><td>curl cap</td><td><code>TIMEOUT_S + 15</code></td><td>the hook</td><td>A server that accepted the POST and then hung</td></tr><tr><td>CLI hook timeout</td><td><code>timeout: 630</code> in settings.json</td><td>Claude Code</td><td>A hook that never returns</td></tr><tr><td>Store clamp</td><td>5s … 1800s</td><td><code>clampTimeout</code></td><td>A hostile or absurd hook-supplied value</td></tr></tbody></table></div>
 <p><strong>Why the server owns the deadline rather than curl:</strong></p>
-<pre><code># scripts/ask-remote-hook.sh:103-105
+<pre><code># scripts/ask-remote-hook.sh:94-96
 # 3. Register and wait. The server resolves this itself at the deadline, so
 #    curl's own cap is only a backstop for a hung server. A non-2xx, a reset
 #    (server restarted), or a timeout all mean: use the terminal dialog.</code></pre>
@@ -844,7 +846,7 @@ async function afkClausePasses(policy: NotifyPolicy, ctx: PredicateContext): Pro
 <p>Every blocking script's header carries the same warning:</p>
 <pre><code># scripts/ask-remote-hook.sh:22-24
 # The timeout MUST exceed the wait window, or the CLI kills the hook first. The
-# window is Settings → "Answer window" (600s default; it warns above 600 for this);
+# window is Settings → "Answer window" (600s default; it warns above 615 for this);
 # raising it past ~615s means raising this number too.</code></pre>
 <p>If the CLI's <code>timeout</code> is smaller than the window, <strong>the CLI kills the hook mid-wait</strong> — which degrades to the terminal dialog. Even a misconfigured ladder fails safe.</p>
 <p>The UI guards it from the other end. The field takes the server's own bounds, mirrored in <code>client/src/lib/settingsBounds.ts</code>, so it offers every value the store keeps, up to 1800s:</p>
@@ -856,29 +858,39 @@ async function afkClausePasses(policy: NotifyPolicy, ctx: PredicateContext): Pro
                       unit="sec"
                       onCommit={answerSecs =&gt; void server.save({ answerSecs })}
                     /&gt;</code></pre>
-<p>Above 600, it warns and names the exact number you would need:</p>
-<pre><code>// client/src/components/settings/SettingsView.tsx:359-368  (compacted here)
-{server.state.answerSecs &gt; 600 &amp;&amp; (
-  &lt;div className="set-warn"&gt;
-    Above 600s the CLI kills the hook before the window closes, unless you also raise
-    &lt;code&gt;timeout&lt;/code&gt; on the hook entry in &lt;code&gt;~/.claude/settings.json&lt;/code&gt; to at least
-    &lt;code&gt;{server.state.answerSecs + 15}&lt;/code&gt;. Until then it falls back to the terminal dialog early.
-  &lt;/div&gt;
-)}</code></pre>
+<p>Above 615 (the installed 630 less the hooks' 15s margin), it warns and names the exact number you would need. Both numbers come from <code>client/src/lib/answerWindow.ts</code>, whose <code>HOOK_TIMEOUT_SECS</code> a test pins to the installer's 630:</p>
+<pre><code>// client/src/components/settings/SettingsView.tsx:381-390
+                  {needsHookTimeoutRaise(server.state.answerSecs) &amp;&amp; (
+                    &lt;div className="set-warn"&gt;
+                      &lt;span&gt;⚠&lt;/span&gt;
+                      &lt;span&gt;
+                        Above {MAX_COVERED_ANSWER_SECS}s the CLI kills the hook before the window closes, unless you also raise{' '}
+                        &lt;code&gt;timeout&lt;/code&gt; on the hook entry in &lt;code&gt;~/.claude/settings.json&lt;/code&gt; to at least{' '}
+                        &lt;code&gt;{requiredHookTimeout(server.state.answerSecs)}&lt;/code&gt;. Until then it falls back to the terminal dialog early.
+                      &lt;/span&gt;
+                    &lt;/div&gt;
+                  )}</code></pre>
 <p>Meanwhile the server clamps to a <em>wider</em> bound:</p>
-<pre><code>// server/lib/settings.ts:50-53
+<pre><code>// server/lib/settings.ts:53-56
 export const DEFAULT_ANSWER_SECS = 600;
 /** Mirrors `MIN_TIMEOUT_MS` / `MAX_TIMEOUT_MS` in `pending.ts` — the same window. */
 export const MIN_ANSWER_SECS = 5;
 export const MAX_ANSWER_SECS = 1800;</code></pre>
-<p><strong>Why the UI warns at 600 but accepts up to 1800.</strong> The <em>store</em> should not refuse a value that works perfectly well for someone who also raised their hook timeout, so the hard bound lives on the server. The UI used to stop at 600, which left a value the server keeps unreachable from the field; since #487 it accepts the server's whole range and the advice lives in the warning instead, which names the hook <code>timeout</code> that makes the value safe.</p>
+<p><strong>Why the UI warns above 615 but accepts up to 1800.</strong> The <em>store</em> should not refuse a value that works perfectly well for someone who also raised their hook timeout, so the hard bound lives on the server. The UI used to stop at 600, which left a value the server keeps unreachable from the field; since #487 it accepts the server's whole range and the advice lives in the warning instead, which names the hook <code>timeout</code> that makes the value safe.</p>
 <p><strong>The bad alternative</strong> is making the server enforce 600 too:</p>
 <div class="tablewrap"><table><thead><tr><th></th><th>wide store bound + UI advice (chosen)</th><th>server clamps to 600</th></tr></thead><tbody><tr><td>Power user with <code>timeout: 1200</code></td><td>Supported</td><td>Silently clamped, no explanation</td></tr><tr><td>Default install</td><td>Warned before it can break</td><td>Cannot break</td></tr><tr><td>Consequence of the gap</td><td>One early fallback to the terminal dialog</td><td>—</td></tr></tbody></table></div>
 <p>The cost of the gap is bounded and visible: your window ends early and you get the terminal dialog. That is the same outcome as every other failure in this subsystem.</p>
-<h3 id="config--3-precedence-three-sources-resolved-in-one-line-of-shell">3. Precedence: three sources, resolved in one line of shell</h3>
-<pre><code># scripts/ask-remote-hook.sh:63
-IDLE_MIN_S="${CLAUDE_DASHBOARD_IDLE_SECS:-$(printf '%s' "$HEALTH" | jq -r '.idleSecs // 60')}"</code></pre>
-<p>Read right-to-left: <strong>exported env var → the dashboard's Settings (carried on the health probe) → hardcoded default.</strong> The same one-liner shape resolves <code>answerSecs</code>.</p>
+<h3 id="config--3-precedence-three-sources-resolved-in-one-shared-function">3. Precedence: three sources, resolved in one shared function</h3>
+<pre><code># scripts/hook-common.sh:52-59
+hook_idle_secs() { _hook_secs "$CLAUDE_DASHBOARD_IDLE_SECS" "$1" idleSecs 60; }
+hook_answer_secs() { _hook_secs "$CLAUDE_DASHBOARD_ANSWER_TIMEOUT" "$1" answerSecs 600; }
+_hook_secs() {
+  local LC_ALL=C v="$1"
+  [ -n "$v" ] || v="$(printf '%s' "$2" | jq -r --arg k "$3" '.[$k] // empty' 2&gt;/dev/null)"
+  case "$v" in ''|*[!0-9]*) v="$4" ;; esac
+  printf '%s\n' "$v"
+}</code></pre>
+<p>In order: <strong>exported env var → the dashboard's Settings (carried on the health probe) → hardcoded default.</strong> Each hook calls it as <code>IDLE_MIN_S=$(hook_idle_secs "$HEALTH")</code>, and the same function resolves <code>answerSecs</code>.</p>
 <p><strong>Why Settings rides on the health probe</strong> rather than having its own endpoint:</p>
 <pre><code># scripts/ask-remote-hook.sh:58-62
 # Seconds without keyboard/mouse input before you count as away. 0 disables the
@@ -889,7 +901,7 @@ IDLE_MIN_S="${CLAUDE_DASHBOARD_IDLE_SECS:-$(printf '%s' "$HEALTH" | jq -r '.idle
 <p>The probe is already happening — it is gate 1 — so piggybacking two integers on it costs nothing.</p>
 <p><strong>The bad alternative</strong> is a <code>GET /api/settings</code> call. That doubles the latency added to <em>every</em> permission prompt and tool call in every session, to fetch two numbers that were already in flight.</p>
 <p><strong>Why the env var wins over the UI:</strong> it is the escape hatch for a setup the UI cannot model — Docker, CI, a second dashboard on another port. But a silently-losing UI control is a bad experience, so the server <em>detects</em> the override and the UI says so:</p>
-<pre><code>// server/lib/settings.ts:255
+<pre><code>// server/lib/settings.ts:258
 export function detectEnvOverride(name: string, homeDir?: string): EnvOverride | null {</code></pre>
 <p>It checks both the shell environment and the <code>env</code> block of <code>~/.claude/settings.json</code>, and the Settings page renders which one, with an honest disclaimer: <em>"Remove it for the value above to take effect. The dashboard won't edit that file for you."</em></p>
 <p><strong>Why not just edit that file:</strong> it is the user's global Claude Code config, shared by every project and every session. A dashboard that rewrote it to make its own slider work would be reaching far outside its remit. Reporting the conflict is the correct scope.</p>

@@ -22,6 +22,7 @@ import { READ_ONLY_TEXT, TOKEN_SETTING } from '../../lib/writeRefusal';
 import { postWrite } from '../../lib/postWrite';
 import { pushTestText } from '../../lib/pushTest';
 import { ANSWER_SECS_MAX, ANSWER_SECS_MIN, IDLE_SECS_MAX } from '../../lib/settingsBounds';
+import { MAX_COVERED_ANSWER_SECS, needsHookTimeoutRaise, requiredHookTimeout } from '../../lib/answerWindow';
 import { CHAT_MESSAGES_HINT } from '../../lib/textCaps';
 import { writeStatusLine } from '../../lib/writeStatus';
 import { EFFORTS, MODELS, PERMISSION_MODE_LABEL } from '../../lib/spawnOptions';
@@ -377,13 +378,13 @@ export default function SettingsView() {
                       </span>
                     </div>
                   )}
-                  {server.state.answerSecs > 600 && (
+                  {needsHookTimeoutRaise(server.state.answerSecs) && (
                     <div className="set-warn">
                       <span>⚠</span>
                       <span>
-                        Above 600s the CLI kills the hook before the window closes, unless you also raise{' '}
+                        Above {MAX_COVERED_ANSWER_SECS}s the CLI kills the hook before the window closes, unless you also raise{' '}
                         <code>timeout</code> on the hook entry in <code>~/.claude/settings.json</code> to at least{' '}
-                        <code>{server.state.answerSecs + 15}</code>. Until then it falls back to the terminal dialog early.
+                        <code>{requiredHookTimeout(server.state.answerSecs)}</code>. Until then it falls back to the terminal dialog early.
                       </span>
                     </div>
                   )}
