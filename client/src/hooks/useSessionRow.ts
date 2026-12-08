@@ -4,6 +4,7 @@ import type { Dispatch, SetStateAction } from 'react';
 import type { Session } from '../../../shared/types';
 import { nextSessionRow } from '../lib/chatRow';
 import { createLatest, createPollSeq, pollFetch } from '../lib/pollSeq';
+import { documentVisibility, startVisiblePoll } from '../lib/visiblePoll';
 import { useSettings } from './useSettings';
 
 const url = (id: string): string => `/api/sessions/${encodeURIComponent(id)}/row`;
@@ -11,7 +12,9 @@ const url = (id: string): string => `/api/sessions/${encodeURIComponent(id)}/row
 /**
  * Keeps a drawer's fetched session row live: while `id` is set, re-fetches its row every `refreshMs` and applies each answer through `nextSessionRow`,
  * so a turn ending or a permission prompt reaches the drawer's Resume composer and banner. Same `pollSeq` rule as the other polls; a failed tick keeps
- * the last row. Null `id` polls nothing. Shared by Routines' `useSessionRow` and the Sessions drawer's fallback row (`liveFallbackId`).
+ * the last row. Null `id` polls nothing. Shared by Routines' `useSessionRow` and the Sessions drawer's fallback row (`liveFallbackId`). Scheduled by
+ * `startVisiblePoll` like the other drawer polls, so a hidden tab stops it and a returning one polls at once; no poll on start, since both callers fetched
+ * the row themselves first.
  */
 export function useLiveSessionRow(id: string | null, setRow: Dispatch<SetStateAction<Session | null>>): void {
   const { settings: { refreshMs } } = useSettings();
@@ -30,10 +33,10 @@ export function useLiveSessionRow(id: string | null, setRow: Dispatch<SetStateAc
           if (alive && seq.settle(mine)) setRow(prev => nextSessionRow(prev, id, ok, body));
         });
     };
-    const timer = setInterval(poll, refreshMs);
+    const stop = startVisiblePoll({ ...documentVisibility(), poll, intervalMs: refreshMs, pollOnStart: false });
     return () => {
       alive = false;
-      clearInterval(timer);
+      stop();
     };
   }, [id, refreshMs, setRow]);
 }

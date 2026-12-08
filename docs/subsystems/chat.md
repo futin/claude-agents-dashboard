@@ -32,7 +32,8 @@ open (`hooks/useSessionRow.ts`) so its status, Resume composer and permission ba
 it carries no `stopState`. Only the newest `session →` click may set that row, and closing the drawer supersedes a fetch still in flight, so two quick
 clicks end on the second session and a close is never undone by a late answer. The same holds for a Sessions drawer whose session the project-filtered poll
 does not carry — a deep link or a launch outside the saved filter — which falls back to that fetched row (`lib/chatRow.ts`) until the poll carries the live
-one (#421); the fallback row is re-fetched on the same interval through the same hook (`useLiveSessionRow`, `liveFallbackId`), so it does not freeze.
+one (#421); the fallback row is re-fetched on the same interval through the same hook (`useLiveSessionRow`, `liveFallbackId`), so it does not freeze;
+like every drawer poll it pauses while the tab is hidden and re-fetches at once on return (`startVisiblePoll`).
 
 **A Tasks card sits between the Context card and the facts**, for a session that is executing a plan or has built a task list (the plan's tasks first, else
 `TaskCreate` / `TaskUpdate`; the fold is in [sessions](sessions.md#the-task-list-and-why-it-folds-the-whole-file)). `TasksCard` takes `session.tasks` off the
