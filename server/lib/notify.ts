@@ -33,8 +33,11 @@
 import https from 'node:https';
 import type { ClientRequest, IncomingMessage } from 'node:http';
 
+import { readAgentsCachedAsync } from './agents-cache.js';
 import { getState } from './remoteState.js';
 import { findTranscript, projectsRoot, sessionFromRef } from './scan.js';
+import { warmSessionTasks } from './tasks.js';
+import { warmTranscripts } from './transcript.js';
 import { atDesk, readIdleSecs, type IdleReading } from './idle.js';
 import { getSettings } from './settings.js';
 import { staleEnvKeys } from './config.js';
@@ -203,9 +206,9 @@ type RequestFn = (url: URL, options: https.RequestOptions, callback: (res: Incom
 
 let sender: Sender | null = null;
 let request: RequestFn = https.request;
-let labelResolver: ((config: Config, sessionId: string) => SessionLabel) | null = null;
+let labelResolver: ((config: Config, sessionId: string) => SessionLabel | Promise<SessionLabel>) | null = null;
 let idleSource: (() => IdleReading) | null = null;
-/** Sends that had to await an idle reading and have not yet delivered or given up — what {@link notifySettled} waits on. */
+/** Deferred sends — those awaiting an idle reading or a session label — that have not yet delivered or given up: what {@link notifySettled} waits on. */
 const deferred = new Set<Promise<void>>();
 
 /** Test seam: swap the transport so no test opens a socket. `null` restores https. */
@@ -226,7 +229,7 @@ export function setRequest(fn: RequestFn | null): void {
   request = fn ?? https.request;
 }
 
-export function setLabelResolver(fn: ((config: Config, sessionId: string) => SessionLabel) | null): void {
+export function setLabelResolver(fn: ((config: Config, sessionId: string) => SessionLabel | Promise<SessionLabel>) | null): void {
   labelResolver = fn;
 }
 
@@ -269,11 +272,20 @@ export interface SessionLabel {
  * and no list skips. No scan, so a session outside the list's top rows or its
  * lookback still gets its name. Called only after the predicate has passed, so
  * the read is never paid for a push that will not be sent. `root` is a test seam.
+ *
+ * Async (#790): before the row is built, the three readers `sessionFromRef` leans on are warmed over that one transcript in slices — the task fold, the
+ * tail memo and the agents fold — so the synchronous build that follows reads only what was appended since, rather than folding a whole transcript
+ * inside the hook POST's turn. Never rejects.
  */
-export function resolveSessionLabel(config: Config, sessionId: string, root = projectsRoot()): SessionLabel {
-  if (labelResolver) return labelResolver(config, sessionId);
+export async function resolveSessionLabelAsync(config: Config, sessionId: string, root = projectsRoot()): Promise<SessionLabel> {
   try {
+    if (labelResolver) return await labelResolver(config, sessionId);
     const ref = findTranscript(root, sessionId);
+    if (ref) {
+      await warmSessionTasks([ref.file]);
+      await warmTranscripts([ref.file]);
+      await readAgentsCachedAsync(ref.file);
+    }
     const row = ref ? sessionFromRef(ref, { now: Date.now(), activeWindowMin: config.activeWindowMin, liveCwds: null, lessons: null }) : null;
     // `repo` names a worktree's main checkout, so a push from `zen-joliot-19719c` reads as the repo it belongs to.
     if (row) return { repo: row.repo ?? row.project, name: row.sessionName };
@@ -448,20 +460,27 @@ function defer(send: () => Promise<void>): void {
   deferred.add(p);
 }
 
+type PushBody = Omit<NotifyPayload, 'click' | 'topic'>;
+
 /**
- * Route one push and deliver it, fire-and-forget. Without a desk topic there is no routing to read idle for, so the phone push is delivered in the
- * caller's tick, exactly as before idle went async (spec A1's fast path); with one, routing and delivery run deferred. Throws only on that fast path,
- * when the transport itself throws.
+ * Route one push and deliver it, fire-and-forget. Without a desk topic there is no routing to read idle for, so a push whose payload is ready is delivered
+ * in the caller's tick, exactly as before idle went async (spec A1's fast path); a payload that is a promise (a session push, whose label reads the
+ * transcript) and any push with a desk topic run deferred. Throws only on that fast path, when the transport itself throws.
  */
 function routeAndDeliver(
   config: Config,
   phoneClick: string,
   thresholdSecs: number,
   readIdle: () => IdleReading,
-  payload: () => Omit<NotifyPayload, 'click' | 'topic'>
+  payload: () => PushBody | Promise<PushBody>
 ): void {
   if (!config.ntfyTopicDesk) {
-    const result = deliver({ ...payload(), click: phoneClick, topic: config.ntfyTopic }, config);
+    const body = payload();
+    if (body instanceof Promise) {
+      defer(async () => { await deliver({ ...(await body), click: phoneClick, topic: config.ntfyTopic }, config); });
+      return;
+    }
+    const result = deliver({ ...body, click: phoneClick, topic: config.ntfyTopic }, config);
     // The outcome interests only `sendTest`. Swallowed here rather than ignored:
     // an un-awaited rejection escapes the try/catch and would crash the process.
     void Promise.resolve(result).catch(() => { /* fire-and-forget stays that way */ });
@@ -469,16 +488,15 @@ function routeAndDeliver(
   }
   defer(async () => {
     const route = await routeTo(config, phoneClick, thresholdSecs, readIdle);
-    await deliver({ ...payload(), click: route.click, topic: route.topic }, config);
+    await deliver({ ...(await payload()), click: route.click, topic: route.topic }, config);
   });
 }
 
 /**
  * Evaluate the policy and, if it passes, send. Returns immediately and never
  * throws: every caller is a request handler that must not be delayed or failed
- * by a notification. A send that needs the idle reading (`requireAfk`, or a desk
- * topic to route between) finishes in a caught async continuation; one that does
- * not is delivered before this returns.
+ * by a notification. Every send finishes in a caught async continuation (`defer`): the session's label reads its transcript
+ * (`resolveSessionLabelAsync`, #790), so even a push that needs no idle reading is delivered after this returns, never inside the handler's turn.
  *
  * `ctx.phrase` and `ctx.tags` replace the event's own body line and ntfy tags: a failed turn rides `stop`'s gate with {@link failurePhrase} and `warning`.
  */
@@ -508,7 +526,8 @@ export function maybeSend(
 
     // Exactly one publish, to exactly one topic — see `routePush`.
     const phoneClick = clickUrl(config, ctx.sessionId);
-    const payload = () => ({ ...sessionPayload(resolveSessionLabel(config, ctx.sessionId), ctx.phrase ?? PHRASE[event]), tags: ctx.tags ?? TAGS[event] });
+    const payload = async (): Promise<PushBody> =>
+      ({ ...sessionPayload(await resolveSessionLabelAsync(config, ctx.sessionId), ctx.phrase ?? PHRASE[event]), tags: ctx.tags ?? TAGS[event] });
     if (!settings.notify.requireAfk) {
       routeAndDeliver(config, phoneClick, settings.idleSecs, readIdle, payload);
       return;
@@ -516,7 +535,7 @@ export function maybeSend(
     defer(async () => {
       if (!(await afkClausePasses(settings.notify, pctx))) return;
       const route = await routeTo(config, phoneClick, settings.idleSecs, readIdle);
-      await deliver({ ...payload(), click: route.click, topic: route.topic }, config);
+      await deliver({ ...(await payload()), click: route.click, topic: route.topic }, config);
     });
   } catch {
     /* a notification must never break the request that triggered it */

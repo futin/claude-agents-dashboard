@@ -188,7 +188,9 @@ unfiltered default rows, so the first poll after a restart usually finds the fol
 The scan's other cold reads are warmed the same way, in this order (`warmPoll` in `scan-snapshot.ts`): the root's first listing walk (`warmListing`,
 below), then one 16 KB head per transcript in the lookback (`warmLaunchCwds` in `transcript.ts` over `lookbackRefs` in `scan.ts`, the list
 `scanCandidates`' project pre-filter reads `launchCwd` from), then the folds, then each candidate's 256 KB tail (`warmTranscripts`, into the tail memo the
-rows read through `readTranscript`). Each warm does the same reads into the same cache the scan would, a few files per event-loop turn: it yields once 8 ms
+rows read through `readTranscript`), then the agent fold of each candidate with an `agent-*.jsonl` written within `SUBAGENT_STALL_MS`
+(`parentsWithFreshSubagents` in `scan.ts`, folded by `readAgentsCachedAsync`, #790) — the parents whose fold `subagentRunning` would otherwise run
+synchronously. Each warm does the same reads into the same cache the scan would, a few files per event-loop turn: it yields once 8 ms
 of work is spent (`sliceClock`). Each warm also opens a file its cache misses asynchronously first (`openAhead`, `server/lib/open-ahead.ts`), as do
 the desktop-store warm and the startup cwd warm: on this machine an on-access scanner held single `openSync` calls 45–102 ms (2026-12-03), and the async
 open moves that wait to the threadpool, so the read's own open finds the verdict cached (sync opens then peaked at 23–38 ms). On 2026-12-03 (macOS, 3,700
@@ -213,8 +215,8 @@ three of them above 100 ms.
 - **Main transcript only.** Subagent transcripts are not folded and the legacy `TodoWrite` tool is ignored. A list whose tasks were all deleted is `[]`, which
   renders like `null`.
 
-Off the poll, a single-row read still folds synchronously: `sessionFromRef` from the row endpoint or from notify's `resolveSessionLabel` pays a cold fold
-inline, into the same cache the warm fills. Measured 2026-10-07 on this machine: the largest transcript, 23,023,739 B with no task records, took 37.6 ms on the first call and 0.1 ms on the second;
+Off the poll, a single-row read from the row endpoint still folds synchronously: `sessionFromRef` pays a cold fold inline, into the same cache the warm
+fills. Notify's `resolveSessionLabelAsync` warms that one transcript in slices first (#790), so its `sessionFromRef` finds the fold up to date. Measured 2026-10-07 on this machine: the largest transcript, 23,023,739 B with no task records, took 37.6 ms on the first call and 0.1 ms on the second;
 a 5,883,377 B transcript holding 4 tasks took 9.9 ms, then 0.0 ms. Design and the record shapes it was measured over:
 [the spec](../superpowers/specs/2026-10-07-task-progress-design.md).
 With the plan markers added the same 23.0 MB transcript's first call took 132–148 ms and the second under 0.1 ms (measured 2026-10-07; the Agent calls that
@@ -601,7 +603,8 @@ so a coarse-mtime filesystem (1 s on HFS+ and some WSL or network mounts) cannot
 the held lists of child dirs it no longer names. A walk without tiers still stats every file, so there an append to an old file shows on the next walk.
 After, on the same machine (2026-11-24, macOS, 367 project dirs, 3,480 top-level transcripts): `listTranscripts` 52 → 16 ms warm median, and
 `findTranscript`'s no-refs name walk 35 → 1.2 ms. Two smaller per-poll costs went with it: `subagentRunning` keeps each subagent file's verdict against
-its `mtimeMs` and `size` and re-parses only a file that changed (entries leave once the file passes `SUBAGENT_STALL_MS`), and launch adoption's
+its `mtimeMs` and `size` and re-parses only a file that changed (each scan starts with `pruneSubagentVerdicts`, which drops every entry past `SUBAGENT_STALL_MS`, so a session that left the candidate pool does not
+keep its entries, #790), and launch adoption's
 `launchRowIds` takes the poll's own listing (`sharedListing`, required by its type) instead of walking the tree per launching id.
 
 **The tail scans are memoised by size and mtime** (`readTranscript` in `server/lib/transcript.ts`, #587). After #541 the walk was no longer the cost: the

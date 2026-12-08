@@ -755,7 +755,7 @@ command -v jq &gt; /dev/null 2&gt;&amp;1 || exit 0</code></pre>
 [ "$IDLE_MIN_S" != "0" ] &amp;&amp; at_desk "$IDLE_MIN_S" &amp;&amp; exit 0</code></pre>
 <p>Cost of guessing wrong: a dialog hidden from someone sitting right there. <strong>The session looks hung for up to ten minutes.</strong></p>
 <p><strong>b) <code>notify.ts</code> — unknown idle → DO push.</strong></p>
-<pre><code>// server/lib/notify.ts:89-97
+<pre><code>// server/lib/notify.ts:92-100
 async function afkClausePasses(policy: NotifyPolicy, ctx: PredicateContext): Promise&lt;boolean&gt; {
   if (!policy.requireAfk) return true;
   const idle = await ctx.readIdle();
@@ -957,7 +957,7 @@ export function getState(config: Config): RemoteAnswerState {
 <p>An earlier version of this comment also called the toggle "the only thing this app writes to disk". That was never true — the server writes settings, routines and other state files too — and the comment no longer claims it. A dev-loop detail drove a persistence decision, and the fail-open path (unwritable disk still works this run, and says so) means a read-only container doesn't lose the feature.</p>
 <p><strong>Stack 2 — should <em>this</em> one wait?</strong> The idle check, in the hook, per invocation. The server never makes this call, because the server can't see your keyboard from inside a container. It does read the same idle value for a different job: once a hold is open, <a href="../../../../server/lib/idle.ts"><code>idle.ts</code></a>'s <code>backAtDesk()</code> (<code>idle.ts:97-105</code>) asks whether you came back, so the stores' shared 5s reaper can release the hold early. An unreadable reading there means "stay held", never "release" — see <a href="#fail-open">Fail-open §6</a>.</p>
 <p><strong>Stack 3 — should it push?</strong> (<a href="../../../../server/lib/notify.ts"><code>notify.ts</code></a>) Orthogonal to the other two — it governs <em>notifications</em>, not waits:</p>
-<pre><code>// server/lib/notify.ts:76-86
+<pre><code>// server/lib/notify.ts:79-89
 export function notifyGateOpen(
   event: NotifyEvent,
   policy: NotifyPolicy,

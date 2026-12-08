@@ -10,7 +10,8 @@ import path from 'node:path';
 import { testAsync, userRecord, withServer } from '../api-harness.js';
 import { appSessionsRoot, desktopSweeps, resetArchivedCache, warmDesktopStore } from '../../server/lib/archived.js';
 import { resetTaskCache, taskCacheStats } from '../../server/lib/tasks.js';
-import { POLL_LISTING_MAX_AGE_MS, resetProcProbeCache, scanSnapshot } from '../../server/lib/scan-snapshot.js';
+import { POLL_LISTING_MAX_AGE_MS, resetProcProbeCache, scanSnapshot, warmDefaultSessionTasks } from '../../server/lib/scan-snapshot.js';
+import { _agentsCacheSize, _resetAgentsCache } from '../../server/lib/agents-cache.js';
 import { listingWalkStats, resetListingCache } from '../../server/lib/transcript-listing.js';
 import { setProbeExec, type ProbeExec } from '../../server/lib/scan.js';
 import { originCacheStats, resetOriginCache, resetTranscriptMemo, transcriptMemoStats } from '../../server/lib/transcript.js';
@@ -224,6 +225,24 @@ export async function run(): Promise<number> {
         assert.deepStrictEqual((await scanSnapshot(h.cfg)).sessions.map(s => s.id), ['lw-1']);
         assert.deepStrictEqual(listingWalkStats(), { walks: 0, slicedWalks: 1 });
       } finally { resetListingCache(); }
+    });
+  }));
+
+  check(await testAsync('the poll\'s warm folds the agents of a candidate with a fresh subagent file, and of no other candidate (#790)', async () => {
+    await withServer(ENV, async h => {
+      const parent = h.plant('sa-parent');
+      h.plant('sa-plain');
+      const subDir = path.join(path.dirname(parent), 'sa-parent', 'subagents');
+      fs.mkdirSync(subDir, { recursive: true });
+      fs.writeFileSync(path.join(subDir, 'agent-a0b1c2d3.jsonl'),
+        JSON.stringify({ type: 'user', isSidechain: true, message: { role: 'user', content: 'go' } }) + '\n');
+      _resetAgentsCache();
+      try {
+        await warmDefaultSessionTasks(h.cfg);
+        assert.equal(_agentsCacheSize(), 1, 'the warm folds the parked parent only');
+        assert.equal((await scanSnapshot(h.cfg)).sessions.length, 2);
+        assert.equal(_agentsCacheSize(), 1, 'the scan after the warm folds no other session');
+      } finally { _resetAgentsCache(); }
     });
   }));
 

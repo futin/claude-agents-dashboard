@@ -5,12 +5,18 @@ import os from 'node:os';
 import path from 'node:path';
 
 import * as scan from '../../server/lib/scan.js';
+import { setWarmSliceMs } from '../../server/lib/transcript.js';
 import { DEFAULTS, parseEnv, toPosInt, loadConfig, isDockerContainer } from '../../server/lib/config.js';
 import { refreshCwd } from '../../server/lib/token-refresh.js';
 import { holdKind, type HoldKind } from '../../client/src/lib/holds.js';
 
 function test(name: string, fn: () => void): boolean {
   try { fn(); console.log('  ✓ ' + name); return true; }
+  catch (e) { console.log('  ✗ ' + name); console.log('    ' + (e as Error).message); return false; }
+}
+
+async function atest(name: string, fn: () => Promise<void>): Promise<boolean> {
+  try { await fn(); console.log('  ✓ ' + name); return true; }
   catch (e) { console.log('  ✗ ' + name); console.log('    ' + (e as Error).message); return false; }
 }
 
@@ -65,7 +71,7 @@ function at(rec: any, iso: string) {
   return { ...rec, timestamp: iso };
 }
 
-export function run(): number {
+export async function run(): Promise<number> {
   console.log('\n=== config.ts ===\n');
   let p = 0, f = 0;
 
@@ -1849,6 +1855,48 @@ export function run(): number {
     assert.strictEqual(scan.subagentCheckStats().entries, entries - 1);
   })) p++; else f++;
 
+  if (test('parentsWithFreshSubagents: a parent with a 1-minute-old agent file is returned; one past SUBAGENT_STALL_MS, none or a non-agent file is not', () => {
+    const fresh = subRoot('pfresh', '/a/pfresh', bgParent(), subBusy, 60 * 1000);
+    const ref = (root: string, id: string) => ({ file: path.join(root, '-a-' + id, id + '.jsonl'), id }) as scan.TranscriptRef;
+    assert.deepStrictEqual(scan.parentsWithFreshSubagents([ref(fresh.root, 'pfresh')], subNow), [fresh.parentFile]);
+    const stale = subRoot('pstale', '/a/pstale', bgParent(), subBusy, scan.SUBAGENT_STALL_MS + 1);
+    assert.deepStrictEqual(scan.parentsWithFreshSubagents([ref(stale.root, 'pstale')], subNow), []);
+    const bare = makeRoot([{ dirName: '-a-pbare', id: 'pbare', mtimeMs: subNow, records: [metaRec('/a/pbare', 'main')] }]);
+    assert.deepStrictEqual(scan.parentsWithFreshSubagents([ref(bare, 'pbare')], subNow), []);
+    const other = makeRoot([{ dirName: '-a-pother', id: 'pother', mtimeMs: subNow, records: [metaRec('/a/pother', 'main')] }]);
+    const otherDir = path.join(other, '-a-pother', 'pother', 'subagents');
+    fs.mkdirSync(otherDir, { recursive: true });
+    const notAgent = path.join(otherDir, 'journal.jsonl');
+    fs.writeFileSync(notAgent, JSON.stringify(assistantPending()));
+    fs.utimesSync(notAgent, (subNow - 60 * 1000) / 1000, (subNow - 60 * 1000) / 1000);
+    assert.deepStrictEqual(scan.parentsWithFreshSubagents([ref(other, 'pother')], subNow), []);
+  })) p++; else f++;
+
+  if (test('pruneSubagentVerdicts drops a verdict once its file is past SUBAGENT_STALL_MS, and keeps it at exactly the window', () => {
+    const { parentFile } = subRoot('prune', '/a/prune', bgParent(), subBusy, 60 * 1000);
+    scan.pruneSubagentVerdicts(Number.MAX_SAFE_INTEGER); // clear what earlier cases left, so this file's verdict is the only one held
+    assert.strictEqual(scan.subagentRunning(parentFile, 'prune', subNow), true);
+    const held = scan.subagentCheckStats().entries;
+    assert.strictEqual(held, 1);
+    const written = subNow - 60 * 1000;
+    scan.pruneSubagentVerdicts(written + scan.SUBAGENT_STALL_MS);
+    assert.strictEqual(scan.subagentCheckStats().entries, held, 'exactly at the window: kept');
+    scan.pruneSubagentVerdicts(written + scan.SUBAGENT_STALL_MS + 1);
+    assert.strictEqual(scan.subagentCheckStats().entries, held - 1, 'one ms past it: dropped');
+  })) p++; else f++;
+
+  if (test('a session that left the candidate pool has its verdicts dropped by a later scan past the window', () => {
+    const { root } = subRoot('gone', '/a/gone', bgParent(), subBusy, 60 * 1000);
+    scan.pruneSubagentVerdicts(Number.MAX_SAFE_INTEGER);
+    const baseline = scan.subagentCheckStats().entries;
+    assert.strictEqual(subScan(root), 'working');
+    assert.strictEqual(scan.subagentCheckStats().entries, baseline + 1, 'the scan holds the subagent verdict');
+    // Past the lookback the session is no candidate, so subagentRunning never visits its file again; only the per-scan prune can drop it.
+    const later = subNow + 25 * 60 * 60 * 1000;
+    for (let i = 0; i < 2; i++) scan.scanSessions({ maxSessions: 5, activeWindowMin: 5, lookbackHours: 24 }, { root, now: later, skipProcScan: true });
+    assert.strictEqual(scan.subagentCheckStats().entries, baseline);
+  })) p++; else f++;
+
   // #368: the usage-limit record Claude Code appends to the session and to each of its subagents.
   const limitRec = { type: 'assistant', isApiErrorMessage: true, error: 'rate_limit', quotaLimits: { resetsAt: 1789749000, rateLimitType: 'five_hour' },
     message: { role: 'assistant', model: '<synthetic>', stop_reason: 'stop_sequence', usage: { input_tokens: 0 }, content: [{ type: 'text', text: 'You\'ve hit your session limit' }] } };
@@ -1951,8 +1999,41 @@ export function run(): number {
     assert.deepStrictEqual(pool.filter(id => id.startsWith('be')), []);
   })) p++; else f++;
 
+  /** Two project dirs, three top-level transcripts, two `subagents/agent-*.jsonl` files and one file a level too deep. */
+  const slicedRoot = (): string => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-usage-sliced-'));
+    fs.mkdirSync(path.join(root, '-a-p1', 's1', 'subagents', 'deeper'), { recursive: true });
+    fs.mkdirSync(path.join(root, '-a-p2', 's3', 'subagents'), { recursive: true });
+    for (const f of ['-a-p1/s1.jsonl', '-a-p1/s2.jsonl', '-a-p2/s3.jsonl', '-a-p1/s1/subagents/agent-a.jsonl', '-a-p2/s3/subagents/agent-b.jsonl',
+      '-a-p1/s1/subagents/deeper/agent-x.jsonl']) fs.writeFileSync(path.join(root, f), '{}\n');
+    return root;
+  };
+
+  if (await atest('listUsageTranscriptsInSlices deep-equals listUsageTranscripts: same refs, same order, parent ids, nothing deeper', async () => {
+    const root = slicedRoot();
+    const want = scan.listUsageTranscripts(root);
+    assert.strictEqual(want.length, 5);
+    assert.deepStrictEqual(await scan.listUsageTranscriptsInSlices(root), want);
+    assert.deepStrictEqual(want.map(r => r.parentId), [null, null, null, 's1', 's3']);
+    assert.ok(!want.some(r => r.id === 'agent-x'), 'a file under subagents/deeper/ is not listed');
+  })) p++; else f++;
+
+  if (await atest('listUsageTranscriptsInSlices yields to the event loop between units at a 0 ms slice', async () => {
+    const root = slicedRoot();
+    setWarmSliceMs(0);
+    try {
+      let ran = false;
+      setImmediate(() => { ran = true; });
+      const refs = await scan.listUsageTranscriptsInSlices(root);
+      assert.strictEqual(refs.length, 5);
+      assert.ok(ran, 'a setImmediate queued before the walk ran before it resolved');
+    } finally {
+      setWarmSliceMs(null);
+    }
+  })) p++; else f++;
+
   console.log('\nPassed: ' + p + '  Failed: ' + f + '\n');
   return f;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) process.exit(run() > 0 ? 1 : 0);
+if (import.meta.url === `file://${process.argv[1]}`) process.exit((await run()) > 0 ? 1 : 0);

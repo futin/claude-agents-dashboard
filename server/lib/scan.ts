@@ -363,6 +363,43 @@ export function listUsageTranscripts(root: string): UsageTranscriptRef[] {
 }
 
 /**
+ * {@link listUsageTranscripts} in slices: the same refs in the same order, every file stat-ed on every call (no {@link StatTiers} — a lagged stat drops
+ * ledger spend for good, #662), but it yields between project dirs and between stats, as {@link listTranscriptsInSlices} does, so the usage ledger's
+ * minute tick (~9,600 files on 2026-12-07) never holds the loop for the whole walk.
+ */
+export async function listUsageTranscriptsInSlices(root: string): Promise<UsageTranscriptRef[]> {
+  const tick = sliceClock();
+  const topCands: Candidate[] = [];
+  const nestedCands: (Candidate & { parentId: string })[] = [];
+  for (const d of cachedEntries(root)) {
+    if (!d.isDir) continue;
+    const dir = path.join(root, d.name);
+    for (const e of cachedEntries(dir)) {
+      if (!e.isDir) {
+        if (e.name.endsWith('.jsonl')) topCands.push({ full: path.join(dir, e.name), dirName: d.name });
+        continue;
+      }
+      const agentDir = path.join(dir, e.name, SUBAGENT_DIR);
+      for (const name of jsonlNames(agentDir)) nestedCands.push({ full: path.join(agentDir, name), dirName: d.name, parentId: e.name });
+    }
+    await tick();
+  }
+  const top: UsageTranscriptRef[] = [];
+  for (const c of topCands) {
+    const ref = statRef(c.full, c.dirName);
+    if (ref) top.push({ ...ref, parentId: null });
+    await tick();
+  }
+  const nested: UsageTranscriptRef[] = [];
+  for (const c of nestedCands) {
+    const ref = statRef(c.full, c.dirName);
+    if (ref) nested.push({ ...ref, parentId: c.parentId });
+    await tick();
+  }
+  return top.concat(nested);
+}
+
+/**
  * Collapse per-file refs to one per session id, keeping the newest file.
  *
  * An id does not name a file: Claude Code files each record under the project
@@ -449,7 +486,8 @@ export const SUBAGENT_STALL_MS = 15 * 60 * 1000;
 
 /**
  * Each subagent file's last verdict, keyed by path: reused while its `mtimeMs` and `size` hold, so an unchanged file is not re-parsed every poll.
- * Entries go when their file passes {@link SUBAGENT_STALL_MS}, which bounds the map to files written in the last 15 minutes.
+ * {@link pruneSubagentVerdicts} drops every entry past {@link SUBAGENT_STALL_MS} once per scan, which bounds the map to files written in the last 15
+ * minutes — including those of sessions that have left the candidate pool, whose files {@link subagentRunning} never visits again (#790).
  */
 const subagentVerdicts = new Map<string, { mtimeMs: number; size: number; unfinished: boolean }>();
 let subagentReads = 0;
@@ -496,6 +534,32 @@ export function subagentRunning(parentFile: string, sessionId: string, nowMs: nu
   if (!unfinished) return false;
   const jobs = readAgentsCached(parentFile);
   return !!jobs && jobs.some(j => j.status === 'running');
+}
+
+/**
+ * Drop every held subagent verdict whose file was last written more than {@link SUBAGENT_STALL_MS} before `nowMs`. `scanSessions` calls it once per
+ * pass: {@link subagentRunning} only evicts the files it visits, and a session that left the candidate pool is never visited again (#790).
+ */
+export function pruneSubagentVerdicts(nowMs: number): void {
+  for (const [file, v] of subagentVerdicts) if (nowMs - v.mtimeMs > SUBAGENT_STALL_MS) subagentVerdicts.delete(file);
+}
+
+/**
+ * The parents among `refs` with an `agent-*.jsonl` written within {@link SUBAGENT_STALL_MS} of `nowMs` — exactly the parents step 3 of
+ * {@link subagentRunning} may fold with the synchronous `readAgentsCached`. The poll's warm folds these first with the sliced reader, so the scan
+ * after it finds them cached (#790). One listing per parent through `dir-cache.ts`, one `stat` per agent file; no file is parsed.
+ */
+export function parentsWithFreshSubagents(refs: readonly TranscriptRef[], nowMs: number): string[] {
+  const out: string[] = [];
+  for (const ref of refs) {
+    const dir = path.join(path.dirname(ref.file), ref.id, SUBAGENT_DIR);
+    const fresh = cachedEntries(dir).some(({ name }) => {
+      if (!name.startsWith('agent-') || !name.endsWith('.jsonl')) return false;
+      try { return nowMs - fs.statSync(path.join(dir, name)).mtimeMs <= SUBAGENT_STALL_MS; } catch { return false; }
+    });
+    if (fresh) out.push(ref.file);
+  }
+  return out;
 }
 
 /**
@@ -1008,6 +1072,7 @@ export function scanSessions(config: Partial<Config>, options: ScanOptions = {})
   const cfg = config || {};
   const activeWindowMin = (cfg.activeWindowMin ?? 0) > 0 ? (cfg.activeWindowMin as number) : 5;
   const { candidates, projectOf, wanted, maxSessions, now } = scanCandidates(cfg, options);
+  pruneSubagentVerdicts(now);
   const claudeRoots = options.claudeRoots ?? defaultClaudeRoots(options.homeDir);
 
   const proc = options.skipProcScan ? null : options.proc ?? null;

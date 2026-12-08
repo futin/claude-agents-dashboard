@@ -770,11 +770,11 @@ One line per tick to `.usage-ledger.jsonl` (repo root, or `DASHBOARD_STATE_DIR` 
 the history log), written from the same fetch-success path that calls
 `recordTick`, so a ledger line and a history sample describe the same instant.
 Each tick reads only the bytes appended to each transcript since the last one
-(a RAM map of per-file offsets over `listUsageTranscripts`), sums `message.usage`
+(a RAM map of per-file offsets over `listUsageTranscriptsInSlices`, the sliced form of `listUsageTranscripts`), sums `message.usage`
 per model, and appends `{t, prevT, tok, req, sur}` — `tok` weighed in tokens, `req`
 counted in requests, `sur` the same tokens split by the session surface that spent them.
 
-Thirteen things are deliberate:
+Fourteen things are deliberate:
 
 - **`prevT` is carried explicitly.** It is what makes a recording gap visible;
   a bare `t` could never show that two lines do not abut, and the fitter would
@@ -802,7 +802,8 @@ Thirteen things are deliberate:
   minute, rather than a backlog dumped into a single interval.
 - **Seeding stats, it never reads.** Each offset starts at the transcript's current size, so a restart costs one `stat` per file. Reading to the end
   instead — which the seeding tick then discarded — blocked the event loop for ~4.5 min on every `tsx watch` restart (2026-10-15: 4,158 transcripts,
-  2.7 GB). A file caught mid-line loses only that record, which predates the seed.
+  2.7 GB). A file caught mid-line loses only that record, which predates the seed. The first window opens when the sliced walk ends, not when the tick
+  started: a file stat-ed mid-walk holds bytes written after the tick began, and a window opened earlier would claim spend no cursor reads (#790).
 - **A file first seen after the seed is read from at most its last 8 MiB** (`NEW_FILE_READ_CAP`, eight `FOLD_CHUNK_BYTES`). A transcript that big on
   arrival is a fork or a restore, whose old records `sumWindow` drops anyway; a real new session writes far less in its first minute. The start lands
   mid-line, and that fragment fails to parse like any junk line.
@@ -813,10 +814,15 @@ Thirteen things are deliberate:
 - **Every transcript is still stat-ed once a minute, and that stays.** The tick runs from the usage timer (`startUsageRecording`), never from a request,
   and its stat walk over every top-level and subagent transcript is its one corpus-sized cost: 39.1 ms warm for 8,198 files (2026-11-27, macOS). The stats
   cannot be skipped for the directory-mtime reason in [sessions.md](sessions.md) ("Directory mtime cannot replace the per-file stat": an append never
-  moves a dir's mtime, and any old transcript can be resumed), and async stats would spread the same work across event-loop ticks rather than cut it (#587).
+  moves a dir's mtime, and any old transcript can be resumed). Spreading them does not cut the work (#587), but it does stop the walk holding the loop:
+  since #790 the tick walks through `listUsageTranscriptsInSlices`, which yields between project dirs and between stats, and `collectEvents` yields after
+  each file it reads (~9,600 files on 2026-12-07). Every file is still stat-ed every tick — no tiers.
   Nor can the tick read the sessions' held listing, whose tiers save the poll most of its stats (#662): that listing may be 3 s old, and it sees an
   append to a transcript idle over 7 days up to 30 s late. `sumWindow` drops an event at or before `prevT`, so a record a lagged listing hides past a
   tick is never counted late — it is lost. A tick's own walk, after `nowMs`, is what makes every record at or before `nowMs` reach its own window.
+- **One tick at a time.** `recordLedgerTick` is async now, and a call while a tick is still walking resolves at once and does nothing: that minute's
+  bytes are read by the next tick, inside its window, so at worst one line spans two minutes, which its `prevT` records. A `resetLedgerRecorder`
+  (a recording toggle) during a walk wins: the overtaken tick sees the bumped generation after its next await and writes no cursor, `pending` or line.
 - **A transcript gone from the listing loses its cursor** on the same tick: `collectEvents` already holds the listing, so the prune costs no walk, and
   the cursor map no longer grows with every session the server has ever seen.
 - **A record stamped after its tick is carried, not dropped.** `nowMs` is taken before the walk, so a record Claude Code appends while the walk runs

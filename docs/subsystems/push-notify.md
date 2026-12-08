@@ -145,7 +145,9 @@ is evaluated last and behind a thunk, so a policy that does not use it never pay
 The read is async (spec `2026-11-14-poll-path-probes-design.md` A1), so the predicate splits in two. `notifyGateOpen` is the synchronous part — every clause
 but `requireAfk` — and is all that the senders without an AFK clause (routines, usage, tick caps) and their `usageCanSend` / `tickCanSend` probes ever call. `shouldNotify` is
 async and adds the `requireAfk` clause. `maybeSend` checks the gate inline; when the policy has `requireAfk`, or desk routing needs a reading, the send is
-deferred until the reading lands, and otherwise it goes out synchronously as before. Tests await `notifySettled()` for the deferred sends.
+deferred until the reading lands. A session push is deferred either way, since #790: its label reads the transcript (below), so it never goes out inside
+the hook POST's turn. The routine, usage and tick-cap pushes, whose payloads are ready, still go out synchronously when no reading is needed. Tests await
+`notifySettled()` for the deferred sends.
 
 ### The predicate is not the only AFK gate
 
@@ -265,9 +267,10 @@ failing closed when there is none; and the push is sent even mid phone-conversat
 lookup key — the route never echoes it — and the hook never reads `last_assistant_message` or `error_details`, which carry the CLI's error text and the API
 host. `StopFailure` is fire-and-forget (the CLI ignores the hook's output), so a failed turn never opens the reply-window hold.
 
-`resolveSessionLabel` reads both parts off one row built the way `GET /api/sessions/:id/row` builds it — `findTranscript` for the id, then `sessionFromRef`
+`resolveSessionLabelAsync` reads both parts off one row built the way `GET /api/sessions/:id/row` builds it — `findTranscript` for the id, then `sessionFromRef`
 with no liveness probe, no wait sets and none of the list's skips — resolved *after* the predicate passes so the read is never paid for a push that will not
-be sent. The title is `repo ?? project`, so a worktree session reads as its main checkout. No scan runs, so a session outside the list's top rows or its
+be sent. Before the row is built it warms that one transcript's task fold, tail memo and agents fold in slices (#790), so `sessionFromRef` reads only what
+was appended since instead of folding a whole transcript in one turn. The title is `repo ?? project`, so a worktree session reads as its main checkout. No scan runs, so a session outside the list's top rows or its
 lookback still gets its name. An id with no transcript falls back to its first 8 characters as the title and no name.
 
 ## The fifth event: `routine-failed`

@@ -5,9 +5,10 @@ import os from 'node:os';
 import path from 'node:path';
 
 import {
-  AUTO_MODES, failurePhrase, maybeSend, ntfyHeaders, resetNotify, resolveSessionLabel, routineClickUrl, sendRoutineEvent, sendTest, sendTickCappedEvent, sendUsageEvent,
+  AUTO_MODES, failurePhrase, maybeSend, ntfyHeaders, resetNotify, resolveSessionLabelAsync, routineClickUrl, sendRoutineEvent, sendTest, sendTickCappedEvent, sendUsageEvent,
   notifySettled, setIdleSource, setLabelResolver, setRequest, setSender, shouldNotify, tickCanSend, tickCappedClickUrl, usageCanSend, usageClickUrl
 } from '../../server/lib/notify.js';
+import { _agentsCacheSize } from '../../server/lib/agents-cache.js';
 import { atDesk } from '../../server/lib/idle.js';
 import { DEFAULT_NOTIFY, NOTIFY_EVENTS, resetSettings, setSettings } from '../../server/lib/settings.js';
 import { resetState } from '../../server/lib/remoteState.js';
@@ -224,29 +225,33 @@ export async function run(): Promise<number> {
 
   const SID = 'abc12345-0000-0000-0000-000000000000';
 
-  if (await testAsync('maybeSend delivers when the policy passes', () => inTmpCwd(sent => {
+  if (await testAsync('maybeSend delivers when the policy passes', () => inTmpCwd(async sent => {
     setSettings({ notify: { enabled: true, events: { stop: true } } });
     maybeSend(conf(), 'stop', { sessionId: SID });
+    await notifySettled();
     assert.strictEqual(sent.length, 1);
     assert.strictEqual(sent[0].title, 'demo-project');
     assert.strictEqual(sent[0].body, 'Task finished');
   }))) p++; else f++;
 
-  if (await testAsync('maybeSend is silent when the policy fails', () => inTmpCwd(sent => {
+  if (await testAsync('maybeSend is silent when the policy fails', () => inTmpCwd(async sent => {
     setSettings({ notify: { enabled: false, events: { stop: true } } });
     maybeSend(conf(), 'stop', { sessionId: SID });
+    await notifySettled();
     assert.strictEqual(sent.length, 0);
   }))) p++; else f++;
 
-  if (await testAsync('no topic configured means nothing is sent', () => inTmpCwd(sent => {
+  if (await testAsync('no topic configured means nothing is sent', () => inTmpCwd(async sent => {
     setSettings({ notify: { enabled: true, events: { stop: true } } });
     maybeSend(conf({ ntfyTopic: '' }), 'stop', { sessionId: SID });
+    await notifySettled();
     assert.strictEqual(sent.length, 0);
   }))) p++; else f++;
 
-  if (await testAsync('the visible payload carries no work content', () => inTmpCwd(sent => {
+  if (await testAsync('the visible payload carries no work content', () => inTmpCwd(async sent => {
     setSettings({ notify: { enabled: true, events: { question: true } } });
     maybeSend(conf(), 'question', { sessionId: SID, permissionMode: 'bypassPermissions' });
+    await notifySettled();
     assert.strictEqual(sent.length, 1);
     // The click URL legitimately holds the id; nothing the user reads may.
     const visible = `${sent[0].title} ${sent[0].body} ${sent[0].tags}`;
@@ -281,73 +286,93 @@ export async function run(): Promise<number> {
     for (const [kind, label] of table) assert.strictEqual(failurePhrase(kind), `Turn failed — ${label}`, kind);
   })) p++; else f++;
 
-  if (await testAsync('maybeSend: ctx.tags and ctx.phrase replace the stop push’s tags and body line', () => inTmpCwd(sent => {
+  if (await testAsync('maybeSend: ctx.tags and ctx.phrase replace the stop push’s tags and body line', () => inTmpCwd(async sent => {
     setSettings({ notify: { enabled: true, events: { stop: true } } });
     maybeSend(conf(), 'stop', { sessionId: SID, phrase: 'Turn failed — rate limit', tags: 'warning' });
+    await notifySettled();
     assert.strictEqual(sent.length, 1);
     assert.strictEqual(sent[0].body.split('\n')[0], 'Turn failed — rate limit');
     assert.strictEqual(sent[0].tags, 'warning');
   }))) p++; else f++;
 
-  if (await testAsync('maybeSend: without ctx.tags a stop push keeps white_check_mark', () => inTmpCwd(sent => {
+  if (await testAsync('maybeSend: without ctx.tags a stop push keeps white_check_mark', () => inTmpCwd(async sent => {
     setSettings({ notify: { enabled: true, events: { stop: true } } });
     maybeSend(conf(), 'stop', { sessionId: SID });
+    await notifySettled();
     assert.strictEqual(sent.length, 1);
     assert.strictEqual(sent[0].tags, 'white_check_mark');
   }))) p++; else f++;
 
-  if (await testAsync('the click URL deep-links to the session', () => inTmpCwd(sent => {
+  if (await testAsync('the click URL deep-links to the session', () => inTmpCwd(async sent => {
     setSettings({ notify: { enabled: true, events: { question: true } } });
     maybeSend(conf(), 'question', { sessionId: SID });
+    await notifySettled();
     assert.strictEqual(sent[0].click, `https://dash.example/?session=${SID}`);
   }))) p++; else f++;
 
-  if (await testAsync('no public URL means no click header', () => inTmpCwd(sent => {
+  if (await testAsync('no public URL means no click header', () => inTmpCwd(async sent => {
     setSettings({ notify: { enabled: true, events: { question: true } } });
     maybeSend(conf({ publicUrl: '' }), 'question', { sessionId: SID });
+    await notifySettled();
     assert.strictEqual(sent.length, 1, 'the push still goes out');
     assert.strictEqual(sent[0].click, '');
   }))) p++; else f++;
 
   // The title is the repo, never a fixed 'Claude Code': Lookout's icon and the OS's "from Lookout" line already say where the push came from, and on a
   // watch the title is most of what fits.
-  if (await testAsync('the repo is the title and the event alone is the body of an unnamed session', () => inTmpCwd(sent => {
+  if (await testAsync('the repo is the title and the event alone is the body of an unnamed session', () => inTmpCwd(async sent => {
     setSettings({ notify: { enabled: true, events: { question: true } } });
     maybeSend(conf(), 'question', { sessionId: SID });
+    await notifySettled();
     assert.deepStrictEqual([sent[0].title, sent[0].body], ['demo-project', 'Question waiting']);
   }))) p++; else f++;
 
-  if (await testAsync('a named session puts its name on the body\'s second line', () => inTmpCwd(sent => {
+  if (await testAsync('a named session puts its name on the body\'s second line', () => inTmpCwd(async sent => {
     setLabelResolver(() => ({ repo: 'demo-project', name: 'fix lookout push' }));
     setSettings({ notify: { enabled: true, events: { plan: true } } });
     maybeSend(conf(), 'plan', { sessionId: SID });
+    await notifySettled();
     assert.deepStrictEqual([sent[0].title, sent[0].body], ['demo-project', 'Plan waiting for review\nfix lookout push']);
   }))) p++; else f++;
 
-  if (await testAsync('a session named after its repo does not repeat the name', () => inTmpCwd(sent => {
+  if (await testAsync('a session named after its repo does not repeat the name', () => inTmpCwd(async sent => {
     setLabelResolver(() => ({ repo: 'demo-project', name: 'demo-project' }));
     setSettings({ notify: { enabled: true, events: { permission: true } } });
     maybeSend(conf(), 'permission', { sessionId: SID });
+    await notifySettled();
     assert.strictEqual(sent[0].body, 'Permission dialog open');
   }))) p++; else f++;
 
-  if (await testAsync('a phrase override replaces the stock event phrase', () => inTmpCwd(sent => {
+  if (await testAsync('a phrase override replaces the stock event phrase', () => inTmpCwd(async sent => {
     setSettings({ notify: { enabled: true, events: { stop: true } } });
     maybeSend(conf(), 'stop', { sessionId: SID, phrase: 'Finished — reply window open' });
+    await notifySettled();
     assert.strictEqual(sent.length, 1);
     assert.deepStrictEqual([sent[0].title, sent[0].body], ['demo-project', 'Finished — reply window open']);
   }))) p++; else f++;
 
   // The one case that exercises the real lookup, so the fallback is covered
   // rather than stubbed. Reads one listing; no id this shaped can ever match.
-  if (test('an unknown session falls back to a short id', () => {
+  if (await testAsync('an unknown session falls back to a short id', async () => {
     resetNotify();
-    assert.deepStrictEqual(resolveSessionLabel(conf(), 'deadbeef-0000-0000-0000-000000000000'), { repo: 'deadbeef', name: null });
+    assert.deepStrictEqual(await resolveSessionLabelAsync(conf(), 'deadbeef-0000-0000-0000-000000000000'), { repo: 'deadbeef', name: null });
+  })) p++; else f++;
+
+  if (await testAsync('a label seam that throws or rejects resolves to the short-id fallback', async () => {
+    const id = 'feedface-0000-0000-0000-000000000000';
+    try {
+      setLabelResolver(() => { throw new Error('boom'); });
+      assert.deepStrictEqual(await resolveSessionLabelAsync(conf(), id), { repo: 'feedface', name: null });
+      setLabelResolver(() => Promise.reject(new Error('boom')));
+      assert.deepStrictEqual(await resolveSessionLabelAsync(conf(), id), { repo: 'feedface', name: null });
+    } finally {
+      resetNotify();
+    }
   })) p++; else f++;
 
   // #312: the label is read from the one transcript, not from a scan's top rows — a named session past the
   // lookback, behind more than `maxSessions` newer ones, used to come back as its id prefix.
-  if (test('a named session outside the scan window still gets its name', () => {
+  if (await testAsync('a named session outside the scan window still gets its name', async () => {
     resetNotify();
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-label-'));
     const dir = path.join(root, '-x-proj');
@@ -363,14 +388,17 @@ export async function run(): Promise<number> {
     for (let i = 0; i < 3; i++) write(`newer-${i}`, [user('/x/proj')]);
     const c = conf({ lookbackHours: 48, maxSessions: 2 });
     // Not a git checkout, so the repo falls back to the folder name.
-    assert.deepStrictEqual(resolveSessionLabel(c, id, root), { repo: 'proj', name: 'my-name' });
+    const agentsBefore = _agentsCacheSize();
+    assert.deepStrictEqual(await resolveSessionLabelAsync(c, id, root), { repo: 'proj', name: 'my-name' });
+    assert.strictEqual(_agentsCacheSize(), agentsBefore + 1, 'the label warms the transcript\'s agents fold before building the row');
   })) p++; else f++;
 
-  if (await testAsync('a throwing sender never escapes maybeSend', () => inTmpCwd(() => {
+  if (await testAsync('a throwing sender never escapes maybeSend', () => inTmpCwd(async () => {
     let calls = 0;
     setSettings({ notify: { enabled: true, events: { stop: true } } });
     setSender(() => { calls++; throw new Error('network down'); });
     assert.doesNotThrow(() => maybeSend(conf(), 'stop', { sessionId: SID }));
+    await notifySettled();
     assert.strictEqual(calls, 1, 'the sender must actually run, or nothing here was tested');
   }))) p++; else f++;
 
@@ -474,6 +502,7 @@ export async function run(): Promise<number> {
     setSettings({ notify: { enabled: true, events: { stop: true } } });
     setSender(() => { calls++; return Promise.reject(new Error('socket hang up')); });
     assert.doesNotThrow(() => maybeSend(conf(), 'stop', { sessionId: SID }));
+    await notifySettled();
     assert.strictEqual(calls, 1, 'the sender must actually run, or nothing here was tested');
     // An un-awaited rejection surfaces a tick later, so give it one before the
     // process gets the chance to die on it.
@@ -508,11 +537,12 @@ export async function run(): Promise<number> {
   // --- the idle reading is a thunk so an uninterested policy never spawns
   // `ioreg`, and memoised so an interested one spawns exactly once.
 
-  if (await testAsync('maybeSend never reads idle when no clause wants it', () => inTmpCwd(() => {
+  if (await testAsync('maybeSend never reads idle when no clause wants it', () => inTmpCwd(async () => {
     let calls = 0;
     setSettings({ idleSecs: 60, notify: { enabled: true, events: { stop: true } } });
     setIdleSource(() => { calls++; return 300; });
     maybeSend(conf(), 'stop', { sessionId: SID });
+    await notifySettled();
     assert.strictEqual(calls, 0, 'requireAfk off and no desk topic must cost no ioreg spawn');
   }))) p++; else f++;
 
@@ -580,10 +610,11 @@ export async function run(): Promise<number> {
   // desk path works says nothing about the path everyone who never sets a desk
   // topic is still on.
   if (await testAsync('with no desk topic, sitting at the desk changes nothing', () =>
-    inTmpCwd(sent => {
+    inTmpCwd(async sent => {
       setSettings({ idleSecs: 60, notify: { enabled: true, events: { stop: true } } });
       setIdleSource(() => 10);
       maybeSend(conf(), 'stop', { sessionId: SID });
+      await notifySettled();
       assert.strictEqual(sent.length, 1);
       assert.strictEqual(sent[0].topic, 'test-topic');
       assert.strictEqual(sent[0].click, `https://dash.example/?session=${SID}`);
@@ -623,12 +654,18 @@ export async function run(): Promise<number> {
     assert.strictEqual(sent.length, 1);
   }))) p++; else f++;
 
-  if (await testAsync('fast path: no requireAfk and no desk topic sends before maybeSend returns', () => inTmpCwd(sent => {
+  // #790: the session label reads the transcript, so even with no idle reading wanted the push is deferred — never sent inside the handler's turn.
+  if (await testAsync('no requireAfk and no desk topic: nothing sent when maybeSend returns, exactly one push once settled', () => inTmpCwd(async sent => {
     setSettings({ idleSecs: 300, notify: { enabled: true, events: { stop: true } } });
+    setLabelResolver(() => ({ repo: 'demo-project', name: 'fix lookout push' }));
     const r = heldReader();
     setIdleSource(r.fn);
     maybeSend(conf(), 'stop', { sessionId: SID });
+    assert.strictEqual(sent.length, 0, 'no request before maybeSend returns');
+    await notifySettled();
     assert.strictEqual(sent.length, 1);
+    assert.deepStrictEqual([sent[0].title, sent[0].body, sent[0].topic, sent[0].click],
+      ['demo-project', 'Task finished\nfix lookout push', 'test-topic', `https://dash.example/?session=${SID}`]);
     assert.strictEqual(r.calls, 0);
   }))) p++; else f++;
 
@@ -644,7 +681,7 @@ export async function run(): Promise<number> {
     assert.strictEqual(sent.length, 1, 'unreadable → push anyway, as before');
   }))) p++; else f++;
 
-  if (await testAsync('usageCanSend and tickCanSend answer a plain boolean with requireAfk on, and never read idle', () => inTmpCwd(() => {
+  if (await testAsync('usageCanSend and tickCanSend answer a plain boolean with requireAfk on, and never read idle', () => inTmpCwd(async () => {
     setSettings({ idleSecs: 300, notify: { enabled: true, events: { 'usage-limit': true, 'tick-capped': true }, requireAfk: true } });
     let calls = 0;
     setIdleSource(async () => { calls++; return 10; });
@@ -706,26 +743,26 @@ export async function run(): Promise<number> {
     assert.strictEqual(await shouldNotify('question', pol, ctx()), false);
   })) p++; else f++;
 
-  if (await testAsync('sendRoutineEvent: master off sends nothing, even with the event ticked', () => inTmpCwd(sent => {
+  if (await testAsync('sendRoutineEvent: master off sends nothing, even with the event ticked', () => inTmpCwd(async sent => {
     setSettings({ notify: { enabled: false, events: { 'routine-failed': true } } });
     assert.strictEqual(sendRoutineEvent(SCHED, conf()), false);
     assert.strictEqual(sent.length, 0);
   }))) p++; else f++;
 
-  if (await testAsync('sendRoutineEvent: an unticked routine-failed sends nothing while the other four are on', () => inTmpCwd(sent => {
+  if (await testAsync('sendRoutineEvent: an unticked routine-failed sends nothing while the other four are on', () => inTmpCwd(async sent => {
     setSettings({ notify: { enabled: true, events: { question: true, stop: true, permission: true, plan: true } } });
     assert.strictEqual(sendRoutineEvent(SCHED, conf()), false);
     assert.strictEqual(sent.length, 0);
   }))) p++; else f++;
 
-  if (await testAsync('sendRoutineEvent: no NTFY_TOPIC sends nothing', () => inTmpCwd(sent => {
+  if (await testAsync('sendRoutineEvent: no NTFY_TOPIC sends nothing', () => inTmpCwd(async sent => {
     setSettings({ notify: { enabled: true, events: { 'routine-failed': true } } });
     assert.strictEqual(sendRoutineEvent(SCHED, conf({ ntfyTopic: '' })), false);
     assert.strictEqual(sent.length, 0);
   }))) p++; else f++;
 
   // Delete the three `false` overrides in sendRoutineEvent and this sends nothing: no remote-answer toggle, no auto mode, and a user at the keyboard.
-  if (await testAsync('sendRoutineEvent is exempt from requireAfk, requireRemoteAnswer and requireAutoMode', () => inTmpCwd(sent => {
+  if (await testAsync('sendRoutineEvent is exempt from requireAfk, requireRemoteAnswer and requireAutoMode', () => inTmpCwd(async sent => {
     setSettings({
       idleSecs: 60,
       notify: { enabled: true, events: { 'routine-failed': true }, requireAfk: true, requireRemoteAnswer: true, requireAutoMode: true }
@@ -739,7 +776,7 @@ export async function run(): Promise<number> {
     );
   }))) p++; else f++;
 
-  if (await testAsync('sendRoutineEvent: the click is publicUrl + /?view=routines&run=<id>, and empty without a publicUrl', () => inTmpCwd(sent => {
+  if (await testAsync('sendRoutineEvent: the click is publicUrl + /?view=routines&run=<id>, and empty without a publicUrl', () => inTmpCwd(async sent => {
     setSettings({ notify: { enabled: true, events: { 'routine-failed': true } } });
     sendRoutineEvent(SCHED, conf());
     sendRoutineEvent(SCHED, conf({ publicUrl: '' } as Partial<Config>));
@@ -750,7 +787,7 @@ export async function run(): Promise<number> {
 
   const USAGE = { kind: 'usage-limit' as const, title: '5-hour limit reached', body: 'Resets at 14:30.' };
 
-  if (await testAsync('sendUsageEvent is exempt from requireAfk, requireRemoteAnswer and requireAutoMode', () => inTmpCwd(sent => {
+  if (await testAsync('sendUsageEvent is exempt from requireAfk, requireRemoteAnswer and requireAutoMode', () => inTmpCwd(async sent => {
     setSettings({
       idleSecs: 60,
       notify: { enabled: true, events: { 'usage-limit': true }, requireAfk: true, requireRemoteAnswer: true, requireAutoMode: true }
@@ -763,7 +800,7 @@ export async function run(): Promise<number> {
     );
   }))) p++; else f++;
 
-  if (await testAsync('sendUsageEvent: unticked, master off or no NTFY_TOPIC sends nothing', () => inTmpCwd(sent => {
+  if (await testAsync('sendUsageEvent: unticked, master off or no NTFY_TOPIC sends nothing', () => inTmpCwd(async sent => {
     setSettings({ notify: { enabled: true, events: { 'usage-limit': true } } });
     assert.strictEqual(sendUsageEvent({ ...USAGE, kind: 'usage-reset' }, conf()), false);
     assert.strictEqual(sendUsageEvent(USAGE, conf({ ntfyTopic: '' })), false);
@@ -772,7 +809,7 @@ export async function run(): Promise<number> {
     assert.strictEqual(sent.length, 0);
   }))) p++; else f++;
 
-  if (await testAsync('usageCanSend answers the same gate without sending', () => inTmpCwd(sent => {
+  if (await testAsync('usageCanSend answers the same gate without sending', () => inTmpCwd(async sent => {
     setSettings({ notify: { enabled: true, events: { 'usage-limit': true }, requireAfk: true } });
     setIdleSource(() => 1);
     assert.strictEqual(usageCanSend('reached', conf()), true);
@@ -783,7 +820,7 @@ export async function run(): Promise<number> {
 
   const TICK = { title: 'proj · backlog tick blocked', body: '3/3 plans awaiting review — approve one to resume grooming' };
 
-  if (await testAsync('sendTickCappedEvent is exempt from requireAfk, requireRemoteAnswer and requireAutoMode', () => inTmpCwd(sent => {
+  if (await testAsync('sendTickCappedEvent is exempt from requireAfk, requireRemoteAnswer and requireAutoMode', () => inTmpCwd(async sent => {
     setSettings({
       idleSecs: 60,
       notify: { enabled: true, events: { 'tick-capped': true }, requireAfk: true, requireRemoteAnswer: true, requireAutoMode: true }
@@ -797,7 +834,7 @@ export async function run(): Promise<number> {
     );
   }))) p++; else f++;
 
-  if (await testAsync('sendTickCappedEvent: unticked, master off or no NTFY_TOPIC sends nothing', () => inTmpCwd(sent => {
+  if (await testAsync('sendTickCappedEvent: unticked, master off or no NTFY_TOPIC sends nothing', () => inTmpCwd(async sent => {
     setSettings({ notify: { enabled: true, events: { 'usage-limit': true } } });
     assert.strictEqual(tickCanSend(conf()), false);
     assert.strictEqual(sendTickCappedEvent(TICK, conf()), false);
@@ -808,7 +845,7 @@ export async function run(): Promise<number> {
     assert.strictEqual(sent.length, 0);
   }))) p++; else f++;
 
-  if (await testAsync('sendTickCappedEvent: the click is BACKLOG_BOARD_URL/ when set, else the Routines view, else none', () => inTmpCwd(sent => {
+  if (await testAsync('sendTickCappedEvent: the click is BACKLOG_BOARD_URL/ when set, else the Routines view, else none', () => inTmpCwd(async sent => {
     setSettings({ notify: { enabled: true, events: { 'tick-capped': true } } });
     sendTickCappedEvent(TICK, conf({ backlogBoardUrl: 'http://localhost:4300' } as Partial<Config>));
     assert.strictEqual(sent[0].click, 'http://localhost:4300/');
@@ -836,7 +873,7 @@ export async function run(): Promise<number> {
     assert.strictEqual(sent[1].click, 'https://dash.example/?view=routines&run=run-1');
   }))) p++; else f++;
 
-  if (await testAsync('sendRoutineEvent never throws when the transport does', () => inTmpCwd(() => {
+  if (await testAsync('sendRoutineEvent never throws when the transport does', () => inTmpCwd(async () => {
     setSettings({ notify: { enabled: true, events: { 'routine-failed': true } } });
     setSender(() => { throw new Error('socket'); });
     assert.strictEqual(sendRoutineEvent(SCHED, conf()), false);
