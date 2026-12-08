@@ -230,7 +230,7 @@ early. An unreadable reading there means "stay held", never "release" — see [F
 other two — it governs *notifications*, not waits:
 
 ```ts
-// server/lib/notify.ts:76-86
+// server/lib/notify.ts:79-89
 export function notifyGateOpen(
   event: NotifyEvent,
   policy: NotifyPolicy,

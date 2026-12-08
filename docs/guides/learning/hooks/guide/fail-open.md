@@ -145,7 +145,7 @@ hung for up to ten minutes.**
 **b) `notify.ts` — unknown idle → DO push.**
 
 ```ts
-// server/lib/notify.ts:89-97
+// server/lib/notify.ts:92-100
 async function afkClausePasses(policy: NotifyPolicy, ctx: PredicateContext): Promise<boolean> {
   if (!policy.requireAfk) return true;
   const idle = await ctx.readIdle();
