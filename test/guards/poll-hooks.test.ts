@@ -1,8 +1,10 @@
 /**
  * Every timed client poll follows the `pollSeq` rule (`client/src/lib/pollSeq.ts`): its request goes through `pollFetch`, so it carries the 30s bound the
- * skip relies on. A hook that runs a `setInterval` and also calls a bare `fetch(` fails here by name, unless the allowlist below says why its fetch is no poll.
- * And since #679 no hook calls a bare `fetch(` at all: a one-shot GET goes through `boundedFetch`, so a stalled server cannot leave a page loading for good.
- * The Sessions-side polls schedule through `startVisiblePoll` (`client/src/lib/visiblePoll.ts`), never a bare `setInterval(`, so a hidden tab stops them.
+ * skip relies on. A file that runs a `setInterval` and also calls a bare `fetch(` fails here by name, unless the allowlist below says why its fetch is no poll.
+ * And since #679 no hook or component calls a bare `fetch(` at all: a one-shot GET goes through `boundedFetch`, so a stalled server cannot leave a page
+ * loading for good. Every poll — a file that calls `pollFetch(` and runs a timer — schedules through `startVisiblePoll` (`client/src/lib/visiblePoll.ts`),
+ * never a bare `setInterval(`, so a hidden tab stops it, unless `HIDDEN_POLL_ALLOWED` says why it may not. Both rules are derived from the source, over
+ * `client/src/hooks/` and `client/src/components/` recursively, not from a hand list (#769).
  */
 import assert from 'node:assert';
 import fs from 'node:fs';
@@ -15,9 +17,26 @@ function test(name: string, fn: () => void): boolean {
 }
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const HOOKS = path.join(ROOT, 'client', 'src', 'hooks');
+const SRC = path.join(ROOT, 'client', 'src');
+const HOOKS = path.join(SRC, 'hooks');
 
-/** Hooks whose interval is not a poll, each with the reason. A new entry needs one as concrete. */
+/** Every `.ts`/`.tsx` file under `client/src/hooks/` and `client/src/components/`, recursively, sorted, as paths relative to `client/src/`. */
+function scannedFiles(): string[] {
+  const out: string[] = [];
+  const walk = (dir: string) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const abs = path.join(dir, e.name);
+      if (e.isDirectory()) walk(abs);
+      else if (/\.tsx?$/.test(e.name)) out.push(path.relative(SRC, abs).split(path.sep).join('/'));
+    }
+  };
+  walk(HOOKS);
+  walk(path.join(SRC, 'components'));
+  return out.sort();
+}
+const read = (rel: string): string => fs.readFileSync(path.join(SRC, rel), 'utf8');
+
+/** Files (relative to `client/src/`) whose interval is not a poll, each with the reason. A new entry needs one as concrete. */
 // Empty since #642: useDictation's interval is the recording clock, and its /api/transcribe POST now goes through postWrite, not a bare fetch.
 const ALLOWED: Record<string, string> = {};
 
@@ -27,8 +46,27 @@ export function bareFetchInTimedHook(src: string): boolean {
   return /\bsetInterval\s*\(/.test(code) && /(?<![\w$])fetch\s*\(/.test(code);
 }
 
-/** The Sessions-side poll hooks: each must pause while the tab is hidden. */
-const VISIBLE_POLL_HOOKS = ['useSessions.ts', 'useSessionChat.ts', 'useSessionDetail.ts', 'useSessionSpend.ts', 'usePullRequest.ts', 'usePendingReply.ts'];
+/** True when the source calls `pollFetch(` and runs a timer (`setInterval(` or `startVisiblePoll(`): a poll. Comments are stripped first. */
+export function isPoll(src: string): boolean {
+  const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
+  return /(?<![\w$])pollFetch\s*\(/.test(code) && /\b(setInterval|startVisiblePoll)\s*\(/.test(code);
+}
+
+/**
+ * Polls allowed to run their timer outside `startVisiblePoll`, each with the reason. A Sessions-side poll never goes here: it moves onto `startVisiblePoll`.
+ * A new entry needs a reason as concrete.
+ */
+const HIDDEN_POLL_ALLOWED: Record<string, string> = {
+  'hooks/useAccount.ts': 'the header chip polls /api/account every 30s against a 60s server cache — a slow poll, not a Sessions-side one',
+  'hooks/useGitStats.ts': 'scheduled by gitPoll.ts, which applies the same hidden-tab rules plus schedule reporting (visiblePoll.ts header)',
+  'hooks/useRemoteAnswer.ts': 'the remote-answer pill reads /api/health every 15s — a slow poll, not a Sessions-side one',
+  'hooks/useRoutineRuns.ts': 'its own tick skips the poll while document.visibilityState is not visible',
+  'hooks/useRoutines.ts': 'its own tick skips the poll while document.visibilityState is not visible',
+};
+
+/** The six Sessions-side polls the hand list named before #769, plus the drawer row it missed: the derivation must find every one. */
+const KNOWN_POLLS = ['hooks/useSessions.ts', 'hooks/useSessionChat.ts', 'hooks/useSessionDetail.ts', 'hooks/useSessionSpend.ts', 'hooks/usePullRequest.ts',
+  'hooks/usePendingReply.ts', 'hooks/useSessionRow.ts'];
 
 /** True when the source schedules through `startVisiblePoll(` and runs no bare `setInterval(`. Comments are stripped first. */
 export function pollsWhileVisible(src: string): boolean {
@@ -36,7 +74,7 @@ export function pollsWhileVisible(src: string): boolean {
   return /\bstartVisiblePoll\s*\(/.test(code) && !/\bsetInterval\s*\(/.test(code);
 }
 
-/** Hooks allowed a bare `fetch(` outside any timer, each with the reason. A new entry needs one as concrete. */
+/** Files (relative to `client/src/`) allowed a bare `fetch(` outside any timer, each with the reason. A new entry needs one as concrete. */
 const BARE_FETCH_ALLOWED: Record<string, string> = {};
 
 /** True when the source calls `fetch` directly anywhere (`window.fetch(` included; `boundedFetch(`, `pollFetch(`, `postWrite(` not). Comments are stripped first. */
@@ -58,26 +96,27 @@ export function run(): number {
     assert.strictEqual(bareFetchInTimedHook(`setInterval(poll, 3000);\n// was fetch('/api/x')\nawait pollFetch('/api/x');`), false);
   }));
 
-  // `.tsx` too: a hook that renders a provider (useSettings.tsx, useConfigsScope.tsx) can poll like any other.
-  const files = fs.readdirSync(HOOKS).filter(n => /\.tsx?$/.test(n)).sort();
+  // `.tsx` too: a hook that renders a provider (useSettings.tsx, useConfigsScope.tsx) can poll like any other, and components are .tsx.
+  const files = scannedFiles();
 
-  r(test('the scan reads .tsx hooks as well as .ts ones', () => {
+  r(test('the scan reads .tsx hooks as well as .ts ones, and components in nested folders', () => {
     const tsx = fs.readdirSync(HOOKS).filter(n => n.endsWith('.tsx'));
     assert.ok(tsx.length > 0, 'no .tsx hook left in client/src/hooks — drop this case');
-    for (const n of tsx) assert.ok(files.includes(n), `${n} is never scanned`);
+    for (const n of tsx) assert.ok(files.includes(`hooks/${n}`), `hooks/${n} is never scanned`);
+    assert.ok(files.includes('components/routines/JobDrawer.tsx'), 'components/routines/JobDrawer.tsx is never scanned — the scan misses nested components');
   }));
 
-  r(test('every hook that calls setInterval polls through pollFetch or is allowlisted with a reason', () => {
-    const bad = files.filter(n => !(n in ALLOWED) && bareFetchInTimedHook(fs.readFileSync(path.join(HOOKS, n), 'utf8')));
+  r(test('every hook or component that calls setInterval polls through pollFetch or is allowlisted with a reason', () => {
+    const bad = files.filter(n => !(n in ALLOWED) && bareFetchInTimedHook(read(n)));
     assert.deepStrictEqual(bad, [],
       `${bad.join(', ')}: a timed poll calls a bare fetch — use pollFetch with createPollSeq (client/src/lib/pollSeq.ts), or add the file to ALLOWED in ` +
       'test/guards/poll-hooks.test.ts with a reason');
   }));
 
-  r(test('every allowlist entry still names a hook that runs a timer and fetches (no dead entries)', () => {
+  r(test('every allowlist entry still names a file that runs a timer and fetches (no dead entries)', () => {
     for (const n of Object.keys(ALLOWED)) {
       assert.ok(files.includes(n), `${n} is allowlisted but no longer exists`);
-      assert.ok(bareFetchInTimedHook(fs.readFileSync(path.join(HOOKS, n), 'utf8')), `${n} is allowlisted but no longer needs it`);
+      assert.ok(bareFetchInTimedHook(read(n)), `${n} is allowlisted but no longer needs it`);
     }
   }));
 
@@ -96,11 +135,34 @@ export function run(): number {
     assert.strictEqual(pollsWhileVisible(`// was setInterval(poll, 3000)\nconst stop = startVisiblePoll({ poll });`), true);
   }));
 
-  r(test('every Sessions-side poll hook schedules through startVisiblePoll and calls no setInterval', () => {
-    const bad = VISIBLE_POLL_HOOKS.filter(n => !pollsWhileVisible(fs.readFileSync(path.join(HOOKS, n), 'utf8')));
+  r(test('the poll scanner needs pollFetch and a timer: a clock-only interval and an untimed pollFetch are no poll', () => {
+    assert.strictEqual(isPoll(`setInterval(poll, 3000);\nawait pollFetch('/x');`), true);
+    assert.strictEqual(isPoll(`const stop = startVisiblePoll({ poll });\nawait pollFetch('/x');`), true);
+    assert.strictEqual(isPoll(`setInterval(() => setNow(Date.now()), 1000);`), false);
+    assert.strictEqual(isPoll(`await pollFetch('/x');`), false);
+    assert.strictEqual(isPoll(`setInterval(poll, 3000);\n// was pollFetch('/x')`), false);
+  }));
+
+  const polls = files.filter(n => isPoll(read(n)));
+
+  r(test('the derived poll set holds every known Sessions-side poll (the derivation is not vacuous)', () => {
+    const missing = KNOWN_POLLS.filter(n => !polls.includes(n));
+    assert.deepStrictEqual(missing, [], `${missing.join(', ')}: no longer read as a poll — the derivation (isPoll) is broken, or the file moved`);
+  }));
+
+  r(test('every poll schedules through startVisiblePoll and calls no setInterval, or is allowlisted with a reason', () => {
+    const bad = polls.filter(n => !(n in HIDDEN_POLL_ALLOWED) && !pollsWhileVisible(read(n)));
     assert.deepStrictEqual(bad, [],
-      `${bad.join(', ')}: a Sessions-side poll must pause while the tab is hidden — schedule it with startVisiblePoll (client/src/lib/visiblePoll.ts), ` +
-      'not a bare setInterval');
+      `${bad.join(', ')}: a poll must pause while the tab is hidden — schedule it with startVisiblePoll (client/src/lib/visiblePoll.ts), not a bare ` +
+      'setInterval, or add it to HIDDEN_POLL_ALLOWED in test/guards/poll-hooks.test.ts with a reason (never a Sessions-side poll)');
+  }));
+
+  r(test('every HIDDEN_POLL_ALLOWED entry still names a poll that does not schedule through startVisiblePoll (no dead entries)', () => {
+    for (const n of Object.keys(HIDDEN_POLL_ALLOWED)) {
+      assert.ok(files.includes(n), `${n} is allowlisted but no longer exists`);
+      assert.ok(polls.includes(n), `${n} is allowlisted but is no longer a poll`);
+      assert.ok(!pollsWhileVisible(read(n)), `${n} is allowlisted but now schedules through startVisiblePoll — drop the entry`);
+    }
   }));
 
   r(test('the bare-fetch scanner flags fetch and window.fetch, and passes boundedFetch, pollFetch, postWrite and a commented fetch', () => {
@@ -112,17 +174,17 @@ export function run(): number {
     assert.strictEqual(bareFetch(`// was fetch('/x')\n/* fetch('/y') */\nawait boundedFetch('/x');`), false);
   }));
 
-  r(test('no hook calls a bare fetch: every GET goes through boundedFetch or pollFetch, every write through postWrite', () => {
-    const bad = files.filter(n => !(n in BARE_FETCH_ALLOWED) && bareFetch(fs.readFileSync(path.join(HOOKS, n), 'utf8')));
+  r(test('no hook or component calls a bare fetch: every GET goes through boundedFetch or pollFetch, every write through postWrite', () => {
+    const bad = files.filter(n => !(n in BARE_FETCH_ALLOWED) && bareFetch(read(n)));
     assert.deepStrictEqual(bad, [],
-      `${bad.join(', ')}: a bare fetch has no timeout, so a stalled server leaves the hook loading for good — use boundedFetch (client/src/lib/pollSeq.ts), ` +
+      `${bad.join(', ')}: a bare fetch has no timeout, so a stalled server leaves the view loading for good — use boundedFetch (client/src/lib/pollSeq.ts), ` +
       'or add the file to BARE_FETCH_ALLOWED in test/guards/poll-hooks.test.ts with a reason');
   }));
 
-  r(test('every bare-fetch allowlist entry still names a hook that calls a bare fetch (no dead entries)', () => {
+  r(test('every bare-fetch allowlist entry still names a file that calls a bare fetch (no dead entries)', () => {
     for (const n of Object.keys(BARE_FETCH_ALLOWED)) {
       assert.ok(files.includes(n), `${n} is allowlisted but no longer exists`);
-      assert.ok(bareFetch(fs.readFileSync(path.join(HOOKS, n), 'utf8')), `${n} is allowlisted but no longer needs it`);
+      assert.ok(bareFetch(read(n)), `${n} is allowlisted but no longer needs it`);
     }
   }));
 

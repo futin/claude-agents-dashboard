@@ -32,6 +32,8 @@ export const OWNED_KEYS = [
   'management.projectsLayout',
   // The Git Inbox tile filter: live, like the layouts above.
   'management.gitInboxFilter',
+  // The Git Inspector's picked repo: live, like the Inbox filter above.
+  'management.gitInspectorRepo',
   // Usage › History's range.
   'usage.historyDays',
   // The What's new unseen dot: ui-kit's useWhatsNew writes it raw under LAST_SEEN_KEY (lib/releases.ts), and reseeds it without a dot once cleared.
