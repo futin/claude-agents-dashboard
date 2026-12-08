@@ -21,6 +21,7 @@ import {
 } from '../../server/lib/usage-ledger.js';
 import { overrideAtomicRename } from '../../server/lib/atomic-write.js';
 import { resetListingCache, sharedListing } from '../../server/lib/transcript-listing.js';
+import { setWarmSliceMs } from '../../server/lib/transcript.js';
 
 async function test(name: string, fn: () => void | Promise<void>): Promise<boolean> {
   try { await fn(); console.log('  ✓ ' + name); return true; }
@@ -570,6 +571,23 @@ export async function run(): Promise<number> {
       await recordLedgerTick({ dir: fx.dir, root: fx.root, nowMs: T0 + 2 * MIN });
       assert.deepStrictEqual(fx.ledgerLines(), [], 'the next tick reseeds');
       assert.strictEqual(ledgerCursorOffsets().size, 1);
+    });
+  })) p++; else f++;
+
+  if (await test('a seeding tick on the real clock opens the first window when its walk ends, not when it started (#790 review)', async () => {
+    await withFixture(async fx => {
+      setWarmSliceMs(0); // every unit of the sliced walk yields, so the seed spans several turns
+      try {
+        const seeding = recordLedgerTick({ dir: fx.dir, root: fx.root });
+        await new Promise<void>(resolve => setImmediate(resolve));
+        const spinUntil = Date.now() + 20;
+        while (Date.now() < spinUntil) { /* the walk is mid-flight; let the wall clock move past the tick's start */ }
+        await seeding;
+        // Bytes the seed's cursors skipped were written before the walk's stats, so before its end: the first window must start no earlier.
+        await recordLedgerTick({ dir: fx.dir, root: fx.root, nowMs: spinUntil + MIN });
+        const [line] = fx.ledgerLines().map(l => JSON.parse(l));
+        assert.ok(line.prevT >= spinUntil, `prevT ${line.prevT} is before the walk ended (${spinUntil})`);
+      } finally { setWarmSliceMs(null); }
     });
   })) p++; else f++;
 

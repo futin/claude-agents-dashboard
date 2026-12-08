@@ -548,13 +548,15 @@ async function tickOnce(opts?: { dir?: string; root?: string; nowMs?: number }):
       if (prevTickMs !== null || cursors.size > 0) resetLedgerRecorder();
       return;
     }
-    // Captured before the walk: an event stamped after it, written while the walk spans several turns, goes to `pending` below.
+    // Captured before the walk: an event stamped after it, written while the walk spans several turns, goes to `pending` below. The seed reads its own.
     const nowMs = opts?.nowMs ?? Date.now();
     const root = opts?.root ?? projectsRoot();
     const gen = generation;
     if (prevTickMs === null) {
       await seedCursors(root, gen);
-      prevTickMs = nowMs;
+      // Read after the walk, not before: a cursor skips the bytes its file held when stat-ed, mid-walk, so the first window starts at the walk's end
+      // and every byte past a cursor is stamped inside a later window.
+      prevTickMs = opts?.nowMs ?? Date.now();
       return;
     }
     const events = pending.concat(await collectEvents(root, gen));

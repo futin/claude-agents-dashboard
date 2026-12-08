@@ -802,7 +802,8 @@ Fourteen things are deliberate:
   minute, rather than a backlog dumped into a single interval.
 - **Seeding stats, it never reads.** Each offset starts at the transcript's current size, so a restart costs one `stat` per file. Reading to the end
   instead — which the seeding tick then discarded — blocked the event loop for ~4.5 min on every `tsx watch` restart (2026-10-15: 4,158 transcripts,
-  2.7 GB). A file caught mid-line loses only that record, which predates the seed.
+  2.7 GB). A file caught mid-line loses only that record, which predates the seed. The first window opens when the sliced walk ends, not when the tick
+  started: a file stat-ed mid-walk holds bytes written after the tick began, and a window opened earlier would claim spend no cursor reads (#790).
 - **A file first seen after the seed is read from at most its last 8 MiB** (`NEW_FILE_READ_CAP`, eight `FOLD_CHUNK_BYTES`). A transcript that big on
   arrival is a fork or a restore, whose old records `sumWindow` drops anyway; a real new session writes far less in its first minute. The start lands
   mid-line, and that fragment fails to parse like any junk line.
