@@ -80,6 +80,8 @@ override it (see `dashboard.section` below).
   coerced on a narrow window — see [settings](settings.md));
   `management.gitInboxFilter` (which level tile the Git Inbox was left filtering on, read through `gitInboxFilter`, so anything but `all` or a level
   falls back to `all`; in `OWNED_KEYS` — see [git-stats](git-stats.md));
+  `management.gitInspectorRepo` (which repo the Git Inspector was left on, its `dirName` string or `null`; one no longer listed falls back to the top-ranked
+  repo during render without being overwritten, and the next pick replaces it; in `OWNED_KEYS` — see [git-stats](git-stats.md));
   `management.codegraphLayout` and `management.codegraphInboxFilter` (retired with the CodeGraph sub-view: nothing reads or writes them, but they stay in
   `OWNED_KEYS` so Reset clears what a device that used it kept);
   `usage.historyDays` (Usage › History's 7d / 30d / 90d range, read through `historyDays`, so any other value falls back to 7; in `OWNED_KEYS` — see
