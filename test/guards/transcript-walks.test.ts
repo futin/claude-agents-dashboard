@@ -1,6 +1,7 @@
 /**
- * Pins which `server/` files may walk the whole transcript tree: a `listTranscripts(` call, a `listUsageTranscripts(` call (which walks it and every
- * session's subagents dir besides), or a `findTranscript(` with no refs argument (which falls back to its own walk of every project dir).
+ * Pins which `server/` files may walk the whole transcript tree: a `listTranscripts(` call, a `listUsageTranscripts(` or `listUsageTranscriptsInSlices(`
+ * call (which walks it and every session's subagents dir besides), or a `findTranscript(` with no refs argument (which falls back to its own walk of
+ * every project dir).
  *
  * Every request path, the `/api/sessions` poll included, reads the shared listing in `server/lib/transcript-listing.ts`, which walks afresh once it is
  * past its max age (1 s for the poll). A new direct call elsewhere quietly brings back a per-request walk — a pin toggle cost four of them before #472.
@@ -47,9 +48,9 @@ function argCount(src: string, open: number): number {
   return any ? commas + 1 : 0;
 }
 
-/** Whether `src` (comments already stripped) walks the whole tree: any `listTranscripts(` or `listUsageTranscripts(`, or a `findTranscript(` given fewer than 3 arguments. */
+/** Whether `src` (comments already stripped) walks the whole tree: any `listTranscripts(` or `listUsageTranscripts(` (sliced or not), or a `findTranscript(` given fewer than 3 arguments. */
 function walks(src: string): boolean {
-  if (/(?<![\w$.])(?:listTranscripts|listUsageTranscripts)\s*\(/.test(src)) return true;
+  if (/(?<![\w$.])(?:listTranscripts|listUsageTranscripts(?:InSlices)?)\s*\(/.test(src)) return true;
   for (const m of src.matchAll(/(?<![\w$.])findTranscript\s*\(/g)) {
     if (argCount(src, m.index + m[0].length - 1) < 3) return true;
   }
@@ -82,6 +83,7 @@ export function run(): number {
     ['a longer name does not count', `sharedListTranscripts(root); refindTranscript(root, id); findTranscriptByPrefix(refs, p);`, []],
     ['an import without a call does not count', `import { listTranscripts, findTranscript, listUsageTranscripts } from './scan.js';`, []],
     ['a listUsageTranscripts call counts', `for (const ref of listUsageTranscripts(root)) {}`, ['a.ts']],
+    ['a listUsageTranscriptsInSlices call counts', `for (const ref of await listUsageTranscriptsInSlices(root)) {}`, ['a.ts']],
     ['a findTranscript with no refs counts', `const t = findTranscript(projectsRoot(), w.id);`, ['a.ts']],
     ['a findTranscript with refs does not count', `const t = findTranscript(root, id, sharedListing(root, now));`, []],
     ['a nested call with commas inside an argument still counts as two', `findTranscript(join(a, b), pick(x, y))`, ['a.ts']],

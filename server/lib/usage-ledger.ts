@@ -15,8 +15,9 @@ import path from 'node:path';
 import { writeFileAtomic } from './atomic-write.js';
 import { FOLD_CHUNK_BYTES, foldLines } from './jsonl-tail.js';
 import { dashboardStateDir } from './paths.js';
-import { listUsageTranscripts, projectsRoot } from './scan.js';
+import { listUsageTranscriptsInSlices, projectsRoot } from './scan.js';
 import { getSettings } from './settings.js';
+import { sliceClock } from './transcript.js';
 import { assistantUsage } from './usage-line.js';
 import type { TokenCounts } from './usage-line.js';
 
@@ -328,9 +329,17 @@ let bytesRead = 0;
  * them and no later read sees them again.
  */
 let pending: UsageEvent[] = [];
+/** The tick still walking, if any: a second call while it runs resolves at once rather than walking the tree twice. */
+let inFlight: Promise<void> | null = null;
+/** Bumped by every reset, so a tick that was mid-walk when one ran sees it after its next await and writes nothing. */
+let generation = 0;
+
+/** Thrown inside a tick that a {@link resetLedgerRecorder} overtook; caught by the tick, which then writes nothing. */
+class TickSuperseded extends Error {}
 
 /** Test seam, and what a recording toggle does: forget every offset. */
 export function resetLedgerRecorder(): void {
+  generation++;
   cursors = new Map();
   prevTickMs = null;
   bytesRead = 0;
@@ -408,11 +417,15 @@ function eventFromRecord(raw: unknown, cursor: FileCursor): UsageEvent | null {
  *
  * Its own untiered walk, every tick, never the held listing (`transcript-listing.ts`) (#662): `sumWindow` drops an event at or before the previous tick,
  * so bytes this tick does not see are lost for good, not counted late. The held listing may be up to 3 s old, and its tiered stats see an append to a
- * transcript idle over 7 days up to 30 s late — either gap straddling a tick would silently drop that spend. One full walk a minute is the price.
+ * transcript idle over 7 days up to 30 s late — either gap straddling a tick would silently drop that spend. One full walk a minute is the price, paid in
+ * slices (#790): the walk yields between dirs and stats (`listUsageTranscriptsInSlices`), and this loop yields after each file it reads, so the walk
+ * never holds the event loop for all of it. Rejects only with `TickSuperseded`, when a reset overtook the walk.
  */
-function collectEvents(root: string): UsageEvent[] {
+async function collectEvents(root: string, gen: number): Promise<UsageEvent[]> {
   const events: UsageEvent[] = [];
-  const listing = listUsageTranscripts(root);
+  const listing = await listUsageTranscriptsInSlices(root);
+  if (gen !== generation) throw new TickSuperseded();
+  const tick = sliceClock();
   for (const ref of listing) {
     const size = ref.size; // the listing's own stat — a second one per file doubled every tick's syscalls
     let cursor = cursors.get(ref.file);
@@ -449,6 +462,9 @@ function collectEvents(root: string): UsageEvent[] {
         try { fs.closeSync(fd); } catch { /* ignore */ }
       }
     }
+    // One await per file read, so a minute with many busy transcripts does not run every read in one turn.
+    await tick();
+    if (gen !== generation) throw new TickSuperseded();
   }
   // A transcript gone from the listing takes its cursor with it, or the map grows with every session this server ever saw.
   const listed = new Set(listing.map(ref => ref.file));
@@ -458,11 +474,14 @@ function collectEvents(root: string): UsageEvent[] {
 
 /**
  * The seeding tick: point every cursor at its transcript's current end, one `stat` each. Everything before it falls outside the first window anyway, so
- * reading it — every transcript, synchronously, on the event loop — bought nothing and froze the server for ~4.5 min per restart (2026-10-15: 4,158
- * transcripts, 2.7 GB). An end that lands mid-line costs only that record, which predates the seed.
+ * reading it — every transcript, synchronously, on the event loop — bought nothing and, before seeding stopped reading, froze the server for ~4.5 min per
+ * restart (2026-10-15: 4,158 transcripts, 2.7 GB). The stats themselves run in slices (#790). An end that lands mid-line costs only that record, which
+ * predates the seed.
  */
-function seedCursors(root: string): void {
-  for (const ref of listUsageTranscripts(root)) {
+async function seedCursors(root: string, gen: number): Promise<void> {
+  const listing = await listUsageTranscriptsInSlices(root);
+  if (gen !== generation) throw new TickSuperseded();
+  for (const ref of listing) {
     cursors.set(ref.file, { offset: ref.size, seen: [], seenSet: new Set() });
   }
 }
@@ -510,10 +529,18 @@ export function rotateLedgerIfNeeded(dir?: string, maxBytes: number = MAX_LEDGER
  * written every tick, even an empty one, and the first tick after start writes
  * nothing; `docs/subsystems/usage-limits.md` covers why both matter.
  *
- * `dir` and `root` are injectable for tests. Never throws — this runs inside
- * the usage fetch.
+ * `dir` and `root` are injectable for tests. Never rejects — this runs inside
+ * the usage fetch. One tick at a time: a call while another is still walking resolves at once and does nothing (its minute's bytes are read by the
+ * next tick, inside that tick's window), and a {@link resetLedgerRecorder} during a walk makes that tick write nothing at all.
  */
-export function recordLedgerTick(opts?: { dir?: string; root?: string; nowMs?: number }): void {
+export function recordLedgerTick(opts?: { dir?: string; root?: string; nowMs?: number }): Promise<void> {
+  if (inFlight) return Promise.resolve();
+  const run = tickOnce(opts).finally(() => { if (inFlight === run) inFlight = null; });
+  inFlight = run;
+  return run;
+}
+
+async function tickOnce(opts?: { dir?: string; root?: string; nowMs?: number }): Promise<void> {
   try {
     if (!getSettings().recordUsageHistory) {
       // Not a pause: the offsets would be stale by an unknown amount when it
@@ -521,14 +548,16 @@ export function recordLedgerTick(opts?: { dir?: string; root?: string; nowMs?: n
       if (prevTickMs !== null || cursors.size > 0) resetLedgerRecorder();
       return;
     }
+    // Captured before the walk: an event stamped after it, written while the walk spans several turns, goes to `pending` below.
     const nowMs = opts?.nowMs ?? Date.now();
     const root = opts?.root ?? projectsRoot();
+    const gen = generation;
     if (prevTickMs === null) {
-      seedCursors(root);
+      await seedCursors(root, gen);
       prevTickMs = nowMs;
       return;
     }
-    const events = pending.concat(collectEvents(root));
+    const events = pending.concat(await collectEvents(root, gen));
     const inHorizon = (e: UsageEvent): boolean => e.ts <= nowMs + PENDING_HORIZON_MS;
 
     if (nowMs <= prevTickMs) {

@@ -363,6 +363,43 @@ export function listUsageTranscripts(root: string): UsageTranscriptRef[] {
 }
 
 /**
+ * {@link listUsageTranscripts} in slices: the same refs in the same order, every file stat-ed on every call (no {@link StatTiers} — a lagged stat drops
+ * ledger spend for good, #662), but it yields between project dirs and between stats, as {@link listTranscriptsInSlices} does, so the usage ledger's
+ * minute tick (~9,600 files on 2026-12-07) never holds the loop for the whole walk.
+ */
+export async function listUsageTranscriptsInSlices(root: string): Promise<UsageTranscriptRef[]> {
+  const tick = sliceClock();
+  const topCands: Candidate[] = [];
+  const nestedCands: (Candidate & { parentId: string })[] = [];
+  for (const d of cachedEntries(root)) {
+    if (!d.isDir) continue;
+    const dir = path.join(root, d.name);
+    for (const e of cachedEntries(dir)) {
+      if (!e.isDir) {
+        if (e.name.endsWith('.jsonl')) topCands.push({ full: path.join(dir, e.name), dirName: d.name });
+        continue;
+      }
+      const agentDir = path.join(dir, e.name, SUBAGENT_DIR);
+      for (const name of jsonlNames(agentDir)) nestedCands.push({ full: path.join(agentDir, name), dirName: d.name, parentId: e.name });
+    }
+    await tick();
+  }
+  const top: UsageTranscriptRef[] = [];
+  for (const c of topCands) {
+    const ref = statRef(c.full, c.dirName);
+    if (ref) top.push({ ...ref, parentId: null });
+    await tick();
+  }
+  const nested: UsageTranscriptRef[] = [];
+  for (const c of nestedCands) {
+    const ref = statRef(c.full, c.dirName);
+    if (ref) nested.push({ ...ref, parentId: c.parentId });
+    await tick();
+  }
+  return top.concat(nested);
+}
+
+/**
  * Collapse per-file refs to one per session id, keeping the newest file.
  *
  * An id does not name a file: Claude Code files each record under the project

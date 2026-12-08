@@ -19,8 +19,8 @@ import { _resetSessionSpendCache, readSessionSpend, readSubagentUsage } from '..
 import { resetSettings, setSettings } from '../../server/lib/settings.js';
 import { LEDGER_FILE, recordLedgerTick, resetLedgerRecorder } from '../../server/lib/usage-ledger.js';
 
-function test(name: string, fn: () => void): boolean {
-  try { fn(); console.log('  ✓ ' + name); return true; }
+async function test(name: string, fn: () => void | Promise<void>): Promise<boolean> {
+  try { await fn(); console.log('  ✓ ' + name); return true; }
   catch (e) { console.log('  ✗ ' + name); console.log('    ' + (e as Error).message); return false; }
 }
 
@@ -47,7 +47,7 @@ function rec(input: number, { id, model = 'claude-opus-4-8', ts = true }: Opts =
 const jsonl = (recs: unknown[]): string => recs.map(r => JSON.stringify(r) + '\n').join('');
 
 /** The ledger's input total for `recs` appended after the seeding tick. */
-function ledgerIn(recs: unknown[]): number {
+async function ledgerIn(recs: unknown[]): Promise<number> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-usage-line-ledger-'));
   const root = path.join(dir, 'projects');
   const transcript = path.join(root, '-Users-x-proj', 'sess-1.jsonl');
@@ -61,9 +61,9 @@ function ledgerIn(recs: unknown[]): number {
   setSettings({ recordUsageHistory: true });
   resetLedgerRecorder();
   try {
-    recordLedgerTick({ dir, root, nowMs: T0 });
+    await recordLedgerTick({ dir, root, nowMs: T0 });
     fs.appendFileSync(transcript, jsonl(recs));
-    recordLedgerTick({ dir, root, nowMs: T0 + MIN });
+    await recordLedgerTick({ dir, root, nowMs: T0 + MIN });
     const file = path.join(dir, LEDGER_FILE);
     const lines = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(l => l.trim()) : [];
     let total = 0;
@@ -101,7 +101,7 @@ function weightsCr(recs: unknown[]): number {
 interface Totals { ledger: number; audit: number; subagent: number; spend: number; analyze: number; weights: number }
 
 /** Every reader's input total for one transcript holding `recs` (as a main transcript, and as a subagent's for `readSubagentUsage`). */
-function totals(recs: unknown[]): Totals {
+async function totals(recs: unknown[]): Promise<Totals> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-usage-line-'));
   try {
     const main = path.join(dir, `${SESSION}.jsonl`);
@@ -118,41 +118,41 @@ function totals(recs: unknown[]): Totals {
     const spend = readSessionSpend(main)!.main;
     fs.rmSync(path.join(dir, SESSION), { recursive: true, force: true });
     const analyze = analyzeSession(main)!.totals.input;
-    return { ledger: ledgerIn(recs), audit, subagent, spend, analyze, weights: weightsCr(recs) };
+    return { ledger: await ledgerIn(recs), audit, subagent, spend, analyze, weights: weightsCr(recs) };
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 }
 
-export function run(): number {
+export async function run(): Promise<number> {
   console.log('\n=== usage line: every caller\'s gate, side by side ===\n');
   let p = 0, f = 0;
   const r = (ok: boolean) => { if (ok) p++; else f++; };
 
-  r(test('two records sharing a message.id count once in every caller', () => {
-    assert.deepStrictEqual(totals([rec(5, { id: 'm1' }), rec(5, { id: 'm1' })]), { ledger: 5, audit: 5, subagent: 5, spend: 5, analyze: 5, weights: 5 });
+  r(await test('two records sharing a message.id count once in every caller', async () => {
+    assert.deepStrictEqual(await totals([rec(5, { id: 'm1' }), rec(5, { id: 'm1' })]), { ledger: 5, audit: 5, subagent: 5, spend: 5, analyze: 5, weights: 5 });
   }));
 
-  r(test('a zero-token first copy: the ledger counts the second, every other caller lets the first consume the id', () => {
-    assert.deepStrictEqual(totals([rec(0, { id: 'm1' }), rec(7, { id: 'm1' })]), { ledger: 7, audit: 0, subagent: 0, spend: 0, analyze: 0, weights: 0 });
+  r(await test('a zero-token first copy: the ledger counts the second, every other caller lets the first consume the id', async () => {
+    assert.deepStrictEqual(await totals([rec(0, { id: 'm1' }), rec(7, { id: 'm1' })]), { ledger: 7, audit: 0, subagent: 0, spend: 0, analyze: 0, weights: 0 });
   }));
 
-  r(test('a record with no model: dropped by the ledger, the audit and the weight check, counted by the rest', () => {
-    assert.deepStrictEqual(totals([rec(4, { id: 'm1', model: '' })]), { ledger: 0, audit: 0, subagent: 4, spend: 4, analyze: 4, weights: 0 });
+  r(await test('a record with no model: dropped by the ledger, the audit and the weight check, counted by the rest', async () => {
+    assert.deepStrictEqual(await totals([rec(4, { id: 'm1', model: '' })]), { ledger: 0, audit: 0, subagent: 4, spend: 4, analyze: 4, weights: 0 });
   }));
 
-  r(test('a record with no timestamp: dropped by the ledger, the audit and the weight check, counted by the rest', () => {
-    assert.deepStrictEqual(totals([rec(2, { id: 'm1', ts: false })]), { ledger: 0, audit: 0, subagent: 2, spend: 2, analyze: 2, weights: 0 });
+  r(await test('a record with no timestamp: dropped by the ledger, the audit and the weight check, counted by the rest', async () => {
+    assert.deepStrictEqual(await totals([rec(2, { id: 'm1', ts: false })]), { ledger: 0, audit: 0, subagent: 2, spend: 2, analyze: 2, weights: 0 });
   }));
 
-  r(test('records with no id fail open: each counts once in every caller', () => {
-    assert.deepStrictEqual(totals([rec(3), rec(3)]), { ledger: 6, audit: 6, subagent: 6, spend: 6, analyze: 6, weights: 6 });
+  r(await test('records with no id fail open: each counts once in every caller', async () => {
+    assert.deepStrictEqual(await totals([rec(3), rec(3)]), { ledger: 6, audit: 6, subagent: 6, spend: 6, analyze: 6, weights: 6 });
   }));
 
-  r(test('a non-number token count reads as 0 in every caller', () => {
+  r(await test('a non-number token count reads as 0 in every caller', async () => {
     const bad = rec(0, { id: 'm1' }) as { message: { usage: Record<string, unknown> } };
     bad.message.usage.input_tokens = '7';
-    assert.deepStrictEqual(totals([bad, rec(1, { id: 'm2' })]), { ledger: 1, audit: 1, subagent: 1, spend: 1, analyze: 1, weights: 1 });
+    assert.deepStrictEqual(await totals([bad, rec(1, { id: 'm2' })]), { ledger: 1, audit: 1, subagent: 1, spend: 1, analyze: 1, weights: 1 });
   }));
 
   console.log(`\n  ${p} passed, ${f} failed`);

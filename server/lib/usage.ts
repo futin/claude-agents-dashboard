@@ -301,7 +301,7 @@ export interface UsageCycleDeps {
   autoRenew: (opts: AutoRenewOptions) => Promise<void>;
   recordTick: typeof recordTick;
   onUsageReading: typeof onUsageReading;
-  recordLedgerTick: typeof recordLedgerTick;
+  recordLedgerTick: () => Promise<void> | void;
   setForecastProfile: typeof setForecastProfile;
 }
 const DEFAULT_CYCLE_DEPS: UsageCycleDeps = { readToken, autoRenew, recordTick, onUsageReading, recordLedgerTick, setForecastProfile };
@@ -427,8 +427,9 @@ export function refreshNow(force = false): Promise<void> {
           // Beside `recordTick`, not inside it: the ledger measures what this
           // machine *spent* over the same minute the sample prices, and the
           // rate fitter joins the two by time. It records even when `limits`
-          // came back null — the tokens were still spent.
-          cycleDeps.recordLedgerTick();
+          // came back null — the tokens were still spent. Awaited, so the profile below is derived after the line is written; the tick walks in
+          // slices, so the await yields the loop rather than holding it.
+          await cycleDeps.recordLedgerTick();
           cycleDeps.setForecastProfile(deriveProfile(profileSnapshot()));
         } catch {
           /* recording must never break the usage fetch */

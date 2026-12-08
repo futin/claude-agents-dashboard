@@ -242,18 +242,18 @@ export async function run(): Promise<number> {
     })) p++; else f++;
 
     // The recording branch (#568). Every recorder is swapped for a spy, so these cases see what the branch fed each one and write no history or ledger file.
-    interface Fed { ticks: UsageSample[]; readings: (UsageLimits | null)[]; ledger: number; profiles: unknown[]; }
+    interface Fed { ticks: UsageSample[]; readings: (UsageLimits | null)[]; ledger: number; profiles: unknown[]; order: string[]; }
     const recordingSetup = (recording: boolean): Fed => {
       setup(() => ({ state: 'ok', token: 'tok' }));
       assert.ok(setSettings({ recordUsageHistory: recording }), 'the settings patch must apply');
-      const fed: Fed = { ticks: [], readings: [], ledger: 0, profiles: [] };
+      const fed: Fed = { ticks: [], readings: [], ledger: 0, profiles: [], order: [] };
       usage.setUsageCycleDeps({
         readToken: () => ({ state: 'ok', token: 'tok' }),
         autoRenew: async () => { /* never spawned */ },
         recordTick: (s) => { fed.ticks.push(s); },
         onUsageReading: (l) => { fed.readings.push(l); },
-        recordLedgerTick: () => { fed.ledger++; },
-        setForecastProfile: (p) => { fed.profiles.push(p); }
+        recordLedgerTick: () => new Promise<void>(resolve => setImmediate(() => { fed.ledger++; fed.order.push('ledger'); resolve(); })),
+        setForecastProfile: (p) => { fed.profiles.push(p); fed.order.push('profile'); }
       });
       return fed;
     };
@@ -279,6 +279,13 @@ export async function run(): Promise<number> {
       assert.strictEqual(fed.ledger, 1, 'the tokens were still spent');
       assert.strictEqual(fed.profiles.length, 1);
       assert.notStrictEqual(fed.profiles[0], null, 'recording on pushes a derived profile');
+    })) p++; else f++;
+
+    if (await test('recording on: the profile is derived after the async ledger tick resolved, not before', async () => {
+      const fed = recordingSetup(true);
+      onRequest = (h) => reply(h.res, 200, body(20));
+      await within(usage.refreshNow(true), 2000, 'cycle');
+      assert.deepStrictEqual(fed.order, ['ledger', 'profile']);
     })) p++; else f++;
 
     if (await test('recording off: the forecast profile is cleared and no recorder runs', async () => {
