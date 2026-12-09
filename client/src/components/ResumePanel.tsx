@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 
 import TokenPrompt from './TokenPrompt';
-import { SuggestionChip, composerKeyDown } from './ComposerSuggestion';
+import { NextStepChoices, OWN_REPLY_PLACEHOLDER, SuggestionChip, composerKeyDown } from './ComposerSuggestion';
 import MicButton from './MicButton';
 import { appendTranscript } from '../lib/dictation';
 import { useSpawn } from '../hooks/useSpawn';
 import { resumeErrorText } from '../lib/resume';
 import { PROMPT_CAP } from '../lib/spawnOptions';
-import type { Session } from '../../../shared/types';
+import type { Session, WrapUpNextStep } from '../../../shared/types';
 
 /**
  * How long the "resuming" note stands in for the row waking up. A healthy
@@ -25,10 +25,12 @@ const SENT_RESET_MS = 15_000;
  * which relaunches `claude -p --resume <id>` in the session's own cwd; the
  * transcript keeps its id, so this very drawer live-tails the continuation.
  */
-export default function ResumePanel({ session, suggestion, onDraft }: {
+export default function ResumePanel({ session, suggestion, nextStep = null, onDraft }: {
   session: Session;
   /** The last turn's recommended reply (`latestSuggestion`), offered on Tab. */
   suggestion: string | null;
+  /** The waiting turn's next-step box (`latestNextStep`): drawn above the composer as a choice list. */
+  nextStep?: WrapUpNextStep | null;
   /** Told whether this panel holds unsent text, and `false` on unmount: ChatDrawer's stray exits stay shut while it does. */
   onDraft?: (held: boolean) => void;
 }) {
@@ -76,12 +78,14 @@ export default function ResumePanel({ session, suggestion, onDraft }: {
 
       {error && <div className="qp-note">{resumeErrorText(error)}</div>}
 
+      {nextStep && <NextStepChoices nextStep={nextStep} text={text} disabled={busy} onPick={accept} />}
+
       <textarea
         ref={boxRef}
         className="qp-feedback"
         maxLength={PROMPT_CAP}
         rows={3}
-        placeholder={suggestion ?? 'Follow-up for this session (resumes it with this as your next message)'}
+        placeholder={nextStep ? OWN_REPLY_PLACEHOLDER : suggestion ?? 'Follow-up for this session (resumes it with this as your next message)'}
         value={text}
         disabled={busy}
         onChange={e => setText(e.target.value)}
@@ -90,7 +94,7 @@ export default function ResumePanel({ session, suggestion, onDraft }: {
         })}
       />
 
-      {suggestion && !text && <SuggestionChip suggestion={suggestion} disabled={busy} onAccept={accept} />}
+      {suggestion && !text && !nextStep?.choices.length && <SuggestionChip suggestion={suggestion} disabled={busy} onAccept={accept} />}
 
       <div className="qp-actions">
         <MicButton disabled={busy} onText={t => setText(cur => appendTranscript(cur, t, PROMPT_CAP))} />

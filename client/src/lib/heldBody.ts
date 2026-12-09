@@ -8,7 +8,8 @@
 
 import type { ChatMessage } from '../../../shared/types';
 
-export type HeldTool = 'AskUserQuestion' | 'ExitPlanMode';
+/** `mcp__ccd_turn__wrap_up` too: while a composer draws its next-step box as a choice list, the timeline's copy of that box folds the same way (#794). */
+export type HeldTool = 'AskUserQuestion' | 'ExitPlanMode' | 'mcp__ccd_turn__wrap_up';
 
 /**
  * The `uuid` of the newest loaded message whose `tool` call carries a body, or null when nothing is held or no such message is loaded yet. Newest only:

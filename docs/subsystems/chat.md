@@ -359,6 +359,15 @@ the field to supply ([remote-access](remote-access.md)).
   inline code span or a fenced block is left as text and never counts. Both are capped at `SUGGESTION_CAP` (1000) characters.
   The empty box shows the suggestion as its placeholder, and a dashed `.qp-suggest` chip under it is the tap target for phones (its `Tab` hint hides
   on a coarse pointer). Tab with text in the box, or Shift+Tab, moves focus as usual.
+- **A wrap_up's whole next-step box shows, not only its first button (#794).** Desktop's tool result tells the model not to repeat the box's question in
+  prose, so the question exists only in the wrap_up input. `parseChatRecord` sets `nextStep` (`{ ask, choices: [{ label, reply }] }`) on the wrap_up line:
+  `ask` is the question, `recommended` says whether the box's first button is a reply, and `choices` lists every reply button in order, each with its `message` as `reply`, or its `label` when it has none. App-action
+  buttons are skipped: unlike `suggestion`, the list offers every reply. The same line gets a markdown `body` ("suggested next steps"): the question, then
+  one bullet per button, with `(Recommended)` on the first only when `recommended` is true. `recap` stays out, because the closing text says it.
+  `latestNextStep` walks the page the way `latestSuggestion` does. `MessagePanel` and `ResumePanel` draw the result above the composer with
+  `QuestionPanel`'s classes: the question in `.qp-qtext`, one `.qp-opt` row per choice, and a `.qp-chip` "Recommended" on the first when `recommended` is true. Tapping a row puts its
+  reply in the composer to send or edit. The composer, whose placeholder reads "Or write your own reply", is the custom answer, so there is no Other row.
+  While the list has rows the `.qp-suggest` chip is not drawn, because the first row replaces it. Tab still takes `suggestion`.
 
 ## Tokens spent
 

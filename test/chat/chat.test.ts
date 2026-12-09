@@ -238,9 +238,50 @@ export function run(): number {
     }
   })) p++; else f++;
 
+  /* wrap_up's whole box → nextStep (the drawer's choice list) and a markdown body (#794) */
+  if (test('wrap_up: ask and every reply button become nextStep, in order', () => {
+    const t = wrapUp({ recap: 'r', ask: '  Use fix round 2?  ', actions: [
+      { label: 'Yes, fix them' }, { label: 'Important only', message: 'Fix only the Important.' }
+    ] });
+    assert.deepStrictEqual(t.nextStep, { ask: 'Use fix round 2?', recommended: true, choices: [
+      { label: 'Yes, fix them', reply: 'Yes, fix them' }, { label: 'Important only', reply: 'Fix only the Important.' }
+    ] });
+  })) p++; else f++;
+
+  if (test('wrap_up: body shows the ask and each button, the first marked Recommended once', () => {
+    const t = wrapUp({ recap: 'the recap', ask: 'Use fix round 2?', actions: [
+      { label: 'Yes, fix them' }, { label: 'Important only', message: 'Fix only the Important.' }
+    ] });
+    assert.ok(t.body!.includes('**Use fix round 2?**'), t.body);
+    assert.ok(t.body!.includes('- **Yes, fix them** (Recommended)'), t.body);
+    assert.ok(t.body!.includes('- **Important only** — Fix only the Important.'), t.body);
+    assert.strictEqual(t.body!.split('Recommended').length - 1, 1);
+    assert.ok(!t.body!.includes('the recap'), 'recap stays out: the closing text already says it');
+  })) p++; else f++;
+
+  if (test('wrap_up: an app-action button is left out of choices; a later reply button is still offered', () => {
+    const t = wrapUp({ recap: 'r', ask: 'Commit?', actions: [{ action: 'commit', label: 'Commit' }, { label: 'Not now', message: 'Leave it uncommitted.' }] });
+    assert.deepStrictEqual(t.nextStep, { ask: 'Commit?', recommended: false, choices: [{ label: 'Not now', reply: 'Leave it uncommitted.' }] });
+    assert.strictEqual('suggestion' in t, false);
+    assert.ok(t.body!.includes('- **Not now** — Leave it uncommitted.'), t.body);
+    assert.ok(!t.body!.includes('Recommended'), 'the Recommended mark is the first button\'s, never a fallback');
+  })) p++; else f++;
+
+  if (test('wrap_up: an ask with no reply button keeps the question; no ask and no reply button → neither field', () => {
+    const asked = wrapUp({ recap: 'r', ask: 'Ship?', actions: [{ action: 'commit' }] });
+    assert.deepStrictEqual(asked.nextStep, { ask: 'Ship?', recommended: false, choices: [] });
+    assert.ok(asked.body!.includes('**Ship?**'));
+    for (const input of [undefined, { recap: 'r' }, { recap: 'r', ask: '   ', actions: [{ action: 'commit' }] }, { actions: [{ label: '  ' }] }]) {
+      const t = wrapUp(input);
+      assert.strictEqual('nextStep' in t, false, JSON.stringify(input));
+      assert.strictEqual('body' in t, false, JSON.stringify(input));
+    }
+  })) p++; else f++;
+
   if (test('suggestion only rides the wrap_up tool, not a lookalike input', () => {
-    const m = parseChatRecord(asstRec('a1', [{ type: 'tool_use', id: 't1', name: 'Bash', input: { actions: [{ label: 'x', message: 'y' }] } }]))!;
+    const m = parseChatRecord(asstRec('a1', [{ type: 'tool_use', id: 't1', name: 'Bash', input: { ask: 'q', actions: [{ label: 'x', message: 'y' }] } }]))!;
     assert.strictEqual('suggestion' in m.tools[0], false);
+    assert.strictEqual('nextStep' in m.tools[0], false);
   })) p++; else f++;
 
   if (test('over-cap plan body truncated with flag', () => {

@@ -7,7 +7,7 @@
  * `suggestionSource` setting).
  */
 
-import type { ChatMessage, SuggestionSource } from '../../../shared/types';
+import type { ChatMessage, SuggestionSource, WrapUpNextStep } from '../../../shared/types';
 
 /**
  * A phone or tablet: a finger for the primary pointer — the same test styles.css's `@media (pointer:coarse)` makes. Its soft keyboard has no
@@ -33,6 +33,22 @@ export function latestSuggestion(messages: ChatMessage[], source: SuggestionSour
     if (text === undefined && m.text) text = source === 'off' ? null : m.suggestions?.[source] ?? null;
   }
   return text ?? null;
+}
+
+/**
+ * The next-step box of the turn the session is waiting on — a Desktop wrap_up's question and reply buttons — or null. Same walk as `latestSuggestion`:
+ * it stops at the first user message from the end, and the newest wrap_up carrying one wins.
+ */
+export function latestNextStep(messages: ChatMessage[]): WrapUpNextStep | null {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m.role === 'user') return null;
+    for (let j = m.tools.length - 1; j >= 0; j--) {
+      const s = m.tools[j].nextStep;
+      if (s) return s;
+    }
+  }
+  return null;
 }
 
 /** Settings › Shared › Reply suggestion: what each choice does, as the picked mock words it. */

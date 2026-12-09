@@ -29,7 +29,7 @@ import fs from 'node:fs';
 import { SUGGESTION_CAP, echoSuggestion, extractMarker } from './suggest.js';
 import { unwrapRemoteMessage } from './remote-message-prose.js';
 import { describeTool, isConversationRecord } from './transcript.js';
-import type { ChatMessage, ChatToolCall, SessionChat } from '../../shared/types.js';
+import type { ChatMessage, ChatToolCall, SessionChat, WrapUpNextStep } from '../../shared/types.js';
 
 /** Messages per page (tail and each older page). */
 export const CHAT_PAGE_MESSAGES = 100;
@@ -90,9 +90,48 @@ function wrapUpSuggestion(b: any): string | null {
   return typeof text === 'string' && text.trim() ? text.trim().slice(0, SUGGESTION_CAP) : null;
 }
 
+/** A wrap_up button's text, trimmed and bounded, or null when it has none. */
+function buttonText(v: unknown): string | null {
+  return typeof v === 'string' && v.trim() ? v.trim().slice(0, SUGGESTION_CAP) : null;
+}
+
 /**
- * Markdown body for the two tools whose input IS conversational content —
- * ExitPlanMode (the proposed plan) and AskUserQuestion (the questions asked).
+ * A wrap_up's whole next-step box: its question and every reply button (#794). App-action buttons are skipped, not stopped at — unlike
+ * `wrapUpSuggestion`, which recommends only the first button, a choice list offers every reply. Null when there is neither a question nor a reply.
+ */
+function wrapUpNextStep(b: any): WrapUpNextStep | null {
+  if (b.name !== WRAP_UP_TOOL || !b.input || typeof b.input !== 'object') return null;
+  const ask = buttonText(b.input.ask);
+  const actions: unknown[] = Array.isArray(b.input.actions) ? b.input.actions : [];
+  const first: any = actions[0];
+  const choices: WrapUpNextStep['choices'] = [];
+  for (const a of actions as any[]) {
+    if (!a || typeof a !== 'object' || a.action) continue;
+    const label = buttonText(a.label);
+    const reply = buttonText(a.message) ?? label;
+    if (label && reply) choices.push({ label, reply });
+  }
+  const recommended = choices.length > 0 && !!first && typeof first === 'object' && !first.action;
+  return ask || choices.length ? { ask, recommended, choices } : null;
+}
+
+/**
+ * The next-step box as markdown, so the transcript line reads on its own: the question, then one bullet per reply button — the message beside the label
+ * when they differ — with `(Recommended)` on the first button only when that button is a reply, the same rule `wrapUpSuggestion` follows. `recap` is left
+ * out: the closing text already says it.
+ */
+function wrapUpBody(b: any): string | null {
+  const step = wrapUpNextStep(b);
+  if (!step) return null;
+  const lines = step.choices.map((c, i) =>
+    `- **${c.label}**${c.reply !== c.label ? ` — ${c.reply}` : ''}${i === 0 && step.recommended ? ' (Recommended)' : ''}`);
+  return [step.ask ? `**${step.ask}**` : null, lines.length ? lines.join('\n') : null].filter(Boolean).join('\n\n');
+}
+
+/**
+ * Markdown body for the three tools whose input IS conversational content —
+ * ExitPlanMode (the proposed plan), AskUserQuestion (the questions asked) and
+ * the Desktop app's wrap_up (its next-step box, `wrapUpBody`).
  * Everything else (and any shape mismatch) → null, i.e. the plain tool line.
  */
 function toolBody(b: any): string | null {
@@ -115,6 +154,7 @@ function toolBody(b: any): string | null {
     }
     return parts.length ? parts.join('\n\n') : null;
   }
+  if (b.name === WRAP_UP_TOOL) return wrapUpBody(b);
   return null;
 }
 
@@ -164,6 +204,8 @@ export function parseChatRecord(rec: any, caps: ChatCaps = DEFAULT_CAPS): ChatMe
         }
         const suggestion = wrapUpSuggestion(b);
         if (suggestion) tool.suggestion = suggestion;
+        const nextStep = wrapUpNextStep(b);
+        if (nextStep) tool.nextStep = nextStep;
         tools.push(tool);
       }
       // thinking + tool_result blocks are intentionally dropped

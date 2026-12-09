@@ -25,7 +25,7 @@ import { fmtTok, fmtWindow } from '../lib/format';
 import { spendCard } from '../lib/sessionSpend';
 import { handOverNote, handOverState, resumeEligible, stillRunningNote, STILL_RUNNING_DETAIL, STILL_RUNNING_HINT } from '../lib/resume';
 import { heldBodyUuid } from '../lib/heldBody';
-import { latestSuggestion } from '../lib/composer';
+import { latestNextStep, latestSuggestion } from '../lib/composer';
 import { formatInterval } from '../lib/settings';
 import { surfacePill } from '../lib/surface';
 import { ctxWarn } from '../lib/contextWarn';
@@ -37,7 +37,8 @@ import type { ChatMessage, Session, SuggestionSource } from '../../../shared/typ
 /** Summary hint for tools whose full body renders as a block (`ChatToolCall.body`). */
 const TOOL_HINT: Record<string, string> = {
   ExitPlanMode: 'proposed a plan',
-  AskUserQuestion: 'asked a question'
+  AskUserQuestion: 'asked a question',
+  mcp__ccd_turn__wrap_up: 'suggested next steps'
 };
 
 function timeOf(ts: string | null): string {
@@ -175,6 +176,12 @@ export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAv
   const heldPlan = useMemo(() => heldBodyUuid(messages, 'ExitPlanMode', !!plan.pending), [messages, plan.pending]);
   // Off the unfiltered page: the text filter must not hide the turn the suggestion belongs to.
   const suggestion = useMemo(() => latestSuggestion(messages, suggestionSource ?? 'echo'), [messages, suggestionSource]);
+  const nextStep = useMemo(() => latestNextStep(messages), [messages]);
+  // A composer draws the waiting box (MessagePanel while held, ResumePanel once the turn is over), so the timeline's copy folds under it.
+  const heldWrap = useMemo(
+    () => heldBodyUuid(messages, 'mcp__ccd_turn__wrap_up', !!nextStep && (!!message.pending || canResume)),
+    [messages, nextStep, message.pending, canResume]
+  );
   const surfaceInfo = surfacePill(session);
   // same 70% threshold the row uses — one context reading, two places.
   const ctxPct = session.contextPct || 0;
@@ -405,7 +412,7 @@ export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAv
                     <Message
                       key={m.uuid}
                       m={m}
-                      folded={m.uuid === heldAsk ? 'AskUserQuestion' : m.uuid === heldPlan ? 'ExitPlanMode' : undefined}
+                      folded={m.uuid === heldAsk ? 'AskUserQuestion' : m.uuid === heldPlan ? 'ExitPlanMode' : m.uuid === heldWrap ? 'mcp__ccd_turn__wrap_up' : undefined}
                     />
                   ))
                 )}
@@ -435,14 +442,14 @@ export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAv
                 {/* And for a turn-end reply window. One-entry-per-session per store and
                     a session parks on one thing at a time, so at most one of the three
                     panels renders. */}
-                <MessagePanel state={message} suggestion={suggestion} onDraft={onDraft.message} />
+                <MessagePanel state={message} suggestion={suggestion} nextStep={nextStep} onDraft={onDraft.message} />
 
                 {/* The opposite case: a dashboard session whose turn is OVER — window
                     expired, released, or capped out. Sends `resume` through the spawn
                     path; the same transcript (same id) continues, so this drawer
                     live-tails the answer. Can render under MessagePanel's "gone" note,
                     which is the natural hand-off. */}
-                {canResume && <ResumePanel session={session} suggestion={suggestion} onDraft={onDraft.resume} />}
+                {canResume && <ResumePanel session={session} suggestion={suggestion} nextStep={nextStep} onDraft={onDraft.resume} />}
 
                 {/* A dashboard session whose process is alive but not this server's to stop (`processLive`): the composer would only meet a 409,
                     so say why it is missing. The composer returns on the first poll after the process exits. */}
