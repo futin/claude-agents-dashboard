@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 
 import TokenPrompt from './TokenPrompt';
-import { SuggestionChip, composerKeyDown } from './ComposerSuggestion';
+import type { WrapUpNextStep } from '../../../shared/types';
+import { NextStepChoices, OWN_REPLY_PLACEHOLDER, SuggestionChip, composerKeyDown } from './ComposerSuggestion';
 import MicButton from './MicButton';
 import { MinimisedPanel, PanelHead } from './PanelChrome';
 import { appendTranscript } from '../lib/dictation';
@@ -26,10 +27,12 @@ function secsLeft(expiresAt: string): number {
  * a bug. The window carries no content: the turn's final message is already the
  * last message in the transcript above.
  */
-export default function MessagePanel({ state, suggestion, onDraft }: {
+export default function MessagePanel({ state, suggestion, nextStep = null, onDraft }: {
   state: PendingMessageState;
   /** The finished turn's recommended reply (`latestSuggestion`), offered on Tab. */
   suggestion: string | null;
+  /** The waiting turn's next-step box (`latestNextStep`): drawn above the composer as a choice list. */
+  nextStep?: WrapUpNextStep | null;
   /** Told whether this panel holds unsent text, and `false` on unmount: ChatDrawer's stray exits stay shut while it does. */
   onDraft?: (held: boolean) => void;
 }) {
@@ -107,12 +110,14 @@ export default function MessagePanel({ state, suggestion, onDraft }: {
       {readOnly && <div className="qp-token"><span className="qp-note">{READ_ONLY_TEXT}</span></div>}
       {needsToken && <TokenPrompt onSave={setToken} />}
 
+      {nextStep && <NextStepChoices nextStep={nextStep} text={text} disabled={busy} onPick={accept} />}
+
       <textarea
         ref={boxRef}
         className="qp-feedback"
         maxLength={MESSAGE_TEXT_CAP}
         rows={3}
-        placeholder={suggestion ?? 'Follow-up for this session (sent to the model verbatim)'}
+        placeholder={nextStep ? OWN_REPLY_PLACEHOLDER : suggestion ?? 'Follow-up for this session (sent to the model verbatim)'}
         value={text}
         disabled={busy}
         onChange={e => setText(e.target.value)}
@@ -121,7 +126,7 @@ export default function MessagePanel({ state, suggestion, onDraft }: {
         })}
       />
 
-      {suggestion && !text && <SuggestionChip suggestion={suggestion} disabled={busy} onAccept={accept} />}
+      {suggestion && !text && !nextStep?.choices.length && <SuggestionChip suggestion={suggestion} disabled={busy} onAccept={accept} />}
 
       <div className="qp-actions">
         <MicButton disabled={busy} onText={t => setText(cur => appendTranscript(cur, t, MESSAGE_TEXT_CAP))} />

@@ -1,6 +1,6 @@
 import assert from 'node:assert';
 
-import { composerKey, composerKeyAction, imeComposing, latestSuggestion, type ComposerKeyEvent } from '../../client/src/lib/composer.js';
+import { composerKey, composerKeyAction, imeComposing, latestNextStep, latestSuggestion, type ComposerKeyEvent } from '../../client/src/lib/composer.js';
 import type { ChatMessage, ChatToolCall } from '../../shared/types.js';
 
 function test(name: string, fn: () => void): boolean {
@@ -22,6 +22,30 @@ const DESK = { touch: false, empty: false, suggestion: null };
 export function run(): number {
   console.log('\n=== composer.ts ===\n');
   let p = 0, f = 0;
+
+  /* ------------------------------------------------------ latestNextStep */
+
+  const step = (ask: string) => ({ ask, recommended: true, choices: [{ label: 'Yes', reply: 'Yes' }, { label: 'No', reply: 'No' }] });
+  const wrapStep = (ask: string): ChatToolCall => ({ name: 'mcp__ccd_turn__wrap_up', detail: 'recap', nextStep: step(ask) });
+
+  if (test('nextStep of the unanswered turn, read past its closing text message', () => {
+    const page = [msg('u1', 'user'), msg('a1', 'assistant', [{ name: 'Bash', detail: '' }, wrapStep('Ship?')]), msg('a2', 'assistant')];
+    assert.deepStrictEqual(latestNextStep(page), step('Ship?'));
+  })) p++; else f++;
+
+  if (test('nextStep: newest wrap_up of the turn wins; one without a nextStep is passed over', () => {
+    const page = [msg('a1', 'assistant', [wrapStep('Old?')]), msg('a2', 'assistant', [wrapStep('New?'), wrap()])];
+    assert.deepStrictEqual(latestNextStep(page), step('New?'));
+  })) p++; else f++;
+
+  if (test('nextStep: a user message after the wrap_up makes it stale', () => {
+    assert.strictEqual(latestNextStep([msg('a1', 'assistant', [wrapStep('Ship?')]), msg('u1', 'user')]), null);
+  })) p++; else f++;
+
+  if (test('nextStep: no wrap_up, or an empty page → null', () => {
+    assert.strictEqual(latestNextStep([msg('u1', 'user'), msg('a1', 'assistant', [], { suggestions: sugg })]), null);
+    assert.strictEqual(latestNextStep([]), null);
+  })) p++; else f++;
 
   /* ------------------------------------------------------ latestSuggestion */
 

@@ -49,8 +49,8 @@ export function run(): number {
     assert.match(drawer, /keepOpen\.current = drafts\.current\.resume \|\| drafts\.current\.message \|\| drafts\.current\.plan \|\| drafts\.current\.question;/);
     assert.match(drawer, /<QuestionPanel state=\{question\} onDraft=\{onDraft\.question\} \/>/);
     assert.match(drawer, /<PlanPanel state=\{plan\} onDraft=\{onDraft\.plan\} \/>/);
-    assert.match(drawer, /<MessagePanel state=\{message\} suggestion=\{suggestion\} onDraft=\{onDraft\.message\} \/>/);
-    assert.match(drawer, /<ResumePanel session=\{session\} suggestion=\{suggestion\} onDraft=\{onDraft\.resume\} \/>/);
+    assert.match(drawer, /<MessagePanel state=\{message\} suggestion=\{suggestion\} nextStep=\{nextStep\} onDraft=\{onDraft\.message\} \/>/);
+    assert.match(drawer, /<ResumePanel session=\{session\} suggestion=\{suggestion\} nextStep=\{nextStep\} onDraft=\{onDraft\.resume\} \/>/);
   });
 
   t('ResumePanel reports a trimmed non-empty draft, and false on unmount', () => {

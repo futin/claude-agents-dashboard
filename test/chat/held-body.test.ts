@@ -58,6 +58,13 @@ export function run(): number {
     assert.strictEqual(heldBodyUuid(TWO_ASKS, 'AskUserQuestion', false), null);
   })) p++; else f++;
 
+  if (test('a held next-step box folds the newest wrap_up body, not a question\'s (#794)', () => {
+    const wrap = { name: 'mcp__ccd_turn__wrap_up', detail: 'recap', body: '**Ship?**' };
+    const page = [msg('a1', [ask('Q?')]), msg('a2', [wrap]), msg('a3', [{ name: 'mcp__ccd_turn__wrap_up', detail: 'bare' }])];
+    assert.strictEqual(heldBodyUuid(page, 'mcp__ccd_turn__wrap_up', true), 'a2');
+    assert.strictEqual(heldBodyUuid(page, 'mcp__ccd_turn__wrap_up', false), null);
+  })) p++; else f++;
+
   if (test('empty page is null', () => {
     assert.strictEqual(heldBodyUuid([], 'AskUserQuestion', true), null);
   })) p++; else f++;

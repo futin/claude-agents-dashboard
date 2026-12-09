@@ -1080,7 +1080,7 @@ export interface ChatToolCall {
   detail: string;
   /**
    * Full markdown body for tools whose input IS conversational content
-   * (ExitPlanMode's plan, AskUserQuestion's questions). Capped at TOOL_BODY_CAP.
+   * (ExitPlanMode's plan, AskUserQuestion's questions, a wrap_up's next-step box). Capped at TOOL_BODY_CAP.
    */
   body?: string;
   bodyTruncated?: boolean;
@@ -1089,6 +1089,21 @@ export interface ChatToolCall {
    * the whole message). Absent when that first button is an app action — the composer offers it on Tab (`client/src/lib/composer.ts`).
    */
   suggestion?: string;
+  /**
+   * The Desktop app's whole next-step box, on a wrap_up line only: its question and every reply button, which the chat drawer draws as a choice list above
+   * the composer — the first choice marked Recommended, the composer itself the custom reply (#794). App-action buttons (`commit` …) are left out: they
+   * have no text to send. Absent when the box has neither a question nor a reply button.
+   */
+  nextStep?: WrapUpNextStep;
+}
+
+/** A wrap_up's question (null when it asked none) and its reply buttons in order. */
+export interface WrapUpNextStep {
+  ask: string | null;
+  /** The first choice is the box's recommendation: true only when the box's first button is a reply, not an app action (`commit` …). */
+  recommended: boolean;
+  /** `label` is the button's face; `reply` what tapping it sends — the button's `message`, else its label. */
+  choices: Array<{ label: string; reply: string }>;
 }
 
 /** One conversational turn in the chat tail. Noise records are dropped upstream. */
