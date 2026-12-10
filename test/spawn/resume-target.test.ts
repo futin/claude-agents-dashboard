@@ -16,7 +16,7 @@ import { loadConfig } from '../../server/lib/config.js';
 import { register as registerMessage, resetStore as resetMessages } from '../../server/lib/messages.js';
 import { register as registerQuestion, resetStore as resetQuestions } from '../../server/lib/pending.js';
 import { register as registerPlan, resetStore as resetPlans } from '../../server/lib/plans.js';
-import { resumeTarget, STILL_RUNNING } from '../../server/lib/resume-target.js';
+import { FOLDER_GONE, resumeTarget, STILL_RUNNING } from '../../server/lib/resume-target.js';
 import { setPsRunner } from '../../server/lib/scan.js';
 import { MAX_LAUNCHING, RESUME_RAIL_MS, launch, launchRailFull, listLaunching, resetLaunches, setSpawner } from '../../server/lib/spawn.js';
 import type { Spawner } from '../../server/lib/spawn.js';
@@ -50,11 +50,12 @@ function fakeSpawner(children: FakeChild[]): Spawner {
 const RES_ID = '22222222-2222-4222-8222-222222222222';
 const LOCAL_ID = '33333333-3333-4333-8333-333333333333';
 const NOCWD_ID = '55555555-5555-4555-8555-555555555555';
+const GONE_ID = '66666666-6666-4666-8666-666666666666';
 const UNKNOWN_ID = '44444444-4444-4444-8444-444444444444';
 
 /**
  * A throwaway HOME holding three transcripts: RES_ID a dashboard (`sdk-cli`) session with a cwd, LOCAL_ID a terminal (`cli`) one, NOCWD_ID a dashboard one
- * whose records carry no cwd. Every store the chain reads is reset around the case.
+ * whose records carry no cwd, GONE_ID a dashboard one whose cwd does not exist. Every store the chain reads is reset around the case.
  */
 function withHome(fn: (ctx: { home: string; cfg: ReturnType<typeof loadConfig>; children: FakeChild[]; file: (id: string) => string }) => void): void {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-resume-target-'));
@@ -68,6 +69,7 @@ function withHome(fn: (ctx: { home: string; cfg: ReturnType<typeof loadConfig>; 
   fs.writeFileSync(file(RES_ID), rec('sdk-cli', home));
   fs.writeFileSync(file(LOCAL_ID), rec('cli', home));
   fs.writeFileSync(file(NOCWD_ID), rec('sdk-cli'));
+  fs.writeFileSync(file(GONE_ID), rec('sdk-cli', path.join(home, 'deleted-worktree')));
   const envPath = path.join(home, '.env');
   fs.writeFileSync(envPath, 'CLAUDE_BIN=/bin/echo\n');
 
@@ -114,6 +116,16 @@ export function run(): number {
     const r = resumeTarget(NOCWD_ID, false);
     assert.equal(refusal(r), null, JSON.stringify(refusal(r)));
     if (!('refuse' in r)) assert.equal(r.t.file, file(NOCWD_ID));
+  }))) p++; else f++;
+
+  if (test('cwd recorded but gone from disk: refused under requireCwd, not refused for it without (a hand-over needs no folder)', () => withHome(({ file, home }) => {
+    assert.deepEqual(refusal(resumeTarget(GONE_ID, true)), { status: 400, error: FOLDER_GONE });
+    const r = resumeTarget(GONE_ID, false);
+    assert.equal(refusal(r), null, JSON.stringify(refusal(r)));
+    if (!('refuse' in r)) assert.equal(r.t.file, file(GONE_ID));
+    // The mirror case: the same transcript resumes once its folder is back.
+    fs.mkdirSync(path.join(home, 'deleted-worktree'));
+    assert.equal(refusal(resumeTarget(GONE_ID, true)), null);
   }))) p++; else f++;
 
   for (const [what, hold] of [

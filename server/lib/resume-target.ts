@@ -7,6 +7,8 @@
  * `spawn.ts`, so folding it in would risk a runtime cycle and turn a near-leaf into a hub. See docs/subsystems/spawn.md.
  */
 
+import fs from 'node:fs';
+
 import { desktopLiveSessionIds } from './archived.js';
 import { getPendingMessage } from './messages.js';
 import { getPending } from './pending.js';
@@ -16,6 +18,13 @@ import { hasLiveChild, listLaunching } from './spawn.js';
 import { resolveTranscript } from './transcript-listing.js';
 import { readTranscript } from './transcript.js';
 import type { SpawnError } from '../../shared/types.js';
+
+/** The 400 a headless resume answers when the session's recorded working folder no longer exists on disk. */
+export const FOLDER_GONE = 'the session’s working folder no longer exists, so it cannot be resumed here';
+
+function isDir(p: string): boolean {
+  try { return fs.statSync(p).isDirectory(); } catch { return false; }
+}
 
 /** The 409 every live-process check below answers; the client words it (`resumeErrorText`). */
 export const STILL_RUNNING: SpawnError = 'session is still running';
@@ -39,6 +48,9 @@ export function resumeTarget(rid: string, requireCwd: boolean):
   // open interactive session on the same transcript.
   if (!tr || sessionSurface(tr.entrypoint) !== 'dashboard') return refuse(400, 'only dashboard sessions can be resumed');
   if (requireCwd && !tr.cwd) return refuse(400, 'session has no working directory');
+  // The folder can be gone while the transcript stays: an /improve round's worktree is removed when its loop ends. Spawning in it would fail as a
+  // misleading `spawn claude ENOENT` failed row, so refuse up front. A hand-over needs no folder and is not refused for it.
+  if (requireCwd && !isDir(tr.cwd as string)) return refuse(400, FOLDER_GONE);
   // A held question, plan, or reply window means the process is alive —
   // resuming now would put a second writer on the same session.
   if (getPending(rid) || getPendingPlan(rid) || getPendingMessage(rid)) return refuse(409, STILL_RUNNING);
