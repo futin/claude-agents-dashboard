@@ -31,8 +31,9 @@ export function isView(rel: string): boolean {
 
 export const AREAS: Area[] = [
   { name: 'non-view', floors: { statements: 90, branches: 90, functions: 90, lines: 90 } },
-  // Measured 2026-12-04, rounded down: 3.95 / 52.29 / 27.73 / 3.95. Raise these as component suites land (#744).
-  { name: 'views', floors: { statements: 3, branches: 52, functions: 27, lines: 3 } }
+  // Measured 2026-12-14, rounded down: 53.37 / 86.75 / 71.57 / 53.37, once the top-level components' suites landed.
+  // Raise these as component suites land (#744).
+  { name: 'views', floors: { statements: 53, branches: 86, functions: 71, lines: 53 } }
 ];
 
 export type Totals = Record<Metric, { total: number; covered: number; pct: number }>;
