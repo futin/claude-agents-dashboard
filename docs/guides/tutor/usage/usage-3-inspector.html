@@ -446,9 +446,8 @@ export function profileStep(weight: number): string {
         <button class="quiz-option-btn">As a bare bordered cell, because
         <code>profileStep</code> returns the empty string</button>
         <p class="quiz-feedback">Correct. At or below 0.02 there is no step class, so only
-        <code>.up-cell</code>'s own border and radius apply. Empty means measured idle, which
-        the tooltip states in words as "never active — measured, not missing" for a weight of exactly 0; a small
-        non-zero weight shares the bare cell, but its tooltip gives the share ("1% active — quota rarely rises").</p>
+        <code>.up-cell</code>'s own border and radius apply. A weight of exactly 0 reads "never active" in
+        the tooltip; a small non-zero one gives its share instead.</p>
       </div>
     </div>
   </div>
