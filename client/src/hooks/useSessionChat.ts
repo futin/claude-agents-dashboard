@@ -49,6 +49,7 @@ export function useSessionChat(id: string, opts: { followingTail?: () => boolean
     try {
       const query = chatQuery({ chatFullText }, cursor);
       const res = await pollFetch(`/api/sessions/${encodeURIComponent(id)}/chat${query}`);
+      if (!res.ok) return null; // a JSON error body parses fine but is no page
       return (await res.json()) as SessionChat;
     } catch {
       return null; // keep the last snapshot; the next tick retries
