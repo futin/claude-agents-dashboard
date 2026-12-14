@@ -246,8 +246,9 @@ request for it and `/api/sessions/:id/chat` knows nothing of it. Three behaviour
   `test/chat/chat-paging.test.ts`) — outside React state, so the poll always sees the latest without re-arming — and it holds four rules: no poll before the
   first page lands (`?after=0` would ship up to 8 MB of the file's start); one poll out at a time, because `?after=` is stateless and two polls with the same cursor would
   append the same page twice when a poll outlasts the refresh interval; an epoch per (re)tail, so a poll or "load older" page fetched before a reset
-  is dropped instead of merged into the new transcript; and a failed tail retries. `endTail` answers `land`, `stale` or `failed`, and `failed` — no page, or
-  `error: true`, whose cursor 0 must never become `?after=0` — keeps the polls held and arms `retryDue`, so the next tick re-tails where it would have polled.
+  is dropped instead of merged into the new transcript; and a failed tail retries. `endTail` answers `land`, `stale` or `failed`, and `failed` — no page
+  (a network error, a non-2xx status whatever its body, or unparseable JSON), or `error: true`, whose cursor 0 must never become `?after=0` — keeps the
+  polls held and arms `retryDue`, so the next tick re-tails where it would have polled.
   The retry leaves `loading` alone, so the error text stays up until one lands. Every request goes through `pollFetch` (`client/src/lib/pollSeq.ts`), so a hung one
   fails at 30s instead of holding its slot. The drawer's polls (chat, detail, spend, PR, pending replies) pause while the tab is hidden and poll at once on
   return (`client/src/lib/visiblePoll.ts`). The array is capped at `CHAT_KEEP_MAX` = 500 messages (five server pages) while the reader follows the tail: an
