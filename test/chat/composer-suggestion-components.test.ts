@@ -114,8 +114,8 @@ export async function run(): Promise<number> {
       const picked: string[] = [];
       const nextStep = { ask: null, recommended: false, choices: [{ label: 'A', reply: 'reply a' }, { label: 'B', reply: 'reply b' }] };
       const m = await render(h(NextStepChoices, { nextStep, text: 'reply b', onPick: r => picked.push(r) }));
-      assert.strictEqual(m.container.querySelector('.qp-qtext'), null);
-      assert.strictEqual(m.container.querySelector('.qp-chip'), null);
+      assert.ok(m.container.querySelector('.qp-qtext') === null, 'unexpected .qp-qtext');
+      assert.ok(m.container.querySelector('.qp-chip') === null, 'unexpected .qp-chip');
       const rows = [...m.container.querySelectorAll<HTMLButtonElement>('button.qp-opt')];
       assert.deepStrictEqual(rows.map(r => r.className), ['qp-opt', 'qp-opt on']);
       assert.deepStrictEqual(rows.map(r => r.getAttribute('aria-pressed')), ['false', 'true']);
@@ -128,7 +128,7 @@ export async function run(): Promise<number> {
 
     tally(await test('NextStepChoices: no choices draws no row list, only the question', async () => {
       const m = await render(h(NextStepChoices, { nextStep: { ask: 'Anything else?', recommended: true, choices: [] }, text: '', onPick: () => {} }));
-      assert.strictEqual(m.container.querySelector('.qp-opts'), null);
+      assert.ok(m.container.querySelector('.qp-opts') === null, 'unexpected .qp-opts');
       assert.strictEqual($(m.container, '.qp-qtext').textContent, 'Anything else?');
       assert.strictEqual(OWN_REPLY_PLACEHOLDER, 'Or write your own reply');
       await m.unmount();

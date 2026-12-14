@@ -87,13 +87,13 @@ export async function run(): Promise<number> {
       const named = await mount(session({ sessionName: 'Rate limits' }));
       assert.strictEqual($(named.m.container, '.chat-title').textContent, 'Rate limits');
       assert.strictEqual($(named.m.container, '.chat-head .proj-pill').textContent, 'aurora-api');
-      assert.strictEqual(named.m.container.querySelector('.chat-desktop'), null);
+      assert.ok(named.m.container.querySelector('.chat-desktop') === null, 'unexpected .chat-desktop');
       await click($(named.m.container, '.chat-x'));
       assert.strictEqual(named.closes.n, 1);
       await done(named.m);
       const bare = await mount(session());
       assert.strictEqual($(bare.m.container, '.chat-title').textContent, 'aurora-api');
-      assert.strictEqual(bare.m.container.querySelector('.chat-head .proj-pill'), null);
+      assert.ok(bare.m.container.querySelector('.chat-head .proj-pill') === null, 'unexpected .chat-head .proj-pill');
       await done(bare.m);
     }));
 
@@ -131,7 +131,7 @@ export async function run(): Promise<number> {
       const { m } = await mount(session());
       const card = () => [...m.container.querySelectorAll('.kv')].find(k => k.querySelector('.k')?.textContent === 'Tokens spent');
       assert.ok(card());
-      assert.strictEqual(card()!.querySelector('.cap'), null);
+      assert.ok(card()!.querySelector('.cap') === null, 'unexpected .cap');
       api.spend = { id: SID, main: 1000, subagents: 2000, total: 3000, compactions: 1, uncountedSubagents: 0 };
       await dom.tick();
       assert.ok(card()!.querySelector('.metric')!.textContent!.startsWith('≥'));
@@ -270,7 +270,7 @@ export async function run(): Promise<number> {
       await act(async () => { release(); });
       await settle();
       assert.deepStrictEqual(texts(m.container, '.cmsg-text'), ['older', 'hi']);
-      assert.strictEqual(m.container.querySelector('.chat-older'), null);
+      assert.ok(m.container.querySelector('.chat-older') === null, 'unexpected .chat-older');
       assert.strictEqual(body.scrollTop, 700, 'kept the reader on the same line: 100 + 600 added');
       await done(m);
     }));
@@ -282,7 +282,7 @@ export async function run(): Promise<number> {
       };
       const { m } = await mount(session());
       await click($(m.container, '.chat-older'));
-      assert.strictEqual(m.container.querySelector('.chat-older'), null);
+      assert.ok(m.container.querySelector('.chat-older') === null, 'unexpected .chat-older');
       assert.deepStrictEqual(texts(m.container, '.cmsg-text'), ['hi']);
       await done(m);
     }));
@@ -338,7 +338,7 @@ export async function run(): Promise<number> {
       await done(planned.m);
       const live = await mount(session({ surface: 'dashboard', status: 'idle', processLive: true }), { spawnAvailable: true });
       assert.strictEqual($(live.m.container, '.chat-pinned .qpanel.resume .qp-hint').textContent, STILL_RUNNING_HINT);
-      assert.strictEqual(live.m.container.querySelector('.qpanel.resume textarea'), null);
+      assert.ok(live.m.container.querySelector('.qpanel.resume textarea') === null, 'unexpected .qpanel.resume textarea');
       await done(live.m);
     }));
 
@@ -361,13 +361,13 @@ export async function run(): Promise<number> {
       const { m } = await mount(session({ surface: 'dashboard', status: 'idle' }), { spawnAvailable: true, desktopAvailable: true });
       const btn = $<HTMLButtonElement>(m.container, 'button.chat-desktop');
       assert.strictEqual(btn.disabled, false);
-      assert.strictEqual(m.container.querySelector('.chat-desktop-note'), null);
+      assert.ok(m.container.querySelector('.chat-desktop-note') === null, 'unexpected .chat-desktop-note');
       assert.ok(m.container.querySelector('.qpanel.resume textarea'));
       await click(btn);
       const post = dom.calls.find(c => c.url === '/api/spawn')!;
       assert.deepStrictEqual(JSON.parse(String(post.init!.body)), { resume: SID, surface: 'desktop', prompt: '' });
       assert.strictEqual($(m.container, '.chat-desktop-note').textContent, DESKTOP_OPENED_TEXT);
-      assert.strictEqual(m.container.querySelector('.qpanel.resume textarea'), null);
+      assert.ok(m.container.querySelector('.qpanel.resume textarea') === null, 'unexpected .qpanel.resume textarea');
       await done(m);
     }));
 
@@ -376,7 +376,7 @@ export async function run(): Promise<number> {
       const s = session({ surface: 'dashboard', status: 'idle' });
       const odd = await mount(s, { desktopAvailable: true });
       await click($(odd.m.container, 'button.chat-desktop'));
-      assert.strictEqual(odd.m.container.querySelector('.chat-desktop-note'), null);
+      assert.ok(odd.m.container.querySelector('.chat-desktop-note') === null, 'unexpected .chat-desktop-note');
       await done(odd.m);
       api.spawn = () => json({ error: 'session busy' }, 409);
       const err = await mount(s, { desktopAvailable: true });

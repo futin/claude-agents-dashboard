@@ -66,7 +66,7 @@ export async function run(): Promise<number> {
       const b = $<HTMLButtonElement>(m.container, 'button.qp-mic');
       assert.deepStrictEqual([b.className, b.textContent, b.getAttribute('aria-pressed'), b.getAttribute('aria-label'), b.disabled],
         ['qp-mic', '🎙', 'false', 'record a spoken reply', false]);
-      assert.strictEqual(m.container.querySelector('.qp-note'), null);
+      assert.ok(m.container.querySelector('.qp-note') === null, 'unexpected .qp-note');
       await m.rerender(h(MicButton, { onText: () => {}, disabled: true }));
       assert.strictEqual($<HTMLButtonElement>(m.container, 'button.qp-mic').disabled, true);
       await m.unmount();

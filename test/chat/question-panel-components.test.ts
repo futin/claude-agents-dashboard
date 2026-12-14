@@ -172,9 +172,15 @@ export async function run(): Promise<number> {
       await click($(m.container, '.qp-min'));
       await m.rerender(h(QuestionPanel, { state: { ...st, pending: ask('q2', [pickOne]) }, onDraft }));
       assert.strictEqual(drafts.at(-1), false);
-      assert.ok(m.container.querySelector('.qp-opt.on') === null, 'fresh question starts unpicked and expanded');
+      assert.ok(m.container.querySelector('.qpanel.min') === null, 'a fresh question is never hidden behind the stub');
+      assert.ok(m.container.querySelectorAll('.qp-opt').length > 0, 'its options are drawn');
+      assert.ok(m.container.querySelector('.qp-opt.on') === null, 'and none is picked');
+      await click($(m.container, '.qp-opt.other'));
+      await typeInto($<HTMLInputElement>(m.container, 'input.qp-other'), 'again');
+      assert.strictEqual(drafts.at(-1), true);
+      const before = drafts.length;
       await m.unmount();
-      assert.strictEqual(drafts.at(-1), false);
+      assert.deepStrictEqual(drafts.slice(before), [false], 'unmounting while a draft is held reports false (#519)');
     }));
 
     tally(await test('a question added under the same id starts unanswered, and tapping it picks it', async () => {

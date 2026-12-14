@@ -242,7 +242,11 @@ export async function run(): Promise<number> {
       assert.strictEqual($(m.container, '.sp-note').textContent, 'host ceiling · accept edits or below (SPAWN_MAX_PERMISSION)');
       await pick(perm, 'acceptEdits');
       await m.rerender(h(SpawnPanel, { onClose: () => {}, onLaunched: () => {}, spawnAvailable: true, spawnMaxPermission: 'plan' }));
+      assert.deepStrictEqual([...selects(m)[3].options].map(o => o.value), ['plan']);
       assert.strictEqual(selects(m)[3].value, 'plan');
+      await typeInto(prompt(m), 'go');
+      await click(send(m));
+      assert.strictEqual(spawnBodies().at(-1)?.permissionMode, 'plan', 'the launch carries the fallback, not the mode picked above the ceiling');
       await m.unmount();
     }));
 
