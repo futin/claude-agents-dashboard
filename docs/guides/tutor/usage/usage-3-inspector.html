@@ -344,7 +344,7 @@
     and it is the single most misleading thing this panel could say — a fresh install would
     look like a user who never works. The cost of keeping them apart is a legend with three
     keys instead of one continuous bar.</p>
-<pre>// usageProfile.ts:492-499
+<pre>// usageProfile.ts:514-521
 export function profileStep(weight: number): string {
   if (weight &lt;= 0.02) return '';           // measured idle — the bare track
   if (weight &lt;= 0.2) return 'q1';
@@ -446,8 +446,8 @@ export function profileStep(weight: number): string {
         <button class="quiz-option-btn">As a bare bordered cell, because
         <code>profileStep</code> returns the empty string</button>
         <p class="quiz-feedback">Correct. At or below 0.02 there is no step class, so only
-        <code>.up-cell</code>'s own border and radius apply. Empty means measured idle, which
-        the tooltip states in words as "never active — measured, not missing".</p>
+        <code>.up-cell</code>'s own border and radius apply. A weight of exactly 0 reads "never active" in
+        the tooltip; a small non-zero one gives its share instead.</p>
       </div>
     </div>
   </div>

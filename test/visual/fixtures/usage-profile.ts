@@ -9,7 +9,7 @@ const crossing = walk.find(s => s.cum >= 100);
 export const usageProfile: UsageProfileResponse = {
   cells: Array.from({ length: 168 }, (_, hourOfWeek) => {
     const weight = weightFor(hourOfWeek);
-    return { hourOfWeek, weight, observedMin: weight === null ? 35 : 180, staleWeeks: hourOfWeek % 23 === 0 ? 1 : 0 };
+    return { hourOfWeek, weight, observedMin: weight === null ? 35 : 180, staleWeeks: hourOfWeek % 23 === 0 ? 1 : 0, pendingObservedMin: 0, pendingActiveMin: 0 };
   }),
   globalMean: GLOBAL_MEAN,
   confidence: 'ok',

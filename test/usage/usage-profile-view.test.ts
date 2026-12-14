@@ -26,7 +26,7 @@ function test(name: string, fn: () => void): boolean {
 }
 
 const cell = (over: Partial<UsageProfileCell> = {}): UsageProfileCell =>
-  ({ hourOfWeek: 0, weight: null, observedMin: 0, staleWeeks: 0, ...over });
+  ({ hourOfWeek: 0, weight: null, observedMin: 0, staleWeeks: 0, pendingObservedMin: 0, pendingActiveMin: 0, ...over });
 
 /** 168 empty cells, with `over` applied at the given indices. */
 function grid(over: Record<number, Partial<UsageProfileCell>> = {}): UsageProfileCell[] {
@@ -183,16 +183,51 @@ export function run(): number {
     // must never appear on one — 90 min is one week of evidence, not "under one".
     const one = cellTitle(cell({ observedMin: 90, weight: 0.45 }), 2, 14);
     assert.ok(one.includes('45% active'), one);
-    assert.ok(one.includes('1 week of evidence'), one);
+    assert.ok(one.includes('1 week recorded · recent weeks count most'), one);
     assert.ok(!one.includes('min needed') && !one.includes('under one week'), one);
     const many = cellTitle(cell({ observedMin: 300, weight: 0.45 }), 2, 14);
-    assert.ok(many.includes('5 weeks of evidence'), many);
+    assert.ok(many.includes('5 weeks recorded'), many);
+    // The old wording read as weeks *of activity* beside a 0% cell.
+    assert.ok(!many.includes('evidence'), many);
   })) p++; else f++;
 
   if (test('cellTitle: a measured-zero cell says never active, not missing', () => {
     const t = cellTitle(cell({ observedMin: 240, weight: 0 }), 6, 4);
     assert.ok(t.includes('never active — measured, not missing'), t);
     assert.ok(!t.includes('no weight yet'), t);
+  })) p++; else f++;
+
+  if (test('cellTitle: a low but non-zero weight states its share, never "never active"', () => {
+    // Live data 2026-12-14: Thu 08:00 sat at weight 0.013 with 754 min recorded, and the old <= 0.02 cutoff printed
+    // "never active" beside "12 weeks of evidence" for an hour whose quota rose in 3 of 13 weeks.
+    const low = cellTitle(cell({ observedMin: 754, weight: 0.013 }), 4, 8);
+    assert.ok(low.includes('1% active — quota rarely rises at this hour'), low);
+    assert.ok(!low.includes('never'), low);
+    const tiny = cellTitle(cell({ observedMin: 754, weight: 0.004 }), 4, 8);
+    assert.ok(tiny.includes('<1% active — quota rarely rises at this hour'), tiny);
+    assert.ok(!tiny.includes('0% active'), tiny);
+    const edge = cellTitle(cell({ observedMin: 754, weight: 0.02 }), 4, 8);
+    assert.ok(edge.includes('2% active — quota rarely rises'), edge);
+    const busy = cellTitle(cell({ observedMin: 754, weight: 0.45 }), 4, 8);
+    assert.ok(busy.includes('45% active') && !busy.includes('rarely'), busy);
+  })) p++; else f++;
+
+  if (test('cellTitle: the unfolded week gets its own line, dated by staleWeeks', () => {
+    const base = { observedMin: 754, weight: 0.013, pendingObservedMin: 45.4, pendingActiveMin: 8.4 };
+    const last = cellTitle(cell({ ...base, staleWeeks: 1 }), 4, 8);
+    assert.ok(last.includes('last week: quota rose 8 of 45 min — not in the % yet'), last);
+    const now = cellTitle(cell({ ...base, staleWeeks: 0 }), 4, 8);
+    assert.ok(now.includes('this week so far: quota rose 8 of 45 min — not in the % yet'), now);
+    const older = cellTitle(cell({ ...base, staleWeeks: 3 }), 4, 8);
+    assert.ok(older.includes('3 weeks ago: quota rose 8 of 45 min'), older);
+    // An idle pending week is stated too: it will pull the share down, which is as much news as a busy one.
+    const idle = cellTitle(cell({ ...base, pendingActiveMin: 0, staleWeeks: 1 }), 4, 8);
+    assert.ok(idle.includes('last week: quota rose 0 of 45 min'), idle);
+    const none = cellTitle(cell({ observedMin: 754, weight: 0.013, staleWeeks: 1 }), 4, 8);
+    assert.ok(!none.includes('not in the % yet'), none);
+    // Under a minute pending floors to "0 of 0" — nothing worth a line.
+    const crumb = cellTitle(cell({ ...base, pendingObservedMin: 0.6, pendingActiveMin: 0, staleWeeks: 0 }), 4, 8);
+    assert.ok(!crumb.includes('not in the % yet'), crumb);
   })) p++; else f++;
 
   if (test('cellTitle: the stale line appears only past eight weeks', () => {
