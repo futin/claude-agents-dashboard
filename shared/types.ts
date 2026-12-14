@@ -236,6 +236,12 @@ export interface UsageProfileCell {
   observedMin: number;
   /** Observed weeks since this bucket last folded. 0 when current. */
   staleWeeks: number;
+  /**
+   * The bucket's not-yet-folded week: observed and active minutes recorded since `weight` last moved. They join the weight only when this hour comes
+   * round in a later week, so without them a week of activity is invisible in the cell until then.
+   */
+  pendingObservedMin: number;
+  pendingActiveMin: number;
 }
 
 /** One hour of the forward walk behind the current weekly projection. */
