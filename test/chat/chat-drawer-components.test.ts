@@ -1,0 +1,446 @@
+/** `ChatDrawer` mounted in a browser over a stubbed API: the head and sidecar facts, each transcript state, message rendering and folding under a held
+ * panel, the filter, paging and scroll anchoring, every exit and the draft that holds it open, the hand-over control and the session-id copy button. */
+import assert from 'node:assert';
+
+import { act, createElement as h } from 'react';
+
+import { $, click, installDom, json, render, settle, test, typeInto, type Dom } from '../client-dom.js';
+import type { ChatMessage, ChatToolCall, Session, SessionChat, SessionSpend } from '../../shared/types.js';
+
+const SID = '3f2a9c4e-7b1d-4e8a-9c2f-5d6e7a8b9c01';
+
+function session(over: Partial<Session> = {}): Session {
+  return {
+    id: SID, project: 'aurora-api', projectPath: '/code/aurora-api', repo: null, sessionName: null, gitBranch: 'main', model: 'claude-opus-4-6',
+    effort: null, tokens: 50_000, contextWindow: 200_000, contextPct: 25, status: 'working', surface: 'local', remoteQuestion: false,
+    remotePlan: false, remoteReply: false, permissionWait: false, activity: null, lastTimestamp: null, updatedMs: 0, version: null,
+    kaizenLesson: null, tasks: null, taskPlan: null, ...over
+  };
+}
+
+function msg(uuid: string, role: ChatMessage['role'], text: string, tools: ChatToolCall[] = [], over: Partial<ChatMessage> = {}): ChatMessage {
+  return { uuid, role, ts: null, text, textTruncated: false, tools, ...over };
+}
+
+function page(messages: ChatMessage[], over: Partial<SessionChat> = {}): SessionChat {
+  return { id: SID, messages, cursor: 100, headOffset: 0, hasMore: false, ...over };
+}
+
+/** What the stub API answers; a test sets the parts it needs before mounting. */
+interface Api {
+  chat: (url: string) => unknown;
+  spend: SessionSpend | null;
+  question: unknown;
+  plan: unknown;
+  message: unknown;
+  pr: unknown;
+  spawn: () => unknown;
+}
+
+const blank = (): Api => ({
+  chat: url => (url.includes('after=') ? page([]) : page([msg('u1', 'user', 'hello')])),
+  spend: null, question: null, plan: null, message: null, pr: null,
+  spawn: () => json({ error: 'nope' }, 500)
+});
+
+export async function run(): Promise<number> {
+  console.log('\n=== chat drawer component ===\n');
+  const dom: Dom = installDom();
+  const { default: ChatDrawer } = await import('../../client/src/components/ChatDrawer.js');
+  const { DESKTOP_OPENED_TEXT, DESKTOP_STOP_FIRST_TEXT, DESKTOP_OWNED_TEXT, DESKTOP_HANDOVER_FAILED_TEXT } =
+    await import('../../client/src/lib/launchSurface.js');
+  const { HANDOVER_NEEDS_TOKEN_TEXT, STILL_RUNNING_HINT } = await import('../../client/src/lib/resume.js');
+  let p = 0, f = 0;
+  const tally = (ok: boolean) => { if (ok) p++; else f++; };
+
+  let api = blank();
+  dom.onFetch(url => {
+    const path = url.split('?')[0];
+    if (path === '/api/spawn') return api.spawn();
+    if (path.endsWith('/chat')) return api.chat(url);
+    if (path.endsWith('/spend')) return api.spend ?? json({}, 404);
+    if (path.endsWith('/question')) return { id: SID, pending: api.question };
+    if (path.endsWith('/plan')) return { id: SID, pending: api.plan };
+    if (path.endsWith('/message')) return { id: SID, pending: api.message };
+    if (path.endsWith('/pr')) return { id: SID, pr: api.pr };
+    return json({}, 404);
+  });
+
+  /** Mount the drawer, counting `onClose` calls. */
+  async function mount(s: Session, extra: { spawnAvailable?: boolean; desktopAvailable?: boolean } = {}) {
+    const closes = { n: 0 };
+    const m = await render(h(ChatDrawer, { session: s, onClose: () => { closes.n++; }, ...extra }));
+    return { m, closes };
+  }
+  const texts = (root: ParentNode, sel: string) => [...root.querySelectorAll(sel)].map(e => e.textContent);
+  const later = (ms: number) => act(async () => { await new Promise(r => setTimeout(r, ms)); });
+
+  async function done(m: { unmount(): Promise<void> }) {
+    await m.unmount();
+    localStorage.clear();
+    api = blank();
+    dom.calls.length = 0;
+  }
+
+  try {
+    tally(await test('head: the session name over a project pill, or the project alone; ✕ closes', async () => {
+      const named = await mount(session({ sessionName: 'Rate limits' }));
+      assert.strictEqual($(named.m.container, '.chat-title').textContent, 'Rate limits');
+      assert.strictEqual($(named.m.container, '.chat-head .proj-pill').textContent, 'aurora-api');
+      assert.strictEqual(named.m.container.querySelector('.chat-desktop'), null);
+      await click($(named.m.container, '.chat-x'));
+      assert.strictEqual(named.closes.n, 1);
+      await done(named.m);
+      const bare = await mount(session());
+      assert.strictEqual($(bare.m.container, '.chat-title').textContent, 'aurora-api');
+      assert.strictEqual(bare.m.container.querySelector('.chat-head .proj-pill'), null);
+      await done(bare.m);
+    }));
+
+    tally(await test('sidecar: context gauge (amber from 70%, capped at 100% wide), facts with branch, effort, surface, count and the live tool', async () => {
+      const { m } = await mount(session({
+        projectPath: '/code/aurora-api', contextPct: 140, tokens: 280_000, gitBranch: 'feat/x', effort: 'high', surface: 'dashboard',
+        activity: { tool: 'Edit', detail: 'src/a.ts' }
+      }));
+      assert.strictEqual($(m.container, '.kv .metric').className, 'metric warn');
+      assert.strictEqual($(m.container, '.kv .metric').textContent, '140%');
+      assert.strictEqual($<HTMLElement>(m.container, '.track .fill').style.width, '100%');
+      const facts = Object.fromEntries([...m.container.querySelectorAll('.chat-facts .f')].map(f => [f.querySelector('span')!.textContent, f.querySelector('b, button')!.textContent]));
+      assert.deepStrictEqual(facts, {
+        Project: 'aurora-api', Branch: 'feat/x', Model: 'claude-opus-4-6', Effort: 'high', Session: '3f2a9c4e…', Surface: 'dashboard',
+        Messages: '1 loaded', Now: 'Edit'
+      });
+      assert.strictEqual([...m.container.querySelectorAll('.chat-facts .f b')].at(-1)!.getAttribute('title'), 'Edit src/a.ts');
+      assert.strictEqual($(m.container, '.chat-facts .f b').getAttribute('title'), '/code/aurora-api');
+      await done(m);
+    }));
+
+    tally(await test('sidecar: under 70% the gauge is plain; no branch, effort or surface rows; Now reads — with no tool; a tool without detail titles bare', async () => {
+      const { m } = await mount(session({ gitBranch: null, contextPct: 0, projectPath: null }));
+      assert.strictEqual($(m.container, '.kv .metric').className, 'metric');
+      assert.strictEqual($(m.container, '.chat-facts .f b').getAttribute('title'), 'aurora-api');
+      assert.deepStrictEqual(texts(m.container, '.chat-facts .f span'), ['Project', 'Model', 'Session', 'Messages', 'Now']);
+      assert.strictEqual([...m.container.querySelectorAll('.chat-facts .f b')].at(-1)!.textContent, '—');
+      await m.rerender(h(ChatDrawer, { session: session({ activity: { tool: 'Bash', detail: '' } }), onClose: () => {} }));
+      assert.strictEqual([...m.container.querySelectorAll('.chat-facts .f b')].at(-1)!.getAttribute('title'), 'Bash');
+      await done(m);
+    }));
+
+    tally(await test('tokens spent: the total, with the main/subagent split only when subagents spent; an errored poll keeps the last figure', async () => {
+      api.spend = { id: SID, main: 1000, subagents: 0, total: 1000, compactions: 0, uncountedSubagents: 0 };
+      const { m } = await mount(session());
+      const card = () => [...m.container.querySelectorAll('.kv')].find(k => k.querySelector('.k')?.textContent === 'Tokens spent');
+      assert.ok(card());
+      assert.strictEqual(card()!.querySelector('.cap'), null);
+      api.spend = { id: SID, main: 1000, subagents: 2000, total: 3000, compactions: 1, uncountedSubagents: 0 };
+      await dom.tick();
+      assert.ok(card()!.querySelector('.metric')!.textContent!.startsWith('≥'));
+      assert.ok(card()!.querySelector('.cap')!.textContent!.includes('subagents'));
+      const before = card()!.querySelector('.metric')!.textContent;
+      api.spend = { id: SID, main: 0, subagents: 0, total: 0, compactions: 0, uncountedSubagents: 0, error: true };
+      await dom.tick();
+      assert.strictEqual(card()!.querySelector('.metric')!.textContent, before);
+      await done(m);
+      const none = await mount(session());
+      assert.strictEqual([...none.m.container.querySelectorAll('.kv .k')].map(k => k.textContent).includes('Tokens spent'), false);
+      await done(none.m);
+    }));
+
+    tally(await test('transcript states: loading, unreadable, empty', async () => {
+      let answer!: (v: unknown) => void;
+      api.chat = () => new Promise(r => { answer = r; });
+      const { m } = await mount(session());
+      assert.strictEqual($(m.container, '.chat-empty').textContent, 'Loading chat…');
+      answer({ id: SID, messages: [], cursor: 0, headOffset: 0, hasMore: false, error: true });
+      await settle();
+      assert.strictEqual($(m.container, '.chat-empty').textContent, 'Couldn’t read this session’s transcript.');
+      await done(m);
+      api.chat = () => page([]);
+      const empty = await mount(session());
+      assert.strictEqual($(empty.m.container, '.chat-empty').textContent, 'No messages in this transcript yet.');
+      assert.strictEqual($(empty.m.container, '.chat-count').textContent, '0 shown');
+      await done(empty.m);
+    }));
+
+    tally(await test('messages: role and time, markdown text, truncation marks, a body tool as an open block with its hint, a one-line tool, an agent tool', async () => {
+      api.chat = () => page([
+        msg('u1', 'user', 'do it', [], { ts: '2026-12-01T10:05:00Z' }),
+        msg('a1', 'assistant', 'long answer', [
+          { name: 'ExitPlanMode', detail: '', body: 'the **plan**', bodyTruncated: true },
+          { name: 'Bash', detail: 'pnpm test' },
+          { name: 'Agent', detail: 'explore' },
+          { name: 'Read', detail: '' },
+          { name: 'Custom', detail: '', body: 'b' }
+        ], { textTruncated: true, ts: 'not a date' })
+      ]);
+      const { m } = await mount(session());
+      const [u, a] = [...m.container.querySelectorAll('.cmsg')];
+      assert.deepStrictEqual([u.className, a.className], ['cmsg user', 'cmsg assistant']);
+      assert.deepStrictEqual(texts(m.container, '.cmsg-role'), ['you', 'claude']);
+      assert.notStrictEqual(u.querySelector('.cmsg-ts')!.textContent, '');
+      assert.strictEqual(a.querySelector('.cmsg-ts')!.textContent, '');
+      assert.deepStrictEqual(texts(a, '.cmsg-cut'), ['… truncated', '… truncated']);
+      const blocks = [...a.querySelectorAll<HTMLDetailsElement>('details.cmsg-plan')];
+      assert.deepStrictEqual(blocks.map(b => b.open), [true, true]);
+      assert.deepStrictEqual(blocks.map(b => b.querySelector('summary')!.textContent), ['ExitPlanMode proposed a plan', 'Custom ']);
+      assert.ok(blocks[0].querySelector('.cmsg-text strong'));
+      assert.deepStrictEqual(texts(a, '.cmsg-tool'), ['Bash pnpm test', 'Agent explore', 'Read']);
+      assert.deepStrictEqual([...a.querySelectorAll('.cmsg-tool .tool')].map(t => t.className), ['tool', 'tool task', 'tool']);
+      await done(m);
+    }));
+
+    tally(await test('filter: Text hides tool-only turns and You keeps only prompts, persisted; nothing matching says so, with the load-older hint when there is history', async () => {
+      api.chat = url => (url.includes('after=') ? page([]) : page([msg('u1', 'user', 'hi'), msg('a1', 'assistant', '', [{ name: 'Bash', detail: 'ls' }])],
+        { hasMore: true, headOffset: 50 }));
+      const { m } = await mount(session());
+      const seg = () => [...m.container.querySelectorAll<HTMLButtonElement>('.seg button')];
+      assert.deepStrictEqual(seg().map(b => b.textContent), ['All', 'Text', 'You']);
+      assert.deepStrictEqual(seg().map(b => b.getAttribute('aria-pressed')), ['true', 'false', 'false']);
+      assert.strictEqual($(m.container, '.chat-count').textContent, '2 shown');
+      await click(seg()[1]);
+      assert.deepStrictEqual(seg().map(b => b.className), ['', 'on', '']);
+      assert.strictEqual($(m.container, '.chat-count').textContent, '1 of 2 shown');
+      assert.strictEqual(localStorage.getItem('dashboard.chatFilter'), '"text"');
+      await click(seg()[2]);
+      assert.strictEqual(m.container.querySelectorAll('.cmsg').length, 1);
+      await done(m);
+
+      localStorage.setItem('dashboard.chatFilter', '"prompts"');
+      api.chat = () => page([msg('a1', 'assistant', 'only claude')], { hasMore: true, headOffset: 50 });
+      const none = await mount(session());
+      assert.strictEqual($(none.m.container, '.chat-empty').textContent, 'Nothing matches this filter in the 1 messages loaded — load older, or switch back to “all”.');
+      await done(none.m);
+      localStorage.setItem('dashboard.chatFilter', '"prompts"');
+      api.chat = () => page([msg('a1', 'assistant', 'only claude')]);
+      const noMore = await mount(session());
+      assert.strictEqual($(noMore.m.container, '.chat-empty').textContent, 'Nothing matches this filter in the 1 messages loaded.');
+      await done(noMore.m);
+    }));
+
+    tally(await test('filter: a stale stored value falls back to all', async () => {
+      localStorage.setItem('dashboard.chatFilter', '"bogus"');
+      const { m } = await mount(session());
+      assert.strictEqual($(m.container, '.seg button.on').textContent, 'All');
+      await done(m);
+    }));
+
+    tally(await test('scroll: an append follows a reader at the tail and leaves one who scrolled up where they are', async () => {
+      let n = 1;
+      api.chat = url => (url.includes('after=') ? page([msg('n' + n++, 'assistant', 'more')], { cursor: 100 + n }) : page([msg('u1', 'user', 'hi')]));
+      const { m } = await mount(session());
+      const body = $(m.container, '.chat-body');
+      let sh = 1000;
+      Object.defineProperty(body, 'scrollHeight', { configurable: true, get: () => sh });
+      Object.defineProperty(body, 'clientHeight', { configurable: true, get: () => 200 });
+      const scrollTo = async (top: number) => {
+        await act(async () => { body.scrollTop = top; body.dispatchEvent(new Event('scroll', { bubbles: true })); });
+      };
+      await scrollTo(300);
+      sh = 1200;
+      await dom.tick();
+      assert.strictEqual(m.container.querySelectorAll('.cmsg').length, 2);
+      assert.strictEqual(body.scrollTop, 300, 'a reader up the page is not yanked');
+      await scrollTo(990);
+      sh = 1400;
+      await dom.tick();
+      assert.strictEqual(body.scrollTop, 1400, 'a reader at the tail follows it');
+      await done(m);
+    }));
+
+    tally(await test('load older: the button asks ?before=, shows loading…, and a prepend shifts the position by the height it added', async () => {
+      let release!: () => void;
+      let sh = 1000;
+      api.chat = url => {
+        if (url.includes('before=50')) {
+          return new Promise(r => { release = () => { sh = 1600; r(page([msg('o1', 'user', 'older')], { headOffset: 0, hasMore: false })); }; });
+        }
+        return url.includes('after=') ? page([]) : page([msg('u1', 'user', 'hi')], { headOffset: 50, hasMore: true });
+      };
+      const { m } = await mount(session());
+      const body = $(m.container, '.chat-body');
+      Object.defineProperty(body, 'scrollHeight', { configurable: true, get: () => sh });
+      Object.defineProperty(body, 'clientHeight', { configurable: true, get: () => 200 });
+      await act(async () => { body.scrollTop = 0; body.dispatchEvent(new Event('scroll', { bubbles: true })); });
+      body.scrollTop = 100;
+      await act(async () => { body.dispatchEvent(new Event('scroll', { bubbles: true })); });
+      await click($(m.container, '.chat-older'));
+      assert.ok(dom.calls.some(c => c.url.includes('before=50')));
+      const older = $<HTMLButtonElement>(m.container, '.chat-older');
+      assert.deepStrictEqual([older.textContent, older.disabled], ['loading…', true]);
+      await act(async () => { release(); });
+      await settle();
+      assert.deepStrictEqual(texts(m.container, '.cmsg-text'), ['older', 'hi']);
+      assert.strictEqual(m.container.querySelector('.chat-older'), null);
+      assert.strictEqual(body.scrollTop, 700, 'kept the reader on the same line: 100 + 600 added');
+      await done(m);
+    }));
+
+    tally(await test('load older: an empty older page prepends nothing and drops the button', async () => {
+      api.chat = url => {
+        if (url.includes('before=')) return page([], { headOffset: 0, hasMore: false });
+        return url.includes('after=') ? page([]) : page([msg('u1', 'user', 'hi')], { headOffset: 50, hasMore: true });
+      };
+      const { m } = await mount(session());
+      await click($(m.container, '.chat-older'));
+      assert.strictEqual(m.container.querySelector('.chat-older'), null);
+      assert.deepStrictEqual(texts(m.container, '.cmsg-text'), ['hi']);
+      await done(m);
+    }));
+
+    tally(await test('exits: Escape and a scrim tap close; a tap inside the dialog does not', async () => {
+      const { m, closes } = await mount(session());
+      await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); });
+      assert.strictEqual(closes.n, 1);
+      await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' })); });
+      assert.strictEqual(closes.n, 1);
+      await click($(m.container, 'aside.chat'));
+      assert.strictEqual(closes.n, 1);
+      await click($(m.container, '.chat-back'));
+      assert.strictEqual(closes.n, 2);
+      await done(m);
+    }));
+
+    tally(await test('exits: Back closes the drawer', async () => {
+      const { m, closes } = await mount(session());
+      await later(10);
+      await act(async () => { window.dispatchEvent(new Event('popstate')); });
+      assert.strictEqual(closes.n, 1);
+      await done(m);
+    }));
+
+    tally(await test('a half-typed resume reply holds the drawer open against Escape, a scrim tap and Back (which re-arms); ✕ still closes', async () => {
+      const { m, closes } = await mount(session({ surface: 'dashboard', status: 'idle' }), { spawnAvailable: true });
+      await typeInto($<HTMLTextAreaElement>(m.container, '.qpanel.resume textarea'), 'half a thought');
+      await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); });
+      await click($(m.container, '.chat-back'));
+      await later(10);
+      await act(async () => { window.dispatchEvent(new Event('popstate')); });
+      await later(10);
+      assert.strictEqual(closes.n, 0);
+      await act(async () => { window.dispatchEvent(new Event('popstate')); });
+      assert.strictEqual(closes.n, 0, 'the re-armed entry refuses the second Back too');
+      await click($(m.container, '.chat-x'));
+      assert.strictEqual(closes.n, 1);
+      await done(m);
+    }));
+
+    tally(await test('pinned layer: permission banner, a held question folds its transcript copy, the still-running note', async () => {
+      api.question = { questionId: 'q1', askedAt: '2026-12-01T10:00:00Z', questions: [{ header: 'H', question: 'Which?', multiSelect: false, options: [{ label: 'A' }] }] };
+      api.chat = () => page([msg('a1', 'assistant', '', [{ name: 'AskUserQuestion', detail: '', body: 'Which?' }])]);
+      const { m } = await mount(session({ permissionWait: true, activity: { tool: 'Bash', detail: 'rm' } }));
+      assert.ok(m.container.querySelector('.chat-pinned .pbanner'));
+      assert.strictEqual($<HTMLDetailsElement>(m.container, 'details.cmsg-plan').open, false);
+      await done(m);
+      api.plan = { planId: 'p1', askedAt: '2026-12-01T10:00:00Z', plan: 'Do X' };
+      api.chat = () => page([msg('a1', 'assistant', '', [{ name: 'ExitPlanMode', detail: '', body: 'Do X' }])]);
+      const planned = await mount(session());
+      assert.strictEqual($<HTMLDetailsElement>(planned.m.container, 'details.cmsg-plan').open, false);
+      await done(planned.m);
+      const live = await mount(session({ surface: 'dashboard', status: 'idle', processLive: true }), { spawnAvailable: true });
+      assert.strictEqual($(live.m.container, '.chat-pinned .qpanel.resume .qp-hint').textContent, STILL_RUNNING_HINT);
+      assert.strictEqual(live.m.container.querySelector('.qpanel.resume textarea'), null);
+      await done(live.m);
+    }));
+
+    tally(await test('a held turn-end window with a next step folds the wrap_up copy; the same box with nothing held stays open', async () => {
+      const wrap = { name: 'mcp__ccd_turn__wrap_up', detail: '', body: 'next?', nextStep: { ask: 'Next?', recommended: false, choices: [{ label: 'Go', reply: 'go' }] } };
+      api.message = { messageId: 'm1', askedAt: '2026-12-01T10:00:00Z', expiresAt: '2099-01-01T00:00:00Z' };
+      api.chat = () => page([msg('a1', 'assistant', '', [wrap])]);
+      const { m } = await mount(session());
+      assert.strictEqual($<HTMLDetailsElement>(m.container, 'details.cmsg-plan').open, false);
+      assert.strictEqual($(m.container, 'details.cmsg-plan summary').textContent, 'mcp__ccd_turn__wrap_up suggested next steps');
+      await done(m);
+      api.chat = () => page([msg('a1', 'assistant', '', [wrap])]);
+      const open = await mount(session());
+      assert.strictEqual($<HTMLDetailsElement>(open.m.container, 'details.cmsg-plan').open, true);
+      await done(open.m);
+    }));
+
+    tally(await test('hand-over: offered on an idle dashboard session; a tap posts the desktop resume, says it opened and drops the resume composer', async () => {
+      api.spawn = () => ({ surface: 'desktop' });
+      const { m } = await mount(session({ surface: 'dashboard', status: 'idle' }), { spawnAvailable: true, desktopAvailable: true });
+      const btn = $<HTMLButtonElement>(m.container, 'button.chat-desktop');
+      assert.strictEqual(btn.disabled, false);
+      assert.strictEqual(m.container.querySelector('.chat-desktop-note'), null);
+      assert.ok(m.container.querySelector('.qpanel.resume textarea'));
+      await click(btn);
+      const post = dom.calls.find(c => c.url === '/api/spawn')!;
+      assert.deepStrictEqual(JSON.parse(String(post.init!.body)), { resume: SID, surface: 'desktop', prompt: '' });
+      assert.strictEqual($(m.container, '.chat-desktop-note').textContent, DESKTOP_OPENED_TEXT);
+      assert.strictEqual(m.container.querySelector('.qpanel.resume textarea'), null);
+      await done(m);
+    }));
+
+    tally(await test('hand-over: a non-desktop answer is not "opened"; a server error and a wanted token show as the note', async () => {
+      api.spawn = () => ({ surface: 'dashboard', sessionId: 'x' });
+      const s = session({ surface: 'dashboard', status: 'idle' });
+      const odd = await mount(s, { desktopAvailable: true });
+      await click($(odd.m.container, 'button.chat-desktop'));
+      assert.strictEqual(odd.m.container.querySelector('.chat-desktop-note'), null);
+      await done(odd.m);
+      api.spawn = () => json({ error: 'session busy' }, 409);
+      const err = await mount(s, { desktopAvailable: true });
+      await click($(err.m.container, 'button.chat-desktop'));
+      assert.strictEqual($(err.m.container, '.chat-desktop-note').textContent, 'session busy');
+      await done(err.m);
+      api.spawn = () => json({ error: 'token required' }, 403);
+      const tok = await mount(s, { desktopAvailable: true });
+      await click($(tok.m.container, 'button.chat-desktop'));
+      assert.strictEqual($(tok.m.container, '.chat-desktop-note').textContent, HANDOVER_NEEDS_TOKEN_TEXT);
+      await done(tok.m);
+    }));
+
+    tally(await test('hand-over: stop-first while working, owned once the app holds it, the failed note after a failed hand-over', async () => {
+      const working = await mount(session({ surface: 'dashboard', status: 'working' }), { desktopAvailable: true });
+      assert.strictEqual($<HTMLButtonElement>(working.m.container, 'button.chat-desktop').disabled, true);
+      assert.strictEqual($(working.m.container, '.chat-desktop-note').textContent, DESKTOP_STOP_FIRST_TEXT);
+      await done(working.m);
+      const owned = await mount(session({ surface: 'dashboard', status: 'idle', desktopOwned: true }), { desktopAvailable: true });
+      assert.strictEqual($(owned.m.container, '.chat-desktop-note').textContent, DESKTOP_OWNED_TEXT);
+      await done(owned.m);
+      const failed = await mount(session({ surface: 'dashboard', status: 'idle', handOverFailed: true }), { desktopAvailable: true });
+      assert.strictEqual($(failed.m.container, '.chat-desktop-note').textContent, DESKTOP_HANDOVER_FAILED_TEXT);
+      assert.ok(texts(failed.m.container, '.chat-facts .f b').includes('hand-over failed'));
+      await done(failed.m);
+    }));
+
+    tally(await test('session id: a tap copies the full id and says copied, then reverts; a refused clipboard says copy failed', async () => {
+      const copied: string[] = [];
+      let refuse = false;
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: { writeText: async (t: string) => { if (refuse) throw new Error('denied'); copied.push(t); } }
+      });
+      const { m } = await mount(session());
+      const sid = () => $(m.container, 'button.sid');
+      assert.strictEqual(sid().getAttribute('aria-label'), `Copy session id ${SID}`);
+      await click(sid());
+      assert.deepStrictEqual(copied, [SID]);
+      assert.strictEqual(sid().textContent, 'copied');
+      await later(1600);
+      assert.strictEqual(sid().textContent, '3f2a9c4e…');
+      refuse = true;
+      await click(sid());
+      assert.strictEqual(sid().textContent, 'copy failed');
+      await done(m);
+    }));
+
+    tally(await test('a PR the session opened shows as a card in the sidecar', async () => {
+      api.pr = { url: 'https://github.com/o/r/pull/7', number: 7, repo: 'o/r', title: 'Add limits', live: null, unavailable: null };
+      const { m } = await mount(session());
+      assert.ok(m.container.querySelector('.chat-side')!.textContent!.includes('7'));
+      await done(m);
+    }));
+
+    tally(await test('foot: the live note names the refresh rate', async () => {
+      const { m } = await mount(session());
+      assert.strictEqual($(m.container, '.chat-live').textContent, ' live · refreshing every 3s');
+      await done(m);
+    }));
+  } finally {
+    await dom.restore();
+  }
+
+  console.log(`\n  ${p} passed, ${f} failed`);
+  return f;
+}

@@ -1,0 +1,331 @@
+/** `SessionsView` mounted in a browser off a stubbed `/api/sessions` poll: loading, the five shapes and the phone coercion, row expand and split select,
+ * the stale-project prune, the hidden-by-filter empty state, the link report, the chat drawer, the spawn panel's two launch outcomes, and the fallback
+ * row a launched session outside the poll is fetched as (`lib/chatRow.ts`) — kept, cleared or dropped by what the fetch answers. */
+import assert from 'node:assert';
+
+import { createElement as h } from 'react';
+
+import { $, click, installDom, json, render, settle, test, typeInto, type Dom, type Mounted } from '../client-dom.js';
+import { sessions as FIXTURE, SESSION_IDS } from '../visual/fixtures/sessions.js';
+import type { ProjectRef, Session, SessionsResponse } from '../../shared/types.js';
+
+const LAUNCHED = 'aaaaaaaa-1111-4222-8333-444444444444';
+const SECOND = 'bbbbbbbb-1111-4222-8333-444444444444';
+const PROJECTS: ProjectRef[] = [{ dirName: '-a', name: 'alpha', path: '/home/me/alpha', lastActiveMs: 1 }];
+
+type Handler = (url: string, init: RequestInit | undefined) => unknown;
+interface Serve {
+  payload?: () => SessionsResponse | Promise<SessionsResponse>;
+  spawn?: Handler;
+  row?: Handler;
+  spawnAvailable?: boolean;
+}
+
+// Elements are compared as booleans (`assert.ok(a === b)`), never handed to `strictEqual`: inspecting a happy-dom node on failure hangs the case.
+export async function run(): Promise<number> {
+  console.log('\n=== sessions view component ===\n');
+  const dom: Dom = installDom();
+  const { act } = await import('react');
+  const { SessionsView } = await import('../../client/src/components/SessionsView.js');
+  const { DESKTOP_LAUNCHED_TEXT } = await import('../../client/src/lib/launchSurface.js');
+  const { DEFAULT_VIEW } = await import('../../client/src/lib/filterSort.js');
+  let p = 0, f = 0;
+  const tally = (ok: boolean) => { if (ok) p++; else f++; };
+
+  /** A fresh copy per poll, as a real answer is: the drawer's fallback fetch waits for a payload newer than the one it was armed on. */
+  const copy = (over: Partial<SessionsResponse> = {}): SessionsResponse => ({ ...structuredClone(FIXTURE), ...over });
+  const rowFor = (id: string): Session => ({ ...structuredClone(FIXTURE.sessions[0]), id, project: 'launched-proj', sessionName: 'Launched one' });
+
+  function serve(o: Serve = {}): void {
+    dom.onFetch(async (url, init) => {
+      if (url === '/api/health') return { ok: true, available: true, enabled: false, remoteAnswer: false, persisted: true, origin: 'local', spawnAvailable: o.spawnAvailable ?? true };
+      if (/^\/api\/sessions\/[^/?]+\/row$/.test(url)) return o.row ? o.row(url, init) : json({}, 404);
+      if (url.startsWith('/api/sessions?')) return o.payload ? o.payload() : copy();
+      if (url === '/api/spawn') return o.spawn ? o.spawn(url, init) : { surface: 'dashboard', sessionId: LAUNCHED };
+      if (url === '/api/configs') return { generatedAt: '', global: {}, projects: PROJECTS };
+      if (url === '/api/pins') return { pinned: [], recent: [], older: [], home: '/home/me' };
+      // What the drawer reads, answered as an empty session.
+      const path = url.split('?')[0];
+      const id = path.split('/')[3];
+      if (path.endsWith('/chat')) return { id, messages: [], cursor: 0, headOffset: 0, hasMore: false };
+      if (path.endsWith('/question') || path.endsWith('/plan') || path.endsWith('/message')) return { id, pending: null };
+      if (path.endsWith('/pr')) return { id, pr: null };
+      return json({}, 404);
+    });
+    dom.calls.length = 0;
+  }
+  /** Lazy chunks (`ChatDrawer`, `SpawnPanel`) load from disk on first use, far slower than one `settle`, so wait on what the page shows (10s cap). */
+  async function until(cond: () => boolean, what: string): Promise<void> {
+    for (let i = 0; i < 500 && !cond(); i++) await act(async () => { await new Promise(r => setTimeout(r, 20)); });
+    if (!cond()) throw new Error(`timed out waiting for ${what}`);
+  }
+  const rowCalls = () => dom.calls.filter(c => c.url.endsWith('/row')).map(c => c.url);
+  const tab = (m: Mounted, label: string) => {
+    const b = [...m.container.querySelectorAll<HTMLElement>('.seg.view button')].find(x => x.textContent === label);
+    if (!b) throw new Error(`no ${label} tab`);
+    return b;
+  };
+  type Link = { connected: boolean; working: boolean; scanFailed: boolean };
+  // Typed through a cast: the component's `= {}` default leaves its props type all-optional, which `createElement`'s overloads refuse.
+  const View = SessionsView as (props: { onLink?: (l: Link) => void }) => ReturnType<typeof SessionsView>;
+  async function mount(props: { onLink?: (l: Link) => void } = {}): Promise<Mounted> {
+    const m = await render(h(View, props));
+    await until(() => m.container.querySelector('.s-body') !== null, 'the body');
+    return m;
+  }
+  /** Open the spawn panel from the aside, type a prompt and launch; the panel closes once the server answers. */
+  async function launch(m: Mounted, openSel = '.newbtn'): Promise<void> {
+    await click($(m.container, openSel));
+    await until(() => m.container.querySelector('.spawn textarea.qp-feedback') !== null && m.container.querySelector('.spawn select option[value="-a"]') !== null, 'the spawn panel');
+    await typeInto($<HTMLTextAreaElement>(m.container, '.spawn textarea.qp-feedback'), 'do the thing');
+    await click($(m.container, '.spawn .qp-send'));
+    await until(() => m.container.querySelector('.spawn') === null, 'the spawn panel to close');
+  }
+  const fresh = () => { localStorage.clear(); dom.window.happyDOM.setViewport({ width: 1600, height: 1000 }); };
+
+  try {
+    tally(await test('loading until the poll answers, then the board; the link report carries connected, working and scanFailed', async () => {
+      fresh();
+      let answer: (r: SessionsResponse) => void = () => {};
+      serve({ payload: () => new Promise(r => { answer = r; }) });
+      const links: { connected: boolean; working: boolean; scanFailed: boolean }[] = [];
+      const m = await mount({ onLink: l => links.push(l) });
+      assert.strictEqual($(m.container, '.s-body .s-card.empty').textContent, '◌Loading…');
+      assert.ok(m.container.querySelector('aside.s-aside'), 'wide: the aside card column');
+      assert.deepStrictEqual(links.at(-1), { connected: true, working: false, scanFailed: false });
+      await act(async () => { answer(copy()); });
+      await until(() => m.container.querySelector('.board') !== null, 'the board');
+      assert.deepStrictEqual(links.at(-1), { connected: true, working: true, scanFailed: false });
+      assert.strictEqual(m.container.querySelectorAll('.board .bmain').length, 4);
+      assert.strictEqual(tab(m, 'Board').className, 'on');
+      await m.unmount();
+    }));
+
+    tally(await test('the switcher draws each shape and stores it; split selects a row; a phone draws the board for list', async () => {
+      fresh();
+      serve();
+      const m = await mount();
+      await click(tab(m, 'List'));
+      assert.ok(m.container.querySelector('.s-body .ledger'), 'list');
+      assert.strictEqual(localStorage.getItem('dashboard.layout'), '"list"');
+      await click(tab(m, 'Tiles'));
+      assert.ok(m.container.querySelector('.s-body .tiles'), 'tiles');
+      await click(tab(m, 'Triage'));
+      assert.ok(m.container.querySelector('.s-body .sec-h'), 'triage');
+      await click(tab(m, 'Split'));
+      assert.ok(m.container.querySelector('.s-body .split'), 'split');
+      const rows = () => [...m.container.querySelectorAll('.split .lrow')];
+      await click(rows().find(r => r.classList.contains('idle'))!);
+      assert.ok(rows().find(r => r.classList.contains('idle'))!.classList.contains('selected'), 'split selection');
+      await click(tab(m, 'List'));
+      await m.unmount();
+
+      // Same stored choice (list), phone width: the board is drawn and the strip replaces the aside card.
+      dom.window.happyDOM.setViewport({ width: 375, height: 800 });
+      const n = await mount();
+      assert.ok(n.container.querySelector('.s-body .board'), 'coerced to board');
+      assert.ok(n.container.querySelector('aside.s-aside') === null, 'no aside card');
+      assert.ok(n.container.querySelector('.s-strip'), 'the strip');
+      assert.deepStrictEqual([...n.container.querySelectorAll('.seg.view button')].map(b => b.textContent), ['Board', 'Tiles', 'Triage']);
+      assert.strictEqual(localStorage.getItem('dashboard.layout'), '"list"', 'the real choice is kept');
+      await n.unmount();
+    }));
+
+    tally(await test('a board card opens on press and closes on the next', async () => {
+      fresh();
+      serve();
+      const m = await mount();
+      const main = () => m.container.querySelector('.board .bmain')!;
+      assert.strictEqual(main().getAttribute('aria-expanded'), 'false');
+      await click(main());
+      assert.strictEqual(main().getAttribute('aria-expanded'), 'true');
+      await click(main());
+      assert.strictEqual(main().getAttribute('aria-expanded'), 'false');
+      await m.unmount();
+    }));
+
+    tally(await test('a persisted project the server no longer offers is pruned, and the next poll asks without it', async () => {
+      fresh();
+      localStorage.setItem('dashboard.view', JSON.stringify({ ...DEFAULT_VIEW, projects: ['gone-proj'] }));
+      serve({ payload: () => copy({ projects: ['aurora-api', 'harbor-web'] }) });
+      const m = await mount();
+      await until(() => m.container.querySelector('.board') !== null, 'the board');
+      const polls = dom.calls.filter(c => c.url.startsWith('/api/sessions?')).map(c => c.url);
+      assert.ok(polls[0].includes('project=gone-proj'), polls[0]);
+      assert.ok(!polls.at(-1)!.includes('project='), polls.at(-1));
+      assert.deepStrictEqual(JSON.parse(localStorage.getItem('dashboard.view')!).projects, []);
+      await m.unmount();
+    }));
+
+    tally(await test('every row hidden by a filter says so, and Clear filters brings the rows back', async () => {
+      fresh();
+      localStorage.setItem('dashboard.view', JSON.stringify({ ...DEFAULT_VIEW, statuses: ['question'] }));
+      serve({ payload: () => copy({ sessions: FIXTURE.sessions.filter(s => s.status !== 'question') }) });
+      const m = await mount();
+      await until(() => m.container.querySelector('.clear-filters') !== null, 'the empty state');
+      assert.ok(($(m.container, '.s-card.empty').textContent ?? '').includes('hidden by the'), 'explains the filter');
+      await click($(m.container, '.clear-filters'));
+      assert.strictEqual(m.container.querySelectorAll('.board .bmain').length, 3);
+      assert.deepStrictEqual(JSON.parse(localStorage.getItem('dashboard.view')!).statuses, []);
+      await m.unmount();
+    }));
+
+    tally(await test('a row\'s chat button opens the drawer on the live row; its close button shuts it', async () => {
+      fresh();
+      serve();
+      const m = await mount();
+      await click($(m.container, '.board .cbtn'));
+      await until(() => m.container.querySelector('aside.chat') !== null, 'the chat drawer');
+      assert.strictEqual(rowCalls().length, 0, 'a row the poll carries is never fetched');
+      await click($(m.container, 'aside.chat .chat-x'));
+      assert.ok(m.container.querySelector('aside.chat') === null, 'closed');
+      await m.unmount();
+    }));
+
+    tally(await test('spawn panel: opens from the aside, its close button shuts it', async () => {
+      fresh();
+      serve();
+      const m = await mount();
+      await click($(m.container, '.newbtn'));
+      await until(() => m.container.querySelector('.spawn') !== null, 'the spawn panel');
+      await click($(m.container, '.spawn .chat-x'));
+      assert.ok(m.container.querySelector('.spawn') === null);
+      await m.unmount();
+    }));
+
+    tally(await test('a desktop launch shows the hand-over line, which the dismiss button and its own timer each clear', async () => {
+      fresh();
+      serve({ spawn: () => ({ surface: 'desktop' }) });
+      // The 8s auto-clear is captured instead of waited on; every other timeout runs as normal.
+      const realSetTimeout = globalThis.setTimeout;
+      const timers: (() => void)[] = [];
+      globalThis.setTimeout = ((fn: () => void, ms?: number, ...rest: unknown[]) => {
+        if (ms === 8000) { timers.push(fn); return 0 as unknown as NodeJS.Timeout; }
+        return realSetTimeout(fn, ms, ...rest);
+      }) as typeof setTimeout;
+      try {
+        const m = await mount();
+        await launch(m);
+        assert.strictEqual($(m.container, '.spawn-done span').textContent, DESKTOP_LAUNCHED_TEXT);
+        assert.strictEqual(rowCalls().length, 0, 'a desktop launch arms no drawer');
+        await click($(m.container, '.spawn-done-x'));
+        assert.ok(m.container.querySelector('.spawn-done') === null, 'dismissed');
+        await launch(m);
+        assert.ok(m.container.querySelector('.spawn-done'), 'shown again');
+        assert.ok(timers.length >= 2, 'the timer was armed per launch');
+        await act(async () => { timers.at(-1)!(); });
+        assert.ok(m.container.querySelector('.spawn-done') === null, 'cleared by its timer');
+        await m.unmount();
+      } finally {
+        globalThis.setTimeout = realSetTimeout;
+      }
+    }));
+
+    tally(await test('a launch outside the poll: no fetch against the payload that predates it; the next one fetches the row and the drawer shows it', async () => {
+      fresh();
+      let rowReads = 0;
+      serve({ row: url => { rowReads++; return url.includes(LAUNCHED) ? rowFor(LAUNCHED) : json({}, 404); } });
+      const m = await mount();
+      await launch(m);
+      assert.deepStrictEqual(rowCalls(), [], 'not judged by the payload on screen at launch');
+      await dom.tick();
+      await until(() => m.container.querySelector('aside.chat') !== null, 'the drawer on the fetched row');
+      assert.strictEqual($(m.container, '.chat-title').textContent, 'Launched one');
+      assert.deepStrictEqual(rowCalls(), [`/api/sessions/${LAUNCHED}/row`]);
+      // The drawer's fallback row is kept live by its own re-fetch.
+      await dom.tick();
+      assert.ok(rowReads >= 2, `re-fetched (${rowReads})`);
+      await click($(m.container, 'aside.chat .chat-x'));
+      assert.ok(m.container.querySelector('aside.chat') === null);
+      const before = rowCalls().length;
+      await dom.tick();
+      assert.strictEqual(rowCalls().length, before, 'closed: nothing fetches');
+      await m.unmount();
+    }));
+
+    tally(await test('the row fetch: a 404 for a launch the poll lists is kept and retried; a 404 it does not list clears the drawer', async () => {
+      fresh();
+      let listed = true;
+      serve({
+        payload: () => copy({ launching: listed ? [{ sessionId: LAUNCHED, resume: false, state: 'starting' } as unknown as NonNullable<SessionsResponse['launching']>[number]] : [] }),
+        row: () => json({}, 404)
+      });
+      const m = await mount();
+      await launch(m);
+      await dom.tick();
+      assert.strictEqual(rowCalls().length, 1);
+      await dom.tick();
+      assert.strictEqual(rowCalls().length, 2, 'kept: the next payload retries');
+      listed = false;
+      await dom.tick();
+      assert.strictEqual(rowCalls().length, 3);
+      await dom.tick();
+      assert.strictEqual(rowCalls().length, 3, 'cleared: no more fetches');
+      assert.ok(m.container.querySelector('aside.chat') === null);
+      await m.unmount();
+    }));
+
+    tally(await test('the row fetch: a thrown fetch keeps the launch armed; a tick while one is out does not start a second', async () => {
+      fresh();
+      let mode: 'throw' | 'hold' = 'throw';
+      let release: (v: unknown) => void = () => {};
+      serve({
+        row: () => {
+          if (mode === 'throw') throw new Error('offline');
+          return new Promise(r => { release = r; });
+        }
+      });
+      const m = await mount();
+      await launch(m);
+      await dom.tick();
+      assert.strictEqual(rowCalls().length, 1);
+      mode = 'hold';
+      await dom.tick();
+      assert.strictEqual(rowCalls().length, 2, 'kept after the throw');
+      await dom.tick();
+      assert.strictEqual(rowCalls().length, 2, 'one fetch out at a time');
+      await act(async () => { release(rowFor(LAUNCHED)); });
+      await until(() => m.container.querySelector('aside.chat') !== null, 'the drawer');
+      await m.unmount();
+    }));
+
+    tally(await test('the row fetch: an answer that lands after another launch re-armed the drawer neither opens nor disarms it', async () => {
+      fresh();
+      let release: (v: unknown) => void = () => {};
+      let n = 0;
+      serve({
+        spawn: () => ({ surface: 'dashboard', sessionId: n++ === 0 ? LAUNCHED : SECOND }),
+        row: url => (url.includes(LAUNCHED) ? new Promise(r => { release = r; }) : rowFor(SECOND))
+      });
+      const m = await mount();
+      await launch(m);
+      await dom.tick();
+      assert.deepStrictEqual(rowCalls(), [`/api/sessions/${LAUNCHED}/row`]);
+      await launch(m);
+      // A 404 for the first launch would clear the drawer's id — it must not clear the second one's.
+      await act(async () => { release(json({}, 404)); });
+      await settle();
+      assert.ok(m.container.querySelector('aside.chat') === null, 'the stale answer opens nothing');
+      await dom.tick();
+      await until(() => m.container.querySelector('aside.chat') !== null, 'the second launch\'s drawer');
+      assert.deepStrictEqual(rowCalls(), [`/api/sessions/${LAUNCHED}/row`, `/api/sessions/${SECOND}/row`]);
+      await m.unmount();
+    }));
+
+    tally(await test('phone: the strip\'s + opens the spawn panel', async () => {
+      fresh();
+      dom.window.happyDOM.setViewport({ width: 375, height: 800 });
+      serve();
+      const m = await mount();
+      await until(() => m.container.querySelector('.s-plus') !== null, 'the strip +');
+      await click($(m.container, '.s-plus'));
+      await until(() => m.container.querySelector('.spawn') !== null, 'the spawn panel');
+      await m.unmount();
+    }));
+  } finally {
+    await dom.restore();
+  }
+
+  console.log(`\n  ${p} passed, ${f} failed`);
+  return f;
+}

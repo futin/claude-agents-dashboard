@@ -1,0 +1,208 @@
+/**
+ * `MessagePanel` mounted in a browser: the gone / sent banners, nothing without a window, the countdown that ticks and minimises into a stub, the
+ * composer's send / Enter / Tab-accept / suggestion chip / next-step choices, the busy lock, the refusal notes, and `onDraft` tracking unsent text.
+ */
+import assert from 'node:assert';
+
+import { createElement as h } from 'react';
+
+import { $, click, installDom, json, keyDown, render, test, typeInto, type Dom } from '../client-dom.js';
+import type { PendingMessage, WrapUpNextStep } from '../../shared/types.js';
+import type { MessagePhase, PendingMessageState } from '../../client/src/hooks/usePendingMessage.js';
+
+interface Log { sent: string[]; dismissed: number; tokens: string[] }
+
+function makeState(over: Partial<PendingMessageState> = {}): { state: PendingMessageState; log: Log } {
+  const log: Log = { sent: [], dismissed: 0, tokens: [] };
+  const state: PendingMessageState = {
+    pending: null, phase: 'idle' as MessagePhase, needsToken: false, readOnly: false,
+    send: async t => { log.sent.push(t); },
+    dismiss: async () => { log.dismissed++; },
+    setToken: t => { log.tokens.push(t); },
+    ...over
+  };
+  return { state, log };
+}
+
+export async function run(): Promise<number> {
+  console.log('\n=== message panel component ===\n');
+  const dom: Dom = installDom();
+  const { default: MessagePanel } = await import('../../client/src/components/MessagePanel.js');
+  const { READ_ONLY_TEXT } = await import('../../client/src/lib/writeRefusal.js');
+  const { OWN_REPLY_PLACEHOLDER } = await import('../../client/src/components/ComposerSuggestion.js');
+  // A frozen clock: the countdown is Date.now-based, and the harness's intervals fire only on dom.tick().
+  const realNow = Date.now;
+  let now = Date.parse('2026-12-14T10:00:00Z');
+  Date.now = () => now;
+  const win = (id: string, secs: number): PendingMessage => ({ messageId: id, askedAt: new Date(now).toISOString(), expiresAt: new Date(now + secs * 1000).toISOString() });
+  let p = 0, f = 0;
+  const tally = (ok: boolean) => { if (ok) p++; else f++; };
+
+  try {
+    tally(await test('gone and sent each draw only their banner, even with a window pending', async () => {
+      const gone = await render(h(MessagePanel, { state: makeState({ phase: 'gone', pending: win('m1', 60) }).state, suggestion: null }));
+      assert.strictEqual($(gone.container, '.qpanel.gone .qp-note').textContent, 'That window closed — the session stopped, or another tab replied.');
+      assert.ok(gone.container.querySelector('textarea') === null);
+      await gone.unmount();
+      const sent = await render(h(MessagePanel, { state: makeState({ phase: 'sent', pending: win('m1', 60) }).state, suggestion: null }));
+      assert.strictEqual($(sent.container, '.qpanel.sent .qp-note').textContent, '✓ Sent · the session is continuing with your follow-up');
+      await sent.unmount();
+    }));
+
+    tally(await test('no window: renders nothing', async () => {
+      const m = await render(h(MessagePanel, { state: makeState().state, suggestion: null }));
+      assert.strictEqual(m.container.innerHTML, '');
+      await m.unmount();
+    }));
+
+    tally(await test('the head counts down each second, clamped at 0; the stub carries the same countdown and expands back', async () => {
+      const m = await render(h(MessagePanel, { state: makeState({ pending: win('m1', 125) }).state, suggestion: null }));
+      assert.strictEqual($(m.container, '.qpanel.msg .qp-badge').textContent, 'turn finished');
+      assert.strictEqual($(m.container, '.qp-hint').textContent, 'reply to continue it · closes in 2m');
+      now += 10_000;
+      await dom.tick();
+      assert.strictEqual($(m.container, '.qp-hint').textContent, 'reply to continue it · closes in 115s');
+      now += 500_000;
+      await dom.tick();
+      assert.strictEqual($(m.container, '.qp-hint').textContent, 'reply to continue it · closes in 0s');
+      await click($(m.container, '.qp-min'));
+      assert.strictEqual($(m.container, '.qpanel.min.msg .qp-hint').textContent, 'closes in 0s');
+      assert.ok(m.container.querySelector('textarea') === null);
+      await click($(m.container, '.qp-minrow'));
+      assert.ok(m.container.querySelector('textarea.qp-feedback'));
+      await m.unmount();
+      now -= 510_000;
+      assert.strictEqual(dom.intervals(), 0, 'unmount clears the countdown');
+    }));
+
+    tally(await test('send is disabled on a blank box; typed text goes out by button and by Enter', async () => {
+      const { state, log } = makeState({ pending: win('m1', 60) });
+      const m = await render(h(MessagePanel, { state, suggestion: null }));
+      const box = $<HTMLTextAreaElement>(m.container, 'textarea.qp-feedback');
+      const send = $<HTMLButtonElement>(m.container, '.qp-send');
+      assert.strictEqual(box.placeholder, 'Follow-up for this session (sent to the model verbatim)');
+      assert.strictEqual(send.disabled, true);
+      await typeInto(box, '   ');
+      assert.strictEqual(send.disabled, true, 'whitespace is blank');
+      await keyDown(box, 'Enter');
+      assert.deepStrictEqual(log.sent, [], 'Enter on a blank box sends nothing');
+      await typeInto(box, 'carry on');
+      assert.strictEqual(send.disabled, false);
+      await click(send);
+      await keyDown(box, 'Enter');
+      assert.deepStrictEqual(log.sent, ['carry on', 'carry on']);
+      await click($(m.container, '.qp-term'));
+      assert.strictEqual(log.dismissed, 1);
+      await m.unmount();
+    }));
+
+    tally(await test('a suggestion: placeholder, Tab in the empty box and the chip both take it; the chip hides once the box has text', async () => {
+      const m = await render(h(MessagePanel, { state: makeState({ pending: win('m1', 60) }).state, suggestion: 'run the tests' }));
+      const box = $<HTMLTextAreaElement>(m.container, 'textarea.qp-feedback');
+      assert.strictEqual(box.placeholder, 'run the tests');
+      assert.strictEqual($(m.container, '.qp-suggest .qp-suggest-text').textContent, 'run the tests');
+      await keyDown(box, 'Tab');
+      assert.strictEqual(box.value, 'run the tests');
+      assert.ok(m.container.querySelector('.qp-suggest') === null);
+      await typeInto(box, '');
+      await click($(m.container, '.qp-suggest'));
+      assert.strictEqual(box.value, 'run the tests');
+      await m.unmount();
+    }));
+
+    tally(await test('a next-step box: its choices fill the composer, the own-reply placeholder shows, and the suggestion chip stays away', async () => {
+      const nextStep: WrapUpNextStep = { ask: 'What next?', recommended: true, choices: [{ label: 'Ship', reply: 'ship it' }, { label: 'Wait', reply: 'Wait' }] };
+      const m = await render(h(MessagePanel, { state: makeState({ pending: win('m1', 60) }).state, suggestion: 'sugg', nextStep }));
+      const box = $<HTMLTextAreaElement>(m.container, 'textarea.qp-feedback');
+      assert.strictEqual(box.placeholder, OWN_REPLY_PLACEHOLDER);
+      assert.strictEqual($(m.container, '.qp-q .qp-qtext').textContent, 'What next?');
+      assert.ok(m.container.querySelector('.qp-suggest') === null);
+      const opts = m.container.querySelectorAll<HTMLButtonElement>('.qp-opt');
+      assert.strictEqual(opts.length, 2);
+      await click(opts[0]);
+      assert.strictEqual(box.value, 'ship it');
+      assert.strictEqual(opts[0].getAttribute('aria-pressed'), 'true');
+      await m.unmount();
+    }));
+
+    tally(await test('an empty next-step box still keeps the own-reply placeholder but lets the suggestion chip show', async () => {
+      const nextStep: WrapUpNextStep = { ask: 'Anything else?', recommended: false, choices: [] };
+      const m = await render(h(MessagePanel, { state: makeState({ pending: win('m1', 60) }).state, suggestion: 'sugg', nextStep }));
+      assert.ok(m.container.querySelector('.qp-suggest'));
+      await m.unmount();
+    }));
+
+    tally(await test('submitting locks the box, the chip and both buttons, and the send reads sending…', async () => {
+      const m = await render(h(MessagePanel, { state: makeState({ pending: win('m1', 60), phase: 'submitting' }).state, suggestion: 'sugg' }));
+      assert.strictEqual($<HTMLTextAreaElement>(m.container, 'textarea.qp-feedback').disabled, true);
+      assert.strictEqual($<HTMLButtonElement>(m.container, '.qp-suggest').disabled, true);
+      const send = $<HTMLButtonElement>(m.container, '.qp-send');
+      assert.deepStrictEqual([send.disabled, send.textContent], [true, 'sending…']);
+      assert.strictEqual($<HTMLButtonElement>(m.container, '.qp-term').disabled, true);
+      await m.unmount();
+    }));
+
+    tally(await test('read-only shows its note; needs-token shows the token prompt, whose save goes to setToken', async () => {
+      const { state, log } = makeState({ pending: win('m1', 60), readOnly: true, needsToken: true });
+      const m = await render(h(MessagePanel, { state, suggestion: null }));
+      assert.strictEqual($(m.container, '.qp-token .qp-note').textContent, READ_ONLY_TEXT);
+      await typeInto($<HTMLInputElement>(m.container, 'input.qp-other'), ' tok ');
+      await click($(m.container, '.qp-token button.qp-send'));
+      assert.deepStrictEqual(log.tokens, ['tok']);
+      await m.unmount();
+    }));
+
+    tally(await test('onDraft follows unsent text, a new window clears the box and re-expands, and unmount reports false', async () => {
+      const drafts: boolean[] = [];
+      const onDraft = (held: boolean) => { drafts.push(held); };
+      const st = makeState({ pending: win('m1', 60) }).state;
+      const m = await render(h(MessagePanel, { state: st, suggestion: null, onDraft }));
+      assert.deepStrictEqual(drafts, [false]);
+      await typeInto($<HTMLTextAreaElement>(m.container, 'textarea.qp-feedback'), 'half a thought');
+      assert.strictEqual(drafts.at(-1), true);
+      await click($(m.container, '.qp-min'));
+      await m.rerender(h(MessagePanel, { state: { ...st, pending: win('m2', 60) }, suggestion: null, onDraft }));
+      assert.strictEqual($<HTMLTextAreaElement>(m.container, 'textarea.qp-feedback').value, '', 'fresh window starts empty and expanded');
+      assert.strictEqual(drafts.at(-1), false);
+      await typeInto($<HTMLTextAreaElement>(m.container, 'textarea.qp-feedback'), 'again');
+      assert.strictEqual(drafts.at(-1), true);
+      await m.unmount();
+      assert.strictEqual(drafts.at(-1), false);
+    }));
+    tally(await test('a dictated take is appended to what the box already holds', async () => {
+      // A stub microphone and recorder, as dictation-hook.test.ts uses, plus the secure context and the health answer the mic needs to draw.
+      class FakeRecorder {
+        static isTypeSupported(): boolean { return false; }
+        mimeType = '';
+        ondataavailable: ((e: { data: Blob }) => void) | null = null;
+        onstop: (() => void) | null = null;
+        start(): void {}
+        stop(): void { this.ondataavailable?.({ data: new Blob(['audio']) }); this.onstop?.(); }
+      }
+      const g = globalThis as Record<string, unknown>;
+      g.MediaRecorder = FakeRecorder;
+      Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) } });
+      Object.defineProperty(window, 'isSecureContext', { configurable: true, value: true });
+      dom.onFetch(url => (url.includes('/api/health') ? { transcribe: true } : url.includes('/api/transcribe') ? { text: 'spoken words' } : json({}, 404)));
+      try {
+        const m = await render(h(MessagePanel, { state: makeState({ pending: win('m1', 60) }).state, suggestion: null }));
+        const box = $<HTMLTextAreaElement>(m.container, 'textarea.qp-feedback');
+        await typeInto(box, 'typed ');
+        await click($(m.container, '.qp-mic'));
+        await click($(m.container, '.qp-mic'));
+        await dom.tick();
+        assert.strictEqual(box.value, 'typed spoken words');
+        await m.unmount();
+      } finally {
+        delete g.MediaRecorder;
+        dom.onFetch(() => json({}, 404));
+      }
+    }));
+  } finally {
+    Date.now = realNow;
+    await dom.restore();
+  }
+
+  console.log(`\n  ${p} passed, ${f} failed`);
+  return f;
+}
