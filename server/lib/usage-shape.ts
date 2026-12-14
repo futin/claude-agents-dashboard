@@ -23,7 +23,7 @@ import type {
 /** An empty grid, for the fail-open path and for a never-recorded profile. */
 export function blankCells(): UsageProfileCell[] {
   return Array.from({ length: HOURS_PER_WEEK }, (_, hourOfWeek) => ({
-    hourOfWeek, weight: null, observedMin: 0, staleWeeks: 0
+    hourOfWeek, weight: null, observedMin: 0, staleWeeks: 0, pendingObservedMin: 0, pendingActiveMin: 0
   }));
 }
 
@@ -78,7 +78,9 @@ export function shapeUsageProfile(opts: {
       // Observed weeks after the one this bucket last saw traffic in — the same
       // count the fold's decay applies. `observedWeeks` never holds a future
       // week, so "after the stamp" already means "up to now".
-      staleWeeks: stamp === null ? 0 : state.observedWeeks.filter((w) => w > stamp).length
+      staleWeeks: stamp === null ? 0 : state.observedWeeks.filter((w) => w > stamp).length,
+      pendingObservedMin: b.observedMin,
+      pendingActiveMin: b.activeMin
     };
   });
 

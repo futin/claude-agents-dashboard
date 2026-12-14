@@ -393,6 +393,14 @@ ramp is a sequential one-hue scale derived with `color-mix` so all five themes h
 texture rather than a sixth colour step for no-evidence cells, and a bare cell for a
 *measured* zero — never working an hour is a different statement from working 15% of it.
 
+The cell tooltip (`cellTitle`) says "never active" only for a weight of exactly 0. The fold decays geometrically and never reaches zero, so a bare
+cell whose weight is above 0 but at most 0.02 states its share instead ("1% active — quota rarely rises at this hour"): live Thu 08:00 sat at
+0.013 on 2026-12-14 with the quota rising in 3 of 13 recorded weeks, and "never active" beside "12 weeks of evidence" read as a broken model.
+"Active" is the model's sense — the 5-hour quota rose — which an open but light session can leave flat. The evidence line counts hours watched
+("12 weeks recorded · recent weeks count most"), and each cell carries its unfolded week (`pendingObservedMin`/`pendingActiveMin`, the bucket's
+pending accumulators): a week joins the weight only when the hour comes round in a later week, so the tooltip's "last week: quota rose 8 of 45
+min — not in the % yet" line is the one place a busy last Thursday shows.
+
 The numbers view is **required, not a nicety**: the two lowest ramp steps fall under 3:1
 against the sheet, which obligates a non-colour path to the same weights. The mock has no
 such control, and it is kept anyway — as a chip in the sheet's row-head, the slot the

@@ -74,6 +74,20 @@ export function run(): number {
     assert.strictEqual(r.cells[0].staleWeeks, 0, 'a never-touched bucket is not stale');
   })) p++; else f++;
 
+  if (test('pending minutes report the unfolded week, and a never-touched bucket reports none', () => {
+    const state = emptyState();
+    state.buckets[104] = bucket({
+      weight: 0.013, weekStamp: '2026-W38', lifetimeObservedMin: 754, observedMin: 45.4, activeMin: 8.4
+    });
+    state.observedWeeks = ['2026-W38', '2026-W39'];
+    const r = shapeUsageProfile({ recording: true, state, weekly: null, nowMs: SUN_00, offsetMinutes: 0 });
+    assert.strictEqual(r.cells[104].pendingObservedMin, 45.4);
+    assert.strictEqual(r.cells[104].pendingActiveMin, 8.4);
+    assert.strictEqual(r.cells[104].weight, 0.013, 'pending minutes are reported beside the weight, never folded into it');
+    assert.strictEqual(r.cells[0].pendingObservedMin, 0);
+    assert.strictEqual(r.cells[0].pendingActiveMin, 0);
+  })) p++; else f++;
+
   if (test('walk: one step per hour-slice, 168 on the boundary', () => {
     const r = shapeUsageProfile({
       recording: true,
@@ -165,7 +179,7 @@ export function run(): number {
     assert.strictEqual(r.utilizationPct, 40);
     assert.deepStrictEqual(
       Object.keys(r.cells[0]).sort(),
-      ['hourOfWeek', 'observedMin', 'staleWeeks', 'weight']
+      ['hourOfWeek', 'observedMin', 'pendingActiveMin', 'pendingObservedMin', 'staleWeeks', 'weight']
     );
   })) p++; else f++;
 

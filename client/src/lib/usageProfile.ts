@@ -213,13 +213,35 @@ export function cellTitle(cell: UsageProfileCell, day: number, hour: number): st
       : `${mins} of ${TRUST_FLOOR_MIN} min needed`;
     return `${when}\nno weight yet\n${why}\nfalls back to the weekly mean`;
   }
+  // "Recorded", not "of evidence": it counts hours watched, and beside a low share "12 weeks of evidence" read as twelve weeks of activity.
   const weeks = Math.floor(cell.observedMin / 60);
-  const evidence = `${weeks} ${weeks === 1 ? 'week' : 'weeks'} of evidence`;
+  const evidence = `${weeks} ${weeks === 1 ? 'week' : 'weeks'} recorded · recent weeks count most`;
   const stale = cell.staleWeeks > 8 ? `\nlast seen ${cell.staleWeeks} weeks ago` : '';
-  const level = cell.weight <= 0.02
-    ? 'never active — measured, not missing'
-    : `${Math.round(cell.weight * 100)}% active`;
-  return `${when}\n${level}\n${evidence}${stale}`;
+  return `${when}\n${activeLevel(cell.weight)}\n${evidence}${pendingLine(cell)}${stale}`;
+}
+
+/**
+ * Only an exact zero is "never": the fold decays a weight geometrically and never reaches zero, so any positive weight means the quota did rise here
+ * once. "Active" is the model's sense — the 5-hour quota rose — which an open but light session can leave untouched.
+ */
+function activeLevel(weight: number): string {
+  if (weight === 0) return 'never active — measured, not missing';
+  const pct = Math.round(weight * 100);
+  if (pct > 2) return `${pct}% active`;
+  return `${pct < 1 ? '<1' : pct}% active — quota rarely rises at this hour`;
+}
+
+/**
+ * The week the weight has not folded yet. It joins the weight only once this hour comes round in a later week, so a busy Thursday stays out of the
+ * cell's share for up to a week; this line is the one place it shows. Dated by `staleWeeks`, the observed weeks since that pending week.
+ */
+function pendingLine(cell: UsageProfileCell): string {
+  const observed = Math.floor(cell.pendingObservedMin);
+  if (!(observed >= 1)) return ''; // also an older server that sends no pending fields (NaN)
+  const when = cell.staleWeeks === 0 ? 'this week so far'
+    : cell.staleWeeks === 1 ? 'last week'
+      : `${cell.staleWeeks} weeks ago`;
+  return `\n${when}: quota rose ${Math.floor(cell.pendingActiveMin)} of ${observed} min — not in the % yet`;
 }
 
 /**

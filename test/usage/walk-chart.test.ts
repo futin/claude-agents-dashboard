@@ -28,7 +28,7 @@ function walkOf(flags: boolean[], opts: { startMs?: number; gain?: number; from?
 }
 
 const cell = (over: Partial<UsageProfileCell> = {}): UsageProfileCell =>
-  ({ hourOfWeek: 0, weight: null, observedMin: 0, staleWeeks: 0, ...over });
+  ({ hourOfWeek: 0, weight: null, observedMin: 0, staleWeeks: 0, pendingObservedMin: 0, pendingActiveMin: 0, ...over });
 
 export function run(): number {
   console.log('\n=== walkChart.ts (headroom chart geometry) ===\n');
@@ -318,7 +318,7 @@ export function run(): number {
     assert.ok(stepTitle(s, cell({ observedMin: 90 })).includes('measured, 1 week'), '90 min');
     assert.ok(stepTitle(s, cell({ observedMin: 119 })).includes('measured, 1 week'), '119 min');
     assert.ok(stepTitle(s, cell({ observedMin: 120 })).includes('measured, 2 weeks'), '120 min');
-    assert.ok(cellTitle(cell({ weight: 0.62, observedMin: 90 }), 0, 9).includes('1 week of evidence'), 'the heatmap counts the same cell the same way');
+    assert.ok(cellTitle(cell({ weight: 0.62, observedMin: 90 }), 0, 9).includes('1 week recorded'), 'the heatmap counts the same cell the same way');
   })) p++; else f++;
 
   if (test('stepTitle: an hour past empty counts what is owed, not what is left', () => {
