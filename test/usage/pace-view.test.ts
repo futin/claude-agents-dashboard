@@ -54,6 +54,28 @@ export function run(): number {
     assert.strictEqual(v.rateText, '0%/h');
   })) p++; else f++;
 
+  if (test('at 100% with a flat rate → verdict capped, not lasts (the cap holds the slope at 0)', () => {
+    const v = paceView(
+      { utilization: 100, resetsAt, ratePerHour: 0, projectedExhaustAt: null },
+      FIVE_HOUR_MS,
+      NOW
+    )!;
+    assert.strictEqual(v.verdict, 'capped');
+    assert.strictEqual(v.wallPct, null);
+    assert.strictEqual(v.rateText, '0%/h');
+  })) p++; else f++;
+
+  if (test('at 100% before any pace history → still capped', () => {
+    const v = paceView({ utilization: 100, resetsAt }, FIVE_HOUR_MS, NOW)!;
+    assert.strictEqual(v.verdict, 'capped');
+    assert.strictEqual(v.rateText, null);
+  })) p++; else f++;
+
+  if (test('just under 100% with a flat rate → still lasts (mirror of the capped case)', () => {
+    const v = paceView({ utilization: 99, resetsAt, ratePerHour: 0, projectedExhaustAt: null }, FIVE_HOUR_MS, NOW)!;
+    assert.strictEqual(v.verdict, 'lasts');
+  })) p++; else f++;
+
   if (test('no pace data yet → strip renders (elapsed) but verdict + rate are null', () => {
     const v = paceView({ utilization: 35, resetsAt }, FIVE_HOUR_MS, NOW)!;
     assert.strictEqual(v.verdict, null);

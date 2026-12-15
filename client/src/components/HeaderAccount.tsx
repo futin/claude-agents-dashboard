@@ -210,7 +210,7 @@ function UsageBar({ label, rl, windowMs }: { label: string; rl: RateLimit; windo
 /**
  * The window-as-time strip under the usage bar (one axis is tokens, this one
  * is time): elapsed fill + a "now" tick, a red tick where the current pace
- * projects 100%, and a wall/lasts verdict on the right. Quiet until the
+ * projects 100%, and a wall/lasts/capped verdict on the right. Quiet until the
  * server has enough samples to know the pace.
  *
  * Two ticks, not one, once the weekly window has a duty-cycle forecast: the
@@ -249,6 +249,7 @@ function TimeStrip({ view, resetsAt }: { view: NonNullable<ReturnType<typeof pac
             wall {formatResetTime(new Date(view.wallMs).toISOString())} ▮ reset {formatResetTime(resetsAt)}
           </span>
         )}
+        {view.verdict === 'capped' && <span className="u-verdict wall">capped ▮ reset {formatResetTime(resetsAt)}</span>}
         {view.verdict === 'lasts' && <span className="u-verdict lasts">lasts → {formatResetTime(resetsAt)}</span>}
       </div>
     </>

@@ -13,7 +13,7 @@ out of the aside and into the shell, where Usage, Claude Configs, Analytics and 
 see them too.
 
 The card's contents did not change. The popover draws the same bars, time strips, pace
-ticks and wall/lasts verdicts, from the same `paceView` — see
+ticks and wall/lasts/capped verdicts, from the same `paceView` — see
 [usage limits](usage-limits.md). What is new is the identity above them.
 
 ## The two homes
