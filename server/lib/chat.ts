@@ -322,16 +322,33 @@ function readRange(file: string, start: number, end: number): Buffer | null {
  * Parse the window ending at `end`, doubling it while it holds no message, up to
  * `CHAT_MAX_WINDOW_BYTES` or the start of the file. Without this, a tail sitting
  * behind a run of screenshot records is an empty page and the drawer goes blank.
+ *
+ * Each byte is read once and each line parsed once across the passes: an empty pass settles everything from its `lineStart` on, so the next one reads only
+ * the bytes before this window and appends `carried`, the tail half of the line this window began inside. They join as bytes, because a character can straddle
+ * the seam.
  */
 function readWindow(
   file: string, end: number, caps: ChatCaps
 ): { parse: WindowParse; start: number; end: number } | null {
+  let carried: Buffer = Buffer.alloc(0);
+  let readEnd = end;
+  // `consumed` describes the window's end, so it comes from the pass that parsed the last line; later passes end before that line.
+  let consumed: number | undefined;
+  let previous: { parse: WindowParse; start: number; end: number } | null = null;
   for (let span = CHAT_WINDOW_BYTES; ; span *= 2) {
     const start = Math.max(0, end - span);
-    const buf = readRange(file, start, end);
-    if (!buf) return null;
+    const head = readRange(file, start, readEnd);
+    if (!head) return null;
+    // The file shrank under the request: joining `carried` to a short read would misplace every offset.
+    if (previous && head.length < readEnd - start) return previous;
+    const buf = carried.length ? Buffer.concat([head, carried]) : head;
     const parse = parseChatWindow(buf, start, start > 0, caps);
-    if (parse.items.length || start === 0 || span >= CHAT_MAX_WINDOW_BYTES) return { parse, start, end };
+    if (consumed === undefined && parse.lineStart < start + buf.length) consumed = parse.consumed;
+    const win = { parse: { ...parse, consumed: consumed ?? parse.consumed }, start, end };
+    if (parse.items.length || start === 0 || span >= CHAT_MAX_WINDOW_BYTES) return win;
+    carried = buf.subarray(0, parse.lineStart - start);
+    readEnd = start;
+    previous = win;
   }
 }
 

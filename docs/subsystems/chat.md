@@ -165,7 +165,7 @@ request for it and `/api/sessions/:id/chat` knows nothing of it. Three behaviour
   reaches byte 0, or hits `CHAT_MAX_WINDOW_BYTES` (8 MB). A screenshot `Read` is one base64
   tool_result record, seen at 1.35 MB and four in a row, and renders nothing — so without the
   widening the page behind it came back empty and the drawer went blank until newer messages
-  arrived.
+  arrived. A widening pass reads only the bytes before the previous window, so each byte is read and each line parsed once.
 
   `?full=1` composes with all three (`chatQuery` in `client/src/lib/settings.ts` builds the
   string, so the tail, the poll and "load older" can never disagree about it) and lifts the
