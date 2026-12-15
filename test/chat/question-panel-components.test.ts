@@ -16,7 +16,7 @@ interface Log { submitted: QuestionAnswer[][]; dismissed: number; tokens: string
 function makeState(over: Partial<PendingQuestionState> = {}): { state: PendingQuestionState; log: Log } {
   const log: Log = { submitted: [], dismissed: 0, tokens: [] };
   const state: PendingQuestionState = {
-    pending: null, phase: 'idle', sentLabels: [], needsToken: false, readOnly: false,
+    pending: null, phase: 'idle', sentLabels: [], needsToken: false, readOnly: false, refused: null,
     submit: async a => { log.submitted.push(a); },
     dismiss: async () => { log.dismissed++; },
     setToken: t => { log.tokens.push(t); },
@@ -135,6 +135,14 @@ export async function run(): Promise<number> {
       assert.strictEqual(buttons.length, 5);
       assert.ok(buttons.every(b => b.disabled));
       assert.strictEqual($(m.container, '.qp-send').textContent, 'sending…');
+      await m.unmount();
+    }));
+
+    tally(await test('a request-guard refusal shows the guard text in its own note, with no token prompt', async () => {
+      const { state } = makeState({ pending: ask('q1', [pickOne]), refused: 'cross-site request refused' });
+      const m = await render(h(QuestionPanel, { state }));
+      assert.strictEqual($(m.container, '.qp-refused').textContent, 'cross-site request refused');
+      assert.strictEqual(m.container.querySelector('.qp-token input.qp-other'), null);
       await m.unmount();
     }));
 

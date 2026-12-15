@@ -2,11 +2,12 @@
  * serverSettingsSave.ts — what one `POST /api/settings` leaves on the Settings page: the failure line, the 403 flags, the settings to show and which keys
  * still read `saving…`. Apart from React so a test can pin every status; `useServerSettings` only applies the results.
  *
- * A 403 has no failure line: it becomes the token prompt or `READ_ONLY_TEXT` through `refusalFlags`, which already have their own rows.
+ * A 403 has no failure line: it becomes the token prompt or `READ_ONLY_TEXT` through `refusalFlags`, which already have their own rows — except the request
+ * guard's (a host or cross-site refusal), which no token fixes, so its own text is the failure line.
  */
 import type { ServerSettings } from '../../../shared/types';
 import type { WriteResult } from './postWrite';
-import { refusalFlags } from './writeRefusal';
+import { guardRefusalText, refusalFlags } from './writeRefusal';
 
 /** `null` for a 2xx or a 403; otherwise why the row snapped back. `status` 0 is a request that never got an answer. */
 export function settingsSaveFailure(status: number): string | null {
@@ -28,7 +29,8 @@ export interface SettingsSaveOutcome {
  * what the hooks will actually read. Any other status changes neither.
  */
 export function settingsSaveOutcome(result: WriteResult): SettingsSaveOutcome {
-  const saveError = settingsSaveFailure(result.status);
+  // The request guard's 403 sets no flag (no token fixes it), so its own text is the row's only explanation.
+  const saveError = (result.status === 403 ? guardRefusalText(result.body) : null) ?? settingsSaveFailure(result.status);
   if (result.refusal) return { saveError, flags: refusalFlags(result.refusal), state: null };
   if (!result.ok) return { saveError, flags: null, state: null };
   const body = result.body as ServerSettings | undefined;

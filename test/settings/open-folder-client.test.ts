@@ -29,6 +29,10 @@ export function run(): number {
     assert.equal(openFolderNote(403, { error: 'read-only from this network' }), READ_ONLY_TEXT);
   }));
 
+  check(test('a request-guard 403 shows the guard text, never the token text or "no longer pinned"', () => {
+    for (const error of ['host not allowed — add it to ALLOWED_HOSTS (docs/subsystems/remote-access.md)', 'cross-site request refused']) assert.equal(openFolderNote(403, { error }), error);
+  }));
+
   check(test('the pinned-project 403 is a folder the pin list no longer shows', () => {
     assert.equal(openFolderNote(403, { error: 'not a pinned project' }), NOT_PINNED);
   }));

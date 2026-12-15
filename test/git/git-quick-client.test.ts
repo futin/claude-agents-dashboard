@@ -229,6 +229,15 @@ export async function run(): Promise<number> {
     assert.strictEqual(quickFailureKind(500, { error: 'git quick failed' }), 'failed');
   }));
 
+  check(test('a request-guard 403 is a failure that shows the guard text, never the token text', () => {
+    for (const error of ['host not allowed — add it to ALLOWED_HOSTS (docs/subsystems/remote-access.md)', 'cross-site request refused']) {
+      const kind = quickFailureKind(403, { error });
+      assert.strictEqual(kind, 'failed');
+      assert.deepStrictEqual(quickFailureLine('claude-global', kind, { error }), { text: `claude-global: ${error}`, tone: 'warn' });
+    }
+    assert.deepStrictEqual(quickFailureLine('claude-global', 'failed', { error: 'git quick failed' }), { text: 'claude-global: the request failed.', tone: 'warn' });
+  }));
+
   // Note expiry
   check(test('the note expires strictly after 30s on the client clock', () => {
     assert.strictEqual(QUICK_NOTE_TTL_MS, 30_000);

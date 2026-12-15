@@ -279,7 +279,9 @@ finds nothing (404 → the panel shows "gone"). Degrades, never wedges.
 `MinimisedPanel` chrome — see [remote-answer](remote-answer.md). Its stub carries the
 countdown (`closes in 42s`), formatted by `fmtLeft()`, which now lives in
 `lib/panelCollapse.ts` so the stub and the expanded hint cannot drift apart. Per-panel
-state, reset on a new `messageId`, never persisted.
+state, reset on a new `messageId`, never persisted. The countdown runs on the poll's `remainingMs` (the server's own time left), anchored to the browser's clock
+on receipt by `replyDeadlineMs` and re-anchored each poll, never on `expiresAt` against `Date.now()`: a phone whose clock runs ahead would otherwise read
+`closes in 0s` while the session still holds. An older server without `remainingMs` falls back to `expiresAt`.
 
 <!-- docs-sync:
   sources:

@@ -42,7 +42,7 @@ import { atDesk, readIdleSecs, type IdleReading } from './idle.js';
 import { getSettings } from './settings.js';
 import { staleEnvKeys } from './config.js';
 import type { Config } from './config.js';
-import type { DeepLinkView, NotifyEvent, NotifyPolicy, RoutineRun } from '../../shared/types.js';
+import type { DeepLinkView, NotifyEvent, NotifyPolicy, NotifyTestResponse, RoutineRun } from '../../shared/types.js';
 import type { UsageAlertKind } from './usage-alerts.js';
 
 /**
@@ -648,10 +648,10 @@ const PUSH_ENV_KEYS = ['NTFY_TOPIC', 'NTFY_TOPIC_DESK', 'NTFY_SERVER', 'DASHBOAR
  * is not: a `.env` edited after this process read it, leaving the push going to
  * the previous topic. See {@link staleEnvKeys}.
  */
-export async function sendTest(config: Config): Promise<string> {
+export async function sendTest(config: Config): Promise<NotifyTestResponse> {
   // Still `ntfyTopic` specifically: a desk topic with no phone topic behind it is
   // a misconfiguration, not a supported mode.
-  if (!config.ntfyTopic) return 'no NTFY_TOPIC set in .env — nothing to send to';
+  if (!config.ntfyTopic) return { ok: false, outcome: 'no NTFY_TOPIC set in .env — nothing to send to' };
   try {
     // Routed exactly as a real push would route *right now*, so the button
     // proves the routing and not merely the transport — `route.click` included,
@@ -673,9 +673,12 @@ export async function sendTest(config: Config): Promise<string> {
     // A transport that reports nothing is the fire-and-forget contract: the send
     // was made and there is nothing more to say about it.
     if (result && !result.ok) {
-      return result.status === 0
-        ? `couldn't reach ${config.ntfyServer}: ${result.detail}`
-        : `${config.ntfyServer} refused it (HTTP ${result.status}): ${result.detail} — check NTFY_TOPIC`;
+      return {
+        ok: false,
+        outcome: result.status === 0
+          ? `couldn't reach ${config.ntfyServer}: ${result.detail}`
+          : `${config.ntfyServer} refused it (HTTP ${result.status}): ${result.detail} — check NTFY_TOPIC`
+      };
     }
     // The desk branch has no no-URL warning to give: `localUrl` is never empty,
     // and the tap-through is inert by design rather than a link that could be
@@ -688,11 +691,15 @@ export async function sendTest(config: Config): Promise<string> {
     const warn = stale.length
       ? ` · ⚠️ ${stale.join(', ')} changed in .env since this server started — it sent to the OLD value; restart to use the new one`
       : '';
-    if (route.desk) return `sent to ${config.ntfyServer} (desk topic) · taps only dismiss${warn}`;
-    return (config.publicUrl
-      ? `sent to ${config.ntfyServer} (phone topic) · taps open ${config.publicUrl}`
-      : `sent to ${config.ntfyServer} (phone topic) · no DASHBOARD_PUBLIC_URL, so taps won't open the dashboard`) + warn;
+    // The stale-env warning rides in the outcome and leaves `ok` alone: ntfy did accept the push.
+    if (route.desk) return { ok: true, outcome: `sent to ${config.ntfyServer} (desk topic) · taps only dismiss${warn}` };
+    return {
+      ok: true,
+      outcome: (config.publicUrl
+        ? `sent to ${config.ntfyServer} (phone topic) · taps open ${config.publicUrl}`
+        : `sent to ${config.ntfyServer} (phone topic) · no DASHBOARD_PUBLIC_URL, so taps won't open the dashboard`) + warn
+    };
   } catch (err) {
-    return `send failed: ${err instanceof Error ? err.message : String(err)}`;
+    return { ok: false, outcome: `send failed: ${err instanceof Error ? err.message : String(err)}` };
   }
 }

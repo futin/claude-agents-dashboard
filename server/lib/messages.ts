@@ -89,11 +89,14 @@ export function register(
   return messageId;
 }
 
-/** The reply window a session is holding, or null. */
-export function getPendingMessage(sessionId: string): PendingMessage | null {
+/** The reply window a session is holding, or null. `remainingMs` is measured at `now`, on this host's clock. */
+export function getPendingMessage(sessionId: string, now = Date.now()): PendingMessage | null {
   const entry = store.get(sessionId);
   if (!entry) return null;
-  return { messageId: entry.messageId, askedAt: entry.askedAt, expiresAt: entry.expiresAt };
+  return {
+    messageId: entry.messageId, askedAt: entry.askedAt, expiresAt: entry.expiresAt,
+    remainingMs: Math.max(0, Date.parse(entry.expiresAt) - now)
+  };
 }
 
 /**

@@ -14,6 +14,19 @@ export type CollapsedPanel =
   | { kind: 'plan' }
   | { kind: 'message'; secsLeft: number };
 
+/** Whole seconds until `deadlineMs`, rounded up and clamped at 0 — the reply window's countdown, both stamps on this browser's clock. */
+export function secsLeftAt(deadlineMs: number, nowMs: number): number {
+  return Math.max(0, Math.ceil((deadlineMs - nowMs) / 1000));
+}
+
+/**
+ * The reply window's deadline on this browser's clock: the server's `remainingMs` anchored at `nowMs`, the moment the answer arrived, so a client clock
+ * that runs ahead or behind the server's cannot shift it. An older server sends no `remainingMs`, and its absolute `expiresAt` is the fallback.
+ */
+export function replyDeadlineMs(pending: { expiresAt: string; remainingMs?: unknown }, nowMs: number): number {
+  return typeof pending.remainingMs === 'number' ? nowMs + pending.remainingMs : Date.parse(pending.expiresAt);
+}
+
 /** Seconds as a compact countdown — `45s`, `2m`. Never negative. */
 export function fmtLeft(secs: number): string {
   const s = Math.max(0, Math.floor(secs));

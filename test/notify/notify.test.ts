@@ -404,14 +404,16 @@ export async function run(): Promise<number> {
 
   if (await testAsync('sendTest fires regardless of the policy', () => inTmpCwd(async sent => {
     // Master switch left off — the test button must still send.
-    const outcome = await sendTest(conf());
+    const { ok, outcome } = await sendTest(conf());
     assert.strictEqual(sent.length, 1);
     assert.match(outcome, /sent/);
+    assert.strictEqual(ok, true, 'a 2xx delivery is ok');
   }))) p++; else f++;
 
   if (await testAsync('sendTest reports a missing topic instead of throwing', () => inTmpCwd(async () => {
-    const outcome = await sendTest(conf({ ntfyTopic: '' }));
+    const { ok, outcome } = await sendTest(conf({ ntfyTopic: '' }));
     assert.match(outcome, /NTFY_TOPIC/);
+    assert.strictEqual(ok, false);
   }))) p++; else f++;
 
   // The whole point of the test button: a refused or undelivered push must not
@@ -419,7 +421,8 @@ export async function run(): Promise<number> {
   // these cases returned the same "sent to …" string.
   if (await testAsync('sendTest reports a refusal from ntfy', () => inTmpCwd(async () => {
     setSender(() => Promise.resolve({ ok: false, status: 404, detail: 'topic not found' }));
-    const outcome = await sendTest(conf());
+    const { ok, outcome } = await sendTest(conf());
+    assert.strictEqual(ok, false);
     assert.match(outcome, /404/);
     assert.match(outcome, /topic not found/);
     assert.doesNotMatch(outcome, /^sent/);
@@ -427,21 +430,22 @@ export async function run(): Promise<number> {
 
   if (await testAsync('sendTest reports a server it could not reach', () => inTmpCwd(async () => {
     setSender(() => Promise.resolve({ ok: false, status: 0, detail: 'getaddrinfo ENOTFOUND' }));
-    const outcome = await sendTest(conf());
+    const { ok, outcome } = await sendTest(conf());
+    assert.strictEqual(ok, false);
     assert.match(outcome, /couldn't reach/);
     assert.match(outcome, /ENOTFOUND/);
   }))) p++; else f++;
 
   if (await testAsync('sendTest still reports a transport that says nothing', () => inTmpCwd(async () => {
     setSender(() => { /* the fire-and-forget contract */ });
-    assert.match(await sendTest(conf()), /^sent to/);
+    assert.match((await sendTest(conf())).outcome, /^sent to/);
   }))) p++; else f++;
 
   // A delivered push whose tap opens nothing is the failure this button exists
   // to expose, so "sent" alone is not an honest answer without a public URL.
   if (await testAsync('sendTest says so when there is no public URL to tap through to', () =>
     inTmpCwd(async () => {
-      const outcome = await sendTest(conf({ publicUrl: '' }));
+      const { outcome } = await sendTest(conf({ publicUrl: '' }));
       assert.match(outcome, /^sent to/);
       assert.match(outcome, /DASHBOARD_PUBLIC_URL/);
     }))) p++; else f++;
@@ -450,7 +454,7 @@ export async function run(): Promise<number> {
   // itself — status mapping, body cap, timeout, URL parse — and swap only its request call.
   if (await testAsync('the real transport: a 2xx from ntfy is reported as sent, with the publish it made', () => withRealTransport(() =>
     withNtfy((_req, res) => { res.writeHead(200); res.end('{"id":"x"}'); }, async (server, got) => {
-      const outcome = await sendTest(conf({ ntfyServer: server }));
+      const { outcome } = await sendTest(conf({ ntfyServer: server }));
       assert.strictEqual(outcome, `sent to ${server} (phone topic) · taps open https://dash.example`);
       assert.strictEqual(got.length, 1);
       assert.strictEqual(got[0].method, 'POST');
@@ -462,13 +466,13 @@ export async function run(): Promise<number> {
 
   if (await testAsync('the real transport: a refusal reports the first line of ntfy\'s body', () => withRealTransport(() =>
     withNtfy((_req, res) => { res.writeHead(429); res.end('limit reached, retry later\n{"code":42901}\n'); }, async server => {
-      const outcome = await sendTest(conf({ ntfyServer: server }));
+      const { outcome } = await sendTest(conf({ ntfyServer: server }));
       assert.strictEqual(outcome, `${server} refused it (HTTP 429): limit reached, retry later — check NTFY_TOPIC`);
     })))) p++; else f++;
 
   if (await testAsync('the real transport: a refusal with an empty body falls back to the status', () => withRealTransport(() =>
     withNtfy((_req, res) => { res.writeHead(403); res.end(); }, async server => {
-      const outcome = await sendTest(conf({ ntfyServer: server }));
+      const { outcome } = await sendTest(conf({ ntfyServer: server }));
       assert.strictEqual(outcome, `${server} refused it (HTTP 403): HTTP 403 — check NTFY_TOPIC`);
     })))) p++; else f++;
 
@@ -480,20 +484,20 @@ export async function run(): Promise<number> {
       res.write('a'.repeat(600));
       setTimeout(() => res.end('TAIL'), 100);
     }, async server => {
-      const outcome = await sendTest(conf({ ntfyServer: server }));
+      const { outcome } = await sendTest(conf({ ntfyServer: server }));
       assert.strictEqual(outcome, `${server} refused it (HTTP 500): ${'a'.repeat(600)} — check NTFY_TOPIC`);
     })))) p++; else f++;
 
   if (await testAsync('the real transport: a server that never answers times out after 2s', () => withRealTransport(() =>
     withNtfy(() => { /* never answers */ }, async server => {
       const started = Date.now();
-      const outcome = await sendTest(conf({ ntfyServer: server }));
+      const { outcome } = await sendTest(conf({ ntfyServer: server }));
       assert.strictEqual(outcome, `couldn't reach ${server}: timed out after 2s`);
       assert.ok(Date.now() - started >= 1900, 'the 2s timeout, not an early give-up');
     })))) p++; else f++;
 
   if (await testAsync('the real transport: a malformed NTFY_SERVER is reported, not thrown', () => withRealTransport(async () => {
-    const outcome = await sendTest(conf({ ntfyServer: 'not a url' }));
+    const { outcome } = await sendTest(conf({ ntfyServer: 'not a url' }));
     assert.strictEqual(outcome, "couldn't reach not a url: Invalid URL");
   }))) p++; else f++;
 
@@ -709,7 +713,7 @@ export async function run(): Promise<number> {
   if (await testAsync('sendTest sends the desk push the desk topic routes to', () =>
     inTmpCwd(async sent => {
       setIdleSource(() => 10);
-      const outcome = await sendTest(twoTopic());
+      const { outcome } = await sendTest(twoTopic());
       assert.strictEqual(sent.length, 1);
       assert.strictEqual(sent[0].topic, 'desk-topic');
       assert.strictEqual(sent[0].click, 'http://localhost:4173/api/dismiss',
@@ -720,7 +724,7 @@ export async function run(): Promise<number> {
 
   if (await testAsync('sendTest names the phone topic when away', () => inTmpCwd(async sent => {
     setIdleSource(() => 300);
-    const outcome = await sendTest(twoTopic());
+    const { outcome } = await sendTest(twoTopic());
     assert.strictEqual(sent[0].topic, 'test-topic');
     assert.match(sent[0].click, /^https:\/\/dash\.example\//,
       'the phone test push taps through to the dashboard, as a real one does');
@@ -732,7 +736,7 @@ export async function run(): Promise<number> {
   if (await testAsync('sendTest still refuses when only the desk topic is set', () =>
     inTmpCwd(async () => {
       setIdleSource(() => 10);
-      const outcome = await sendTest(twoTopic({ ntfyTopic: '' } as Partial<Config>));
+      const { outcome } = await sendTest(twoTopic({ ntfyTopic: '' } as Partial<Config>));
       assert.match(outcome, /no NTFY_TOPIC set/);
     }))) p++; else f++;
 

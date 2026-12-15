@@ -8,7 +8,7 @@ import type { GitQuickPart, GitQuickResponse, WriteAccess } from '../../../share
 import { gitPlural } from './gitLevels';
 import { pullParts, pushParts } from './gitMatrixCells';
 import type { OkRepo, SyncPhase } from './gitSync';
-import { READ_ONLY_TEXT, TOKEN_SETTING, refusalKind } from './writeRefusal';
+import { READ_ONLY_TEXT, TOKEN_SETTING, guardRefusalText, refusalKind } from './writeRefusal';
 
 export interface QuickItem {
   enabled: boolean;
@@ -176,8 +176,10 @@ export function quickFailureKind(status: number, body: unknown): QuickFailureKin
   return k === 'read-only' ? 'read-only' : k === 'token' ? 'bad-token' : 'failed';
 }
 
-export function quickFailureLine(repoName: string, kind: QuickFailureKind): { text: string; tone: 'warn' } {
-  const text = kind === 'read-only' ? READ_ONLY_TEXT : kind === 'bad-token' ? `the server refused the Answer token — set it under ${TOKEN_SETTING}.` : 'the request failed.';
+/** `body` is the reply's parse: a `'failed'` that was the request guard's 403 (a host or cross-site refusal) shows the guard's own text. */
+export function quickFailureLine(repoName: string, kind: QuickFailureKind, body?: unknown): { text: string; tone: 'warn' } {
+  const guard = kind === 'failed' ? guardRefusalText(body) : null;
+  const text = kind === 'read-only' ? READ_ONLY_TEXT : kind === 'bad-token' ? `the server refused the Answer token — set it under ${TOKEN_SETTING}.` : guard ?? 'the request failed.';
   return { text: `${repoName}: ${text}`, tone: 'warn' };
 }
 

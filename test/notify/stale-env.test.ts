@@ -161,7 +161,7 @@ export async function run(): Promise<number> {
     inEnvDir(BASE, async (envPath, write) => {
       armSend(envPath);
       write(BASE.replace('desk-one', 'desk-two'));
-      const outcome = await sendTest(conf());
+      const { outcome } = await sendTest(conf());
       assert.match(outcome, /^sent to/, 'it did send — the warning is about where');
       assert.match(outcome, /NTFY_TOPIC_DESK changed in \.env/);
       assert.match(outcome, /OLD value/);
@@ -170,7 +170,7 @@ export async function run(): Promise<number> {
   if (await testAsync('an unchanged .env leaves the outcome clean', () =>
     inEnvDir(BASE, async envPath => {
       armSend(envPath);
-      const outcome = await sendTest(conf());
+      const { outcome } = await sendTest(conf());
       assert.doesNotMatch(outcome, /changed in \.env/);
       assert.doesNotMatch(outcome, /⚠️/);
     }))) p++; else f++;
@@ -182,7 +182,7 @@ export async function run(): Promise<number> {
       armSend(envPath);
       write(BASE.replace('LOOKBACK_HOURS=24', 'LOOKBACK_HOURS=48'));
       assert.deepStrictEqual(staleEnvKeys(), ['LOOKBACK_HOURS'], 'it is stale…');
-      const outcome = await sendTest(conf());
+      const { outcome } = await sendTest(conf());
       assert.doesNotMatch(outcome, /changed in \.env/, '…but not the push feature’s problem');
     }))) p++; else f++;
 
