@@ -33,6 +33,8 @@ export const fixtures: FixtureMap = {
   '/api/sessions': sessions,
   '/api/sessions/:id': sessionDetail,
   '/api/sessions/:id/spend': sessionSpend,
+  // The Sessions views' batched poll: every asked id gets the one fixture figure, as each row's own poll did before the batch.
+  '/api/spend': (url: URL) => ({ spends: (url.searchParams.get('ids') ?? '').split(',').filter(Boolean).map(id => ({ ...sessionSpend, id })) }),
   // The tail poll (`?after=<cursor>`) appends what it gets; answering it with the first page again would grow the drawer every 3s.
   '/api/sessions/:id/chat': (url: URL) => url.searchParams.has('after') ? { ...sessionChat, messages: [] } : sessionChat,
   '/api/sessions/:id/plan': sessionPlan,

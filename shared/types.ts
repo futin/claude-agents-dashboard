@@ -1077,6 +1077,13 @@ export interface SessionSpend {
   /** Finished subagents with no transcript, or one summing below the harness figure. Any of them makes `total` a minimum. */
   uncountedSubagents: number;
   error?: boolean;
+  /** Batch route only: the fold had not finished by the batch's deadline. The figures are zeros, not a reading; it carries on and a later tick answers. */
+  pending?: boolean;
+}
+
+/** Payload of `GET /api/spend?ids=…` — one entry per distinct id asked for, in the order asked. */
+export interface SpendBatch {
+  spends: SessionSpend[];
 }
 
 /** One tool call rendered as a compact line under an assistant message. */

@@ -38,7 +38,7 @@ import { spawn } from 'node:child_process';
 import { allowedHostsWarning, loadConfig } from './lib/config.js';
 import type { Config } from './lib/config.js';
 import {
-  serveSessions, serveSessionDetail, serveSessionChat, serveSessionSpend,
+  serveSessions, serveSessionDetail, serveSessionChat, serveSessionSpend, serveSpendBatch,
   serveConfigsIndex, serveConfigsProject, serveConfigsFile,
   serveAnalytics, serveHealth, serveDismiss, serveQuestionWait, serveSessionQuestion, serveSessionAnswer,
   serveRemoteAnswerToggle, servePermissionNotify,
@@ -504,6 +504,7 @@ export function createRequestListener(config: Config): http.RequestListener {
       if (id === null) return badRequest(res);
       return void serveSessionDetail(config, id, res);
     }
+    if (u.pathname === '/api/spend') return void serveSpendBatch(u.searchParams, res);
     if (u.pathname === '/api/sessions') {
       // Query params carry the Settings page's per-device scan knobs (limit /
       // lookback / active), read from the search params, never the path.

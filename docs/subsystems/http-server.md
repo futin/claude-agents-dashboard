@@ -14,6 +14,7 @@ remote-answer switch on, a **gate-only write** needs the gate alone ([who may wr
 | `GET /api/sessions` | read | [sessions](sessions.md) |
 | `GET /api/sessions/:id` | read | [session-detail](session-detail.md) |
 | `GET /api/sessions/:id/spend` | read | [chat](chat.md) |
+| `GET /api/spend?ids=a,b,…` | read | [chat](chat.md) |
 | `GET /api/sessions/:id/chat` | read | [chat](chat.md) |
 | `GET /api/sessions/:id/question` | read | [remote-answer](remote-answer.md) |
 | `POST /api/sessions/:id/answer` | session write path — answer | [remote-answer](remote-answer.md) |

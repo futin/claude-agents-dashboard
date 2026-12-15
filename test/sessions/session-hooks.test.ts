@@ -11,7 +11,7 @@ export async function run(): Promise<number> {
   const dom: Dom = installDom();
   const { useSessions } = await import('../../client/src/hooks/useSessions.js');
   const { useSessionDetail } = await import('../../client/src/hooks/useSessionDetail.js');
-  const { useSessionSpend } = await import('../../client/src/hooks/useSessionSpend.js');
+  const { useSessionSpend, resetSpendStore } = await import('../../client/src/hooks/useSessionSpend.js');
   const { usePullRequest } = await import('../../client/src/hooks/usePullRequest.js');
   const { useStopSession } = await import('../../client/src/hooks/useStopSession.js');
   const { DEFAULT_SETTINGS, scanQuery } = await import('../../client/src/lib/settings.js');
@@ -119,24 +119,50 @@ export async function run(): Promise<number> {
     await r.unmount();
   }));
 
-  tally(await test('useSessionSpend: shows the spend; a non-ok reply, an error body or a throw keeps the last snapshot', async () => {
-    let reply: () => Response = () => json({ totalUsd: 1.5 });
-    dom.onFetch(url => { assert.strictEqual(url, '/api/sessions/s%201/spend'); return reply(); });
+  tally(await test('useSessionSpend: shows the spend; a non-ok reply, an error entry, a pending entry or a throw keeps the last snapshot', async () => {
+    resetSpendStore();
+    const one = (extra: object) => json({ spends: [{ id: 's 1', ...extra }] });
+    let reply: () => Response = () => one({ total: 1.5 });
+    dom.onFetch(url => { assert.strictEqual(url, '/api/spend?ids=s%201'); return reply(); });
     const r = await renderHook(() => useSessionSpend('s 1'), undefined);
-    assert.deepStrictEqual(r.result.current, { totalUsd: 1.5 });
+    assert.deepStrictEqual(r.result.current, { id: 's 1', total: 1.5 });
 
     reply = () => json({}, 404);
     await dom.tick();
-    assert.deepStrictEqual(r.result.current, { totalUsd: 1.5 });
-    reply = () => json({ totalUsd: 0, error: 'gone' });
+    assert.deepStrictEqual(r.result.current, { id: 's 1', total: 1.5 });
+    reply = () => one({ total: 0, error: true });
     await dom.tick();
-    assert.deepStrictEqual(r.result.current, { totalUsd: 1.5 });
+    assert.deepStrictEqual(r.result.current, { id: 's 1', total: 1.5 });
+    reply = () => one({ total: 0, pending: true });
+    await dom.tick();
+    assert.deepStrictEqual(r.result.current, { id: 's 1', total: 1.5 });
     reply = () => { throw new Error('offline'); };
     await dom.tick();
-    assert.deepStrictEqual(r.result.current, { totalUsd: 1.5 });
-    reply = () => json({ totalUsd: 2 });
+    assert.deepStrictEqual(r.result.current, { id: 's 1', total: 1.5 });
+    reply = () => one({ total: 2 });
     await dom.tick();
-    assert.deepStrictEqual(r.result.current, { totalUsd: 2 });
+    assert.deepStrictEqual(r.result.current, { id: 's 1', total: 2 });
+    await r.unmount();
+    assert.strictEqual(dom.intervals(), 0);
+  }));
+
+  tally(await test('useSessionSpend: every mounted id rides one batched request per tick, and a pending id fills in on a later tick', async () => {
+    resetSpendStore();
+    let pendingB = true;
+    dom.onFetch(url => {
+      const ids = decodeURIComponent(url.split('ids=')[1] ?? '').split(',');
+      return json({ spends: ids.map(id => (id === 'b' && pendingB ? { id, total: 0, pending: true } : { id, total: id === 'a' ? 10 : 20 })) });
+    });
+    const before = dom.calls.length;
+    const r = await renderHook(() => [useSessionSpend('a'), useSessionSpend('b'), useSessionSpend('a')], undefined);
+    const sent = dom.calls.slice(before).map(c => c.url);
+    assert.deepStrictEqual(sent, ['/api/spend?ids=a,b'], 'three figures over two ids mount as one request');
+    assert.deepStrictEqual(r.result.current.map(s => s?.total ?? null), [10, null, 10]);
+
+    pendingB = false;
+    await dom.tick();
+    assert.strictEqual(dom.calls.length - before, 2, 'one request for the tick, not one per figure');
+    assert.deepStrictEqual(r.result.current.map(s => s?.total ?? null), [10, 20, 10]);
     await r.unmount();
     assert.strictEqual(dom.intervals(), 0);
   }));

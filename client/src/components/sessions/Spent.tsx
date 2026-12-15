@@ -3,7 +3,7 @@ import { spendCaption, spendCard, type SpendCard } from '../../lib/sessionSpend'
 
 /**
  * The session's tokens-spent figure on the Sessions views — the same number the chat drawer's "Tokens spent" card shows, off the same
- * `/api/sessions/:id/spend` poll. One poll per mounted figure; the server follows each transcript incrementally, so a steady tick reads only new bytes.
+ * spend poll (`useSessionSpend`): every mounted figure rides one batched `/api/spend` request per tick, and the server follows each transcript incrementally.
  * Every variant renders a `—` until the first answer, so a row never changes width when the figure lands.
  */
 function useSpendCard(id: string): { card: SpendCard | null; caption: string | null } {
