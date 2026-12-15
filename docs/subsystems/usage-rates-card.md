@@ -227,6 +227,11 @@ validator against both the midnight and daylight surfaces (pole separation
 ΔE 14.5 protan / 24.5 normal; each arm lightness-monotonic), and every fill is a
 `color-mix` over a token, so the five themes hold.
 
+**Texture carries the three "no colour" states**, as the profile grid's does:
+hatched with a dashed border is `thin`, a bare cell is `none`, a dotted border is
+`pre-ledger`. A `thin` day still carries its figures in the panel, with the reason
+it is not coloured.
+
 **A cell is the separated rate for that day, so a day another model shared no longer reads as this one's.** `dailyRates` runs `separatedRate` over each
 UTC date clipped to the horizon, with the same shared `SeparationContext` the row's headline and baseline use, so a cell and the badge cannot disagree about
 what was subtracted. The only floor is `CURRENT_FLOORS.minUtil` on the residual points (`DAY_FLOOR_PTS`, 5); the `repriced` guard runs only on days that
