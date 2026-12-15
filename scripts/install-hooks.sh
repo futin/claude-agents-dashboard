@@ -356,6 +356,12 @@ done <<EOF
 $ENTRIES
 EOF
 
+# write_settings puts its temp file beside the link's target, so a target in a read-only directory (a dotfiles mount, a Nix store path) cannot be written.
+# Refused here, while hooks/ is still untouched, and only when there is something to write: a re-run that finds every entry in place is fine.
+if [ "$changed" = "true" ] && [ "$SETTINGS_TARGET" != "$SETTINGS" ] && [ ! -w "$(dirname "$SETTINGS_TARGET")" ]; then
+  refuse "it is a symlink to $SETTINGS_TARGET, whose directory cannot be written."
+fi
+
 say "hooks/"
 [ "$DRY" = "true" ] || mkdir -p "$HOOK_DIR"
 echo "$LINKS" | while IFS='|' read -r src dest; do

@@ -459,6 +459,39 @@ export function run(): number {
     assertLinkRefused(s, 'settings.json', 'loop');
   }))) p++; else f++;
 
+  // The temp file goes beside the target, so a read-only dotfiles mount or store path cannot be written: the run must say so before it touches hooks/.
+  if (test('a settings.json link into a directory that cannot be written is refused before the hook links change, and is fine when nothing has to', fresh(s => {
+    if (process.getuid?.() === 0) return; // root writes into a 0555 directory, so there is nothing to refuse
+    const target = linkSettings(s, JSON.stringify(FOREIGN, null, 2) + '\n');
+    const dir = path.dirname(target);
+    const refused = (...flags: string[]) => {
+      const body = fs.readFileSync(target, 'utf8'), linksBefore = links(s).sort(), backupsBefore = backups(s);
+      const r = install(s, ...flags);
+      assert.notStrictEqual(r.status, 0, `expected a non-zero exit for [${flags.join(' ')}], got 0:\n${r.out}`);
+      assert.match(r.out, /REFUSED/);
+      assert.ok(r.out.includes(LINK_TEXT), `the refusal names the target:\n${r.out}`);
+      assert.deepStrictEqual(links(s).sort(), linksBefore, 'no hook link made or removed');
+      assert.strictEqual(fs.readFileSync(target, 'utf8'), body);
+      assert.deepStrictEqual(backups(s), backupsBefore);
+      assertLinkKept(s, target);
+    };
+    try {
+      fs.chmodSync(dir, 0o555);
+      refused();
+      refused('--dry-run');
+      fs.chmodSync(dir, 0o755);
+      assert.strictEqual(install(s).status, 0);
+      fs.chmodSync(dir, 0o555);
+      refused('--uninstall');
+      assert.strictEqual(links(s).length, LINK_NAMES.length);
+      const again = install(s);
+      assert.strictEqual(again.status, 0, again.out);
+      assert.match(again.out, /no changes needed/, 'entries already there: no write, so no refusal');
+    } finally {
+      fs.chmodSync(dir, 0o755);
+    }
+  }))) p++; else f++;
+
   if (test('a chain of links is followed to the last target, each relative link read from its own directory, and every link is kept', fresh(s => {
     const root = path.join(s.claude, '..');
     for (const d of ['a', 'a/real', 'b']) fs.mkdirSync(path.join(root, d));
