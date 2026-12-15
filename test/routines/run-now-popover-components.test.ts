@@ -1,0 +1,155 @@
+/**
+ * `RunNowPopover` mounted in a browser: what each button sends to `runNow`, and in which order against `onClose`. Run all sends no `only` at all, a pick
+ * sends names and never an empty list (the server reads `only: []` as a caller bug), and only a red pill (failed or timeout) counts as failed.
+ */
+import assert from 'node:assert';
+
+import { createElement as h } from 'react';
+
+import { $, click, installDom, render, test, type Dom, type Mounted } from '../client-dom.js';
+import type { RoutineCtl } from '../../client/src/components/routines/ctl.js';
+import type { RoutineJob, RoutineJobRow, RoutineRun, RoutineStep } from '../../shared/types.js';
+
+const at = (month: number, day: number, hour = 0, minute = 0): string => new Date(2026, month - 1, day, hour, minute).toISOString();
+
+function step(over: Partial<RoutineStep> = {}): RoutineStep {
+  return {
+    index: 0, repo: null, cwd: null, startedAt: at(4, 19, 6), endedAt: null, outcome: 'ok', ms: 1000, exit: 0, why: null, tail: null,
+    costUsd: null, tokensIn: null, tokensOut: null, turns: null, model: null, sessionId: null, ...over
+  };
+}
+
+function mkRun(over: Partial<RoutineRun> = {}): RoutineRun {
+  return {
+    id: 'r1', job: 'j', machine: 'mac', trigger: 'schedule', startedAt: at(4, 19, 6), endedAt: at(4, 19, 6, 1), ms: 38_000, late: false, state: 'ok',
+    ok: 1, failed: 0, skipped: 0, total: 1, stopped: false, error: null, why: null, steps: [], ...over
+  };
+}
+
+function mkJob(over: Partial<RoutineJob> = {}): RoutineJob {
+  return {
+    name: 'j', cron: '0 7 * * 1-5', run: 'shell', foreach: 'pinned', cwd: null, enabled: true, model: null, effort: null, permissionMode: null,
+    allowedTools: null, maxTurns: null, timeoutMs: 600_000, when: null, body: 'x', script: 'x', ...over
+  };
+}
+
+const PINS = ['one', 'two', 'three', 'four', 'five'];
+
+/** One pin per outcome the failed filter has to sort: ok, failed, timeout, skipped, and `five` with no step at all. */
+const ROW: RoutineJobRow = {
+  name: 'j', text: '', job: mkJob(), errors: [], mtimeMs: 0, installed: true, nextAt: null, running: null,
+  last: mkRun({
+    state: 'failed', ok: 1, failed: 2, skipped: 1, total: 4,
+    steps: [
+      step({ index: 0, repo: 'one', outcome: 'ok' }),
+      step({ index: 1, repo: 'two', outcome: 'failed', exit: 2 }),
+      step({ index: 2, repo: 'three', outcome: 'timeout', exit: null }),
+      step({ index: 3, repo: 'four', outcome: 'skipped', exit: null })
+    ]
+  })
+};
+
+type Call = ['close'] | ['runNow', string, string[] | undefined];
+
+function mkCtl(calls: Call[], over: Partial<RoutineCtl> = {}): RoutineCtl {
+  const none = () => { throw new Error('not expected in this suite'); };
+  return {
+    now: new Date(2026, 3, 19, 12), machine: 'mac', dir: '/r', owner: true, locked: false, busy: new Set(), days: 7, phone: false, pins: [],
+    permission: { mode: 'auto', ceiling: 'auto' },
+    runNow: (name, only) => { calls.push(['runNow', name, only]); },
+    stop: none, toggle: none, openSession: none, edit: none, reveal: none, copyLabel: none, allRuns: none,
+    ...over
+  };
+}
+
+const buttons = (root: ParentNode): HTMLButtonElement[] => [...root.querySelectorAll<HTMLButtonElement>('button')];
+
+function byText(root: ParentNode, text: string): HTMLButtonElement {
+  const hit = buttons(root).find(b => b.textContent === text);
+  if (!hit) throw new Error(`no button reads "${text}" (have: ${buttons(root).map(b => b.textContent).join(' | ')})`);
+  return hit;
+}
+
+function pinRow(root: ParentNode, pin: string): HTMLElement {
+  const hit = [...root.querySelectorAll<HTMLElement>('.rtn-prow')].find(r => r.querySelector('.rtn-pname')?.textContent === pin);
+  if (!hit) throw new Error(`no row for pin ${pin}`);
+  return hit;
+}
+
+export async function run(): Promise<number> {
+  console.log('\n=== run-now popover component ===\n');
+  const dom: Dom = installDom();
+  const { default: RunNowPopover } = await import('../../client/src/components/routines/RunNowPopover.js');
+  let p = 0, f = 0;
+  const tally = (ok: boolean) => { if (ok) p++; else f++; };
+
+  /** Mounts with `onClose` and `runNow` writing to one list, so a case asserts the close-then-run order along with the arguments. */
+  const mount = async (over: Partial<RoutineCtl> = {}): Promise<{ m: Mounted; calls: Call[] }> => {
+    const calls: Call[] = [];
+    const m = await render(h(RunNowPopover, { row: ROW, pins: PINS, ctl: mkCtl(calls, over), onClose: () => { calls.push(['close']); } }));
+    return { m, calls };
+  };
+
+  try {
+    tally(await test('desktop: Run all closes, then runs j with no only — undefined, not []', async () => {
+      const { m, calls } = await mount();
+      await click(byText($(m.container, '.rtn-pop'), 'Run all'));
+      assert.deepStrictEqual(calls, [['close'], ['runNow', 'j', undefined]]);
+      assert.strictEqual((calls[1] as unknown[])[2], undefined);
+      await m.unmount();
+    }));
+
+    tally(await test('desktop: Run the 2 failed sends two and three — a timeout is failed, skipped and never-run are not', async () => {
+      const { m, calls } = await mount();
+      await click(byText(m.container, 'Run the 2 failed'));
+      assert.deepStrictEqual(calls, [['close'], ['runNow', 'j', ['two', 'three']]]);
+      await m.unmount();
+    }));
+
+    tally(await test('desktop: the Run button on five\'s row sends five alone', async () => {
+      const { m, calls } = await mount();
+      await click(byText(pinRow(m.container, 'five'), 'Run'));
+      assert.deepStrictEqual(calls, [['close'], ['runNow', 'j', ['five']]]);
+      await m.unmount();
+    }));
+
+    tally(await test('phone, nothing ticked: Run selected is disabled and a click on it calls nothing', async () => {
+      const { m, calls } = await mount({ phone: true });
+      const btn = byText($(m.container, '.rtn-sheet'), 'Run selected');
+      assert.strictEqual(btn.disabled, true);
+      await click(btn);
+      assert.deepStrictEqual(calls, []);
+      await m.unmount();
+    }));
+
+    tally(await test('phone: tick five and one reads Run 2 selected; untick five and the click sends one alone', async () => {
+      const { m, calls } = await mount({ phone: true });
+      const box = (pin: string) => $<HTMLInputElement>(pinRow(m.container, pin), 'input[type=checkbox]');
+      await click(box('five'));
+      await click(box('one'));
+      assert.strictEqual($(m.container, '.rtn-primary').textContent, 'Run 2 selected');
+      await click(box('five'));
+      await click(byText(m.container, 'Run 1 selected'));
+      assert.deepStrictEqual(calls, [['close'], ['runNow', 'j', ['one']]]);
+      await m.unmount();
+    }));
+
+    tally(await test('desktop: locked, or busy holding run:j, disables every button; busy holding run:k leaves Run all enabled', async () => {
+      for (const [label, over] of [['locked', { locked: true }], ['busy run:j', { busy: new Set(['run:j']) }]] as const) {
+        const { m } = await mount(over);
+        const all = buttons(m.container);
+        assert.strictEqual(all.length, 7, `${label}: 5 Run, Run the 2 failed, Run all`);
+        assert.deepStrictEqual(all.filter(b => !b.disabled).map(b => b.textContent), [], label);
+        await m.unmount();
+      }
+      const { m } = await mount({ busy: new Set(['run:k']) });
+      assert.strictEqual(byText(m.container, 'Run all').disabled, false);
+      await m.unmount();
+    }));
+  } finally {
+    await dom.restore();
+  }
+
+  console.log(`\n  ${p} passed, ${f} failed`);
+  return f;
+}
