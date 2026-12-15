@@ -42,7 +42,7 @@ command -v jq > /dev/null 2>&1 || exit 0
 # "finished" because a person is waiting on that work. Without it every renewal, about every 8h, pushed "finished — reply window open" (#178).
 [ -n "$CLAUDE_DASHBOARD_REFRESH" ] && exit 0
 
-# A routine step is never held for answerSecs and never pushes "finished"; the routine's own failure push is the only one (plugin/lib/run-routine.mjs).
+# A routine step is never held for the answer window and never pushes "finished"; the routine's own failure push is the only one (plugin/lib/run-routine.mjs).
 # `CLAUDE_DASHBOARD_SCHEDULE` is the same marker as stamped by a wrapper installed before Schedules became Routines.
 [ -n "$CLAUDE_DASHBOARD_ROUTINE$CLAUDE_DASHBOARD_SCHEDULE" ] && exit 0
 
@@ -131,7 +131,7 @@ HEALTH=$(curl -sf -m 1 "$DASH/api/health" 2>/dev/null) || exit 0
 #
 # Two reasons to skip, and either alone would be enough. Nobody is going to
 # reply: the run spawned this process to work one item unattended and is
-# blocking on its exit, so the hold is a pure tax — up to `answerSecs` (600s by
+# blocking on its exit, so the hold is a pure tax — up to the answer window (600s by
 # default) per item, on top of a `watch` budget of 540s that then needs a whole
 # extra round-trip to catch an exit that had already happened. And the session
 # must not act on a reply even if one came: backlog-manager bug-18 makes
@@ -178,8 +178,7 @@ if [ "$HEADLESS" != "true" ] && [ "$IDLE_MIN_S" != "0" ] && at_desk "$IDLE_MIN_S
   notify_fallback
 fi
 
-TIMEOUT_S="${CLAUDE_DASHBOARD_ANSWER_TIMEOUT:-$(printf '%s' "$HEALTH" | jq -r '.answerSecs // 600')}"
-case "$TIMEOUT_S" in ''|*[!0-9]*) TIMEOUT_S=600 ;; esac
+TIMEOUT_S=$(hook_answer_secs "$HEALTH")
 
 BODY=$(jq -cn \
   --arg sid "$SESSION_ID" \

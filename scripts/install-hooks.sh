@@ -188,6 +188,22 @@ write_token() {
   fi
 }
 
+# A settings.json that is a symlink (a dotfiles setup) is written through: the final rename has to land on the file the link points at, because a rename
+# over the link would replace it with a regular file and quietly cut the dotfiles copy off (#805). SETTINGS_TARGET is that file — $SETTINGS itself when it is
+# no link. Plain `readlink` in a loop, since `-f` is not on every macOS. A link that resolves to no file is refused here, before any hook link is made.
+SETTINGS_TARGET="$SETTINGS"
+resolve_settings() {
+  hops=0
+  while [ -L "$SETTINGS_TARGET" ]; do
+    hops=$((hops + 1))
+    [ "$hops" -le 40 ] || refuse "it is a symlink that loops, so there is no file to write."
+    next="$(readlink "$SETTINGS_TARGET")"
+    case "$next" in /*) ;; *) next="$(dirname "$SETTINGS_TARGET")/$next" ;; esac
+    SETTINGS_TARGET="$next"
+  done
+  [ "$hops" -eq 0 ] || [ -e "$SETTINGS_TARGET" ] || refuse "it is a symlink to a missing file (-> $SETTINGS_TARGET)."
+}
+
 check_settings() {
   [ -s "$SETTINGS" ] || return 0
   jq -s -e "$ONE_OBJECT" "$SETTINGS" > /dev/null 2>&1 \
@@ -268,19 +284,20 @@ write_settings() {
   new="$1"
   printf '%s' "$new" | jq -s -e "$ONE_OBJECT" > /dev/null 2>&1 || refuse "the merged result is not one JSON object, so it was not written."
   if [ "$DRY" = "true" ]; then return 0; fi
-  tmp="$SETTINGS.tmp.$$"
+  # Beside the target, not the link, so the rename stays on one filesystem.
+  tmp="$SETTINGS_TARGET.tmp.$$"
   # settings.json often carries tokens in its `env` block, so the rename must not loosen a 0600 file to the umask's 0644 (#599). The temp file starts as a
   # `cp -p` of the original, so the truncating write below keeps the original's mode; with no original it is born under umask 077, 0600. A read-only
   # original (0444, locked against edits) gets u+w for the write and loses it again before the rename, so the lock survives too.
   readonly_orig=false
-  if [ -e "$SETTINGS" ]; then
-    [ -w "$SETTINGS" ] || readonly_orig=true
-    { cp -p "$SETTINGS" "$tmp" && chmod u+w "$tmp"; } || { rm -f "$tmp"; refuse "could not copy $SETTINGS to $tmp, so it was not written."; }
+  if [ -e "$SETTINGS_TARGET" ]; then
+    [ -w "$SETTINGS_TARGET" ] || readonly_orig=true
+    { cp -p "$SETTINGS_TARGET" "$tmp" && chmod u+w "$tmp"; } || { rm -f "$tmp"; refuse "could not copy $SETTINGS_TARGET to $tmp, so it was not written."; }
   else
     (umask 077; : > "$tmp") || { rm -f "$tmp"; refuse "could not create $tmp, so $SETTINGS was not written."; }
   fi
   if [ -s "$SETTINGS" ]; then cp "$SETTINGS" "$SETTINGS.bak.$(date +%Y%m%d%H%M%S)"; fi
-  if ! { printf '%s\n' "$new" > "$tmp" && { [ "$readonly_orig" = false ] || chmod u-w "$tmp"; } && mv "$tmp" "$SETTINGS"; }; then
+  if ! { printf '%s\n' "$new" > "$tmp" && { [ "$readonly_orig" = false ] || chmod u-w "$tmp"; } && mv "$tmp" "$SETTINGS_TARGET"; }; then
     rm -f "$tmp"
     echo "FAILED   $SETTINGS — the merged file could not be written or renamed into place; settings.json is as it was." >&2
     exit 1
@@ -301,6 +318,7 @@ say ""
 
 # The settings merge is worked out before any link is made, so every refusal above lands on an untouched install: a refused --uninstall that had already
 # removed the links would leave entries pointing at nothing. Its lines are held in $plan and printed in their usual place, after hooks/.
+resolve_settings
 check_settings
 current="$(settings_json)"
 changed=false
@@ -338,6 +356,12 @@ done <<EOF
 $ENTRIES
 EOF
 
+# write_settings puts its temp file beside the link's target, so a target in a read-only directory (a dotfiles mount, a Nix store path) cannot be written.
+# Refused here, while hooks/ is still untouched, and only when there is something to write: a re-run that finds every entry in place is fine.
+if [ "$changed" = "true" ] && [ "$SETTINGS_TARGET" != "$SETTINGS" ] && [ ! -w "$(dirname "$SETTINGS_TARGET")" ]; then
+  refuse "it is a symlink to $SETTINGS_TARGET, whose directory cannot be written."
+fi
+
 say "hooks/"
 [ "$DRY" = "true" ] || mkdir -p "$HOOK_DIR"
 echo "$LINKS" | while IFS='|' read -r src dest; do
@@ -349,6 +373,7 @@ say ""
 say "settings.json"
 printf '%s' "$plan"
 if [ "$changed" = "true" ]; then
+  [ "$SETTINGS_TARGET" = "$SETTINGS" ] || step "write    $SETTINGS -> $SETTINGS_TARGET"
   write_settings "$current"
   [ "$DRY" = "true" ] || step "written (previous copy kept as settings.json.bak.<stamp>)"
 else

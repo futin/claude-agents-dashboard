@@ -122,6 +122,10 @@ Stop event*; that belongs behind a command someone chose to run, not behind `git
   `model`. The previous file is copied to `settings.json.bak.<stamp>` before any write, and
   the new one must be exactly one JSON object before it replaces anything. The rewrite keeps the file's mode, so a `settings.json` you locked to 0600
   stays 0600, and one the installer creates starts at 0600.
+- **A `settings.json` symlink.** When yours is a link into a dotfiles checkout, install and `--uninstall` write the file it points at and keep the link; the
+  run prints `write    <link> -> <target>`. The `settings.json.bak.<stamp>` copy still lands in `~/.claude`. A link that loops or points at a missing file is
+  refused like a file it cannot merge into (next item), and so is one into a directory you cannot write (a read-only mount, a Nix store path) when there is
+  an entry to add or remove.
 - **A `settings.json` it cannot merge into.** A file that is not exactly one JSON object — a trailing comma from a hand edit, a snippet pasted after the
   original, a whitespace-only file — or a `hooks` block jq cannot walk (`"Stop": "oops"`, a string where a hook object belongs) is refused with a
   `REFUSED` line and exit 1, in every mode (`--dry-run` and `--uninstall` included). The check runs before any link is made or removed, so a refused run

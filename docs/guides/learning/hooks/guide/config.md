@@ -124,19 +124,21 @@ dialog. That is the same outcome as every other failure in this subsystem.
 ## 3. Precedence: three sources, resolved in one shared function
 
 ```bash
-# scripts/hook-common.sh:52-59
+# scripts/hook-common.sh:53-61
 hook_idle_secs() { _hook_secs "$CLAUDE_DASHBOARD_IDLE_SECS" "$1" idleSecs 60; }
 hook_answer_secs() { _hook_secs "$CLAUDE_DASHBOARD_ANSWER_TIMEOUT" "$1" answerSecs 600; }
 _hook_secs() {
   local LC_ALL=C v="$1"
   [ -n "$v" ] || v="$(printf '%s' "$2" | jq -r --arg k "$3" '.[$k] // empty' 2>/dev/null)"
   case "$v" in ''|*[!0-9]*) v="$4" ;; esac
-  printf '%s\n' "$v"
+  v="${v#"${v%%[!0]*}"}"
+  printf '%s\n' "${v:-0}"
 }
 ```
 
 In order: **exported env var → the dashboard's Settings (carried on the health probe) → hardcoded default.** Each hook calls it as
-`IDLE_MIN_S=$(hook_idle_secs "$HEALTH")`, and the same function resolves `answerSecs`.
+`IDLE_MIN_S=$(hook_idle_secs "$HEALTH")`, and the same function resolves `answerSecs`. The last two lines drop leading zeros, because the
+hooks do `$(( ))` on the result and bash would read `0600` there as octal, a 384 s wait.
 
 **Why Settings rides on the health probe** rather than having its own endpoint:
 

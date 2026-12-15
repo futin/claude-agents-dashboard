@@ -10,6 +10,7 @@
  *   - a valid object jq cannot merge our rows into is refused per row (install and `--uninstall`), never written, links untouched;
  *   - a valid file installs, and with our nine entries taken back out it is the user's file again, key order included — install, re-install and
  *     `--uninstall` alike, foreign hooks sharing a matcher group with ours kept in that group;
+ *   - a symlinked `settings.json` (a dotfiles setup) is written through, the link kept, and a link that resolves to no file is refused up front;
  *   - `--dry-run` writes nothing, `--force` is what replaces a real file on a link path, and the default `~/.claude` keeps the literal `$HOME` commands.
  */
 
@@ -153,6 +154,39 @@ function assertRefused(s: Scratch, body: string, flags: string[] = []): Result {
   assert.deepStrictEqual(backups(s), [], 'a refused run writes no backup');
   assert.deepStrictEqual(links(s).sort(), before, 'the refusal comes before the symlinks: no link made or removed');
   return r;
+}
+
+/**
+ * A dotfiles setup: `settings.json` is a relative link to `../dotfiles/settings.json`, which holds `body` — or does not exist, when `body` is undefined.
+ * Returns the link's target path.
+ */
+function linkSettings(s: Scratch, body?: string): string {
+  const dotfiles = path.join(s.claude, '..', 'dotfiles');
+  fs.mkdirSync(dotfiles);
+  const target = path.join(dotfiles, 'settings.json');
+  if (body !== undefined) fs.writeFileSync(target, body);
+  fs.symlinkSync(LINK_TEXT, s.settings);
+  return target;
+}
+const LINK_TEXT = '../dotfiles/settings.json';
+
+/** `settings.json` is still the link `linkSettings` made, and nothing was left beside its target. */
+function assertLinkKept(s: Scratch, target: string): void {
+  assert.ok(fs.lstatSync(s.settings).isSymbolicLink(), 'settings.json must still be a symlink');
+  assert.strictEqual(fs.readlinkSync(s.settings), LINK_TEXT);
+  assert.deepStrictEqual(fs.readdirSync(path.dirname(target)), ['settings.json'], 'no temp file or backup beside the target');
+}
+
+/** A link that resolves to no file: refused in every mode before the hooks/ dir is made, the link as it was. */
+function assertLinkRefused(s: Scratch, linkText: string, named: string): void {
+  for (const flags of [[], ['--uninstall'], ['--dry-run']]) {
+    const r = install(s, ...flags);
+    assert.notStrictEqual(r.status, 0, `expected a non-zero exit for [${flags.join(' ')}], got 0:\n${r.out}`);
+    assert.match(r.out, /REFUSED/);
+    assert.ok(r.out.includes(s.settings) && r.out.includes(named), `the refusal names the link and ${named}:\n${r.out}`);
+    assert.strictEqual(fs.readlinkSync(s.settings), linkText);
+    assert.deepStrictEqual(fs.readdirSync(s.claude), ['settings.json'], 'no hooks/ dir, no backup, no temp file');
+  }
 }
 
 function test(name: string, fn: () => void): boolean {
@@ -378,6 +412,112 @@ export function run(): number {
     const r = install(s);
     assert.strictEqual(r.status, 0, r.out);
     assert.strictEqual((fs.statSync(s.settings).mode & 0o777).toString(8), '600');
+  }))) p++; else f++;
+
+  // The rename used to land on the link itself, so the dotfiles copy silently stopped receiving edits (#805).
+  if (test('install through a symlinked settings.json merges into the target and keeps the link', fresh(s => {
+    const target = linkSettings(s, JSON.stringify(FOREIGN, null, 2) + '\n');
+    const r = install(s);
+    assert.strictEqual(r.status, 0, r.out);
+    assertLinkKept(s, target);
+    const merged = JSON.parse(fs.readFileSync(target, 'utf8')) as Settings;
+    assert.deepStrictEqual(ourRows(s, merged), expectedRows(s));
+    assert.strictEqual(JSON.stringify(withoutOurs(s, merged)), JSON.stringify(FOREIGN));
+    assert.strictEqual(backups(s).length, 1, 'the backup stays beside the link, in ~/.claude');
+    assert.ok(r.out.includes(`write    ${s.settings} -> `), `the run says where the write landed:\n${r.out}`);
+  }))) p++; else f++;
+
+  if (test('--uninstall through a symlinked settings.json takes our entries out of the target and keeps the link', fresh(s => {
+    const target = linkSettings(s, JSON.stringify(FOREIGN, null, 2) + '\n');
+    assert.strictEqual(install(s).status, 0);
+    const r = install(s, '--uninstall');
+    assert.strictEqual(r.status, 0, r.out);
+    assertLinkKept(s, target);
+    assert.strictEqual(JSON.stringify(JSON.parse(fs.readFileSync(target, 'utf8'))), JSON.stringify(FOREIGN));
+  }))) p++; else f++;
+
+  if (test('a symlinked settings.json keeps its target’s mode: 0600 stays 0600, 0444 stays 0444', fresh(s => {
+    const target = linkSettings(s, JSON.stringify(FOREIGN, null, 2) + '\n');
+    for (const [mode, flags, rows] of [[0o600, [], ENTRY_ROWS.length], [0o444, ['--uninstall'], 0]] as [number, string[], number][]) {
+      fs.chmodSync(target, mode);
+      const r = install(s, ...flags);
+      assert.strictEqual(r.status, 0, r.out);
+      assertLinkKept(s, target);
+      assert.strictEqual(ourRows(s, JSON.parse(fs.readFileSync(target, 'utf8')) as Settings).length, rows, 'the run did write the target');
+      assert.strictEqual((fs.statSync(target).mode & 0o777).toString(8), mode.toString(8));
+    }
+  }))) p++; else f++;
+
+  if (test('a dangling settings.json link is refused in every mode: link unchanged, target not created, no hook links', fresh(s => {
+    const target = linkSettings(s);
+    assertLinkRefused(s, LINK_TEXT, LINK_TEXT);
+    assert.ok(!fs.existsSync(target));
+  }))) p++; else f++;
+
+  if (test('a settings.json link that loops is refused, not followed forever', fresh(s => {
+    fs.symlinkSync('settings.json', s.settings);
+    assertLinkRefused(s, 'settings.json', 'loop');
+  }))) p++; else f++;
+
+  // The temp file goes beside the target, so a read-only dotfiles mount or store path cannot be written: the run must say so before it touches hooks/.
+  if (test('a settings.json link into a directory that cannot be written is refused before the hook links change, and is fine when nothing has to', fresh(s => {
+    if (process.getuid?.() === 0) return; // root writes into a 0555 directory, so there is nothing to refuse
+    const target = linkSettings(s, JSON.stringify(FOREIGN, null, 2) + '\n');
+    const dir = path.dirname(target);
+    const refused = (...flags: string[]) => {
+      const body = fs.readFileSync(target, 'utf8'), linksBefore = links(s).sort(), backupsBefore = backups(s);
+      const r = install(s, ...flags);
+      assert.notStrictEqual(r.status, 0, `expected a non-zero exit for [${flags.join(' ')}], got 0:\n${r.out}`);
+      assert.match(r.out, /REFUSED/);
+      assert.ok(r.out.includes(LINK_TEXT), `the refusal names the target:\n${r.out}`);
+      assert.deepStrictEqual(links(s).sort(), linksBefore, 'no hook link made or removed');
+      assert.strictEqual(fs.readFileSync(target, 'utf8'), body);
+      assert.deepStrictEqual(backups(s), backupsBefore);
+      assertLinkKept(s, target);
+    };
+    try {
+      fs.chmodSync(dir, 0o555);
+      refused();
+      refused('--dry-run');
+      fs.chmodSync(dir, 0o755);
+      assert.strictEqual(install(s).status, 0);
+      fs.chmodSync(dir, 0o555);
+      refused('--uninstall');
+      assert.strictEqual(links(s).length, LINK_NAMES.length);
+      const again = install(s);
+      assert.strictEqual(again.status, 0, again.out);
+      assert.match(again.out, /no changes needed/, 'entries already there: no write, so no refusal');
+    } finally {
+      fs.chmodSync(dir, 0o755);
+    }
+  }))) p++; else f++;
+
+  if (test('a chain of links is followed to the last target, each relative link read from its own directory, and every link is kept', fresh(s => {
+    const root = path.join(s.claude, '..');
+    for (const d of ['a', 'a/real', 'b']) fs.mkdirSync(path.join(root, d));
+    const real = path.join(root, 'a', 'real', 'settings.json');
+    fs.writeFileSync(real, JSON.stringify(FOREIGN));
+    fs.symlinkSync('real/settings.json', path.join(root, 'a', 'settings.json'));
+    fs.symlinkSync(path.join(root, 'a', 'settings.json'), path.join(root, 'b', 'settings.json'));
+    fs.symlinkSync('../b/settings.json', s.settings);
+    const r = install(s);
+    assert.strictEqual(r.status, 0, r.out);
+    for (const l of [s.settings, path.join(root, 'b', 'settings.json'), path.join(root, 'a', 'settings.json')]) {
+      assert.ok(fs.lstatSync(l).isSymbolicLink(), `${l} must still be a symlink`);
+    }
+    assert.ok(fs.lstatSync(real).isFile());
+    assert.strictEqual(ourRows(s, JSON.parse(fs.readFileSync(real, 'utf8')) as Settings).length, ENTRY_ROWS.length);
+  }))) p++; else f++;
+
+  if (test('--dry-run through a symlinked settings.json changes nothing and names the target it would write', fresh(s => {
+    const body = JSON.stringify(FOREIGN, null, 2) + '\n';
+    const target = linkSettings(s, body);
+    const r = install(s, '--dry-run');
+    assert.strictEqual(r.status, 0, r.out);
+    assertLinkKept(s, target);
+    assert.strictEqual(fs.readFileSync(target, 'utf8'), body);
+    assert.deepStrictEqual(fs.readdirSync(s.claude), ['settings.json'], 'no hooks/ dir, no backup, no temp file');
+    assert.ok(r.out.includes(`write    ${s.settings} -> `), r.out);
   }))) p++; else f++;
 
   if (test('under the default ~/.claude the commands carry a literal $HOME, and a re-run recognises them', fresh(s => {
