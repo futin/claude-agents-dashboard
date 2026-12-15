@@ -161,7 +161,7 @@ The Board card in the Sessions aside shows a small pill — `local`, `LAN`, `tai
 *your browser* reached the dashboard. `public` is tinted orange, since it's the one worth
 noticing.
 
-- **The same verdict the write gate uses.** `server/lib/origin.ts` (pure, zero-dep, unit-tested in
+- **The same verdict the write gate uses.** `server/lib/origin.ts` (zero-dep, unit-tested in
   `test/sessions/origin.test.ts`) resolves the peer with `resolvePeer` (above); the value rides on
   `GET /api/health` as `HealthResponse.origin` and renders via
   `components/OriginBadge.tsx`. Badge and gate share one function, so they can never disagree.
@@ -322,8 +322,9 @@ what is registered.
   loopback, so without it every `pnpm dev` client — including a phone on the LAN —
   classifies as `local`.
 - **⚠️ The dev proxy must stamp `X-Dashboard-Local-Address`** (its `configure` hook, beside `xfwd`) with `req.socket.localAddress`. The API sees only Vite's
-  loopback socket, so without the stamp a CGNAT neighbour who reaches Vite reads `tailnet` and writes. It is set with `setHeader`, which overwrites a value the
-  client sent, and it can only take `tailnet` away, never grant it.
+  loopback socket, so without the stamp a CGNAT neighbour who reaches Vite reads `tailnet` and writes. It is set on http-proxy's `start` event, which fires for
+  every request and before the headers are copied, so it replaces a value the client sent. Never move it to `proxyReq`: http-proxy skips that event for a
+  request with an `Expect` header, which let a client drop or forge the stamp (`test/infra/vite-proxy.test.ts`). It can only take `tailnet` away, never grant it.
 
 ## Gotchas
 

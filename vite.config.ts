@@ -93,13 +93,14 @@ export default defineConfig({
       // be classified `local` by server/lib/origin.ts.
       // The stamp says which of this machine's addresses the client reached Vite on, so
       // origin.ts can tell a tailnet peer from a stranger on another 100.64/10 network.
-      // setHeader overwrites, so a client cannot supply its own.
+      // It replaces any value the client sent. Set on `start`, before the headers are
+      // copied: http-proxy skips `proxyReq` for a request with an `Expect` header.
       '/api': {
         target: `http://localhost:${port}`,
         xfwd: true,
         configure: proxy => {
-          proxy.on('proxyReq', (proxyReq, req) => {
-            proxyReq.setHeader('x-dashboard-local-address', req.socket.localAddress ?? '');
+          proxy.on('start', req => {
+            req.headers['x-dashboard-local-address'] = req.socket.localAddress ?? '';
           });
         }
       }

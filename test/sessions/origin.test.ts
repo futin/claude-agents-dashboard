@@ -354,11 +354,12 @@ export function run(): number {
     assert.strictEqual(resolvePeer('100.70.1.2', forged, { localAddress: '100.70.0.9', ifaces: ON_HOTSPOT }), 'unknown');
   })) p++; else f++;
 
+  // What the stamp does on the wire is `test/infra/vite-proxy.test.ts`; this only names the two settings the verdicts above rest on.
   if (test('the dev proxy stamps the address it accepted the client on (#804)', () => {
     const source = fs.readFileSync(new URL('../../vite.config.ts', import.meta.url), 'utf8');
     const proxy = source.slice(source.indexOf("'/api': {"), source.indexOf('build: {'));
     assert.match(proxy, /xfwd: true/);
-    assert.match(proxy, /configure[\s\S]*proxyReq[\s\S]*setHeader\('x-dashboard-local-address', req\.socket\.localAddress \?\? ''\)/);
+    assert.match(proxy, /configure[\s\S]*req\.headers\['x-dashboard-local-address'\] = req\.socket\.localAddress \?\? ''/);
   })) p++; else f++;
 
   console.log(`\n  ${p} passed, ${f} failed`);
