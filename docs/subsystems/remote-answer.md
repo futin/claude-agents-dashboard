@@ -320,5 +320,5 @@ then turn tailnet trust off and use the token; behind a *public* tunnel it is th
     - client/src/components/sessions/atoms.tsx
     - client/src/lib/holds.ts
   kind: subsystem
-  verified: e003ef84946e1e1c3e7332db5db094b7a05b4b12
+  verified: 3b95f4277dd6662b83468f953517b96f9e78802a
 -->

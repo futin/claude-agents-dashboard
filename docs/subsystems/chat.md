@@ -98,12 +98,13 @@ How a pinned panel floats over the transcript, and each panel's own shape, are i
 
 `parseChatRecord` (pure + unit-tested) keeps user text and assistant text, plus one
 compact line per `tool_use` (`{ name, detail }`, detail from the **reused** `describeTool`
-in `transcript.ts`). Exception: for `ExitPlanMode` and `AskUserQuestion` the input *is*
+in `transcript.ts`). Exception: for `ExitPlanMode`, `AskUserQuestion` and the Desktop app's `wrap_up` the input *is*
 conversational content, so the full body (the plan markdown / questions+options composed
-as markdown) rides along as `ChatToolCall.body` — capped at `TOOL_BODY_CAP` (20 KB by
+as markdown / the wrap_up's next-step box, `wrapUpBody`) rides along as `ChatToolCall.body` — capped at `TOOL_BODY_CAP` (20 KB by
 default, `bodyTruncated` flag) — and renders as a collapsible `<details open>` block
 (`.cmsg-plan`) instead of the one-liner; the `text` filter keeps body-bearing messages. While a question or plan is held, the newest matching body
-renders closed, because the pinned panel already shows it (`lib/heldBody.ts`, [remote-answer](remote-answer.md)).
+renders closed, because the pinned panel already shows it (`lib/heldBody.ts`, [remote-answer](remote-answer.md)). A `wrap_up` body folds the same way while
+`MessagePanel` or `ResumePanel` draws its next-step box above the composer (`heldWrap` in `ChatDrawer.tsx`).
 
 Dropped: records with no user/assistant `message.role` (`last-prompt`, `custom-title`,
 `queue-operation`, `attachment`, `system`), `api-request-blob` records (`isConversationRecord` in `transcript.ts`: they replay each API request's
@@ -338,5 +339,5 @@ this figure does not, because transcripts are append-only, a replayed turn dedup
     - client/src/lib/composer.ts
     - client/src/lib/markdown.ts
   kind: subsystem
-  verified: e003ef84946e1e1c3e7332db5db094b7a05b4b12
+  verified: 3b95f4277dd6662b83468f953517b96f9e78802a
 -->

@@ -199,6 +199,7 @@ you discover it as silence.
 <!-- docs-sync:
   sources:
     - scripts/install-hooks.sh
+    - scripts/hook-common.sh
     - scripts/stop-notify-hook.sh
     - scripts/ask-remote-hook.sh
     - scripts/plan-remote-hook.sh
@@ -207,5 +208,5 @@ you discover it as silence.
     - scripts/kill-guard-hook.sh
     - package.json
   kind: workflow
-  verified: e003ef84946e1e1c3e7332db5db094b7a05b4b12
+  verified: 3b95f4277dd6662b83468f953517b96f9e78802a
 -->

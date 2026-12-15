@@ -302,5 +302,5 @@ Measured at the same scroll position in all three configurations: default `24 / 
     - client/src/hooks/useSessions.ts
     - client/src/lib/filterSort.ts
   kind: subsystem
-  verified: e003ef84946e1e1c3e7332db5db094b7a05b4b12
+  verified: 3b95f4277dd6662b83468f953517b96f9e78802a
 -->
