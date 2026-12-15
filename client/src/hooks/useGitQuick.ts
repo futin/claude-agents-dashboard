@@ -3,7 +3,7 @@ import { useCallback, useRef, useState } from 'react';
 import type { GitQuickOp, GitQuickRequest, GitQuickResponse, RepoGitStats, WriteAccess } from '../../../shared/types';
 import { quickFailureKind, quickFailureLine, quickResultLine } from '../lib/gitQuick';
 import type { OkRepo } from '../lib/gitSync';
-import { postWrite } from '../lib/postWrite';
+import { LONG_WRITE_TIMEOUT_MS, postWrite } from '../lib/postWrite';
 import { useAnswerToken } from './useAnswerToken';
 
 export interface QuickNote {
@@ -46,13 +46,13 @@ export function useGitQuick(tokenRequired: boolean | undefined, writeAccess: Wri
     const body: GitQuickRequest = { dirName: repo.dirName, op };
     const say = (line: { text: string; tone: 'ok' | 'warn' }) => setNote({ ...line, atMs: Date.now() });
     // A network failure is status 0, which quickFailureKind reads as 'failed'.
-    postWrite('/api/git-quick', { token, body })
+    postWrite('/api/git-quick', { token, body, timeoutMs: LONG_WRITE_TIMEOUT_MS })
       .then(({ status, body: json }) => {
         // 409 carries a whole response too (busy, fetch running); any other non-200 never does.
         if ((status === 200 || status === 409) && json !== null && typeof json === 'object' && Array.isArray((json as GitQuickResponse).parts)) {
           say(quickResultLine(json as GitQuickResponse));
         } else {
-          say(quickFailureLine(repo.name, quickFailureKind(status, json)));
+          say(quickFailureLine(repo.name, quickFailureKind(status, json), json));
         }
       })
       .finally(() => {

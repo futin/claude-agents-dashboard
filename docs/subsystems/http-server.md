@@ -70,12 +70,17 @@ what the route will answer.
 
 ⚠️ Before any route — the hub included — the listener runs the two checks in `lib/request-guard.ts`: a `Host` that public DNS could have handed out
 (DNS rebinding) and a cross-site state-changing request (CSRF) are both a 403. Loopback, IP literals and single-label names always pass; a public
-tunnel's name needs `ALLOWED_HOSTS` ([configuration](../workflows/configuration.md)), which Vite's `allowedHosts` reads too.
+tunnel's name needs `ALLOWED_HOSTS` ([configuration](../workflows/configuration.md)), which Vite's `allowedHosts` reads too. Both 403 bodies are the
+`RequestGuardError` union in `shared/types.ts`; the client reads them through `guardRefusalText` and shows that text, never a token prompt, since no token
+fixes either.
 
 ⚠️ Every `/api` route in `index.ts` matches on the whole pathname: the `:id` detail route is `$`-anchored, so it cannot answer
 `/api/sessions/:id/chat|spend|row|question|answer|plan|pr|plan-answer|stop|message|message-answer` or any other sub-path, and an `/api` path no route
 claims is a 404 JSON `{ error: 'not found' }`, never the static handler's SPA shell — a 200 `index.html` used to read as success to a write sent to a
 route the server lacks (a tab and a server on different checkouts). `postWrite` also reads a 2xx `text/html` reply, an older server's shell, as `status: 0`, not ok — the shape of a request that never got an answer.
+It also bounds every write, request and body read alike: `WRITE_TIMEOUT_MS` (60 s) by default, `LONG_WRITE_TIMEOUT_MS` (5 min) for transcribe, git fetch
+and the Sync menu, whose routes chain subprocess timeouts. A timeout is that same `status: 0`, so a server that accepts the socket and goes quiet can no
+longer hold a caller's busy flag until reload.
 
 ⚠️ Every `:id` route decodes its segment through `decodePath` in `index.ts`, never
 `decodeURIComponent` directly. A malformed escape (a lone `%ZZ`) throws a `URIError`

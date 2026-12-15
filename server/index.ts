@@ -61,6 +61,7 @@ import { warmDefaultSessionTasks } from './lib/scan-snapshot.js';
 import { probeSpawn } from './lib/spawn.js';
 import { probeTranscribe } from './lib/transcribe.js';
 import { crossSiteWrite, hostAllowed } from './lib/request-guard.js';
+import type { RequestGuardError } from '../shared/types.js';
 import { armUsageAlerts } from './lib/usage-alerts.js';
 import { startUsageRecording } from './lib/usage-history.js';
 import { refreshUsageNow, setUsageAutoRefresh } from './lib/usage.js';
@@ -210,7 +211,7 @@ function badRequest(res: http.ServerResponse): void {
 }
 
 /** A request refused by `lib/request-guard.ts`. */
-function refuse(res: http.ServerResponse, error: string): void {
+function refuse(res: http.ServerResponse, error: RequestGuardError): void {
   res.writeHead(403, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
   res.end(JSON.stringify({ error }));
 }

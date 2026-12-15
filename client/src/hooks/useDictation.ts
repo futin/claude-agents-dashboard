@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { micErrorMessage, pickMimeType, transcribeErrorText } from '../lib/dictation';
 import { useAnswerToken } from './useAnswerToken';
-import { postWrite } from '../lib/postWrite';
+import { LONG_WRITE_TIMEOUT_MS, postWrite } from '../lib/postWrite';
 import type { TranscribeResponse } from '../../../shared/types';
 
 /** Hard ceiling on one take, so a forgotten recording cannot run to tab death. */
@@ -77,7 +77,7 @@ export function useDictation(onText: (text: string) => void): DictationState {
     setPhase('transcribing');
     try {
       // A network failure is status 0, which transcribeErrorText reads as 'transcription failed'.
-      const r = await postWrite('/api/transcribe', { token, raw: { body: blob, contentType: blob.type || 'audio/mp4' } });
+      const r = await postWrite('/api/transcribe', { token, raw: { body: blob, contentType: blob.type || 'audio/mp4' }, timeoutMs: LONG_WRITE_TIMEOUT_MS });
       if (!r.ok) {
         setError(transcribeErrorText(r.status, r.body));
         return;
