@@ -5,7 +5,10 @@
  *
  * The checkers are tested too: a checker that always exits 0 would turn every case above green. Each guide's `citations.mjs` runs on a copy of its guide
  * with a moved label, a gone citation and a rewritten excerpt, and `--fix` on the moved one; `verify-deck.mjs` runs on a copy of a deck with a wrong
- * excerpt line, a gone citation and a moved range. Every mutation must exit non-zero, and every unmutated copy must exit 0 (#772).
+ * excerpt line, a gone citation and a moved range. Every mutation must exit non-zero, and every unmutated copy must exit 0 (#772). Each guide's `check.mjs`
+ * runs on a copy of its guide whose README gained a line the page was not rebuilt with, or whose page gained a dead anchor, leaked bold or an `<img>`, and
+ * must exit 1 naming that exact problem: dictation's notes print `leaked markdown: none` and `fidelity: 0 words missing` on a clean page, so a loose match
+ * would prove nothing.
  *
  * The working tree is checked, not each doc's stamped commit: the labels track HEAD (#612, #647 re-pointed them while the stamps stayed), so a stamp-checked
  * gate would be red for good. The fix for a red case never moves a stamp — only a full `/study` or `/tutor` refresh may re-certify a doc at HEAD.
@@ -155,6 +158,42 @@ function proveCitations(root: string, guide: string): void {
   }
 }
 
+/**
+ * Each mutation of one guide's check.mjs, run on a fresh mirror; throws on the first that exits wrong. The two checkers word a failure differently, so
+ * each pattern names both wordings — and names the failure itself, since the clean-page notes also say "leaked markdown" and "fidelity".
+ */
+function proveCheck(root: string, guide: string): void {
+  const beforeBody = (snippet: string) => (copy: string): void => {
+    const page = path.join(copy, 'index.html');
+    const html = fs.readFileSync(page, 'utf8');
+    const at = html.lastIndexOf('</body>');
+    if (at < 0) throw new Error(`no </body> in ${page}`);
+    fs.writeFileSync(page, html.slice(0, at) + snippet + '\n' + html.slice(at));
+  };
+  const cases: { name: string; mutate: (copy: string) => void; says?: RegExp }[] = [
+    { name: 'unmutated', mutate: () => {} },
+    {
+      // The drift #812 names: the markdown moved on and index.html was not rebuilt.
+      name: 'README line missing from the page', says: /fidelity: \d+\/\d+ markdown line|missing from page \(README\.md\)/,
+      mutate: (copy) => fs.appendFileSync(path.join(copy, 'README.md'), '\nZebrafish quokka xylophone marzipan wombat.\n'),
+    },
+    { name: 'dead anchor', says: /dead in-page anchor|anchors with no target/, mutate: beforeBody('<a href="#no-such-anchor">x</a>') },
+    { name: 'leaked bold', says: /leaked markdown \(bold/, mutate: beforeBody('<p>**leaked**</p>') },
+    { name: 'external image', says: /external asset: <img> element|offline guarantee broken: image file/, mutate: beforeBody('<img src="x.png">') },
+  ];
+  for (const c of cases) {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'guide-tools-check-'));
+    try {
+      const copy = mirrorGuide(root, guide, tmp);
+      c.mutate(copy);
+      const r = node([path.join(copy, 'tools', 'check.mjs')], tmp);
+      const want = c.name === 'unmutated' ? 0 : 1;
+      if (r.status !== want) throw new Error(`${c.name}: exit ${r.status}, want ${want}\n${problemLines(r.out)}`);
+      if (c.says && !c.says.test(r.out)) throw new Error(`${c.name}: failed, but not with ${c.says}\n${problemLines(r.out)}`);
+    } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  }
+}
+
 /** The first `<pre>` labelled with a full range and no "(compacted here)", as its label's offsets in `html`. */
 function firstPreLabel(html: string): { at: number; label: string; ref: string; from: number; to: number } {
   const re = /<pre>\n?(\s*\/\/\s*)([\w./-]+):(\d+)-(\d+)\n/g;
@@ -216,6 +255,12 @@ export function run(): number {
   for (const g of guides.filter((d) => fs.existsSync(path.join(d, 'tools', 'citations.mjs')))) {
     tally(test(`citations.mjs fails on a moved label, a gone citation and a wrong excerpt, and --fix repairs the move: ${path.relative(root, g)}`, () => {
       proveCitations(root, g);
+    }));
+  }
+
+  for (const g of guides.filter((d) => fs.existsSync(path.join(d, 'tools', 'check.mjs')))) {
+    tally(test(`check.mjs fails on README drift, a dead anchor, leaked bold and an <img>: ${path.relative(root, g)}`, () => {
+      proveCheck(root, g);
     }));
   }
 
