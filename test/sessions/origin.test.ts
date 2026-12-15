@@ -1,16 +1,35 @@
 import assert from 'node:assert';
+import fs from 'node:fs';
 import type { IncomingHttpHeaders } from 'node:http';
 
 import os from 'node:os';
 
 import { allowedHostsWarning } from '../../server/lib/config.js';
-import { classifyAddress, classifyOrigin, normalizeAddress, rebindableHost, resolvePeer } from '../../server/lib/origin.js';
+import { classifyAddress, classifyOrigin, normalizeAddress, rebindableHost, resolvePeer, tailnetLocalAddresses } from '../../server/lib/origin.js';
 import type { ConnectionOrigin } from '../../shared/types.js';
 
 function test(name: string, fn: () => void): boolean {
   try { fn(); console.log('  ✓ ' + name); return true; }
   catch (e) { console.log('  ✗ ' + name); console.log('    ' + (e as Error).message); return false; }
 }
+
+type Ifaces = ReturnType<typeof os.networkInterfaces>;
+
+/** An `os.networkInterfaces()` reading: one interface per `[address, netmask, prefix]` row, so nothing here depends on the machine running it. */
+function ifacesOf(...rows: [address: string, netmask: string, prefix: number][]): Ifaces {
+  return Object.fromEntries(rows.map(([address, netmask, prefix], i) => [`if${i}`, [{
+    address, netmask, cidr: `${address}/${prefix}`, mac: '00:00:00:00:00:00', internal: false,
+    ...(address.includes(':') ? { family: 'IPv6' as const, scopeid: 0 } : { family: 'IPv4' as const })
+  }]]));
+}
+
+const V4_HOST = '255.255.255.255';
+const V6_HOST = 'ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff';
+const V6_64 = 'ffff:ffff:ffff:ffff::';
+/** This machine on a tailnet: both addresses are host routes, the shape Tailscale assigns. */
+const ON_TAILNET = ifacesOf(['100.100.5.5', V4_HOST, 32], ['fd7a:115c:a1e0::5', V6_HOST, 128], ['192.168.1.5', '255.255.255.0', 24]);
+/** This machine on a carrier or hotel network that leases RFC 6598 addresses: same range, but a subnet mask. */
+const ON_HOTSPOT = ifacesOf(['100.70.0.9', '255.255.0.0', 16]);
 
 /** Assert a whole table of address → origin in one case. */
 function expectAll(table: [string | undefined, ConnectionOrigin][]): void {
@@ -159,7 +178,6 @@ export function run(): number {
       ['127.0.0.1', ['100.101.102.103', '127.0.0.1'], 'tailnet'],
       ['127.0.0.1', '8.8.8.8', 'unknown'],
       ['192.168.1.5', '100.101.102.103', 'lan'],
-      ['100.101.102.103', '127.0.0.1', 'tailnet'],
       [undefined, '100.101.102.103', 'unknown']
     ];
     for (const [socket, header, want] of table) {
@@ -177,7 +195,7 @@ export function run(): number {
   if (test('X-Forwarded-For is ignored when the socket is NOT loopback', () => {
     // Only something already on the machine can steer the badge.
     assert.strictEqual(classifyOrigin('192.168.1.9', xff('100.90.1.2')), 'lan');
-    assert.strictEqual(classifyOrigin('100.90.1.2', xff('192.168.1.9')), 'tailnet');
+    assert.strictEqual(classifyOrigin('100.90.1.2', xff('192.168.1.9'), { localAddress: '100.100.5.5', ifaces: ON_TAILNET }), 'tailnet');
     assert.strictEqual(classifyOrigin('8.8.8.8', xff('127.0.0.1')), 'unknown');
   })) p++; else f++;
 
@@ -209,7 +227,7 @@ export function run(): number {
       ['127.0.0.1', { host: 'evil:4173', 'x-forwarded-for': '192.168.1.5' }, 'lan']
     ];
     for (const [socket, headers, want] of table) {
-      assert.strictEqual(resolvePeer(socket, headers, own), want, `${socket} + ${JSON.stringify(headers)} → ${want}`);
+      assert.strictEqual(resolvePeer(socket, headers, { ownNames: own }), want, `${socket} + ${JSON.stringify(headers)} → ${want}`);
     }
     assert.strictEqual(rebindableHost(undefined, own), false);
     assert.strictEqual(rebindableHost('', own), false);
@@ -238,10 +256,10 @@ export function run(): number {
       ['192.168.1.5', { host: 'evil.example' }, ['*'], 'lan']
     ];
     for (const [socket, headers, allowed, want] of table) {
-      assert.strictEqual(resolvePeer(socket, headers, own, allowed), want, `${socket} + ${JSON.stringify(headers)} + ${JSON.stringify(allowed)} → ${want}`);
+      assert.strictEqual(resolvePeer(socket, headers, { ownNames: own, allowedHosts: allowed }), want, `${socket} + ${JSON.stringify(headers)} + ${JSON.stringify(allowed)} → ${want}`);
     }
     const full = os.hostname().toLowerCase();
-    assert.strictEqual(resolvePeer('127.0.0.1', { host: `${full}:4173` }, undefined, ['*']), 'local');
+    assert.strictEqual(resolvePeer('127.0.0.1', { host: `${full}:4173` }, { allowedHosts: ['*'] }), 'local');
   })) p++; else f++;
 
   if (test('classifyOrigin and resolvePeer agree under ALLOWED_HOSTS=*', () => {
@@ -251,11 +269,11 @@ export function run(): number {
     ];
     for (const headers of cases) {
       for (const socket of ['127.0.0.1', '192.168.1.5']) {
-        assert.strictEqual(classifyOrigin(socket, headers, ['*']), resolvePeer(socket, headers, undefined, ['*']), `${socket} + ${JSON.stringify(headers)}`);
+        assert.strictEqual(classifyOrigin(socket, headers, { allowedHosts: ['*'] }), resolvePeer(socket, headers, { allowedHosts: ['*'] }), `${socket} + ${JSON.stringify(headers)}`);
       }
     }
-    assert.strictEqual(classifyOrigin('127.0.0.1', { host: 'evil.example' }, ['*']), 'unknown');
-    assert.strictEqual(classifyOrigin('127.0.0.1', { host: 'dash.example.com' }, ['dash.example.com']), 'local');
+    assert.strictEqual(classifyOrigin('127.0.0.1', { host: 'evil.example' }, { allowedHosts: ['*'] }), 'unknown');
+    assert.strictEqual(classifyOrigin('127.0.0.1', { host: 'dash.example.com' }, { allowedHosts: ['dash.example.com'] }), 'local');
   })) p++; else f++;
 
   if (test('allowedHostsWarning speaks only for *', () => {
@@ -270,6 +288,77 @@ export function run(): number {
     const full = os.hostname().toLowerCase();
     assert.strictEqual(resolvePeer('127.0.0.1', { host: `${full}:4173` }), 'local');
     assert.strictEqual(resolvePeer('127.0.0.1', { host: `${full.split('.')[0]}:4173` }), 'local');
+  })) p++; else f++;
+
+  if (test('tailnetLocalAddresses keeps only tailnet-range addresses assigned as host routes (#804)', () => {
+    const found = tailnetLocalAddresses(ifacesOf(
+      ['100.100.5.5', V4_HOST, 32], ['100.70.0.9', '255.255.0.0', 16], ['fd7a:115c:a1e0::5', V6_HOST, 128],
+      ['fd7a:115c:a1e0::6', V6_64, 64], ['192.168.1.5', '255.255.255.0', 24], ['192.168.7.7', V4_HOST, 32]
+    ));
+    assert.deepStrictEqual([...found].sort(), ['100.100.5.5', 'fd7a:115c:a1e0::5']);
+    assert.strictEqual(tailnetLocalAddresses({}).size, 0);
+  })) p++; else f++;
+
+  if (test('a direct tailnet-range peer is tailnet only when it arrived on this machine\'s Tailscale address (#804)', () => {
+    const v6Subnet = ifacesOf(['fd7a:115c:a1e0::5', V6_64, 64]);
+    const table: [string, string | undefined, Ifaces, ConnectionOrigin][] = [
+      ['100.101.1.2', '100.100.5.5', ON_TAILNET, 'tailnet'],
+      ['::ffff:100.101.1.2', '::ffff:100.100.5.5', ON_TAILNET, 'tailnet'],
+      ['fd7a:115c:a1e0::2', 'fd7a:115c:a1e0::5', ON_TAILNET, 'tailnet'],
+      // The same range on any other interface is a stranger's network.
+      ['100.70.1.2', '100.70.0.9', ON_HOTSPOT, 'unknown'],
+      ['100.70.1.2', '192.168.1.5', ON_TAILNET, 'unknown'],
+      ['100.101.1.2', undefined, ON_TAILNET, 'unknown'],
+      ['100.101.1.2', '100.100.5.5', {}, 'unknown'],
+      ['fd7a:115c:a1e0::2', 'fd7a:115c:a1e0::5', v6Subnet, 'unknown'],
+      // The check only ever takes `tailnet` away.
+      ['192.168.1.9', '100.100.5.5', ON_TAILNET, 'lan'],
+      ['192.168.1.9', undefined, ON_HOTSPOT, 'lan'],
+      ['127.0.0.1', '100.70.0.9', ON_HOTSPOT, 'local'],
+      ['127.0.0.1', undefined, {}, 'local'],
+      ['8.8.8.8', '100.100.5.5', ON_TAILNET, 'unknown']
+    ];
+    for (const [peer, localAddress, ifaces, want] of table) {
+      assert.strictEqual(resolvePeer(peer, {}, { localAddress, ifaces }), want, `${peer} on ${String(localAddress)} → ${want}`);
+      assert.strictEqual(classifyOrigin(peer, {}, { localAddress, ifaces }), want, `badge: ${peer} on ${String(localAddress)} → ${want}`);
+    }
+  })) p++; else f++;
+
+  if (test('a forwarded tailnet peer is checked against the address the dev proxy accepted it on (#804)', () => {
+    const table: [string, string | string[] | undefined, Ifaces, ConnectionOrigin][] = [
+      // Straight to Vite: on the Tailscale address, on the LAN, on a CGNAT hotspot.
+      ['100.101.1.2', '100.100.5.5', ON_TAILNET, 'tailnet'],
+      ['100.101.1.2', '::ffff:100.100.5.5', ON_TAILNET, 'tailnet'],
+      ['100.101.1.2', '192.168.1.5', ON_TAILNET, 'unknown'],
+      ['100.70.1.2', '100.70.0.9', ON_HOTSPOT, 'unknown'],
+      // serve → Vite: Vite accepted it over loopback, and serve appended the entry.
+      ['100.101.1.2,127.0.0.1', '127.0.0.1', ON_TAILNET, 'tailnet'],
+      ['100.101.1.2,::1', '::1', ON_TAILNET, 'tailnet'],
+      // serve → API: no Vite, so no stamp.
+      ['100.101.1.2', undefined, ON_TAILNET, 'tailnet'],
+      // A stamp that names no address fails closed.
+      ['100.101.1.2', 'not-an-ip', ON_TAILNET, 'unknown'],
+      ['100.101.1.2', '', ON_TAILNET, 'unknown'],
+      ['100.101.1.2', '127.0.0.1, 192.168.1.5', ON_TAILNET, 'unknown'],
+      // It can only take `tailnet` away, never grant it.
+      ['192.168.1.9', '100.100.5.5', ON_TAILNET, 'lan'],
+      ['127.0.0.1', '192.168.1.5', ON_TAILNET, 'local'],
+      ['8.8.8.8', '127.0.0.1', ON_TAILNET, 'unknown']
+    ];
+    for (const [forwarded, stamp, ifaces, want] of table) {
+      const headers: IncomingHttpHeaders = { 'x-forwarded-for': forwarded, ...(stamp === undefined ? {} : { 'x-dashboard-local-address': stamp }) };
+      assert.strictEqual(resolvePeer('127.0.0.1', headers, { localAddress: '127.0.0.1', ifaces }), want, `${forwarded} stamped ${String(stamp)} → ${want}`);
+    }
+    // A client on a direct socket cannot vouch for itself with the header.
+    const forged = { 'x-dashboard-local-address': '127.0.0.1' };
+    assert.strictEqual(resolvePeer('100.70.1.2', forged, { localAddress: '100.70.0.9', ifaces: ON_HOTSPOT }), 'unknown');
+  })) p++; else f++;
+
+  if (test('the dev proxy stamps the address it accepted the client on (#804)', () => {
+    const source = fs.readFileSync(new URL('../../vite.config.ts', import.meta.url), 'utf8');
+    const proxy = source.slice(source.indexOf("'/api': {"), source.indexOf('build: {'));
+    assert.match(proxy, /xfwd: true/);
+    assert.match(proxy, /configure[\s\S]*proxyReq[\s\S]*setHeader\('x-dashboard-local-address', req\.socket\.localAddress \?\? ''\)/);
   })) p++; else f++;
 
   console.log(`\n  ${p} passed, ${f} failed`);

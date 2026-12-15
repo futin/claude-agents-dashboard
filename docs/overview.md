@@ -162,7 +162,7 @@ one bad route is not a reason to stop serving the other twenty.
 
 - **Dev** (`pnpm dev`): Vite serves the page on `WEB_PORT` (default 5174) with HMR and
   proxies `/api` to the Node server on `PORT` (default 4173). The proxy sets `xfwd`, so
-  the origin badge still sees the real client address.
+  the origin badge still sees the real client address, and stamps `X-Dashboard-Local-Address`, so a CGNAT stranger is not mistaken for a tailnet peer.
 - **Prod** (`pnpm build` + `pnpm start`): the Node server static-serves `client/dist` and
   answers the API on `PORT`, auto-opening the browser.
 

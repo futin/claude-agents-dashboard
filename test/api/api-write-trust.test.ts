@@ -8,8 +8,9 @@
 
 import assert from 'node:assert';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import os from 'node:os';
 
-import { refuseWrite, writeAccessFor } from '../../server/api.js';
+import { refuseWrite, serveHealth, writeAccessFor } from '../../server/api.js';
 import { loadConfig } from '../../server/lib/config.js';
 import { resetSettings } from '../../server/lib/settings.js';
 import type { ConnectionOrigin, WriteAccess } from '../../shared/types.js';
@@ -75,6 +76,25 @@ function setTrust(h: Harness, on: boolean, headers: Record<string, string> = {})
 async function serve(env: string, fn: (h: Harness) => Promise<void>): Promise<void> {
   resetSettings();
   try { await withServer(env, fn); } finally { resetSettings(); }
+}
+
+/** Run `fn` as if this machine held exactly one non-loopback address. `origin.ts` reads the interfaces per request, so the swap is seen at once. */
+async function withInterface(address: string, netmask: string, prefix: number, fn: () => void | Promise<void>): Promise<void> {
+  const real = os.networkInterfaces;
+  os.networkInterfaces = () => ({ if0: [{ address, netmask, cidr: `${address}/${prefix}`, family: 'IPv4', mac: '00:00:00:00:00:00', internal: false }] });
+  try { await fn(); } finally { os.networkInterfaces = real; }
+}
+
+/** A request on a non-loopback socket, which the harness cannot open, with a response that records what was sent. */
+function direct(remoteAddress: string, localAddress: string | undefined, headers: Record<string, string> = {}):
+{ req: IncomingMessage; res: ServerResponse; sent: () => { status: number; json: Record<string, unknown> } } {
+  let status = 0, body = '';
+  const res = {
+    writeHead(code: number) { status = code; return this; },
+    end(chunk?: string) { body = chunk ?? ''; return this; }
+  } as unknown as ServerResponse;
+  const req = { method: 'POST', url: '/api/remote-answer', socket: { remoteAddress, localAddress }, headers } as unknown as IncomingMessage;
+  return { req, res, sent: () => ({ status, json: body ? JSON.parse(body) : {} }) };
 }
 
 export async function run(): Promise<number> {
@@ -161,20 +181,39 @@ export async function run(): Promise<number> {
 
   check(await testAsync('a non-loopback socket ignores a forged tailnet X-Forwarded-For', async () => {
     resetSettings();
-    const req = {
-      method: 'POST', url: '/api/remote-answer',
-      socket: { remoteAddress: '192.168.1.5' },
-      headers: { 'x-forwarded-for': '100.101.102.103' }
-    } as unknown as IncomingMessage;
-    let status = 0, body = '';
-    const res = {
-      writeHead(code: number) { status = code; return this; },
-      end(chunk?: string) { body = chunk ?? ''; return this; }
-    } as unknown as ServerResponse;
-    const cfg = loadConfig({ envPath: '/nonexistent/.env' });
-    assert.equal(refuseWrite(cfg, req, res), true);
-    assert.equal(status, 403);
-    assert.equal(JSON.parse(body).error, READ_ONLY);
+    const { req, res, sent } = direct('192.168.1.5', undefined, { 'x-forwarded-for': '100.101.102.103' });
+    assert.equal(refuseWrite(loadConfig({ envPath: '/nonexistent/.env' }), req, res), true);
+    assert.deepStrictEqual(sent(), { status: 403, json: { error: READ_ONLY } });
+  }));
+
+  check(await testAsync('a direct CGNAT peer on a non-/32 interface is read-only; on this machine\'s Tailscale address it writes (#804)', async () => {
+    resetSettings();
+    const cfg = { ...loadConfig({ envPath: '/nonexistent/.env' }), answerToken: '' };
+    await withInterface('100.70.0.9', '255.255.0.0', 16, () => {
+      const { req, res, sent } = direct('100.70.1.2', '100.70.0.9');
+      assert.equal(refuseWrite(cfg, req, res), true);
+      assert.deepStrictEqual(sent(), { status: 403, json: { error: READ_ONLY } });
+    });
+    await withInterface('100.100.5.5', '255.255.255.255', 32, () => {
+      const { req, res } = direct('100.101.1.2', '::ffff:100.100.5.5');
+      assert.equal(refuseWrite(cfg, req, res), false);
+    });
+  }));
+
+  check(await testAsync('GET /api/health gives a direct CGNAT peer the same verdict as the gate (#804)', async () => {
+    resetSettings();
+    const cfg = { ...loadConfig({ envPath: '/nonexistent/.env' }), answerToken: '' };
+    const health = async (peer: string, local: string): Promise<unknown> => {
+      const { req, res, sent } = direct(peer, local);
+      await serveHealth(cfg, res, req);
+      return [sent().json.origin, sent().json.writeAccess];
+    };
+    await withInterface('100.70.0.9', '255.255.0.0', 16, async () => {
+      assert.deepStrictEqual(await health('100.70.1.2', '100.70.0.9'), ['unknown', 'none']);
+    });
+    await withInterface('100.100.5.5', '255.255.255.255', 32, async () => {
+      assert.deepStrictEqual(await health('100.101.1.2', '100.100.5.5'), ['tailnet', 'open']);
+    });
   }));
 
   check(await testAsync('writeAccessFor follows the rule table; unknown behaves as lan', async () => {

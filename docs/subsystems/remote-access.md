@@ -44,6 +44,10 @@ The 403 body says which kind of refusal it is: `bad token` when a token is set (
 `writeAccess` (`open` / `token` / `none`), and `tokenRequired` is `writeAccess === 'token'`; Settings › Local › Connection renders it as one line about this
 browser.
 
+A tailnet-range address is not enough to be `tailnet`. Carriers, hotels and other VPNs hand out `100.64.0.0/10` addresses too, so a peer with one counts as
+`tailnet` only when its connection arrived on this machine's own Tailscale address. On any other interface it reads `unknown`: the `lan / unknown` rows
+apply, and the origin badge says `public` (#804).
+
 The switch is itself a write (`POST /api/settings`): a tailnet device that turns it off loses its own write access from the next request, and this machine,
 always `local`, can turn it back on. Turn it off and use the token if you **share the tailnet**: tagged devices and users of other tailnets this machine is
 shared with have tailnet addresses, and are trusted while it is on.
@@ -66,11 +70,14 @@ boundary — the gate above is the boundary. `POST /api/settings` and `POST /api
 turning it back on. The push routes must keep working with remote answering off, because push notification is independent of it. Pins, pin order, open folder,
 git fetch, quick pull and push, hub actions and routines touch no session — a Run now starts a new headless one, never acts on one.
 
-**Resolving the peer.** `resolvePeer(remoteAddress, headers, ownNames, allowedHosts)` (`server/lib/origin.ts`) classifies the socket address. A non-loopback socket is the answer
-outright: nothing such a client sends is consulted. A loopback socket means a process on this machine, possibly a proxy, so `X-Forwarded-For` is walked **from
-the right**: loopback entries (another local hop) are skipped, the first other entry is the peer, and an entry that is not an address is `unknown` (fail
-closed). No header, or only loopback entries, is `local`. The right-most entry is the trustworthy one because each proxy *appends* the address of the socket
-it accepted (Vite's `xfwd`), so whatever a client forged sits to its left.
+**Resolving the peer.** `resolvePeer(remoteAddress, headers, { ownNames, allowedHosts, localAddress })` (`server/lib/origin.ts`) classifies the socket address.
+A non-loopback socket is the answer outright: nothing such a client sends is consulted, and a tailnet-range one must also have been accepted on this machine's
+Tailscale address (`localAddress`), or it is `unknown`. A loopback socket means a process on this machine, possibly a proxy, so `X-Forwarded-For` is walked
+**from the right**: loopback entries (another local hop) are skipped, the first other entry is the peer, and an entry that is not an address is `unknown` (fail
+closed). No header, or only loopback entries, is `local`. The right-most entry is the trustworthy one because each proxy *appends* the address of the socket it
+accepted (Vite's `xfwd`), so whatever a client forged sits to its left. When that entry is in the tailnet range, the `X-Dashboard-Local-Address` header Vite
+stamps says which address Vite accepted it on: this machine's Tailscale address, or loopback (`tailscale serve` in front of Vite), keeps `tailnet`, and anything
+else is `unknown`. No stamp means `serve` fronts the API directly, which keeps `tailnet` too.
 
 A `local` verdict also needs a `Host` no LAN peer can answer for. A `*.local` name (mDNS) or a single-label one (LLMNR/NetBIOS, which the Windows side
 of WSL2 consults) other than `localhost` and this machine's own `os.hostname()` turns it into `unknown`: a LAN peer could re-point such a name at
@@ -86,6 +93,9 @@ only take `local` away; every other verdict ignores it.
 | phone → serve → Vite → API (dev) | 127.0.0.1 | `100.x.y.z,127.0.0.1` | tailnet |
 | phone → serve → API (prod on 4173) | 127.0.0.1 | `100.x.y.z` | tailnet |
 | tailnet device → `100.x:5174` directly | 127.0.0.1 | `100.x.y.z` | tailnet |
+| CGNAT neighbour → this machine's hotspot address, `:5174` | 127.0.0.1 | `100.x.y.z`, stamped with the hotspot address | unknown |
+| CGNAT neighbour → this machine's hotspot address, `:4173` | 100.x.y.z | ignored | unknown |
+| tailnet device → `100.x:4173` directly | 100.x.y.z | ignored | tailnet |
 | LAN device → `192.168.x:5174` (any forged XFF) | 127.0.0.1 | `…,192.168.1.5` | lan |
 | LAN device → `192.168.x:4173` | 192.168.1.5 | ignored | lan |
 
@@ -98,6 +108,9 @@ only take `local` away; every other verdict ignores it.
 - **CSRF is the only barrier for trusted peers.** A page in the desk or phone browser that tries a write meets `crossSiteWrite` alone, even with a token set.
   That guard stays, unchanged (below).
 - **Tailnet trust is coarse** — tagged devices and shared-in users count, as above.
+- **The Tailscale address is recognised by its shape**, a tailnet-range host route, not by asking Tailscale. Another VPN or a hostile DHCP server that gives
+  this machine a CGNAT `/32` is still trusted. So is a neighbour on the same link that knows this machine's Tailscale address and sends to it there, if the OS
+  accepts that packet on the wrong interface. Turn the switch off on networks where that matters.
 - **Containerised runs** see every client — the desk browser, the host's `tailscale serve` and the hooks alike — arrive from the bridge gateway, which
   classifies `lan`. Docker Desktop's published ports deliver LAN traffic from that same gateway, so trusting it would trust the LAN; a container run needs
   `ANSWER_TOKEN` to write, and both compose files forward it.
@@ -152,8 +165,8 @@ noticing.
   `test/sessions/origin.test.ts`) resolves the peer with `resolvePeer` (above); the value rides on
   `GET /api/health` as `HealthResponse.origin` and renders via
   `components/OriginBadge.tsx`. Badge and gate share one function, so they can never disagree.
-- No Tailscale installed ⇒ the tailnet branches never match and the badge reads `local`
-  or `LAN`. Unreadable address ⇒ `unknown`; absent field (older server) ⇒ no badge at
+- No Tailscale running ⇒ no peer reads `tailnet`, and the badge reads `local`
+  or `LAN`, or `public` for a peer it cannot place. Unreadable address ⇒ `unknown`; absent field (older server) ⇒ no badge at
   all.
 
 ## Tailscale setup (one-time, optional)
@@ -293,8 +306,11 @@ what is registered.
 
 - **⚠️ Classification order is load-bearing:** Tailscale's IPv6 range
   `fd7a:115c:a1e0::/48` sits *inside* the generic ULA space `fc00::/7`, so the tailnet
-  check must run before the LAN check or every tailnet client reads `lan`. IPv4 tailnet
-  is the CGNAT range `100.64.0.0/10`.
+  check must run before the LAN check or every tailnet client reads `lan`.
+- **⚠️ A tailnet-range address proves nothing without the local one.** `100.64.0.0/10` is shared RFC 6598 space, so `resolvePeer` keeps `tailnet` only when the
+  connection arrived on an address `tailnetLocalAddresses` returns: tailnet-range and assigned as a host route (`/32`, or `/128` for IPv6), which is how
+  Tailscale assigns its own. A leased address carries a subnet mask instead. Interface names are not used, because macOS calls every VPN `utunN`. The
+  interfaces are read per request, since Tailscale goes up and down under a running server.
 - **⚠️ `X-Forwarded-For` is honoured only from a loopback socket, and read from the right.** `pnpm tailnet`
   (`tailscale serve`) proxies on the host, so the socket is `127.0.0.1` and the peer's
   real tailnet address survives only in that header — without it every tunnel user would
@@ -305,6 +321,9 @@ what is registered.
 - **⚠️ The dev proxy needs `xfwd: true`** (`vite.config.ts`). Vite reaches the API over
   loopback, so without it every `pnpm dev` client — including a phone on the LAN —
   classifies as `local`.
+- **⚠️ The dev proxy must stamp `X-Dashboard-Local-Address`** (its `configure` hook, beside `xfwd`) with `req.socket.localAddress`. The API sees only Vite's
+  loopback socket, so without the stamp a CGNAT neighbour who reaches Vite reads `tailnet` and writes. It is set with `setHeader`, which overwrites a value the
+  client sent, and it can only take `tailnet` away, never grant it.
 
 ## Gotchas
 
