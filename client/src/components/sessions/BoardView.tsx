@@ -2,6 +2,7 @@ import type { LaunchingSession, Session } from '../../../../shared/types';
 import { triageGroups } from '../../lib/triage';
 import { ActLine, Bar, ChatButton, Dot, LaunchPill, Pct, Tags, Title, Tok, keyActivate, launchState } from './atoms';
 import { Expanded } from './Expanded';
+import { SpentInline } from './Spent';
 import type { ViewProps } from './views';
 
 /**
@@ -39,7 +40,7 @@ function Card({ s, open, onToggle, onOpenChat }: { s: Session; open: boolean; on
       <div className="bmain" onClick={onToggle} onKeyDown={keyActivate(onToggle)} tabIndex={0} role="button" aria-expanded={open}>
         <div className="r1"><span className="r1-lead"><Dot status={s.status} /><Title s={s} /></span><Tags s={s} withTitle={false} /></div>
         <Bar s={s} />
-        <div className="bmeta"><Tok s={s} /><Pct s={s} /></div>
+        <div className="bmeta"><span className="bmeta-l"><Tok s={s} /><SpentInline id={s.id} form="sigma" /></span><Pct s={s} /></div>
         <ActLine s={s} />
       </div>
       {open && <Expanded s={s} />}

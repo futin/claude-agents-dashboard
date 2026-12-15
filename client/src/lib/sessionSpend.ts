@@ -19,6 +19,11 @@ export function spendCard(s: SessionSpend): SpendCard {
   };
 }
 
+/** The one-line caption under a figure that has no room for the split: whether subagent spend is in it. */
+export function spendCaption(s: SessionSpend): string {
+  return s.subagents > 0 || s.uncountedSubagents > 0 ? '+ subagents' : 'main only';
+}
+
 /** A failed poll keeps the last good snapshot, so one bad read never blanks a figure that can only grow. */
 export function acceptSpend(prev: SessionSpend | null, incoming: SessionSpend): SessionSpend | null {
   return incoming.error ? prev : incoming;

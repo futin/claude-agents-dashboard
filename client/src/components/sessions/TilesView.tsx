@@ -2,6 +2,7 @@ import type { LaunchingSession, Session } from '../../../../shared/types';
 import { fmtTok, fmtWindow } from '../../lib/format';
 import { ActLine, Bar, ChatButton, Dot, LaunchPill, Pct, Tags, keyActivate, launchState } from './atoms';
 import { Expanded } from './Expanded';
+import { SpentSide } from './Spent';
 import type { ViewProps } from './views';
 
 /**
@@ -32,6 +33,7 @@ function Tile({ s, open, onToggle, onOpenChat }: { s: Session; open: boolean; on
       <div className="tile-metric">
         <Pct s={s} big />
         <span className="of">{fmtTok(s.tokens)} / {fmtWindow(s.contextWindow)} context</span>
+        <SpentSide id={s.id} />
       </div>
       <Bar s={s} track />
       <ActLine s={s} />

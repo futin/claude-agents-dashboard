@@ -2,6 +2,7 @@ import type { LaunchingSession, Session } from '../../../../shared/types';
 import { formatAgo } from '../../lib/format';
 import { ActLine, Bar, ChatButton, Dot, LaunchPill, Pct, StatusPill, Tags, Tok, ToolChip, keyActivate, launchState } from './atoms';
 import { Expanded } from './Expanded';
+import { SpentKv } from './Spent';
 
 /**
  * A compact list and one inspector. Selection is the list's, not the shared
@@ -72,6 +73,7 @@ function Inspector({ s, onOpenChat }: { s: Session; onOpenChat: () => void }) {
           <div className="v"><Pct s={s} big /><span className="u"><Tok s={s} /></span></div>
           <Bar s={s} track />
         </div>
+        <SpentKv id={s.id} />
         <div className="kv">
           <div className="k">Now · {formatAgo(s.updatedMs)} ago</div>
           <div className="now"><ToolChip s={s} /></div>

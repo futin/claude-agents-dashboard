@@ -7,6 +7,7 @@ import { ApiErrBadge, Bar, ChatButton, Dot, LaunchPill, Pct, StatusPill, TaskPil
 import { stopControl } from '../../lib/stopControl';
 import { surfacePill } from '../../lib/surface';
 import { Expanded } from './Expanded';
+import { SpentCell } from './Spent';
 import type { ViewProps } from './views';
 
 /**
@@ -18,11 +19,11 @@ export function ListView({ sessions, launching, expanded, onToggle, onOpenChat }
     <div className="s-card ledger">
       <table>
         <colgroup>
-          <col className="c-dot" /><col /><col className="c-proj" /><col className="c-model" /><col className="c-ctx" /><col className="c-state" /><col className="c-act" /><col className="c-last" /><col className="c-do" />
+          <col className="c-dot" /><col /><col className="c-proj" /><col className="c-model" /><col className="c-ctx" /><col className="c-spent" /><col className="c-state" /><col className="c-act" /><col className="c-last" /><col className="c-do" />
         </colgroup>
         <thead>
           <tr>
-            <th /><th>Session</th><th className="proj">Project</th><th className="model">Model</th><th>Context</th><th className="state">State</th><th>Activity</th><th className="when">Last</th><th />
+            <th /><th>Session</th><th className="proj">Project</th><th className="model">Model</th><th>Context</th><th className="spent-h">Spent</th><th className="state">State</th><th>Activity</th><th className="when">Last</th><th />
           </tr>
         </thead>
         <tbody>
@@ -33,7 +34,7 @@ export function ListView({ sessions, launching, expanded, onToggle, onOpenChat }
               <Fragment key={s.id}>
                 <Row s={s} open={open} onToggle={() => onToggle(s.id)} onOpenChat={() => onOpenChat(s.id)} />
                 {open && (
-                  <tr className="expand"><td colSpan={9}><Expanded s={s} /></td></tr>
+                  <tr className="expand"><td colSpan={10}><Expanded s={s} /></td></tr>
                 )}
               </Fragment>
             );
@@ -71,6 +72,7 @@ function Row({ s, open, onToggle, onOpenChat }: { s: Session; open: boolean; onT
         <div className="ctx"><Bar s={s} /><Pct s={s} /></div>
         <Tok s={s} />
       </td>
+      <td className="spent-td"><SpentCell id={s.id} /></td>
       <td className="state"><StatusPill s={s} /></td>
       <td className="activity">
         <div className="act-line">
@@ -94,6 +96,7 @@ function LaunchRow({ entry }: { entry: LaunchingSession }) {
       <td className="proj"><span className="dash">—</span></td>
       <td className="model"><span className="dash">—</span></td>
       <td><span className="dash">—</span></td>
+      <td className="spent-td"><span className="dash">—</span></td>
       <td className="state"><LaunchPill entry={entry} /></td>
       <td className="activity"><div className="act-line"><span className="act" title={text}>{text}</span></div></td>
       <td className="when"><span className="dash">—</span></td>

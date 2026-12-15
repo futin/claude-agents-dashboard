@@ -961,6 +961,7 @@ code,kbd,samp,pre{font-family:inherit}
 .bmain{cursor:pointer}
 .bcard .bar{margin-top:12px}
 .bmeta{display:flex;justify-content:space-between;align-items:baseline;margin-top:8px}
+.bmeta-l{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;min-width:0}
 .bcard .act-line{margin-top:10px}
 .bcard .ag-desc{font-size:12px}
 .bfoot{margin-top:14px;display:flex;gap:8px}
@@ -985,7 +986,7 @@ code,kbd,samp,pre{font-family:inherit}
    is added. */
 .ledger .c-proj{width:0}
 .ledger th.proj,.ledger td.proj{padding:0;overflow:hidden;visibility:hidden}
-.ledger .c-dot{width:41px}.ledger .c-model{width:88px}.ledger .c-ctx{width:120px}.ledger .c-state{width:84px}.ledger .c-act{width:110px}.ledger .c-last{width:80px}.ledger .c-do{width:104px}
+.ledger .c-dot{width:41px}.ledger .c-model{width:88px}.ledger .c-ctx{width:120px}.ledger .c-spent{width:88px}.ledger .c-state{width:84px}.ledger .c-act{width:110px}.ledger .c-last{width:80px}.ledger .c-do{width:104px}
 .ledger tbody tr:not(.launching):not(.expand){cursor:pointer}
 .ledger tbody tr:not(.launching):not(.expand):not(.selected):hover td{background:color-mix(in srgb,var(--strip-hi) 50%,transparent)}
 /* Open row + its body read as one block: same fill through the hover, one
@@ -1012,6 +1013,13 @@ code,kbd,samp,pre{font-family:inherit}
 .ledger .when{color:var(--ink3);font-size:12px;white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums}
 .ledger td.do{text-align:right;white-space:nowrap}
 .ledger .dash{color:var(--ink3)}
+/* Tokens spent — the drawer's figure on every Sessions view (Spent.tsx). Mono like the other counts; the caption carries what the figure includes. */
+.spent-fig{font-size:13px;font-weight:600;color:var(--ink);white-space:nowrap}
+.spent-cap{font-size:11px;color:var(--ink3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ledger td.spent-td .spent-cap{margin-top:5px}
+.spent{font-size:12px;color:var(--ink3);white-space:nowrap}
+.spent b{font-weight:600;color:var(--ink2)}
+.qrow .spent{margin-left:auto;flex:none}.qrow .spent+.ctx{margin-left:0}
 
 /* ── Split: a compact list, one inspector ─────────────────────────────────── */
 .split{display:grid;grid-template-columns:1fr;gap:16px;align-items:start}
@@ -1038,7 +1046,7 @@ code,kbd,samp,pre{font-family:inherit}
 .ins-head{display:flex;align-items:flex-start;gap:8px}
 .ins-head .who2{flex:1;min-width:0}
 .ins-meta{display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap;row-gap:6px}
-.ins-ctx{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:20px}
+.ins-ctx{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:16px;margin-top:20px}
 .kv{background:var(--strip-hi);border-radius:12px;padding:14px 16px;min-width:0}
 .kv .k{font-size:12px;color:var(--ink2)}
 .kv .v{display:flex;align-items:baseline;gap:8px;margin-top:4px}
@@ -1064,6 +1072,7 @@ code,kbd,samp,pre{font-family:inherit}
 .tile-sub{margin-top:8px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;min-height:20px}
 .tile-metric{display:flex;align-items:baseline;gap:8px;margin-top:16px}
 .tile-metric .of{font-size:12px;color:var(--ink2)}
+.tile-metric .spent-side{margin-left:auto;display:flex;flex-direction:column;align-items:flex-end;line-height:1.15}
 .tile .track{margin-top:12px}
 .tile .act-line{margin-top:14px}
 .tile .prompt{font-size:13px;color:var(--ink2);line-height:1.45;margin-top:14px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
@@ -1101,7 +1110,7 @@ code,kbd,samp,pre{font-family:inherit}
    name takes the freed width and ellipsises, so a long one is still the
    thing you read. `md` (below) brings the dropped children back and gives
    `.nm` its measured width back. */
-.qrow>.proj-pill,.qrow>.branch,.qrow>.act-line,.qrow>.ctx,.qrow>.when,.qrow>.prompt{display:none}
+.qrow>.proj-pill,.qrow>.branch,.qrow>.act-line,.qrow>.ctx,.qrow>.when,.qrow>.prompt,.qrow>.spent{display:none}
 .qrow .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .qrow .cbtn{margin-left:auto}
 
@@ -1141,8 +1150,10 @@ code,kbd,samp,pre{font-family:inherit}
      `.proj-pill` has no such dependency but is restored to `block` too,
      its true prior computed value, rather than `flex` for no reason. */
   .qrow>.act-line,.qrow>.ctx{display:flex}
-  .qrow>.proj-pill,.qrow>.branch,.qrow>.when,.qrow>.prompt{display:block}
-  .qrow .nm{flex:0 1 auto;min-width:auto;overflow:visible;text-overflow:clip}
+  .qrow>.proj-pill,.qrow>.branch,.qrow>.when,.qrow>.prompt,.qrow>.spent{display:block}
+  /* Natural width, but allowed to ellipsise once the activity line is down to its 140px floor: with the spent figure (Spent.tsx) a long name otherwise
+     pushed the Chat button off the card. */
+  .qrow .nm{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
   .qrow .cbtn{margin-left:0}
 }
 

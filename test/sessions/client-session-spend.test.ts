@@ -1,6 +1,6 @@
 import assert from 'node:assert';
 
-import { acceptSpend, spendCard } from '../../client/src/lib/sessionSpend.js';
+import { acceptSpend, spendCaption, spendCard } from '../../client/src/lib/sessionSpend.js';
 import type { SessionSpend } from '../../shared/types.js';
 
 function test(name: string, fn: () => void): boolean {
@@ -60,6 +60,18 @@ export function run(): number {
 
   t('an error as the first response leaves no snapshot, so no card', () => {
     assert.equal(acceptSpend(null, spend({ error: true })), null);
+  });
+
+  t('the caption says subagent spend is in the figure when there is any', () => {
+    assert.equal(spendCaption(spend()), '+ subagents');
+  });
+
+  t('the caption says main only when no subagent ran', () => {
+    assert.equal(spendCaption(spend({ subagents: 0, total: 1_220_000 })), 'main only');
+  });
+
+  t('a lost subagent turn still counts as subagent spend in the caption', () => {
+    assert.equal(spendCaption(spend({ subagents: 0, uncountedSubagents: 1 })), '+ subagents');
   });
 
   const ok = results.filter(Boolean).length;
