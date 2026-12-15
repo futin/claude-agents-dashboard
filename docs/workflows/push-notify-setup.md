@@ -77,7 +77,9 @@ exits in under a second — this cost is paid only by the *away* path. A session
 orchestrator run spawned (`BM_ORCH_RUN` set in its environment) never holds either: it sends
 the *task finished* push and exits, because nobody is going to answer a session that was
 dispatched to work one item unattended. A one-shot launch (`CLAUDE_DASHBOARD_ONESHOT`: every Git Sync run, and the spawn form's
-*Close when done*) takes the same exit. The dashboard's own token-renewal turn (`CLAUDE_DASHBOARD_REFRESH`) gets neither the hold nor the push.
+*Close when done*) takes the same exit. A headless session the dashboard did not spawn (another program's `claude -p`) never holds either, but there the
+server decides: it declines the hold at once and sends the plain "finished" push itself (#781, [remote-message](../subsystems/remote-message.md)).
+The dashboard's own token-renewal turn (`CLAUDE_DASHBOARD_REFRESH`) gets neither the hold nor the push.
 Neither does a [routine](../subsystems/routines.md) step (`CLAUDE_DASHBOARD_ROUTINE`, or `CLAUDE_DASHBOARD_SCHEDULE` from a wrapper installed before
 Schedules became Routines): the routine's own failure push is the only one it raises.
 Nor does a stop an `autopilot` run's guard blocks; the stop that then ends that turn pushes as usual ([remote-message](../subsystems/remote-message.md)).
@@ -329,5 +331,5 @@ dashboard's address. Assume a leaked topic reveals both.
     - .env.example
     - docker-compose.yml
   kind: workflow
-  verified: e003ef84946e1e1c3e7332db5db094b7a05b4b12
+  verified: 3b95f4277dd6662b83468f953517b96f9e78802a
 -->

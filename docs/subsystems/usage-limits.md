@@ -798,7 +798,7 @@ Fourteen things are deliberate:
   separately as `subagentTotals` so a session's main-agent totals don't double
   against `bySubagent`. This ledger asks what the *account* spent, and a subagent
   turn spends like any other. Reaching them is why the ledger reads
-  `listUsageTranscripts` rather than `listTranscripts`: the CLI writes each
+  `listUsageTranscriptsInSlices` rather than `listTranscripts`: the CLI writes each
   subagent to `<projectDir>/<sessionId>/subagents/agent-*.jsonl` and does **not**
   replay those turns into the parent transcript, so the top-level enumeration —
   the one every session-shaped consumer needs, since a subagent file must never
@@ -1911,5 +1911,5 @@ Accepted limitations:
     - client/src/components/HeaderAccount.tsx
     - client/src/components/usage/
   kind: subsystem
-  verified: e003ef84946e1e1c3e7332db5db094b7a05b4b12
+  verified: 3b95f4277dd6662b83468f953517b96f9e78802a
 -->

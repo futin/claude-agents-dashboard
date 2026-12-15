@@ -131,12 +131,13 @@ them load-bearing:
 
 `parseChatRecord` (pure + unit-tested) keeps user text and assistant text, plus one
 compact line per `tool_use` (`{ name, detail }`, detail from the **reused** `describeTool`
-in `transcript.ts`). Exception: for `ExitPlanMode` and `AskUserQuestion` the input *is*
+in `transcript.ts`). Exception: for `ExitPlanMode`, `AskUserQuestion` and the Desktop app's `wrap_up` the input *is*
 conversational content, so the full body (the plan markdown / questions+options composed
-as markdown) rides along as `ChatToolCall.body` — capped at `TOOL_BODY_CAP` (20 KB by
+as markdown / the wrap_up's next-step box, `wrapUpBody`) rides along as `ChatToolCall.body` — capped at `TOOL_BODY_CAP` (20 KB by
 default, `bodyTruncated` flag) — and renders as a collapsible `<details open>` block
 (`.cmsg-plan`) instead of the one-liner; the `text` filter keeps body-bearing messages. While a question or plan is held, the newest matching body
-renders closed, because the pinned panel already shows it (`lib/heldBody.ts`, [remote-answer](remote-answer.md)).
+renders closed, because the pinned panel already shows it (`lib/heldBody.ts`, [remote-answer](remote-answer.md)). A `wrap_up` body folds the same way while
+`MessagePanel` or `ResumePanel` draws its next-step box above the composer (`heldWrap` in `ChatDrawer.tsx`).
 
 Dropped: records with no user/assistant `message.role` (`last-prompt`, `custom-title`,
 `queue-operation`, `attachment`, `system`), `api-request-blob` records (`isConversationRecord` in `transcript.ts`: they replay each API request's
@@ -361,8 +362,10 @@ the field to supply ([remote-access](remote-access.md)).
   The empty box shows the suggestion as its placeholder, and a dashed `.qp-suggest` chip under it is the tap target for phones (its `Tab` hint hides
   on a coarse pointer). Tab with text in the box, or Shift+Tab, moves focus as usual.
 - **A wrap_up's whole next-step box shows, not only its first button (#794).** Desktop's tool result tells the model not to repeat the box's question in
-  prose, so the question exists only in the wrap_up input. `parseChatRecord` sets `nextStep` (`{ ask, choices: [{ label, reply }] }`) on the wrap_up line:
-  `ask` is the question, `recommended` says whether the box's first button is a reply, and `choices` lists every reply button in order, each with its `message` as `reply`, or its `label` when it has none. App-action
+  prose, so the question exists only in the wrap_up input. `parseChatRecord` sets
+  `nextStep` (`{ ask, recommended, choices: [{ label, reply }] }`) on the wrap_up line: `ask` is the question (null when the box has none), `recommended`
+  says whether the box's first button is a reply, and `choices` lists every reply button in order, each with its `message` as `reply`, or its `label` when
+  it has none. App-action
   buttons are skipped: unlike `suggestion`, the list offers every reply. The same line gets a markdown `body` ("suggested next steps"): the question, then
   one bullet per button, with `(Recommended)` on the first only when `recommended` is true. `recap` stays out, because the closing text says it.
   `latestNextStep` walks the page the way `latestSuggestion` does. `MessagePanel` and `ResumePanel` draw the result above the composer with
@@ -447,5 +450,5 @@ this figure does not, because transcripts are append-only, a replayed turn dedup
     - client/src/components/ComposerSuggestion.tsx
     - client/src/lib/markdown.ts
   kind: subsystem
-  verified: e003ef84946e1e1c3e7332db5db094b7a05b4b12
+  verified: 3b95f4277dd6662b83468f953517b96f9e78802a
 -->

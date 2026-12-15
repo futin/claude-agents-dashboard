@@ -99,5 +99,5 @@ day it lands; `test/api/api-write-trust.test.ts` sends one an untrusted caller.
     - test/infra/hub-widgets.test.ts
     - test/guards/server-deps.test.ts
   kind: subsystem
-  verified: e003ef84946e1e1c3e7332db5db094b7a05b4b12
+  verified: 3b95f4277dd6662b83468f953517b96f9e78802a
 -->
