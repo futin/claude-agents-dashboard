@@ -172,6 +172,45 @@ export function run(): number {
     assert.doesNotMatch(out.stdout, /--dry-run/);
   }));
 
+  // The real run path, not --dry-run: `pnpm` is a stub on a PATH that holds nothing else, so the full plan's three steps reach the stub and never the real
+  // pnpm (which would run the whole suite inside this one). The stub echoes its arguments and fails when its first one equals STUB_FAIL.
+  r(test('the CLI stops at the first failing step with a ::error:: line and exit 1, and exits 0 when every step passes', () => {
+    const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-ci-scope-bin-'));
+    const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-ci-scope-empty-'));
+    try {
+      fs.writeFileSync(path.join(bin, 'pnpm'), '#!/bin/sh\necho "STUB $*"\n[ "$1" = "$STUB_FAIL" ] && exit 3\nexit 0\n', { mode: 0o755 });
+      const cli = (dir: string, fail?: string) => {
+        const env: NodeJS.ProcessEnv = { ...process.env, PATH: dir };
+        delete env.GITHUB_ACTIONS;
+        if (fail) env.STUB_FAIL = fail; else delete env.STUB_FAIL;
+        return spawnSync(process.execPath, ['--import', 'tsx', 'scripts/ci-scope.ts', '--files', 'package.json'], { cwd: ROOT, env, encoding: 'utf8' });
+      };
+      const stubbed = (out: string) => [...out.matchAll(/^STUB (\S+)/gm)].map(m => m[1]);
+
+      const tc = cli(bin, 'typecheck');
+      assert.strictEqual(tc.status, 1, tc.stdout + tc.stderr);
+      assert.match(tc.stdout, /::error::check failed: pnpm typecheck/);
+      assert.deepStrictEqual(stubbed(tc.stdout), ['typecheck']);
+
+      const build = cli(bin, 'build');
+      assert.strictEqual(build.status, 1, build.stdout + build.stderr);
+      assert.match(build.stdout, /::error::check failed: pnpm build/);
+      assert.deepStrictEqual(stubbed(build.stdout), ['typecheck', 'build']);
+
+      const ok = cli(bin);
+      assert.strictEqual(ok.status, 0, ok.stdout + ok.stderr);
+      assert.deepStrictEqual(stubbed(ok.stdout), ['typecheck', 'build', 'test']);
+      assert.doesNotMatch(ok.stdout, /::error::/);
+
+      const missing = cli(empty);
+      assert.strictEqual(missing.status, 1, missing.stdout + missing.stderr);
+      assert.match(missing.stdout, /::error::check failed: pnpm typecheck/);
+    } finally {
+      fs.rmSync(bin, { recursive: true, force: true });
+      fs.rmSync(empty, { recursive: true, force: true });
+    }
+  }));
+
   console.log(`\n  ${p} passed, ${f} failed`);
   return f;
 }
