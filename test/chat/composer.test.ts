@@ -1,6 +1,6 @@
 import assert from 'node:assert';
 
-import { composerKey, composerKeyAction, imeComposing, latestNextStep, latestSuggestion, type ComposerKeyEvent } from '../../client/src/lib/composer.js';
+import { composerKey, composerKeyAction, imeComposing, latestNextStep, latestSuggestion, visibleSuggestion, type ComposerKeyEvent } from '../../client/src/lib/composer.js';
 import type { ChatMessage, ChatToolCall } from '../../shared/types.js';
 
 function test(name: string, fn: () => void): boolean {
@@ -135,6 +135,17 @@ export function run(): number {
     assert.strictEqual(composerKey(key('a'), { touch: false, empty: true, suggestion: 's' }), null);
   })) p++; else f++;
 
+  /* --------------------------------------------------- visibleSuggestion */
+
+  if (test('visibleSuggestion: hidden only behind a choice list that recommends nothing', () => {
+    const choices = [{ label: 'A', reply: 'a' }];
+    assert.strictEqual(visibleSuggestion('x', null), 'x');
+    assert.strictEqual(visibleSuggestion('x', { ask: 'q', recommended: false, choices }), null);
+    assert.strictEqual(visibleSuggestion('x', { ask: 'q', recommended: true, choices }), 'x');
+    assert.strictEqual(visibleSuggestion('x', { ask: 'q', recommended: false, choices: [] }), 'x');
+    assert.strictEqual(visibleSuggestion(null, null), null);
+  })) p++; else f++;
+
   if (test('imeComposing: isComposing or Safari\'s keyCode 229 counts as composing', () => {
     assert.strictEqual(imeComposing(false, 229), true);
     assert.strictEqual(imeComposing(true, 13), true);
@@ -154,3 +165,5 @@ export function run(): number {
   console.log(`\n  ${p} passed, ${f} failed`);
   return f;
 }
+
+if (import.meta.url === `file://${process.argv[1]}`) process.exit(run() > 0 ? 1 : 0);

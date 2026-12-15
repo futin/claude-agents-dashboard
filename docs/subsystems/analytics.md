@@ -164,7 +164,8 @@ rather than dropping out of a token sort, and an unparseable `loggedAt` **fails 
 
 Windows are **day-granular** (`Any time` / 7 / 30 / 90 days) because `loggedAt` is a
 `YYYY-MM-DD` date with no time-of-day — the Sessions view's "15 min / 1 hour" windows have
-nothing to bite on here.
+nothing to bite on here. A window is cut by the viewer's **local calendar day** (`analyticsCutoffDay`), not by an instant: "Last 7 days" keeps today and the
+7 dates before it at any time of day.
 
 The toolbar selection (`dashboard.analyticsView`), the shape (`dashboard.analyticsLayout`, failing open to `split`) and the phone's tiles-only drawing under
 `md` (768px) are in [view-persistence](view-persistence.md). **Which report is open is deliberately not persisted** — session ids churn, and the split's

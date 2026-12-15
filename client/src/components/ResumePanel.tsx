@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import TokenPrompt from './TokenPrompt';
 import { NextStepChoices, OWN_REPLY_PLACEHOLDER, SuggestionChip, composerKeyDown } from './ComposerSuggestion';
 import MicButton from './MicButton';
+import { visibleSuggestion } from '../lib/composer';
 import { appendTranscript } from '../lib/dictation';
 import { useSpawn } from '../hooks/useSpawn';
 import { resumeErrorText } from '../lib/resume';
@@ -27,7 +28,7 @@ const SENT_RESET_MS = 15_000;
  */
 export default function ResumePanel({ session, suggestion, nextStep = null, onDraft }: {
   session: Session;
-  /** The last turn's recommended reply (`latestSuggestion`), offered on Tab. */
+  /** The last turn's suggested reply (`latestSuggestion`), offered on Tab only where `visibleSuggestion` says the panel shows it. */
   suggestion: string | null;
   /** The waiting turn's next-step box (`latestNextStep`): drawn above the composer as a choice list. */
   nextStep?: WrapUpNextStep | null;
@@ -41,6 +42,7 @@ export default function ResumePanel({ session, suggestion, nextStep = null, onDr
     setText(s);
     boxRef.current?.focus();
   };
+  const offered = visibleSuggestion(suggestion, nextStep);
   const [sent, setSent] = useState(false);
   const draft = text.trim() !== '';
   useEffect(() => { onDraft?.(draft); return () => onDraft?.(false); }, [draft, onDraft]);
@@ -90,11 +92,11 @@ export default function ResumePanel({ session, suggestion, nextStep = null, onDr
         disabled={busy}
         onChange={e => setText(e.target.value)}
         onKeyDown={composerKeyDown({
-          text, suggestion, canSend: !busy && !!text.trim(), onSend: () => void onSend(), onAccept: accept
+          text, suggestion: offered, canSend: !busy && !!text.trim(), onSend: () => void onSend(), onAccept: accept
         })}
       />
 
-      {suggestion && !text && !nextStep?.choices.length && <SuggestionChip suggestion={suggestion} disabled={busy} onAccept={accept} />}
+      {offered && !text && !nextStep?.choices.length && <SuggestionChip suggestion={offered} disabled={busy} onAccept={accept} />}
 
       <div className="qp-actions">
         <MicButton disabled={busy} onText={t => setText(cur => appendTranscript(cur, t, PROMPT_CAP))} />

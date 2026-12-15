@@ -6,7 +6,7 @@ export type { SortDir };
 export interface AnalyticsWindow {
   key: string;
   label: string;
-  /** Max age in days; undefined = no bound ("Any time"). */
+  /** How many calendar days back the window reaches, today not counted; undefined = no bound ("Any time"). */
   days?: number;
 }
 
@@ -168,6 +168,17 @@ function compare(a: AnalyticsReport, b: AnalyticsReport, key: AnSortKey): number
   }
 }
 
+/**
+ * The oldest `loggedAt` a `days` window keeps: the viewer's calendar date `days` days before `nowMs`, as `YYYY-MM-DD`. Local, because `/kaizen` logs the
+ * local date, and a date rather than an instant, because an instant cuts the oldest day off as soon as today is past midnight.
+ */
+export function analyticsCutoffDay(nowMs: number, days: number): string {
+  const now = new Date(nowMs);
+  const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() - days);
+  const pad = (n: number): string => String(n).padStart(2, '0');
+  return `${day.getFullYear()}-${pad(day.getMonth() + 1)}-${pad(day.getDate())}`;
+}
+
 /** Filter (project, model, time window) then sort. Pure — no mutation. */
 export function applyAnalyticsView(
   reports: AnalyticsReport[],
@@ -175,15 +186,15 @@ export function applyAnalyticsView(
   nowMs: number
 ): AnalyticsReport[] {
   const win = ANALYTICS_WINDOWS.find(w => w.key === view.window);
-  const minMs = win && win.days !== undefined ? nowMs - win.days * 24 * 60 * 60_000 : undefined;
+  const minDay = win && win.days !== undefined ? analyticsCutoffDay(nowMs, win.days) : undefined;
 
   const filtered = reports.filter(r => {
     if (view.projects.length && !view.projects.includes(r.project)) return false;
     if (view.models.length && !r.models.some(m => view.models.includes(m))) return false;
-    if (minMs !== undefined) {
-      const loggedMs = Date.parse(r.loggedAt);
-      // Unparseable date fails open (kept); otherwise drop anything older than the window.
-      if (!Number.isNaN(loggedMs) && loggedMs < minMs) return false;
+    if (minDay !== undefined) {
+      const day = r.loggedAt.slice(0, 10);
+      // Not a date: fails open (kept). Otherwise drop any day before the window's first; YYYY-MM-DD orders as text.
+      if (/^\d{4}-\d{2}-\d{2}$/.test(day) && day < minDay) return false;
     }
     return true;
   });

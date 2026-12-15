@@ -5,6 +5,7 @@ import type { WrapUpNextStep } from '../../../shared/types';
 import { NextStepChoices, OWN_REPLY_PLACEHOLDER, SuggestionChip, composerKeyDown } from './ComposerSuggestion';
 import MicButton from './MicButton';
 import { MinimisedPanel, PanelHead } from './PanelChrome';
+import { visibleSuggestion } from '../lib/composer';
 import { appendTranscript } from '../lib/dictation';
 import { collapsedSummary, fmtLeft, replyDeadlineMs, secsLeftAt } from '../lib/panelCollapse';
 import { replyDraftHeld } from '../lib/pendingReply';
@@ -24,7 +25,7 @@ import type { PendingMessageState } from '../hooks/usePendingMessage';
  */
 export default function MessagePanel({ state, suggestion, nextStep = null, onDraft }: {
   state: PendingMessageState;
-  /** The finished turn's recommended reply (`latestSuggestion`), offered on Tab. */
+  /** The finished turn's suggested reply (`latestSuggestion`), offered on Tab only where `visibleSuggestion` says the panel shows it. */
   suggestion: string | null;
   /** The waiting turn's next-step box (`latestNextStep`): drawn above the composer as a choice list. */
   nextStep?: WrapUpNextStep | null;
@@ -98,6 +99,7 @@ export default function MessagePanel({ state, suggestion, nextStep = null, onDra
     setText(s);
     boxRef.current?.focus();
   };
+  const offered = visibleSuggestion(suggestion, nextStep);
 
   return (
     <div className="qpanel msg">
@@ -123,11 +125,11 @@ export default function MessagePanel({ state, suggestion, nextStep = null, onDra
         disabled={busy}
         onChange={e => setText(e.target.value)}
         onKeyDown={composerKeyDown({
-          text, suggestion, canSend: !busy && !!text.trim(), onSend: () => void send(text), onAccept: accept
+          text, suggestion: offered, canSend: !busy && !!text.trim(), onSend: () => void send(text), onAccept: accept
         })}
       />
 
-      {suggestion && !text && !nextStep?.choices.length && <SuggestionChip suggestion={suggestion} disabled={busy} onAccept={accept} />}
+      {offered && !text && !nextStep?.choices.length && <SuggestionChip suggestion={offered} disabled={busy} onAccept={accept} />}
 
       <div className="qp-actions">
         <MicButton disabled={busy} onText={t => setText(cur => appendTranscript(cur, t, MESSAGE_TEXT_CAP))} />

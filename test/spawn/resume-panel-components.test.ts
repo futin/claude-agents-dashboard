@@ -115,6 +115,19 @@ export async function run(): Promise<number> {
       await bare.unmount();
     }));
 
+    tally(await test('Tab takes the recommended reply, but leaves the box empty when the choices recommend none', async () => {
+      serve();
+      const choices = [{ label: 'Not now', reply: 'Not now' }];
+      const off = await mount({ suggestion: 'run the tests', nextStep: { ask: 'Commit?', recommended: false, choices } });
+      await keyDown(box(off), 'Tab');
+      assert.strictEqual(box(off).value, '');
+      await off.unmount();
+      const on = await mount({ suggestion: 'Not now', nextStep: { ask: 'Wait?', recommended: true, choices } });
+      await keyDown(box(on), 'Tab');
+      assert.strictEqual(box(on).value, 'Not now');
+      await on.unmount();
+    }));
+
     tally(await test('onDraft hears false, then true while the box holds text, false when it empties and false on unmount', async () => {
       serve();
       const heard: boolean[] = [];
@@ -214,3 +227,5 @@ export async function run(): Promise<number> {
   console.log(`\n  ${p} passed, ${f} failed`);
   return f;
 }
+
+if (import.meta.url === `file://${process.argv[1]}`) process.exit((await run()) > 0 ? 1 : 0);

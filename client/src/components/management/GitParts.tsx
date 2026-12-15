@@ -42,20 +42,22 @@ export function GitSyncGlyph() {
  * The repo's Sync button (spec §9): a raised key, square where the fact chips are round, so the two never read alike. Nothing while the host cannot spawn
  * or git-sync would refuse the repo. Idle it launches; running it opens the chat; launching, unseen or mid-POST it is disabled. Its click never bubbles, so
  * a clickable row it sits in does not toggle. Given `quick`, it is the left half of a split key whose caret opens Pull · Push · Sync with Claude (quick
- * pull/push spec §The UI); the split draws even where the host cannot spawn, since Pull and Push need no session.
+ * pull/push spec §The UI); the split draws even where the host cannot spawn, since Pull and Push need no session. A plain key has no quick control to
+ * read, so its caller passes `blocked` while a quick op runs on the repo; the split works that out itself and ignores it.
  */
-export function GitSyncButton({ repo, sync, verbs, primary, label, quick }: {
+export function GitSyncButton({ repo, sync, verbs, primary, label, quick, blocked }: {
   repo: RepoGitStats;
   sync: GitSyncControl;
   verbs?: readonly string[];
   primary?: boolean;
   label?: string;
   quick?: GitQuickControl;
+  blocked?: boolean;
 }) {
   if (!canSync(repo)) return null;
   if (quick) return <GitSyncSplit repo={repo} sync={sync} verbs={verbs} primary={primary} label={label} quick={quick} />;
   if (!sync.available) return null;
-  return <GitSyncKey repo={repo} sync={sync} verbs={verbs} primary={primary} label={label} />;
+  return <GitSyncKey repo={repo} sync={sync} verbs={verbs} primary={primary} label={label} blocked={blocked} />;
 }
 
 function GitSyncKey({ repo, sync, verbs, primary, label, blocked = false }: {
@@ -64,7 +66,7 @@ function GitSyncKey({ repo, sync, verbs, primary, label, blocked = false }: {
   verbs?: readonly string[];
   primary?: boolean;
   label?: string;
-  /** Disabled for a reason of the split's own: no spawn here, or a quick op running on this repo. */
+  /** Disabled for a reason the sync phase does not carry: a quick op running on this repo or, in the split, no spawn here. */
   blocked?: boolean;
 }) {
   const phase = sync.phaseFor(repo);

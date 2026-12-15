@@ -128,7 +128,7 @@ function Pane({ a, ctx }: { a: GitAssessed; ctx: GitLayoutProps }) {
           {(st.length > 0 || merged > 0) && (
             <div className="git-in-foot">
               <span>{footText}</span>
-              <GitSyncButton repo={ok} sync={sync} label="Clean up via Sync" />
+              <GitSyncButton repo={ok} sync={sync} label="Clean up via Sync" blocked={ctx.quick.runningFor(ok) !== null} />
             </div>
           )}
         </>
