@@ -145,7 +145,7 @@ const COMMANDS: Record<string, string[]> = {
 
 /**
  * Every entry here is a network surface the docs must name. Adding one means updating README.md (intro + Dictation bullet), `.claude/CLAUDE.md` (the
- * zero-deps rule), `docs/overview.md` (the `lib/` map), `docs/subsystems/dictation.md` and `docs/subsystems/session-surfaces.md` in the same change.
+ * zero-deps rule), the module's own header comment, `docs/subsystems/dictation.md` and `docs/subsystems/session-surfaces.md` in the same change.
  */
 const ALLOWED: Record<string, string[]> = {
   'server/index.ts': ['node:http'], // the inbound listener, not an outbound call

@@ -9,7 +9,7 @@
  * pooled ratio takes only intervals one model owns outright, and the two joint
  * fits take the mixed and idle ones too. So "which intervals are discarded" has
  * no single answer — it is a property of the estimator, and the classification
- * table in `docs/subsystems/usage-limits.md` is where each one's set is written
+ * table in `docs/subsystems/usage-rate-fit.md` is where each one's set is written
  * down. The discipline they share is refusal: publishing nothing rather than a
  * number the evidence does not carry.
  */

@@ -2,7 +2,7 @@
  * plugin-trim.ts — the settings file behind a plugin-trimmed headless launch (`SpawnRequest.trimPlugins`). It switches off every enabled plugin that is not
  * on backlog-manager's headless allowlist plus the request's `keepPlugins`, and is passed to the child as `--settings <file>`. Never throws: every failure
  * is "no trim" plus at most one `console.warn`, because a trim missing a needed plugin breaks the session while a skipped trim only costs tokens.
- * The four decisions behind it, and the measurement, are in docs/subsystems/spawn.md §Plugin trim.
+ * The four decisions behind it, and the measurement, are in docs/subsystems/spawn-options.md §Plugin trim.
  */
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';

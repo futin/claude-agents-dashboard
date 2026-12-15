@@ -25,10 +25,10 @@ docs:
     note: the only write path — answering AskUserQuestion remotely
   - path: docs/subsystems/sessions.md
     kind: subsystem
-    note: session rows, status machine, subagent detail
+    note: session rows, the poll, liveness and the row's facts
   - path: docs/subsystems/usage-limits.md
     kind: subsystem
-    note: the Sessions aside's 5h/week account usage bars, and the Usage tab
+    note: the account chip's 5h/week usage bars, pace and token renewal
   - path: docs/subsystems/view-persistence.md
     kind: subsystem
     note: toolbar filter/sort localStorage persistence
@@ -91,6 +91,72 @@ docs:
     kind: workflow
   - path: docs/subsystems/routines.md
     kind: subsystem
+  - path: docs/subsystems/http-server.md
+    kind: subsystem
+    note: the HTTP routes and their write class, the pre-route guards, dev vs prod serving
+  - path: docs/subsystems/usage-forecast.md
+    kind: subsystem
+    note: weekly duty-cycle walk, interval classification, history storage and the opt-in
+  - path: docs/subsystems/usage-tab.md
+    kind: subsystem
+    note: the Usage tab’s Forecast inspector and History view
+  - path: docs/subsystems/usage-ledger.md
+    kind: subsystem
+    note: token value per model — ratios not dollars, type weights, the usage ledger
+  - path: docs/subsystems/usage-rate-fit.md
+    kind: subsystem
+    note: the 5-hour rate fitter, coverage breakdown, the separated rate
+  - path: docs/subsystems/usage-rate-splits.md
+    kind: subsystem
+    note: the two-term and one-term joint rate fits
+  - path: docs/subsystems/usage-weekly-rate.md
+    kind: subsystem
+    note: what a point of the weekly window costs, tick-to-tick pairing
+  - path: docs/subsystems/usage-rates-card.md
+    kind: subsystem
+    note: /api/usage/rates and the Token value card with its day strip
+  - path: docs/subsystems/usage-boost.md
+    kind: subsystem
+    note: off-peak limit boost detector
+  - path: docs/subsystems/spawn-options.md
+    kind: subsystem
+    note: spawn flags (RC, oneShot, suggest marker, plugin trim, entrypoint label) and the permission ladder
+  - path: docs/subsystems/spawn-resume.md
+    kind: subsystem
+    note: resuming an ended session, two writers on one transcript, desktop-app launch
+  - path: docs/subsystems/spawn-lifecycle.md
+    kind: subsystem
+    note: launch store charter and stopping a spawned session
+  - path: docs/subsystems/session-status.md
+    kind: subsystem
+    note: status machine (the left dot), liveness gate, transcript signals
+  - path: docs/subsystems/session-scan.md
+    kind: subsystem
+    note: which transcripts become rows; listing, stat and tail caches
+  - path: docs/subsystems/session-detail.md
+    kind: subsystem
+    note: task list, custom session titles, expandable subagent detail
+  - path: docs/subsystems/push-delivery.md
+    kind: subsystem
+    note: what each ntfy push carries, the server-side events, the tap-through and desk routing
+  - path: docs/subsystems/routine-runs.md
+    kind: subsystem
+    note: the routine wrapper, the run log, the routine-failed push and Run now
+  - path: docs/subsystems/chat-panels.md
+    kind: subsystem
+    note: the panels pinned over the chat transcript and each one’s shape
+  - path: docs/subsystems/appearance.md
+    kind: subsystem
+    note: content width, default session view, themes, density and text scale
+  - path: docs/subsystems/git-view.md
+    kind: subsystem
+    note: Management › Git client — poll, layouts, keys and Sync with Claude
+  - path: docs/workflows/tailscale-setup.md
+    kind: workflow
+    note: one-time Tailscale setup, `pnpm tailnet` publishing, phone use
+  - path: docs/workflows/push-desk-setup.md
+    kind: workflow
+    note: optional desk ntfy topic — ring the Mac instead of the phone
 overlap-ok:
   - pair: docs/subsystems/push-notify.md ~ docs/workflows/push-notify-setup.md
     reason: same code, different register — why the policy is shaped this way vs the steps you run; a changed sendTest string or config default genuinely stales the setup doc too

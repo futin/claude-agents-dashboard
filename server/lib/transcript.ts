@@ -429,7 +429,7 @@ function apiErrorOf(rec: any): ApiErrorState {
 
 /**
  * Everything {@link readTranscript} learns from the tail bytes: every returned field but the window and the percent, which are recomputed per call
- * from `identityModel`, `compactedAt` and `size` because they read env overrides and the compact-window cache (`docs/subsystems/sessions.md`).
+ * from `identityModel`, `compactedAt` and `size` because they read env overrides and the compact-window cache (`docs/subsystems/session-scan.md`).
  */
 type TailScan = Omit<ParsedTranscript, 'contextWindow' | 'contextPct'> & { identityModel: string | null; compactedAt: number | null; size: number };
 

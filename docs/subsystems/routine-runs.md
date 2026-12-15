@@ -1,0 +1,123 @@
+# Routine runs — the wrapper, the run log and the failure push
+
+What happens once a routine fires: the wrapper that runs it, the run log it appends, the push a failed run raises, and Run now. The job files,
+the owner and reconcile are in [routines.md](routines.md).
+
+## The wrapper
+
+`plugin/lib/run-routine.mjs <job> [--trigger schedule|manual] [--only <pin>...]`: plain Node, built-ins only, nothing imported from `server/`. It is the
+only process that runs a job. In order:
+
+1. Read `<dir>/<job>.md` and validate it with the same module the server uses. On a `--trigger schedule` fire with a missing, invalid or disabled
+   file it appends a `refused` record and exits 0, because the dashboard may have been down when the file changed. A manual run of a disabled
+   file is allowed (that is Run now on a paused job); the other two refuse manually too.
+2. Take `locks/<job>.lock` by linking a complete temp file into place (it fails on an existing lock, and no reader sees it empty), pid and boot id inside.
+   A live pid from this boot whose command line is `run-routine <job>` (or the pre-rename `run-schedule <job>`) makes it append
+   `refused` (`running`) and exit **75**; any other lock is stale and taken over, and the reader shows that run as lost. That test and the boot comparison
+   are `isWrapperCommand` and `sameBoot` in `shared/routine-file.ts`, the same two the server's lock sweep runs. The boot id is the seconds of
+   `sysctl -n kern.boottime` on mac and `/proc/sys/kernel/random/boot_id` on WSL. The wrapper and the server (`bootId()` in `routine-store.ts`) both run
+   `sysctl` with a 2 s timeout and memoise the first non-null id for the process, since the boot id cannot change under a running process (#721); a null
+   is not kept, so a failed read is retried. `test/guards/exec-timeout.test.ts` fails on an `execFileSync` in either file without a `timeout`.
+3. A scheduled fire more than 10 minutes after its slot is marked `late` (never a manual one).
+4. Compute the steps, append `start`, then per step: run the `when:` gate if the job has one (`bash -c` in the step's cwd and env, its own process
+   group, killed at 60 s), then `step-start` — with a `session` only when the step will launch — launch in its own process group, wait (kill at
+   `timeout`), `step-end`; then `end`. A gated-out step never mints a session id, exactly like a pin-skipped one, and neither does a step whose cwd is
+   missing: that check runs first for every step, gated or not, and fails it `no such cwd <path>` unlaunched. A stop that lands as the gate exits 0
+   still ends the step `stopped`, unlaunched.
+5. Exit 0 if every step passed, **1** if not, and an `end` with `stopped: true` and exit **143**/**130**/**129** on SIGTERM/SIGINT/SIGHUP: the signal goes
+   to the current step's process group, which has 10 s to exit before SIGKILL. A usage error is **64**. An error thrown mid-run exits 1 with no `end`
+   record, so the run reads as lost.
+
+A step is `ok` when the shell exits 0 or the claude result has `is_error: false`; `skipped` when its pin is missing or unlisted, or its `when:` gate
+exits 10 (`exit: 10`, `why` the reason: the last non-blank stdout line's string `reason` when it is a JSON object, else that line, else `when: exit 10`); otherwise `failed`, which
+includes `timeout` and `stopped` — a gate's other exits read `when: exit <n>`, `when: signal <SIG>` or `when: timeout`. `end.failed` counts every non-ok, non-skipped step, and a run is failed when `failed > 0` or `error` is set.
+
+The claude step is `claude -p --output-format json --session-id <uuid> --name '<job> · HH:MM'` plus the model, effort, permission mode, allowed tools and max turns from the
+file, the prompt on stdin. The mode is clamped to `SPAWN_MAX_PERMISSION` by `clampPermission` in `shared/routine-file.ts` (the lower rung wins, an unknown
+value ranks as `auto`), the one function the drawer's permission note also calls. With `CLAUDE_BIN` unset the run ends with `end.error`
+`claude cli not configured`. `--name` (the run's local start time) writes a `custom-title` record, so the Sessions board leads with the job and shows the
+project as a pill; every step of one run shares the name. See [spawn](spawn.md#routine-runs-the-other-detached-launch) for how Run now launches it.
+
+**The hook marker.** The child gets `CLAUDE_DASHBOARD_ROUTINE=<job>` and `--disallowed-tools AskUserQuestion`. The five user-global hooks
+(`ask-remote`, `plan-remote`, `permission-notify`, `stop-notify`, `remote-decision`) exit at once on the marker, so a step is never held for the answer
+window and never pushes "finished"; the routine's own failure push is the only one. With the question tool disallowed a step cannot stop to ask, so a
+prompt that needs an answer must say what to do instead. The marker is covered in [remote-message](remote-message.md) and
+[hooks-setup](../workflows/hooks-setup.md).
+
+## The run log
+
+`runs/<machine>.jsonl`, one JSON object per line, never under git:
+
+| Kind | Fields |
+|---|---|
+| `start` | `run`, `job`, `machine`, `trigger`, `at`, `slot` (scheduled only), `late`, `steps`, `pid` |
+| `step-start` | `run`, `step`, `repo`, `cwd`, `at`, `session` (only when a claude step launched) |
+| `step-end` | `run`, `step`, `at`, `ms`, `exit`, `outcome` (`ok`, `failed`, `skipped`, `timeout`, `stopped`), `why`, `tail` (shell, or a step its `when:` gate ended: last 20 lines), `cost`, `tokensIn`, `tokensOut`, `turns`, `model` |
+| `end` | `run`, `at`, `ms`, `ok`, `failed`, `skipped`, `stopped`, `error` (only when the run failed before its first step) |
+| `refused` | `job`, `at`, `trigger`, `why` (`running`, `file gone`, `invalid: <line>: <message>`, `disabled`; old records may also say `not this machine`), `pid`, `heldBy` |
+
+`server/lib/routine-log.ts` folds the file into `RoutineRun` (`running`, `ok`, `failed`, `lost`, `refused`). **Lost is derived at read time, never
+written**: a `start` with no `end` whose pid is dead, or alive but not running `run-routine <job>`, is lost. The age rule (older than the job's timeout
+times its steps plus 5 minutes) applies only where the pid cannot be checked, so a laptop that slept mid-run shows `running` until the wrapper ends it, and
+an `end` that arrives later supersedes the lost reading. A dead answer is confirmed by a re-read: the wrapper appends `end` before it exits, so a read
+that probed a pid dead syncs the log once more, and an `end` that landed between the first sync and the probe makes the run `ok`/`failed` in that same
+read — never a transient `lost`, nor its push. A refusal gets the id `refused-<machine>-<job>-<epoch ms>`. The reader is incremental, keeping an
+inode and byte offset per file: a file rotation renamed keeps its offset under the new name, a file that vanished or shrank in place rebuilds the whole
+fold from 0, and a torn last line stays unread until its newline arrives.
+
+The fold is bounded (spec `2026-11-14-poll-path-probes-design.md` A4, A6, A7). The liveness answer is memoised per run: `false` for good, `true` and
+`null` for 10 s (`LIVENESS_TTL_MS`), so a poll does not fork a `ps` per unfinished run; the `ps` itself has a 2 s timeout. Retention is 181 days
+(`RUN_RETAIN_DAYS`, twice the 90-day window for `prev`, plus one): a rotated archive stamped before the cutoff is not read unless the reader already
+tracks it, and the owner deletes it (`pruneArchives`, with each log rotation). A tracked archive that vanishes past the cutoff is dropped without the
+rebuild a vanished file otherwise costs, since every run in it is one the fold forgets anyway. After each read, runs that started before the cutoff are dropped from the fold, except each job's newest run that is
+not running, of any state, which is its `last` row. A finished run is built once and reused until a record for it arrives. Stats are over 7, 30 or 90 whole local days (`ROUTINE_WINDOWS`), built from
+calendar arithmetic so a DST change cannot shift a run across a day, with the previous window of the same length beside it; refusals are not runs.
+
+## Notifications
+
+`routine-failed` is the fifth push event, next to the four session ones in [push-notify](push-delivery.md#the-fifth-event-routine-failed). It sits under the
+master switch and the desk or phone routing, has its own Settings checkbox, and is exempt from `requireAfk`, `requireRemoteAnswer` and `requireAutoMode`,
+which gate interactive sessions that a 22:00 job does not have. `sendRoutineEvent` in `notify.ts` takes the run instead of a session id.
+
+The owner folds the log on start, on an `fs.watch` of `runs/`, and on every poll, so a push goes out with no browser open. The same fold then checks the
+backlog ticks' plan-review caps (`foldTickCaps`, the [`tick-capped` push](push-delivery.md#the-backlog-tick-event-tick-capped)), each in its own try/catch so
+one failing never stops the other. `notifyRoutineRuns` pushes each run once, tracked in memory and in `notified.json`:
+
+| Run | Title | Body |
+|---|---|---|
+| lost | `<job> · lost` | `started <time>, no end record · machine slept?` |
+| refused (any `why` but `running`) | `<job> · not run` | the `why` |
+| failed before its first step | `<job> · failed before start` | `end.error` |
+| failed | `<job> · <n> of <N> failed` | the first failed step's `why` |
+
+Success never pushes, and neither does a run that ended `stopped` (Stop, or SIGTERM from outside): it is marked seen and nothing is sent. A lost push is not
+followed by a second one if the run later ends. On the first start, with `notified.json` absent, `seedRoutineNotify` marks every run older than 24 h as
+notified without pushing, so installing the feature does not replay history. The click URL is `<publicUrl>/?view=routines&run=<id>`.
+
+The fold reaches back 181 days, far past the push horizon, so the dedupe is bounded by age, not by count. Only a run whose end, or for a lost
+or refused run whose start, falls within `PUSH_HORIZON_MS` (7 days) can push. Each id in `notified.json` carries that time and is pruned once it passes the
+same 7 days, so the ledger always covers every run the fold can offer. The 2000-id cap is a backstop: past it the oldest ids go and `floor` rises to the
+newest dropped time, and nothing at or before `floor` pushes. The first shape, a plain `{ids: [...]}` list, is read as ids stamped with the load time.
+
+## Launching on demand
+
+`POST /api/routines/:name/run` spawns the wrapper detached with `--trigger manual` through `spawn.ts`'s `spawnProcess`, with exactly `routineEnv(config)` as
+its environment, then reads the run id back from the log for up to 2 s (`READBACK_MS`) and answers `202 {run}`; `run` is `null` if the log had nothing yet.
+Only records carrying the spawned child's pid count, because two overlapping requests can both pass the lock check before either wrapper locks: the one whose
+wrapper loses the lock answers `409 already-running` from that wrapper's `refused` record instead of the other's run id. Any other refusal still reads as
+`run: null`, and so does this one against an installed wrapper older than the `pid` on `refused`.
+A missing or empty body, or a body without `only`, is a whole run. An `only` that is not an array of non-empty strings, is `[]`, has more than 200 entries
+(`ONLY_MAX`), or has an element starting with `-` or containing a control character is `400 bad-only` and nothing spawns; a body that is not valid JSON is
+`400 bad body`. `POST /api/routines/:name/stop` sends SIGTERM to the pid in the lock file after the same command-line check the wrapper uses.
+
+<!-- docs-sync:
+  sources:
+    - plugin/lib/run-routine.mjs
+    - server/lib/routine-run.ts
+    - server/lib/routine-log.ts
+    - server/lib/routine-notify.ts
+    - server/lib/routine-store.ts
+    - server/lib/notify.ts
+  kind: subsystem
+  verified: e003ef84946e1e1c3e7332db5db094b7a05b4b12
+-->

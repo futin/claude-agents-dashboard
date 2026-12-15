@@ -73,21 +73,17 @@ pnpm start   # serves the built app + API on http://localhost:4173
 full reference is [configuration](docs/workflows/configuration.md). Most day-to-day settings (theme, refresh rate, row count, notification policy) live
 in the app's **Settings** tab instead and need no restart.
 
-That's the whole basic setup. Everything below is optional.
-
 ## Features
 
 ### Watching sessions
 
-- **[Live session monitor](docs/subsystems/sessions.md)** — one row per session: status dot (working / question / incomplete / idle), project + branch,
-  model, context bar, current tool activity, expandable subagent detail, filter + sort toolbar, and a `Chat` button on every session that opens the chat —
-  and names the hold (`Answer` / `Plan?` / `Reply?` / `Allow?`) when a session is waiting on you. Five layouts: **Board** (Needs you / Working / Quiet
-  columns), **List**, **Split**, **Tiles** and **Triage**. A session whose `claude` process has exited is shown idle whatever its transcript says. A session
-  you deleted (archived) in the Claude desktop app drops off the list too, though its transcript stays on disk.
-- **[Chat drawer](docs/subsystems/chat.md)** — read any session's conversation: live-tailed, pageable back through the whole transcript, with an
-  all/text/you filter and markdown rendering. Its sidecar lists the session's facts (project, branch, model, effort level, session id with a copy button)
-  and its current plan. A session that ran `gh pr create` gets a **PR card** in the sidecar: state pill, `head → base`, checks, review and merge rows,
-  read live through `gh`; with `gh` missing or signed out it keeps the number and title from the transcript.
+- **[Live session monitor](docs/subsystems/sessions.md)** — one row per session: status dot, project + branch, model, context bar, current tool,
+  subagent detail, and a `Chat` button that names the hold (`Answer` / `Plan?` / `Reply?` / `Allow?`) when a session waits on you. Five layouts:
+  **Board**, **List**, **Split**, **Tiles** and **Triage**. A session whose `claude` process has exited shows idle whatever its transcript says; one you
+  deleted (archived) in the Claude desktop app drops off the list, though its transcript stays on disk.
+- **[Chat drawer](docs/subsystems/chat.md)** — read any session's conversation: live-tailed, pageable back through the whole transcript, filtered and
+  rendered as markdown, with the session's facts and plan beside it. A session that ran `gh pr create` gets a **PR card** read live through `gh`: state,
+  checks, review and merge; with `gh` missing or signed out it keeps the number and title from the transcript.
 
 ![Chat drawer: the conversation on the right; context, plan progress, PR card and session facts in the sidecar](test/visual/__screenshots__/sessions-daylight-1280-detail.png)
 
@@ -104,8 +100,7 @@ Answers, plan verdicts, messages and dictation are session write paths. All of t
   naming the command, plus a push. Display-only: you still answer in that terminal.
 - **[Remote messages](docs/subsystems/remote-message.md)** — when a turn finishes while you're away, the `Stop` hook holds it open for a short window and
   you type a follow-up into the drawer; the model reads it as your next instruction and carries on. No reply and the session just stops, as it always did.
-  Sessions the dashboard spawned itself are the exception to *away*: they have no terminal to type into, so their window opens — and survives the idle
-  sweep — whether you're at the desk or not. In the composer, Enter sends and Tab takes the suggested reply.
+  Sessions the dashboard spawned hold the window at the desk too, having no terminal to type into. In the composer, Enter sends and Tab takes the suggestion.
 - **[Dictation](docs/subsystems/dictation.md)** — a mic in that same composer: speak the follow-up instead of thumb-typing it on a phone. Recorded in the
   browser, transcoded and transcribed **on this machine** by a local whisper.cpp — no audio leaves the box. The transcript lands in the textarea as
   editable text; **send** stays a deliberate tap. Off until you install the engine, and needs HTTPS (`pnpm tunnel`) to record at all from a phone.
@@ -119,17 +114,13 @@ Answers, plan verdicts, messages and dictation are session write paths. All of t
     the same transcript continues and the same row wakes up.
   - **Stop:** while the server still holds a handle on the child, the expanded row and the drawer's sidecar carry a two-tap **stop** control
     (`Stop session` → `Really stop?`, with `Force stop` if the graceful signal doesn't land).
-  - **Desktop app:** on macOS with the Claude desktop app installed, the launch form also offers **Desktop**: the first turn runs headless and the drawer
-    follows it, then the session hands over to the desktop app on its own. That first turn is kept short — a quick question gets its answer, anything
-    longer a brief plan — so the hand-over comes within seconds and the work starts when you say go in the app. A finished dashboard session can be moved
-    there too, with **Open in desktop app** in its chat.
-  - Off by default (empty `CLAUDE_BIN`). How much a launch can do unattended is bounded by the `SPAWN_MAX_PERMISSION` ceiling on the host, never by the
-    browser. `SPAWN_OWN_ENTRYPOINT=true` makes spawns and routine runs stamp the dashboard's own entrypoint label instead of `sdk-cli`
-    ([why, and why it is unsupported](docs/subsystems/spawn.md#own-entrypoint-label)).
+  - **Desktop app:** on macOS with the Claude desktop app, the launch form also offers **Desktop**: a short first turn runs headless, then the session
+    hands over to the app on its own; a finished dashboard session moves there with **Open in desktop app** ([how](docs/subsystems/spawn-resume.md)).
+  - Off by default (empty `CLAUDE_BIN`, [below](#optional-setup)); what a launch may do unattended is capped on the host, never by the browser.
+    `SPAWN_OWN_ENTRYPOINT=true` stamps the dashboard's own entrypoint label ([why, and why unsupported](docs/subsystems/spawn-options.md#own-entrypoint-label)).
 - **[Routines](docs/subsystems/routines.md)** — scheduled jobs as markdown files kept per machine in `~/.claude/routines/jobs` (`ROUTINES_DIR` overrides
-  it; an older git-synced `~/claude-global/routines/` is [copied in once](docs/subsystems/routines.md#per-machine-since-2026-11-09) and then no longer
-  read), installed as launchd jobs (macOS) or crontab lines (WSL), with a Jobs ledger, an editor drawer (a Form view or the raw file) and the Runs log; a
-  failed run sends a push. No scheduler runs in the server: the OS fires the plugin's wrapper, so a job still runs while the dashboard is down.
+  it), installed as launchd jobs (macOS) or crontab lines (WSL), with a Jobs ledger, an editor drawer and the Runs log; a failed run sends a push. No
+  scheduler runs in the server: the OS fires the plugin's wrapper, so a job still runs while the dashboard is down.
 
 ### Your repos
 
@@ -141,17 +132,14 @@ Answers, plan verdicts, messages and dictation are session write paths. All of t
 
 ### Usage and limits
 
-- **[Usage bars and forecast](docs/subsystems/usage-limits.md)** — the 5h / Week account rate-limit bars, in the
-  [account chip](docs/subsystems/account-header.md) above every section (who the CLI is signed in as, with the full bars in its popover), same numbers as
-  `/usage` in the CLI. Each has a time strip underneath: how much of the window has elapsed, your burn rate, and where the current pace projects 100% — as a
-  band rather than a single tick while the estimate is still young. Opt in to recording and the weekly projection learns which hours you actually work, so
-  idle nights stop being counted as burn.
-- **[Usage tab](docs/subsystems/usage-limits.md#the-inspector)** — three sub-tabs:
+- **[Usage bars and forecast](docs/subsystems/usage-limits.md)** — the 5h / Week rate-limit bars in the [account chip](docs/subsystems/account-header.md)
+  above every section, same numbers as `/usage` in the CLI. Each has a time strip: how much of the window has elapsed, your burn rate, and where the
+  current pace projects 100%. Opt in to recording and the weekly projection learns which hours you actually work, so idle nights stop counting as burn.
+- **[Usage tab](docs/subsystems/usage-tab.md#the-inspector)** — three sub-tabs:
   - **Forecast:** the duty-cycle inspector behind that projection — a 24×7 hour-of-week heatmap of the learned weights plus the forward walk to the weekly
     reset, so the projection can be checked rather than trusted. Read-only; it never exposes raw samples or file paths.
-  - **[Token value](docs/subsystems/usage-limits.md#token-value-per-model-the-exchange-rate-and-its-drift):** what a percent *is* — tokens per 1% of the
-    5-hour window per model (with the weekly limit's equivalent alongside), measured on this machine because the budget is never published, with a verdict
-    on whether that price has drifted. Ratios between token types only — no currency anywhere.
+  - **[Token value](docs/subsystems/usage-ledger.md#token-value-per-model-the-exchange-rate-and-its-drift):** tokens per 1% of the 5-hour window per model,
+    measured on this machine because the budget is never published, with a drift verdict. Ratios between token types only — no currency anywhere.
   - **History:** the recorded 5h and weekly utilization over the last N days.
 
 <details>
@@ -183,11 +171,9 @@ Answers, plan verdicts, messages and dictation are session write paths. All of t
 
 ### The app itself
 
-- **[Settings tab](docs/subsystems/settings.md)** — five themes (Daylight, Midnight Radar, Graphite, Amber CRT, Nightshift), density and text scale, which section
-  the app lands on, refresh rate, the scan knobs, the default model and effort for the launch panel and whether it starts on Dashboard or Desktop, where
-  the composer's suggested reply comes from, the browser-notification switch, the push-notification policy, usage-history recording, tailnet write trust,
-  and the remote-answer idle threshold and answer window — all editable in the app, no `.env` edit or rebuild. Two pages, one per store: Local (this
-  browser) and Shared (the server's settings file). It also names any `.env` key edited since the server started, because those are read once, at startup.
+- **[Settings tab](docs/subsystems/settings.md)** — themes, density and text scale, refresh rate, the scan knobs, launch defaults, the push policy and the
+  rest, all editable in the app with no `.env` edit or rebuild. Two pages, one per store: Local (this browser) and Shared (the server's settings file). It
+  also names any `.env` key edited since the server started, because those are read once, at startup.
 - **[What's new](docs/subsystems/releases.md)** — the version chip at the foot of the side rail opens every release of the dashboard, newest first, read from
   the checkout's own release tags. Releases are cut once a night: one version per day, its notes grouped by area with a link to each PR.
 - **[Phone access & origin badge](docs/subsystems/remote-access.md)** — reach the dashboard over LAN, Tailscale, or a tunnel; a pill on the Board card shows
@@ -210,10 +196,9 @@ Answers, plan verdicts, messages and dictation are session write paths. All of t
 ## Optional setup
 
 - **All seven hooks, one command** — `pnpm hooks:install` symlinks them into `~/.claude` and merges the nine settings entries, idempotently, with `--dry-run`
-  and `--uninstall`: [setup](docs/workflows/hooks-setup.md). Everything below that mentions a hook is what it automates; you still choose the token, the
-  topic, and whether remote answering is on. One of the seven is not a dashboard feature at all: `kill-guard.sh` refuses a broad `pkill`/`killall` from a
-  Bash tool call, which is what once took this repo's own dev server down from a session running somewhere else. A `pgrep` that feeds `kill` is refused
-  the same way.
+  and `--uninstall`: [setup](docs/workflows/hooks-setup.md). You still choose the token, the topic, and whether remote answering is on. One of the seven,
+  `kill-guard.sh`, is not a dashboard feature: it refuses a broad `pkill`/`killall`, or a `pgrep` feeding `kill`, from a Bash tool call — what once
+  took this repo's own dev server down from a session running somewhere else.
 - **Phone / away-from-home access** — nothing to configure in the app for LAN or Tailscale; a public tunnel's hostname goes in `ALLOWED_HOSTS`. `pnpm
   tailnet` publishes the dashboard to your tailnet over HTTPS. See [remote access](docs/subsystems/remote-access.md) for LAN, Tailscale, and tunnel
   options.
@@ -225,11 +210,9 @@ Answers, plan verdicts, messages and dictation are session write paths. All of t
   if other devices can reach the dashboard — the endpoint spawns processes, and every tailnet device may call it while tailnet trust is on (the default); a
   LAN client needs `ANSWER_TOKEN`.
 - **New sessions (spawn)** — 1 step, ~1 minute: point `CLAUDE_BIN` at your `claude` binary (`which claude`), and set `SPAWN_MAX_PERMISSION` below its
-  `auto` default if that's more than you want an unattended launch to have. Read the [security posture](docs/subsystems/spawn.md#security-posture) first —
-  this is the widest write surface in the app; it sits behind the same write gate (this machine, a trusted tailnet, or `ANSWER_TOKEN`), and the
-  remote-answer toggle, so flipping that pill off stops launching too.
+  `auto` default if that's more than an unattended launch should have. Read the [security posture](docs/subsystems/spawn.md#security-posture) first: the
+  widest write surface in the app, behind the same write gate (this machine, a trusted tailnet, or `ANSWER_TOKEN`) and the remote-answer toggle.
 - **Docker** — production and dev images, read-only `~/.claude` mount: [docker](docs/workflows/docker.md). Writes from a container need `ANSWER_TOKEN`.
-- **Configuration** — everything is optional, defaults work out of the box; the full `.env` reference is in [configuration](docs/workflows/configuration.md).
 
 ## Install the skills
 
@@ -256,14 +239,8 @@ committed and pushed and `pnpm plugin:sync` has run. The script compares `plugin
 
 ## How it works
 
-1. The browser polls `GET /api/sessions` every 3 seconds while its tab is visible (and while hidden too, when Settings' **Notify this browser** is on).
-2. The server lists the transcripts under `~/.claude/projects`, ranks them by recency, and tail-reads the last 256 KB of each — enough to derive tokens,
-   model, context window, current activity and status. A `ps` + `lsof` pass marks sessions whose `claude` process has exited as idle.
-3. Detail views (subagents, chat pages, config, analytics) fetch lazily when you open them.
-
-No database and no daemon: state lives in memory, plus a few gitignored files in the checkout for settings and opt-in usage recording. The server is
-TypeScript run directly by `tsx` in dev and prod alike; the client is Vite + React. The only feature that ships hooks into Claude Code is the opt-in
-remote-control set above. The full picture is in [`docs/overview.md`](docs/overview.md).
+The browser polls the server every 3 seconds; the server tail-reads the newest transcripts and keeps its state in memory, plus a few gitignored files
+for settings and opt-in usage recording. No database and no daemon. The data flow and the principles are in [`docs/overview.md`](docs/overview.md).
 
 ## Footprint and security
 
@@ -306,14 +283,14 @@ pnpm test:visual # screenshot/overflow/contrast suite, macOS only; --update-snap
 pnpm test:coverage # every suite under one c8 run, gated on the coverage floors; CI runs it on main, not on PRs
 ```
 
-Layout: `server/` (Node + TypeScript), `client/` (Vite + React), `shared/` (the typed API contract both sides use), `test/`, and `plugin/` (the installable
-skills). `main` takes changes only through pull requests with a [Conventional Commits](https://www.conventionalcommits.org) title; CI runs typecheck,
-build and tests on each one, and `feat` / `fix` / `perf` merges roll into the nightly release. The working rules for contributors — human or Claude — are in
+`main` takes changes only through pull requests with a [Conventional Commits](https://www.conventionalcommits.org) title; CI runs typecheck, build and
+tests on each one, and `feat` / `fix` / `perf` merges roll into the nightly release. The working rules for contributors — human or Claude — are in
 [`.claude/CLAUDE.md`](.claude/CLAUDE.md); CI and releases are in [ci](docs/workflows/ci.md).
 
 ## Documentation
 
-[`docs/overview.md`](docs/overview.md) is the entry point — domains, data flow, HTTP surface, repo layout, and the map of every doc. Per-subsystem deep
+[`docs/overview.md`](docs/overview.md) is the entry point — domains, data flow, principles, and the map of every doc; the HTTP surface is in
+[http-server](docs/subsystems/http-server.md), and each module's header comment describes its file. Per-subsystem deep
 dives (mechanism + invariants) live in [`docs/subsystems/`](docs/subsystems/); runnable procedures (configuration, Docker, the hook installer, the
 remote-answers hook, push-notification and dictation setup, CI and releases) in [`docs/workflows/`](docs/workflows/).
 

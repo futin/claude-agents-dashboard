@@ -101,7 +101,7 @@ override it (see `dashboard.section` below).
   `?view=routines` is the third: it lands on the Routines section instead, on Jobs, or on Runs when the link carries a run (`routinesTab`). A failed
   routine run's push adds `&run=<id>` (`server/lib/notify.ts` `routineClickUrl`): `readRunParam` takes it in the same single parse, behind a
   `[A-Za-z0-9._-]{1,128}` shape check, `deepLinkRun()` keeps answering after the strip, and Routines › Runs opens with that run's fold open.
-  See [routines](routines.md#notifications). `?view=usage`, a usage-limit push (`server/lib/notify.ts` `usageClickUrl`), lands on the Usage section and
+  See [routines](routine-runs.md#notifications). `?view=usage`, a usage-limit push (`server/lib/notify.ts` `usageClickUrl`), lands on the Usage section and
   has no sub-view to set.
 - **Which of the five shapes draws the list is deliberately NOT in `dashboard.view`.** It
   used to be a `View` field, which made one click in the switcher the shape every future load

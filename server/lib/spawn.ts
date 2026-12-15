@@ -73,7 +73,7 @@ export const NAME_CAP = 60;
 
 /**
  * Appended to a fresh desktop launch's system prompt (`SpawnInput.kickoff`), so its headless first turn ends quickly and the hand-over fires within
- * seconds instead of after the whole task (docs/subsystems/spawn.md §Launching in the desktop app). Fixed text: it lands in argv, which `ps` shows.
+ * seconds instead of after the whole task (docs/subsystems/spawn-resume.md §Launching in the desktop app). Fixed text: it lands in argv, which `ps` shows.
  */
 export const DESKTOP_KICKOFF_PROMPT =
   'This session moves to the Claude desktop app as soon as this turn ends, and the user continues it there. Keep this first turn short. ' +
@@ -172,7 +172,7 @@ export interface SpawnInput {
   suggestMarker?: boolean;
   /**
    * A plugin-trimmed launch: argv ends `--settings <file>`, the file `server/lib/plugin-trim.ts` wrote. Set by `serveSpawn` only, never from the request
-   * body — a client-sent path is dropped by {@link parseSpawnRequest} (docs/subsystems/spawn.md §Plugin trim).
+   * body — a client-sent path is dropped by {@link parseSpawnRequest} (docs/subsystems/spawn-options.md §Plugin trim).
    */
   settingsFile?: string;
 }

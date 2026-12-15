@@ -2,7 +2,7 @@
  * transcript-listing.ts — one held listing of the transcript tree, shared by every request path, the sessions poll included.
  *
  * The `/api/sessions` poll reads it with a 1 s max age (`POLL_LISTING_MAX_AGE_MS`), so each tab's poll still lists fresh while a second tab and the hub
- * tile inside the same second share one walk (`docs/subsystems/sessions.md`). Session lookups, the pin and management lists and the routine pin checks
+ * tile inside the same second share one walk (`docs/subsystems/session-scan.md`). Session lookups, the pin and management lists and the routine pin checks
  * read it with the default {@link LISTING_MAX_AGE_MS} instead of each walking the tree again — a pin toggle used to list it four times (43–55 ms warm
  * here, 2026-11-15, 656 transcripts; 7.5–14 ms with one listing). The first caller past its max age takes one fresh walk and the rest share it.
  *

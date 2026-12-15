@@ -26,7 +26,7 @@ context](https://developer.mozilla.org/en-US/docs/Web/Security/Secure_Contexts):
 `localhost`. That makes dictation impossible over a plain-http tailnet URL or a LAN IP,
 which is exactly the shape of a phone visit to this dashboard. Before this feature,
 publishing an HTTPS serve
-([remote-access](remote-access.md#publishing-to-the-tailnet-pnpm-tailnet)) was a nicety —
+([remote-access](../workflows/tailscale-setup.md#publishing-to-the-tailnet-pnpm-tailnet)) was a nicety —
 no port number in the bookmark, no cert warning. Now it's the only route that lets a phone
 dictate at all.
 

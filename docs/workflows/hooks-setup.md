@@ -24,23 +24,13 @@ eating the flags.)
 ## What it does
 
 **Seven symlinks** into `~/.claude/hooks/` — links, never copies, so `git pull` updates the
-hooks in place:
-
-| Repo script | Installed as |
-|---|---|
-| `scripts/ask-remote-hook.sh` | `ask-remote.sh` |
-| `scripts/plan-remote-hook.sh` | `plan-remote.sh` |
-| `scripts/permission-notify-hook.sh` | `permission-notify.sh` |
-| `scripts/stop-notify-hook.sh` | `stop-notify.sh` |
-| `scripts/stop-failure-hook.sh` | `stop-failure.sh` |
-| `scripts/remote-decision-hook.sh` | `remote-decision.sh` |
-| `scripts/kill-guard-hook.sh` | `kill-guard.sh` |
+hooks in place: each `scripts/<name>-hook.sh` is installed as `<name>.sh` (all seven are named in the table below).
 
 `scripts/hook-common.sh` is not linked: every hook but `kill-guard-hook.sh` sources it from beside its own real path (one `readlink` of the installed link),
 so it needs no link of its own and `--uninstall` has nothing more to remove. A checkout that predates it makes those six exit 0, like a missing hook. `kill-guard-hook.sh`
 does not use it and stays self-contained.
 
-**Nine entries** in `~/.claude/settings.json`:
+**Nine entries** in `~/.claude/settings.json` (why the 630s timeouts are load-bearing: [remote-answer](../subsystems/remote-answer.md#invariants)):
 
 | Event | Matcher | Hook | Timeout |
 |---|---|---|---|
@@ -62,7 +52,7 @@ Nine entries, seven scripts: `permission-notify.sh` is registered twice on purpo
 it; without it the banner still prints on the first prompt, but a compacted session loses it until the mode flips.
 
 `stop-failure.sh` answers `StopFailure`, which the CLI fires **instead of** `Stop` when an API error ends a turn: it posts the error kind so the phone gets
-`Turn failed — <kind>` rather than silence ([push-notify](../subsystems/push-notify.md#what-a-push-contains)). The CLI ignores its output, so 10 s covers its
+`Turn failed — <kind>` rather than silence ([push-notify](../subsystems/push-delivery.md#what-a-push-contains)). The CLI ignores its output, so 10 s covers its
 one capped POST. A CLI older than 2.1.308 has no `StopFailure` event and ignores the entry.
 
 ### The odd one out: `kill-guard.sh`
@@ -96,9 +86,6 @@ piece. A refusal is.
 flag file, so that switching it off stays something a human did on purpose rather than
 something a session can arrange for itself and forget to undo. Without `jq` it exits
 silently and allows the call, like every other hook here.
-
-The 630s timeouts are load-bearing, not padding: a held hook must outlive the dashboard's
-answer window plus 15s (600s by default; Settings warns above 615) or the CLI kills it mid-hold.
 
 ## Why an installer and not a checked-in `.claude/settings.json`
 

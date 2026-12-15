@@ -175,7 +175,7 @@ silencing an unrelated prompt.
   `ANSWER_TOKEN`; a hook on loopback needs no token). It steers no agent, but without the gate
   anyone on the LAN could light up rows.
 - **A routine step never notifies.** The hook exits 0 right after its `CLAUDECODE` check when `CLAUDE_DASHBOARD_ROUTINE` (or the pre-rename
-  `CLAUDE_DASHBOARD_SCHEDULE`) is set, so a dialog in an unattended [routine](routines.md#the-wrapper) step neither lights the row nor pushes
+  `CLAUDE_DASHBOARD_SCHEDULE`) is set, so a dialog in an unattended [routine](routine-runs.md#the-wrapper) step neither lights the row nor pushes
   (`test/hooks/hooks-routine-marker.test.ts`).
 - **Per-session, not per-call:** one entry per session id, a second notify supersedes the first
   and re-arms the TTL — matching the CLI, which shows one dialog at a time.

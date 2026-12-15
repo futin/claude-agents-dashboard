@@ -84,7 +84,7 @@ end/duration. Results are returned newest-first.
 can finish late (via a downstream notification) *after* a later job has already
 completed. This is exactly why `agents.ts` walks the whole file rather than
 stopping at the last finished job. See
-[`docs/subsystems/sessions.md` §Expandable subagent detail](../subsystems/sessions.md#expandable-subagent-detail) for the incremental cache built on top
+[`docs/subsystems/sessions.md` §Expandable subagent detail](../subsystems/session-detail.md#expandable-subagent-detail) for the incremental cache built on top
 (`server/lib/agents-cache.ts`). The idea that designed it, `backlog/ideas/done/idea-1-incremental-cache-for-subagent-tracking.md`, left the tree when the
 backlog moved to GitHub; read it with `git show 31088b8^:backlog/ideas/done/idea-1-incremental-cache-for-subagent-tracking.md`.
 
@@ -176,7 +176,7 @@ through `scan-snapshot.ts`'s `sharedProcProbe`: a call joins a probe still runni
 - **Granularity is per-cwd** (claude doesn't hold the `.jsonl` open and exposes no
   session id in argv/env), so two sessions in the same directory can't be told
   apart — a dead one there still reads live. One exception: a session this dashboard stopped reads dead even in a shared cwd, because the spawn store
-  keeps a RAM-only stop mark per id (`stoppedSessions()`, [spawn](../subsystems/spawn.md#stop-marks-a-stopped-row-reads-dead-even-in-a-shared-cwd)) until a
+  keeps a RAM-only stop mark per id (`stoppedSessions()`, [spawn](../subsystems/spawn-lifecycle.md#stop-marks-a-stopped-row-reads-dead-even-in-a-shared-cwd)) until a
   newer record (a resume) clears it. The mark lives in RAM only, so a server restart forgets it.
 - **Fail-open**: `composeLiveCwds` returns `null`, which skips the gate, when `ps` failed, `ps` matched no pid, `lsof` produced nothing usable, or pids
   matched but `lsof` named no cwd. A non-zero `lsof` exit still counts when it printed stdout (`usableLsofStdout`): lsof exits 1 on processes it may not

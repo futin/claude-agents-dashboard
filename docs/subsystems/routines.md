@@ -210,7 +210,7 @@ the env file's content counts as an `update`.
 
 **The baked environment.** `routineEnv(config)` builds one list for both an installed job and a `/run` spawn: `PATH`, `HOME`, `USER` and `LOGNAME` as the server sees them,
 `CLAUDE_BIN`, `SPAWN_MAX_PERMISSION`, `SYNC_PERMISSION_MODE`, `ROUTINE_MACHINE` and `ROUTINES_DIR`, plus `CLAUDE_CODE_ENTRYPOINT=claude-agents-dashboard`
-only under `SPAWN_OWN_ENTRYPOINT` ([spawn](spawn.md#own-entrypoint-label)); toggling it reaches installed jobs at the next reconcile. `.env` values live in `Config`, never in
+only under `SPAWN_OWN_ENTRYPOINT` ([spawn](spawn-options.md#own-entrypoint-label)); toggling it reaches installed jobs at the next reconcile. `.env` values live in `Config`, never in
 `process.env`, so nothing reaches a child unless it is baked; without this `git`, `gh`, `pnpm` and the CLI's own plugin launches exit 127 under launchd
 and cron, which hand a job no shell rc. `USER` (with `LOGNAME`, falling back to the OS account name when the server has neither) is what the `claude`
 CLI looks its claude.ai login up by in the macOS Keychain; without it every claude step fails `Not logged in · Please run /login`. `RUN_ROUTINE_GRACE_MS` is a wrapper test seam and is not baked.
@@ -223,112 +223,7 @@ while something is pending, after every save, toggle or delete, from the Reconci
 The wrapper path baked in is the **installed** plugin's `lib/run-routine.mjs`, never the repo checkout's. It is `lib/`, not `bin/`, because Claude Code
 puts every plugin's `bin/` on the Bash PATH of every session.
 
-## The wrapper
-
-`plugin/lib/run-routine.mjs <job> [--trigger schedule|manual] [--only <pin>...]`: plain Node, built-ins only, nothing imported from `server/`. It is the
-only process that runs a job. In order:
-
-1. Read `<dir>/<job>.md` and validate it with the same module the server uses. On a `--trigger schedule` fire with a missing, invalid or disabled
-   file it appends a `refused` record and exits 0, because the dashboard may have been down when the file changed. A manual run of a disabled
-   file is allowed (that is Run now on a paused job); the other two refuse manually too.
-2. Take `locks/<job>.lock` by linking a complete temp file into place (it fails on an existing lock, and no reader sees it empty), pid and boot id inside.
-   A live pid from this boot whose command line is `run-routine <job>` (or the pre-rename `run-schedule <job>`) makes it append
-   `refused` (`running`) and exit **75**; any other lock is stale and taken over, and the reader shows that run as lost. That test and the boot comparison
-   are `isWrapperCommand` and `sameBoot` in `shared/routine-file.ts`, the same two the server's lock sweep runs. The boot id is the seconds of
-   `sysctl -n kern.boottime` on mac and `/proc/sys/kernel/random/boot_id` on WSL. The wrapper and the server (`bootId()` in `routine-store.ts`) both run
-   `sysctl` with a 2 s timeout and memoise the first non-null id for the process, since the boot id cannot change under a running process (#721); a null
-   is not kept, so a failed read is retried. `test/guards/exec-timeout.test.ts` fails on an `execFileSync` in either file without a `timeout`.
-3. A scheduled fire more than 10 minutes after its slot is marked `late` (never a manual one).
-4. Compute the steps, append `start`, then per step: run the `when:` gate if the job has one (`bash -c` in the step's cwd and env, its own process
-   group, killed at 60 s), then `step-start` — with a `session` only when the step will launch — launch in its own process group, wait (kill at
-   `timeout`), `step-end`; then `end`. A gated-out step never mints a session id, exactly like a pin-skipped one, and neither does a step whose cwd is
-   missing: that check runs first for every step, gated or not, and fails it `no such cwd <path>` unlaunched. A stop that lands as the gate exits 0
-   still ends the step `stopped`, unlaunched.
-5. Exit 0 if every step passed, **1** if not, and an `end` with `stopped: true` and exit **143**/**130**/**129** on SIGTERM/SIGINT/SIGHUP: the signal goes
-   to the current step's process group, which has 10 s to exit before SIGKILL. A usage error is **64**. An error thrown mid-run exits 1 with no `end`
-   record, so the run reads as lost.
-
-A step is `ok` when the shell exits 0 or the claude result has `is_error: false`; `skipped` when its pin is missing or unlisted, or its `when:` gate
-exits 10 (`exit: 10`, `why` the reason: the last non-blank stdout line's string `reason` when it is a JSON object, else that line, else `when: exit 10`); otherwise `failed`, which
-includes `timeout` and `stopped` — a gate's other exits read `when: exit <n>`, `when: signal <SIG>` or `when: timeout`. `end.failed` counts every non-ok, non-skipped step, and a run is failed when `failed > 0` or `error` is set.
-
-The claude step is `claude -p --output-format json --session-id <uuid> --name '<job> · HH:MM'` plus the model, effort, permission mode, allowed tools and max turns from the
-file, the prompt on stdin. The mode is clamped to `SPAWN_MAX_PERMISSION` by `clampPermission` in `shared/routine-file.ts` (the lower rung wins, an unknown
-value ranks as `auto`), the one function the drawer's permission note also calls. With `CLAUDE_BIN` unset the run ends with `end.error`
-`claude cli not configured`. `--name` (the run's local start time) writes a `custom-title` record, so the Sessions board leads with the job and shows the
-project as a pill; every step of one run shares the name. See [spawn](spawn.md#routine-runs-the-other-detached-launch) for how Run now launches it.
-
-**The hook marker.** The child gets `CLAUDE_DASHBOARD_ROUTINE=<job>` and `--disallowed-tools AskUserQuestion`. The five user-global hooks
-(`ask-remote`, `plan-remote`, `permission-notify`, `stop-notify`, `remote-decision`) exit at once on the marker, so a step is never held for the answer
-window and never pushes "finished"; the routine's own failure push is the only one. With the question tool disallowed a step cannot stop to ask, so a
-prompt that needs an answer must say what to do instead. The marker is covered in [remote-message](remote-message.md) and
-[hooks-setup](../workflows/hooks-setup.md).
-
-## The run log
-
-`runs/<machine>.jsonl`, one JSON object per line, never under git:
-
-| Kind | Fields |
-|---|---|
-| `start` | `run`, `job`, `machine`, `trigger`, `at`, `slot` (scheduled only), `late`, `steps`, `pid` |
-| `step-start` | `run`, `step`, `repo`, `cwd`, `at`, `session` (only when a claude step launched) |
-| `step-end` | `run`, `step`, `at`, `ms`, `exit`, `outcome` (`ok`, `failed`, `skipped`, `timeout`, `stopped`), `why`, `tail` (shell, or a step its `when:` gate ended: last 20 lines), `cost`, `tokensIn`, `tokensOut`, `turns`, `model` |
-| `end` | `run`, `at`, `ms`, `ok`, `failed`, `skipped`, `stopped`, `error` (only when the run failed before its first step) |
-| `refused` | `job`, `at`, `trigger`, `why` (`running`, `file gone`, `invalid: <line>: <message>`, `disabled`; old records may also say `not this machine`), `pid`, `heldBy` |
-
-`server/lib/routine-log.ts` folds the file into `RoutineRun` (`running`, `ok`, `failed`, `lost`, `refused`). **Lost is derived at read time, never
-written**: a `start` with no `end` whose pid is dead, or alive but not running `run-routine <job>`, is lost. The age rule (older than the job's timeout
-times its steps plus 5 minutes) applies only where the pid cannot be checked, so a laptop that slept mid-run shows `running` until the wrapper ends it, and
-an `end` that arrives later supersedes the lost reading. A dead answer is confirmed by a re-read: the wrapper appends `end` before it exits, so a read
-that probed a pid dead syncs the log once more, and an `end` that landed between the first sync and the probe makes the run `ok`/`failed` in that same
-read — never a transient `lost`, nor its push. A refusal gets the id `refused-<machine>-<job>-<epoch ms>`. The reader is incremental, keeping an
-inode and byte offset per file: a file rotation renamed keeps its offset under the new name, a file that vanished or shrank in place rebuilds the whole
-fold from 0, and a torn last line stays unread until its newline arrives.
-
-The fold is bounded (spec `2026-11-14-poll-path-probes-design.md` A4, A6, A7). The liveness answer is memoised per run: `false` for good, `true` and
-`null` for 10 s (`LIVENESS_TTL_MS`), so a poll does not fork a `ps` per unfinished run; the `ps` itself has a 2 s timeout. Retention is 181 days
-(`RUN_RETAIN_DAYS`, twice the 90-day window for `prev`, plus one): a rotated archive stamped before the cutoff is not read unless the reader already
-tracks it, and the owner deletes it (`pruneArchives`, with each log rotation). A tracked archive that vanishes past the cutoff is dropped without the
-rebuild a vanished file otherwise costs, since every run in it is one the fold forgets anyway. After each read, runs that started before the cutoff are dropped from the fold, except each job's newest run that is
-not running, of any state, which is its `last` row. A finished run is built once and reused until a record for it arrives. Stats are over 7, 30 or 90 whole local days (`ROUTINE_WINDOWS`), built from
-calendar arithmetic so a DST change cannot shift a run across a day, with the previous window of the same length beside it; refusals are not runs.
-
-## Notifications
-
-`routine-failed` is the fifth push event, next to the four session ones in [push-notify](push-notify.md#the-fifth-event-routine-failed). It sits under the
-master switch and the desk or phone routing, has its own Settings checkbox, and is exempt from `requireAfk`, `requireRemoteAnswer` and `requireAutoMode`,
-which gate interactive sessions that a 22:00 job does not have. `sendRoutineEvent` in `notify.ts` takes the run instead of a session id.
-
-The owner folds the log on start, on an `fs.watch` of `runs/`, and on every poll, so a push goes out with no browser open. The same fold then checks the
-backlog ticks' plan-review caps (`foldTickCaps`, the [`tick-capped` push](push-notify.md#the-backlog-tick-event-tick-capped)), each in its own try/catch so
-one failing never stops the other. `notifyRoutineRuns` pushes each run once, tracked in memory and in `notified.json`:
-
-| Run | Title | Body |
-|---|---|---|
-| lost | `<job> · lost` | `started <time>, no end record · machine slept?` |
-| refused (any `why` but `running`) | `<job> · not run` | the `why` |
-| failed before its first step | `<job> · failed before start` | `end.error` |
-| failed | `<job> · <n> of <N> failed` | the first failed step's `why` |
-
-Success never pushes, and neither does a run that ended `stopped` (Stop, or SIGTERM from outside): it is marked seen and nothing is sent. A lost push is not
-followed by a second one if the run later ends. On the first start, with `notified.json` absent, `seedRoutineNotify` marks every run older than 24 h as
-notified without pushing, so installing the feature does not replay history. The click URL is `<publicUrl>/?view=routines&run=<id>`.
-
-The fold reaches back 181 days, far past the push horizon, so the dedupe is bounded by age, not by count. Only a run whose end, or for a lost
-or refused run whose start, falls within `PUSH_HORIZON_MS` (7 days) can push. Each id in `notified.json` carries that time and is pruned once it passes the
-same 7 days, so the ledger always covers every run the fold can offer. The 2000-id cap is a backstop: past it the oldest ids go and `floor` rises to the
-newest dropped time, and nothing at or before `floor` pushes. The first shape, a plain `{ids: [...]}` list, is read as ids stamped with the load time.
-
-## Launching on demand
-
-`POST /api/routines/:name/run` spawns the wrapper detached with `--trigger manual` through `spawn.ts`'s `spawnProcess`, with exactly `routineEnv(config)` as
-its environment, then reads the run id back from the log for up to 2 s (`READBACK_MS`) and answers `202 {run}`; `run` is `null` if the log had nothing yet.
-Only records carrying the spawned child's pid count, because two overlapping requests can both pass the lock check before either wrapper locks: the one whose
-wrapper loses the lock answers `409 already-running` from that wrapper's `refused` record instead of the other's run id. Any other refusal still reads as
-`run: null`, and so does this one against an installed wrapper older than the `pid` on `refused`.
-A missing or empty body, or a body without `only`, is a whole run. An `only` that is not an array of non-empty strings, is `[]`, has more than 200 entries
-(`ONLY_MAX`), or has an element starting with `-` or containing a control character is `400 bad-only` and nothing spawns; a body that is not valid JSON is
-`400 bad body`. `POST /api/routines/:name/stop` sends SIGTERM to the pid in the lock file after the same command-line check the wrapper uses.
+A run — the wrapper, the run log, the failure push and Run now — is in [routine-runs.md](routine-runs.md).
 
 ## HTTP surface
 
@@ -346,7 +241,7 @@ Write routes are gate-only writes ([who may write](remote-access.md#who-may-writ
 | `POST /api/routines/validate` | `{text, name?}` → `{errors, summary, nextAt}`, `nextAt` the schedule's next fire on the host's clock (null when invalid or manual), which the Schedule hint shows; read-only, outside the write gate | `500 validate failed` (pins unreadable) |
 | `POST /api/routines/reconcile` | `{apply?}` → the plan; applies when `apply` | |
 | `POST /api/routines/reveal` | `{name?}`: open the folder, or reveal that job's file, with `open` / `open -R`; macOS only | `400 expected {name?: string}` for a body that is not a JSON object (malformed, empty, over the cap — the connection closes), `501 reveal needs macOS`, `404 no routines folder` or `no such job`, `500 open failed` |
-| `POST /api/routines/:name/run` | see above | `400 bad body`, `bad-only`; `404`; `409 already-running`, `no-plugin`, `invalid`, `not-owner`; `500 spawn-failed` |
+| `POST /api/routines/:name/run` | see [Launching on demand](routine-runs.md#launching-on-demand) | `400 bad body`, `bad-only`; `404`; `409 already-running`, `no-plugin`, `invalid`, `not-owner`; `500 spawn-failed` |
 | `POST /api/routines/:name/stop` | `204` | `409 not-running` |
 | `GET /api/sessions/:id/row` | one `Session` row for any id a transcript resolves, no lookback, so a run older than the Sessions window opens in the ChatDrawer | `400 bad id`, `404 no such session`, `500 transcript unreadable` |
 
@@ -354,10 +249,8 @@ The owner's pin routes rewrite `pins.json` after every pin change, so a fan-out 
 
 ## The Routines page
 
-The Routines section, second in the rail, `client/src/components/routines/`; its two pages, Jobs and Runs, are the rail's sub-items (`routinesTab`). `RoutinesView` owns the `/api/routines` poll (`useRoutines`, on
-`settings.refreshMs`, through `createPollSeq` so a stale answer never lands over a newer one), the single write helper (`useRoutineWrite`, which sends through
-`client/src/lib/postWrite.ts`: one status
-line under the toolbar, a `busy` set of in-flight write keys so only the clicked controls grey out, and a re-poll after every success), the drawer and the ChatDrawer.
+`RoutinesView` (`client/src/components/routines/`) owns the poll (`useRoutines`), the one write helper (`useRoutineWrite`, which re-polls after every
+success) and the drawer; Jobs and Runs are the rail's sub-items (`routinesTab`).
 The drawer guards unsaved edits: while it is dirty, Escape, the backdrop and the browser's Back all leave it open, with no prompt, and only Save, Delete or
 Cancel leave. A New job drawer counts as dirty from the start. Back re-arms after a refusal (`useBackClose`'s `rearm`), since that press spent the history entry.
 A poll that lacks an open edit drawer's job (renamed or deleted on the other machine; a rename reads as a delete here) does not close it from
@@ -365,15 +258,8 @@ A poll that lacks an open edit drawer's job (renamed or deleted on the other mac
 it stays open with Save disabled and a note that the file is gone on disk, so the edits can be copied out before Cancel. A row that comes back clears
 `gone`, and the `diskChanged` mtime check covers any change. That check only sees a change a poll has already delivered, so Save also sends the `mtimeMs` it
 opened with and the server answers `409 changed` when the file moved since (#510); the drawer prints `the file changed on disk since it was opened`.
-Those rules are pure functions in `client/src/lib/routineDrawer.ts`: `drawerGate` (dirty, keep-open, Save, close-when-gone), `drawerRow` (the row an open
-drawer shows) and `routineLock` (the read-only and missing-token lock, with its note), tested in `test/routines/routine-drawer.test.ts`.
 
-- **Jobs:** the stats band (`StatsBand`) and the ledger (`JobLedger`, one row per file, with `JobFold` for the unfolded stats and last three runs and
-  `JobMenu` for Edit, Run now on one repo, Pause or Resume, Reveal in Finder, Copy launchd label and Delete).
-  The band's figures and the ledger's fan-out chip are pure functions in `client/src/lib/routines.ts`: `dayBars` (the Runs tile's day bars), `failedCount`
-  (a lost run counts as failed), `shellJobMs` (the Wall time tile's shell share) and `fanChip` (`× n pinned`, `× n` or the single cwd's basename),
-  `jobErrorText` / `jobErrorsText` (a JobError's display: `line N: ` prefix unless line 0, shared by the fold, the drawer, the form rows and the ledger's
-  schedule cell) and `foldRuns` (the fold's last-three run list, live run first, deduped by id).
+- **Jobs:** the stats band and the ledger, one row per file, which folds open to the job's stats and last three runs; a lost run counts as failed.
 - **Reconcile** (owner only, Jobs page) applies nothing on its first click: it POSTs `/api/routines/reconcile` without `apply` and shows the dry plan
   under the toolbar (`.rtn-plan`, built by `reconcilePreview`: each change's action, name and why, or `Nothing to do`). **Apply** POSTs `{apply: true}`,
   which re-plans on the server, and closes the plan; **Cancel** closes it. Apply is disabled when only `pending` changes are planned.
@@ -394,7 +280,6 @@ drawer shows) and `routineLock` (the read-only and missing-token lock, with its 
   reads `edit in File`. File is the raw textarea. The text is validated on each keystroke (debounced) in both views; a New job's **Save and install**
   writes `enabled: true` and **Save, keep paused** writes `false`, a New job whose schedule is Manual has a single **Save** (`enabled: true`; nothing
   installs either way), and an edit has one **Save and reconcile**, which writes the text as it stands.
-  Delete confirms inside it; a file changed on disk while it is open shows `on disk changed` and refuses Save until reloaded.
   In both views, a claude job that runs at `acceptEdits` or `auto` shows one amber note, `permissionNote` (`client/src/lib/routines.ts`), under the
   form or the textarea; the Permission row carries no copy of its own (#672). The mode is the runner's own pick (`routinePermission` in
   `client/src/lib/routines.ts`): the file's `permission-mode`, else the host's `SYNC_PERMISSION_MODE`, clamped to `SPAWN_MAX_PERMISSION`, both read
@@ -423,8 +308,6 @@ All class names are `.rtn-` prefixed and colours are theme tokens.
 - Names are checked against `[a-z0-9-]+` (`NAME_RE` in `shared/routine-file.ts`, the one copy: `test/guards/routine-name.test.ts`) before they
   touch a path, and the routines folder and the wrapper's path come from config and the installed
   plugin, never from a request.
-- Launching `launchctl`, `crontab`, `pgrep`, `ps`, `sysctl`, `open` and the wrapper are local launches, not a new outbound kind;
-  `test/guards/outbound.test.ts` is unchanged.
 
 ## Test seams
 
