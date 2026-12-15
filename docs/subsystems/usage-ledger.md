@@ -186,7 +186,7 @@ Each tick reads only the bytes appended to each transcript since the last one
 per model, and appends `{t, prevT, tok, req, sur}` — `tok` weighed in tokens, `req`
 counted in requests, `sur` the same tokens split by the session surface that spent them.
 
-Fourteen things are deliberate:
+Fifteen things are deliberate:
 
 - **`prevT` is carried explicitly.** It is what makes a recording gap visible;
   a bare `t` could never show that two lines do not abut, and the fitter would
@@ -211,7 +211,12 @@ Fourteen things are deliberate:
   carries a copy of the same usage block.
 - **The first tick after start writes nothing**, and switching recording off
   drops the offsets so switching it back on reseeds the same way. One lost
-  minute, rather than a backlog dumped into a single interval.
+  minute, rather than a backlog dumped into a single interval. Two callers drop them, because neither runs in every case: the usage cycle's
+  recording-off branch (`usage.ts`), and the sampling timer (`startUsageRecording`), which covers a toggle made just before the last tab closed or
+  while the token is expired. Turned off and back on before either has run — within about a minute — the offsets survive and nothing is lost.
+- **A rotation leaves a mark.** Past `MAX_LEDGER_BYTES` the ledger is trimmed to its newest half behind one `{"rotated": <ms>}` line, which every reader
+  skips as junk except `ledgerStartMs`: there it means an earlier line is gone, so no start can be proven. Size cannot say it — a just-trimmed file is
+  smaller than `LEDGER_UNROTATED_MAX_BYTES` — and stays only as the fallback for ledgers rotated before the mark existed (#808).
 - **Seeding stats, it never reads.** Each offset starts at the transcript's current size, so a restart costs one `stat` per file. Reading to the end
   instead — which the seeding tick then discarded — blocked the event loop for ~4.5 min on every `tsx watch` restart (2026-10-15: 4,158 transcripts,
   2.7 GB). A file caught mid-line loses only that record, which predates the seed. The first window opens when the sliced walk ends, not when the tick
