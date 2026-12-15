@@ -86,7 +86,7 @@ import { runJob, stopJob } from './lib/routine-run.js';
 import { RoutineStoreError, deleteJob, isOwner, readJobs, writeJob, writePinsSnapshot } from './lib/routine-store.js';
 import type {
   AnalyticsResponse, GitQuickRequest, ManagementIndex, MessageWaitResult, OpenFolderResponse, PinsResponse, PinsSavedError, PlanWaitResult, ScopeConfig,
-  SessionMessage, SessionPlan, SessionPrInfo, SessionPrResponse, SessionQuestion, SessionsResponse, SessionChat, SessionDetail, SessionSpend, SpawnRequest,
+  SessionMessage, SessionPlan, SessionPrInfo, SessionPrResponse, SessionQuestion, SessionsResponse, SessionChat, SessionDetail, SessionSpend, SpawnRequest, SpendBatch,
   ProjectRef, ServerSettings, SpawnResponse,
   UsageHistoryResponse, WaitResult, ConnectionOrigin, WriteAccess,
   ReconcileReport, RoutineFile, RoutineJob, RoutineJobRow, RoutineRunsResponse, RoutinesResponse, RoutineValidateResponse, Session,
@@ -214,27 +214,58 @@ export async function serveSessionDetail(config: Config, id: string, res: Server
   res.end(JSON.stringify(detail));
 }
 
-/** GET /api/sessions/:id/spend — tokens the session has spent, followed incrementally (see session-spend.ts). Same id handling as the detail route. */
-export async function serveSessionSpend(id: string, res: ServerResponse): Promise<void> {
-  const fail = (code: number): void => {
-    const body: SessionSpend = { id, main: 0, subagents: 0, total: 0, compactions: 0, uncountedSubagents: 0, error: true };
-    res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-    res.end(JSON.stringify(body));
-  };
-
+/** One id's spend with the status code its single route answers: the shared core of {@link serveSessionSpend} and {@link serveSpendBatch}. */
+async function spendOf(id: string): Promise<{ code: number; body: SessionSpend }> {
+  const fail = (code: number) => ({ code, body: { id, main: 0, subagents: 0, total: 0, compactions: 0, uncountedSubagents: 0, error: true } });
   if (!ID_RE.test(id)) return fail(400);
-
-  let body: SessionSpend;
   try {
     const ref = resolveTranscript(projectsRoot(), id);
     if (!ref) return fail(404);
     const spend = await readSessionSpendAsync(ref.file);
     if (!spend) return fail(404);
-    body = { id, ...spend };
+    return { code: 200, body: { id, ...spend } };
   } catch (e) {
     console.error('[dashboard] session spend failed:', (e as Error).message);
     return fail(500);
   }
+}
+
+/** GET /api/sessions/:id/spend — tokens the session has spent, followed incrementally (see session-spend.ts). Same id handling as the detail route. */
+export async function serveSessionSpend(id: string, res: ServerResponse): Promise<void> {
+  const { code, body } = await spendOf(id);
+  res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+  res.end(JSON.stringify(body));
+}
+
+/** Most ids one batch answers: the sessions list's own ceiling plus the drawer, with room to spare. A longer list is a 400, not a truncation. */
+export const SPEND_BATCH_MAX = 64;
+
+/**
+ * How long a batch waits for its folds. An id still folding when it passes answers `pending` and its fold runs on, cached, so the next tick reads only
+ * what it had left; a cold page fills in over a few ticks instead of holding one reply for the slowest transcript. Settable for the tests.
+ */
+let spendBatchDeadlineMs = 250;
+export function setSpendBatchDeadline(ms: number): void { spendBatchDeadlineMs = ms; }
+
+/**
+ * GET /api/spend?ids=a,b,c — every listed session's spend in one reply, so the Sessions views poll once per tick instead of once per row (each row's own
+ * poll held one of the browser's six connections per host, and the sessions poll queued behind them). Each entry is what the single route would answer,
+ * its failure as `error: true`, or `pending: true` past the deadline. 400 when `ids` is missing, empty or longer than {@link SPEND_BATCH_MAX}.
+ */
+export async function serveSpendBatch(params: URLSearchParams, res: ServerResponse): Promise<void> {
+  const ids = [...new Set((params.get('ids') ?? '').split(',').filter(Boolean))];
+  if (ids.length === 0 || ids.length > SPEND_BATCH_MAX) {
+    res.writeHead(400, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify({ error: ids.length === 0 ? 'ids required' : `at most ${SPEND_BATCH_MAX} ids` }));
+    return;
+  }
+  const done = new Map<string, SessionSpend>();
+  const all = Promise.all(ids.map(id => spendOf(id).then(r => { done.set(id, r.body); })));
+  let timer: NodeJS.Timeout | undefined;
+  await Promise.race([all, new Promise<void>(resolve => { timer = setTimeout(resolve, spendBatchDeadlineMs); })]);
+  clearTimeout(timer);
+  const spends = ids.map(id => done.get(id) ?? { id, main: 0, subagents: 0, total: 0, compactions: 0, uncountedSubagents: 0, pending: true });
+  const body: SpendBatch = { spends };
   res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
   res.end(JSON.stringify(body));
 }

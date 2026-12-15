@@ -47,6 +47,7 @@ export async function run(): Promise<number> {
   console.log('\n=== chat drawer component ===\n');
   const dom: Dom = installDom();
   const { default: ChatDrawer } = await import('../../client/src/components/ChatDrawer.js');
+  const { resetSpendStore } = await import('../../client/src/hooks/useSessionSpend.js');
   const { DESKTOP_OPENED_TEXT, DESKTOP_STOP_FIRST_TEXT, DESKTOP_OWNED_TEXT, DESKTOP_HANDOVER_FAILED_TEXT } =
     await import('../../client/src/lib/launchSurface.js');
   const { HANDOVER_NEEDS_TOKEN_TEXT, STILL_RUNNING_HINT } = await import('../../client/src/lib/resume.js');
@@ -58,7 +59,7 @@ export async function run(): Promise<number> {
     const path = url.split('?')[0];
     if (path === '/api/spawn') return api.spawn();
     if (path.endsWith('/chat')) return api.chat(url);
-    if (path.endsWith('/spend')) return api.spend ?? json({}, 404);
+    if (path === '/api/spend') return api.spend ? { spends: [api.spend] } : json({}, 404);
     if (path.endsWith('/question')) return { id: SID, pending: api.question };
     if (path.endsWith('/plan')) return { id: SID, pending: api.plan };
     if (path.endsWith('/message')) return { id: SID, pending: api.message };
@@ -141,6 +142,7 @@ export async function run(): Promise<number> {
       await dom.tick();
       assert.strictEqual(card()!.querySelector('.metric')!.textContent, before);
       await done(m);
+      resetSpendStore(); // the store keeps a figure past unmount, so a reopened drawer shows it at once; this mount asks for a cold one
       const none = await mount(session());
       assert.strictEqual([...none.m.container.querySelectorAll('.kv .k')].map(k => k.textContent).includes('Tokens spent'), false);
       await done(none.m);

@@ -1,6 +1,6 @@
 /**
  * The read endpoints, driven through the real route table:
- * `GET /api/sessions`, `GET /api/sessions/:id`, `GET /api/sessions/:id/spend`, `GET /api/sessions/:id/chat`.
+ * `GET /api/sessions`, `GET /api/sessions/:id`, `GET /api/sessions/:id/spend`, `GET /api/spend`, `GET /api/sessions/:id/chat`.
  *
  * Their readers (`scan.ts`, `agents-cache.ts`, `chat.ts`) are well covered on
  * their own. What is covered *here* is the handler layer above them and the
@@ -19,6 +19,8 @@ import { testAsync, userRecord, withServer } from '../api-harness.js';
 import { withReadFaultAsync } from '../fs-bytes.js';
 import { appSessionsRoot, resetArchivedCache } from '../../server/lib/archived.js';
 import { TEXT_CAP } from '../../server/lib/chat.js';
+import { setSpendBatchDeadline, SPEND_BATCH_MAX } from '../../server/api.js';
+import type { SessionSpend } from '../../shared/types.js';
 
 /** A session id that satisfies `ID_RE` and looks like a real transcript name. */
 const ID = '11111111-1111-4111-8111-111111111111';
@@ -199,6 +201,57 @@ export async function run(): Promise<number> {
       const healed = await h.req(`/api/sessions/${ID}/spend`);
       assert.equal(healed.status, 200);
       assert.equal(healed.json?.main, 6);
+    });
+  }));
+
+  /* --------------------------------------------------------- /api/spend */
+
+  const usage = (id: string) => ({ type: 'assistant', message: { role: 'assistant', id, content: [], usage: { input_tokens: 1, output_tokens: 2, cache_creation_input_tokens: 3, cache_read_input_tokens: 500 } } });
+  const ID2 = '22222222-2222-4222-8222-222222222222';
+
+  check(await testAsync('GET /api/spend answers every distinct id in asked order, each as its single route would, and is not cached', async () => {
+    await withServer(ENV, async h => {
+      h.plant(ID, [usage('m1')]);
+      h.plant(ID2, [usage('m1'), usage('m2')]);
+      const reply = await h.req(`/api/spend?ids=${ID2},${ID},${ID2},not$valid,99999999-9999-4999-8999-999999999999`);
+      assert.equal(reply.status, 200);
+      assert.equal(reply.headers['cache-control'], 'no-store');
+      const spends = reply.json?.spends as { id: string; main: number; error?: boolean; pending?: boolean }[];
+      assert.deepEqual(spends.map(s => s.id), [ID2, ID, 'not$valid', '99999999-9999-4999-8999-999999999999'], 'deduped, in asked order');
+      assert.deepEqual(spends.map(s => s.main), [12, 6, 0, 0]);
+      assert.deepEqual(spends.map(s => s.error ?? false), [false, false, true, true], 'a refused or unknown id fails alone');
+      assert.ok(spends.every(s => !s.pending));
+    });
+  }));
+
+  check(await testAsync('GET /api/spend is 400 with no ids, an empty list, or more than SPEND_BATCH_MAX ids', async () => {
+    await withServer(ENV, async h => {
+      assert.equal((await h.req('/api/spend')).status, 400);
+      assert.equal((await h.req('/api/spend?ids=,')).status, 400);
+      const many = Array.from({ length: SPEND_BATCH_MAX + 1 }, (_, i) => `id${i}`).join(',');
+      assert.equal((await h.req(`/api/spend?ids=${many}`)).status, 400);
+      const max = Array.from({ length: SPEND_BATCH_MAX }, (_, i) => `id${i}`).join(',');
+      assert.equal((await h.req(`/api/spend?ids=${max}`)).status, 200);
+    });
+  }));
+
+  check(await testAsync('GET /api/spend answers pending for a fold still running at the deadline, and the next request has the figure', async () => {
+    await withServer(ENV, async h => {
+      // ~6 MB: the main fold takes several 1 MB slices, each behind a setImmediate, so it cannot finish inside a 0 ms deadline.
+      h.plant(ID, Array.from({ length: 6000 }, (_, i) => ({ ...usage(`m${i}`), pad: 'x'.repeat(1000) })));
+      setSpendBatchDeadline(0);
+      try {
+        const first = await h.req(`/api/spend?ids=${ID}`);
+        assert.equal(first.status, 200);
+        assert.equal((first.json?.spends as SessionSpend[])[0].pending, true);
+        assert.equal((first.json?.spends as SessionSpend[])[0].total, 0);
+      } finally {
+        setSpendBatchDeadline(60_000);
+      }
+      const second = await h.req(`/api/spend?ids=${ID}`);
+      assert.equal((second.json?.spends as SessionSpend[])[0].pending, undefined);
+      assert.equal((second.json?.spends as SessionSpend[])[0].main, 6 * 6000);
+      setSpendBatchDeadline(250);
     });
   }));
 

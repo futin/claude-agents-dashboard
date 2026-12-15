@@ -268,16 +268,22 @@ request for it and `/api/sessions/:id/chat` knows nothing of it. Three behaviour
 
 ## Tokens spent
 
-The drawer's second card under Context is the session's running spend (`useSessionSpend`, `lib/sessionSpend.ts`), read from
-`GET /api/sessions/:id/spend` (`server/lib/session-spend.ts`) on the Settings refresh interval, while the drawer is open. The poll follows the `pollSeq` rule: it
-skips a tick while a request is out and applies only the newest answer, so a late, older answer can never step the figure back. Context falls when a compaction runs;
-this figure does not, because transcripts are append-only, a replayed turn dedupes by `message.id` and the summary record is skipped.
+The drawer's second card under Context is the session's running spend (`useSessionSpend`, `lib/sessionSpend.ts`), on the Settings refresh interval while
+the drawer is open. Context falls when a compaction runs; this figure does not, because transcripts are append-only, a replayed turn dedupes by `message.id`
+and the summary record is skipped.
 
-The same figure rides every Sessions view (`components/sessions/Spent.tsx`, one `useSessionSpend` poll per mounted session): a Spent column in List, a
-second metric on a tile, `Σ` beside the context tokens on a Board card and a Triage quiet row (`md` and up), "spent" in a Needs-you card's meta line, and a
-third inspector card in Split carrying the drawer's main/subagents split. The list holds at most `maxSessions` rows, under the caches' 32-session LRU, so a
-steady tick reads only appended bytes per row.
+The same figure rides every Sessions view (`components/sessions/Spent.tsx`): a Spent column in List, a second metric on a tile, `Σ` beside the context
+tokens on a Board card and a Triage quiet row (`md` and up), "spent" in a Needs-you card's meta line, and a third inspector card in Split carrying the
+drawer's main/subagents split. The list holds at most `maxSessions` rows, under the caches' 32-session LRU, so a steady tick reads only appended bytes per row.
 
+- **One batched poll for the page.** Every mounted figure subscribes its id to the store in `useSessionSpend.ts`, and one `GET /api/spend?ids=a,b,…`
+  (`serveSpendBatch`, `server/api.ts`) per tick answers them all. A poll per figure held one of the browser's six connections per host each, so a full
+  list queued the sessions poll behind it. The store follows the `pollSeq` rule (a tick is skipped while the batch is out, only the newest answer is
+  applied, so the figure never steps back); figures mounted in one commit coalesce into one request, and an id mounted while a batch is out is fetched
+  as soon as it settles. A figure is kept past unmount, so a view switch or a reopened drawer shows it at once.
+- **The batch never waits on a cold fold.** It answers after 250 ms at most: an id whose fold is still running comes back `pending: true` (zeros, not a
+  reading), its fold carries on in the cache, and a later tick answers it. A pending entry leaves the figure as it was, `—` until the first answer.
+  Each other entry is what `GET /api/sessions/:id/spend` would answer for that id, its failure as `error: true`; the single route stays for one-off reads.
 - **Figure:** `billableApprox` (input + output + cache writes; cache reads are out), by the same rules as the session analysis: main like `analyzeSession`,
   subagents once per `message.id`. Tests pin the two equal once every subagent has finished.
 - **The main figure rides the agents cache.** The main transcript is folded once, in the same pass as the drawer's agents list (`readSessionFoldAsync`,
