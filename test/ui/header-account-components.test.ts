@@ -208,6 +208,16 @@ export async function run(): Promise<number> {
       assert.ok(m.container.querySelector('.u-tick.wall') === null && m.container.querySelector('.u-verdict.wall') === null);
       await m.unmount();
     }));
+
+    tally(await test('time strip, capped at 100%: the capped verdict in the wall colour, never lasts', async () => {
+      const usage = { fiveHour: rl(100, { resetsAt: iso(2.5 * H), ratePerHour: 0, projectedExhaustAt: null }), sevenDay: rl(null) };
+      const m = await mount({ profile: null, usageStatus: 'ok', usage });
+      await click($(m.container, 'button.acct'));
+      assert.ok(/^capped ▮ reset \S/.test($(m.container, '.u-verdict.wall').textContent!), $(m.container, '.u-verdict').textContent!);
+      assert.ok(m.container.querySelector('.u-verdict.lasts') === null);
+      assert.ok(m.container.querySelector('.u-tick.wall') === null);
+      await m.unmount();
+    }));
   } finally {
     await dom.restore();
   }
