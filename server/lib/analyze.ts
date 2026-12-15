@@ -18,9 +18,9 @@
  *
  * Subagent turns are NOT in this file: the CLI writes them to the session's own
  * `<sessionId>/subagents/agent-*.jsonl`. `subagentTotals` sums those files
- * (`readSubagentUsage`, through `session-spend.ts`'s incremental cache), matched to the launches the agents reducer (`agents.ts`) pairs out of
- * this transcript, folded into the same line loop so the file is read and parsed once; the harness's own figure in the Task result is only a fallback,
- * because it is the subagent's final context size, not its spend (bug-27).
+ * (`readSubagentUsage`, or `readSubagentUsageAsync` on the server, through `session-spend.ts`'s incremental cache), matched to the launches the agents
+ * reducer (`agents.ts`) pairs out of this transcript, folded into the same line loop so the file is read and parsed once; the harness's own figure in
+ * the Task result is only a fallback, because it is the subagent's final context size, not its spend (bug-27).
  * Whole-session total = totals.combined + subagentTotals.tokens. An
  * `isSidechain:true` record is still skipped below, for the older transcripts
  * that did replay one.
@@ -44,8 +44,8 @@ import fs from 'node:fs';
 
 import { applyEvent, createScanState, parseRecordEvents, toAgentJobs } from './agents.js';
 import { foldLinesInSlices, type SliceFoldResult } from './jsonl-tail.js';
-import { readSubagentUsage } from './session-spend.js';
-import { settleSubagentSpend } from './subagent-usage.js';
+import { readSubagentUsage, readSubagentUsageAsync } from './session-spend.js';
+import { settleSubagentSpend, type SubagentFileUsage } from './subagent-usage.js';
 import { isConversationRecord } from './transcript.js';
 import { approxTokens, isErrorResult, num, toolResultText, userText } from './transcript-text.js';
 import { assistantUsage } from './usage-line.js';
@@ -72,15 +72,18 @@ const NEVER_COMPACTED_PEAK = 250_000;
 /** A turn below this fraction of the running peak is a compaction: context only ever grows between them, and compaction cuts it several-fold. */
 const COMPACTION_DROP_RATIO = 0.5;
 
-/** Whole-session facts built one transcript line at a time: `line` takes each line's text (newline stripped), `finish` settles and returns them. */
+/**
+ * Whole-session facts built one transcript line at a time: `line` takes each line's text (newline stripped), `finish` settles and returns them. `finish`
+ * takes the session's subagent usage (`readSubagentUsage`, or its sliced twin on the server) rather than reading it, so it does no I/O.
+ */
 export interface SessionAccumulator {
   line(text: string): void;
-  finish(): SessionAnalysis;
+  finish(subagentFiles: SubagentFileUsage[]): SessionAnalysis;
 }
 
 /**
  * The fold behind {@link analyzeSession} and {@link analyzeSessionAsync}, so the two readers cannot disagree: they differ only in how they read the file.
- * `filePath` names the analysis and locates its subagent transcripts, read in `finish`. Never throws on malformed lines — bad records are skipped.
+ * `filePath` names the analysis. Never throws on malformed lines — bad records are skipped.
  */
 export function createSessionAccumulator(filePath: string, id?: string): SessionAccumulator {
   let input = 0, output = 0, cacheCreation = 0, cacheRead = 0;
@@ -221,7 +224,7 @@ export function createSessionAccumulator(filePath: string, id?: string): Session
     }
   };
 
-  const finish = (): SessionAnalysis => {
+  const finish = (subagentFiles: SubagentFileUsage[]): SessionAnalysis => {
     // Settle the per-tool token split now that every record of every turn is in:
     // one turn's output_tokens divided across all of that turn's tool blocks.
     for (const t of turns.values()) {
@@ -237,7 +240,7 @@ export function createSessionAccumulator(filePath: string, id?: string): Session
       // context every later turn replays. approxOutputTokens is a split estimate.
       .sort((a, b) => b.resultTokens - a.resultTokens || b.approxOutputTokens - a.approxOutputTokens || b.count - a.count);
 
-    const { agents, subagentTotals } = settleSubagentSpend(toAgentJobs(agentScan), readSubagentUsage(filePath));
+    const { agents, subagentTotals } = settleSubagentSpend(toAgentJobs(agentScan), subagentFiles);
 
     const errorSignals: ErrorSignals = { toolErrors, retries, userCorrections };
 
@@ -302,13 +305,14 @@ export function analyzeSession(filePath: string, id?: string): SessionAnalysis |
   }
   const acc = createSessionAccumulator(filePath, id);
   for (const line of text.split('\n')) acc.line(line);
-  return acc.finish();
+  return acc.finish(readSubagentUsage(filePath));
 }
 
 /**
  * {@link analyzeSession} for the server: the same answer, read at most one slice per event-loop turn (`foldLinesInSlices`), so a large transcript never
- * holds the loop for the whole read (#721). The sync reader also analyses a final line with no newline, so the fold's trailing fragment is fed last. Null
- * where the sync reader returns null; a file that shrinks under the read is read again from the start.
+ * holds the loop for the whole read (#721), and neither do its subagents' (`readSubagentUsageAsync`, #803). The sync reader also analyses a final line
+ * with no newline, so the fold's trailing fragment is fed last. Null where the sync reader returns null; a file that shrinks under the read is read again
+ * from the start.
  */
 export async function analyzeSessionAsync(filePath: string, id?: string): Promise<SessionAnalysis | null> {
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -324,7 +328,8 @@ export async function analyzeSessionAsync(filePath: string, id?: string): Promis
     if (result.status === 'gone') return null;
     if (result.status === 'shrunk') continue;
     if (result.rest.length > 0) acc.line(result.rest.toString('utf8'));
-    return acc.finish();
+    const subagentFiles = await readSubagentUsageAsync(filePath);
+    return acc.finish(subagentFiles);
   }
   return null;
 }

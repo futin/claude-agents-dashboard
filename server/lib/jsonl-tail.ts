@@ -13,7 +13,7 @@
  *    That EOF rule holds only at the file's real end: a follow told its span stops short (`eof: false`) only buffers the fragment.
  *
  * `foldLinesInSlices` is the async form for request paths: the same fold, one slice per event-loop turn (tasks.ts, pr-detect.ts and analyze.ts warm or
- * read through it; agents-cache.ts keeps its own sliced follow over `followJsonl`).
+ * read through it; agents-cache.ts and session-spend.ts keep their own sliced follow over `followJsonl`).
  *
  * Truncation is the caller's to detect (`size < tail.offset`), because whatever it
  * derived from the consumed bytes has to be reset along with the tail.

@@ -6,13 +6,36 @@ import path from 'node:path';
 import { analyzeSession } from '../../server/lib/analyze.js';
 import { readAgents } from '../../server/lib/agents.js';
 import { readAgentsCached, _resetAgentsCache } from '../../server/lib/agents-cache.js';
-import { readSessionSpend, _resetSessionSpendCache } from '../../server/lib/session-spend.js';
+import {
+  readSessionSpend, readSessionSpendAsync, readSubagentUsage, readSubagentUsageAsync, _resetSessionSpendCache, _setSpendSliceBytes
+} from '../../server/lib/session-spend.js';
+import { bytesReadAsync, withReadFaultAsync } from '../fs-bytes.js';
 
 function test(name: string, fn: () => void): boolean {
   _resetAgentsCache();
   _resetSessionSpendCache();
   try { fn(); console.log('  ✓ ' + name); return true; }
   catch (e) { console.log('  ✗ ' + name); console.log('    ' + (e as Error).message); return false; }
+}
+
+/** An async case on emptied caches; the slice budget is reset with them, so a case that shrinks it cannot leak into the next. */
+async function testAsync(name: string, fn: () => Promise<void>): Promise<boolean> {
+  _resetAgentsCache();
+  _resetSessionSpendCache();
+  try { await fn(); console.log('  ✓ ' + name); return true; }
+  catch (e) { console.log('  ✗ ' + name); console.log('    ' + (e as Error).message); return false; }
+  finally { _resetAgentsCache(); _resetSessionSpendCache(); }
+}
+
+const nextTurn = (): Promise<void> => new Promise(resolve => setImmediate(resolve));
+
+/** Counts event-loop turns from the call until `stop`. */
+function countTurns(): { turns: () => number; stop: () => void } {
+  let n = 0;
+  let on = true;
+  const tick = (): void => { if (!on) return; n++; setImmediate(tick); };
+  setImmediate(tick);
+  return { turns: () => n, stop: () => { on = false; } };
 }
 
 const line = (rec: unknown): string => JSON.stringify(rec) + '\n';
@@ -70,7 +93,7 @@ const M1 = turn('m1', 10, 20, 30, 1000);
 const M2 = turn('m2', 1, 2, 3, 500);
 const M3 = turn('m3', 5, 5, 5, 0);
 
-export function run(): number {
+export async function run(): Promise<number> {
   console.log('\n=== session spend (main + subagents) ===\n');
   const results: boolean[] = [];
   const t = (name: string, fn: () => void): void => { results.push(test(name, fn)); };
@@ -301,6 +324,220 @@ export function run(): number {
     const real = turn('s1', 10, 10, 20, 0, SIDE);
     f.agent('a1', [real, blob(real), turn('s1', 10, 10, 20, 0, SIDE)], 't1');
     assert.equal(readSessionSpend(f.main)!.subagents, 40);
+  });
+
+  // ── #803: the route's reader follows subagent files in yielding slices — the sync reader is its oracle ──
+  const ta = async (name: string, fn: () => Promise<void>): Promise<void> => { results.push(await testAsync(name, fn)); };
+
+  /** The sync reader's answer from empty caches, leaving them empty; the slice budget is put back to `slice`. */
+  const oracle = (main: string, slice?: number): ReturnType<typeof readSessionSpend> => {
+    _resetAgentsCache();
+    _resetSessionSpendCache();
+    const want = readSessionSpend(main);
+    _resetAgentsCache();
+    _resetSessionSpendCache();
+    _setSpendSliceBytes(slice);
+    return want;
+  };
+  const isAgentFile = (p: string): boolean => p.includes(`${path.sep}subagents${path.sep}`) && p.endsWith('.jsonl');
+  /** `n` subagent turns, each its own message.id, 3 billable tokens apiece. */
+  const turns = (prefix: string, n: number) => Array.from({ length: n }, (_, i) => turn(`${prefix}${i}`, 1, 1, 1, 5, SIDE));
+
+  for (const slice of [undefined, 64]) {
+    await ta(`async: deep-equals the sync reader, ${slice ?? 'default'} slice`, async () => {
+      const f = fixture([M1, M2, launch('t1'), done('t1', 'a1', 100), launch('t2')]);
+      f.agent('a1', [turn('s1', 40, 30, 30, 7, SIDE), turn('s1', 40, 30, 30, 7, SIDE)]);
+      f.agent('a2', [turn('s2', 10, 10, 20, 3, SIDE), { ...BOUNDARY, ...SIDE }], 't2');
+      const want = oracle(f.main, slice);
+      assert.deepEqual(want, { main: 66, subagents: 140, total: 206, compactions: 1, uncountedSubagents: 0 });
+      assert.deepEqual(await readSessionSpendAsync(f.main), want);
+    });
+  }
+
+  await ta('async: one large subagent file is read at most one slice per event-loop turn', async () => {
+    const f = fixture([launch('t1')]);
+    const file = f.agent('a1', turns('s', 20), 't1');
+    const size = fs.statSync(file).size;
+    assert.ok(size >= 2048, `fixture is only ${size} bytes`);
+    const want = oracle(f.main, 64);
+    const clock = countTurns();
+    const perTurn = new Map<number, number>();
+    const { result, bytes } = await bytesReadAsync(() => readSessionSpendAsync(f.main), isAgentFile, n => {
+      perTurn.set(clock.turns(), (perTurn.get(clock.turns()) ?? 0) + n);
+    });
+    clock.stop();
+    assert.deepEqual(result, want);
+    assert.equal(bytes, size, 'each byte is read once');
+    assert.ok(clock.turns() >= 2, `the loop turned only ${clock.turns()} times`);
+    assert.ok(Math.max(...perTurn.values()) <= 64, `one turn read ${Math.max(...perTurn.values())} bytes`);
+
+    oracle(f.main); // the default slice again
+    assert.deepEqual(await readSessionSpendAsync(f.main), want);
+  });
+
+  await ta('async: many small files yield by the bytes read across them, not only inside one', async () => {
+    const ids = Array.from({ length: 20 }, (_, i) => `a${i}`);
+    const f = fixture(ids.map(id => launch(`t-${id}`)));
+    for (const id of ids) f.agent(id, [turn(id, 1, 1, 1, 0, SIDE)], `t-${id}`);
+    const want = oracle(f.main, 256);
+    assert.equal(want!.subagents, 60);
+    const clock = countTurns();
+    const got = await readSessionSpendAsync(f.main);
+    clock.stop();
+    assert.deepEqual(got, want);
+    assert.ok(clock.turns() >= 5, `the loop turned only ${clock.turns()} times`);
+  });
+
+  await ta('async: a record longer than a slice is counted once', async () => {
+    const f = fixture([launch('t1')]);
+    f.agent('a1', [turn('s1', 1, 1, 1, 0, SIDE), { ...turn(null, 10, 10, 20, 0, SIDE), note: 'x'.repeat(600) }, turn('s3', 2, 2, 2, 0, SIDE)], 't1');
+    const want = oracle(f.main, 64);
+    assert.equal(want!.subagents, 49);
+    assert.deepEqual(await readSessionSpendAsync(f.main), want);
+  });
+
+  await ta('async: a last record with no trailing newline is counted; a cut one waits for the rest', async () => {
+    const f = fixture([launch('t1')]);
+    const file = f.agent('a1', [turn('s1', 1, 1, 1, 0, SIDE)], 't1');
+    fs.appendFileSync(file, JSON.stringify(turn('s2', 10, 10, 20, 0, SIDE)));
+    const want = oracle(f.main, 64);
+    assert.equal(want!.subagents, 43);
+    assert.deepEqual(await readSessionSpendAsync(f.main), want);
+
+    const whole = line(turn('s3', 1, 0, 0, 0, SIDE));
+    fs.appendFileSync(file, '\n' + whole.slice(0, 90));
+    assert.equal((await readSessionSpendAsync(f.main))!.subagents, 43);
+    fs.appendFileSync(file, whole.slice(90));
+    assert.equal((await readSessionSpendAsync(f.main))!.subagents, 44);
+  });
+
+  await ta('async: a grown file costs its appended bytes, an unchanged one none', async () => {
+    const f = fixture([launch('t1')]);
+    const file = f.agent('a1', turns('s', 5), 't1');
+    _setSpendSliceBytes(64);
+    assert.equal((await readSessionSpendAsync(f.main))!.subagents, 15);
+    const added = line(turn('new', 10, 10, 20, 0, SIDE));
+    fs.appendFileSync(file, added);
+    const grown = await bytesReadAsync(() => readSessionSpendAsync(f.main), isAgentFile);
+    assert.equal(grown.result!.subagents, 55);
+    assert.equal(grown.bytes, Buffer.byteLength(added));
+    const same = await bytesReadAsync(() => readSessionSpendAsync(f.main), isAgentFile);
+    assert.equal(same.result!.subagents, 55);
+    assert.equal(same.bytes, 0);
+  });
+
+  await ta('async: a subagent file rewritten shorter between reads is recomputed', async () => {
+    const f = fixture([launch('t1')]);
+    const file = f.agent('a1', turns('s', 5), 't1');
+    _setSpendSliceBytes(64);
+    assert.equal((await readSessionSpendAsync(f.main))!.subagents, 15);
+    fs.writeFileSync(file, line(turn('n1', 2, 2, 3, 0, SIDE)));
+    assert.equal((await readSessionSpendAsync(f.main))!.subagents, 7);
+  });
+
+  // Both ways a follow can find its file cut short under it: it reads nothing where bytes should be, or a sync read noticed first and reset the tally —
+  // after which the file may have grown past the old offset again, so only the replaced tally tells.
+  for (const syncToo of [false, true]) {
+    await ta(`async: a file cut short mid-follow starts over${syncToo ? ', also when a sync read reset it first and it grew back' : ''}`, async () => {
+      const f = fixture([launch('t1')]);
+      const file = f.agent('a1', turns('s', 20), 't1');
+      const short = line(turn('n1', 2, 2, 3, 0, SIDE));
+      _setSpendSliceBytes(64);
+      let read = 0;
+      const { result } = await bytesReadAsync(() => {
+        const pending = readSessionSpendAsync(f.main);
+        const cut = (async () => {
+          while (read <= short.length + 64) await nextTurn();
+          fs.writeFileSync(file, short);
+          if (!syncToo) return;
+          assert.equal(readSessionSpend(f.main)!.subagents, 7);
+          fs.appendFileSync(file, turns('r', 30).map(line).join(''));
+        })();
+        return Promise.all([pending, cut]);
+      }, isAgentFile, n => { read += n; });
+      assert.equal(result[0]!.subagents, syncToo ? 97 : 7);
+      assert.equal(readSessionSpend(f.main)!.subagents, syncToo ? 97 : 7);
+    });
+  }
+
+  await ta('async: two overlapping reads of a cold session share one follow per file: each byte read once, still one slice per turn', async () => {
+    const f = fixture([launch('t1'), launch('t2')]);
+    const sizes = ['a1', 'a2'].map((id, i) => fs.statSync(f.agent(id, turns(id, 10), `t${i + 1}`)).size);
+    const want = oracle(f.main, 64);
+    assert.equal(want!.subagents, 60);
+    const clock = countTurns();
+    const perTurn = new Map<number, number>();
+    const { result, bytes } = await bytesReadAsync(() => Promise.all([readSessionSpendAsync(f.main), readSessionSpendAsync(f.main)]), isAgentFile, n => {
+      perTurn.set(clock.turns(), (perTurn.get(clock.turns()) ?? 0) + n);
+    });
+    clock.stop();
+    assert.deepEqual(result, [want, want]);
+    assert.equal(bytes, sizes[0] + sizes[1]);
+    assert.ok(Math.max(...perTurn.values()) <= 64, `one turn read ${Math.max(...perTurn.values())} bytes`);
+  });
+
+  await ta('async: a sync read between two slices advances the same tally — nothing counted twice', async () => {
+    const f = fixture([launch('t1')]);
+    // No message.id: the id dedup would hide a record delivered twice.
+    const file = f.agent('a1', Array.from({ length: 20 }, () => turn(null, 1, 1, 1, 0, SIDE)), 't1');
+    const want = oracle(f.main, 64);
+    assert.equal(want!.subagents, 60);
+    let read = 0;
+    const { result } = await bytesReadAsync(async () => {
+      const pending = readSessionSpendAsync(f.main);
+      while (read === 0) await nextTurn();
+      assert.ok(read < fs.statSync(file).size, 'the async read must still be under way');
+      const sync = readSessionSpend(f.main);
+      return [sync, await pending];
+    }, isAgentFile, n => { read += n; });
+    assert.deepEqual(result, [want, want]);
+  });
+
+  await ta('async: a subagent file gone after the listing, or unreadable, is uncounted like the sync reader’s', async () => {
+    const f = fixture([M2, launch('t1'), done('t1', 'a1', 10), launch('t2'), done('t2', 'a2', 10)]);
+    f.agent('a1', turns('s', 10));
+    const gone = f.agent('a2', turns('g', 10));
+    _setSpendSliceBytes(64);
+    const { result } = await bytesReadAsync(() => readSessionSpendAsync(f.main), isAgentFile, () => fs.rmSync(gone, { force: true }));
+    assert.deepEqual(result, { main: 6, subagents: 30, total: 36, compactions: 0, uncountedSubagents: 1 });
+    assert.deepEqual(result, oracle(f.main, 64));
+
+    fs.mkdirSync(gone); // readdir lists it and the read fails with EISDIR
+    assert.deepEqual(await readSessionSpendAsync(f.main), result);
+  });
+
+  await ta('async: a read failure mid-file loses nothing — the next read resumes at the last whole line', async () => {
+    const f = fixture([launch('t1'), done('t1', 'a1', 10)]);
+    f.agent('a1', Array.from({ length: 20 }, () => turn(null, 1, 1, 1, 0, SIDE)));
+    const want = oracle(f.main, 64);
+    const failed = await withReadFaultAsync(() => readSessionSpendAsync(f.main), isAgentFile, 10);
+    assert.equal(failed!.subagents, 0);
+    assert.equal(failed!.uncountedSubagents, 1);
+    assert.deepEqual(await readSessionSpendAsync(f.main), want);
+  });
+
+  await ta('async: an unreadable session is null', async () => {
+    assert.equal(await readSessionSpendAsync(path.join(os.tmpdir(), 'cad-session-spend-gone', 'x.jsonl')), null);
+  });
+
+  await ta('readSubagentUsageAsync deep-equals readSubagentUsage, orphans in and non-files out, one slice per turn', async () => {
+    const f = fixture([]);
+    assert.deepEqual(await readSubagentUsageAsync(f.main), [], 'no subagents dir');
+    f.agent('a1', turns('s', 20), 't1');
+    const other = f.agent('orphan', turns('o', 5));
+    fs.mkdirSync(path.join(path.dirname(other), 'agent-dir.jsonl'));
+    const want = readSubagentUsage(f.main);
+    assert.deepEqual(want.map(u => [u.agentId, u.toolUseId, u.usage.input]).sort(), [['a1', 't1', 20], ['orphan', null, 5]]);
+    _resetSessionSpendCache();
+    _setSpendSliceBytes(64);
+    const clock = countTurns();
+    const perTurn = new Map<number, number>();
+    const { result } = await bytesReadAsync(() => readSubagentUsageAsync(f.main), isAgentFile, n => {
+      perTurn.set(clock.turns(), (perTurn.get(clock.turns()) ?? 0) + n);
+    });
+    clock.stop();
+    assert.deepEqual(result, want);
+    assert.ok(Math.max(...perTurn.values()) <= 64, `one turn read ${Math.max(...perTurn.values())} bytes`);
   });
 
   const ok = results.filter(Boolean).length;
