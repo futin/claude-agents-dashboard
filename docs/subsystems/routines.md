@@ -321,8 +321,11 @@ All class names are `.rtn-` prefixed and colours are theme tokens.
 <!-- docs-sync:
   sources:
     - server/lib/routine-config.ts
+    - server/lib/routine-store.ts
     - server/lib/routine-reconcile.ts
+    - server/lib/routine-run.ts
     - server/lib/routine-log.ts
+    - server/lib/routine-notify.ts
     - server/lib/routine-boot.ts
     - server/lib/routine-import.ts
     - server/lib/open-folder.ts
