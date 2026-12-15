@@ -47,7 +47,8 @@ autopilot_running() {
 #
 # The idle threshold and the answer window, in seconds. An explicitly exported env var wins (CLAUDE_DASHBOARD_IDLE_SECS, CLAUDE_DASHBOARD_ANSWER_TIMEOUT);
 # otherwise the dashboard's Settings page owns it, carried on the /api/health probe so no extra round trip is needed; otherwise 60 and 600. Anything not
-# all digits (an old server, an odd payload, a typo in the env var) becomes that same fallback rather than being trusted blind. The two fallbacks equal
+# all digits (an old server, an odd payload, a typo in the env var) becomes that same fallback rather than being trusted blind. The value is printed as a
+# plain decimal, leading zeros dropped (`0600` is 600, `00` is 0): the hooks do `$(( ))` on it, which reads a leading zero as octal. The two fallbacks equal
 # DEFAULT_IDLE_SECS and DEFAULT_ANSWER_SECS in server/lib/settings.ts, so an unreachable server behaves the same; test/hooks/hook-at-desk.test.ts pins both.
 hook_idle_secs() { _hook_secs "$CLAUDE_DASHBOARD_IDLE_SECS" "$1" idleSecs 60; }
 hook_answer_secs() { _hook_secs "$CLAUDE_DASHBOARD_ANSWER_TIMEOUT" "$1" answerSecs 600; }
@@ -55,7 +56,8 @@ _hook_secs() {
   local LC_ALL=C v="$1"
   [ -n "$v" ] || v="$(printf '%s' "$2" | jq -r --arg k "$3" '.[$k] // empty' 2>/dev/null)"
   case "$v" in ''|*[!0-9]*) v="$4" ;; esac
-  printf '%s\n' "$v"
+  v="${v#"${v%%[!0]*}"}"
+  printf '%s\n' "${v:-0}"
 }
 
 # at_desk <idle-threshold-secs>

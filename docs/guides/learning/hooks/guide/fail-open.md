@@ -98,7 +98,7 @@ an optimization and buys nothing: the payload is a few kilobytes already buffere
 Two `case` statements, identical syntax, opposite conclusions:
 
 ```bash
-# scripts/hook-common.sh:72-75
+# scripts/hook-common.sh:74-77
   case "$idle" in
     ''|*[!0-9]*) return 0 ;;
     *) [ "$idle" -lt "$1" ] ;;
@@ -106,12 +106,12 @@ Two `case` statements, identical syntax, opposite conclusions:
 ```
 
 ```bash
-# scripts/hook-common.sh:57
+# scripts/hook-common.sh:58
   case "$v" in ''|*[!0-9]*) v="$4" ;; esac
 ```
 
 Both live in `scripts/hook-common.sh`, shared by the three hooks that hold: the first is the end of `at_desk`, where a return of 0 means
-"at the desk", and the second is the end of the resolver behind `hook_idle_secs` and `hook_answer_secs`, where `$4` is the fallback (60 or 600).
+"at the desk", and the second is the validity check in the resolver behind `hook_idle_secs` and `hook_answer_secs`, where `$4` is the fallback (60 or 600).
 
 A bad **measurement** means *"I don't know whether you're there"* → don't act. A bad
 **setting** means *"I don't know your preference"* → use the sane default. The comment on the

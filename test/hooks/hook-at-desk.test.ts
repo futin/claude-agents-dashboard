@@ -3,7 +3,7 @@
  *
  * Each function is sourced from the real file in `bash -c`, with a stub `ioreg` first on PATH that prints a fixture. The resolvers' fallbacks are pinned to
  * the server's `DEFAULT_IDLE_SECS` / `DEFAULT_ANSWER_SECS`, so an unreachable dashboard and a running one agree. A source guard keeps the gate in one place:
- * no hook reads the idle time itself. The suites that run each hook end to end (hook-decisions, stop-notify-hook, …) stay the behaviour proof.
+ * no hook reads the idle time or resolves the answer window itself. The suites that run each hook end to end (hook-decisions, stop-notify-hook, …) stay the behaviour proof.
  */
 
 import assert from 'node:assert';
@@ -89,6 +89,18 @@ export async function run(): Promise<number> {
       assert.strictEqual(sourced(stub, 'hook_answer_secs', ['{"answerSecs":900}'], { CLAUDE_DASHBOARD_ANSWER_TIMEOUT: '45' }).out, '45');
     })) p++; else f++;
 
+    // The hooks put the value through `$(( ))`, which reads a leading zero as octal: 0600 was a 384 s wait, and 08 killed the hook (#805).
+    if (await ok('leading zeros are read as decimal, and an all-zero value is 0', () => {
+      const answer = (v: string) => sourced(stub, 'hook_answer_secs', ['{}'], { CLAUDE_DASHBOARD_ANSWER_TIMEOUT: v }).out;
+      assert.strictEqual(answer('0600'), '600');
+      assert.strictEqual(answer('08'), '8');
+      assert.strictEqual(answer('000'), '0');
+      assert.strictEqual(answer('0'), '0');
+      assert.strictEqual(answer('600'), '600', 'trailing zeros stay');
+      assert.strictEqual(sourced(stub, 'hook_answer_secs', ['{"answerSecs":"0900"}']).out, '900');
+      assert.strictEqual(sourced(stub, 'hook_idle_secs', ['{}'], { CLAUDE_DASHBOARD_IDLE_SECS: '00' }).out, '0', 'at_desk disables the gate on exactly "0"');
+    })) p++; else f++;
+
     if (await ok('at_desk 0 returns 1 (gate disabled) even at 0 s idle', () => {
       setStub(stub, ioregLine('0'));
       assert.strictEqual(sourced(stub, 'at_desk', ['0']).code, 1);
@@ -139,6 +151,14 @@ export async function run(): Promise<number> {
     }
     const common = fs.readFileSync(COMMON, 'utf8');
     assert.strictEqual(common.split('\n').filter(l => l.includes('ioreg')).length, 1);
+  })) p++; else f++;
+
+  if (await ok('every gated hook takes its answer window from hook_answer_secs, and none resolves it itself', () => {
+    for (const hook of GATED_HOOKS) {
+      const src = fs.readFileSync(path.join(SCRIPTS, hook), 'utf8');
+      assert.match(src, /^TIMEOUT_S=\$\(hook_answer_secs "\$HEALTH"\)$/m, `${hook} does not call hook_answer_secs`);
+      assert.ok(!/\.answerSecs|CLAUDE_DASHBOARD_ANSWER_TIMEOUT/.test(src), `${hook} resolves the answer window itself`);
+    }
   })) p++; else f++;
 
   console.log(`\n  ${p} passed, ${f} failed`);

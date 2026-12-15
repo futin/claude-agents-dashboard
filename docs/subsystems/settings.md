@@ -161,8 +161,8 @@ IDLE_MIN_S=$(hook_idle_secs "$HEALTH")      # CLAUDE_DASHBOARD_IDLE_SECS, then .
 TIMEOUT_S=$(hook_answer_secs "$HEALTH")     # CLAUDE_DASHBOARD_ANSWER_TIMEOUT, then .answerSecs, then 600
 ```
 
-Anything not all digits becomes the fallback. The two fallbacks equal `DEFAULT_IDLE_SECS` and `DEFAULT_ANSWER_SECS` in `server/lib/settings.ts`, and
-`test/hooks/hook-at-desk.test.ts` pins them equal.
+Anything not all digits becomes the fallback, and leading zeros are dropped, so `0600` is 600 and not bash's octal 384. The two fallbacks equal `DEFAULT_IDLE_SECS` and `DEFAULT_ANSWER_SECS` in `server/lib/settings.ts`, and
+`test/hooks/hook-at-desk.test.ts` pins them equal, and pins that all three hooks take `TIMEOUT_S` from `hook_answer_secs`.
 
 Zero extra round trips, and three fallbacks deep each: an explicit env var wins, then the
 dashboard's value, then the hook's own default — so an old server, a stopped server or a garbled
