@@ -104,7 +104,8 @@ clears it, and so does a new reply id, so the note never outlives the request it
   `latestNextStep` walks the page the way `latestSuggestion` does. `MessagePanel` and `ResumePanel` draw the result above the composer with
   `QuestionPanel`'s classes: the question in `.qp-qtext`, one `.qp-opt` row per choice, and a `.qp-chip` "Recommended" on the first when `recommended` is true. Tapping a row puts its
   reply in the composer to send or edit. The composer, whose placeholder reads "Or write your own reply", is the custom answer, so there is no Other row.
-  While the list has rows the `.qp-suggest` chip is not drawn, because the first row replaces it. Tab still takes `suggestion`.
+  While the list has rows the `.qp-suggest` chip is not drawn, because the first row replaces it. Tab takes `suggestion` only when the list recommends its first
+  row: with `recommended` false the suggestion is a text source's that nothing on screen names, so `visibleSuggestion` drops it and Tab moves focus as usual.
 
 <!-- docs-sync:
   sources:

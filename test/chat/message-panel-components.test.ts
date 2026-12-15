@@ -136,6 +136,20 @@ export async function run(): Promise<number> {
       await m.unmount();
     }));
 
+    tally(await test('Tab takes the recommended reply, but leaves the box empty when the choices recommend none: no text on screen names the suggestion', async () => {
+      const choices = [{ label: 'Not now', reply: 'Not now' }];
+      const tabbed = async (recommended: boolean, suggestion: string) => {
+        const m = await render(h(MessagePanel, { state: makeState({ pending: win('m1', 60) }).state, suggestion, nextStep: { ask: 'Commit?', recommended, choices } }));
+        const box = $<HTMLTextAreaElement>(m.container, 'textarea.qp-feedback');
+        await keyDown(box, 'Tab');
+        const value = box.value;
+        await m.unmount();
+        return value;
+      };
+      assert.strictEqual(await tabbed(false, 'run the tests'), '');
+      assert.strictEqual(await tabbed(true, 'Not now'), 'Not now');
+    }));
+
     tally(await test('an empty next-step box still keeps the own-reply placeholder but lets the suggestion chip show', async () => {
       const nextStep: WrapUpNextStep = { ask: 'Anything else?', recommended: false, choices: [] };
       const m = await render(h(MessagePanel, { state: makeState({ pending: win('m1', 60) }).state, suggestion: 'sugg', nextStep }));
@@ -225,3 +239,5 @@ export async function run(): Promise<number> {
   console.log(`\n  ${p} passed, ${f} failed`);
   return f;
 }
+
+if (import.meta.url === `file://${process.argv[1]}`) process.exit((await run()) > 0 ? 1 : 0);

@@ -65,8 +65,8 @@ branch pick working over waiting over idle, then the most recent.
 In `GitKeys` and on a Branches card it is the left half of a split key (`.git-split`) whose caret (`.git-split-caret`) opens Pull · Push · Sync with Claude
 (`GitQuickMenu`, each item's state from `quickMenu` in `client/src/lib/gitQuick.ts`; the Sync with Claude item's sub is `syncPlanText`, what Sync would do — "Pushes main, prunes 2 merged branches" — or a generic line when it has nothing to do). The split draws even where the host cannot spawn, with the Sync half
 disabled, since Pull and Push need no session; while a quick op runs on the repo both halves are disabled. The Inspector pane's "Clean up via Sync" stays a
-plain key. The last quick op's result is one line under the toolbar (`.git-quick-note`, or `.git-sync-note` for a warning), cleared when a sync starts or by
-the first poll after it has stood 30s (`quickNoteExpired`). **Retry fetch**
+plain key, disabled during a quick op through `GitSyncButton`'s `blocked`. The last quick op's result is one line under the toolbar (`.git-quick-note`, or
+`.git-sync-note` for a warning), cleared when a sync starts or by the first poll after it has stood 30s (`quickNoteExpired`). **Retry fetch**
 shows
 for a failed fetch and runs Fetch all, since no per-repo fetch route exists; it is disabled by the same `fetchKeyStateOf` gate as the chip's Fetch all key,
 and `useGitFetch.start` refuses after a refusal too (`fetchStartBlocked`), so a refused token is never re-sent (#436). Whether Retry shows and which key

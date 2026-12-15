@@ -2,6 +2,7 @@ import assert from 'node:assert';
 
 import type { AnalyticsReport, SessionAnalysis } from '../../shared/types.js';
 import {
+  analyticsCutoffDay,
   analyticsFilterCount,
   anLayoutsFor,
   applyAnalyticsView,
@@ -19,8 +20,8 @@ function test(name: string, fn: () => void): boolean {
   catch (e) { console.log('  ✗ ' + name); console.log('    ' + (e as Error).message); return false; }
 }
 
-/** Fixed "now" = midnight UTC 2023-11-20, so day-window math is deterministic. */
-const NOW = Date.parse('2023-11-20T00:00:00Z');
+/** Fixed "now" = mid-afternoon on 2023-11-20, built from local parts: the window is cut by the viewer's calendar day, so this holds in any `TZ`. */
+const NOW = new Date(2023, 10, 20, 15, 0).getTime();
 
 /** Minimal AnalyticsReport; only the fields the view logic touches carry meaning. */
 function rep(p: {
@@ -117,6 +118,28 @@ export function run(): number {
       rep({ project: 'ancient', loggedAt: '2023-08-01' }) // outside → dropped
     ], view({ window: '30d' }), NOW);
     assert.deepStrictEqual(out.map(r => r.project), ['mid']);
+  })) p++; else f++;
+
+  const edge = ['2023-11-20', '2023-11-13', '2023-11-12'];
+  const keptBy7d = (days: string[], nowMs: number): string[] =>
+    applyAnalyticsView(days.map(d => rep({ id: d, loggedAt: d })), view({ window: '7d' }), nowMs).map(r => r.loggedAt);
+
+  if (test('window 7d: the day exactly 7 days ago is in, the one before it is out', () => {
+    assert.deepStrictEqual(keptBy7d(edge, NOW), ['2023-11-20', '2023-11-13']);
+  })) p++; else f++;
+
+  if (test('window 7d: 2023-11-13 is kept through local 23:59 on 2023-11-20, and from local 00:00', () => {
+    assert.deepStrictEqual(keptBy7d(edge, new Date(2023, 10, 20, 23, 59).getTime()), ['2023-11-20', '2023-11-13']);
+    assert.deepStrictEqual(keptBy7d(edge, new Date(2023, 10, 20, 0, 0).getTime()), ['2023-11-20', '2023-11-13']);
+  })) p++; else f++;
+
+  if (test('analyticsCutoffDay: local calendar days back, across month and year edges', () => {
+    assert.strictEqual(analyticsCutoffDay(new Date(2023, 2, 5, 15, 0).getTime(), 30), '2023-02-03');
+    assert.strictEqual(analyticsCutoffDay(new Date(2024, 0, 3, 23, 59).getTime(), 7), '2023-12-27');
+  })) p++; else f++;
+
+  if (test('window 7d: an unparseable loggedAt is kept; a full timestamp is read by its date', () => {
+    assert.deepStrictEqual(keptBy7d(['not a date', '', '2023-11-13T00:00:00Z', '2023-11-12T23:59:00Z'], NOW).sort(), ['', '2023-11-13T00:00:00Z', 'not a date']);
   })) p++; else f++;
 
   if (test('sort tokens desc / asc (null analysis = 0)', () => {

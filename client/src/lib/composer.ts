@@ -51,6 +51,15 @@ export function latestNextStep(messages: ChatMessage[]): WrapUpNextStep | null {
   return null;
 }
 
+/**
+ * The suggestion the panel actually shows, or null: what Tab and the chip may offer. A choice list replaces both the placeholder and the chip, so behind
+ * one only a recommended first choice still says what Tab inserts; with none recommended (the box's first button is an app action) the suggestion is a text
+ * source's, and nothing on screen names it.
+ */
+export function visibleSuggestion(suggestion: string | null, nextStep: WrapUpNextStep | null): string | null {
+  return nextStep && nextStep.choices.length > 0 && !nextStep.recommended ? null : suggestion;
+}
+
 /** Settings › Shared › Reply suggestion: what each choice does, as the picked mock words it. */
 export const SUGGESTION_SOURCE_HINT =
   "What Tab offers when a session ends on a question. Echo reads the question and works on every transcript at once. Marker asks the model to write its own reply and applies to sessions launched or resumed after the switch. Off offers nothing; a Desktop session's own suggestion still shows.";

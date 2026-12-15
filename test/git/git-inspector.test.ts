@@ -1,6 +1,7 @@
 /**
  * `GitInspector` rendered in a browser: the picked repo is persisted under `management.gitInspectorRepo`, so a reload or a layout switch (both a remount)
- * keeps it, and a stored `dirName` no longer listed falls back to the top-ranked repo without being overwritten (#767).
+ * keeps it, and a stored `dirName` no longer listed falls back to the top-ranked repo without being overwritten (#767). Its "Clean up via Sync" key is off
+ * while a quick pull or push runs on the repo.
  */
 import assert from 'node:assert';
 
@@ -113,7 +114,32 @@ export async function run(): Promise<number> {
     await m.unmount();
   }));
 
+  tally(await test('"Clean up via Sync" is disabled while a quick op runs on that repo, enabled otherwise, and stays a plain key', async () => {
+    localStorage.clear();
+    const base = props();
+    const cleanupWhile = async (running: 'pull' | 'push' | null, on = 'delta') => {
+      const m = await render(createElement(GitInspector, {
+        ...base,
+        repos: [{ ...okRepo('delta'), mergedCount: 2 }],
+        sync: { ...base.sync, available: true },
+        quick: { ...base.quick, runningFor: repo => (repo.name === on ? running : null) },
+      }));
+      const foot = $(m.container, '.git-in-foot');
+      const key = $<HTMLButtonElement>(foot, '.git-sync');
+      const seen = { label: key.textContent, disabled: key.disabled, caret: foot.querySelector('.git-split-caret') !== null };
+      await m.unmount();
+      return seen;
+    };
+    const off = { label: 'Clean up via Sync', disabled: true, caret: false };
+    assert.deepStrictEqual(await cleanupWhile('pull'), off);
+    assert.deepStrictEqual(await cleanupWhile('push'), off);
+    assert.deepStrictEqual(await cleanupWhile(null), { ...off, disabled: false });
+    assert.deepStrictEqual(await cleanupWhile('pull', 'another-repo'), { ...off, disabled: false });
+  }));
+
   await dom.restore();
   console.log(`\n  ${p} passed, ${f} failed`);
   return f;
 }
+
+if (import.meta.url === `file://${process.argv[1]}`) process.exit((await run()) > 0 ? 1 : 0);
