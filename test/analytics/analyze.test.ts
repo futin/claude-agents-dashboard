@@ -7,6 +7,8 @@ import { spawnSync } from 'node:child_process';
 import { readAgents } from '../../server/lib/agents.js';
 import { analyzeSession as analyzeSync, analyzeSessionAsync } from '../../server/lib/analyze.js';
 import { _setFoldSliceBytes } from '../../server/lib/jsonl-tail.js';
+import { _resetSessionSpendCache, _setSpendSliceBytes } from '../../server/lib/session-spend.js';
+import { bytesReadAsync } from '../fs-bytes.js';
 import { extractResults } from '../../server/lib/tool-output-replay.js';
 
 function test(name: string, fn: () => void): boolean {
@@ -986,6 +988,36 @@ export async function run(): Promise<number> {
         assert.strictEqual(a!.cwd, '/tmp/' + text);
       } finally { _setFoldSliceBytes(); }
     }
+  })) p++; else f++;
+
+  if (await testAsync('analyzeSessionAsync reads subagent files one slice per event-loop turn, to the sync reader’s figures (#803)', async () => {
+    const file = fixture([
+      toolUseRec([{ type: 'tool_use', id: 't1', name: 'Agent', input: { subagent_type: 'Explore', description: 'one' } }], '2026-07-01T10:00:00Z'),
+      resultRec('t1', '2026-07-01T10:01:00Z', { toolUseResult: { agentId: 'aOne', totalTokens: 10 } }),
+      toolUseRec([{ type: 'tool_use', id: 't2', name: 'Agent', input: { subagent_type: 'Explore', description: 'two' } }], '2026-07-01T10:02:00Z'),
+      resultRec('t2', '2026-07-01T10:03:00Z', { toolUseResult: { totalTokens: 10 } })
+    ]);
+    for (const [id, meta] of [['aOne', undefined], ['aTwo', { toolUseId: 't2' }]] as const) {
+      subagentFile(file, id, Array.from({ length: 10 }, (_, i) => usageRec({ input_tokens: 100 }, '2026-07-01T10:00:10Z', { id: `${id}-${i}` })), meta);
+    }
+    _resetSessionSpendCache();
+    const want = analyzeSync(file)!;
+    assert.strictEqual(want.subagentTotals.count, 2);
+    assert.strictEqual(want.subagentTotals.tokens, 2000);
+    _resetSessionSpendCache();
+    _setSpendSliceBytes(64);
+    let turn = 0;
+    let on = true;
+    const tick = (): void => { if (on) { turn++; setImmediate(tick); } };
+    setImmediate(tick);
+    const perTurn = new Map<number, number>();
+    try {
+      const { result } = await bytesReadAsync(
+        () => analyzeSessionAsync(file), p => p.includes(`${path.sep}subagents${path.sep}`), n => { perTurn.set(turn, (perTurn.get(turn) ?? 0) + n); }
+      );
+      assert.deepStrictEqual(result, want);
+      assert.ok(Math.max(...perTurn.values()) <= 64, `one turn read ${Math.max(...perTurn.values())} subagent bytes`);
+    } finally { on = false; _resetSessionSpendCache(); }
   })) p++; else f++;
 
   if (await testAsync('analyzeSessionAsync on a missing file → null', async () => {

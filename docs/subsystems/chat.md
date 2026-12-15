@@ -382,8 +382,11 @@ this figure does not, because transcripts are append-only, a replayed turn dedup
 - **The main figure rides the agents cache.** The main transcript is folded once, in the same pass as the drawer's agents list (`readSessionFoldAsync`,
   `agents-cache.ts`, in yielding slices; the reducers are `spend-tally.ts`), so a first open reads it once for both cards and an Analytics sweep cannot evict that fold.
 - **The subagent cache is shared with Analytics.** `readSubagentUsage` in `session-spend.ts` folds every subagent transcript for `analyzeSession` through the
-  same per-session entry (LRU over 32 sessions), so a file this poll has followed is not read again when Analytics opens, and the reverse. That entry holds
+  same per-session entry (LRU over 32 sessions; the server uses its sliced twin `readSubagentUsageAsync`), so a file this poll has followed is not read again when Analytics opens, and the reverse. That entry holds
   subagent tallies only, so an Analytics sweep that evicts it costs the drawer a re-read of its subagent files, never of the main transcript.
+- **Subagent files fold in yielding slices too** (#803). `readSessionSpendAsync` reads at most 1 MB of them per event-loop turn, counted across files, so a
+  cold open of a session with many or large subagents never stalls the other requests. Overlapping reads share one follow per file. `readSessionSpend` is the
+  synchronous twin the tests hold it equal to.
 - **`≥` means a minimum.** It shows when `compactions > 0`, because the compaction call itself is recorded nowhere (no usage near the boundary in 3 transcripts,
   0 `agent-*compact*` files in 74 subagent dirs, 2026-11-05), or when `uncountedSubagents > 0`: a finished launch with no readable transcript, or one summing below the
   harness figure.

@@ -82,7 +82,7 @@ one of them at random — the same two-state rule the Sessions board follows.
   strip of one value each — the subagent count and the retry count ride in their
   **labels**, because the inspector is narrower than a full-width card and a two-part
   value wraps there and drops its label out of line with the other four.
-- **The subagent figure is summed from the subagents' own transcripts** (`readSubagentUsage`, `server/lib/session-spend.ts`): every
+- **The subagent figure is summed from the subagents' own transcripts** (`readSubagentUsageAsync`, `server/lib/session-spend.ts`; the CLIs use its synchronous twin `readSubagentUsage`): every
   `<sessionId>/subagents/agent-<agentId>.jsonl`, once per `message.id`, paired to its launch by `agentId` or the
   `.meta.json` sidecar's `toolUseId`. The harness's own number (`toolUseResult.totalTokens` / `<subagent_tokens>`) is the
   subagent's *final context size*, not its spend — 5–130x low on many-turn subagents (bug-27) — so it is only the fallback
@@ -152,7 +152,7 @@ line's project tag.
   between them (`foldLinesInSlices`, #721), so a cold `/api/analytics` over long transcripts never holds the event loop; `analyzeSession` is the
   synchronous twin the tests hold it equal to. Either reads and parses the main transcript once: the agent-launch reducer
   (`agents.ts` `parseRecordEvents` / `applyEvent`) is fed from its own line loop. A miss reads only the subagent bytes appended since the last
-  fold, through `session-spend.ts`'s cache (above). `analysis` is `null` when the transcript is gone.
+  fold, through `session-spend.ts`'s cache (above), in 1 MB slices with a yield between them as well (#803). `analysis` is `null` when the transcript is gone.
 - **`reviewDue`** = lessons other than `none` ones exist AND no `review:` marker within 7 days
   (`REVIEW_INTERVAL_DAYS` in `analytics.ts`; `now` injectable for tests). An empty log, or one of only `none` lessons, is
   never "due". The client renders it twice over in the band: the `.an-review` chip

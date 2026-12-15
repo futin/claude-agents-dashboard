@@ -204,7 +204,7 @@ server/
                   `listUsageTranscripts` is the second enumeration — top-level files plus
                   `<sessionId>/subagents/*.jsonl` — read by the usage ledger only, since a
                   subagent file must never become a session row (`analyze.ts` reads one
-                  session's subagent files directly, through `session-spend.ts`'s `readSubagentUsage`)
+                  session's subagent files directly, through `session-spend.ts`'s `readSubagentUsage(Async)`)
   lib/archived.ts reads the desktop app's own session records (macOS Application
                   Support) for the `isArchived` flag, joined to transcripts by
                   `cliSessionId` — the only place that touches that store; the id
@@ -296,8 +296,8 @@ server/
                   the one reader; findings: docs/superpowers/decisions/2026-11-12-context-mode-evaluation.md)
   lib/subagent-usage.ts  the `subagents/` dir path, the per-subagent result type, the token-totals helpers, and the one launch ↔ transcript pairing
                   rule (`claimTranscript`, `settleSubagentSpend`) analyze.ts, session-spend.ts and kaizen share
-  lib/session-spend.ts  GET /api/sessions/:id/spend: the main tally from agents-cache.ts plus claimed subagent transcripts, followed incrementally;
-                  also `readSubagentUsage`, every subagent transcript's token classes for Analytics, through the same cache (LRU over 32 sessions)
+  lib/session-spend.ts  GET /api/sessions/:id/spend: the main tally from agents-cache.ts plus claimed subagent transcripts, followed incrementally and in yielding slices;
+                  also `readSubagentUsage(Async)`, every subagent transcript's token classes for Analytics, through the same cache (LRU over 32 sessions)
   lib/spend-tally.ts  the spend reducers (main-transcript and subagent record rules) and the figures read off a tally; fed by agents-cache.ts
                   and session-spend.ts
   lib/usage-line.ts  the one parse of an assistant usage line (id, model, ts, four counts); usage-ledger, session-spend,
