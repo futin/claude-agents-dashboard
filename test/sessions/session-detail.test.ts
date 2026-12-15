@@ -91,6 +91,22 @@ export async function run(): Promise<number> {
     assert.deepStrictEqual([second.agents[0].model, second.agents[0].status], ['m1', 'running']);
   })) p++; else f++;
 
+  if (await testAsync('counts running and done rows apart, and a subagent with no model of its own keeps the launch model', async () => {
+    const done = (toolUseId: string, agentId: string, iso: string) => ({
+      timestamp: iso,
+      toolUseResult: { agentId, resolvedModel: 'launch-model' },
+      message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: toolUseId, content: 'done' }] }
+    });
+    const file = session([
+      launch('t1', '2026-11-27T10:00:00Z'), launch('t2', '2026-11-27T10:00:01Z'), launch('t3', '2026-11-27T10:00:02Z'),
+      done('t1', 'a1', '2026-11-27T10:01:00Z'), done('t2', 'a2', '2026-11-27T10:01:01Z'), ack('t3', 'a3', '2026-11-27T10:00:03Z')
+    ], { agentId: 'a1', recs: [rateLimit], meta: { requestShape: 'foreground' } });
+    const d = (await buildSessionDetail('S1', file, { probe: null, registry: null }))!;
+    assert.deepStrictEqual([d.running, d.finished], [1, 2]);
+    const model = (id: string) => d.agents.find(a => a.agentId === id)?.model;
+    assert.deepStrictEqual([model('a1'), model('a2'), model('a3')], ['launch-model', 'launch-model', null]);
+  })) p++; else f++;
+
   if (await testAsync('an unreadable transcript is null', async () => {
     assert.strictEqual(await buildSessionDetail('S1', '/no/such/S1.jsonl', { probe: null, registry: null }), null);
   })) p++; else f++;
