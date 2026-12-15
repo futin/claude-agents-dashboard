@@ -11,6 +11,7 @@ import {
 // round trip through the same path a drawer follow-up takes.
 import { composeReason } from '../../server/lib/messages.js';
 import type { ChatMessage } from '../../shared/types.js';
+import { bytesRead } from '../fs-bytes.js';
 
 function test(name: string, fn: () => void): boolean {
   try { fn(); console.log('  ✓ ' + name); return true; }
@@ -451,6 +452,93 @@ export function run(): number {
     assert.deepStrictEqual(tail.messages, []);
     assert.strictEqual(tail.hasMore, true);
     assert.deepStrictEqual(walkAll(file).map(m => m.uuid), ['u0', 'u1']);
+  })) p++; else f++;
+
+  // A widening pass re-reads and re-parses nothing an earlier pass settled (#807).
+  const onFile = (file: string) => (p: string) => p === file;
+  /** One message behind enough screenshots to push the window to its ceiling without reaching it. */
+  const twelveImages = () => writeJsonl([
+    userRec('u0', 'look at these'),
+    ...Array.from({ length: 12 }, (_, i) => imageRec('i' + i, 1_000_000))
+  ]);
+
+  if (test('a tail that widens to the ceiling reads each byte once', () => {
+    const file = twelveImages();
+    const { result, bytes } = bytesRead(() => readChatTail(file)!, onFile(file));
+    assert.deepStrictEqual(result.messages, []);
+    assert.strictEqual(result.cursor, fs.statSync(file).size);
+    assert.strictEqual(CHAT_MAX_WINDOW_BYTES, 8388608);
+    assert.strictEqual(bytes, CHAT_MAX_WINDOW_BYTES);
+  })) p++; else f++;
+
+  if (test('an older page that widens to the ceiling reads each byte once', () => {
+    const file = twelveImages();
+    const { result, bytes } = bytesRead(() => readChatBefore(file, fs.statSync(file).size)!, onFile(file));
+    assert.deepStrictEqual(result.messages, []);
+    assert.strictEqual(result.hasMore, true);
+    assert.strictEqual(bytes, CHAT_MAX_WINDOW_BYTES);
+  })) p++; else f++;
+
+  if (test('a tail that widens until it reaches a message reads at most the file', () => {
+    const file = writeJsonl([
+      userRec('u0', 'look at these'),
+      ...Array.from({ length: 4 }, (_, i) => imageRec('i' + i, 1_350_000))
+    ]);
+    const size = fs.statSync(file).size;
+    const { result, bytes } = bytesRead(() => readChatTail(file)!, onFile(file));
+    assert.deepStrictEqual(result.messages.map(m => m.uuid), ['u0']);
+    assert.strictEqual(result.cursor, size);
+    assert.ok(bytes <= size, `read ${bytes} of ${size}`);
+  })) p++; else f++;
+
+  if (test('a widening tail parses each line once', () => {
+    const file = twelveImages();
+    const origParse = JSON.parse;
+    let calls = 0;
+    JSON.parse = ((...args: Parameters<typeof JSON.parse>) => { calls++; return origParse(...args); }) as typeof JSON.parse;
+    try { readChatTail(file); } finally { JSON.parse = origParse; }
+    assert.strictEqual(calls, 8); // whole 1,000,000-character lines in the 8 MB window
+  })) p++; else f++;
+
+  if (test('widening past a half-written last record leaves the cursor at its start', () => {
+    // The small image gives the first pass a line start of its own, so the last pass ends before the half-written record.
+    const file = writeJsonl([userRec('u0', 'first'), imageRec('i0', CHAT_WINDOW_BYTES + 1000), imageRec('i1', 100)]);
+    const lastStart = fs.statSync(file).size;
+    const line = JSON.stringify(userRec('u1', 'still being written')) + '\n';
+    fs.appendFileSync(file, line.slice(0, 40));
+    const tail = readChatTail(file)!;
+    assert.deepStrictEqual(tail.messages.map(m => m.uuid), ['u0']);
+    assert.strictEqual(tail.cursor, lastStart);
+    fs.appendFileSync(file, line.slice(40));
+    assert.deepStrictEqual(readChatAfter(file, tail.cursor)!.messages.map(m => m.uuid), ['u1']);
+  })) p++; else f++;
+
+  if (test('a multibyte record spanning several passes comes back exact', () => {
+    // Window starts are measured from EOF, so the padding goes after the characters: it is what moves them across a seam.
+    for (const pad of ['', 'x', 'xx']) {
+      const text = '描'.repeat(CHAT_WINDOW_BYTES) + pad;
+      const page = readChatTail(writeJsonl([userRec('u0', text)]), 100, NO_CAPS)!;
+      assert.strictEqual(page.messages.length, 1);
+      assert.ok(page.messages[0].text === text, `text differs with ${pad.length} bytes of padding`);
+    }
+  })) p++; else f++;
+
+  if (test('a file that shrinks between two passes yields an empty page, then a reset', () => {
+    const file = twelveImages();
+    const size = fs.statSync(file).size;
+    const origRead = fs.readSync;
+    let reads = 0;
+    (fs as any).readSync = (...args: any[]) => {
+      const n = (origRead as any)(...args);
+      if (reads++ === 0) fs.truncateSync(file, size - CHAT_WINDOW_BYTES - 1000); // inside the second pass's range
+      return n;
+    };
+    let page;
+    try { page = readChatTail(file)!; } finally { fs.readSync = origRead; }
+    assert.strictEqual(reads, 2); // the short read ends the widening
+    assert.deepStrictEqual(page.messages, []);
+    assert.strictEqual(page.cursor, size);
+    assert.strictEqual(readChatAfter(file, page.cursor)!.reset, true);
   })) p++; else f++;
 
   if (test('after-appends equal the whole-file parse (odd chunks, multibyte)', () => {
