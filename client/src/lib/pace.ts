@@ -26,8 +26,9 @@ export interface PaceView {
   /** How far to trust the gap between the two ticks. 'none' without a profile. */
   confidence: ForecastConfidence;
   /** 'wall' = projected to hit 100% before the reset; 'lasts' = coasts through;
+   *  'capped' = already at 100% (blocked until the reset);
    *  null = not enough pace history yet. */
-  verdict: 'wall' | 'lasts' | null;
+  verdict: 'wall' | 'lasts' | 'capped' | null;
   /** "22%/h" (5h window) / "6%/day" (weekly), or null without pace data. */
   rateText: string | null;
   /** Epoch ms of the window start (resetsAt − window length). */
@@ -73,6 +74,17 @@ export function paceView(rl: RateLimit, windowMs: number, now = Date.now()): Pac
   const wallPctPessimistic = tickPct(rl.pessimisticExhaustAt, start, end, windowMs);
 
   const rate = rl.ratePerHour;
+  const rateText = rate == null ? null : fmtRate(rate, windowMs, rl.dutyCycle);
+
+  // Checked before the rate: a window pinned at 100% reads a flat slope (0%/h), and the server sends no projection for a flat slope, so the
+  // fallthrough below would call a blocked window 'lasts'.
+  if (rl.utilization != null && rl.utilization >= 100) {
+    return {
+      elapsedPct, wallPct: null, wallPctPessimistic: null, confidence,
+      verdict: 'capped', rateText, startMs: start, wallMs: null
+    };
+  }
+
   if (rate == null) {
     return {
       elapsedPct, wallPct: null, wallPctPessimistic, confidence,
@@ -80,7 +92,6 @@ export function paceView(rl: RateLimit, windowMs: number, now = Date.now()): Pac
     };
   }
 
-  const rateText = fmtRate(rate, windowMs, rl.dutyCycle);
   const wall = rl.projectedExhaustAt ? Date.parse(rl.projectedExhaustAt) : NaN;
   if (!Number.isNaN(wall) && wall < end) {
     return {

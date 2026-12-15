@@ -155,8 +155,8 @@ each hour — is wrong, and the strip exists to make the real shape visible.
 - **The strip** (`client/src/lib/pace.ts`, pure + unit-tested): a second thin track under
   the token bar whose axis is the window's *clock* — elapsed fill, a cyan `now` tick, and
   a red tick where the current pace projects 100%. Verdict on the right: `wall 1:37am ▮
-  reset 1:50am` (red) when the projection lands before the reset, `lasts → 1:50am` (green)
-  otherwise. The title attribute states the mechanics in words: window start, "fully
+  reset 1:50am` (red) when the projection lands before the reset, `capped ▮ reset 1:50am` (red) once the window is already at 100% — checked first,
+  because a pinned window reads a flat 0%/h slope that carries no projection — and `lasts → 1:50am` (green) otherwise. The title attribute states the mechanics in words: window start, "fully
   resets to 0%", current burn.
 - **`User-Agent`:** `requestHeaders()` sends `claude-code/…`. Without a claude-code UA the
   endpoint routes to an aggressively rate-limited bucket and answers persistent 429s
