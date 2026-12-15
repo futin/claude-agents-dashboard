@@ -19,6 +19,8 @@ export interface PendingMessageState {
   needsToken: boolean;
   /** Set when the server says this network is read-only: no token can help, so the panel says so instead of prompting. */
   readOnly: boolean;
+  /** The request guard's refusal text from the last send or dismiss (a host not in ALLOWED_HOSTS, a cross-site request); null when none. */
+  refused: string | null;
   /** Continue the model with this follow-up. Text is required — see messages.ts. */
   send: (text: string) => Promise<void>;
   /** Release the hold: the session stops now instead of sitting out the window. */
@@ -44,6 +46,6 @@ export function usePendingMessage(id: string): PendingMessageState {
 
   const dismiss = useCallback(() => drop((m): MessageAnswerRequest => ({ messageId: m.messageId, dismiss: true })), [drop]);
 
-  const { pending, phase, needsToken, readOnly, setToken } = reply;
-  return { pending, phase, needsToken, readOnly, send, dismiss, setToken };
+  const { pending, phase, needsToken, readOnly, refused, setToken } = reply;
+  return { pending, phase, needsToken, readOnly, refused, send, dismiss, setToken };
 }

@@ -83,6 +83,10 @@ export function run(): number {
     assert.equal(transcribeErrorText(403, READ_ONLY_BODY), READ_ONLY_TEXT);
   }));
 
+  check(test('a request-guard 403 shows the guard text, never the token text', () => {
+    for (const error of ['host not allowed — add it to ALLOWED_HOSTS (docs/subsystems/remote-access.md)', 'cross-site request refused']) assert.equal(transcribeErrorText(403, { error }), error);
+  }));
+
   check(test('any other 403 asks for the token', () => {
     assert.equal(transcribeErrorText(403, undefined), 'token needed — tap send to enter it');
     assert.equal(transcribeErrorText(403, { error: 'bad token' }), 'token needed — tap send to enter it');

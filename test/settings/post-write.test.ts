@@ -1,9 +1,16 @@
 import assert from 'node:assert';
+import fs from 'node:fs';
 
-import { postWrite, replyError } from '../../client/src/lib/postWrite.js';
+import { postWrite, replyError, WRITE_TIMEOUT_MS, LONG_WRITE_TIMEOUT_MS } from '../../client/src/lib/postWrite.js';
 import { openFolderNote } from '../../client/src/lib/openFolder.js';
 import { replyOutcome } from '../../client/src/lib/pendingReply.js';
-import { settingsSaveFailure } from '../../client/src/lib/serverSettingsSave.js';
+import { settingsSaveFailure, settingsSaveOutcome } from '../../client/src/lib/serverSettingsSave.js';
+import { spawnOutcome } from '../../client/src/lib/spawnResponse.js';
+import { stopOutcome } from '../../client/src/lib/stopControl.js';
+import { pinWriteOutcome } from '../../client/src/lib/pinWrite.js';
+import { pushTestText } from '../../client/src/lib/pushTest.js';
+import { writeFailureText } from '../../client/src/lib/routines.js';
+import type { RequestGuardError } from '../../shared/types.js';
 
 function test(name: string, fn: () => Promise<void>): Promise<boolean> {
   return fn().then(
@@ -25,6 +32,12 @@ function stub(status: number, json: () => Promise<unknown>): { fetchImpl: typeof
 }
 
 const replying = (status: number, body: unknown) => stub(status, async () => body);
+
+/** Node unrefs `AbortSignal.timeout`'s timer, so with nothing else pending the process would exit before a bound fires; a browser tab has no such exit. */
+async function held<T>(work: Promise<T>): Promise<T> {
+  const keep = setTimeout(() => {}, 5000);
+  try { return await work; } finally { clearTimeout(keep); }
+}
 
 export async function run(): Promise<number> {
   console.log('\n=== postWrite.ts (client) ===\n');
@@ -135,6 +148,80 @@ export async function run(): Promise<number> {
     }) as unknown as Response) as unknown as typeof fetch;
     assert.deepStrictEqual(await postWrite('/api/x', { token: '', body: {}, fetchImpl }),
       { status: 200, ok: true, refusal: null, body: { stopped: true } });
+  }));
+
+  tally(await test('a fetch that never resolves but honours init.signal → status 0 within the timeoutMs bound', async () => {
+    const fetchImpl = ((_url: string, init: RequestInit) => new Promise((_resolve, reject) => {
+      init.signal?.addEventListener('abort', () => reject(init.signal?.reason));
+    })) as unknown as typeof fetch;
+    const started = Date.now();
+    assert.deepStrictEqual(await held(postWrite('/api/x', { token: '', body: {}, fetchImpl, timeoutMs: 50 })),
+      { status: 0, ok: false, refusal: null, body: undefined });
+    assert.ok(Date.now() - started < 2000, `took ${Date.now() - started} ms`);
+  }));
+
+  tally(await test('a fetch that ignores the signal and never resolves is still bounded → status 0', async () => {
+    const fetchImpl = (() => new Promise(() => {})) as unknown as typeof fetch;
+    assert.deepStrictEqual(await held(postWrite('/api/x', { token: '', fetchImpl, timeoutMs: 50 })),
+      { status: 0, ok: false, refusal: null, body: undefined });
+  }));
+
+  tally(await test('init.signal is set on every call: JSON body, no body and raw body', async () => {
+    const json = replying(200, {});
+    await postWrite('/api/x', { token: '', body: {}, fetchImpl: json.fetchImpl });
+    const none = replying(200, {});
+    await postWrite('/api/x', { token: '', fetchImpl: none.fetchImpl });
+    const raw = replying(200, {});
+    await postWrite('/api/x', { token: '', raw: { body: 'clip', contentType: 'audio/webm' }, fetchImpl: raw.fetchImpl });
+    for (const c of [json.calls[0], none.calls[0], raw.calls[0]]) assert.ok(c.init.signal instanceof AbortSignal);
+  }));
+
+  tally(await test('a body read that stalls past the bound → status 0, not the real status', async () => {
+    const { fetchImpl } = stub(200, () => new Promise(() => {}));
+    assert.deepStrictEqual(await held(postWrite('/api/x', { token: '', body: {}, fetchImpl, timeoutMs: 50 })),
+      { status: 0, ok: false, refusal: null, body: undefined });
+  }));
+
+  tally(await test('a call without timeoutMs is bounded by WRITE_TIMEOUT_MS', async () => {
+    const original = AbortSignal.timeout;
+    const asked: number[] = [];
+    AbortSignal.timeout = (ms: number) => { asked.push(ms); return original.call(AbortSignal, ms); };
+    try {
+      await postWrite('/api/x', { token: '', fetchImpl: replying(200, {}).fetchImpl });
+      await postWrite('/api/x', { token: '', fetchImpl: replying(200, {}).fetchImpl, timeoutMs: LONG_WRITE_TIMEOUT_MS });
+    } finally {
+      AbortSignal.timeout = original;
+    }
+    assert.deepStrictEqual(asked, [WRITE_TIMEOUT_MS, LONG_WRITE_TIMEOUT_MS]);
+    assert.strictEqual(WRITE_TIMEOUT_MS, 60_000);
+    assert.strictEqual(LONG_WRITE_TIMEOUT_MS, 300_000);
+  }));
+
+  tally(await test('a request-guard 403 reaches every postWrite consumer as the guard text, never a token prompt', async () => {
+    const guards: RequestGuardError[] = ['host not allowed — add it to ALLOWED_HOSTS (docs/subsystems/remote-access.md)', 'cross-site request refused'];
+    for (const error of guards) {
+      const r = await postWrite('/api/x', { token: '', body: {}, fetchImpl: replying(403, { error }).fetchImpl });
+      assert.strictEqual(r.refusal, null, error);
+      const spawn = spawnOutcome(r);
+      assert.strictEqual(spawn.error, error);
+      assert.ok(!spawn.needsToken);
+      const stop = stopOutcome(r);
+      assert.strictEqual(stop.error, error);
+      assert.strictEqual(stop.needsToken, false);
+      assert.ok(JSON.stringify(pinWriteOutcome(r)).includes(error), JSON.stringify(pinWriteOutcome(r)));
+      assert.deepStrictEqual(settingsSaveOutcome(r), { saveError: error, flags: null, state: null });
+      assert.strictEqual(pushTestText(r), error);
+      assert.strictEqual(writeFailureText('Run now', r.status, r.body), `Run now failed: ${error}`);
+      assert.strictEqual(replyOutcome(r), 'error');
+    }
+  }));
+
+  tally(await test('the three writes whose routes chain subprocess timeouts pass LONG_WRITE_TIMEOUT_MS; useGitQuick hands the reply to the failure line', async () => {
+    const src = (hook: string) => fs.readFileSync(new URL(`../../client/src/hooks/${hook}.ts`, import.meta.url), 'utf8');
+    assert.match(src('useDictation'), /postWrite\('\/api\/transcribe', \{[^}]*\}, timeoutMs: LONG_WRITE_TIMEOUT_MS \}\)/);
+    assert.match(src('useGitFetch'), /postWrite\('\/api\/git-fetch', \{ token, timeoutMs: LONG_WRITE_TIMEOUT_MS \}\)/);
+    assert.match(src('useGitQuick'), /postWrite\('\/api\/git-quick', \{ token, body, timeoutMs: LONG_WRITE_TIMEOUT_MS \}\)/);
+    assert.match(src('useGitQuick'), /quickFailureLine\(repo\.name, quickFailureKind\(status, json\), json\)/);
   }));
 
   tally(await test('replyError reads a string error, the empty one included', async () => {

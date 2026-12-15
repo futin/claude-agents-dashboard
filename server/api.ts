@@ -1167,7 +1167,7 @@ export async function serveNotifyTest(
   config: Config, req: IncomingMessage, res: ServerResponse
 ): Promise<void> {
   if (refuseWrite(config, req, res)) return;
-  sendJson(res, 200, { outcome: await sendTest(config) } satisfies NotifyTestResponse);
+  sendJson(res, 200, (await sendTest(config)) satisfies NotifyTestResponse);
 }
 
 /* -------------------------------------------------- spawn endpoints */

@@ -4,7 +4,7 @@ import { fetchFailureOf, fetchStartBlocked } from '../lib/gitClock';
 import type { FetchFailure } from '../lib/gitClock';
 import type { WriteAccess } from '../../../shared/types';
 import { useAnswerToken } from './useAnswerToken';
-import { postWrite } from '../lib/postWrite';
+import { LONG_WRITE_TIMEOUT_MS, postWrite } from '../lib/postWrite';
 
 export interface GitFetchControl {
   /** Fetch all now: `POST /api/git-fetch`. A no-op while this tab's own POST is out, while a token the server wants is not stored, on a read-only network, and after a refusal (`fetchStartBlocked`). */
@@ -37,7 +37,7 @@ export function useGitFetch(tokenRequired: boolean | undefined, writeAccess: Wri
     if (fetchStartBlocked({ pending: pendingRef.current, writeAccess, tokenRequired, tokenStored, failure })) return;
     pendingRef.current = true;
     setPending(true);
-    postWrite('/api/git-fetch', { token })
+    postWrite('/api/git-fetch', { token, timeoutMs: LONG_WRITE_TIMEOUT_MS })
       .then(result => setFailure(result.ok ? null : fetchFailureOf(result.status === 0 ? 'network' : result.status, result.body)))
       .finally(() => {
         pendingRef.current = false;

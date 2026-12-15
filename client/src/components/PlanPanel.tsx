@@ -94,7 +94,7 @@ export default function PlanPanel({ state, onDraft }: {
   /** Told whether this panel holds unsent text, and `false` on unmount: ChatDrawer's stray exits stay shut while it does. */
   onDraft?: (held: boolean) => void;
 }) {
-  const { pending, phase, needsToken, readOnly, reject, dismiss, setToken } = state;
+  const { pending, phase, needsToken, readOnly, refused, reject, dismiss, setToken } = state;
   const [feedback, setFeedback] = useState('');
   const [open, setOpen] = useState(false);
   const [minimised, setMinimised] = useState(false);
@@ -203,6 +203,7 @@ export default function PlanPanel({ state, onDraft }: {
       </div>
 
       {readOnly && <div className="qp-token"><span className="qp-note">{READ_ONLY_TEXT}</span></div>}
+      {refused && <div className="qp-token"><span className="qp-note qp-refused">{refused}</span></div>}
       {needsToken && <TokenPrompt onSave={setToken} />}
 
       <textarea

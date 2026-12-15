@@ -13,6 +13,15 @@ import { refusalKind } from './writeRefusal';
 /** What every write shows when the request never got an answer (`status: 0`) — the one copy pins, spawn and stop all read. */
 export const NETWORK_TEXT = 'Could not reach the server.';
 
+/**
+ * A write's default bound. Longer than a GET's `POLL_TIMEOUT_MS` because a write may wait on server work, still finite: a server that accepts the socket
+ * and goes quiet would otherwise hold the caller's busy flag until the page is reloaded.
+ */
+export const WRITE_TIMEOUT_MS = 60_000;
+
+/** The bound for a write whose route chains subprocess timeouts — transcribe, git fetch, the Sync menu's git steps. */
+export const LONG_WRITE_TIMEOUT_MS = 5 * 60_000;
+
 export interface WriteResult {
   /** The HTTP status, or 0 when the request never got an API answer: a network failure, or an older server's 2xx SPA shell. */
   status: number;
@@ -27,6 +36,8 @@ interface WriteBase {
   token: string;
   method?: string;
   fetchImpl?: typeof fetch;
+  /** Bounds the request and its body read; {@link WRITE_TIMEOUT_MS} when left out. A timeout resolves like a network failure. */
+  timeoutMs?: number;
 }
 
 /** A call sends the JSON `body` or the `raw` one, never both. */
@@ -43,23 +54,50 @@ export type WriteOptions = WriteBase & (
   }
 );
 
-/** Sends one write with the Answer token. Never throws: a network failure is `{ status: 0, ok: false, refusal: null, body: undefined }`. */
-export async function postWrite(url: string, { token, body, raw, method = 'POST', fetchImpl = fetch }: WriteOptions): Promise<WriteResult> {
+/** A fresh `status: 0` result each time, so no caller can mutate another's. */
+const networkFailure = (): WriteResult => ({ status: 0, ok: false, refusal: null, body: undefined });
+
+/** `work`, or a rejection once `signal` aborts — so a `fetchImpl` or body read that ignores the signal is bounded all the same. */
+function bounded<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    if (signal.aborted) { reject(signal.reason); return; }
+    const onAbort = (): void => reject(signal.reason);
+    signal.addEventListener('abort', onAbort, { once: true });
+    work.then(
+      v => { signal.removeEventListener('abort', onAbort); resolve(v); },
+      e => { signal.removeEventListener('abort', onAbort); reject(e); }
+    );
+  });
+}
+
+/**
+ * Sends one write with the Answer token, bounded by `timeoutMs`. Never throws: a network failure or a timeout — in the request or in the body read — is
+ * `{ status: 0, ok: false, refusal: null, body: undefined }`.
+ */
+export async function postWrite(url: string, { token, body, raw, method = 'POST', fetchImpl = fetch, timeoutMs = WRITE_TIMEOUT_MS }: WriteOptions): Promise<WriteResult> {
+  const signal = AbortSignal.timeout(timeoutMs);
   const init: RequestInit = raw !== undefined
-    ? { method, headers: authHeaders(token, { 'Content-Type': raw.contentType }), body: raw.body }
+    ? { method, headers: authHeaders(token, { 'Content-Type': raw.contentType }), body: raw.body, signal }
     : body === undefined
-      ? { method, headers: authHeaders(token) }
-      : { method, headers: authHeaders(token, { 'Content-Type': 'application/json' }), body: JSON.stringify(body) };
+      ? { method, headers: authHeaders(token), signal }
+      : { method, headers: authHeaders(token, { 'Content-Type': 'application/json' }), body: JSON.stringify(body), signal };
   let res: Response;
   try {
-    res = await fetchImpl(url, init);
+    res = await bounded(fetchImpl(url, init), signal);
   } catch {
-    return { status: 0, ok: false, refusal: null, body: undefined };
+    return networkFailure();
   }
   // No API route answers HTML: a 2xx `text/html` is an older server's SPA fall-through for a route it lacks (version skew), never a success. Its status
   // is reported as 0, not 200, because several callers key success on `status === 200` rather than on `ok`.
-  if (res.ok && (res.headers?.get?.('content-type') ?? '').includes('text/html')) return { status: 0, ok: false, refusal: null, body: undefined };
-  const reply: unknown = await res.json().catch(() => undefined);
+  if (res.ok && (res.headers?.get?.('content-type') ?? '').includes('text/html')) return networkFailure();
+  let reply: unknown;
+  try {
+    reply = await bounded(res.json() as Promise<unknown>, signal);
+  } catch {
+    // A body that stalled past the bound is a request that never got its answer; one that merely was not JSON keeps its real status.
+    if (signal.aborted) return networkFailure();
+    reply = undefined;
+  }
   return { status: res.status, ok: res.ok, refusal: refusalKind(res.status, reply), body: reply };
 }
 

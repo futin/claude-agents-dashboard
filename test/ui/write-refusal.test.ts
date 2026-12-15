@@ -5,7 +5,10 @@
 
 import assert from 'node:assert';
 
-import { READ_ONLY_TEXT, needsTokenText, refusalFlags, refusalKind } from '../../client/src/lib/writeRefusal.js';
+import type { RequestGuardError } from '../../shared/types.js';
+import { READ_ONLY_TEXT, guardRefusalText, needsTokenText, refusalFlags, refusalKind } from '../../client/src/lib/writeRefusal.js';
+
+const GUARD_ERRORS: RequestGuardError[] = ['host not allowed — add it to ALLOWED_HOSTS (docs/subsystems/remote-access.md)', 'cross-site request refused'];
 
 function test(name: string, fn: () => void): boolean {
   try { fn(); console.log('  ✓ ' + name); return true; }
@@ -32,6 +35,21 @@ export function run(): number {
     }),
     test('the pinned-project 403 is not a refusal: the write gate passed, and no token fixes it', () => {
       assert.equal(refusalKind(403, { error: 'not a pinned project' }), null);
+    }),
+    test('the request guard 403s are not token refusals: no token fixes a host or a cross-site refusal', () => {
+      for (const error of GUARD_ERRORS) assert.equal(refusalKind(403, { error }), null, error);
+    }),
+    test('guardRefusalText returns the guard string for both guard bodies', () => {
+      for (const error of GUARD_ERRORS) assert.equal(guardRefusalText({ error }), error);
+    }),
+    test('guardRefusalText is null for every other body', () => {
+      for (const body of [{ error: 'bad token' }, { error: 'read-only from this network' }, { error: 'not a pinned project' }, { error: 'something else' },
+        {}, null, undefined, 'cross-site request refused']) {
+        assert.equal(guardRefusalText(body), null, JSON.stringify(body));
+      }
+    }),
+    test('an unknown 403 body is still a token refusal', () => {
+      assert.equal(refusalKind(403, { error: 'something else' }), 'token');
     }),
     test('any status but 403 is not a refusal', () => {
       assert.equal(refusalKind(404, { error: 'read-only from this network' }), null);

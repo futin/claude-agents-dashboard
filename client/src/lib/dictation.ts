@@ -7,7 +7,7 @@
  */
 
 import { replyError } from './postWrite';
-import { READ_ONLY_TEXT, refusalKind } from './writeRefusal';
+import { READ_ONLY_TEXT, guardRefusalText, refusalKind } from './writeRefusal';
 
 /**
  * Recorder types worth asking for, best first: iOS Safari records `audio/mp4`
@@ -86,6 +86,8 @@ export function appendTranscript(existing: string, incoming: string, cap: number
 export function transcribeErrorText(status: number, reply: unknown): string {
   if (status === 429) return 'another clip is transcribing';
   if (refusalKind(status, reply) === 'read-only') return READ_ONLY_TEXT;
+  const guard = status === 403 ? guardRefusalText(reply) : null;
+  if (guard !== null) return guard;
   if (status === 403) return 'token needed — tap send to enter it';
   const error = replyError(reply);
   if (status === 404 && error === 'remote answers disabled') return 'remote answers are off — turn them on to dictate';

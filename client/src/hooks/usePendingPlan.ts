@@ -19,6 +19,8 @@ export interface PendingPlanState {
   needsToken: boolean;
   /** Set when the server says this network is read-only: no token can help, so the panel says so instead of prompting. */
   readOnly: boolean;
+  /** The request guard's refusal text from the last send or dismiss (a host not in ALLOWED_HOSTS, a cross-site request); null when none. */
+  refused: string | null;
   /** Send the plan back for revision. Feedback is required — see plans.ts. */
   reject: (feedback: string) => Promise<void>;
   /** Hand the plan back to its card in the terminal. */
@@ -44,6 +46,6 @@ export function usePendingPlan(id: string): PendingPlanState {
 
   const dismiss = useCallback(() => drop((p): PlanAnswerRequest => ({ planId: p.planId, verdict: 'dismiss' })), [drop]);
 
-  const { pending, phase, needsToken, readOnly, setToken } = reply;
-  return { pending, phase, needsToken, readOnly, reject, dismiss, setToken };
+  const { pending, phase, needsToken, readOnly, refused, setToken } = reply;
+  return { pending, phase, needsToken, readOnly, refused, reject, dismiss, setToken };
 }

@@ -9,7 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { postWrite, type WriteResult } from '../../client/src/lib/postWrite.js';
-import { PUSH_TEST_NEEDS_TOKEN, pushTestText } from '../../client/src/lib/pushTest.js';
+import { PUSH_TEST_FAILED, PUSH_TEST_NEEDS_TOKEN, pushTestText } from '../../client/src/lib/pushTest.js';
 import { READ_ONLY_TEXT } from '../../client/src/lib/writeRefusal.js';
 
 async function test(name: string, fn: () => void | Promise<void>): Promise<boolean> {
@@ -43,6 +43,16 @@ export async function run(): Promise<number> {
 
   tally(await test('200 with an outcome → that outcome', () => {
     assert.strictEqual(pushTestText(result(200, { outcome: 'sent' })), 'sent');
+  }));
+
+  tally(await test('200 with ok: false → the outcome behind "Test push failed: "', () => {
+    assert.strictEqual(PUSH_TEST_FAILED, 'Test push failed: ');
+    assert.strictEqual(pushTestText(result(200, { ok: false, outcome: "couldn't reach https://ntfy.sh: ENOTFOUND" })),
+      "Test push failed: couldn't reach https://ntfy.sh: ENOTFOUND");
+  }));
+
+  tally(await test('200 with ok: true → the outcome as is, never prefixed', () => {
+    assert.strictEqual(pushTestText(result(200, { ok: true, outcome: 'sent to https://ntfy.sh (phone topic)' })), 'sent to https://ntfy.sh (phone topic)');
   }));
 
   tally(await test('502 with no JSON body → the dashboard answered 502, not "did not answer"', () => {

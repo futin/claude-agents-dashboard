@@ -15,7 +15,7 @@ interface Log { sent: string[]; dismissed: number; tokens: string[] }
 function makeState(over: Partial<PendingMessageState> = {}): { state: PendingMessageState; log: Log } {
   const log: Log = { sent: [], dismissed: 0, tokens: [] };
   const state: PendingMessageState = {
-    pending: null, phase: 'idle' as MessagePhase, needsToken: false, readOnly: false,
+    pending: null, phase: 'idle' as MessagePhase, needsToken: false, readOnly: false, refused: null,
     send: async t => { log.sent.push(t); },
     dismiss: async () => { log.dismissed++; },
     setToken: t => { log.tokens.push(t); },
@@ -34,7 +34,7 @@ export async function run(): Promise<number> {
   const realNow = Date.now;
   let now = Date.parse('2026-12-14T10:00:00Z');
   Date.now = () => now;
-  const win = (id: string, secs: number): PendingMessage => ({ messageId: id, askedAt: new Date(now).toISOString(), expiresAt: new Date(now + secs * 1000).toISOString() });
+  const win = (id: string, secs: number): PendingMessage => ({ messageId: id, askedAt: new Date(now).toISOString(), expiresAt: new Date(now + secs * 1000).toISOString(), remainingMs: secs * 1000 });
   let p = 0, f = 0;
   const tally = (ok: boolean) => { if (ok) p++; else f++; };
 
@@ -52,6 +52,17 @@ export async function run(): Promise<number> {
     tally(await test('no window: renders nothing', async () => {
       const m = await render(h(MessagePanel, { state: makeState().state, suggestion: null }));
       assert.strictEqual(m.container.innerHTML, '');
+      await m.unmount();
+    }));
+
+    tally(await test('the countdown runs on the server\'s remainingMs, not expiresAt against a skewed browser clock', async () => {
+      // The browser clock runs 60 s ahead of the server's: expiresAt is already behind it, yet the server says 90 s are left.
+      const skewed: PendingMessage = { messageId: 'm1', askedAt: new Date(now - 90_000).toISOString(), expiresAt: new Date(now - 30_000).toISOString(), remainingMs: 90_000 };
+      const m = await render(h(MessagePanel, { state: makeState({ pending: skewed }).state, suggestion: null }));
+      assert.strictEqual($(m.container, '.qp-hint').textContent, 'reply to continue it · closes in 90s');
+      now += 10_000;
+      await dom.tick();
+      assert.strictEqual($(m.container, '.qp-hint').textContent, 'reply to continue it · closes in 80s');
       await m.unmount();
     }));
 
@@ -139,6 +150,14 @@ export async function run(): Promise<number> {
       const send = $<HTMLButtonElement>(m.container, '.qp-send');
       assert.deepStrictEqual([send.disabled, send.textContent], [true, 'sending…']);
       assert.strictEqual($<HTMLButtonElement>(m.container, '.qp-term').disabled, true);
+      await m.unmount();
+    }));
+
+    tally(await test('a request-guard refusal shows the guard text in its own note, with no token prompt', async () => {
+      const { state } = makeState({ pending: win('m1', 60), refused: 'cross-site request refused' });
+      const m = await render(h(MessagePanel, { state, suggestion: null }));
+      assert.strictEqual($(m.container, '.qp-refused').textContent, 'cross-site request refused');
+      assert.strictEqual(m.container.querySelector('.qp-token input.qp-other'), null);
       await m.unmount();
     }));
 

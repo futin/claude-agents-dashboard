@@ -1281,6 +1281,12 @@ export type Unvalidated<T> = { [K in keyof T]?: unknown };
 /** The `error` of the 403 every write route answers through `refuseWrite` (`server/api.ts`): a token could help, or nothing the caller sends can. */
 export type WriteRefusalError = 'bad token' | 'read-only from this network';
 
+/**
+ * The `error` of the 403 the request guard sends before any route runs (`server/index.ts` `refuse`, `lib/request-guard.ts`): a host off `ALLOWED_HOSTS`,
+ * or a cross-site write. No token fixes either.
+ */
+export type RequestGuardError = 'host not allowed — add it to ALLOWED_HOSTS (docs/subsystems/remote-access.md)' | 'cross-site request refused';
+
 /** Body of `POST /api/sessions/:id/stop`, optional: `force: true` kills outright instead of a graceful stop. */
 export interface SessionStopRequest {
   force?: boolean;
@@ -1289,8 +1295,10 @@ export interface SessionStopRequest {
 /** `POST /api/spawn/:id/stop` and `POST /api/sessions/:id/stop`: killed outright, or a graceful stop still landing. */
 export type StopResponse = { stopped: true } | { stopping: true };
 
-/** `POST /api/notify/test` — what the Settings button reports back. */
+/** `POST /api/notify/test` — what the Settings button reports back. HTTP 200 either way: the request succeeded, `ok` is the delivery verdict. */
 export interface NotifyTestResponse {
+  /** `false` when nothing was delivered: no topic set, ntfy unreachable or refusing, or the send threw. A stale-env warning leaves it `true`. */
+  ok: boolean;
   outcome: string;
 }
 
@@ -1639,8 +1647,13 @@ export interface PendingMessage {
   /** Server nonce. A send must echo it, so a stale tab can't answer the next window. */
   messageId: string;
   askedAt: string;
-  /** When the window closes on its own — feeds the panel's countdown. */
+  /** When the window closes on its own, on the server's clock. */
   expiresAt: string;
+  /**
+   * The window's time left as the server computed it when it served this, in ms, clamped at 0 — feeds the panel's countdown, which anchors it to the
+   * browser's own clock on receipt so a skewed client clock cannot shift it. An older server leaves it out.
+   */
+  remainingMs: number;
 }
 
 /** Payload of `GET /api/sessions/:id/message`. */

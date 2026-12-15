@@ -1,6 +1,6 @@
 import assert from 'node:assert';
 
-import { collapsedSummary, fmtLeft } from '../../client/src/lib/panelCollapse.js';
+import { collapsedSummary, fmtLeft, replyDeadlineMs, secsLeftAt } from '../../client/src/lib/panelCollapse.js';
 
 function test(name: string, fn: () => void): boolean {
   try { fn(); console.log('  ✓ ' + name); return true; }
@@ -45,6 +45,28 @@ export function run(): number {
   if (test('fmtLeft floors at zero', () => {
     assert.strictEqual(fmtLeft(0), '0s');
     assert.strictEqual(fmtLeft(-5), '0s');
+  })) p++; else f++;
+
+  if (test('secsLeftAt rounds up to whole seconds: 1500 ms left reads 2', () => {
+    assert.strictEqual(secsLeftAt(10_000, 8_500), 2);
+    assert.strictEqual(secsLeftAt(10_000, 9_999), 1);
+  })) p++; else f++;
+
+  if (test('secsLeftAt is 0 at and past the deadline', () => {
+    assert.strictEqual(secsLeftAt(10_000, 10_000), 0);
+    assert.strictEqual(secsLeftAt(10_000, 70_000), 0);
+  })) p++; else f++;
+
+  if (test('replyDeadlineMs anchors the server\'s remainingMs to the browser clock, whatever expiresAt says', () => {
+    // A browser clock 60 s ahead of the server: expiresAt is already "past" locally, yet 30 s are left.
+    const now = Date.parse('2026-12-15T12:01:00Z');
+    const pending = { expiresAt: '2026-12-15T12:00:30Z', remainingMs: 30_000 };
+    assert.strictEqual(replyDeadlineMs(pending, now), now + 30_000);
+    assert.strictEqual(secsLeftAt(replyDeadlineMs(pending, now), now), 30);
+  })) p++; else f++;
+
+  if (test('replyDeadlineMs falls back to expiresAt when an older server sends no remainingMs', () => {
+    assert.strictEqual(replyDeadlineMs({ expiresAt: '2026-12-15T12:00:30Z' }, 0), Date.parse('2026-12-15T12:00:30Z'));
   })) p++; else f++;
 
   console.log(`\npanelCollapse: ${p} passed, ${f} failed`);

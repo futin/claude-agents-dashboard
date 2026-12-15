@@ -235,8 +235,9 @@ What a push carries — the payload, the `routine-failed`, usage and `tick-cappe
 
 Every failure here is invisible from the outside: an off switch, a missing topic and a
 dropped packet all look identical. So `POST /api/notify/test` fires one push **regardless of
-policy** and returns what actually happened, including whether taps will open anything. The
-Settings button surfaces that string verbatim. It sends through `postWrite` like every other write, so a refused request reads
+policy** and returns what actually happened, including whether taps will open anything: `{ ok, outcome }` on a 200 either way, `ok: false` when nothing
+was delivered (no topic, ntfy unreachable or refusing, a send that threw; a stale-env warning leaves it `true`). The Settings button shows `outcome`,
+behind `Test push failed: ` when `ok` is false. It sends through `postWrite` like every other write, so a refused request reads
 as the shared read-only or token text rather than the server's raw `error`, and a reply that is not JSON as `the dashboard
 answered <status>` (`pushTestText`, `client/src/lib/pushTest.ts`).
 

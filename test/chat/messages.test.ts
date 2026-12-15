@@ -91,6 +91,16 @@ export async function run(): Promise<number> {
     assert.strictEqual(w.results.length, 0);
   })) p++; else f++;
 
+  if (test('getPendingMessage(id, now) reports remainingMs as expiresAt - now, clamped at 0 once past it', () => {
+    resetStore();
+    const w = waiter();
+    register('s1', 60_000, w.resolve);
+    const expires = Date.parse(getPendingMessage('s1')!.expiresAt);
+    assert.strictEqual(getPendingMessage('s1', expires - 12_345)!.remainingMs, 12_345);
+    assert.strictEqual(getPendingMessage('s1', expires)!.remainingMs, 0);
+    assert.strictEqual(getPendingMessage('s1', expires + 5_000)!.remainingMs, 0);
+  })) p++; else f++;
+
   if (test('a text answer resolves the waiter with a composed reason and clears the entry', () => {
     resetStore();
     const w = waiter();

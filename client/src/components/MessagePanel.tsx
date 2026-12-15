@@ -6,16 +6,11 @@ import { NextStepChoices, OWN_REPLY_PLACEHOLDER, SuggestionChip, composerKeyDown
 import MicButton from './MicButton';
 import { MinimisedPanel, PanelHead } from './PanelChrome';
 import { appendTranscript } from '../lib/dictation';
-import { collapsedSummary, fmtLeft } from '../lib/panelCollapse';
+import { collapsedSummary, fmtLeft, replyDeadlineMs, secsLeftAt } from '../lib/panelCollapse';
 import { replyDraftHeld } from '../lib/pendingReply';
 import { MESSAGE_TEXT_CAP } from '../lib/textCaps';
 import { READ_ONLY_TEXT } from '../lib/writeRefusal';
 import type { PendingMessageState } from '../hooks/usePendingMessage';
-
-/** Seconds left in the window, clamped at 0. */
-function secsLeft(expiresAt: string): number {
-  return Math.max(0, Math.ceil((Date.parse(expiresAt) - Date.now()) / 1000));
-}
 
 /**
  * The composer for a turn-end reply window. The session finished a turn while
@@ -36,7 +31,7 @@ export default function MessagePanel({ state, suggestion, nextStep = null, onDra
   /** Told whether this panel holds unsent text, and `false` on unmount: ChatDrawer's stray exits stay shut while it does. */
   onDraft?: (held: boolean) => void;
 }) {
-  const { pending, phase, needsToken, readOnly, send, dismiss, setToken } = state;
+  const { pending, phase, needsToken, readOnly, refused, send, dismiss, setToken } = state;
   const [text, setText] = useState('');
   const boxRef = useRef<HTMLTextAreaElement>(null);
   const [left, setLeft] = useState(0);
@@ -53,14 +48,19 @@ export default function MessagePanel({ state, suggestion, nextStep = null, onDra
   }, [messageId]);
 
   // 1s countdown while a window is open — typing against an invisible
-  // deadline is worse than watching it tick.
+  // deadline is worse than watching it tick. Each poll's `remainingMs` re-anchors
+  // the deadline on this browser's clock, so skew never shows and drift stays
+  // within one poll.
   const expiresAt = pending?.expiresAt ?? null;
+  const remainingMs = pending?.remainingMs;
   useEffect(() => {
     if (!expiresAt) return;
-    setLeft(secsLeft(expiresAt));
-    const timer = setInterval(() => setLeft(secsLeft(expiresAt)), 1000);
+    const deadline = replyDeadlineMs({ expiresAt, remainingMs }, Date.now());
+    const tick = (): void => setLeft(secsLeftAt(deadline, Date.now()));
+    tick();
+    const timer = setInterval(tick, 1000);
     return () => clearInterval(timer);
-  }, [expiresAt]);
+  }, [expiresAt, remainingMs]);
 
   if (phase === 'gone') {
     return (
@@ -108,6 +108,7 @@ export default function MessagePanel({ state, suggestion, nextStep = null, onDra
       />
 
       {readOnly && <div className="qp-token"><span className="qp-note">{READ_ONLY_TEXT}</span></div>}
+      {refused && <div className="qp-token"><span className="qp-note qp-refused">{refused}</span></div>}
       {needsToken && <TokenPrompt onSave={setToken} />}
 
       {nextStep && <NextStepChoices nextStep={nextStep} text={text} disabled={busy} onPick={accept} />}
