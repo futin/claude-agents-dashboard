@@ -49,8 +49,8 @@ imports nothing from the reader and has its own runner. It is a module of its ow
   skipped, and a skipped repo's last verdict is cleared.
 - **Never prompts** (D5): spawned `detached: true` with stdin ignored, env overlay `LC_ALL=C`, `GIT_OPTIONAL_LOCKS=0`, `GIT_TERMINAL_PROMPT=0`,
   `GIT_ASKPASS=''`, `SSH_ASKPASS=''`. ssh gets `GIT_SSH_COMMAND=ssh -o BatchMode=yes` unless the repo sets `core.sshCommand` or the environment sets
-  `GIT_SSH_COMMAND` / `GIT_SSH`, which are left alone. A timeout kills the whole process group. An ssh-agent's own confirmation dialog is not git's and may
-  still appear.
+  `GIT_SSH_COMMAND` / `GIT_SSH`, which are left alone. A timeout stops the whole process group: SIGTERM, so git removes its ref locks, then
+  SIGKILL if the child outlives a 3s grace (#824). An ssh-agent's own confirmation dialog is not git's and may still appear.
 - **One fetch in flight** (D6): a call while one runs, timer or button, joins the same promise. `fetchAll` always resolves, and it owns the clock: it sets
   `runningSinceMs`, then `lastEndedMs` and the next `nextAtMs` when it ends.
 - **Per-repo verdicts** (D10): `classifyFetchError` reads stderr into `auth`, `offline`, `timeout`, `lock` or `other`. All but `lock` show amber in the

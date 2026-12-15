@@ -16,12 +16,15 @@ import { listPinRows, readyPinListOptions } from './management.js';
 import { getGitFetchSecs, getPinnedProjects } from './settings.js';
 
 /**
- * Exit code and output of one git call. `env` is an overlay the runner spreads over `process.env`. Resolves on any exit, `timedOut` when the group was killed;
- * rejects only when the process could not be spawned.
+ * Exit code and output of one git call. `env` is an overlay the runner spreads over `process.env`. Resolves on any exit, `timedOut` when the timeout stopped
+ * the group; rejects only when the process could not be spawned.
  */
 export type FetchRunner = (cwd: string, args: string[], env: Record<string, string>) => Promise<{ code: number; stdout: string; stderr: string; timedOut: boolean }>;
 
 export const FETCH_TIMEOUT_MS = 30_000;
+
+/** How long a timed-out child gets to act on SIGTERM before SIGKILL. */
+const KILL_GRACE_MS = 3_000;
 
 /**
  * The flags make the "refs only" guarantee hold against a user's `fetch.prune` / `remote.origin.prune` / `fetch.recurseSubmodules`; the hooks path keeps a repo's
@@ -42,21 +45,35 @@ const FETCH_ENV: Record<string, string> = { ...READ_ENV, GIT_TERMINAL_PROMPT: '0
 
 const SSH_BATCH = 'ssh -o BatchMode=yes';
 
-/** Kills the child's whole process group, so an ssh grandchild dies with git; falls back to the child alone when the group is not reachable. */
-function killGroup(child: ChildProcess): void {
+/** Signals the child's whole process group, so an ssh grandchild dies with git; falls back to the child alone when the group is not reachable. */
+function signalGroup(child: ChildProcess, signal: NodeJS.Signals): void {
   try {
-    process.kill(-child.pid!, 'SIGKILL');
+    process.kill(-child.pid!, signal);
   } catch {
-    try { child.kill('SIGKILL'); } catch { /* already gone */ }
+    try { child.kill(signal); } catch { /* already gone */ }
   }
 }
 
 /**
- * The real runner. `timeoutMs` and `bin` default to git's — the binary `gitBin()` resolves, the same one `git-stats.ts`'s runner launches; `pr-status.ts`
- * turns both to launch `gh`, tests turn them for a short timeout. An explicit `bin` is used as-is. Never a shell.
+ * Stops the group: SIGTERM, then SIGKILL only if the child is still running after `graceMs`. Git removes its `.lock` files in its SIGTERM handler; SIGKILL
+ * cannot be caught, so a fetch killed outright while it writes refs leaves a lock that fails every later fetch in the user's repo (#824).
  */
-export function makeFetchRunner(opts: { timeoutMs?: number; bin?: string } = {}): FetchRunner {
+function stopGroup(child: ChildProcess, graceMs: number): void {
+  signalGroup(child, 'SIGTERM');
+  // Already exited (a grandchild held its pipes open): its pid may be reused by the end of the grace, so there is nothing safe to escalate on.
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  const escalate = setTimeout(() => signalGroup(child, 'SIGKILL'), graceMs);
+  child.once('exit', () => clearTimeout(escalate));
+}
+
+/**
+ * The real runner. `timeoutMs` and `bin` default to git's — the binary `gitBin()` resolves, the same one `git-stats.ts`'s runner launches; `pr-status.ts`
+ * turns both to launch `gh`, tests turn them for a short timeout. An explicit `bin` is used as-is. Never a shell. `graceMs` is a test seam for
+ * `KILL_GRACE_MS`; the timeout resolves at once and never waits for it.
+ */
+export function makeFetchRunner(opts: { timeoutMs?: number; bin?: string; graceMs?: number } = {}): FetchRunner {
   const timeoutMs = opts.timeoutMs ?? FETCH_TIMEOUT_MS;
+  const graceMs = opts.graceMs ?? KILL_GRACE_MS;
   return async (cwd, args, env) => {
     const bin = opts.bin ?? await gitBin();
     return new Promise((resolve, reject) => {
@@ -77,7 +94,7 @@ export function makeFetchRunner(opts: { timeoutMs?: number; bin?: string } = {})
       const timer = setTimeout(() => {
         if (settled) return;
         settled = true;
-        killGroup(child);
+        stopGroup(child, graceMs);
         resolve({ code: -1, stdout, stderr, timedOut: true });
       }, timeoutMs);
 
@@ -116,7 +133,7 @@ const CLASSIFIERS: ReadonlyArray<readonly [Classified, readonly RegExp[]]> = [
   ['lock', [/cannot lock ref/i, /\.lock': File exists/i, /Unable to create .*\.lock/i]],
 ];
 
-/** Why a failed fetch failed, as far as its stderr says. `timedOut` wins over whatever stderr held when the group was killed. */
+/** Why a failed fetch failed, as far as its stderr says. `timedOut` wins over whatever stderr held when the timeout stopped the group. */
 export function classifyFetchError(stderr: string, timedOut: boolean): FetchError {
   if (timedOut) return 'timeout';
   for (const [kind, patterns] of CLASSIFIERS) if (patterns.some(p => p.test(stderr))) return kind;
