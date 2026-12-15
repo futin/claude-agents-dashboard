@@ -22,6 +22,8 @@ import {
 import { overrideAtomicRename } from '../../server/lib/atomic-write.js';
 import { resetListingCache, sharedListing } from '../../server/lib/transcript-listing.js';
 import { setWarmSliceMs } from '../../server/lib/transcript.js';
+import { resetRecorder, startUsageRecording, stopUsageRecording } from '../../server/lib/usage-history.js';
+import { resetPaceStore, setActiveTimeSource, setForecastProfile } from '../../server/lib/usage-pace.js';
 
 async function test(name: string, fn: () => void | Promise<void>): Promise<boolean> {
   try { await fn(); console.log('  ✓ ' + name); return true; }
@@ -355,6 +357,43 @@ export async function run(): Promise<number> {
     });
   })) p++; else f++;
 
+  if (await test('reseed after off: the recorder\'s own timer drops the offsets while recording is off, so the off period is never read or recorded (#808)', async () => {
+    await withFixture(async fx => {
+      const realSetInterval = globalThis.setInterval;
+      const timers: (() => void)[] = [];
+      globalThis.setInterval = ((cb: () => void) => { timers.push(cb); return { unref() { /* never holds the process */ } }; }) as unknown as typeof setInterval;
+      try {
+        // `refresh` does nothing: while recording is off the timer never calls it, and production reaches `recordLedgerTick` only through it.
+        startUsageRecording(() => {}, fx.dir);
+        assert.strictEqual(timers.length, 1);
+        await recordLedgerTick({ dir: fx.dir, root: fx.root, nowMs: T0 });
+        timers[0]();
+        await recordLedgerTick({ dir: fx.dir, root: fx.root, nowMs: T0 + MIN });
+        assert.strictEqual(fx.ledgerLines().length, 1, 'a timer tick with recording on must not reset the recorder');
+
+        setSettings({ recordUsageHistory: false });
+        timers[0]();
+        fs.appendFileSync(fx.transcript, assistantLine(T0 + 2 * MIN, 'opus-5', 'm1', { in: 500, out: 0, cc: 0, cr: 0 }) + '\n');
+        setSettings({ recordUsageHistory: true });
+
+        await recordLedgerTick({ dir: fx.dir, root: fx.root, nowMs: T0 + 100 * MIN });
+        assert.strictEqual(fx.ledgerLines().length, 1, 'the first tick back on must reseed, not write a line spanning the off period');
+        assert.strictEqual(ledgerReadStats().bytes, 0, 'and must not read what the off period appended');
+
+        await recordLedgerTick({ dir: fx.dir, root: fx.root, nowMs: T0 + 101 * MIN });
+        const lines = fx.ledgerLines().map(l => JSON.parse(l));
+        assert.deepStrictEqual(lines.slice(1), [{ t: T0 + 101 * MIN, prevT: T0 + 100 * MIN, tok: {}, req: {}, sur: {} }]);
+      } finally {
+        globalThis.setInterval = realSetInterval;
+        stopUsageRecording();
+        resetRecorder();
+        resetPaceStore();
+        setActiveTimeSource(null);
+        setForecastProfile(null);
+      }
+    });
+  })) p++; else f++;
+
   if (await test('readLedgerSince: from the cutoff, oldest first, junk skipped', async () => {
     await withFixture(async fx => {
       fs.writeFileSync(fx.ledgerPath,
@@ -467,10 +506,46 @@ export async function run(): Promise<number> {
       assert.deepStrictEqual(fs.readdirSync(fx.dir).filter(n => n.endsWith('.tmp')), []);
 
       rotateLedgerIfNeeded(fx.dir, cap);
-      const kept = fs.readFileSync(fx.ledgerPath, 'utf8');
+      const text = fs.readFileSync(fx.ledgerPath, 'utf8');
+      const markEnd = text.indexOf('\n') + 1;
+      assert.deepStrictEqual(Object.keys(JSON.parse(text.slice(0, markEnd))), ['rotated'], 'does not open with the rotation mark');
+      const kept = text.slice(markEnd);
       assert.ok(kept.length > 0 && kept.length <= Math.floor(cap / 2), 'not trimmed to the newest half');
       assert.ok(lines.join('').endsWith(kept), 'not the newest lines');
       assert.ok(lines.includes(kept.split('\n')[0] + '\n'), 'does not start on a whole line');
+    });
+  })) p++; else f++;
+
+  if (await test('rotated start: a just-rotated ledger proves no start, though it is under the size guard; unrotated, the same file does (#808)', async () => {
+    await withFixture(async fx => {
+      const lines = Array.from({ length: 40 }, (_, i) => JSON.stringify({ t: T0 + i * MIN, prevT: T0 + (i - 1) * MIN, tok: {} }) + '\n');
+      fs.writeFileSync(fx.ledgerPath, lines.join(''), 'utf8');
+      const { size } = fs.statSync(fx.ledgerPath);
+
+      rotateLedgerIfNeeded(fx.dir, size);
+      assert.strictEqual(ledgerStartMs(fx.dir), T0 - MIN, 'at the cap nothing is trimmed, so the first line is still the start');
+
+      rotateLedgerIfNeeded(fx.dir, size - 1);
+      assert.ok(fs.statSync(fx.ledgerPath).size < LEDGER_UNROTATED_MAX_BYTES, 'size alone cannot tell this file was trimmed');
+      assert.strictEqual(ledgerStartMs(fx.dir), null);
+    });
+  })) p++; else f++;
+
+  if (await test('readLedgerSince skips the rotation mark, and a second rotation leaves exactly one, on the first line', async () => {
+    await withFixture(async fx => {
+      const all = Array.from({ length: 40 }, (_, i) => ({ t: T0 + i * MIN, prevT: T0 + (i - 1) * MIN, tok: {} }));
+      fs.writeFileSync(fx.ledgerPath, all.map(l => JSON.stringify(l) + '\n').join(''), 'utf8');
+      for (const round of ['first', 'second']) {
+        const before = fs.statSync(fx.ledgerPath).size;
+        rotateLedgerIfNeeded(fx.dir, before - 1);
+        assert.ok(fs.statSync(fx.ledgerPath).size < before, `the ${round} rotation trimmed`);
+        const raw = fx.ledgerLines().map(l => JSON.parse(l));
+        assert.deepStrictEqual(raw.map((l, i) => ('rotated' in l ? i : -1)).filter(i => i !== -1), [0], `the ${round} rotation`);
+        assert.strictEqual(typeof raw[0].rotated, 'number');
+        const read = readLedgerSince(0, fx.dir);
+        assert.ok(read.length > 0);
+        assert.deepStrictEqual(read, all.slice(-(raw.length - 1)), `the ${round} rotation's kept lines`);
+      }
     });
   })) p++; else f++;
 

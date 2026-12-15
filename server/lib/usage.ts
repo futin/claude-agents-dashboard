@@ -24,7 +24,7 @@ import https from 'node:https';
 import type { UsageLimits, RateLimit, UsageStatus } from '../../shared/types.js';
 import { recordAndPace, setForecastProfile } from './usage-pace.js';
 import { deriveProfile, profileSnapshot, recordTick } from './usage-history.js';
-import { recordLedgerTick } from './usage-ledger.js';
+import { recordLedgerTick, resetLedgerRecorder } from './usage-ledger.js';
 import { onUsageReading } from './usage-alerts.js';
 import { getSettings } from './settings.js';
 import { autoRenew, type AutoRenewOptions } from './token-refresh.js';
@@ -302,9 +302,12 @@ export interface UsageCycleDeps {
   recordTick: typeof recordTick;
   onUsageReading: typeof onUsageReading;
   recordLedgerTick: () => Promise<void> | void;
+  resetLedgerRecorder: typeof resetLedgerRecorder;
   setForecastProfile: typeof setForecastProfile;
 }
-const DEFAULT_CYCLE_DEPS: UsageCycleDeps = { readToken, autoRenew, recordTick, onUsageReading, recordLedgerTick, setForecastProfile };
+const DEFAULT_CYCLE_DEPS: UsageCycleDeps = {
+  readToken, autoRenew, recordTick, onUsageReading, recordLedgerTick, resetLedgerRecorder, setForecastProfile
+};
 let cycleDeps: UsageCycleDeps = DEFAULT_CYCLE_DEPS;
 
 /** Test seam: override the cycle's token source, renewer or recorders; `null` restores the real ones. */
@@ -441,6 +444,8 @@ export function refreshNow(force = false): Promise<void> {
         // rate had already reverted to a raw *wall* slope — the double discount,
         // inverted, and a silently under-projected week.
         cycleDeps.setForecastProfile(null);
+        // The ledger's offsets go with it: kept, the first tick back on would read everything appended while off and book it as one abutting line.
+        cycleDeps.resetLedgerRecorder();
       }
       // Feed the pace store one sample per window and attach burn rate +
       // projected exhaustion (null until enough history accumulates).
