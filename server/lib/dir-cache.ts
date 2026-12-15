@@ -2,7 +2,7 @@
  * dir-cache.ts — a directory's entry list, re-read only when the directory itself changed.
  *
  * The transcript walks (`listTranscripts`, `listUsageTranscripts`, `findTranscript`'s name walk) used to `readdirSync` every project dir on every poll,
- * and that readdir — not the per-file stat — was most of their cost (`docs/subsystems/sessions.md` §"Directory mtime cannot replace the per-file stat").
+ * and that readdir — not the per-file stat — was most of their cost (`docs/subsystems/session-scan.md` §"Directory mtime cannot replace the per-file stat").
  * A directory's mtime moves when an entry is added, removed or renamed, so a listing taken after the mtime last moved is still the listing.
  * An append to a file inside does not move it, so the callers still stat the files they list — every one, or a tiered subset (`StatTiers` in `scan.ts`,
  * #662) whose accepted lag for a file idle over 7 days is one cold cycle.

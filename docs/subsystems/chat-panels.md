@@ -1,0 +1,118 @@
+# Chat panels — what pins over the transcript
+
+How the panels pinned over the chat drawer's transcript are laid out, and each one's own shape: the question, plan, reply and resume composers and
+the permission banner. The drawer itself is in [chat.md](chat.md).
+
+**A pinned panel floats over the transcript; it does not push it.** The transcript body and a
+single `.chat-pinned` layer are siblings in `.chat-stack`, a relative box that fills the
+column, and the layer is absolutely positioned against its bottom edge. Consequences, all of
+them load-bearing:
+
+- The transcript's height is **identical** whether a panel is pinned or not, so a question
+  arriving mid-read never reflows the sentence being read. Measured: 703.2px in both states.
+- The layer is as tall as its own content — no fixed fraction — and stops at the height of
+  the stack, scrolling inside itself from there. The cap is `calc(100% + 1px)`, not `100%`:
+  at exactly 100% the topmost panel's own hairline lands a pixel *under* the head's bottom
+  one and the two read as a doubled border with a sliver of paper trapped between.
+- **No shadow.** §5 floats exactly two things on this board — the chart tooltip and the app
+  shell — and a panel inside the modal is neither; its 1px `--hairline` is the whole
+  separation. (The modal itself does take the shell's lift: over the scrim, it *is* the shell.)
+- The transcript's tail can always be scrolled clear of the panel, because its bottom padding
+  is `calc(40px + var(--pinned-h,0px))` — 40px of air plus the pinned layer's live height.
+  `ChatDrawer` writes `--pinned-h` from a `ResizeObserver` on `.chat-pinned`, so a panel
+  appearing, a textarea growing a line and the panel going away all land as padding; and when
+  the reader is already at the tail, the same callback re-pins it. The measurement is
+  `offsetHeight`, not a bounding rect: `.shell{zoom}` multiplies the rect but not the layout
+  box, and what goes back is a style px. A constant pad was not enough — a composer is taller
+  than 40px, so the newest turn sat under it with no way to reach it. `.chat-body` declares
+  its padding three times (base, phone, the `min-width:768px` restore) and `test/chat/chat-pinned-pad.test.ts`
+  asserts all three carry the var; two out of three reads as fixed at one width only.
+- One layer rather than five, so the panels keep stacking in normal flow inside it and the
+  layer — not each panel — is what caps and scrolls.
+
+## The pinned panels' own shapes
+
+All five share `PanelChrome`'s head (badge · hint · minimise caret) and the `.qpanel`
+paper-plus-hairline body; the badge's tint names the kind of wait, in the tone the row's own
+chat button already uses for it — amber "you can act from here" (question), the Task/plan
+magenta (plan), green for a turn that finished cleanly (reply window), neutral for a session
+that has ended (resume), and mustard for the permission banner, which is a sign rather than a
+control since nothing outside that terminal can answer it.
+
+`QuestionPanel`, `PlanPanel` and `MessagePanel` each have two refusal rows above their actions, both `.qp-token`. A 403 `bad token` shows the token field
+(`needsToken`; `components/TokenPrompt.tsx`, the one copy every write panel draws, `ResumePanel` included). A 403 `read-only from this network` shows `READ_ONLY_TEXT` from `lib/writeRefusal.ts` (`readOnly`) and no field, because no token was set for
+the field to supply ([remote-access](remote-access.md)).
+
+- **`QuestionPanel` is the terminal's AskUserQuestion dialog, not a chip wrap.** The question
+  is the heading; each option is a full-width row — 15/500 label over a 13px description —
+  and the picked row takes an ink border plus ring and a paper fill. Each row carries
+  **exactly one mark**, in the right margin, and which one says how the question is answered:
+  a pick-one question shows the keyboard number its terminal dialog answers to (`.qp-key`), a
+  pick-any question a box that is empty until picked and ink-filled with a check
+  (`.qp-check`). Never both, and never a second box on the left. `Other` is the last row,
+  numbered or ticked like the rest, carrying its free-text field inside the same
+  `.qp-otherbox` block — and the **block** wears the picked state, so it reads identically to
+  any other picked row. The two actions are right-aligned beneath, the terminal hand-off
+  first and the send as the only ink button, disabled until every question is answered.
+  Rows because that is the layout the reader already answers at the keyboard, and because a
+  full-width row is the phone target for free.
+- **`PlanPanel` has no `show plan` button.** It was shaped like an option row, so it read as
+  an answer — and once the panel floats over the transcript it hid the only copy of the plan
+  the reader could reach. It is a titled block: an 11px `plan` kicker, the plan's **own first
+  markdown heading** as the title (derived by `splitPlan()`, which also strips that heading
+  from the body so it is not printed twice — never a second label typed here, which would
+  drift from it), and a `read all` fold on the right (a `Chevron` that flips up when open), over a `--strip-hi` box clipped at
+  104px under a gradient fade. The whole clipped box is the control (a `div role="button"`,
+  not a `<button>`: a plan's markdown carries links, and an `<a>` inside a `<button>` is both
+  invalid and unreachable — a click on an anchor is let through). Expanded, the box takes
+  **no `max-height` of its own**: the panel grows with it under the float rule, and the
+  pinned layer — not the plan — is what scrolls at the cap.
+- **The two composers (`MessagePanel`, `ResumePanel`) take the Desktop app's keys** (`client/src/lib/composer.ts`, wired by `ComposerSuggestion.tsx`).
+  Enter sends, under the same guard the send button has. Shift+Enter (and Alt+Enter) breaks the line. An IME mid-composition swallows nothing.
+  On a coarse pointer (`(pointer: coarse)`, the test styles.css already makes) Enter stays a newline: a phone keyboard has no Shift, so the send
+  button is the only way to send there.
+- **Tab takes a suggestion the session's own turn supports, never a guessed one.** Three sources, in precedence order. (1) `parseChatRecord` sets
+  `suggestion` on a `mcp__ccd_turn__wrap_up` tool line: the first button's `message`, or its `label` when the button has no message. The first button
+  only: when it is an app action (`commit`, `create_pr` …) there is no suggestion, because the next button is the alternative, typically "Not now", and
+  offering it would invert the recommendation. Only Desktop sessions call wrap_up. (2) and (3) serve `claude -p` sessions, which never do: `parseChatRecord`
+  also sets `ChatMessage.suggestions` (`{ echo?, marker? }`) on an assistant message with text, and the Shared `suggestionSource` setting
+  ([settings](settings.md)) picks which one the composer reads: `echo` (default), `marker` or `off`. **A wrap_up suggestion wins in every mode, `off`
+  included**: the setting governs the two text sources only, never the Desktop app's own button. `latestSuggestion(messages, source)` walks the
+  **unfiltered** page from the end and stops at the first user message, so an answered turn's suggestion goes stale; failing a wrap_up it takes the
+  newest assistant message with text of the waiting turn and reads `suggestions[source]`.
+  **Echo** (`echoSuggestion`, `server/lib/suggest.ts`) turns the turn's closing offer into the reply that accepts it, and returns nothing when unsure.
+  Only the last non-empty line counts, with `**` dropped; it must end in `?` and carry exactly one (outside backticks), and only its last sentence is read.
+  It needs an offer trigger (`do you want me to`, `would you like me to`, `want me to`, `should I`, `shall I`, `do you want to`, `would you like to`) with no
+  `what/which/where/how/when/who/why` before it. The text after the trigger is the reply: cut at the first top-level `, ` or ` or ` when an ` or ` offers
+  a choice (outside backticks and parentheses), nothing at all for a bare `either`/`both`/`one`/`which`, first and second person swapped (`me`↔`you`,
+  `my`↔`your`), capitalised. A trigger with nothing after it answers `Yes`, and `What next?`-style questions yield nothing. **Marker**: a session spawned
+  with the marker prompt ([spawn](spawn-options.md#the-suggestion-marker-suggestmarker)) ends an offering turn with `<!-- suggest: reply -->`, and the server lifts
+  the last one's content. `extractMarker` strips every single-line marker from the message text **in every mode**, `off` and `echo` included, so a
+  session launched under `marker` never shows the comment after the setting changes; a marker alone on its line goes with the line. A marker quoted inside an
+  inline code span or a fenced block is left as text and never counts. Both are capped at `SUGGESTION_CAP` (1000) characters.
+  The empty box shows the suggestion as its placeholder, and a dashed `.qp-suggest` chip under it is the tap target for phones (its `Tab` hint hides
+  on a coarse pointer). Tab with text in the box, or Shift+Tab, moves focus as usual.
+- **A wrap_up's whole next-step box shows, not only its first button (#794).** Desktop's tool result tells the model not to repeat the box's question in
+  prose, so the question exists only in the wrap_up input. `parseChatRecord` sets `nextStep` (`{ ask, choices: [{ label, reply }] }`) on the wrap_up line:
+  `ask` is the question, `recommended` says whether the box's first button is a reply, and `choices` lists every reply button in order, each with its `message` as `reply`, or its `label` when it has none. App-action
+  buttons are skipped: unlike `suggestion`, the list offers every reply. The same line gets a markdown `body` ("suggested next steps"): the question, then
+  one bullet per button, with `(Recommended)` on the first only when `recommended` is true. `recap` stays out, because the closing text says it.
+  `latestNextStep` walks the page the way `latestSuggestion` does. `MessagePanel` and `ResumePanel` draw the result above the composer with
+  `QuestionPanel`'s classes: the question in `.qp-qtext`, one `.qp-opt` row per choice, and a `.qp-chip` "Recommended" on the first when `recommended` is true. Tapping a row puts its
+  reply in the composer to send or edit. The composer, whose placeholder reads "Or write your own reply", is the custom answer, so there is no Other row.
+  While the list has rows the `.qp-suggest` chip is not drawn, because the first row replaces it. Tab still takes `suggestion`.
+
+<!-- docs-sync:
+  sources:
+    - client/src/components/ChatDrawer.tsx
+    - client/src/components/PanelChrome.tsx
+    - client/src/components/QuestionPanel.tsx
+    - client/src/components/PlanPanel.tsx
+    - client/src/components/MessagePanel.tsx
+    - client/src/components/ResumePanel.tsx
+    - client/src/components/PermissionBanner.tsx
+    - client/src/lib/composer.ts
+    - client/src/components/ComposerSuggestion.tsx
+  kind: subsystem
+  verified: e003ef84946e1e1c3e7332db5db094b7a05b4b12
+-->

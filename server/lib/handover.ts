@@ -4,7 +4,7 @@
  * The app's `claude://code/new` link cannot start work unattended: on app 4.4212.0 it puts the prompt in the composer as a draft, behind the app's own
  * per-folder "Trust this workspace?" prompt (measured 2026-10-30, `~/Library/Logs/Claude/main.log`). So `surface: 'desktop'` launches an ordinary
  * one-shot `claude -p` and this module watches its transcript. Once the first turn has ended cleanly it fires `claude://resume?session=<id>`, which the
- * app imports with no trust prompt. The child is left to its post-turn linger, where a second writer is benign (`docs/subsystems/spawn.md` §Two writers).
+ * app imports with no trust prompt. The child is left to its post-turn linger, where a second writer is benign (`docs/subsystems/spawn-resume.md` §Two writers).
  *
  * The watch lives in memory, and so does the failed mark the row shows (`Session.handOverFailed`): a server restart drops both, and the session then stays
  * a dashboard one, which the chat drawer can still hand over by hand.

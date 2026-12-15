@@ -656,7 +656,7 @@ export function prunedSamples(
     <p>Now stack the forecast on top. The walk discounts idle hours a second time, through
     the learned weights. Discounting the same idleness twice produces a systematically
     <strong>optimistic</strong> projection, worst in the hours just after you resume work
-    (<code>usage-limits.md:299-302</code>).</p>
+    (<code>usage-forecast.md:111-114</code>).</p>
     <p>The fix is to change the denominator: divide the delta by the active time the recorder
     actually <em>measured</em>, giving percent per hour <em>worked</em>. Then the weights are
     the only place idleness is accounted for.</p>
@@ -783,7 +783,7 @@ let activeTimeSource: ((sinceMs: number, untilMs: number) =&gt; number | null) |
     default. Pair an active rate with all-1.0 weights and you have asserted an
     <strong>always-on week</strong>. Observed on 2026-08-26: 8.6% per active hour against a
     real duty cycle near 0.2 turned 39% used into a projected 100% <em>that evening</em>,
-    five days before the reset (<code>usage-limits.md:307-316</code>).</p>
+    five days before the reset (<code>usage-forecast.md:119-128</code>).</p>
     <p>The wall slope needs no weights to be honest. So at <code>none</code> that is what
     stands, <code>dutyCycle</code> is 1, and the strip is the documented pre-forecast closed
     form for the whole first week. The bad alternative — ship each half as it becomes

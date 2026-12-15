@@ -112,7 +112,7 @@ remote as a held question.
   card still reaches the phone. A `session_id` outside `[A-Za-z0-9-]` skips the check. Deployment order: on each machine the dashboard checkout must be pulled
   together with the autopilot CLI (`sync.sh pull`), or a `running` run still idles on every denied question.
 - **A routine step steps both hooks aside.** `plan-remote-hook.sh` and `remote-decision-hook.sh` exit 0 right after their `CLAUDECODE` check when
-  `CLAUDE_DASHBOARD_ROUTINE` (or the pre-rename `CLAUDE_DASHBOARD_SCHEDULE`) is set: the [routine wrapper](routines.md#the-wrapper) stamps it on an
+  `CLAUDE_DASHBOARD_ROUTINE` (or the pre-rename `CLAUDE_DASHBOARD_SCHEDULE`) is set: the [routine wrapper](routine-runs.md#the-wrapper) stamps it on an
   unattended child, so no plan is held and no away-mode instruction is injected (`test/hooks/hooks-routine-marker.test.ts`).
 
 ## The away-mode alternative: skip plan mode entirely

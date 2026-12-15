@@ -61,6 +61,7 @@ control (the type is a column now, not a collapsible header) and the
   `projectScopeOf` keeps apart from a project with no config, so the item column says the load failed),
   `GET /api/configs/file?path=<abs>` (FileContent). Handlers in `api.ts`, scanner in
   `lib/management.ts`, frontmatter metadata via `shared/frontmatter.ts`.
+  `shared/frontmatter.ts` is shared because both sides parse it: `lib/management.ts` here, and `configs/FileBlock.tsx` to strip the block off a body.
 - **Scopes:** global = `~/.claude/{skills,agents,commands,rules,hooks,CLAUDE.md,settings*}`
   **plus every installed plugin's subtree** (`plugins/installed_plugins.json` →
   installPath → skills/agents/commands/rules/hooks.json), items tagged `plugin:<name>`.

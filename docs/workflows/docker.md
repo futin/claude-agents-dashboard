@@ -43,7 +43,7 @@ Two things a container can't reach on its own:
   `isDockerContainer()` detects `/.dockerenv`): the container only sees its own process
   namespace, so `lsof` could never find the host's `claude` processes and would force
   every session to idle. Override either way with `SKIP_PROC_SCAN`. See
-  [session status](../subsystems/sessions.md#the-status-machine-the-left-dot).
+  [session status](../subsystems/session-status.md#the-status-machine-the-left-dot).
 - The dev compose bind-mounts the source but keeps the container's own Linux
   `node_modules` (an anonymous volume shadows the host's).
 - **State lives on the `dashboard-state` volume, mounted at `/data`.** `~/.claude` is mounted read-only, and `/app` is the container's own writable layer, which
@@ -88,7 +88,7 @@ Two things a container can't reach on its own:
   injects an empty string that `config.ts` counts as set. ⚠️ `DASHBOARD_PUBLIC_URL` has no
   default, and a `localhost` value would resolve inside the container's own network
   namespace — so the tailnet hostname is the only useful one here. See
-  [push-notify-setup](push-notify-setup.md#docker).
+  [the section below](#docker).
 - **The desk channel is not wired into either compose file.** `config.ts` reads a fourth
   push variable, `NTFY_TOPIC_DESK`, and neither `environment:` list mentions it — so the
   production image cannot be given a desk topic at all, and every push goes to `NTFY_TOPIC`,
@@ -96,11 +96,38 @@ Two things a container can't reach on its own:
   because it bind-mounts the repo, so `loadConfig()` reads `.env` itself and picks up
   whatever is in the file.
 
+## Docker
+
+`.env` never reaches the production image — it is in `.dockerignore`, and the runtime stage
+copies only `server/`, `shared/` and the built client. The compose files therefore pass the
+three variables through explicitly, resolved from your shell **or** from the project's
+`.env` on the host:
+
+```yaml
+environment:
+  - NTFY_TOPIC
+  - NTFY_SERVER
+  - DASHBOARD_PUBLIC_URL
+```
+
+Listed bare, without `=${...}`: Compose omits an unset variable in that form, whereas
+`VAR=${VAR}` injects an empty string, and `loadConfig` tests `!== undefined`, so an empty
+string counts as set.
+
+`ANSWER_TOKEN` is passed through the same way, beside them. Inside a container every client — a hook on the host included — arrives from the bridge
+gateway, which the write gate classifies as LAN, so without a token the image is read-only and every hook POST that would raise a push is refused. Put
+the same value in `~/.claude/hooks/dashboard-token` (`$CLAUDE_CONFIG_DIR/hooks/` when that variable is set) ([remote-access](../subsystems/remote-access.md)).
+
+⚠️ `DASHBOARD_PUBLIC_URL` matters most here. It has no default anywhere, and inside a
+container even a hand-written `localhost` would resolve to the container's own network
+namespace — so the tailnet hostname is the only useful value.
+
 <!-- docs-sync:
   sources:
     - Dockerfile
     - docker-compose.yml
     - docker-compose.dev.yml
+    - .dockerignore
     - scripts/host-credentials.sh
     - scripts/lan-ip.sh
     - server/lib/config.ts

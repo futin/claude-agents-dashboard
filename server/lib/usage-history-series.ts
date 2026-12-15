@@ -2,7 +2,7 @@
  * usage-history-series.ts — the recorded log turned into drawable 5-hour and weekly series.
  *
  * Pure: no clock, no disk, no settings. `GET /api/usage/history` reads the samples and hands them here. The rules — gap threshold, window identity,
- * downsampling — are explained in docs/subsystems/usage-limits.md §The history view.
+ * downsampling — are explained in docs/subsystems/usage-tab.md §The history view.
  */
 
 import type { UsageHistoryGap, UsageHistoryPoint, UsageHistoryWindow } from '../../shared/types.js';

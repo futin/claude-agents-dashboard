@@ -26,7 +26,7 @@ reason D exists at all.
 | Desktop app sidebar | A + E — it merges the account's **cloud** sessions into the list (verified: a phone-created cloud session appears; its id is absent from the app's local registry, so this is a rendered merge, not an import). **Not D** — a live, phone-visible RC session shows nowhere in the app | A full UI; E as a cloud thread | ✅ |
 | Phone Claude app | D (while alive), E | D and E, full chat UI | ✅ |
 | claude.ai web | E; D *untested* | E | ✅ |
-| This dashboard | A, B, C, D (any transcript on disk the list doesn't skip — archived-in-the-app and slash-command-only ones are dropped, [sessions](sessions.md#phantom-rows-a-session-that-doesnt-exist-yet)) | any of them via the turn-end reply window (away-only), 8 replies per stretch; **C/D also via [resume](spawn.md#resuming-an-ended-session-resume)** once the turn is over — no away gate, no reply cap | ⚠️ composer, not a thread UI |
+| This dashboard | A, B, C, D (any transcript on disk the list doesn't skip — archived-in-the-app and slash-command-only ones are dropped, [sessions](sessions.md#phantom-rows-a-session-that-doesnt-exist-yet)) | any of them via the turn-end reply window (away-only), 8 replies per stretch; **C/D also via [resume](spawn-resume.md#resuming-an-ended-session-resume)** once the turn is over — no away gate, no reply cap | ⚠️ composer, not a thread UI |
 | Terminal `claude --resume <id>` | any local transcript (A–D) | full TUI with complete history | ✅ |
 | Another local session (`ListAgents`/`SendMessage`) | any *live* local session, incl. one held in its reply window | enqueue a message; the reply comes back cross-session | n/a (agent-to-agent) |
 
@@ -52,7 +52,7 @@ labelled too.
 Three details that are load-bearing:
 
 - **Only `sdk-cli` and `claude-agents-dashboard` earn `dashboard`; every other value, unknown or absent included,
-  is `local`.** The second is what a spawn stamps under `SPAWN_OWN_ENTRYPOINT` ([spawn](spawn.md#own-entrypoint-label)), and it is read whether
+  is `local`.** The second is what a spawn stamps under `SPAWN_OWN_ENTRYPOINT` ([spawn](spawn-options.md#own-entrypoint-label)), and it is read whether
   the switch is on now or not, so turning it off never strands the sessions launched while it was on. The failure direction is chosen: under-claiming costs a pill, while
   over-claiming would tell you a session is invisible to the desktop app while it sits
   in its sidebar.
@@ -73,8 +73,6 @@ the first place that reader learns the session lives only here.
 
 ## Why `cloud` stays empty, and what it would cost to fill (probed 2026-08-20)
 
-The row above reserves `cloud` and notes that nothing produces it. This section
-records *why* nobody should re-derive that, and what the one real door costs.
 Probed against CLI 2.1.234 with **zero cloud sessions live on the account** — so
 the shape of a cloud row below is read off the CLI bundle, not observed.
 
@@ -143,10 +141,7 @@ holds desktop-app sessions — terminal sessions and dashboard spawns are never 
 it. Its other fields are no better: `"effort"` and `"permissionMode"` are both
 already present in the 256 KB tail `transcript.ts` decodes anyway. As a
 *metadata* source, then, it is only a partial mirror of what the transcript
-already says. The one field the transcript cannot mirror is `isArchived` — the
-app's "delete" — and that one *is* now read: `scan.ts` takes an `archivedIds`
-set and filters those transcripts out of its candidate pool
-([sessions](sessions.md#phantom-rows-a-session-that-doesnt-exist-yet)).
+already says. The one field it cannot mirror, `isArchived` (the app's "delete"), is read: see [session-scan](session-scan.md).
 
 ## The desktop app's `claude://` links — the way in that does exist
 
@@ -169,7 +164,7 @@ none of the params it reads forces a send. `claude://resume` showed no prompt: i
 
 **So the dashboard fires only `claude://resume`**, from `server/lib/desktop.ts` (`resumeUrl`) behind `POST /api/spawn` with `surface: 'desktop'`: for the
 hand-over of a `dashboard` session, and for a fresh desktop launch once its first turn, run headless here, has ended (`server/lib/handover.ts`,
-[spawn](spawn.md#launching-in-the-desktop-app)). That module is the one place to fix a change in the link.
+[spawn](spawn-resume.md#launching-in-the-desktop-app)). That module is the one place to fix a change in the link.
 
 **`Session.desktopOwned`** marks a session the app now holds, so the dashboard offers neither a headless resume nor a second hand-over for it. It is set
 from `desktopLiveSessionIds()` (`server/lib/archived.ts`): the `cliSessionId` of every registry record that is not archived, a second verdict from the
@@ -184,13 +179,9 @@ changes nothing on this dashboard; it exists for `/api/sessions` consumers. `loc
 cards need that to say where a session runs and whether opening it in the app mid-turn is safe (a terminal mid-turn would get a second writer; the app
 opening a session it already holds would not).
 
-**A `desktopOwned` row shows no `dashboard` pill.** Until the app writes a turn the transcript still reads `claude-agents-dashboard`, so the row keeps
-`surface: 'dashboard'`, which the drawer's hand-over reads to say `owned` ([chat](chat.md)). The pill's claim, that no other list has the session, stopped
-being true at the import, so `surfacePill` (`client/src/lib/surface.ts`) takes the whole session and stays silent for the flag.
-
-**`Session.handOverFailed` relabels that pill `hand-over failed`.** A fresh desktop launch whose watch gave up on a failure stays here, against what the launch
-form said ([spawn](spawn.md#launching-in-the-desktop-app)). The classes stay `ag-pill surface dashboard`, and the title names the drawer's `Open in desktop app`
-as the retry. `desktopOwned` wins: the scan never sets both, and the pill's check for it comes first.
+Until the app writes a turn the transcript still reads `claude-agents-dashboard`, so a `desktopOwned` row keeps `surface: 'dashboard'` (the drawer's hand-over
+reads it to say `owned`) but prints no pill, and a `Session.handOverFailed` row reads `hand-over failed` — both as [sessions](sessions.md) describes. The scan
+never sets both flags, and `desktopOwned` wins.
 
 ## The two boundaries that will not move from this repo
 
@@ -211,9 +202,6 @@ as the retry. `desktopOwned` wins: the scan never sets both, and the pill's chec
   requirement, or the fork. That is the closing argument against the idea: its only
   durable artifact is a session you could have created directly.
 
-  The missing primitive is small and specific — a way to register an existing local
-  transcript with the desktop app's session store. No arrangement of the CLI flags gets
-  there; the app's `claude://resume` link (above) does, without any cloud detour.
 - **The desktop app does not show remote-control sessions anywhere** (tested with one
   running and visible on the phone) — even though it *does* merge cloud sessions into
   its sidebar. The exclusion is specifically RC. "Continue in the desktop app UI" for a
@@ -229,9 +217,7 @@ a phone-app cloud session (nice thread, wrong brain).
 
 Lifetime caveat: C and D exit when their turn ends unless the away-hold keeps them
 open (`Stop` hook + `idleSecs`; see [remote-message](remote-message.md)). At the
-desk they die in seconds by design — you'd continue them in a terminal instead. A
-session that has exited shows nowhere live; its transcript remains resumable and
-visible to the dashboard.
+desk they die in seconds by design — you'd continue them in a terminal instead.
 
 ## Continuity recipes
 
@@ -306,18 +292,11 @@ visible to the dashboard.
 - **Start on the phone → continue at the Mac:** `claude --resume <session-id>` in a
   terminal — full history, everything local. (The id is in the dashboard row / chat
   drawer URL, and the chat drawer's `Session` fact copies the full id in one tap — [chat](chat.md).)
-- **Dashboard spawn → keep going from the dashboard after it stopped:** the ended
-  session's chat drawer offers the resume composer — `--resume` on the same id, so the
-  same transcript continues and the same row wakes up. `dashboard`-surface (C/D) only: a
-  terminal session stays terminal-owned, since resuming one here could race a still-open
-  interactive session on the same transcript
-  ([spawn](spawn.md#resuming-an-ended-session-resume)). While a `claude` process this server cannot stop still carries the id
-  (`Session.processLive`), a `still running` note stands in for the composer until that process exits.
+- **Dashboard spawn → keep going from the dashboard after it stopped:** the ended session's resume composer, `dashboard`-surface (C/D) only — see
+  [spawn-resume](spawn-resume.md#resuming-an-ended-session-resume).
 - **Start at the Mac (Harness) → continue on the phone:** the dashboard already
   monitors every local session; use the reply window. A-sessions are not
   RC-registered, so the phone *app* cannot attach to them.
-- **Start in the desktop app → continue in the desktop app:** its own sidebar,
-  as always.
 
 <!-- docs-sync:
   sources:

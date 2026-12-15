@@ -23,7 +23,7 @@ the typed JSON in `shared/types.ts`, plus four zero-dep modules both sides run: 
   kaizen's six server modules.
   `test/guards/plugin-manifest.test.ts` pins what may live in it.
 
-**The file-by-file map is `docs/overview.md`, not this file.** It is not auto-loaded —
+**`docs/overview.md` maps the domains and the docs; each module's header comment describes its file.** The overview is not auto-loaded —
 read it (plus the relevant `docs/subsystems/*.md`) *before* changing an area. `docs/overview.md`
 §Map lists every subsystem and workflow doc, one line each.
 

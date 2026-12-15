@@ -87,7 +87,7 @@ while nobody has Management › Git open — the timer fires only while the view
 `POST /api/settings` patch carrying one is refused whole, like a bad `idleSecs`. It is the **Git fetch** card on the Shared page, after Usage forecast.
 
 `launchSurfaceDefault` (default **`dashboard`**; `dashboard` or `desktop`) is the Shared setting behind the launch form's preselection
-([spawn](spawn.md#launching-in-the-desktop-app)). It is Shared so every device's form starts on the same surface, and it is only a preselection: the form
+([spawn](spawn-resume.md#launching-in-the-desktop-app)). It is Shared so every device's form starts on the same surface, and it is only a preselection: the form
 always sends its own `surface`, and the server never applies it to a request that names none, so an API caller never inherits it. `/api/health` mirrors it
 (`launchSurfaceDefault`), so the form preselects without a second fetch. A hand-edited value outside the two reads back as `dashboard`, and a
 `POST /api/settings` patch carrying one is refused whole, like a bad `gitFetchSecs`. It is the **New sessions** card on the Shared page, after Git fetch,
@@ -98,9 +98,9 @@ does not. The row stays either way, because the setting is shared and may be cha
 form starts on the first one offered instead (`initialSurface`).
 
 `suggestionSource` (default **`echo`**; `off`, `echo` or `marker`) is the Shared setting behind the chat composer's Tab suggestion for `claude -p` sessions
-([chat](chat.md#the-pinned-panels-own-shapes)), which never call the Desktop app's wrap_up: `echo` reads the turn's closing yes/no offer off the transcript
+([chat](chat-panels.md#the-pinned-panels-own-shapes)), which never call the Desktop app's wrap_up: `echo` reads the turn's closing yes/no offer off the transcript
 (works on every existing transcript, no prompt), `marker` reads the `<!-- suggest: … -->` comment a session spawned under it was asked to end its turn with
-([spawn](spawn.md#the-suggestion-marker-suggestmarker)), and `off` offers neither. A wrap_up suggestion wins in every mode, `off` included. It is Shared so
+([spawn](spawn-options.md#the-suggestion-marker-suggestmarker)), and `off` offers neither. A wrap_up suggestion wins in every mode, `off` included. It is Shared so
 every device compares the same source, and `/api/health` mirrors it (`suggestionSource`) so the composer needs no second fetch. A hand-edited value outside
 the three reads back as `echo`, and a `POST /api/settings` patch carrying one is refused whole. `serveSpawn` reads it at launch time: only `marker` adds
 the spawn flags, so a session launched or resumed after the switch follows the new value. It is the **Reply suggestion** row of the Shared page's New sessions card, after New sessions open in.
@@ -215,87 +215,7 @@ saves, so a slow first read that lands after a save's answer cannot put the row 
 Hooks installed by **symlink** (the documented install) pick the new script up automatically.
 A copied hook must be re-copied.
 
-## Content width and the default session view
-
-Two Display rows that change what the *board* does rather than what this page does.
-
-**Content width** (`contentWidth`, `fixed` | `full`, default `fixed`) is stamped as
-`data-width` on `<html>` next to `data-theme` and `data-density`, so it is one CSS block
-(`:root[data-width="full"] .wrap{max-width:none}`) and no component re-renders when it
-flips. `fixed` is the drawn measure — 820px, or the 1248px `.wide`/`.broad` sections get;
-`full` drops the cap and every section spans the window, keeping its own internal layout
-(from `2xl` the sessions aside is a 320px column — 380px from `3xl`, full width only — and
-the list takes the rest; see [breakpoints](breakpoints.md)). It rides the same
-pre-paint stamp in `client/index.html` as the theme, for the same reason: applied at mount
-instead, a fullscreen board would visibly snap out from the fixed measure on every load.
-
-**Default session view** (`defaultLayout`, `last` or one of the five `LAYOUTS`, default
-**`last`**) is the shape the sessions list *opens* in. The shape used to be a field of the
-persisted `View`, which meant one click in the toolbar's switcher was the shape every
-future load opened in; it is a setting now, and the switcher's own choice is remembered
-under its own key (`dashboard.layout`) which only the `last` sentinel reads back. It is the
-exact pair **Opens on** makes with `dashboard.section` two rows above, down to the default:
-two sibling rows that behaved differently would read as a bug.
-
-`resolveLayout(defaultLayout, stored)` in `client/src/lib/settings.ts` is the whole rule,
-pure and unit-tested: a concrete shape wins outright, `last` replays the stored shape, and
-`last` with nothing (or junk) stored lands on `DEFAULT_LAYOUT` — the same fail-open
-`isSection` gives `landing`. `SessionsView` calls it in the `useState` initializer, so
-there is no flash of the wrong shape.
-
-⚠️ **The switcher writes `dashboard.layout` even while a concrete shape is pinned.** That
-is the point, not an oversight: switching the setting back to `Last used` then resumes from
-the shape you were actually using rather than from a value frozen when you pinned one.
-
-⚠️ **`LAYOUTS` is the switcher's button list, and `last` is not in it.** The picker's
-options are a *separate derived list* — `LAYOUT_OPTIONS` = `last` prepended to `LAYOUTS`,
-the same shape `LANDING_OPTIONS` has — and `clampSettings`'s accepted set derives from
-*that*. So the picker and the validator still cannot drift from the switcher, and the
-toolbar stays five buttons. Adding `'last'` to `LAYOUTS` would ship a sixth button that
-draws nothing; a test asserts both lists literally. See
-[view-persistence](view-persistence.md).
-
-## Themes
-
-`client/src/styles.css` was already fully tokenized: ~20 custom properties on `:root` and every
-rule below consuming them. So a theme is one override block and nothing else — no component
-churn, no JS, no bundle cost.
-
-In `THEMES` order, which is the order the Settings picker lists them. **Daylight is the default** (`DEFAULT_SETTINGS.theme`) and comes first; a
-browser with a stored theme keeps it, only one with none (fresh, cleared, or a blob that never held a theme) opens on Daylight.
-
-| id | look | scheme |
-|---|---|---|
-| `daylight` | manila paper, dark ink — the actual thing the strip metaphor comes from | light |
-| `midnight` | the original deep-navy scope room | dark |
-| `graphite` | neutral dark, blue cast removed | dark |
-| `amber` | black glass, amber phosphor (statuses become amber tints, not hues) | dark |
-| `nightshift` | deep green radar scope | dark |
-
-Adding one means: copy a `[data-theme=…]` block, set `color-scheme`, add the id to `THEMES` in
-`client/src/lib/settings.ts`, and add its three preview colors to `SWATCHES` in `SettingsView`.
-Nothing else.
-
-Four tokens exist purely so the light theme works: `--on-accent` (ink on a filled accent —
-the amber Send button), `--scrim` (drawer backdrop), and `--shadow` / `--shadow2` (a lift that
-reads as depth on black reads as dirt on paper). **No color or shadow may be hardcoded below the
-token block** — that is the invariant the whole theme system rests on.
-
-**Anti-flash:** an inline script in `client/index.html` stamps `data-theme` / `data-density` /
-`--font-scale` from localStorage before first paint. The `:root` token block (no `data-theme`) still holds
-Midnight, so without the stamp every load renders in Midnight until React mounts. The script therefore sets
-`data-theme="daylight"` *before* it reads storage, so a fresh browser, a corrupt blob or no storage paints the
-default; a stored theme then overrides it. That literal must equal `DEFAULT_SETTINGS.theme` —
-`test/settings/client-settings.test.ts` pins the two. It duplicates a few lines of `useSettings.tsx` on purpose — it has
-to run before the module graph loads, so it cannot be one.
-
-## Density and text scale
-
-`[data-density="compact"]` retunes four spacing variables and nothing else — never a color,
-never a font size — so it composes with every theme. The text scale is `body { zoom: … }`:
-this stylesheet is px throughout, so a root font-size would do nothing, and `zoom` is the only
-one-line option that scales the whole board. Verified against the fixed-position chat drawer at
-110%: the backdrop still covers the viewport and the drawer stays flush right.
+Content width, the default session view, themes, density and text scale are in [appearance.md](appearance.md).
 
 ## Notify this browser
 
@@ -311,12 +231,8 @@ ask` / `no Notification API in this browser`, plus `sound played` / `sound block
 browser` / `no audio support`). Same principle as the test push below — every failure mode in a
 notification feature is invisible from the page, so the button says rather than assumes.
 
-Three things this page is responsible for getting right:
+Two things this page is responsible for getting right:
 
-- **The whole group is absent where `window.Notification` does not exist** (iOS Safari, and
-  Chrome-on-iOS, which is the same engine). Not disabled — absent. A switch that reads On while
-  nothing can fire is the exact bug that got the old alerts layer deleted; ntfy is that
-  platform's channel.
 - **Turning it on asks for permission from that same click**, along with `unlockAudio()` —
   both are gesture-gated, and `unlockAudio` goes first and un-awaited, because awaiting it
   would spend the activation before the permission prompt asks for it.
@@ -333,19 +249,11 @@ wider than this switch: it counts every surface, and it is not gated on it.
 **Shared › Push notifications** — the page says the storage: server-backed and shared by
 every browser pointed at this dashboard, unlike everything on the Local page.
 
-This is the app's **only** way of telling you something needs you with no browser open at
-all. An in-browser layer (`Notification` banner + beep + tab-title count, fed by a poll diff
-and an SSE stream on `GET /api/alerts/stream`) used to sit above this group and was deleted
-when this shipped: it could never fire on iOS, and on a Mac it only repeated the CLI's own
-notification. A narrowed version of it is back directly above — see **Notify this browser**
-below — for the one case that argument never covered. The reasoning, and what that trade
-costs, is in [push-notify](push-notify.md).
-
 Thirteen rows — a master switch, one per event (question / permission dialog / plan / task finished / routine failed /
 backlog tick blocked / usage limit reached / usage limit reset), three optional AND-layers (only-while-accepting-remote-answers, only-when-away,
 only-in-auto-modes), and a test button. The server sends them, so nothing here depends on a
 tab being open. Full mechanism, fail directions and the topic's secrecy rules:
-[push-notify](push-notify.md).
+[push-notify](push-notify.md); each event's copy and its exemptions from the AND-layers: [push-delivery](push-delivery.md).
 
 Worth knowing from this page's side:
 
@@ -357,22 +265,9 @@ Worth knowing from this page's side:
   two events enabled), and **Away after** says so in its hint — because the threshold gates
   those pushes whether or not the push-side switch is on. Full layering:
   [push-notify](push-notify.md).
-- **The routine checkbox ignores the three AND-layers.** `routine-failed` is exempt from only-while-accepting-remote-answers, only-when-away and
-  only-in-auto-modes, since those gate interactive sessions and a routine has none; the page's hint on that row says so. It rides the master switch and the
-  routing only. See [push-notify](push-notify.md#the-fifth-event-routine-failed). **Backlog tick blocked** (`tick-capped`) is exempt the same way and
-  needs only a topic ([push-notify](push-notify.md#the-backlog-tick-event-tick-capped)).
-- **The two 5-hour limit rows ride the same exemption** and add two gates of their own: they are disabled, with a note saying which, while `SHOW_USAGE`
-  is off (`usageAvailable: false`) or **Record usage history** is off. The rows live in `client/src/lib/notifyRows.ts` (`notifyRowState`). See
-  [push-notify](push-notify.md#the-usage-events-usage-limit-and-usage-reset).
 - **`notify` patches merge.** The UI sends the one checkbox that changed, not the whole
   policy. A key that is present but unusable rejects the *entire* patch (400) rather than
   half-applying — the one outcome the page could not report honestly.
-- **The test button reports what actually happened**, including "no `NTFY_TOPIC` set", a
-  refusal from ntfy, an unreachable server, and whether taps will open the dashboard. It is
-  the one send that waits for ntfy's answer. Every failure in a notification feature is
-  invisible from the page, so the button reports rather than assumes.
-- **Without a topic the group is disabled**, under one warning naming `NTFY_TOPIC` — the
-  switches would otherwise persist and read "On" while nothing could send.
 
 ## HTTP
 
@@ -383,7 +278,6 @@ Worth knowing from this page's side:
 | `GET /api/pins` | `{pinned: PinRow[], recent: ProjectRef[], older: ProjectRef[], home}` — the stored pins (a dead one `listed: false`) and the projects on offer to pin: `recent` is the listed ones not yet pinned, `older` the 30-day tail past the lookback, both minus Claude's own dirs (scratchpads, scratch workspaces, `~/.claude`) |
 | `POST /api/pins` | `{dirName, pinned}` — gate-only write; a pin must name a recent or older project (404 otherwise), 409 past 50; an unpin takes any stored dir; answers with the fresh `GET` payload, or `500 {error, saved: true}` (`PinsSavedError`) when the write stood but the payload could not be rebuilt; a 500 without `saved` means the membership check threw and nothing was stored |
 | `POST /api/pins/order` | `{order: string[]}` — gate-only write; the whole pin list in its new order, 409 unless it is an exact permutation of the stored pins (no membership check: a permutation cannot add a dir); answers with the fresh `GET /api/pins` payload, or the same `500 {error, saved: true}`, on which `usePins.reorder` keeps its rows, since they already hold the stored order (`pinWriteOutcome`, `lib/pinWrite.ts`); on a 409 it re-reads the list and rolls back to the pre-drag rows only if that read fails (`settleReorder`, same file) |
-| `POST /api/notify/test` | fire one push regardless of policy and report the outcome |
 | `GET /api/health` | now also carries `idleSecs` and `answerSecs`, for the hooks |
 | `GET /api/sessions?limit=&lookback=&active=&project=` | per-request scan overrides; `project` (repeatable) is the Sessions toolbar's project facet, applied before `limit` |
 
@@ -411,7 +305,6 @@ a value the rows never reflect.
     - client/src/components/management/ProjectsView.tsx
     - client/src/lib/projectsView.ts
     - server/lib/settings.ts
-    - client/index.html
   kind: subsystem
   verified: e003ef84946e1e1c3e7332db5db094b7a05b4b12
 -->

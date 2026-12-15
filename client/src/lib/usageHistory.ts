@@ -4,7 +4,7 @@ import type { UsageHistoryPoint, UsageHistoryResponse, UsageHistoryWindow } from
  * usageHistory.ts — pure helpers for the Usage → History view: the coverage figure, the figure strip and the weekly-fill rows.
  *
  * Held, never interpolated: the log is write-on-change, so between two lines the reading stayed where the earlier one left it, and a straight line
- * across a quiet heartbeat stretch would draw a ramp that never happened (docs/subsystems/usage-limits.md §The history view).
+ * across a quiet heartbeat stretch would draw a ramp that never happened (docs/subsystems/usage-tab.md §The history view).
  */
 
 /** The History range switch's choices, in days. */

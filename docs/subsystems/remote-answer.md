@@ -80,12 +80,6 @@ take one away. If the dashboard isn't running, the probe gives up in under a sec
   *plus* a ready-made `reason`; the hook only echoes `reason`. Swapping in a native
   answer path later means editing step 3 of `scripts/ask-remote-hook.sh` and nothing
   else.
-- **Flow.** hook probes `GET /api/health` (1s cap) → `POST /api/questions/wait` **held
-  open** → browser polls `GET /api/sessions/:id/question` →
-  `POST /api/sessions/:id/answer` resolves the held response → hook prints the deny JSON.
-  **Every** other outcome exits 0, which lets the terminal dialog appear: dashboard down,
-  `REMOTE_ANSWER=false`, malformed anything, 403, no usable questions, timeout,
-  dismissed, superseded, server restarted mid-wait.
 - **The push rides on the same POST.** `serveQuestionWait` ends with
   `maybeSend(config, 'question', …)` — placed *after* registration on purpose, so a request
   that was refused (bad token, unknown session, no usable questions) never sends a push. It
@@ -98,9 +92,6 @@ take one away. If the dashboard isn't running, the probe gives up in under a sec
   dialog. One failure path.
 
 ## Endpoints
-
-Handlers `serveHealth` / `serveQuestionWait` / `serveSessionQuestion` /
-`serveSessionAnswer` in `api.ts`:
 
 | Method | Path | Codes |
 |---|---|---|
@@ -219,16 +210,10 @@ already decide this?" versus "is the user back?".
   the pill or `POST /api/remote-answer`, which updates both. It resolves from the repo
   root (`dashboardStateDir()`, `server/lib/paths.ts`), so a server started from another directory reads the same file — or under `DASHBOARD_STATE_DIR`
   when that is set (the Docker image sets it).
-- **An `autopilot` run in progress steps the hook aside.** `ask-remote-hook.sh` reads `~/.claude/autopilot/<session_id>.json` (written by the `autopilot` CLI in
-  claude-global) and exits 0 silently when its `status` is `running`, before the `/api/health` probe, so the session costs no network call and never registers a
-  pending question. Hooks on one event run in parallel and the CLI applies a deny only after every one has returned, so without this the autopilot gate's deny
-  would idle for up to `answerSecs` and push a question to the phone for a run that must not ask. Only `running` counts: `blocked`, `wrap-up`, `done`, `off`, a
-  missing file and a malformed one all keep today's behaviour, so the blocker question and the final batched question stay answerable from the phone. The hook
-  never writes the file, and a `session_id` outside `[A-Za-z0-9-]` skips the check. Deployment order: on each machine the dashboard checkout must be pulled
-  together with the autopilot CLI (`sync.sh pull`), or a `running` run still idles on every denied question.
-- **A routine step steps the hook aside too.** `ask-remote-hook.sh` exits 0 right after its `CLAUDECODE` check when `CLAUDE_DASHBOARD_ROUTINE` (or the
-  pre-rename `CLAUDE_DASHBOARD_SCHEDULE`) is set, before the session id is even parsed: the [routine wrapper](routines.md#the-wrapper) stamps it on an
-  unattended child, so there is nobody to hold a question for (`test/hooks/hooks-routine-marker.test.ts`).
+- **An `autopilot` run in progress, or a routine step, steps the hook aside** — why, and the deployment order, are in
+  [hooks-setup](../workflows/hooks-setup.md#autopilot-runs) and [§Routine runs](../workflows/hooks-setup.md#routine-runs). Here: it exits 0 before the
+  `/api/health` probe, so no network call and no pending question; only `running` counts, so the blocker question and the final batched question stay
+  answerable from the phone; and a `session_id` outside `[A-Za-z0-9-]` skips the autopilot check.
 
 ## Security posture
 
@@ -249,8 +234,6 @@ method, path and peer class only, never the token, the header or the
 query string, and throttled to once per path per minute — because the hooks swallow a 403
 (`curl -sf` then `exit 0`), so nothing otherwise distinguished a missing token file from a
 feature nobody had switched on. HTTP + a static token is a tripwire, not real auth.
-Ahead of any route, `server/lib/request-guard.ts` 403s an unrecognised `Host` (DNS rebinding) and a cross-site browser write, so with the token empty a page
-on another origin still cannot reach these POSTs; the hooks' `curl` sends neither `Sec-Fetch-Site` nor `Origin` and passes (see [remote-access](remote-access.md)).
 `REMOTE_ANSWER=false` turns the feature off server-side. Over a tailnet the network
 itself is the perimeter, so `ANSWER_TOKEN` can stay empty unless you share the tailnet —
 then turn tailnet trust off and use the token; behind a *public* tunnel it is the minimum
@@ -287,20 +270,12 @@ then turn tailnet trust off and use the token; behind a *public* tunnel it is th
   `idle → submitting → submitted | gone`, tracked against the current `questionId` so a
   new question resets the panel and a stale banner never leaks across questions.
   404/409 → `gone` ("answered in the terminal, or it expired"), 403 → the token prompt (`components/TokenPrompt.tsx`, the one copy all five panels show).
-  A 403 whose body is `read-only from this network` sets `readOnly` instead (`refusalKind` in `client/src/lib/writeRefusal.ts`, which `postWrite` in
-  `client/src/lib/postWrite.ts` applies to the one read of every write's reply): no token can unlock that
-  network, so the panel shows `READ_ONLY_TEXT` where the prompt would be. The plan and reply panels do the same, and the switch shows a `read-only` mark.
-- **Visible without the drawer.** `QuestionPanel` only exists inside `ChatDrawer`, so a
-  held question used to be invisible unless you already had that exact session's drawer
-  open, and the transcript-derived blue dot can't cover it (the wait is registered during
-  `PreToolUse`, before the `tool_use` record is written). So `scanSnapshot` (`lib/scan-snapshot.ts`, behind `serveSessions`) passes
-  `pendingSessionIds()` into `scanSessions` as `pendingIds`: a flagged session gets
-  `status: 'question'` plus `Session.remoteQuestion`, and the row's chat button (`sessions/atoms.tsx`) goes into
-  a pulsing amber `Answer` — first in the `holdKind` precedence (`lib/holds.ts`) that
-  `chatTab()` reads, so a question outranks every
-  other hold (see [sessions](sessions.md#the-chat-button-is-also-where-a-session-says-it-needs-a-human)). The store is still RAM-only and still read-only
-  here — the scan only reads the key set, and gets a copied `Set`, never the store's own.
-  `scan.ts` does not import `pending.ts` (injection keeps it pure and testable).
+  A 403 `read-only from this network` shows `READ_ONLY_TEXT` in place of the prompt, as every write panel does ([chat](chat-panels.md#the-pinned-panels-own-shapes));
+  the switch shows a `read-only` mark.
+- **Visible without the drawer.** `QuestionPanel` only exists inside `ChatDrawer`, so a held question flags its row instead: `pendingIds` gives it
+  `status: 'question'` and `Session.remoteQuestion` ([session-status](session-status.md)), and the row's chat button (`sessions/atoms.tsx`) pulses amber
+  `Answer` — first in the `holdKind` precedence (`lib/holds.ts`) that `chatTab()` reads, so a question outranks every other hold (see
+  [sessions](sessions.md#the-chat-button-is-also-where-a-session-says-it-needs-a-human)). The scan reads only a copied key `Set`, never the store's own.
 - **`QuestionPanel` is the one full rendering of a held question** — pinned between `.chat-body` and
   `.chat-foot`. The `AskUserQuestion` tool_use is absent from the transcript only at registration: it lands about 1s into the hold (probe, Claude Code
   2.1.302, 2026-10-19), and the 3s tail then draws it as a `.cmsg-plan` body too. While the hold lasts, `client/src/lib/heldBody.ts` names the newest such
@@ -316,9 +291,7 @@ then turn tailnet trust off and use the token; behind a *public* tunnel it is th
   reader needs to scroll the transcript back to *decide* what to answer. The caret in
   `PanelHead` collapses the panel to a one-line `.qpanel.min` stub (badge +
   `collapsedSummary()` text + caret), which drops the `vh` cap and hands the height back to
-  the chat. The chrome (`components/PanelChrome.tsx`) and the stub text
-  (`lib/panelCollapse.ts`) are shared with `PlanPanel` and `MessagePanel`, so the caret sits
-  in the same corner in all three.
+  the chat.
   State is **per panel and per ask**: it lives in the panel's own `useState` and is reset by
   the same effect that clears the draft on a new `questionId`. Deliberately **not**
   persisted — a collapsed panel that survived a reload, or outlived the question it was

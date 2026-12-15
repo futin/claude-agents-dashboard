@@ -57,7 +57,7 @@ env-raisable). Past the cap it force-ends the turn regardless of what the hook r
 phone conversation tops out at 8 replies per stretch. Documented as an accepted limit, not
 worked around — and no longer a dead end for dashboard-spawned sessions: once the window is
 over (capped out, expired, or dismissed), the drawer offers the
-[resume composer](spawn.md#resuming-an-ended-session-resume) instead, which relaunches the
+[resume composer](spawn-resume.md#resuming-an-ended-session-resume) instead, which relaunches the
 same session with your follow-up.
 
 ## The pieces
@@ -139,9 +139,9 @@ a pty session reads its tty name) and sends `headless: true`; unreadable TTY out
 to "terminal", so a session is never exempted on a guess. One headless case never reaches
 the sweep at all: an orchestrator-owned session (`BM_ORCH_RUN`) is turned away hook-side
 before the hold opens, so what the exemption covers is only headless holds that exist.
-A one-shot launch (`CLAUDE_DASHBOARD_ONESHOT`, [spawn](spawn.md#close-when-done-oneshot)) is turned away the same way, and so is the dashboard's own
+A one-shot launch (`CLAUDE_DASHBOARD_ONESHOT`, [spawn](spawn-options.md#close-when-done-oneshot)) is turned away the same way, and so is the dashboard's own
 token-renewal turn (`CLAUDE_DASHBOARD_REFRESH`, [usage-limits](usage-limits.md)), which skips the push too.
-A routine step (`CLAUDE_DASHBOARD_ROUTINE=<job>`, set by the [routine wrapper](routines.md#the-wrapper)) is turned away before the hold opens as well, and
+A routine step (`CLAUDE_DASHBOARD_ROUTINE=<job>`, set by the [routine wrapper](routine-runs.md#the-wrapper)) is turned away before the hold opens as well, and
 skips the push: the Stop hook exits on the marker, so a step is never held for `answerSecs` and never reports "finished" (`test/hooks/hooks-routine-marker.test.ts`).
 
 **A headless hold opens only for a session this server spawned (#781).** Every marker above names one caller, and every new tool that runs `claude -p`

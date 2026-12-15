@@ -41,16 +41,7 @@ md and lg the analytics split is one column (`.analytics .split`), because a 184
 inspector cannot hold the ledger columns. Only the subject
 differs, so a report's lead dot carries what became of the lesson where Sessions carries
 a session's state, and the figure is billable tokens where Sessions shows context used.
-(Four other shapes were drawn as artboards first — a stack of collapsing cards, a ledger
-table, tiles, a lesson-first digest — in `docs/guides/mockups/redesign-mock.html`, which
-records why the split won. Tiles came back as the second shape, and as the only one a
-phone draws.)
-
-Both are fed by `AnalyticsView`, which owns the state and hands each shape the filtered
-list; `AnalyticsSplit.tsx` and `AnalyticsTiles.tsx` are the two shapes, and
-`analytics/atoms.tsx` is what they share — the lesson's fate in its three forms, the five
-figures, the two ledgers, and `ReportBody`, which is everything under a report's own
-heading. The split draws `ReportBody` in the inspector; a tile draws it when opened.
+(The four shapes drawn first, and why the split won, are in `docs/guides/mockups/redesign-mock.html`; tiles are the only shape a phone draws.)
 
 **Split.** A `.lrow` is the dot, the project, the billable total, then a second line
 carrying the status badge, the 8-char session id and the date `/kaizen` logged it. A
@@ -88,11 +79,8 @@ one of them at random — the same two-state rule the Sessions board follows.
   subagent's *final context size*, not its spend — 5–130x low on many-turn subagents (bug-27) — so it is only the fallback
   for a finished subagent whose transcript is missing or sums below it, counted in `subagentTotals.fallbackCount`. The
   metric's tooltip carries `subagentTotals.usage`'s billable / cache-read split. `/kaizen`'s `kaizen.mjs` does the
-  same: its subagent parse (`lib/agents.ts`), totals helpers and pairing rule (`settleSubagentSpend`, `lib/subagent-usage.ts`), usage parse
-  (`lib/usage-line.ts`), record filter (`lib/transcript-record.ts`), Claude-home and cwd helpers (`lib/paths.ts`) and text helpers
-  (`lib/transcript-text.ts`, which `analyze.ts` imports too) are generated into
-  `plugin/lib/*.mjs` by `pnpm plugin:gen`, and its analysis is a hand port that `test/analytics/analyze.test.ts` runs against `analyzeSession` to keep the
-  two in step.
+  same through the server modules `pnpm plugin:gen` generates into `plugin/lib/*.mjs` (`LIB_MODULES`, `scripts/gen-plugin-lib.ts`, pairing rule
+  `settleSubagentSpend` included); its analysis is a hand port that `test/analytics/analyze.test.ts` runs against `analyzeSession` to keep the two in step.
   Each file is folded incrementally by byte offset through the cache the drawer's spend poll keeps ([chat](chat.md) §Tokens spent; LRU over 32
   sessions), so a repeat read with no new bytes reads nothing from `subagents/` and a grown file costs only its appended bytes. Like that poll, it assumes
   the transcripts are append-only: a shrunk file is re-read from the start, a same-size rewrite is not seen.
@@ -116,13 +104,8 @@ one of them at random — the same two-state rule the Sessions board follows.
   did the actioned or promoted rule actually work? Only `/kaizen review` writes the `verdict` line, from `kaizen.mjs --compare` (below), so most lessons
   have none and draw no badge — pending is the quiet default. The verdict's note (field, before → after medians, session counts) is spelled out under
   the lesson. A verdict never changes the status badge: open is still "no status line".
-- **Lesson fields** (`.an-lesson-fields`) — when the lesson line carries a tail, its `cue` / `component` / `evidence` / `confidence` sit as a labelled list
-  under the lesson text; nothing extra when it does not. The collapsed tile clamps the lesson text only, never the tail.
 
-Workflow: run `/kaizen` in a Claude Code session → it appends a lesson → the session
-appears in the tab (↻ to pull it in). If the transcript has since been deleted, the
-inspector falls back to lesson-only (no live numbers) and `project` falls back to the log
-line's project tag.
+If the transcript has since been deleted, the inspector falls back to lesson-only (no live numbers) and `project` falls back to the log line's project tag.
 
 ## Mechanism
 
@@ -131,10 +114,7 @@ line's project tag.
   JSON; that was removed in favor of letting `/kaizen` own report creation, so the app
   keeps its read-only invariant.)
 - **Endpoint:** `GET /api/analytics` only (AnalyticsResponse: last N reports,
-  newest-first, plus `lastReviewAt` / `reviewDue`). Handler `serveAnalytics` in `api.ts`;
-  reader in `lib/analytics.ts` (`listReports`, `reviewStatus`); log parser in
-  `lib/sessionAnalyticsLog.ts` (`parseSessionAnalyticsLog` / `recentLessons` /
-  `parseLogEvents` / `statusForSession`). Both unit-tested.
+  newest-first, plus `lastReviewAt` / `reviewDue`).
 - **How the reader works (`lib/analytics.ts`):** `readLogEvents` →
   `recentLessons(limit)` (dedupe by id-prefix, newest-first) → for each, resolve the
   transcript by **prefix-matching** the logged short id against one
@@ -155,11 +135,7 @@ line's project tag.
   fold, through `session-spend.ts`'s cache (above), in 1 MB slices with a yield between them as well (#803). `analysis` is `null` when the transcript is gone.
 - **`reviewDue`** = lessons other than `none` ones exist AND no `review:` marker within 7 days
   (`REVIEW_INTERVAL_DAYS` in `analytics.ts`; `now` injectable for tests). An empty log, or one of only `none` lessons, is
-  never "due". The client renders it twice over in the band: the `.an-review` chip
-  (`Review due`, with `lastReviewAt` in its tooltip) and one appended sentence naming the
-  move — run `/kaizen review`, which sweeps accumulated lessons, promotes recurring ones
-  and prunes rules that stopped earning their keep. State in the row, instruction in the
-  prose.
+  never "due".
 - **No polling:** the list changes only when `/kaizen` runs. `AnalyticsView` is a
   `React.lazy` default export (own chunk); `useAnalytics` fetches on mount + manual ↻ and
   is client-only. A failed ↻ — network or a server `error: true` answer — keeps the reports already loaded (`settleAnalytics`) and says so in a
@@ -190,24 +166,9 @@ Windows are **day-granular** (`Any time` / 7 / 30 / 90 days) because `loggedAt` 
 `YYYY-MM-DD` date with no time-of-day — the Sessions view's "15 min / 1 hour" windows have
 nothing to bite on here.
 
-The toolbar selection persists to `localStorage` under `dashboard.analyticsView`, and the
-shape under its own key `dashboard.analyticsLayout` — a shape is not a filter, so it does
-not ride in the object the facets are stored in (see
-[view-persistence](view-persistence.md)). `isAnLayout` guards the read, failing open to
-`split`. **Which report is open is deliberately not persisted** — session ids churn, so a
-restored selection would be stale, and the split's fall-through to the first row makes
-one unnecessary. Same rule as the Sessions split's `splitId`.
-
-**The phone draws tiles.** Split is a two-pane master/detail and a 375px measure has no
-room for the detail pane to be a pane, so `WIDE_ONLY_AN_LAYOUTS` withholds it under `md`
-(768px) (`hooks/useNarrow.ts`) and `drawableAnLayout` draws tiles instead — while the stored key
-goes on saying `split`, so widening the window comes straight back without re-picking.
-Only the *drawing* is coerced; unlike the Sessions side there is no written-back half,
-because no Settings picker pins this tab's shape. With one shape left, the switcher is
-dropped from the markup outright rather than left as a lone tab that switches to itself.
-`anLayoutsFor` / `drawableAnLayout` / `isAnLayout` are pure and unit-tested beside the
-filter helpers. All of it is client-side over the payload `GET /api/analytics` already
-returned — no backend change, so the read-only invariant above still holds.
+The toolbar selection (`dashboard.analyticsView`), the shape (`dashboard.analyticsLayout`, failing open to `split`) and the phone's tiles-only drawing under
+`md` (768px) are in [view-persistence](view-persistence.md). **Which report is open is deliberately not persisted** — session ids churn, and the split's
+fall-through to the first row makes one unnecessary. It is all client-side over the `GET /api/analytics` payload, so the read-only invariant above holds.
 
 ## Invariants
 

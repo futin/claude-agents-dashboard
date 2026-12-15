@@ -104,10 +104,10 @@ hook installed produces silence, not an error.
 | *A permission dialog opened* | `permission-notify-hook.sh` | [permission-notify](../subsystems/permission-notify.md#install-manual-user-consented) |
 | *A task finished* | `stop-notify-hook.sh` | step 5 above |
 | *A turn failed* (an API error ended it; rides the *task finished* switch) | `stop-failure-hook.sh` (`StopFailure`, timeout 10) | [hooks-setup](hooks-setup.md) |
-| *Routine failed* | no hook — the server folds the routine run log | [push-notify](../subsystems/push-notify.md#the-fifth-event-routine-failed) |
-| *Backlog tick blocked* | no hook — the same fold reads each tick's `last-decide.json`; this dashboard owns routines (`ROUTINES_OWNER`) | [push-notify](../subsystems/push-notify.md#the-backlog-tick-event-tick-capped) |
-| *5-hour limit reached* | no hook — `SHOW_USAGE` and **Record usage history** on | [push-notify](../subsystems/push-notify.md#the-usage-events-usage-limit-and-usage-reset) |
-| *5-hour limit reset* | no hook — same as above | [push-notify](../subsystems/push-notify.md#the-usage-events-usage-limit-and-usage-reset) |
+| *Routine failed* | no hook — the server folds the routine run log | [push-notify](../subsystems/push-delivery.md#the-fifth-event-routine-failed) |
+| *Backlog tick blocked* | no hook — the same fold reads each tick's `last-decide.json`; this dashboard owns routines (`ROUTINES_OWNER`) | [push-notify](../subsystems/push-delivery.md#the-backlog-tick-event-tick-capped) |
+| *5-hour limit reached* | no hook — `SHOW_USAGE` and **Record usage history** on | [push-notify](../subsystems/push-delivery.md#the-usage-events-usage-limit-and-usage-reset) |
+| *5-hour limit reset* | no hook — same as above | [push-notify](../subsystems/push-delivery.md#the-usage-events-usage-limit-and-usage-reset) |
 
 ⚠️ **The question and plan events carry their own away-check**, independent of the
 *Only when I'm away* switch. Both hooks run an idle check before the POST that would reach
@@ -117,129 +117,7 @@ dashboard never learns there was anything to push about. Turning that switch off
 so in a callout; the full layering is in
 [push-notify](../subsystems/push-notify.md#the-predicate-is-not-the-only-afk-gate).
 
-## Docker
-
-`.env` never reaches the production image — it is in `.dockerignore`, and the runtime stage
-copies only `server/`, `shared/` and the built client. The compose files therefore pass the
-three variables through explicitly, resolved from your shell **or** from the project's
-`.env` on the host:
-
-```yaml
-environment:
-  - NTFY_TOPIC
-  - NTFY_SERVER
-  - DASHBOARD_PUBLIC_URL
-```
-
-Listed bare, without `=${...}`: Compose omits an unset variable in that form, whereas
-`VAR=${VAR}` injects an empty string, and `loadConfig` tests `!== undefined`, so an empty
-string counts as set.
-
-`ANSWER_TOKEN` is passed through the same way, beside them. Inside a container every client — a hook on the host included — arrives from the bridge
-gateway, which the write gate classifies as LAN, so without a token the image is read-only and every hook POST that would raise a push is refused. Put
-the same value in `~/.claude/hooks/dashboard-token` (`$CLAUDE_CONFIG_DIR/hooks/` when that variable is set) ([remote-access](../subsystems/remote-access.md)).
-
-⚠️ `DASHBOARD_PUBLIC_URL` matters most here. It has no default anywhere, and inside a
-container even a hand-written `localhost` would resolve to the container's own network
-namespace — so the tailnet hostname is the only useful value.
-
-## Optional: ring this Mac instead when you are at the desk
-
-The steps above reach your phone. At the desk that is the wrong device — so set a second
-topic and subscribe a desktop browser to it. A push raised while you are at the keyboard
-rings here; walk away past Settings → "Away after" and it goes back to the phone. Exclusive,
-never both. The mechanism is in
-[desk routing](../subsystems/push-notify.md#desk-routing-which-device-rings).
-
-1. **Generate a second topic** — `openssl rand -hex 16`. Do **not** derive it from
-   `NTFY_TOPIC` by appending `-desk`: leaking one would then leak the other. It is a
-   credential exactly like the first.
-2. **Put it in `.env`** as `NTFY_TOPIC_DESK` and restart the server.
-3. **Leave `DASHBOARD_LOCAL_URL` unset.** The default `http://localhost:<PORT>` (4173) is
-   right under `pnpm dev` and `pnpm start` alike: the tap-through is `/api/dismiss`, an API
-   route, so it does not need Vite's dev port to be serving a page. Set it only for a
-   non-default host or port.
-4. **Subscribe a desktop browser** — open `https://ntfy.sh/<your-desk-topic>`, then in that
-   web app's **Settings** tab turn **background notifications on**. Without that, banners
-   arrive only while an ntfy tab is open.
-
-Two limits worth knowing before you rely on it:
-
-- **Desktop Chrome, Firefox, Edge and Opera deliver web push only while the browser is
-  running.** The tab may be closed, the browser may not. Safari 16.1+ on macOS 13+ is the one
-  desktop browser that delivers with the browser closed, so it is the better receiver for an
-  always-on desk channel.
-- **The desk channel needs no `DASHBOARD_PUBLIC_URL` and no tunnel at all**, unlike the phone
-  link — so desktop notifications with a working deep link are available even if you never set
-  up Tailscale.
-
-**Tapping a desk banner does nothing on purpose.** It is an alert, not a deep link: the tab
-ntfy opens closes itself immediately and you navigate to the session yourself. ntfy offers no
-"inert notification" — without a click target it opens its own topic page and leaves that tab
-behind — so a self-closing page is the closest thing. See
-[the subsystem doc](../subsystems/push-notify.md#tapping-a-desk-push-does-nothing-on-purpose).
-
-### ⚠️ Without background notifications, the tap opens ntfy — not the dashboard
-
-**This one silently defeats the whole desk feature, and the symptom looks nothing like the
-cause.** You get the banner, you tap it, and an ntfy tab opens on ntfy.sh's *default page*.
-The dashboard is never reached and no error appears anywhere.
-
-The cause is which of two delivery paths the notification took:
-
-| Path | When | Click behaviour |
-|---|---|---|
-| **Web push → service worker** | background notifications on, ntfy tab closed | honours the `Click` header — opens the dashboard link |
-| **The open ntfy web-app tab** | background notifications off (the default) | focuses an ntfy tab and navigates it to `https://ntfy.sh` |
-
-Verified against `https://ntfy.sh/sw.js` on 2026-09-04. Its `notificationclick` handler
-opens the click URL only after passing an earlier gate:
-
-```js
-if (!e.notification.data?.message)      // no SW payload → focus ntfy, go to its home page
-  i ? i.focus() : a ? (a.focus(), a.navigate(r)) : self.clients.openWindow(r)
-else if (r.click) self.clients.openWindow(r.click)   // the branch we need
-```
-
-Only the service worker's own push path (`Cr`) attaches `data.message`. A notification the
-web-app tab raised has no such payload, so it never reaches the `click` branch — it takes
-the first one and sends you to ntfy's home page.
-
-So both steps matter, and the second is the one everybody forgets:
-
-1. ntfy web app → **Settings** → turn **background notifications on**.
-2. **Close every ntfy tab.** While one is open it delivers the notifications itself, and
-   step 1 alone changes nothing.
-
-**How to tell which path you are on: close every ntfy tab and send a test push.**
-
-- A banner still arrives → web push is working, and the tap will follow the `Click` header.
-- Nothing arrives → background notifications are off. Closing the tab did not enable them;
-  it just removed the only path you had.
-
-Do **not** try to tell them apart by the notification's title. The service worker titles it
-`Ye(message, defaultTitle)` — the topic is only the *fallback*, used when the message has no
-title of its own, and these pushes always set one (the session's repo). Both paths therefore look
-identical on screen.
-
-### ⚠️ macOS shows two identical "Google Chrome" rows, and only one delivers
-
-System Settings → Notifications lists **two entries called "Google Chrome"** — same name, same
-icon, nothing in the UI to tell them apart. They are different bundles:
-
-| Bundle | What it is |
-|---|---|
-| `com.google.Chrome` | Chrome's own UI notifications (downloads, update prompts) |
-| `com.google.Chrome.framework.AlertNotificationService` | the **alerts helper** — what web push from a site actually goes through |
-
-Enable only the first and you get the confusing symptom: the notification arrives, macOS
-records it, and it is never displayed. Enable the alerts helper.
-
-Do **not** try to diagnose this from `com.apple.ncprefs` flags — the values were byte-identical
-before and after the fix that changed the behaviour, so a flags diff proves nothing here. The
-reliable signal is the `presented` column in the Notification Center database
-(`~/Library/Group Containers/group.com.apple.usernoted/db2/db`): a notification that displayed
-has `presented=1`, one that was recorded and swallowed has `presented=0`.
+To ring the desk instead of the phone, see [push-desk-setup.md](push-desk-setup.md); in Docker, pass the variables as [docker.md](docker.md#docker) shows.
 
 ## Alternative: Lookout instead of ntfy.sh
 
@@ -269,7 +147,7 @@ Read the Test push result first; it distinguishes most of these.
 
 - **"no NTFY_TOPIC set in .env — nothing to send to"** — the server never saw step 3.
   Restart it; confirm you edited `.env`, not `.env.example`. In Docker, confirm the
-  passthrough above.
+  [compose passthrough](docker.md#docker).
 - **"couldn't reach `<server>`…"** — DNS, TLS, offline, or a 2s timeout. The dashboard is
   the only thing here that talks to the internet; a proxy or egress rule can block it.
 - **"`<server>` refused it (HTTP …)"** — ntfy rejected the publish; the message carries its
@@ -317,7 +195,7 @@ keeps existing on the ntfy server and anyone holding it keeps being able to publ
 so the only thing that matters is that you stop listening to it.
 
 Pushes carry no transcript content by design — the title is the session's repo and the body a short phrase, plus the session's name when it has one
-(see [what a push contains](../subsystems/push-notify.md#what-a-push-contains)) — but those name your repo and session, and the tap-through link is your
+(see [what a push contains](../subsystems/push-delivery.md#what-a-push-contains)) — but those name your repo and session, and the tap-through link is your
 dashboard's address. Assume a leaked topic reveals both.
 
 <!-- docs-sync:
