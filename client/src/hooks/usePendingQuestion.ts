@@ -21,6 +21,8 @@ export interface PendingQuestionState {
   needsToken: boolean;
   /** Set when the server says this network is read-only: no token can help, so the panel says so instead of prompting. */
   readOnly: boolean;
+  /** The request guard's refusal text from the last send or dismiss (a host not in ALLOWED_HOSTS, a cross-site request); null when none. */
+  refused: string | null;
   submit: (answers: QuestionAnswer[]) => Promise<void>;
   /** Hand the question back to the terminal dialog. */
   dismiss: () => Promise<void>;
@@ -50,6 +52,6 @@ export function usePendingQuestion(id: string): PendingQuestionState {
 
   const dismiss = useCallback(() => drop((q): AnswerRequest => ({ questionId: q.questionId, dismiss: true })), [drop]);
 
-  const { pending, phase, needsToken, readOnly, setToken } = reply;
-  return { pending, phase, sentLabels, needsToken, readOnly, submit, dismiss, setToken };
+  const { pending, phase, needsToken, readOnly, refused, setToken } = reply;
+  return { pending, phase, sentLabels, needsToken, readOnly, refused, submit, dismiss, setToken };
 }

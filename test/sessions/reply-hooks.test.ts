@@ -138,6 +138,31 @@ export async function run(): Promise<number> {
     await r.unmount();
   }));
 
+  tally(await test('usePendingQuestion: a request-guard 403 shows its text, not a token prompt; a token 403 or a success clears it', async () => {
+    const rt = routes(() => ({ id: 's1', pending: question('q1') }));
+    const r = await renderHook((id: string) => usePendingQuestion(id), 's1');
+    const submit = () => act(async () => { await r.result.current.submit([{ index: 0, selected: ['x'] }]); });
+    assert.strictEqual(r.result.current.refused, null);
+
+    rt.answer = () => json({ error: 'host not allowed — add it to ALLOWED_HOSTS (docs/subsystems/remote-access.md)' }, 403);
+    await submit();
+    assert.deepStrictEqual([r.result.current.phase, r.result.current.needsToken, r.result.current.readOnly, r.result.current.refused],
+      ['idle', false, false, 'host not allowed — add it to ALLOWED_HOSTS (docs/subsystems/remote-access.md)']);
+
+    rt.answer = () => json({ error: 'bad token' }, 403);
+    await submit();
+    assert.deepStrictEqual([r.result.current.needsToken, r.result.current.refused], [true, null], 'a gate refusal replaces the guard text');
+
+    rt.answer = () => json({ error: 'cross-site request refused' }, 403);
+    await act(async () => { await r.result.current.dismiss(); });
+    assert.deepStrictEqual([r.result.current.phase, r.result.current.refused], ['idle', 'cross-site request refused'], 'a refused dismiss shows it too');
+
+    rt.answer = () => json({ ok: true });
+    await submit();
+    assert.deepStrictEqual([r.result.current.phase, r.result.current.refused], ['submitted', null], 'a success clears it');
+    await r.unmount();
+  }));
+
   tally(await test('usePendingQuestion: a dismiss posts dismiss and drops the panel; a refused one sets only its own flag; a 409 is gone', async () => {
     const rt = routes(() => ({ id: 's1', pending: question('q1') }));
     const r = await renderHook((id: string) => usePendingQuestion(id), 's1');

@@ -7,7 +7,7 @@
  */
 
 import type { WriteResult } from './postWrite';
-import { refusalFlags } from './writeRefusal';
+import { guardRefusalText, refusalFlags } from './writeRefusal';
 
 export type ReplyOutcome = 'ok' | 'gone' | 'token' | 'read-only' | 'error';
 
@@ -19,6 +19,8 @@ export interface ReplyPatch<S extends string> {
   phase: ReplyPhase<S>;
   needsToken?: boolean;
   readOnly?: boolean;
+  /** The request guard's refusal text to show (a host not in ALLOWED_HOSTS, a cross-site request), or null to clear it. */
+  refused?: string | null;
   /** The reply is over here: drop `pending` without waiting for the next poll. */
   clearPending?: boolean;
 }
@@ -32,28 +34,36 @@ export function replyOutcome(result: WriteResult): ReplyOutcome {
   return 'error';
 }
 
-/** After a send: success clears both flags, and each refusal sets its own flag and clears the other. */
-export function afterSend<S extends string>(outcome: ReplyOutcome, sent: S): ReplyPatch<S> {
+/** The request guard's text when a 403 came from it rather than from the write gate, else null. A guard 403 is an `'error'` outcome with this text. */
+export function replyRefusedText(result: WriteResult): string | null {
+  return result.status === 403 ? guardRefusalText(result.body) : null;
+}
+
+/**
+ * After a send: success clears both flags and the guard text, each refusal sets its own flag and clears the rest, and an error shows `refused` (the
+ * guard's text, null for any other failure) in place of the last one.
+ */
+export function afterSend<S extends string>(outcome: ReplyOutcome, sent: S, refused: string | null = null): ReplyPatch<S> {
   switch (outcome) {
-    case 'ok': return { phase: sent, needsToken: false, readOnly: false };
+    case 'ok': return { phase: sent, needsToken: false, readOnly: false, refused: null };
     case 'token':
-    case 'read-only': return { phase: 'idle', ...refusalFlags(outcome) };
+    case 'read-only': return { phase: 'idle', ...refusalFlags(outcome), refused: null };
     case 'gone': return { phase: 'gone' };
-    default: return { phase: 'idle' };
+    default: return { phase: 'idle', refused };
   }
 }
 
 /**
  * After a dismiss: either way the panel goes away, dismissed here or already over. Unlike `afterSend`, a refusal sets only its own flag and leaves the
- * other as it was, and a success touches neither.
+ * other as it was, and a success touches neither; an error shows `refused` as `afterSend` does.
  */
-export function afterDismiss(outcome: ReplyOutcome): ReplyPatch<never> {
+export function afterDismiss(outcome: ReplyOutcome, refused: string | null = null): ReplyPatch<never> {
   switch (outcome) {
     case 'ok': return { phase: 'idle', clearPending: true };
     case 'token': return { phase: 'idle', needsToken: true };
     case 'read-only': return { phase: 'idle', readOnly: true };
     case 'gone': return { phase: 'gone' };
-    default: return { phase: 'idle' };
+    default: return { phase: 'idle', refused };
   }
 }
 

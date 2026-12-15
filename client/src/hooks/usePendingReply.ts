@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAnswerToken } from './useAnswerToken';
 import { useSettings } from './useSettings';
 import { postWrite } from '../lib/postWrite';
-import { afterDismiss, afterPoll, afterSend, canSend, replyOutcome } from '../lib/pendingReply';
+import { afterDismiss, afterPoll, afterSend, canSend, replyOutcome, replyRefusedText } from '../lib/pendingReply';
 import { createPollSeq, pollFetch } from '../lib/pollSeq';
 import { documentVisibility, startVisiblePoll } from '../lib/visiblePoll';
 import type { ReplyOutcome, ReplyPatch, ReplyPhase } from '../lib/pendingReply';
@@ -41,6 +41,8 @@ export interface PendingReplyControl<P extends PendingPollPath, S extends string
   phase: ReplyPhase<S>;
   needsToken: boolean;
   readOnly: boolean;
+  /** The request guard's refusal text from the last send or dismiss, shown as a note; null when none. */
+  refused: string | null;
   setToken: (t: string) => void;
   /**
    * Post `bodyOf(pending)` as the reply. A no-op unless `canSend(pending, phase, text)`; leave `text` out to skip the blank check. `onOk` runs on success,
@@ -64,6 +66,7 @@ export function usePendingReply<P extends PendingPollPath, S extends string>(
   const [phase, setPhase] = useState<ReplyPhase<S>>('idle');
   const [needsToken, setNeedsToken] = useState(false);
   const [readOnly, setReadOnly] = useState(false);
+  const [refused, setRefused] = useState<string | null>(null);
   // Only used when the write gate wants a token from this browser (a LAN client, a container, tailnet trust off). One token for all three panels.
   const [token, setToken] = useAnswerToken();
   const { settings: { refreshMs } } = useSettings();
@@ -83,6 +86,7 @@ export function usePendingReply<P extends PendingPollPath, S extends string>(
   useEffect(() => {
     setPending(null);
     setPhase('idle');
+    setRefused(null);
     onFreshRef.current?.();
     phaseFor.current = null;
   }, [id]);
@@ -125,30 +129,32 @@ export function usePendingReply<P extends PendingPollPath, S extends string>(
   const apply = useCallback((patch: ReplyPatch<S>) => {
     if (patch.needsToken !== undefined) setNeedsToken(patch.needsToken);
     if (patch.readOnly !== undefined) setReadOnly(patch.readOnly);
+    if (patch.refused !== undefined) setRefused(patch.refused);
     setPhase(patch.phase);
     if (patch.clearPending) setPending(null);
   }, []);
 
-  const post = useCallback(async (body: unknown): Promise<ReplyOutcome> => {
+  const post = useCallback(async (body: unknown): Promise<{ outcome: ReplyOutcome; refused: string | null }> => {
     const result = await postWrite(`/api/sessions/${encodeURIComponent(id)}/${answerPath}`, { token: tokenRef.current, body });
-    return replyOutcome(result);
+    return { outcome: replyOutcome(result), refused: replyRefusedText(result) };
   }, [id, answerPath]);
 
   const send = useCallback(async <B>(bodyOf: (pending: PendingOf<P>) => B, opts: { text?: string; onOk?: () => void } = {}): Promise<void> => {
     const current = pending;
     if (!current || !canSend(current, phase, opts.text)) return;
     setPhase('submitting');
-    const outcome = await post(bodyOf(current));
+    const { outcome, refused: guard } = await post(bodyOf(current));
     if (outcome === 'ok') opts.onOk?.();
-    apply(afterSend(outcome, sentPhase));
+    apply(afterSend(outcome, sentPhase, guard));
   }, [pending, phase, post, apply, sentPhase]);
 
   const dismiss = useCallback(async <B>(bodyOf: (pending: PendingOf<P>) => B): Promise<void> => {
     const current = pending;
     if (!current || !canSend(current, phase)) return;
     setPhase('submitting');
-    apply(afterDismiss(await post(bodyOf(current))));
+    const { outcome, refused: guard } = await post(bodyOf(current));
+    apply(afterDismiss(outcome, guard));
   }, [pending, phase, post, apply]);
 
-  return { pending, phase, needsToken, readOnly, setToken, send, dismiss };
+  return { pending, phase, needsToken, readOnly, refused, setToken, send, dismiss };
 }

@@ -16,7 +16,7 @@ interface Log { rejected: string[]; dismissed: number; tokens: string[] }
 function makeState(over: Partial<PendingPlanState> = {}): { state: PendingPlanState; log: Log } {
   const log: Log = { rejected: [], dismissed: 0, tokens: [] };
   const state: PendingPlanState = {
-    pending: null, phase: 'idle', needsToken: false, readOnly: false,
+    pending: null, phase: 'idle', needsToken: false, readOnly: false, refused: null,
     reject: async t => { log.rejected.push(t); },
     dismiss: async () => { log.dismissed++; },
     setToken: t => { log.tokens.push(t); },
@@ -150,6 +150,14 @@ export async function run(): Promise<number> {
       const send = $<HTMLButtonElement>(m.container, '.qp-send');
       assert.deepStrictEqual([send.disabled, send.textContent], [true, 'sending…']);
       assert.strictEqual($<HTMLButtonElement>(m.container, '.qp-term').disabled, true);
+      await m.unmount();
+    }));
+
+    tally(await test('a request-guard refusal shows the guard text in its own note, with no token prompt', async () => {
+      const { state } = makeState({ pending: plan('p1'), refused: 'cross-site request refused' });
+      const m = await render(h(PlanPanel, { state }));
+      assert.strictEqual($(m.container, '.qp-refused').textContent, 'cross-site request refused');
+      assert.strictEqual(m.container.querySelector('.qp-token input.qp-other'), null);
       await m.unmount();
     }));
 

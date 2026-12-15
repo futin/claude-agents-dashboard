@@ -31,7 +31,7 @@ export default function MessagePanel({ state, suggestion, nextStep = null, onDra
   /** Told whether this panel holds unsent text, and `false` on unmount: ChatDrawer's stray exits stay shut while it does. */
   onDraft?: (held: boolean) => void;
 }) {
-  const { pending, phase, needsToken, readOnly, send, dismiss, setToken } = state;
+  const { pending, phase, needsToken, readOnly, refused, send, dismiss, setToken } = state;
   const [text, setText] = useState('');
   const boxRef = useRef<HTMLTextAreaElement>(null);
   const [left, setLeft] = useState(0);
@@ -108,6 +108,7 @@ export default function MessagePanel({ state, suggestion, nextStep = null, onDra
       />
 
       {readOnly && <div className="qp-token"><span className="qp-note">{READ_ONLY_TEXT}</span></div>}
+      {refused && <div className="qp-token"><span className="qp-note qp-refused">{refused}</span></div>}
       {needsToken && <TokenPrompt onSave={setToken} />}
 
       {nextStep && <NextStepChoices nextStep={nextStep} text={text} disabled={busy} onPick={accept} />}
