@@ -3,6 +3,7 @@ import { formatAgo } from '../../lib/format';
 import { chatTab } from '../../lib/holds';
 import { triageGroups } from '../../lib/triage';
 import { Act, ActLine, Bar, ChatButton, Dot, LaunchPill, Pct, Tags, TaskPill, Tok, launchState } from './atoms';
+import { SpentInline } from './Spent';
 
 /**
  * What needs you, first and large; then what is working; then what is idle.
@@ -65,6 +66,8 @@ function Need({ s, onOpenChat }: { s: Session; onOpenChat: () => void }) {
         <div className="need-meta">
           <span><Tok s={s} /> · <Pct s={s} /></span>
           <span aria-hidden="true">·</span>
+          <SpentInline id={s.id} form="spent" />
+          <span aria-hidden="true">·</span>
           <span>{formatAgo(s.updatedMs)} ago</span>
         </div>
         <div className="q">
@@ -88,6 +91,7 @@ function QRow({ s, onOpenChat }: { s: Session; onOpenChat: () => void }) {
       {/* Kept at every width, unlike the branch and gauge: progress is what a working row is scanned for, and `.nm` ellipsises to make room. */}
       <TaskPill s={s} />
       <ActLine s={s} ago={false} />
+      <SpentInline id={s.id} form="sigma" />
       <span className="ctx"><Bar s={s} /><Pct s={s} /></span>
       <span className="when">{formatAgo(s.updatedMs)} ago</span>
       <ChatButton s={s} onOpenChat={onOpenChat} />

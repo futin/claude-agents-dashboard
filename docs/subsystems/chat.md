@@ -273,6 +273,11 @@ The drawer's second card under Context is the session's running spend (`useSessi
 skips a tick while a request is out and applies only the newest answer, so a late, older answer can never step the figure back. Context falls when a compaction runs;
 this figure does not, because transcripts are append-only, a replayed turn dedupes by `message.id` and the summary record is skipped.
 
+The same figure rides every Sessions view (`components/sessions/Spent.tsx`, one `useSessionSpend` poll per mounted session): a Spent column in List, a
+second metric on a tile, `Σ` beside the context tokens on a Board card and a Triage quiet row (`md` and up), "spent" in a Needs-you card's meta line, and a
+third inspector card in Split carrying the drawer's main/subagents split. The list holds at most `maxSessions` rows, under the caches' 32-session LRU, so a
+steady tick reads only appended bytes per row.
+
 - **Figure:** `billableApprox` (input + output + cache writes; cache reads are out), by the same rules as the session analysis: main like `analyzeSession`,
   subagents once per `message.id`. Tests pin the two equal once every subagent has finished.
 - **The main figure rides the agents cache.** The main transcript is folded once, in the same pass as the drawer's agents list (`readSessionFoldAsync`,
@@ -315,6 +320,7 @@ this figure does not, because transcripts are append-only, a replayed turn dedup
     - server/lib/spend-tally.ts
     - server/lib/jsonl-tail.ts
     - client/src/hooks/useSessionSpend.ts
+    - client/src/components/sessions/Spent.tsx
     - client/src/lib/sessionSpend.ts
     - server/lib/remote-message-prose.ts
     - server/api.ts
