@@ -337,7 +337,7 @@ let generation = 0;
 /** Thrown inside a tick that a {@link resetLedgerRecorder} overtook; caught by the tick, which then writes nothing. */
 class TickSuperseded extends Error {}
 
-/** Test seam, and what a recording toggle does: forget every offset. */
+/** Forget every offset, so the next tick reseeds. What the usage cycle and the sampling timer do while recording is off; also a test seam. */
 export function resetLedgerRecorder(): void {
   generation++;
   cursors = new Map();
@@ -495,7 +495,11 @@ function appendLedgerLine(line: LedgerLine, dir?: string): void {
   }
 }
 
-/** Trim the ledger to its newest half once it passes `maxBytes`. */
+/**
+ * Trim the ledger to its newest half once it passes `maxBytes`, behind one `{"rotated":<ms>}` line: the trimmed file is smaller than
+ * {@link LEDGER_UNROTATED_MAX_BYTES}, so only that mark tells {@link ledgerStartMs} an earlier line is gone. The next rotation trims the old mark away
+ * with the old half, so there is never more than one.
+ */
 export function rotateLedgerIfNeeded(dir?: string, maxBytes: number = MAX_LEDGER_BYTES): void {
   const file = ledgerPath(dir);
   let fd: number | undefined;
@@ -510,7 +514,7 @@ export function rotateLedgerIfNeeded(dir?: string, maxBytes: number = MAX_LEDGER
     fd = undefined; // closed before the rename, so the swap never depends on an open handle to the old file
     const first = buf.indexOf(NEWLINE);
     if (first === -1) return; // one absurd line — leave it alone
-    writeFileAtomic(file, buf.subarray(first + 1));
+    writeFileAtomic(file, Buffer.concat([Buffer.from(JSON.stringify({ rotated: Date.now() }) + '\n'), buf.subarray(first + 1)]));
   } catch {
     /* absent / unreadable / read-only — leave it alone */
   } finally {
@@ -545,6 +549,8 @@ async function tickOnce(opts?: { dir?: string; root?: string; nowMs?: number }):
     if (!getSettings().recordUsageHistory) {
       // Not a pause: the offsets would be stale by an unknown amount when it
       // came back, and one tick of reseeding is cheaper than a wrong interval.
+      // Only a direct caller gets here: while off, production never ticks, and the
+      // usage cycle (`usage.ts`) and the sampling timer (`usage-history.ts`) reset.
       if (prevTickMs !== null || cursors.size > 0) resetLedgerRecorder();
       return;
     }
@@ -645,23 +651,32 @@ export function readLedgerSince(sinceMs: number, dir?: string): LedgerLine[] {
  * At or above this size the ledger may already have been rotated, so its first
  * surviving line is a floor on recording rather than its start.
  *
- * `rotateLedgerIfNeeded` trims to `floor(MAX_LEDGER_BYTES / 2)` and the file
- * then grows back toward the maximum, so a file *under* this size has provably
- * never been trimmed.
+ * The fallback for a ledger rotated before `rotateLedgerIfNeeded` left a mark: such a file was trimmed to just under this size and has grown since.
+ * Being under it proves nothing by itself — a just-rotated file is, too.
  */
 export const LEDGER_UNROTATED_MAX_BYTES = MAX_LEDGER_BYTES / 2;
 
 /** Enough for the first line by orders of magnitude; a line is ~100 bytes. */
 const HEAD_CHUNK_BYTES = 65_536;
 
+/** Whether a ledger line is the mark {@link rotateLedgerIfNeeded} leaves at the head of a trimmed file. */
+function isRotationMark(text: string): boolean {
+  try {
+    return typeof (JSON.parse(text) as { rotated?: unknown } | null)?.rotated === 'number';
+  } catch {
+    return false;
+  }
+}
+
 /**
  * When recording **provably** began, or null when that cannot be proven.
  *
  * The first line covers `(prevT, t]`, so `prevT` is the instant before which
  * nothing was ever recorded — which is only the start of recording if no
- * earlier line was ever trimmed away, hence the
- * {@link LEDGER_UNROTATED_MAX_BYTES} guard. Null when the file is absent,
- * empty, unparseable at the head, or big enough to have rotated: every caller
+ * earlier line was ever trimmed away, hence the rotation mark and, for a ledger
+ * rotated before there was one, the {@link LEDGER_UNROTATED_MAX_BYTES} guard.
+ * Null when the file is absent, empty, unparseable at the head, marked as
+ * rotated, or big enough to have rotated: every caller
  * then reads its unrecorded intervals as plain downtime, which overstates the
  * recorder's holes rather than inventing a start.
  */
@@ -686,6 +701,7 @@ export function ledgerStartMs(dir?: string): number | null {
       const end = nl === -1 ? length : nl;
       const text = buf.subarray(idx, end).toString('utf8').trim();
       if (text !== '') {
+        if (isRotationMark(text)) return null;
         const parsed = parseLedgerLine(text);
         if (parsed) return parsed.prevT;
       }

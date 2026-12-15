@@ -69,17 +69,19 @@ would be the whole bug over again:
   *time* went unrecorded, the points say what it *cost*. Publishing only the
   hours would read as 12.4 h of lost spend.
 
-**The start of recording is the ledger's first line's `prevT`, guarded by file
-size.** The first line covers `(prevT, t]`, so `prevT` is the instant before
+**The start of recording is the ledger's first line's `prevT`, guarded by a
+rotation mark and by file size.** The first line covers `(prevT, t]`, so `prevT` is the instant before
 which nothing was ever recorded — but only if no earlier line was ever trimmed
-away. `rotateLedgerIfNeeded` trims to `floor(MAX_LEDGER_BYTES / 2)` and the file
-then grows back toward the maximum, so a file *under* `LEDGER_UNROTATED_MAX_BYTES`
-(exactly half the maximum, and asserted equal to it) has provably never
-rotated. At or above it `ledgerStartMs` returns `null` and refuses to guess: the
+away. `rotateLedgerIfNeeded` trims to `floor(MAX_LEDGER_BYTES / 2)` and opens the
+trimmed file with a `{"rotated": <ms>}` line. A ledger rotated before that mark
+existed (#808) carries none, so size is the fallback: at or above
+`LEDGER_UNROTATED_MAX_BYTES` (exactly half the maximum, and asserted equal to it)
+it may have been trimmed and grown back. Under either sign `ledgerStartMs` returns
+`null` and refuses to guess: the
 `pre-ledger` kind then collapses into `gap`, the payload says
 `startProvable: false`, and the card states outright that the start is unknown
-rather than reporting downtime that never happened. An explicit start *marker*
-line was rejected — it would be unparseable to every existing reader and would
+rather than reporting downtime that never happened. An explicit *start* marker
+line, as opposed to the rotation mark, was rejected — it would be unparseable to every existing reader and would
 say nothing about the data already on disk, which is the data that raised the
 question. At the current ~85 bytes a line that is ~287 days of continuous
 recording away, but the guard is not decoration: a heavy multi-model line is

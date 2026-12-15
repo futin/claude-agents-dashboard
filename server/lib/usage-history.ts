@@ -54,6 +54,7 @@ import { dashboardStateDir } from './paths.js';
 import { getSettings } from './settings.js';
 import { HOURS_PER_WEEK, hourOfWeek, localOffsetMinutes } from './usage-forecast.js';
 import type { DutyProfile } from './usage-forecast.js';
+import { resetLedgerRecorder } from './usage-ledger.js';
 import { seedSamples, setActiveTimeSource, setForecastProfile } from './usage-pace.js';
 
 const HOUR_MS = 3_600_000;
@@ -867,7 +868,11 @@ export function startUsageRecording(refresh: () => void, dir?: string): void {
     timer = setInterval(() => {
       // Re-read on every tick: flipping the toggle in Settings takes effect
       // immediately, and while off this costs nothing and touches no network.
-      if (!getSettings().recordUsageHistory) return;
+      if (!getSettings().recordUsageHistory) {
+        // Here as well as in the usage cycle, which runs while off only if a browser polls and the token still reads.
+        resetLedgerRecorder();
+        return;
+      }
       try { refresh(); } catch { /* the refresh path fails open on its own */ }
     }, SAMPLE_INTERVAL_MS);
     // Never hold the process open for a sample.
