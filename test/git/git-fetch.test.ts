@@ -51,6 +51,17 @@ interface Spy {
 const isFetch = (c: Call): boolean => c.args.includes('fetch');
 const answer = (code: number, stderr = '', stdout = ''): Promise<Answer> => Promise.resolve({ code, stdout, stderr, timedOut: false });
 
+const sleep = (ms: number): Promise<void> => new Promise(res => setTimeout(res, ms));
+const pidGone = (pid: number): boolean => { try { process.kill(pid, 0); return false; } catch (e) { return (e as NodeJS.ErrnoException).code === 'ESRCH'; } };
+
+/** Records every signal sent to a process group (a negative pid) while `fn` runs; each one is still delivered. */
+async function withGroupSignals(fn: (sent: Array<[number, string | number | undefined]>) => Promise<void>): Promise<void> {
+  const real = process.kill;
+  const sent: Array<[number, string | number | undefined]> = [];
+  process.kill = (pid, signal) => { if (pid < 0) sent.push([pid, signal]); return real.call(process, pid, signal); };
+  try { await fn(sent); } finally { process.kill = real; }
+}
+
 /** Wraps the real runner and records every call. `canned` may answer a call itself; returning `undefined` delegates to git. */
 function spy(canned?: (c: Call) => Promise<Answer> | undefined): Spy {
   const inner = makeFetchRunner();
@@ -652,7 +663,7 @@ export async function run(): Promise<number> {
     });
   }));
 
-  check(await test('12. a timeout kills the whole process group, the grandchild included', async () => {
+  check(await test('12. a timeout stops the whole process group, the grandchild included', async () => {
     if (process.platform === 'win32') { console.log('    skipped: detached process groups are POSIX'); return; }
     await withGitFixture(async fx => {
       const dir = fx.plain('kill');
@@ -672,9 +683,8 @@ export async function run(): Promise<number> {
 
       const pids = [selfPid, childPid].map(f => Number(fs.readFileSync(f, 'utf8').trim()));
       assert.ok(pids.every(p => p > 0), `bad pids ${pids}`);
-      const gone = (pid: number): boolean => { try { process.kill(pid, 0); return false; } catch (e) { return (e as NodeJS.ErrnoException).code === 'ESRCH'; } };
-      for (let i = 0; i < 20 && !pids.every(gone); i++) await new Promise(res => setTimeout(res, 50));
-      assert.deepStrictEqual(pids.map(gone), [true, true]);
+      for (let i = 0; i < 20 && !pids.every(pidGone); i++) await sleep(50);
+      assert.deepStrictEqual(pids.map(pidGone), [true, true]);
     });
   }));
 
@@ -702,6 +712,74 @@ export async function run(): Promise<number> {
         const noPath = await makeFetchRunner()(fx.root, ['--version'], { PATH: fx.p('no-such-dir') });
         assert.match(noPath.stdout, /^git version/);
       }
+    });
+  }));
+
+  check(await test('12d. #824: a timeout SIGTERMs the group first; a child that outlives the grace is SIGKILLed, and the timeout does not wait for it', async () => {
+    if (process.platform === 'win32') { console.log('    skipped: detached process groups are POSIX'); return; }
+    await withGitFixture(async fx => {
+      const dir = fx.plain('stubborn');
+      const pidFile = path.join(dir, 'self.pid');
+      const script = path.join(dir, 'stubborn.sh');
+      fs.writeFileSync(script, `#!/bin/sh\ntrap '' TERM\necho $$ > '${pidFile}'\ni=0\nwhile [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done\n`);
+      fs.chmodSync(script, 0o755);
+      const graceMs = 1500;
+      await withGroupSignals(async sent => {
+        const r = await makeFetchRunner({ timeoutMs: 600, graceMs, bin: script })(dir, [], {});
+        assert.strictEqual(r.timedOut, true);
+        const pid = Number(fs.readFileSync(pidFile, 'utf8').trim());
+        assert.ok(pid > 1, `bad pid ${pid}`);
+        assert.deepStrictEqual(sent, [[-pid, 'SIGTERM']], 'only SIGTERM by the time the timeout answers');
+        assert.strictEqual(pidGone(pid), false, 'the child ignores SIGTERM and is still alive when the timeout answers');
+        for (let i = 0; i < 100 && !pidGone(pid); i++) await sleep(50);
+        assert.strictEqual(pidGone(pid), true, 'SIGKILL ended it after the grace');
+        assert.deepStrictEqual(sent, [[-pid, 'SIGTERM'], [-pid, 'SIGKILL']]);
+      });
+    });
+  }));
+
+  check(await test('12e. #824: a child that exits on SIGTERM never gets SIGKILL', async () => {
+    if (process.platform === 'win32') { console.log('    skipped: detached process groups are POSIX'); return; }
+    await withGitFixture(async fx => {
+      const dir = fx.plain('polite');
+      const pidFile = path.join(dir, 'self.pid');
+      const script = path.join(dir, 'polite.sh');
+      fs.writeFileSync(script, `#!/bin/sh\necho $$ > '${pidFile}'\nexec sleep 30\n`);
+      fs.chmodSync(script, 0o755);
+      const graceMs = 300;
+      await withGroupSignals(async sent => {
+        const r = await makeFetchRunner({ timeoutMs: 600, graceMs, bin: script })(dir, [], {});
+        assert.strictEqual(r.timedOut, true);
+        const pid = Number(fs.readFileSync(pidFile, 'utf8').trim());
+        await sleep(graceMs * 3);
+        assert.strictEqual(pidGone(pid), true);
+        assert.deepStrictEqual(sent, [[-pid, 'SIGTERM']]);
+      });
+    });
+  }));
+
+  check(await test('12f. #824: a real fetch timed out while it holds a ref lock leaves no .lock behind, and the next fetch works', async () => {
+    if (process.platform === 'win32') { console.log('    skipped: detached process groups are POSIX'); return; }
+    await withGitFixture(async fx => {
+      const bare = fx.bare('up.git');
+      const clone = fx.clone(bare, 'clone');
+      fx.git(bare, ['tag', '-a', 'v1', '-m', 'v1', 'main']);
+      // git runs this hook as `prepared` with every ref lock of the transaction held, so the hook's sleep is a fetch stopped mid-write.
+      const hooks = fx.plain('hooks');
+      const held = path.join(hooks, 'held');
+      const hook = path.join(hooks, 'reference-transaction');
+      fs.writeFileSync(hook, `#!/bin/sh\n[ "$1" = prepared ] || exit 0\nls '${clone}/.git/refs/tags' > '${held}'\nexec sleep 30\n`);
+      fs.chmodSync(hook, 0o755);
+      const tags = (): string[] => fs.readdirSync(path.join(clone, '.git', 'refs', 'tags'));
+
+      const r = await makeFetchRunner({ timeoutMs: 2000 })(clone, ['-c', `core.hooksPath=${hooks}`, 'fetch', 'origin', '--quiet'], {});
+      assert.strictEqual(r.timedOut, true);
+      assert.strictEqual(fs.readFileSync(held, 'utf8').trim(), 'v1.lock', 'the fetch held the tag lock when it was stopped');
+      for (let i = 0; i < 40 && tags().length > 0; i++) await sleep(50);
+      assert.deepStrictEqual(tags(), []);
+      const next = await makeFetchRunner()(clone, [...FETCH_ARGS], {});
+      assert.strictEqual(next.code, 0, next.stderr);
+      assert.deepStrictEqual(tags(), ['v1']);
     });
   }));
 
