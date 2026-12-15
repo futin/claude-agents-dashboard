@@ -66,7 +66,7 @@ import { resumeTarget } from './lib/resume-target.js';
 import { ANY_PR_RE, readSessionPrAsync } from './lib/pr-detect.js';
 import { readPrStatus } from './lib/pr-status.js';
 import { invalidateGitStatsWindow, readGitStats, readGitStatsOrLast } from './lib/git-stats.js';
-import { classifyOrigin, resolvePeer } from './lib/origin.js';
+import { classifyOrigin, resolvePeer, type PeerOptions } from './lib/origin.js';
 import { releasesPayload } from './lib/releases.js';
 import { extForMime, isTranscribing, probeTranscribe, transcribe } from './lib/transcribe.js';
 import {
@@ -524,9 +524,14 @@ export function writeAccessFor(peer: ConnectionOrigin, trustTailnet: boolean, to
   return tokenSet ? 'token' : 'none';
 }
 
+/** What `resolvePeer` needs beyond the headers. Shared by the gate and the badge, so the two cannot be given different inputs. */
+function peerOptions(config: Config, req: IncomingMessage): PeerOptions {
+  return { allowedHosts: config.allowedHosts, localAddress: req.socket?.localAddress };
+}
+
 /** `writeAccessFor` for this request. Reads the switch per call, which is what makes it live without a restart. */
 function requestWriteAccess(config: Config, req: IncomingMessage): { peer: ConnectionOrigin; access: WriteAccess } {
-  const peer = resolvePeer(req.socket?.remoteAddress, req.headers, undefined, config.allowedHosts);
+  const peer = resolvePeer(req.socket?.remoteAddress, req.headers, peerOptions(config, req));
   return { peer, access: writeAccessFor(peer, getSettings().trustTailnet, config.answerToken !== '') };
 }
 
@@ -578,7 +583,7 @@ export async function serveHealth(config: Config, res: ServerResponse, req: Inco
     answerSecs: settings.answerSecs,
     launchSurfaceDefault: settings.launchSurfaceDefault,
     suggestionSource: settings.suggestionSource,
-    origin: classifyOrigin(req.socket?.remoteAddress, req.headers, config.allowedHosts),
+    origin: classifyOrigin(req.socket?.remoteAddress, req.headers, peerOptions(config, req)),
     writeAccess: access,
     tokenRequired: access === 'token',
     transcribe,

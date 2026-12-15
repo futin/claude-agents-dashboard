@@ -91,7 +91,19 @@ export default defineConfig({
       // xfwd adds X-Forwarded-For. The dev proxy reaches the API over loopback,
       // so without it every dev client — including a phone on the LAN — would
       // be classified `local` by server/lib/origin.ts.
-      '/api': { target: `http://localhost:${port}`, xfwd: true }
+      // The stamp says which of this machine's addresses the client reached Vite on, so
+      // origin.ts can tell a tailnet peer from a stranger on another 100.64/10 network.
+      // It replaces any value the client sent. Set on `start`, before the headers are
+      // copied: http-proxy skips `proxyReq` for a request with an `Expect` header.
+      '/api': {
+        target: `http://localhost:${port}`,
+        xfwd: true,
+        configure: proxy => {
+          proxy.on('start', req => {
+            req.headers['x-dashboard-local-address'] = req.socket.localAddress ?? '';
+          });
+        }
+      }
     }
   },
   build: {
