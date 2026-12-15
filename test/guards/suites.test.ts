@@ -89,6 +89,29 @@ export async function run(): Promise<number> {
     assert.match(got.out, /✗ test\/s1\.test\.ts exports no run\(\)/);
   }));
 
+  r(await test('a run() that throws synchronously fails once, by name, and the next suite still runs', async () => {
+    let ran = false;
+    const got = await runQuiet([{ run: () => { throw new Error('boom'); } }, { run: () => { ran = true; return 2; } }]);
+    assert.strictEqual(got.failed, 3);
+    assert.match(got.out, /✗ test\/s0\.test\.ts run\(\) threw: /);
+    assert.match(got.out, /boom/);
+    assert.ok(ran, 'the second suite ran');
+  }));
+
+  r(await test('a run() that rejects, or throws a non-Error, fails once the same way', async () => {
+    for (const [label, run, word] of [
+      ['rejects', async () => { throw new Error('boom'); }, 'boom'],
+      ['throws a string', () => { throw 'plain'; }, 'plain']
+    ] as const) {
+      let ran = false;
+      const got = await runQuiet([{ run }, { run: () => { ran = true; return 2; } }]);
+      assert.strictEqual(got.failed, 3, label);
+      assert.match(got.out, /✗ test\/s0\.test\.ts run\(\) threw: /, label);
+      assert.ok(got.out.includes(word), `${label}: ${got.out}`);
+      assert.ok(ran, `${label}: the second suite ran`);
+    }
+  }));
+
   r(await test('run-some.ts: a suite whose run() returns no count fails the run, and a clean suite passes it', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-run-some-'));
     try {
@@ -105,6 +128,23 @@ export async function run(): Promise<number> {
       const passing = runSome(good);
       assert.strictEqual(passing.status, 0, passing.stdout + passing.stderr);
       assert.match(passing.stdout, /ALL PASS/);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }));
+
+  r(await test('run-some.ts: a suite whose run() throws fails the run, and the suite after it still runs', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-run-some-'));
+    try {
+      const bad = path.join(dir, 'throws.test.ts');
+      const good = path.join(dir, 'good.test.ts');
+      fs.writeFileSync(bad, "export function run() { throw new Error('kaput'); }\n");
+      fs.writeFileSync(good, "export function run() { console.log('GOOD-SUITE-RAN'); return 0; }\n");
+      const got = spawnSync(process.execPath, ['--import', 'tsx', 'test/run-some.ts', bad, good], { cwd: ROOT, encoding: 'utf8' });
+      assert.strictEqual(got.status, 1, got.stdout + got.stderr);
+      assert.match(got.stdout, /throws\.test\.ts run\(\) threw: /);
+      assert.match(got.stdout, /GOOD-SUITE-RAN/);
+      assert.match(got.stdout, /FAILED \(1\)/);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
