@@ -116,7 +116,10 @@ export function usePendingReply<P extends PendingPollPath, S extends string>(
       const step = afterPoll(before, nextId, 'idle', sentPhase);
       phaseFor.current = step.phaseFor;
       setPhase(cur => afterPoll(before, nextId, cur, sentPhase).phase);
-      if (step.fresh) onFreshRef.current?.();
+      if (step.fresh) {
+        setRefused(null); // a guard note belongs to the reply it was refused on, not the next one
+        onFreshRef.current?.();
+      }
     }
 
     const stop = startVisiblePoll({ ...documentVisibility(), poll: () => void poll(), intervalMs: refreshMs });

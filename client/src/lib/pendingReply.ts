@@ -40,29 +40,29 @@ export function replyRefusedText(result: WriteResult): string | null {
 }
 
 /**
- * After a send: success clears both flags and the guard text, each refusal sets its own flag and clears the rest, and an error shows `refused` (the
- * guard's text, null for any other failure) in place of the last one.
+ * After a send: success clears both flags, and each refusal sets its own flag and clears the other. Only an error shows `refused` (the guard's text,
+ * null for any other failure); every other outcome clears it, so a guard note never outlives the request that earned it.
  */
 export function afterSend<S extends string>(outcome: ReplyOutcome, sent: S, refused: string | null = null): ReplyPatch<S> {
   switch (outcome) {
     case 'ok': return { phase: sent, needsToken: false, readOnly: false, refused: null };
     case 'token':
     case 'read-only': return { phase: 'idle', ...refusalFlags(outcome), refused: null };
-    case 'gone': return { phase: 'gone' };
+    case 'gone': return { phase: 'gone', refused: null };
     default: return { phase: 'idle', refused };
   }
 }
 
 /**
  * After a dismiss: either way the panel goes away, dismissed here or already over. Unlike `afterSend`, a refusal sets only its own flag and leaves the
- * other as it was, and a success touches neither; an error shows `refused` as `afterSend` does.
+ * other as it was, and a success touches neither. The guard text follows `afterSend`'s rule: an error shows `refused`, every other outcome clears it.
  */
 export function afterDismiss(outcome: ReplyOutcome, refused: string | null = null): ReplyPatch<never> {
   switch (outcome) {
-    case 'ok': return { phase: 'idle', clearPending: true };
-    case 'token': return { phase: 'idle', needsToken: true };
-    case 'read-only': return { phase: 'idle', readOnly: true };
-    case 'gone': return { phase: 'gone' };
+    case 'ok': return { phase: 'idle', clearPending: true, refused: null };
+    case 'token': return { phase: 'idle', needsToken: true, refused: null };
+    case 'read-only': return { phase: 'idle', readOnly: true, refused: null };
+    case 'gone': return { phase: 'gone', refused: null };
     default: return { phase: 'idle', refused };
   }
 }

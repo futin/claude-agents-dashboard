@@ -163,6 +163,41 @@ export async function run(): Promise<number> {
     await r.unmount();
   }));
 
+  tally(await test('usePendingQuestion: a guard note never outlives its request: a dismiss success, a dismiss refusal, a 409 and a new reply id each clear it', async () => {
+    const rt = routes(() => ({ id: 's1', pending: question('q1') }));
+    const r = await renderHook((id: string) => usePendingQuestion(id), 's1');
+    const guard = async () => {
+      rt.answer = () => json({ error: 'host not allowed — add it to ALLOWED_HOSTS (docs/subsystems/remote-access.md)' }, 403);
+      await act(async () => { await r.result.current.submit([{ index: 0, selected: ['x'] }]); });
+      assert.strictEqual(r.result.current.refused, 'host not allowed — add it to ALLOWED_HOSTS (docs/subsystems/remote-access.md)');
+    };
+
+    await guard();
+    rt.answer = () => json({ ok: true });
+    await act(async () => { await r.result.current.dismiss(); });
+    assert.strictEqual(r.result.current.refused, null, 'a successful dismiss clears it');
+
+    rt.poll = () => ({ id: 's1', pending: question('q2') });
+    await dom.tick();
+    await guard();
+    rt.answer = () => json({ error: 'bad token' }, 403);
+    await act(async () => { await r.result.current.dismiss(); });
+    assert.deepStrictEqual([r.result.current.needsToken, r.result.current.refused], [true, null], 'a dismiss refusal replaces it');
+
+    await guard();
+    rt.answer = () => json({}, 409);
+    await act(async () => { await r.result.current.dismiss(); });
+    assert.deepStrictEqual([r.result.current.phase, r.result.current.refused], ['gone', null], 'a gone reply clears it');
+
+    rt.poll = () => ({ id: 's1', pending: question('q3') });
+    await dom.tick();
+    await guard();
+    rt.poll = () => ({ id: 's1', pending: question('q4') });
+    await dom.tick();
+    assert.deepStrictEqual([r.result.current.pending?.questionId, r.result.current.refused], ['q4', null], 'a new reply id clears it');
+    await r.unmount();
+  }));
+
   tally(await test('usePendingQuestion: a dismiss posts dismiss and drops the panel; a refused one sets only its own flag; a 409 is gone', async () => {
     const rt = routes(() => ({ id: 's1', pending: question('q1') }));
     const r = await renderHook((id: string) => usePendingQuestion(id), 's1');

@@ -38,23 +38,23 @@ export function run(): number {
     assert.strictEqual(replyRefusedText(result(0)), null);
   }));
 
-  tally(test('afterSend: success clears both flags and the guard text; a refusal sets its flag and clears the rest; error shows the guard text or clears it', () => {
+  tally(test('afterSend: success clears both flags; a refusal sets its flag and clears the other; only error shows the guard text, every outcome else clears it', () => {
     assert.deepStrictEqual(afterSend('ok', 'sent'), { phase: 'sent', needsToken: false, readOnly: false, refused: null });
     assert.deepStrictEqual(afterSend('ok', 'submitted'), { phase: 'submitted', needsToken: false, readOnly: false, refused: null });
     assert.deepStrictEqual(afterSend('token', 'sent'), { phase: 'idle', needsToken: true, readOnly: false, refused: null });
     assert.deepStrictEqual(afterSend('read-only', 'sent'), { phase: 'idle', readOnly: true, needsToken: false, refused: null });
-    assert.deepStrictEqual(afterSend('gone', 'sent'), { phase: 'gone' });
+    assert.deepStrictEqual(afterSend('gone', 'sent'), { phase: 'gone', refused: null });
     assert.deepStrictEqual(afterSend('error', 'sent'), { phase: 'idle', refused: null });
     assert.deepStrictEqual(afterSend('error', 'sent', 'cross-site request refused'), { phase: 'idle', refused: 'cross-site request refused' });
   }));
 
   tally(test('afterDismiss: a refusal sets only its own flag — the other flag key is absent', () => {
-    assert.deepStrictEqual(afterDismiss('ok'), { phase: 'idle', clearPending: true });
-    assert.deepStrictEqual(afterDismiss('token'), { phase: 'idle', needsToken: true });
+    assert.deepStrictEqual(afterDismiss('ok'), { phase: 'idle', clearPending: true, refused: null });
+    assert.deepStrictEqual(afterDismiss('token'), { phase: 'idle', needsToken: true, refused: null });
     assert.ok(!('readOnly' in afterDismiss('token')), 'token dismiss leaves readOnly alone');
-    assert.deepStrictEqual(afterDismiss('read-only'), { phase: 'idle', readOnly: true });
+    assert.deepStrictEqual(afterDismiss('read-only'), { phase: 'idle', readOnly: true, refused: null });
     assert.ok(!('needsToken' in afterDismiss('read-only')), 'read-only dismiss leaves needsToken alone');
-    assert.deepStrictEqual(afterDismiss('gone'), { phase: 'gone' });
+    assert.deepStrictEqual(afterDismiss('gone'), { phase: 'gone', refused: null });
     assert.deepStrictEqual(afterDismiss('error'), { phase: 'idle', refused: null });
     assert.deepStrictEqual(afterDismiss('error', 'cross-site request refused'), { phase: 'idle', refused: 'cross-site request refused' });
   }));
