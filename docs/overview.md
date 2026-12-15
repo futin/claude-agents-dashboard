@@ -92,7 +92,7 @@ remote-answer switch on, a **gate-only write** needs the gate alone ([who may wr
 | `POST /api/plans/wait` | the plan hook's held-open wait (session write path — plan) |
 | `GET /api/sessions/:id/message` | pending reply window, if any |
 | `POST /api/sessions/:id/message-answer` | send free text into a finished turn, or let it stop (session write path — message) |
-| `POST /api/messages/wait` | the Stop hook's held-open wait, away only — except headless sessions, which hold at the desk too (session write path — message) |
+| `POST /api/messages/wait` | the Stop hook's held-open wait, away only — except a headless session this server spawned, which holds at the desk too; any other headless session is answered `dismissed` at once and gets the plain "finished" push (`ownsLiveChild`, #781) (session write path — message) |
 | `POST /api/transcribe` | a recorded clip in, transcribed text out — feeds the reply composer's mic (session write path — dictation, rides the switch, not counted) |
 | `POST /api/spawn` | start a new headless `claude -p` session in a recent or pinned project, or `resume` an ended `dashboard` one by id; with `surface: 'desktop'` open the new session, or the hand-over of that one, in the Claude desktop app instead (session write path — spawn, the one the dashboard initiates rather than answers) |
 | `POST /api/spawn/:id/stop` | SIGTERM a still-launching session's child (session write path — spawn) |
@@ -202,9 +202,11 @@ server/
   lib/record-cache.ts  the shared tail-then-hunt search + remembered byte range both use
   lib/scan.ts     enumerates + ranks sessions; status machine; liveness gates (cwd, session id);
                   `listUsageTranscripts` is the second enumeration — top-level files plus
-                  `<sessionId>/subagents/*.jsonl` — read by the usage ledger only, since a
+                  `<sessionId>/subagents/*.jsonl` — for the usage ledger only, since a
                   subagent file must never become a session row (`analyze.ts` reads one
-                  session's subagent files directly, through `session-spend.ts`'s `readSubagentUsage(Async)`)
+                  session's subagent files directly, through `session-spend.ts`'s `readSubagentUsage(Async)`);
+                  the ledger's tick reads its yielding form, `listUsageTranscriptsInSlices`, and the sync one is
+                  left to the scripts
   lib/archived.ts reads the desktop app's own session records (macOS Application
                   Support) for the `isArchived` flag, joined to transcripts by
                   `cliSessionId` — the only place that touches that store; the id
@@ -369,7 +371,7 @@ client/src/
                   ChatDrawer, TasksCard (the sidecar's checklist card and its phone fold), PrCard (the sidecar's pull-request card),
                   QuestionPanel, PlanPanel,
                   MessagePanel, PanelChrome (the head/stub the three panels share), TokenPrompt (the answer-token prompt all five write panels show),
-                  ComposerSuggestion (`composerKeyDown`, the Enter-sends / Tab-takes-the-suggestion keydown MessagePanel and ResumePanel share — event plumbing over composer's `composerKey`, `imeComposing` and `composerKeyAction`),
+                  ComposerSuggestion (`composerKeyDown`, the Enter-sends / Tab-takes-the-suggestion keydown MessagePanel and ResumePanel share — event plumbing over composer's `composerKey`, `imeComposing` and `composerKeyAction` — and `NextStepChoices`, the waiting `wrap_up`'s choice list both draw),
                   MicButton, SpawnPanel, PinPicker (the launch sheet's older projects to
                   pin), ResumePanel, PermissionBanner,
                   RemoteAnswerToggle, OriginBadge, Markdown, configs/, management/ (ManagementView —
@@ -413,12 +415,12 @@ client/src/
                   visiblePoll (`startVisiblePoll`, the Sessions-side poll schedule useSessions, useSessionChat, useSessionDetail, useSessionSpend, usePendingReply,
                   usePullRequest and useLiveSessionRow share; `test/guards/poll-hooks.test.ts` derives the set of polls held to it: the timer runs only while the tab is visible, going visible polls at once; `whileHidden` keeps the plain interval),
                   heldBody (which timeline body a pinned panel folds), markdown, configsEntries,
-                  format, settings, persistedReset (Settings › Reset's reach into mounted usePersistedState holders), persistedValue (usePersistedState's storage half: parse, write, follow other tabs),
+                  format, settings, answerWindow (when the Settings answer window outgrows the installed hook timeout), persistedReset (Settings › Reset's reach into mounted usePersistedState holders), persistedValue (usePersistedState's storage half: parse, write, follow other tabs),
                   sections, deepLink, dictation, openFolder (the Open folder key's status → note), spawnOptions, textCaps (the composers' length caps and the chat drawer's truncation caps behind Settings' Chat messages hint, each the server's; pinned by `test/guards/client-server-caps.test.ts`), settingsBounds (Settings › Shared's number-field bounds, the server's, pinned by the same guard), spawnResponse (`parseSpawnResponse`, the `POST /api/spawn` 200 body → its `SpawnResponse` branch; `spawnOutcome`, what `useSpawn` applies for a result), launchSurface (which launch surfaces the form offers, its initial pick, and the desktop copy), pins, resume, pace, usageProfile,
                   usageRatesFormat, usageHistory (the History tab's step path, ticks and figures), panelCollapse, surface, walkChart (the headroom
                   chart's geometry), walkRows (the same walk as day rows, and its Note column), holds, hideOnScroll (useHideOnScroll's step and inset rules),
                   usageGauge (the account chip's bars, gauge levels and signed-out copy), contextWarn (the one 70% context threshold),
-                  composer (that keyboard's pure rules — `composerKey`, `imeComposing` for Safari's keyCode-229 IME keydown, `composerKeyAction` for what a classified key does — and `latestSuggestion`, the waiting turn's suggestion: `wrap_up` first, else the `suggestionSource` text source), chatScroll (the transcript's scroll anchoring: `atTail` with its 40px `FOLLOW_SLACK`, `scrollAnchor` — a filter change jumps to the tail, a prepended page keeps the reader's place, a reader at the tail stays there — and `followsAfterScroll`, which turns following off only when the reader moved the position, never when the box shrank under them), modelLabel (`claude-opus-5-5` → `Opus 5.5`),
+                  composer (that keyboard's pure rules — `composerKey`, `imeComposing` for Safari's keyCode-229 IME keydown, `composerKeyAction` for what a classified key does — and `latestSuggestion`, the waiting turn's suggestion: `wrap_up` first, else the `suggestionSource` text source — and `latestNextStep`, that turn's whole `wrap_up` next-step box), chatScroll (the transcript's scroll anchoring: `atTail` with its 40px `FOLLOW_SLACK`, `scrollAnchor` — a filter change jumps to the tail, a prepended page keeps the reader's place, a reader at the tail stays there — and `followsAfterScroll`, which turns following off only when the reader moved the position, never when the box shrank under them), modelLabel (`claude-opus-5-5` → `Opus 5.5`),
                   notifyRows (Settings' push-event rows), pushTest (the line Settings' test push leaves, from its `postWrite` result), writeRefusal (a 403's token vs read-only-network kind — the pinned-project 403 is neither — the flags each kind sets, and the one token sentence: `needsTokenText` and `TOKEN_SETTING`, which `test/guards/client-copies.test.ts` keeps the only copy), postWrite (every client write that carries the Answer token, JSON or raw body, and its one read of the reply, and `NETWORK_TEXT`, the one network-failure text pins, spawn and stop show), revealPane (the narrow-window pick reveal: scrolls a stacked detail pane into view on `useNarrow`'s tier), pinWrite (what a pin write's reply means to `usePins`),
                   pendingReply (the reply panels' phase machine, and `replyDraftHeld`, when MessagePanel's or PlanPanel's text holds the drawer open), writeStatus (Settings › Local ›
                   Connection's write-access line), serverSettingsSave (what a `POST /api/settings` leaves on the Settings page: the failure line, the 403 flags, the echoed settings and which keys
@@ -467,8 +469,9 @@ scripts/          install-hooks.sh (`pnpm hooks:install`), ask-remote-hook.sh,
                   plan-remote-hook.sh, permission-notify-hook.sh,
                   remote-decision-hook.sh, stop-notify-hook.sh, stop-failure-hook.sh
                   (StopFailure → the "Turn failed" push; all six source
-                  hook-common.sh beside their real path: DASH, TOKEN_FILE, dash_curl,
-                  autopilot_running; never linked itself),
+                  hook-common.sh beside their real path: DASH, CLAUDE_DIR, TOKEN_FILE, dash_curl,
+                  autopilot_running and the at-desk gate — hook_idle_secs, hook_answer_secs,
+                  at_desk; never linked itself),
                   kill-guard-hook.sh (refuses broad pkill/killall/pgrep-fed kill — see
                   workflows/hooks-setup.md), host-credentials.sh,
                   lan-ip.sh, env-value.ts (the one .env reader the installer and
@@ -578,6 +581,7 @@ that area:
     - client/src/
     - vite.config.ts
     - package.json
+    - scripts/hook-common.sh
   kind: overview
-  verified: e003ef84946e1e1c3e7332db5db094b7a05b4b12
+  verified: 3b95f4277dd6662b83468f953517b96f9e78802a
 -->

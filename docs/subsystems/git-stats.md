@@ -399,5 +399,5 @@ in flight, and only the clicked one reads "Starting…". The runs key is not a s
     - client/src/hooks/useOpenFolder.ts
     - server/lib/open-folder.ts
   kind: subsystem
-  verified: e003ef84946e1e1c3e7332db5db094b7a05b4b12
+  verified: 3b95f4277dd6662b83468f953517b96f9e78802a
 -->

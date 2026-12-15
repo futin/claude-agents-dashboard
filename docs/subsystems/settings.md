@@ -412,6 +412,9 @@ a value the rows never reflect.
     - client/src/lib/projectsView.ts
     - server/lib/settings.ts
     - client/index.html
+    - client/src/lib/answerWindow.ts
+    - scripts/hook-common.sh
+    - scripts/stop-notify-hook.sh
   kind: subsystem
-  verified: e003ef84946e1e1c3e7332db5db094b7a05b4b12
+  verified: 3b95f4277dd6662b83468f953517b96f9e78802a
 -->

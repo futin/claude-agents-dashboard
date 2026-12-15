@@ -558,9 +558,9 @@ the held listing (`sharedListing`, each ref it uses stat-ed again; a kaizen entr
 behind the transcript and chat panels through `resolveTranscript` (a panel already open would 404 for no gain).
 `usage-ledger.ts` is unfiltered for the same kind of reason — token history is not rewritten
 by a delete — but it no longer calls `listTranscripts` at all: it reads `scan.ts`
-`listUsageTranscripts`, the top-level files *plus* each session's
+`listUsageTranscriptsInSlices` (the yielding form; the sync `listUsageTranscripts` is left to scripts), the top-level files *plus* each session's
 `<sessionId>/subagents/*.jsonl`, which is where subagent spend now lives (see
-[usage limits](usage-limits.md)). That enumeration wraps this one and takes no
+[usage limits](usage-limits.md)). That enumeration walks the tree itself and takes no
 `archivedIds` either.
 
 **Candidate pool vs. row cap:** both filters can only be decided *after* parsing, so
@@ -586,7 +586,7 @@ collapses the candidates to one ref per id (newest file wins) **before** the sli
 one session spends two pool slots on itself and is pushed as two `Session`s with the same id,
 each parsed from a different half, so it can read `working` and `idle` at once. `listTranscripts`
 stays the raw per-file enumeration — `analytics.ts` needs every half, and so does the usage
-ledger, which gets them through the `listUsageTranscripts` wrapper — and
+ledger, which gets them through `listUsageTranscriptsInSlices` — and
 `findTranscript` is the same reduction for the single-id lookups that resolve an id to a file to
 read — a plain `find` would serve the abandoned half to the detail or [chat](chat.md) panel.
 It walks the directory names and stats only the matches, because an id lookup needs no other file's mtime.
@@ -628,7 +628,8 @@ default `LISTING_MAX_AGE_MS` (3 s, the default poll interval). Its readers: the 
 `git-stats.ts`, `git-fetch.ts` and `routine-store.ts` build their `listPinRows` options through it too — one option set, Claude
 roots included, so a pin reads the same `listed` in all of them (#580). One pin toggle went from 43–55 ms warm to 7.5–14 ms
 (2026-11-15, WSL2, 656 transcripts). `listTranscripts(root)` with no tier state stays the fresh walk (every file stat-ed, readdirs gated by `dir-cache.ts`); `test/guards/transcript-walks.test.ts` pins the few files that may walk the whole tree — a
-`listTranscripts(` or `listUsageTranscripts(` call, or a `findTranscript(` given no refs. `analytics.ts` reads the held listing and stats again only the
+`listTranscripts(`, `listUsageTranscripts(` or `listUsageTranscriptsInSlices(` call, or a `findTranscript(` given no refs.
+`analytics.ts` reads the held listing and stats again only the
 refs its reports use, so a report never keys its cache on a lagged size. The usage ledger is the one reader that must not take the held listing: its
 window sum drops any event at or before the previous tick, so bytes a lagged listing hides past a tick are lost, not counted late — it keeps its own
 untiered walk, once a tick ([usage limits](usage-limits.md)).
@@ -843,5 +844,5 @@ Measured at the same scroll position in all three configurations: default `24 / 
     - client/src/hooks/useSessionDetail.ts
     - client/src/lib/filterSort.ts
   kind: subsystem
-  verified: e003ef84946e1e1c3e7332db5db094b7a05b4b12
+  verified: 3b95f4277dd6662b83468f953517b96f9e78802a
 -->
