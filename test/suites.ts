@@ -29,7 +29,8 @@ export interface SuiteModule { run?: unknown }
 /**
  * Run each module's `run()` in order and return the total failure count. A missing `run` export counts one failure, and so does a `run()` whose (awaited)
  * result is not a non-negative integer: with the hand-written imports gone, nothing typechecks that return any more, and one `undefined` added to the total
- * would turn it NaN, which `NaN > 0` reads as a pass for the whole run.
+ * would turn it NaN, which `NaN > 0` reads as a pass for the whole run. A `run()` that throws, or whose promise rejects, also counts one failure and prints
+ * `✗ <file> run() threw: <error>` (the stack when there is one) before the next suite runs: uncaught, it would end the whole run on the first broken suite.
  */
 export async function runSuites(suites: readonly { file: string; mod: SuiteModule }[]): Promise<number> {
   let failed = 0;
@@ -39,7 +40,14 @@ export async function runSuites(suites: readonly { file: string; mod: SuiteModul
       failed += 1;
       continue;
     }
-    const n: unknown = await (mod.run as () => unknown)();
+    let n: unknown;
+    try {
+      n = await (mod.run as () => unknown)();
+    } catch (e) {
+      console.log(`\n  ✗ ${file} run() threw: ${e instanceof Error && e.stack ? e.stack : String(e)}`);
+      failed += 1;
+      continue;
+    }
     if (typeof n === 'number' && Number.isInteger(n) && n >= 0) {
       failed += n;
     } else {
