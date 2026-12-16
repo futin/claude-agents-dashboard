@@ -178,6 +178,7 @@ export interface Session {
   apiError?: ApiErrorState;
   activity: Activity | null;
   lastTimestamp: string | null;
+  /** Newest conversational message's time in ms (the Last column), the transcript's mtime only when no message carries a timestamp. */
   updatedMs: number;
   version: string | null;
   /** The `/kaizen` lesson logged for this session, or null if never inspected. */

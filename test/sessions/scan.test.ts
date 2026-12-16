@@ -1437,6 +1437,30 @@ export async function run(): Promise<number> {
     assert.strictEqual(s.status, 'working');   // the stale half would read 'incomplete'
   })) p++; else f++;
 
+  // Claude Code appends timestamp-less records (`cost-state`, `custom-title`, …) to idle transcripts, several at once,
+  // so every one of them read "Last 8m ago" off its mtime though no turn had run for hours.
+  if (test('updatedMs is the newest message time, not a later timestamp-less touch', () => {
+    const now = 1_700_000_000_000;
+    const msgMs = now - 3 * 60 * 60 * 1000;
+    const root = makeRoot([{
+      dirName: '-a-repo', id: 'touched', mtimeMs: now - 8 * 60 * 1000,
+      records: [metaRec('/a/repo', 'main'), at(assistantDone(), new Date(msgMs).toISOString()),
+        { type: 'cost-state', sessionId: 'touched', totalCostUSD: 1 }]
+    }]);
+    const s = scan.scanSessions({ maxSessions: 5, activeWindowMin: 5, lookbackHours: 24 },
+      { root, now, liveCwds: null }).sessions[0];
+    assert.strictEqual(s.updatedMs, msgMs);
+  })) p++; else f++;
+
+  if (test('updatedMs falls back to mtime when no message carries a timestamp', () => {
+    const now = 1_700_000_000_000;
+    const root = makeRoot([{ dirName: '-a-repo', id: 'bare', mtimeMs: now - 8 * 60 * 1000,
+      records: [metaRec('/a/repo', 'main'), usageRec(1000)] }]);
+    const s = scan.scanSessions({ maxSessions: 5, activeWindowMin: 5, lookbackHours: 24 },
+      { root, now, liveCwds: null }).sessions[0];
+    assert.strictEqual(s.updatedMs, now - 8 * 60 * 1000);
+  })) p++; else f++;
+
   if (test('split transcript: the dupe does not eat another session\'s pool slots', () => {
     // The guard on WHERE the dedupe runs, which needs a split id with at least
     // `maxSessions * 2` halves — the whole pool. Here maxSessions 2 → pool of 4,
