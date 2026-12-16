@@ -5,7 +5,7 @@
  */
 
 import type { TokenTotals } from '../../shared/types.js';
-import { isConversationRecord } from './transcript.js';
+import { isConversationRecord } from './transcript-record.js';
 import { assistantUsage, type TokenCounts } from './usage-line.js';
 
 /** Token classes and compactions seen so far; the byte cursor is the follower's, not the tally's. */

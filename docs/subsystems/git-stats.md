@@ -5,8 +5,9 @@ unmerged work and how far they are from the trunk, and when the remote-tracking 
 reader is `server/lib/git-stats.ts`; the payload types (`RepoGitStats`, `GitBranch`, `GitStatsResponse`) are in `shared/types.ts`. Design record:
 `docs/superpowers/specs/2026-10-01-git-stats-design.md`.
 
-Repo paths come from `listPinRows` (the same rows `GET /api/pins` serves), never from the request: the route's only parameters are `stale=ok` and `fresh=1`
-(below), and like the read routes beside it, it does not check the method. Git must be **2.31 or newer** (`rev-parse --path-format=absolute`).
+Repo paths come from `readReadyPinRows` (`server/lib/pin-rows.ts`, the same rows `GET /api/pins` serves), never from the request: the route's only parameters
+are `stale=ok` and `fresh=1` (below), and like the read routes beside it, it does not check the method. Git must be **2.31 or newer**
+(`rev-parse --path-format=absolute`).
 
 ## The reader stays read-only
 

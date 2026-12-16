@@ -16,8 +16,7 @@ import { GIT_ENV, gitBin } from './git-bin.js';
 import { gitFingerprint, type GitDirs } from './git-fingerprint.js';
 import { getFetchClock, lastFetchFor } from './git-fetch.js';
 import { hasOrigin, repoIdentity } from './git-identity.js';
-import { listPinRows, readyPinListOptions } from './management.js';
-import { getPinnedProjects } from './settings.js';
+import { readReadyPinRows } from './pin-rows.js';
 
 /**
  * Exit code and output of one git call. Rejects only when git could not be spawned or outlived its timeout; a non-zero exit resolves. `env` is laid over
@@ -613,15 +612,7 @@ export function invalidateGitStatsWindow(): void {
 let generation = 0;
 let inFlightGeneration = 0;
 
-type Pins = ReturnType<typeof listPinRows>;
-
-async function readPins(config: Partial<Config>): Promise<Pins> {
-  // The same options `GET /api/pins` builds its `pinned` rows with, so a pin resolves to the same path in both.
-  const pinned = getPinnedProjects();
-  return listPinRows(config, pinned, await readyPinListOptions(pinned));
-}
-
-function pinKeyOf(pins: Pins): string {
+function pinKeyOf(pins: readonly PinRow[]): string {
   return JSON.stringify(pins.map(p => [p.dirName, p.path]));
 }
 
@@ -638,10 +629,10 @@ export async function readGitStats(config: Partial<Config>, opts: { fresh?: bool
     await inFlight.catch(() => undefined);
     return readGitStats(config, opts);
   }
-  let pins: Pins | undefined;
+  let pins: PinRow[] | undefined;
   const win = shared;
   if (!opts.fresh && win && clock() - win.atMs < GIT_SHARED_MS && getFetchClock().lastEndedMs === win.fetchEndedMs) {
-    pins = await readPins(config);
+    pins = await readReadyPinRows(config);
     if (pinKeyOf(pins) === win.pinKey && shared === win) return { ...win.body, fetch: getFetchClock() };
   }
   if (inFlight) return readGitStats(config, opts);
@@ -677,8 +668,8 @@ export async function readGitStatsOrLast(config: Partial<Config>): Promise<GitSt
   return body;
 }
 
-async function readAll(config: Partial<Config>, known?: Pins): Promise<{ body: GitStatsResponse; pinKey: string }> {
-  const pins = known ?? await readPins(config);
+async function readAll(config: Partial<Config>, known?: PinRow[]): Promise<{ body: GitStatsResponse; pinKey: string }> {
+  const pins = known ?? await readReadyPinRows(config);
   const run = runner;
   const repos = await Promise.all(pins.map(pin => readRepo(pin, run, memo, { facts: factsCache, now: clock })));
   const pinPaths = new Set(pins.map(pin => pin.path));

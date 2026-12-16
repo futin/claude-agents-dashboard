@@ -91,7 +91,8 @@ same permission ladder and ceiling, prompt still stdin-only — with these diffe
 - **`name` and `--remote-control` are forced off** on a resume: renaming or
   account-registering a *resumed* session are unverified CLI combos, so they are never
   sent. `oneShot` is forced off too, so a resumed turn holds for a reply ([§Close when done](spawn-options.md#close-when-done-oneshot)).
-  `model`/`effort`/`permissionMode` pass through as usual when the request names them.
+  `model`/`effort`/`permissionMode` pass through as usual when the request names them. `resumeLaunchModes` (`server/lib/resume-modes.ts`) applies the two
+  fallbacks below.
 - **An unnamed `effort` falls back to the session's own, not the CLI's.** `claude -p --resume` with no `--effort` runs at the CLI default, medium on
   2.1.295 and 2.1.303 (read off this machine's transcripts 2026-10-25: six sessions launched at high dropped to medium at the first resume). The
   composer sends no effort, so the server reads the newest main-chain assistant record's `effort` (`lastSessionEffort`, `server/lib/transcript.ts`)

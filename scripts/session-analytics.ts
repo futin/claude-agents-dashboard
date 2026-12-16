@@ -19,11 +19,9 @@ import { analyzeSession } from '../server/lib/analyze.js';
 import { projectsRoot } from '../server/lib/scan.js';
 import type { TranscriptRef } from '../server/lib/scan.js';
 import { normCwd } from '../server/lib/paths.js';
+import { isSafeSessionId } from '../server/lib/session-id.js';
 import { resolveTranscript } from '../server/lib/transcript-listing.js';
 import { resolveLatest } from './lib/latest-session.js';
-
-/** Same guard as api.ts ID_RE, duplicated so the CLI doesn't import the HTTP layer. */
-const ID_RE = /^[A-Za-z0-9._-]+$/;
 
 /** The transcript a session id names, resolved exactly as `serveSessionDetail` resolves it. */
 export function resolveSessionId(id: string, root: string = projectsRoot()): TranscriptRef | undefined {
@@ -55,7 +53,7 @@ function main(): void {
     if (arg.includes('..') || !arg.endsWith('.jsonl')) die('path must be an absolute .jsonl file');
     file = arg;
   } else {
-    if (!ID_RE.test(arg)) die('invalid session id');
+    if (!isSafeSessionId(arg)) die('invalid session id');
     const ref = resolveSessionId(arg);
     if (!ref) die(`session not found: ${arg}`);
     file = ref.file;

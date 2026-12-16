@@ -25,7 +25,7 @@ flowchart LR
 
     subgraph C["Analytics tab — the consumer, read-only"]
         SAL["sessionAnalyticsLog.ts<br/>parseLogEvents: verdict → status → review → lesson<br/>newest-first · dedupe by idPrefix · cap ANALYTICS_KEEP=5"]
-        AN["analytics.ts<br/>prefix-match idPrefix against enumerated<br/>transcripts (ID_RE, never path-joined)<br/>then analyzeSession(), memoised until the<br/>transcript or its subagents/ dir changes<br/>+ reviewStatus(): 7-day sweep clock"]
+        AN["analytics.ts<br/>prefix-match idPrefix against enumerated<br/>transcripts (isSafeSessionId, never path-joined)<br/>then analyzeSession(), memoised until the<br/>transcript or its subagents/ dir changes<br/>+ reviewStatus(): 7-day sweep clock"]
         API["api.ts<br/>GET /api/analytics · fail-open"]
         AV["AnalyticsView card<br/>fetch on mount + manual refresh, no polling<br/>status badge · review-due chip"]
         SAL --> AN --> API --> AV

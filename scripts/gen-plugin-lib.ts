@@ -25,6 +25,7 @@ export const LIB_MODULES: readonly LibModule[] = [
   { source: 'server/lib/agents.ts', out: 'agents.mjs' },
   { source: 'server/lib/subagent-usage.ts', out: 'subagent-usage.mjs' },
   { source: 'server/lib/usage-line.ts', out: 'usage-line.mjs' },
+  { source: 'server/lib/spend-tally.ts', out: 'spend-tally.mjs' },
   { source: 'server/lib/transcript-record.ts', out: 'transcript-record.mjs' },
   { source: 'server/lib/paths.ts', out: 'paths.mjs' },
   { source: 'server/lib/transcript-text.ts', out: 'transcript-text.mjs' }

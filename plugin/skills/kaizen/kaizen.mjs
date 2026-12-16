@@ -20,15 +20,14 @@
  *
  * PROVENANCE: GENERATED from claude-agents-dashboard server/lib/*.ts into ../../lib/*.mjs by `pnpm plugin:gen`, and test/guards/plugin-manifest.test.ts
  * fails on a stale copy — the subagent parse (`readAgents`, agents.ts), the subagent totals helpers and the launch ↔ transcript pairing rule
- * (`settleSubagentSpend`, subagent-usage.ts, #643), the usage-line parse
- * (usage-line.ts), the conversation-record filter (`isConversationRecord`, transcript-record.ts), the Claude root (`claudeHome`, which honours
- * `CLAUDE_CONFIG_DIR`) and `normCwd` (paths.ts), and the transcript text helpers `contentText` / `toolResultText` / `num` / `approxTokens` /
- * `isErrorResult` / `userText` (transcript-text.ts) (#617).
+ * (`settleSubagentSpend`, subagent-usage.ts, #643), the spend reducers behind `--anywhere`'s slice and every subagent total (`onMainRecord` /
+ * `onSubagentRecord`, spend-tally.ts, #834, over usage-line.ts's parse), the conversation-record filter (`isConversationRecord`, transcript-record.ts), the
+ * Claude root (`claudeHome`, which honours `CLAUDE_CONFIG_DIR`) and `normCwd` (paths.ts), and the transcript text helpers `contentText` / `toolResultText` /
+ * `num` / `approxTokens` / `isErrorResult` / `userText` (transcript-text.ts) (#617).
  * Still hand-PORTED, and kept in sync by hand, because each TS twin's import closure reaches modules plain `node` cannot load (caches, tail followers,
  * title / model / compact-window): `analyzeSession`'s fold (analyze.ts — a superset of it here), `listTranscripts`' plain walk (scan.ts — the server's
- * runs through dir-cache.ts) and `readSubagentUsage` / `sumSubagentTranscript` (session-spend.ts, which folds through agents-cache.ts and
- * jsonl-tail.ts). Generating them needs analyze.ts split from its cache modules first. The parity cases in test/analytics/analyze.test.ts
- * are their guard.
+ * runs through dir-cache.ts) and `readSubagentUsage` (session-spend.ts, which folds through agents-cache.ts and jsonl-tail.ts). Generating them needs
+ * analyze.ts split from its cache modules first. The parity cases in test/analytics/analyze.test.ts are their guard.
  * Exception: `--trend` is kaizen-only, has no TS twin, and is tested by spawning this file (test/analytics/kaizen-trend.test.ts); so are `--compare`, tested in
  * test/compare.test.mjs, `--budget`, tested in test/budget.test.mjs, `--skill`, tested in test/skill-review.test.mjs, and `--subagent`, tested in
  * test/subagent-review.test.mjs. `--latest`'s resolver,
@@ -46,8 +45,8 @@ import { StringDecoder } from 'node:string_decoder';
 import { fileURLToPath } from 'node:url';
 
 import { readAgents } from '../../lib/agents.mjs';
+import { combinedOf, createTally, onMainRecord, onSubagentRecord, totalsOf } from '../../lib/spend-tally.mjs';
 import { addTotals, emptyTotals, settleSubagentSpend, SUBAGENT_DIR, subagentDirOf } from '../../lib/subagent-usage.mjs';
-import { assistantUsage } from '../../lib/usage-line.mjs';
 import { isConversationRecord } from '../../lib/transcript-record.mjs';
 import { claudeHome, normCwd } from '../../lib/paths.mjs';
 import { approxTokens, contentText, isErrorResult, num, toolResultText, userText } from '../../lib/transcript-text.mjs';
@@ -80,24 +79,17 @@ function finiteOrNull(v) { return typeof v === 'number' && Number.isFinite(v) ? 
 /* ------------------------------------------------ subagent spend (subagent-usage.ts) */
 
 // The harness figure (totalTokens / <subagent_tokens>) is a subagent's FINAL context size,
-// not its spend; the spend is in its own transcript, summed once per message.id (bug-27). emptyTotals / addTotals / subagentDirOf and the usage parse
-// are generated from the server (../../lib/subagent-usage.mjs, ../../lib/usage-line.mjs); the per-file sum below is kaizen's own.
+// not its spend; the spend is in its own transcript, summed once per message.id (bug-27) by the server's own reducer.
 function sumSubagentTranscript(text) {
-  const t = emptyTotals();
-  const seen = new Set();
+  const tally = createTally();
   for (const line of text.split('\n')) {
     const trimmed = line.trim();
     if (!trimmed) continue;
     let rec;
     try { rec = JSON.parse(trimmed); } catch { continue; }
-    const u = assistantUsage(rec);
-    if (!u) continue;
-    if (u.id) { if (seen.has(u.id)) continue; seen.add(u.id); }
-    t.input += u.tok.in; t.output += u.tok.out; t.cacheCreation += u.tok.cc; t.cacheRead += u.tok.cr;
+    onSubagentRecord(tally, rec);
   }
-  t.combined = t.input + t.output + t.cacheCreation + t.cacheRead;
-  t.billableApprox = t.input + t.output + t.cacheCreation;
-  return t;
+  return totalsOf(tally);
 }
 function readSubagentUsage(mainPath) {
   const dir = subagentDirOf(mainPath);
@@ -851,14 +843,15 @@ function prefixKeys(lines, start) {
 }
 
 /**
- * The `--anywhere` slice from line `start` on, over main-chain records: usage summed once per message.id (a compaction replay counts once), turns and
- * models from the turns that carry usage (analyzeSession's rule), tool calls by distinct tool_use id, every tool_use id the slice emitted (the subagent
- * attribution key), and the last timestamp. A replayed copy of a pre-invocation record (`prefixKeys`) adds nothing.
+ * The `--anywhere` slice from line `start` on, over main-chain records: usage by the server's main-transcript rule — a turn is spent on its first record,
+ * so a compaction replay counts once — turns and models from the records that added usage (analyzeSession's rule), tool calls by distinct tool_use id,
+ * every tool_use id the slice emitted (the subagent attribution key), and the last timestamp. A replayed copy of a pre-invocation record (`prefixKeys`) adds
+ * nothing.
  */
 function sliceFacts(text, start) {
-  const t = emptyTotals();
-  const seenTurn = new Set(), uses = new Set(), models = new Set(), toolCalls = {};
-  let turns = 0, lastTs = null, anon = 0;
+  const tally = createTally();
+  const uses = new Set(), models = new Set(), toolCalls = {};
+  let turns = 0, lastTs = null;
   const lines = text.split('\n');
   const pre = prefixKeys(lines, start);
   for (let i = start; i < lines.length; i++) {
@@ -869,16 +862,11 @@ function sliceFacts(text, start) {
     if (rec && typeof rec.timestamp === 'string' && (!lastTs || rec.timestamp > lastTs)) lastTs = rec.timestamp;
     if (!isMainTurn(rec) || rec.message.role !== 'assistant') continue;
     if (typeof rec.message.id === 'string' && pre.msgIds.has(rec.message.id)) continue;
-    const key = typeof rec.message.id === 'string' && rec.message.id ? rec.message.id : `#anon${anon++}`;
-    const u = assistantUsage(rec);
-    if (u && !seenTurn.has(key)) {
-      const combined = u.tok.in + u.tok.out + u.tok.cc + u.tok.cr;
-      if (combined > 0) {
-        seenTurn.add(key);
-        t.input += u.tok.in; t.output += u.tok.out; t.cacheCreation += u.tok.cc; t.cacheRead += u.tok.cr;
-        turns++;
-        if (u.model) models.add(u.model);
-      }
+    const before = combinedOf(tally);
+    onMainRecord(tally, rec);
+    if (combinedOf(tally) > before) {
+      turns++;
+      if (typeof rec.message.model === 'string' && rec.message.model) models.add(rec.message.model);
     }
     for (const b of Array.isArray(rec.message.content) ? rec.message.content : []) {
       if (!(b && b.type === 'tool_use' && typeof b.name === 'string')) continue;
@@ -886,9 +874,7 @@ function sliceFacts(text, start) {
       toolCalls[b.name] = (toolCalls[b.name] ?? 0) + 1;
     }
   }
-  t.combined = t.input + t.output + t.cacheCreation + t.cacheRead;
-  t.billableApprox = t.input + t.output + t.cacheCreation;
-  return { main: t, turns, models: [...models], toolCalls, uses, lastTs };
+  return { main: totalsOf(tally), turns, models: [...models], toolCalls, uses, lastTs };
 }
 
 function leafChars(v) {

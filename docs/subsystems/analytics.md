@@ -80,10 +80,10 @@ one of them at random — the same two-state rule the Sessions board follows.
   for a finished subagent whose transcript is missing or sums below it, counted in `subagentTotals.fallbackCount`. The
   metric's tooltip carries `subagentTotals.usage`'s billable / cache-read split. `/kaizen`'s `kaizen.mjs` does the
   same through the server modules `pnpm plugin:gen` generates into `plugin/lib/*.mjs` (`LIB_MODULES`, `scripts/gen-plugin-lib.ts`, pairing rule
-  `settleSubagentSpend` included); its analysis is a hand port that `test/analytics/analyze.test.ts` runs against `analyzeSession` to keep the two in step.
-  Each file is folded incrementally by byte offset through the cache the drawer's spend poll keeps ([chat](chat.md) §Tokens spent; LRU over 32
-  sessions), so a repeat read with no new bytes reads nothing from `subagents/` and a grown file costs only its appended bytes. Like that poll, it assumes
-  the transcripts are append-only: a shrunk file is re-read from the start, a same-size rewrite is not seen.
+  `settleSubagentSpend` and the per-file sum `onSubagentRecord` included); its analysis is a hand port that `test/analytics/analyze.test.ts` runs against
+  `analyzeSession` to keep the two in step. Each file is folded incrementally by byte offset through the cache the drawer's spend poll keeps ([chat](chat.md)
+  §Tokens spent; LRU over 32 sessions), so a repeat read with no new bytes reads nothing from `subagents/` and a grown file costs only its appended bytes. Like
+  that poll, it assumes the transcripts are append-only: a shrunk file is re-read from the start, a same-size rewrite is not seen.
   A `resumed` row (a SendMessage resume, which `lib/agents.ts` lists as its own row) is left out of the sum: its runs write into the transcript the
   original launch already claims. `kaizen.mjs` runs the same generated fold, so it skips the same rows, closes a background launch on any terminal
   `<status>` (completed, failed, killed or stopped) and closes a run still open at its resume (#420, #506).
@@ -122,8 +122,8 @@ If the transcript has since been deleted, the inspector falls back to lesson-onl
   `findTranscriptByPrefix` — the newest
   half per id, then the newest id, so a session split across two project dirs resolves to its
   live half (never joined into a path — same philosophy as
-  `serveSessionDetail`; validated with `ID_RE`) → `restatRef`, since a held ref can be a walk's age behind → `analyzeSessionAsync(ref.file, ref.id)`,
-  memoised per transcript path, the reports built one after another. The memo key is the
+  `serveSessionDetail`; validated by `isSafeSessionId`, `server/lib/session-id.ts`) → `restatRef`, since a held ref can be a walk's age behind →
+  `analyzeSessionAsync(ref.file, ref.id)`, memoised per transcript path, the reports built one after another. The memo key is the
   main transcript's `mtimeMs` and `size` (from that fresh stat), the session id, and every `agent-*.jsonl` / `agent-*.meta.json` in its
   `subagents/` dir as `name:mtimeMs:size` — the dir is in the key because a synchronous Agent call writes its subagent transcript while the main
   transcript sits unchanged. A hit returns the stored `SessionAnalysis`; a miss re-runs it; a `null` is never stored, so an unreadable transcript is
@@ -247,10 +247,11 @@ fall-through to the first row makes one unnecessary. It is all client-side over 
 - **`--skill <name> --anywhere` widens that cohort to a skill run mid-flow** (doc-review after writing-plans, ui-verify as a plan's last task), which
   the first-prompt rule never sees. It keeps every session whose main chain invokes the skill anywhere — a typed prompt or a `Skill` call, sidechain
   records excluded — after a raw-text prefilter on the bare name, reading whole files. Each row is the slice from the first invocation on: main-chain
-  usage once per `message.id`, plus the subagents whose `.meta.json` `toolUseId` names a `tool_use` inside the slice (one with no sidecar is counted
-  in `subagentsUnattributed` and left out), with `wholeSession` beside it, `invocations`, and `ctxAtInvocation` in place of `firstTurnCtx`; no
-  `preload`. A lesson it leads to is tagged `[skill-anywhere:<name>]`, so its slice figures never join the `[skill:<name>]` series. Over the 640
-  transcripts on the WSL machine, `--skill doc-review 50 --anywhere` scanned all 640 and found 4 sessions in 5.2 s (2026-12-03).
+  usage by the dashboard's own reducer (`onMainRecord`, `spend-tally.ts`, generated: a turn is spent on its first record, even one with no usage), plus the
+  subagents whose `.meta.json` `toolUseId` names a `tool_use` inside the slice (one with no sidecar is counted in `subagentsUnattributed` and left out), with
+  `wholeSession` beside it, `invocations`, and `ctxAtInvocation` in place of `firstTurnCtx`; no `preload`. A lesson it leads to is tagged
+  `[skill-anywhere:<name>]`, so its slice figures never join the `[skill:<name>]` series. Over the 640 transcripts on the WSL machine,
+  `--skill doc-review 50 --anywhere` scanned all 640 and found 4 sessions in 5.2 s (2026-12-03).
 - **`kaizen.mjs --subagent <agentType> [N] [--outcome <regex>]` is a per-run cohort of one named subagent type** (doc-review's `doc-reviewer`). It walks
   `<project>/<session>/subagents/agent-*.meta.json`, keeps the runs whose `agentType` matches exactly, newest first by transcript mtime, skips any
   written in the last five minutes, and keeps a run copied under two sessions (same `agentId` and first timestamp) once. Each row reads the run's own

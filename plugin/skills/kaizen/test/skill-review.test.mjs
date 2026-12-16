@@ -9,6 +9,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { createTally, onMainRecord, onSubagentRecord, totalsOf } from '../../../lib/spend-tally.mjs'
 import { reviewSkill } from '../kaizen.mjs'
 
 const KAIZEN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../kaizen.mjs')
@@ -370,6 +371,42 @@ test('--anywhere: a turn written in several copies inside the slice counts once'
   const [s] = anywhere(root, 'doc-review').sessions
   assert.equal(s.tokens.main.output, 15)
   assert.equal(s.turns, 2)
+})
+
+test('--anywhere: a turn is spent on its first record, as in the dashboard\'s tally — a later copy that alone carries usage adds nothing', () => {
+  const { root } = world()
+  const rec = (id, usage) => ({ type: 'assistant', message: { id, role: 'assistant', model: 'claude-late', content: [], ...(usage ? { usage } : {}) } })
+  const slice = [rec('m1'), rec('m1', out(100)), rec('m2', out(7)), rec('m2', out(7)), { ...rec('m3', out(50)), isSidechain: true }]
+  const b = tx(root).prompt('/doc-review plan.md')
+  for (const r of slice) b.raw(r)
+  b.write()
+  const [s] = anywhere(root, 'doc-review').sessions
+  const tally = createTally()
+  for (const r of slice) onMainRecord(tally, r)
+  assert.equal(totalsOf(tally).output, 7)
+  assert.equal(s.tokens.main.output, 7)
+  assert.equal(s.tokens.main.combined, totalsOf(tally).combined)
+  assert.equal(s.turns, 1)
+  assert.deepEqual(s.models, ['claude-late'])
+})
+
+test('--anywhere: a subagent\'s turn written in several records is summed once, as in the dashboard\'s tally', () => {
+  const { root } = world()
+  const id = tx(root).prompt('/doc-review plan.md').turn({ tools: [['Agent', { description: 'x' }, 'ok', false, 'tu_a']] }).write()
+  const rec = (mid, usage) => ({
+    type: 'assistant', isSidechain: true, message: { id: mid, role: 'assistant', model: 'claude-sub', content: [], ...(usage ? { usage } : {}) }
+  })
+  // A subagent spends a turn on the first record that CARRIES usage, unlike the main chain above: `s2`'s bare first record does not use it up.
+  const recs = [rec('s1', out(30)), rec('s1', out(30)), rec('s2'), rec('s2', out(5))]
+  const dir = path.join(root, '-w-proj', id, 'subagents')
+  fs.mkdirSync(dir, { recursive: true })
+  fs.writeFileSync(path.join(dir, 'agent-adup.jsonl'), recs.map(r => JSON.stringify(r)).join('\n') + '\n')
+  fs.writeFileSync(path.join(dir, 'agent-adup.meta.json'), JSON.stringify({ agentType: 'x', toolUseId: 'tu_a' }))
+  const tally = createTally()
+  for (const r of recs) onSubagentRecord(tally, r)
+  const [s] = anywhere(root, 'doc-review').sessions
+  assert.equal(totalsOf(tally).output, 35)
+  assert.equal(s.tokens.subagents.output, 35)
 })
 
 test('--anywhere: subagents count only when their meta names a tool_use inside the slice; one with no sidecar is unattributed', () => {

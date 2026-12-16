@@ -76,11 +76,11 @@ control (the type is a column now, not a collapsible header) and the
   only the transcripts written since the last one; parsing all ~300 newest transcripts (2026-11-10) took 1.5–2.4s and stalled the server for every request.
   The server fills that cache at startup (`warmProjectCwds`, yielding between dirs, every dir's newest transcript at any age), and starts it, with the
   desktop-store warm (`warmDesktopStore`), before the routines boot. **Every** pin-row and desktop-store reader awaits both warms while either is in
-  flight (`pinWarmsReady`, #662) instead of doing their pass inline on the event loop: the pin-row readers through `readyPinListOptions` — `GET /api/pins`,
-  the pin writes and their `pins.json` snapshot, `GET /api/configs`, `GET /api/git-stats`, the git-fetch timer, the Sync menu, open-folder
-  and routine validation — and the by-name resolvers (`GET /api/configs/project` and `/file`, spawn) through `pinResolveOptions`, which sweeps no
-  desktop store at all (`resolveProject` never reads the archive set). `GET /api/sessions/:id/row` awaits the desktop warm alone. `pinListOptions`, the
-  synchronous builder, is private to `management.ts`; `test/guards/pin-options.test.ts` fails on a call anywhere else. Accepted gap: a dir whose newest
+  flight (`pinWarmsReady`, #662) instead of doing their pass inline on the event loop: the pin-row readers through `server/lib/pin-rows.ts` (over
+  `readyPinListOptions`) — `GET /api/pins`, the pin writes and their `pins.json` snapshot, `GET /api/configs`, `GET /api/git-stats`, the git-fetch timer, the
+  Sync menu, open-folder and routine validation — and the by-name resolvers (`GET /api/configs/project` and `/file`, spawn) through `pinResolveOptions`, which
+  sweeps no desktop store at all (`resolveProject` never reads the archive set). `GET /api/sessions/:id/row` awaits the desktop warm alone. `pinListOptions`,
+  the synchronous builder, is private to `management.ts`; `test/guards/pin-options.test.ts` fails on a call anywhere else. Accepted gap: a dir whose newest
   transcript is archived is warmed on that transcript, so the reader's next-newest costs one parse on the first request.
   Each dir publishes the cwd **it is named for**: of the newest transcript's launch and
   newest cwds, the one whose `encodeProjectDir` spelling equals the dirName. A session that

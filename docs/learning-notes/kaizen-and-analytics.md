@@ -32,12 +32,12 @@ model only does what math can't — judge whether the work was any good.
 
 The `.mjs` is deliberately zero-dep pure Node (not `tsx`, no repo) so the *global*
 skill runs in **any** project. Only part of it is hand-written now. The subagent parse (`readAgents`), the subagent totals helpers, the usage-line parse, the
-record filter (`isConversationRecord`), the Claude root (`claudeHome`, which honours `CLAUDE_CONFIG_DIR`), `normCwd` and the transcript text helpers
-(`contentText`, `toolResultText`, `num`, `approxTokens`, `isErrorResult`, `userText`) are **generated** from
-`server/lib/{agents,subagent-usage,usage-line,transcript-record,paths,transcript-text}.ts` into `plugin/lib/*.mjs` by `pnpm plugin:gen`, and `kaizen.mjs`
-imports them; `test/guards/plugin-manifest.test.ts` fails on a stale copy. The analysis fold (`analyze.ts`), the transcript enumeration (`scan.ts`) and the
-subagent spend readers are still a hand-port, kept in sync by the parity cases in `test/analytics/analyze.test.ts` (`plugin/skills/kaizen/kaizen.mjs`, the
-header's `PROVENANCE` line).
+spend reducers (`onMainRecord`, `onSubagentRecord`), the record filter (`isConversationRecord`), the Claude root (`claudeHome`, which honours
+`CLAUDE_CONFIG_DIR`), `normCwd` and the transcript text helpers (`contentText`, `toolResultText`, `num`, `approxTokens`, `isErrorResult`, `userText`) are
+**generated** from `server/lib/{agents,subagent-usage,usage-line,spend-tally,transcript-record,paths,transcript-text}.ts` into `plugin/lib/*.mjs` by
+`pnpm plugin:gen`, and `kaizen.mjs` imports them; `test/guards/plugin-manifest.test.ts` fails on a stale copy. The analysis fold (`analyze.ts`), the transcript
+enumeration (`scan.ts`) and the walk over the subagent transcripts are still a hand-port, kept in sync by the parity cases in `test/analytics/analyze.test.ts`
+(`plugin/skills/kaizen/kaizen.mjs`, the header's `PROVENANCE` line).
 
 - **Bad alternative:** `import`-ing the repo's TypeScript directly. Con: the skill
   would only work inside this repo, with `tsx` installed. **Chosen:** duplicate the
@@ -266,7 +266,7 @@ not re-read at all, while a changed one is re-analyzed on the next request, so t
 
 ### Prefix-match, never path-join
 
-`idPrefix` is validated against `ID_RE` (`analytics.ts`) and used to `.find()`
+`idPrefix` is validated by `isSafeSessionId` (`session-id.ts`) and used to `.find()`
 within an *already-enumerated* transcript list — it is **never joined into a
 filesystem path**. Same philosophy as `serveSessionDetail`.
 

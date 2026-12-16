@@ -11,6 +11,7 @@ import path from 'node:path';
 
 import { writeFileAtomic } from './atomic-write.js';
 import { dashboardStateDir } from './paths.js';
+import { isSafeSessionId } from './session-id.js';
 import type { Config } from './config.js';
 import type { ProjectRef } from '../../shared/types.js';
 
@@ -40,8 +41,6 @@ const LIST_TIMEOUT_MS = 5_000;
 /** A trim file older than this is pruned: a resume that late runs on a cold cache anyway, and simply goes untrimmed. */
 export const TRIM_FILE_MAX_AGE_MS = 30 * 24 * 60 * 60_000;
 const TRIM_DIR = '.plugin-trim';
-/** The id charset a trim file is named by — `RESUME_ID_RE` in spawn.ts, so an id can never become a path segment it should not. */
-const ID_RE = /^[A-Za-z0-9._-]+$/;
 
 /** A plugin list under #625's rule — an array of at most 32 names of the right shape, duplicates dropped — or `null` for anything else. */
 export function parsePluginList(value: unknown): string[] | null {
@@ -179,7 +178,7 @@ function prune(dir: string, now: number): void {
 
 /** Write `{ enabledPlugins: map }` for `sessionId` and return its absolute path, pruning old files first; `null` (one warn) when the write fails. */
 export function writeTrimFile(sessionId: string, map: Record<string, false>, now: number = Date.now()): string | null {
-  if (!ID_RE.test(sessionId)) return null;
+  if (!isSafeSessionId(sessionId)) return null;
   const dir = trimDir();
   const file = path.join(dir, `${sessionId}.json`);
   try {
@@ -207,7 +206,7 @@ export async function resolveTrimFile(
  * earlier turns used.
  */
 export function existingTrimFile(sessionId: string, now: number = Date.now()): string | null {
-  if (!ID_RE.test(sessionId)) return null;
+  if (!isSafeSessionId(sessionId)) return null;
   const file = path.join(trimDir(), `${sessionId}.json`);
   try {
     const at = new Date(now);
