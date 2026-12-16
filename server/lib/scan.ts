@@ -849,7 +849,9 @@ export function sessionFromRef(ref: TranscriptRef, opts: RowOptions): Session | 
   // Recency tracks real agent activity, not file touches: selecting a session
   // in Claude Code appends timestamp-less mode/last-prompt/custom-title records
   // that bump the file mtime without any turn happening. Use the newest
-  // conversational message's timestamp; fall back to mtime only if absent.
+  // conversational message's timestamp; fall back to mtime only if absent. The row's
+  // `updatedMs` (the Last column) reads the same value: Claude Code also appends `cost-state`
+  // records to several idle transcripts at once, which made them all read the same "Last".
   const lastMsgMs = parsed.lastMessageTs ? Date.parse(parsed.lastMessageTs) : NaN;
   const activityMs = Number.isFinite(lastMsgMs) ? lastMsgMs : ref.mtimeMs;
   const recent = opts.now - activityMs <= opts.activeWindowMin * 60 * 1000;
@@ -946,7 +948,7 @@ export function sessionFromRef(ref: TranscriptRef, opts: RowOptions): Session | 
     ...(parsed.apiError ? { apiError: parsed.apiError } : {}),
     activity: parsed.activity,
     lastTimestamp: parsed.lastTimestamp,
-    updatedMs: ref.mtimeMs,
+    updatedMs: activityMs,
     version: parsed.version || null,
     kaizenLesson: opts.lessons ? lessonForSession(opts.lessons, ref.id) : null,
     tasks: taskState.tasks,
