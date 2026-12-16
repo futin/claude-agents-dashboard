@@ -734,7 +734,7 @@ export async function probeProcesses(opts: { exec?: ProbeExec; timeoutMs?: numbe
  * Both flag spellings are collected — `--session-id <id>` (a fresh headless
  * launch names its own id) and `--resume <id>` — and a hand-typed `--flag=<id>`
  * is the same live process, so `=` counts too. The id charset mirrors
- * `RESUME_ID_RE` in `spawn.ts`, and the match must end on whitespace or the end
+ * `SAFE_SESSION_ID_RE` in `session-id.ts`, and the match must end on whitespace or the end
  * of the line: an id with an out-of-charset character (`--resume a/b`) is not
  * this repo's id shape, and a prefix of it (`a`) would be a different session.
  *

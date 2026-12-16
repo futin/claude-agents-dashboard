@@ -15,9 +15,8 @@ import type { JobError, PinSnapshot } from '../../shared/routine-file.js';
 import type { PinRow, RoutineJob } from '../../shared/types.js';
 import { writeFileAtomic } from './atomic-write.js';
 import type { Config } from './config.js';
-import { listPinRows, readyPinListOptions } from './management.js';
+import { readReadyPinRows } from './pin-rows.js';
 import { routineDirs, routineStateRoot } from './routine-config.js';
-import { getPinnedProjects } from './settings.js';
 
 export class RoutineStoreError extends Error {
   constructor(readonly code: 'exists' | 'bad-name', message: string) {
@@ -105,8 +104,7 @@ export function writePinsSnapshot(config: Config, rows: readonly PinRow[]): void
  * have settled, so a snapshot taken at boot never parses project dirs or classifies the desktop store inline (#662). Rejects when the read or the write throws.
  */
 export async function writePinsSnapshotWhenReady(config: Config): Promise<void> {
-  const pins = getPinnedProjects();
-  writePinsSnapshot(config, listPinRows(config, pins, await readyPinListOptions(pins)));
+  writePinsSnapshot(config, await readReadyPinRows(config));
 }
 
 /** The boot id as the OS reports it, read fresh: `sysctl` bounded by a 2 s timeout, which throws like any other failure and so reads as null. */

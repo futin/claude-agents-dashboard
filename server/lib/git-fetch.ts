@@ -12,8 +12,8 @@ import type { Config } from './config.js';
 import { gitBin } from './git-bin.js';
 import { hasOrigin, repoIdentity } from './git-identity.js';
 import { anyRepoLockHeld, heldRepoLocks, resetRepoLocks } from './git-locks.js';
-import { listPinRows, readyPinListOptions } from './management.js';
-import { getGitFetchSecs, getPinnedProjects } from './settings.js';
+import { readReadyPinRows } from './pin-rows.js';
+import { getGitFetchSecs } from './settings.js';
 
 /**
  * Exit code and output of one git call. `env` is an overlay the runner spreads over `process.env`. Resolves on any exit, `timedOut` when the timeout stopped
@@ -284,8 +284,7 @@ interface Resolved { toplevel: string; commonDir: string }
  * dir — the key `git-quick.ts` locks on.
  */
 async function resolvePins(config: Partial<Config>, run: FetchRunner): Promise<Resolved[]> {
-  const pinned = getPinnedProjects();
-  const pins = listPinRows(config, pinned, await readyPinListOptions(pinned));
+  const pins = await readReadyPinRows(config);
   const found = await Promise.all(pins.map(async (pin): Promise<Resolved | null> => {
     if (pin.path === null) return null;
     try {

@@ -33,11 +33,9 @@
 import https from 'node:https';
 import type { ClientRequest, IncomingMessage } from 'node:http';
 
-import { readAgentsCachedAsync } from './agents-cache.js';
 import { getState } from './remoteState.js';
-import { findTranscript, projectsRoot, sessionFromRef } from './scan.js';
-import { warmSessionTasks } from './tasks.js';
-import { warmTranscripts } from './transcript.js';
+import { findTranscript, projectsRoot } from './scan.js';
+import { buildSessionRowAsync } from './session-row.js';
 import { atDesk, readIdleSecs, type IdleReading } from './idle.js';
 import { getSettings } from './settings.js';
 import { staleEnvKeys } from './config.js';
@@ -273,20 +271,14 @@ export interface SessionLabel {
  * lookback still gets its name. Called only after the predicate has passed, so
  * the read is never paid for a push that will not be sent. `root` is a test seam.
  *
- * Async (#790): before the row is built, the three readers `sessionFromRef` leans on are warmed over that one transcript in slices — the task fold, the
- * tail memo and the agents fold — so the synchronous build that follows reads only what was appended since, rather than folding a whole transcript
+ * Async (#790): {@link buildSessionRowAsync}, the same builder that route uses, warms the row's readers in slices, so a whole transcript is never folded
  * inside the hook POST's turn. Never rejects.
  */
 export async function resolveSessionLabelAsync(config: Config, sessionId: string, root = projectsRoot()): Promise<SessionLabel> {
   try {
     if (labelResolver) return await labelResolver(config, sessionId);
     const ref = findTranscript(root, sessionId);
-    if (ref) {
-      await warmSessionTasks([ref.file]);
-      await warmTranscripts([ref.file]);
-      await readAgentsCachedAsync(ref.file);
-    }
-    const row = ref ? sessionFromRef(ref, { now: Date.now(), activeWindowMin: config.activeWindowMin, liveCwds: null, lessons: null }) : null;
+    const row = ref ? await buildSessionRowAsync(ref, { now: Date.now(), activeWindowMin: config.activeWindowMin, liveCwds: null, lessons: null }) : null;
     // `repo` names a worktree's main checkout, so a push from `zen-joliot-19719c` reads as the repo it belongs to.
     if (row) return { repo: row.repo ?? row.project, name: row.sessionName };
   } catch {

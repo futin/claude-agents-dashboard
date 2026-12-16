@@ -28,6 +28,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { claudeHome } from './paths.js';
+import { isSafeSessionId } from './session-id.js';
 
 /** `claude auth status` is a local read; it should never take this long. */
 const STATUS_TIMEOUT_MS = 15_000;
@@ -78,7 +79,7 @@ export function refreshEnv(parent: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
  * transcript exists from its first prompt, long before the Stop hook fires.
  */
 export function isRefreshSession(sessionId: string, homeDir?: string): boolean {
-  if (!/^[A-Za-z0-9._-]+$/.test(sessionId)) return false;
+  if (!isSafeSessionId(sessionId)) return false;
   const dir = refreshCwd(homeDir).replace(/[^A-Za-z0-9]/g, '-');
   return fs.existsSync(path.join(claudeHome(homeDir), 'projects', dir, `${sessionId}.jsonl`));
 }

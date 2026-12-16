@@ -7,6 +7,9 @@
  * plugin .mcp.json) — env/header values redacted to key names here, args and
  * urls scrubbed of secret-shaped values (#408).
  *
+ * Also owns the project lists and the pin rows every pinned-project reader shares ({@link listRecentProjects}, {@link listOlderProjects},
+ * {@link listPinRows}): which projects are listed and which path a pin resolves to. `pin-rows.ts` is the entry point for the stored pins.
+ *
  * Everything fails open: a missing directory, unreadable file, or malformed
  * JSON yields empty arrays/nulls — a scope is always a complete shape.
  *

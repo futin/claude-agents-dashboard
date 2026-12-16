@@ -21,12 +21,10 @@ import { findTranscriptByPrefix, projectsRoot, restatRef } from './scan.js';
 import type { TranscriptRef } from './scan.js';
 import { subagentDirOf } from './subagent-usage.js';
 import { claudeHome } from './paths.js';
+import { isSafeSessionId } from './session-id.js';
 import { sharedListing } from './transcript-listing.js';
 import { readLogEvents, recentLessons, statusForSession, verdictForSession } from './sessionAnalyticsLog.js';
 import type { AnalyticsReport, SessionAnalysis } from '../../shared/types.js';
-
-/** Logged ids are transcript UUID prefixes — restrict to safe chars (mirrors api.ts). */
-const ID_RE = /^[A-Za-z0-9._-]+$/;
 
 /** The global log path, honouring an injected home dir (tests). */
 function logPath(homeDir?: string): string {
@@ -111,7 +109,7 @@ export async function listReports(limit: number, opts: { homeDir?: string } = {}
 
   const reports: AnalyticsReport[] = [];
   for (const entry of recent) {
-    const held = ID_RE.test(entry.idPrefix)
+    const held = isSafeSessionId(entry.idPrefix)
       ? findTranscriptByPrefix(transcripts, entry.idPrefix)
       : undefined;
     const ref = held ? restatRef(held) ?? undefined : undefined;

@@ -11,12 +11,15 @@ import nodePath from 'node:path';
 
 import type { HubHandler } from 'lookout-widgets';
 
-import { launchRowIds, projectsRoot, sessionFromRef } from './lib/scan.js';
+import { launchRowIds, projectsRoot } from './lib/scan.js';
 import { scanSnapshot, sharedProcProbe } from './lib/scan-snapshot.js';
 import { resolveTranscript, sharedListing } from './lib/transcript-listing.js';
 import { readSessionAnalyticsLog } from './lib/sessionAnalyticsLog.js';
 import { desktopLiveSessionIds, desktopStoreReady } from './lib/archived.js';
-import { lastSessionEffort, lastSessionPermissionMode } from './lib/transcript.js';
+import { lastSessionPermissionMode } from './lib/transcript.js';
+import { SAFE_SESSION_ID_RE as ID_RE } from './lib/session-id.js';
+import { buildSessionRowAsync } from './lib/session-row.js';
+import { resumeLaunchModes } from './lib/resume-modes.js';
 import { buildSessionDetail } from './lib/session-detail.js';
 import { readSessionRegistry } from './lib/session-registry.js';
 import { readSessionSpendAsync } from './lib/session-spend.js';
@@ -30,10 +33,11 @@ import { BASELINE_MS, joinIntervals, separationBands } from './lib/usage-rate.js
 import { localOffsetMinutes } from './lib/usage-forecast.js';
 import { blankUsageProfile, emptyHistory, emptyRates, shapeUsageProfile, shapeUsageRates } from './lib/usage-shape.js';
 import {
-  listOlderProjects, listPinRows, listRecentProjects, pinResolveOptions, pinWarmsReady, readGlobalScope, readProjectScope, readServableFile, readyPinListOptions,
-  resolveProject, servablePathsFor
+  listOlderProjects, listPinRows, listRecentProjects, pinResolveOptions, pinWarmsReady, readGlobalScope, readProjectScope, readServableFile, resolveProject,
+  servablePathsFor
 } from './lib/management.js';
 import type { ProjectsOptions } from './lib/management.js';
+import { readReadyPinRows, readyStoredPinOptions } from './lib/pin-rows.js';
 import { claudeHome } from './lib/paths.js';
 import { listReports, reviewStatus } from './lib/analytics.js';
 import {
@@ -70,7 +74,7 @@ import { classifyOrigin, resolvePeer, type PeerOptions } from './lib/origin.js';
 import { releasesPayload } from './lib/releases.js';
 import { extForMime, isTranscribing, probeTranscribe, transcribe } from './lib/transcribe.js';
 import {
-  EFFORTS, adoptLaunched, clampPermission, forceStopSession, launch, launchRailFull, listLaunching, parseSpawnRequest, resumePermission,
+  adoptLaunched, clampPermission, forceStopSession, launch, launchRailFull, listLaunching, parseSpawnRequest,
   ownsLiveChild, probeSpawn, spawnEnv, stopSession, stoppedSessions, type ParseResult
 } from './lib/spawn.js';
 import { existingTrimFile, trimMap, writeTrimFile } from './lib/plugin-trim.js';
@@ -97,9 +101,6 @@ import type {
   HookWaitRequest, MessageWaitRequest, PermissionNotifyRequest, PinOrderRequest, PinWriteRequest, RemoteAnswerRequest, RoutineCreateRequest,
   RoutinePatch, RoutineReconcileRequest, RoutineRevealRequest, RoutineRunRequest, RoutineValidateRequest, RoutineWriteRequest, SessionStopRequest,
 } from '../shared/types.js';
-
-/** Session ids are transcript filenames (UUIDs) — restrict to safe chars. */
-const ID_RE = /^[A-Za-z0-9._-]+$/;
 
 /**
  * Hard ceilings for the per-request scan overrides below. `limit` is the one
@@ -1295,19 +1296,12 @@ export async function serveSpawn(config: Config, req: IncomingMessage, res: Serv
       const { t, tr } = target;
       const cwd = tr.cwd as string;
       const ref = { dirName: t.dirName, name: nodePath.basename(cwd), path: cwd, lastActiveMs: t.mtimeMs };
-      // `claude -p --resume` with no `--effort` runs at the CLI's own default (medium on 2.1.295 and 2.1.303, read off this machine's transcripts 2026-10-25), not the effort the session ran at, so a
-      // follow-up from the resume composer used to drop a high-effort session to medium mid-task. Carry the transcript's own value unless the
-      // request named one.
-      const recorded = parsed.input.effort ? null : lastSessionEffort(t.file);
-      const effort = recorded && (EFFORTS as readonly string[]).includes(recorded) ? recorded : parsed.input.effort;
-      // The same for the permission mode: with none named, parse made it `auto`, so a plan or acceptEdits session came back from a follow-up with
-      // more permissions than it was launched with (#674), and a `default` or `dontAsk` one too (#764). `resumePermission` keeps a ladder mode,
-      // clamped to today's ceiling, and resumes those two at `plan`.
-      const recordedMode = typeof body.permissionMode === 'string' ? null : lastSessionPermissionMode(t.file);
-      const permissionMode = resumePermission(recordedMode, config.spawnMaxPermission, parsed.input.permissionMode);
+      const modes = resumeLaunchModes(t.file, {
+        ...parsed.input, permissionModeNamed: typeof body.permissionMode === 'string', ceiling: config.spawnMaxPermission
+      });
       // A resume keeps the plugin set its first launch had, whatever this request asks: the trim file that launch wrote, or none.
       const settingsFile = existingTrimFile(rid) ?? undefined;
-      sessionId = launch(config, ref, { ...parsed.input, effort, permissionMode, suggestMarker, ...(settingsFile ? { settingsFile } : {}) }, rid);
+      sessionId = launch(config, ref, { ...parsed.input, ...modes, suggestMarker, ...(settingsFile ? { settingsFile } : {}) }, rid);
       clearHandOverFailed(rid);
     } else {
       const ref = fresh ?? resolveSpawnProject(config, body, options);
@@ -1521,7 +1515,7 @@ export async function serveConfigsIndex(config: Config, res: ServerResponse): Pr
   try {
     const [global, projects] = await Promise.all([
       readGlobalScope(),
-      readyPinListOptions(getPinnedProjects()).then(options => listRecentProjects(config, options))
+      readyStoredPinOptions().then(options => listRecentProjects(config, options))
     ]);
     data = { generatedAt: new Date().toISOString(), global, projects };
   } catch (e) {
@@ -1589,9 +1583,7 @@ export function overridePinRows(fn: ((config: Config) => ReturnType<typeof listP
  * caller answers that as a 500.
  */
 async function readPinRows(config: Config): Promise<ReturnType<typeof listPinRows>> {
-  if (pinRowsOverride) return pinRowsOverride(config);
-  const pins = getPinnedProjects();
-  return listPinRows(config, pins, await readyPinListOptions(pins));
+  return pinRowsOverride ? pinRowsOverride(config) : readReadyPinRows(config);
 }
 
 /**
@@ -1601,7 +1593,7 @@ async function readPinRows(config: Config): Promise<ReturnType<typeof listPinRow
 async function pinsPayload(config: Config): Promise<PinsResponse> {
   if (pinsPayloadOverride) return pinsPayloadOverride(config);
   // One listing for all three lists, which used to enumerate the tree five times between them.
-  const options = await readyPinListOptions(getPinnedProjects());
+  const options = await readyStoredPinOptions();
   return {
     pinned: listPinRows(config, getPinnedProjects(), options),
     recent: listRecentProjects(config, options).filter(r => !r.pinned),
@@ -1730,7 +1722,7 @@ export async function servePinsWrite(config: Config, req: IncomingMessage, res: 
   if (pinned) {
     let known: boolean;
     try {
-      const options = await readyPinListOptions(getPinnedProjects());
+      const options = await readyStoredPinOptions();
       known = [...listRecentProjects(config, options), ...listOlderProjects(config, options)]
         .some(r => r.dirName === dirName);
     } catch (e) {
@@ -2131,7 +2123,7 @@ export async function serveSessionRow(config: Config, id: string, res: ServerRes
     await desktopStoreReady();
     const ref = resolveTranscript(projectsRoot(), id);
     if (!ref) return sendJson(res, 404, { error: 'no such session' });
-    const row = sessionFromRef(ref, {
+    const row = await buildSessionRowAsync(ref, {
       now: Date.now(), activeWindowMin: config.activeWindowMin, liveCwds: null,
       lessons: config.showAnalytics === false ? null : readSessionAnalyticsLog(), desktopOwnedIds: desktopLiveSessionIds(),
       handOverFailedIds: handOverFailedIds(),

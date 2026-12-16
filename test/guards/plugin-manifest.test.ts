@@ -58,8 +58,8 @@ export function run(): number {
     assert.deepStrictEqual(entries, ['.claude-plugin', 'lib', 'skills']);
   })) p++; else f++;
 
-  if (test('plugin/lib/ holds exactly the nine generated .mjs modules plus the hand-written run-routine.mjs wrapper', () => {
-    assert.strictEqual(LIB_MODULES.length, 9);
+  if (test('plugin/lib/ holds exactly the ten generated .mjs modules plus the hand-written run-routine.mjs wrapper', () => {
+    assert.strictEqual(LIB_MODULES.length, 10);
     assert.deepStrictEqual(fs.readdirSync(path.join(root, 'plugin', 'lib')).sort(), [...LIB_MODULES.map((m) => m.out), 'run-routine.mjs'].sort());
   })) p++; else f++;
 

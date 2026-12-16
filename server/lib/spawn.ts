@@ -54,6 +54,7 @@ import { randomUUID } from 'node:crypto';
 import type { Config } from './config.js';
 import { DASHBOARD_ENTRYPOINT } from './entrypoint.js';
 import { parsePluginList } from './plugin-trim.js';
+import { isSafeSessionId } from './session-id.js';
 import type { LaunchSurface, LaunchingSession, PermissionMode, ProjectRef, SpawnRequest, StopState } from '../../shared/types.js';
 
 /** The permission ladder, lowest to highest. Array index order IS the ordering. */
@@ -177,13 +178,6 @@ export interface SpawnInput {
   settingsFile?: string;
 }
 
-/**
- * The charset a `resume` session id must match before it is looked up — the
- * same shape `api.ts`'s `ID_RE` holds every `:id` path segment to. Duplicated
- * rather than imported: this module stays free of the handler layer.
- */
-const RESUME_ID_RE = /^[A-Za-z0-9._-]+$/;
-
 /** Result of validating an untrusted POST body against {@link SpawnInput}. */
 export type ParseResult =
   | { ok: true; input: Omit<SpawnInput, 'sessionId'>; resumeId?: string; surface: LaunchSurface; trim?: { keep: string[] } }
@@ -218,7 +212,7 @@ export function parseSpawnRequest(body: unknown, ceiling: PermissionMode): Parse
   // The hand-over: `claude://resume` carries no prompt, so this one shape ignores `prompt` entirely, whatever it holds. Parsed before the prompt checks
   // so they never see it; every other shape keeps their errors in their order.
   if (b.resume !== undefined && surface === 'desktop') {
-    if (typeof b.resume !== 'string' || b.resume === '' || !RESUME_ID_RE.test(b.resume)) {
+    if (!isSafeSessionId(b.resume)) {
       return { ok: false, error: 'bad resume id' };
     }
     return {
@@ -263,7 +257,7 @@ export function parseSpawnRequest(body: unknown, ceiling: PermissionMode): Parse
   // combos, so they are never sent. `oneShot` goes too: resuming is the act of
   // wanting a conversation, so a resumed turn holds for a reply.
   if (b.resume !== undefined) {
-    if (typeof b.resume !== 'string' || b.resume === '' || !RESUME_ID_RE.test(b.resume)) {
+    if (!isSafeSessionId(b.resume)) {
       return { ok: false, error: 'bad resume id' };
     }
     return {
