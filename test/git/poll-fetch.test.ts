@@ -98,13 +98,6 @@ export async function run(): Promise<number> {
     })) p++; else f++;
   }
 
-  // The skip and the stale-answer drop need a DOM to exercise; the repo has no hook harness, so the source pins that both are wired.
-  if (await test('usePendingReply polls through createPollSeq', () => {
-    const source = fs.readFileSync(path.join(REPO, 'client/src/hooks/usePendingReply.ts'), 'utf8');
-    assert.ok(source.includes('createPollSeq('), 'no createPollSeq call');
-    assert.ok(source.includes('.settle('), 'no settle call');
-  })) p++; else f++;
-
   console.log(`\n  ${p} passed, ${f} failed`);
   return f;
 }

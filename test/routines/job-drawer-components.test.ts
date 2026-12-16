@@ -1,0 +1,207 @@
+/**
+ * `JobDrawer` mounted in a browser: Escape, the backdrop and Back close a clean drawer and leave a dirty one open with its edits, a refused Back re-arms
+ * the history entry so the next one is still caught, and a job gone from the poll closes a clean drawer but keeps a dirty one with Save off (#434) —
+ * on its own and inside `RoutinesView`, whose poll is what drops the job.
+ */
+import assert from 'node:assert';
+
+import { act, createElement as h } from 'react';
+
+import { $, click, installDom, keyDown, render, test, typeInto, type Dom, type Mounted } from '../client-dom.js';
+import { health } from '../visual/fixtures/health.js';
+import { pins } from '../visual/fixtures/pins.js';
+import { routineRuns, routines } from '../visual/fixtures/routines.js';
+import type { RoutineCtl } from '../../client/src/components/routines/ctl.js';
+import type { RoutineWriteResult } from '../../client/src/hooks/useRoutineWrite.js';
+import type { RoutineJobRow, RoutinesResponse } from '../../shared/types.js';
+
+const ROW: RoutineJobRow = routines.jobs.find(j => j.name === 'nightly-sync')!;
+const EDITED = ROW.text + 'one more line\n';
+const GONE_TEXT = 'gone on disk';
+
+function mkCtl(over: Partial<RoutineCtl> = {}): RoutineCtl {
+  const none = () => {};
+  return {
+    now: new Date(), machine: 'mac', dir: routines.dir, owner: true, locked: false, busy: new Set(), days: 7, phone: false, pins: [],
+    permission: { mode: 'auto', ceiling: 'auto' },
+    runNow: none, stop: none, toggle: none, openSession: async () => null, edit: none, reveal: none, copyLabel: none, allRuns: none,
+    ...over
+  };
+}
+
+export async function run(): Promise<number> {
+  console.log('\n=== job drawer component ===\n');
+  const dom: Dom = installDom();
+  const { default: JobDrawer } = await import('../../client/src/components/routines/JobDrawer.js');
+  const { default: RoutinesView } = await import('../../client/src/components/routines/RoutinesView.js');
+  let p = 0, f = 0;
+  const tally = (ok: boolean) => { if (ok) p++; else f++; };
+
+  // `armBackClose` pushes its entry, and `history.back()` lands its popstate, on later real macrotasks: wait them out inside `act`.
+  const wait = (ms = 20) => act(async () => { await new Promise(r => setTimeout(r, ms)); });
+  const back = async () => { await act(async () => { window.history.back(); }); await wait(); };
+
+  let listing: RoutinesResponse = routines;
+  dom.onFetch((url, init) => {
+    if (url === '/api/routines') return listing;
+    if (url.startsWith('/api/routines/runs')) return routineRuns;
+    if (url === '/api/routines/validate' && init?.method === 'POST') return { errors: [], summary: 'daily at 03:00', nextAt: null };
+    if (url === `/api/routines/${ROW.name}`) return { name: ROW.name, text: ROW.text, mtimeMs: ROW.mtimeMs };
+    if (url === '/api/health') return health;
+    if (url === '/api/pins') return pins;
+    return new Response('{}', { status: 404 });
+  });
+
+  const send = async (): Promise<RoutineWriteResult> => ({ ok: false, status: 0, body: undefined, failure: 'not expected in this suite' });
+  type Props = { gone?: boolean; ctl?: RoutineCtl };
+
+  /** Mounts the edit drawer on the nightly-sync row; `closes()` reads how many times `onClose` ran. The one `onClose` identity spans rerenders. */
+  const mount = async (): Promise<{ m: Mounted; closes: () => number; rerender(props: Props): Promise<void> }> => {
+    let n = 0;
+    const onClose = () => { n++; };
+    const el = (props: Props = {}) => h(JobDrawer, {
+      mode: 'edit', row: ROW, confirmDelete: false, existing: [ROW.name], ctl: props.ctl ?? mkCtl(), send, onClose, gone: props.gone ?? false
+    });
+    const m = await render(el());
+    await wait();
+    return { m, closes: () => n, rerender: props => m.rerender(el(props)) };
+  };
+  /** Unmount, then let the `back()` that spends a still-live entry land, so the next mount's push does not wait behind it. */
+  const drop = async (m: Mounted) => { await m.unmount(); await wait(); };
+  const ta = (root: ParentNode) => $<HTMLTextAreaElement>(root, '.rtn-ta');
+  const fileView = async (root: ParentNode) => {
+    const btn = [...root.querySelectorAll<HTMLButtonElement>('.seg button')].find(b => b.textContent === 'File');
+    if (!btn) throw new Error('no File button');
+    await click(btn);
+  };
+  const dirty = async (root: ParentNode) => {
+    await fileView(root);
+    await typeInto(ta(root), EDITED);
+    assert.ok(root.querySelector('.git-chip.amber') !== null, 'the unsaved chip shows');
+  };
+  const goneWarning = (root: ParentNode) => (root.textContent ?? '').includes(GONE_TEXT);
+  const primary = (root: ParentNode) => $<HTMLButtonElement>(root, '.rtn-primary');
+
+  const gestures: Array<[string, (m: Mounted) => Promise<void>]> = [
+    ['Escape', () => keyDown(document.body, 'Escape')],
+    ['backdrop', m => click($(m.container, '.rtn-back'))],
+    ['Back', () => back()]
+  ];
+
+  try {
+    tally(await test('a clean edit drawer closes on Escape, on a backdrop click and on Back', async () => {
+      for (const [label, gesture] of gestures) {
+        const { m, closes } = await mount();
+        assert.ok(m.container.querySelector('.git-chip.amber') === null, `${label}: the drawer starts clean`);
+        await gesture(m);
+        assert.strictEqual(closes(), 1, label);
+        await drop(m);
+      }
+    }));
+
+    tally(await test('a dirty edit drawer stays open on Escape, on a backdrop click and on Back, with the typed text kept', async () => {
+      for (const [label, gesture] of gestures) {
+        const { m, closes } = await mount();
+        await dirty(m.container);
+        await gesture(m);
+        assert.strictEqual(closes(), 0, label);
+        assert.strictEqual(ta(m.container).value, EDITED, label);
+        await drop(m);
+      }
+    }));
+
+    tally(await test('a click inside the drawer closes neither a clean nor a dirty drawer', async () => {
+      const { m, closes } = await mount();
+      await click($(m.container, '.rtn-dtitle'));
+      assert.strictEqual(closes(), 0, 'clean');
+      await dirty(m.container);
+      await click($(m.container, '.rtn-dtitle'));
+      assert.strictEqual(closes(), 0, 'dirty');
+      await drop(m);
+    }));
+
+    tally(await test('a refused Back re-arms the history entry: two Backs keep a dirty drawer, and once the text is put back the next Back closes it', async () => {
+      const { m, closes } = await mount();
+      await dirty(m.container);
+      await back();
+      assert.strictEqual(closes(), 0, 'first Back');
+      assert.deepStrictEqual(window.history.state, { chatDrawer: true }, 'the refused Back pushed a fresh entry');
+      await back();
+      assert.strictEqual(closes(), 0, 'second Back');
+      await typeInto(ta(m.container), ROW.text);
+      assert.ok(m.container.querySelector('.git-chip.amber') === null, 'clean again');
+      await back();
+      assert.strictEqual(closes(), 1, 'Back on the restored text');
+      await drop(m);
+    }));
+
+    tally(await test('gone from the poll: a clean drawer closes; a dirty one stays with Save off and the gone-on-disk warning', async () => {
+      const clean = await mount();
+      await clean.rerender({ gone: true });
+      assert.strictEqual(clean.closes(), 1, 'clean');
+      await drop(clean.m);
+
+      const d = await mount();
+      await dirty(d.m.container);
+      assert.strictEqual(primary(d.m.container).disabled, false, 'Save is on before the job goes');
+      assert.ok(!goneWarning(d.m.container), 'no warning before the job goes');
+      await d.rerender({ gone: true });
+      assert.strictEqual(d.closes(), 0, 'dirty');
+      assert.strictEqual(primary(d.m.container).disabled, true, 'Save is off once the job is gone');
+      assert.ok(goneWarning(d.m.container), 'the gone-on-disk warning shows');
+      assert.strictEqual(ta(d.m.container).value, EDITED);
+      await drop(d.m);
+    }));
+
+    tally(await test('a read-only drawer (ctl.owner false) closes on Escape', async () => {
+      const { m, closes, rerender } = await mount();
+      await rerender({ ctl: mkCtl({ owner: false }) });
+      assert.ok(m.container.querySelector('.git-chip.dim') !== null, 'the read-only chip shows');
+      await keyDown(document.body, 'Escape');
+      assert.strictEqual(closes(), 1);
+      await drop(m);
+    }));
+
+    /** Mounts the Routines page and opens nightly-sync's drawer through its row menu, as a user does. */
+    const openFromView = async (): Promise<Mounted> => {
+      listing = routines;
+      const m = await render(h(RoutinesView));
+      await click($(m.container, '[aria-label="More for nightly-sync"]'));
+      const item = [...m.container.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(b => b.textContent === 'Edit file');
+      if (!item) throw new Error('no Edit file menu item');
+      await click(item);
+      await wait();
+      $(m.container, '.rtn-drawer');
+      return m;
+    };
+    const withoutNightly = (): RoutinesResponse => ({ ...routines, jobs: routines.jobs.filter(j => j.name !== ROW.name) });
+
+    tally(await test('RoutinesView: a dirty drawer whose job leaves the poll stays, with the typed text, Save off and the warning', async () => {
+      const m = await openFromView();
+      await dirty(m.container);
+      listing = withoutNightly();
+      await dom.tick();
+      assert.ok(m.container.querySelector('[aria-label="More for nightly-sync"]') === null, 'the row left the ledger');
+      $(m.container, '.rtn-drawer');
+      assert.strictEqual(ta(m.container).value, EDITED);
+      assert.strictEqual(primary($(m.container, '.rtn-drawer')).disabled, true, 'Save is off');
+      assert.ok(goneWarning($(m.container, '.rtn-drawer')), 'the gone-on-disk warning shows');
+      await drop(m);
+    }));
+
+    tally(await test('RoutinesView: a clean drawer whose job leaves the poll closes', async () => {
+      const m = await openFromView();
+      listing = withoutNightly();
+      await dom.tick();
+      assert.ok(m.container.querySelector('[aria-label="More for nightly-sync"]') === null, 'the row left the ledger');
+      assert.ok(m.container.querySelector('.rtn-drawer') === null, 'the drawer closed');
+      await drop(m);
+    }));
+  } finally {
+    listing = routines;
+    await dom.restore();
+  }
+
+  console.log(`\n  ${p} passed, ${f} failed`);
+  return f;
+}
