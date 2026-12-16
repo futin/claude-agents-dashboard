@@ -1,6 +1,7 @@
 /** The chat drawer's three reply panels mounted in a browser, with the API answered by a stub: `usePendingQuestion`, `usePendingPlan` and
  * `usePendingMessage`, all three over `usePendingReply`. The URL each polls and posts to, the body each reply and dismissal sends, every answer and refusal
- * a POST can get back, the guards that refuse a send, what a later poll does to an accepted banner, a session switch, and the poll stopping on unmount. */
+ * a POST can get back, the guards that refuse a send, what a later poll does to an accepted banner, a session switch, and the poll stopping on unmount.
+ * The poll's ordering too: a tick is skipped while its request is out, and a switched-from session's late answer never reaches the new one's panel. */
 import assert from 'node:assert';
 
 import { act } from 'react';
@@ -274,6 +275,46 @@ export async function run(): Promise<number> {
 
     await r.unmount();
     assert.strictEqual(dom.intervals(), 0);
+  }));
+
+  tally(await test('usePendingQuestion: a tick while the poll is out sends nothing; once it answers, the next tick polls again', async () => {
+    dom.calls.length = 0;
+    let release: (v: unknown) => void = () => {};
+    const rt = routes(() => new Promise(res => { release = res; }));
+    const polls = () => dom.calls.filter(c => c.init?.method !== 'POST').length;
+    const r = await renderHook((id: string) => usePendingQuestion(id), 's1');
+    assert.strictEqual(polls(), 1);
+    await dom.tick();
+    await dom.tick();
+    assert.strictEqual(polls(), 1, 'a slow poll is not piled on');
+
+    rt.poll = () => ({ id: 's1', pending: null });
+    release({ id: 's1', pending: question('q1') });
+    await flush();
+    assert.strictEqual(r.result.current.pending?.questionId, 'q1');
+    await dom.tick();
+    assert.strictEqual(polls(), 2, 'an answered poll opens the skip again');
+    await r.unmount();
+  }));
+
+  tally(await test("usePendingQuestion: a session switch polls the new id at once, and the old session's late answer is dropped", async () => {
+    dom.calls.length = 0;
+    let releaseS1: (v: unknown) => void = () => {};
+    dom.onFetch(url => (url.includes('/s1/')
+      ? new Promise(res => { releaseS1 = res; })
+      : { id: 's2', pending: null }));
+    const r = await renderHook((id: string) => usePendingQuestion(id), 's1');
+    assert.deepStrictEqual(dom.calls.map(c => c.url), ['/api/sessions/s1/question']);
+
+    await r.rerender('s2');
+    assert.deepStrictEqual(dom.calls.map(c => c.url), ['/api/sessions/s1/question', '/api/sessions/s2/question'],
+      "the new session's poll is not held behind the old one still out");
+    assert.strictEqual(r.result.current.pending, null);
+
+    releaseS1({ id: 's1', pending: question('q-old') });
+    await flush();
+    assert.strictEqual(r.result.current.pending, null, "s1's question must not appear on s2's panel");
+    await r.unmount();
   }));
 
   // ── usePendingPlan ──────────────────────────────────────────────────────
