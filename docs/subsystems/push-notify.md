@@ -171,7 +171,8 @@ idle check runs, so it never holds. Run-ownership is a property of the *caller*,
 why an env var has to carry it — the tty and entrypoint the hook inspects both describe the
 front end, and by those tests every one of these sessions is simply headless. Any other
 headless session the dashboard did not spawn is declined server-side and gets the same plain
-"finished" push ([remote-message](remote-message.md), #781); so does a one-shot launch (`CLAUDE_DASHBOARD_ONESHOT`), on the same `notify_fallback` route.
+"finished" push ([remote-message](remote-message.md), #781); so does a one-shot launch (`CLAUDE_DASHBOARD_ONESHOT`), on the same `notify_fallback` route, except a desktop launch's first turn while you are away
+(`CLAUDE_DASHBOARD_HANDOVER`), which holds.
 Routine steps, the token-renewal turn (#178) and autopilot-blocked stops push nothing ([hooks-setup](../workflows/hooks-setup.md#routine-runs)).
 Push eligibility is unchanged; only which route reached the notifier. The hook's check gates which route fires
 (and so which phrase and suppression rule apply), not whether `stop` pushes at all — see

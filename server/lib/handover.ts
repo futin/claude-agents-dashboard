@@ -12,6 +12,7 @@
 
 import { openDesktopUrl, releaseDesktopLaunch, reserveDesktopLaunch, resumeUrl } from './desktop.js';
 import { findTranscript, projectsRoot } from './scan.js';
+import { getPendingMessage } from './messages.js';
 import { launchEntryState } from './spawn.js';
 import { readTranscript } from './transcript.js';
 
@@ -49,6 +50,12 @@ export async function stepHandOver(w: HandOverWatch, now: number = Date.now()): 
     w.settledMtimeMs = null;
     // Gone without a finished turn: stopped from the dashboard, or crashed. It stays a dashboard session.
     return state === null ? 'gave-up' : 'wait';
+  }
+  // A reply window held on this turn (you were away when it ended, `CLAUDE_DASHBOARD_HANDOVER`): a reply from the phone continues the turn here, so the
+  // app must not take the transcript yet. Coming back to the keyboard releases the hold, the turn ends, and the settle below starts from scratch.
+  if (getPendingMessage(w.id)) {
+    w.settledMtimeMs = null;
+    return 'wait';
   }
   if (w.settledMtimeMs !== t.mtimeMs) {
     w.settledMtimeMs = t.mtimeMs;

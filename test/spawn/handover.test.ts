@@ -15,6 +15,7 @@ import {
   HANDOVER_MAX_MS, HANDOVER_POLL_MS, handOverFailedIds, markHandOverFailed, overrideHandOverTimer, resetHandOvers, stepHandOver, watchHandOver, watchedHandOvers,
   type HandOverWatch
 } from '../../server/lib/handover.js';
+import { register as registerMessage, cancel as cancelMessage, resetStore as resetMessages } from '../../server/lib/messages.js';
 import { adoptLaunched, launch, resetLaunches, setSpawner } from '../../server/lib/spawn.js';
 import type { Config } from '../../server/lib/config.js';
 import type { ChildProcess } from 'node:child_process';
@@ -53,7 +54,7 @@ async function test(name: string, fn: (f: Fixture) => Promise<void>): Promise<bo
   finally {
     if (prevHome === undefined) delete process.env.HOME; else process.env.HOME = prevHome;
     setSpawner(null); overrideDesktop({ run: null }); overrideHandOverTimer(null);
-    resetLaunches(); resetDesktopRail(); resetHandOvers();
+    resetLaunches(); resetDesktopRail(); resetHandOvers(); resetMessages();
     fs.rmSync(home, { recursive: true, force: true });
   }
 }
@@ -139,6 +140,34 @@ export async function run(): Promise<number> {
     assert.equal(await stepHandOver(w), 'wait', 'a new end_turn settles from scratch');
     assert.equal(await stepHandOver(w), 'handed-over');
     assert.equal(f.opened.length, 1);
+  }));
+
+  // You were away when the first turn ended, so the Stop hook holds a reply window (`CLAUDE_DASHBOARD_HANDOVER`). A phone reply continues the turn in this
+  // child; handing over under it would put the app's writer on the same transcript. The release is the mirror: without it a watch that never hands over
+  // would pass the first half.
+  check(await test('a finished turn holding a reply window is not handed over until the hold ends', async f => {
+    const w = launched(f);
+    write(f, w.id, [user, endTurn]);
+    const messageId = registerMessage(w.id, 60_000, () => undefined);
+    try {
+      assert.equal(await stepHandOver(w), 'wait');
+      assert.equal(await stepHandOver(w), 'wait', 'an unchanged transcript under a hold still waits');
+      assert.equal(await stepHandOver(w), 'wait');
+      assert.deepEqual(f.opened, []);
+    } finally { cancelMessage(w.id, messageId); }
+    assert.equal(await stepHandOver(w), 'wait', 'the settle starts from scratch once the hold is gone');
+    assert.equal(await stepHandOver(w), 'handed-over');
+    assert.deepEqual(f.opened, [[`claude://resume?session=${w.id}`]]);
+  }));
+
+  check(await test('a reply window on another session does not hold this hand-over back', async f => {
+    const w = launched(f);
+    write(f, w.id, [user, endTurn]);
+    const messageId = registerMessage('some-other-session', 60_000, () => undefined);
+    try {
+      assert.equal(await stepHandOver(w), 'wait');
+      assert.equal(await stepHandOver(w), 'handed-over');
+    } finally { cancelMessage('some-other-session', messageId); }
   }));
 
   check(await test('a launch that failed is given up, finished transcript or not', async f => {

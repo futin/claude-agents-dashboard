@@ -159,11 +159,19 @@ app, through its `claude://resume` link, and `SpawnResponse` is the union `{surf
   - **The first turn is kept short** (`SpawnInput.kickoff`, set only by `launchForDesktop`; `parseSpawnRequest` never reads it from a body). Without it a
     long task ran its whole first turn headless and reached the app only when it finished. The child gets `--append-system-prompt
     DESKTOP_KICKOFF_PROMPT`: answer a quick question outright, otherwise reply with a short plan and end the turn, so the hand-over fires within seconds and
-    the work starts when the user says go in the app. The resume link carries no prompt, so nothing can continue the work unattended once the turn ends.
+    the work starts when the user says go, in the app or from the phone (next). The resume link carries no prompt, so nothing can continue the work unattended once the turn ends.
     **`--system-prompt-snapshot off` goes with it, and is load-bearing:** by default the CLI records the rendered system prompt, appended text included,
     and replays it on every resume. Measured on 2.1.319 (2026-11-10): a session started with an appended marker and resumed without the flag still quoted
     the marker, and one started with the snapshot off answered `NONE`. Without `off`, every turn in the app would carry the "stop early" instruction. A CLI
     older than the snapshot flag refuses the unknown option, and the launch then fails like any other bad launch.
+  - **Away, the first turn holds for a phone reply** (`CLAUDE_DASHBOARD_HANDOVER=<session id>`, set by `spawnEnv` only on a `kickoff` launch; the hook honours it only for that id, so a `claude -p`
+    the session starts inherits nothing from it). A dashboard child has
+    no `AskUserQuestion` (0 calls across 757 dashboard-spawned transcripts, counted 2026-12-21), so the kickoff's question is prose, and the one channel
+    that reaches a phone is the Stop hook's [reply window](remote-message.md). One-shot alone turns that away; the marker overrides it and makes the hook
+    treat the child as a desktop turn, not a headless one: at the desk it pushes "finished" and ends, so the hand-over fires as before; away it holds
+    with `headless: false`, so coming back releases it through the idle sweep. While the hold is open `stepHandOver` waits (`getPendingMessage`) and
+    resets its settle: a reply continues the work in this child, and the hand-over fires once that turn ends and you are back. The hold must register
+    within the settle poll (≥ `HANDOVER_POLL_MS` after the `end_turn` record); the hook does that in well under a second.
   - **The settle poll** is there for a Stop hook that blocks the stop: that starts another turn right after the `end_turn` record, and the link fired then
     would put the app's writer on a transcript mid-turn, which forks it ([§Two writers](#two-writers-on-one-transcript-21259)). After the settle, the child
     is in its post-turn linger, where the second writer is benign; the watch never signals it.

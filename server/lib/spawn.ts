@@ -79,7 +79,7 @@ export const NAME_CAP = 60;
 export const DESKTOP_KICKOFF_PROMPT =
   'This session moves to the Claude desktop app as soon as this turn ends, and the user continues it there. Keep this first turn short. ' +
   'If the request is a quick question you can answer in a few steps, answer it. Otherwise do not start the work: reply with a brief plan of how ' +
-  'you will approach it and any question you need answered first, then end your turn. The user will tell you to go ahead in the desktop app.';
+  'you will approach it and any question you need answered first, then end your turn. The user will tell you when to go ahead.';
 
 /**
  * Appended (with `--system-prompt-snapshot off`) when `SpawnInput.suggestMarker` is set, so a turn that waits on the user ends with the `<!-- suggest: … -->`
@@ -777,12 +777,17 @@ function fail(sessionId: string, exitCode: number | undefined, error: string, ch
  * would otherwise turn the reply hold off for every child it spawns. The one
  * value set back is this tool's own label, under SPAWN_OWN_ENTRYPOINT.
  */
-export function spawnEnv(config: Config, oneShot: boolean): NodeJS.ProcessEnv {
+export function spawnEnv(config: Config, oneShot: boolean, handOverId?: string): NodeJS.ProcessEnv {
   const env = { ...process.env };
   delete env.CLAUDE_CODE_ENTRYPOINT;
   if (config.spawnOwnEntrypoint) env.CLAUDE_CODE_ENTRYPOINT = DASHBOARD_ENTRYPOINT;
   delete env.CLAUDE_DASHBOARD_ONESHOT;
   if (oneShot) env.CLAUDE_DASHBOARD_ONESHOT = '1';
+  // A desktop launch's first turn (`kickoff`): the Stop hook holds it for a phone reply when you are away, as it would a desktop-app turn, so a question
+  // asked while you are gone reaches you (docs/subsystems/spawn-resume.md §Launching in the desktop app). The value is the session's own id, so a
+  // `claude -p` the session starts inherits a marker that names some other session and gets nothing from it. Deleted first for the same reason as above.
+  delete env.CLAUDE_DASHBOARD_HANDOVER;
+  if (handOverId) env.CLAUDE_DASHBOARD_HANDOVER = handOverId;
   return env;
 }
 
@@ -838,7 +843,7 @@ export function launch(
   const args = buildSpawnArgs({ ...input, sessionId, resume: resumeId !== undefined });
   const doSpawn = spawner ?? nodeSpawn;
 
-  const env = spawnEnv(config, input.oneShot === true);
+  const env = spawnEnv(config, input.oneShot === true, input.kickoff === true ? sessionId : undefined);
 
   let child: ChildProcess;
   try {
