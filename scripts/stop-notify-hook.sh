@@ -106,6 +106,15 @@ case "$TTY_NAME" in '??'|'?') HEADLESS=true ;; esac
 # new headless front-end still fails closed.
 case "$CLAUDE_CODE_ENTRYPOINT" in claude-desktop) HEADLESS=false ;; esac
 
+# A desktop launch's first turn runs as a dashboard `claude -p` child (no TTY), then moves to the desktop app once it ends. The dashboard stamps
+# CLAUDE_DASHBOARD_HANDOVER=<its session id> on it (spawn.ts spawnEnv). It is treated like a desktop turn, not a headless one: at the desk there is no
+# hold, so the hand-over fires within seconds; away, the turn holds for a phone reply, and the idle sweep releases it when you come back, which a headless
+# hold is exempt from. The hand-over waits while the hold is open (server/lib/handover.ts). Only the id match counts: a `claude -p` the session starts
+# inherits the variable, and must not be held on it.
+HANDOVER=false
+[ -n "$CLAUDE_DASHBOARD_HANDOVER" ] && [ "$CLAUDE_DASHBOARD_HANDOVER" = "$SESSION_ID" ] && HANDOVER=true
+[ "$HANDOVER" = "true" ] && HEADLESS=false
+
 # The pre-feature behaviour: tell the dashboard a turn finished (it decides
 # whether that is worth a push) and end the turn. Mid-conversation stops
 # (SHA=true) skip it — the old script exited before notifying there too.
@@ -162,7 +171,9 @@ fi
 # orchestrator run. Follow-ups go through Resume. The server would decline its
 # hold anyway only if it had lost the handle; a live one-shot child is still
 # this server's, so the marker is what keeps it from holding.
-if [ -n "$CLAUDE_DASHBOARD_ONESHOT" ]; then
+# The desktop launch is one-shot too, but its first turn is the only place a question asked while you are away can reach you, so the hand-over
+# marker above overrides this exit.
+if [ -n "$CLAUDE_DASHBOARD_ONESHOT" ] && [ "$HANDOVER" != "true" ]; then
   notify_fallback
 fi
 

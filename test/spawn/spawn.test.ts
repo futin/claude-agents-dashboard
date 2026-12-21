@@ -1785,6 +1785,35 @@ export async function run(): Promise<number> {
     }
   })) p++; else f++;
 
+  if (test('a kickoff launch sets CLAUDE_DASHBOARD_HANDOVER to its own session id, so its first turn can hold for a phone reply', () => {
+    resetLaunches();
+    const calls: SpawnCall[] = [];
+    setSpawner(fakeSpawner(calls, []));
+    try {
+      const id = launch(cfg(), REF, baseInput({ oneShot: true, kickoff: true }));
+      const env = calls[0].options.env as Record<string, string>;
+      assert.strictEqual(env.CLAUDE_DASHBOARD_HANDOVER, id);
+      assert.strictEqual(env.CLAUDE_DASHBOARD_ONESHOT, '1');
+    } finally { setSpawner(null); }
+  })) p++; else f++;
+
+  if (test('a launch without kickoff strips an inherited CLAUDE_DASHBOARD_HANDOVER (server started inside a hand-over child)', () => {
+    resetLaunches();
+    const calls: SpawnCall[] = [];
+    setSpawner(fakeSpawner(calls, []));
+    const prev = process.env.CLAUDE_DASHBOARD_HANDOVER;
+    process.env.CLAUDE_DASHBOARD_HANDOVER = '1';
+    try {
+      launch(cfg(), REF, baseInput({ oneShot: true }));
+      const env = calls[0].options.env as Record<string, string>;
+      assert.ok(!('CLAUDE_DASHBOARD_HANDOVER' in env), 'a plain one-shot launch must not hold, whatever the server inherited');
+    } finally {
+      if (prev === undefined) delete process.env.CLAUDE_DASHBOARD_HANDOVER;
+      else process.env.CLAUDE_DASHBOARD_HANDOVER = prev;
+      setSpawner(null);
+    }
+  })) p++; else f++;
+
   if (test('stopSession still SIGTERMs a launching resume entry', () => {
     resetLaunches();
     const children: FakeChild[] = [];

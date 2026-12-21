@@ -42,7 +42,7 @@ turn-end is by definition a mid-hook-conversation stop.
 So the flag changed jobs. It is no longer control flow; it is data:
 
 ```bash
-# scripts/stop-notify-hook.sh:183-189
+# scripts/stop-notify-hook.sh:194-200
 BODY=$(jq -cn \
   --arg sid "$SESSION_ID" \
   --arg pm "$PERM_MODE" \
@@ -75,7 +75,7 @@ platform is strictly better here.
 `notify_fallback` is a shell function used as a jump target:
 
 ```bash
-# scripts/stop-notify-hook.sh:111-118
+# scripts/stop-notify-hook.sh:121-128
 notify_fallback() {
   [ "$SHA" = "true" ] && exit 0
   BODY=$(jq -cn --arg sid "$SESSION_ID" --arg pm "$PERM_MODE" \

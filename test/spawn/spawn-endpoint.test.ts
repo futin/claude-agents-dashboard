@@ -759,6 +759,7 @@ export async function run(): Promise<number> {
       assert.equal(calls.length, 1, 'one headless child');
       assert.equal(calls[0].cwd, process.cwd(), 'in the picked project');
       assert.equal(calls[0].env?.CLAUDE_DASHBOARD_ONESHOT, '1', 'one-shot forced on, so the first turn ends');
+      assert.equal(calls[0].env?.CLAUDE_DASHBOARD_HANDOVER, json?.sessionId, 'marked with its own id, so an away first turn holds for a phone reply');
       assert.ok(!calls[0].args.includes('--remote-control'), 'remote control forced off');
       assert.equal(calls[0].args[calls[0].args.indexOf('--model') + 1], 'opus', 'the model applies');
       assert.equal(calls[0].args[calls[0].args.indexOf('--effort') + 1], 'high', 'the effort applies');

@@ -61,7 +61,7 @@ async function runHook(
   const env: NodeJS.ProcessEnv = { ...process.env, CLAUDECODE: '1', CLAUDE_DASHBOARD_URL: url, CLAUDE_DASHBOARD_IDLE_SECS: '0', HOME: home };
   // Every marker the hook reads is cleared, so a suite run from inside a routine or a desktop session sees the case's env, not its own.
   for (const k of ['BM_ORCH_RUN', 'CLAUDE_DASHBOARD_ONESHOT', 'CLAUDE_DASHBOARD_ANSWER_TIMEOUT', 'CLAUDE_DASHBOARD_REFRESH', 'CLAUDE_DASHBOARD_ROUTINE',
-    'CLAUDE_DASHBOARD_SCHEDULE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CONFIG_DIR']) delete env[k];
+    'CLAUDE_DASHBOARD_SCHEDULE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CONFIG_DIR', 'CLAUDE_DASHBOARD_HANDOVER']) delete env[k];
   if (oneShot !== undefined) env.CLAUDE_DASHBOARD_ONESHOT = oneShot;
   Object.assign(env, extra);
   const child = spawn('bash', [HOOK], { env, stdio: ['pipe', 'pipe', 'ignore'] });
@@ -302,6 +302,37 @@ export async function run(): Promise<number> {
           assert.strictEqual(waits[0].body.headless, false);
           assert.strictEqual(count(dash.posts, '/api/notify/event'), 0);
         } finally { await dash.close(); }
+      })) p++; else f++;
+
+      // A desktop launch's first turn: a one-shot `claude -p` child with no TTY, marked CLAUDE_DASHBOARD_HANDOVER=<its id>. It goes through the idle gate
+      // like a desktop turn: away it holds with headless: false (so coming back releases it), at the desk it pushes and ends so the hand-over fires.
+      // The one-shot-only case above, and the empty and other-id cases below, are the mirror: without its own id the same child never holds.
+      if (await ok('hand-over first turn (one-shot + CLAUDE_DASHBOARD_HANDOVER=its id, no TTY): away → holds with headless: false; at the desk → one push', async () => {
+        for (const [idle, holds] of [[120, true], [5, false]] as const) {
+          const dash = await fakeDashboard(true);
+          try {
+            const env = { ...classified(fakeBin(bins, `handover-${idle}`, '??', idle), 'claude-agents-dashboard'), CLAUDE_DASHBOARD_HANDOVER: 's1' };
+            const r = await runHook(dash.url, home, '1', false, env);
+            assert.strictEqual(r.code, 0);
+            const waits = dash.posts.filter(x => x.path === '/api/messages/wait');
+            assert.strictEqual(waits.length, holds ? 1 : 0, `idle ${idle}s: hold`);
+            assert.strictEqual(count(dash.posts, '/api/notify/event'), holds ? 0 : 1, `idle ${idle}s: fallback push`);
+            if (holds) assert.strictEqual(waits[0].body.headless, false, 'so the idle sweep releases it when you come back');
+          } finally { await dash.close(); }
+        }
+      })) p++; else f++;
+
+      // The other-id row is a `claude -p` the hand-over session started itself: it inherits the variable, and must keep the one-shot exit.
+      if (await ok('CLAUDE_DASHBOARD_HANDOVER empty or naming another session, on a one-shot child: the one-shot exit stands — one push, no hold', async () => {
+        for (const v of ['', 'some-other-session']) {
+          const dash = await fakeDashboard(true);
+          try {
+            const env = { ...classified(fakeBin(bins, `handover-not-${v || 'empty'}`, '??', 120), 'claude-agents-dashboard'), CLAUDE_DASHBOARD_HANDOVER: v };
+            await runHook(dash.url, home, '1', false, env);
+            assert.strictEqual(count(dash.posts, '/api/messages/wait'), 0, `CLAUDE_DASHBOARD_HANDOVER=${JSON.stringify(v)}: no hold`);
+            assert.strictEqual(count(dash.posts, '/api/notify/event'), 1, `CLAUDE_DASHBOARD_HANDOVER=${JSON.stringify(v)}: one push`);
+          } finally { await dash.close(); }
+        }
       })) p++; else f++;
 
       // Control: the fake `ps` is the one the hook ran. A real tty name, no entrypoint, goes through the same gate both ways.
