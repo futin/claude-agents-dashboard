@@ -1,5 +1,6 @@
 import type { LaunchingSession, Session } from '../../../../shared/types';
 import { fmtTok, fmtWindow } from '../../lib/format';
+import { AccountTag } from '../AccountTag';
 import { ActLine, Bar, ChatButton, Dot, LaunchPill, Pct, Tags, keyActivate, launchState } from './atoms';
 import { Expanded } from './Expanded';
 import { SpentSide } from './Spent';
@@ -26,7 +27,7 @@ function Tile({ s, open, onToggle, onOpenChat }: { s: Session; open: boolean; on
     <div className={`s-card sm tile ${s.status}${open ? ' selected' : ''}`} onClick={onToggle} onKeyDown={keyActivate(onToggle)} tabIndex={0} role="button" aria-expanded={open}>
       <div className="tile-h">
         <Dot status={s.status} />
-        <span className="nm">{s.sessionName || s.project}</span>
+        <span className="nm"><AccountTag s={s} />{s.sessionName || s.project}</span>
         <ChatButton s={s} onOpenChat={onOpenChat} />
       </div>
       <div className="tile-sub"><Tags s={s} withTitle={false} /></div>

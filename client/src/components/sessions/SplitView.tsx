@@ -1,5 +1,6 @@
 import type { LaunchingSession, Session } from '../../../../shared/types';
 import { formatAgo } from '../../lib/format';
+import { AccountTag } from '../AccountTag';
 import { ActLine, Bar, ChatButton, Dot, LaunchPill, Pct, StatusPill, Tags, Tok, ToolChip, keyActivate, launchState } from './atoms';
 import { Expanded } from './Expanded';
 import { SpentKv } from './Spent';
@@ -38,7 +39,7 @@ export function SplitView({ sessions, launching, selectedId, onSelect, onOpenCha
           >
             <Dot status={s.status} />
             <span className="nm">
-              <span className="t">{s.sessionName || s.project}</span>
+              <span className="t"><AccountTag s={s} />{s.sessionName || s.project}</span>
               {s.sessionName && <span className="proj-pill">{s.project}</span>}
             </span>
             <Pct s={s} />
@@ -62,7 +63,7 @@ function Inspector({ s, onOpenChat }: { s: Session; onOpenChat: () => void }) {
     <div className="s-card inspect">
       <div className="ins-head">
         <div className="who2">
-          <div className="ct">{s.sessionName || s.project}</div>
+          <div className="ct"><AccountTag s={s} />{s.sessionName || s.project}</div>
           <div className="ins-meta"><Dot status={s.status} /><StatusPill s={s} /><Tags s={s} withTitle={false} /></div>
         </div>
         <ChatButton s={s} onOpenChat={onOpenChat} />

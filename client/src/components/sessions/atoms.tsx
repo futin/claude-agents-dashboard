@@ -9,6 +9,7 @@ import { chatTab } from '../../lib/holds';
 import { stopControl } from '../../lib/stopControl';
 import { surfacePill } from '../../lib/surface';
 import { taskProgress } from '../../lib/tasks';
+import { AccountTag } from '../AccountTag';
 import Chevron from '../Chevron';
 
 /**
@@ -39,7 +40,7 @@ export function StatusPill({ s }: { s: Session }) {
 
 /** The session's name (custom title, else project) as the row's lead. */
 export function Title({ s }: { s: Session }) {
-  return <span className="sname">{s.sessionName || s.project}</span>;
+  return <span className="sname"><AccountTag s={s} />{s.sessionName || s.project}</span>;
 }
 
 /**

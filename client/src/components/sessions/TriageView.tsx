@@ -2,6 +2,7 @@ import type { LaunchingSession, Session } from '../../../../shared/types';
 import { formatAgo } from '../../lib/format';
 import { chatTab } from '../../lib/holds';
 import { triageGroups } from '../../lib/triage';
+import { AccountTag } from '../AccountTag';
 import { Act, ActLine, Bar, ChatButton, Dot, LaunchPill, Pct, Tags, TaskPill, Tok, launchState } from './atoms';
 import { SpentInline } from './Spent';
 
@@ -60,7 +61,7 @@ function Need({ s, onOpenChat }: { s: Session; onOpenChat: () => void }) {
       <div>
         <div className="need-who">
           <Dot status={s.status} />
-          <b>{s.sessionName || s.project}</b>
+          <b><AccountTag s={s} />{s.sessionName || s.project}</b>
           <Tags s={s} withTitle={false} />
         </div>
         <div className="need-meta">
@@ -86,7 +87,7 @@ function QRow({ s, onOpenChat }: { s: Session; onOpenChat: () => void }) {
   return (
     <div className={`qrow ${s.status}`}>
       <Dot status={s.status} />
-      <span className="nm">{s.sessionName || s.project}</span>
+      <span className="nm"><AccountTag s={s} />{s.sessionName || s.project}</span>
       {s.sessionName ? <span className="proj-pill">{s.project}</span> : s.gitBranch && <span className="branch" title={s.gitBranch}>{s.gitBranch}</span>}
       {/* Kept at every width, unlike the branch and gauge: progress is what a working row is scanned for, and `.nm` ellipsises to make room. */}
       <TaskPill s={s} />

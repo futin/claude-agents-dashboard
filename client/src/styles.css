@@ -24,6 +24,8 @@
   --cyan:#55d0dd;             /* the one interactive accent */
   --red:#e0533f;              /* danger thresholds */
   --magenta:#cf6f9e;          /* Task subagent / kaizen */
+  /* one colour per account, the fill behind a badge whose text is --strip (4.5:1 in every theme: test/guards/account-contrast.test.ts) */
+  --a1:#8fb0ff;--a2:#c3a1f5;--a3:#5cc6cf;--a4:#f08bb8;--a5:#dfae62;--a6:#a5c96d;
   --on-accent:#0c1220;        /* ink ON a filled accent (the amber Send button) */
   --scrim:rgba(4,8,16,.66);   /* drawer backdrop */
   --shadow:rgba(0,0,0,.4);    /* card lift — lighter themes need far less */
@@ -72,6 +74,7 @@
   --ink:#e4e5e7;--ink2:#a6a9ae;--ink3:#6d7176;
   --green:#5ac98a;--amber:#e6a445;--mustard:#c8b45e;--cyan:#6fc5cf;
   --red:#dd5f4c;--magenta:#c47fa4;
+  --a1:#8fb0ff;--a2:#c3a1f5;--a3:#5cc6cf;--a4:#f08bb8;--a5:#dfae62;--a6:#a5c96d;
   --on-accent:#111214;--scrim:rgba(0,0,0,.66);
   --shadow:rgba(0,0,0,.45);--shadow2:rgba(0,0,0,.55);
 }
@@ -84,6 +87,7 @@
   --ink:#ffcf7a;--ink2:#c69a4f;--ink3:#8a6a35;
   --green:#c8d24a;--amber:#ffb03a;--mustard:#e0a63c;--cyan:#ffc76b;
   --red:#e2603a;--magenta:#e0975a;
+  --a1:#8fb0ff;--a2:#c3a1f5;--a3:#5cc6cf;--a4:#f08bb8;--a5:#dfae62;--a6:#a5c96d;
   --on-accent:#0a0805;--scrim:rgba(10,6,0,.72);
   --shadow:rgba(0,0,0,.55);--shadow2:rgba(0,0,0,.65);
 }
@@ -95,6 +99,7 @@
   --ink:#d7ecdf;--ink2:#94b7a4;--ink3:#5e7e6c;
   --green:#4fe09a;--amber:#ffbe52;--mustard:#cfc55e;--cyan:#54cfba;
   --red:#e2664b;--magenta:#c982ad;
+  --a1:#8fb0ff;--a2:#c3a1f5;--a3:#5cc6cf;--a4:#f08bb8;--a5:#dfae62;--a6:#a5c96d;
   --on-accent:#07120d;--scrim:rgba(2,10,7,.68);
   --shadow:rgba(0,0,0,.42);--shadow2:rgba(0,0,0,.52);
 }
@@ -143,6 +148,7 @@
   --amber-tint:color-mix(in srgb,#c4761f 11%,transparent);--amber-ink:#945917;
   --mustard-tint:color-mix(in srgb,#9a8712 13%,transparent);--mustard-ink:#74660e;
   --red-tint:color-mix(in srgb,#aa3927 14%,transparent);--magenta-tint:color-mix(in srgb,#6950a5 14%,transparent);
+  --a1:#2f5fd0;--a2:#7a4bc2;--a3:#0f7780;--a4:#ad3671;--a5:#8a5a12;--a6:#4a6b1f;
   --on-accent:#ffffff;--scrim:rgba(19,19,19,.28);
   --shadow:rgba(0,0,0,.06);--shadow2:rgba(0,0,0,.1);
 }
@@ -808,6 +814,9 @@ code,kbd,samp,pre{font-family:inherit}
 /* A long session name clips with an ellipsis rather than pushing out of the
    card: nowrap alone cannot shrink inside `.r1`, so min-width:0 unlocks it. */
 .sname{font-size:15px;font-weight:500;letter-spacing:-.01em;white-space:nowrap;color:var(--ink);min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+/* the account badge before a session's name, drawn only while the machine knows two or more; `.atag i` is filled inline with the account's token */
+.atag{display:inline-flex;align-items:center;margin-right:7px;vertical-align:1px;white-space:nowrap}
+.atag i{display:grid;place-items:center;width:17px;height:17px;border-radius:999px;color:var(--strip);font-style:normal;font-size:8.5px;font-weight:700;letter-spacing:0;line-height:1;flex:none}
 /* pills: project (when a title leads), branch (outlined), surface + kaizen.
    Shared with the chat drawer's head, which is why they keep their names. */
 .proj-pill{font-size:11px;font-weight:500;padding:3px 9px;border-radius:12px;background:var(--strip-hi);color:var(--ink2);white-space:nowrap}
