@@ -146,8 +146,8 @@ function AccountRow({ a, editable, onPatch, onSignIn, nameRef }: {
       >
         {a.badge}
       </button>
-      <TextField label="Name" value={a.name} isSet={a.nameSet} maxLength={24} disabled={!editable} inputRef={nameRef} onSave={name => save({ name })} onEdit={() => setError(null)} />
-      <TextField label="Badge" value={a.badge} isSet={a.badgeSet} maxLength={2} disabled={!editable} onSave={badge => save({ badge })} onEdit={() => setError(null)} />
+      <TextField label="Name" value={a.name} isSet={a.nameSet} disabled={!editable} inputRef={nameRef} onSave={name => save({ name })} onEdit={() => setError(null)} />
+      <TextField label="Badge" value={a.badge} isSet={a.badgeSet} disabled={!editable} onSave={badge => save({ badge })} onEdit={() => setError(null)} />
       <span className="inf">
         {a.signedIn ? (
           <>
@@ -176,8 +176,8 @@ function AccountRow({ a, editable, onPatch, onSignIn, nameRef }: {
 }
 
 /** Saves on blur and on Enter; emptied, it returns to the account's default. What a refusal turned away stays in the box, to be corrected. */
-function TextField({ label, value, isSet, maxLength, disabled, inputRef, onSave, onEdit }: {
-  label: string; value: string; isSet: boolean; maxLength: number; disabled: boolean;
+function TextField({ label, value, isSet, disabled, inputRef, onSave, onEdit }: {
+  label: string; value: string; isSet: boolean; disabled: boolean;
   inputRef?: (el: HTMLInputElement | null) => void;
   onSave: (v: string | null) => Promise<boolean>;
   onEdit: () => void;
@@ -204,7 +204,7 @@ function TextField({ label, value, isSet, maxLength, disabled, inputRef, onSave,
     <label className="sacc-f">
       {label}
       <input
-        ref={inputRef} value={draft ?? value} maxLength={maxLength} disabled={disabled} aria-invalid={refused || undefined}
+        ref={inputRef} value={draft ?? value} disabled={disabled} aria-invalid={refused || undefined}
         onChange={e => { setDraft(e.currentTarget.value); setRefused(false); sent.current = null; onEdit(); }}
         onBlur={() => void commit()}
         onKeyDown={e => {
