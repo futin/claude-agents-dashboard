@@ -895,6 +895,18 @@ export interface AccountProfile {
   extraUsage: boolean;
 }
 
+/** One of the six account colours, by theme token: `a1` is `var(--a1)` in `styles.css`. A seventh account starts over at `a1`. */
+export type AccountColor = 'a1' | 'a2' | 'a3' | 'a4' | 'a5' | 'a6';
+
+/** Body of `POST /api/accounts/:uuid`. A field left out stays as it is; `null` returns it to the account's default. */
+export interface AccountPatch {
+  /** 1–24 characters, unique among the accounts without regard to case. */
+  name?: string | null;
+  /** 1–2 characters; two accounts may share one. */
+  badge?: string | null;
+  color?: AccountColor | null;
+}
+
 /**
  * What a release is: `feat`, `fix` and `perf` cut one; `baseline` is the hand-cut tag versioning starts from. Four members where release-kit's own
  * `ReleaseType` has three — release-kit types `Release.type` as `ReleaseType | 'baseline'`, so the two are assignable but are not the same name.
