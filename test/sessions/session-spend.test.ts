@@ -540,6 +540,23 @@ export async function run(): Promise<number> {
     assert.ok(Math.max(...perTurn.values()) <= 64, `one turn read ${Math.max(...perTurn.values())} bytes`);
   });
 
+  await ta('sinceMs: a copy counts only what it wrote itself — turns, compactions and lost subagents of the original stay out', async () => {
+    const at = (rec: object, timestamp: string): object => ({ ...rec, timestamp });
+    const fx = fixture([
+      at(turn('m1', 1000, 100, 10, 5), '2026-11-05T10:00:00Z'),
+      at(BOUNDARY, '2026-11-05T10:00:30Z'),
+      launch('toolu_1'), done('toolu_1', null, 5000),
+      at(turn('m2', 2000, 200, 20, 5), '2026-11-05T10:02:00Z'),
+      at(turn('m3', 30, 3, 0, 5), '2026-11-05T12:00:00Z')
+    ]);
+    const cut = Date.parse('2026-11-05T11:00:00Z');
+    assert.deepStrictEqual(await readSessionSpendAsync(fx.main, cut), { main: 33, subagents: 0, total: 33, compactions: 0, uncountedSubagents: 0 });
+    fs.appendFileSync(fx.main, line(at(turn('m4', 7, 0, 0, 0), '2026-11-05T12:01:00Z')));
+    assert.strictEqual((await readSessionSpendAsync(fx.main, cut))?.main, 40);
+    assert.deepStrictEqual(await readSessionSpendAsync(fx.main), readSessionSpend(fx.main));
+    assert.strictEqual((await readSessionSpendAsync(fx.main))?.main, 3370);
+  });
+
   const ok = results.filter(Boolean).length;
   console.log(`\n${ok}/${results.length} passed`);
   return results.length - ok;

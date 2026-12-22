@@ -15,11 +15,12 @@ import { permissionWaits } from './permissions.js';
 import { planSessionIds, sweepDecided as sweepDecidedPlans } from './plans.js';
 import { lastMessageMs, lookbackRefs, parentsWithFreshSubagents, probeProcesses, projectsRoot, scanCandidates, scanSessions } from './scan.js';
 import type { ProcProbe, ScanOptions, TranscriptRef } from './scan.js';
+import { buildSessionRowAsync } from './session-row.js';
 import { stopStates, stoppedSessions } from './spawn.js';
 import { warmSessionTasks } from './tasks.js';
 import { warmLaunchCwds, warmTranscripts } from './transcript.js';
-import { sharedListing, warmListing } from './transcript-listing.js';
-import type { SessionsResponse } from '../../shared/types.js';
+import { resolveTranscript, sharedListing, warmListing } from './transcript-listing.js';
+import type { Session, SessionsResponse } from '../../shared/types.js';
 
 /**
  * Release held question/plan waits whose session has moved on — the terminal
@@ -163,4 +164,19 @@ export async function scanSnapshot(config: Config, projects?: ReadonlySet<string
     root,
     transcripts
   });
+}
+
+/** One session's status as the list would show it now, or null when it has no readable transcript. */
+export async function sessionStatus(config: Config, id: string): Promise<Session['status'] | null> {
+  await desktopStoreReady();
+  const probe = await sharedProcProbe(config);
+  const ref = resolveTranscript(projectsRoot(), id);
+  if (!ref) return null;
+  const now = Date.now();
+  const row = await buildSessionRowAsync(ref, {
+    now, activeWindowMin: config.activeWindowMin, liveCwds: probe?.liveCwds ?? null, liveSessionIds: probe?.liveSessionIds ?? null, lessons: null,
+    pendingIds: pendingSessionIds(), planIds: planSessionIds(), messageIds: messageSessionIds(), permissionWaits: permissionWaits(),
+    stopStates: stopStates(), stoppedAt: stoppedSessions(now, config.activeWindowMin * 60_000)
+  });
+  return row?.status ?? null;
 }

@@ -163,6 +163,11 @@ export interface SpawnInput {
    */
   resume?: boolean;
   /**
+   * Start `sessionId` as a copy of this session: `--resume <copyFrom> --fork-session` beside the new `--session-id`. The original is only read, so it may
+   * belong to a terminal or the desktop app. Never with {@link resume}: a copy is a new session in every respect but its history.
+   */
+  copyFrom?: string;
+  /**
    * A fresh desktop launch: append {@link DESKTOP_KICKOFF_PROMPT} to the system prompt with `--system-prompt-snapshot off`. The CLI otherwise
    * records the rendered system prompt and replays it on every resume (measured 2.1.319, 2026-11-10), so the desktop app's turns would keep the
    * instruction to stop early.
@@ -310,6 +315,17 @@ function parseTrim(trimPlugins: unknown, keepPlugins: unknown): { keep: string[]
 }
 
 /**
+ * What a copy is called, so its row says where it came from. The original's name is not held to {@link NAME_RE}: it reaches the child as one argv element,
+ * and only a control character could upset the terminal or log that prints it.
+ */
+export function copyName(sessionName: string | null, project: string): string {
+  const clean = (s: string): string => s.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').trim();
+  const name = `Copy of ${clean(sessionName ?? '') || clean(project)}`;
+  // Cut between characters: half an emoji would reach the child as a replacement character.
+  return name.slice(0, NAME_CAP).replace(/[\ud800-\udbff]$/, '');
+}
+
+/**
  * The exact argv `child_process.spawn('claude', ...)` receives (Task 2).
  * Fixed element order, built the same way on every call: required flags
  * first, then each optional flag appended in the same declared order when
@@ -324,7 +340,7 @@ export function buildSpawnArgs(input: SpawnInput): string[] {
   // `--fork-session`). Every append below stays mode-agnostic.
   const args = input.resume
     ? ['-p', '--resume', input.sessionId, '--permission-mode', input.permissionMode]
-    : ['-p', '--session-id', input.sessionId, '--permission-mode', input.permissionMode];
+    : ['-p', ...(input.copyFrom ? ['--resume', input.copyFrom, '--fork-session'] : []), '--session-id', input.sessionId, '--permission-mode', input.permissionMode];
   if (input.model) args.push('--model', input.model);
   if (input.effort) args.push('--effort', input.effort);
   if (input.name) args.push('-n', input.name);
@@ -571,6 +587,9 @@ interface Entry {
    * It leaves the store via a clean (code 0) exit while `launching`, the same TTLs, `stopSession`, or a failure.
    */
   resume: boolean;
+  /** The session this one is a copy of, and the account it runs on: a second click must not make a second copy ({@link copyLaunching}). */
+  copyFrom?: string;
+  accountUuid?: string;
   /** The live child, for {@link stopSession}. Null only in the (rare) synchronous-throw path. */
   child: ChildProcess | null;
   /**
@@ -672,6 +691,12 @@ export const RESUME_RAIL_MS = 3_000;
  */
 export function launchRailFull(now: number = Date.now()): boolean {
   return listLaunching(now).filter(e => e.state === 'launching' && (!e.resume || now - e.startedAtMs < RESUME_RAIL_MS)).length >= MAX_LAUNCHING;
+}
+
+/** Whether a copy of `original` onto this account is still starting, so its row is not there yet to show the first click worked. */
+export function copyLaunching(original: string, accountUuid: string | undefined): boolean {
+  listLaunching(); // expires stale entries
+  return [...entries.values()].some(e => e.state === 'launching' && e.copyFrom === original && e.accountUuid === accountUuid);
 }
 
 /**
@@ -849,6 +874,8 @@ export function launch(
     startedAtMs: Date.now(),
     state: 'launching',
     resume: resumeId !== undefined,
+    ...(input.copyFrom ? { copyFrom: input.copyFrom } : {}),
+    ...(input.folder ? { accountUuid: input.folder.accountUuid } : {}),
     child: null
   };
   // A resume reuses an existing id, so this `set` can replace a live entry —
@@ -876,7 +903,11 @@ export function launch(
     return sessionId;
   }
   entry.child = child;
-  if (input.folder) recordWhenStarted(child, { sessionId, accountUuid: input.folder.accountUuid, atMs: entry.startedAtMs });
+  if (input.folder) {
+    recordWhenStarted(child, {
+      sessionId, accountUuid: input.folder.accountUuid, atMs: entry.startedAtMs, ...(input.copyFrom ? { copyOf: input.copyFrom } : {})
+    });
+  }
 
   // A stream is its own EventEmitter with its own 'error' event; the child's
   // 'error' handler further down does NOT cover it. Without a listener here,

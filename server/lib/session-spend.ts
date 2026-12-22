@@ -35,12 +35,22 @@ import path from 'node:path';
 import type { AgentJob, SessionSpend } from '../../shared/types.js';
 import { readSessionFold, readSessionFoldAsync } from './agents-cache.js';
 import { createTail, followJsonl, FOLD_CHUNK_BYTES, type JsonlTail } from './jsonl-tail.js';
-import { billableOf, combinedOf, createTally, onSubagentRecord, totalsOf, type SpendTally } from './spend-tally.js';
+import { billableOf, combinedOf, createTally, onMainRecord, onSubagentRecord, totalsOf, type SpendTally } from './spend-tally.js';
 import { claimTranscript, subagentDirOf, type SubagentFileUsage } from './subagent-usage.js';
 
 /** A subagent transcript's tally and how far into the file it has read. */
 interface Tally extends SpendTally {
   tail: JsonlTail;
+}
+
+type OnRecord = (t: Tally, rec: any) => void;
+
+/** The main-transcript rule for a copy: the records it brought along keep their original times and were spent by the original. */
+function onOwnMainRecord(sinceMs: number): OnRecord {
+  return (t, rec) => {
+    const at = Date.parse(rec?.timestamp);
+    if (!(at < sinceMs)) onMainRecord(t, rec);
+  };
 }
 
 interface CacheEntry {
@@ -88,7 +98,9 @@ const newPace = (): Pace => ({ left: 0 });
 /** What {@link followSlices} returns when its file shrank or a sync read replaced its tally, so the caller starts over from a fresh `stat`. */
 const RESTART = Symbol('restart');
 
-async function followSlices(entry: CacheEntry, filePath: string, t: Tally, size: number, pace: Pace): Promise<Tally | typeof RESTART> {
+async function followSlices(
+  entry: CacheEntry, filePath: string, t: Tally, size: number, pace: Pace, onRecord: OnRecord
+): Promise<Tally | typeof RESTART> {
   do {
     if (pace.left <= 0) {
       await nextTurn();
@@ -98,7 +110,7 @@ async function followSlices(entry: CacheEntry, filePath: string, t: Tally, size:
     }
     const from = t.tail.offset;
     const end = Math.min(size, from + pace.left);
-    followJsonl(filePath, end, t.tail, rec => onSubagentRecord(t, rec), { eof: end >= size });
+    followJsonl(filePath, end, t.tail, rec => onRecord(t, rec), { eof: end >= size });
     const read = t.tail.offset - from;
     pace.left -= read;
     if (end > from && read === 0) {
@@ -110,7 +122,7 @@ async function followSlices(entry: CacheEntry, filePath: string, t: Tally, size:
 }
 
 /** {@link follow} in slices with a yield between them, up to the file's size now. Rejects where `stat` or a read throws; what was counted stays counted. */
-async function followInSlices(entry: CacheEntry, filePath: string, pace: Pace): Promise<Tally> {
+async function followInSlices(entry: CacheEntry, filePath: string, pace: Pace, onRecord: OnRecord = onSubagentRecord): Promise<Tally> {
   for (;;) {
     // Single-flight: wait out the follow in flight (its failure is ours too), then read only what was appended since.
     for (let busy = entry.inflight.get(filePath); busy; busy = entry.inflight.get(filePath)) await busy;
@@ -119,7 +131,7 @@ async function followInSlices(entry: CacheEntry, filePath: string, pace: Pace): 
     const t = tallyAt(entry.files, filePath, size);
     if (upToDate(t, size)) return t;
 
-    const run = followSlices(entry, filePath, t, size, pace);
+    const run = followSlices(entry, filePath, t, size, pace, onRecord);
     entry.inflight.set(filePath, run);
     try {
       const result = await run;
@@ -172,11 +184,20 @@ export function readSessionSpend(mainPath: string): Spend | null {
   }));
 }
 
-/** {@link readSessionSpend} for the drawer's route: the main transcript and the subagent files are both folded in yielding slices; rejects where that throws. */
-export async function readSessionSpendAsync(mainPath: string): Promise<Spend | null> {
-  const claims = claimsOf(mainPath, await readSessionFoldAsync(mainPath));
+/**
+ * {@link readSessionSpend} for the drawer's route: the main transcript and the subagent files are both folded in yielding slices; rejects where that throws.
+ * `sinceMs` is when a copy was made: what it brought along from the original is left out. The shared main fold cannot say how much of its figure that is,
+ * so a copy's transcript is followed once more here, by its new bytes only like every other file. One session has one `sinceMs`, so its tally never mixes two.
+ */
+export async function readSessionSpendAsync(mainPath: string, sinceMs?: number): Promise<Spend | null> {
+  const claims = claimsOf(mainPath, await readSessionFoldAsync(mainPath), sinceMs);
   if (!claims) return null;
   const pace = newPace();
+  if (sinceMs !== undefined) {
+    const own = await followInSlices(claims.entry, mainPath, pace, onOwnMainRecord(sinceMs));
+    claims.main = billableOf(own);
+    claims.compactions = own.compactions;
+  }
   const tallies: (Tally | null)[] = [];
   for (const { filePath } of claims.claimed) {
     try { tallies.push(await followInSlices(claims.entry, filePath, pace)); } catch { tallies.push(null); }
@@ -197,7 +218,7 @@ interface Claims {
 }
 
 /** Which subagent files the session's launches claim, and the main transcript's figures; null (and the entry dropped) when there is no main fold. */
-function claimsOf(mainPath: string, fold: { jobs: AgentJob[]; main: SpendTally } | null): Claims | null {
+function claimsOf(mainPath: string, fold: { jobs: AgentJob[]; main: SpendTally } | null, sinceMs?: number): Claims | null {
   if (!fold) {
     cache.delete(mainPath);
     return null;
@@ -231,6 +252,8 @@ function claimsOf(mainPath: string, fold: { jobs: AgentJob[]; main: SpendTally }
   const joined = new Set<string>();
   for (const a of agents) {
     if (a.resumed) continue;
+    // Launched by the original, whose folder holds the transcript: not this copy's spend, and not lost either.
+    if (sinceMs !== undefined && a.startedAt && Date.parse(a.startedAt) < sinceMs) continue;
     const agentId = claimTranscript(a, id => (known.has(id) ? id : undefined), claimedBy);
     if (!agentId) {
       if (a.status === 'done') unclaimed++;

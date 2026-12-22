@@ -12,7 +12,7 @@ import nodePath from 'node:path';
 import type { HubHandler } from 'lookout-widgets';
 
 import { launchRowIds, projectsRoot } from './lib/scan.js';
-import { scanSnapshot, sharedProcProbe } from './lib/scan-snapshot.js';
+import { scanSnapshot, sessionStatus, sharedProcProbe } from './lib/scan-snapshot.js';
 import { resolveTranscript, sharedListing } from './lib/transcript-listing.js';
 import { readSessionAnalyticsLog } from './lib/sessionAnalyticsLog.js';
 import { rowAccounts } from './lib/account-of.js';
@@ -67,8 +67,9 @@ import {
 import { clearHandOverFailed, handOverFailedIds, watchHandOver } from './lib/handover.js';
 import { openFolder, openFolderPlatform, revealFile } from './lib/open-folder.js';
 import { runQuickOp } from './lib/git-quick.js';
+import { launchesOf } from './lib/account-launches.js';
 import { launchAccount } from './lib/launch-account.js';
-import { resumeTarget } from './lib/resume-target.js';
+import { copyTarget, resumeTarget } from './lib/resume-target.js';
 import { ANY_PR_RE, readSessionPrAsync } from './lib/pr-detect.js';
 import { readPrStatus } from './lib/pr-status.js';
 import { invalidateGitStatsWindow, readGitStats, readGitStatsOrLast } from './lib/git-stats.js';
@@ -76,10 +77,10 @@ import { classifyOrigin, resolvePeer, type PeerOptions } from './lib/origin.js';
 import { releasesPayload } from './lib/releases.js';
 import { extForMime, isTranscribing, probeTranscribe, transcribe } from './lib/transcribe.js';
 import {
-  adoptLaunched, clampPermission, forceStopSession, launch, launchRailFull, listLaunching, parseSpawnRequest,
+  adoptLaunched, clampPermission, copyLaunching, copyName, forceStopSession, launch, launchRailFull, listLaunching, parseSpawnRequest,
   ownsLiveChild, probeSpawn, spawnEnv, stopSession, stoppedSessions, type ParseResult
 } from './lib/spawn.js';
-import { existingTrimFile, trimMap, writeTrimFile } from './lib/plugin-trim.js';
+import { copyTrimFile, existingTrimFile, trimMap, writeTrimFile } from './lib/plugin-trim.js';
 import { staleEnvKeys, toPosInt, type Config } from './lib/config.js';
 import { describeCron, isManualCron, nextAfter, parseCron } from '../shared/cron.js';
 import { NAME_RE, checkPins, parseJob, serializeEnabled } from '../shared/routine-file.js';
@@ -224,7 +225,8 @@ async function spendOf(id: string): Promise<{ code: number; body: SessionSpend }
   try {
     const ref = resolveTranscript(projectsRoot(), id);
     if (!ref) return fail(404);
-    const spend = await readSessionSpendAsync(ref.file);
+    const first = launchesOf(id)[0];
+    const spend = await readSessionSpendAsync(ref.file, first?.copyOf ? first.atMs : undefined);
     if (!spend) return fail(404);
     return { code: 200, body: { id, ...spend } };
   } catch (e) {
@@ -1280,6 +1282,8 @@ export async function serveSpawn(config: Config, req: IncomingMessage, res: Serv
       return sendJson(res, 500, { error: 'spawn failed' });
     }
   }
+  // Read before the rail for the same reason: the process probe behind it is an await.
+  const copyStatus = parsed.copy && parsed.resumeId ? await sessionStatus(config, parsed.resumeId).catch(() => null) : null;
   // The accident rail (`launchRailFull`, server/lib/spawn.ts).
   if (launchRailFull()) {
     return sendJson(res, 429, { error: 'too many launches in flight' });
@@ -1296,10 +1300,10 @@ export async function serveSpawn(config: Config, req: IncomingMessage, res: Serv
   try {
     if (parsed.resumeId) {
       const rid = parsed.resumeId;
-      const target = resumeTarget(rid, true);
+      const target = parsed.copy ? copyTarget(rid, copyStatus) : resumeTarget(rid, true);
       if ('refuse' in target) return sendJson(res, target.refuse.status, { error: target.refuse.error });
       // A hand-over leaves no trace in the launch store, and until the app writes its registry record nothing above can see it.
-      if (handOverInFlight(rid)) return sendJson(res, 409, { error: 'already resuming' });
+      if (!parsed.copy && handOverInFlight(rid)) return sendJson(res, 409, { error: 'already resuming' });
       const on = launchAccount({ account: parsed.account, resumeId: rid });
       if ('refuse' in on) return sendJson(res, on.refuse.status, { error: on.refuse.error });
       const { t, tr } = target;
@@ -1308,10 +1312,19 @@ export async function serveSpawn(config: Config, req: IncomingMessage, res: Serv
       const modes = resumeLaunchModes(t.file, {
         ...parsed.input, permissionModeNamed: typeof body.permissionMode === 'string', ceiling: config.spawnMaxPermission
       });
-      // A resume keeps the plugin set its first launch had, whatever this request asks: the trim file that launch wrote, or none.
-      const settingsFile = existingTrimFile(rid) ?? undefined;
-      sessionId = launch(config, ref, { ...parsed.input, ...modes, suggestMarker, folder: on.folder, ...(settingsFile ? { settingsFile } : {}) }, rid);
-      clearHandOverFailed(rid);
+      const input = { ...parsed.input, ...modes, suggestMarker, folder: on.folder };
+      if (parsed.copy) {
+        if (copyLaunching(rid, on.folder?.accountUuid)) return sendJson(res, 409, { error: 'already resuming' });
+        const id = randomUUID();
+        const settingsFile = copyTrimFile(rid, id) ?? undefined;
+        const name = copyName(tr.sessionName, ref.name);
+        sessionId = launch(config, ref, { ...input, copyFrom: rid, name, ...(settingsFile ? { settingsFile } : {}) }, undefined, id);
+      } else {
+        // A resume keeps the plugin set its first launch had, whatever this request asks: the trim file that launch wrote, or none.
+        const settingsFile = existingTrimFile(rid) ?? undefined;
+        sessionId = launch(config, ref, { ...input, ...(settingsFile ? { settingsFile } : {}) }, rid);
+        clearHandOverFailed(rid);
+      }
     } else {
       const ref = fresh ?? resolveSpawnProject(config, body, options);
       if ('refuse' in ref) return sendJson(res, 400, { error: ref.refuse });

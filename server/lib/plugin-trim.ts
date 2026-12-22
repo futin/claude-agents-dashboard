@@ -201,6 +201,18 @@ export async function resolveTrimFile(
   return map ? writeTrimFile(sessionId, map, now) : null;
 }
 
+/** The trim file of `fromId` written again for its copy, so the replies the copy gets later find one under their own id; `null` when there is none. */
+export function copyTrimFile(fromId: string, toId: string): string | null {
+  const from = existingTrimFile(fromId);
+  if (!from) return null;
+  try {
+    const { enabledPlugins } = JSON.parse(fs.readFileSync(from, 'utf8')) as { enabledPlugins: Record<string, false> };
+    return writeTrimFile(toId, enabledPlugins) ?? from;
+  } catch {
+    return from;
+  }
+}
+
 /**
  * The trim file a resumed session was launched with, its mtime refreshed so the prune keeps it, or `null`. A resume passes it again whatever the
  * request says, and never gains one: changing a session's plugin set mid-session changes its system prompt, losing the cached prefix and the skills

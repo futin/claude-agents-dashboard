@@ -17,7 +17,7 @@ import { liveSessionIds, projectsRoot, sessionSurface } from './scan.js';
 import { hasLiveChild, listLaunching } from './spawn.js';
 import { resolveTranscript } from './transcript-listing.js';
 import { readTranscript } from './transcript.js';
-import type { SpawnError } from '../../shared/types.js';
+import type { Session, SpawnError } from '../../shared/types.js';
 
 /** The 400 a headless resume answers when the session's recorded working folder no longer exists on disk. */
 export const FOLDER_GONE = 'the session’s working folder no longer exists, so it cannot be resumed here';
@@ -29,15 +29,30 @@ function isDir(p: string): boolean {
 /** The 409 every live-process check below answers; the client words it (`resumeErrorText`). */
 export const STILL_RUNNING: SpawnError = 'session is still running';
 
+type Refusal = { refuse: { status: number; error: string } };
+const refuse = (status: number, error: string): Refusal => ({ refuse: { status, error } });
+
+/** What a launch can continue: the transcript and its parse. */
+export type ResumeTarget = { t: NonNullable<ReturnType<typeof resolveTranscript>>; tr: NonNullable<ReturnType<typeof readTranscript>> };
+
+/** The session needs a folder to run in, and the folder can be gone while the transcript stays: an /improve round's worktree is removed when its loop
+ * ends. Spawning in it would fail as a misleading `spawn claude ENOENT` failed row, so refuse up front. */
+function folderRefusal(cwd: string | null | undefined): Refusal | null {
+  if (!cwd) return refuse(400, 'session has no working directory');
+  return isDir(cwd) ? null : refuse(400, FOLDER_GONE);
+}
+
+/** A held question, plan, or reply window means the process is alive. */
+function holdsWait(rid: string): boolean {
+  return !!(getPending(rid) || getPendingPlan(rid) || getPendingMessage(rid));
+}
+
 /**
  * The checks a headless resume and a hand-over share, in order, ending at the first refusal; otherwise the transcript to resume. `requireCwd` is the
  * headless resume's: its child runs in the session's cwd, while a hand-over's link carries no folder. Synchronous on purpose: its caller,
  * `serveSpawn` (server/api.ts), has already awaited the desktop-store warm (through `pinResolveOptions`) before any check here sweeps that store (#662).
  */
-export function resumeTarget(rid: string, requireCwd: boolean):
-  | { refuse: { status: number; error: string } }
-  | { t: NonNullable<ReturnType<typeof resolveTranscript>>; tr: NonNullable<ReturnType<typeof readTranscript>> } {
-  const refuse = (status: number, error: string) => ({ refuse: { status, error } });
+export function resumeTarget(rid: string, requireCwd: boolean): Refusal | ResumeTarget {
   // Membership check against the enumerated transcripts, same posture as
   // resolveProject: the id never becomes a path by joining.
   const t = resolveTranscript(projectsRoot(), rid);
@@ -47,13 +62,11 @@ export function resumeTarget(rid: string, requireCwd: boolean):
   // session is terminal-owned, and resuming one here could race a still-
   // open interactive session on the same transcript.
   if (!tr || sessionSurface(tr.entrypoint) !== 'dashboard') return refuse(400, 'only dashboard sessions can be resumed');
-  if (requireCwd && !tr.cwd) return refuse(400, 'session has no working directory');
-  // The folder can be gone while the transcript stays: an /improve round's worktree is removed when its loop ends. Spawning in it would fail as a
-  // misleading `spawn claude ENOENT` failed row, so refuse up front. A hand-over needs no folder and is not refused for it.
-  if (requireCwd && !isDir(tr.cwd as string)) return refuse(400, FOLDER_GONE);
-  // A held question, plan, or reply window means the process is alive —
-  // resuming now would put a second writer on the same session.
-  if (getPending(rid) || getPendingPlan(rid) || getPendingMessage(rid)) return refuse(409, STILL_RUNNING);
+  // A hand-over needs no folder and is not refused for one.
+  const noFolder = requireCwd ? folderRefusal(tr.cwd) : null;
+  if (noFolder) return noFolder;
+  // Resuming a live process would put a second writer on the same session.
+  if (holdsWait(rid)) return refuse(409, STILL_RUNNING);
   // A held socket is only *one* way to be alive. A session this server
   // spawned can be mid-tool-call, or lingering after its turn (measured at
   // 90s+), holding nothing at all — and the row shows `incomplete`, which
@@ -75,5 +88,20 @@ export function resumeTarget(rid: string, requireCwd: boolean):
   // Imported into the desktop app but not yet continued there: the transcript still reads `dashboard` and the app's child carries no id in its argv,
   // so only the app's own registry can say so (archived.ts).
   if (desktopLiveSessionIds().has(rid)) return refuse(409, 'session is open in the desktop app');
+  return { t, tr };
+}
+
+/**
+ * The checks before a copy, in {@link resumeTarget}'s order. The original is only read, so any surface will do, a session the desktop app holds included,
+ * and a live process matters only while it is mid-turn: the copy would then start from half an answer. `status` is the server's own reading of the session
+ * (`sessionStatus`, `scan-snapshot.ts`), null when it has none.
+ */
+export function copyTarget(rid: string, status: Session['status'] | null): Refusal | ResumeTarget {
+  const t = resolveTranscript(projectsRoot(), rid);
+  const tr = t ? readTranscript(t.file) : null;
+  if (!t || !tr) return refuse(400, 'unknown session');
+  const noFolder = folderRefusal(tr.cwd);
+  if (noFolder) return noFolder;
+  if (holdsWait(rid) || (status !== 'idle' && status !== 'incomplete')) return refuse(409, STILL_RUNNING);
   return { t, tr };
 }

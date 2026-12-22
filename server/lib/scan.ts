@@ -772,13 +772,16 @@ export async function probeProcesses(opts: { exec?: ProbeExec; timeoutMs?: numbe
  * carries the whole command line: an argv-based match can therefore false-
  * positive on some unrelated command mentioning both. Deliberate — a false
  * positive costs one refused resume, a false negative costs a second writer.
+ *
+ * With `--fork-session` the `--resume` id is only read: the process writes the session its `--session-id` names, and the original is free.
  */
 export function parsePsSessionIds(out: string): Set<string> {
   const ids = new Set<string>();
   for (const line of out.split('\n')) {
     if (!line.includes('claude')) continue;
-    for (const m of line.matchAll(/--(?:session-id|resume)[ =]([A-Za-z0-9._-]+)(?=\s|$)/g)) {
-      ids.add(m[1]);
+    const fork = /--fork-session(?=\s|$)/.test(line);
+    for (const m of line.matchAll(/--(session-id|resume)[ =]([A-Za-z0-9._-]+)(?=\s|$)/g)) {
+      if (!(fork && m[1] === 'resume')) ids.add(m[2]);
     }
   }
   return ids;

@@ -7,7 +7,7 @@
 import type { ChildProcess } from 'node:child_process';
 
 import { folderAccountUuid, type LoginFolder } from './account-folders.js';
-import { canRecordLaunches, cancelLaunch, recordLaunch } from './account-launches.js';
+import { canRecordLaunches, cancelLaunch, recordLaunch, type LaunchRecord } from './account-launches.js';
 import { ensureLinks } from './account-links.js';
 import { accountContext, currentAccount, machineAccounts } from './account-of.js';
 import type { KnownAccounts } from './account-store.js';
@@ -57,7 +57,7 @@ function wroteSince(sessionId: string, atMs: number): boolean {
  * Write the launch down once `child` really started, and take it back when it failed before writing anything. A nonzero exit alone does not mean that:
  * `claude -p` exits so on a usage limit too, after a turn that did run on this account.
  */
-export function recordWhenStarted(child: ChildProcess, launch: { sessionId: string; accountUuid: string; atMs: number }): void {
+export function recordWhenStarted(child: ChildProcess, launch: LaunchRecord): void {
   const { sessionId, atMs } = launch;
   let recorded = false;
   child.on('spawn', () => {

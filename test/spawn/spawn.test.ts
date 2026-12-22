@@ -6,7 +6,7 @@ import path from 'node:path';
 
 import {
   FAIL_TTL_MS, LAUNCH_TTL_MS, NAME_CAP, PERMISSION_MODES, PROMPT_CAP, PROMPT_PREVIEW_CAP,
-  DESKTOP_KICKOFF_PROMPT, MAX_LAUNCHING, RESUME_RAIL_MS, SUGGEST_MARKER_PROMPT, STDERR_TAIL_CAP, STOP_GRACE_MS, adoptLaunched, buildSpawnArgs,
+  DESKTOP_KICKOFF_PROMPT, MAX_LAUNCHING, RESUME_RAIL_MS, SUGGEST_MARKER_PROMPT, STDERR_TAIL_CAP, STOP_GRACE_MS, adoptLaunched, buildSpawnArgs, copyName,
   clampPermission, escalateStop, forceStopSession, hasLiveChild, launch, launchRailFull, ownsLiveChild, launchEntryState, listLaunching,
   parseSpawnRequest, probeSpawn, resetLaunches, resumePermission, stoppedSessions, resetSpawnProbe, setGroupKiller, setSpawnProbeClock,
   setSpawnProbeTimeoutMs, setSpawner, stopSession, stopStates
@@ -554,6 +554,23 @@ export async function run(): Promise<number> {
     assert.ok(resumed.ok && !('trim' in resumed), 'a resume keeps its first launch’s plugin set');
     const smuggled = parseSpawnRequest({ prompt: 'x', settingsFile: '/etc/evil.json' }, 'auto');
     assert.ok(smuggled.ok && !('settingsFile' in smuggled.input));
+  })) p++; else f++;
+
+  if (test('copyFrom forks the original into an id of its own, everything else as for a new session', () => {
+    const O = '99999999-9999-4999-8999-999999999999';
+    assert.deepStrictEqual(
+      buildSpawnArgs({ sessionId: UUID, prompt: 'hi', permissionMode: 'plan', copyFrom: O, name: 'Copy of "Grün" x' }),
+      ['-p', '--resume', O, '--fork-session', '--session-id', UUID, '--permission-mode', 'plan', '-n', 'Copy of "Grün" x']);
+  })) p++; else f++;
+
+  if (test('copyName: the session name else the project, control characters as spaces, NAME_CAP in total', () => {
+    assert.strictEqual(copyName('Grün "a"/b', 'proj'), 'Copy of Grün "a"/b');
+    assert.strictEqual(copyName(null, 'proj'), 'Copy of proj');
+    assert.strictEqual(copyName(' \n ', 'proj'), 'Copy of proj');
+    assert.strictEqual(copyName('a\nb\tc\u0007d\u2028e', 'proj'), 'Copy of a b c d e');
+    const cut = copyName('x'.repeat(100), 'proj');
+    assert.strictEqual(cut, `Copy of ${'x'.repeat(52)}`);
+    assert.strictEqual(copyName(`${'x'.repeat(51)}😀tail`, 'proj'), `Copy of ${'x'.repeat(51)}`, 'never half an emoji');
   })) p++; else f++;
 
   if (test('oneShot adds nothing to argv — it travels as an env var, not a CLI flag', () => {

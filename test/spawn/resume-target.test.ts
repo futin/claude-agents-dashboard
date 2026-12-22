@@ -16,7 +16,7 @@ import { loadConfig } from '../../server/lib/config.js';
 import { register as registerMessage, resetStore as resetMessages } from '../../server/lib/messages.js';
 import { register as registerQuestion, resetStore as resetQuestions } from '../../server/lib/pending.js';
 import { register as registerPlan, resetStore as resetPlans } from '../../server/lib/plans.js';
-import { FOLDER_GONE, resumeTarget, STILL_RUNNING } from '../../server/lib/resume-target.js';
+import { copyTarget, FOLDER_GONE, resumeTarget, STILL_RUNNING } from '../../server/lib/resume-target.js';
 import { setPsRunner } from '../../server/lib/scan.js';
 import { MAX_LAUNCHING, RESUME_RAIL_MS, launch, launchRailFull, listLaunching, resetLaunches, setSpawner } from '../../server/lib/spawn.js';
 import type { Spawner } from '../../server/lib/spawn.js';
@@ -169,6 +169,38 @@ export function run(): number {
   }))) p++; else f++;
 
   const railName = `launchRailFull: false at ${MAX_LAUNCHING - 1} launching, true at ${MAX_LAUNCHING}, false when the extra entries failed`;
+  if (test('copyTarget: an idle or finished session of any surface is copyable, launched here or not', () => withHome(({ cfg, file, home }) => {
+    for (const status of ['idle', 'incomplete'] as const) {
+      const got = copyTarget(LOCAL_ID, status);
+      assert.ok('t' in got, JSON.stringify(got));
+      assert.equal(got.t.file, file(LOCAL_ID));
+    }
+    launch(cfg, { dirName: 'd', name: 'n', path: home, lastActiveMs: 0 }, { prompt: 'x', permissionMode: 'auto', resume: true }, RES_ID);
+    assert.ok('t' in copyTarget(RES_ID, 'incomplete'), 'the checks of the live process are the status alone');
+  }))) p++; else f++;
+
+  if (test('copyTarget: refused while the session works or asks, or its status is not known', () => withHome(() => {
+    for (const status of ['working', 'question', null] as const) {
+      assert.deepEqual(copyTarget(LOCAL_ID, status), { refuse: { status: 409, error: STILL_RUNNING } }, String(status));
+    }
+  }))) p++; else f++;
+
+  if (test('copyTarget: unknown session, no working directory, folder gone and a held wait refuse as for a reply', () => withHome(() => {
+    assert.deepEqual(copyTarget(UNKNOWN_ID, null), { refuse: { status: 400, error: 'unknown session' } });
+    assert.deepEqual(copyTarget(NOCWD_ID, 'idle'), { refuse: { status: 400, error: 'session has no working directory' } });
+    assert.deepEqual(copyTarget(GONE_ID, 'idle'), { refuse: { status: 400, error: FOLDER_GONE } });
+    const holds: Array<() => unknown> = [
+      () => registerQuestion(LOCAL_ID, [], 60_000, () => undefined),
+      () => registerPlan(LOCAL_ID, 'the plan', 60_000, () => undefined),
+      () => registerMessage(LOCAL_ID, 60_000, () => undefined)
+    ];
+    for (const hold of holds) {
+      hold();
+      assert.deepEqual(copyTarget(LOCAL_ID, 'idle'), { refuse: { status: 409, error: STILL_RUNNING } });
+      resetQuestions(); resetPlans(); resetMessages();
+    }
+  }))) p++; else f++;
+
   if (test(railName, () => withHome(({ cfg, children }) => {
     for (let i = 0; i < MAX_LAUNCHING - 1; i++) launch(cfg, REF, { prompt: `slot ${i}`, permissionMode: 'auto' });
     assert.equal(launchRailFull(), false);

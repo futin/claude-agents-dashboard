@@ -16,7 +16,7 @@ import { resetArchivedCache } from '../../server/lib/archived.js';
 import { overrideDesktop, resetDesktopProbe, resetDesktopRail } from '../../server/lib/desktop.js';
 import { resetHandOvers } from '../../server/lib/handover.js';
 import { overrideClaudeRoots } from '../../server/lib/paths.js';
-import { setPluginLister } from '../../server/lib/plugin-trim.js';
+import { existingTrimFile, setPluginLister, writeTrimFile } from '../../server/lib/plugin-trim.js';
 import { setPsRunner } from '../../server/lib/scan.js';
 import { listLaunching, resetLaunches, resetSpawnProbe, setSpawner } from '../../server/lib/spawn.js';
 import type { Spawner } from '../../server/lib/spawn.js';
@@ -344,6 +344,86 @@ export async function run(): Promise<number> {
     assert.equal((await b.spawn({ ...FRESH, account: B, trimPlugins: true })).status, 200);
     assert.equal((await b.spawn({ ...FRESH, account: A, trimPlugins: true })).status, 200);
     assert.deepEqual(listed, [b.folderB, undefined]);
+  })));
+
+  /* ------------------------------------------------------------------ copies */
+
+  /** A finished terminal session named "Fix it" on A. */
+  const TERM = '44444444-4444-4444-8444-444444444444';
+  const plantTerm = (b: Bed, iso = '2026-07-01T10:00:00Z', entrypoint = 'cli'): string => b.h.plant(TERM, [
+    { type: 'session-owner', accountUuid: A, sessionId: TERM },
+    { uuid: 'u1', type: 'user', entrypoint, cwd: b.h.home, permissionMode: 'plan', timestamp: iso, message: { role: 'user', content: 'hello' } },
+    { type: 'custom-title', customTitle: 'Fix it', sessionId: TERM }
+  ]);
+
+  for (const serverOnB of [false, true]) {
+    check(await testAsync(`copy: a new session of its own on the account asked for (server on ${serverOnB ? 'B' : 'the main one'})`, () => bed(async b => {
+      const file = plantTerm(b);
+      const before = [fs.readFileSync(file, 'utf8'), fs.statSync(file).mtimeMs];
+      const onB = await b.spawn({ resume: TERM, account: B, copy: true });
+      const onA = await b.spawn({ resume: TERM, account: A, copy: true });
+      assert.deepEqual([onB.status, onA.status], [200, 200], JSON.stringify([onB.json, onA.json]));
+      const id = onB.json?.sessionId as string;
+      assert.notEqual(id, TERM);
+      assert.deepEqual(b.calls[0]!.args.slice(0, 9), ['-p', '--resume', TERM, '--fork-session', '--session-id', id, '--permission-mode', 'plan', '-n']);
+      assert.equal(b.calls[0]!.args[9], 'Copy of Fix it');
+      assert.equal(b.calls[0]!.env.CLAUDE_CONFIG_DIR, b.folderB);
+      assert.ok(!('CLAUDE_CONFIG_DIR' in b.calls[1]!.env));
+      const entry = listLaunching().find(l => l.sessionId === id);
+      assert.ok(entry && !entry.resume, 'followed like a new session');
+      assert.deepEqual(JSON.parse(logLines(b.h)[0]!), { sessionId: id, accountUuid: B, atMs: entry.startedAtMs, copyOf: TERM });
+      assert.deepEqual([fs.readFileSync(file, 'utf8'), fs.statSync(file).mtimeMs], before, 'the original is only read');
+    }, { serverOnB })));
+  }
+
+  check(await testAsync('copy: refused while the original is working, whatever the request says', () => bed(async b => {
+    plantTerm(b, new Date().toISOString());
+    await refused(b, { resume: TERM, account: B, copy: true }, 'session is still running');
+    await refused(b, { resume: '55555555-5555-4555-8555-555555555555', account: B, copy: true }, 'unknown session', 400);
+    plantTerm(b);
+    await refused(b, { resume: TERM, account: C, copy: true }, 'unknown account');
+  })));
+
+  check(await testAsync('copy: a session the desktop app holds can be copied, not continued', () => bed(async b => {
+    plantTerm(b, undefined, 'claude-desktop');
+    const dir = path.join(b.h.home, 'Library', 'Application Support', 'Claude', 'claude-code-sessions', A, 'org');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'local_x.json'), JSON.stringify({ cliSessionId: TERM, isArchived: false }));
+    resetArchivedCache();
+    await refused(b, { resume: TERM, account: B }, 'only dashboard sessions can be resumed', 400);
+    assert.equal((await b.spawn({ resume: TERM, account: B, copy: true })).status, 200);
+  })));
+
+  check(await testAsync('copy: two clicks at once make one copy per account', () => bed(async b => {
+    plantTerm(b);
+    const both = await Promise.all([1, 2].map(() => b.spawn({ resume: TERM, account: B, copy: true })));
+    assert.deepEqual(both.map(r => r.status).sort(), [200, 409]);
+    assert.equal(both.find(r => r.status === 409)?.json?.error, 'already resuming');
+    assert.equal((await b.spawn({ resume: TERM, account: A, copy: true })).status, 200);
+  })));
+
+  check(await testAsync('copy: keeps the plugin set of the original, also for the replies that follow', () => bed(async b => {
+    plantTerm(b);
+    writeTrimFile(TERM, { 'caveman@caveman': false });
+    const id = (await b.spawn({ resume: TERM, account: B, copy: true })).json?.sessionId as string;
+    const args = b.calls[0]!.args;
+    const file = args[args.indexOf('--settings') + 1]!;
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { enabledPlugins: { 'caveman@caveman': false } });
+    assert.equal(file, existingTrimFile(id));
+  })));
+
+  check(await testAsync('copy: its spend starts at the copy, on both routes', () => bed(async b => {
+    plantTerm(b);
+    const id = (await b.spawn({ resume: TERM, account: B, copy: true })).json?.sessionId as string;
+    const atMs = launchesOf(id)[0]!.atMs;
+    const turn = (n: number, ms: number): object => ({
+      uuid: `t${n}`, type: 'assistant', entrypoint: 'sdk-cli', cwd: b.h.home, timestamp: new Date(ms).toISOString(),
+      message: { id: `m${n}`, role: 'assistant', model: 'claude-opus-5-6', content: [], usage: { input_tokens: 10 ** n, output_tokens: 0 } }
+    });
+    b.h.plant(id, [turn(3, atMs - 5000), turn(2, atMs - 1000), turn(1, atMs + 1000)]);
+    b.h.plant(ON_A, [turn(3, atMs - 5000), turn(1, atMs + 1000)]);
+    assert.equal((await b.h.req(`/api/sessions/${id}/spend`)).json?.main, 10);
+    assert.equal((await b.h.req(`/api/sessions/${ON_A}/spend`)).json?.main, 1010);
   })));
 
   console.log(`\n  ${ok}/${total} passed`);

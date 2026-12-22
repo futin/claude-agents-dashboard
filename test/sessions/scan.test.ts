@@ -1971,6 +1971,16 @@ export async function run(): Promise<number> {
     assert.deepStrictEqual(scan.parsePsSessionIds(''), new Set());
   })) p++; else f++;
 
+  if (test('parsePsSessionIds: a copy names its original with --resume but only runs its own id', () => {
+    const O = '11111111-1111-4111-8111-111111111111';
+    const N = '22222222-2222-4222-8222-222222222222';
+    const ids = (args: string): string[] => [...scan.parsePsSessionIds(`  111 /usr/local/bin/claude -p ${args}`)];
+    assert.deepStrictEqual(ids(`--resume ${O} --fork-session --session-id ${N} -n Copy of x`), [N]);
+    assert.deepStrictEqual(ids(`--session-id ${N} --resume=${O} --fork-session`), [N]);
+    assert.deepStrictEqual(ids(`--resume ${O} --session-id ${N}`), [O, N]);
+    assert.deepStrictEqual([...scan.parsePsSessionIds(`1 claude --resume ${O} --fork-session --session-id ${N}\n2 claude --resume ${O}`)], [N, O]);
+  })) p++; else f++;
+
   if (test('liveSessionIds: a failing ps returns null — an unanswerable probe must never refuse', () => {
     scan.setPsRunner(() => { throw new Error('ps: command not found'); });
     try { assert.strictEqual(scan.liveSessionIds(), null); }
