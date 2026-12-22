@@ -63,6 +63,7 @@ offer. Same rule the aside card followed.
 
 ## Where the identity comes from
 
+The chip shows the default [account](accounts.md#names-numbers-and-the-default), so the identity is that login folder's: for the main one
 `~/.claude.json` → `oauthAccount`, the profile Claude Code caches after a login. Local
 disk, no network: the usage endpoint answers with percentages and reset times and nothing
 about the person. `server/lib/account.ts` reads it, memoised against the file's

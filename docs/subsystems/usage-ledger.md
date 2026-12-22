@@ -58,7 +58,8 @@ be re-read by a human; what the command removes is the need to re-derive the
 `scripts/rates-audit.ts`, which rebuilds the ledger from the transcripts on the real ledger's own tick boundaries — `ledger` exits 1 when a (day, model) with ≥ 5M
 weighted on disk was recorded outside ±5%, `surfaces` splits each window's rate by the session surface that spent it, beside the card's own `driftRow`.
 `gap` asks why a headless token spends more window than an interactive one: it stratifies the full baseline range by five on-disk covariates and gives each
-one's share of the gap (`--root` repeats, so another machine's transcripts can join).
+one's share of the gap (`--root` repeats, so another machine's transcripts can join). Each reads the default account's ledger and only that account's records;
+`--dir <state dir>` names another ledger.
 
 **Drift is judged on the weighted rate only, and the card leads with it.**
 Weighted tokens per percent are invariant to the token-*type* mix — thinking
@@ -178,9 +179,9 @@ proxy correct and traceable; it does not make it verified.
 
 ### The ledger (`lib/usage-ledger.ts`)
 
-One line per tick to `.usage-ledger.jsonl` (repo root, or `DASHBOARD_STATE_DIR` when set; gitignored, sibling of
-the history log), written from the same fetch-success path that calls
-`recordTick`, so a ledger line and a history sample describe the same instant.
+One line per tick and [account](accounts.md#limits-and-recording) to `.usage-ledger.jsonl` (`accounts/<accountUuid>/` under the repo root, or under
+`DASHBOARD_STATE_DIR` when set; the folder itself with no known account; gitignored, sibling of the history log). The recorder's 60 s timer writes it right
+after its fetches, at most 10 s later, so a ledger line and a history sample describe the same minute; it is written also when no login could be read.
 Each tick reads only the bytes appended to each transcript since the last one
 (a RAM map of per-file offsets over `listUsageTranscriptsInSlices`, the sliced form of `listUsageTranscripts`), sums `message.usage`
 per model, and appends `{t, prevT, tok, req, sur}` — `tok` weighed in tokens, `req`

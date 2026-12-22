@@ -1,32 +1,143 @@
 # Accounts
 
 Several Claude logins on one machine, each in its own config folder. The dashboard finds them, starts and continues sessions on any of them, and tells which
-one a session belongs to.
+one a session belongs to. The user picks the account; nothing switches by itself, not even at a usage limit.
+
+With one known account the dashboard looks and works as it did before there were accounts: no badge, no field in the start panel, nothing to continue on. Only
+the Accounts card in Settings is there. With no account at all (a container that sees no `~/.claude.json`) the limits come from `CLAUDE_CREDENTIALS_JSON`, a
+launch gets the environment it always got, and the usage files stay in the state folder itself.
 
 ## Login folders
 
-`server/lib/account-folders.ts` finds them; nothing is typed in.
+`server/lib/account-folders.ts` finds them; nothing is typed in. A **login folder** is a config folder holding a signed-in `oauthAccount`: `~/.claude`, every
+`~/.claude-*`, and the folder in the server's own `CLAUDE_CONFIG_DIR`. `~/.claude` keeps its identity beside it, in `~/.claude.json`; every other folder keeps
+it inside, in `<folder>/.claude.json`.
+
+- An account **is** its `accountUuid`, not its folder. Two folders signed in to one account count once: the main folder wins, else the first by name. Before
+  every launch the folder's identity is read again, so a folder that was signed in to somebody else is refused instead of charged to the wrong account.
+- The **main** account is the one signed in to `~/.claude`, whatever `CLAUDE_CONFIG_DIR` the server was started with. A dev server started inside another
+  account's session, production and the routines therefore agree. Only when `~/.claude` has no login is it the account of the server's own folder.
+- A child runs on a folder through `CLAUDE_CONFIG_DIR` (`folderEnv`). For `~/.claude` the variable is *removed*: set to that path, Claude Code would look for
+  the identity and the Keychain entry of a folder that has neither.
+- The Keychain entry is `Claude Code-credentials` for `~/.claude`. For any other folder it is that name plus `-` and the first 8 hex digits of the SHA-256 of
+  the folder's path. `<folder>/.credentials.json` is the fallback, as it is for the main login.
+- An account seen only in the desktop app's session store has no login folder. It is listed as *Not signed in here*: its sessions carry its badge, but it has
+  no limits and nothing can be started on it.
+
+The module imports Node built-ins and `paths.ts` only, because it is generated into `plugin/lib/account-folders.mjs`: launchd starts the routine wrapper without
+the server, and the wrapper has to find the same folders.
 
 ## Shared setup
 
-`server/lib/account-links.ts` links a second folder's setup to `~/.claude`.
+`server/lib/account-links.ts` links these items of every other login folder to `~/.claude`, so all accounts work with one setup: `settings.json`, `CLAUDE.md`,
+`agents`, `commands`, `hooks`, `plugins`, `skills`, `projects` and `session-analytics-log.md`. An item `~/.claude` lacks is skipped. Two things stay per folder on
+purpose: `.claude.json`, which is the identity, and `sessions/`, which the server reads folder by folder.
+
+Links are made before a sign-in, when the server starts and before each launch, because a link can get lost and the main setup can gain an item. A real file or
+folder in a link's place, or a link to somewhere else, is the account's own: it is **never replaced**, and Settings names it. Only an unshared `projects` stops a
+launch (409 `account does not share its sessions`), because the session would never show up on the board.
+
+What a link cannot share is what claude.ai keeps per account: connectors, and plugins an organisation hands out. They have to be connected or enabled once on
+each account.
 
 ## Names, numbers and the default
 
-`~/.claude/dashboard/accounts.json`, written by `server/lib/account-store.ts`.
+`~/.claude/dashboard/accounts.json`, written by `server/lib/account-store.ts`, holds every account this machine has seen: a number (one above the highest so
+far, never reused), the time it was first seen, and the name, badge and colour the user gave it. Until named it is "Account N" with badge "N". An e-mail address
+is never used as a name, and only the default account's address reaches the client, in `AccountResponse.profile.email`.
+
+The file is per machine, not per checkout or login, so a production and a dev dashboard agree. It is never resolved through `CLAUDE_CONFIG_DIR`. The server only
+adds entries; everything else changes by the user's edit, and an account whose folder disappears stays listed. Several servers write it, so a write takes a lock
+file and starts from a fresh read. A file that does not parse, or a folder that cannot be written, is never "repaired": the accounts still list under default
+names, cannot be edited, and a launch on any account but the main one is refused, because it could not be recorded.
+
+**New sessions run on** is the default account, the main one until the user picks another. backlog-manager, audit-manager and every other caller that names no
+account get it. So do [routines](routine-runs.md#the-account), and the readers that know only one account: `/api/sessions`, `/api/account`,
+`/api/usage/profile` and `/api/hub/widgets` report its limits, because a caller that holds work back on those numbers needs the ones its sessions will use.
+
+`GET /api/accounts` lists the accounts with their limits. `POST /api/accounts/:uuid` changes a name, badge or colour (400 with the reason), and
+`POST /api/accounts/default` picks the default (409). Every write that succeeds answers with the whole list.
+
+## Starting and continuing
+
+`server/lib/launch-account.ts` decides the folder a launch runs in:
+
+| Request | Account |
+|---|---|
+| New session with `account` | that one |
+| New session without | the default |
+| Reply (`resume`) without `account` | the one the session is on now, **never the default** |
+| Continue (`resume` and `account`) | that one, same session id |
+| Copy (`resume`, `account` and `copy`) | that one, as a new session; the original is only read |
+
+An account that cannot be used is a 409 with its reason: `unknown account`, `account is not signed in`, `account folder holds another account`,
+`account does not share its sessions` or `launches cannot be recorded`. It never falls back to another account, which would spend the wrong limit without a word.
+
+**Continue on …** (`client/src/lib/continueOn.ts`) shows on a session that stopped at a usage limit, and on one whose own account is unknown or signed out, where
+a plain reply is refused. It offers the signed-in account with the most room, meaning the lowest value of its fuller limit; the default account wins a tie, then
+the lowest number. An account at 100% is not offered, and one without a reading comes last as "limits unknown". A spend limit looks the same on disk and gets
+the same button, though an organisation's limit will probably stop the second account too.
+
+**Continue a copy on …** takes its place on a session the dashboard does not run itself: one the desktop app holds, or a terminal one. Two programs must never
+write one conversation, so the copy is a new session (`--resume <original> --fork-session`, with an id the dashboard makes) and the original stays as it is. The
+checks are `copyTarget`'s ([spawn-resume](spawn-resume.md#continuing-on-another-account-and-copies)).
+
+In a desktop launch the picked account runs the first turn. Later turns use the account of whichever Claude window opens the session, which the dashboard cannot
+choose.
 
 ## The launch log
 
-`~/.claude/dashboard/account-launches.jsonl`, written by `server/lib/account-launches.ts`.
+`~/.claude/dashboard/account-launches.jsonl`, written by `server/lib/account-launches.ts`: one line `{ sessionId, accountUuid, atMs, copyOf? }` per session
+started, continued or copied. A continued session's transcript keeps naming its first account, so this log is the only thing on disk that knows the session
+moved. It is append-only and never trimmed; a line is about 150 bytes.
+
+The line is written once the process has started, with the time just before the start. A child that exits with an error *before it wrote anything* takes its line
+back, so the session stays on its old account. The exit code alone does not decide that: `claude -p` also exits nonzero at a usage limit, after a turn that did
+run on this account.
 
 ## Which account a session belongs to
 
-`server/lib/account-of.ts`.
+`server/lib/account-of.ts`, per assistant record; the first match wins:
+
+1. **The launch log:** the latest launch at or before the record. Records the desktop app wrote (`entrypoint` `claude-desktop`) in a session that has a launch go
+   to rule 4 instead, because a session handed to the app runs on the app's login from there on.
+2. **The original of a copy**, for records older than the copy: they came along with it, under their original times.
+3. **The transcript's `session-owner`**, whose first line also covers the lines above it. It names only the first account, which is why the log comes before it.
+4. **The desktop app's session store**, `claude-code-sessions/<accountUuid>/<organizationUuid>/`. The *first* segment is the account; two accounts of one
+   organisation share the second. Most desktop transcripts have no `session-owner` (65 of 75 from the last 7 days, 2026-12-22), so this rule carries weight.
+5. **The main account**, for a record older than the second account's entry in `accounts.json`, or when there is no second one.
+6. **Unknown.** Shown as such and never folded into another account, because its usage would be charged to the wrong one.
+
+A session's badge is the account of its latest record, or of a launch newer than that, whose first turn has not written anything yet.
+
+**Known exception:** a session continued by hand in a terminal on another account stays with its first one. Nothing on disk shows such a move.
 
 ## Limits and recording
 
-`server/lib/account-usage.ts`.
+`server/lib/account-usage.ts` runs one fetch cycle (`usage.ts`) per login folder, each with its own cache, pace samples and recorder, so a login that is expired,
+signed out or slow never hides or delays another's numbers. `CLAUDE_CREDENTIALS_JSON` belongs to the main account only. The default account's limits are never
+replaced by another account's: a default that lost its login answers as an expired one.
+
+`server/lib/account-state.ts` keeps each account's `.usage-history.jsonl`, `.usage-profile.json` and `.usage-ledger.jsonl` in `accounts/<accountUuid>/` of the
+state folder. `accounts/unknown/` takes the tokens nobody here can place, and those of an account this machine does not know.
+
+- **Takeover:** the files recorded before there were accounts move to the main account once, at the first start that knows an account.
+  `accounts/taken-over.json` is written first, so a start cut short is finished by the next one, and files an older server writes again later are left alone.
+- **The ledger ticks once per round for all accounts**, after the fetches but at most 10 s later. The transcripts are walked once however many accounts there
+  are, and also when no login is usable, because the tokens were still spent. Each record goes to its account's ledger by the order above. The records a copy
+  brought along are skipped, so nothing counts twice.
+- The [5-hour alerts](push-delivery.md#the-usage-events-usage-limit-and-usage-reset) watch the main account only.
 
 ## Signing in
 
-`server/lib/account-login.ts`.
+`server/lib/account-login.ts` runs `claude auth login` on the account's folder. It opens Claude's page in the browser of the machine the server runs on; the
+password goes to that page and never through the dashboard. One sign-in at a time (409 for a second), for 10 minutes or until *Cancel*
+(`POST /api/accounts/sign-in`, `…/cancel`).
+
+*Add account* makes `~/.claude-account<N>`, N being the lowest free number from 2, and links the shared setup **before** Claude starts, because Claude makes its own
+`plugins/` and `skills/` on first run and a link could no longer take their place. A folder made for a sign-in that brought no new account is removed again, and
+only that one: `rm` unlinks the links and never follows them.
+
+A sign-in counts as done when the folder names an account. *Sign in again* starts on a folder that already names one, so there it also takes a clean exit of the
+command. Signing in to an account that has a folder already reports `already`; signing in again as somebody else reports `changed`, and the folder then belongs
+to the new account.

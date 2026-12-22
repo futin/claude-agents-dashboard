@@ -47,6 +47,8 @@ remote-answer switch on, a **gate-only write** needs the gate alone ([who may wr
 | `GET /api/analytics` | read | [analytics](analytics.md) |
 | `GET /api/hub/widgets`, `/:id` | read; `POST` action paths run the gate, then 404 | [hub-widgets](hub-widgets.md) |
 | `GET /api/account` | read | [account-header](account-header.md) |
+| `GET /api/accounts` | read | [accounts](accounts.md) |
+| `POST /api/accounts/:uuid`, `/default`, `/sign-in`, `/sign-in/cancel` | gate-only write | [accounts](accounts.md) |
 | `GET /api/releases` | read | [releases](releases.md) |
 | `GET /api/usage/profile` | read | [usage-tab](usage-tab.md) |
 | `GET /api/usage/rates` | read | [usage-rates-card](usage-rates-card.md) |

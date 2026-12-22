@@ -11,6 +11,10 @@ pace, do I run dry before the window resets?*
 
 ## Mechanism
 
+One fetch cycle runs per signed-in [account](accounts.md#limits-and-recording), each as described here with its own token, cache and pace samples. The chip and
+the readers that know only one account get the default one's. What follows names the main login's files; another folder has its own Keychain entry and
+`.credentials.json`.
+
 - **Endpoint:** `GET https://api.anthropic.com/api/oauth/usage`, headers
   `Authorization: Bearer <token>`, `anthropic-beta: oauth-2025-04-20`,
   `anthropic-version: 2023-06-01`. **Private/undocumented** — may change between CLI
@@ -33,7 +37,7 @@ pace, do I run dry before the window resets?*
   prompt — approve once with **"Always Allow"**. In Docker the keychain isn't reachable;
   pass the blob in as `CLAUDE_CREDENTIALS_JSON` instead — see
   [docker](../workflows/docker.md).
-- **Caching:** `getCachedUsageState()` is **synchronous** — it returns the last value and
+- **Caching:** a cycle's `state()` is **synchronous** — it returns the last value and
   fires a **non-blocking** background refresh when older than 60s. So the 3s
   `/api/sessions` poll never blocks on the network, and Anthropic is hit at most
   ~once/min. First load shows no bars until the first fetch lands (next poll picks it up).

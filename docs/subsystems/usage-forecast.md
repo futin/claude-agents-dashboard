@@ -139,6 +139,8 @@ Consequence for the client: `ratePerHour × 24` overstates the daily figure by
 
 ### Storage, and the opt-in
 
+Both files are per [account](accounts.md#limits-and-recording), in its folder under `accounts/` of the state folder.
+
 - `.usage-history.jsonl` — append-only samples, write-on-change plus a 15-minute
   heartbeat (which doubles as the liveness marker separating downtime from quiet),
   trimmed to its newest half past 32 MB; the trimmed copy replaces the log by rename (`lib/atomic-write.ts`), so an interrupted

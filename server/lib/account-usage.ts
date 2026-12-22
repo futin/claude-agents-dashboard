@@ -1,6 +1,6 @@
 /**
  * account-usage.ts — the limits of every account, and which of them a reader that knows only one gets. One fetch cycle (`usage.ts`) per login folder, so a
- * login that is expired, signed out or slow never hides or delays another's numbers (`docs/subsystems/accounts.md` §Limits).
+ * login that is expired, signed out or slow never hides or delays another's numbers (`docs/subsystems/accounts.md` §Limits and recording).
  */
 
 import { accountAt, accountContext, machineAccounts } from './account-of.js';

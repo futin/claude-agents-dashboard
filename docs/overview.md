@@ -32,13 +32,13 @@ via `tsx`, dev and prod alike).
 
 ## Principles
 
-- **Read-only charter.** The app never writes to the transcripts. Outside them and its own state it reads one file, `~/.claude.json`: `oauthAccount` for
+- **Read-only charter.** The app never writes to the transcripts. Outside them and its own state it reads one file per login folder, `~/.claude.json` for the main one: `oauthAccount` for
   the account chip ([account-header](subsystems/account-header.md)) and the `mcpServers` the config browser lists (`lib/management.ts`), nothing else.
   The exceptions:
   - the answer POST endpoints, into RAM-only stores ([remote answers](subsystems/remote-answer.md));
   - six gitignored state files at the repo root, found by walking up for `package.json` (`dashboardStateDir()`; under `DASHBOARD_STATE_DIR` when set,
-    [docker](workflows/docker.md)): `.remote-answer.json`, `.dashboard-settings.json` ([settings](subsystems/settings.md)), the three usage-recording files,
-    written only while recording is on (off by default, [usage limits](subsystems/usage-limits.md)), and `.plugin-trim/`
+    [docker](workflows/docker.md)): `.remote-answer.json`, `.dashboard-settings.json` ([settings](subsystems/settings.md)), the three usage-recording files, one set per
+    [account](subsystems/accounts.md#limits-and-recording), written only while recording is on (off by default, [usage limits](subsystems/usage-limits.md)), and `.plugin-trim/`
     ([spawn options](subsystems/spawn-options.md#plugin-trim-trimplugins));
   - [spawning a `claude -p` process](subsystems/spawn.md), off by default (empty `CLAUDE_BIN`): the first exception outside the dashboard's own state, since
     it writes a whole new session's transcript ([session surfaces](subsystems/session-surfaces.md) maps where that session can be continued);
@@ -50,6 +50,8 @@ via `tsx`, dev and prod alike).
   - [Routines](subsystems/routines.md): job files in `ROUTINES_DIR` (default `~/.claude/routines/jobs`), state under `~/.claude/routines/`, and the
     launchd jobs or crontab lines that install them;
   - the 5-hour [usage alerts](subsystems/push-delivery.md#the-usage-events-usage-limit-and-usage-reset)' claim in `~/.claude/dashboard/usage-alerts.json`;
+  - [accounts](subsystems/accounts.md): `accounts.json` and `account-launches.jsonl` in `~/.claude/dashboard/`, and in other login folders the links to the main
+    setup; a sign-in the user starts makes a new `~/.claude-account<N>`;
   - one read: the [`tick-capped` push](subsystems/push-delivery.md#the-backlog-tick-event-tick-capped) reads `~/.backlog-manager/tick/*/last-decide.json`
     and never writes there.
 - **Zero runtime dependencies on the backend.** `server/` uses Node built-ins only, with two pinned exceptions, neither with deps of its own:
@@ -105,6 +107,7 @@ that area:
 - [git-stats](subsystems/git-stats.md) — `GET /api/git-stats`: read-only local git state of each pinned project — unmerged branches, ahead/behind the trunk, the merged proof, and the watched-only background fetch
 - [git-view](subsystems/git-view.md) — Management › Git, the client: the layouts, the clock chip, Open folder and the Sync menu
 - [analytics](subsystems/analytics.md) — kaizen-fed session post-mortems
+- [accounts](subsystems/accounts.md) — several Claude logins: their folders, the shared setup, starting and continuing on one, and whose a session is
 - [account-header](subsystems/account-header.md) — the shell's account chip: its two homes, the `oauthAccount` profile reader, and `GET /api/account`
 - [usage-limits](subsystems/usage-limits.md) — the rate-limit gauges the account chip draws, and the Usage tab behind them: pace, the duty-cycle forecast, and token value per model
 - [usage-forecast](subsystems/usage-forecast.md) — the duty-cycle forecast: interval classification, the provably-idle sub-span, storage and the opt-in

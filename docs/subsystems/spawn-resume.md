@@ -135,6 +135,17 @@ the stamp is in the file, not recomputed.
 The two server errors the drawer words, `open failed` and `session is still running`, are typed by `shared/types.ts`'s `SpawnError`, which `server/api.ts`
 sends through too, so rewording one on either side fails the typecheck (`client/src/lib/resume.ts`).
 
+## Continuing on another account, and copies
+
+`resume` with `account` continues the same session on another login: every check above holds, and only the child's config folder changes
+([accounts](accounts.md#starting-and-continuing)). Without `account` a reply stays on the account the session is on.
+
+`copy: true` starts a **new** session from it instead, for one the desktop app or a terminal holds. `copyTarget` (`server/lib/resume-target.ts`) keeps the
+checks for an unknown session, a missing or gone folder and the three held windows. It replaces the surface and process checks with one of its own: the scanned
+status must be `idle` or `incomplete`, else 409 `session is still running`, also when the scan has no reading. The original's file is only read. A second copy of one
+session onto one account while the first is launching is 409 `already resuming`. The copy keeps the original's permission mode and plugin trim, the latter in
+a file of its own.
+
 ## Launching in the desktop app
 
 `SpawnRequest.surface` is `'dashboard'` (headless `claude -p`, everything above) or `'desktop'`: the same route ends with the work in the Claude desktop
