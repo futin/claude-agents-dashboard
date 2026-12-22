@@ -66,7 +66,7 @@ then `pnpm install && pnpm build` there.
 | `server/lib/account-usage.ts` | Create | One usage cycle and recorder per account, the default's state, takeover of today's files. |
 | `client/src/lib/accounts.ts`, `client/src/lib/continueOn.ts` | Create | Pure rules: tag visibility, ordering, what *Continue* offers. |
 | `client/src/hooks/useAccounts.ts` | Create | Poll `/api/accounts`, post edits, sign-in. |
-| `client/src/components/AccountTag.tsx`, `AccountPicker.tsx`, `ContinueOn.tsx`, `settings/AccountsCard.tsx` | Create | The four new views. |
+| `client/src/components/AccountTag.tsx`, `ContinueOn.tsx`, `settings/AccountsCard.tsx` | Create | The three new views. |
 | `shared/types.ts`, `server/api.ts`, `server/index.ts` | Modify | Contract and routes. |
 | `server/lib/{spawn,scan,transcript,archived,paths,session-registry,plugin-trim,usage,usage-pace,usage-history,usage-ledger,token-refresh,session-spend,hub-widgets,account}.ts` | Modify | As named per task. |
 | `plugin/lib/run-routine.mjs`, `scripts/gen-plugin-lib.ts` | Modify | Routines follow the default account. |
@@ -373,17 +373,17 @@ The state folder is the repo root by default, so `/accounts/` goes into `.gitign
 
 ### Task 12: Account in the start panel
 
-**Mock:** `frame.html#n-2-badge-0` and `#n-4-badge-0` — *account* is the first field, cards in two columns, one column under 400 px.
+**Mock:** `frame.html#n-2-badge-0` and `#n-4-badge-0`; click *Desktop* for the note. The panel stays exactly as it is today. The one addition is an *account*
+field between *open in* and *project*, built like *project*: `.sp-field`, `.sp-label`, `.sp-select` around a native `select`. No new styles.
 
-**Files:** Create `client/src/components/AccountPicker.tsx`; modify `SpawnPanel.tsx`, `client/src/hooks/useSpawn.ts` if it narrows the body, `styles.css`,
-`test/spawn/spawn-panel-components.test.ts`.
+**Files:** Modify `client/src/components/SpawnPanel.tsx`, `client/src/hooks/useSpawn.ts` if it narrows the body, `test/spawn/spawn-panel-components.test.ts`.
 
-- [ ] **Step 1: Failing tests.** Fewer than two signed-in accounts: no field, and the body carries no `account`. Two: a radio group with the default selected,
-  each card reading "5h 42% · week 41%", or "limits unknown" without a reading; the body carries the picked uuid. Accounts without a login are not listed.
-  *Desktop app* selected: the line "Later turns use the account of the Claude window that opens it." Review Focus 3: default signed out → none selected,
-  *Launch* disabled, and the default's name with "is not signed in" above the cards. A 409 text appears in the panel's error line.
-- [ ] **Step 2:** Implement. Use a class name of its own such as `.acpick`: `.pick` is taken in `styles.css`. Run the suite, commit `feat(spawn): pick the
-  account when starting a session`.
+- [ ] **Step 1: Failing tests.** Fewer than two signed-in accounts: no field, and the body carries no `account`. Two: a dropdown with the default selected and
+  options reading "Timify 1 · 5h 42% · week 41%", or "Timify 1 · limits unknown" without a reading; the body carries the picked uuid. Accounts without a login
+  are not listed. It is disabled while a launch is pending. *Desktop* selected: under the field, a `.sp-note` "Later turns use the account of the Claude window
+  that opens it." Review Focus 3: default signed out → an empty first option "Timify 1 is not signed in" is selected and *Launch* is disabled until another is
+  picked. A 409 text appears in the panel's error line. Every other field keeps its place and its text.
+- [ ] **Step 2:** Implement. Run the suite, commit `feat(spawn): pick the account when starting a session`.
 
 ### Task 13: Continue on another account
 
