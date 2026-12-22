@@ -7,6 +7,7 @@
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import os from 'node:os';
 import nodePath from 'node:path';
 
 import type { HubHandler } from 'lookout-widgets';
@@ -15,7 +16,10 @@ import { launchRowIds, projectsRoot } from './lib/scan.js';
 import { scanSnapshot, sessionStatus, sharedProcProbe } from './lib/scan-snapshot.js';
 import { resolveTranscript, sharedListing } from './lib/transcript-listing.js';
 import { readSessionAnalyticsLog } from './lib/sessionAnalyticsLog.js';
-import { rowAccounts } from './lib/account-of.js';
+import { ownItems } from './lib/account-links.js';
+import { cancelSignIn, signInState, startSignIn } from './lib/account-login.js';
+import { machineAccounts, rowAccounts } from './lib/account-of.js';
+import { patchAccount, setDefaultAccount } from './lib/account-store.js';
 import { desktopStoreIds, desktopStoreReady } from './lib/archived.js';
 import { lastSessionPermissionMode } from './lib/transcript.js';
 import { SAFE_SESSION_ID_RE as ID_RE } from './lib/session-id.js';
@@ -24,7 +28,7 @@ import { resumeLaunchModes } from './lib/resume-modes.js';
 import { buildSessionDetail } from './lib/session-detail.js';
 import { readSessionRegistry } from './lib/session-registry.js';
 import { readSessionSpendAsync } from './lib/session-spend.js';
-import { defaultAccount, defaultProfile, defaultUsage, defaultUsageDir } from './lib/account-usage.js';
+import { accountUsage, defaultAccount, defaultProfile, defaultUsage, defaultUsageDir, refreshAccount } from './lib/account-usage.js';
 import { isRefreshSession } from './lib/token-refresh.js';
 import { readAccountProfile } from './lib/account.js';
 import { RATES_HISTORY_BYTES, readRecentSamples, readSamplesSince } from './lib/usage-history.js';
@@ -92,6 +96,7 @@ import { applyReconcile, lastReconcile, planReconcile, planReconcileCached, sche
 import { runJob, stopJob } from './lib/routine-run.js';
 import { RoutineStoreError, deleteJob, isOwner, readJobs, writeJob, writePinsSnapshot } from './lib/routine-store.js';
 import type {
+  AccountDefaultRequest, AccountInfo, AccountPatch, AccountSignInRequest, AccountsResponse,
   AnalyticsResponse, GitQuickRequest, ManagementIndex, MessageWaitResult, OpenFolderResponse, PinsResponse, PinsSavedError, PlanWaitResult, ScopeConfig,
   SessionMessage, SessionPlan, SessionPrInfo, SessionPrResponse, SessionQuestion, SessionsResponse, SessionChat, SessionDetail, SessionSpend, SpawnRequest, SpendBatch,
   ProjectRef, ServerSettings, SpawnResponse,
@@ -743,6 +748,71 @@ export function serveAccount(config: Config, res: ServerResponse, homeDir?: stri
   } catch {
     sendJson(res, 200, { profile: null } satisfies AccountResponse);
   }
+}
+
+function accountsBody(config: Config): AccountsResponse {
+  const known = machineAccounts();
+  return {
+    accounts: known.accounts.map(({ folder, accountUuid, number, name, badge, color, nameSet, badgeSet }): AccountInfo => {
+      const { usage, status, readAtMs } = config.showUsage ? accountUsage(accountUuid) : { usage: null, status: 'unavailable' as const, readAtMs: null };
+      return {
+        accountUuid, number, name, badge, color, nameSet, badgeSet, usage, readAtMs, usageStatus: status, signedIn: folder !== null,
+        plan: (folder && readAccountProfile(undefined, folder)?.plan) || null, ownItems: folder ? ownItems(folder.dir) : []
+      };
+    }),
+    defaultAccountUuid: known.defaultUuid,
+    editable: known.editable,
+    machine: os.hostname().replace(/\.local$/, ''),
+    mac: process.platform === 'darwin',
+    signIn: signInState()
+  };
+}
+
+/** `GET /api/accounts` — every account of this machine with its limits, the default, and the sign-in that is open or last ended. */
+export function serveAccounts(config: Config, res: ServerResponse): void {
+  sendJson(res, 200, accountsBody(config));
+}
+
+/** A parsed body that is a plain object; null for anything else. */
+function objectBody(body: unknown): Record<string, unknown> | null {
+  return body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : null;
+}
+
+/** `POST /api/accounts/:uuid` — name, badge and colour. A gate-only write; 400 with the store's reason. */
+export async function serveAccountPatch(config: Config, uuid: string, req: IncomingMessage, res: ServerResponse): Promise<void> {
+  if (refuseWrite(config, req, res)) return;
+  const patch = objectBody(await readJsonBody(req)) as AccountPatch | null;
+  if (!patch) return sendBadBody(res, { error: 'expected {name?, badge?, color?}' });
+  const done = patchAccount(uuid, patch);
+  if (!done.ok) return sendJson(res, 400, { error: done.error });
+  sendJson(res, 200, accountsBody(config));
+}
+
+/** `POST /api/accounts/default` — the account new sessions, routines and the board's own launches run on. A gate-only write. */
+export async function serveAccountDefault(config: Config, req: IncomingMessage, res: ServerResponse): Promise<void> {
+  if (refuseWrite(config, req, res)) return;
+  const body = objectBody(await readJsonBody(req)) as Unvalidated<AccountDefaultRequest> | null;
+  if (typeof body?.accountUuid !== 'string') return sendBadBody(res, { error: 'expected {accountUuid: string}' });
+  const done = setDefaultAccount(body.accountUuid);
+  if (!done.ok) return sendJson(res, 409, { error: done.error });
+  sendJson(res, 200, accountsBody(config));
+}
+
+/** `POST /api/accounts/sign-in` — open Claude's sign-in page on this machine. A gate-only write; the caller names an account, never a folder. */
+export async function serveAccountSignIn(config: Config, req: IncomingMessage, res: ServerResponse): Promise<void> {
+  if (refuseWrite(config, req, res)) return;
+  const body = objectBody(await readJsonBody(req)) as Unvalidated<AccountSignInRequest> | null;
+  if (!body || (body.accountUuid !== undefined && typeof body.accountUuid !== 'string')) return sendBadBody(res, { error: 'expected {accountUuid?: string}' });
+  const started = startSignIn({ accountUuid: body.accountUuid }, uuid => { if (config.showUsage) refreshAccount(uuid); });
+  if (!started.ok) return sendJson(res, 409, { error: started.error });
+  sendJson(res, 200, accountsBody(config));
+}
+
+/** `POST /api/accounts/sign-in/cancel` — stop the open sign-in, answered once it is over. A gate-only write; with none open it changes nothing. */
+export async function serveAccountSignInCancel(config: Config, req: IncomingMessage, res: ServerResponse): Promise<void> {
+  if (refuseWrite(config, req, res)) return;
+  await cancelSignIn();
+  sendJson(res, 200, accountsBody(config));
 }
 
 /** `GET /api/releases` — the dashboard's own release history; always 200, the empty shape when there is nothing to read (lib/releases.ts). */

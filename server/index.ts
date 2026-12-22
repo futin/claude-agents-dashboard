@@ -18,6 +18,8 @@
  *   GET  /api/git-stats         → local git state of each pinned project (see lib/git-stats.ts)
  *   POST /api/git-fetch         → fetch every pinned repo's origin now (see lib/git-fetch.ts)
  *   POST /api/git-quick         → fast-forward pull or push of one pinned repo, no session (see lib/git-quick.ts)
+ *   GET  /api/accounts          → every account with its limits (see lib/account-*.ts)
+ *   POST /api/accounts/:uuid    → name, badge, colour; also …/default, …/sign-in and …/sign-in/cancel
  *   GET  /api/releases          → the dashboard's own releases from its local tags (see lib/releases.ts)
  *   GET  /api/dismiss           → a tapped desk push lands here; the page closes itself
  *   GET  /api/hub/widgets       → Lookout hub catalog (see lib/hub-widgets.ts)
@@ -45,6 +47,7 @@ import {
   serveRemoteAnswerToggle, servePermissionNotify,
   servePlanWait, serveSessionPlan, serveSessionPlanAnswer, serveSessionPr,
   serveMessageWait, serveSessionMessage, serveSessionMessageAnswer,
+  serveAccounts, serveAccountPatch, serveAccountDefault, serveAccountSignIn, serveAccountSignInCancel,
   serveSettingsRead, serveSettingsWrite, servePinsRead, servePinsWrite, servePinsOrder, serveGitStats, serveGitFetch, serveGitQuick,
   serveNotifyEvent, serveNotifyTest,
   serveTranscribe, serveSpawn, serveSpawnStop, serveSessionStop, serveUsageProfile, serveUsageRates, serveUsageHistory,
@@ -354,6 +357,30 @@ export function createRequestListener(config: Config): http.RequestListener {
     // header account chip polls on its own 30s clock from every section.
     if (u.pathname === '/api/account') {
       return void serveAccount(config, res);
+    }
+    // Every account, and the writes on them. The fixed words come before `:uuid`, which would take them for an account.
+    if (u.pathname === '/api/accounts') {
+      if (req.method !== 'GET' && req.method !== 'HEAD') return methodNotAllowed(res, 'GET');
+      return serveAccounts(config, res);
+    }
+    if (u.pathname === '/api/accounts/default') {
+      if (req.method !== 'POST') return methodNotAllowed(res);
+      return void serveAccountDefault(config, req, res);
+    }
+    if (u.pathname === '/api/accounts/sign-in') {
+      if (req.method !== 'POST') return methodNotAllowed(res);
+      return void serveAccountSignIn(config, req, res);
+    }
+    if (u.pathname === '/api/accounts/sign-in/cancel') {
+      if (req.method !== 'POST') return methodNotAllowed(res);
+      return void serveAccountSignInCancel(config, req, res);
+    }
+    const accountEdit = u.pathname.match(/^\/api\/accounts\/([^/]+)$/);
+    if (accountEdit) {
+      if (req.method !== 'POST') return methodNotAllowed(res);
+      const uuid = decodePath(accountEdit[1]);
+      if (uuid === null) return badRequest(res);
+      return void serveAccountPatch(config, uuid, req, res);
     }
     // The version chip and What's new drawer: fetched on load and on each open, memoised on HEAD + the tag refs.
     if (u.pathname === '/api/releases') {

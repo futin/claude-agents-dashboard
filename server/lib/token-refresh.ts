@@ -60,18 +60,22 @@ export function refreshCwd(homeDir?: string): string {
  */
 export const REFRESH_MARKER_ENV = 'CLAUDE_DASHBOARD_REFRESH';
 
-/**
- * The env a refresh child runs with. Strips API-key/proxy vars: with them the spawned turn could bill an API key or route to a gateway and exit 0 WITHOUT
- * touching the OAuth creds this refresh exists to renew (same misroute class as the usage endpoint vs ANTHROPIC_BASE_URL — see CLAUDE.md "Usage limits").
- */
-export function refreshEnv(parent: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+/** `parent` without the variables that send Claude to an API key or a gateway, for a child whose whole point is the OAuth login. */
+export function withoutApiLogin(parent: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const env = { ...parent };
   delete env.ANTHROPIC_API_KEY;
   delete env.ANTHROPIC_AUTH_TOKEN;
   delete env.ANTHROPIC_BASE_URL;
   delete env.CLAUDE_CODE_API_BASE_URL;
-  env[REFRESH_MARKER_ENV] = '1';
   return env;
+}
+
+/**
+ * The env a refresh child runs with. Without the API-key/proxy vars: with them the spawned turn could bill an API key or route to a gateway and exit 0 WITHOUT
+ * touching the OAuth creds this refresh exists to renew (same misroute class as the usage endpoint vs ANTHROPIC_BASE_URL — see CLAUDE.md "Usage limits").
+ */
+export function refreshEnv(parent: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return { ...withoutApiLogin(parent), [REFRESH_MARKER_ENV]: '1' };
 }
 
 /**

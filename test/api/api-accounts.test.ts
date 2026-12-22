@@ -1,0 +1,161 @@
+/** The `/api/accounts` routes: what they answer, what they refuse, and that no folder path or e-mail address leaves the machine through them. */
+
+import assert from 'node:assert';
+import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+import { cancelSignIn, resetSignIn, setSignInDeps, type SignInChild } from '../../server/lib/account-login.js';
+import type { AccountsResponse } from '../../shared/types.js';
+import { A, B, bed, settled, type Bed } from '../account-bed.js';
+import { testAsync, type Reply } from '../api-harness.js';
+
+const post = (b: Bed, at: string, body?: unknown): Promise<Reply> =>
+  b.h.req(at, { method: 'POST', body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body) });
+const list = async (b: Bed): Promise<AccountsResponse> => (await b.h.req('/api/accounts')).json as unknown as AccountsResponse;
+
+/** What must never be in an answer: a folder, or any of the fixture's addresses. */
+function assertPrivate(b: Bed, r: Reply): void {
+  assert.ok(!r.raw.includes(b.h.home), `a path left: ${r.raw}`);
+  assert.ok(!r.raw.includes('@'), `an address left: ${r.raw}`);
+}
+
+/** A `claude auth login` that waits until it is stopped. */
+function fakeLogin(): { dirs: (string | undefined)[] } {
+  const dirs: (string | undefined)[] = [];
+  resetSignIn();
+  setSignInDeps({
+    spawner: (_cmd, _args, o) => {
+      dirs.push(o.env.CLAUDE_CONFIG_DIR);
+      const child = new EventEmitter() as EventEmitter & SignInChild;
+      child.kill = () => { setImmediate(() => child.emit('exit', null)); return true; };
+      return child;
+    },
+    pollMs: 5, settleMs: 20, stopMs: 20
+  });
+  return { dirs };
+}
+
+export async function run(): Promise<number> {
+  console.log('\n=== api: accounts ===\n');
+  let p = 0, f = 0;
+
+  if (await testAsync('GET lists every account with its limits, the default and the machine', () => bed(async b => {
+    await settled(A, B);
+    const r = await b.h.req('/api/accounts');
+    assert.equal(r.status, 200);
+    assertPrivate(b, r);
+    const body = r.json as unknown as AccountsResponse;
+    assert.deepEqual(body.accounts.map(a => [a.accountUuid, a.number, a.name, a.badge, a.color, a.nameSet, a.badgeSet, a.signedIn]), [
+      [A, 1, 'Account 1', '1', 'a1', false, false, true], [B, 2, 'Account 2', '2', 'a2', false, false, true]
+    ]);
+    assert.deepEqual(body.accounts.map(a => a.usage?.sevenDay.utilization), [42, 0]);
+    assert.deepEqual(body.accounts.map(a => a.usageStatus), ['ok', 'ok']);
+    assert.ok(body.accounts.every(a => typeof a.readAtMs === 'number'));
+    assert.equal(body.defaultAccountUuid, A);
+    assert.equal(body.editable, true);
+    assert.equal(body.machine, os.hostname().replace(/\.local$/, ''));
+    assert.equal(body.mac, process.platform === 'darwin');
+    assert.equal(body.signIn, null);
+  }))) p++; else f++;
+
+  if (await testAsync('GET names the plan, and the files a login folder keeps for itself without linking anything', () => bed(async b => {
+    fs.writeFileSync(path.join(b.h.home, '.claude', 'CLAUDE.md'), 'main');
+    fs.writeFileSync(path.join(b.h.home, '.claude', 'settings.json'), '{}');
+    fs.writeFileSync(path.join(b.folderB, 'CLAUDE.md'), 'own');
+    fs.writeFileSync(path.join(b.folderB, '.claude.json'),
+      JSON.stringify({ oauthAccount: { accountUuid: B, fullName: 'Ben', emailAddress: 'Ben@example.com', userRateLimitTier: 'default_claude_max_20x' } }));
+    const { accounts } = await list(b);
+    assert.deepEqual(accounts.map(a => a.ownItems), [[], ['CLAUDE.md']]);
+    assert.deepEqual(accounts.map(a => a.plan), [null, 'Max 20×']);
+    assert.ok(!fs.existsSync(path.join(b.folderB, 'settings.json')), 'a read makes no links');
+  }))) p++; else f++;
+
+  if (await testAsync('GET lists an account whose login is gone as not signed in', () => bed(async b => {
+    await list(b);
+    b.signOut('.claude-b');
+    const account = (await list(b)).accounts[1]!;
+    assert.deepEqual([account.signedIn, account.usage, account.plan, account.ownItems], [false, null, null, []]);
+  }))) p++; else f++;
+
+  if (await testAsync('with SHOW_USAGE off nothing about limits is read or answered', () => bed(async b => {
+    let asked = 0;
+    b.tokens[A] = b.tokens[B] = { get state() { asked++; return 'expired' as const; } } as never;
+    const { accounts } = await list(b);
+    assert.deepEqual(accounts.map(a => [a.usage, a.readAtMs]), [[null, null], [null, null]]);
+    assert.equal(asked, 0);
+  }, { env: 'SHOW_USAGE=false\nSKIP_PROC_SCAN=true\n' }))) p++; else f++;
+
+  if (await testAsync('no account: an empty list and no default', () => bed(async b => {
+    const r = await b.h.req('/api/accounts');
+    assert.equal(r.status, 200);
+    assert.deepEqual([r.json!.accounts, r.json!.defaultAccountUuid], [[], null]);
+  }, { accounts: 0 }))) p++; else f++;
+
+  if (await testAsync('POST /:uuid edits, answers the new list, and says why not', () => bed(async b => {
+    const ok = await post(b, `/api/accounts/${B}`, { name: 'Work', badge: 'W', color: 'a5' });
+    assert.equal(ok.status, 200);
+    assertPrivate(b, ok);
+    const body = ok.json as unknown as AccountsResponse;
+    assert.deepEqual([body.accounts[1]!.name, body.accounts[1]!.badge, body.accounts[1]!.color], ['Work', 'W', 'a5']);
+    for (const [at, patch, error] of [
+      [A, { name: 'work' }, 'name is taken'], [A, { badge: 'abc' }, 'badge must be 1 or 2 characters'], [A, { color: 'red' }, 'unknown colour'],
+      ['nobody', { name: 'x' }, 'unknown account']
+    ] as const) {
+      const r = await post(b, `/api/accounts/${at}`, patch);
+      assert.deepEqual([r.status, r.json], [400, { error }]);
+    }
+    for (const bad of ['{not json', '[]', 'null', '"x"']) assert.equal((await post(b, `/api/accounts/${A}`, bad)).status, 400, bad);
+    assert.equal((await list(b)).accounts[0]!.name, 'Account 1');
+  }))) p++; else f++;
+
+  if (await testAsync('POST /default changes the default, and refuses an account that cannot be one', () => bed(async b => {
+    const ok = await post(b, '/api/accounts/default', { accountUuid: B });
+    assert.deepEqual([ok.status, ok.json!.defaultAccountUuid], [200, B]);
+    assertPrivate(b, ok);
+    assert.equal((await post(b, '/api/accounts/default', {})).status, 400);
+    assert.deepEqual((await post(b, '/api/accounts/default', { accountUuid: 'nobody' })).json, { error: 'unknown account' });
+    b.signOut('.claude-b');
+    const gone = await post(b, '/api/accounts/default', { accountUuid: B });
+    assert.deepEqual([gone.status, gone.json], [409, { error: 'account is not signed in' }]);
+  }))) p++; else f++;
+
+  if (await testAsync('POST /sign-in and /cancel: one at a time, reported by GET, no path in any answer', () => bed(async b => {
+    const { dirs } = fakeLogin();
+    try {
+      const open = await post(b, '/api/accounts/sign-in', {});
+      assert.equal(open.status, 200);
+      assert.deepEqual(open.json!.signIn, { accountUuid: null, state: 'waiting', name: null });
+      assertPrivate(b, open);
+      assert.deepEqual(dirs, [path.join(b.h.home, '.claude-account2')]);
+      assert.deepEqual((await list(b)).signIn?.state, 'waiting');
+      const second = await post(b, '/api/accounts/sign-in', { accountUuid: B });
+      assert.deepEqual([second.status, second.json], [409, { error: 'a sign-in is already open' }]);
+      const stop = await post(b, '/api/accounts/sign-in/cancel');
+      assert.deepEqual([stop.status, (stop.json as unknown as AccountsResponse).signIn?.state], [200, 'unfinished']);
+      assert.ok(!fs.existsSync(path.join(b.h.home, '.claude-account2')));
+      assert.equal((await list(b)).signIn?.state, 'unfinished', 'the result stays');
+      assert.equal((await post(b, '/api/accounts/sign-in/cancel')).status, 200, 'cancelling nothing is not an error');
+      assert.equal((await post(b, '/api/accounts/sign-in', { accountUuid: 'nobody' })).status, 409);
+      for (const bad of ['{not json', '[]', '{"accountUuid":5}']) assert.equal((await post(b, '/api/accounts/sign-in', bad)).status, 400, bad);
+      assert.equal(dirs.length, 1);
+    } finally {
+      await cancelSignIn();
+      setSignInDeps(null);
+      resetSignIn();
+    }
+  }))) p++; else f++;
+
+  if (await testAsync('only POST writes, and an undecodable id is a 400', () => bed(async b => {
+    for (const at of [`/api/accounts/${A}`, '/api/accounts/default', '/api/accounts/sign-in', '/api/accounts/sign-in/cancel']) {
+      assert.equal((await b.h.req(at)).status, 405, at);
+    }
+    assert.equal((await post(b, '/api/accounts/%ZZ', {})).status, 400);
+  }))) p++; else f++;
+
+  console.log(`\n  ${p} passed, ${f} failed`);
+  return f;
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) run().then(n => process.exit(n > 0 ? 1 : 0));

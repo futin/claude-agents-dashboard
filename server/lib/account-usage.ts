@@ -32,6 +32,12 @@ export function accountUsage(uuid: string): UsageReading {
   return folder ? cycleOf(folder).state() : { usage: null, status: 'signed-out', readAtMs: null };
 }
 
+/** Read one account's limits now, for a login that has just come back: its last reading still says it was gone. */
+export function refreshAccount(uuid: string): void {
+  const folder = machineAccounts().accounts.find(a => a.accountUuid === uuid)?.folder;
+  if (folder) void cycleOf(folder).refreshNow(true);
+}
+
 /** The account new sessions run on; null when none can be named, and every reader then sees what it saw before there were accounts. */
 export function defaultAccount(): KnownAccount | null {
   const known = machineAccounts();

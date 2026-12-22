@@ -131,6 +131,7 @@ export function scanCommands(files: Record<string, string>): Record<string, stri
  */
 const COMMANDS: Record<string, string[]> = {
   'server/index.ts': ['cmd', 'open', 'xdg-open'], // opens the browser on `pnpm start`
+  'server/lib/account-login.ts': ['claude'], // `claude auth login`
   'server/lib/desktop.ts': ['open'], // a claude:// URL
   'server/lib/git-bin.ts': ['git'], // the `--exec-path` probe; git-stats.ts and git-fetch.ts (so git-quick.ts) launch its answer
   'server/lib/idle.ts': ['ioreg'],

@@ -912,6 +912,63 @@ export interface AccountPatch {
   color?: AccountColor | null;
 }
 
+/** One account of this machine. Never carries its folder or its e-mail address. */
+export interface AccountInfo {
+  accountUuid: string;
+  /** Given once, in the order this machine saw the accounts; the default name, badge and colour come from it. */
+  number: number;
+  name: string;
+  badge: string;
+  color: AccountColor;
+  /** Whether the user chose the name, or it is the default. */
+  nameSet: boolean;
+  badgeSet: boolean;
+  /** As {@link AccountProfile.plan}; null when there is none to name. */
+  plan: string | null;
+  /** Whether a login folder on this machine holds the account. Its token can still be expired: `usageStatus` says so. */
+  signedIn: boolean;
+  /** null before the first reading, without a login, and with `SHOW_USAGE=false`. */
+  usage: UsageLimits | null;
+  usageStatus: UsageStatus;
+  /** When `usage` was read. */
+  readAtMs: number | null;
+  /** Parts of the main setup (`CLAUDE.md`, `skills`, …) this login has its own copy of, so changes to the main one do not reach it. */
+  ownItems: string[];
+}
+
+/** The sign-in that is open, or how the last one ended. */
+export interface AccountSignIn {
+  /** The account asked for, or once a login came back the one it belongs to; null for a new account until then. */
+  accountUuid: string | null;
+  /** `already`: the account has a login here; `changed`: the folder signed in again came back as somebody else; `unfinished`: cancelled, timed out or failed. */
+  state: 'waiting' | 'done' | 'already' | 'changed' | 'unfinished';
+  name: string | null;
+}
+
+/** `GET /api/accounts`, and the answer of every `POST /api/accounts/…` that succeeds. */
+export interface AccountsResponse {
+  /** By `number`. */
+  accounts: AccountInfo[];
+  /** The account new sessions run on. */
+  defaultAccountUuid: string | null;
+  /** False when the file the names are kept in cannot be written. */
+  editable: boolean;
+  /** The machine the server runs on, where a sign-in page opens. */
+  machine: string;
+  mac: boolean;
+  signIn: AccountSignIn | null;
+}
+
+/** Body of `POST /api/accounts/default`. */
+export interface AccountDefaultRequest {
+  accountUuid: string;
+}
+
+/** Body of `POST /api/accounts/sign-in`: the account to sign in again, or nothing for a new one. */
+export interface AccountSignInRequest {
+  accountUuid?: string;
+}
+
 /**
  * What a release is: `feat`, `fix` and `perf` cut one; `baseline` is the hand-cut tag versioning starts from. Four members where release-kit's own
  * `ReleaseType` has three — release-kit types `Release.type` as `ReleaseType | 'baseline'`, so the two are assignable but are not the same name.

@@ -18,21 +18,26 @@ function present(p: string): boolean {
   }
 }
 
+/** The shared items a login folder has a file, folder or link of its own for. */
+export function ownItems(dir: string, homeDir?: string): string[] {
+  const main = plainFolder(homeDir);
+  if (dir === main) return [];
+  return SHARED_ITEMS.filter(item => fs.existsSync(path.join(main, item)) && present(path.join(dir, item)) && !sharesItem(dir, item, homeDir));
+}
+
 /** Create the missing links and say which items are the account's own. Never throws: a folder that cannot be written simply stays unshared. */
 export function ensureLinks(dir: string, homeDir?: string): { ownItems: string[]; sharesProjects: boolean } {
   const main = plainFolder(homeDir);
   if (dir === main) return { ownItems: [], sharesProjects: true };
-  const ownItems: string[] = [];
   for (const item of SHARED_ITEMS) {
     const source = path.join(main, item);
     if (!fs.existsSync(source)) continue;
     const place = path.join(dir, item);
     if (!present(place)) {
-      try { fs.symlinkSync(source, place); } catch { /* unwritable, or another server just made it — the check below tells which */ }
+      try { fs.symlinkSync(source, place); } catch { /* unwritable, or another server just made it — `ownItems` tells which */ }
     }
-    if (present(place) && !sharesItem(dir, item, homeDir)) ownItems.push(item);
   }
-  return { ownItems, sharesProjects: sharesProjects(dir, homeDir) };
+  return { ownItems: ownItems(dir, homeDir), sharesProjects: sharesProjects(dir, homeDir) };
 }
 
 /** {@link ensureLinks} for every signed-in folder but the main one, at boot: a link can be lost, and the main setup can have gained an item since. */
