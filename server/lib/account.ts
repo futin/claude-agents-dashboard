@@ -22,6 +22,7 @@
 import fs from 'node:fs';
 
 import type { AccountProfile } from '../../shared/types.js';
+import { identityFile, type LoginFolder } from './account-folders.js';
 import { claudeJsonPath } from './paths.js';
 
 /**
@@ -83,29 +84,30 @@ export function shapeProfile(raw: unknown): AccountProfile | null {
   };
 }
 
-/** mtime+size of the last parse, so a poll re-reads only after a write. */
-let cache: { key: string; profile: AccountProfile | null } | null = null;
+/** Per file, the mtime+size of the last parse, so a poll re-reads only after a write. */
+const cache = new Map<string, { key: string; profile: AccountProfile | null }>();
 
 /** Drop the memo. Tests call this between fixture homes; nothing else needs it. */
 export function clearAccountCache(): void {
-  cache = null;
+  cache.clear();
 }
 
 /**
- * The signed-in profile, or `null` when there isn't one to read. Never throws.
+ * The profile of the login in `folder`, or without one of this process's own; `null` when there isn't one to read. Never throws.
  */
-export function readAccountProfile(homeDir?: string): AccountProfile | null {
-  const file = claudeJsonPath(homeDir);
+export function readAccountProfile(homeDir?: string, folder: LoginFolder | null = null): AccountProfile | null {
+  const file = folder ? identityFile(folder.dir, homeDir) : claudeJsonPath(homeDir);
   let key: string;
   try {
     const st = fs.statSync(file);
-    key = `${file}:${st.mtimeMs}:${st.size}`;
+    key = `${st.mtimeMs}:${st.size}`;
   } catch {
     // No file at all — and no memo to keep, or a later login would be invisible.
-    cache = null;
+    cache.delete(file);
     return null;
   }
-  if (cache && cache.key === key) return cache.profile;
+  const hit = cache.get(file);
+  if (hit && hit.key === key) return hit.profile;
   let profile: AccountProfile | null = null;
   try {
     const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as { oauthAccount?: unknown };
@@ -115,6 +117,6 @@ export function readAccountProfile(homeDir?: string): AccountProfile | null {
     // so a torn read is not retried every 30s until the file changes again.
     profile = null;
   }
-  cache = { key, profile };
+  cache.set(file, { key, profile });
   return profile;
 }

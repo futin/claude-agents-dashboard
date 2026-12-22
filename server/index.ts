@@ -65,7 +65,8 @@ import { crossSiteWrite, hostAllowed } from './lib/request-guard.js';
 import type { RequestGuardError } from '../shared/types.js';
 import { armUsageAlerts } from './lib/usage-alerts.js';
 import { startUsageRecording } from './lib/usage-history.js';
-import { refreshUsageNow, setUsageAutoRefresh } from './lib/usage.js';
+import { refreshAllAccounts } from './lib/account-usage.js';
+import { setUsageAutoRefresh } from './lib/usage.js';
 
 const config = loadConfig();
 // Arm automatic OAuth-token renewal. Gated on showUsage too: with usage off
@@ -548,7 +549,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     // the recorded history describe when the dashboard was watched rather than
     // when work happened. See docs/subsystems/usage-limits.md.
     if (config.showUsage) {
-      startUsageRecording(refreshUsageNow);
+      startUsageRecording(() => refreshAllAccounts(true));
       // The 5-hour limit alerts ride the recorder's ticks; arming hands them this config so they never call `loadConfig()` again.
       armUsageAlerts(config);
     }

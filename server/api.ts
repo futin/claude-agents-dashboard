@@ -24,7 +24,7 @@ import { resumeLaunchModes } from './lib/resume-modes.js';
 import { buildSessionDetail } from './lib/session-detail.js';
 import { readSessionRegistry } from './lib/session-registry.js';
 import { readSessionSpendAsync } from './lib/session-spend.js';
-import { getCachedUsageState } from './lib/usage.js';
+import { defaultAccount, defaultUsage } from './lib/account-usage.js';
 import { isRefreshSession } from './lib/token-refresh.js';
 import { readAccountProfile } from './lib/account.js';
 import { profileSnapshot, RATES_HISTORY_BYTES, readRecentSamples, readSamplesSince } from './lib/usage-history.js';
@@ -174,7 +174,7 @@ export async function serveSessions(baseConfig: Config, res: ServerResponse, par
   // Account usage (5h + weekly). Synchronous cache read; refresh happens in the
   // background. Fails open to null so it never blocks or breaks the response.
   if (config.showUsage) {
-    const u = getCachedUsageState();
+    const u = defaultUsage();
     data.usage = u.usage;
     data.usageStatus = u.status;
   }
@@ -704,7 +704,7 @@ export function serveUsageProfile(res: ServerResponse): void {
     sendJson(res, 200, shapeUsageProfile({
       recording: getSettings().recordUsageHistory,
       state: profileSnapshot(),
-      weekly: getCachedUsageState().usage?.sevenDay ?? null,
+      weekly: defaultUsage().usage?.sevenDay ?? null,
       nowMs: now,
       offsetMinutes: localOffsetMinutes(now)
     }));
@@ -714,7 +714,7 @@ export function serveUsageProfile(res: ServerResponse): void {
 }
 
 /**
- * `GET /api/account` — who the CLI is signed in as, plus the two rate windows.
+ * `GET /api/account` — who the default account is, plus its two rate windows.
  *
  * The header account chip sits in the shell above every section, so it cannot
  * ride `/api/sessions`: that snapshot is a full transcript scan, polled every
@@ -734,9 +734,11 @@ export function serveUsageProfile(res: ServerResponse): void {
  */
 export function serveAccount(config: Config, res: ServerResponse, homeDir?: string): void {
   try {
-    const profile = readAccountProfile(homeDir);
+    const account = defaultAccount();
+    // A default account whose login is gone has no profile to read, and somebody else's name over its missing numbers would be wrong.
+    const profile = account && !account.folder ? null : readAccountProfile(homeDir, account?.folder);
     if (!config.showUsage) return sendJson(res, 200, { profile } satisfies AccountResponse);
-    const u = getCachedUsageState();
+    const u = defaultUsage();
     sendJson(res, 200, { profile, usage: u.usage, usageStatus: u.status } satisfies AccountResponse);
   } catch {
     sendJson(res, 200, { profile: null } satisfies AccountResponse);
