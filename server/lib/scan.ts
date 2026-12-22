@@ -8,6 +8,7 @@ import path from 'node:path';
 import { execFile, execFileSync } from 'node:child_process';
 
 import { launchCwd, readTranscript, sliceClock } from './transcript.js';
+import type { ParsedTranscript } from './transcript.js';
 import { readAgentsCached } from './agents-cache.js';
 import { cachedEntries } from './dir-cache.js';
 import { SUBAGENT_DIR } from './subagent-usage.js';
@@ -38,6 +39,22 @@ export interface AccountEvidence {
   desktop: boolean;
   /** {@link ParsedTranscript.owner}. */
   owner: string | null;
+}
+
+/** When the newest conversational message was written; NaN when none carries a time. */
+function messageMsOf(parsed: ParsedTranscript): number {
+  return parsed.lastMessageTs ? Date.parse(parsed.lastMessageTs) : NaN;
+}
+
+/** When a session last did something: its newest message, or the file's mtime when that has no time. */
+function lastActivityMs(ref: TranscriptRef, parsed: ParsedTranscript): number {
+  const ms = messageMsOf(parsed);
+  return Number.isFinite(ms) ? ms : ref.mtimeMs;
+}
+
+/** One parsed transcript as {@link AccountEvidence}: the row and a reply to it must agree on the account. */
+export function accountEvidence(ref: TranscriptRef, parsed: ParsedTranscript): AccountEvidence {
+  return { sessionId: ref.id, lastRecordMs: lastActivityMs(ref, parsed), desktop: parsed.entrypoint === 'claude-desktop', owner: parsed.owner };
 }
 
 export interface ScanOptions {
@@ -864,8 +881,8 @@ export function sessionFromRef(ref: TranscriptRef, opts: RowOptions): Session | 
   // conversational message's timestamp; fall back to mtime only if absent. The row's
   // `updatedMs` (the Last column) reads the same value: Claude Code also appends `cost-state`
   // records to several idle transcripts at once, which made them all read the same "Last".
-  const lastMsgMs = parsed.lastMessageTs ? Date.parse(parsed.lastMessageTs) : NaN;
-  const activityMs = Number.isFinite(lastMsgMs) ? lastMsgMs : ref.mtimeMs;
+  const lastMsgMs = messageMsOf(parsed);
+  const activityMs = lastActivityMs(ref, parsed);
   const recent = opts.now - activityMs <= opts.activeWindowMin * 60 * 1000;
   let status: Session['status'];
   // Dead process (cwd not in the live set) → nothing is running and nothing
@@ -957,9 +974,7 @@ export function sessionFromRef(ref: TranscriptRef, opts: RowOptions): Session | 
     ...(processLive ? { processLive: true as const } : {}),
     ...(desktopOwned ? { desktopOwned: true as const } : {}),
     ...(handOverFailed ? { handOverFailed: true as const } : {}),
-    ...(opts.accountOf ? {
-      accountUuid: opts.accountOf({ sessionId: ref.id, lastRecordMs: activityMs, desktop: parsed.entrypoint === 'claude-desktop', owner: parsed.owner })
-    } : {}),
+    ...(opts.accountOf ? { accountUuid: opts.accountOf(accountEvidence(ref, parsed)) } : {}),
     ...(parsed.apiError ? { apiError: parsed.apiError } : {}),
     activity: parsed.activity,
     lastTimestamp: parsed.lastTimestamp,

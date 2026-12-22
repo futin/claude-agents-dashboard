@@ -7,7 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { SHARED_ITEMS, plainFolder, sharesItem, sharesProjects } from './account-folders.js';
+import { SHARED_ITEMS, listLoginFolders, plainFolder, sharesItem, sharesProjects } from './account-folders.js';
 
 function present(p: string): boolean {
   try {
@@ -33,4 +33,11 @@ export function ensureLinks(dir: string, homeDir?: string): { ownItems: string[]
     if (present(place) && !sharesItem(dir, item, homeDir)) ownItems.push(item);
   }
   return { ownItems, sharesProjects: sharesProjects(dir, homeDir) };
+}
+
+/** {@link ensureLinks} for every signed-in folder but the main one, at boot: a link can be lost, and the main setup can have gained an item since. */
+export function linkLoginFolders(homeDir?: string, env?: NodeJS.ProcessEnv): void {
+  for (const folder of listLoginFolders(homeDir, env)) {
+    if (!folder.main) ensureLinks(folder.dir, homeDir);
+  }
 }

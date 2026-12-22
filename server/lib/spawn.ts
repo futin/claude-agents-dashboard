@@ -51,8 +51,10 @@ import { spawn as nodeSpawn } from 'node:child_process';
 import type { ChildProcess, SpawnOptions } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 
+import { folderEnv, type LoginFolder } from './account-folders.js';
 import type { Config } from './config.js';
 import { DASHBOARD_ENTRYPOINT } from './entrypoint.js';
+import { recordWhenStarted } from './launch-account.js';
 import { parsePluginList } from './plugin-trim.js';
 import { isSafeSessionId } from './session-id.js';
 import type { LaunchSurface, LaunchingSession, PermissionMode, ProjectRef, SpawnRequest, StopState } from '../../shared/types.js';
@@ -176,11 +178,16 @@ export interface SpawnInput {
    * body — a client-sent path is dropped by {@link parseSpawnRequest} (docs/subsystems/spawn-options.md §Plugin trim).
    */
   settingsFile?: string;
+  /** The login the child runs on (`launchAccount`), never from the request body. Null or absent: no account is known, and the environment stays as it is. */
+  folder?: LoginFolder | null;
 }
 
 /** Result of validating an untrusted POST body against {@link SpawnInput}. */
 export type ParseResult =
-  | { ok: true; input: Omit<SpawnInput, 'sessionId'>; resumeId?: string; surface: LaunchSurface; trim?: { keep: string[] } }
+  | {
+    ok: true; input: Omit<SpawnInput, 'sessionId'>; resumeId?: string; surface: LaunchSurface; trim?: { keep: string[] };
+    account?: string; copy?: true;
+  }
   | { ok: false; error: string };
 
 /**
@@ -189,7 +196,7 @@ export type ParseResult =
  * needs config and the filesystem, which a pure function doesn't have — the
  * handler (Task 3) resolves it separately.
  *
- * Only the prompt, `surface` and `resume` can fail the request outright. Everything else fails soft —
+ * Only the prompt, `surface`, `resume`, `account` and `copy` can fail the request outright. Everything else fails soft —
  * an unrecognized `model`, `effort` or `name`, or a `permissionMode` outside
  * the enum, is dropped or clamped rather than rejected, so a client sending a
  * field this server doesn't recognize (an old build, a future one) can still
@@ -208,6 +215,19 @@ export function parseSpawnRequest(body: unknown, ceiling: PermissionMode): Parse
     return { ok: false, error: 'bad surface' };
   }
   const surface: LaunchSurface = b.surface === 'desktop' ? 'desktop' : 'dashboard';
+
+  // Both reject for the same reason: work silently charged to another account, or written into the original instead of a copy.
+  if (b.account !== undefined && (typeof b.account !== 'string' || b.account === '')) {
+    return { ok: false, error: 'bad account' };
+  }
+  const copy = b.copy === true;
+  if (copy && (b.resume === undefined || b.account === undefined)) {
+    return { ok: false, error: 'copy needs resume and account' };
+  }
+  if (b.account !== undefined && b.resume !== undefined && surface === 'desktop') {
+    return { ok: false, error: 'account cannot be set on a hand-over' };
+  }
+  const on = { ...(b.account !== undefined ? { account: b.account } : {}), ...(copy ? { copy } : {}) };
 
   // The hand-over: `claude://resume` carries no prompt, so this one shape ignores `prompt` entirely, whatever it holds. Parsed before the prompt checks
   // so they never see it; every other shape keeps their errors in their order.
@@ -264,12 +284,13 @@ export function parseSpawnRequest(body: unknown, ceiling: PermissionMode): Parse
       ok: true,
       input: { prompt, permissionMode, name: undefined, model, effort, remoteControl: false, oneShot: false },
       resumeId: b.resume,
-      surface
+      surface,
+      ...on
     };
   }
 
   const trim = surface === 'dashboard' ? parseTrim(b.trimPlugins, b.keepPlugins) : undefined;
-  return { ok: true, input: { prompt, permissionMode, name, model, effort, remoteControl, oneShot }, surface, ...(trim ? { trim } : {}) };
+  return { ok: true, input: { prompt, permissionMode, name, model, effort, remoteControl, oneShot }, surface, ...on, ...(trim ? { trim } : {}) };
 }
 
 /**
@@ -776,9 +797,11 @@ function fail(sessionId: string, exitCode: number | undefined, error: string, ch
  * for the same reason: a server started inside a one-shot session's shell
  * would otherwise turn the reply hold off for every child it spawns. The one
  * value set back is this tool's own label, under SPAWN_OWN_ENTRYPOINT.
+ *
+ * With a `folder`, CLAUDE_CONFIG_DIR is that login's and never the server's own, which a server started inside another account's session carries.
  */
-export function spawnEnv(config: Config, oneShot: boolean, handOverId?: string): NodeJS.ProcessEnv {
-  const env = { ...process.env };
+export function spawnEnv(config: Config, oneShot: boolean, handOverId?: string, folder?: LoginFolder | null): NodeJS.ProcessEnv {
+  const env = folder ? folderEnv(process.env, folder.dir) : { ...process.env };
   delete env.CLAUDE_CODE_ENTRYPOINT;
   if (config.spawnOwnEntrypoint) env.CLAUDE_CODE_ENTRYPOINT = DASHBOARD_ENTRYPOINT;
   delete env.CLAUDE_DASHBOARD_ONESHOT;
@@ -843,7 +866,7 @@ export function launch(
   const args = buildSpawnArgs({ ...input, sessionId, resume: resumeId !== undefined });
   const doSpawn = spawner ?? nodeSpawn;
 
-  const env = spawnEnv(config, input.oneShot === true, input.kickoff === true ? sessionId : undefined);
+  const env = spawnEnv(config, input.oneShot === true, input.kickoff === true ? sessionId : undefined, input.folder);
 
   let child: ChildProcess;
   try {
@@ -853,6 +876,7 @@ export function launch(
     return sessionId;
   }
   entry.child = child;
+  if (input.folder) recordWhenStarted(child, { sessionId, accountUuid: input.folder.accountUuid, atMs: entry.startedAtMs });
 
   // A stream is its own EventEmitter with its own 'error' event; the child's
   // 'error' handler further down does NOT cover it. Without a listener here,

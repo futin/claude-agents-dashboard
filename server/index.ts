@@ -35,6 +35,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 
+import { linkLoginFolders } from './lib/account-links.js';
 import { allowedHostsWarning, loadConfig } from './lib/config.js';
 import type { Config } from './lib/config.js';
 import {
@@ -557,6 +558,8 @@ if (import.meta.url === `file://${process.argv[1]}`) {
 
     // Off the request path: without it the first /api/sessions poll after a restart classifies the whole desktop store synchronously (#559).
     void warmDesktopStore().catch(() => {});
+    // Other logins share this one's setup through links; each launch checks its own folder again.
+    linkLoginFolders();
     // Same, for the cwd cache: without it the first /api/pins or /api/git-stats after a restart parses every project dir's newest transcript inline (#619).
     void warmProjectCwds().catch(() => {});
     // And the task folds of the default rows: without it the first poll folds each candidate's whole transcript in its own turn (#721).

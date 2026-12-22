@@ -373,6 +373,21 @@ export async function run(): Promise<number> {
     if (r.ok) assert.strictEqual(r.input.permissionMode, 'auto');
   })) p++; else f++;
 
+  if (test('account and copy: kept when well formed, 400 texts otherwise', () => {
+    const ACC = 'aaaaaaaa-0000-4000-8000-000000000001';
+    const err = (body: unknown): string | null => { const r = parseSpawnRequest(body, 'auto'); return r.ok ? null : r.error; };
+    const fresh = parseSpawnRequest({ prompt: 'x', account: ACC }, 'auto');
+    assert.ok(fresh.ok && fresh.account === ACC && !('copy' in fresh));
+    const plain = parseSpawnRequest({ prompt: 'x' }, 'auto');
+    assert.ok(plain.ok && !('account' in plain) && !('copy' in plain));
+    const copy = parseSpawnRequest({ prompt: 'x', resume: UUID, account: ACC, copy: true }, 'auto');
+    assert.ok(copy.ok && copy.copy === true && copy.account === ACC && copy.resumeId === UUID);
+    for (const account of [7, '', {}, null]) assert.strictEqual(err({ prompt: 'x', account }), 'bad account', JSON.stringify(account));
+    assert.strictEqual(err({ resume: UUID, surface: 'desktop', account: ACC }), 'account cannot be set on a hand-over');
+    assert.strictEqual(err({ prompt: 'x', copy: true, account: ACC }), 'copy needs resume and account');
+    assert.strictEqual(err({ prompt: 'x', copy: true, resume: UUID }), 'copy needs resume and account');
+  })) p++; else f++;
+
   if (test('remoteControl: true is kept', () => {
     const r = parseSpawnRequest({ prompt: 'x', remoteControl: true }, 'auto');
     assert.ok(r.ok);

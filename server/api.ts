@@ -67,6 +67,7 @@ import {
 import { clearHandOverFailed, handOverFailedIds, watchHandOver } from './lib/handover.js';
 import { openFolder, openFolderPlatform, revealFile } from './lib/open-folder.js';
 import { runQuickOp } from './lib/git-quick.js';
+import { launchAccount } from './lib/launch-account.js';
 import { resumeTarget } from './lib/resume-target.js';
 import { ANY_PR_RE, readSessionPrAsync } from './lib/pr-detect.js';
 import { readPrStatus } from './lib/pr-status.js';
@@ -1268,7 +1269,12 @@ export async function serveSpawn(config: Config, req: IncomingMessage, res: Serv
   if (!parsed.resumeId && parsed.trim) {
     try {
       fresh = resolveSpawnProject(config, body, options);
-      if (!('refuse' in fresh)) trim = await trimMap(config, fresh, parsed.trim.keep, spawnEnv(config, false));
+      if (!('refuse' in fresh)) {
+        // Asked again below, after this await: a login can change while the plugins are being listed.
+        const on = launchAccount({ account: parsed.account });
+        if ('refuse' in on) return sendJson(res, on.refuse.status, { error: on.refuse.error });
+        trim = await trimMap(config, fresh, parsed.trim.keep, spawnEnv(config, false, undefined, on.folder));
+      }
     } catch (e) {
       console.error('[dashboard] spawn failed:', (e as Error).message);
       return sendJson(res, 500, { error: 'spawn failed' });
@@ -1294,6 +1300,8 @@ export async function serveSpawn(config: Config, req: IncomingMessage, res: Serv
       if ('refuse' in target) return sendJson(res, target.refuse.status, { error: target.refuse.error });
       // A hand-over leaves no trace in the launch store, and until the app writes its registry record nothing above can see it.
       if (handOverInFlight(rid)) return sendJson(res, 409, { error: 'already resuming' });
+      const on = launchAccount({ account: parsed.account, resumeId: rid });
+      if ('refuse' in on) return sendJson(res, on.refuse.status, { error: on.refuse.error });
       const { t, tr } = target;
       const cwd = tr.cwd as string;
       const ref = { dirName: t.dirName, name: nodePath.basename(cwd), path: cwd, lastActiveMs: t.mtimeMs };
@@ -1302,17 +1310,20 @@ export async function serveSpawn(config: Config, req: IncomingMessage, res: Serv
       });
       // A resume keeps the plugin set its first launch had, whatever this request asks: the trim file that launch wrote, or none.
       const settingsFile = existingTrimFile(rid) ?? undefined;
-      sessionId = launch(config, ref, { ...parsed.input, ...modes, suggestMarker, ...(settingsFile ? { settingsFile } : {}) }, rid);
+      sessionId = launch(config, ref, { ...parsed.input, ...modes, suggestMarker, folder: on.folder, ...(settingsFile ? { settingsFile } : {}) }, rid);
       clearHandOverFailed(rid);
     } else {
       const ref = fresh ?? resolveSpawnProject(config, body, options);
       if ('refuse' in ref) return sendJson(res, 400, { error: ref.refuse });
+      const on = launchAccount({ account: parsed.account });
+      if ('refuse' in on) return sendJson(res, on.refuse.status, { error: on.refuse.error });
+      const input = { ...parsed.input, suggestMarker, folder: on.folder };
       // The trim file is named by the session id, so a trimmed launch mints the id itself.
       const id = randomUUID();
       const settingsFile = trim ? writeTrimFile(id, trim) : null;
       sessionId = settingsFile
-        ? launch(config, ref, { ...parsed.input, suggestMarker, settingsFile }, undefined, id)
-        : launch(config, ref, { ...parsed.input, suggestMarker });
+        ? launch(config, ref, { ...input, settingsFile }, undefined, id)
+        : launch(config, ref, input);
     }
   } catch (e) {
     console.error('[dashboard] spawn failed:', (e as Error).message);
@@ -1376,7 +1387,9 @@ async function launchForDesktop(
   try {
     const ref = resolveSpawnProject(config, body, options);
     if ('refuse' in ref) return sendJson(res, 400, { error: ref.refuse });
-    sessionId = launch(config, ref, { ...parsed.input, oneShot: true, remoteControl: false, kickoff: true });
+    const on = launchAccount({ account: parsed.account });
+    if ('refuse' in on) return sendJson(res, on.refuse.status, { error: on.refuse.error });
+    sessionId = launch(config, ref, { ...parsed.input, oneShot: true, remoteControl: false, kickoff: true, folder: on.folder });
   } catch (e) {
     console.error('[dashboard] spawn failed:', (e as Error).message);
     return sendJson(res, 500, { error: 'spawn failed' });

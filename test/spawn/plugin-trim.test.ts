@@ -159,6 +159,16 @@ export async function run(): Promise<number> {
     assert.strictEqual(lister.calls, 3, 'an expired entry asks again');
   })));
 
+  check(await testAsync('the inventory is cached per login folder too: two accounts can have different plugins on', () => withTmp(async t => {
+    const seen: Array<string | undefined> = [];
+    setPluginLister(async (_bin, _cwd, env) => { seen.push(env.CLAUDE_CONFIG_DIR); return JSON.stringify(INVENTORY); });
+    const main = { ...t.env };
+    delete main.CLAUDE_CONFIG_DIR;
+    const second = { ...main, CLAUDE_CONFIG_DIR: '/home/.claude-b' };
+    for (const env of [main, second, main, second]) await trimMap(CONFIG, REF, [], env);
+    assert.deepStrictEqual(seen, [undefined, '/home/.claude-b']);
+  })));
+
   check(await testAsync('two concurrent resolves on a cold entry share one lister call', () => withTmp(async t => {
     const lister = counting();
     setPluginLister(lister);

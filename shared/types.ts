@@ -2377,6 +2377,15 @@ export interface SpawnRequest {
    */
   resume?: string;
   /**
+   * The account to run on (`accountUuid`). Absent means the default account for a new session and the session's own for a `resume`, never the default there.
+   * An account that cannot be used is a 409 with the reason, never another account. Not allowed on a hand-over: the app picks its own login.
+   */
+  account?: string;
+  /**
+   * With `resume` and `account`: start a new session from a copy of that one and leave the original as it is. Anything but literal `true` means off.
+   */
+  copy?: boolean;
+  /**
    * A plugin-trimmed headless launch: the child gets `--settings <file>` switching off every enabled plugin not on backlog-manager's headless allowlist
    * (`~/.backlog-manager/settings/headless.json`) or in `keepPlugins`. Anything but literal `true` means off. Ignored with `surface: 'desktop'` and on a
    * resume, which keeps whatever plugin set the session was launched with (docs/subsystems/spawn-options.md §Plugin trim, decisions 2 and 3). The dashboard's own

@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { SHARED_ITEMS, sharesProjects } from '../../server/lib/account-folders.js';
-import { ensureLinks } from '../../server/lib/account-links.js';
+import { ensureLinks, linkLoginFolders } from '../../server/lib/account-links.js';
 
 function test(name: string, fn: () => void): boolean {
   try { fn(); console.log('  ✓ ' + name); return true; }
@@ -111,6 +111,18 @@ export function run(): number {
     const before = listing(dir);
     assert.deepEqual(ensureLinks(dir, home), first);
     assert.deepEqual(listing(dir), before);
+  })) p++; else f++;
+
+  if (test('at boot every signed-in folder but the main one gets its links; one without a login is left alone', () => {
+    const { home, main, dir } = fixture(['agents']);
+    fs.mkdirSync(path.join(main, 'agents'), { recursive: true });
+    const signedOut = path.join(home, '.claude-old');
+    fs.mkdirSync(signedOut);
+    fs.writeFileSync(path.join(home, '.claude.json'), JSON.stringify({ oauthAccount: { accountUuid: 'a' } }));
+    fs.writeFileSync(path.join(dir, '.claude.json'), JSON.stringify({ oauthAccount: { accountUuid: 'b' } }));
+    linkLoginFolders(home, {});
+    assert.equal(fs.realpathSync(path.join(dir, 'agents')), fs.realpathSync(path.join(main, 'agents')));
+    assert.deepEqual(fs.readdirSync(signedOut), []);
   })) p++; else f++;
 
   if (test('the main folder is never touched, not even where it lacks an item', () => {

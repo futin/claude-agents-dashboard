@@ -1,0 +1,70 @@
+/**
+ * launch-account.ts — which login folder a launch runs in, and the launch log's side of the child that follows. A reply stays on the account its session is
+ * on, a new session takes the default, and a request that names an account gets that one or a refusal: running somewhere else would spend the wrong
+ * account's limit without a word (`docs/subsystems/accounts.md` §Starting and continuing).
+ */
+
+import type { ChildProcess } from 'node:child_process';
+
+import { folderAccountUuid, type LoginFolder } from './account-folders.js';
+import { canRecordLaunches, cancelLaunch, recordLaunch } from './account-launches.js';
+import { ensureLinks } from './account-links.js';
+import { accountContext, currentAccount, machineAccounts } from './account-of.js';
+import type { KnownAccounts } from './account-store.js';
+import { accountEvidence, projectsRoot } from './scan.js';
+import { readTranscript } from './transcript.js';
+import { resolveTranscript } from './transcript-listing.js';
+
+/** `folder: null` is a machine without any login folder: the child then gets the environment it always got. */
+export type LaunchAccount = { folder: LoginFolder | null } | { refuse: { status: number; error: string } };
+
+function sessionAccount(sessionId: string, known: KnownAccounts): string | null {
+  const ref = resolveTranscript(projectsRoot(), sessionId);
+  const parsed = ref ? readTranscript(ref.file) : null;
+  const ctx = accountContext({ known });
+  return ref && parsed && ctx ? currentAccount(ctx, accountEvidence(ref, parsed)) : null;
+}
+
+/** The account a request runs on, checked against the disk as it is now. Synchronous, so the answer still holds when the caller launches in the same step. */
+export function launchAccount(req: { account?: string; resumeId?: string }): LaunchAccount {
+  const refuse = (error: string): LaunchAccount => ({ refuse: { status: 409, error } });
+  const known = machineAccounts();
+  // Nobody is signed in on this machine, though the desktop app may name accounts: `claude` runs on whatever it finds (an API key, the container's token).
+  if (req.account === undefined && known.accounts.every(a => !a.folder)) return { folder: null };
+
+  // With one account there is nothing to tell apart, and a transcript that names a former one must not block a reply.
+  const uuid = req.account ?? (req.resumeId !== undefined && known.accounts.length > 1 ? sessionAccount(req.resumeId, known) : known.defaultUuid);
+  const account = known.accounts.find(a => a.accountUuid === uuid);
+  if (!account) return refuse('unknown account');
+  const { folder } = account;
+  if (!folder) return refuse('account is not signed in');
+  // The listing remembers identities by file stat; whose limit gets spent is worth reading the file.
+  if (folderAccountUuid(folder.dir) !== account.accountUuid) return refuse('account folder holds another account');
+  if (folder.main) return { folder };
+  if (!ensureLinks(folder.dir).sharesProjects) return refuse('account does not share its sessions');
+  // Unrecorded, the session would read as the main account's from here on. The main account needs no record to be read right.
+  if (!canRecordLaunches()) return refuse('launches cannot be recorded');
+  return { folder };
+}
+
+/** Whether the session's transcript has anything from after `atMs`. */
+function wroteSince(sessionId: string, atMs: number): boolean {
+  const ref = resolveTranscript(projectsRoot(), sessionId);
+  return ref !== undefined && ref.mtimeMs > atMs;
+}
+
+/**
+ * Write the launch down once `child` really started, and take it back when it failed before writing anything. A nonzero exit alone does not mean that:
+ * `claude -p` exits so on a usage limit too, after a turn that did run on this account.
+ */
+export function recordWhenStarted(child: ChildProcess, launch: { sessionId: string; accountUuid: string; atMs: number }): void {
+  const { sessionId, atMs } = launch;
+  let recorded = false;
+  child.on('spawn', () => {
+    recorded = recordLaunch(launch);
+    if (!recorded) console.warn('[dashboard] a launch could not be written to account-launches.jsonl');
+  });
+  child.on('exit', code => {
+    if (recorded && code !== 0 && !wroteSince(sessionId, atMs)) cancelLaunch(sessionId, atMs);
+  });
+}
