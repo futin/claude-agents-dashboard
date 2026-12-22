@@ -88,6 +88,8 @@ export function defaultPermissionMode(allowed: readonly PermissionMode[]): Permi
 
 /** What the launch sheet holds when Launch is pressed. `desktop` is the picked surface; empty `model` / `effort` mean the CLI's own default. */
 export interface SpawnForm {
+  /** Left out while the machine knows one account. */
+  account?: string;
   project: string;
   prompt: string;
   name: string;
@@ -105,6 +107,7 @@ export interface SpawnForm {
  */
 export function buildSpawnRequest(f: SpawnForm): SpawnRequest {
   const req: SpawnRequest = { project: f.project, prompt: f.prompt.trim(), permissionMode: f.permissionMode, remoteControl: f.desktop ? false : f.remoteControl };
+  if (f.account) req.account = f.account;
   if (f.desktop) req.surface = 'desktop';
   const name = f.name.trim();
   if (name) req.name = name;
