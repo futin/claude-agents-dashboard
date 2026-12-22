@@ -1,6 +1,6 @@
 # Several Claude accounts in one dashboard — design
 
-Status: draft, waiting for approval. Mockups: [the clickable page](https://claude.ai/artifact/TyjCTEqc3UKACmesAJiFzQ), source in
+Status: accepted 2026-12-22, after two reviews. Mockups: [the clickable page](https://claude.ai/artifact/TyjCTEqc3UKACmesAJiFzQ), source in
 [`2026-12-22-accounts-mockups/`](2026-12-22-accounts-mockups/) (`frame.html` draws every screen; copy `client/dist/assets/index-*.css` beside it as `app.css` to
 open it locally). Every plan task that draws a view cites its section there, and the plan's last task is `/ui-verify`.
 
@@ -31,6 +31,8 @@ of D4), or if adding an account changes or signs out an existing one.
 | Start on account 2 | Works. `claude -p` with that variable ran on account 2 and reported account 2's limits (1% / 0%; account 1 was at 10% / 42%). |
 | Account 2 continues account 1's session | Works with `--resume`, once both folders share `projects/`. It recalled a word given on account 1. |
 | Account 2 continues a copy | Works with `--resume --fork-session`: a new session on account 2 that knew the word, with `session-owner` naming account 2. The original file was byte-identical afterwards. |
+| The dashboard picks the copy's id and name | Works. `--session-id` and `--name` are both honoured together with `--resume --fork-session`. |
+| A copy of a desktop session | Works, on a small idle one. The copied lines are rewritten to the copy's `entrypoint`, so the new row reads as a dashboard session at once. |
 | Limits of an idle account | Works. `claude -p "/usage"` on account 2 returned its 5-hour and weekly limits. |
 | The user's setup on account 2 | With the links of D2, hooks and agents matched account 1. 93 of 100 skills and 23 of 25 plugins loaded. Missing: the plugins `timify-core` and `timify-experimental`. |
 | Work a session starts itself | A `claude` run by a Bash command inside an account 2 session used account 2, so orchestrate and `/improve` children should stay on their parent's account. |
@@ -40,10 +42,8 @@ of D4), or if adding an account changes or signs out an existing one.
 
 - The dashboard's own usage request (`server/lib/usage.ts`) with account 2's Keychain entry. If it fails, limits come from `claude -p "/usage"`.
 - `claude auth login` started by the server, without a terminal. If it fails, Settings shows the command to copy.
-- A session that really stopped at a limit, continued on another account, and a copy of a session the desktop app holds. The tests above used a test session
-  that ended normally. If continuing fails, those sessions get the copy instead; if the copy fails on desktop sessions, they get no button and the PR says so. A
-  real limit stop cannot be staged, so the first PR may ship before that part is seen.
-- `--fork-session` with a session id the dashboard chose. The test let Claude choose it. If it fails, the id is read from the child's first output line.
+- A session that really stopped at a limit, continued on another account. The tests above used sessions that ended normally. If continuing fails, those
+  sessions get the copy instead. A real limit stop cannot be staged, so the first PR may ship before that part is seen.
 - That `timify-core` and `timify-experimental` load on account 2 once they are enabled for it on claude.ai.
 
 **Where sessions stop.** Of the 18 stops found on 2026-12-22 in transcripts touched in the last 60 days (one per session and kind), 12 were in desktop app
@@ -174,8 +174,8 @@ sessions and their scratch folders stop showing up as projects.
   the first 8 hex characters of the folder path's SHA-256 for the others (matches the entry on this Mac). Each folder also falls back to its own
   `.credentials.json`. `CLAUDE_CREDENTIALS_JSON`, the container's way in, is for the main account only. Renewal runs `claude` with the folder's variable.
 - One account failing never hides the others. A reading keeps its age; past its reset time it shows 0%.
-- History, profile and token ledger are kept per account, in `accounts/<accountUuid>/` in the state folder. Today's files are taken over, once, by the main
-  account at that moment. If that login changes later, the new account gets its own files.
+- History, profile and token ledger are kept per account from the first PR on, in `accounts/<accountUuid>/` in the state folder. Today's files are taken over,
+  once, by the main account at that moment. If that login changes later, the new account gets its own files.
 - Token recording is split from the first PR on, because a ledger line has no session id and cannot be split afterwards. Unknown tokens get their own ledger.
   The few account 2 calls made before this ships stay with the main account.
 - Limit alerts work per account and name it once there are two or more. Until the second PR they stay on the main account.
