@@ -119,8 +119,9 @@ Nothing here is product code. Write probes in the scratchpad and record the outc
   - `folderEnv`: with `CLAUDE_CONFIG_DIR=/other` in the base, the main folder yields an environment **without the key** (`'CLAUDE_CONFIG_DIR' in env` is false)
     and folder B yields B's path. The base object is unchanged.
 - [ ] **Step 2: Failing tests, links.** A missing item is linked; an item `~/.claude` lacks is skipped and not reported; a real `CLAUDE.md` stays byte-identical
-  and is in `ownItems`; a link pointing somewhere else counts as own; a real `projects` folder gives `sharesProjects: false`; `~/.claude/agents` being a link
-  itself still counts as shared; a second run changes nothing; the main folder is never touched.
+  and is in `ownItems`; a link pointing somewhere else counts as own; `sharesProjects` is true for the main folder and for a link to `~/.claude/projects`, false
+  for a real folder and for a missing one; `~/.claude/agents` being a link itself still counts as shared; a second run changes nothing; the main folder is never
+  touched.
 - [ ] **Step 3:** Run both suites, see them fail, implement, see them pass.
 - [ ] **Step 4:** Commit `feat(accounts): find login folders and share the setup`.
 
@@ -367,7 +368,7 @@ in Task 3.
 - [ ] **Step 1: Failing tests**, with the suite's fake `claude` printing its environment: default B → `when:`, a script step and a claude step all get B's
   folder; default A, or no file → the key is absent even if the wrapper's own environment has it; default without a folder → every step ends `failed` with
   `account is not signed in` and nothing is launched; the folder now names C → `account folder holds another account`; a real or missing `projects` folder →
-  `account does not share its sessions`; a damaged file → the main account.
+  `account does not share its sessions` (the wrapper creates no links; the server does); a damaged file → the main account.
 - [ ] **Step 2:** Implement. The account is read once per run, after the lock. Run the suite and the guard. Commit `feat(routines): run on the default account`.
 
 ### Task 11: Badge
@@ -384,7 +385,8 @@ in Task 3.
   Timify 2". Null → badge "?" and label "Unknown account". All five views render the tag before the name. The poll goes through `pollFetch` and
   `startVisiblePoll`, every 30 s.
 - [ ] **Step 2:** Implement. Tokens `--a1` … `--a6` in the token block of all five themes, copying the four the mock defines and adding two; text on them is
-  `var(--strip)` as in the mock and reaches 4.5:1 in every theme; add a test for all six in the way of `test/guards/daylight-contrast.test.ts`.
+  `var(--strip)` as in the mock and reaches 4.5:1 in every theme; add `test/guards/account-contrast.test.ts` for all six, in the way of
+  `test/guards/daylight-contrast.test.ts`.
 - [ ] **Step 3:** Run the suites and `pnpm typecheck`. Commit `feat(sessions): show which account a session runs on`.
 
 ### Task 12: Account in the start panel
@@ -396,9 +398,10 @@ field between *open in* and *project*, built like *project*: `.sp-field`, `.sp-l
 
 - [ ] **Step 1: Failing tests.** Fewer than two known accounts: no field, and the body carries no `account`. Two or more: a dropdown with the default selected
   and options reading "Timify 1 · 5h 42% · week 41%", or "Timify 1 · limits unknown" without a reading; the body carries the picked uuid. Accounts without a
-  login are not listed. It is disabled while a launch is pending. *Desktop* selected: under the field, a `.sp-note` "Later turns use the account of the Claude
-  window that opens it." Review Focus 3: default signed out, B signed in → an empty first option "Timify 1 is not signed in" is selected and *Launch* is
-  disabled until another is picked. A 409 text appears in the panel's error line. Every other field keeps its place and its text.
+  login are not listed; with only the default signed in the dropdown has that one option. It is disabled while a launch is pending. *Desktop* selected: under
+  the field, a `.sp-note` "Later turns use the account of the Claude window that opens it." Review Focus 3: default signed out, B signed in → an empty first
+  option "Timify 1 is not signed in" is selected and *Launch* is disabled until another is picked. A 409 text appears in the panel's error line. Every other
+  field keeps its place and its text.
 - [ ] **Step 2:** Implement. Run the suite, commit `feat(spawn): pick the account when starting a session`.
 
 ### Task 13: Continue on another account
@@ -418,7 +421,7 @@ null` — `targets` best first, empty for "No other account has room".
   - `apiError` null, or `server_error`: null, unless the session's account is unknown or has no login; then the offer appears although there was no limit stop.
   - Dashboard session that passes `resumeEligible` → `copy: false`. A `surface: 'local'` session (terminal or app), or a dashboard one the app holds
     (`desktopOwned`), `idle` or `incomplete` → `copy: true`. `working`, `question`, or anything held → null for both. `stopState` or `processLive` → null for a
-    session the dashboard would continue; a copy ignores `processLive`, because the app's own process on a handed-over session sets it.
+    session the dashboard would continue; a copy ignores `processLive` (but not `stopState`), because the app's own process on a handed-over session sets it.
   - Fewer than two known accounts → null.
 - [ ] **Step 2: Failing tests, the control.** "Continue on Timify 2", for a copy "Continue a copy on Timify 2"; with two or more targets a menu lists the rest
   with their limits; D reads "limits unknown"; without targets the text "No other account has room" stands in the button's place. The click sends `{ prompt:
@@ -463,8 +466,8 @@ usage-forecast,settings,routine-runs,account-header,http-server}.md`, `docs/work
 ### Task 16: Look at it, and try it for real
 
 - [ ] **Step 1:** Run `/ui-verify` against `frame.html` sections `a`, `n`, `l` and `s` with fixture data for 2 and 4 accounts, at desktop and 375 px, in all
-  five themes. Also check the states the mock does not draw: *Continue a copy on …*, "No other account has room", "limits unknown", the *Desktop app* line,
-  *Sign in again*, *Not signed in here*, and the sign-in messages. Fix what differs.
+  five themes. Also check the states the mock does not draw: *Continue a copy on …*, "No other account has room", "limits unknown", *Sign in again*, *Not signed
+  in here*, and the sign-in messages. Fix what differs.
 - [ ] **Step 2:** `pnpm test:visual`: with the one-account fixture no baseline changes. A changed baseline is a defect, not a reason to update it.
 - [ ] **Step 3: By hand, on this Mac,** with the worktree's server on ports 4273/5273 and `DASHBOARD_STATE_DIR` set to a scratch folder, so the running
   dashboard's usage files are not taken over. The account data in `~/.claude/dashboard/` is real and shared; that is intended.

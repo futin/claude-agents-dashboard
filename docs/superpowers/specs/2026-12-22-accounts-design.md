@@ -225,7 +225,7 @@ Exact texts not given above:
 | Card, a real file in a link's place | "<item> is this account's own copy. Changes to your main setup do not reach it." |
 | Card, below the accounts | "Connectors from claude.ai belong to one account. Connect them once on each." |
 | Card, read-only folder | "Accounts cannot be edited here." |
-| 409 | `unknown account`, `account is not signed in`, `account folder holds another account`, `account does not share its sessions` |
+| 409 | `unknown account`, `account is not signed in`, `account folder holds another account`, `account does not share its sessions`, `launches cannot be recorded` |
 
 The endpoints for signing in, cancelling and editing accounts use the same write guard as `/api/spawn`. The client sends an `accountUuid`, never a path.
 
