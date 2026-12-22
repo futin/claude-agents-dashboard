@@ -194,6 +194,13 @@ export async function run(): Promise<number> {
     assert.ok(fs.existsSync(path.join(b.path('.claude-b'), '.claude.json')));
   }))) p++; else f++;
 
+  if (await testAsync('a failed attempt to sign in again is unfinished, although the old identity is still there', () => bed(async b => {
+    startSignIn({ accountUuid: B });
+    b.starts[0]!.child.exit(1);
+    await over();
+    assert.deepEqual(signInState(), { accountUuid: B, state: 'unfinished', name: 'Account 2' });
+  }))) p++; else f++;
+
   if (await testAsync('the time limit ends it like Cancel', () => bed(async b => {
     startSignIn({});
     await over();
