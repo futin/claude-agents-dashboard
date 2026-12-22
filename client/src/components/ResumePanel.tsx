@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 
+import { ContinueOn } from './ContinueOn';
 import TokenPrompt from './TokenPrompt';
 import { NextStepChoices, OWN_REPLY_PLACEHOLDER, SuggestionChip, composerKeyDown } from './ComposerSuggestion';
 import MicButton from './MicButton';
 import { visibleSuggestion } from '../lib/composer';
 import { appendTranscript } from '../lib/dictation';
 import { useSpawn } from '../hooks/useSpawn';
+import type { ContinueOffer } from '../lib/continueOn';
 import { resumeErrorText } from '../lib/resume';
 import { PROMPT_CAP } from '../lib/spawnOptions';
 import type { Session, WrapUpNextStep } from '../../../shared/types';
@@ -26,12 +28,14 @@ const SENT_RESET_MS = 15_000;
  * which relaunches `claude -p --resume <id>` in the session's own cwd; the
  * transcript keeps its id, so this very drawer live-tails the continuation.
  */
-export default function ResumePanel({ session, suggestion, nextStep = null, onDraft }: {
+export default function ResumePanel({ session, suggestion, nextStep = null, continueOn = null, onDraft }: {
   session: Session;
   /** The last turn's suggested reply (`latestSuggestion`), offered on Tab only where `visibleSuggestion` says the panel shows it. */
   suggestion: string | null;
   /** The waiting turn's next-step box (`latestNextStep`): drawn above the composer as a choice list. */
   nextStep?: WrapUpNextStep | null;
+  /** The other accounts this session can go on with, null for none (`continueOffer`). */
+  continueOn?: ContinueOffer | null;
   /** Told whether this panel holds unsent text, and `false` on unmount: ChatDrawer's stray exits stay shut while it does. */
   onDraft?: (held: boolean) => void;
 }) {
@@ -75,6 +79,8 @@ export default function ResumePanel({ session, suggestion, nextStep = null, onDr
         <span className="qp-badge">session ended</span>
         <span className="qp-hint">send a follow-up to resume it</span>
       </div>
+
+      {continueOn && <ContinueOn s={session} offer={continueOn} prompt={text} />}
 
       {needsToken && <TokenPrompt onSave={setToken} />}
 

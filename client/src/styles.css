@@ -895,6 +895,9 @@ code,kbd,samp,pre{font-family:inherit}
 .cbtn.permission{background:var(--mustard-tint);border-color:transparent;color:var(--mustard-ink);animation:qpulse 1.6s ease-in-out infinite}
 .cbtn.answer:hover,.cbtn.permission:hover{color:var(--ink)}
 .cbtn.wide{flex:1}
+.cbtn.go{background:var(--ink);color:var(--strip);border-color:var(--ink)}
+.cbtn.go:hover{color:var(--strip);border-color:var(--ink);opacity:.88}
+.cbtn.go:disabled{opacity:.6;cursor:default}
 @keyframes qpulse{0%,100%{opacity:1}50%{opacity:.55}}
 
 /* ── the open body: kaizen lesson, stop control, subagent timeline ─────────── */
@@ -973,7 +976,22 @@ code,kbd,samp,pre{font-family:inherit}
 .bmeta-l{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;min-width:0}
 .bcard .act-line{margin-top:10px}
 .bcard .ag-desc{font-size:12px}
-.bfoot{margin-top:14px;display:flex;gap:8px}
+.bfoot{margin-top:14px;display:flex;flex-wrap:wrap;gap:8px}
+/* Continue on another account. The list opens in the flow: cards and the table clip what hangs out of them. */
+.cont{flex:1 1 100%;min-width:0;display:flex;flex-direction:column;gap:8px;cursor:default}
+.cont-row{display:flex;gap:4px;min-width:0}
+.cont-go{flex:1;min-width:0}
+.cont-t{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cont-more{width:32px;padding:0}
+.cont-list{display:flex;flex-direction:column;border:1px solid var(--hairline2);border-radius:12px;padding:4px}
+.cont-list .hint{margin-left:auto;flex:none}
+.cont-none,.cont-done,.cont-err{font-size:12px;line-height:1.45;color:var(--ink2);overflow-wrap:anywhere}
+.cont-err{color:var(--red)}
+.inspect>.cont,.tile>.cont{margin-top:14px}
+.quiet>.cont{padding:0 20px 14px}
+.ledger tr.cont-line td{background:none;box-shadow:none;padding-bottom:14px}
+.ledger tr.cont-line.selected td{background:var(--strip-hi);box-shadow:inset 3px 0 0 var(--ink)}
+@media (min-width:768px){.inspect>.cont,.quiet>.cont,.ledger .cont{max-width:360px}}
 
 /* ── List: one table, the open row expands underneath itself ──────────────── */
 /* Edge-to-edge cards: rows carry their own 20px inset, so the card must not

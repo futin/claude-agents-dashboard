@@ -182,11 +182,12 @@ export function SessionsView({ onLink }: {
   if (shown === null || sessionsEmpty(shown, phantoms)) {
     body = <EmptyState loading={shown === null} failed={scanFailed} empty={empty} onClearFilters={() => setView(clearFilters(view))} />;
   } else {
-    const common = { sessions: shown, launching: phantoms, expanded, onToggle: toggle, onOpenChat: setChatId };
+    const spawnAvailable = remoteAnswer.state?.spawnAvailable;
+    const common = { sessions: shown, launching: phantoms, expanded, onToggle: toggle, onOpenChat: setChatId, spawnAvailable };
     body = drawn === 'list' ? <ListView {...common} />
-      : drawn === 'split' ? <SplitView sessions={shown} launching={phantoms} selectedId={splitId} onSelect={setSplitId} onOpenChat={setChatId} />
+      : drawn === 'split' ? <SplitView sessions={shown} launching={phantoms} selectedId={splitId} onSelect={setSplitId} onOpenChat={setChatId} spawnAvailable={spawnAvailable} />
       : drawn === 'tiles' ? <TilesView {...common} />
-      : drawn === 'triage' ? <TriageView sessions={shown} launching={phantoms} onOpenChat={setChatId} />
+      : drawn === 'triage' ? <TriageView sessions={shown} launching={phantoms} onOpenChat={setChatId} spawnAvailable={spawnAvailable} />
       : <BoardView {...common} />;
   }
 
@@ -249,6 +250,7 @@ export function SessionsView({ onLink }: {
               spawnAvailable={remoteAnswer.state?.spawnAvailable}
               desktopAvailable={remoteAnswer.state?.desktopAvailable}
               suggestionSource={remoteAnswer.state?.suggestionSource}
+              onOpenSession={setChatId}
             />
           </Suspense>
         </LoadBoundary>

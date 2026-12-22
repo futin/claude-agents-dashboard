@@ -1,8 +1,11 @@
+import { Fragment } from 'react';
+
 import type { LaunchingSession, Session } from '../../../../shared/types';
 import { formatAgo } from '../../lib/format';
 import { chatTab } from '../../lib/holds';
 import { triageGroups } from '../../lib/triage';
 import { AccountTag } from '../AccountTag';
+import { ContinueRow } from '../ContinueOn';
 import { Act, ActLine, Bar, ChatButton, Dot, LaunchPill, Pct, Tags, TaskPill, Tok, launchState } from './atoms';
 import { SpentInline } from './Spent';
 
@@ -11,10 +14,11 @@ import { SpentInline } from './Spent';
  * Nothing expands here — the hero cards carry the hold and one action, and the
  * two lists below are for scanning, not opening.
  */
-export function TriageView({ sessions, launching, onOpenChat }: {
+export function TriageView({ sessions, launching, onOpenChat, spawnAvailable }: {
   sessions: Session[];
   launching: LaunchingSession[];
   onOpenChat: (id: string) => void;
+  spawnAvailable?: boolean;
 }) {
   const g = triageGroups(sessions);
   return (
@@ -42,7 +46,12 @@ export function TriageView({ sessions, launching, onOpenChat }: {
       </div>
       {g.quiet.length > 0 && (
         <div className="s-card quiet">
-          {g.quiet.map(s => <QRow key={s.id} s={s} onOpenChat={() => onOpenChat(s.id)} />)}
+          {g.quiet.map(s => (
+            <Fragment key={s.id}>
+              <QRow s={s} onOpenChat={() => onOpenChat(s.id)} />
+              <ContinueRow s={s} spawnAvailable={spawnAvailable} onOpenChat={onOpenChat} />
+            </Fragment>
+          ))}
         </div>
       )}
     </>
