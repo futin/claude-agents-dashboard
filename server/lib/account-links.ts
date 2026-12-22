@@ -5,10 +5,9 @@
  */
 
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 
-import { SHARED_ITEMS, sharesItem, sharesProjects } from './account-folders.js';
+import { SHARED_ITEMS, plainFolder, sharesItem, sharesProjects } from './account-folders.js';
 
 function present(p: string): boolean {
   try {
@@ -21,7 +20,7 @@ function present(p: string): boolean {
 
 /** Create the missing links and say which items are the account's own. Never throws: a folder that cannot be written simply stays unshared. */
 export function ensureLinks(dir: string, homeDir?: string): { ownItems: string[]; sharesProjects: boolean } {
-  const main = path.join(homeDir || os.homedir(), '.claude');
+  const main = plainFolder(homeDir);
   if (dir === main) return { ownItems: [], sharesProjects: true };
   const ownItems: string[] = [];
   for (const item of SHARED_ITEMS) {

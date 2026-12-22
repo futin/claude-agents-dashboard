@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { archivedSessionIds, appSessionsRoot, desktopLiveSessionIds, desktopStoreIds, desktopSweeps, resetArchivedCache, warmDesktopStore, desktopStoreReady } from '../../server/lib/archived.js';
+import { archivedSessionIds, appSessionsRoot, desktopAccountUuids, desktopClassifications, desktopLiveSessionIds, desktopStoreIds, desktopSweeps, resetArchivedCache, warmDesktopStore, desktopStoreReady } from '../../server/lib/archived.js';
 import * as scan from '../../server/lib/scan.js';
 import * as mgmt from '../../server/lib/management.js';
 import { listReports } from '../../server/lib/analytics.js';
@@ -481,6 +481,64 @@ export async function run(): Promise<number> {
     const prev = process.env.HOME;
     process.env.HOME = home;
     try { assert.deepEqual([...desktopLiveSessionIds()], ['homed']); } finally { process.env.HOME = prev; }
+  });
+
+  const ACCOUNT_A = 'aaaaaaaa-0000-4000-8000-000000000001';
+  const ACCOUNT_B = 'bbbbbbbb-0000-4000-8000-000000000002';
+
+  t('every Claude* data folder is read, and each session is filed under the account its first path segment names', () => {
+    resetArchivedCache();
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-home-'));
+    const support = path.join(home, 'Library', 'Application Support');
+    writeRecord(path.join(support, 'Claude', 'claude-code-sessions'), { local: 'u1', install: ACCOUNT_A, account: 'org', cliSessionId: 'one' });
+    writeRecord(path.join(support, 'Claude-Second', 'claude-code-sessions'), { local: 'u2', install: ACCOUNT_B, account: 'org', cliSessionId: 'two' });
+    writeRecord(path.join(support, 'Claude-Second', 'claude-code-sessions'), { local: 'u3', install: ACCOUNT_B, account: 'org', cliSessionId: 'gone', isArchived: true });
+    writeRecord(path.join(support, 'Claude-Second', 'claude-code-sessions'), { local: 'u4', install: 'not-an-account', account: 'org', cliSessionId: 'odd' });
+    fs.mkdirSync(path.join(support, 'Claude-3p'));
+    writeRecord(path.join(support, 'Other', 'claude-code-sessions'), { local: 'u5', install: ACCOUNT_B, account: 'org', cliSessionId: 'foreign' });
+    const got = desktopStoreIds({ homeDir: home });
+    assert.deepEqual([...got.live].sort(), ['odd', 'one', 'two']);
+    assert.deepEqual([...got.archived], ['gone']);
+    assert.deepEqual([...got.accounts].sort(), [['gone', ACCOUNT_B], ['one', ACCOUNT_A], ['two', ACCOUNT_B]]);
+    assert.deepEqual(desktopAccountUuids({ homeDir: home }), [ACCOUNT_A, ACCOUNT_B]);
+    assert.deepEqual([...archivedSessionIds({ homeDir: home })], ['gone']);
+    assert.deepEqual([...desktopLiveSessionIds({ homeDir: home })].sort(), ['odd', 'one', 'two']);
+  });
+
+  t('one call sweeps once over all data folders, and an unchanged record is opened once', () => {
+    resetArchivedCache();
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-home-'));
+    for (const dir of ['Claude', 'Claude-Second']) {
+      writeRecord(path.join(home, 'Library', 'Application Support', dir, 'claude-code-sessions'), { local: dir, install: ACCOUNT_A, cliSessionId: dir });
+    }
+    desktopStoreIds({ homeDir: home });
+    assert.equal(desktopSweeps(), 1);
+    assert.equal(desktopClassifications(), 2);
+    desktopStoreIds({ homeDir: home });
+    assert.equal(desktopClassifications(), 2);
+  });
+
+  t('a session two data folders list counts for the one that still holds it open', () => {
+    resetArchivedCache();
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-home-'));
+    const support = path.join(home, 'Library', 'Application Support');
+    writeRecord(path.join(support, 'Claude', 'claude-code-sessions'), { local: 'u1', install: ACCOUNT_A, cliSessionId: 's', mtimeMs: 1000_000 });
+    writeRecord(path.join(support, 'Claude-Second', 'claude-code-sessions'), { local: 'u2', install: ACCOUNT_B, cliSessionId: 's', isArchived: true, mtimeMs: 2000_000 });
+    assert.equal(desktopStoreIds({ homeDir: home }).accounts.get('s'), ACCOUNT_A);
+    writeRecord(path.join(support, 'Claude-Second', 'claude-code-sessions'), { local: 'u2', install: ACCOUNT_B, cliSessionId: 's', mtimeMs: 3000_000 });
+    assert.equal(desktopStoreIds({ homeDir: home }).accounts.get('s'), ACCOUNT_B, 'both live: the newer record');
+  });
+
+  await at('the warm classifies every data folder', async () => {
+    resetArchivedCache();
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-home-'));
+    for (const dir of ['Claude', 'Claude-Second']) {
+      writeRecord(path.join(home, 'Library', 'Application Support', dir, 'claude-code-sessions'), { local: dir, install: ACCOUNT_A, cliSessionId: dir });
+    }
+    await warmDesktopStore({ homeDir: home });
+    assert.equal(desktopClassifications(), 2);
+    desktopStoreIds({ homeDir: home });
+    assert.equal(desktopClassifications(), 2, 'the poll after it opens nothing');
   });
 
   console.log(`  ${ok}/${n} passed`);

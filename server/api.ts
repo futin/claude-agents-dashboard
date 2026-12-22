@@ -15,7 +15,8 @@ import { launchRowIds, projectsRoot } from './lib/scan.js';
 import { scanSnapshot, sharedProcProbe } from './lib/scan-snapshot.js';
 import { resolveTranscript, sharedListing } from './lib/transcript-listing.js';
 import { readSessionAnalyticsLog } from './lib/sessionAnalyticsLog.js';
-import { desktopLiveSessionIds, desktopStoreReady } from './lib/archived.js';
+import { rowAccounts } from './lib/account-of.js';
+import { desktopStoreIds, desktopStoreReady } from './lib/archived.js';
 import { lastSessionPermissionMode } from './lib/transcript.js';
 import { SAFE_SESSION_ID_RE as ID_RE } from './lib/session-id.js';
 import { buildSessionRowAsync } from './lib/session-row.js';
@@ -2123,9 +2124,11 @@ export async function serveSessionRow(config: Config, id: string, res: ServerRes
     await desktopStoreReady();
     const ref = resolveTranscript(projectsRoot(), id);
     if (!ref) return sendJson(res, 404, { error: 'no such session' });
+    const desktop = desktopStoreIds();
     const row = await buildSessionRowAsync(ref, {
       now: Date.now(), activeWindowMin: config.activeWindowMin, liveCwds: null,
-      lessons: config.showAnalytics === false ? null : readSessionAnalyticsLog(), desktopOwnedIds: desktopLiveSessionIds(),
+      lessons: config.showAnalytics === false ? null : readSessionAnalyticsLog(), desktopOwnedIds: desktop.live,
+      accountOf: rowAccounts(desktop.accounts),
       handOverFailedIds: handOverFailedIds(),
       // The one liveness fact this route has: a session this server stopped is gone, and with `liveCwds` null nothing else would say so.
       stoppedAt: stoppedSessions(Date.now(), config.activeWindowMin * 60_000)

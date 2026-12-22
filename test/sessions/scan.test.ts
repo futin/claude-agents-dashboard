@@ -2056,6 +2056,25 @@ export async function run(): Promise<number> {
     }
   })) p++; else f++;
 
+  if (test('accountUuid: each row carries what the injected reader says of its evidence, and is absent without one', () => {
+    const owned = (uuid: string) => ({ type: 'session-owner', accountUuid: uuid });
+    const root = makeRoot([
+      { dirName: '-p', id: 'a', records: [owned('A'), at(entryRec('cli'), '2026-07-01T10:00:00Z')] },
+      { dirName: '-p', id: 'b', records: [owned('B'), at(entryRec('claude-desktop'), '2026-07-01T10:00:01Z')] },
+      { dirName: '-p', id: 'c', records: [entryRec('cli')], mtimeMs: 5_000 }
+    ]);
+    const cfg = { maxSessions: 5, lookbackHours: 1e6, showAnalytics: false };
+    const seen: unknown[] = [];
+    const rows = scan.scanSessions(cfg, { root, accountOf: e => { seen.push(e); return e.owner; } }).sessions;
+    assert.deepStrictEqual(Object.fromEntries(rows.map(r => [r.id, r.accountUuid])), { a: 'A', b: 'B', c: null });
+    assert.deepStrictEqual(seen.sort((x, y) => JSON.stringify(x) < JSON.stringify(y) ? -1 : 1), [
+      { sessionId: 'a', lastRecordMs: Date.parse('2026-07-01T10:00:00Z'), desktop: false, owner: 'A' },
+      { sessionId: 'b', lastRecordMs: Date.parse('2026-07-01T10:00:01Z'), desktop: true, owner: 'B' },
+      { sessionId: 'c', lastRecordMs: 5_000, desktop: false, owner: null }
+    ]);
+    assert.ok(scan.scanSessions(cfg, { root }).sessions.every(r => !('accountUuid' in r)));
+  })) p++; else f++;
+
   console.log('\nPassed: ' + p + '  Failed: ' + f + '\n');
   return f;
 }

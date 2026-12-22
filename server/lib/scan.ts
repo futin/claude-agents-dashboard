@@ -30,6 +30,16 @@ export interface TranscriptRef {
   size: number;
 }
 
+/** What a transcript itself says about the account it is on ({@link ScanOptions.accountOf}). */
+export interface AccountEvidence {
+  sessionId: string;
+  lastRecordMs: number | null;
+  /** The newest record was written by the desktop app. */
+  desktop: boolean;
+  /** {@link ParsedTranscript.owner}. */
+  owner: string | null;
+}
+
 export interface ScanOptions {
   homeDir?: string;
   now?: number;
@@ -84,6 +94,8 @@ export interface ScanOptions {
    * set carries `desktopOwned`, whatever its surface; omitted/null ⇒ none does.
    */
   desktopOwnedIds?: ReadonlySet<string> | null;
+  /** The account a row is on (`account-of.ts` `rowAccounts()`), injected like `archivedIds`. Omitted ⇒ no row carries `accountUuid`. */
+  accountOf?: (evidence: AccountEvidence) => string | null;
   /**
    * Transcript ids whose hand-over watch gave up (`handover.ts` `handOverFailedIds()`), injected the same way. A `dashboard` row in the set carries
    * `handOverFailed`, unless the app holds it.
@@ -804,7 +816,7 @@ export function liveSessionIds(): Set<string> | null {
 }
 
 /** What one row needs beyond its transcript: the clock, the activity window and the injected sets `scanSessions` documents on {@link ScanOptions}. */
-export interface RowOptions extends Pick<ScanOptions, 'homeDir' | 'claudeRoots' | 'pendingIds' | 'planIds' | 'messageIds' | 'permissionWaits' | 'stopStates' | 'stoppedAt' | 'desktopOwnedIds' | 'handOverFailedIds'> {
+export interface RowOptions extends Pick<ScanOptions, 'homeDir' | 'claudeRoots' | 'pendingIds' | 'planIds' | 'messageIds' | 'permissionWaits' | 'stopStates' | 'stoppedAt' | 'desktopOwnedIds' | 'handOverFailedIds' | 'accountOf'> {
   now: number;
   activeWindowMin: number;
   /** The live-cwd set; null fails open, as `skipProcScan` does. */
@@ -945,6 +957,9 @@ export function sessionFromRef(ref: TranscriptRef, opts: RowOptions): Session | 
     ...(processLive ? { processLive: true as const } : {}),
     ...(desktopOwned ? { desktopOwned: true as const } : {}),
     ...(handOverFailed ? { handOverFailed: true as const } : {}),
+    ...(opts.accountOf ? {
+      accountUuid: opts.accountOf({ sessionId: ref.id, lastRecordMs: activityMs, desktop: parsed.entrypoint === 'claude-desktop', owner: parsed.owner })
+    } : {}),
     ...(parsed.apiError ? { apiError: parsed.apiError } : {}),
     activity: parsed.activity,
     lastTimestamp: parsed.lastTimestamp,
@@ -1096,7 +1111,7 @@ export function scanSessions(config: Partial<Config>, options: ScanOptions = {})
     homeDir: options.homeDir, claudeRoots, now, activeWindowMin, liveCwds: live, liveSessionIds: liveIds, lessons, scanSkips: true,
     pendingIds: options.pendingIds, planIds: options.planIds, messageIds: options.messageIds,
     permissionWaits: options.permissionWaits, stopStates: options.stopStates, stoppedAt: options.stoppedAt, desktopOwnedIds: options.desktopOwnedIds,
-    handOverFailedIds: options.handOverFailedIds
+    handOverFailedIds: options.handOverFailedIds, accountOf: options.accountOf
   };
   const sessions: Session[] = [];
   for (const c of candidates) {

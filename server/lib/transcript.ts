@@ -88,6 +88,11 @@ export interface ParsedTranscript {
    * liveness gate in `scan.ts` matches on either (bug-7).
    */
   originCwd: string | null;
+  /**
+   * The account the transcript names itself: its last `session-owner` record in the tail window, else the first in the head window. Null on a transcript old
+   * enough to predate the record. Not yet "the session's account": a later launch can have moved it (`account-of.ts`).
+   */
+  owner: string | null;
   gitBranch: string | null;
   version: string | null;
   /**
@@ -193,6 +198,8 @@ export function readHead(filePath: string, headBytes: number): TailResult | null
 
 interface OriginEntry {
   cwd: string | null;
+  /** First `session-owner` account in the head window; undefined while the window was not full yet when read, so the record may still come. */
+  owner: string | null | undefined;
   /** File size the answer was established at. */
   size: number;
 }
@@ -253,42 +260,72 @@ function firstCwd(lines: string[], first: number): string | null {
   return null;
 }
 
+/** The account of one line when it is a `session-owner` record. The substring test comes first: almost no line is one, and parsing each costs. */
+function ownerOnLine(line: string): string | null {
+  if (!line.includes('"session-owner"')) return null;
+  try {
+    const rec = JSON.parse(line);
+    return rec?.type === 'session-owner' && typeof rec.accountUuid === 'string' && rec.accountUuid ? rec.accountUuid : null;
+  } catch {
+    return null;
+  }
+}
+
+/** What the head window alone tells: the first cwd and the first owner. */
+function originOf(head: TailResult): { cwd: string | null; owner: string | null | undefined } {
+  const lines = head.text.split('\n');
+  let owner: string | null = null;
+  for (const line of lines) if ((owner = ownerOnLine(line)) !== null) break;
+  return { cwd: firstCwd(lines, 0), owner: owner ?? (head.size >= HEAD_BYTES ? null : undefined) };
+}
+
+/** The newest owner the tail holds, else the head's. `headOwner` is null when the tail is the whole file: it has been searched already. */
+function resolveOwner(lines: string[], first: number, headOwner: string | null): string | null {
+  for (let i = lines.length - 1; i >= first; i--) {
+    const owner = ownerOnLine(lines[i]!);
+    if (owner !== null) return owner;
+  }
+  return headOwner;
+}
+
 /**
  * Resolve the launch cwd, paying for a second read only when one is needed.
  *
  * An untruncated tail already holds the whole file, so its oldest decoded line
  * *is* the first record — scan what's in memory instead of touching the disk.
  */
-function resolveOriginCwd(
+function resolveOrigin(
   filePath: string,
   tail: TailResult,
   lines: string[],
   first: number
-): string | null {
-  if (!tail.truncated) return firstCwd(lines, first);
+): { cwd: string | null; owner: string | null } {
+  if (!tail.truncated) return { cwd: firstCwd(lines, first), owner: null };
 
   const prev = originCache.get(filePath);
   if (prev) {
     // Shrunk ⇒ rotated or truncated; nothing we remembered describes this file.
-    if (tail.size >= prev.size) {
-      putOrigin(filePath, { cwd: prev.cwd, size: tail.size });
-      return prev.cwd;
+    if (tail.size < prev.size) originCache.delete(filePath);
+    else if (prev.owner !== undefined) {
+      putOrigin(filePath, { ...prev, size: tail.size });
+      return { cwd: prev.cwd, owner: prev.owner };
     }
-    originCache.delete(filePath);
   }
 
   const head = readHead(filePath, HEAD_BYTES);
-  if (!head) return null;                 // unreadable now — remember nothing
+  if (!head) return { cwd: null, owner: null };                 // unreadable now — remember nothing
   originHeadReads++;
   // A partial trailing line can't parse, so no need to trim the window's end.
-  const cwd = firstCwd(head.text.split('\n'), 0);
-  putOrigin(filePath, { cwd, size: tail.size });
-  return cwd;
+  // Past the tail window the head window is long full, so an owner it lacks now it lacks for good.
+  const origin = originOf(head);
+  const owner = origin.owner ?? null;
+  putOrigin(filePath, { cwd: origin.cwd, owner, size: tail.size });
+  return { cwd: origin.cwd, owner };
 }
 
 /**
  * The launch cwd from the head window alone, without the 256 KB tail read `readTranscript` pays — what the scan's project filter and project list run
- * over every transcript in the lookback. Shares `originCache` with `resolveOriginCwd`: both answer "first cwd in the head window", so an entry either
+ * over every transcript in the lookback. Shares `originCache` with `resolveOrigin`: both answer "first cwd in the head window", so an entry either
  * writes is right for the other. A null is not cached: a fresh transcript may not have written its first cwd record yet, and remembering that would hide
  * the session from its project for good. `size` is the file size the caller already has from its listing.
  */
@@ -305,9 +342,9 @@ export function launchCwd(filePath: string, size: number): string | null {
     return null;
   }
   originHeadReads++;
-  const cwd = firstCwd(head.text.split('\n'), 0);
-  if (cwd !== null) putOrigin(filePath, { cwd, size: head.size });
-  return cwd;
+  const origin = originOf(head);
+  if (origin.cwd !== null) putOrigin(filePath, { ...origin, size: head.size });
+  return origin.cwd;
 }
 
 /** Sum the context-contributing token fields from a record's usage block. */
@@ -684,7 +721,7 @@ function scanTail(filePath: string, tailBytes: number): TailScan | null {
     if (tokens && activity && cwd && lastTs && version && newestMessageSeen) break;
   }
 
-  const originCwd = resolveOriginCwd(filePath, tail, lines, first);
+  const origin = resolveOrigin(filePath, tail, lines, first);
 
   return {
     identityModel,
@@ -694,7 +731,8 @@ function scanTail(filePath: string, tailBytes: number): TailScan | null {
     model,
     activity: activity && Object.freeze(activity),
     cwd,
-    originCwd,
+    originCwd: origin.cwd,
+    owner: resolveOwner(lines, first, origin.owner),
     gitBranch,
     version,
     entrypoint,

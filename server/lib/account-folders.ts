@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { claudeJsonPath } from './paths.js';
+import { claudeHome, claudeJsonPath } from './paths.js';
 
 /** One signed-in config folder. `main` is the login the machine's plain `claude` uses. */
 export interface LoginFolder {
@@ -29,9 +29,9 @@ export const SHARED_ITEMS: readonly string[] = [
   'settings.json', 'CLAUDE.md', 'agents', 'commands', 'hooks', 'plugins', 'skills', 'projects', 'session-analytics-log.md'
 ];
 
-/** `~/.claude` itself, never through `claudeHome()`: that follows `CLAUDE_CONFIG_DIR`, and the plain folder is what the other accounts are measured from. */
-function plainFolder(homeDir?: string): string {
-  return path.join(homeDir || os.homedir(), '.claude');
+/** `~/.claude` itself, whatever `CLAUDE_CONFIG_DIR` says (an explicit home beats it): the plain folder is what the other accounts are measured from. */
+export function plainFolder(homeDir?: string): string {
+  return claudeHome(homeDir || os.homedir());
 }
 
 /** Per machine, not per checkout or login, so a production and a dev dashboard agree: `accounts.json` and `account-launches.jsonl`. */

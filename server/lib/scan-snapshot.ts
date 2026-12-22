@@ -4,6 +4,7 @@
  * not in the router: a lib module importing `api.ts` would close a cycle through every route the router pulls in.
  */
 
+import { rowAccounts } from './account-of.js';
 import { desktopStoreIds, desktopStoreReady } from './archived.js';
 import { readAgentsCachedAsync } from './agents-cache.js';
 import type { Config } from './config.js';
@@ -125,7 +126,7 @@ export async function scanSnapshot(config: Config, projects?: ReadonlySet<string
   // Before the scan, not after: a wait the terminal already decided must not
   // colour this tick's row blue either.
   sweepTerminalDecisions(root, transcripts);
-  // One sweep of the desktop app's store for both id sets (#721): two readers each re-stat every record.
+  // One sweep of the desktop app's store for all it answers (#721): two readers each re-stat every record.
   const desktop = desktopStoreIds();
   // The scan below reads heads, task folds and tails synchronously; cold (the first poll after a restart, a newly listed session) that held the loop for
   // whole files. Read exactly what it will read in slices first (#721).
@@ -150,6 +151,7 @@ export async function scanSnapshot(config: Config, projects?: ReadonlySet<string
     permissionWaits: permissionWaits(),
     archivedIds: desktop.archived,
     desktopOwnedIds: desktop.live,
+    accountOf: rowAccounts(desktop.accounts),
     handOverFailedIds: handOverFailedIds(),
     // stopStates is the same injection again, and the only one that is not a
     // hint about a wait: it says which rows this server can actually signal,

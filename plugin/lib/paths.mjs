@@ -34,17 +34,39 @@ export function overrideClaudeRoots(roots) {
     claudeRootsOverride = roots;
 }
 /**
+ * The desktop app's data dirs, macOS layout: `Claude`, whether or not it exists, and every other `Claude*` one. A second copy of the app, started with its
+ * own data dir to hold a second account, keeps its sessions and scratch workspaces there.
+ */
+export function desktopDataDirs(homeDir) {
+    const support = path.join(homeDir || os.homedir(), 'Library', 'Application Support');
+    let names = [];
+    try {
+        names = fs.readdirSync(support).filter(n => n.startsWith('Claude') && n !== 'Claude').sort();
+    }
+    catch { /* not macOS, or no such dir */ }
+    return ['Claude', ...names].map(n => path.join(support, n));
+}
+/** Every `~/.claude-*` folder that has been a login. The name alone is not enough: people keep their own things under such names too. */
+function otherLoginDirs(home) {
+    try {
+        return fs.readdirSync(home).filter(n => n.startsWith('.claude-')).map(n => path.join(home, n)).filter(d => fs.existsSync(path.join(d, '.claude.json')));
+    }
+    catch {
+        return [];
+    }
+}
+/**
  * Where Claude itself makes working dirs, never offered for pinning: the temp
  * dirs (`os.tmpdir()` and its realpath — macOS hands out a `/var` symlink —
- * `/tmp`, `/private/tmp`) that hold session scratchpads, `~/.claude`, and the
- * desktop app's data dir, which holds its scratch workspaces. Not
- * platform-gated: a root that does not exist hides nothing.
+ * `/tmp`, `/private/tmp`) that hold session scratchpads, `~/.claude` and every
+ * other login folder, and the desktop app's data dirs, which hold its scratch
+ * workspaces. Not platform-gated: a root that does not exist hides nothing.
  */
 export function defaultClaudeRoots(homeDir) {
     if (claudeRootsOverride)
         return claudeRootsOverride;
     const home = homeDir || os.homedir();
-    const roots = [os.tmpdir(), '/tmp', '/private/tmp', claudeHome(homeDir), path.join(home, 'Library', 'Application Support', 'Claude')];
+    const roots = [os.tmpdir(), '/tmp', '/private/tmp', claudeHome(homeDir), ...otherLoginDirs(home), ...desktopDataDirs(homeDir)];
     try {
         roots.push(fs.realpathSync(os.tmpdir()));
     }

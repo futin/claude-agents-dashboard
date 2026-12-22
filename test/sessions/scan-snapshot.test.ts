@@ -64,6 +64,22 @@ export async function run(): Promise<number> {
     });
   }));
 
+  check(await testAsync('with a second account every row and the row-by-id route name the account; with one, neither has the field', async () => {
+    await withServer(ENV, async h => {
+      const A = 'aaaaaaaa-0000-4000-8000-000000000001', B = 'bbbbbbbb-0000-4000-8000-000000000002';
+      const signIn = (file: string, uuid: string): void => fs.writeFileSync(file, JSON.stringify({ oauthAccount: { accountUuid: uuid } }));
+      signIn(path.join(h.home, '.claude.json'), A);
+      h.plant('acc-1', [{ type: 'session-owner', accountUuid: B }, userRecord('u1', 'hello', '/x/alpha')]);
+      const row = async (): Promise<Record<string, unknown>> => (await h.req('/api/sessions/acc-1/row')).json as Record<string, unknown>;
+      assert.equal('accountUuid' in (await scanSnapshot(h.cfg)).sessions[0]!, false);
+      assert.equal('accountUuid' in await row(), false);
+      fs.mkdirSync(path.join(h.home, '.claude-b'));
+      signIn(path.join(h.home, '.claude-b', '.claude.json'), B);
+      assert.equal((await scanSnapshot(h.cfg)).sessions[0]!.accountUuid, B);
+      assert.equal((await row()).accountUuid, B);
+    });
+  }));
+
   check(await testAsync('GET /api/sessions?project= serves only that project, and still lists every project', async () => {
     await withServer(ENV, async h => {
       h.plant('p-a', [userRecord('a-u1', 'hello', '/x/alpha')]);

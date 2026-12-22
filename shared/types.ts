@@ -166,6 +166,11 @@ export interface Session {
    */
   desktopOwned?: true;
   /**
+   * The account the session is on now, as an `accountUuid`; null when nothing on this machine says which ("Unknown"). **Absent** while the dashboard knows
+   * fewer than two accounts: with one there is nothing to tell apart.
+   */
+  accountUuid?: string | null;
+  /**
    * `true` when a fresh desktop launch's hand-over gave up on a failure (`open` rejected, `HANDOVER_MAX_MS` passed, the watch threw), so the session stayed
    * here though the launch form said it would move. **Absent, never `false`**, the encoding `desktopOwned` uses. Cleared by a hand-over that reaches the app
    * or a headless resume. Held in memory like the watch itself, so a server restart drops it. Never set on a `desktopOwned` row.

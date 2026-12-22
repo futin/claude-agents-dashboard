@@ -417,6 +417,39 @@ export function run(): number {
     assert.strictEqual(tr.originCacheStats().headReads, 2, 'a shrunk file re-reads the head');
   })) p++; else f++;
 
+  // ---- owner: the account a transcript names itself ---------------------------
+  const ownerRec = (accountUuid: string) => ({ type: 'session-owner', accountUuid, organizationUuid: 'org', sessionId: 's' });
+  const turn = (text: string) => ({ type: 'assistant', message: { role: 'assistant', model: 'claude-opus-4-8', stop_reason: 'end_turn', content: [{ type: 'text', text }], usage: { input_tokens: 5 } } });
+  /** Longer than the head window and the tail window together, so neither reaches into the other. */
+  const middle = Array.from({ length: 700 }, (_, i) => turn(`${i} ${'x'.repeat(500)}`));
+  const ownerCase = (head: unknown[], tail: unknown[]): string | null => {
+    tr.resetOriginCache();
+    const file = fixture([{ type: 'user', cwd: '/a/repo' }, ...head, ...middle, ...tail, turn('end')]);
+    assert.ok(fs.statSync(file).size > tr.HEAD_BYTES + tr.DEFAULT_TAIL_BYTES);
+    return tr.readTranscript(file)!.owner;
+  };
+
+  if (test('owner: the last one in the tail, else the first in the head, else null', () => {
+    assert.strictEqual(ownerCase([ownerRec('A')], []), 'A');
+    assert.strictEqual(ownerCase([], [ownerRec('B')]), 'B');
+    assert.strictEqual(ownerCase([ownerRec('A')], [ownerRec('B')]), 'B');
+    assert.strictEqual(ownerCase([ownerRec('A'), ownerRec('B')], []), 'A');
+    assert.strictEqual(ownerCase([], []), null);
+    assert.strictEqual(ownerCase([], [turn('a line that only says "session-owner","accountUuid":"Z"')]), null, 'text is not a record');
+  })) p++; else f++;
+
+  if (test('owner: a head read before the record was written is not remembered as having none', () => {
+    tr.resetOriginCache();
+    const file = fixture([{ type: 'user', cwd: '/a/repo' }]);
+    assert.strictEqual(tr.launchCwd(file, fs.statSync(file).size), '/a/repo');
+    fs.appendFileSync(file, '\n' + [ownerRec('A'), ...middle].map(r => JSON.stringify(r)).join('\n'));
+    assert.strictEqual(tr.readTranscript(file)!.owner, 'A');
+    const reads = tr.originCacheStats().headReads;
+    fs.appendFileSync(file, '\n' + JSON.stringify(turn('more')));
+    assert.strictEqual(tr.readTranscript(file)!.owner, 'A');
+    assert.strictEqual(tr.originCacheStats().headReads, reads, 'once found it costs no further head read');
+  })) p++; else f++;
+
   if (test('originCwd costs no head read when the whole file is inside the tail window', () => {
     tr.resetOriginCache();
     const file = fixture([
