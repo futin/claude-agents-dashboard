@@ -43,6 +43,7 @@ of D4), or if adding an account changes or signs out an existing one.
 - A session that really stopped at a limit, continued on another account, and a copy of a session the desktop app holds. The tests above used a test session
   that ended normally. If continuing fails, those sessions get the copy instead; if the copy fails on desktop sessions, they get no button and the PR says so. A
   real limit stop cannot be staged, so the first PR may ship before that part is seen.
+- `--fork-session` with a session id the dashboard chose. The test let Claude choose it. If it fails, the id is read from the child's first output line.
 - That `timify-core` and `timify-experimental` load on account 2 once they are enabled for it on claude.ai.
 
 **Where sessions stop.** Of the 18 stops found on 2026-12-22 in transcripts touched in the last 60 days (one per session and kind), 12 were in desktop app
@@ -78,18 +79,23 @@ but `~/.claude` keep their identity in `<folder>/.claude.json`.
   `accounts.json`, launches in `account-launches.jsonl`. Both are in `$HOME/.claude/dashboard/`, never resolved through `claudeHome()`, which follows
   `CLAUDE_CONFIG_DIR`.
 - The first time a server sees an account it adds an entry with a number (one above the highest so far, never reused) and the time. It never changes an existing
-  entry; only the user's edits do. Writes are atomic and start from a fresh read, so two servers do not undo each other. Where the folder is read-only (the
-  container mounts it so), accounts are listed with their default names and the Settings card says they cannot be edited.
+  entry; only the user's edits do. Writes are atomic and start from a fresh read, so two servers do not undo each other. Entries are never removed: an account
+  whose folder disappears stays listed as *Not signed in here*.
+- Where `dashboard/` cannot be written, accounts keep default names, cannot be edited, and a launch on any but the main account is refused, because it could not
+  be recorded.
+- With **no account found** (the container sees no `~/.claude.json`) everything works as today: no default, no records, limits from `CLAUDE_CREDENTIALS_JSON`,
+  and usage files where they are now.
 - An account has a name (1–24 characters, unique), a badge (1–2 characters, may repeat) and a colour from a fixed set of theme tokens. Until named, it is
   "Account N" with badge "N", N being its number; clearing a field returns it to that. E-mail addresses are never used as a name. Only the default account's
-  address reaches the client, in the `account` field that carries it today.
-- With a single account the dashboard looks exactly as it does today: no badge, no filter, no picker. Only the Settings card is new.
+  address reaches the client, in `AccountResponse.profile.email`, which carries it today.
+- With one known account, signed in here or not, the dashboard looks exactly as it does today: no badge, no filter, no picker. Only the Settings card is new.
 
 ### D2. A new login folder shares the setup
 
 *Add account* creates `~/.claude-account<N>`, N being the lowest number from 2 whose folder does not exist, and links these to `~/.claude`: `settings.json`,
-`CLAUDE.md`, `agents`, `commands`, `hooks`, `plugins`, `skills`, `projects`. Not linked: `.claude.json` (it holds the identity) and `sessions/` (the server
-reads each folder's own). Everything else stays per folder.
+`CLAUDE.md`, `agents`, `commands`, `hooks`, `plugins`, `skills`, `projects`, `session-analytics-log.md` (one `/kaizen` log for all accounts). A name that
+`~/.claude` lacks is skipped. Not linked: `.claude.json` (it holds the identity) and `sessions/` (the server reads each folder's own). Everything else stays per
+folder.
 
 - Links are checked when the server starts and before each launch. A missing link is created. **A real file or folder in a link's place is never replaced**:
   Settings then says which item differs. Only a missing `projects` link blocks a launch, because the session would not show up.
@@ -116,13 +122,19 @@ reads each folder's own). Everything else stays per folder.
 - A *Desktop app* launch runs its first turn through the dashboard, so the picker stays and decides that turn. A line under it reads: "Later turns use the
   account of the Claude window that opens it." The dashboard cannot choose which of two Claude windows receives the link.
 - **Continue on …** shows on a session whose `apiError.kind` is `rate_limit` and that passes today's resume checks. It offers the signed-in account with the
-  most room, meaning the lowest value of its fuller limit; on a tie the default account, then the lowest number. With three or more accounts a menu lists the
-  rest. Accounts at 100% are not offered; if that leaves none, the text "No other account has room" replaces the button. An account without a reading comes last
-  and says "limits unknown". It sends "Continue where you stopped." and is also in the chat's resume panel.
+  most room, never the session's current one, meaning the lowest value of its fuller limit; on a tie the default account, then the lowest number. With three or
+  more accounts a menu lists the rest. Accounts at 100% are not offered; if that leaves none, the text "No other account has room" replaces the button. An
+  account without a reading comes last and says "limits unknown". It sends "Continue where you stopped." and is also in the chat's resume panel.
 - **Continue a copy on …** takes its place on a session the dashboard does not run itself: one the desktop app holds, or a terminal one. Two programs must never
   write one conversation, so the dashboard starts a new session from it and leaves the original as it is. The new row says "Copy of" and the original's name. A
-  copy only reads the original, so it skips two of today's resume checks, the session's surface and whether a process holds it. It keeps the others: the session
-  is known, its folder exists, and its turn is over (`idle` or `incomplete`, nothing waiting for an answer).
+  dashboard-run session held by nobody else is continued, never copied.
+- What a copy checks: of `resumeTarget`'s checks it keeps *unknown session*, *no working directory*, *folder gone* and the three waiting-for-an-answer ones. The
+  surface check and the process checks are replaced by one the server makes itself: the session's scanned status is `idle` or `incomplete`, else 409 `session is
+  still running`. A second copy of the same session onto the same account while the first is launching gets 409 `already resuming`.
+- How a copy is launched: the dashboard makes the new session id and passes it with `--resume <original> --fork-session`, so the launch record and the new row
+  are known at once. It is tracked like a new session, keeps the original's plugin trim and permission mode as a reply does, and sends "Continue where you
+  stopped."
+- `copy` without `resume` and `account`, or `account` on a hand-over of an existing session to the desktop app, is a 400.
 - Spend limits arrive as `rate_limit` too, and the percentages do not show them. The buttons appear for them as well: an individual spend limit is likely to be
   separate per account, while after an organisation limit the second account probably stops with the same message. Nothing is lost then.
 - A session whose account is unknown or no longer signed in gets the same buttons, with no limit badge, because a plain reply is refused there.
@@ -137,8 +149,9 @@ reads each folder's own). Everything else stays per folder.
 
 First match wins, per assistant record:
 
-1. The dashboard's own launch record (D3): the latest one for this session at or before the record's time. Records after a hand-over to the desktop app go
-   straight to rule 4.
+1. The dashboard's own launch record (D3): the latest one for this session at or before the record's time. It does not cover records the desktop app wrote
+   (`entrypoint` is `claude-desktop`, which every record carries); once a session has a launch record, those go straight to rule 4. That is how a hand-over is
+   read from disk: 86 of 94 handed-over sessions show the change of `entrypoint` (2026-12-22), and the others had no turn in the app yet.
 2. For records in a copy that are older than the copy: whatever the original's rules give.
 3. The transcript's `session-owner`. The first one also covers the lines above it.
 4. The desktop app's session store: `Claude*/claude-code-sessions/<accountUuid>/<organizationUuid>/`. The **first** segment is the account; both of the user's
@@ -186,8 +199,9 @@ The pick is kept per browser and applies to Sessions and Usage only. *Unknown* c
 accounts*. Until the third PR the header shows the default account, as today. Projects, Git, Claude Configs, Analytics and Routines are the same for every
 account.
 
-Not drawn in the mockups, to be built from the nearest drawn view: *Continue a copy on …* (as *Continue on …*), "No other account has room", "limits unknown",
-the *Desktop app* line, "Copy of", *Sign in again*, the *Not signed in here* row, and the sign-in messages of D7.
+Not drawn in the mockups, to be built from the nearest drawn view: the colour choice (six swatches beside the badge field), *Continue a copy on …* (as *Continue
+on …*), "No other account has room", "limits unknown", the *Desktop app* line, "Copy of", *Sign in again*, the *Not signed in here* row, and the sign-in
+messages of D7.
 
 ### D7. Adding an account and signing in again
 
@@ -201,6 +215,17 @@ name.
   one: the links themselves, never what they point to. Its Keychain entry stays, unused.
 - An expired login shows *Sign in again*. If a different account comes back, the card reads "This login now belongs to <name>.", and the old account is listed
   as *Not signed in here*.
+
+Exact texts not given above:
+
+| Where | Text |
+| - | - |
+| Sign-in step 1 | "A Claude sign-in page opens in the browser on <machine>. Check that it shows the right account." (replaces the mockup's "this Mac's browser") |
+| Card, while a sign-in is open | "Not signed in yet" |
+| Card, a real file in a link's place | "<item> is this account's own copy. Changes to your main setup do not reach it." |
+| Card, below the accounts | "Connectors from claude.ai belong to one account. Connect them once on each." |
+| Card, read-only folder | "Accounts cannot be edited here." |
+| 409 | `unknown account`, `account is not signed in`, `account folder holds another account`, `account does not share its sessions` |
 
 The endpoints for signing in, cancelling and editing accounts use the same write guard as `/api/spawn`. The client sends an `accountUuid`, never a path.
 
@@ -222,7 +247,10 @@ Three PRs, each useful alone. The first one carries the reason for the feature.
 - A server started with `CLAUDE_CONFIG_DIR` set still runs a `~/.claude` launch on that folder's account.
 - A copy leaves the original transcript unchanged, its older records keep the original's account, and they are not counted again.
 - A launch that fails leaves no launch record.
-- Two servers writing `accounts.json` lose neither one's change, and numbers stay the same after an account is removed.
+- *Continue on …* never offers the session's own account, also after a spend limit.
+- A copy is refused while the original is `working`, and two quick clicks make one copy.
+- With no account found, every route answers as today.
+- Two servers writing `accounts.json` lose neither one's change, and numbers stay the same after a login folder disappears.
 - A real file in a link's place is left untouched.
 - One account signed out, the other still shows limits.
 - With one account, today's visual baselines do not change.
