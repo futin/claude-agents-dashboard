@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 
+import { AccountsCard } from './AccountsCard';
 import { NumberField, Segmented, Select, SettingsBand, SettingsGroup, SettingsRow } from './SettingsRow';
 import { useNarrow } from '../../hooks/useNarrow';
 import { useAnswerToken } from '../../hooks/useAnswerToken';
@@ -165,6 +166,8 @@ export default function SettingsView() {
             cards stacked beside them. */}
         <div className="set-cols">
           <div className="set-col">
+            <AccountsCard />
+
             {/* Server-backed, hence Shared: the policy lives on the server and
                 the server sends, so nothing here depends on a tab being open.
                 This is the app's only way of telling you something needs you

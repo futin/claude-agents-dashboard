@@ -2394,6 +2394,41 @@ body.pj-dragging,body.pj-dragging *{cursor:grabbing!important;user-select:none}
 /* The git-fetch interval is six segments, not two to four: at 375px the 13px/14px-sided buttons overflow the row by 4px, so this one trims the type and the
    sides at every width (no media query — the width ladder is fixed). The compound selector outranks `.set-seg button` whatever the source order. */
 .set-seg.git-fetch-seg button{font-size:12px;padding:6px 9px}
+/* Shared › Accounts */
+.sacc{display:grid;grid-template-columns:36px minmax(0,1fr) 60px;gap:6px 16px;align-items:end;padding:16px 0;border-top:1px solid var(--hairline)}
+.set-rows>.sacc:first-child{border-top:0}
+.sacc-av{width:36px;height:36px;padding:0;border:0;border-radius:999px;display:grid;place-items:center;font:700 12px var(--font);color:var(--strip);cursor:pointer}
+.sacc-f{display:block;min-width:0;font-size:12px;color:var(--ink2)}
+.sacc-f input{display:block;box-sizing:border-box;width:100%;height:36px;margin-top:4px;padding:0 12px;border:1px solid var(--hairline2);border-radius:12px;background:var(--strip);font:500 14px var(--font);color:var(--ink)}
+.sacc-f input[aria-invalid]{border-color:var(--red)}
+.sacc-av:disabled,.sacc-f input:disabled,.addb:disabled{opacity:.55;cursor:default}
+.sacc .inf{grid-column:2/-1;font-size:12px;line-height:1.45;color:var(--ink2);align-self:center}
+.sacc .inf b{display:block;font-weight:600;color:var(--ink)}
+.sacc .swatches,.sacc-in,.sacc .sacc-err,.sacc-own{grid-column:2/-1;justify-self:start}
+.swatches{display:flex;gap:8px;padding:4px 0}
+.swatch{width:28px;height:28px;padding:0;border:0;border-radius:999px;cursor:pointer}
+.swatch[aria-pressed=true]{box-shadow:0 0 0 2px var(--strip),0 0 0 4px var(--ink)}
+.sacc-err{font-size:12px;line-height:1.45;color:var(--red);overflow-wrap:anywhere}
+.sacc-own,.sacc-note,.sacc-said{margin:0;font-size:12px;line-height:1.5;color:var(--ink2)}
+.sacc-note{padding-bottom:4px}
+.sacc-said{margin-top:12px;color:var(--ink)}
+.addb{height:36px;padding:0 16px;border:1px solid var(--hairline2);border-radius:12px;background:var(--strip);font:500 13px var(--font);color:var(--ink);white-space:nowrap;cursor:pointer}
+.set-rows>.addb{margin-top:12px}
+.steps{margin-top:12px;padding:18px 20px;border-radius:14px;background:var(--board)}
+.steps ol{margin:0;padding:0;list-style:none;display:grid;gap:14px}
+.steps li{display:grid;grid-template-columns:24px minmax(0,1fr);gap:12px;align-items:center;font-size:13px;line-height:1.45;color:var(--ink2)}
+.steps li>i{font-style:normal;font-weight:600;color:var(--ink)}
+.steps li b{display:block;font-size:14px;font-weight:500;color:var(--ink)}
+.steps li .addb{grid-column:2;justify-self:start}
+.steps .sacc-err{margin-top:12px}
+.steps-wait{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:16px;padding-top:14px;border-top:1px solid var(--hairline);font-size:13px;color:var(--ink2)}
+@media (min-width:640px){
+  .sacc{grid-template-columns:36px minmax(0,1fr) 64px minmax(0,1.25fr)}
+  .sacc .inf{grid-column:auto}
+  .steps li{grid-template-columns:24px minmax(0,1fr) auto}
+  .steps li .addb{grid-column:auto}
+}
+
 /* theme picker: five swatches, each previewing its own palette so it is
    legible before you commit to it (the inline colours are SWATCHES). Selected
    is an ink border — the accent never marks state here (DESIGN.md §5). */
