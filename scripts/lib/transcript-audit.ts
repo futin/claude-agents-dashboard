@@ -16,6 +16,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { accountAt, accountContext } from '../../server/lib/account-of.js';
 import { listUsageTranscripts } from '../../server/lib/scan.js';
 import { rawTokens, sumWindow, weightedTokens, weightsFor } from '../../server/lib/usage-ledger.js';
 import type { LedgerLine, UsageEvent } from '../../server/lib/usage-ledger.js';
@@ -235,6 +236,25 @@ export function readOffbookMarks(files: AuditFile[]): Map<string, number[]> {
 
 export function recordWeighted(r: AuditRecord): number {
   return weightedTokens(r.tok, r.model);
+}
+
+// ── accounts ──
+
+/** The account whose state folder `dir` is; null for any other folder, which holds what the whole machine spent. */
+export function accountOfDir(dir: string | undefined): string | null {
+  return dir && path.basename(path.dirname(path.resolve(dir))) === 'accounts' ? path.basename(path.resolve(dir)) : null;
+}
+
+/** The records one account spent, by the rule the recorder splits its ledgers with; all of them when `uuid` is null or no account is known. */
+export function recordsOfAccount(records: AuditRecord[], uuid: string | null, ctx = uuid === null ? null : accountContext()): AuditRecord[] {
+  if (uuid === null || !ctx) return records;
+  const owners = new Map<string, string | null>();
+  const ownerOf = (id: string): string | null => {
+    if (!owners.has(id)) owners.set(id, ctx.ownerOf(id));
+    return owners.get(id)!;
+  };
+  return records.filter(r =>
+    (accountAt(ctx, { sessionId: r.session, atMs: r.ts, desktop: r.entrypoint === 'claude-desktop', owner: ownerOf(r.session) }) ?? 'unknown') === uuid);
 }
 
 // ── rebuild ──

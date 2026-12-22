@@ -19,6 +19,7 @@ import { LEDGER_FILE, serializeLedgerLine } from '../../server/lib/usage-ledger.
 import type { LedgerLine, TokenCounts } from '../../server/lib/usage-ledger.js';
 import type { Interval } from '../../server/lib/usage-rate.js';
 import {
+  accountOfDir, recordsOfAccount,
   binCovariates, DAY_MS, emptyAcc, explainedShare, formatShares, gapVerdict, gateFailures, ledgerRows, mergeBins,
   isInteractive, MIXED_SURFACE, modifierRows, readRecords, rebuildLedger, recordWeighted, surfaceLabel, walkTranscripts
 } from '../../scripts/lib/transcript-audit.js';
@@ -111,6 +112,22 @@ function runLedgerGate(root: string, dir: string): { status: number; out: string
 export function run(): number {
   console.log('\n=== rates-audit.ts (transcript audit) ===\n');
   let p = 0, f = 0;
+
+  // ── accounts ──
+
+  if (test('accounts: a state folder names its account, and only that account\'s records are audited', () => {
+    assert.deepStrictEqual(['/x/accounts/u-1', '/x/accounts/unknown/', '/x/accounts', '/x', undefined].map(accountOfDir), ['u-1', 'unknown', null, null, null]);
+    const ctx = {
+      launches: (id: string) => (id === 'moved' ? [{ sessionId: id, accountUuid: 'u-2', atMs: 50 }] : []),
+      desktopAccount: () => null, ownerOf: (id: string) => (id === 'nobody' ? null : 'u-1'), mainUuid: 'u-1', secondAddedAtMs: 0
+    };
+    const all = [rec({ session: 's', ts: 10 }), rec({ session: 'moved', ts: 40 }), rec({ session: 'moved', ts: 60 }), rec({ session: 'nobody', ts: 10 })];
+    const of = (uuid: string | null): [string, number][] => recordsOfAccount(all, uuid, ctx).map(r => [r.session, r.ts]);
+    assert.deepStrictEqual(of('u-1'), [['s', 10], ['moved', 40]]);
+    assert.deepStrictEqual(of('u-2'), [['moved', 60]]);
+    assert.deepStrictEqual(of('unknown'), [['nobody', 10]]);
+    assert.strictEqual(of(null).length, 4);
+  })) p++; else f++;
 
   // ── walk ──
 

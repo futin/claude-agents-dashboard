@@ -1,111 +1,15 @@
-/**
- * Limits per account: `account-usage.ts` over two fixture logins, a fake usage endpoint that answers by token, and a token source keyed by login folder. No
- * case reads the real Keychain, starts `claude` or leaves this machine.
- */
+/** Limits per account: `account-usage.ts` over the two fixture logins of `account-bed.ts`. */
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import http from 'node:http';
 import path from 'node:path';
-import type { AddressInfo } from 'node:net';
 
-import { clearAccountCache } from '../../server/lib/account.js';
 import { keychainService, listLoginFolders, plainFolder } from '../../server/lib/account-folders.js';
 import { knownAccounts, setDefaultAccount } from '../../server/lib/account-store.js';
-import { accountUsage, defaultUsage, refreshAllAccounts, resetAccountUsage } from '../../server/lib/account-usage.js';
-import type { AutoRenewOptions } from '../../server/lib/token-refresh.js';
-import { readToken, resetUsageCache, setUsageCycleDeps, type TokenState } from '../../server/lib/usage.js';
-import { resetPaceStore } from '../../server/lib/usage-pace.js';
-import { testAsync, withServer, type Harness } from '../api-harness.js';
-
-const A = 'aaaaaaaa-1111-4111-8111-111111111111';
-const B = 'bbbbbbbb-2222-4222-8222-222222222222';
-const ENV = 'SHOW_USAGE=true\nSKIP_PROC_SCAN=true\n';
-
-type Answer = { fiveHour: number; sevenDay: number; resetsAt?: string | null; weekResetsAt?: string | null } | 'hang' | number;
-
-interface Bed {
-  h: Harness;
-  folderB: string;
-  /** What the endpoint says to `tok-a`, `tok-b` and `tok-plain`. */
-  answers: Record<string, Answer>;
-  /** What each folder's token source says, by account; `plain` is the source of a machine with no account. */
-  tokens: Record<string, TokenState>;
-  renewals: AutoRenewOptions[];
-  signOut(name: string): void;
-}
-
-async function until(what: string, ok: () => boolean): Promise<void> {
-  for (let i = 0; i < 200; i++) {
-    if (ok()) return;
-    await new Promise(r => setTimeout(r, 10));
-  }
-  throw new Error(`never happened: ${what}`);
-}
-
-async function bed(fn: (b: Bed) => Promise<void>, opts: { accounts?: 0 | 1 | 2; env?: string } = {}): Promise<void> {
-  const prevDir = process.env.CLAUDE_CONFIG_DIR;
-  const prevBase = process.env.CLAUDE_USAGE_BASE_URL;
-  delete process.env.CLAUDE_CONFIG_DIR;
-  const answers: Bed['answers'] = {
-    'tok-a': { fiveHour: 10, sevenDay: 42 }, 'tok-b': { fiveHour: 1, sevenDay: 0 }, 'tok-plain': { fiveHour: 7, sevenDay: 8 }
-  };
-  const server = http.createServer((req, res) => {
-    const a = answers[String(req.headers.authorization).replace('Bearer ', '')];
-    if (a === 'hang') return;
-    if (a === undefined || typeof a === 'number') return void res.writeHead(a ?? 500).end('{}');
-    res.writeHead(200).end(JSON.stringify({
-      five_hour: { utilization: a.fiveHour, resets_at: a.resetsAt ?? null }, seven_day: { utilization: a.sevenDay, resets_at: a.weekResetsAt ?? null }
-    }));
-  });
-  await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
-  process.env.CLAUDE_USAGE_BASE_URL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  try {
-    await withServer(opts.env ?? ENV, async h => {
-      const signIn = (name: string, uuid: string, fullName: string): string => {
-        const dir = path.join(h.home, name);
-        fs.mkdirSync(dir, { recursive: true });
-        fs.writeFileSync(name === '.claude' ? path.join(h.home, '.claude.json') : path.join(dir, '.claude.json'),
-          JSON.stringify({ oauthAccount: { accountUuid: uuid, fullName, emailAddress: `${fullName}@example.com` } }));
-        return dir;
-      };
-      const count = opts.accounts ?? 2;
-      if (count > 0) signIn('.claude', A, 'Ann');
-      const folderB = path.join(h.home, '.claude-b');
-      if (count > 1) signIn('.claude-b', B, 'Ben');
-      const tokens: Bed['tokens'] = {
-        [A]: { state: 'ok', token: 'tok-a' }, [B]: { state: 'ok', token: 'tok-b' }, plain: { state: 'ok', token: 'tok-plain' }
-      };
-      const renewals: AutoRenewOptions[] = [];
-      resetUsageCache();
-      resetAccountUsage();
-      resetPaceStore();
-      clearAccountCache();
-      setUsageCycleDeps({
-        readToken: async folder => tokens[folder?.accountUuid ?? 'plain']!,
-        autoRenew: async o => { renewals.push(o); }
-      });
-      const signOut = (name: string): void => fs.rmSync(name === '.claude' ? path.join(h.home, '.claude.json') : path.join(h.home, name, '.claude.json'));
-      await fn({ h, folderB, answers, tokens, renewals, signOut });
-    });
-  } finally {
-    setUsageCycleDeps(null);
-    resetUsageCache();
-    resetAccountUsage();
-    resetPaceStore();
-    clearAccountCache();
-    server.closeAllConnections();
-    await new Promise<void>(r => server.close(() => r()));
-    if (prevDir === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = prevDir;
-    if (prevBase === undefined) delete process.env.CLAUDE_USAGE_BASE_URL; else process.env.CLAUDE_USAGE_BASE_URL = prevBase;
-  }
-}
-
-const read = (uuid: string): [number | null | undefined, number | null | undefined] => {
-  const u = accountUsage(uuid).usage;
-  return [u?.fiveHour.utilization, u?.sevenDay.utilization];
-};
-const settled = (...uuids: string[]): Promise<void> => until('a first reading', () => uuids.every(u => accountUsage(u).status !== 'unavailable'));
+import { accountUsage, defaultUsage, refreshAllAccounts } from '../../server/lib/account-usage.js';
+import { readToken } from '../../server/lib/usage.js';
+import { A, B, bed, read, settled, until, type Bed } from '../account-bed.js';
+import { testAsync } from '../api-harness.js';
 
 export async function run(): Promise<number> {
   console.log('\n=== usage/account-usage ===\n');
@@ -113,7 +17,7 @@ export async function run(): Promise<number> {
   const check = (ok: boolean): void => { ok ? p++ : f++; };
 
   check(await testAsync('two accounts each have their own numbers', () => bed(async () => {
-    refreshAllAccounts();
+    void refreshAllAccounts();
     await settled(A, B);
     assert.deepEqual([read(A), read(B)], [[10, 42], [1, 0]]);
     assert.ok(Math.abs(accountUsage(B).readAtMs! - Date.now()) < 5000);
@@ -127,7 +31,7 @@ export async function run(): Promise<number> {
 
   check(await testAsync('one account signed out: the other keeps its numbers', () => bed(async b => {
     b.tokens[B] = { state: 'signed-out' };
-    refreshAllAccounts();
+    void refreshAllAccounts();
     await settled(A, B);
     assert.deepEqual(accountUsage(B), { usage: null, status: 'signed-out', readAtMs: null });
     assert.deepEqual(read(A), [10, 42]);
@@ -135,7 +39,7 @@ export async function run(): Promise<number> {
 
   check(await testAsync('an account that never answers does not hold the other back', () => bed(async b => {
     b.answers['tok-a'] = 'hang';
-    refreshAllAccounts();
+    void refreshAllAccounts();
     await settled(B);
     assert.deepEqual(read(B), [1, 0]);
     assert.equal(accountUsage(A).status, 'unavailable');
@@ -173,7 +77,7 @@ export async function run(): Promise<number> {
 
   check(await testAsync('an expired login is renewed on its own folder, and probed there', () => bed(async b => {
     b.tokens[B] = { state: 'expired' };
-    refreshAllAccounts();
+    void refreshAllAccounts();
     await settled(A, B);
     assert.deepEqual(b.renewals.map(r => r.folder?.accountUuid), [B]);
     assert.equal(await b.renewals[0]!.probe(), false, 'A being fine must not count as B renewed');
@@ -190,11 +94,11 @@ export async function run(): Promise<number> {
     try {
       b.answers['tok-a'] = { fiveHour: 10, sevenDay: 5, resetsAt };
       b.answers['tok-b'] = { fiveHour: 1, sevenDay: 5, resetsAt };
-      refreshAllAccounts(true);
+      void refreshAllAccounts(true);
       await settled(A, B);
       Date.now = () => start + 15 * 60_000;
       b.answers['tok-a'] = { fiveHour: 20, sevenDay: 5, resetsAt };
-      refreshAllAccounts(true);
+      void refreshAllAccounts(true);
       await until('second readings', () => read(A)[0] === 20 && accountUsage(B).readAtMs! >= start + 15 * 60_000);
       const [a, other] = [accountUsage(A).usage!.fiveHour, accountUsage(B).usage!.fiveHour];
       assert.ok(Math.abs(a.ratePerHour! - 40) < 1, `A at ${a.ratePerHour}`);
@@ -211,7 +115,7 @@ export async function run(): Promise<number> {
     const start = realNow();
     const at = (ms: number): string => new Date(start + ms).toISOString();
     b.answers['tok-b'] = { fiveHour: 100, sevenDay: 40, resetsAt: at(60_000), weekResetsAt: at(86_400_000) };
-    refreshAllAccounts();
+    void refreshAllAccounts();
     await settled(B);
     assert.deepEqual(read(B), [100, 40]);
     const readAt = accountUsage(B).readAtMs;
@@ -239,7 +143,7 @@ export async function run(): Promise<number> {
     b.answers['tok-a'] = { fiveHour: 100, sevenDay: 100 };
     b.answers['tok-b'] = { fiveHour: 3, sevenDay: 4, weekResetsAt: new Date(Date.now() + 86_400_000).toISOString() };
     assert.deepEqual(setDefaultAccount(B), { ok: true });
-    refreshAllAccounts();
+    void refreshAllAccounts();
     await settled(A, B);
     const [account, sessions, profile, hub] = await outside(b) as any[];
     assert.equal(account.profile.name, 'Ben');
@@ -256,7 +160,7 @@ export async function run(): Promise<number> {
   check(await testAsync('default B without a login: the answer of an expired login, never A\'s numbers', () => bed(async b => {
     setDefaultAccount(B);
     b.signOut('.claude-b');
-    refreshAllAccounts();
+    void refreshAllAccounts();
     await settled(A);
     const [account, sessions] = await outside(b) as any[];
     assert.deepEqual(account, { profile: null, usage: null, usageStatus: 'token-expired' });
@@ -264,7 +168,7 @@ export async function run(): Promise<number> {
   })));
 
   check(await testAsync('main account as default: its own profile and numbers, with a second account beside it', () => bed(async b => {
-    refreshAllAccounts();
+    void refreshAllAccounts();
     await settled(A, B);
     const [account] = await outside(b) as any[];
     assert.equal(account.profile.name, 'Ann');
@@ -272,7 +176,7 @@ export async function run(): Promise<number> {
   })));
 
   check(await testAsync('no account known: one reading, from where it always came', () => bed(async b => {
-    refreshAllAccounts();
+    void refreshAllAccounts();
     await until('a reading', () => defaultUsage().status === 'ok');
     const [account] = await outside(b) as any[];
     assert.equal(account.profile, null);

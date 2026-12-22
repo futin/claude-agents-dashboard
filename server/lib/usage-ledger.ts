@@ -75,6 +75,21 @@ export interface UsageEvent {
   tok: TokenCounts;
   /** The record's `entrypoint` — which session surface spent it — or `''` when absent. */
   surface: string;
+  /** The account that spent it; null when nothing on this machine says. Absent where nobody asked ({@link LedgerOwners}). */
+  account?: string | null;
+}
+
+/** How a tick is split between accounts: `account-usage.ts` answers from the launch log, the transcripts and the desktop app's store. */
+export interface LedgerOwners {
+  /** Every known account. Each gets a line each tick, also an empty one: a missing line reads as a recording gap. */
+  accounts: readonly string[];
+  /** Where an account's ledger is; null is the ledger of tokens nobody can place, which gets a line only when it has some. */
+  dirOf(account: string | null): string;
+  accountAt(rec: { sessionId: string; atMs: number; desktop: boolean; owner: string | null }): string | null;
+  /** Whether a record came along when the session was copied: the original has spent it already. */
+  copied(sessionId: string, atMs: number): boolean;
+  /** The account a transcript names itself; asked once per session, when its first new record names none. */
+  ownerOf(sessionId: string): string | null;
 }
 
 /**
@@ -329,6 +344,8 @@ let bytesRead = 0;
  * them and no later read sees them again.
  */
 let pending: UsageEvent[] = [];
+/** The account each session's transcript named last, as the records pass; filled on a session's first new record. */
+let sessionOwners = new Map<string, string | null>();
 /** The tick still walking, if any: a second call while it runs resolves at once rather than walking the tree twice. */
 let inFlight: Promise<void> | null = null;
 /** Bumped by every reset, so a tick that was mid-walk when one ran sees it after its next await and writes nothing. */
@@ -344,6 +361,7 @@ export function resetLedgerRecorder(): void {
   prevTickMs = null;
   bytesRead = 0;
   pending = [];
+  sessionOwners = new Map();
 }
 
 /** Test seam: events read ahead of their tick and waiting for the next one. */
@@ -408,6 +426,17 @@ function eventFromRecord(raw: unknown, cursor: FileCursor): UsageEvent | null {
   return { ts, model, tok, surface };
 }
 
+function noteOwner(raw: unknown, sessionId: string): void {
+  const rec = raw as { type?: unknown; accountUuid?: unknown } | null;
+  if (rec?.type === 'session-owner' && typeof rec.accountUuid === 'string' && rec.accountUuid) sessionOwners.set(sessionId, rec.accountUuid);
+}
+
+function accountOfEvent(event: UsageEvent, sessionId: string, owners: LedgerOwners): string | null {
+  let owner = sessionOwners.get(sessionId);
+  if (owner === undefined) sessionOwners.set(sessionId, owner = owners.ownerOf(sessionId));
+  return owners.accountAt({ sessionId, atMs: event.ts, desktop: event.surface === 'claude-desktop', owner });
+}
+
 /**
  * Consume the bytes appended to every transcript since the last tick.
  *
@@ -421,7 +450,7 @@ function eventFromRecord(raw: unknown, cursor: FileCursor): UsageEvent | null {
  * slices (#790): the walk yields between dirs and stats (`listUsageTranscriptsInSlices`), and this loop yields after each file it reads, so the walk
  * never holds the event loop for all of it. Rejects only with `TickSuperseded`, when a reset overtook the walk.
  */
-async function collectEvents(root: string, gen: number): Promise<UsageEvent[]> {
+async function collectEvents(root: string, gen: number, owners?: LedgerOwners): Promise<UsageEvent[]> {
   const events: UsageEvent[] = [];
   const listing = await listUsageTranscriptsInSlices(root);
   if (gen !== generation) throw new TickSuperseded();
@@ -438,6 +467,8 @@ async function collectEvents(root: string, gen: number): Promise<UsageEvent[]> {
     if (size < cursor.offset) cursor.offset = 0; // rotated out from under us
     if (size <= cursor.offset) continue;
 
+    // A subagent's file names no account, so its spend goes by the session that started it — listed, and so read, before it.
+    const sessionId = ref.parentId ?? path.basename(ref.file, '.jsonl');
     let fd: number | undefined;
     try {
       fd = fs.openSync(ref.file, 'r');
@@ -452,8 +483,14 @@ async function collectEvents(root: string, gen: number): Promise<UsageEvent[]> {
         } catch {
           return; // a junk line costs one record, never the tick
         }
+        if (owners && ref.parentId === null) noteOwner(parsed, sessionId);
         const event = eventFromRecord(parsed, fileCursor);
-        if (event) events.push(event);
+        if (!event) return;
+        if (owners) {
+          if (owners.copied(sessionId, event.ts)) return;
+          event.account = accountOfEvent(event, sessionId, owners);
+        }
+        events.push(event);
       }, { onRead: n => { bytesRead += n; } });
     } catch {
       /* unreadable transcript — skip it, never break the tick */
@@ -469,6 +506,10 @@ async function collectEvents(root: string, gen: number): Promise<UsageEvent[]> {
   // A transcript gone from the listing takes its cursor with it, or the map grows with every session this server ever saw.
   const listed = new Set(listing.map(ref => ref.file));
   for (const file of cursors.keys()) if (!listed.has(file)) cursors.delete(file);
+  if (sessionOwners.size > 0) {
+    const sessions = new Set(listing.map(ref => ref.parentId ?? path.basename(ref.file, '.jsonl')));
+    for (const id of sessionOwners.keys()) if (!sessions.has(id)) sessionOwners.delete(id);
+  }
   return events;
 }
 
@@ -489,6 +530,7 @@ async function seedCursors(root: string, gen: number): Promise<void> {
 /** Best-effort append, exactly like `appendSample`. */
 function appendLedgerLine(line: LedgerLine, dir?: string): void {
   try {
+    if (dir) fs.mkdirSync(dir, { recursive: true });
     fs.appendFileSync(ledgerPath(dir), serializeLedgerLine(line) + '\n', 'utf8');
   } catch {
     /* read-only fs / missing dir — recording is best-effort by design */
@@ -524,6 +566,13 @@ export function rotateLedgerIfNeeded(dir?: string, maxBytes: number = MAX_LEDGER
   }
 }
 
+export interface LedgerTickOptions {
+  dir?: string;
+  root?: string;
+  nowMs?: number;
+  owners?: LedgerOwners;
+}
+
 /**
  * Record one tick: everything the transcripts on this machine consumed since
  * the previous tick, per model, as one line.
@@ -533,18 +582,30 @@ export function rotateLedgerIfNeeded(dir?: string, maxBytes: number = MAX_LEDGER
  * written every tick, even an empty one, and the first tick after start writes
  * nothing; `docs/subsystems/usage-limits.md` covers why both matter.
  *
- * `dir` and `root` are injectable for tests. Never rejects — this runs inside
+ * With `owners` the tick is split: one line per account, in that account's own folder, all from the same walk and over the same stretch. Without them — a
+ * machine where no account can be named — it is one line in `dir`. `dir` and `root` are injectable for tests. Never rejects — this runs inside
  * the usage fetch. One tick at a time: a call while another is still walking resolves at once and does nothing (its minute's bytes are read by the
  * next tick, inside that tick's window), and a {@link resetLedgerRecorder} during a walk makes that tick write nothing at all.
  */
-export function recordLedgerTick(opts?: { dir?: string; root?: string; nowMs?: number }): Promise<void> {
+export function recordLedgerTick(opts?: LedgerTickOptions): Promise<void> {
   if (inFlight) return Promise.resolve();
   const run = tickOnce(opts).finally(() => { if (inFlight === run) inFlight = null; });
   inFlight = run;
   return run;
 }
 
-async function tickOnce(opts?: { dir?: string; root?: string; nowMs?: number }): Promise<void> {
+/** The ledgers one tick writes to, and the events of each. */
+function shares(events: UsageEvent[], opts?: LedgerTickOptions): { dir?: string; own: UsageEvent[]; always: boolean }[] {
+  const owners = opts?.owners;
+  if (!owners) return [{ dir: opts?.dir, own: events, always: true }];
+  const known = new Set(owners.accounts);
+  return [
+    ...owners.accounts.map(uuid => ({ dir: owners.dirOf(uuid), own: events.filter(e => e.account === uuid), always: true })),
+    { dir: owners.dirOf(null), own: events.filter(e => !e.account || !known.has(e.account)), always: false }
+  ];
+}
+
+async function tickOnce(opts?: LedgerTickOptions): Promise<void> {
   try {
     if (!getSettings().recordUsageHistory) {
       // Not a pause: the offsets would be stale by an unknown amount when it
@@ -565,7 +626,7 @@ async function tickOnce(opts?: { dir?: string; root?: string; nowMs?: number }):
       prevTickMs = opts?.nowMs ?? Date.now();
       return;
     }
-    const events = pending.concat(await collectEvents(root, gen));
+    const events = pending.concat(await collectEvents(root, gen, opts?.owners));
     const inHorizon = (e: UsageEvent): boolean => e.ts <= nowMs + PENDING_HORIZON_MS;
 
     if (nowMs <= prevTickMs) {
@@ -574,10 +635,14 @@ async function tickOnce(opts?: { dir?: string; root?: string; nowMs?: number }):
       return;
     }
     pending = events.filter(e => e.ts > nowMs && inHorizon(e));
-    const { tok, req, sur } = sumWindow(events, prevTickMs, nowMs);
-    appendLedgerLine({ t: nowMs, prevT: prevTickMs, tok, req, sur }, opts?.dir);
+    const prevT = prevTickMs;
     prevTickMs = nowMs;
-    rotateLedgerIfNeeded(opts?.dir);
+    for (const { dir, own, always } of shares(events, opts)) {
+      const sums = sumWindow(own, prevT, nowMs);
+      if (!always && Object.keys(sums.tok).length === 0) continue;
+      appendLedgerLine({ t: nowMs, prevT, ...sums }, dir);
+      rotateLedgerIfNeeded(dir);
+    }
   } catch {
     /* fail open — the ledger must never break the usage fetch */
   }

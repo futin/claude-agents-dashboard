@@ -394,6 +394,27 @@ export async function run(): Promise<number> {
     });
   })) p++; else f++;
 
+  if (await test('owners: a record stamped after its tick reaches its account on the next one; the owner is asked for once', async () => {
+    await withFixture(async fx => {
+      const asked: string[] = [];
+      const owners = {
+        accounts: ['a', 'b'], dirOf: (u: string | null) => path.join(fx.dir, u ?? 'unknown'), copied: () => false,
+        accountAt: (r: { owner: string | null }) => r.owner, ownerOf: (id: string) => { asked.push(id); return 'b'; }
+      };
+      const tick = (n: number): Promise<void> => recordLedgerTick({ root: fx.root, nowMs: T0 + n * MIN, owners });
+      const spend = (at: number, id: string): void =>
+        fs.appendFileSync(fx.transcript, assistantLine(T0 + at * MIN, 'opus-5', id, { in: 500, out: 0, cc: 0, cr: 0 }) + '\n');
+      await tick(0);
+      spend(1.5, 'm1');
+      await tick(1);
+      spend(1.7, 'm2');
+      await tick(2);
+      const of = (u: string): number[] => readLedgerSince(0, path.join(fx.dir, u)).map(l => l.tok['opus-5']?.in ?? 0);
+      assert.deepStrictEqual([of('a'), of('b'), of('unknown')], [[0, 0], [0, 1000], []]);
+      assert.deepStrictEqual(asked, ['sess-1']);
+    });
+  })) p++; else f++;
+
   if (await test('readLedgerSince: from the cutoff, oldest first, junk skipped', async () => {
     await withFixture(async fx => {
       fs.writeFileSync(fx.ledgerPath,

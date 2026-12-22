@@ -22,9 +22,9 @@ import http from 'node:http';
 import https from 'node:https';
 
 import type { RateLimit, UsageLimits, UsageStatus } from '../../shared/types.js';
-import { createPace, mainPace, setForecastProfile } from './usage-pace.js';
-import { deriveProfile, profileSnapshot, recordTick } from './usage-history.js';
-import { recordLedgerTick, resetLedgerRecorder } from './usage-ledger.js';
+import { createPace, mainPace, type PaceStore } from './usage-pace.js';
+import { createRecorder, deriveProfile, plainRecorder, rehydrate, type ProfileState, type UsageRecorder } from './usage-history.js';
+import { resetLedgerRecorder } from './usage-ledger.js';
 import { onUsageReading } from './usage-alerts.js';
 import { getSettings } from './settings.js';
 import { autoRenew, type AutoRenewOptions } from './token-refresh.js';
@@ -295,14 +295,14 @@ let autoRefreshEnabled = true;
 export interface UsageCycleDeps {
   readToken: (folder: LoginFolder | null) => TokenState | Promise<TokenState>;
   autoRenew: (opts: AutoRenewOptions) => Promise<void>;
-  recordTick: typeof recordTick;
   onUsageReading: typeof onUsageReading;
-  recordLedgerTick: () => Promise<void> | void;
   resetLedgerRecorder: typeof resetLedgerRecorder;
-  setForecastProfile: typeof setForecastProfile;
+  /** Absent in production, where a cycle feeds its own recorder and its own pace store. */
+  recordTick?: UsageRecorder['recordTick'];
+  setForecastProfile?: PaceStore['setForecastProfile'];
 }
 const DEFAULT_CYCLE_DEPS: UsageCycleDeps = {
-  readToken, autoRenew, recordTick, onUsageReading, recordLedgerTick, resetLedgerRecorder, setForecastProfile
+  readToken, autoRenew, onUsageReading, resetLedgerRecorder
 };
 let cycleDeps: UsageCycleDeps = DEFAULT_CYCLE_DEPS;
 
@@ -346,6 +346,8 @@ export interface UsageCycle {
   refreshNow(force?: boolean): Promise<void>;
   /** The last fetched value, at once; starts a refresh in the background when it is stale. `unavailable` until the first fetch lands. */
   state(): UsageReading;
+  /** What this login's recorder has learned about its week. */
+  profile(): ProfileState;
   /** Test seam: forget the reading and any in-flight cycle, as at boot. */
   reset(): void;
 }
@@ -356,12 +358,16 @@ function sinceReset(w: RateLimit, now: number): RateLimit {
 }
 
 /**
- * The fetch cycle of one login. `folder` null is a machine where no account can be named (a container with the credentials passed in, a login without an
- * identity): it reads where this server always read. History, ledger and alerts are the main login's.
+ * The fetch cycle of one login, with its history in `dir`. `folder` null is a machine where no account can be named (a container with the credentials passed
+ * in, a login without an identity): it reads where this server always read and records in the state folder itself. The token ledger is not a login's to write
+ * — one walk serves them all (`account-usage.ts`).
  */
-export function createUsageCycle({ folder }: { folder: LoginFolder | null }): UsageCycle {
-  const records = folder === null || folder.main;
-  const pace = records ? mainPace : createPace();
+export function createUsageCycle({ folder, dir }: { folder: LoginFolder | null; dir?: string }): UsageCycle {
+  const pace = folder ? createPace() : mainPace;
+  const recorder = folder ? createRecorder(dir) : plainRecorder;
+  if (folder) rehydrate(recorder, pace, dir);
+  const recordTick: UsageRecorder['recordTick'] = s => (cycleDeps.recordTick ?? recorder.recordTick)(s);
+  const setForecastProfile: PaceStore['setForecastProfile'] = p => (cycleDeps.setForecastProfile ?? pace.setForecastProfile)(p);
   let cached: UsageLimits | null = null;
   let cachedStatus: UsageStatus = 'unavailable';
   let cachedAt = 0;
@@ -426,9 +432,7 @@ export function createUsageCycle({ folder }: { folder: LoginFolder | null }): Us
         // measured against must already include the interval ending now. The 5h
         // window is the sensor (its utilization is verified monotonic and moves
         // in ~10%/h steps, where the weekly crawls in ~1% ones).
-        if (!records) {
-          // nothing: this login has no history of its own yet
-        } else if (getSettings().recordUsageHistory) {
+        if (getSettings().recordUsageHistory) {
           try {
             if (limits && limits.fiveHour.utilization != null) {
               // The weekly reading rides along on the same line — one log, one
@@ -441,22 +445,16 @@ export function createUsageCycle({ folder }: { folder: LoginFolder | null }): Us
                     resetsAt: limits.sevenDay.resetsAt
                   }
                 : undefined;
-              cycleDeps.recordTick({
+              recordTick({
                 t: Date.now(),
                 utilization: limits.fiveHour.utilization,
                 resetsAt: limits.fiveHour.resetsAt,
                 ...(week ? { week } : {})
               });
             }
-            // After the recorder, outside its `if`: a failed fetch (`limits === null`) is still a reading the detector must see as "no reading".
-            cycleDeps.onUsageReading(limits, Date.now(), folder);
-            // Beside `recordTick`, not inside it: the ledger measures what this
-            // machine *spent* over the same minute the sample prices, and the
-            // rate fitter joins the two by time. It records even when `limits`
-            // came back null — the tokens were still spent. Awaited, so the profile below is derived after the line is written; the tick walks in
-            // slices, so the await yields the loop rather than holding it.
-            await cycleDeps.recordLedgerTick();
-            cycleDeps.setForecastProfile(deriveProfile(profileSnapshot()));
+            // Outside that `if`: a failed fetch (`limits === null`) is still a reading the detector must see as "no reading". The main login only, for now.
+            if (!folder || folder.main) cycleDeps.onUsageReading(limits, Date.now(), folder);
+            setForecastProfile(deriveProfile(recorder.profileSnapshot()));
           } catch {
             /* recording must never break the usage fetch */
           }
@@ -466,7 +464,7 @@ export function createUsageCycle({ folder }: { folder: LoginFolder | null }): Us
           // profile in place would shape the walk with learned weights while the
           // rate had already reverted to a raw *wall* slope — the double discount,
           // inverted, and a silently under-projected week.
-          cycleDeps.setForecastProfile(null);
+          setForecastProfile(null);
           // The ledger's offsets go with it: kept, the first tick back on would read everything appended while off and book it as one abutting line.
           cycleDeps.resetLedgerRecorder();
         }
@@ -517,6 +515,7 @@ export function createUsageCycle({ folder }: { folder: LoginFolder | null }): Us
       const usage = cached && { fiveHour: sinceReset(cached.fiveHour, now), sevenDay: sinceReset(cached.sevenDay, now) };
       return { usage, status: cachedStatus, readAtMs: cached ? lastGoodAt : null };
     },
+    profile: () => recorder.profileSnapshot(),
     reset() {
       cached = null;
       cachedStatus = 'unavailable';

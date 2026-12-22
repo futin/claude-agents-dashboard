@@ -24,10 +24,10 @@ import { resumeLaunchModes } from './lib/resume-modes.js';
 import { buildSessionDetail } from './lib/session-detail.js';
 import { readSessionRegistry } from './lib/session-registry.js';
 import { readSessionSpendAsync } from './lib/session-spend.js';
-import { defaultAccount, defaultUsage } from './lib/account-usage.js';
+import { defaultAccount, defaultProfile, defaultUsage, defaultUsageDir } from './lib/account-usage.js';
 import { isRefreshSession } from './lib/token-refresh.js';
 import { readAccountProfile } from './lib/account.js';
-import { profileSnapshot, RATES_HISTORY_BYTES, readRecentSamples, readSamplesSince } from './lib/usage-history.js';
+import { RATES_HISTORY_BYTES, readRecentSamples, readSamplesSince } from './lib/usage-history.js';
 import { buildUsageHistory } from './lib/usage-history-series.js';
 import { ledgerStartMs, readLedgerSince } from './lib/usage-ledger.js';
 import { BASELINE_MS, joinIntervals, separationBands } from './lib/usage-rate.js';
@@ -703,7 +703,7 @@ export function serveUsageProfile(res: ServerResponse): void {
     const now = Date.now();
     sendJson(res, 200, shapeUsageProfile({
       recording: getSettings().recordUsageHistory,
-      state: profileSnapshot(),
+      state: defaultProfile(),
       weekly: defaultUsage().usage?.sevenDay ?? null,
       nowMs: now,
       offsetMinutes: localOffsetMinutes(now)
@@ -761,7 +761,7 @@ export async function serveReleases(res: ServerResponse): Promise<void> {
  * `dir` is injectable so a test can point all three readers at a fixture;
  * production omits it and they all resolve from the repo root.
  */
-export async function serveUsageRates(res: ServerResponse, dir?: string): Promise<void> {
+export async function serveUsageRates(res: ServerResponse, dir: string | undefined = defaultUsageDir()): Promise<void> {
   const now = Date.now();
   try {
     const recording = getSettings().recordUsageHistory;
@@ -792,7 +792,7 @@ function historyDays(raw: string | null): number {
  * tells the view why the line stops. Fails open to a 200 with empty series and one gap over the range — the same posture as `serveUsageRates`.
  * `dir` and `nowMs` are injectable for tests.
  */
-export function serveUsageHistory(res: ServerResponse, query: URLSearchParams, dir?: string, nowMs: number = Date.now()): void {
+export function serveUsageHistory(res: ServerResponse, query: URLSearchParams, dir: string | undefined = defaultUsageDir(), nowMs: number = Date.now()): void {
   const days = historyDays(query.get('days'));
   const sinceMs = nowMs - days * 86_400_000;
   const head = { days, sinceT: sinceMs, nowT: nowMs };

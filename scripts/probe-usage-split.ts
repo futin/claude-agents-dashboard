@@ -48,6 +48,7 @@ import { fileURLToPath } from 'node:url';
 
 import { dashboardStateDir } from '../server/lib/paths.js';
 import { listUsageTranscripts, projectsRoot } from '../server/lib/scan.js';
+import { defaultUsageDir } from '../server/lib/account-usage.js';
 import { readRecentSamples, sameWindow } from '../server/lib/usage-history.js';
 import type { UsageSample } from '../server/lib/usage-history.js';
 import { ledgerStartMs, rawTokens, readLedgerSince } from '../server/lib/usage-ledger.js';
@@ -73,7 +74,7 @@ const MTOK = 1_000_000;
 
 const RECONSTRUCT = process.argv.includes('--reconstruct');
 const WEEKLY = process.argv.includes('--weekly');
-const DIR = flagValue('dir') ?? dashboardStateDir();
+const DIR = flagValue('dir') ?? defaultUsageDir() ?? dashboardStateDir();
 const DAYS = parseDays(3);
 
 /**

@@ -64,8 +64,7 @@ import { probeTranscribe } from './lib/transcribe.js';
 import { crossSiteWrite, hostAllowed } from './lib/request-guard.js';
 import type { RequestGuardError } from '../shared/types.js';
 import { armUsageAlerts } from './lib/usage-alerts.js';
-import { startUsageRecording } from './lib/usage-history.js';
-import { refreshAllAccounts } from './lib/account-usage.js';
+import { startAccountRecording } from './lib/account-usage.js';
 import { setUsageAutoRefresh } from './lib/usage.js';
 
 const config = loadConfig();
@@ -549,7 +548,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     // the recorded history describe when the dashboard was watched rather than
     // when work happened. See docs/subsystems/usage-limits.md.
     if (config.showUsage) {
-      startUsageRecording(() => refreshAllAccounts(true));
+      startAccountRecording();
       // The 5-hour limit alerts ride the recorder's ticks; arming hands them this config so they never call `loadConfig()` again.
       armUsageAlerts(config);
     }

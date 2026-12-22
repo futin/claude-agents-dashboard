@@ -55,7 +55,7 @@ import { getSettings } from './settings.js';
 import { HOURS_PER_WEEK, hourOfWeek, localOffsetMinutes } from './usage-forecast.js';
 import type { DutyProfile } from './usage-forecast.js';
 import { resetLedgerRecorder } from './usage-ledger.js';
-import { seedSamples, setActiveTimeSource, setForecastProfile } from './usage-pace.js';
+import { mainPace, type PaceStore } from './usage-pace.js';
 
 const HOUR_MS = 3_600_000;
 const MINUTE_MS = 60_000;
@@ -474,6 +474,7 @@ export function shouldWrite(
  * not break the poll. */
 export function appendSample(sample: UsageSample, dir?: string): void {
   try {
+    if (dir) fs.mkdirSync(dir, { recursive: true });
     fs.appendFileSync(historyPath(dir), JSON.stringify(sample) + '\n', 'utf8');
   } catch {
     /* read-only fs / missing dir — recording is best-effort by design */
@@ -675,6 +676,7 @@ export function loadProfileState(dir?: string): ProfileState {
  */
 export function saveProfileState(state: ProfileState, dir?: string): boolean {
   try {
+    if (dir) fs.mkdirSync(dir, { recursive: true });
     writeFileAtomic(profilePath(dir), JSON.stringify(state) + '\n');
     return true;
   } catch {
@@ -714,65 +716,6 @@ const RING_MS = 12 * HOUR_MS;
  */
 const RING_FRONT_TOLERANCE_MS = MAX_ATTRIBUTABLE_MS;
 
-let lastWritten: UsageSample | null = null;
-let lastSample: UsageSample | null = null;
-let liveState: ProfileState | null = null;
-let lastSavedAt = 0;
-let ring: ClassifiedInterval[] = [];
-
-/** One minute — the cadence the profile learns at. */
-const SAMPLE_INTERVAL_MS = 60_000;
-
-let timer: ReturnType<typeof setInterval> | null = null;
-
-/** Test seam: forget everything the recorder holds in memory. */
-export function resetRecorder(): void {
-  lastWritten = null;
-  lastSample = null;
-  liveState = null;
-  lastSavedAt = 0;
-  ring = [];
-}
-
-/**
- * Record one sample of the 5-hour window: append it if it says anything new,
- * fold the interval since the previous sample into the profile, and save.
- *
- * `dir` exists so tests can point at a tmpdir; production omits it. Never
- * throws — recording must not be able to break the usage fetch.
- */
-export function recordTick(sample: UsageSample, dir?: string): void {
-  try {
-    if (liveState === null) liveState = loadProfileState(dir);
-
-    if (shouldWrite(lastWritten, sample)) {
-      appendSample(sample, dir);
-      lastWritten = sample;
-    }
-
-    if (lastSample !== null && sample.t > lastSample.t) {
-      ring.push({
-        endMs: sample.t,
-        spanMs: sample.t - lastSample.t,
-        kind: classifyInterval(lastSample, sample)
-      });
-      const cutoff = sample.t - RING_MS;
-      if (ring[0] && ring[0].endMs <= cutoff) ring = ring.filter((x) => x.endMs > cutoff);
-      // The profile must be learned on the same local clock the walk queries;
-      // passing 0 here would silently shift every bucket by the UTC offset.
-      liveState = accumulate(liveState, lastSample, sample, localOffsetMinutes(sample.t));
-    }
-    lastSample = sample;
-
-    if (lastSavedAt === 0 || sample.t - lastSavedAt >= HEARTBEAT_MS) {
-      if (saveProfileState(liveState, dir)) rotateIfNeeded(dir);
-      lastSavedAt = sample.t;
-    }
-  } catch {
-    /* fail open — a broken recorder must never break the usage fetch */
-  }
-}
-
 /**
  * An entry that spans time the recorder did not sample: a rise too long to attribute (`ambiguous`), or a window change longer than one
  * attributable interval. A long `idle` entry is measured — flat utilization within one window proves no usage — and a short `reset` is an ordinary
@@ -782,87 +725,150 @@ function isUnmeasured(x: ClassifiedInterval): boolean {
   return x.kind === 'ambiguous' || (x.kind === 'reset' && x.spanMs > MAX_ATTRIBUTABLE_MS);
 }
 
-/**
- * Active time the recorder actually observed inside `[sinceMs, untilMs]`, or
- * null when the ring does not cover that whole span.
- *
- * Null rather than a partial sum on purpose: a half-covered lookback would
- * undercount active time, and the caller divides by it — so the rate would come
- * out too high, in the pessimistic direction, silently. Coverage is walked
- * backwards from the newest entry and stops at the first hole, so a gap in the
- * middle disqualifies the answer too, not just a short back edge. A stretch the
- * recorder did not sample is a hole too, even though the ring stays contiguous
- * across it: see {@link isUnmeasured}.
- */
-export function observedActiveMs(sinceMs: number, untilMs: number): number | null {
-  if (ring.length === 0) return null;
-  const sorted = [...ring].sort((a, b) => a.endMs - b.endMs);
-  const newest = sorted[sorted.length - 1];
-  if (untilMs - newest.endMs > RING_FRONT_TOLERANCE_MS) return null;
+export type UsageRecorder = ReturnType<typeof createRecorder>;
 
-  // Walk back through contiguous measured entries; the first gap ends the coverage,
-  // and an unmeasured entry ends it at that entry's endMs.
-  let coveredFrom = newest.endMs;
-  for (let i = sorted.length - 1; i >= 0; i--) {
-    if (sorted[i].endMs < coveredFrom) break; // a hole
-    if (isUnmeasured(sorted[i])) break;
-    coveredFrom = Math.min(coveredFrom, sorted[i].endMs - sorted[i].spanMs);
-  }
-  if (coveredFrom > sinceMs) return null;
+/** One login's recorder: its log, its learned profile and its ring. `home` is the folder its files are in; the state folder itself when omitted. */
+export function createRecorder(home?: string) {
+  let lastWritten: UsageSample | null = null;
+  let lastSample: UsageSample | null = null;
+  let liveState: ProfileState | null = null;
+  let lastSavedAt = 0;
+  let ring: ClassifiedInterval[] = [];
 
-  let total = 0;
-  for (const x of sorted) {
-    if (x.kind !== 'active') continue;
-    const start = Math.max(x.endMs - x.spanMs, sinceMs);
-    const end = Math.min(x.endMs, untilMs);
-    if (end > start) total += end - start;
+  /** Test seam: forget everything the recorder holds in memory. */
+  function resetRecorder(): void {
+    lastWritten = null;
+    lastSample = null;
+    liveState = null;
+    lastSavedAt = 0;
+    ring = [];
   }
-  return total;
+
+  /**
+   * Record one sample of the 5-hour window: append it if it says anything new,
+   * fold the interval since the previous sample into the profile, and save.
+   *
+   * Never throws — recording must not be able to break the usage fetch.
+   */
+  function recordTick(sample: UsageSample, dir: string | undefined = home): void {
+    try {
+      if (liveState === null) liveState = loadProfileState(dir);
+
+      if (shouldWrite(lastWritten, sample)) {
+        appendSample(sample, dir);
+        lastWritten = sample;
+      }
+
+      if (lastSample !== null && sample.t > lastSample.t) {
+        ring.push({
+          endMs: sample.t,
+          spanMs: sample.t - lastSample.t,
+          kind: classifyInterval(lastSample, sample)
+        });
+        const cutoff = sample.t - RING_MS;
+        if (ring[0] && ring[0].endMs <= cutoff) ring = ring.filter((x) => x.endMs > cutoff);
+        // The profile must be learned on the same local clock the walk queries;
+        // passing 0 here would silently shift every bucket by the UTC offset.
+        liveState = accumulate(liveState, lastSample, sample, localOffsetMinutes(sample.t));
+      }
+      lastSample = sample;
+
+      if (lastSavedAt === 0 || sample.t - lastSavedAt >= HEARTBEAT_MS) {
+        if (saveProfileState(liveState, dir)) rotateIfNeeded(dir);
+        lastSavedAt = sample.t;
+      }
+    } catch {
+      /* fail open — a broken recorder must never break the usage fetch */
+    }
+  }
+
+  /**
+   * Active time the recorder actually observed inside `[sinceMs, untilMs]`, or
+   * null when the ring does not cover that whole span.
+   *
+   * Null rather than a partial sum on purpose: a half-covered lookback would
+   * undercount active time, and the caller divides by it — so the rate would come
+   * out too high, in the pessimistic direction, silently. Coverage is walked
+   * backwards from the newest entry and stops at the first hole, so a gap in the
+   * middle disqualifies the answer too, not just a short back edge. A stretch the
+   * recorder did not sample is a hole too, even though the ring stays contiguous
+   * across it: see {@link isUnmeasured}.
+   */
+  function observedActiveMs(sinceMs: number, untilMs: number): number | null {
+    if (ring.length === 0) return null;
+    const sorted = [...ring].sort((a, b) => a.endMs - b.endMs);
+    const newest = sorted[sorted.length - 1];
+    if (untilMs - newest.endMs > RING_FRONT_TOLERANCE_MS) return null;
+
+    // Walk back through contiguous measured entries; the first gap ends the coverage,
+    // and an unmeasured entry ends it at that entry's endMs.
+    let coveredFrom = newest.endMs;
+    for (let i = sorted.length - 1; i >= 0; i--) {
+      if (sorted[i].endMs < coveredFrom) break; // a hole
+      if (isUnmeasured(sorted[i])) break;
+      coveredFrom = Math.min(coveredFrom, sorted[i].endMs - sorted[i].spanMs);
+    }
+    if (coveredFrom > sinceMs) return null;
+
+    let total = 0;
+    for (const x of sorted) {
+      if (x.kind !== 'active') continue;
+      const start = Math.max(x.endMs - x.spanMs, sinceMs);
+      const end = Math.min(x.endMs, untilMs);
+      if (end > start) total += end - start;
+    }
+    return total;
+  }
+
+  /**
+   * The live profile state, loading it from disk on first use. Read-only — the
+   * caller derives a `DutyProfile` from it or maps it into the inspector's cells.
+   */
+  function profileSnapshot(dir: string | undefined = home): ProfileState {
+    if (liveState === null) liveState = loadProfileState(dir);
+    return liveState;
+  }
+
+  return { resetRecorder, recordTick, observedActiveMs, profileSnapshot };
 }
 
-/**
- * The live profile state, loading it from disk on first use. Read-only — the
- * caller derives a `DutyProfile` from it or maps it into the inspector's cells.
- */
-export function profileSnapshot(dir?: string): ProfileState {
-  if (liveState === null) liveState = loadProfileState(dir);
-  return liveState;
-}
+/** The recorder of a machine where no account can be named; the exports below are its methods. */
+export const plainRecorder = createRecorder();
+export const { resetRecorder, recordTick, observedActiveMs, profileSnapshot } = plainRecorder;
 
 /**
- * Turn on recording: rehydrate what can be rehydrated, wire the active-time
- * seam, and start sampling on our own interval.
+ * Give a pace store what is on disk: the learned profile, and the 5-hour ring rebuilt from the log. Then let it ask the recorder for the active time.
  *
- * The interval exists because sampling is otherwise **request-driven** — the
- * `/api/sessions` handler is the only caller of `getCachedUsageState`, so with
- * no browser open nothing is sampled and the recorded history would describe
+ * **The 5h ring only.** The log records the 5h sensor series, and the two windows' utilization are different series — a weekly ring seeded from it either
+ * poisons the slope for up to the 6h lookback or gets wiped by the drop check. The weekly pace returns after ~30 minutes of live sampling.
+ */
+export function rehydrate(recorder: UsageRecorder, pace: PaceStore, dir?: string): void {
+  if (getSettings().recordUsageHistory) {
+    pace.setForecastProfile(deriveProfile(recorder.profileSnapshot(dir)));
+    const samples = readRecentSamples(dir);
+    if (samples.length > 0) pace.seedSamples('fiveHour', samples.map((x) => ({ t: x.t, utilization: x.utilization })));
+  }
+  // Re-read the setting per call so toggling recording off also retires the rate correction, with no restart.
+  pace.setActiveTimeSource((a, b) => (getSettings().recordUsageHistory ? recorder.observedActiveMs(a, b) : null));
+}
+
+/** One minute — the cadence the profile learns at. */
+const SAMPLE_INTERVAL_MS = 60_000;
+
+let timer: ReturnType<typeof setInterval> | null = null;
+
+/**
+ * Turn on recording for the machine: rehydrate the plain recorder and start sampling on our own interval.
+ *
+ * The interval exists because sampling is otherwise **request-driven**: with no browser open nothing would be sampled, and the recorded history would describe
  * when the dashboard was *watched* rather than when work happened.
  *
- * `refresh` is injected rather than imported: `usage.ts` imports this module for
- * `recordTick`, so importing it back would be a cycle. Production passes
- * `getCachedUsageState`, which is the same non-blocking refresh the poll uses —
- * one code path to Anthropic, not two.
+ * `refresh` is injected rather than imported: `usage.ts` imports this module, so importing it back would be a cycle. Production passes one refresh of every
+ * login (`account-usage.ts`), through the same cycles the polls read — one code path to Anthropic, not two.
  */
 export function startUsageRecording(refresh: () => void, dir?: string): void {
   try {
-    if (getSettings().recordUsageHistory) {
-      liveState = loadProfileState(dir);
-      setForecastProfile(deriveProfile(liveState));
-      // **The 5h ring only.** The log records the 5h sensor series, and the two
-      // windows' utilization are different series — a weekly ring seeded from it
-      // either poisons the slope for up to the 6h lookback or gets wiped by the
-      // drop check. Wrong either way; the weekly pace returns after ~30 minutes
-      // of live sampling, exactly as today.
-      const samples = readRecentSamples(dir);
-      if (samples.length > 0) {
-        seedSamples('fiveHour', samples.map((x) => ({ t: x.t, utilization: x.utilization })));
-      }
-    }
-    // Re-read the setting per call so toggling recording off also retires the
-    // rate correction, with no restart.
-    setActiveTimeSource((a, b) =>
-      getSettings().recordUsageHistory ? observedActiveMs(a, b) : null
-    );
+    rehydrate(plainRecorder, mainPace, dir);
 
     stopUsageRecording();
     timer = setInterval(() => {
