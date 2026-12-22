@@ -11,6 +11,9 @@
  * CLAUDE_BIN, SPAWN_MAX_PERMISSION, SYNC_PERMISSION_MODE, ROUTINE_MACHINE, ROUTINES_DIR. `RUN_ROUTINE_GRACE_MS` (not baked) is a test seam for the
  * 10 s TERM→KILL grace, `RUN_ROUTINE_WHEN_TIMEOUT_MS` (not baked) one for the 60 s `when:` gate limit.
  *
+ * Every step runs on the dashboard's default account, read once per run from `~/.claude/dashboard/accounts.json` because the server may not be up
+ * (docs/subsystems/accounts.md).
+ *
  * An error thrown mid-run (a full disk under `append`) exits 1 without an `end` record; the server's fold reads that run as lost, which is the truth.
  *
  * Boot id (lock files, and the server's owner.json — keep both readers on this one form): mac = the `sec` of `sysctl -n kern.boottime`,
@@ -22,6 +25,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+import { accountDataDir, folderAccountUuid, folderEnv, listLoginFolders, sharesProjects } from './account-folders.mjs';
 import { lastBefore, parseCron } from './cron.mjs';
 import { clampPermission, isWrapperCommand, parseJob, sameBoot } from './routine-file.mjs';
 
@@ -126,6 +130,16 @@ function reasonOf(line) {
     if (v && typeof v === 'object' && !Array.isArray(v) && typeof v.reason === 'string') return v.reason;
   } catch { /* plain text */ }
   return line;
+}
+
+/** The account chosen for new sessions; null, the main one, when none is or the file cannot be trusted. The format is server/lib/account-store.ts's. */
+function defaultAccount() {
+  try {
+    const store = JSON.parse(fs.readFileSync(path.join(accountDataDir(home()), 'accounts.json'), 'utf8'));
+    return store?.version === 1 && typeof store.defaultAccountUuid === 'string' ? store.defaultAccountUuid : null;
+  } catch {
+    return null;
+  }
 }
 
 function tailOf(text) {
@@ -266,9 +280,26 @@ class Wrapper {
     }
   }
 
+  /** Settle which login the run uses, and with it the environment its steps get. */
+  chooseLogin() {
+    this.account = defaultAccount();
+    const folders = listLoginFolders(home());
+    this.login = folders.find((f) => (this.account === null ? f.main : f.accountUuid === this.account)) ?? null;
+    this.env = { ...(this.login ? folderEnv(process.env, this.login.dir, home()) : process.env), CLAUDE_DASHBOARD_ROUTINE: this.job };
+  }
+
+  /** Why the chosen account cannot run a step now, else null. Asked before every step: a run can outlast a login. Links are the server's to make, not ours. */
+  loginProblem() {
+    if (this.account === null) return null;
+    if (!this.login) return 'account is not signed in';
+    if (folderAccountUuid(this.login.dir, home()) !== this.account) return 'account folder holds another account';
+    return this.login.main || sharesProjects(this.login.dir, home()) ? null : 'account does not share its sessions';
+  }
+
   async runLocked(job) {
     const runId = randomUUID();
     const t0 = Date.now();
+    this.chooseLogin();
     const planned = this.plan(job);
     const steps = planned.steps ?? [];
     const start = { kind: 'start', run: runId, job: this.job, machine: this.machine, trigger: this.trigger, at: new Date(t0).toISOString() };
@@ -290,10 +321,12 @@ class Wrapper {
     for (let i = 0; i < steps.length && !this.stopping; i++) {
       const step = steps[i];
       const s0 = Date.now();
-      // The cwd check and the gate run before the session id is minted and before step-start is written: a step that never launches must leave no
+      // The account check, the cwd check and the gate run before the session id is minted and before step-start is written: a step that never launches must leave no
       // session id anywhere, exactly like a pin-skipped one, or the Sessions board and kaizen look for a transcript that never existed. The cwd is
       // checked here for every step, gated or not; gate() and launch() keep their own check for their other callers.
+      const problem = this.loginProblem();
       const early = step.skip ? { exit: null, outcome: 'skipped', why: step.skip }
+        : problem ? { exit: null, outcome: 'failed', why: problem }
         : !fs.existsSync(step.cwd) ? { exit: null, outcome: 'failed', why: short(`no such cwd ${step.cwd}`) }
         : job.run === 'claude' && job.when ? await this.gate(job, step.cwd) : null;
       const session = job.run === 'claude' && !early ? randomUUID() : undefined;
@@ -316,8 +349,7 @@ class Wrapper {
    */
   async gate(job, cwd) {
     if (!fs.existsSync(cwd)) return { exit: null, outcome: 'failed', why: short(`no such cwd ${cwd}`) };
-    const env = { ...process.env, CLAUDE_DASHBOARD_ROUTINE: this.job };
-    const r = await this.spawnStep('bash', ['-c', job.when], { cwd, env }, null, WHEN_TIMEOUT_MS, true);
+    const r = await this.spawnStep('bash', ['-c', job.when], { cwd, env: this.env }, null, WHEN_TIMEOUT_MS, true);
     const tail = tailOf(r.combined);
     if (r.outcome === 'timeout') return { exit: null, outcome: 'timeout', why: 'when: timeout', tail };
     // A stop that lands after the gate's leader exited is ignored by spawnStep's `end`, so `stopping` is checked here too: never launch past a stop.
@@ -330,13 +362,12 @@ class Wrapper {
 
   async launch(job, cwd, session, name) {
     if (!fs.existsSync(cwd)) return { exit: null, outcome: 'failed', why: short(`no such cwd ${cwd}`) };
-    const env = { ...process.env, CLAUDE_DASHBOARD_ROUTINE: this.job };
     if (job.run === 'shell') {
       const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'run-routine-'));
       const file = path.join(tmp, `${this.job}.sh`);
       fs.writeFileSync(file, job.script + '\n', { mode: 0o600 });
       try {
-        const r = await this.spawnStep('bash', ['-e', file], { cwd, env }, null, job.timeoutMs, true);
+        const r = await this.spawnStep('bash', ['-e', file], { cwd, env: this.env }, null, job.timeoutMs, true);
         const tail = tailOf(r.combined);
         if (r.outcome) return { exit: r.code, outcome: r.outcome, why: r.outcome, tail };
         if (r.code === 0) return { exit: 0, outcome: 'ok', tail };
@@ -354,7 +385,7 @@ class Wrapper {
     if (job.allowedTools && job.allowedTools.length > 0) args.push('--allowed-tools', job.allowedTools.join(','));
     args.push('--disallowed-tools', 'AskUserQuestion');
     if (job.maxTurns) args.push('--max-turns', String(job.maxTurns));
-    const r = await this.spawnStep(process.env.CLAUDE_BIN, args, { cwd, env }, job.body, job.timeoutMs, false);
+    const r = await this.spawnStep(process.env.CLAUDE_BIN, args, { cwd, env: this.env }, job.body, job.timeoutMs, false);
     if (r.outcome) return { exit: r.code, outcome: r.outcome, why: r.outcome };
     let res = null;
     try { res = JSON.parse(r.stdout); } catch { /* not a result: the CLI refused its arguments or crashed */ }

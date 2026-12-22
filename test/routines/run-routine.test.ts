@@ -955,6 +955,109 @@ export async function run(): Promise<number> {
     assert.ok(!fs.existsSync(path.join(fx.state, 'runs')));
   }));
 
+  const A = 'aaaaaaaa-1111-4111-8111-111111111111';
+  const B = 'bbbbbbbb-2222-4222-8222-222222222222';
+  const C = 'cccccccc-3333-4333-8333-333333333333';
+  const loginB = (fx: Fx): string => path.join(fx.home, '.claude-b');
+  const signIn = (file: string, uuid: string): void => fs.writeFileSync(file, JSON.stringify({ oauthAccount: { accountUuid: uuid } }));
+  const choose = (fx: Fx, text: string): void => {
+    fs.mkdirSync(path.join(fx.home, '.claude', 'dashboard'), { recursive: true });
+    fs.writeFileSync(path.join(fx.home, '.claude', 'dashboard', 'accounts.json'), text);
+  };
+  const defaultIs = (fx: Fx, uuid: string | null): void => choose(fx, JSON.stringify({
+    version: 1, defaultAccountUuid: uuid, accounts: [{ accountUuid: A, number: 1, addedAtMs: 1 }, { accountUuid: B, number: 2, addedAtMs: 1 }]
+  }));
+  /** A signed in to `~/.claude`, B to `~/.claude-b`, which shares the main transcripts. */
+  const twoLogins = (): Fx => {
+    const fx = setup();
+    fs.mkdirSync(path.join(fx.home, '.claude', 'projects'), { recursive: true });
+    fs.mkdirSync(loginB(fx));
+    fs.symlinkSync(path.join(fx.home, '.claude', 'projects'), path.join(loginB(fx), 'projects'));
+    signIn(path.join(fx.home, '.claude.json'), A);
+    signIn(path.join(loginB(fx), '.claude.json'), B);
+    return fx;
+  };
+  /** What a `when:` line, a script and claude itself were given; '-' when the variable is absent. */
+  const givenTo = (fx: Fx, extra: Record<string, string | undefined> = {}): { when: string; script: string; claude: string } => {
+    const probe = (name: string): string => `printf %s "\${CLAUDE_CONFIG_DIR--}" > "$FAKE_REC/${name}"`;
+    claudeJob(fx, 'ask', [`when: ${probe('when')}`]);
+    shellJob(fx, 'sh', probe('script'));
+    for (const job of ['ask', 'sh']) assert.strictEqual(wrap(fx, [job, '--trigger', 'manual'], extra).code, 0, JSON.stringify(log(fx)));
+    const env = fs.readFileSync(path.join(fx.rec, 'env'), 'utf8').split('\n').find((l) => l.startsWith('CLAUDE_CONFIG_DIR='));
+    const read = (name: string): string => fs.readFileSync(path.join(fx.rec, name), 'utf8');
+    return { when: read('when'), script: read('script'), claude: env?.slice('CLAUDE_CONFIG_DIR='.length) ?? '-' };
+  };
+  const all = (dir: string): { when: string; script: string; claude: string } => ({ when: dir, script: dir, claude: dir });
+
+  tally(await test('default account B: `when:`, a script step and claude all get its folder', () => {
+    const fx = twoLogins();
+    defaultIs(fx, B);
+    assert.deepStrictEqual(givenTo(fx), all(loginB(fx)));
+  }));
+
+  for (const [what, arrange] of [
+    ['default account A', (fx: Fx) => defaultIs(fx, A)],
+    ['no default chosen', (fx: Fx) => defaultIs(fx, null)],
+    ['no accounts file', () => {}],
+    ['a damaged accounts file', (fx: Fx) => choose(fx, `{"version":1,"defaultAccountUuid":"${B}"`)],
+    ['an accounts file of another version', (fx: Fx) => choose(fx, JSON.stringify({ version: 2, defaultAccountUuid: B }))]
+  ] as const) {
+    tally(await test(`${what}: the main login, so the variable is absent even when the wrapper has it`, () => {
+      const fx = twoLogins();
+      arrange(fx);
+      assert.deepStrictEqual(givenTo(fx, { CLAUDE_CONFIG_DIR: loginB(fx) }), all('-'));
+    }));
+  }
+
+  tally(await test('nobody signed in: the environment stays as it was', () => {
+    const fx = setup();
+    const dir = path.join(fx.home, 'cfg');
+    assert.deepStrictEqual(givenTo(fx, { CLAUDE_CONFIG_DIR: dir }), all(dir));
+  }));
+
+  tally(await test('a default account without a login here fails every step and launches nothing; a skipped pin stays skipped', () => {
+    const fx = twoLogins();
+    defaultIs(fx, C);
+    writePins(fx, ['a', 'b', 'c'].map((n) => ({ dirName: `-r-${n}`, name: n, path: repo(fx, n), listed: n !== 'b' })));
+    claudeJob(fx, 'fan', ['foreach: pinned', 'when: touch "$FAKE_REC/gate"']);
+    shellJob(fx, 'sh', 'touch "$FAKE_REC/script"');
+    assert.strictEqual(wrap(fx, ['fan', '--trigger', 'manual']).code, 1);
+    assert.strictEqual(wrap(fx, ['sh', '--trigger', 'manual']).code, 1);
+    const why = 'account is not signed in';
+    assert.deepStrictEqual(ofKind(log(fx), 'step-end').map((r) => [r.outcome, r.why]),
+      [['failed', why], ['skipped', 'pin unlisted'], ['failed', why], ['failed', why]]);
+    assert.ok(ofKind(log(fx), 'step-start').every((r) => !('session' in r)), 'a step that never launched names no session');
+    assert.deepStrictEqual(fs.readdirSync(fx.rec), []);
+  }));
+
+  tally(await test('a folder signed in to somebody else during the run fails the steps after it', () => {
+    const fx = twoLogins();
+    defaultIs(fx, B);
+    writePins(fx, ['a', 'b'].map((n) => ({ dirName: `-r-${n}`, name: n, path: repo(fx, n), listed: true })));
+    shellJob(fx, 'fan', `echo '{"oauthAccount":{"accountUuid":"${C}"}}' > "$CLAUDE_CONFIG_DIR/.claude.json"`, ['foreach: pinned']);
+    assert.strictEqual(wrap(fx, ['fan', '--trigger', 'manual']).code, 1);
+    assert.deepStrictEqual(ofKind(log(fx), 'step-end').map((r) => [r.outcome, r.why]),
+      [['ok', undefined], ['failed', 'account folder holds another account']]);
+  }));
+
+  for (const [what, arrange] of [
+    ['a real projects folder', (at: string) => fs.mkdirSync(at)], ['no projects folder', () => {}]
+  ] as const) {
+    tally(await test(`${what} in the default account's folder: refused, because its sessions would not be on the board, and no link is made`, () => {
+      const fx = twoLogins();
+      defaultIs(fx, B);
+      const at = path.join(loginB(fx), 'projects');
+      fs.unlinkSync(at);
+      arrange(at);
+      const before = fs.readdirSync(loginB(fx));
+      claudeJob(fx, 'ask');
+      assert.strictEqual(wrap(fx, ['ask', '--trigger', 'manual']).code, 1);
+      assert.strictEqual(ofKind(log(fx), 'step-end')[0].why, 'account does not share its sessions');
+      assert.deepStrictEqual(fs.readdirSync(loginB(fx)), before);
+      assert.deepStrictEqual(fs.readdirSync(fx.rec), []);
+    }));
+  }
+
   for (const kid of kids) if (kid.exitCode === null && kid.signalCode === null) kid.kill('SIGKILL');
   for (const dir of fixtures) fs.rmSync(dir, { recursive: true, force: true });
   console.log(`\n  ${p} passed, ${f} failed`);
