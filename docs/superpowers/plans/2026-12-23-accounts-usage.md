@@ -34,7 +34,8 @@ If an approach does not fit the code you find, choose better and say so in the c
 ## Deviations from the mockup
 
 - One account's Forecast keeps today's five figures and sheets; the mock sketches three. The spec asks for "today's Forecast".
-- The mock draws no page for Token value or History under *All accounts*; the spec says they ask for an account. They show the same rows under *Pick an account*.
+- The mock draws no page for Token value or History under *All accounts*; the spec says they ask for an account. They show the same rows as *Pick
+  an account*.
 - A row whose account needs a sign-in, or was never read, has no gauges and says why. The mock draws only healthy accounts.
 - *Unknown* is in the token split only when it has tokens; a "0" would name something the reader cannot act on.
 - The gauges use the header's own level classes, so 90% and more is red. The mock's stylesheet stops at amber.
@@ -81,8 +82,8 @@ serves what was recorded for it.
 **Files:** Modify `shared/types.ts`, `server/lib/account-usage.ts`, `server/api.ts`, `server/index.ts`. Test: `test/usage/account-tokens.test.ts` (new).
 
 **Interfaces — produces:**
-- `interface AccountTokensResponse { recording: boolean; sinceT: number; nowT: number; fromT: number | null; accounts: { accountUuid: string; tokens: number }[];
-  unknown: number; error?: true }`. `fromT` is when recording provably began, if later than `sinceT`; else null.
+- `interface AccountTokensResponse { recording: boolean; sinceT: number; nowT: number; fromT: number | null; accounts: { accountUuid: string;
+  tokens: number }[]; unknown: number; error?: true }`. `fromT` is when recording provably began, if later than `sinceT`; else null.
 - `accountTokens(nowMs: number): Omit<AccountTokensResponse, 'recording' | 'error'>` and `serveAccountTokens(res, nowMs?)` for `GET /api/usage/accounts`.
 
 **Behaviour:** the sum of `rawTokens` over `readLedgerSince(nowMs - 7 days, dir)` for every listed account, in list order, and for `accountStateDir(null)`.
@@ -90,8 +91,8 @@ A line reaching back past the cutoff counts whole. `fromT` is the earliest `ledg
 prove its start. The hand-over of the one-account files runs first. Recorded tokens are served with recording off too. Fails open to zeros with `error: true`.
 
 - [ ] **Step 1: Failing tests:** two ledgers and the unknown one → each sum, in list order; a line older than 7 days is left out; a listed account without a
-  ledger is 0; `fromT` with a ledger begun 2 days ago → that instant, begun 9 days ago → null, one of two rotated → null; recording off → `recording: false`
-  with the sums kept; the body has no `/`-path and no `@`.
+  ledger is 0; `fromT` with a ledger begun 2 days ago → that instant, begun 9 days ago → null, one of two rotated → null; recording off →
+  `recording: false` with the sums kept; the body has no `/`-path and no `@`.
 - [ ] **Step 2: Run; fails** on the missing route.
 - [ ] **Step 3: Implement.** Time the route on this machine's real ledgers (read-only copies); above 200 ms, say so in the commit.
 - [ ] **Step 4: Run; passes. Step 5: Commit** `feat(accounts): add up each account's tokens of the last 7 days`.
@@ -142,9 +143,9 @@ UsageRates,UsageHistory}.tsx`, `client/src/lib/usageBody.ts`. Test: `test/usage/
 - A picked account whose weekly limit is read but has no walk for reason `no-rate` and no trusted hour shows, in the walk's sheet, **Not enough history yet**
   and `The forecast starts once this account has been recorded for a while. Its limits above are live.` Every other absent walk keeps today's text.
 
-- [ ] **Step 1: Failing tests.** Hooks: the url with and without an account; a late answer for A after the switch to B is not applied. View: one account → today's
-  title and a request without `account`; picked → title and `?account=`; a pick not listed → no `account` sent; list unread → no usage request yet; list failed
-  → today's page; the sign-in note; the new-account text, and today's text with recording off.
+- [ ] **Step 1: Failing tests.** Hooks: the url with and without an account; a late answer for A after the switch to B is not applied. View: one account →
+  today's title and a request without `account`; picked → title and `?account=`; a pick not listed → no `account` sent; list unread → no usage request yet; list
+  failed → today's page; the sign-in note; the new-account text, and today's text with recording off.
 - [ ] **Step 2: Run; they fail. Step 3: Implement. Step 4: Run; they pass.**
 - [ ] **Step 5: Commit** `feat(accounts): show one account's forecast, token value and history`.
 
@@ -157,7 +158,8 @@ UsageRates,UsageHistory}.tsx`, `client/src/lib/usageBody.ts`. Test: `test/usage/
 
 **Interfaces — produces:**
 - `forecastOf(a: AccountInfo, usageShown: boolean, nowMs: number): { head: string; sub: string; out: boolean }`
-- `tokenShare(t: AccountTokensResponse, accounts: readonly AccountInfo[]): { key: string; name: string; account: AccountInfo | null; tokens: number; pct: number }[]`
+- `tokenShare(t: AccountTokensResponse, accounts: readonly AccountInfo[]): { key: string; name: string; account: AccountInfo | null; tokens: number;
+  pct: number }[]`
 - `useUsageByAccount(): { tokens: AccountTokensResponse | null; loading: boolean; error: boolean }`, one fetch per mount.
 
 **Behaviour, Forecast:** band sub `Each account has its own limits and its own reset times`. Sheet *Limits by account*, sub `Pick one for its full forecast`,
@@ -165,7 +167,7 @@ one `button.urow` per listed account: avatar, name, `accountLine`; gauges *5-hou
 
 | Weekly reading (`paceView`) | `head` | `sub` | red |
 | - | - | - | - |
-| at 100% | `Used up` | `until the <reset> reset` | yes |
+| at 100% | `Used up` | `until the <reset> reset`; `until it resets` with no reset time | yes |
 | runs out first | `Runs out <time>` | `before the <reset> reset` | yes |
 | lasts | `Lasts to the reset` | `<reset>` | no |
 | no pace yet | `No forecast yet` | `still learning this account` | no |
@@ -176,11 +178,11 @@ account in its own colour and *Unknown* in `--ink3`, and the key `.skey` with ba
 key carries the numbers. `fromT` adds `Recorded since <day, time>.`; recording off adds that nothing new is counted; a total of 0 replaces the bar with
 `No tokens recorded in the last 7 days.`; a failed read says so.
 
-**Behaviour, Token value and History:** one sheet *Pick an account* with the same rows. Sub for Token value: `Each account has its own limit, so what one percent
-costs is worked out per account`; for History: `Each account has its own recorded limits`.
+**Behaviour, Token value and History:** one sheet *Pick an account* with the same rows. Sub for Token value: `Each account has its own limit, so what one
+percent costs is worked out per account`; for History: `Each account has its own recorded limits`.
 
-- [ ] **Step 1: Failing tests.** `forecastOf`: the five rows, plus a reading whose reset has passed (0%, no pace → *No forecast yet*). `tokenShare`: percentages
-  sum to 100; *Unknown* absent at 0; an account missing from the answer is 0; a total of 0 → every `pct` 0, never NaN. Components: rows in list order, a click
+- [ ] **Step 1: Failing tests.** `forecastOf`: the five rows, plus a reading whose reset has passed (0%, no pace → *No forecast yet*). `tokenShare`:
+  percentages sum to 100; *Unknown* absent at 0; an account missing from the answer is 0; a total of 0 → every `pct` 0, never NaN. Components: rows in list order, a click
   picks, no gauge without a reading, no percentage outside the rows, each sentence of the second sheet, the two *Pick an account* pages send no usage request.
 - [ ] **Step 2: Run; they fail. Step 3: Implement. Step 4: Run; they pass,** with `test/guards/` green.
 - [ ] **Step 5: Commit** `feat(accounts): compare all accounts on the Usage page`.
@@ -204,7 +206,8 @@ usage-rates-card,push-delivery}.md`, `docs/overview.md` where a list needs the n
 
 ### Task 7: `/ui-verify` and the real accounts
 
-- [ ] **Step 1:** `/ui-verify docs/superpowers/plans/2026-12-23-accounts-usage.md` against the mock states of Tasks 4, 5 and 6, at 1280 and 375. Fix and re-measure.
+- [ ] **Step 1:** `/ui-verify docs/superpowers/plans/2026-12-23-accounts-usage.md` against the mock states of Tasks 4, 5 and 6, at 1280 and 375. Fix and
+  re-measure.
 - [ ] **Step 2:** the branch's API on `PORT=4273 WEB_PORT=5273 USAGE_AUTO_REFRESH=false` with `DASHBOARD_STATE_DIR` on a scratch copy of the state folder's
   `accounts/`. Both real accounts: limits as in the header, their own history, the token split, a pick kept over a reload. Stop only the pids started here.
 - [ ] **Step 3:** commit the fixes; the review of the whole branch gets the mock path and the report's path.
