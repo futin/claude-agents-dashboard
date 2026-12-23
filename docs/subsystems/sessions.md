@@ -192,6 +192,15 @@ Custom session titles and the expandable subagent detail are in [session-detail.
 overrides, the process-liveness gate and the signals — is in [session-status.md](session-status.md); which files become rows, and the listing, stat and tail
 caches, are in [session-scan.md](session-scan.md).
 
+## One account
+
+With several [accounts](accounts.md), every row carries its account's badge, and an account [picked in the
+header](account-header.md#several-accounts-the-switcher) leaves only its sessions. The poll asks for them (`?account=`, see *Account filter before the cap,
+too*), so the Board card's counts are that account's as well, and `onAccount` in `client/src/lib/accounts.ts` drops the others from the answer still on screen,
+so they go at the click. While that answer holds only other accounts' rows the list reads *Loading…*, as it cannot say yet whether the picked account has any.
+An account with none is named in the empty state, with a **Show all accounts** button. Launches still starting show under every pick, as they do under every
+project filter, and an open chat stays open.
+
 ## Filter + sort toolbar
 
 Controls above the list. All client-side but the Project facet, which also rides the poll as `?project=` (see *Project filter before the cap*). The filter and sort halves write the one persisted

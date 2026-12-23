@@ -10,7 +10,8 @@ import Chevron from './Chevron';
 
 /**
  * The account chip in the shell's header band — who you are and both rate
- * windows, in one pill, above every section.
+ * windows, in one pill, above every section. With several accounts
+ * `AccountSwitcher` stands in its place and borrows its meters and gauges.
  *
  * This was the Account card in the sessions aside. It moved because it is the
  * one block on that aside that is not about the board: the 5-hour and weekly
@@ -70,19 +71,7 @@ export function HeaderAccount({ account, onGo }: {
           <>
             <span className="av" aria-hidden="true">{initial(profile)}</span>
             {profile?.name && <span className="nm">{profile.name}</span>}
-            {bars.length > 0 && (
-              <span className="meters">
-                {bars.map(b => {
-                  const pct = clampPct(b.rl.utilization as number);
-                  return (
-                    <span key={b.label} className="m">
-                      <span className="mtop"><span>{b.short}</span><b>{pct}%</b></span>
-                      <span className="mini"><i className={gaugeLevel(pct)} style={{ width: `${pct}%` }} /></span>
-                    </span>
-                  );
-                })}
-              </span>
-            )}
+            <ChipMeters meters={bars.map(b => ({ short: b.short, pct: clampPct(b.rl.utilization as number) }))} />
           </>
         )}
         <Caret />
@@ -178,7 +167,7 @@ function Caret() {
   );
 }
 
-function UsageBar({ label, rl, windowMs }: { label: string; rl: RateLimit; windowMs: number }) {
+export function UsageBar({ label, rl, windowMs }: { label: string; rl: RateLimit; windowMs: number }) {
   const pct = clampPct(rl.utilization as number);
   const lvl = gaugeLevel(pct);
   const view = paceView(rl, windowMs);
@@ -251,5 +240,22 @@ function TimeStrip({ view, resetsAt }: { view: NonNullable<ReturnType<typeof pac
         {view.verdict === 'lasts' && <span className="u-verdict lasts">lasts → {formatResetTime(resetsAt)}</span>}
       </div>
     </>
+  );
+}
+
+export interface Meter { short: string; pct: number }
+
+/** The chip's small bars, right of the rule. Nothing at all without a reading, so the rule does not stand alone. */
+export function ChipMeters({ meters }: { meters: readonly Meter[] }) {
+  if (meters.length === 0) return null;
+  return (
+    <span className="meters">
+      {meters.map(({ short, pct }) => (
+        <span key={short} className="m">
+          <span className="mtop"><span>{short}</span><b>{pct}%</b></span>
+          <span className="mini"><i className={gaugeLevel(pct)} style={{ width: `${pct}%` }} /></span>
+        </span>
+      ))}
+    </span>
   );
 }

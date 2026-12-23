@@ -2090,6 +2090,49 @@ export async function run(): Promise<number> {
     assert.ok(scan.scanSessions(cfg, { root }).sessions.every(r => !('accountUuid' in r)));
   })) p++; else f++;
 
+  /* ------------------------------------------ the account filter */
+  // Newest first: five of A's, a row nobody claims, then three of B's: past the pool of a cap of 2 (4 refs), as an account used less is.
+  const accNow = 1_700_000_000_000;
+  const accountRoot = (): string => {
+    const rec = (id: string, cwd: string, i: number, owner: string | null) => ({
+      dirName: cwd.replaceAll('/', '-'), id, mtimeMs: accNow - i * 60_000,
+      records: [...(owner ? [{ type: 'session-owner', accountUuid: owner }] : []), metaRec(cwd, 'main'), usageRec(1000)]
+    });
+    return makeRoot([
+      ...[1, 2, 3, 4, 5].map(i => rec(`A${i}`, i === 2 ? '/a/beta' : '/a/alpha', i, 'A')),
+      rec('X1', '/a/alpha', 6, null),
+      rec('B1', '/a/alpha', 7, 'B'), rec('B2', '/a/beta', 8, 'B'), rec('B3', '/a/beta', 9, 'B')
+    ]);
+  };
+  const accCfg = { maxSessions: 2, activeWindowMin: 5, lookbackHours: 24 };
+  const ownerOf = (e: { owner: string | null }): string | null => e.owner;
+  const idsOf = (over: Record<string, unknown>, cfg = accCfg): string[] =>
+    scan.scanSessions(cfg, { root: accountRoot(), now: accNow, skipProcScan: true, accountOf: ownerOf, ...over }).sessions.map(s => s.id);
+
+  if (test('scanSessions account filter is applied before the cap: an account whose rows are all older than the pool still fills it', () => {
+    assert.deepStrictEqual(idsOf({}), ['A1', 'A2'], 'precondition: B is past the pool unfiltered');
+    assert.deepStrictEqual(idsOf({ account: 'B' }), ['B1', 'B2']);
+    assert.deepStrictEqual(idsOf({ account: null }), ['A1', 'A2']);
+  })) p++; else f++;
+
+  if (test('scanSessions account filter: a row no account claims is in no account\'s list', () => {
+    const wide = { ...accCfg, maxSessions: 20 };
+    assert.deepStrictEqual(idsOf({ account: 'A' }, wide), ['A1', 'A2', 'A3', 'A4', 'A5']);
+    assert.deepStrictEqual(idsOf({ account: 'B' }, wide), ['B1', 'B2', 'B3']);
+    assert.ok(idsOf({}, wide).includes('X1'));
+  })) p++; else f++;
+
+  if (test('scanSessions account filter: without a reader of accounts it filters nothing', () => {
+    assert.deepStrictEqual(idsOf({ account: 'B', accountOf: undefined }), ['A1', 'A2']);
+  })) p++; else f++;
+
+  if (test('scanSessions account filter combines with the project filter, and neither narrows the project list', () => {
+    assert.deepStrictEqual(idsOf({ account: 'B', projects: new Set(['beta']) }), ['B2', 'B3']);
+    assert.deepStrictEqual(idsOf({ account: 'A', projects: new Set(['beta']) }), ['A2']);
+    const out = scan.scanSessions(accCfg, { root: accountRoot(), now: accNow, skipProcScan: true, accountOf: ownerOf, account: 'B', projects: new Set(['beta']) });
+    assert.deepStrictEqual(out.projects, ['alpha', 'beta']);
+  })) p++; else f++;
+
   console.log('\nPassed: ' + p + '  Failed: ' + f + '\n');
   return f;
 }

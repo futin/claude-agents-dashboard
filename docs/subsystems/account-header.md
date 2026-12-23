@@ -2,7 +2,7 @@
 
 The shell carries one account chip above every section: the [account](accounts.md#names-numbers-and-the-default) new sessions run on, both
 rate windows as micro-meters, and a popover with the full gauges. It replaced the
-**Account card** in the sessions aside.
+**Account card** in the sessions aside. A machine that knows two or more accounts gets [the switcher](#several-accounts-the-switcher) in its place.
 
 ## Why it moved
 
@@ -45,9 +45,37 @@ On a phone the popover hangs off the **bar**, not off the chip (`.mnav .acct-anc
 goes `position:static`, so the sticky `.nav` is the containing block): anchored to a chip
 sitting left of the burger, a 320px sheet ran past the left edge of a 375px screen.
 
+## Several accounts: the switcher
+
+`AccountSwitcher.tsx` takes the chip's place, in the same two homes, once `GET /api/accounts` lists two or more accounts and at least one has a login
+(`switchable` in `client/src/lib/accounts.ts`). Without any login, as in a container over the host's `~/.claude`, the only limits are those of `/api/account`,
+so the plain chip stays. Until the list has arrived the plain chip shows as well.
+
+| Pick | Chip | Popover, below the list |
+|---|---|---|
+| *All accounts* | every account's badge on its colour, overlapping (one circle with their number on the phone bar), and the fullest 5-hour and weekly limit, each from whichever account it is on | — |
+| one account | its badge, its name, its own two meters | its two gauges, as in the plain chip |
+
+The list has *All accounts* first, then each account with its plan, the age of its reading and its own meters, or with what is wrong with its login. A pick
+leaves the list open, and a second click on the picked row changes nothing: only *All accounts* undoes it. *Unknown* is not listed, because it is no account.
+
+**What the pick reaches.** The rows and counts of [Sessions](sessions.md#one-account), and nothing else; the list says so, and that Usage shows the account new
+sessions run on. It never decides where a new session runs: that is *New sessions run on* in Settings ([accounts](accounts.md#names-numbers-and-the-default)).
+
+The pick is an `accountUuid` in localStorage (`dashboard.account`, null for all), held by `AccountsProvider` so the header and Sessions share it. It is per
+browser, survives a reload, and is cleared by Settings' Reset. One this machine does not list counts as *All accounts* but stays stored, so it is
+back when the account is.
+
+**Trouble.** The amber pip, the words added to the chip's label and a sentence above the footer speak for the picked account, or under *All accounts* for the
+default one, since that is where new sessions run (`signInNote`): no login here, signed out, or an expired token. Another account's trouble shows only in its
+row.
+
+A window whose reset has passed since the last reading stands at 0% without a pace, as in the Settings card (`currentUsage`). With `SHOW_USAGE=false` there are
+no meters and the list says nothing about Usage.
+
 ## States
 
-Four `UsageStatus` values, folded to what the reader can do about them.
+Of the plain chip. Four `UsageStatus` values, folded to what the reader can do about them.
 
 | Status | Chip | Popover |
 |---|---|---|
@@ -129,6 +157,9 @@ both deliberate:
 - `test/usage/usage-gauge.test.ts` — the chip's gauge rules, out of `HeaderAccount.tsx` into `client/src/lib/usageGauge.ts`: which bars draw
   (`usageBars`), the rounded 0–100 percent (`clampPct`), the `mid`/`high` levels from 60 and 90 (`gaugeLevel`), and the §States copy (`outState`:
   signed-out and token-expired both point to Settings › Shared › Accounts, and neither names a terminal command).
+- `test/ui/account-switcher-components.test.ts` — the switcher mounted over a stubbed `/api/accounts`: both chips, the list, a pick and its undoing, a passed
+  reset, limits turned off, each login trouble, the footer. `test/ui/accounts.test.ts` has the rules without a view, and
+  `test/ui/app-accounts-components.test.ts` which of the two chips the header draws.
 - `test/guards/breakpoints.test.ts` — `useShellNarrow` mirrors the `sm` tier (639.98), which is
   what keeps the chip out of a phone bar that is already `display:none` in the 640–767
   band.
@@ -141,6 +172,9 @@ both deliberate:
     - server/index.ts
     - client/src/App.tsx
     - client/src/components/HeaderAccount.tsx
+    - client/src/components/AccountSwitcher.tsx
+    - client/src/lib/accounts.ts
+    - client/src/hooks/useAccounts.ts
     - client/src/lib/usageGauge.ts
     - client/src/components/SideRail.tsx
     - client/src/hooks/useAccount.ts

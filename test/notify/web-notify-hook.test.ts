@@ -130,6 +130,18 @@ export async function run(): Promise<number> {
       await r.unmount();
     }));
 
+    tally(await test('an answer to another question (a picked account, a project filter) only seeds: its old holds are not news, the next new one is', async () => {
+      reset();
+      const r = await renderHook(({ s, asks }: { s: Session[]; asks: string }) => useWebNotify(s, asks), { s: [sess('q1-a')], asks: '?limit=5' },
+        (children: ReactNode) => h(SettingsProvider, { children }));
+      await r.rerender({ s: [asked('q1-b'), sess('q1-c', { remoteReply: true }), sess('q1-d')], asks: '?limit=5&account=acct-2' });
+      assert.deepStrictEqual(counts(), [0, 0], 'the switch itself');
+      await r.rerender({ s: [asked('q1-b'), sess('q1-c', { remoteReply: true }), asked('q1-d')], asks: '?limit=5&account=acct-2' });
+      assert.deepStrictEqual(counts(), [1, 1], 'a hold that begins after it');
+      assert.strictEqual(FakeNotification.built[0]!.options.tag, 'q1-d');
+      await r.unmount();
+    }));
+
     // The switch comes on more than the 60 s dedupe window after the poll that last saw the hold, so the ledger has let it go and only the baseline the
     // off polls kept advancing stands between that hold and a replay.
     tally(await test('a hold that appears while the switch is off is not replayed when it comes on; a later new hold is announced', async () => {

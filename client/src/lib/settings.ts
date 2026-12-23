@@ -360,11 +360,11 @@ export function resolveLayout(defaultLayout: DefaultLayout, stored: unknown): La
 
 /**
  * The scan knobs as the query string `GET /api/sessions` takes. `limit` replaces only the row count (Management's Git Sync poll asks for all);
- * `projects` adds one `project=` per name, so the server fills the row limit from those projects alone.
+ * `projects` adds one `project=` per name and `account` the one picked in the header, so the server fills the row limit from those alone.
  */
-export function scanQuery(s: Settings, limit?: number, projects: readonly string[] = []): string {
+export function scanQuery(s: Settings, limit?: number, projects: readonly string[] = [], account: string | null = null): string {
   const project = projects.map(p => `&project=${encodeURIComponent(p)}`).join('');
-  return `?limit=${limit ?? s.maxSessions}&lookback=${s.lookbackHours}&active=${s.activeWindowMin}${project}`;
+  return `?limit=${limit ?? s.maxSessions}&lookback=${s.lookbackHours}&active=${s.activeWindowMin}${project}${account ? `&account=${encodeURIComponent(account)}` : ''}`;
 }
 
 /**

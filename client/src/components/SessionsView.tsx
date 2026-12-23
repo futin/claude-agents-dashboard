@@ -10,9 +10,11 @@ import { ListView } from './sessions/ListView';
 import { SplitView } from './sessions/SplitView';
 import { TilesView } from './sessions/TilesView';
 import { TriageView } from './sessions/TriageView';
+import { filterAccount, onAccount, pickedAccount } from '../lib/accounts';
 import { chatDrawerSession, chatRowAction, liveFallbackId } from '../lib/chatRow';
 import { deepLinkSession } from '../lib/deepLink';
 import { pollFetch } from '../lib/pollSeq';
+import { useAccounts } from '../hooks/useAccounts';
 import { useNarrow } from '../hooks/useNarrow';
 import { usePersistedState } from '../hooks/usePersistedState';
 import { useRemoteAnswer } from '../hooks/useRemoteAnswer';
@@ -61,7 +63,12 @@ export function SessionsView({ onLink }: {
   // The project facet is filtered by the server, before its row limit, so a project with no session among the newest N still fills the list;
   // `applyView` re-applies it harmlessly, and covers the one poll still in flight from before the pick.
   // Browser notifications ride this poll and exist for a tab nobody is looking at, so it keeps running hidden while they are on (docs/subsystems/push-notify.md).
-  const { data, connected, scanFailed } = useSessions({ projects: view.projects, whileHidden: settings.notifyBrowser });
+  // The account picked in the header is filtered there too, for the same reason.
+  const { data: accounts, picked, pick } = useAccounts();
+  const account = pickedAccount(accounts, picked);
+  const { data, answers, connected, scanFailed } = useSessions({
+    projects: view.projects, account: filterAccount(accounts, picked), whileHidden: settings.notifyBrowser
+  });
   const working = data?.sessions.some(s => s.status === 'working') ?? false;
   useEffect(() => { onLink?.({ connected, working, scanFailed }); }, [connected, working, scanFailed, onLink]);
   // The shape gets its own key rather than riding in `view`: it is not a
@@ -111,7 +118,7 @@ export function SessionsView({ onLink }: {
   const remoteAnswer = useRemoteAnswer();
   // Rides this view's poll, so it is bound to it: nothing announces while
   // another section is open. See docs/subsystems/push-notify.md.
-  useWebNotify(data?.sessions);
+  useWebNotify(data?.sessions, answers);
 
   // The project facet is persisted, so a selection can outlive the sessions it
   // named: every row then fails the filter and the list claims there are no
@@ -125,16 +132,17 @@ export function SessionsView({ onLink }: {
     if (pruned !== view.projects) setView({ ...view, projects: pruned });
   }, [data, view, setView]);
 
+  const accountUuid = account?.accountUuid ?? null;
   // One clock for both, so the activity-window predicate cannot decide a row is
   // out of the window while the explanation says it is in.
   const { shown, empty } = useMemo(() => {
     if (!data) return { shown: null, empty: null };
     const nowMs = Date.now();
-    return {
-      shown: applyView(data.sessions, view, nowMs),
-      empty: describeEmpty(data.sessions, view, nowMs)
-    };
-  }, [data, view]);
+    const rows = onAccount(data.sessions, accountUuid);
+    // Every row is another account's: this answer predates the pick and cannot say whether the picked one has sessions.
+    if (!rows.length && data.sessions.length) return { shown: null, empty: null };
+    return { shown: applyView(rows, view, nowMs), empty: describeEmpty(rows, view, nowMs) };
+  }, [data, view, accountUuid]);
 
   const phantoms = useMemo(() => phantomRows(data?.launching), [data]);
 
@@ -180,7 +188,15 @@ export function SessionsView({ onLink }: {
   let body: React.ReactNode;
   // `shown === null` again only so TypeScript narrows the else branch; `sessionsEmpty` already counts loading as empty.
   if (shown === null || sessionsEmpty(shown, phantoms)) {
-    body = <EmptyState loading={shown === null} failed={scanFailed} empty={empty} onClearFilters={() => setView(clearFilters(view))} />;
+    body = (
+      <EmptyState
+        loading={shown === null}
+        failed={scanFailed}
+        empty={empty}
+        onClearFilters={() => setView(clearFilters(view))}
+        account={account ? { name: account.name, inProjects: view.projects.length > 0, onShowAll: () => pick(null) } : undefined}
+      />
+    );
   } else {
     const spawnAvailable = remoteAnswer.state?.spawnAvailable;
     const common = { sessions: shown, launching: phantoms, expanded, onToggle: toggle, onOpenChat: setChatId, spawnAvailable };

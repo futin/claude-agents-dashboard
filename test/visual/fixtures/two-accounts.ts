@@ -38,6 +38,9 @@ const twoAccountSessions: SessionsResponse = {
   }))
 };
 
+/** The one the pick shots store as `dashboard.account`. */
+export const SECOND_ACCOUNT = roomy.accountUuid;
+
 export const twoAccounts = {
   '/api/accounts': { ...accounts, accounts: [full, roomy, out, third] } satisfies AccountsResponse,
   '/api/sessions': twoAccountSessions

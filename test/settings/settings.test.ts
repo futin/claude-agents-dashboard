@@ -9,7 +9,7 @@ import {
   clampAnswerSecs, clampIdleSecs, clampPinned, detectAnswerOverride, detectIdleOverride,
   getGitFetchSecs, getPinnedProjects, getSettings, parseGitFetchSecs, resetSettings, setPinned, setPinOrder, setSettings
 } from '../../server/lib/settings.js';
-import { projectParams, scanOverrides } from '../../server/api.js';
+import { accountParam, projectParams, scanOverrides } from '../../server/api.js';
 import { overrideAtomicRename } from '../../server/lib/atomic-write.js';
 import { repoRoot } from '../../server/lib/paths.js';
 import type { Config } from '../../server/lib/config.js';
@@ -232,6 +232,14 @@ export function run(): number {
     assert.strictEqual(projectParams(new URLSearchParams('limit=5')), null);
     assert.strictEqual(projectParams(new URLSearchParams('project=')), null);
     assert.strictEqual(projectParams(undefined), null);
+  })) p++; else f++;
+
+  if (test('accountParam: the first account named; none, or an empty one, is no filter', () => {
+    assert.strictEqual(accountParam(new URLSearchParams('limit=5&account=x')), 'x');
+    assert.strictEqual(accountParam(new URLSearchParams('account=&account=y')), 'y');
+    assert.strictEqual(accountParam(new URLSearchParams('account=')), null);
+    assert.strictEqual(accountParam(new URLSearchParams('limit=5')), null);
+    assert.strictEqual(accountParam(undefined), null);
   })) p++; else f++;
 
   if (test('no params leaves the configured values alone', () => {

@@ -135,7 +135,7 @@ they are still per-device, so they travel as query params on the poll the client
 `GET /api/sessions?limit=20&lookback=48&active=5`. Request input, not stored state. Nothing new
 is persisted and no device can change what another device sees. `scanQuery` builds that string, and also appends one `project=` per name the Sessions
 toolbar's Project facet holds: view state from `dashboard.view` rather than a setting, sent so the server can fill the row limit from those projects alone
-([sessions](sessions.md)).
+([sessions](sessions.md)). The account picked in the header rides along the same way, as `account=`.
 
 **Chat messages** (`chatFullText`, default off = truncated) is the same shape, one endpoint over:
 `?full=1` on `GET /api/sessions/:id/chat`. It has to reach the server because the caps are
@@ -280,7 +280,7 @@ Worth knowing from this page's side:
 | `POST /api/pins` | `{dirName, pinned}` — gate-only write; a pin must name a recent or older project (404 otherwise), 409 past 50; an unpin takes any stored dir; answers with the fresh `GET` payload, or `500 {error, saved: true}` (`PinsSavedError`) when the write stood but the payload could not be rebuilt; a 500 without `saved` means the membership check threw and nothing was stored |
 | `POST /api/pins/order` | `{order: string[]}` — gate-only write; the whole pin list in its new order, 409 unless it is an exact permutation of the stored pins (no membership check: a permutation cannot add a dir); answers with the fresh `GET /api/pins` payload, or the same `500 {error, saved: true}`, on which `usePins.reorder` keeps its rows, since they already hold the stored order (`pinWriteOutcome`, `lib/pinWrite.ts`); on a 409 it re-reads the list and rolls back to the pre-drag rows only if that read fails (`settleReorder`, same file) |
 | `GET /api/health` | now also carries `idleSecs` and `answerSecs`, for the hooks |
-| `GET /api/sessions?limit=&lookback=&active=&project=` | per-request scan overrides; `project` (repeatable) is the Sessions toolbar's project facet, applied before `limit` |
+| `GET /api/sessions?limit=&lookback=&active=&project=&account=` | per-request scan overrides; `project` (repeatable) is the Sessions toolbar's project facet and `account` the account picked in the header, both applied before `limit` |
 
 `scanOverrides` (in `server/api.ts`) clamps to `limit ≤ 50`, `lookback ≤ 168`, `active ≤ 120`.
 The `limit` cap is the one that matters: unclamped, one typo'd query string would make the

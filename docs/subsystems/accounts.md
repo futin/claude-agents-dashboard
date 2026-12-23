@@ -3,8 +3,9 @@
 Several Claude logins on one machine, each in its own config folder. The dashboard finds them, starts and continues sessions on any of them, and tells which
 one a session belongs to. The user picks the account; nothing switches by itself, not even at a usage limit.
 
-With one known account the dashboard looks and works as it did before there were accounts: no badge, no field in the start panel, nothing to continue on. Only
-the Accounts card in Settings is there. With no account at all (a container that sees no `~/.claude.json`) the limits come from `CLAUDE_CREDENTIALS_JSON`, a
+With one known account the dashboard looks and works as it did before there were accounts: no badge, no field in the start panel, nothing to continue on, no
+[switcher in the header](account-header.md#several-accounts-the-switcher). Only the Accounts card in Settings is there. With no account at all (a container that
+sees no `~/.claude.json`) the limits come from `CLAUDE_CREDENTIALS_JSON`, a
 launch gets the environment it always got, and the usage files stay in the state folder itself. The same holds for a launch on a machine whose `~/.claude` has
 no login while another `~/.claude-*` folder has one: until a default is picked, a new session runs on what plain `claude` finds (an API key, Bedrock).
 
@@ -133,7 +134,8 @@ did run on this account.
    record is *Unknown*.
 6. **Unknown.** Shown as such and never folded into another account, because its usage would be charged to the wrong one.
 
-A session's badge is the account of its latest record, or of a launch newer than that, whose first turn has not written anything yet.
+A session's badge is the account of its latest record, or of a launch newer than that, whose first turn has not written anything yet. The header's account
+filter goes by the same answer, so an *Unknown* session shows only under *All accounts*.
 
 **Known exception:** a session continued by hand in a terminal on another account stays with its first one. Nothing on disk shows such a move.
 

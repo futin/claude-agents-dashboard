@@ -1,16 +1,18 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { useWhatsNew } from 'ui-kit';
 
+import { AccountSwitcher } from './components/AccountSwitcher';
 import { HeaderAccount } from './components/HeaderAccount';
 import { LoadBoundary } from './components/LoadBoundary';
 import { ReleasesDrawer } from './components/ReleasesDrawer';
 import { SideRail } from './components/SideRail';
 import { SessionsView } from './components/SessionsView';
 import { deepLinkRun, deepLinkSession, deepLinkView, startSection, takeDeepLinkTab } from './lib/deepLink';
+import { switchable } from './lib/accounts';
 import { LAST_SEEN_KEY } from './lib/releases';
 import { wrapClass, type Section } from './lib/sections';
 import { useAccount } from './hooks/useAccount';
-import { AccountsProvider } from './hooks/useAccounts';
+import { AccountsProvider, useAccounts } from './hooks/useAccounts';
 import { useShellNarrow } from './hooks/useNarrow';
 import { usePersistedState } from './hooks/usePersistedState';
 import { ConfigsScopeProvider } from './hooks/useConfigsScope';
@@ -81,7 +83,10 @@ function AppShell() {
   // opens is still reachable by script.
   const account = useAccount();
   const narrow = useShellNarrow();
-  const chip = <HeaderAccount account={account} onGo={change} />;
+  const { data: accounts } = useAccounts();
+  const chip = switchable(accounts)
+    ? <AccountSwitcher data={accounts} narrow={narrow} onGo={change} />
+    : <HeaderAccount account={account} onGo={change} />;
   // The sessions poll's link health, reported up by `SessionsView` so the rail
   // can draw the live line at its foot. Only meaningful while Sessions is open —
   // that view owns the poll and unmounting it stops it — so elsewhere the rail

@@ -381,6 +381,11 @@ export function run(): number {
     assert.deepStrictEqual(new URLSearchParams(scanQuery(DEFAULT_SETTINGS, undefined, ['b c&d'])).getAll('project'), ['b c&d']);
   })) p++; else f++;
 
+  if (test('scanQuery appends the picked account last, encoded, and nothing for none', () => {
+    assert.strictEqual(scanQuery(DEFAULT_SETTINGS, undefined, ['a'], 'x&y'), '?limit=5&lookback=48&active=5&project=a&account=x%26y');
+    assert.strictEqual(scanQuery(DEFAULT_SETTINGS, undefined, [], null), '?limit=5&lookback=48&active=5');
+  })) p++; else f++;
+
   if (test('full chat text is off by default and coerces to a boolean', () => {
     assert.strictEqual(DEFAULT_SETTINGS.chatFullText, false, 'today\'s behaviour stays the default');
     assert.strictEqual(clampSettings({ chatFullText: true }).chatFullText, true);

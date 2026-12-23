@@ -80,6 +80,50 @@ export async function run(): Promise<number> {
     });
   }));
 
+  const A = 'aaaaaaaa-0000-4000-8000-000000000001', B = 'bbbbbbbb-0000-4000-8000-000000000002';
+  const signedIn = (home: string, dir: string, uuid: string): void => {
+    fs.mkdirSync(path.join(home, dir), { recursive: true });
+    fs.writeFileSync(path.join(home, dir === '.claude' ? '' : dir, '.claude.json'), JSON.stringify({ oauthAccount: { accountUuid: uuid } }));
+  };
+  const owned = (id: string, uuid: string): unknown[] => [{ type: 'session-owner', accountUuid: uuid }, userRecord(`${id}-u1`, 'hello', '/x/alpha')];
+
+  check(await testAsync('an account filter keeps that account\'s rows; one this machine does not list, or with one account, filters nothing', async () => {
+    await withServer(ENV, async h => {
+      signedIn(h.home, '.claude', A);
+      h.plant('acc-a', owned('acc-a', A));
+      h.plant('acc-b', owned('acc-b', B));
+      const ids = async (account: string | null): Promise<string[]> => (await scanSnapshot(h.cfg, { account })).sessions.map(s => s.id).sort();
+      assert.deepStrictEqual(await ids(A), ['acc-a', 'acc-b'], 'one account known');
+      assert.ok((await scanSnapshot(h.cfg, { account: A })).sessions.every(s => !('accountUuid' in s)));
+      signedIn(h.home, '.claude-b', B);
+      assert.deepStrictEqual(await ids(B), ['acc-b']);
+      assert.deepStrictEqual(await ids(A), ['acc-a']);
+      assert.deepStrictEqual(await ids('cccccccc-0000-4000-8000-000000000003'), ['acc-a', 'acc-b']);
+      assert.deepStrictEqual(await ids(null), ['acc-a', 'acc-b']);
+      const served = (await h.req(`/api/sessions?account=${B}`)).json as unknown as SessionsResponse;
+      assert.deepStrictEqual(served.sessions.map(s => s.id), ['acc-b']);
+    });
+  }));
+
+  check(await testAsync('a cold poll for one account parses every tail it asks for in the warm, past the pool too', async () => {
+    await withServer(ENV, async h => {
+      signedIn(h.home, '.claude', A);
+      signedIn(h.home, '.claude-b', B);
+      const now = Date.now() / 1000;
+      ['wa-1', 'wa-2', 'wa-3', 'wa-4', 'wb-1'].forEach((id, i) => {
+        const file = h.plant(id, owned(id, id.startsWith('wa') ? A : B));
+        fs.utimesSync(file, now - i * 60, now - i * 60);
+      });
+      resetOriginCache();
+      resetTranscriptMemo();
+      const rows = (await scanSnapshot({ ...h.cfg, maxSessions: 1 }, { account: B })).sessions;
+      assert.deepStrictEqual(rows.map(s => s.id), ['wb-1']);
+      const tails = transcriptMemoStats();
+      assert.ok(tails.scans >= 5, 'every newer tail had to be asked for its account');
+      assert.equal(tails.warmScans, tails.scans, 'a tail was parsed by the synchronous scan');
+    });
+  }));
+
   check(await testAsync('GET /api/sessions?project= serves only that project, and still lists every project', async () => {
     await withServer(ENV, async h => {
       h.plant('p-a', [userRecord('a-u1', 'hello', '/x/alpha')]);

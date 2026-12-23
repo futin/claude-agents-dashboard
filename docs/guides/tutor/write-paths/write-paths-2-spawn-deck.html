@@ -830,12 +830,12 @@ export function clampPermission(requested: unknown, ceiling: unknown): Permissio
     <h2>The scanner is the witness</h2>
     <p>The store never looks at the filesystem. The sessions handler, which has just scanned it,
     hands over the ids it saw:</p>
-<pre>// api.ts:165-178 (compacted here)
+<pre>// api.ts:170-183 (compacted here)
   // Adopt before listing: a launch id that just showed up in `sessions` must
   // not also be reported as still `launching` in the same poll. Attached on
   …
   const adopt = data.sessions.map(s =&gt; s.id);
-  // The rows above passed the `?project=` filter, so a launch into a filtered-out project is never among them: ask its transcript directly (#471).
+  // The rows above passed the `?project=` and `?account=` filters, so a launch they hide is never among them: ask its transcript directly (#471).
   …
   if (!data.error) {
     const shown = new Set(adopt);
@@ -844,8 +844,8 @@ export function clampPermission(requested: unknown, ceiling: unknown): Permissio
   }
   adoptLaunched(adopt);
   data.launching = listLaunching();</pre>
-    <p>The ids come from the scanned rows first. Those rows already passed the board's <code>?project=</code> filter, so a
-    launch into a project that is filtered out would never appear among them; for those still-launching ids the handler
+    <p>The ids come from the scanned rows first. Those rows already passed the board's <code>?project=</code> and
+    <code>?account=</code> filters, so a launch they hide would never appear among them; for those still-launching ids the handler
     asks the transcripts directly (<code>launchRowIds</code>) and adds what it finds before adopting.</p>
     <p>A launch that became a real session stops being a launch: its id appears in a scan, the entry turns
     <code>running</code> — off the launching list, but still holding the child's handle for Stop — and from then
@@ -972,11 +972,11 @@ export function stopSession(id: string, now: number = Date.now()): StopResult {
     <p class="eyebrow">Questions you might ask</p>
     <details class="qa-item">
       <summary>Why adopt <em>before</em> listing, rather than after building the response?</summary>
-      <p>Otherwise one session appears twice in the same payload. <code>api.ts:154-157</code> states
+      <p>Otherwise one session appears twice in the same payload. <code>api.ts:170-173</code> states
       the ordering as a rule with its reason attached: "Adopt before listing: a launch id that just
       showed up in <code>sessions</code> must not also be reported as still <code>launching</code> in
       the same poll."</p>
-<pre>// api.ts:177-178
+<pre>// api.ts:182-183
   adoptLaunched(adopt);
   data.launching = listLaunching();</pre>
       <p>The same call is attached to the error snapshot too, because "a failed scan is exactly when

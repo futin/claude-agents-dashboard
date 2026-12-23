@@ -145,11 +145,16 @@ export function projectParams(params?: URLSearchParams): Set<string> | null {
   return names.length ? new Set(names) : null;
 }
 
+/** The account picked in the header, as `?account=<accountUuid>`. null = no filter. */
+export function accountParam(params?: URLSearchParams): string | null {
+  return params?.getAll('account').find(Boolean) ?? null;
+}
+
 export async function serveSessions(baseConfig: Config, res: ServerResponse, params?: URLSearchParams): Promise<void> {
   const config = scanOverrides(baseConfig, params);
   let data: SessionsResponse;
   try {
-    data = await scanSnapshot(config, projectParams(params));
+    data = await scanSnapshot(config, { projects: projectParams(params), account: accountParam(params) });
   } catch (e) {
     console.error('[dashboard] scan failed:', (e as Error).message);
     data = {
@@ -167,7 +172,7 @@ export async function serveSessions(baseConfig: Config, res: ServerResponse, par
   // the error snapshot too — a failed scan is exactly when "did my launch
   // work?" matters most (see server/lib/spawn.ts).
   const adopt = data.sessions.map(s => s.id);
-  // The rows above passed the `?project=` filter, so a launch into a filtered-out project is never among them: ask its transcript directly (#471).
+  // The rows above passed the `?project=` and `?account=` filters, so a launch they hide is never among them: ask its transcript directly (#471).
   // Not on the error snapshot, which has no rows to compare with.
   if (!data.error) {
     const shown = new Set(adopt);

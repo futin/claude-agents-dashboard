@@ -97,6 +97,14 @@ holds no cwd yet stays a candidate, and every parsed row is checked against the 
 shown. Those still-unknown transcripts get a `maxSessions * 2` pool of their own beside the matching ones' (#481): sharing one pool, a run of recent
 headless transcripts with no cwd yet could fill it ahead of every match and leave the filtered board short of rows. The same pass builds `SessionsResponse.projects` — every project in the lookback, plus the rows' own — which is what the picker offers.
 
+**Account filter before the cap, too.** `?account=<accountUuid>` (`accountParam` → `ScanOptions.account`) is the [account picked in the
+header](account-header.md#several-accounts-the-switcher), and narrows the pool for the same reason: of the 50 newest rows here 43 were on one account and 7 on
+the other (2026-12-23). Only a parsed tail says [which account](accounts.md#which-account-a-session-belongs-to) a transcript is on, so there is no cheap name to
+go by, and `scanCandidates` reads tails, newest first, until the pool is full. They come out of the tail memo, which holds more files than a week's lookback has
+here (1,024 against 220, 2026-12-23), and `warmPoll` reads the whole lookback's into it in slices first, so only the first such poll after a restart waits for
+them. A uuid this machine does not list is ignored rather than answered with an empty board: it is another machine's pick. `projects` stays the whole
+lookback's, so the project facet offers the same names under every account.
+
 **One row per session id, not per file.** An id does not name a file: records are filed under
 the project dir derived from the cwd at write time, so a session that `cd`s into a git worktree
 keeps its id and starts a *second* `.jsonl` in a second project dir. `scan.ts` `newestPerId`

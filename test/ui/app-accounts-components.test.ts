@@ -25,6 +25,7 @@ export async function run(): Promise<number> {
   const tally = (ok: boolean) => { if (ok) p++; else f++; };
 
   let session: object = LIMITED;
+  let listed = [A, B];
   const mount = (section: string, layout = 'board'): Promise<Mounted> => {
     localStorage.clear();
     localStorage.setItem('dashboard.layout', JSON.stringify(layout));
@@ -32,7 +33,8 @@ export async function run(): Promise<number> {
     localStorage.setItem('dashboard.settings', JSON.stringify({ settingsTab: 'shared' }));
     dom.onFetch(url => {
       const path = url.split('?')[0];
-      if (path === '/api/accounts') return accountsOf([A, B]);
+      if (path === '/api/accounts') return accountsOf(listed);
+      if (path === '/api/account') return { profile: { name: 'ann', email: '', organization: '', plan: '', seat: '', extraUsage: false }, usageStatus: 'ok' };
       if (path === '/api/sessions') return { ...structuredClone(FIXTURE), sessions: [session, COPY] };
       if (path === '/api/spawn') return { surface: 'dashboard', sessionId: 'copy-1' };
       if (path === '/api/health') return { ok: true, available: true, enabled: false, remoteAnswer: false, persisted: true, origin: 'local', spawnAvailable: true };
@@ -55,6 +57,24 @@ export async function run(): Promise<number> {
       assert.strictEqual(m.container.querySelector('.cont-go')!.textContent, 'Continue on Personal');
       assert.ok(m.container.querySelector('.s-body [aria-label="Account Timify 1"]') !== null, 'the badge');
       await m.unmount();
+    }));
+
+    tally(await test('the header: the switcher from two accounts on, the plain chip for one and where none has a login', async () => {
+      const names = async (accounts: typeof listed): Promise<string | null> => {
+        listed = accounts;
+        const m = await mount('sessions');
+        await until(() => m.container.querySelector('.acct') !== null, 'the chip');
+        await settle();
+        assert.strictEqual(m.container.querySelectorAll('.acct').length, 1);
+        const name = m.container.querySelector('.acct .nm')!.textContent;
+        await m.unmount();
+        return name;
+      };
+      try {
+        assert.strictEqual(await names([A, B]), 'All accounts');
+        assert.strictEqual(await names([A]), 'ann');
+        assert.strictEqual(await names([{ ...A, signedIn: false }, { ...B, signedIn: false }]), 'ann');
+      } finally { listed = [A, B]; }
     }));
 
     for (const layout of ['list', 'tiles', 'split', 'triage']) {

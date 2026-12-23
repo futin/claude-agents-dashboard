@@ -9,6 +9,8 @@ import type { SessionsResponse } from '../../../shared/types';
 
 export interface SessionsState {
   data: SessionsResponse | null;
+  /** The query `data` answered; behind the current one while a changed filter's first answer is on its way. */
+  answers: string | null;
   /** false once a poll has failed or outlasted `POLL_TIMEOUT_MS` (server stopped?). */
   connected: boolean;
   /**
@@ -25,16 +27,16 @@ export interface SessionsState {
  * Ticks stop while the tab is hidden and one runs at once on return (`lib/visiblePoll.ts`), unless `whileHidden` keeps the plain interval — SessionsView
  * sets it while browser notifications are on, since they ride this poll (`docs/subsystems/push-notify.md`).
  *
- * The row count, time windows and project filter ride along as query params rather than server
+ * The row count, time windows, project filter and picked account ride along as query params rather than server
  * config, so they're per-device and take effect on the very next tick — see
  * `server/api.ts` `scanOverrides`.
  */
 export function useSessions(
-  opts: { enabled?: boolean; limit?: number; projects?: readonly string[]; whileHidden?: boolean } = {}
+  opts: { enabled?: boolean; limit?: number; projects?: readonly string[]; account?: string | null; whileHidden?: boolean } = {}
 ): SessionsState {
-  const [state, setState] = useState<SessionsState>({ data: null, connected: true, scanFailed: false });
+  const [state, setState] = useState<SessionsState>({ data: null, answers: null, connected: true, scanFailed: false });
   const { settings } = useSettings();
-  const query = scanQuery(settings, opts.limit, opts.projects);
+  const query = scanQuery(settings, opts.limit, opts.projects, opts.account);
   const { refreshMs } = settings;
   // Off = no fetch and no timer, and the last payload is dropped so a later start cannot show a stale one. SessionsView never passes it.
   const enabled = opts.enabled ?? true;
@@ -42,7 +44,7 @@ export function useSessions(
 
   useEffect(() => {
     if (!enabled) {
-      setState({ data: null, connected: true, scanFailed: false });
+      setState({ data: null, answers: null, connected: true, scanFailed: false });
       return;
     }
     let alive = true;
@@ -56,7 +58,11 @@ export function useSessions(
         const res = await pollFetch(`/api/sessions${query}`);
         const data: SessionsResponse = await res.json();
         // A failed scan keeps the last good rows (`acceptSessions`), so the board never redraws as empty while the link still reads live.
-        if (seq.settle(n) && alive) setState(prev => ({ data: acceptSessions(prev.data, data), connected: true, scanFailed: !!data.error }));
+        if (seq.settle(n) && alive) {
+          setState(prev => ({
+            data: acceptSessions(prev.data, data), answers: data.error ? prev.answers : query, connected: true, scanFailed: !!data.error
+          }));
+        }
       } catch {
         if (seq.settle(n) && alive) setState(prev => ({ ...prev, connected: false }));
       }

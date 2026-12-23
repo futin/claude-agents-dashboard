@@ -1015,7 +1015,7 @@ function tickPct(iso: string | null | undefined, start: number, end: number, win
     <p class="eyebrow">Section 5 · Two ticks and a band</p>
     <h2>Drawing doubt only while it exists</h2>
     <p>Both ticks always render. The <em>band</em> between them is conditional:</p>
-    <pre>// HeaderAccount.tsx:227-237
+    <pre>// HeaderAccount.tsx:216-226
           {view.wallPct != null &amp;&amp; view.wallPctPessimistic != null &amp;&amp; view.confidence !== 'ok' &amp;&amp; (
             &lt;div
               className="u-band"
@@ -1046,7 +1046,7 @@ function tickPct(iso: string | null | undefined, start: number, end: number, win
     <p class="fig-cap">Elapsed fill to the <code>now</code> tick; the band spans the two
     projections.</p>
     <p>Once the profile is trustworthy the two ticks converge in meaning, and a band would
-    imply doubt that is no longer there (<code>HeaderAccount.tsx:218-220</code>). Suppressing it is
+    imply doubt that is no longer there (<code>HeaderAccount.tsx:207-209</code>). Suppressing it is
     honesty in the other direction — the bad alternative, always shading, would make a mature
     forecast look as tentative as a first-week one.</p>
     <p>One arithmetic trap closes the loop. <code>ratePerHour</code> is per <em>active</em>

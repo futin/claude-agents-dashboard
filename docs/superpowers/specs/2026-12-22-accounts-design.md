@@ -200,7 +200,8 @@ sessions and their scratch folders stop showing up as projects.
 | Settings › Shared | The Accounts card (*Settings: names and new accounts*). |
 
 The pick is kept per browser and applies to Sessions and Usage only. *Unknown* cannot be picked, and a picked account that disappears falls back to *All
-accounts*. Until the third PR the header shows the default account, as today. Projects, Git, Claude Configs, Analytics and Routines are the same for every
+accounts*. Until the third PR the header shows the default account, as today; until the second, which comes last, the pick applies to Sessions alone and the list
+says which account Usage shows. Projects, Git, Claude Configs, Analytics and Routines are the same for every
 account.
 
 Not drawn in the mockups, to be built from the nearest drawn view: the colour choice (six swatches beside the badge field), *Continue a copy on …* (as *Continue
@@ -235,7 +236,7 @@ The endpoints for signing in, cancelling and editing accounts use the same write
 
 ## Delivery
 
-Three PRs, each useful alone. The first one carries the reason for the feature.
+Three PRs, each useful alone, merged in the order 1, 3, 2. The first one carries the reason for the feature.
 
 1. **Start and continue:** the proofs above, D1–D4, limits and token recording per account, start panel, *Continue on …*, default account, routines, badge, and
    the Settings card.

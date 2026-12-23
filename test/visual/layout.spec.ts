@@ -13,8 +13,8 @@ import { SECTIONS } from '../../client/src/lib/sections.js';
 
 import { contrastKey, diffContrast, type ContrastEntry } from './contrast-known.js';
 import { expect, test } from './harness.js';
-import { stage, type StageOpts } from './stage.js';
-import { twoAccounts } from './fixtures/two-accounts.js';
+import { openSwitcher, stage, type StageOpts } from './stage.js';
+import { SECOND_ACCOUNT, twoAccounts } from './fixtures/two-accounts.js';
 import { DAYLIGHT_TIERS } from './tiers.js';
 
 const KNOWN_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'contrast-known.json');
@@ -61,19 +61,24 @@ function describe(e: ContrastEntry): string {
   return `${e.view} · "${e.text}" · ${e.selector} · fg ${e.fg} on bg ${e.bg} · ${e.ratio}:1, needs ${e.required}:1`;
 }
 
-type Staged = Pick<StageOpts, 'section' | 'layout' | 'settingsTab' | 'fixtures'>;
-/** Each view on the shared fixtures, then the three that say more once there are several accounts. The name is the `view` key in `contrast-known.json`. */
+type Staged = Pick<StageOpts, 'section' | 'layout' | 'settingsTab' | 'fixtures' | 'storage'> & { switcher?: true };
+/**
+ * Each view on the shared fixtures, then what says more once there are several accounts: three views, and the header's list with one picked. The name is
+ * the `view` key in `contrast-known.json`.
+ */
 const STAGED: [string, Staged][] = [
   ...SECTIONS.map(({ id }): [string, Staged] => [id, { section: id }]),
   ['sessions, several accounts', { section: 'sessions', fixtures: twoAccounts }],
   ['sessions list, several accounts', { section: 'sessions', layout: 'list', fixtures: twoAccounts }],
-  ['settings shared, several accounts', { section: 'settings', settingsTab: 'shared', fixtures: twoAccounts }]
+  ['settings shared, several accounts', { section: 'settings', settingsTab: 'shared', fixtures: twoAccounts }],
+  ['account switcher', { section: 'sessions', fixtures: twoAccounts, storage: { 'dashboard.account': SECOND_ACCOUNT }, switcher: true }]
 ];
 
 for (const [id, staged] of STAGED) {
   for (const { width, contentWidth } of DAYLIGHT_TIERS) {
     test(`${id} · daylight · ${width} · overflow`, async ({ page }) => {
       await stage(page, { ...staged, theme: 'daylight', width, contentWidth });
+      if (staged.switcher) await openSwitcher(page);
       await settle(page);
       const m = await page.evaluate(() => {
         const main = document.querySelector('.main');
@@ -87,6 +92,17 @@ for (const [id, staged] of STAGED) {
       expect(m.scrollWidth, `${id} at ${width}px overflows: scrollWidth ${m.scrollWidth} > innerWidth ${m.innerWidth}`).toBeLessThanOrEqual(m.innerWidth);
       // `.main{overflow-x:clip}` keeps content overflow out of the document's scrollWidth — it is cut off instead, so measure the content area too.
       expect(m.mainClient, `${id} at ${width}px has no .main`).toBeGreaterThan(0);
+      if (staged.switcher) {
+        // The list hangs off the header, outside `.main`, and may scroll down but never sideways nor past an edge.
+        const pop = await page.locator('.acct-pop').evaluate((el) => {
+          const b = el.getBoundingClientRect();
+          return { left: b.left, right: b.right, bottom: b.bottom, sideways: el.scrollWidth - el.clientWidth };
+        });
+        expect(pop.left, `${id} at ${width}px starts left of the page`).toBeGreaterThanOrEqual(0);
+        expect(pop.right, `${id} at ${width}px ends right of the page`).toBeLessThanOrEqual(m.innerWidth);
+        expect(pop.bottom, `${id} at ${width}px ends below the page`).toBeLessThanOrEqual(page.viewportSize()!.height);
+        expect(pop.sideways, `${id} at ${width}px is wider than its list`).toBeLessThanOrEqual(0);
+      }
       expect(m.mainScroll, `${id} at ${width}px clips content: .main scrollWidth ${m.mainScroll} > clientWidth ${m.mainClient}`).toBeLessThanOrEqual(m.mainClient);
     });
   }
@@ -95,6 +111,7 @@ for (const [id, staged] of STAGED) {
 for (const [id, staged] of STAGED) {
   test(`${id} · daylight · 1280 · contrast`, async ({ page }) => {
     await stage(page, { ...staged, theme: 'daylight', width: 1280, contentWidth: 'fixed' });
+    if (staged.switcher) await openSwitcher(page);
     await settle(page);
     const result = await new AxeBuilder({ page }).withRules(['color-contrast']).analyze();
 
