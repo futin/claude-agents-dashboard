@@ -3,8 +3,8 @@
  * skip relies on. A file that runs a `setInterval` and also calls a bare `fetch(` fails here by name, unless the allowlist below says why its fetch is no poll.
  * And since #679 no hook or component calls a bare `fetch(` at all: a one-shot GET goes through `boundedFetch`, so a stalled server cannot leave a page
  * loading for good. Every poll — a file that calls `pollFetch(` and runs a timer — schedules through `startVisiblePoll` (`client/src/lib/visiblePoll.ts`),
- * never a bare `setInterval(`, so a hidden tab stops it, unless `HIDDEN_POLL_ALLOWED` says why it may not. Both rules are derived from the source, over
- * `client/src/hooks/` and `client/src/components/` recursively, not from a hand list (#769).
+ * never a bare `setInterval(`, so a hidden tab stops it, unless `HIDDEN_POLL_ALLOWED` names the other route it takes to the same
+ * rule. Both rules are derived from the source, over `client/src/hooks/` and `client/src/components/` recursively, not from a hand list (#769).
  */
 import assert from 'node:assert';
 import fs from 'node:fs';
@@ -53,13 +53,11 @@ export function isPoll(src: string): boolean {
 }
 
 /**
- * Polls allowed to run their timer outside `startVisiblePoll`, each with the reason. A Sessions-side poll never goes here: it moves onto `startVisiblePoll`.
- * A new entry needs a reason as concrete.
+ * Polls allowed to run their timer outside `startVisiblePoll`, each with the reason. An entry is only for a poll that applies the hidden-tab rule by another
+ * route, and its reason names that route. A long interval is not a reason: a slow poll in a forgotten tab still asks for ever.
  */
 const HIDDEN_POLL_ALLOWED: Record<string, string> = {
-  'hooks/useAccount.ts': 'the header chip polls /api/account every 30s against a 60s server cache — a slow poll, not a Sessions-side one',
   'hooks/useGitStats.ts': 'scheduled by gitPoll.ts, which applies the same hidden-tab rules plus schedule reporting (visiblePoll.ts header)',
-  'hooks/useRemoteAnswer.ts': 'the remote-answer pill reads /api/health every 15s — a slow poll, not a Sessions-side one',
   'hooks/useRoutineRuns.ts': 'its own tick skips the poll while document.visibilityState is not visible',
   'hooks/useRoutines.ts': 'its own tick skips the poll while document.visibilityState is not visible',
 };
@@ -150,11 +148,12 @@ export function run(): number {
     assert.deepStrictEqual(missing, [], `${missing.join(', ')}: no longer read as a poll — the derivation (isPoll) is broken, or the file moved`);
   }));
 
-  r(test('every poll schedules through startVisiblePoll and calls no setInterval, or is allowlisted with a reason', () => {
+  r(test('every poll schedules through startVisiblePoll and calls no setInterval, or is allowlisted with the other route it takes', () => {
     const bad = polls.filter(n => !(n in HIDDEN_POLL_ALLOWED) && !pollsWhileVisible(read(n)));
     assert.deepStrictEqual(bad, [],
       `${bad.join(', ')}: a poll must pause while the tab is hidden — schedule it with startVisiblePoll (client/src/lib/visiblePoll.ts), not a bare ` +
-      'setInterval, or add it to HIDDEN_POLL_ALLOWED in test/guards/poll-hooks.test.ts with a reason (never a Sessions-side poll)');
+      'setInterval, or add it to HIDDEN_POLL_ALLOWED in test/guards/poll-hooks.test.ts only if it applies the hidden-tab rule by another route (a long ' +
+      'interval is not a reason)');
   }));
 
   r(test('every HIDDEN_POLL_ALLOWED entry still names a poll that does not schedule through startVisiblePoll (no dead entries)', () => {
