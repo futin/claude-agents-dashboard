@@ -8,12 +8,18 @@ import { markGitWatched } from './git-fetch.js';
 import { viewUrl } from './notify.js';
 import { readGitStats } from './git-stats.js';
 import { scanSnapshot } from './scan-snapshot.js';
-import { defaultUsage } from './account-usage.js';
+import { machineAccounts } from './account-of.js';
+import type { KnownAccount } from './account-store.js';
+import { accountUsage, defaultUsage } from './account-usage.js';
 import type { UsageState } from './usage.js';
 
+type HubAccount = Pick<KnownAccount, 'accountUuid' | 'name'>;
+
+/** `account` is an `accountUuid` the list holds, or null for a tile that names none. */
 export interface HubSources {
-  usage?: () => UsageState;
-  sessions?: () => Session[] | Promise<Session[]>;
+  accounts?: () => readonly HubAccount[];
+  usage?: (account: string | null) => UsageState;
+  sessions?: (account: string | null) => Session[] | Promise<Session[]>;
   git?: () => Promise<RepoGitStats[]>;
   /** Called on every `git` data read, so a placed tile keeps the fetch timer running the way an open Git view does. */
   watchGit?: () => void;
@@ -32,9 +38,10 @@ function usageBars({ usage, status }: UsageState): { bars: GaugeBar[] } {
   return { bars };
 }
 
-function sessionRow(s: Session) {
+/** `account` is the name to start the row with, null to leave it out. First, because Lookout cuts a long subtitle at its end. */
+function sessionRow(s: Session, account: string | null) {
   // `model` is '' (never null) until the first assistant record names one, so an empty part is dropped too.
-  const subtitle = [s.gitBranch, s.model, `ctx ${Math.round(s.contextPct)}%`].filter((p): p is string => p !== null && p !== '').join(' · ');
+  const subtitle = [account, s.gitBranch, s.model, `ctx ${Math.round(s.contextPct)}%`].filter((p): p is string => p !== null && p !== '').join(' · ');
   return { id: s.id, title: s.sessionName ?? s.project, subtitle, status: STATUS[s.status], open: `/?session=${encodeURIComponent(s.id)}` };
 }
 
@@ -80,13 +87,37 @@ export function gitPendingRows(repos: RepoGitStats[]): GitRow[] {
 
 /** Getters default to the live usage cache and a fresh session scan; tests inject fixtures. */
 export function createDashboardHub(config: Config, sources: HubSources = {}): HubHandler {
-  const usage = sources.usage ?? defaultUsage;
-  const sessions = sources.sessions ?? (async () => (await scanSnapshot(config)).sessions);
+  const accounts = sources.accounts ?? (() => machineAccounts().accounts);
+  const usage = sources.usage ?? (account => (account === null ? defaultUsage() : accountUsage(account)));
+  const sessions = sources.sessions ?? (async account => (await scanSnapshot(config, { account })).sessions);
   const git = sources.git ?? (async () => (await readGitStats(config)).repos);
   const watchGit = sources.watchGit ?? markGitWatched;
+  // Loaded, not static: the catalog is built once, and an account added or renamed later has to be offered without a restart.
+  const params: WidgetDecl['params'] = [{
+    id: 'account', label: 'Account', type: 'choice', optional: true,
+    loadOptions: () => accounts().map(a => ({ value: a.accountUuid, label: a.name }))
+  }];
+  /** The account a tile names, checked here because the package lets any value of a loaded choice through and `scanSnapshot` drops one it does not know. */
+  const chosen = ({ account }: Record<string, string>): string | null => {
+    if (!account) return null;
+    if (!accounts().some(a => a.accountUuid === account)) throw new Error('unknown account');
+    return account;
+  };
+  /** The name a row starts with: none in a tile that is one account's, nor on a machine that knows one account, where no row says which it is on. */
+  const sessionRows = (rows: Session[], account: string | null) => {
+    if (account !== null || rows.every(s => s.accountUuid === undefined)) return rows.map(s => sessionRow(s, null));
+    const names = new Map(accounts().map(a => [a.accountUuid, a.name]));
+    return rows.map(s => sessionRow(s, s.accountUuid === undefined ? null : names.get(s.accountUuid ?? '') ?? 'Unknown account'));
+  };
   const widgets: WidgetDecl[] = [];
-  if (config.showUsage) widgets.push({ id: 'usage', title: 'Claude usage', render: 'gauge', refreshSeconds: 60, load: () => usageBars(usage()) });
-  widgets.push({ id: 'sessions', title: 'Sessions', render: 'list', refreshSeconds: 10, open: '/', load: async () => ({ rows: (await sessions()).map(sessionRow) }) });
+  if (config.showUsage) widgets.push({ id: 'usage', title: 'Claude usage', render: 'gauge', refreshSeconds: 60, params, load: p => usageBars(usage(chosen(p))) });
+  widgets.push({
+    id: 'sessions', title: 'Sessions', render: 'list', refreshSeconds: 10, open: '/', params,
+    load: async p => {
+      const account = chosen(p);
+      return { rows: sessionRows(await sessions(account), account) };
+    }
+  });
   widgets.push({
     id: 'git', title: 'Git pending', render: 'list', refreshSeconds: 30, open: GIT_OPEN,
     load: async () => {

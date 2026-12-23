@@ -45,7 +45,7 @@ remote-answer switch on, a **gate-only write** needs the gate alone ([who may wr
 | `POST /api/git-quick` | gate-only write | [git-stats](git-stats.md#quick-pull-and-push--the-writer) |
 | `GET /api/configs`, `/project`, `/file` | read | [configs](configs.md) |
 | `GET /api/analytics` | read | [analytics](analytics.md) |
-| `GET /api/hub/widgets`, `/:id` | read; `POST` action paths run the gate, then 404 | [hub-widgets](hub-widgets.md) |
+| `GET /api/hub/widgets`, `/:id`, `/:id/params/account/options` | read; `POST` action paths run the gate, then 404 | [hub-widgets](hub-widgets.md) |
 | `GET /api/account` | read | [account-header](account-header.md) |
 | `GET /api/accounts` | read | [accounts](accounts.md) |
 | `POST /api/accounts/:uuid`, `/default`, `/sign-in`, `/sign-in/cancel` | gate-only write | [accounts](accounts.md) |
