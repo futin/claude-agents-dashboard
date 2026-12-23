@@ -67,6 +67,7 @@ file and starts from a fresh read. Neither of two faults is ever "repaired", and
 **New sessions run on** is the default account, the main one until the user picks another. backlog-manager, audit-manager and every other caller that names no
 account get it. So do [routines](routine-runs.md#the-account), and the readers that know only one account: `/api/sessions`, `/api/account`,
 `/api/usage/profile` and `/api/hub/widgets` report its limits, because a caller that holds work back on those numbers needs the ones its sessions will use.
+A Lookout tile can [name another account](hub-widgets.md#the-account-choice).
 
 `GET /api/accounts` lists the accounts with their limits. `POST /api/accounts/:uuid` changes a name, badge or colour (400 with the reason), and
 `POST /api/accounts/default` picks the default (409). Every write that succeeds answers with the whole list.

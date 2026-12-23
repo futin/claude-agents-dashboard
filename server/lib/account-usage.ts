@@ -58,9 +58,9 @@ export function defaultAccount(): KnownAccount | null {
 }
 
 /**
- * What `/api/sessions`, `/api/account`, the usage profile and the hub widget report: backlog-manager holds work back on these numbers, so they have to be of
- * the account its sessions will run on. A default account that lost its login answers as signed out, never with another account's numbers; a choice that
- * cannot be read answers with none, as a session that names no account is then refused.
+ * What `/api/sessions`, `/api/account`, the usage profile and a hub usage tile that names no account report: backlog-manager holds work back on these numbers,
+ * so they have to be of the account its sessions will run on. A default account that lost its login answers as signed out, never with another account's
+ * numbers; a choice that cannot be read answers with none, as a session that names no account is then refused.
  */
 export function defaultUsage(): UsageState {
   if (machineAccounts().defaultLost) return { usage: null, status: 'unavailable' };
