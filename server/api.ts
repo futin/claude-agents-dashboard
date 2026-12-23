@@ -855,7 +855,7 @@ export async function serveUsageRates(res: ServerResponse, dir: string | undefin
     // Joined once, here, because the bands need the intervals before the shaping does. The bootstrap is awaited in slices (#619): a cold one is
     // ~1.4 s of fits, which used to hold every other request behind it.
     const intervals = joinIntervals(samples, ledger, startMs);
-    const bands = await separationBands(intervals, now);
+    const bands = await separationBands(intervals, now, dir);
     sendJson(res, 200, shapeUsageRates({ recording, samples, ledger, ledgerStartMs: startMs, nowMs: now, intervals, bands }));
   } catch {
     sendJson(res, 200, emptyRates(now, false, true));

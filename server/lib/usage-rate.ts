@@ -828,17 +828,18 @@ export async function bootstrapBandsAsync(
 /**
  * The last bootstrap, keyed on the UTC hour and the set of models with a horizon rate. Not on the interval count: the recorder adds an
  * interval a minute, so a count key would miss on nearly every card open. A hit pairs bands from earlier in the hour with the current
- * point rates; bands are ratios, so that is second-order.
+ * point rates; bands are ratios, so that is second-order. One entry per scope, which says whose intervals they are: two accounts share the hour and mostly the
+ * models, so the key alone would judge one account's rates on the other's bands. `''` is the scope of a caller that knows only one set.
  */
-let bandMemo: { key: string; error: ReadonlyMap<string, ErrorBand> } | null = null;
+const bandMemo = new Map<string, { key: string; error: ReadonlyMap<string, ErrorBand> }>();
 
-/** {@link separationBands}' computation for one key, running or settled; a rejected one is dropped. */
-let bandsInFlight: { key: string; bands: Promise<ReadonlyMap<string, ErrorBand>> } | null = null;
+/** {@link separationBands}' last computation per scope, running or settled; a rejected one is dropped. */
+const bandsInFlight = new Map<string, { key: string; bands: Promise<ReadonlyMap<string, ErrorBand>> }>();
 
 /** Forget the memoized bands — for tests, whose fixtures share a clock hour and a model set but not their data. */
 export function resetSeparationMemo(): void {
-  bandMemo = null;
-  bandsInFlight = null;
+  bandMemo.clear();
+  bandsInFlight.clear();
 }
 
 /** The horizon point rates and the memo key both band readers use: the UTC hour, then the sorted horizon model set. */
@@ -851,26 +852,28 @@ function horizonOf(intervals: Interval[], nowMs: number): { sinceMs: number; hor
 /**
  * The request path's bands, under the same key as {@link separationContext}'s memo: a key already computing returns that same promise, so two card
  * opens in one hour share one bootstrap; a new key starts a new one. The computation is {@link bootstrapBandsAsync}, so it holds the loop for one
- * resample at a time. A settled result also fills the sync memo, and a sync memo hit answers without a computation.
+ * resample at a time. A settled result also fills the sync memo, and a sync memo hit answers without a computation. `scope` names the account.
  */
-export function separationBands(intervals: Interval[], nowMs: number): Promise<ReadonlyMap<string, ErrorBand>> {
+export function separationBands(intervals: Interval[], nowMs: number, scope = ''): Promise<ReadonlyMap<string, ErrorBand>> {
   const { sinceMs, horizon, key } = horizonOf(intervals, nowMs);
-  if (bandsInFlight && bandsInFlight.key === key) return bandsInFlight.bands;
-  if (bandMemo && bandMemo.key === key) return Promise.resolve(bandMemo.error);
+  const running = bandsInFlight.get(scope);
+  if (running?.key === key) return running.bands;
+  const memo = bandMemo.get(scope);
+  if (memo?.key === key) return Promise.resolve(memo.error);
   const entry: { key: string; bands: Promise<ReadonlyMap<string, ErrorBand>> } = {
     key,
     bands: bootstrapBandsAsync(intervals, sinceMs, Number.POSITIVE_INFINITY, horizon).then(
       error => {
-        bandMemo = { key, error };
+        bandMemo.set(scope, { key, error });
         return error;
       },
       e => {
-        if (bandsInFlight === entry) bandsInFlight = null;
+        if (bandsInFlight.get(scope) === entry) bandsInFlight.delete(scope);
         throw e;
       }
     )
   };
-  bandsInFlight = entry;
+  bandsInFlight.set(scope, entry);
   return entry.bands;
 }
 
@@ -889,10 +892,12 @@ export function separationContext(
   const { sinceMs, horizon, key } = horizonOf(intervals, nowMs);
   let bands = error;
   if (!bands) {
-    if (bandMemo === null || bandMemo.key !== key) {
-      bandMemo = { key, error: bootstrapBands(intervals, sinceMs, Number.POSITIVE_INFINITY, horizon) };
+    let memo = bandMemo.get('');
+    if (memo?.key !== key) {
+      memo = { key, error: bootstrapBands(intervals, sinceMs, Number.POSITIVE_INFINITY, horizon) };
+      bandMemo.set('', memo);
     }
-    bands = bandMemo.error;
+    bands = memo.error;
   }
   return {
     horizon,
