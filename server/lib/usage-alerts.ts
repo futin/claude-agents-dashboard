@@ -10,6 +10,7 @@ import path from 'node:path';
 import type { UsageLimits } from '../../shared/types.js';
 import { readAccountProfile } from './account.js';
 import type { LoginFolder } from './account-folders.js';
+import { knownAccounts } from './account-store.js';
 import type { Config } from './config.js';
 import { writeFileAtomic } from './atomic-write.js';
 import { sendUsageEvent, usageCanSend } from './notify.js';
@@ -21,8 +22,10 @@ import { sameWindow } from './usage-history.js';
 export interface UsageReading {
   /** Reading time, ms epoch. */
   t: number;
-  /** Account email; `''` when no profile could be read, which makes this not a reading. */
+  /** Account id, or the e-mail address where no login folder is known; `''` when no profile could be read, which makes this not a reading. */
   account: string;
+  /** The e-mail address a record of this account is filed under from before accounts had ids. */
+  was?: string;
   utilization: number | null;
   resetsAt: string | null;
   /** The fetch succeeded. A failed one is "no reading", never 0%. */
@@ -42,7 +45,7 @@ export interface UsageAlertRecord {
 }
 
 export interface UsageAlertLedger {
-  /** Keyed by account email. Holds at most one record in practice: an account switch deletes the other. */
+  /** One record per account that has hit its limit, keyed by `UsageReading.account`. */
   windows: Record<string, UsageAlertRecord>;
 }
 
@@ -63,10 +66,13 @@ export function decideUsageAlert(
   const { t, account, utilization } = reading;
   if (!reading.ok || utilization === null || account === '') return { ledger, push: null };
 
-  // Account switch first: a pending reset belongs to the account that hit, and returning to it later must not fire a stale one.
-  const windows: Record<string, UsageAlertRecord> = {};
-  const rec = ledger.windows[account];
-  if (rec) windows[account] = rec;
+  const windows: Record<string, UsageAlertRecord> = { ...ledger.windows };
+  const old = reading.was === undefined ? undefined : windows[reading.was];
+  if (old) {
+    delete windows[reading.was!];
+    windows[account] ??= { ...old, account };
+  }
+  const rec = windows[account];
   const same = (push: UsageAlertKind | null = null) => ({ ledger: { windows }, push });
 
   if (rec && t < rec.lastSeenT) return same(); // a late reading from an abandoned fetch cycle
@@ -111,17 +117,18 @@ function resetPhrase(resetsAt: string | null, now: number): string {
   return sameDay ? `Resets at ${hhmm}.` : `Resets ${WEEKDAY[d.getDay()]} at ${hhmm}.`;
 }
 
-/** The push's title and body. */
+/** The push's title and body. `account` is the name to put in front, for a machine with more than one. */
 export function usageAlertCopy(
   kind: UsageAlertKind,
-  o: { resetsAt: string | null; extraUsage: boolean; now: number }
+  o: { resetsAt: string | null; extraUsage: boolean; now: number; account?: string }
 ): { title: string; body: string } {
+  const whose = o.account ? `${o.account}: ` : '';
   if (kind === 'reached') {
     const billed = o.extraUsage ? ' Extra usage is on: you are now billed.' : '';
-    return { title: '5-hour limit reached', body: resetPhrase(o.resetsAt, o.now) + billed };
+    return { title: `${whose}5-hour limit reached`, body: resetPhrase(o.resetsAt, o.now) + billed };
   }
   return {
-    title: '5-hour limit reset',
+    title: `${whose}5-hour limit reset`,
     body: o.extraUsage ? 'Back on plan usage: extra-usage billing stops.' : 'Usage is available again.'
   };
 }
@@ -146,7 +153,7 @@ export function setUsageAlertsFile(file: string | null): void {
   fileOverride = file;
 }
 
-/** Test seam: the home `readAccountProfile` reads `.claude.json` from. */
+/** Test seam: the home the account profiles and names are read from. */
 export function setUsageAlertsHome(dir: string | null): void {
   homeOverride = dir;
 }
@@ -195,8 +202,8 @@ function writeLedger(ledger: UsageAlertLedger): boolean {
 }
 
 /**
- * One usage fetch, of the login in `folder`. A no-op unless armed, `SHOW_USAGE` is on and Record usage history is on; `limits === null` is a failed fetch, which is no reading.
- * Never throws: it runs inside the recorder's tick.
+ * One usage fetch, of the login in `folder`. A no-op unless armed, `SHOW_USAGE` is on and Record usage history is on; `limits === null` is a failed fetch,
+ * which is no reading. Never throws: it runs inside the recorder's tick.
  */
 export function onUsageReading(limits: UsageLimits | null, now: number = Date.now(), folder: LoginFolder | null = null): void {
   try {
@@ -207,7 +214,7 @@ export function onUsageReading(limits: UsageLimits | null, now: number = Date.no
 
     const reading: UsageReading = {
       t: now,
-      account: profile.email,
+      ...(folder ? { account: folder.accountUuid, was: profile.email } : { account: profile.email }),
       utilization: limits ? limits.fiveHour.utilization : null,
       resetsAt: limits ? limits.fiveHour.resetsAt : null,
       ok: limits !== null
@@ -221,7 +228,9 @@ export function onUsageReading(limits: UsageLimits | null, now: number = Date.no
     if (JSON.stringify(ledger) !== JSON.stringify(before)) writeFailed = !writeLedger(ledger);
     if (!push) return;
 
-    const copy = usageAlertCopy(push, { resetsAt: reading.resetsAt, extraUsage: profile.extraUsage, now });
+    const { accounts } = knownAccounts({ homeDir: homeOverride ?? undefined });
+    const account = accounts.length > 1 ? accounts.find(a => a.accountUuid === folder?.accountUuid)?.name : undefined;
+    const copy = usageAlertCopy(push, { resetsAt: reading.resetsAt, extraUsage: profile.extraUsage, now, account });
     sendUsageEvent({ kind: push === 'reached' ? 'usage-limit' : 'usage-reset', ...copy }, config);
   } catch {
     /* an alert must never break the usage fetch */

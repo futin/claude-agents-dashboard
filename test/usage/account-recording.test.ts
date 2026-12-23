@@ -357,15 +357,13 @@ export async function run(): Promise<number> {
     assert.deepEqual(FILES.map(f => [readIn(accountStateDir(A), f), readIn(b.h.home, f)]), FILES.map(f => [`old ${f}`, null]));
   }, { env: 'SHOW_USAGE=false\nSKIP_PROC_SCAN=true\n' })));
 
-  const readings: (string | undefined)[] = [];
-  check(await testAsync('the limit alerts watch the main account only, also when another one is the default', () => recording(async b => {
-    setDefaultAccount(B);
+  const readings: [string | undefined, number | undefined][] = [];
+  check(await testAsync('the limit alerts hear of every account\'s reading, and whose it is', () => recording(async b => {
     b.answers['tok-b'] = { fiveHour: 100, sevenDay: 100 };
     await tick();
     await settled(A, B);
-    assert.equal(accountUsage(B).usage?.fiveHour.utilization, 100);
-    assert.deepEqual([...new Set(readings)], [A]);
-  }, { deps: { onUsageReading: (_l, _now, folder) => { readings.push(folder?.accountUuid); } } })));
+    assert.deepEqual(new Map(readings), new Map([[A, 10], [B, 100]]));
+  }, { deps: { onUsageReading: (l, _now, folder) => { readings.push([folder?.accountUuid, l?.fiveHour.utilization ?? undefined]); } } })));
 
   console.log(`\n${p} passed, ${f} failed`);
   return f;

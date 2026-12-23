@@ -9,6 +9,8 @@ import path from 'node:path';
 
 import type { UsageLimits } from '../../shared/types.js';
 import { clearAccountCache } from '../../server/lib/account.js';
+import { listLoginFolders, type LoginFolder } from '../../server/lib/account-folders.js';
+import { knownAccounts, patchAccount } from '../../server/lib/account-store.js';
 import type { Config } from '../../server/lib/config.js';
 import { resetEnvBaseline } from '../../server/lib/config.js';
 import { resetNotify, setLabelResolver, setSender } from '../../server/lib/notify.js';
@@ -37,6 +39,7 @@ interface Step {
   resetsAt?: string | null;
   t?: number;
   account?: string;
+  was?: string;
   ok?: boolean;
   can?: Record<UsageAlertKind, boolean>;
 }
@@ -54,6 +57,7 @@ function feed(steps: Step[], start: UsageAlertLedger = { windows: {} }): { pushe
     const reading: UsageReading = {
       t,
       account: s.account ?? ACC,
+      ...(s.was === undefined ? {} : { was: s.was }),
       utilization: s.utilization === undefined ? 100 : s.utilization,
       resetsAt: s.resetsAt === undefined ? S : s.resetsAt,
       ok: s.ok ?? true
@@ -83,6 +87,18 @@ const limits = (utilization: number, resetsAt: string | null = S): UsageLimits =
 function writeProfile(home: string, account: Record<string, unknown>): void {
   fs.writeFileSync(path.join(home, '.claude.json'), JSON.stringify({ oauthAccount: { displayName: 'A', ...account } }));
   clearAccountCache();
+}
+
+/** Login folders in the fixture home, the first being the main one. */
+function logins(home: string, emails: string[]): LoginFolder[] {
+  emails.forEach((emailAddress, i) => {
+    const dir = path.join(home, i === 0 ? '.claude' : `.claude-${i + 1}`);
+    fs.mkdirSync(dir);
+    fs.writeFileSync(path.join(i === 0 ? home : dir, '.claude.json'),
+      JSON.stringify({ oauthAccount: { displayName: 'A', emailAddress, accountUuid: `${String(i + 1).repeat(8)}-1111-4111-8111-111111111111` } }));
+  });
+  clearAccountCache();
+  return listLoginFolders(home);
 }
 
 interface Shell { sent: NotifyPayload[]; dir: string; home: string; file: string }
@@ -245,14 +261,44 @@ export function run(): number {
     assert.strictEqual(ledger.windows[ACC].resetSent, true);
   })) p++; else f++;
 
-  if (test('account switch deletes the pending record', () => {
+  if (test('two accounts each have their own window: one reaching or resetting leaves the other alone', () => {
+    const later = shift(2 * HOUR);
+    const { pushes, ledger } = feed([
+      { utilization: 100 },
+      { utilization: 100, account: 'b@x', resetsAt: later },
+      { utilization: 5, resetsAt: shift(5 * HOUR), t: S_MS + MIN },
+      { utilization: 100, account: 'b@x', resetsAt: later, t: S_MS + 2 * MIN },
+      { utilization: 5, account: 'b@x', resetsAt: shift(7 * HOUR), t: S_MS + 2 * HOUR + MIN }
+    ]);
+    assert.deepStrictEqual(pushes, ['reached', 'reached', 'reset', null, 'reset']);
+    assert.deepStrictEqual(Object.keys(ledger.windows).sort(), [ACC, 'b@x']);
+  })) p++; else f++;
+
+  if (test('an account not read for a while: its late reset is retired, whatever the other did meanwhile', () => {
     const { pushes, ledger } = feed([
       { utilization: 100 },
       { utilization: 10, account: 'b@x', resetsAt: shift(5 * HOUR), t: S_MS + MIN },
-      { utilization: 10, resetsAt: shift(5 * HOUR), t: S_MS + 2 * MIN }
+      { utilization: 10, resetsAt: shift(5 * HOUR), t: S_MS + 61 * MIN }
     ]);
     assert.deepStrictEqual(pushes, ['reached', null, null]);
-    assert.strictEqual(ledger.windows[ACC], undefined);
+    assert.strictEqual(ledger.windows[ACC].resetSent, true);
+  })) p++; else f++;
+
+  if (test('a window on record under the e-mail moves to the account id: no second reached, and its reset still comes', () => {
+    const old = feed([{ utilization: 100 }, { utilization: 100, account: 'b@x' }]).ledger;
+    const moved = feed([{ utilization: 100, account: 'id-a', was: ACC, t: S_MS - HOUR }], old);
+    assert.deepStrictEqual(moved.pushes, [null]);
+    assert.deepStrictEqual(Object.keys(moved.ledger.windows).sort(), ['b@x', 'id-a']);
+    assert.strictEqual(moved.ledger.windows['id-a'].account, 'id-a');
+    const after = feed([{ utilization: 5, account: 'id-a', was: ACC, resetsAt: shift(5 * HOUR), t: S_MS + MIN }], moved.ledger);
+    assert.deepStrictEqual(after.pushes, ['reset']);
+  })) p++; else f++;
+
+  if (test('the account id\'s own record wins over a leftover under the e-mail', () => {
+    const start = feed([{ utilization: 100 }, { utilization: 100, account: 'id-a', resetsAt: shift(5 * HOUR) }]).ledger;
+    const { pushes, ledger } = feed([{ utilization: 100, account: 'id-a', was: ACC, resetsAt: shift(5 * HOUR), t: S_MS }], start);
+    assert.deepStrictEqual(pushes, [null]);
+    assert.deepStrictEqual(Object.keys(ledger.windows), ['id-a']);
   })) p++; else f++;
 
   if (test('stale reset is retired silently', () => {
@@ -296,6 +342,39 @@ export function run(): number {
     assert.deepStrictEqual(usageAlertCopy('reset', { resetsAt: null, extraUsage: false, now }),
       { title: '5-hour limit reset', body: 'Usage is available again.' });
     assert.strictEqual(usageAlertCopy('reset', { resetsAt: today, extraUsage: true, now }).body, 'Back on plan usage: extra-usage billing stops.');
+  })) p++; else f++;
+
+  if (test('copy: with an account the title names it, and the body stays', () => {
+    for (const kind of ['reached', 'reset'] as const) {
+      const o = { resetsAt: S, extraUsage: true, now: T };
+      const plain = usageAlertCopy(kind, o);
+      assert.deepStrictEqual(usageAlertCopy(kind, { ...o, account: 'Küche' }), { title: `Küche: ${plain.title}`, body: plain.body });
+    }
+  })) p++; else f++;
+
+  if (shell('shell: with two accounts each push names its own, also one nobody has named', ({ sent, home, file }) => {
+    const [a, b] = logins(home, ['ann@x', 'bob@x']);
+    knownAccounts({ homeDir: home });
+    patchAccount(a.accountUuid, { name: 'Work' }, { homeDir: home });
+    onUsageReading(limits(100), T, a);
+    onUsageReading(limits(100), T + MIN, b);
+    onUsageReading(limits(100), T + 2 * MIN, a);
+    onUsageReading(limits(10, shift(5 * HOUR)), S_MS + MIN, b);
+    assert.deepStrictEqual(sent.map(x => x.title), ['Work: 5-hour limit reached', 'Account 2: 5-hour limit reached', 'Account 2: 5-hour limit reset']);
+    assert.ok(!fs.readFileSync(file, 'utf8').includes('@'), 'the ledger holds ids, not e-mail addresses');
+  })) p++; else f++;
+
+  if (shell('shell: with one account the title stays as it was', ({ sent, home }) => {
+    const [a] = logins(home, ['ann@x']);
+    onUsageReading(limits(100), T, a);
+    assert.deepStrictEqual(sent.map(x => x.title), ['5-hour limit reached']);
+  })) p++; else f++;
+
+  if (shell('shell: a hit recorded before accounts had ids is not pushed again', ({ sent, home }) => {
+    const [a] = logins(home, ['ann@x']);
+    onUsageReading(limits(100), T);
+    onUsageReading(limits(100), T + MIN, a);
+    assert.strictEqual(sent.length, 1);
   })) p++; else f++;
 
   if (shell('shell: unarmed sends nothing', ({ sent }) => {
