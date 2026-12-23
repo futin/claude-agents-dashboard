@@ -12,12 +12,12 @@ import { FIXTURE_SESSION_ID } from './fixtures/index.js';
 import { gitSessions } from './fixtures/git-sessions.js';
 import { pinsWithGone } from './fixtures/pins.js';
 import { expect, test } from './harness.js';
-import { isReady, stage, type StageOpts } from './stage.js';
+import { isReady, openSwitcher, stage, type StageOpts } from './stage.js';
 import { DAYLIGHT_TIERS } from './tiers.js';
-import { twoAccounts } from './fixtures/two-accounts.js';
+import { SECOND_ACCOUNT, twoAccounts } from './fixtures/two-accounts.js';
 
 interface ShotCase extends StageOpts {
-  kind: 'shot' | 'detail' | 'triage' | 'git-matrix' | 'git-inspector' | 'git-branches' | 'projects-tiles' | 'projects-columns' | 'projects-lists' | 'routines-runs' | 'releases' | 'accounts' | 'accounts-list' | 'accounts-spawn';
+  kind: 'shot' | 'detail' | 'triage' | 'git-matrix' | 'git-inspector' | 'git-branches' | 'projects-tiles' | 'projects-columns' | 'projects-lists' | 'routines-runs' | 'releases' | 'accounts' | 'accounts-list' | 'accounts-spawn' | 'accounts-switcher' | 'accounts-picked';
   /** Per-pixel colour tolerance overriding the config's `0`; `maxDiffPixels` stays `0`, so a pixel that really changes colour still fails the shot. */
   threshold?: number;
   /** Selectors painted over before the comparison, for a native control whose glyphs Chromium places a pixel apart at random. */
@@ -106,15 +106,21 @@ const CASES: ShotCase[] = [
   { ...ACCOUNTS, section: 'sessions', width: 1280, kind: 'accounts-spawn', threshold: AA_NOISE_WIDE },
   { ...ACCOUNTS, section: 'settings', width: 375, settingsTab: 'shared', kind: 'accounts' },
   { ...ACCOUNTS, section: 'settings', width: 1024, settingsTab: 'shared', kind: 'accounts' },
-  { ...ACCOUNTS, section: 'settings', width: 1280, settingsTab: 'shared', kind: 'accounts' }
+  { ...ACCOUNTS, section: 'settings', width: 1280, settingsTab: 'shared', kind: 'accounts' },
+  // The header switcher with its list open: all accounts, and one picked, which adds its gauges and leaves only its sessions on the board.
+  { ...ACCOUNTS, section: 'sessions', width: 375, kind: 'accounts-switcher' },
+  { ...ACCOUNTS, section: 'sessions', width: 1280, kind: 'accounts-switcher' },
+  { ...ACCOUNTS, section: 'sessions', width: 1280, storage: { 'dashboard.account': SECOND_ACCOUNT }, kind: 'accounts-picked' }
 ];
+/** Shots of something `position: fixed` or opened over the page: the viewport, as a full-page shot would append the board scrolled out beneath. */
+const VIEWPORT_ONLY: readonly ShotCase['kind'][] = ['releases', 'accounts-spawn', 'accounts-switcher', 'accounts-picked'];
 
 /**
- * 12 per view × 7 views + 2 drawer details + 2 triage + 5 git layouts + 3 projects layouts + 2 routines runs + 2 What's new drawers + 6 with several
+ * 12 per view × 7 views + 2 drawer details + 2 triage + 5 git layouts + 3 projects layouts + 2 routines runs + 2 What's new drawers + 9 with several
  * accounts. A changed `SECTIONS` fails here until the
  * matrix (and its baselines) are reconsidered.
  */
-const EXPECTED_SHOTS = 106;
+const EXPECTED_SHOTS = 109;
 
 /** Click the version chip — through the phone menu below `md`, where the rail is folded away — and wait until the drawer is drawn and settled. */
 async function openReleases(page: Page): Promise<void> {
@@ -140,14 +146,14 @@ for (const c of CASES) {
       await expect(page.locator('.spawn')).toBeVisible();
       await expect.poll(() => isReady(page), { timeout: 5000, message: 'the start panel never settled' }).toBe(true);
     }
+    if (c.kind === 'accounts-switcher' || c.kind === 'accounts-picked') await openSwitcher(page);
     // `isReady` can hold while the board still shows, before the drawer has opened (#695): wait for the thing the shot photographs.
     if (c.kind === 'detail') {
       await expect(page.locator('.chat-body')).toBeVisible();
       await expect.poll(() => isReady(page), { timeout: 5000, message: 'the chat drawer never settled' }).toBe(true);
     }
-    // The drawer and the start panel are `position: fixed`, so their shots are the viewport: a full-page shot would append the board scrolled out beneath.
     await expect(page).toHaveScreenshot(title(c).replaceAll(' · ', '-') + '.png', {
-      fullPage: c.kind !== 'releases' && c.kind !== 'accounts-spawn',
+      fullPage: !VIEWPORT_ONLY.includes(c.kind),
       ...(c.threshold !== undefined && { threshold: c.threshold }),
       ...(c.mask && { mask: c.mask.map((s) => page.locator(s)) })
     });

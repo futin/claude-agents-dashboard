@@ -109,7 +109,7 @@ that area:
 - [git-view](subsystems/git-view.md) — Management › Git, the client: the layouts, the clock chip, Open folder and the Sync menu
 - [analytics](subsystems/analytics.md) — kaizen-fed session post-mortems
 - [accounts](subsystems/accounts.md) — several Claude logins: their folders, the shared setup, starting and continuing on one, and whose a session is
-- [account-header](subsystems/account-header.md) — the shell's account chip: its two homes, the `oauthAccount` profile reader, and `GET /api/account`
+- [account-header](subsystems/account-header.md) — the shell's account chip: its two homes, the switcher that replaces it with several accounts, the `oauthAccount` profile reader, and `GET /api/account`
 - [usage-limits](subsystems/usage-limits.md) — the rate-limit gauges the account chip draws, and the Usage tab behind them: pace, the duty-cycle forecast, and token value per model
 - [usage-forecast](subsystems/usage-forecast.md) — the duty-cycle forecast: interval classification, the provably-idle sub-span, storage and the opt-in
 - [usage-tab](subsystems/usage-tab.md) — the Usage tab's inspector and history view

@@ -102,3 +102,10 @@ export async function stage(page: Page, opts: StageOpts): Promise<void> {
   await page.goto('/' + (opts.query ?? ''));
   await expect.poll(() => isReady(page), { timeout: 5000, message: `page never became ready: ${JSON.stringify(opts)}` }).toBe(true);
 }
+
+/** Opens the header's account list and waits until it has settled. */
+export async function openSwitcher(page: Page): Promise<void> {
+  await page.locator('button.acct').click();
+  await expect(page.locator('.acct-pop .alist')).toBeVisible();
+  await expect.poll(() => isReady(page), { timeout: 5000, message: 'the account list never settled' }).toBe(true);
+}

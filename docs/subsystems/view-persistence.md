@@ -37,6 +37,7 @@ override it (see `dashboard.section` below).
   by the … filters." with a **Clear filters** button (`clearFilters(view)`, which resets the
   three facets and keeps the sort). `SessionsView` computes one `nowMs` for `applyView` and
   `describeEmpty` together, so the window predicate cannot disagree with its own explanation.
+  An account picked in the header is a third cause, outside `View`: an empty payload under one names it and offers **Show all accounts**.
   This is the general case `pruneProjects` deliberately does not cover: a status filter, an
   activity window, or a selected project that still exists but has nothing inside the window
   — none of them stale, all of them able to empty the list.
@@ -56,6 +57,8 @@ override it (see `dashboard.section` below).
   read as `routines` (`startSection` in `lib/deepLink.ts`, which `App.tsx` calls), so that device keeps its place.
   A `?session=` deep link outranks both and forces
   `sessions` (see the URL-param note below);
+  `dashboard.account` (the account picked in the header, an `accountUuid` or null for all — see
+  [account-header](account-header.md#several-accounts-the-switcher); one this machine does not list is ignored, not dropped);
   `dashboard.layout` (which of the five shapes the switcher was left on — the shape note
   below, and [settings](settings.md); guarded by `isLayout` inside `resolveLayout`, so a
   stale or hand-edited value falls back to `board`);
