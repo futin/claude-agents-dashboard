@@ -163,8 +163,8 @@ Both files are per [account](accounts.md#limits-and-recording), in its folder un
   *watched* rather than when work happened. It re-reads the setting on every tick, is
   `unref()`'d, and forces the refresh rather than going through the 60s cache TTL (at the
   same 60s the two alternate, and the recorder measured out at ~120s).
-- Each recorder fetch of the main account, failed ones included, also goes to the 5-hour limit alert detector (`onUsageReading`, `lib/usage-alerts.ts`), whose
-  one-window claim lives in `~/.claude/dashboard/usage-alerts.json` — machine-wide, unlike the two files above. Recording off means no alerts. See
+- Each recorder fetch, of every login and failed ones included, also goes to the 5-hour limit alert detector (`onUsageReading`, `lib/usage-alerts.ts`), whose
+  claims, one window per account, live in `~/.claude/dashboard/usage-alerts-by-account.json` — machine-wide, unlike the two files above. Recording off means no alerts. See
   [push-notify](push-delivery.md#the-usage-events-usage-limit-and-usage-reset).
 
 <!-- docs-sync:

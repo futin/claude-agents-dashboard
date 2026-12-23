@@ -50,9 +50,10 @@ remote-answer switch on, a **gate-only write** needs the gate alone ([who may wr
 | `GET /api/accounts` | read | [accounts](accounts.md) |
 | `POST /api/accounts/:uuid`, `/default`, `/sign-in`, `/sign-in/cancel` | gate-only write | [accounts](accounts.md) |
 | `GET /api/releases` | read | [releases](releases.md) |
-| `GET /api/usage/profile` | read | [usage-tab](usage-tab.md) |
-| `GET /api/usage/rates` | read | [usage-rates-card](usage-rates-card.md) |
-| `GET /api/usage/history?days=N` | read | [usage-tab](usage-tab.md) |
+| `GET /api/usage/accounts` | read | [accounts](accounts.md#the-usage-pages) |
+| `GET /api/usage/profile[?account=…]` | read | [usage-tab](usage-tab.md) |
+| `GET /api/usage/rates[?account=…]` | read | [usage-rates-card](usage-rates-card.md) |
+| `GET /api/usage/history?days=N[&account=…]` | read | [usage-tab](usage-tab.md) |
 | `GET /api/routines`, `/runs`, `/:name` | read | [routines](routines.md) |
 | `POST /api/routines`, `PUT`, `PATCH`, `DELETE /api/routines/:name` | gate-only write | [routines](routines.md) |
 | `POST /api/routines/validate` | read-only, outside the write gate | [routines](routines.md) |

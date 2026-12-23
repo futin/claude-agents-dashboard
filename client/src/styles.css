@@ -2548,7 +2548,8 @@ body.pj-dragging,body.pj-dragging *{cursor:grabbing!important;user-select:none}
 /* the page band: title and one line under it — the sub-view switch is the
    rail/menu tree, at every width (`.rail-sub`) */
 .usg-band{display:flex;align-items:flex-start;gap:16px}
-.usg-title{font-size:19px;font-weight:500;color:var(--ink);letter-spacing:-.01em;line-height:1.3}
+.usg-band>div{min-width:0}
+.usg-title{overflow-wrap:anywhere;font-size:19px;font-weight:500;color:var(--ink);letter-spacing:-.01em;line-height:1.3}
 .usg-sub{font-size:13px;color:var(--ink2);line-height:1.45;margin-top:4px;max-width:92ch}
 .usg-warn{margin:0;font-size:13px;line-height:1.45;color:var(--ink);max-width:92ch}
 .usg-none{padding:34px 0;text-align:center;font-size:13px;line-height:1.45;color:var(--ink2)}
@@ -2576,7 +2577,7 @@ body.pj-dragging,body.pj-dragging *{cursor:grabbing!important;user-select:none}
 .skey{display:flex;flex-wrap:wrap;gap:8px 20px;font-size:12.5px;color:var(--ink2)}
 .skey>span{display:flex;align-items:center;gap:6px;min-width:0;overflow-wrap:anywhere}
 .skey .atag{margin-right:0}
-.skey b{color:var(--ink)}
+.skey b{color:var(--ink);flex:none}
 @media (min-width:640px){
   .urow{grid-template-columns:minmax(0,1.1fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1.1fr);gap:22px}
   .urow .id{grid-column:1}

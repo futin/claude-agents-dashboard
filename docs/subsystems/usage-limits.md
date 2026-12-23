@@ -12,7 +12,7 @@ pace, do I run dry before the window resets?*
 ## Mechanism
 
 One fetch cycle runs per signed-in [account](accounts.md#limits-and-recording), each as described here with its own token, cache and pace samples. The chip and
-the readers that know only one account get the default one's. What follows names the main login's files; another folder has its own Keychain entry and
+the readers that know only one account get the default one's; [the Usage pages](usage-tab.md#several-accounts) can ask for any. What follows names the main login's files; another folder has its own Keychain entry and
 `.credentials.json`.
 
 - **Endpoint:** `GET https://api.anthropic.com/api/oauth/usage`, headers
