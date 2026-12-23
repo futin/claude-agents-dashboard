@@ -66,7 +66,7 @@ import { warmProjectCwds } from './lib/management.js';
 import { warmDefaultSessionTasks } from './lib/scan-snapshot.js';
 import { probeSpawn } from './lib/spawn.js';
 import { probeTranscribe } from './lib/transcribe.js';
-import { crossSiteWrite, hostAllowed } from './lib/request-guard.js';
+import { crossSiteWrite, FRAME_HEADERS, hostAllowed } from './lib/request-guard.js';
 import type { RequestGuardError } from '../shared/types.js';
 import { armUsageAlerts } from './lib/usage-alerts.js';
 import { servedUsageDir, startAccountRecording } from './lib/account-usage.js';
@@ -236,6 +236,8 @@ export function createRequestListener(config: Config): http.RequestListener {
   // A request the hub declined re-enters the listener once, marked, and takes the table below exactly as it would have.
   const declined = new WeakSet<http.IncomingMessage>();
   const listener: http.RequestListener = (req, res) => {
+    // First, so the refusals below carry them too; a handler's own `writeHead` adds to these and never drops them.
+    for (const [name, value] of Object.entries(FRAME_HEADERS)) res.setHeader(name, value);
     // Rebinding and CSRF refusals come before routing, so no handler — hub included — can be reached around them (lib/request-guard.ts).
     if (!hostAllowed(req.headers.host, config.allowedHosts)) {
       return refuse(res, 'host not allowed — add it to ALLOWED_HOSTS (docs/subsystems/remote-access.md)');
