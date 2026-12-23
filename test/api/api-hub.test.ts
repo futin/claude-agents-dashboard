@@ -13,6 +13,7 @@ import type { AddressInfo } from 'node:net';
 import { serveHub } from '../../server/api.js';
 import { loadConfig } from '../../server/lib/config.js';
 import { resetSettings } from '../../server/lib/settings.js';
+import { patchAccount } from '../../server/lib/account-store.js';
 import { refreshAllAccounts } from '../../server/lib/account-usage.js';
 import { A, B, bed, settled } from '../account-bed.js';
 import { request, testAsync, userRecord, withServer } from '../api-harness.js';
@@ -85,6 +86,9 @@ export async function run(): Promise<number> {
     assert.deepStrictEqual(await percents(`?account=${A}`), [10, 42]);
     assert.deepStrictEqual(await percents(`?account=${B}`), [1, 0]);
     assert.deepStrictEqual(await options(), listed);
+    patchAccount(B, { name: 'Work' });
+    listed[1]!.label = 'Work';
+    assert.deepStrictEqual(await options(), listed, 'a rename is offered without a restart');
     b.signOut('.claude-b');
     const gone = await usage(`?account=${B}`);
     assert.deepStrictEqual([gone.status, gone.json], [500, { error: 'usage signed-out' }]);

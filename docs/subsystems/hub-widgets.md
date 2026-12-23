@@ -75,7 +75,7 @@ renamed later is offered without a restart. The choice is therefore declared on 
 
 | `account` | `usage` | `sessions` |
 |---|---|---|
-| absent or empty | the default account's limits | every account's sessions, each row naming its own |
+| absent or empty | the default account's limits | every account's sessions, each row naming its own where the machine knows several |
 | a listed account | that account's limits; without a login here it is 500 `usage signed-out` | that account's sessions, filtered before the row limit |
 | anything else | 500 `{ error: 'unknown account' }` | the same, before any scan |
 

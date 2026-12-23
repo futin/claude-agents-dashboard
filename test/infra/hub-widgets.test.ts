@@ -237,7 +237,7 @@ export async function run(): Promise<number> {
   }));
 
   check(await testAsync('checkWidgets finds nothing wrong with and without an account', async () => {
-    const cases = ['usage', 'sessions'].flatMap(widget => ['', 'u-b'].map(account => ({ widget, params: { account } })));
+    const cases = ['usage', 'sessions'].flatMap((widget): NonNullable<Parameters<typeof checkWidgets>[1]> => [{ widget, params: {} }, { widget, params: { account: 'u-b' } }]);
     assert.deepStrictEqual(await checkWidgets(accountsHub().hub, cases), []);
   }));
 

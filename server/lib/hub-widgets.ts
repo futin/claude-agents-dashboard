@@ -99,7 +99,7 @@ export function createDashboardHub(config: Config, sources: HubSources = {}): Hu
   }];
   /** The account a tile names, checked here because the package lets any value of a loaded choice through and `scanSnapshot` drops one it does not know. */
   const chosen = ({ account }: Record<string, string>): string | null => {
-    if (account === undefined) return null;
+    if (!account) return null;
     if (!accounts().some(a => a.accountUuid === account)) throw new Error('unknown account');
     return account;
   };
