@@ -4,6 +4,7 @@
  */
 
 import fs from 'node:fs';
+import fsp from 'node:fs/promises';
 
 import { findCompactPreTokens, forgetCompactHistory, resolveCompactPreTokens } from './compact-history.js';
 import { forgetCompactWindow, frozenCompactWindow } from './compact-window.js';
@@ -256,6 +257,18 @@ function firstCwd(lines: string[], first: number): string | null {
     let rec: any;
     try { rec = JSON.parse(line); } catch { continue; }
     if (typeof rec.cwd === 'string') return rec.cwd;
+  }
+  return null;
+}
+
+/** Newest record carrying a non-empty string `cwd`, as {@link scanTail} picks it. */
+function newestCwd(lines: string[], first: number): string | null {
+  for (let i = lines.length - 1; i >= first; i--) {
+    if (!lines[i]!.includes('"cwd"')) continue;
+    try {
+      const rec = JSON.parse(lines[i]!);
+      if (typeof rec.cwd === 'string' && rec.cwd) return rec.cwd;
+    } catch { /* a torn line */ }
   }
   return null;
 }
@@ -579,6 +592,38 @@ async function inSlices<T>(items: readonly T[], coldFile: (item: T) => string | 
     if (file !== null) await openAhead(file);
     step(item);
     await tick();
+  }
+}
+
+/** `length` bytes of an open file from `start`, shaped as {@link readTail} and {@link readHead} shape theirs; `size` is the file's. */
+async function readWindow(handle: fsp.FileHandle, start: number, length: number, size: number): Promise<TailResult> {
+  if (length <= 0) return { text: '', truncated: false, start: 0, size };
+  const { bytesRead, buffer } = await handle.read(Buffer.alloc(length), 0, length, start);
+  return { text: buffer.toString('utf8', 0, bytesRead), truncated: length < size, start, size: bytesRead < length ? start + bytesRead : size };
+}
+
+/**
+ * {@link readTranscript}'s `originCwd` and `cwd` alone, from one asynchronous open. The full parse opens a long transcript up to five times on the event loop,
+ * and where opens are slow (an on-access scanner: ~10 ms each on 2026-12-23) the startup pass over every project dir held the server for 15 s in all.
+ */
+export async function readCwds(filePath: string): Promise<Pick<ParsedTranscript, 'originCwd' | 'cwd'> | null> {
+  let handle: fsp.FileHandle | undefined;
+  try {
+    handle = await fsp.open(filePath, 'r');
+    const st = await handle.stat();
+    if (!st.isFile()) return null;
+    const length = Math.min(st.size, DEFAULT_TAIL_BYTES);
+    const tail = await readWindow(handle, st.size - length, length, st.size);
+    const lines = tail.text.split('\n');
+    const cwd = newestCwd(lines, tail.truncated ? 1 : 0);
+    if (!tail.truncated) return { originCwd: firstCwd(lines, 0), cwd };
+    const origin = originOf(await readWindow(handle, 0, HEAD_BYTES, st.size));
+    putOrigin(filePath, { cwd: origin.cwd, owner: origin.owner ?? null, size: tail.size });
+    return { originCwd: origin.cwd, cwd };
+  } catch {
+    return null;
+  } finally {
+    await handle?.close().catch(() => {});
   }
 }
 

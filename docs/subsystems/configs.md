@@ -74,7 +74,8 @@ control (the type is a column now, not a collapsible header) and the
   come from transcript cwds (same lookback as sessions, except pinned ones — below), deduped by cwd, newest-first.
   The two cwds are read once per transcript and kept in memory against its mtime and size (`transcriptCwds` in `management.ts`), so a list rebuild parses
   only the transcripts written since the last one; parsing all ~300 newest transcripts (2026-11-10) took 1.5–2.4s and stalled the server for every request.
-  The server fills that cache at startup (`warmProjectCwds`, yielding between dirs, every dir's newest transcript at any age), and starts it, with the
+  The server fills that cache at startup (`warmProjectCwds`: every dir's newest transcript at any age, its two cwds alone, one asynchronous open each), and
+  starts it, with the
   desktop-store warm (`warmDesktopStore`), before the routines boot. **Every** pin-row and desktop-store reader awaits both warms while either is in
   flight (`pinWarmsReady`, #662) instead of doing their pass inline on the event loop: the pin-row readers through `server/lib/pin-rows.ts` (over
   `readyPinListOptions`) — `GET /api/pins`, the pin writes and their `pins.json` snapshot, `GET /api/configs`, `GET /api/git-stats`, the git-fetch timer, the

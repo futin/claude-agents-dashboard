@@ -1,17 +1,18 @@
 /**
- * `openAhead` (#721): each async warm opens a cold file asynchronously before its synchronous read, so an open that is slow on this machine — an
- * on-access scanner held single opens 45–102 ms (2026-12-03) — waits on the threadpool, and the read's own `openSync` then finds the verdict cached.
- * A file the warm's cache already holds is not opened ahead, so a warm poll opens nothing extra.
+ * Slow opens stay off the event loop. An on-access scanner on this machine held single opens 45–102 ms (2026-12-03). The poll's warms open a cold file
+ * asynchronously before their synchronous read (`openAhead`, #721). The two startup passes, which cover every project dir and every desktop record, open
+ * each file once and read all of it through that handle. A file a warm's cache already holds is not opened, so a warm poll opens nothing extra.
  */
 
 import assert from 'node:assert';
 import fs from 'node:fs';
+import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
 import { openAhead, openAheadCount, resetOpenAheadCount } from '../../server/lib/open-ahead.js';
-import { resetOriginCache, resetTranscriptMemo, warmLaunchCwds, warmTranscripts } from '../../server/lib/transcript.js';
-import { resetArchivedCache, warmDesktopStore } from '../../server/lib/archived.js';
+import { readCwds, readTranscript, resetOriginCache, resetTranscriptMemo, warmLaunchCwds, warmTranscripts } from '../../server/lib/transcript.js';
+import { desktopClassifications, desktopStoreIds, resetArchivedCache, warmDesktopStore } from '../../server/lib/archived.js';
 import { resetProjectCwdsCache, warmProjectCwds } from '../../server/lib/management.js';
 import { resetTaskCache, warmSessionTasks } from '../../server/lib/tasks.js';
 import { resetListingCache } from '../../server/lib/transcript-listing.js';
@@ -77,29 +78,78 @@ export async function run(): Promise<number> {
     resetTaskCache();
   }));
 
-  check(await testAsync('warmDesktopStore opens each unclassified record ahead, and nothing on a pass that finds them classified', async () => {
+  /* ------------------------------------------------ the two startup passes: one asynchronous open per file, none on the event loop */
+
+  /** Run `fn` and list what it opened under `root`, synchronously (on the event loop) and asynchronously. */
+  const opensUnder = async (root: string, fn: () => Promise<void>): Promise<{ sync: string[]; async: string[] }> => {
+    const seen = { sync: [] as string[], async: [] as string[] };
+    const real = { openSync: fs.openSync, readFileSync: fs.readFileSync, open: fsp.open };
+    const note = (list: string[], file: unknown): void => { if (String(file).startsWith(root)) list.push(path.basename(String(file))); };
+    fs.openSync = ((...a: Parameters<typeof fs.openSync>) => { note(seen.sync, a[0]); return real.openSync(...a); }) as typeof fs.openSync;
+    fs.readFileSync = ((...a: Parameters<typeof fs.readFileSync>) => { note(seen.sync, a[0]); return real.readFileSync(...a); }) as typeof fs.readFileSync;
+    fsp.open = ((...a: Parameters<typeof fsp.open>) => { note(seen.async, a[0]); return real.open(...a); }) as typeof fsp.open;
+    try { await fn(); } finally { fs.openSync = real.openSync; fs.readFileSync = real.readFileSync; fsp.open = real.open; }
+    seen.sync.sort(); seen.async.sort();
+    return seen;
+  };
+
+  check(await testAsync('warmDesktopStore opens each unclassified record once, off the event loop, and nothing on a pass that finds them classified', async () => {
     const root = tmp();
     const dir = path.join(root, 'install-1', 'account-1');
     fs.mkdirSync(dir, { recursive: true });
-    for (let i = 0; i < 3; i++) fs.writeFileSync(path.join(dir, `local_o${i}.json`), JSON.stringify({ sessionId: `local_o${i}`, cliSessionId: `o${i}`, isArchived: false }));
-    resetArchivedCache(); resetOpenAheadCount();
-    await warmDesktopStore({ root });
-    assert.strictEqual(openAheadCount(), 3);
-    await warmDesktopStore({ root });
-    assert.strictEqual(openAheadCount(), 3, 'a classified record was opened ahead');
+    const record = (name: string, body: unknown): void => fs.writeFileSync(path.join(dir, `local_${name}.json`), typeof body === 'string' ? body : JSON.stringify(body));
+    record('live', { cliSessionId: 'live', isArchived: false });
+    record('archived', { cliSessionId: 'archived', isArchived: true });
+    // The flag and the id lie past the 8 KB prefix, so only a full parse settles it.
+    record('deep', { pad: 'x'.repeat(20_000), cliSessionId: 'deep', isArchived: true });
+    record('torn', '{"cliSessionId":"torn","isArchi');
+    resetArchivedCache();
+    const names = ['local_archived.json', 'local_deep.json', 'local_live.json', 'local_torn.json'];
+    assert.deepStrictEqual(await opensUnder(root, () => warmDesktopStore({ root })), { sync: [], async: names });
+    assert.deepStrictEqual(await opensUnder(root, () => warmDesktopStore({ root })), { sync: [], async: [] }, 'a classified record was opened again');
+    const warm = desktopStoreIds({ root });
+    assert.strictEqual(desktopClassifications(), names.length, 'the sweep classified nothing itself');
+    assert.deepStrictEqual([[...warm.archived].sort(), [...warm.live]], [['archived', 'deep'], ['live']]);
+    resetArchivedCache();
+    assert.deepStrictEqual(desktopStoreIds({ root }), warm, 'a cold sweep reaches the same verdicts');
     resetArchivedCache();
   }));
 
-  check(await testAsync('warmProjectCwds opens each dir\'s newest transcript ahead, and nothing on a pass that finds them cached', async () => {
+  check(await testAsync('warmProjectCwds opens each dir\'s newest transcript once, off the event loop, and nothing on a pass that finds them cached', async () => {
     const root = tmp();
     transcript(path.join(root, '-p-a'), 's1.jsonl', '/p/a');
-    transcript(path.join(root, '-p-b'), 's2.jsonl', '/p/b');
-    resetProjectCwdsCache(); resetListingCache(); resetOpenAheadCount();
-    await warmProjectCwds({ root });
-    assert.strictEqual(openAheadCount(), 2);
-    await warmProjectCwds({ root });
-    assert.strictEqual(openAheadCount(), 2, 'a cached transcript was opened ahead');
+    // Past the 256 KB tail, so the launch cwd needs the head as well: still one open.
+    const big = transcript(path.join(root, '-p-b'), 's2.jsonl', '/p/b');
+    fs.appendFileSync(big, line({ type: 'user', cwd: '/p/b/sub', message: { role: 'user', content: 'x'.repeat(400_000) } }) + line({ type: 'system', cwd: '/p/b/sub' }));
     resetProjectCwdsCache(); resetListingCache();
+    assert.deepStrictEqual(await opensUnder(root, () => warmProjectCwds({ root })), { sync: [], async: ['s1.jsonl', 's2.jsonl'] });
+    assert.deepStrictEqual(await opensUnder(root, () => warmProjectCwds({ root })), { sync: [], async: [] }, 'a cached transcript was opened again');
+    resetProjectCwdsCache(); resetListingCache();
+  }));
+
+  check(await testAsync('readCwds answers the two cwds readTranscript does', async () => {
+    const d = tmp();
+    const write = (name: string, text: string): string => { const f = path.join(d, name); fs.writeFileSync(f, text); return f; };
+    const pad = line({ type: 'user', message: { role: 'user', content: 'é'.repeat(200_000) } });
+    const cases: [string, string, unknown][] = [
+      ['one cwd', transcript(d, 'one.jsonl', '/c/one'), { originCwd: '/c/one', cwd: '/c/one' }],
+      ['moved', write('moved.jsonl', line({ cwd: '/c/a' }) + line({ cwd: '/c/b' }) + line({ type: 'mode' })), { originCwd: '/c/a', cwd: '/c/b' }],
+      ['past the tail', write('big.jsonl', line({ cwd: '/c/a' }) + line({ cwd: '/c/mid' }) + pad + line({ cwd: '/c/z' })), { originCwd: '/c/a', cwd: '/c/z' }],
+      ['only in the head', write('head.jsonl', line({ cwd: '/c/a' }) + pad + line({ type: 'mode' })), { originCwd: '/c/a', cwd: null }],
+      ['torn lines and an empty cwd', write('torn.jsonl', '{"cwd":"/no\n' + line({ cwd: '/c/a' }) + line({ cwd: '' }) + '{"cwd":"/half'), { originCwd: '/c/a', cwd: '/c/a' }],
+      ['none', write('none.jsonl', line({ type: 'mode' })), { originCwd: null, cwd: null }],
+      ['empty', write('empty.jsonl', ''), { originCwd: null, cwd: null }],
+      ['missing', path.join(d, 'absent.jsonl'), null],
+      ['a directory', d, null]
+    ];
+    for (const [name, file, expected] of cases) {
+      resetTranscriptMemo(); resetOriginCache();
+      const full = readTranscript(file);
+      assert.deepStrictEqual(full && { originCwd: full.originCwd, cwd: full.cwd }, expected, `${name}: readTranscript`);
+      resetTranscriptMemo(); resetOriginCache();
+      assert.deepStrictEqual(await readCwds(file), expected, `${name}: readCwds`);
+    }
+    resetTranscriptMemo(); resetOriginCache();
   }));
 
   console.log(`\nopenAhead: ${ok}/${total} passed`);
