@@ -75,8 +75,8 @@ An account that cannot be used is a 409 with its reason: `unknown account`, `acc
 
 **Claude itself refuses to resume a session on another login than the one it began on**, because the history would go through an account whose organisation's
 admins may be able to read it (2.1.354, exit 1 before anything is written). `--allow-account-switch` answers that refusal, and the dashboard passes it only on
-the user's say-so: when the request names the account, and on later replies to a session the launch log shows was moved that way, since the transcript goes on
-naming its first owner. Every other resume goes without it and is refused by the CLI as before. The control says under the button that the account gets the whole
+the user's say-so: when the request names the account, and on later replies to a session moved that way. The launch they moved it with says so in the log
+(`switched`); merely being in the log is no consent, as every launch is. With one account it is never passed. Every other resume goes without it and is refused by the CLI as before. The control says under the button that the account gets the whole
 conversation. A copy needs no flag.
 
 **Continue on …** (`client/src/lib/continueOn.ts`) shows on a session that stopped at a usage limit, and on one whose own account is unknown or signed out, where
@@ -93,9 +93,10 @@ choose.
 
 ## The launch log
 
-`~/.claude/dashboard/account-launches.jsonl`, written by `server/lib/account-launches.ts`: one line `{ sessionId, accountUuid, atMs, copyOf? }` per session
+`~/.claude/dashboard/account-launches.jsonl`, written by `server/lib/account-launches.ts`: one line `{ sessionId, accountUuid, atMs, copyOf?, switched? }` per session
 started, continued or copied. A continued session's transcript keeps naming its first account, so this log is the only thing on disk that knows the session
-moved. It is append-only and never trimmed; a line is about 150 bytes.
+moved. It is append-only and never trimmed; a line is about 150 bytes. `switched` marks a move the user asked
+for and the replies after it ([Starting and continuing](#starting-and-continuing)).
 
 The line is written once the process has started, with the time just before the start. A child that exits with an error *before it wrote anything* takes its line
 back, so the session stays on its old account. The exit code alone does not decide that: `claude -p` also exits nonzero at a usage limit, after a turn that did
@@ -119,6 +120,10 @@ A session's badge is the account of its latest record, or of a launch newer than
 **Known exception:** a session continued by hand in a terminal on another account stays with its first one. Nothing on disk shows such a move.
 
 ## Limits and recording
+
+A machine that lists accounts but has never had a login folder signed in, such as a container over the host's `~/.claude`, reads and records usage as one without
+accounts does, and the start panel and rows offer no account there (`usageAccounts` in `server/lib/account-usage.ts`, `anySignedIn` in the client). One that is
+only signed out for now keeps its per-account files.
 
 `server/lib/account-usage.ts` runs one fetch cycle (`usage.ts`) per login folder, each with its own cache, pace samples and recorder, so a login that is expired,
 signed out or slow never hides or delays another's numbers. `CLAUDE_CREDENTIALS_JSON` belongs to the main account only. The default account's limits are never

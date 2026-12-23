@@ -32,6 +32,11 @@ function readMarker(file: string): TakeOver | null {
   }
 }
 
+/** Whether this state folder records per account, or has begun to. */
+export function recordsPerAccount(): boolean {
+  return readMarker(path.join(accountsDir(), 'taken-over.json')) !== null;
+}
+
 /**
  * Move the files recorded before there were accounts to the main account, once: they are its past. The marker goes first, so a start cut short is finished by
  * the next one for the same account, and files an older server writes again later are nobody's.

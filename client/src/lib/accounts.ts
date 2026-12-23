@@ -24,6 +24,11 @@ export function hasLogin(a: AccountInfo): boolean {
   return a.signedIn && a.usageStatus !== 'signed-out';
 }
 
+/** Whether any account has a login on this machine. In a container over the host's `~/.claude` the list is there and none has: sessions start as without one. */
+export function anySignedIn(data: AccountsResponse): boolean {
+  return data.accounts.some(a => a.signedIn);
+}
+
 /** How full a window is now, null when it was never read. A reading can outlive its window, which then stands at 0%. */
 function windowPct(rl: RateLimit, nowMs: number): number | null {
   if (rl.utilization === null) return null;
@@ -50,9 +55,9 @@ export function limitsText(a: AccountInfo, nowMs: number): string {
 /** The start panel's account field. `selected` is null when the account meant has no login: `missing` then names it, and nothing else is chosen instead. */
 export interface AccountChoice { options: AccountInfo[]; selected: string | null; missing: string }
 
-/** null hides the field: with one account there is nothing to pick. `picked` is what the user chose, null while they have not. */
+/** null hides the field: with one account, or none signed in here, there is nothing to pick. `picked` is what the user chose, null while they have not. */
 export function accountChoice(data: AccountsResponse | null, picked: string | null): AccountChoice | null {
-  if (!data || data.accounts.length < 2) return null;
+  if (!data || data.accounts.length < 2 || !anySignedIn(data)) return null;
   const options = data.accounts.filter(hasLogin);
   const meant = data.accounts.find(a => a.accountUuid === (picked ?? data.defaultAccountUuid));
   return {

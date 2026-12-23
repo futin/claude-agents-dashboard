@@ -384,6 +384,16 @@ export async function run(): Promise<number> {
       await m.unmount();
     }));
 
+    tally(await test('accounts listed but none signed in on this machine: no field, and Launch names no account', async () => {
+      serve({ accounts: () => accountsOf([account(1, { signedIn: false, usage: null }), account(2, { signedIn: false, usage: null })]) });
+      const { m } = await mount();
+      assert.ok(!m.container.textContent!.includes('is not signed in'));
+      await typeInto(prompt(m), 'go');
+      await click(send(m));
+      assert.deepStrictEqual(spawnBodies().map(b => 'account' in b), [false]);
+      await m.unmount();
+    }));
+
     tally(await test('accounts without a login are not listed: only the default signed in leaves one option', async () => {
       for (const gone of [account(2, { signedIn: false, usage: null }), account(2, { usageStatus: 'signed-out', usage: null })]) {
         serve({ accounts: () => accountsOf([A, gone]) });

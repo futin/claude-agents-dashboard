@@ -252,6 +252,34 @@ export async function run(): Promise<number> {
     assert.ok(!b.calls[0]!.args.includes('--allow-account-switch'));
   }, { accounts: 1 })));
 
+  // Every launch is in the log, so being there says nothing about consent: only a move the user asked for does.
+  for (const accounts of [1, 2] as const) {
+    check(await testAsync(`the CLI's account switch: never for a session the dashboard started and nobody moved (${accounts} known)`, () => bed(async b => {
+      const reply = async (id: string): Promise<boolean> => {
+        resetLaunches();
+        assert.equal((await b.spawn({ resume: id })).status, 200);
+        return b.calls.at(-1)!.args.includes('--allow-account-switch');
+      };
+      const log = path.join(b.h.home, '.claude', 'dashboard', 'account-launches.jsonl');
+      fs.mkdirSync(path.dirname(log), { recursive: true });
+      // UNKNOWN names no owner; ON_B, started here on A, was taken up on B somewhere else since.
+      fs.writeFileSync(log, [UNKNOWN, ON_B].map(id => `${JSON.stringify({ sessionId: id, accountUuid: A, atMs: Date.parse('2026-06-30T00:00:00Z') })}\n`).join(''));
+      for (const id of [UNKNOWN, UNKNOWN, ON_B, ON_B]) assert.equal(await reply(id), false, id);
+    }, { accounts })));
+  }
+
+  check(await testAsync('the log says which launches the user moved, and a failed move leaves no leave behind', () => bed(async b => {
+    assert.equal((await b.spawn({ resume: ON_A, account: B })).status, 200);
+    assert.deepEqual(launchesOf(ON_A).map(l => l.switched), [true]);
+    const { child } = b.calls.at(-1)!;
+    child.exitCode = 1;
+    child.emit('exit', 1, null);
+    resetLaunches();
+    assert.equal((await b.spawn({ resume: ON_A })).status, 200);
+    assert.ok(!b.calls.at(-1)!.args.includes('--allow-account-switch'));
+    assert.deepEqual(launchesOf(ON_A).map(l => l.switched), [undefined]);
+  })));
+
   check(await testAsync('refused: any account but the main one while the launch log cannot be written', () => bed(async b => {
     fs.mkdirSync(path.join(b.h.home, '.claude', 'dashboard', 'account-launches.jsonl'), { recursive: true });
     fs.chmodSync(path.join(b.h.home, '.claude', 'dashboard', 'account-launches.jsonl'), 0o555);
@@ -311,7 +339,7 @@ export async function run(): Promise<number> {
       const startedAt = new Map(listLaunching().map(l => [l.sessionId, l.startedAtMs]));
       const want = [[fresh, B], [desk, A], [cont, B]].map(([r, accountUuid]) => {
         const sessionId = (r as Reply).json?.sessionId as string;
-        return { sessionId, accountUuid, atMs: startedAt.get(sessionId) };
+        return { sessionId, accountUuid, atMs: startedAt.get(sessionId), ...(r === cont ? { switched: true } : {}) };
       });
       assert.deepEqual(logLines(b.h).map(l => JSON.parse(l)), want);
     } finally {

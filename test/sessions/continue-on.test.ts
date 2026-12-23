@@ -82,6 +82,11 @@ export async function run(): Promise<number> {
     assert.strictEqual(offer(limited({ processLive: true })), null);
     assert.strictEqual(offer(limited({ processLive: true, desktopOwned: true }))?.copy, true);
   }));
+  tally(await test('nothing where no account is signed in on this machine: the accounts are listed, but nothing here runs on one', () => {
+    const none = accountsOf([account(1, { signedIn: false, usage: null }), account(2, { signedIn: false, usage: null })]);
+    assert.strictEqual(offer(limited(), none), null);
+  }));
+
   tally(await test('nothing with one account, before the list is read, on a row that names no account, or where nothing can be started', () => {
     assert.strictEqual(offer(limited(), accountsOf([A])), null);
     assert.strictEqual(offer(limited(), null), null);

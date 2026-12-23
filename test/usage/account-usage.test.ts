@@ -5,8 +5,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { keychainService, listLoginFolders, plainFolder } from '../../server/lib/account-folders.js';
+import { machineAccounts } from '../../server/lib/account-of.js';
+import { accountStateDir, takeOverUsageFiles } from '../../server/lib/account-state.js';
 import { knownAccounts, setDefaultAccount } from '../../server/lib/account-store.js';
-import { accountUsage, defaultUsage, refreshAllAccounts } from '../../server/lib/account-usage.js';
+import { accountUsage, defaultAccount, defaultUsage, defaultUsageDir, refreshAllAccounts } from '../../server/lib/account-usage.js';
+import { setSettings } from '../../server/lib/settings.js';
 import { readToken } from '../../server/lib/usage.js';
 import { A, B, bed, read, settled, until, type Bed } from '../account-bed.js';
 import { testAsync } from '../api-harness.js';
@@ -183,6 +186,31 @@ export async function run(): Promise<number> {
     assert.equal(account.usage.fiveHour.utilization, 7);
     assert.ok(!('readAtMs' in account));
   }, { accounts: 0 })));
+
+  check(await testAsync('accounts listed but nobody signed in here, as in a container over the host\'s folder: as with no account known', () => bed(async b => {
+    const dir = path.join(b.h.home, '.claude', 'dashboard');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'accounts.json'), JSON.stringify({
+      version: 1, defaultAccountUuid: A, accounts: [A, B].map((accountUuid, i) => ({ accountUuid, number: i + 1, addedAtMs: 1 }))
+    }));
+    assert.equal(machineAccounts().defaultUuid, A, 'the file is read');
+    setSettings({ recordUsageHistory: true });
+    await refreshAllAccounts(true);
+    assert.deepEqual([defaultUsage().status, defaultUsage().usage?.fiveHour.utilization], ['ok', 7]);
+    assert.equal(defaultUsageDir(), undefined);
+    assert.equal(defaultAccount(), null);
+    assert.ok(!fs.existsSync(accountStateDir(A)), 'the ledger stays the one-account file');
+  }, { accounts: 0 })));
+
+  check(await testAsync('every login gone from a machine that had some: the default account keeps its place', () => bed(async b => {
+    knownAccounts();
+    assert.deepEqual(setDefaultAccount(A), { ok: true });
+    takeOverUsageFiles(A);
+    b.signOut('.claude');
+    b.signOut('.claude-b');
+    assert.equal(defaultAccount()?.accountUuid, A);
+    assert.equal(defaultUsageDir(), accountStateDir(A));
+  })));
 
   console.log(`\n${p} passed, ${f} failed`);
   return f;

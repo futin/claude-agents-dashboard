@@ -911,7 +911,8 @@ export function launch(
   entry.child = child;
   if (input.folder) {
     recordWhenStarted(child, {
-      sessionId, accountUuid: input.folder.accountUuid, atMs: entry.startedAtMs, ...(input.copyFrom ? { copyOf: input.copyFrom } : {})
+      sessionId, accountUuid: input.folder.accountUuid, atMs: entry.startedAtMs, ...(input.copyFrom ? { copyOf: input.copyFrom } : {}),
+      ...(resumeId !== undefined && input.allowAccountSwitch ? { switched: true as const } : {})
     });
   }
 

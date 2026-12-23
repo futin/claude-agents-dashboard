@@ -5,8 +5,8 @@
 
 import { accountAt, accountContext, machineAccounts } from './account-of.js';
 import type { LoginFolder } from './account-folders.js';
-import { accountStateDir, takeOverUsageFiles } from './account-state.js';
-import type { KnownAccount } from './account-store.js';
+import { accountStateDir, recordsPerAccount, takeOverUsageFiles } from './account-state.js';
+import type { KnownAccount, KnownAccounts } from './account-store.js';
 import { getSettings } from './settings.js';
 import { createUsageCycle, plainCycle, type UsageCycle, type UsageReading, type UsageState } from './usage.js';
 import { loadProfileState, startUsageRecording, type ProfileState } from './usage-history.js';
@@ -38,9 +38,18 @@ export function refreshAccount(uuid: string): void {
   if (folder) void cycleOf(folder).refreshNow(true);
 }
 
+/**
+ * The accounts usage is read and recorded for. None where the list came along without a login ever having been used here, as in a container over the host's
+ * `~/.claude`: `claude` runs there on whatever it finds, and its numbers are the plain login's. A machine that is only signed out for now keeps its accounts.
+ */
+function usageAccounts(): KnownAccounts {
+  const known = machineAccounts();
+  return known.accounts.some(a => a.folder) || recordsPerAccount() ? known : { ...known, accounts: [], mainUuid: null, defaultUuid: null };
+}
+
 /** The account new sessions run on; null when none can be named, and every reader then sees what it saw before there were accounts. */
 export function defaultAccount(): KnownAccount | null {
-  const known = machineAccounts();
+  const known = usageAccounts();
   return known.accounts.find(a => a.accountUuid === known.defaultUuid) ?? null;
 }
 
@@ -70,7 +79,7 @@ export function defaultProfile(): ProfileState {
 
 /** Who the tokens of a tick belong to; undefined with no known account, where the ledger is the one-account file. */
 function ledgerOwners(): LedgerOwners | undefined {
-  const known = machineAccounts();
+  const known = usageAccounts();
   const ctx = accountContext({ known });
   if (!ctx) return undefined;
   return {

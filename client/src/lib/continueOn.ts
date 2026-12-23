@@ -1,5 +1,5 @@
 import type { AccountInfo, AccountsResponse, Session } from '../../../shared/types';
-import { hasLogin, limitsOf } from './accounts';
+import { anySignedIn, hasLogin, limitsOf } from './accounts';
 import { resumeEligible } from './resume';
 
 /** What the session is told when it moves: it has the conversation, so it needs no more than a nudge. */
@@ -31,6 +31,7 @@ export function continueOffer(
   s: Row, accounts: AccountsResponse | null, holds: Holds, spawnAvailable: boolean | undefined, nowMs: number
 ): ContinueOffer | null {
   if (!accounts || accounts.accounts.length < 2 || spawnAvailable !== true || s.accountUuid === undefined) return null;
+  if (!anySignedIn(accounts)) return null;
   const own = accounts.accounts.find(a => a.accountUuid === s.accountUuid);
   if (s.apiError?.kind !== 'rate_limit' && own && hasLogin(own)) return null;
   if (s.permissionWait || holds.question || holds.plan || holds.message) return null;

@@ -25,6 +25,7 @@ function stripComments(text: string): string {
 const ROUTES: [method: string, pathname: string][] = [
   ['POST', '/api/routines/%ZZ/run'],
   ['GET', '/api/routines/%ZZ'],
+  ['POST', '/api/accounts/%ZZ'],
   ['POST', '/api/spawn/%ZZ/stop'],
   ['GET', '/api/sessions/%ZZ/row'],
   ['GET', '/api/sessions/%ZZ/question'],

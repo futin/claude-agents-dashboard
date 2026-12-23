@@ -34,13 +34,14 @@ function sessionAccount(sessionId: string, known: KnownAccounts): string | null 
 }
 
 /**
- * Whether resuming on `uuid` sends the session's history through another login than it ran on, with the user's say-so. That is a request naming the account, or
- * an earlier one in the launch log: a move leaves the transcript's owner as it was, so every later reply meets the same refusal of the CLI.
+ * Whether the user has agreed that the session's history goes through the login of `uuid`: by naming that account now, or before, which the launch they did it
+ * with keeps in the log. The log alone is no consent, since every launch is in it, and the transcript cannot tell, since it goes on naming its first owner.
  */
 function userSwitched(sessionId: string, uuid: string, named: boolean): boolean {
-  const launched = launchesOf(sessionId).map(l => l.accountUuid);
-  if (!named && !launched.includes(uuid)) return false;
-  return [parsedTranscript(sessionId)?.parsed.owner ?? null, ...launched].some(a => a !== uuid);
+  const launches = launchesOf(sessionId);
+  const newest = launches.at(-1);
+  if (newest?.switched && newest.accountUuid === uuid) return true;
+  return named && [parsedTranscript(sessionId)?.parsed.owner ?? null, ...launches.map(l => l.accountUuid)].some(a => a !== uuid);
 }
 
 /** The account a request runs on, checked against the disk as it is now. Synchronous, so the answer still holds when the caller launches in the same step. */
@@ -58,7 +59,7 @@ export function launchAccount(req: { account?: string; resumeId?: string }): Lau
   if (!folder) return refuse('account is not signed in');
   // The listing remembers identities by file stat; whose limit gets spent is worth reading the file.
   if (folderAccountUuid(folder.dir) !== account.accountUuid) return refuse('account folder holds another account');
-  const switched = req.resumeId !== undefined && userSwitched(req.resumeId, account.accountUuid, req.account !== undefined);
+  const switched = req.resumeId !== undefined && known.accounts.length > 1 && userSwitched(req.resumeId, account.accountUuid, req.account !== undefined);
   if (folder.main) return { folder, switched };
   if (!ensureLinks(folder.dir).sharesProjects) return refuse('account does not share its sessions');
   // Unrecorded, the session would read as the main account's from here on. The main account needs no record to be read right.

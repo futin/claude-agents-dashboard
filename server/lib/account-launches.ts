@@ -17,6 +17,8 @@ export interface LaunchRecord {
   atMs: number;
   /** The session this one was copied from. */
   copyOf?: string;
+  /** The user moved the session here from another account, or this is a reply to one they moved: Claude may be told to accept the switch. */
+  switched?: true;
 }
 
 const NONE: readonly LaunchRecord[] = [];
@@ -40,12 +42,12 @@ function parseLog(text: string): Map<string, LaunchRecord[]> {
     let rec: Partial<LaunchRecord> & { failed?: unknown } | null;
     try { rec = JSON.parse(line); } catch { continue; }
     if (!rec || typeof rec.sessionId !== 'string' || typeof rec.atMs !== 'number') continue;
-    const { sessionId, atMs, accountUuid, copyOf } = rec;
+    const { sessionId, atMs, accountUuid, copyOf, switched } = rec;
     const list = out.get(sessionId) ?? [];
     if (rec.failed === true) {
       out.set(sessionId, list.filter(r => r.atMs !== atMs));
     } else if (typeof accountUuid === 'string') {
-      list.push({ sessionId, accountUuid, atMs, ...(typeof copyOf === 'string' ? { copyOf } : {}) });
+      list.push({ sessionId, accountUuid, atMs, ...(typeof copyOf === 'string' ? { copyOf } : {}), ...(switched === true ? { switched } : {}) });
       out.set(sessionId, list);
     }
   }
