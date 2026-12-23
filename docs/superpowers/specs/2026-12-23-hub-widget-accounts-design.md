@@ -1,6 +1,6 @@
 # Accounts in the Lookout tiles — design
 
-Status: approach picked by the user on 2026-12-23; this document awaits approval. Size: a small change, one PR in this repo. Builds on
+Status: approach picked by the user on 2026-12-23, reviewed once. Size: a small change, one PR in this repo. Builds on
 [several Claude accounts](2026-12-22-accounts-design.md) and [the hub widgets](2026-10-08-lookout-widgets-producer-design.md).
 
 ## Why
@@ -38,7 +38,10 @@ does not say which is which.
 - The value is the uuid, not the name, so renaming an account does not break a tile.
 - The options are loaded, not static, because the catalog is built once when the server starts. An account added or renamed later is offered without a restart.
 - For the same reason the choice is always declared. On a machine with one account Tile settings offers that one account, and leaving it empty is right.
-- The package does not check a value against loaded options, so each widget checks it itself (below).
+  With no known account it offers nothing.
+- An account with no login on this machine is offered too: its sessions can be listed, and a usage tile for it answers `usage signed-out`.
+- The package does not check a value against loaded options, so each widget checks it itself (below). The reason is for whoever reads the route: a
+  tile that never had data says "Claude Agents Dashboard answered 500".
 
 ### `usage`
 
@@ -59,10 +62,13 @@ Bar labels stay "5-hour" and "Weekly" for every account, so thresholds set on a 
 | anything else | 500 `unknown account` |
 
 **The check has to come before the scan.** `scanSnapshot` ignores an account this machine does not list and returns every session. That suits the board, whose
-pick may come from another machine, but here it would show other accounts' sessions under one account's title.
+pick may come from another machine, but here it would show other accounts' sessions under one account's title. The scan reads the account list again, so an
+account that leaves the list between the two still slips through; that takes an accounts file breaking within the same request, and is accepted.
+
+The scan's filter is the only one. On a machine with one account its rows carry no `accountUuid`, so filtering them a second time here would empty the tile.
 
 With no account chosen, a row that carries `accountUuid` starts its subtitle with the account's name: `Timify Main · main · opus · ctx 42%`. It comes first
-because Lookout cuts a long subtitle at its end. A null or unlisted `accountUuid` reads "Unknown account", as on the board. A row without the field, which is
+because Lookout cuts a long subtitle at its end. A null or unlisted `accountUuid` reads "Unknown account", the board's words for it. A row without the field, which is
 every row on a machine that knows one account, stays as it is today. With an account chosen the name is left out, since the whole tile is that account.
 
 ### What the user does afterwards
@@ -85,7 +91,8 @@ once it runs this version.
 ## Left to the builder
 
 How the getters in `HubSources` take the account, as long as tests can still inject every source. Docs to bring up to date in the same PR:
-`docs/subsystems/hub-widgets.md`, and the sentence in `docs/subsystems/accounts.md` that says the hub reports the default account.
+`docs/subsystems/hub-widgets.md`, and the sentence in `docs/subsystems/accounts.md` that says the hub reports the default account. The
+comment on `defaultUsage` in `server/lib/account-usage.ts` says it too.
 
 The usage pages per account (branch `claude/accounts-usage-5c6d55`) are open at the same time and touch `server/lib/account-usage.ts` and `accounts.md`, not
 `hub-widgets.ts`. Whichever merges second takes in the other.
