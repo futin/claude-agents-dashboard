@@ -57,7 +57,7 @@ If an approach does not fit the code you find, choose better and say so in the c
   - `checkWidgets(hub, [{ widget: 'usage', params: {} }, { widget: 'usage', params: { account: 'u-b' } }])` is `[]`
 
   In `api-hub.test.ts`, over `bed()` (`test/account-bed.ts`: A 10/42 is the default, B 1/0) after `refreshAllAccounts()` and `settled(A, B)`, through `h.req`:
-  no account gives 10/42, `?account=<B>` gives 1/0, the options route lists A then B; with B's folder signed out, `?account=<B>` is 500 `usage signed-out`.
+  no account gives 10/42, `?account=<B>` gives 1/0, the options route answers `[{ value: A, label: 'Account 1' }, { value: B, label: 'Account 2' }]`; with B's folder signed out, `?account=<B>` is 500 `usage signed-out`.
 - [ ] **Step 2: Run both suites.** Expected: the new cases fail (no `params`, B answers the default's numbers), the old ones pass.
 - [ ] **Step 3: Implement** in `hub-widgets.ts`.
 - [ ] **Step 4: Run both suites and `pnpm typecheck`.** Expected: `ALL PASS`, no type error.
@@ -74,16 +74,16 @@ If an approach does not fit the code you find, choose better and say so in the c
 - Produces: `HubSources.sessions?: (account: string | null) => Session[] | Promise<Session[]>`.
 
 - [ ] **Step 1: Write the failing tests.** In `hub-widgets.test.ts`, accounts as in Task 1:
-  - `sessions` declares the same param with its own options path, also with `showUsage` false, where `usage` stays absent
+  - `sessions` declares the same param with its own options path, which answers the same two options as Task 1's, also with `showUsage` false, where `usage` stays absent
   - unfiltered subtitles: `u-a` on branch `main` → `Main · main · opus · ctx 42%`; `u-b` without a branch → `Spare · opus · ctx 42%`; `accountUuid: null` and
     `accountUuid: 'u-x'` → `Unknown account · opus · ctx 42%`; a session without the field → `opus · ctx 42%`
   - renaming `u-a` between two reads changes the row's first part
-  - `account=u-b` calls the getter with `'u-b'`, and its rows read `opus · ctx 42%`; `account=''` and no account call it with null
+  - `account=u-b` calls the getter with `'u-b'`, and its rows, which carry `accountUuid: 'u-b'`, read `opus · ctx 42%`; `account=''` and no account call it with null
   - `account=u-x` is 500 `unknown account` and the getter was not called
   - rows none of which carry the field do not read the account list
 
   In `api-hub.test.ts`, over `withServer` with two logins and planted `session-owner` transcripts, the way `test/sessions/scan-snapshot.test.ts` does it:
-  `?account=<B>` serves B's row only; an unlisted uuid is 500 and no rows; no account serves both, each subtitle starting with its account's name; after B's
+  `?account=<B>` serves B's row only; an unlisted uuid is 500 and no rows; no account serves both, A's subtitle starting `Account 1 · ` and B's `Account 2 · `; after B's
   login folder loses its identity file, `?account=<B>` still serves B's row; on a machine with one login, `?account=<A>` serves its row.
 - [ ] **Step 2: Run both suites.** Expected: the new cases fail, the old ones pass.
 - [ ] **Step 3: Implement** in `hub-widgets.ts`.
@@ -101,6 +101,6 @@ If an approach does not fit the code you find, choose better and say so in the c
 - [ ] **Step 2: Run the suites that read docs**: `test/guards/docs-links.test.ts` and any other `scripts/ci-scope.ts` names for these files. Expected: `ALL PASS`.
 - [ ] **Step 3: Check against the real accounts, read-only.** Start this checkout's server on a free port, kept by pid. For each account compare
   `/api/hub/widgets/usage?account=` with `/api/accounts`, and the ids of `/api/hub/widgets/sessions?account=` with `/api/sessions?account=`.
-- [ ] **Step 4: Check in Lookout.** Start `../lookout` with a temp `LOOKOUT_HOME` on free ports, register this server, and in the browser place two usage tiles,
+- [ ] **Step 4: Check in Lookout.** Start the Lookout checkout beside the main checkout (`../../../lookout` from this worktree) with a temp `LOOKOUT_HOME` on free ports, register this server, and in the browser place two usage tiles,
   one per account, and one sessions tile. Expected: Tile settings offers both names, the tiles show each account's numbers, rows start with the account name.
 - [ ] **Step 5: Stop both servers by pid. Commit** `docs(hub): describe the account choice on the Lookout tiles`.
