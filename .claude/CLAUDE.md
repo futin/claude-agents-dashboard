@@ -130,6 +130,18 @@ config; a public tunnel's hostname needs `ALLOWED_HOSTS` (the DNS-rebinding guar
   security surfaces, real design judgement. Pure transcription of a fully-specified brief gets
   self-review plus the final whole-branch review instead.
 
+## Fixing a defect
+
+A fix that lands only on the site its issue names leaves the siblings for the next audit. On 2026-12-23 `/recurring` found 14 causes that had come back after a
+fix and were still in the code. For a bug with a backlog item, the search for siblings belongs to the `backlog-groom` skill (futin/backlog-manager#909) and is
+not restated here. What this repo adds:
+
+- **A defect fixed without an item gets the same search, before the first edit.** Search the repo for the call or pattern behind the cause, and the closed issues
+  and merged PRs for an earlier fix. The PR body says what was searched, and which sites were fixed or filed.
+- **A guard for a returning cause goes in `test/guards/`** and reads the source, so that it finds a new copy by itself.
+- **A guard's exception list is for code that is right as it is.** An entry says why. A known defect gets an entry only with the number of the open issue that
+  will remove it.
+
 ## PR rules
 
 Bodies follow `.github/pull_request_template.md`: Conventional Commits title
