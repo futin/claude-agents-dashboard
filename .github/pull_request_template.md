@@ -34,14 +34,6 @@ Spec: `docs/superpowers/specs/YYYY-MM-DD-<name>-design.md` · Plan: `docs/superp
      For a fix, retitle this "## The bug" and give the symptom, the mechanism,
      and how it was found. -->
 
-## Same defect elsewhere
-
-<!-- Required on `fix`; other types delete this section. The search happens before the fix is built, while the item is groomed (`.claude/CLAUDE.md`
-     §Fixing a defect); this section only reports it.
-     Searched: the call or pattern behind the cause, over the whole repo.
-     Found: each other site as file:line, fixed here or held by #N. `None` is a fine answer once you have searched.
-     Fixed before? Name the earlier issues, the guard test this PR adds, and that it failed with the old code put back. -->
-
 ## What changed
 
 <!-- Group by boundary — the reader navigates by domain, not by diff order.
