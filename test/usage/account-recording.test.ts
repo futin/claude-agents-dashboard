@@ -272,6 +272,77 @@ export async function run(): Promise<number> {
     assert.deepEqual(await served(), [900, 22]);
   })));
 
+  /** A week cell and a sample of its own for each account, and the three usage pages as served for `account` (the whole query, so '' asks for none). */
+  const plantPast = (): void => {
+    setSettings({ recordUsageHistory: true });
+    knownAccounts();
+    for (const [uuid, minutes, utilization] of [[A, 600, 11], [B, 900, 22]] as const) {
+      const state = emptyState();
+      state.buckets[33]!.lifetimeObservedMin = minutes;
+      fs.mkdirSync(accountStateDir(uuid), { recursive: true });
+      fs.writeFileSync(path.join(accountStateDir(uuid), PROFILE_FILE), JSON.stringify(state));
+      fs.writeFileSync(path.join(accountStateDir(uuid), HISTORY_FILE), JSON.stringify({ t: Date.now() - 60_000, utilization, resetsAt: null }) + '\n');
+    }
+  };
+  const pages = async (b: Bed, query: string): Promise<{ minutes: unknown; week: unknown; peak: unknown }> => {
+    const [profile, history] = (await Promise.all(['profile', 'history'].map(u => b.h.req(`/api/usage/${u}${query}`)))).map(r => r.json as any);
+    return { minutes: profile.cells[33].observedMin, week: profile.utilizationPct, peak: history.fiveHour[0]?.peakPct };
+  };
+
+  check(await testAsync('the usage pages of one account: its week, its limit and its history, whichever account is the default', () => bed(async b => {
+    plantPast();
+    b.answers['tok-b'] = { fiveHour: 1, sevenDay: 77 };
+    void refreshAllAccounts();
+    await settled(A, B);
+    const a = { minutes: 600, week: 42, peak: 11 };
+    const other = { minutes: 900, week: 77, peak: 22 };
+    assert.deepEqual([await pages(b, `?account=${B}`), await pages(b, `?account=${A}`), await pages(b, ''), await pages(b, '?account=')], [other, a, a, a]);
+    setDefaultAccount(B);
+    assert.deepEqual([await pages(b, `?account=${A}`), await pages(b, '')], [a, other]);
+  })));
+
+  check(await testAsync('the token rates of one account come from its own ledger', () => bed(async b => {
+    setSettings({ recordUsageHistory: true });
+    knownAccounts();
+    const now = Date.now();
+    for (const [uuid, model] of [[A, 'claude-opus-5'], [B, 'claude-haiku-5']] as const) {
+      fs.mkdirSync(accountStateDir(uuid), { recursive: true });
+      const lines = [3, 2, 1].map(h => ({ v: 1, t: now - h * 3_600_000, prevT: now - (h + 1) * 3_600_000, tok: { [model]: { in: 5_000_000, out: 9, cc: 0, cr: 0 } } }));
+      fs.writeFileSync(path.join(accountStateDir(uuid), LEDGER_FILE), lines.map(l => JSON.stringify(l) + '\n').join(''));
+      fs.writeFileSync(path.join(accountStateDir(uuid), HISTORY_FILE), [4, 3, 2, 1].map(h =>
+        JSON.stringify({ t: now - h * 3_600_000, utilization: 50 - h * 10, resetsAt: new Date(now + 3_600_000).toISOString() }) + '\n').join(''));
+    }
+    const models = async (query: string): Promise<string[]> => ((await b.h.req(`/api/usage/rates${query}`)).json as any).models.map((m: { model: string }) => m.model);
+    assert.deepEqual([await models(`?account=${B}`), await models('')], [['claude-haiku-5'], ['claude-opus-5']]);
+  })));
+
+  check(await testAsync('an account this machine does not list has no usage pages, rather than the default account\'s', () => bed(async b => {
+    plantPast();
+    for (const page of ['profile', 'rates', 'history']) {
+      for (const id of [C, '..%2F..%2Fetc']) {
+        const r = await b.h.req(`/api/usage/${page}?account=${id}`);
+        assert.deepEqual([r.status, r.json], [404, { error: 'unknown account' }], `${page} ${id}`);
+      }
+    }
+  })));
+
+  check(await testAsync('an account whose login is gone still shows what was recorded for it, without a limit', () => bed(async b => {
+    plantPast();
+    b.signOut('.claude-b');
+    assert.deepEqual(await pages(b, `?account=${B}`), { minutes: 900, week: null, peak: 22 });
+  })));
+
+  const asked: string[] = [];
+  check(await testAsync('with usage reading off, one account\'s pages read no login', () => bed(async b => {
+    plantPast();
+    assert.deepEqual(await pages(b, `?account=${B}`), { minutes: 900, week: null, peak: 22 });
+    await pause(30);
+    assert.deepEqual(asked, []);
+  }, {
+    env: 'SHOW_USAGE=false\nSKIP_PROC_SCAN=true\n',
+    deps: { readToken: async folder => { asked.push(folder?.accountUuid ?? 'plain'); return { state: 'ok', token: 'tok-b' }; } }
+  })));
+
   check(await testAsync('with usage reading off, the first request for the past finds the files of a one-account past', () => bed(async b => {
     setSettings({ recordUsageHistory: true });
     fs.writeFileSync(path.join(b.h.home, HISTORY_FILE), JSON.stringify({ t: Date.now() - 60_000, utilization: 33, resetsAt: null }) + '\n');

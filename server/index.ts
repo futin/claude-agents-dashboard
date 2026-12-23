@@ -20,6 +20,7 @@
  *   POST /api/git-quick         → fast-forward pull or push of one pinned repo, no session (see lib/git-quick.ts)
  *   GET  /api/accounts          → every account with its limits (see lib/account-*.ts)
  *   POST /api/accounts/:uuid    → name, badge, colour; also …/default, …/sign-in and …/sign-in/cancel
+ *   GET  /api/usage/{profile,rates,history} → the Usage pages, of ?account=<uuid> or the default account
  *   GET  /api/releases          → the dashboard's own releases from its local tags (see lib/releases.ts)
  *   GET  /api/dismiss           → a tapped desk push lands here; the page closes itself
  *   GET  /api/hub/widgets       → Lookout hub catalog (see lib/hub-widgets.ts)
@@ -50,7 +51,7 @@ import {
   serveAccounts, serveAccountPatch, serveAccountDefault, serveAccountSignIn, serveAccountSignInCancel,
   serveSettingsRead, serveSettingsWrite, servePinsRead, servePinsWrite, servePinsOrder, serveGitStats, serveGitFetch, serveGitQuick,
   serveNotifyEvent, serveNotifyTest,
-  serveTranscribe, serveSpawn, serveSpawnStop, serveSessionStop, serveUsageProfile, serveUsageRates, serveUsageHistory,
+  serveTranscribe, serveSpawn, serveSpawnStop, serveSessionStop, serveUsageProfile, serveUsageRates, serveUsageHistory, usageAccountParam,
   serveAccount, serveReleases, serveHub, serveOpenFolder,
   serveRoutines, serveRoutineRuns, serveRoutineRead, serveRoutineWrite, serveRoutineCreate, serveRoutineDelete,
   serveRoutinePatch,
@@ -67,7 +68,7 @@ import { probeTranscribe } from './lib/transcribe.js';
 import { crossSiteWrite, hostAllowed } from './lib/request-guard.js';
 import type { RequestGuardError } from '../shared/types.js';
 import { armUsageAlerts } from './lib/usage-alerts.js';
-import { startAccountRecording } from './lib/account-usage.js';
+import { servedUsageDir, startAccountRecording } from './lib/account-usage.js';
 import { setUsageAutoRefresh } from './lib/usage.js';
 
 const config = loadConfig();
@@ -202,10 +203,10 @@ export function parseRequestUrl(raw: string | undefined): URL | null {
   }
 }
 
-/** An /api path no route claims. */
-function notFound(res: http.ServerResponse): void {
+/** An /api path no route claims, or one asked for something that is not there. */
+function notFound(res: http.ServerResponse, error = 'not found'): void {
   res.writeHead(404, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-  res.end(JSON.stringify({ error: 'not found' }));
+  res.end(JSON.stringify({ error }));
 }
 
 /** A URL segment that failed to decode (see `decodePath`). */
@@ -386,19 +387,16 @@ export function createRequestListener(config: Config): http.RequestListener {
     if (u.pathname === '/api/releases') {
       return void serveReleases(res);
     }
-    // The duty-cycle profile behind the weekly forecast — read-only, and never
-    // carrying raw samples (see docs/subsystems/usage-limits.md).
-    if (u.pathname === '/api/usage/profile') {
-      return void serveUsageProfile(config, res);
-    }
-    // What a percent of the 5h window costs in tokens, per model, and whether
-    // that rate has drifted. Read-only, unpolled, empty-honest.
-    if (u.pathname === '/api/usage/rates') {
-      return void serveUsageRates(res);
-    }
-    // Recorded 5h and weekly utilization over the last N days, with recording gaps. Read-only, unpolled, served with recording off too.
-    if (u.pathname === '/api/usage/history') {
-      return void serveUsageHistory(res, u.searchParams);
+    // The Usage pages, all read-only and unpolled: of the account in `?account=`, or of the default one.
+    if (u.pathname === '/api/usage/profile' || u.pathname === '/api/usage/rates' || u.pathname === '/api/usage/history') {
+      const asked = usageAccountParam(u.searchParams);
+      if (!asked.ok) return notFound(res, 'unknown account');
+      // The duty-cycle profile behind the weekly forecast, never carrying raw samples (see docs/subsystems/usage-limits.md).
+      if (u.pathname === '/api/usage/profile') return void serveUsageProfile(config, res, asked.account);
+      // What a percent of the 5h window costs in tokens, per model, and whether that rate has drifted. Empty-honest.
+      if (u.pathname === '/api/usage/rates') return void serveUsageRates(res, servedUsageDir(asked.account));
+      // Recorded 5h and weekly utilization over the last N days, with recording gaps. Served with recording off too.
+      return void serveUsageHistory(res, u.searchParams, servedUsageDir(asked.account));
     }
     // The other write endpoints in the app, beside `/api/git-fetch` above (see docs/subsystems/remote-answer.md).
     // `wait` holds its response open for minutes — that is by design.

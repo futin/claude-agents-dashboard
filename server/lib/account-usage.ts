@@ -81,16 +81,25 @@ export function defaultUsageDir(): string | undefined {
   return uuid ? accountStateDir(uuid) : undefined;
 }
 
-/** {@link defaultUsageDir} for a route: with usage reading off nothing hands the one-account files over at start, and the first to look would find none. */
-export function servedUsageDir(): string | undefined {
+/**
+ * The folder a route reads `uuid`'s past from, {@link defaultUsageDir} for null. With usage reading off nothing hands the one-account files over at start, and
+ * the first to look would find none.
+ */
+export function servedUsageDir(uuid: string | null = null): string | undefined {
   handOverPast();
-  return defaultUsageDir();
+  return uuid ? accountStateDir(uuid) : defaultUsageDir();
+}
+
+/** The week one account's recorder has learned; without a login here, the one it saved last. */
+export function accountProfile(uuid: string): ProfileState {
+  const folder = machineAccounts().accounts.find(a => a.accountUuid === uuid)?.folder;
+  return folder ? cycleOf(folder).profile() : loadProfileState(accountStateDir(uuid));
 }
 
 /** The week the default account's recorder has learned. */
 export function defaultProfile(): ProfileState {
   const account = defaultAccount();
-  if (account?.folder) return cycleOf(account.folder).profile();
+  if (account) return accountProfile(account.accountUuid);
   const dir = defaultUsageDir();
   return dir ? loadProfileState(dir) : plainCycle.profile();
 }
