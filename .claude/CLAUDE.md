@@ -130,6 +130,19 @@ config; a public tunnel's hostname needs `ALLOWED_HOSTS` (the DNS-rebinding guar
   security surfaces, real design judgement. Pure transcription of a fully-specified brief gets
   self-review plus the final whole-branch review instead.
 
+## Fixing a defect
+
+A fix that lands only on the site its issue names leaves the siblings for the next audit. On 2026-12-23 `/recurring` found 14 causes that had come back after a
+fix and were still in the code.
+
+- **Search the repo for the same defect before writing the fix.** Search for the call or pattern behind the cause, not the issue's wording. Every site found is
+  fixed in the same PR or filed with `/backlog-capture`, and the PR's `## Same defect elsewhere` section says what was searched and where each site went.
+- **The second time a cause shows up, the fix is a shared helper plus a guard test**, not another local patch. The guard goes in `test/guards/`, reads the
+  source so that it finds a new copy by itself, and counts only once it has failed with the old code put back. Where source text cannot show the defect, say so
+  in the PR and test the behaviour at every known site instead.
+- **A guard's exception list is for code that is right as it is.** An entry says why. A known defect gets an entry only with the number of the open issue that
+  will remove it.
+
 ## PR rules
 
 Bodies follow `.github/pull_request_template.md`: Conventional Commits title

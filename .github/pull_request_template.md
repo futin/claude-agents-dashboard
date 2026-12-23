@@ -34,6 +34,14 @@ Spec: `docs/superpowers/specs/YYYY-MM-DD-<name>-design.md` · Plan: `docs/superp
      For a fix, retitle this "## The bug" and give the symptom, the mechanism,
      and how it was found. -->
 
+## Same defect elsewhere
+
+<!-- Required on `fix`; other types delete this section. A defect usually has siblings, and the ones left behind come back as new issues.
+     Searched: the call or pattern behind the cause, over the whole repo (the command, or what you looked for).
+     Found: each other site as file:line, fixed here or filed as #N. `None` is a fine answer once you have searched.
+     Seen before? Then this PR adds the shared helper and the guard test (`.claude/CLAUDE.md` §Fixing a defect). Name the guard, and say that it failed
+     with the old code put back. -->
+
 ## What changed
 
 <!-- Group by boundary — the reader navigates by domain, not by diff order.
