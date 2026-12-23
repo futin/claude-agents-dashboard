@@ -9,15 +9,15 @@ import { $, click, installDom, render, settle, test, type Dom, type Mounted } fr
 import type { Section } from '../../client/src/lib/sections.js';
 import type { AccountsResponse } from '../../shared/types.js';
 
-// The fullest 5-hour window and the fullest week are on different accounts, so a chip that shows one account's own pair is caught.
-const ONE = account(1, { usage: limits(42, 3) });
-const TWO = account(2, { name: 'Personal', badge: 'P', color: 'a3', plan: 'Max 5×', usage: limits(1, 95) });
-
 export async function run(): Promise<number> {
   console.log('\n=== header account switcher ===\n');
   const dom: Dom = installDom();
   const { AccountsProvider, useAccounts } = await import('../../client/src/hooks/useAccounts.js');
   const { AccountSwitcher } = await import('../../client/src/components/AccountSwitcher.js');
+  // Built here, not at import: `run-all.ts` imports every suite minutes before this one runs, and the readings are dated from now.
+  // The fullest 5-hour window and the fullest week are on different accounts, so a chip that shows one account's own pair is caught.
+  const ONE = account(1, { usage: limits(42, 3) });
+  const TWO = account(2, { name: 'Personal', badge: 'P', color: 'a3', plan: 'Max 5×', usage: limits(1, 95) });
   let p = 0, f = 0;
   const tally = (ok: boolean) => { if (ok) p++; else f++; };
   const texts = (root: ParentNode, sel: string) => [...root.querySelectorAll(sel)].map(e => e.textContent);
