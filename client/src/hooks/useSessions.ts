@@ -25,16 +25,16 @@ export interface SessionsState {
  * Ticks stop while the tab is hidden and one runs at once on return (`lib/visiblePoll.ts`), unless `whileHidden` keeps the plain interval — SessionsView
  * sets it while browser notifications are on, since they ride this poll (`docs/subsystems/push-notify.md`).
  *
- * The row count, time windows and project filter ride along as query params rather than server
+ * The row count, time windows, project filter and picked account ride along as query params rather than server
  * config, so they're per-device and take effect on the very next tick — see
  * `server/api.ts` `scanOverrides`.
  */
 export function useSessions(
-  opts: { enabled?: boolean; limit?: number; projects?: readonly string[]; whileHidden?: boolean } = {}
+  opts: { enabled?: boolean; limit?: number; projects?: readonly string[]; account?: string | null; whileHidden?: boolean } = {}
 ): SessionsState {
   const [state, setState] = useState<SessionsState>({ data: null, connected: true, scanFailed: false });
   const { settings } = useSettings();
-  const query = scanQuery(settings, opts.limit, opts.projects);
+  const query = scanQuery(settings, opts.limit, opts.projects, opts.account);
   const { refreshMs } = settings;
   // Off = no fetch and no timer, and the last payload is dropped so a later start cannot show a stale one. SessionsView never passes it.
   const enabled = opts.enabled ?? true;

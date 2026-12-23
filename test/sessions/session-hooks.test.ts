@@ -42,6 +42,17 @@ export async function run(): Promise<number> {
     assert.strictEqual(dom.intervals(), 0);
   }));
 
+  tally(await test('useSessions: a changed account polls again at once with the new one', async () => {
+    dom.onFetch(() => ({ sessions: [] }));
+    const r = await renderHook((o: { account?: string | null }) => useSessions(o), { account: null } as { account?: string | null });
+    assert.strictEqual(dom.calls.at(-1)?.url, `/api/sessions${scanQuery(DEFAULT_SETTINGS)}`);
+    const before = dom.calls.length;
+    await r.rerender({ account: 'acct-2' });
+    assert.strictEqual(dom.calls.length, before + 1);
+    assert.strictEqual(dom.calls.at(-1)?.url, `/api/sessions${scanQuery(DEFAULT_SETTINGS)}&account=acct-2`);
+    await r.unmount();
+  }));
+
   tally(await test('useSessions: disabled fetches nothing and reads as an empty, connected state', async () => {
     const before = dom.calls.length;
     const r = await renderHook(() => useSessions({ enabled: false }), undefined);

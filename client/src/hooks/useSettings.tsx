@@ -23,6 +23,8 @@ const SettingsContext = createContext<SettingsControl | null>(null);
  * silently disarm every route behind the write gate for a browser that needs the token (see remote-access.md).
  */
 export const OWNED_KEYS = [
+  // The account picked in the header.
+  'dashboard.account',
   'dashboard.view', 'dashboard.layout', 'dashboard.section', 'dashboard.chatFilter',
   'dashboard.analyticsView', 'dashboard.analyticsLayout',
   'configs.scope', 'configs.type', 'configs.item', 'configs.collapsed',

@@ -1,5 +1,6 @@
 import { createContext, createElement, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
+import { usePersistedState } from './usePersistedState';
 import { createPollSeq, pollFetch } from '../lib/pollSeq';
 import { documentVisibility, startVisiblePoll } from '../lib/visiblePoll';
 import type { AccountsResponse } from '../../../shared/types';
@@ -15,13 +16,17 @@ export interface AccountsState {
   reload(): void;
   /** Take the list a `POST /api/accounts/…` answered with, over any poll already out. */
   apply(next: AccountsResponse): void;
+  /** The account picked in the header, null for all of them. As stored in this browser: read it through `pickedAccount`, which knows whether it is listed. */
+  picked: string | null;
+  pick(accountUuid: string | null): void;
 }
 
-const Ctx = createContext<AccountsState>({ data: null, reload: () => {}, apply: () => {} });
+const Ctx = createContext<AccountsState>({ data: null, reload: () => {}, apply: () => {}, picked: null, pick: () => {} });
 
 /** The one poll of `/api/accounts`, held by `App`: the badges, the start panel, *Continue* and the Settings card all read the same answer. */
 export function AccountsProvider({ children }: { children?: ReactNode }) {
   const [data, setData] = useState<AccountsResponse | null>(null);
+  const [picked, pick] = usePersistedState<string | null>('dashboard.account', null);
   const [seq] = useState(createPollSeq);
   const alive = useRef(true);
 
@@ -51,7 +56,7 @@ export function AccountsProvider({ children }: { children?: ReactNode }) {
     return () => { alive.current = false; stop(); };
   }, [poll]);
 
-  const value = useMemo<AccountsState>(() => ({ data, ...state }), [data, state]);
+  const value = useMemo<AccountsState>(() => ({ data, ...state, picked, pick }), [data, state, picked, pick]);
   return createElement(Ctx.Provider, { value }, children);
 }
 

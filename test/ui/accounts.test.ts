@@ -2,9 +2,11 @@
 import assert from 'node:assert';
 import type { ReactNode } from 'react';
 
-import { account, accountsOf } from '../accounts-fixture.js';
+import { account, accountsOf, limits } from '../accounts-fixture.js';
 import { installDom, renderHook, settle, test, type Dom } from '../client-dom.js';
-import { accountTagOf } from '../../client/src/lib/accounts.js';
+import {
+  accountLine, accountTagOf, currentUsage, filterAccount, fullestLimits, limitsOf, pickedAccount, severalAccounts
+} from '../../client/src/lib/accounts.js';
 
 export async function run(): Promise<number> {
   console.log('\n=== accounts on the client ===\n');
@@ -27,9 +29,63 @@ export async function run(): Promise<number> {
     assert.deepStrictEqual(accountTagOf(two, 'acct-9'), unknown);
   }));
 
+  tally(await test('a pick counts only while two or more accounts are listed and it is one of them', () => {
+    const one = accountsOf([account(1)]);
+    assert.deepStrictEqual([null, accountsOf([]), one, two].map(severalAccounts), [false, false, false, true]);
+    assert.strictEqual(pickedAccount(two, 'acct-2'), two.accounts[1]);
+    assert.strictEqual(pickedAccount(two, null), null);
+    assert.strictEqual(pickedAccount(two, 'acct-9'), null);
+    assert.strictEqual(pickedAccount(one, 'acct-1'), null);
+    assert.strictEqual(pickedAccount(null, 'acct-1'), null);
+  }));
+  tally(await test('what the poll asks for: the stored pick until the list is known, then only a pick the list holds', () => {
+    assert.strictEqual(filterAccount(null, 'acct-9'), 'acct-9');
+    assert.strictEqual(filterAccount(null, null), null);
+    assert.strictEqual(filterAccount(null, 7 as unknown as string), null);
+    assert.strictEqual(filterAccount(two, 'acct-2'), 'acct-2');
+    assert.strictEqual(filterAccount(two, 'acct-9'), null);
+    assert.strictEqual(filterAccount(accountsOf([account(1)]), 'acct-1'), null);
+  }));
+
+  const now = Date.parse('2026-12-23T12:00:00Z');
+  const HOUR = 3_600_000;
+  const reading = (five: number, week: number, fiveIn = HOUR, weekIn = 24 * HOUR) =>
+    limits(five, week, { fiveHourResetMs: now + fiveIn, weekResetMs: now + weekIn });
+  tally(await test('a window past its reset stands at 0% with no reset and no pace; the other window is untouched', () => {
+    const usage = reading(100, 41, -HOUR);
+    Object.assign(usage.fiveHour, { ratePerHour: 12, projectedExhaustAt: usage.fiveHour.resetsAt });
+    const a = account(1, { usage });
+    assert.deepStrictEqual(currentUsage(a, now), { fiveHour: { utilization: 0, resetsAt: null }, sevenDay: usage.sevenDay });
+    assert.deepStrictEqual(limitsOf(a, now), { fiveHour: 0, week: 41 });
+    const live = account(1, { usage: reading(42, 41) });
+    assert.deepStrictEqual(currentUsage(live, now), live.usage);
+    assert.strictEqual(currentUsage(account(1, { usage: null }), now), null);
+  }));
+  tally(await test('the fullest limits take each window from whichever account has most of it used', () => {
+    const of = (...usages: (ReturnType<typeof reading> | null)[]) => fullestLimits(usages.map((usage, i) => account(i + 1, { usage })), now);
+    assert.deepStrictEqual(of(reading(42, 3), reading(1, 41)), { fiveHour: 42, week: 41 });
+    assert.deepStrictEqual(of(reading(100, 3, -HOUR), reading(12, 2)), { fiveHour: 12, week: 3 });
+    assert.deepStrictEqual(of(null, reading(1, 2)), { fiveHour: 1, week: 2 });
+    assert.strictEqual(of(null, null), null);
+    assert.strictEqual(of(), null);
+  }));
+  tally(await test('the line under an account\'s name: its sign-in when that is the news, else plan and reading', () => {
+    const readAtMs = now - 240_000;
+    const line = (over: Parameters<typeof account>[1], shown = true) => accountLine(account(1, { readAtMs, ...over }), shown, now);
+    assert.strictEqual(line({}), 'Team · read 4m ago');
+    assert.strictEqual(line({ readAtMs: null }), 'Team · limits not read yet');
+    assert.strictEqual(line({ plan: null }), 'read 4m ago');
+    assert.strictEqual(line({}, false), 'Team');
+    assert.strictEqual(line({ signedIn: false }), 'Not signed in here');
+    assert.strictEqual(line({ usageStatus: 'signed-out' }), 'Signed out');
+    assert.strictEqual(line({ usageStatus: 'token-expired' }), 'Token expired');
+  }));
+
   const dom: Dom = installDom();
   const { act, createElement: h } = await import('react');
   const { AccountsProvider, useAccounts } = await import('../../client/src/hooks/useAccounts.js');
+  const { OWNED_KEYS } = await import('../../client/src/hooks/useSettings.js');
+  const { resetPersisted } = await import('../../client/src/lib/persistedReset.js');
   const wrap = (children: ReactNode) => h(AccountsProvider, null, children);
   const setVisible = async (state: 'visible' | 'hidden') => {
     Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
@@ -91,10 +147,26 @@ export async function run(): Promise<number> {
       assert.strictEqual(r.result.current.data?.accounts[0].name, 'Timify 1', 'the next poll counts again');
       await r.unmount();
     }));
+    tally(await test('a pick is stored in this browser, read back on the next load, and cleared by Settings › Reset', async () => {
+      dom.onFetch(() => two);
+      const r = await renderHook(() => useAccounts(), undefined, wrap);
+      assert.strictEqual(r.result.current.picked, null);
+      await act(async () => { r.result.current.pick('acct-2'); });
+      assert.strictEqual(r.result.current.picked, 'acct-2');
+      assert.strictEqual(localStorage.getItem('dashboard.account'), '"acct-2"');
+      await r.unmount();
+      const again = await renderHook(() => useAccounts(), undefined, wrap);
+      assert.strictEqual(again.result.current.picked, 'acct-2');
+      await act(async () => { resetPersisted(OWNED_KEYS); });
+      assert.strictEqual(again.result.current.picked, null);
+      await again.unmount();
+    }));
     tally(await test('without the provider there is no data and nothing is fetched', async () => {
       dom.calls.length = 0;
       const r = await renderHook(() => useAccounts(), undefined);
       assert.strictEqual(r.result.current.data, null);
+      r.result.current.pick('acct-1');
+      assert.strictEqual(r.result.current.picked, null);
       assert.strictEqual(dom.calls.length, 0);
       await r.unmount();
     }));
