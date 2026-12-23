@@ -192,6 +192,50 @@ export async function run(): Promise<number> {
     assert.deepStrictEqual(await ask('/usage', 'account=u-b'), { status: 500, json: { error: 'usage signed-out' } });
   }));
 
+  /** The sessions getter of a two-account machine: notes who was asked for and hands back `rows` whatever the answer, as the scan is what filters. */
+  const sessionsHub = (rows: Session[], over: Parameters<typeof createDashboardHub>[1] = {}) => {
+    const wanted: (string | null)[] = [];
+    const { ask } = accountsHub({ sessions: a => { wanted.push(a); return rows; }, ...over });
+    return { wanted, ask, subtitles: async (query = '') => ((await ask('/sessions', query))?.json as { rows: { subtitle: string }[] }).rows.map(x => x.subtitle) };
+  };
+
+  check(await testAsync('sessions offers the same choice, also with usage switched off', async () => {
+    const { ask } = accountsHub({}, false);
+    assert.equal(await paramsOf(ask, 'usage'), undefined);
+    assert.deepStrictEqual(await paramsOf(ask, 'sessions'), accountParam('sessions'));
+    assert.deepStrictEqual((await ask('/sessions/params/account/options'))?.json, TWO_OPTIONS);
+  }));
+
+  check(await testAsync("an unfiltered row starts with its account's name as it is now; a row that names none stays as it was", async () => {
+    let list = two();
+    const { subtitles } = sessionsHub([
+      session({ accountUuid: 'u-a', gitBranch: 'main' }), session({ accountUuid: 'u-b' }), session({ accountUuid: null }), session({ accountUuid: 'u-x' }), session({})
+    ], { accounts: () => list });
+    const rest = ['Spare · opus · ctx 42%', 'Unknown account · opus · ctx 42%', 'Unknown account · opus · ctx 42%', 'opus · ctx 42%'];
+    assert.deepStrictEqual(await subtitles(), ['Main · main · opus · ctx 42%', ...rest]);
+    list = [{ accountUuid: 'u-a', name: 'Work' }, list[1]!];
+    assert.deepStrictEqual(await subtitles(), ['Work · main · opus · ctx 42%', ...rest]);
+  }));
+
+  check(await testAsync('rows that carry no account, as on a machine that knows one, are served without asking for the list', async () => {
+    const { subtitles } = sessionsHub([session({})], { accounts: () => { throw new Error('asked'); } });
+    assert.deepStrictEqual(await subtitles(), ['opus · ctx 42%']);
+  }));
+
+  check(await testAsync('sessions asks for the chosen account and then leaves its name out of the rows', async () => {
+    const { subtitles, wanted } = sessionsHub([session({ accountUuid: 'u-b' })]);
+    assert.deepStrictEqual(await subtitles('account=u-b'), ['opus · ctx 42%']);
+    assert.deepStrictEqual(await subtitles('account='), ['Spare · opus · ctx 42%']);
+    assert.deepStrictEqual(await subtitles(), ['Spare · opus · ctx 42%']);
+    assert.deepStrictEqual(wanted, ['u-b', null, null]);
+  }));
+
+  check(await testAsync('sessions for an account the machine does not list is 500 unknown account, and no scan runs', async () => {
+    const { ask, wanted } = sessionsHub([session({})]);
+    assert.deepStrictEqual(await ask('/sessions', 'account=u-x'), { status: 500, json: { error: 'unknown account' } });
+    assert.deepStrictEqual(wanted, []);
+  }));
+
   check(await testAsync('checkWidgets finds nothing wrong with and without an account', async () => {
     const cases = ['usage', 'sessions'].flatMap(widget => ['', 'u-b'].map(account => ({ widget, params: { account } })));
     assert.deepStrictEqual(await checkWidgets(accountsHub().hub, cases), []);

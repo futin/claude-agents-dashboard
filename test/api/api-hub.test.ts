@@ -5,7 +5,9 @@
  */
 
 import assert from 'node:assert';
+import fs from 'node:fs';
 import http from 'node:http';
+import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 
 import { serveHub } from '../../server/api.js';
@@ -13,7 +15,7 @@ import { loadConfig } from '../../server/lib/config.js';
 import { resetSettings } from '../../server/lib/settings.js';
 import { refreshAllAccounts } from '../../server/lib/account-usage.js';
 import { A, B, bed, settled } from '../account-bed.js';
-import { request, testAsync, withServer } from '../api-harness.js';
+import { request, testAsync, userRecord, withServer } from '../api-harness.js';
 import type { HubHandler } from 'lookout-widgets';
 
 const ENV = 'SHOW_USAGE=false\nSKIP_PROC_SCAN=true\n';
@@ -88,6 +90,32 @@ export async function run(): Promise<number> {
     assert.deepStrictEqual([gone.status, gone.json], [500, { error: 'usage signed-out' }]);
     assert.deepStrictEqual(await options(), listed, 'an account without a login is still offered');
   })));
+
+  check(await testAsync('the sessions tile serves the account it names, and names the account on each row without one', async () => {
+    await withServer(ENV, async h => {
+      const identity = (dir: string): string => path.join(h.home, dir, '.claude.json');
+      const signIn = (dir: string, uuid: string): void => {
+        fs.mkdirSync(path.dirname(identity(dir)), { recursive: true });
+        fs.writeFileSync(identity(dir), JSON.stringify({ oauthAccount: { accountUuid: uuid } }));
+      };
+      const own = (id: string, uuid: string) => h.plant(id, [{ type: 'session-owner', accountUuid: uuid }, userRecord(`${id}-u1`, 'hello', '/x/alpha')]);
+      const read = (query = '') => h.req(`/api/hub/widgets/sessions${query}`);
+      const rows = async (query = '') => ((await read(query)).json?.rows as { id: string; subtitle: string }[]).sort((x, y) => x.id.localeCompare(y.id));
+      const ids = async (query = '') => (await rows(query)).map(r => r.id);
+      signIn('', A);
+      own('acc-a', A);
+      assert.deepStrictEqual(await ids(`?account=${A}`), ['acc-a'], 'the only account of this machine');
+      signIn('.claude-b', B);
+      own('acc-b', B);
+      assert.deepStrictEqual((await rows()).map(r => [r.id, r.subtitle.split(' · ')[0]]), [['acc-a', 'Account 1'], ['acc-b', 'Account 2']]);
+      assert.deepStrictEqual(await ids(`?account=${A}`), ['acc-a']);
+      assert.deepStrictEqual(await ids(`?account=${B}`), ['acc-b']);
+      const unlisted = await read('?account=cccccccc-3333-4333-8333-333333333333');
+      assert.deepStrictEqual([unlisted.status, unlisted.json], [500, { error: 'unknown account' }]);
+      fs.rmSync(identity('.claude-b'));
+      assert.deepStrictEqual(await ids(`?account=${B}`), ['acc-b'], 'an account without a login here keeps its sessions');
+    });
+  }));
 
   check(await testAsync('POST with a body over the cap is 400 and closes the connection, like every other bad-body route, and the server keeps answering', async () => {
     await withServer(ENV, async h => {
