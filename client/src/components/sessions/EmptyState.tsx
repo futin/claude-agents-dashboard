@@ -15,16 +15,18 @@ function joinLabels(keys: FilterKey[]): string {
 
 /**
  * What every view shows in place of its body while there is nothing to draw.
- * Two empty branches, not one: filters that emptied the list are named and
- * given an exit; anything else is the server's lookback, which is the only
- * case the original wording was ever true for (see view-persistence.md).
+ * Filters that emptied the list are named and given an exit, and so is the
+ * account picked in the header; anything else is the server's lookback, which
+ * is the only case the original wording was ever true for (see view-persistence.md).
  */
-export function EmptyState({ loading, failed, empty, onClearFilters }: {
+export function EmptyState({ loading, failed, empty, onClearFilters, account }: {
   loading: boolean;
   /** The server answered with a failed scan and there is no good snapshot to show yet — said instead of "Loading…". */
   failed?: boolean;
   empty: Empty | null;
   onClearFilters: () => void;
+  /** The account picked in the header, which can be the only reason there is nothing here. */
+  account?: { name: string; onShowAll: () => void };
 }) {
   if (loading) {
     return (
@@ -45,6 +47,11 @@ export function EmptyState({ loading, failed, empty, onClearFilters }: {
             : `All ${empty.total} sessions are hidden by the ${joinLabels(empty.culprits)} filter`}
           {empty.culprits.length > 1 ? 's.' : '.'}
           <div><button type="button" className="clear-filters" onClick={onClearFilters}>Clear filters</button></div>
+        </>
+      ) : account ? (
+        <>
+          {`No recent sessions on ${account.name} in the lookback window.`}
+          <div><button type="button" className="clear-filters" onClick={account.onShowAll}>Show all accounts</button></div>
         </>
       ) : 'No recent sessions in the lookback window.'}
     </div>

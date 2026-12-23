@@ -16,7 +16,7 @@ const PROJECTS: ProjectRef[] = [{ dirName: '-a', name: 'alpha', path: '/home/me/
 
 type Handler = (url: string, init: RequestInit | undefined) => unknown;
 interface Serve {
-  payload?: () => SessionsResponse | Promise<SessionsResponse>;
+  payload?: (url: string) => SessionsResponse | Promise<SessionsResponse>;
   spawn?: Handler;
   row?: Handler;
   spawnAvailable?: boolean;
@@ -28,7 +28,7 @@ export async function run(): Promise<number> {
   console.log('\n=== sessions view component ===\n');
   const dom: Dom = installDom();
   const { act } = await import('react');
-  const { AccountsProvider } = await import('../../client/src/hooks/useAccounts.js');
+  const { AccountsProvider, useAccounts } = await import('../../client/src/hooks/useAccounts.js');
   const { SessionsView } = await import('../../client/src/components/SessionsView.js');
   const { DESKTOP_LAUNCHED_TEXT } = await import('../../client/src/lib/launchSurface.js');
   const { DEFAULT_VIEW } = await import('../../client/src/lib/filterSort.js');
@@ -43,7 +43,7 @@ export async function run(): Promise<number> {
     dom.onFetch(async (url, init) => {
       if (url === '/api/health') return { ok: true, available: true, enabled: false, remoteAnswer: false, persisted: true, origin: 'local', spawnAvailable: o.spawnAvailable ?? true };
       if (/^\/api\/sessions\/[^/?]+\/row$/.test(url)) return o.row ? o.row(url, init) : json({}, 404);
-      if (url.startsWith('/api/sessions?')) return o.payload ? o.payload() : copy();
+      if (url.startsWith('/api/sessions?')) return o.payload ? o.payload(url) : copy();
       if (url === '/api/spawn') return o.spawn ? o.spawn(url, init) : { surface: 'dashboard', sessionId: LAUNCHED };
       if (url === '/api/accounts' && o.accounts) return o.accounts;
       if (url === '/api/configs') return { generatedAt: '', global: {}, projects: PROJECTS };
@@ -340,6 +340,107 @@ export async function run(): Promise<number> {
       await click($(m.container, 'aside.chat .cont-go'));
       await until(() => title().includes('Second half'), 'the copy\'s chat, opened from the drawer');
       await m.unmount();
+    }));
+
+    const TWO = accountsOf([account(1), account(2, { name: 'Personal' })]);
+    const mine: Session = { ...rowFor('mine-1'), sessionName: 'On one', status: 'working', accountUuid: 'acct-1' };
+    const other: Session = { ...rowFor('other-1'), sessionName: 'On two', status: 'working', accountUuid: 'acct-2' };
+    const answer = (sessions: Session[]): SessionsResponse =>
+      copy({ sessions, launching: [], totals: { ...structuredClone(FIXTURE.totals), active: sessions.length } });
+    /** The server's own filter: a uuid it does not list is ignored. */
+    const byAccount = (url: string): SessionsResponse => {
+      const uuid = new URL(url, 'http://x').searchParams.get('account');
+      return answer([mine, other].filter(s => !uuid || uuid === 'acct-9' || s.accountUuid === uuid));
+    };
+    const polls = () => dom.calls.filter(c => c.url.startsWith('/api/sessions?')).map(c => c.url);
+    const names = (m: Mounted) => [...m.container.querySelectorAll('.board .sname')].map(e => ['On one', 'On two'].find(n => e.textContent!.includes(n)));
+    const active = (m: Mounted) => $(m.container, '.facts .fact b').textContent;
+    let pick: (uuid: string | null) => void = () => {};
+    const Picker = () => { pick = useAccounts().pick; return null; };
+    const mountPicked = async (picked: string | null): Promise<Mounted> => {
+      if (picked) localStorage.setItem('dashboard.account', JSON.stringify(picked));
+      const m = await render(h(AccountsProvider, null, h(Picker), h(View, {})));
+      await settle();
+      return m;
+    };
+
+    tally(await test('a pick: the other account\'s rows go at once, the next poll asks for this one, and its count follows; clearing it asks for all', async () => {
+      fresh();
+      let hold: Promise<void> | null = null;
+      let release = () => {};
+      serve({ payload: async url => { await hold; return byAccount(url); }, accounts: TWO });
+      const m = await mountPicked(null);
+      await until(() => names(m).length === 2, 'both rows');
+      assert.ok(!polls().at(-1)!.includes('account='), polls().at(-1));
+      hold = new Promise(r => { release = r; });
+      await act(async () => { pick('acct-2'); });
+      assert.deepStrictEqual(names(m), ['On two'], 'before the answer');
+      assert.ok(polls().at(-1)!.endsWith('&account=acct-2'), polls().at(-1));
+      hold = null;
+      release();
+      await until(() => active(m) === '1', 'the filtered count');
+      assert.deepStrictEqual(names(m), ['On two']);
+      await act(async () => { pick(null); });
+      await until(() => names(m).length === 2, 'both rows again');
+      assert.ok(!polls().at(-1)!.includes('account='), polls().at(-1));
+      await m.unmount();
+    }));
+
+    tally(await test('a pick none of the rows on screen belong to reads as loading, not as an account without sessions, until its answer lands', async () => {
+      fresh();
+      let hold: Promise<void> | null = null;
+      let release = () => {};
+      serve({ payload: async url => { await hold; return url.includes('account=') ? byAccount(url) : answer([mine]); }, accounts: TWO });
+      const m = await mountPicked(null);
+      await until(() => names(m).length === 1, 'the first row');
+      hold = new Promise(r => { release = r; });
+      await act(async () => { pick('acct-2'); });
+      assert.strictEqual($(m.container, '.s-body .s-card.empty').textContent, '◌Loading…');
+      hold = null;
+      release();
+      await until(() => names(m)[0] === 'On two', 'the picked account\'s row');
+      await m.unmount();
+    }));
+
+    tally(await test('with one account left, a stored pick stops being asked for once the list is known, and every row draws', async () => {
+      fresh();
+      serve({ payload: byAccount, accounts: accountsOf([account(1)]) });
+      const m = await mountPicked('acct-2');
+      await until(() => names(m).length === 2, 'both rows');
+      assert.ok(polls()[0].endsWith('&account=acct-2') && !polls().at(-1)!.includes('account='), polls().join(' '));
+      await m.unmount();
+    }));
+
+    tally(await test('a stored pick this machine does not list hides nothing, before the list is known and after', async () => {
+      fresh();
+      serve({ payload: byAccount });
+      const before = await mountPicked('acct-9');
+      await until(() => names(before).length === 2, 'both rows, no list');
+      await before.unmount();
+      serve({ payload: byAccount, accounts: TWO });
+      const after = await mountPicked('acct-9');
+      await until(() => names(after).length === 2, 'both rows, listed');
+      await after.unmount();
+    }));
+
+    tally(await test('an account without sessions says so by name, with a way back to all of them; a filter that hides its rows still says that', async () => {
+      fresh();
+      serve({ payload: url => url.includes('account=acct-2') ? answer([]) : answer([mine]), accounts: TWO });
+      const m = await mountPicked('acct-2');
+      await until(() => m.container.querySelector('.clear-filters') !== null, 'the empty state');
+      assert.strictEqual($(m.container, '.s-card.empty').textContent, '◌No recent sessions on Personal in the lookback window.Show all accounts');
+      await click($(m.container, '.clear-filters'));
+      await until(() => names(m).length === 1, 'the row on the other account');
+      assert.strictEqual(localStorage.getItem('dashboard.account'), 'null');
+      await m.unmount();
+
+      fresh();
+      localStorage.setItem('dashboard.view', JSON.stringify({ ...DEFAULT_VIEW, statuses: ['question'] }));
+      serve({ payload: byAccount, accounts: TWO });
+      const n = await mountPicked('acct-2');
+      await until(() => n.container.querySelector('.clear-filters') !== null, 'the empty state');
+      assert.strictEqual($(n.container, '.s-card.empty').textContent, '◌The only session is hidden by the status filter.Clear filters');
+      await n.unmount();
     }));
 
     tally(await test('phone: the strip\'s + opens the spawn panel', async () => {

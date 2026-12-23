@@ -55,6 +55,11 @@ export function filterAccount(data: AccountsResponse | null, picked: string | nu
   return typeof picked === 'string' ? picked : null;
 }
 
+/** The rows on one account, all of them for null. A row without the field comes from a server that knows no accounts, so there is nothing to judge it by. */
+export function onAccount<S extends { accountUuid?: string | null }>(rows: S[], accountUuid: string | null): S[] {
+  return accountUuid === null ? rows : rows.filter(s => s.accountUuid === undefined || s.accountUuid === accountUuid);
+}
+
 /** A reading can outlive its window, which then stands at 0% until it is read again: no reset is known for the new one, and the old pace is not its pace. */
 function windowNow(rl: RateLimit, nowMs: number): RateLimit {
   const resetMs = rl.resetsAt ? Date.parse(rl.resetsAt) : NaN;

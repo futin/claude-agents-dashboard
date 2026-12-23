@@ -5,7 +5,7 @@ import type { ReactNode } from 'react';
 import { account, accountsOf, limits } from '../accounts-fixture.js';
 import { installDom, renderHook, settle, test, type Dom } from '../client-dom.js';
 import {
-  accountLine, accountTagOf, currentUsage, filterAccount, fullestLimits, limitsOf, pickedAccount, severalAccounts, signInNote, switchable
+  accountLine, accountTagOf, currentUsage, filterAccount, fullestLimits, limitsOf, onAccount, pickedAccount, severalAccounts, signInNote, switchable
 } from '../../client/src/lib/accounts.js';
 
 export async function run(): Promise<number> {
@@ -66,6 +66,11 @@ export async function run(): Promise<number> {
   const HOUR = 3_600_000;
   const reading = (five: number, week: number, fiveIn = HOUR, weekIn = 24 * HOUR) =>
     limits(five, week, { fiveHourResetMs: now + fiveIn, weekResetMs: now + weekIn });
+  tally(await test('rows on the picked account: all of them without a pick, never another account\'s or an unknown one, and always one that names none', () => {
+    const rows = [{ id: 'a', accountUuid: 'acct-1' }, { id: 'b', accountUuid: 'acct-2' }, { id: 'c', accountUuid: null }, { id: 'd' }];
+    const ids = (uuid: string | null) => onAccount(rows, uuid).map(s => s.id);
+    assert.deepStrictEqual([ids(null), ids('acct-1'), ids('acct-2')], [['a', 'b', 'c', 'd'], ['a', 'd'], ['b', 'd']]);
+  }));
   tally(await test('a window past its reset stands at 0% with no reset and no pace; the other window is untouched', () => {
     const usage = reading(100, 41, -HOUR);
     Object.assign(usage.fiveHour, { ratePerHour: 12, projectedExhaustAt: usage.fiveHour.resetsAt });
