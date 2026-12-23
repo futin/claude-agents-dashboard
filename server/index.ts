@@ -21,6 +21,7 @@
  *   GET  /api/accounts          → every account with its limits (see lib/account-*.ts)
  *   POST /api/accounts/:uuid    → name, badge, colour; also …/default, …/sign-in and …/sign-in/cancel
  *   GET  /api/usage/{profile,rates,history} → the Usage pages, of ?account=<uuid> or the default account
+ *   GET  /api/usage/accounts  → tokens of the last 7 days by account
  *   GET  /api/releases          → the dashboard's own releases from its local tags (see lib/releases.ts)
  *   GET  /api/dismiss           → a tapped desk push lands here; the page closes itself
  *   GET  /api/hub/widgets       → Lookout hub catalog (see lib/hub-widgets.ts)
@@ -51,7 +52,7 @@ import {
   serveAccounts, serveAccountPatch, serveAccountDefault, serveAccountSignIn, serveAccountSignInCancel,
   serveSettingsRead, serveSettingsWrite, servePinsRead, servePinsWrite, servePinsOrder, serveGitStats, serveGitFetch, serveGitQuick,
   serveNotifyEvent, serveNotifyTest,
-  serveTranscribe, serveSpawn, serveSpawnStop, serveSessionStop, serveUsageProfile, serveUsageRates, serveUsageHistory, usageAccountParam,
+  serveTranscribe, serveSpawn, serveSpawnStop, serveSessionStop, serveUsageProfile, serveUsageRates, serveUsageHistory, serveAccountTokens, usageAccountParam,
   serveAccount, serveReleases, serveHub, serveOpenFolder,
   serveRoutines, serveRoutineRuns, serveRoutineRead, serveRoutineWrite, serveRoutineCreate, serveRoutineDelete,
   serveRoutinePatch,
@@ -386,6 +387,10 @@ export function createRequestListener(config: Config): http.RequestListener {
     // The version chip and What's new drawer: fetched on load and on each open, memoised on HEAD + the tag refs.
     if (u.pathname === '/api/releases') {
       return void serveReleases(res);
+    }
+    // The tokens of the last 7 days, split by account. Read-only, unpolled.
+    if (u.pathname === '/api/usage/accounts') {
+      return void serveAccountTokens(res);
     }
     // The Usage pages, all read-only and unpolled: of the account in `?account=`, or of the default one.
     if (u.pathname === '/api/usage/profile' || u.pathname === '/api/usage/rates' || u.pathname === '/api/usage/history') {

@@ -28,7 +28,7 @@ import { resumeLaunchModes } from './lib/resume-modes.js';
 import { buildSessionDetail } from './lib/session-detail.js';
 import { readSessionRegistry } from './lib/session-registry.js';
 import { readSessionSpendAsync } from './lib/session-spend.js';
-import { accountProfile, accountUsage, defaultAccount, defaultProfile, defaultUsage, servedUsageDir, refreshAccount } from './lib/account-usage.js';
+import { accountProfile, accountTokens, accountUsage, defaultAccount, defaultProfile, defaultUsage, servedUsageDir, refreshAccount } from './lib/account-usage.js';
 import { isRefreshSession } from './lib/token-refresh.js';
 import { readAccountProfile } from './lib/account.js';
 import { RATES_HISTORY_BYTES, readRecentSamples, readSamplesSince } from './lib/usage-history.js';
@@ -96,7 +96,7 @@ import { applyReconcile, lastReconcile, planReconcile, planReconcileCached, sche
 import { runJob, stopJob } from './lib/routine-run.js';
 import { RoutineStoreError, deleteJob, isOwner, readJobs, writeJob, writePinsSnapshot } from './lib/routine-store.js';
 import type {
-  AccountDefaultRequest, AccountInfo, AccountPatch, AccountSignInRequest, AccountsResponse,
+  AccountDefaultRequest, AccountInfo, AccountPatch, AccountSignInRequest, AccountsResponse, AccountTokensResponse,
   AnalyticsResponse, GitQuickRequest, ManagementIndex, MessageWaitResult, OpenFolderResponse, PinsResponse, PinsSavedError, PlanWaitResult, ScopeConfig,
   SessionMessage, SessionPlan, SessionPrInfo, SessionPrResponse, SessionQuestion, SessionsResponse, SessionChat, SessionDetail, SessionSpend, SpawnRequest, SpendBatch,
   ProjectRef, ServerSettings, SpawnResponse,
@@ -859,6 +859,16 @@ export async function serveUsageRates(res: ServerResponse, dir: string | undefin
     sendJson(res, 200, shapeUsageRates({ recording, samples, ledger, ledgerStartMs: startMs, nowMs: now, intervals, bands }));
   } catch {
     sendJson(res, 200, emptyRates(now, false, true));
+  }
+}
+
+/** `GET /api/usage/accounts` — tokens of the last 7 days by account. Fails open to an empty 200, as the other usage pages do. */
+export function serveAccountTokens(res: ServerResponse, nowMs: number = Date.now()): void {
+  try {
+    sendJson(res, 200, { recording: getSettings().recordUsageHistory, ...accountTokens(nowMs) } satisfies AccountTokensResponse);
+  } catch {
+    const none: AccountTokensResponse = { recording: false, sinceT: nowMs, nowT: nowMs, fromT: null, accounts: [], unknown: 0, error: true };
+    sendJson(res, 200, none);
   }
 }
 
