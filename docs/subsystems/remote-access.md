@@ -106,8 +106,8 @@ only take `local` away; every other verdict ignores it.
   new front proxy must too.
 - **Any local process** can write, and can claim any peer by sending its own `X-Forwarded-For`. It can already read `~/.claude` and `.env`, so this adds
   nothing. An `ssh -L` forward sets no header, so its clients are `local` too: whoever can ssh in already has the machine.
-- **CSRF is the only barrier for trusted peers.** A page in the desk or phone browser that tries a write meets `crossSiteWrite` alone, even with a token set.
-  That guard stays, unchanged (below).
+- **The browser-side guards are the only barrier for trusted peers.** A page in the desk or phone browser that tries a write meets `crossSiteWrite`, and one
+  that tries to borrow a click meets the framing headers, even with a token set. Nothing stands behind those two (below).
 - **Tailnet trust is coarse** — tagged devices and shared-in users count, as above.
 - **The Tailscale address is recognised by its shape**, a tailnet-range host route, not by asking Tailscale. Another VPN or a hostile DHCP server that gives
   this machine a CGNAT `/32` is still trusted. So is a neighbour on the same link that knows this machine's Tailscale address and sends to it there, if the OS
@@ -138,8 +138,9 @@ to someone who isn't on your tailnet.
 
 ## Browser-side guards
 
-Two refusals run in the request listener (`server/index.ts`) before any route, both from `server/lib/request-guard.ts`. Neither is about other machines —
-the LAN/tailnet trust model above is unchanged — they stop a web page in *your own* browser from using the dashboard as a back door.
+Two refusals run in the request listener (`server/index.ts`) before any route, and one pair of headers goes on every response, all from
+`server/lib/request-guard.ts`. None of them is about other machines — the LAN/tailnet trust model above is unchanged — they stop a web page in *your own*
+browser from using the dashboard as a back door.
 
 - **Host allowlist (DNS rebinding).** A page on `evil.example` can re-point its own name at `127.0.0.1` and then read every open GET route as
   same-origin; the browser still sends `Host: evil.example`. Allowed without config: a missing `Host`, IP literals, single-label names (`localhost`, a
@@ -153,6 +154,11 @@ the LAN/tailnet trust model above is unchanged — they stop a web page in *your
   site open in that browser would reach the write routes without a preflight. Any non-GET/HEAD/OPTIONS request is refused when `Sec-Fetch-Site` is present and
   is not `same-origin` or `none`, or — when it is absent — when `Origin` is present and its host differs from `Host` (`Origin: null` included). A request
   carrying neither header is not a browser and passes, which is how the hooks and `curl` keep working. Another port on localhost counts as cross-site.
+- **Framing (clickjacking).** A site that showed the dashboard in a transparent iframe could steer your click onto **Run now** or a git push. The CSRF check
+  cannot see that: the framed page sends the POST itself, so it is `same-origin`. Every response therefore carries `X-Frame-Options: DENY` and
+  `Content-Security-Policy: frame-ancestors 'none'` (`FRAME_HEADERS`), and the browser refuses to show the frame. The listener sets them before the two
+  refusals; in dev, where Vite serves the page, `server.headers` in `vite.config.ts` does. Lookout's Viewer frames the dashboard on purpose and still works,
+  because it goes through Lookout's own proxy, which drops `X-Frame-Options` and puts the hub's origin in `frame-ancestors`. No setting allows another framer.
 
 The listener also turns a target `new URL` cannot parse (`GET //`, `//%zz`) into a 400 instead of an uncaught throw that took the process down.
 

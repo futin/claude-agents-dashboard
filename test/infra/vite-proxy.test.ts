@@ -1,17 +1,22 @@
 /**
- * The dev proxy's `X-Dashboard-Local-Address` stamp, through a real Vite server running the `/api` entry from `vite.config.ts`.
+ * What `vite.config.ts` puts on the dev server, checked through a real Vite server: the `/api` proxy entry and the response headers.
  *
- * A source-text check cannot hold this: http-proxy has several events that look right, and it skips `proxyReq` for a request with an `Expect` header, which
- * let a client drop or forge the stamp and read as a tailnet peer (#804).
+ * The proxy's `X-Dashboard-Local-Address` stamp: a source-text check cannot hold this, because http-proxy has several events that look right, and it skips
+ * `proxyReq` for a request with an `Expect` header, which let a client drop or forge the stamp and read as a tailnet peer (#804).
+ *
+ * The framing headers: in dev Vite serves the page, so the ones the API listener sets never reach it (#849).
  */
 
 import assert from 'node:assert';
-import http, { type IncomingHttpHeaders } from 'node:http';
+import fs from 'node:fs';
+import http, { type IncomingHttpHeaders, type OutgoingHttpHeaders } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
 import { createServer, type ProxyOptions } from 'vite';
 
 import config from '../../vite.config.js';
-import { testAsync } from '../api-harness.js';
+import { request, testAsync, type Reply } from '../api-harness.js';
 
 const STAMP = 'x-dashboard-local-address';
 
@@ -52,8 +57,27 @@ async function throughProxy(method: string, headers: Record<string, string>): Pr
   return received;
 }
 
+/** Ask a Vite server that carries the configured `server.headers` for the page, over a throwaway root. */
+async function devPage(pathname: string): Promise<Reply> {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-vite-'));
+  fs.writeFileSync(path.join(root, 'index.html'), '<!doctype html><title>dev page</title>');
+  const { headers } = (config as { server: { headers?: OutgoingHttpHeaders } }).server;
+  const vite = await createServer({
+    configFile: false, logLevel: 'silent', appType: 'spa', root, optimizeDeps: { noDiscovery: true },
+    server: { middlewareMode: true, hmr: false, ws: false, watch: null, headers }
+  });
+  const front = await listen(vite.middlewares);
+  try {
+    return await request(`http://127.0.0.1:${front.port}`, pathname, { headers: { Accept: 'text/html' } });
+  } finally {
+    await front.close();
+    await vite.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
 export async function run(): Promise<number> {
-  console.log('\n=== vite /api proxy ===\n');
+  console.log('\n=== vite dev server (/api proxy, framing headers) ===\n');
   let ok = 0, total = 0;
   const check = (r: boolean): void => { total++; if (r) ok++; };
 
@@ -73,6 +97,14 @@ export async function run(): Promise<number> {
     const expect = { Expect: '100-continue' };
     assert.strictEqual((await throughProxy('POST', expect))[STAMP], '127.0.0.1');
     assert.strictEqual((await throughProxy('POST', { ...expect, 'X-Dashboard-Local-Address': '100.100.5.5' }))[STAMP], '127.0.0.1');
+  }));
+
+  check(await testAsync('the dev page refuses to be framed', async () => {
+    const page = await devPage('/?view=routines');
+    assert.strictEqual(page.status, 200);
+    assert.match(page.raw, /dev page/);
+    assert.strictEqual(page.headers['x-frame-options'], 'DENY');
+    assert.strictEqual(page.headers['content-security-policy'], "frame-ancestors 'none'");
   }));
 
   console.log(`\nvite proxy: ${ok}/${total} passed`);
