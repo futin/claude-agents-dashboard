@@ -138,6 +138,11 @@ export interface ScanOptions {
    * among the newest N overall still fills its rows. Omitted/null/empty ⇒ every project. `GET /api/sessions?project=…` passes it.
    */
   projects?: ReadonlySet<string> | null;
+  /**
+   * Keep only sessions `accountOf` puts on this account, chosen before the cap like `projects`. A session no account claims matches none. Omitted, null, or
+   * without `accountOf` ⇒ every account. `GET /api/sessions?account=…` passes it.
+   */
+  account?: string | null;
   /** Override the dirs Claude makes for itself (tests); undefined ⇒ `defaultClaudeRoots(homeDir)`. */
   claudeRoots?: readonly string[];
   /**
@@ -1058,7 +1063,8 @@ export function lookbackRefs(config: Partial<Config>, options: ScanOptions = {})
 
 /**
  * The candidate pool {@link scanSessions} parses rows from, from the same inputs it reads: archived ids dropped, the lookback window applied, one ref per
- * id, newest first, then `maxSessions * 2` of them — or, under a project filter, that many matching and that many still-unknown refs. Exported so the
+ * id, newest first, then `maxSessions * 2` of them — or, under a project filter, that many matching and that many still-unknown refs. An account filter
+ * drops the other accounts' refs before either cut. Only a parsed tail names the account, so that one reads tails until the pool is full. Exported so the
  * sessions poll (`scan-snapshot.ts`) can warm the task folds of exactly these files before the synchronous scan runs (#721). It is the pool, not the
  * rows: the row loop skips refs that parse to nothing and stops at `maxSessions`, so a warm over it may fold up to twice the rows shown.
  */
@@ -1090,16 +1096,21 @@ export function scanCandidates(config: Partial<Config>, options: ScanOptions = {
   const wanted = options.projects && options.projects.size ? options.projects : null;
   // Under a filter, matching and still-unknown transcripts each get a pool of their own: unknowns sharing one pool could fill it ahead of every
   // match, leaving a filtered board short of rows while matching transcripts exist. An unknown stays a candidate because the parsed row settles it.
-  let candidates: TranscriptRef[];
-  if (wanted) {
-    candidates = [];
-    let matched = 0, unknown = 0;
-    for (const t of inLookback) {
-      const p = projectOf.get(t);
-      if (p == null) { if (unknown < maxSessions * 2) { unknown++; candidates.push(t); } }
-      else if (wanted.has(p) && matched < maxSessions * 2) { matched++; candidates.push(t); }
-    }
-  } else candidates = inLookback.slice(0, maxSessions * 2);
+  const { accountOf, account } = options;
+  const onAccount = (t: TranscriptRef): boolean => {
+    if (!accountOf || !account) return true;
+    const parsed = readTranscript(t.file);
+    return parsed !== null && accountOf(accountEvidence(t, parsed)) === account;
+  };
+  const poolSize = maxSessions * 2;
+  const candidates: TranscriptRef[] = [];
+  let matched = 0, unknown = 0;
+  for (const t of inLookback) {
+    if (matched >= poolSize && (!wanted || unknown >= poolSize)) break;
+    const p = wanted ? projectOf.get(t) : '';
+    if (p == null) { if (unknown < poolSize && onAccount(t)) { unknown++; candidates.push(t); } }
+    else if ((!wanted || wanted.has(p)) && matched < poolSize && onAccount(t)) { matched++; candidates.push(t); }
+  }
 
   return { candidates, projectOf, wanted, maxSessions, now };
 }

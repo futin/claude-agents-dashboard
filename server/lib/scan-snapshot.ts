@@ -4,7 +4,7 @@
  * not in the router: a lib module importing `api.ts` would close a cycle through every route the router pulls in.
  */
 
-import { rowAccounts } from './account-of.js';
+import { machineAccounts, rowAccounts } from './account-of.js';
 import { desktopStoreIds, desktopStoreReady } from './archived.js';
 import { readAgentsCachedAsync } from './agents-cache.js';
 import type { Config } from './config.js';
@@ -100,10 +100,13 @@ export async function warmDefaultSessionTasks(config: Config): Promise<void> {
 /**
  * Everything the synchronous scan would otherwise read cold, read first in slices (#721): the lookback's heads (`scanCandidates`' project pre-filter),
  * then the candidate pool's task folds and tails (`scanSessions`' rows), then the agent fold of each candidate with a fresh subagent file — the parents
- * `subagentRunning` may fold synchronously (#790). The scan after it then reads only what was appended since.
+ * `subagentRunning` may fold synchronously (#790). The scan after it then reads only what was appended since. An account filter picks its pool by the tails
+ * themselves, so under one the whole lookback's tails go first.
  */
 async function warmPoll(config: Config, options: ScanOptions): Promise<void> {
-  await warmLaunchCwds(lookbackRefs(config, options));
+  const lookback = lookbackRefs(config, options);
+  await warmLaunchCwds(lookback);
+  if (options.account && options.accountOf) await warmTranscripts(lookback.map(t => t.file));
   const candidates = scanCandidates(config, options).candidates;
   const files = candidates.map(t => t.file);
   await warmSessionTasks(files);
@@ -111,8 +114,12 @@ async function warmPoll(config: Config, options: ScanOptions): Promise<void> {
   for (const file of parentsWithFreshSubagents(candidates, Date.now())) await readAgentsCachedAsync(file);
 }
 
+/** Which sessions a caller wants, applied before the row limit. An `account` this machine does not list is ignored: it is another machine's. */
+export interface ScanFilter { projects?: ReadonlySet<string> | null; account?: string | null }
+
 /** One scan of the session rows with every RAM-store injection applied — what `/api/sessions` serves before launches and usage are attached. */
-export async function scanSnapshot(config: Config, projects?: ReadonlySet<string> | null): Promise<SessionsResponse> {
+export async function scanSnapshot(config: Config, filter: ScanFilter = {}): Promise<SessionsResponse> {
+  const { projects } = filter;
   // A desktop-store warm still running (the first poll after a restart) is awaited, not raced: reading the store now would classify every record the
   // warm has not reached synchronously, holding the loop for seconds. The poll answers later instead of guessing the desktop-owned set. First, so the
   // probe and listing below are taken after the wait, not seconds before it.
@@ -131,7 +138,9 @@ export async function scanSnapshot(config: Config, projects?: ReadonlySet<string
   const desktop = desktopStoreIds();
   // The scan below reads heads, task folds and tails synchronously; cold (the first poll after a restart, a newly listed session) that held the loop for
   // whole files. Read exactly what it will read in slices first (#721).
-  await warmPoll(config, { archivedIds: desktop.archived, projects, root, transcripts });
+  const accountOf = rowAccounts(desktop.accounts);
+  const account = filter.account && machineAccounts().accounts.some(a => a.accountUuid === filter.account) ? filter.account : null;
+  await warmPoll(config, { archivedIds: desktop.archived, projects, accountOf, account, root, transcripts });
   // pendingIds comes from the RAM store, not disk: a question held by the
   // AskUserQuestion hook is flagged on its row before the transcript knows
   // about it, so it's visible without opening the chat drawer. planIds and
@@ -152,7 +161,8 @@ export async function scanSnapshot(config: Config, projects?: ReadonlySet<string
     permissionWaits: permissionWaits(),
     archivedIds: desktop.archived,
     desktopOwnedIds: desktop.live,
-    accountOf: rowAccounts(desktop.accounts),
+    accountOf,
+    account,
     handOverFailedIds: handOverFailedIds(),
     // stopStates is the same injection again, and the only one that is not a
     // hint about a wait: it says which rows this server can actually signal,
