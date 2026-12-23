@@ -7,6 +7,7 @@ import { useSpawn } from '../hooks/useSpawn';
 import { limitsText } from '../lib/accounts';
 import { CONTINUE_PROMPT, type ContinueOffer } from '../lib/continueOn';
 import { resumeErrorText } from '../lib/resume';
+import { serverNow } from '../lib/serverClock';
 import type { AccountInfo, Session } from '../../../shared/types';
 
 /** How long the button stays shut after a start: the row wakes well inside this, and past it a start that came to nothing can be tried again. */
@@ -51,7 +52,7 @@ export function ContinueOn({ s, offer, prompt, disabled = false, onStart, onOpen
     else setCopied(true);
   }
 
-  const nowMs = Date.now();
+  const nowMs = serverNow();
   const [best, ...rest] = offer.targets;
   const target = going ?? best;
   return (

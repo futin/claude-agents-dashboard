@@ -130,7 +130,7 @@
   Usage tab is not a nicer way to look at a forecast; it is the only thing standing between
   a wrong projection and being undebuggable. Without it your recourse is opening
   <code>.usage-profile.json</code> in an editor and counting buckets by hand
-  (<code>UsageProfile.tsx:25-29</code>).</p>
+  (<code>UsageProfile.tsx:26-30</code>).</p>
   <p>Two panels do that job. A <strong>24×7 heatmap</strong> shows all 168 hour-of-week
   weights at once, so you can see the shape the model believes you work. A
   <strong>forward-walk strip</strong> below it replays the specific walk that produced the
@@ -166,7 +166,7 @@
     legend — but as one line beside the evidence, not instead of it. The cost is a
     non-trivial component: hundreds of lines of view code plus the pure helpers behind it, for a panel most
     users open once.</p>
-<pre>// UsageProfile.tsx:24-28
+<pre>// UsageProfile.tsx:25-29
  * **Why this exists.** The forecast silently changes a number the user acts on,
  * using a model built in the background. Without an inspector a wrong
  * projection is undebuggable — the only recourse is reading `.usage-profile.json`
@@ -398,7 +398,7 @@ export function profileStep(weight: number): string {
     <code>&lt;th scope&gt;</code> headers. Every cell also carries an
     <code>aria-label</code> built from the same tooltip text, with newlines flattened to
     dashes — so the grid itself is readable without colour too.</p>
-<pre>// UsageProfile.tsx:52-55
+<pre>// UsageProfile.tsx:53-56
  * - **The numbers view is required, not a nicety.** The two lowest ramp steps
  *   fall below 3:1 against the card surface, and that obligates a non-colour
  *   path to the same weights. The mock has no such control; it is kept, in the
@@ -524,7 +524,7 @@ export function profileStep(weight: number): string {
     one gave free. Each of those is a bug you can write. The <code>aria-label</code> on every
     cell exists partly to cover that: a screen reader reads the same text without going
     through this panel at all.</p>
-<pre>// UsageProfile.tsx:56-62
+<pre>// UsageProfile.tsx:57-63
  * - **A real tooltip element, not the `title` attribute.** `title` is drawn by
  *   browser chrome, needs a dwell, and — the reason that settles it — never
  *   fires on touch. This dashboard is read from a phone, so `title` put the
@@ -1003,14 +1003,14 @@ export function profileProgress(cells: UsageProfileCell[]): ProfileProgress {
 
   <div class="card card-concept">
     <h2>Naming the gate, and naming the date</h2>
-    <p>The status note is inline in <code>UsageProfile</code> (UsageProfile.tsx:546-555), and it renders only while
+    <p>The status note is inline in <code>UsageProfile</code> (UsageProfile.tsx:547-556), and it renders only while
     <code>trusted</code> is zero — once any bucket carries a weight the coloured grid speaks for itself and the note
     goes away. Its two branches are the useful part. If some buckets have cleared the floor, the thing being waited on
     is the <em>fold</em>, so name the date it will happen. Otherwise nothing has cleared the floor yet, so name the
     floor itself <em>and</em> the date.</p>
     <p>Naming a date is what makes this a status line rather than a spinner. "The first weight appears on Thu 28 Aug,
     when that hour comes round in a new week" is checkable; "collecting data…" is not.
-    The date is dated from the cells, not the calendar (UsageProfile.tsx:421-427): <code>earliestWeightMs</code> finds the next occurrence of a
+    The date is dated from the cells, not the calendar (UsageProfile.tsx:422-428): <code>earliestWeightMs</code> finds the next occurrence of a
     bucket that can fold, because a bucket carrying last week's stamp folds at its next occurrence — usually days before
     the next Monday. Only with nothing recorded does it fall back to <code>nextWeekStartMs</code>: local midnight starting
     the next ISO week. Note the two details in that fallback's local branch — <code>getDay() || 7</code> converts
@@ -1098,7 +1098,7 @@ export function nextWeekStartMs(nowMs: number, offsetMinutes?: number): number {
       lifetime counter; the client is reading a shaped response, not the raw bucket.</p>
     </details>
     <details class="qa-item">
-      <summary>Why is <code>Date.now()</code> called inside the component rather than passed in?</summary>
+      <summary>Why is <code>serverNow()</code> called inside the component rather than passed in?</summary>
       <p>Because the value it feeds — the next ISO week's start — is a display string, not
       part of any computation the rest of the panel depends on, and it is re-derived on each
       render anyway. The arithmetic that would be awkward to test with an ambient clock lives

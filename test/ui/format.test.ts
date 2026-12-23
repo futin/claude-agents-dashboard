@@ -1,6 +1,7 @@
 import assert from 'node:assert';
 
 import { ageAt, fmtBytes, fmtDuration, fmtTok, fmtWindow, formatAgo, formatResetTime } from '../../client/src/lib/format.js';
+import { _resetServerClock, noteServerDate } from '../../client/src/lib/serverClock.js';
 
 function test(name: string, fn: () => void): boolean {
   try { fn(); console.log('  ✓ ' + name); return true; }
@@ -79,6 +80,21 @@ export function run(): number {
     assert.strictEqual(formatAgo(t), '3h');
     assert.strictEqual(formatAgo(Date.now()), '0s');
   })) p++; else f++;
+
+  for (const [way, offMs] of [['ahead', 60_000], ['behind', -60_000]] as const) {
+    if (test(`formatAgo and formatResetTime read the server clock: browser 60 s ${way}`, () => {
+      const realNow = Date.now;
+      // Five seconds from local midnight, so a browser a minute off is on the other day from the server.
+      const serverMs = new Date(2026, 10, 3, 0, 0, 0).getTime() + (offMs > 0 ? -5_000 : 5_000);
+      Date.now = () => serverMs + offMs;
+      try {
+        noteServerDate(new Date(serverMs).toUTCString(), serverMs + offMs);
+        assert.strictEqual(formatAgo(serverMs - 180_000), '3m');
+        const reset = new Date(serverMs + 1_000).toISOString();
+        assert.strictEqual(formatResetTime(reset), formatResetTime(reset, serverMs));
+      } finally { Date.now = realNow; _resetServerClock(); }
+    })) p++; else f++;
+  }
 
   // Local parts, so these hold in any TZ. The default locale decides the weekday's language and the hour's shape ("Do 14:14", "Wed 0:10"), so the cases spell
   // what they expect in that locale, and the en-US case pins the exact text.

@@ -320,7 +320,7 @@
       <summary>Why not just read the window length from the <code>limits[]</code> array instead of assuming 7 days?</summary>
       <p>The array is where <code>kind: "session"</code> was read from, so it does carry
       window metadata. Nothing in the current code derives <code>SEVEN_DAY_MS</code> from it,
-      though — the constant is hard-coded at <code>pace.ts:13</code>. That makes it a genuine
+      though — the constant is hard-coded at <code>pace.ts:14</code>. That makes it a genuine
       open avenue rather than a settled decision, which is why the doc marks the length
       ⚠️ <em>Unproven</em> instead of claiming it is unknowable.</p>
     </details>
@@ -955,7 +955,7 @@ export function prunedSamples(
     <h2><code>paceView</code>: percentages, and a verdict from two timestamps</h2>
     <p>The client converts all of that into strip geometry. Every output is a 0–100 position
     along the window's <em>clock</em> axis, plus a verdict.</p>
-    <pre>// pace.ts:58-63
+    <pre>// pace.ts:59-64
 /** A projected-exhaust ISO stamp as a 0–100 strip position, or null. */
 function tickPct(iso: string | null | undefined, start: number, end: number, windowMs: number): number | null {
   const at = iso ? Date.parse(iso) : Number.NaN;
@@ -965,7 +965,7 @@ function tickPct(iso: string | null | undefined, start: number, end: number, win
     <p>One line carries most of the meaning: a projection at or beyond the reset returns
     <code>null</code>, collapsing "absent", "unparseable" and "lands after the reset" into a
     single no-tick outcome. There is nothing to draw in any of those cases.</p>
-    <p>The verdict follows the same logic at <code>pace.ts:76-111</code>:
+    <p>The verdict follows the same logic at <code>pace.ts:77-112</code>:
     <code>capped</code> first, when utilization is already at 100% (a pinned window reads a flat
     slope and carries no projection), then <code>wall</code> when the projection parses and lands before <code>end</code>,
     <code>lasts</code> otherwise, <code>null</code> when there is no rate yet. Notice what is
@@ -983,8 +983,8 @@ function tickPct(iso: string | null | undefined, start: number, end: number, win
       <div class="quiz-option" data-correct="false">
         <button class="quiz-option-btn">The verdict is computed on the server, where the real window length is known</button>
         <p class="quiz-feedback">It is computed on the client, in <code>paceView</code> at
-        <code>pace.ts:76-111</code>. And no layer knows the real length — the seven-day figure
-        is a hard-coded constant at <code>pace.ts:13</code>, which is what makes it an
+        <code>pace.ts:77-112</code>. And no layer knows the real length — the seven-day figure
+        is a hard-coded constant at <code>pace.ts:14</code>, which is what makes it an
         assumption rather than a lookup.</p>
       </div>
       <div class="quiz-option" data-correct="false">
@@ -992,7 +992,7 @@ function tickPct(iso: string | null | undefined, start: number, end: number, win
         <p class="quiz-feedback">Clamping bounds a value into a drawable range; it does not
         make it correct. <code>elapsedPct</code> is in fact one of the outputs that <em>is</em>
         wrong if the window is not seven days — it is computed against
-        <code>windowMs</code> at <code>pace.ts:71</code>.</p>
+        <code>windowMs</code> at <code>pace.ts:72</code>.</p>
       </div>
       <div class="quiz-option" data-correct="false">
         <button class="quiz-option-btn">The walk re-derives the true span while stepping to <code>resetsAt</code>, so any error cancels</button>
@@ -1051,7 +1051,7 @@ function tickPct(iso: string | null | undefined, start: number, end: number, win
     forecast look as tentative as a first-week one.</p>
     <p>One arithmetic trap closes the loop. <code>ratePerHour</code> is per <em>active</em>
     hour, so the daily figure needs scaling first: <code>fmtRate</code> multiplies by
-    <code>dutyCycle ?? 1</code> before the ×24 (<code>pace.ts:51-56</code>). Skip it and a
+    <code>dutyCycle ?? 1</code> before the ×24 (<code>pace.ts:52-57</code>). Skip it and a
     typical profile overstates the day by about 3.4×. With recording off the duty cycle is
     absent, <code>?? 1</code> applies, and the formula is exactly the old one.</p>
   </div>

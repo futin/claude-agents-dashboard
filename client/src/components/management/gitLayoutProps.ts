@@ -8,7 +8,7 @@ import type { GitLayout } from '../../lib/gitLayouts';
 export interface GitLayoutProps {
   repos: RepoGitStats[];            // pin order
   sessions: Session[];              // the live sessions payload, [] before it answers
-  nowMs: number;                    // Date.now() at render
+  nowMs: number;                    // serverNow() at render
   clock: FetchClock | undefined;
   sync: GitSyncControl;
   fetchCtl: GitFetchControl;

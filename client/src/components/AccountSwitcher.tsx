@@ -6,6 +6,7 @@ import type { AccountInfo, AccountsResponse } from '../../../shared/types';
 import { useAccounts } from '../hooks/useAccounts';
 import { accountFill, accountLine, currentUsage, fullestLimits, limitsOf, pickedAccount, signInNote, type AccountLimits } from '../lib/accounts';
 import type { Section } from '../lib/sections';
+import { serverNow } from '../lib/serverClock';
 import { gaugeLevel, usageBars } from '../lib/usageGauge';
 import Chevron from './Chevron';
 import { ChipMeters, UsageBar, type Meter } from './HeaderAccount';
@@ -23,7 +24,7 @@ export function AccountSwitcher({ data, narrow, onGo }: {
   const close = useCallback(() => setOpen(false), []);
   useDismiss(anchor, open, close);
 
-  const nowMs = Date.now();
+  const nowMs = serverNow();
   const { accounts, usageShown } = data;
   const account = pickedAccount(data, picked);
   const main = accounts.find(a => a.accountUuid === data.defaultAccountUuid);

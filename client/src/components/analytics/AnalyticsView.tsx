@@ -15,6 +15,7 @@ import {
   type AnLayout,
   type AnalyticsView as AnalyticsViewState
 } from '../../lib/analyticsFilterSort';
+import { serverNow } from '../../lib/serverClock';
 import { AnalyticsSplit } from './AnalyticsSplit';
 import { AnalyticsTiles } from './AnalyticsTiles';
 import { AnalyticsToolbar } from './AnalyticsToolbar';
@@ -44,7 +45,7 @@ export default function AnalyticsView() {
     'dashboard.analyticsView',
     DEFAULT_ANALYTICS_VIEW
   );
-  const shown = useMemo(() => applyAnalyticsView(reports, view, Date.now()), [reports, view]);
+  const shown = useMemo(() => applyAnalyticsView(reports, view, serverNow()), [reports, view]);
 
   // The shape gets its own key rather than riding in `view`: it is not a
   // filter. Guarded on read, because a value stored by an older build (or by

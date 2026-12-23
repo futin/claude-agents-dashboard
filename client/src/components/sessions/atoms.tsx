@@ -6,6 +6,7 @@ import { fmtTok, fmtWindow, formatAgo } from '../../lib/format';
 import { STATUS_LABEL } from '../../lib/filterSort';
 import { modelLabel } from '../../lib/modelLabel';
 import { chatTab } from '../../lib/holds';
+import { serverNow } from '../../lib/serverClock';
 import { stopControl } from '../../lib/stopControl';
 import { surfacePill } from '../../lib/surface';
 import { taskProgress } from '../../lib/tasks';
@@ -134,7 +135,7 @@ export function ActFull({ s }: { s: Session }) {
 /** Why the session stopped, as visible text for the same reason as the `stopping…` badge. */
 export function ApiErrBadge({ s }: { s: Session }) {
   if (!s.apiError) return null;
-  return <span className="api-err-badge">{apiErrorLabel(s.apiError, Date.now())}</span>;
+  return <span className="api-err-badge">{apiErrorLabel(s.apiError, serverNow())}</span>;
 }
 
 /**

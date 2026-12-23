@@ -5,6 +5,7 @@ import { useAccounts } from '../../hooks/useAccounts';
 import { useUsageByAccount } from '../../hooks/useUsageByAccount';
 import { accountFill, accountLine, limitsOf } from '../../lib/accounts';
 import { fmtTok, formatResetTime } from '../../lib/format';
+import { serverNow } from '../../lib/serverClock';
 import type { UsageTab } from '../../lib/settings';
 import { forecastOf, tokenShare } from '../../lib/usageAccounts';
 import { gaugeLevel } from '../../lib/usageGauge';
@@ -19,7 +20,7 @@ const HEADS: Record<UsageTab, { title: string; sub: string }> = {
 
 export function UsageAccounts({ data, tab }: { data: AccountsResponse; tab: UsageTab }) {
   const { pick } = useAccounts();
-  const nowMs = Date.now();
+  const nowMs = serverNow();
   return (
     <div className="up">
       <Sheet>
