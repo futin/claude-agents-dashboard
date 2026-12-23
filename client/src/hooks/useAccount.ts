@@ -18,9 +18,13 @@ import type { AccountResponse } from '../../../shared/types';
  * is down.
  *
  * Follows the `pollSeq` rule: a tick is skipped while a request is out, and only the newest answer is applied. Ticks stop while the tab is hidden and one
- * runs at once on return (`lib/visiblePoll.ts`).
+ * runs at once on return (`lib/visiblePoll.ts`). That one can bring limits as old as the tab was hidden: a read past the server's cache answers with what it
+ * holds and only starts the refresh. So a return reads once more, `ACCOUNT_REREAD_MS` later.
  */
 export const ACCOUNT_POLL_MS = 30_000;
+
+/** How long after a return the second read goes out: long enough for the server's usage refresh, short enough that old limits are not read as current. */
+export const ACCOUNT_REREAD_MS = 3_000;
 
 export function useAccount(): AccountResponse | null {
   const [data, setData] = useState<AccountResponse | null>(null);
@@ -42,10 +46,18 @@ export function useAccount(): AccountResponse | null {
       }
     }
 
-    const stop = startVisiblePoll({ ...documentVisibility(), poll: () => void poll(), intervalMs: ACCOUNT_POLL_MS });
+    const visibility = documentVisibility();
+    const stop = startVisiblePoll({ ...visibility, poll: () => void poll(), intervalMs: ACCOUNT_POLL_MS });
+    let reread: number | undefined;
+    const off = visibility.onVisibilityChange(() => {
+      window.clearTimeout(reread);
+      if (visibility.isVisible()) reread = window.setTimeout(() => void poll(), ACCOUNT_REREAD_MS);
+    });
     return () => {
       alive = false;
       stop();
+      off();
+      window.clearTimeout(reread);
     };
   }, []);
 
