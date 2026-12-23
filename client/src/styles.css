@@ -2553,6 +2553,36 @@ body.pj-dragging,body.pj-dragging *{cursor:grabbing!important;user-select:none}
 .usg-warn{margin:0;font-size:13px;line-height:1.45;color:var(--ink);max-width:92ch}
 .usg-none{padding:34px 0;text-align:center;font-size:13px;line-height:1.45;color:var(--ink2)}
 .usg-none b{display:block;margin-bottom:4px;font-size:15px;font-weight:600;color:var(--ink)}
+/* Usage with All accounts shown: one row per account, and how the week's tokens are split. Mock: docs/superpowers/specs/2026-12-22-accounts-mockups/frame.html */
+.urows{margin-top:14px}
+.urow{display:grid;grid-template-columns:1fr 1fr;gap:12px 18px;align-items:center;width:100%;padding:16px 8px;border:0;border-top:1px solid var(--hairline);background:none;font-family:var(--font);color:var(--ink);text-align:left;cursor:pointer}
+.urow:hover{background:var(--board)}
+.urow>span{min-width:0}
+.urow .id{display:flex;align-items:center;gap:10px}
+.urow .id,.urow .fc{grid-column:1/-1}
+.urow .id>span:last-child{min-width:0}
+.urow .av{display:grid;place-items:center;flex:none;width:30px;height:30px;border-radius:999px;color:var(--strip);font-size:11px;font-weight:700}
+.urow b{display:block;font-size:14px;font-weight:600;overflow-wrap:anywhere}
+.urow small{display:block;font-size:12px;color:var(--ink2)}
+.urow .out{color:var(--red)}
+.urow .g>span:first-child{display:flex;justify-content:space-between;margin-bottom:5px;font-size:12px;color:var(--ink2)}
+.urow .g b{font-size:13px;color:var(--ink)}
+.urow .u-bar{display:block;height:6px;border-radius:999px;background:var(--steel);overflow:hidden}
+.urow .u-fill{display:block;height:100%;border-radius:999px;background:var(--green-solid)}
+.urow .u-fill.mid{background:var(--amber-solid)}
+.urow .u-fill.high{background:var(--red)}
+.share{display:flex;gap:2px;height:26px;margin:16px 0 12px;border-radius:9px;overflow:hidden}
+.share i{min-width:3px}
+.skey{display:flex;flex-wrap:wrap;gap:8px 20px;font-size:12.5px;color:var(--ink2)}
+.skey>span{display:flex;align-items:center;gap:6px;min-width:0;overflow-wrap:anywhere}
+.skey .atag{margin-right:0}
+.skey b{color:var(--ink)}
+@media (min-width:640px){
+  .urow{grid-template-columns:minmax(0,1.1fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1.1fr);gap:22px}
+  .urow .id{grid-column:1}
+  .urow .g.wk{grid-column:3}
+  .urow .fc{grid-column:4}
+}
 /* Usage → History: range switch, the weekly-fill chart (one bar per weekly window, drawn at measured pixel width, so strokes need no vector-effect), its legend. */
 .usg-hist-range{align-self:flex-start}
 .usg-wf{position:relative;width:100%;margin-top:12px}

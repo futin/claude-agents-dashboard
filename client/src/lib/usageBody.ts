@@ -1,4 +1,4 @@
-import type { UsageHistoryResponse, UsageProfileResponse, UsageRatesResponse } from '../../../shared/types';
+import type { AccountTokensResponse, UsageHistoryResponse, UsageProfileResponse, UsageRatesResponse } from '../../../shared/types';
 
 /**
  * The rates, profile and history routes all fail open to a 200 whose body looks like "recording off". These gate on the body's `error` marker first, so
@@ -18,6 +18,11 @@ export function usableProfile(body: UsageProfileResponse | null | undefined): Us
 /** The history body when it can be drawn, else null: a series or the gaps missing, or an `error` body, which is a failed read. */
 export function usableHistory(body: UsageHistoryResponse | null | undefined): UsageHistoryResponse | null {
   return body != null && Array.isArray(body.fiveHour) && Array.isArray(body.weekly) && Array.isArray(body.gaps) && !body.error ? body : null;
+}
+
+/** The accounts' token totals when they can be drawn, else null: an `error` body's zeros are not a count. */
+export function usableAccountTokens(body: AccountTokensResponse | null): AccountTokensResponse | null {
+  return body != null && Array.isArray(body.accounts) && !body.error ? body : null;
 }
 
 /**

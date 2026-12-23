@@ -1,8 +1,9 @@
 import { useAccounts } from '../../hooks/useAccounts';
 import { useSettings } from '../../hooks/useSettings';
-import { pickedAccount, signInNote } from '../../lib/accounts';
+import { pickedAccount, signInNote, switchable } from '../../lib/accounts';
 import { USAGE_TAB_OPTIONS, type UsageTab } from '../../lib/settings';
 import { Band } from './Sheet';
+import { UsageAccounts } from './UsageAccounts';
 import { UsageHistory } from './UsageHistory';
 import { UsageProfile } from './UsageProfile';
 import { UsageRates } from './UsageRates';
@@ -43,6 +44,7 @@ const SUBS: Record<UsageTab, string> = {
 };
 
 const ACCOUNT_SUB = 'Only this account\'s sessions and limits';
+const ALL_SUB = 'Each account has its own limits and its own reset times';
 
 const VIEWS = { forecast: UsageProfile, rates: UsageRates, history: UsageHistory } satisfies Record<UsageTab, unknown>;
 
@@ -51,16 +53,18 @@ export default function UsageView() {
   const { data, asked, picked } = useAccounts();
   const tab = settings.usageTab;
   const account = pickedAccount(data, picked) ?? undefined;
+  const all = !account && switchable(data) ? data : null;
+  const forecastSub = account ? ACCOUNT_SUB : all ? ALL_SUB : SUBS.forecast;
   const warning = account && signInNote(account);
   const label = USAGE_TAB_OPTIONS.find(t => t.value === tab)?.label ?? tab;
   const View = VIEWS[tab];
 
   return (
     <div className="usage-section">
-      <Band title={['Usage', label, account?.name].filter(Boolean).join(' · ')} sub={account && tab === 'forecast' ? ACCOUNT_SUB : SUBS[tab]} />
+      <Band title={['Usage', label, account?.name].filter(Boolean).join(' · ')} sub={tab === 'forecast' ? forecastSub : SUBS[tab]} />
       {warning && <p className="usg-warn">{warning}</p>}
       {/* Keyed by account: a switch starts from nothing, so no number of the one before can stand under the new name. */}
-      {asked && <View key={account?.accountUuid ?? ''} account={account} />}
+      {all ? <UsageAccounts data={all} tab={tab} /> : asked && <View key={account?.accountUuid ?? ''} account={account} />}
     </div>
   );
 }
