@@ -558,7 +558,7 @@ code,kbd,samp,pre{font-family:inherit}
 .arow.on .tick{visibility:visible}
 .mm{display:grid;gap:5px}
 .mm>span{display:grid;grid-template-columns:18px 1fr 30px;gap:5px;align-items:center;font-size:10px;color:var(--ink2)}
-.mm b{font-size:11px;text-align:right}
+.mm b{font-size:11px;font-weight:600;line-height:1.3;text-align:right}
 .mm em{height:4px;border-radius:999px;background:var(--steel);overflow:hidden}
 .mm em i{display:block;height:100%;border-radius:999px;background:var(--green-solid)}
 .mm em i.mid{background:var(--amber-solid)}
