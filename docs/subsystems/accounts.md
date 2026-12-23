@@ -73,6 +73,12 @@ account get it. So do [routines](routine-runs.md#the-account), and the readers t
 An account that cannot be used is a 409 with its reason: `unknown account`, `account is not signed in`, `account folder holds another account`,
 `account does not share its sessions` or `launches cannot be recorded`. It never falls back to another account, which would spend the wrong limit without a word.
 
+**Claude itself refuses to resume a session on another login than the one it began on**, because the history would go through an account whose organisation's
+admins may be able to read it (2.1.354, exit 1 before anything is written). `--allow-account-switch` answers that refusal, and the dashboard passes it only on
+the user's say-so: when the request names the account, and on later replies to a session the launch log shows was moved that way, since the transcript goes on
+naming its first owner. Every other resume goes without it and is refused by the CLI as before. The control says under the button that the account gets the whole
+conversation. A copy needs no flag.
+
 **Continue on …** (`client/src/lib/continueOn.ts`) shows on a session that stopped at a usage limit, and on one whose own account is unknown or signed out, where
 a plain reply is refused. It offers the signed-in account with the most room, meaning the lowest value of its fuller limit; the default account wins a tie, then
 the lowest number. An account at 100% is not offered, and one without a reading comes last as "limits unknown". A spend limit looks the same on disk and gets

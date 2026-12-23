@@ -137,8 +137,8 @@ sends through too, so rewording one on either side fails the typecheck (`client/
 
 ## Continuing on another account, and copies
 
-`resume` with `account` continues the same session on another login: every check above holds, and only the child's config folder changes
-([accounts](accounts.md#starting-and-continuing)). Without `account` a reply stays on the account the session is on.
+`resume` with `account` continues the same session on another login: every check above holds, and only the child's config folder changes,
+plus `--allow-account-switch` when the user moved the session to an account it did not run on before ([accounts](accounts.md#starting-and-continuing)). Without `account` a reply stays on the account the session is on.
 
 `copy: true` starts a **new** session from it instead, for one the desktop app or a terminal holds. `copyTarget` (`server/lib/resume-target.ts`) keeps the
 checks for an unknown session, a missing or gone folder and the three held windows. It replaces the surface and process checks with one of its own: the scanned

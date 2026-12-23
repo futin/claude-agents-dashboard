@@ -168,6 +168,11 @@ export interface SpawnInput {
    */
   copyFrom?: string;
   /**
+   * With {@link resume}: the user moved this session to another account, so the CLI's refusal to send its history through a login it did not begin on is
+   * answered with `--allow-account-switch`. Never set on the dashboard's own judgement: that refusal protects who gets to read the history.
+   */
+  allowAccountSwitch?: boolean;
+  /**
    * A fresh desktop launch: append {@link DESKTOP_KICKOFF_PROMPT} to the system prompt with `--system-prompt-snapshot off`. The CLI otherwise
    * records the rendered system prompt and replays it on every resume (measured 2.1.319, 2026-11-10), so the desktop app's turns would keep the
    * instruction to stop early.
@@ -341,6 +346,7 @@ export function buildSpawnArgs(input: SpawnInput): string[] {
   const args = input.resume
     ? ['-p', '--resume', input.sessionId, '--permission-mode', input.permissionMode]
     : ['-p', ...(input.copyFrom ? ['--resume', input.copyFrom, '--fork-session'] : []), '--session-id', input.sessionId, '--permission-mode', input.permissionMode];
+  if (input.resume && input.allowAccountSwitch) args.push('--allow-account-switch');
   if (input.model) args.push('--model', input.model);
   if (input.effort) args.push('--effort', input.effort);
   if (input.name) args.push('-n', input.name);

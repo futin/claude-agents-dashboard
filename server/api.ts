@@ -1394,7 +1394,7 @@ export async function serveSpawn(config: Config, req: IncomingMessage, res: Serv
       } else {
         // A resume keeps the plugin set its first launch had, whatever this request asks: the trim file that launch wrote, or none.
         const settingsFile = existingTrimFile(rid) ?? undefined;
-        sessionId = launch(config, ref, { ...input, ...(settingsFile ? { settingsFile } : {}) }, rid);
+        sessionId = launch(config, ref, { ...input, allowAccountSwitch: on.switched, ...(settingsFile ? { settingsFile } : {}) }, rid);
         clearHandOverFailed(rid);
       }
     } else {

@@ -7,22 +7,40 @@
 import type { ChildProcess } from 'node:child_process';
 
 import { folderAccountUuid, type LoginFolder } from './account-folders.js';
-import { canRecordLaunches, cancelLaunch, recordLaunch, type LaunchRecord } from './account-launches.js';
+import { canRecordLaunches, cancelLaunch, launchesOf, recordLaunch, type LaunchRecord } from './account-launches.js';
 import { ensureLinks } from './account-links.js';
 import { accountContext, currentAccount, machineAccounts } from './account-of.js';
 import type { KnownAccounts } from './account-store.js';
-import { accountEvidence, projectsRoot } from './scan.js';
-import { readTranscript } from './transcript.js';
+import { accountEvidence, projectsRoot, type TranscriptRef } from './scan.js';
+import { readTranscript, type ParsedTranscript } from './transcript.js';
 import { resolveTranscript } from './transcript-listing.js';
 
-/** `folder: null` is a machine without any login folder: the child then gets the environment it always got. */
-export type LaunchAccount = { folder: LoginFolder | null } | { refuse: { status: number; error: string } };
+/**
+ * `folder: null` is a machine without any login folder: the child then gets the environment it always got. `switched` marks a resume the user moved off the
+ * account the session ran on before, the only kind `claude` may be told to accept.
+ */
+export type LaunchAccount = { folder: LoginFolder | null; switched?: boolean } | { refuse: { status: number; error: string } };
 
-function sessionAccount(sessionId: string, known: KnownAccounts): string | null {
+function parsedTranscript(sessionId: string): { ref: TranscriptRef; parsed: ParsedTranscript } | null {
   const ref = resolveTranscript(projectsRoot(), sessionId);
   const parsed = ref ? readTranscript(ref.file) : null;
+  return ref && parsed ? { ref, parsed } : null;
+}
+
+function sessionAccount(sessionId: string, known: KnownAccounts): string | null {
+  const t = parsedTranscript(sessionId);
   const ctx = accountContext({ known });
-  return ref && parsed && ctx ? currentAccount(ctx, accountEvidence(ref, parsed)) : null;
+  return t && ctx ? currentAccount(ctx, accountEvidence(t.ref, t.parsed)) : null;
+}
+
+/**
+ * Whether resuming on `uuid` sends the session's history through another login than it ran on, with the user's say-so. That is a request naming the account, or
+ * an earlier one in the launch log: a move leaves the transcript's owner as it was, so every later reply meets the same refusal of the CLI.
+ */
+function userSwitched(sessionId: string, uuid: string, named: boolean): boolean {
+  const launched = launchesOf(sessionId).map(l => l.accountUuid);
+  if (!named && !launched.includes(uuid)) return false;
+  return [parsedTranscript(sessionId)?.parsed.owner ?? null, ...launched].some(a => a !== uuid);
 }
 
 /** The account a request runs on, checked against the disk as it is now. Synchronous, so the answer still holds when the caller launches in the same step. */
@@ -40,11 +58,12 @@ export function launchAccount(req: { account?: string; resumeId?: string }): Lau
   if (!folder) return refuse('account is not signed in');
   // The listing remembers identities by file stat; whose limit gets spent is worth reading the file.
   if (folderAccountUuid(folder.dir) !== account.accountUuid) return refuse('account folder holds another account');
-  if (folder.main) return { folder };
+  const switched = req.resumeId !== undefined && userSwitched(req.resumeId, account.accountUuid, req.account !== undefined);
+  if (folder.main) return { folder, switched };
   if (!ensureLinks(folder.dir).sharesProjects) return refuse('account does not share its sessions');
   // Unrecorded, the session would read as the main account's from here on. The main account needs no record to be read right.
   if (!canRecordLaunches()) return refuse('launches cannot be recorded');
-  return { folder };
+  return { folder, switched };
 }
 
 /** Whether the session's transcript has anything from after `atMs`. */

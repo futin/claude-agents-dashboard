@@ -90,6 +90,12 @@ export async function run(): Promise<number> {
       answer = () => ({ surface: 'dashboard', sessionId: 'sess-1' });
     }));
 
+    tally(await test('says that the other account gets the conversation', async () => {
+      const m = await mount(board(row()));
+      assert.strictEqual($(m.container, '.cont .cont-note').textContent, 'The account you continue on gets the whole conversation.');
+      await m.unmount();
+    }));
+
     tally(await test('two targets or more: a menu lists the rest with their limits, and a pick there sends that account', async () => {
       const m = await mount(board(row()), accountsOf([A, B, C, D]));
       assert.strictEqual(go(m).textContent, 'Continue on Timify 2');

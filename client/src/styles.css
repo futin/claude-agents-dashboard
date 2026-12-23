@@ -984,13 +984,13 @@ code,kbd,samp,pre{font-family:inherit}
 .cont-t{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cont-more{width:32px;padding:0}
 .cont-list{display:flex;flex-direction:column;border:1px solid var(--hairline2);border-radius:12px;padding:4px}
-.cont-list .hint{margin-left:auto;flex:none}
-.cont-none,.cont-done,.cont-err{font-size:12px;line-height:1.45;color:var(--ink2);overflow-wrap:anywhere}
-.cont-err{color:var(--red)}
+.cont-list .hint{margin-left:auto;flex:none;color:var(--ink2)}
+.cont-none,.cont-done,.cont-note,.cont-err{font-size:12px;line-height:1.45;color:var(--ink2);overflow-wrap:anywhere}
+.cont-err{color:color-mix(in srgb,var(--red) 70%,var(--ink))}
 .inspect>.cont,.tile>.cont{margin-top:14px}
 .quiet>.cont{padding:0 20px 14px}
-.ledger tr.cont-line td{background:none;box-shadow:none;padding-bottom:14px}
-.ledger tr.cont-line.selected td{background:var(--strip-hi);box-shadow:inset 3px 0 0 var(--ink)}
+.ledger tr.expand.cont-line td{background:none;box-shadow:none;padding-bottom:14px}
+.ledger tr.expand.cont-line.selected td{background:var(--strip-hi);box-shadow:inset 3px 0 0 var(--ink)}
 @media (min-width:768px){.inspect>.cont,.quiet>.cont,.ledger .cont{max-width:360px}}
 
 /* ── List: one table, the open row expands underneath itself ──────────────── */
@@ -2408,7 +2408,7 @@ body.pj-dragging,body.pj-dragging *{cursor:grabbing!important;user-select:none}
 .swatches{display:flex;gap:8px;padding:4px 0}
 .swatch{width:28px;height:28px;padding:0;border:0;border-radius:999px;cursor:pointer}
 .swatch[aria-pressed=true]{box-shadow:0 0 0 2px var(--strip),0 0 0 4px var(--ink)}
-.sacc-err{font-size:12px;line-height:1.45;color:var(--red);overflow-wrap:anywhere}
+.sacc-err{font-size:12px;line-height:1.45;color:color-mix(in srgb,var(--red) 70%,var(--ink));overflow-wrap:anywhere}
 .sacc-own,.sacc-note,.sacc-said{margin:0;font-size:12px;line-height:1.5;color:var(--ink2)}
 .sacc-note{padding-bottom:4px}
 .sacc-said{margin-top:12px;color:var(--ink)}

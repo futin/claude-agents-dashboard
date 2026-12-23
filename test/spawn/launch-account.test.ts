@@ -224,6 +224,34 @@ export async function run(): Promise<number> {
     assert.equal((await b.spawn({ resume: UNKNOWN, account: B })).status, 200);
   })));
 
+  // The CLI refuses to send a session's history through another login than the one it began on unless told so (2.1.354).
+  check(await testAsync("the CLI's account switch: for an account the user named and the replies that follow, for nothing else", () => bed(async b => {
+    const switched = async (body: Partial<SpawnRequest>): Promise<boolean> => {
+      const { status, json } = await b.spawn(body);
+      assert.equal(status, 200, String(json?.error));
+      const { args, child } = b.calls.at(-1)!;
+      child.exitCode = 0;
+      child.emit('exit', 0, null);
+      resetLaunches();
+      return args.includes('--allow-account-switch');
+    };
+    assert.equal(await switched(FRESH), false, 'a new session');
+    assert.equal(await switched({ ...FRESH, account: B }), false, 'a new session on a named account');
+    assert.equal(await switched({ resume: ON_A }), false, 'a reply on its own account');
+    assert.equal(await switched({ resume: ON_B }), false, 'a reply on its own account, the second one');
+    assert.equal(await switched({ resume: ON_B, account: B }), false, 'continued where it is');
+    assert.equal(await switched({ resume: ON_A, account: B, copy: true }), false, 'a copy is a new session');
+    assert.equal(await switched({ resume: ON_A, account: B }), true, 'continued on another account');
+    assert.equal(await switched({ resume: ON_A }), true, 'a reply after the move');
+    assert.equal(await switched({ resume: ON_A, account: A }), true, 'continued back');
+    assert.equal(await switched({ resume: UNKNOWN, account: B }), true, 'nobody knows where it began');
+  })));
+
+  check(await testAsync('one account known: a transcript naming a former one is left to the CLI to refuse', () => bed(async b => {
+    assert.equal((await b.spawn({ resume: ON_B })).status, 200);
+    assert.ok(!b.calls[0]!.args.includes('--allow-account-switch'));
+  }, { accounts: 1 })));
+
   check(await testAsync('refused: any account but the main one while the launch log cannot be written', () => bed(async b => {
     fs.mkdirSync(path.join(b.h.home, '.claude', 'dashboard', 'account-launches.jsonl'), { recursive: true });
     fs.chmodSync(path.join(b.h.home, '.claude', 'dashboard', 'account-launches.jsonl'), 0o555);

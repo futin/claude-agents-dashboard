@@ -79,6 +79,7 @@ export function ContinueOn({ s, offer, prompt, onOpenChat }: {
           ))}
         </div>
       )}
+      {target && !copied && <span className="cont-note">The account you continue on gets the whole conversation.</span>}
       {needsToken && <TokenPrompt onSave={setToken} />}
       {error && <div className="cont-err" role="alert">{resumeErrorText(error)}</div>}
     </div>
