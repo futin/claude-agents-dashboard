@@ -143,10 +143,12 @@ request for it and `/api/sessions/:id/chat` knows nothing of it. Three behaviour
   class on the card: the base (band) tier hides the list under it, and a rule inside the `min-width:768px` block shows the list regardless, so on desktop the
   class does nothing and the folded line gives way to the head row. A `max-width` query is not available — `test/guards/breakpoints.test.ts` fails on one. Fold state
   is component state, not persisted.
-- **The list scrolls to the running task once.** The first time the card has something to show, the first running task (else the first pending) is centred by
-  setting the list's own `scrollTop` — `scrollIntoView` would drag the drawer and the page — and never again, so a later poll does not fight a reader who
-  scrolled away. A folded phone list is `display:none`, has no geometry and cannot be scrolled, so the one scroll waits for the first unfold instead of being
-  spent.
+- **The list centres on the running task until the reader takes it.** The first time the card has something to show, the first running task (else the first
+  pending) is centred by setting the list's own `scrollTop` — `scrollIntoView` would drag the drawer and the page. It is centred again when the list's box
+  changes size or a web font lands, because on desktop the Tokens spent and PR cards answer after the drawer opens and take their height from this list: a
+  single write on open kept the position of the taller box and cut the running row off. The first wheel, touch move, press or key on the list ends that for
+  the drawer instance, and a new running task alone never scrolls, so a poll does not fight a reader. A folded phone list is `display:none` and has no
+  geometry, so it waits for the unfold.
 - **Never an empty card.** No tasks and an all-deleted list both render nothing; a list with nothing started says `Not started`, a finished one
   `✓ All tasks done` with the bar in `--ink3`.
 

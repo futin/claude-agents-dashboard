@@ -206,6 +206,58 @@ export async function run(): Promise<number> {
       }
     }));
 
+    tally(await test('TasksCard: a list that changes size or gets its font re-centres on the live task until the reader takes over', async () => {
+      // The drawer's Tokens spent and PR cards answer after the first paint and take their height from this list.
+      const proto = dom.window.HTMLElement.prototype as unknown as object;
+      const geo = { clientHeight: 254, offsetTop: 196, offsetHeight: 44 };
+      const saved = Object.fromEntries(Object.keys(geo).map(k => [k, Object.getOwnPropertyDescriptor(proto, k)]));
+      for (const k of Object.keys(geo) as (keyof typeof geo)[]) Object.defineProperty(proto, k, { configurable: true, get: () => geo[k] });
+      const g = globalThis as Record<string, unknown>;
+      const savedRo = g.ResizeObserver;
+      const observers = new Set<{ el: Element | null; fire: () => void }>();
+      g.ResizeObserver = class {
+        el: Element | null = null;
+        constructor(readonly fire: () => void) {}
+        observe(el: Element) { this.el = el; observers.add(this); }
+        disconnect() { observers.delete(this); }
+      };
+      const fonts = new dom.window.EventTarget() as unknown as EventTarget;
+      Object.defineProperty(dom.window.document, 'fonts', { configurable: true, value: fonts });
+      const resize = (el: Element) => { for (const o of observers) if (o.el === el) o.fire(); };
+      const tasks = [task('1', 'completed'), task('2', 'in_progress'), task('3', 'pending')];
+      try {
+        for (const type of ['wheel', 'touchmove', 'pointerdown', 'keydown']) {
+          geo.clientHeight = 254;
+          geo.offsetTop = 196;
+          const m = await render(h(TasksCard, { tasks, plan: null }));
+          const list = $(m.container, '.task-list');
+          assert.strictEqual(list.scrollTop, 91, 'centred in the tall list: 196 - (254 - 44) / 2');
+          geo.clientHeight = 130;
+          resize(list);
+          assert.strictEqual(list.scrollTop, 153, 'a late sibling card shrank the list: 196 - (130 - 44) / 2');
+          geo.offsetTop = 213;
+          fonts.dispatchEvent(new Event('loadingdone'));
+          assert.strictEqual(list.scrollTop, 170, 'the web font wrapped a row above onto a second line');
+
+          list.dispatchEvent(new dom.window.Event(type, { bubbles: true }) as unknown as Event);
+          list.scrollTop = 7;
+          geo.clientHeight = 100;
+          resize(list);
+          fonts.dispatchEvent(new Event('loadingdone'));
+          assert.strictEqual(list.scrollTop, 7, `${type}: the reader has the list now`);
+          await m.unmount();
+          assert.strictEqual(observers.size, 0, 'unmounting stops the observer');
+        }
+      } finally {
+        g.ResizeObserver = savedRo;
+        delete (dom.window.document as unknown as Record<string, unknown>).fonts;
+        for (const [k, d] of Object.entries(saved)) {
+          if (d) Object.defineProperty(proto, k, d);
+          else delete (proto as Record<string, unknown>)[k];
+        }
+      }
+    }));
+
     tally(await test('SessionDetail: loading while the first answer is out; a failed first answer says so', async () => {
       dom.onFetch(() => new Promise(() => {}));
       const m = await render(h(SessionDetail, { id: 'abc' }));

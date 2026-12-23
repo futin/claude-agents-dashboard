@@ -18,21 +18,38 @@ export function TasksCard({ tasks, plan }: { tasks: SessionTask[] | null; plan: 
   const p = taskProgress(tasks);
   const [folded, setFolded] = useState(true);
   const listRef = useRef<HTMLOListElement>(null);
-  // Once per drawer instance: a reader scrolling the list must not be pulled back by the next 3s poll.
-  const scrolled = useRef(false);
+  // Set by the reader's first touch of the list: from then on nothing here may move it.
+  const taken = useRef(false);
   const targetId = p ? scrollTargetId(p) : null;
+  const target = useRef(targetId);
+  target.current = targetId;
+  const hasTarget = targetId !== null;
 
+  // Centres on open, then again whenever the box or the font settles: the cards beside this one answer their own requests and take their height from the
+  // list, so one write on open is measured against a box that is about to shrink. A new live task is no reason to scroll, hence `hasTarget`, not the id.
   useLayoutEffect(() => {
     const list = listRef.current;
-    if (scrolled.current || targetId === null || !list) return;
-    // A display:none list has no geometry and ignores scrollTop, so a folded phone defers the scroll to the first unfold rather than spending it.
-    if (list.clientHeight === 0) return;
-    const li = Array.from(list.children).find(c => (c as HTMLElement).dataset.taskId === targetId) as HTMLElement | undefined;
-    if (!li) return;
-    // scrollTop, not scrollIntoView: that one scrolls every ancestor, and here it would drag the drawer and the page.
-    list.scrollTop = li.offsetTop - (list.clientHeight - li.offsetHeight) / 2;
-    scrolled.current = true;
-  }, [targetId, folded]);
+    if (!hasTarget || !list) return;
+    const centre = () => {
+      // A display:none list has no geometry and ignores scrollTop, so a folded phone waits for the unfold.
+      if (taken.current || list.clientHeight === 0) return;
+      const li = Array.from(list.children).find(c => (c as HTMLElement).dataset.taskId === target.current) as HTMLElement | undefined;
+      // scrollTop, not scrollIntoView: that one scrolls every ancestor, and here it would drag the drawer and the page.
+      if (li) list.scrollTop = li.offsetTop - (list.clientHeight - li.offsetHeight) / 2;
+    };
+    centre();
+    const ro = new ResizeObserver(centre);
+    ro.observe(list);
+    // A font swap changes row heights without resizing the list's own box.
+    document.fonts?.addEventListener('loadingdone', centre);
+    return () => {
+      ro.disconnect();
+      document.fonts?.removeEventListener('loadingdone', centre);
+    };
+  }, [hasTarget, folded]);
+
+  // Input, not `scroll`: our own writes, clamping and scroll anchoring all fire that one too.
+  const take = () => { taken.current = true; };
 
   if (!p) return null;
   const line = taskLine(p);
@@ -54,7 +71,7 @@ export function TasksCard({ tasks, plan }: { tasks: SessionTask[] | null; plan: 
         <div className={`fill${p.allDone ? ' done' : ''}`} style={{ width: `${p.pct}%` }} />
       </div>
       {status && <div className={`task-status${p.allDone ? '' : ' idle'}`}>{status}</div>}
-      <ol className="task-list" ref={listRef}>
+      <ol className="task-list" ref={listRef} onWheel={take} onTouchMove={take} onPointerDown={take} onKeyDown={take}>
         {(tasks ?? []).map(t => {
           const kind = kindOf(t);
           return (
