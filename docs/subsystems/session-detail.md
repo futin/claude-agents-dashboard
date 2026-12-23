@@ -63,11 +63,14 @@ below), then one 16 KB head per transcript in the lookback (`warmLaunchCwds` in 
 rows read through `readTranscript`), then the agent fold of each candidate with an `agent-*.jsonl` written within `SUBAGENT_STALL_MS`
 (`parentsWithFreshSubagents` in `scan.ts`, folded by `readAgentsCachedAsync`, #790) — the parents whose fold `subagentRunning` would otherwise run
 synchronously. Each warm does the same reads into the same cache the scan would, a few files per event-loop turn: it yields once 8 ms
-of work is spent (`sliceClock`). Each warm also opens a file its cache misses asynchronously first (`openAhead`, `server/lib/open-ahead.ts`), as do
-the desktop-store warm and the startup cwd warm: on this machine an on-access scanner held single `openSync` calls 45–102 ms (2026-12-03), and the async
-open moves that wait to the threadpool, so the read's own open finds the verdict cached (sync opens then peaked at 23–38 ms). On 2026-12-03 (macOS, 3,700
-transcripts, load averages 10–26 on 10 cores) a cold first poll's longest event-loop block went from 533–660 ms on `main` to 40–113 ms over 16 runs,
-three of them above 100 ms.
+of work is spent (`sliceClock`). Each warm also opens a file its cache misses asynchronously first (`openAhead`, `server/lib/open-ahead.ts`): on this machine an
+on-access scanner held single `openSync` calls 45–102 ms (2026-12-03), and the async open moves that wait to the threadpool, so the read's own open finds the
+verdict cached (sync opens then peaked at 23–38 ms). On 2026-12-03 (macOS, 3,700 transcripts, load averages 10–26 on 10 cores) a cold first poll's longest
+event-loop block went from 533–660 ms on `main` to 40–113 ms over 16 runs, three of them above 100 ms. The two startup passes go further, since they cover every
+project dir and every desktop record: each file gets one asynchronous open and is read through that handle, so nothing in them opens a file on the event loop
+(`readCwds` in `transcript.ts`, `warmDesktopStore`). Opening ahead was not enough there: with the scanner busy the second, synchronous open was slow too, and
+the cwd pass alone held the server for 15 s of its 22 s (2026-12-23, load average ~60, 355 dirs). On the same day at load 30–50 a cold start went from ~3,570
+synchronous opens to ~130, and its first `/api/sessions` answer from 5.0–8.3 s to 2.2–2.4 s (two runs each).
 
 - **A result confirms the call.** A `TaskCreate` becomes a task only when its result carries `toolUseResult.task.id`, and a `TaskUpdate` applies only on
   `success: true` — a call that failed validation changes nothing. A call whose result never arrives (a session killed mid-call) stays pending and is never

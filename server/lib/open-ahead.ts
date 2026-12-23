@@ -1,8 +1,9 @@
 /**
  * Open a file asynchronously and close it, before a synchronous read of it (#721). Where an open itself is slow — an on-access scanner on this machine
  * held single opens 45–102 ms on 2026-12-03 — the wait then runs on the threadpool instead of the event loop, and the read's own `openSync` finds the
- * scanner's verdict cached. The async warms call it only for a file their cache misses, so a warm poll opens nothing extra. Never rejects: a file that
- * cannot be opened is left for the read to report as it always has.
+ * scanner's verdict cached. That only softens the cost: with the scanner busy, a second open of the same file still took ~2 ms (2026-12-23), so a pass over
+ * hundreds of files reads through one asynchronous open instead (`readCwds`, `warmDesktopStore`). The poll's warms call this only for a file their cache
+ * misses, so a warm poll opens nothing extra. Never rejects: a file that cannot be opened is left for the read to report as it always has.
  */
 
 import fsp from 'node:fs/promises';

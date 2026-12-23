@@ -32,10 +32,10 @@
  */
 
 import fs from 'node:fs';
+import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { setImmediate as yieldToLoop } from 'node:timers/promises';
 
-import { openAhead } from './open-ahead.js';
 import { desktopDataDirs } from './paths.js';
 
 export interface ArchivedOptions {
@@ -163,28 +163,58 @@ function subdirs(dir: string): string[] {
  *
  * A verdict that needed the parse is null when the file is unreadable or malformed.
  */
-function classifyRecord(file: string): { archivedId: string | null; liveId: string | null } {
+function classifyRecord(file: string): Verdict {
   classified++;
   const prefix = readPrefix(file);
-  const provenLive = prefix !== null && /"isArchived"\s*:\s*false/.test(prefix) && !/"isArchived"\s*:\s*true/.test(prefix);
+  return prefixVerdict(prefix) ?? parsedVerdict(prefix, () => fs.readFileSync(file, 'utf8'));
+}
 
-  let liveFromPrefix: string | null = null;
-  if (provenLive) {
-    const ids = [...prefix.matchAll(/"cliSessionId"\s*:\s*"([^"\\]+)"/g)];
-    if (ids.length === 1 && !/"cliSessionId"\s*:\s*(?!")/.test(prefix)) liveFromPrefix = ids[0]![1]!;
+/** {@link classifyRecord} for the warm: the same verdict, from one asynchronous open instead of up to two that hold the event loop. */
+async function classifyRecordAsync(file: string): Promise<Verdict> {
+  classified++;
+  let handle: fsp.FileHandle | undefined;
+  try {
+    handle = await fsp.open(file, 'r');
+    const { bytesRead, buffer } = await handle.read(Buffer.alloc(PREFIX_BYTES), 0, PREFIX_BYTES, 0);
+    const prefix = buffer.toString('utf8', 0, bytesRead);
+    const quick = prefixVerdict(prefix);
+    if (quick) return quick;
+    // The read above named its position, so this one still starts at byte 0.
+    const text = await handle.readFile('utf8');
+    return parsedVerdict(prefix, () => text);
+  } catch {
+    return { archivedId: null, liveId: null };
+  } finally {
+    await handle?.close().catch(() => {});
   }
-  if (provenLive && liveFromPrefix !== null) return { archivedId: null, liveId: liveFromPrefix };
+}
 
+type Verdict = Omit<Verdicts, 'mtimeMs'>;
+
+/** True when the prefix rules an archive out. */
+function isProvenLive(prefix: string | null): prefix is string {
+  return prefix !== null && /"isArchived"\s*:\s*false/.test(prefix) && !/"isArchived"\s*:\s*true/.test(prefix);
+}
+
+/** The verdict of a record its prefix alone settles, else null. */
+function prefixVerdict(prefix: string | null): Verdict | null {
+  if (!isProvenLive(prefix)) return null;
+  const ids = [...prefix.matchAll(/"cliSessionId"\s*:\s*"([^"\\]+)"/g)];
+  return ids.length === 1 && !/"cliSessionId"\s*:\s*(?!")/.test(prefix) ? { archivedId: null, liveId: ids[0]![1]! } : null;
+}
+
+/** The verdict of a record that needs the full parse; `read` may throw. */
+function parsedVerdict(prefix: string | null, read: () => string): Verdict {
   let record: { isArchived?: unknown; cliSessionId?: unknown };
   try {
-    record = JSON.parse(fs.readFileSync(file, 'utf8'));
+    record = JSON.parse(read());
   } catch {
     return { archivedId: null, liveId: null };
   }
   const id = typeof record?.cliSessionId === 'string' && record.cliSessionId ? record.cliSessionId : null;
   const archived = record?.isArchived === true;
   return {
-    archivedId: provenLive || !archived ? null : id,
+    archivedId: isProvenLive(prefix) || !archived ? null : id,
     liveId: archived ? null : id
   };
 }
@@ -316,10 +346,10 @@ export function desktopStoreIds(options: ArchivedOptions = {}): {
 let inFlight: Promise<void> | null = null;
 
 /**
- * Classify every record the cache lacks or holds at an older mtime, yielding to the event loop between records, so the first poll after a restart
- * finds the cache warm instead of classifying the whole store synchronously on the request path. Writes the same verdict a sweep would for the same
- * mtime, so a poll that lands mid-warm is still correct. Never deletes an entry (that stays the sweep's job) and never rejects: an absent root (every
- * non-macOS host) resolves at once.
+ * Classify every record the cache lacks or holds at an older mtime, each from one asynchronous open and yielding to the event loop between records, so
+ * the first poll after a restart finds the cache warm instead of classifying the whole store synchronously on the request path. Writes the same verdict a
+ * sweep would for the same mtime, so a poll that lands mid-warm is still correct. Never deletes an entry (that stays the sweep's job) and never rejects:
+ * an absent root (every non-macOS host) resolves at once.
  *
  * While one warm runs, every further call returns that same promise; once it settles, the next call starts a new pass, so a record changed later is
  * re-read by a later warm.
@@ -343,8 +373,7 @@ async function classifyStore(options: ArchivedOptions): Promise<void> {
     for (const rec of storeRoots(options).flatMap(listRecords)) {
       const cached = cache.get(rec.file);
       if (!cached || cached.mtimeMs < rec.mtimeMs) {
-        await openAhead(rec.file);
-        cache.set(rec.file, { mtimeMs: rec.mtimeMs, ...classifyRecord(rec.file) });
+        cache.set(rec.file, { mtimeMs: rec.mtimeMs, ...await classifyRecordAsync(rec.file) });
       }
       await yieldToLoop();
     }

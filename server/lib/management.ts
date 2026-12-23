@@ -30,8 +30,7 @@ import { claudeHome, claudeJsonPath, defaultClaudeRoots, isClaudeOwned, isUnder 
 import { listTranscripts, projectsRoot } from './scan.js';
 import type { TranscriptRef } from './scan.js';
 import { sharedListing, warmListing } from './transcript-listing.js';
-import { openAhead } from './open-ahead.js';
-import { readTranscript } from './transcript.js';
+import { readCwds, readTranscript } from './transcript.js';
 import { linkedWorktreeGitdir } from './worktree-repo.js';
 import type { Config } from './config.js';
 import type {
@@ -763,7 +762,10 @@ function transcriptCwds(t: { file: string; mtimeMs: number; size: number }): Tra
   const hit = cwdCache.get(t.file);
   if (hit && hit.mtimeMs === t.mtimeMs && hit.size === t.size) return hit.cwds;
   const parsed = readTranscript(t.file);
-  const cwds = parsed ? { originCwd: parsed.originCwd, cwd: parsed.cwd } : null;
+  return rememberCwds(t, parsed ? { originCwd: parsed.originCwd, cwd: parsed.cwd } : null);
+}
+
+function rememberCwds(t: { file: string; mtimeMs: number; size: number }, cwds: TranscriptCwds): TranscriptCwds {
   if (cwdCache.size >= CWD_CACHE_MAX) cwdCache.clear();
   cwdCache.set(t.file, { mtimeMs: t.mtimeMs, size: t.size, cwds });
   return cwds;
@@ -773,7 +775,7 @@ function transcriptCwds(t: { file: string; mtimeMs: number; size: number }): Tra
 let cwdWarm: Promise<void> | null = null;
 
 /**
- * Parse every project dir's newest transcript into the cwd cache, yielding to the event loop between dirs, so the first `GET /api/pins` after a
+ * Read the cwds of every project dir's newest transcript into the cwd cache, one asynchronous open each (`readCwds`), so the first `GET /api/pins` after a
  * restart finds the cache warm instead of parsing ~300 transcripts inline. No age and no archive filter: it warms the superset any reader's filter
  * picks from, bar a dir whose newest transcript is archived, which costs one parse on the first request. While one warm runs, every further call
  * returns that same promise; once it settles, the next call starts a new pass. Never rejects: an absent root resolves at once.
@@ -816,8 +818,7 @@ async function parseNewestCwds(root: string): Promise<void> {
     await warmListing(root);
     for (const t of newestPerDir(sharedListing(root), () => true).values()) {
       const hit = cwdCache.get(t.file);
-      if (!hit || hit.mtimeMs !== t.mtimeMs || hit.size !== t.size) await openAhead(t.file);
-      transcriptCwds(t);
+      if (!hit || hit.mtimeMs !== t.mtimeMs || hit.size !== t.size) rememberCwds(t, await readCwds(t.file));
       await yieldToLoop();
     }
   } catch {
