@@ -1,6 +1,6 @@
 /**
- * Two checks the request listener runs before any route, both aimed at the user's own browser rather than at other machines — the LAN/tailnet trust
- * model in docs/subsystems/remote-access.md is unchanged by either.
+ * Two checks the request listener runs before any route, and one pair of headers it puts on every response. All three are aimed at the user's own browser
+ * rather than at other machines — the LAN/tailnet trust model in docs/subsystems/remote-access.md is unchanged by any of them.
  *
  * - {@link hostAllowed} — DNS rebinding. A page on `evil.example` can re-point its own name at 127.0.0.1 and then read every open GET route as
  *   same-origin. The browser still sends `Host: evil.example`, so refusing names that public DNS could have handed out closes it. This is the prod
@@ -8,9 +8,20 @@
  * - {@link crossSiteWrite} — CSRF. The write gate trusts loopback and the tailnet with no token, and `readJsonBody` parses any Content-Type, so a
  *   `no-cors` `text/plain` POST from any site the user's own browser visits would reach them without a preflight. The hooks and curl send neither header checked here,
  *   so they are unaffected.
+ * - {@link FRAME_HEADERS} — clickjacking. A page that shows the dashboard in a transparent frame can steer a real click onto one of its buttons. The POST
+ *   that follows is the dashboard's own, so it is `same-origin` and {@link crossSiteWrite} lets it by; only the browser can refuse, before the page is shown.
  *
  * Pure: headers in, verdict out. The listener owns the 403s.
  */
+
+/**
+ * Tells the browser never to show a response in a frame. `X-Frame-Options` is for browsers without `frame-ancestors`. The listener sets both in prod and
+ * `vite.config.ts` in dev, where Vite serves the page.
+ */
+export const FRAME_HEADERS: Readonly<Record<string, string>> = {
+  'X-Frame-Options': 'DENY',
+  'Content-Security-Policy': "frame-ancestors 'none'"
+};
 
 /**
  * Suffixes no public DNS answer can rebind: `.localhost` is loopback by spec, `.local` is mDNS (LAN-only), and `.ts.net` names are served by Tailscale's
