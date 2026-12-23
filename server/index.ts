@@ -25,7 +25,7 @@
  *   GET  /api/releases          → the dashboard's own releases from its local tags (see lib/releases.ts)
  *   GET  /api/dismiss           → a tapped desk push lands here; the page closes itself
  *   GET  /api/hub/widgets       → Lookout hub catalog (see lib/hub-widgets.ts)
- *   GET  /api/hub/widgets/:id   → one widget's data
+ *   GET  /api/hub/widgets/:id   → one widget's data (?account= on usage and sessions); /:id/params/account/options lists the accounts
  *   POST /api/hub/widgets/...   → action paths; the write gate, then 404 — no actions are declared
  *   everything else             → static files from client/dist (production build)
  *
