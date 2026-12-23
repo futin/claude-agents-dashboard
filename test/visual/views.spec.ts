@@ -14,10 +14,10 @@ import { pinsWithGone } from './fixtures/pins.js';
 import { expect, test } from './harness.js';
 import { isReady, openSwitcher, stage, type StageOpts } from './stage.js';
 import { DAYLIGHT_TIERS } from './tiers.js';
-import { SECOND_ACCOUNT, twoAccounts } from './fixtures/two-accounts.js';
+import { newAccount, SECOND_ACCOUNT, twoAccounts } from './fixtures/two-accounts.js';
 
 interface ShotCase extends StageOpts {
-  kind: 'shot' | 'detail' | 'triage' | 'git-matrix' | 'git-inspector' | 'git-branches' | 'projects-tiles' | 'projects-columns' | 'projects-lists' | 'routines-runs' | 'releases' | 'accounts' | 'accounts-list' | 'accounts-spawn' | 'accounts-switcher' | 'accounts-picked';
+  kind: 'shot' | 'detail' | 'triage' | 'git-matrix' | 'git-inspector' | 'git-branches' | 'projects-tiles' | 'projects-columns' | 'projects-lists' | 'routines-runs' | 'releases' | 'accounts' | 'accounts-list' | 'accounts-spawn' | 'accounts-switcher' | 'accounts-picked' | 'accounts-new';
   /** Per-pixel colour tolerance overriding the config's `0`; `maxDiffPixels` stays `0`, so a pixel that really changes colour still fails the shot. */
   threshold?: number;
   /** Selectors painted over before the comparison, for a native control whose glyphs Chromium places a pixel apart at random. */
@@ -110,17 +110,24 @@ const CASES: ShotCase[] = [
   // The header switcher with its list open: all accounts, and one picked, which adds its gauges and leaves only its sessions on the board.
   { ...ACCOUNTS, section: 'sessions', width: 375, kind: 'accounts-switcher' },
   { ...ACCOUNTS, section: 'sessions', width: 1280, kind: 'accounts-switcher' },
-  { ...ACCOUNTS, section: 'sessions', width: 1280, storage: { 'dashboard.account': SECOND_ACCOUNT }, kind: 'accounts-picked' }
+  { ...ACCOUNTS, section: 'sessions', width: 1280, storage: { 'dashboard.account': SECOND_ACCOUNT }, kind: 'accounts-picked' },
+  // Usage: the comparison, the page that asks for an account first (Token value; History's differs by one sentence), one account's forecast, and a new one's.
+  { ...ACCOUNTS, section: 'usage', width: 375, kind: 'accounts' },
+  { ...ACCOUNTS, section: 'usage', width: 1280, kind: 'accounts' },
+  { ...ACCOUNTS, section: 'usage', width: 1280, usageTab: 'rates', kind: 'accounts-list' },
+  { ...ACCOUNTS, section: 'usage', width: 1280, storage: { 'dashboard.account': SECOND_ACCOUNT }, kind: 'accounts-picked' },
+  { ...ACCOUNTS, section: 'usage', width: 375, storage: { 'dashboard.account': SECOND_ACCOUNT }, fixtures: newAccount, kind: 'accounts-new' }
 ];
 /** Shots of something `position: fixed` or opened over the page: the viewport, as a full-page shot would append the board scrolled out beneath. */
-const VIEWPORT_ONLY: readonly ShotCase['kind'][] = ['releases', 'accounts-spawn', 'accounts-switcher', 'accounts-picked'];
+const viewportOnly = (c: ShotCase): boolean =>
+  ['releases', 'accounts-spawn', 'accounts-switcher'].includes(c.kind) || (c.kind === 'accounts-picked' && c.section === 'sessions');
 
 /**
- * 12 per view × 7 views + 2 drawer details + 2 triage + 5 git layouts + 3 projects layouts + 2 routines runs + 2 What's new drawers + 9 with several
+ * 12 per view × 7 views + 2 drawer details + 2 triage + 5 git layouts + 3 projects layouts + 2 routines runs + 2 What's new drawers + 14 with several
  * accounts. A changed `SECTIONS` fails here until the
  * matrix (and its baselines) are reconsidered.
  */
-const EXPECTED_SHOTS = 109;
+const EXPECTED_SHOTS = 114;
 
 /** Click the version chip — through the phone menu below `md`, where the rail is folded away — and wait until the drawer is drawn and settled. */
 async function openReleases(page: Page): Promise<void> {
@@ -146,14 +153,14 @@ for (const c of CASES) {
       await expect(page.locator('.spawn')).toBeVisible();
       await expect.poll(() => isReady(page), { timeout: 5000, message: 'the start panel never settled' }).toBe(true);
     }
-    if (c.kind === 'accounts-switcher' || c.kind === 'accounts-picked') await openSwitcher(page);
+    if (c.kind === 'accounts-switcher' || (c.kind === 'accounts-picked' && c.section === 'sessions')) await openSwitcher(page);
     // `isReady` can hold while the board still shows, before the drawer has opened (#695): wait for the thing the shot photographs.
     if (c.kind === 'detail') {
       await expect(page.locator('.chat-body')).toBeVisible();
       await expect.poll(() => isReady(page), { timeout: 5000, message: 'the chat drawer never settled' }).toBe(true);
     }
     await expect(page).toHaveScreenshot(title(c).replaceAll(' · ', '-') + '.png', {
-      fullPage: !VIEWPORT_ONLY.includes(c.kind),
+      fullPage: !viewportOnly(c),
       ...(c.threshold !== undefined && { threshold: c.threshold }),
       ...(c.mask && { mask: c.mask.map((s) => page.locator(s)) })
     });

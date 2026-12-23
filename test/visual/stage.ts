@@ -6,7 +6,7 @@ import type { Page } from '@playwright/test';
 
 import type { Section } from '../../client/src/lib/sections.js';
 import type { Layout } from '../../client/src/lib/filterSort.js';
-import type { ManagementTab, RoutinesTab, Settings, ThemeId } from '../../client/src/lib/settings.js';
+import type { ManagementTab, RoutinesTab, Settings, ThemeId, UsageTab } from '../../client/src/lib/settings.js';
 
 import { EPOCH } from './fixtures/epoch.js';
 import { fixtures } from './fixtures/index.js';
@@ -26,6 +26,8 @@ export interface StageOpts {
   managementTab?: ManagementTab;
   /** The Routines sub-view; `jobs` when omitted. */
   routinesTab?: RoutinesTab;
+  /** The Usage sub-view; `forecast` when omitted. */
+  usageTab?: UsageTab;
   /** The Settings page; `local` when omitted. */
   settingsTab?: Settings['settingsTab'];
   /** Extra localStorage keys, each JSON-encoded the way usePersistedState reads them back. */
@@ -56,7 +58,7 @@ function seededSettings(opts: StageOpts): Settings {
     syncModel: '',
     syncEffort: '',
     notifyBrowser: false,
-    usageTab: 'forecast',
+    usageTab: opts.usageTab ?? 'forecast',
     settingsTab: opts.settingsTab ?? 'local',
     managementTab: opts.managementTab ?? 'git',
     routinesTab: opts.routinesTab ?? 'jobs',

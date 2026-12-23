@@ -11,6 +11,8 @@
 
 import assert from 'node:assert';
 import fs from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -18,6 +20,7 @@ import { emptyRates, shapeUsageRates } from '../../server/lib/usage-shape.js';
 import { getSettings, resetSettings, SETTINGS_FILE } from '../../server/lib/settings.js';
 import { readRecentSamples } from '../../server/lib/usage-history.js';
 import { LEDGER_FILE, ledgerStartMs, readLedgerSince } from '../../server/lib/usage-ledger.js';
+import { serveUsageRates } from '../../server/api.js';
 import { BASELINE_MS, fitDeviation, resetSeparationMemo } from '../../server/lib/usage-rate.js';
 import { testAsync, withServer } from '../api-harness.js';
 import type { Harness } from '../api-harness.js';
@@ -901,6 +904,25 @@ export async function run(): Promise<number> {
       const direct = bodyFor(dir, Date.now());
       assert.ok((direct.models as unknown[]).length > 0, 'the fixture must price something, or this compares two empty bodies');
       assert.deepStrictEqual(sansClock(reply.json), sansClock(direct));
+    });
+  }));
+
+  check(await testAsync('GET /api/usage/rates: a second account with the same models is not judged on the first one\'s error bands', async () => {
+    const [fresh, known] = [liveFixtureDir(2, 30), liveFixtureDir(4, 30)];
+    resetSeparationMemo();
+    const direct = sansClock(bodyFor(known, Date.now()));
+    resetSeparationMemo();
+    await withStateDir(known, async () => {
+      // The route's own reader on each account's folder, which is what `?account=` turns into.
+      const server = http.createServer((req, res) => void serveUsageRates(res, req.url === '/fresh' ? fresh : known));
+      await new Promise<void>(done => server.listen(0, '127.0.0.1', done));
+      const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      try {
+        assert.equal((await fetch(`${base}/fresh`)).status, 200);
+        assert.deepStrictEqual(sansClock(await (await fetch(`${base}/known`)).json()), direct);
+      } finally {
+        await new Promise(done => server.close(done));
+      }
     });
   }));
 

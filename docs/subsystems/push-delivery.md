@@ -51,7 +51,7 @@ A settings file saved before Schedules became Routines stores the key as `schedu
 
 ## The usage events: `usage-limit` and `usage-reset`
 
-Two more members, `usage-limit` and `usage-reset`, push when the account's **5-hour** window reaches 100% (*5-hour limit reached*) and when a window that was
+Two more members, `usage-limit` and `usage-reset`, push when an account's **5-hour** window reaches 100% (*5-hour limit reached*) and when a window that was
 pushed as reached is over (*5-hour limit reset*). The weekly window has no alert. Like `routine-failed` they are not session events: no hook, no session
 id, no `maybeSend`. The usage recorder hands every fetch to `onUsageReading` (`lib/usage-alerts.ts`), and `sendUsageEvent` (`lib/notify.ts`) delivers
 through the same master switch, per-event checkbox, desk/phone routing and transport, **exempt from `requireAfk`, `requireRemoteAnswer` and
@@ -64,7 +64,7 @@ through the same master switch, per-event checkbox, desk/phone routing and trans
   time; with extra usage on (`hasExtraUsageEnabled` in `~/.claude.json`) it adds *Extra usage is on: you are now billed.* *Reset*: *Usage is available
   again.*, or *Back on plan usage: extra-usage billing stops.* with extra usage on.
 - **One push per window, machine-wide.** A window is identified by its `resetsAt` (120 s of jitter allowed, `sameWindow`), and the claim lives in
-  `~/.claude/dashboard/usage-alerts.json` — under the home directory, not the checkout, so a prod and a dev dashboard recording side by side find each
+  `~/.claude/dashboard/usage-alerts-by-account.json` — under the home directory, not the checkout, so a prod and a dev dashboard recording side by side find each
   other's claim and a restart does not re-push. It is written (tmp + rename) before the push goes out, and only once a window has been hit. Two processes
   reading the file in the same second can still both send: there is no lock. The flip side: a second recording dashboard with no topic (a worktree's
   dev server without `.env`) records the hit unpushed and so blocks the other one's push for that window. Record usage history on one dashboard only. If
@@ -73,7 +73,11 @@ through the same master switch, per-event checkbox, desk/phone routing and trans
   checkbox on mid-window then sends neither *reached* nor, later, *reset*: a reset only ever follows a reached that actually went out.
 - **Stale resets are retired silently.** A reset first noticed more than 60 minutes after it happened (server down, recording off) is marked done without a
   push (`RESET_STALE_MS`). A hit with no `resetsAt` measures that hour from the last reading that still saw 100%.
-- **Account switch.** The ledger keeps only the current account's window; switching accounts drops the other one, so coming back never fires an old reset.
+- **Per account.** Every login folder is watched, and the claim file keeps one window per `accountUuid`, so two accounts at their limit push twice and each gets
+  its own reset. On a machine that lists two or more accounts the title starts with the account's name: *Personal: 5-hour limit reached*.
+- **An older server beside this one** keeps its claim in `usage-alerts.json`, by e-mail address, and drops every record but its own account's each minute. That
+  is why this one has a file of its own. It only reads the old one (`olderRecord`), so a window pushed there is not pushed again after an update; until the
+  older server is restarted on this version, a hit or a reset can still arrive twice, once from each.
 - A failed fetch is no reading, never 0%: it neither resets nor hits anything.
 
 ## The backlog-tick event: `tick-capped`

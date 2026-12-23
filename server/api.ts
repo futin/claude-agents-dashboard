@@ -28,7 +28,7 @@ import { resumeLaunchModes } from './lib/resume-modes.js';
 import { buildSessionDetail } from './lib/session-detail.js';
 import { readSessionRegistry } from './lib/session-registry.js';
 import { readSessionSpendAsync } from './lib/session-spend.js';
-import { accountUsage, defaultAccount, defaultProfile, defaultUsage, servedUsageDir, refreshAccount } from './lib/account-usage.js';
+import { accountProfile, accountTokens, accountUsage, defaultAccount, defaultProfile, defaultUsage, servedUsageDir, refreshAccount } from './lib/account-usage.js';
 import { isRefreshSession } from './lib/token-refresh.js';
 import { readAccountProfile } from './lib/account.js';
 import { RATES_HISTORY_BYTES, readRecentSamples, readSamplesSince } from './lib/usage-history.js';
@@ -96,7 +96,7 @@ import { applyReconcile, lastReconcile, planReconcile, planReconcileCached, sche
 import { runJob, stopJob } from './lib/routine-run.js';
 import { RoutineStoreError, deleteJob, isOwner, readJobs, writeJob, writePinsSnapshot } from './lib/routine-store.js';
 import type {
-  AccountDefaultRequest, AccountInfo, AccountPatch, AccountSignInRequest, AccountsResponse,
+  AccountDefaultRequest, AccountInfo, AccountPatch, AccountSignInRequest, AccountsResponse, AccountTokensResponse,
   AnalyticsResponse, GitQuickRequest, ManagementIndex, MessageWaitResult, OpenFolderResponse, PinsResponse, PinsSavedError, PlanWaitResult, ScopeConfig,
   SessionMessage, SessionPlan, SessionPrInfo, SessionPrResponse, SessionQuestion, SessionsResponse, SessionChat, SessionDetail, SessionSpend, SpawnRequest, SpendBatch,
   ProjectRef, ServerSettings, SpawnResponse,
@@ -148,6 +148,13 @@ export function projectParams(params?: URLSearchParams): Set<string> | null {
 /** The account picked in the header, as `?account=<accountUuid>`. null = no filter. */
 export function accountParam(params?: URLSearchParams): string | null {
   return params?.getAll('account').find(Boolean) ?? null;
+}
+
+/** {@link accountParam} for the usage pages, where an id this machine does not list is refused: answering for the default account would put its numbers under
+ * another's name. */
+export function usageAccountParam(params: URLSearchParams): { ok: true; account: string | null } | { ok: false } {
+  const account = accountParam(params);
+  return account === null || machineAccounts().accounts.some(a => a.accountUuid === account) ? { ok: true, account } : { ok: false };
 }
 
 export async function serveSessions(baseConfig: Config, res: ServerResponse, params?: URLSearchParams): Promise<void> {
@@ -703,18 +710,18 @@ export function serveSettingsRead(config: Config, res: ServerResponse): void {
 }
 
 /**
- * `GET /api/usage/profile` — the duty-cycle inspector's data. Read-only.
+ * `GET /api/usage/profile` — the duty-cycle inspector's data, of `account` or, without one, of the default account. Read-only.
  *
  * Fails open to an empty grid rather than a 500: this is a disclosure view, and
  * a torn one is worse than an honest empty one.
  */
-export function serveUsageProfile(config: Config, res: ServerResponse): void {
+export function serveUsageProfile(config: Config, res: ServerResponse, account: string | null = null): void {
   try {
     const now = Date.now();
     sendJson(res, 200, shapeUsageProfile({
       recording: getSettings().recordUsageHistory,
-      state: defaultProfile(),
-      weekly: (config.showUsage && defaultUsage().usage?.sevenDay) || null,
+      state: account ? accountProfile(account) : defaultProfile(),
+      weekly: (config.showUsage && (account ? accountUsage(account) : defaultUsage()).usage?.sevenDay) || null,
       nowMs: now,
       offsetMinutes: localOffsetMinutes(now)
     }));
@@ -835,7 +842,7 @@ export async function serveReleases(res: ServerResponse): Promise<void> {
  * reason: this is a disclosure view, and a torn one is worse than an empty one.
  *
  * `dir` is injectable so a test can point all three readers at a fixture;
- * production omits it and they all read the default account's folder.
+ * production passes the folder of the account asked for, or the default one's.
  */
 export async function serveUsageRates(res: ServerResponse, dir: string | undefined = servedUsageDir()): Promise<void> {
   const now = Date.now();
@@ -848,10 +855,20 @@ export async function serveUsageRates(res: ServerResponse, dir: string | undefin
     // Joined once, here, because the bands need the intervals before the shaping does. The bootstrap is awaited in slices (#619): a cold one is
     // ~1.4 s of fits, which used to hold every other request behind it.
     const intervals = joinIntervals(samples, ledger, startMs);
-    const bands = await separationBands(intervals, now);
+    const bands = await separationBands(intervals, now, dir);
     sendJson(res, 200, shapeUsageRates({ recording, samples, ledger, ledgerStartMs: startMs, nowMs: now, intervals, bands }));
   } catch {
     sendJson(res, 200, emptyRates(now, false, true));
+  }
+}
+
+/** `GET /api/usage/accounts` — tokens of the last 7 days by account. Fails open to an empty 200, as the other usage pages do. */
+export function serveAccountTokens(res: ServerResponse, nowMs: number = Date.now()): void {
+  try {
+    sendJson(res, 200, { recording: getSettings().recordUsageHistory, ...accountTokens(nowMs) } satisfies AccountTokensResponse);
+  } catch {
+    const none: AccountTokensResponse = { recording: false, sinceT: nowMs, nowT: nowMs, fromT: null, accounts: [], unknown: 0, error: true };
+    sendJson(res, 200, none);
   }
 }
 

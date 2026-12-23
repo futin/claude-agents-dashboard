@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 
-import type { UsageHistoryResponse } from '../../../../shared/types';
+import type { AccountInfo, UsageHistoryResponse } from '../../../../shared/types';
 import type { TipHandlers } from '../../hooks/useFloatingTip';
 import { useFloatingTip } from '../../hooks/useFloatingTip';
 import { usePersistedState } from '../../hooks/usePersistedState';
@@ -148,10 +148,10 @@ function WeekFill({ history, tip }: { history: UsageHistoryResponse; tip: (text:
   );
 }
 
-export function UsageHistory() {
+export function UsageHistory({ account }: { account?: AccountInfo }) {
   const [stored, setDays] = usePersistedState<number>('usage.historyDays', 7);
   const days = historyDays(stored); // guard a stale stored value
-  const { history, loading, error } = useUsageHistory(days);
+  const { history, loading, error } = useUsageHistory(days, account?.accountUuid);
   const { tipRef, tipHandlers } = useFloatingTip();
 
   const rangeSwitch = (

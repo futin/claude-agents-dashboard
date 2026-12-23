@@ -10,8 +10,8 @@ of `pnpm test`. Design and plan: [2026-10-01-visual-regression-design.md](../sup
 
 | Spec | Cases | What |
 |---|---|---|
-| `views.spec.ts` | 109 shots + 1 count check | each of the 7 `SECTIONS` views at 12 states, plus Sessions with the chat drawer open (`?session=`) at 375 and 1280 (each waits for `.chat-body`, since `isReady` can hold before the drawer has opened, #695) and in the Triage layout at 375 and 1280, Git's Matrix (1280), Inspector and Branches (375 and 1280), and Projects' Tiles, Columns (1280) and Lists (375) with a gone pin, Routines' Runs page at 375 and 1280, the What's new drawer opened from the version chip at 375 and 1280, and with several accounts: Settings' Shared page (375, 1024, 1280), Sessions (375), its Lists layout and the start panel (1280), and the header's account list open (375, 1280) and with one account picked (1280) |
-| `layout.spec.ts` | 88 overflow + 11 contrast | overflow: the 7 views, 3 several-accounts ones and the header's open account list (`STAGED`) × 8 daylight tiers, the list also against the edges of the page; contrast: the same 11, daylight, 1280, axe `color-contrast` |
+| `views.spec.ts` | 114 shots + 1 count check | each of the 7 `SECTIONS` views at 12 states, plus Sessions with the chat drawer open (`?session=`) at 375 and 1280 (each waits for `.chat-body`, since `isReady` can hold before the drawer has opened, #695) and in the Triage layout at 375 and 1280, Git's Matrix (1280), Inspector and Branches (375 and 1280), and Projects' Tiles, Columns (1280) and Lists (375) with a gone pin, Routines' Runs page at 375 and 1280, the What's new drawer opened from the version chip at 375 and 1280, and with several accounts: Settings' Shared page (375, 1024, 1280), Sessions (375), its Lists layout and the start panel (1280), and the header's account list open (375, 1280) and with one account picked (1280), and Usage: the comparison (375, 1280), Token value's *Pick an account* (1280), one account's forecast (1280) and a new account's (375) |
+| `layout.spec.ts` | 120 overflow + 15 contrast | overflow: the 7 views, 7 several-accounts ones and the header's open account list (`STAGED`) × 8 daylight tiers, the list also against the edges of the page; contrast: the same 15, daylight, 1280, axe `color-contrast` |
 | `stage.spec.ts` | 24 | the staging itself: seeded theme beats the default, clock, UTC, DPR 1, font loaded, deep link, every section reachable; the chat drawer's two-stage stop control in its sidecar at 1280 and 375 (armed and cancelled, never fired, since the mock serves no `/stop`), and no stop control on a session this dashboard did not spawn; the drawer head's desktop hand-over button at 1280 and 375 (an idle `dashboard` session under a long name, via a `/api/sessions` override: no overflow, no overlap, the title and pill give way) and its `Stop it first` note on the working session at 375; the launch form's Dashboard \| Desktop picker at 1280 and 375 (Desktop greys out the name and drops the permission-ceiling note) — the health fixture carries `desktopAvailable: true` so these render |
 | `chat-tail.spec.ts` | 1 | the chat drawer at 375: its own tail write and the phone band growing in one task must still leave the transcript on its tail — the scroll event that write queues used to read the shrunk box as scrolled away (#695); non-pixel, the gap is polled below 1px |
 | `task-list.spec.ts` | 2 | the chat drawer at 1280: the task list is centred on the running task again after each of `/api/spend` and the PR answer lands and shrinks it, in either order — that order used to decide the 1280 detail shot; non-pixel, the order is forced by holding both answers back |
@@ -19,10 +19,10 @@ of `pnpm test`. Design and plan: [2026-10-01-visual-regression-design.md](../sup
 | `mock-api.spec.ts` | 5 | the mock: 404 for no fixture, 405 for writes, query ignored, exact path beats `:param`, off-origin refused |
 
 The 12 states per view are daylight at the six `fixed` tiers (375, 640, 768, 1024, 1280, 1536 — each tier's `min-width` from [breakpoints](breakpoints.md),
-375 for the phone base) and the two `full` tiers (1537, 1921), plus midnight, amber, graphite and nightshift at 1280. 12 × 7 + 2 + 2 + 5 + 3 + 2 + 2 + 9 = 109;
+375 for the phone base) and the two `full` tiers (1537, 1921), plus midnight, amber, graphite and nightshift at 1280. 12 × 7 + 2 + 2 + 5 + 3 + 2 + 2 + 14 = 114;
 `views.spec.ts` asserts that number, so a new `SECTIONS` entry fails until the matrix and its baselines are reconsidered. Comparison is zero-tolerance:
 `maxDiffPixels: 0`, `threshold: 0`, animations disabled, caret hidden, full page — except the two What's new shots,
-the start panel's and the account list's three, which are the viewport, since a drawer is `position: fixed` and the list opens over the page. The exceptions to
+the start panel's and the account list's three on Sessions, which are the viewport, since a drawer is `position: fixed` and the list opens over the page. The exceptions to
 zero tolerance start with the two 1280 projects shots
 (tiles, columns): they set
 `threshold: 0.01`, because Chromium anti-aliases the filter input's rounded corner one of two ways at random (#235). `maxDiffPixels` stays `0` for them.
@@ -35,13 +35,13 @@ The Sessions fixture's working session runs a 13-task plan (7 done, Task 8 runni
 finished `TaskCreate` list, so the shots carry both task-pill states, the drawer card's `Plan · …` head and its phone fold. `StageOpts.layout` seeds the
 Sessions layout (`board` when omitted); the two Triage shots use it, because Triage's Working and Idle rows render the pill outside `Tags`.
 `StageOpts.managementTab` picks Management's sub-view (`git` when omitted), `StageOpts.routinesTab` Routines' (`jobs` when omitted), `StageOpts.settingsTab`
-Settings', `storage` seeds further localStorage keys as JSON, and `fixtures` overrides
+Settings', `StageOpts.usageTab` Usage's (`forecast` when omitted), `storage` seeds further localStorage keys as JSON, and `fixtures` overrides
 entries of the fixture map for one test — `scroll-hit.spec.ts` uses all three to stage a long Projects list without touching the shared fixtures. The Git-only
 `gitSessions` override (`fixtures/git-sessions.ts`, the sessions payload plus an idle session on `lumen-cli`, so the session join draws all three agent chips)
 and `pinsWithGone` (`fixtures/pins.ts`, a pin whose folder is gone, for the `Folder gone` chip) ride in the same way, on the Git and Projects shots only.
-`twoAccounts` (`fixtures/two-accounts.ts`) does so for the several-accounts cases: four accounts, one of them signed out, and sessions that carry an account,
+`twoAccounts` (`fixtures/two-accounts.ts`) does so for the several-accounts cases: four accounts, one of them without a login, their token totals, and sessions that carry an account,
 two of
-them stopped at a limit. The shared `/api/accounts` fixture has one account, so every other shot shows the dashboard without account badges.
+them stopped at a limit. `newAccount`, beside it, is the same with a profile nothing was learned for. The shared `/api/accounts` fixture has one account, so every other shot shows the dashboard without account badges.
 `fixtures/routines.ts` answers `/api/routines` and `/api/routines/runs`: five job files, one per state the ledger tells apart (a file that does not parse, a
 `claude` fan-out over the pins, a failed single-repo job, a paused `shell` job, one running now), and one run in each run
 state, so both pages draw every chip without a per-test override.

@@ -59,10 +59,10 @@ so the plain chip stays. Until the list has arrived the plain chip shows as well
 The list has *All accounts* first, then each account with its plan, the age of its reading and its own meters, or with what is wrong with its login. A pick
 leaves the list open, and a second click on the picked row changes nothing: only *All accounts* undoes it. *Unknown* is not listed, because it is no account.
 
-**What the pick reaches.** The rows and counts of [Sessions](sessions.md#one-account), and nothing else; the list says so, and that Usage shows the account new
-sessions run on. It never decides where a new session runs: that is *New sessions run on* in Settings ([accounts](accounts.md#names-numbers-and-the-default)).
+**What the pick reaches.** The rows and counts of [Sessions](sessions.md#one-account) and the pages of [Usage](usage-tab.md#several-accounts), as the list says.
+It never decides where a new session runs: that is *New sessions run on* in Settings ([accounts](accounts.md#names-numbers-and-the-default)).
 
-The pick is an `accountUuid` in localStorage (`dashboard.account`, null for all), held by `AccountsProvider` so the header and Sessions share it. It is per
+The pick is an `accountUuid` in localStorage (`dashboard.account`, null for all), held by `AccountsProvider` so the header, Sessions and Usage share it. It is per
 browser, survives a reload, and is cleared by Settings' Reset. One this machine does not list counts as *All accounts* but stays stored, so it is
 back when the account is.
 
@@ -71,7 +71,7 @@ default one, since that is where new sessions run (`signInNote`): no login here,
 row.
 
 A window whose reset has passed since the last reading stands at 0% without a pace, as in the Settings card (`currentUsage`). With `SHOW_USAGE=false` there are
-no meters and the list says nothing about Usage.
+no meters.
 
 ## States
 

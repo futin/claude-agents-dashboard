@@ -226,15 +226,15 @@
     <p>Note the <code>alive</code> flag closed over by both handlers and cleared in the
     effect's teardown. The tab is lazily loaded and can be unmounted mid-flight, and setting
     state after that is the classic React warning. Note too that the <code>catch</code>
-    keeps the <em>previous</em> profile rather than clearing it — a failed refetch should not
-    blank a grid the user is reading. The request goes through <code>boundedFetch</code>
+    clears the profile rather than keeping the previous one — the only refetch is a switch to
+    another account, whose numbers the old grid is not. The request goes through <code>boundedFetch</code>
     rather than a bare <code>fetch</code>, so a server that accepts the socket and then goes
     quiet ends in that same error state after 30 seconds instead of leaving the panel
     loading for good.</p>
 <pre>// useUsageProfile.ts:29-43
   useEffect(() =&gt; {
     let alive = true;
-    boundedFetch('/api/usage/profile')
+    boundedFetch(usageUrl('/api/usage/profile', account))
       .then(res =&gt; res.json() as Promise&lt;UsageProfileResponse&gt;)
       .then(profile =&gt; {
         // A short cell array would render a torn grid, and an `error: true` body is the route's fail-open catch: both read as an error rather than
@@ -243,15 +243,15 @@
         if (alive) setState({ profile: ok, loading: false, error: ok === null });
       })
       .catch(() =&gt; {
-        if (alive) setState(prev =&gt; ({ profile: prev.profile, loading: false, error: true }));
+        if (alive) setState({ profile: null, loading: false, error: true });
       });
     return () =&gt; { alive = false; };
-  }, []);</pre>
+  }, [account]);</pre>
   </div>
 
   <div class="card card-concept">
     <h2>Its own tab, and why not inside Analytics</h2>
-    <p><code>UsageView</code> is 59 lines — a band and three sub-views, of which this
+    <p><code>UsageView</code> is 70 lines — a band and three sub-views, or all accounts side by side, of which this
     inspector is the Forecast tab — and much of its interest is in the docstring explaining
     why it is a separate rail entry rather than a block inside the Analytics tab, which is
     where a reviewer would naturally suggest putting it.</p>
@@ -265,7 +265,7 @@
     <p>The <code>export default</code> is also load-bearing rather than stylistic: it is
     what makes this its own lazy chunk, like every section but Sessions. A panel most users
     open rarely should not be in the initial bundle.</p>
-<pre>// UsageView.tsx:12-33 (compacted here)
+<pre>// UsageView.tsx:15-36 (compacted here)
  * Its own rail entry rather than a block inside Analytics: Analytics is about
  * *sessions* (the `/kaizen` report cards), and this is about the *account*. They
  * share no data, no endpoint and no cadence — Analytics re-reads transcripts,
@@ -372,7 +372,7 @@ export function profileStep(weight: number): string {
     <em>by construction</em> in every theme — a property no hand-picked palette can promise.
     The hatched <code>unknown</code> state is built the same way, from
     <code>--hairline</code> and a repeating gradient, so it also cannot go wrong per theme.</p>
-<pre>// styles.css:2908-2913
+<pre>// styles.css:2942-2947
 .up-cell.q1{background:color-mix(in oklab,var(--cyan) 20%,var(--strip))}
 .up-cell.q2{background:color-mix(in oklab,var(--cyan) 40%,var(--strip))}
 .up-cell.q3{background:color-mix(in oklab,var(--cyan) 60%,var(--strip))}

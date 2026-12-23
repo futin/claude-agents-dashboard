@@ -1,6 +1,6 @@
 import assert from 'node:assert';
 
-import { historyOnFailure, usableHistory, usableProfile, usableRates } from '../../client/src/lib/usageBody.js';
+import { historyOnFailure, usableHistory, usableProfile, usableRates, usageUrl } from '../../client/src/lib/usageBody.js';
 import { blankUsageProfile, emptyHistory, emptyRates } from '../../server/lib/usage-shape.js';
 import type { UsageHistoryResponse, UsageHistoryWindow, UsageProfileResponse, UsageRatesResponse } from '../../shared/types.js';
 
@@ -89,6 +89,13 @@ export function run(): number {
   });
 
   // #679: a thrown fetch keeps the body on screen only when it belongs to the range now asked for.
+  t('usageUrl: names an account only when there is one, after the rest of the query', () => {
+    assert.strictEqual(usageUrl('/api/usage/rates'), '/api/usage/rates');
+    assert.strictEqual(usageUrl('/api/usage/rates', null), '/api/usage/rates');
+    assert.strictEqual(usageUrl('/api/usage/rates', 'a&b'), '/api/usage/rates?account=a%26b');
+    assert.strictEqual(usageUrl('/api/usage/history', 'x', { days: '7' }), '/api/usage/history?days=7&account=x');
+  });
+
   t('historyOnFailure: a failed refetch of the same range keeps the body', () => {
     const prev = emptyHistory(7, SINCE, NOW);
     assert.strictEqual(historyOnFailure(prev, 7, 7), prev);

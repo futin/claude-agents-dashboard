@@ -5,6 +5,9 @@
 
 ## The endpoint and the card
 
+The rates are those of one [account](accounts.md#the-usage-pages): `?account=` names it, the default one otherwise. With *All accounts* shown the tab asks for
+one first ([usage-tab](usage-tab.md#several-accounts)), since one percent of two different limits is not the same number of tokens.
+
 `GET /api/usage/rates` (`shapeUsageRates` in `server/lib/usage-shape.ts` is the pure part) returns one row per
 model that either owns an attributable interval **or** is identified by the
 one-term joint fit, richest evidence first, plus `externalSharePct`, a
