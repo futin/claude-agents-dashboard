@@ -66,8 +66,10 @@ in the answer stays lookback-wide.
   - `scan.test.ts`, cap 2, newest first `A1 A2 A3 A4 A5 B1 B2 B3` with owners A and B: `account: 'B'` → `['B1','B2']`; no `account` → `['A1','A2']`;
     `account: 'B'` without `accountOf` → `['A1','A2']`; a row whose reader answers null is in neither `'A'` nor `'B'`; `account: 'B'` with
     `projects: {beta}` → only rows matching both; `projects` in the answer lists every project in each case.
-  - `scan-snapshot.test.ts`, two login folders as in the existing two-account case: `?account=<B>` serves only B's row; `?account=` with an unknown uuid serves
-    both; with one login folder `?account=<A>` serves both and no row has `accountUuid`.
+  - `scan-snapshot.test.ts`, two login folders as in the existing two-account case: `{ account: B }` serves only B's row; an unknown uuid serves both; with one
+    login folder `{ account: A }` serves both and no row has `accountUuid`. Over HTTP, `?account=<B>` serves B's row alone.
+  - Same suite, the warm (#721): after `resetOriginCache` and `resetTranscriptMemo`, a poll for B whose rows are older than A's whole pool ends with
+    `warmScans === scans`.
   - `settings.test.ts`: `accountParam` of `account=x` → `'x'`; of `account=`, no param, undefined → null.
 - [ ] **Step 2: Run them; they fail** on the missing filter.
 - [ ] **Step 3: Implement.** Update the doc comments of `ScanOptions`, `scanCandidates` and `warmPoll`.
@@ -90,8 +92,8 @@ in the answer stays lookback-wide.
   - `currentUsage(a: AccountInfo, nowMs): UsageLimits | null` — a window past its reset becomes `utilization: 0, resetsAt: null` with no pace fields; the other
     is untouched. `limitsOf` uses the same rule.
   - `fullestLimits(accounts, nowMs): AccountLimits | null` — the highest of each window over the accounts that have a reading.
-  - `accountLine(a, usageShown: boolean): string` — `Not signed in here`; `Signed out`; `Token expired`; else plan and reading joined by ` · `:
-    `Team · read 4m ago`, `Team · limits not read yet`, and only `Team` when `usageShown` is false. No leading ` · ` without a plan.
+  - `accountLine(a, usageShown: boolean, nowMs: number): string` — `Not signed in here`; `Signed out`; `Token expired`; else plan and reading joined by ` · `:
+    `Team · read 4m ago` (`readAtMs = nowMs - 240_000`), `Team · limits not read yet`, and only `Team` when `usageShown` is false. No leading ` · ` without a plan.
 - `scanQuery(s, limit?, projects?, account?: string | null)` appends `&account=<encoded>` last; `useSessions` options gain `account?: string | null`.
 
 - [ ] **Step 1: Failing tests**, one per rule above with exact values. Also: `pick('acct-2')` is seen by a second consumer and written to `localStorage`; a
@@ -118,16 +120,20 @@ drawn by `App` in the chip's slot when `severalAccounts(data)`, otherwise `Heade
 - Popover (`role="dialog"`, `aria-label="Accounts"`): row *All accounts* / `Chip shows the fullest`, then one row per account in list order with badge, name,
   `accountLine`, both mini meters and a tick. Rows are buttons with `aria-pressed`. A pick keeps the popover open and draws that account's two `UsageBar`s from
   `currentUsage` below a rule. Then the footer, *Usage detail* and *Settings*, as today.
-- Pip and sentence: for the picked account, or with *All* the default one, when it is not usable. `<name> has no login here. Sign in under Settings › Shared ›
-  Accounts.` (also for signed out: `<name> is signed out. …`); `<name>'s token expired. It renews itself on one of the next polls.`
+- Pip and sentence: for the picked account, or with *All* the default one, in one of three states. The sentences:
+  - no folder here (`signedIn` false): `<name> has no login here. Sign in under Settings › Shared › Accounts.`
+  - `signed-out`: `<name> is signed out. Sign in again under Settings › Shared › Accounts.`
+  - `token-expired`: `<name>'s token expired. The dashboard renews it on one of the next polls.`
 - `Escape` and an outside press close it (`useDismiss`).
 
-- [ ] **Step 1: Failing component tests:** *All* chip with 5h 42/1, week 41/0 → meters `5H42%`, `WK41%`, two avatars; `narrow` → one avatar reading `2`; the
-  rows' names, lines, percentages and `aria-pressed`; picking the second row → chip name, meters, gauges and storage change, popover still open; *All* undoes it;
+- [ ] **Step 1: Failing component tests:** *All* chip with 5h 42/1, week 3/41 → meters `5H42%`, `WK41%`, two avatars (the maxima sit on different accounts); `narrow` → one avatar reading `2`; the
+  rows' names, lines, percentages and `aria-pressed`; no *Unknown* row; picking the second row → chip name, meters `5H1%` `WK41%`, gauges and storage change, popover still open; *All* undoes it;
   a stored unknown uuid → *All accounts*; an expired reading shows 0% in all three places; `usageShown: false` and `usage: null` → no meters, rows still pick;
-  signed-out default → pip and sentence under *All*, gone when a healthy account is picked; footer goes to `usage` and `settings`. In `App`: one account draws
+  each of the three states on the default account → pip, sentence and `aria-label` suffix under *All*, gone when a healthy account is picked, and there again
+  for a picked account in that state; footer goes to `usage` and `settings`. In `App`: one account draws
   `HeaderAccount`, two draw the switcher.
-- [ ] **Step 2: Run; fail. Step 3: Implement**, styles from the mock under the app's own tokens. **Step 4: Run both header suites and `test/guards/`; pass.**
+- [ ] **Step 2: Run; fail. Step 3: Implement**, styles from the mock under the app's own tokens. **Step 4: Run both header suites and `test/guards/`; pass.** Moving
+  code a guide quotes trips `guide-tools.test.ts`; the fix is in `.claude/CLAUDE.md` §Where things go.
 - [ ] **Step 5: Commit** `feat(accounts): switch accounts from the header`.
 
 ### Task 4: Sessions follow the pick
@@ -140,12 +146,13 @@ drawn by `App` in the chip's slot when `severalAccounts(data)`, otherwise `Heade
 **Interfaces — produces:** `onAccount(rows: Session[], accountUuid: string | null): Session[]` — all rows for null; keeps a row without the field; drops other
 accounts and null. `EmptyState` gains `account?: { name: string; onShowAll: () => void }`.
 
-**Behaviour:** `SessionsView` passes `filterAccount(...)` to `useSessions` and runs `onAccount` before `applyView` and `describeEmpty`, which covers the poll
-still in flight. The Board card's counts come from the filtered answer. With an account picked and nothing hidden by a facet, the empty state reads
+**Behaviour:** `SessionsView` passes `filterAccount(...)` to `useSessions` and runs `onAccount`, given `pickedAccount(...)?.accountUuid ?? null`, before `applyView` and `describeEmpty`, which covers the poll
+still in flight. The Board card's counts come from the filtered answer, so for the one poll in flight they are still the old ones. With an account picked and nothing hidden by a facet, the empty state reads
 `No recent sessions on <name> in the lookback window.` with a button `Show all accounts`. Phantom launches show whatever is picked, as with the project filter.
 
-- [ ] **Step 1: Failing tests:** with a pick, the poll URL ends `&account=acct-2` and only its cards draw; before the new answer lands the other account's rows
-  are already gone; clearing the pick polls without it; one account and a stored pick → no `account=` once the list is known, all rows drawn; the empty state's
+- [ ] **Step 1: Failing tests:** with a pick, the poll URL ends `&account=acct-2` and only its cards and its count draw; before the new answer lands the other account's rows
+  are already gone; clearing the pick polls without it; one account and a stored pick → no `account=` once the list is known, all rows drawn;
+  two accounts and an unlisted stored uuid → all rows drawn, before the list is known and after; the empty state's
   text and its button, which clears the pick; a status filter that hides the rows still says so.
 - [ ] **Step 2: Run; fail. Step 3: Implement. Step 4: Run it with `filter-sort` and `session-cards-components`; pass.**
 - [ ] **Step 5: Commit** `feat(accounts): show one account's sessions`.
@@ -153,7 +160,8 @@ still in flight. The Board card's counts come from the filtered answer. With an 
 ### Task 5: Shots and docs
 
 **Files:** `test/visual/views.spec.ts` (and `EXPECTED_SHOTS`), `test/visual/layout.spec.ts`, their baselines; `docs/subsystems/account-header.md`, `accounts.md`,
-`session-scan.md`, `sessions.md`, `settings.md`, `view-persistence.md`, `push-notify.md`, `visual-tests.md`; the spec's *Delivery* (order 1, 3, 2).
+`session-scan.md`, `sessions.md`, `settings.md`, `view-persistence.md`, `push-notify.md`, `visual-tests.md`; the spec's *Delivery* and the last
+paragraph of D6 (order 1, 3, 2).
 
 - [ ] **Step 1:** Add three `twoAccounts` shots, viewport not full page: list open at 1280 and at 375, and at 1280 with the second account picked. Add the open
   list to the overflow and contrast checks. `EXPECTED_SHOTS` becomes 109.
