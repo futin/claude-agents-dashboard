@@ -1,12 +1,13 @@
 /** `SpawnPanel` mounted in a browser: the project select fed by `/api/configs`, the request Launch sends from every control, the surface picker and the
  * toggles a desktop launch locks, the permission ceiling, the name check, the four exits and what holds them shut, the older-projects pin flow, and the
- * token prompt and error line a refused launch draws. */
+ * token prompt and error line a refused launch draws, and the account field a machine with two accounts gets. */
 import assert from 'node:assert';
 
 import { act, createElement as h } from 'react';
 
 import { $, click, installDom, json, keyDown, render, settle, test, typeInto, type Dom, type Mounted } from '../client-dom.js';
-import type { PermissionMode, ProjectRef, SpawnResponse } from '../../shared/types.js';
+import { account, accountsOf, limits } from '../accounts-fixture.js';
+import type { AccountsResponse, PermissionMode, ProjectRef, SpawnResponse } from '../../shared/types.js';
 
 /** The fake recorder the mic drives: `stop()` flushes one chunk and fires `onstop`, as a real one does. */
 class FakeRecorder {
@@ -26,6 +27,7 @@ interface Serve {
   older?: ProjectRef[];
   spawn?: (body: unknown) => unknown;
   pin?: (body: unknown) => unknown;
+  accounts?: () => AccountsResponse;
 }
 
 export async function run(): Promise<number> {
@@ -37,6 +39,7 @@ export async function run(): Promise<number> {
   g.MediaRecorder = FakeRecorder;
   Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) } });
   const { default: SpawnPanel } = await import('../../client/src/components/SpawnPanel.js');
+  const { AccountsProvider } = await import('../../client/src/hooks/useAccounts.js');
   const { resetTranscribeCache } = await import('../../client/src/hooks/useTranscribeAvailable.js');
   const { DESKTOP_HANDOVER_NOTE } = await import('../../client/src/lib/launchSurface.js');
   resetTranscribeCache();
@@ -51,6 +54,7 @@ export async function run(): Promise<number> {
       if (url === '/api/configs') { configReads++; return { generatedAt: '', global: {}, projects: o.projects ?? PROJECTS }; }
       if (url === '/api/pins' && init?.method === 'POST') return o.pin ? o.pin(body) : json({}, 500);
       if (url === '/api/pins') return { pinned: [], recent: [], older: o.older ?? [], home: '/home/me' };
+      if (url === '/api/accounts' && o.accounts) return o.accounts();
       if (url === '/api/health') return { transcribe: true };
       if (url === '/api/spawn') return o.spawn ? o.spawn(body) : { surface: 'dashboard', sessionId: 'n1' };
       return json({}, 404);
@@ -63,9 +67,9 @@ export async function run(): Promise<number> {
   async function mount(props: Props = {}): Promise<Panel> {
     const closes: number[] = [];
     const launched: SpawnResponse[] = [];
-    const m = await render(h(SpawnPanel, {
+    const m = await render(h(AccountsProvider, null, h(SpawnPanel, {
       onClose: () => closes.push(1), onLaunched: r => launched.push(r), spawnAvailable: true, ...props
-    }));
+    })));
     return { m, closes, launched };
   }
   const prompt = (m: Mounted) => $<HTMLTextAreaElement>(m.container, 'textarea.qp-feedback');
@@ -334,6 +338,123 @@ export async function run(): Promise<number> {
       assert.strictEqual(configReads, 1, 'the index was read again');
       assert.strictEqual(selects(m)[0].value, '-o');
       assert.ok(m.container.querySelector('.sp-older') === null, 'nothing older left to offer');
+      await m.unmount();
+    }));
+
+    const labels = (m: Mounted) => [...m.container.querySelectorAll('.spawn-body .sp-label')].map(l => l.textContent);
+    const accountField = (m: Mounted) => [...m.container.querySelectorAll<HTMLElement>('.sp-field')].find(x => x.querySelector('.sp-label')?.textContent === 'account');
+    const accountSelect = (m: Mounted) => $<HTMLSelectElement>(accountField(m)!, '.sp-select select');
+    const A = account(1, { usage: limits(42, 41) });
+    const B = account(2, { usage: null, readAtMs: null });
+
+    tally(await test('fewer than two known accounts: no account field, and the request names none', async () => {
+      for (const list of [[], [A]]) {
+        serve({ accounts: () => accountsOf(list) });
+        const { m } = await mount();
+        assert.deepStrictEqual(labels(m), ['project', 'prompt', 'name', 'model', 'effort', 'permission']);
+        await typeInto(prompt(m), 'go');
+        await click(send(m));
+        assert.ok(!('account' in spawnBodies()[0]), 'no account in the request');
+        await m.unmount();
+      }
+    }));
+
+    tally(await test('two accounts: a dropdown between open in and project, the default selected, each with its limits; the pick is sent', async () => {
+      serve({ accounts: () => accountsOf([A, B]) });
+      const { m } = await mount({ desktopAvailable: true });
+      assert.deepStrictEqual(labels(m), ['open in', 'account', 'project', 'prompt', 'name', 'model', 'effort', 'permission']);
+      const sel = accountSelect(m);
+      assert.deepStrictEqual([...sel.options].map(o => o.textContent), ['Timify 1 · 5h 42% · week 41%', 'Timify 2 · limits unknown']);
+      assert.strictEqual(sel.value, 'acct-1');
+      assert.ok(accountField(m)!.querySelector('.sp-note') === null, 'no note on a dashboard launch');
+      await typeInto(prompt(m), 'go');
+      await click(send(m));
+      await pick(sel, 'acct-2');
+      await click(send(m));
+      assert.deepStrictEqual(spawnBodies().map(b => b.account), ['acct-1', 'acct-2']);
+      await m.unmount();
+    }));
+
+    tally(await test('a default that is not the first account is the one selected; a reading past its reset time counts as 0%', async () => {
+      const past = Date.now() - 60_000;
+      serve({ accounts: () => accountsOf([A, account(2, { usage: limits(100, 80, { fiveHourResetMs: past }) })], { defaultAccountUuid: 'acct-2' }) });
+      const { m } = await mount();
+      assert.strictEqual(accountSelect(m).value, 'acct-2');
+      assert.strictEqual(accountSelect(m).selectedOptions[0].textContent, 'Timify 2 · 5h 0% · week 80%');
+      await m.unmount();
+    }));
+
+    tally(await test('accounts listed but none signed in on this machine: no field, and Launch names no account', async () => {
+      serve({ accounts: () => accountsOf([account(1, { signedIn: false, usage: null }), account(2, { signedIn: false, usage: null })]) });
+      const { m } = await mount();
+      assert.ok(!m.container.textContent!.includes('is not signed in'));
+      await typeInto(prompt(m), 'go');
+      await click(send(m));
+      assert.deepStrictEqual(spawnBodies().map(b => 'account' in b), [false]);
+      await m.unmount();
+    }));
+
+    tally(await test('accounts without a login are not listed: only the default signed in leaves one option', async () => {
+      for (const gone of [account(2, { signedIn: false, usage: null }), account(2, { usageStatus: 'signed-out', usage: null })]) {
+        serve({ accounts: () => accountsOf([A, gone]) });
+        const { m } = await mount();
+        assert.deepStrictEqual([...accountSelect(m).options].map(o => o.value), ['acct-1']);
+        await m.unmount();
+      }
+    }));
+
+    tally(await test('the default signed out: nothing is preselected and Launch waits for a pick', async () => {
+      serve({ accounts: () => accountsOf([account(1, { signedIn: false, usage: null }), B]) });
+      const { m } = await mount();
+      const sel = accountSelect(m);
+      assert.deepStrictEqual([...sel.options].map(o => [o.value, o.textContent]), [['', 'Timify 1 is not signed in'], ['acct-2', 'Timify 2 · limits unknown']]);
+      assert.strictEqual(sel.value, '');
+      await typeInto(prompt(m), 'go');
+      assert.strictEqual(send(m).disabled, true);
+      await pick(sel, 'acct-2');
+      assert.strictEqual(send(m).disabled, false);
+      assert.deepStrictEqual([...accountSelect(m).options].map(o => o.value), ['acct-2']);
+      await m.unmount();
+    }));
+
+    tally(await test('a picked account that signs out while the panel is open is not swapped for the default', async () => {
+      let list = [A, B];
+      serve({ accounts: () => accountsOf(list) });
+      const { m } = await mount();
+      await typeInto(prompt(m), 'go');
+      await pick(accountSelect(m), 'acct-2');
+      list = [A, account(2, { signedIn: false, usage: null })];
+      await dom.tick();
+      assert.strictEqual(accountSelect(m).value, '');
+      assert.strictEqual(accountSelect(m).options[0].textContent, 'Timify 2 is not signed in');
+      assert.strictEqual(send(m).disabled, true);
+      await m.unmount();
+    }));
+
+    tally(await test('Desktop: a note under the account says later turns follow the Claude window', async () => {
+      serve({ accounts: () => accountsOf([A, B]) });
+      const { m } = await mount({ desktopAvailable: true });
+      await click([...m.container.querySelectorAll('.sp-surface button')].find(b => b.textContent === 'Desktop')!);
+      assert.strictEqual($(accountField(m)!, '.sp-note').textContent, 'Later turns use the account of the Claude window that opens it.');
+      await typeInto(prompt(m), 'go');
+      await click(send(m));
+      assert.deepStrictEqual([spawnBodies()[0].surface, spawnBodies()[0].account], ['desktop', 'acct-1']);
+      await m.unmount();
+    }));
+
+    tally(await test('the dropdown locks while a launch is out; a refusal shows the server text, and another pick clears it', async () => {
+      let answer: (v: unknown) => void = () => {};
+      serve({ accounts: () => accountsOf([A, B]), spawn: () => new Promise(r => { answer = r; }) });
+      const { m } = await mount();
+      await typeInto(prompt(m), 'go');
+      await click(send(m));
+      assert.strictEqual(accountSelect(m).disabled, true);
+      await act(async () => { answer(json({ error: 'account folder holds another account' }, 409)); });
+      await settle();
+      assert.strictEqual(accountSelect(m).disabled, false);
+      assert.strictEqual($(m.container, '.qp-note.sp-error').textContent, 'account folder holds another account');
+      await pick(accountSelect(m), 'acct-2');
+      assert.ok(m.container.querySelector('.qp-note.sp-error') === null, 'a stale refusal is gone');
       await m.unmount();
     }));
 

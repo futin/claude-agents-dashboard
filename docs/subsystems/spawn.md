@@ -142,7 +142,8 @@ is what launches `claude -p` for each step. It goes through `spawn.ts`'s exporte
 one seam for it, and nothing about `launch`'s own contract changes. Three differences from a session launch matter here:
 
 - **The environment is `routineEnv(config)` and nothing else** — `PATH`, `HOME`, `USER`, `LOGNAME`, `CLAUDE_BIN`, `SPAWN_MAX_PERMISSION`, `SYNC_PERMISSION_MODE`, `ROUTINE_MACHINE`,
-  `ROUTINES_DIR`, and `CLAUDE_CODE_ENTRYPOINT` under `SPAWN_OWN_ENTRYPOINT` (below) — the same list an installed launchd/cron job bakes, so a manual run and a 22:00 run see one environment. The server's own env, which carries
+  `ROUTINES_DIR`, `CLAUDE_CODE_ENTRYPOINT` under `SPAWN_OWN_ENTRYPOINT` (below), and `CLAUDE_CONFIG_DIR` where the wrapper would not settle on the server's
+  main login by itself — the same list an installed launchd/cron job bakes, so a manual run and a 22:00 run see one environment. The server's own env, which carries
   `CLAUDE_CODE_ENTRYPOINT` and the markers `launch` strips, never reaches the child.
 - **The permission ceiling is the wrapper's, from the baked `SPAWN_MAX_PERMISSION`**, applied with the same clamp as `clampPermission` — except `bypassPermissions`
   is refused outright for a routine, never clamped down (the validator and the wrapper both say so).
@@ -154,7 +155,7 @@ one seam for it, and nothing about `launch`'s own contract changes. Three differ
 
 | Method | Path | Codes |
 |---|---|---|
-| `POST` | `/api/spawn` | Body is `SpawnRequest` (`project`, `prompt`, optional `name`/`model`/`effort`/`permissionMode`/`remoteControl`/`oneShot`/`resume`/`surface`/`trimPlugins`/`keepPlugins`; a malformed `trimPlugins` or `keepPlugins` turns the trim off, never a 400). 200 `{surface:'dashboard', sessionId}`, `{surface:'desktop', sessionId}` (fresh) or `{surface:'desktop'}` (hand-over) (`SpawnResponse`); 400 malformed body / `bad surface` / unknown project / empty or oversized prompt / bad or unknown `resume` id / non-dashboard resume target / resume target with no recorded cwd, or whose recorded cwd is gone from disk (headless resume only); 403 refused by the write gate (`bad token`, or `read-only from this network`); 404 remote answers off *or* (headless, or a fresh desktop launch) feature off; 409 resume of a still-running, already-resuming or desktop-held session (`session is still running`, `already resuming`, `session is open in the desktop app`); 429 `MAX_LAUNCHING` launches already in flight (headless, or a fresh desktop launch) or the desktop rail full (hand-over); 500 spawn threw, or (desktop) `open failed`; 501 `desktop app unavailable` |
+| `POST` | `/api/spawn` | Body is `SpawnRequest` (`project`, `prompt`, optional `name`/`model`/`effort`/`permissionMode`/`remoteControl`/`oneShot`/`resume`/`surface`/`trimPlugins`/`keepPlugins`/`account`/`copy`; a malformed `trimPlugins` or `keepPlugins` turns the trim off, never a 400). 200 `{surface:'dashboard', sessionId}`, `{surface:'desktop', sessionId}` (fresh) or `{surface:'desktop'}` (hand-over) (`SpawnResponse`); 400 malformed body / `bad surface` / `bad account` / `copy` without `resume` and `account` / `account` on a hand-over / unknown project / empty or oversized prompt / bad or unknown `resume` id / non-dashboard resume target / resume target with no recorded cwd, or whose recorded cwd is gone from disk (headless resume only); 403 refused by the write gate (`bad token`, or `read-only from this network`); 404 remote answers off *or* (headless, or a fresh desktop launch) feature off; 409 resume of a still-running, already-resuming or desktop-held session (`session is still running`, `already resuming`, `session is open in the desktop app`), or an account that cannot be used ([accounts](accounts.md#starting-and-continuing)); 429 `MAX_LAUNCHING` launches already in flight (headless, or a fresh desktop launch) or the desktop rail full (hand-over); 500 spawn threw, or (desktop) `open failed`; 501 `desktop app unavailable` |
 | `POST` | `/api/spawn/:id/stop` | 200 `{stopped: true}` for a still-`launching` entry, or `{stopping: true}` if that id has since become a running session (it delegates to `stopSession`); 400 bad id shape; 403 refused by the write gate (`bad token`, or `read-only from this network`); 404 remote answers off *or* no live launch for that id |
 | `POST` | `/api/sessions/:id/stop` | 200 `{stopping: true}` (graceful) or `{stopped: true}` (`{"force": true}`); 400 bad id shape, bad path encoding, *or* a present-but-unparseable body — an absent/empty body is normal; 403 refused by the write gate (`bad token`, or `read-only from this network`); 404 remote answers off *or* no live session for that id; 405 + `Allow: POST` for any other method |
 
@@ -163,7 +164,9 @@ uses — this machine and a trusted tailnet pass with no token, anyone else need
 `ANSWER_TOKEN` (read-only when none is set) — and behind the same remote-answer toggle (below).
 
 **The concurrency cap.** `MAX_LAUNCHING` (4, in `server/lib/spawn.ts` beside the other
-caps, read through `launchRailFull()` there) is the headless rail, checked once the request is parsed and before any project or transcript work — a trimmed fresh launch alone resolves its project and plugin inventory first ([§Plugin trim](spawn-options.md#plugin-trim-trimplugins)) — (it used to run before the body was read; the
+caps, read through `launchRailFull()` there) is the headless rail, checked once the request is parsed and before any project or transcript work — with two
+exceptions, both awaits that have to come before the count: a trimmed fresh launch resolves its project, its account and the plugin inventory ([§Plugin
+trim](spawn-options.md#plugin-trim-trimplugins)), and a copy reads the original's status — (it used to run before the body was read; the
 `surface` in the body now decides which rail applies, so the body comes first). The desktop surface has its own rail,
 [below](spawn-resume.md#launching-in-the-desktop-app). It is **not** a security boundary — a
 caller with launch rights can simply prompt one session into spawning more — it is the
@@ -188,10 +191,11 @@ What it counts is narrow on both axes, and both are deliberate:
 `serveSpawn`'s check order: is the switch on (`getState`) → who's asking (`refuseWrite`) → read the body → is the request usable (`parseSpawnRequest`,
 pure — it decides fresh-vs-resume *and* headless-vs-desktop) → then, per surface:
 
-- **Headless:** is the feature configured (`probeSpawn`, 404 `spawn unavailable`) → for a trimmed fresh launch only, resolve the project and await the
-  plugin inventory ([§Plugin trim](spawn-options.md#plugin-trim-trimplugins)) → is anything already in flight (`MAX_LAUNCHING`, 429) → the filesystem
+- **Headless:** is the feature configured (`probeSpawn`, 404 `spawn unavailable`) → for a trimmed fresh launch only, resolve the project and the account and
+  await the plugin inventory ([§Plugin trim](spawn-options.md#plugin-trim-trimplugins)) → for a copy only, await the original's `sessionStatus` → is anything already in
+  flight (`MAX_LAUNCHING`, 429) → the filesystem
   step for the chosen shape: `resolveSpawnProject` (`resolveProject`) for a fresh launch, `resumeTarget` (the transcript hunt plus liveness checks) for a
-  resume.
+  resume, `copyTarget` for a copy → which login it runs on (`launchAccount`, 409, [accounts](accounts.md#starting-and-continuing)).
 - **Desktop:** `spawnDesktop`; its order is in [spawn-resume.md](spawn-resume.md#launching-in-the-desktop-app).
 
 The write gate used to come *after* the probe, the opposite of `serveTranscribe`'s order; it now comes first, because which probe applies (and which rail)

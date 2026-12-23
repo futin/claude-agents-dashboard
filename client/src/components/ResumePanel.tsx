@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 
+import { ContinueOn } from './ContinueOn';
 import TokenPrompt from './TokenPrompt';
 import { NextStepChoices, OWN_REPLY_PLACEHOLDER, SuggestionChip, composerKeyDown } from './ComposerSuggestion';
 import MicButton from './MicButton';
 import { visibleSuggestion } from '../lib/composer';
 import { appendTranscript } from '../lib/dictation';
 import { useSpawn } from '../hooks/useSpawn';
+import type { ContinueOffer } from '../lib/continueOn';
 import { resumeErrorText } from '../lib/resume';
 import { PROMPT_CAP } from '../lib/spawnOptions';
 import type { Session, WrapUpNextStep } from '../../../shared/types';
@@ -26,16 +28,21 @@ const SENT_RESET_MS = 15_000;
  * which relaunches `claude -p --resume <id>` in the session's own cwd; the
  * transcript keeps its id, so this very drawer live-tails the continuation.
  */
-export default function ResumePanel({ session, suggestion, nextStep = null, onDraft }: {
+export default function ResumePanel({ session, suggestion, nextStep = null, continueOn = null, onDraft }: {
   session: Session;
   /** The last turn's suggested reply (`latestSuggestion`), offered on Tab only where `visibleSuggestion` says the panel shows it. */
   suggestion: string | null;
   /** The waiting turn's next-step box (`latestNextStep`): drawn above the composer as a choice list. */
   nextStep?: WrapUpNextStep | null;
+  /** The other accounts this session can go on with, null for none (`continueOffer`). */
+  continueOn?: ContinueOffer | null;
   /** Told whether this panel holds unsent text, and `false` on unmount: ChatDrawer's stray exits stay shut while it does. */
   onDraft?: (held: boolean) => void;
 }) {
-  const { launch, pending: busy, error, needsToken, setToken } = useSpawn();
+  const { launch, pending, error, needsToken, setToken } = useSpawn();
+  // Two starts of one session: the second is refused, and its reason would read as the first one's.
+  const [continuing, setContinuing] = useState(false);
+  const busy = pending || continuing;
   const [text, setText] = useState('');
   const boxRef = useRef<HTMLTextAreaElement>(null);
   const accept = (s: string) => {
@@ -53,12 +60,14 @@ export default function ResumePanel({ session, suggestion, nextStep = null, onDr
     return () => clearTimeout(timer);
   }, [sent]);
 
+  function onStarted() {
+    setSent(true);
+    setText('');
+  }
+
   async function onSend() {
     const result = await launch({ prompt: text, resume: session.id });
-    if (result?.surface === 'dashboard') {
-      setSent(true);
-      setText('');
-    }
+    if (result?.surface === 'dashboard') onStarted();
   }
 
   if (sent) {
@@ -75,6 +84,13 @@ export default function ResumePanel({ session, suggestion, nextStep = null, onDr
         <span className="qp-badge">session ended</span>
         <span className="qp-hint">send a follow-up to resume it</span>
       </div>
+
+      {continueOn && (
+        <ContinueOn
+          s={session} offer={continueOn} prompt={text} disabled={pending}
+          onStart={step => { setContinuing(step === 'sent'); if (step === 'started') onStarted(); }}
+        />
+      )}
 
       {needsToken && <TokenPrompt onSave={setToken} />}
 
@@ -106,7 +122,7 @@ export default function ResumePanel({ session, suggestion, nextStep = null, onDr
           disabled={busy || !text.trim()}
           onClick={() => void onSend()}
         >
-          {busy ? 'resuming…' : 'resume session'}
+          {pending ? 'resuming…' : 'resume session'}
         </button>
       </div>
     </div>

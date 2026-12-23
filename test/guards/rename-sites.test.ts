@@ -29,7 +29,11 @@ const ALLOWED: Record<string, number> = {
   // Log rotation: renames existing numbered files.
   'server/lib/routine-log.ts': 1,
   // Moves the legacy state dir to `~/.claude/routines`, once.
-  'server/lib/routine-config.ts': 1
+  'server/lib/routine-config.ts': 1,
+  // Moves the one-account usage files into the main account's folder, once.
+  'server/lib/account-state.ts': 1,
+  // `clearAbandoned`: moves a lock its holder left aside, to look at it again before it goes.
+  'server/lib/account-store.ts': 1
 };
 
 /** A sync rename call, direct or through a seam (`renameSync(`, `fs.renameSync)(`), or an async `.rename(`. A comment naming `renameSync` is no call. */

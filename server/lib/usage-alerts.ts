@@ -9,6 +9,7 @@ import path from 'node:path';
 
 import type { UsageLimits } from '../../shared/types.js';
 import { readAccountProfile } from './account.js';
+import type { LoginFolder } from './account-folders.js';
 import type { Config } from './config.js';
 import { writeFileAtomic } from './atomic-write.js';
 import { sendUsageEvent, usageCanSend } from './notify.js';
@@ -194,14 +195,14 @@ function writeLedger(ledger: UsageAlertLedger): boolean {
 }
 
 /**
- * One usage fetch. A no-op unless armed, `SHOW_USAGE` is on and Record usage history is on; `limits === null` is a failed fetch, which is no reading.
+ * One usage fetch, of the login in `folder`. A no-op unless armed, `SHOW_USAGE` is on and Record usage history is on; `limits === null` is a failed fetch, which is no reading.
  * Never throws: it runs inside the recorder's tick.
  */
-export function onUsageReading(limits: UsageLimits | null, now: number = Date.now()): void {
+export function onUsageReading(limits: UsageLimits | null, now: number = Date.now(), folder: LoginFolder | null = null): void {
   try {
     const config = armed;
     if (!config || !config.showUsage || !getSettings().recordUsageHistory) return;
-    const profile = readAccountProfile(homeOverride ?? undefined);
+    const profile = readAccountProfile(homeOverride ?? undefined, folder);
     if (!profile || profile.email === '') return;
 
     const reading: UsageReading = {

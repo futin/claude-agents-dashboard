@@ -13,7 +13,8 @@ import { SECTIONS } from '../../client/src/lib/sections.js';
 
 import { contrastKey, diffContrast, type ContrastEntry } from './contrast-known.js';
 import { expect, test } from './harness.js';
-import { stage } from './stage.js';
+import { stage, type StageOpts } from './stage.js';
+import { twoAccounts } from './fixtures/two-accounts.js';
 import { DAYLIGHT_TIERS } from './tiers.js';
 
 const KNOWN_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'contrast-known.json');
@@ -60,10 +61,19 @@ function describe(e: ContrastEntry): string {
   return `${e.view} · "${e.text}" · ${e.selector} · fg ${e.fg} on bg ${e.bg} · ${e.ratio}:1, needs ${e.required}:1`;
 }
 
-for (const { id } of SECTIONS) {
+type Staged = Pick<StageOpts, 'section' | 'layout' | 'settingsTab' | 'fixtures'>;
+/** Each view on the shared fixtures, then the three that say more once there are several accounts. The name is the `view` key in `contrast-known.json`. */
+const STAGED: [string, Staged][] = [
+  ...SECTIONS.map(({ id }): [string, Staged] => [id, { section: id }]),
+  ['sessions, several accounts', { section: 'sessions', fixtures: twoAccounts }],
+  ['sessions list, several accounts', { section: 'sessions', layout: 'list', fixtures: twoAccounts }],
+  ['settings shared, several accounts', { section: 'settings', settingsTab: 'shared', fixtures: twoAccounts }]
+];
+
+for (const [id, staged] of STAGED) {
   for (const { width, contentWidth } of DAYLIGHT_TIERS) {
     test(`${id} · daylight · ${width} · overflow`, async ({ page }) => {
-      await stage(page, { section: id, theme: 'daylight', width, contentWidth });
+      await stage(page, { ...staged, theme: 'daylight', width, contentWidth });
       await settle(page);
       const m = await page.evaluate(() => {
         const main = document.querySelector('.main');
@@ -82,9 +92,9 @@ for (const { id } of SECTIONS) {
   }
 }
 
-for (const { id } of SECTIONS) {
+for (const [id, staged] of STAGED) {
   test(`${id} · daylight · 1280 · contrast`, async ({ page }) => {
-    await stage(page, { section: id, theme: 'daylight', width: 1280, contentWidth: 'fixed' });
+    await stage(page, { ...staged, theme: 'daylight', width: 1280, contentWidth: 'fixed' });
     await settle(page);
     const result = await new AxeBuilder({ page }).withRules(['color-contrast']).analyze();
 

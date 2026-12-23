@@ -1,8 +1,9 @@
 /**
  * `test/tmp-root.ts` — the per-run temp root that keeps the suite from leaking `mkdtemp` dirs into `/tmp` (backlog #177).
  *
- * Three things are pinned: that `run-all.ts` really imported it before this module ran (read off the environment, never by importing it here, which would
- * prove nothing), that it pointed `DASHBOARD_STATE_DIR` under the root (#643), and that a process which imports it leaves no root behind however it ends — normal exit, an uncaught throw, or SIGTERM.
+ * Four things are pinned: that `run-all.ts` really imported it before this module ran (read off the environment, never by importing it here, which would
+ * prove nothing), that it pointed `DASHBOARD_STATE_DIR` under the root (#643), that `HOME` is there too, and that a process which imports it
+ * leaves no root behind however it ends — normal exit, an uncaught throw, or SIGTERM.
  */
 import assert from 'node:assert';
 import { spawnSync } from 'node:child_process';
@@ -52,6 +53,11 @@ export function run(): number {
     const state = process.env.DASHBOARD_STATE_DIR;
     assert.ok(state, 'DASHBOARD_STATE_DIR unset — a suite that forgets to isolate would write the repo root');
     assert.ok(path.resolve(state).startsWith(os.tmpdir() + path.sep), `${state} is not under ${os.tmpdir()}`);
+  })) p++; else f++;
+
+  if (test('run-all.ts set the home net: HOME is a dir under the run root, and git reads no developer\'s settings', () => {
+    assert.ok(os.homedir().startsWith(os.tmpdir() + path.sep), `${os.homedir()} is not under ${os.tmpdir()}`);
+    assert.strictEqual(process.env.GIT_CONFIG_GLOBAL, '/dev/null');
   })) p++; else f++;
 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-tmproot-'));

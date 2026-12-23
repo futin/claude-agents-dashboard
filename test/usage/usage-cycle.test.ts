@@ -242,19 +242,18 @@ export async function run(): Promise<number> {
     })) p++; else f++;
 
     // The recording branch (#568). Every recorder is swapped for a spy, so these cases see what the branch fed each one and write no history or ledger file.
-    interface Fed { ticks: UsageSample[]; readings: (UsageLimits | null)[]; ledger: number; resets: number; profiles: unknown[]; order: string[]; }
+    interface Fed { ticks: UsageSample[]; readings: (UsageLimits | null)[]; resets: number; profiles: unknown[]; }
     const recordingSetup = (recording: boolean): Fed => {
       setup(() => ({ state: 'ok', token: 'tok' }));
       assert.ok(setSettings({ recordUsageHistory: recording }), 'the settings patch must apply');
-      const fed: Fed = { ticks: [], readings: [], ledger: 0, resets: 0, profiles: [], order: [] };
+      const fed: Fed = { ticks: [], readings: [], resets: 0, profiles: [] };
       usage.setUsageCycleDeps({
         readToken: () => ({ state: 'ok', token: 'tok' }),
         autoRenew: async () => { /* never spawned */ },
         recordTick: (s) => { fed.ticks.push(s); },
         onUsageReading: (l) => { fed.readings.push(l); },
-        recordLedgerTick: () => new Promise<void>(resolve => setImmediate(() => { fed.ledger++; fed.order.push('ledger'); resolve(); })),
         resetLedgerRecorder: () => { fed.resets++; },
-        setForecastProfile: (p) => { fed.profiles.push(p); fed.order.push('profile'); }
+        setForecastProfile: (p) => { fed.profiles.push(p); }
       });
       return fed;
     };
@@ -271,22 +270,14 @@ export async function run(): Promise<number> {
       assert.deepStrictEqual(fed.ticks[1].week, { utilization: 3, resetsAt: null });
     })) p++; else f++;
 
-    if (await test('recording on: a failed fetch records no sample, but the alert detector and the ledger still run', async () => {
+    if (await test('recording on: a failed fetch records no sample, but the alert detector still runs', async () => {
       const fed = recordingSetup(true);
       onRequest = (h) => reply(h.res, 503, '{}');
       await within(usage.refreshNow(true), 2000, 'failed cycle');
       assert.strictEqual(fed.ticks.length, 0, 'no reading, no sample');
       assert.deepStrictEqual(fed.readings, [null], 'the detector must see the failed fetch as "no reading"');
-      assert.strictEqual(fed.ledger, 1, 'the tokens were still spent');
       assert.strictEqual(fed.profiles.length, 1);
       assert.notStrictEqual(fed.profiles[0], null, 'recording on pushes a derived profile');
-    })) p++; else f++;
-
-    if (await test('recording on: the profile is derived after the async ledger tick resolved, not before', async () => {
-      const fed = recordingSetup(true);
-      onRequest = (h) => reply(h.res, 200, body(20));
-      await within(usage.refreshNow(true), 2000, 'cycle');
-      assert.deepStrictEqual(fed.order, ['ledger', 'profile']);
     })) p++; else f++;
 
     if (await test('recording on: the ledger recorder is never reset, on a good cycle or a failed one', async () => {
@@ -295,7 +286,7 @@ export async function run(): Promise<number> {
       await within(usage.refreshNow(true), 2000, 'good cycle');
       onRequest = (h) => reply(h.res, 503, '{}');
       await within(usage.refreshNow(true), 2000, 'failed cycle');
-      assert.strictEqual(fed.ledger, 2, 'both cycles reached the recording branch');
+      assert.strictEqual(fed.readings.length, 2, 'both cycles reached the recording branch');
       assert.strictEqual(fed.resets, 0, 'a reset here would lose every minute of the ledger');
     })) p++; else f++;
 
@@ -306,17 +297,15 @@ export async function run(): Promise<number> {
       assert.deepStrictEqual(fed.profiles, [null]);
       assert.strictEqual(fed.ticks.length, 0);
       assert.strictEqual(fed.readings.length, 0);
-      assert.strictEqual(fed.ledger, 0);
     })) p++; else f++;
 
-    if (await test('recording off: every cycle resets the ledger recorder once and never ticks it (#808)', async () => {
+    if (await test('recording off: every cycle resets the ledger recorder once (#808)', async () => {
       const fed = recordingSetup(false);
       onRequest = (h) => reply(h.res, 200, body(20));
       await within(usage.refreshNow(true), 2000, 'first cycle');
       assert.strictEqual(fed.resets, 1);
       await within(usage.refreshNow(true), 2000, 'second cycle');
       assert.strictEqual(fed.resets, 2);
-      assert.strictEqual(fed.ledger, 0);
     })) p++; else f++;
   } finally {
     Date.now = realNow;

@@ -21,13 +21,14 @@ import path from 'node:path';
 import http from 'node:http';
 import https from 'node:https';
 
-import type { UsageLimits, RateLimit, UsageStatus } from '../../shared/types.js';
-import { recordAndPace, setForecastProfile } from './usage-pace.js';
-import { deriveProfile, profileSnapshot, recordTick } from './usage-history.js';
-import { recordLedgerTick, resetLedgerRecorder } from './usage-ledger.js';
+import type { RateLimit, UsageLimits, UsageStatus } from '../../shared/types.js';
+import { createPace, plainPace, type PaceStore } from './usage-pace.js';
+import { createRecorder, deriveProfile, plainRecorder, rehydrate, type ProfileState, type UsageRecorder } from './usage-history.js';
+import { resetLedgerRecorder } from './usage-ledger.js';
 import { onUsageReading } from './usage-alerts.js';
 import { getSettings } from './settings.js';
 import { autoRenew, type AutoRenewOptions } from './token-refresh.js';
+import { keychainService, type LoginFolder } from './account-folders.js';
 import { claudeHome } from './paths.js';
 
 /**
@@ -76,7 +77,8 @@ function baseUrl(): string {
  * container path — a Linux container has no `security` binary to reach the
  * host Keychain, so the host reads it and passes the blob in via env; see
  * scripts/host-credentials.sh), then the macOS keychain, then the
- * `~/.claude/.credentials.json` fallback file. Stores that disagree are
+ * `.credentials.json` fallback file. With a `folder`, the last two are that login's own, and the
+ * env var, which can only be one login's, is read for the main one alone. Stores that disagree are
  * resolved by {@link pickTokenState}; an unreadable store contributes nothing.
  * NOTE: the first keychain read by this process triggers a macOS access
  * prompt ("… wants to use your confidential information") — approve once
@@ -85,28 +87,30 @@ function baseUrl(): string {
  * Async, so a slow or prompting keychain never blocks the loop for the full
  * timeout (spec `2026-11-14-poll-path-probes-design.md` A2). Never rejects.
  */
-export async function readToken(): Promise<TokenState> {
+export async function readToken(
+  folder: LoginFolder | null = null, keychain: (service: string) => Promise<string | null> = readKeychain
+): Promise<TokenState> {
   const seen: TokenState[] = [];
 
   // 0. Env var — the container-passthrough path (host Keychain isn't reachable
   // from inside a Linux container). Empty/unset is normal and falls through.
-  if (process.env.CLAUDE_CREDENTIALS_JSON) {
+  if (process.env.CLAUDE_CREDENTIALS_JSON && (!folder || folder.main)) {
     const t = tokenFromCredsBlob(process.env.CLAUDE_CREDENTIALS_JSON);
     if (t.state === 'ok') return t;
     seen.push(t);
   }
 
   // 1. macOS keychain.
-  const out = await readKeychain();
+  const out = await keychain(folder ? keychainService(folder.dir) : KEYCHAIN_SERVICE);
   if (out !== null) {
     const t = tokenFromCredsBlob(out);
     if (t.state === 'ok') return t;
     seen.push(t);
   }
 
-  // 2. ~/.claude/.credentials.json fallback.
+  // 2. .credentials.json fallback.
   try {
-    const raw = fs.readFileSync(path.join(claudeHome(), '.credentials.json'), 'utf8');
+    const raw = fs.readFileSync(path.join(folder?.dir ?? claudeHome(), '.credentials.json'), 'utf8');
     const t = tokenFromCredsBlob(raw);
     if (t.state === 'ok') return t;
     seen.push(t);
@@ -118,12 +122,12 @@ export async function readToken(): Promise<TokenState> {
 }
 
 /** The keychain item's text, or null when there is none to read — no item, not macOS, access denied, timed out. Never rejects. */
-function readKeychain(): Promise<string | null> {
+function readKeychain(service: string): Promise<string | null> {
   return new Promise(resolve => {
     try {
       const child = execFile(
         'security',
-        ['find-generic-password', '-a', os.userInfo().username, '-w', '-s', KEYCHAIN_SERVICE],
+        ['find-generic-password', '-a', os.userInfo().username, '-w', '-s', service],
         { encoding: 'utf8', timeout: REQUEST_TIMEOUT_MS },
         (err, out) => resolve(err ? null : out.trim())
       );
@@ -276,20 +280,12 @@ export function fetchUsage(token: string, timeoutMs = REQUEST_TIMEOUT_MS): Promi
 }
 
 // ── Cache: serve a synchronous snapshot; refresh in the background on TTL ──
-let cached: UsageLimits | null = null;
-let cachedStatus: UsageStatus = 'unavailable';
-let cachedAt = 0;
-/** When a cycle last stored a fresh `ok` reading; bounds how long a failed fetch may keep serving it ({@link STALE_MAX_MS}). */
-let lastGoodAt = 0;
-let refreshing: Promise<void> | null = null;
 /**
  * Whether an expired token may be renewed automatically. Set once at boot from
  * `USAGE_AUTO_REFRESH`; a kill switch rather than a feature flag, because the
  * renewal spawns a process and can spend one (haiku) turn.
  */
 let autoRefreshEnabled = true;
-let refreshStartedAt = 0;
-let cycleSeq = 0;
 
 /**
  * Where a fetch cycle reads its token, renews an expired one, and hands each reading to the recorder. Production never changes it; a test swaps any of
@@ -297,32 +293,22 @@ let cycleSeq = 0;
  * history and ledger files — and a test can see what the recording branch fed each recorder.
  */
 export interface UsageCycleDeps {
-  readToken: () => TokenState | Promise<TokenState>;
+  readToken: (folder: LoginFolder | null) => TokenState | Promise<TokenState>;
   autoRenew: (opts: AutoRenewOptions) => Promise<void>;
-  recordTick: typeof recordTick;
   onUsageReading: typeof onUsageReading;
-  recordLedgerTick: () => Promise<void> | void;
   resetLedgerRecorder: typeof resetLedgerRecorder;
-  setForecastProfile: typeof setForecastProfile;
+  /** Absent in production, where a cycle feeds its own recorder and its own pace store. */
+  recordTick?: UsageRecorder['recordTick'];
+  setForecastProfile?: PaceStore['setForecastProfile'];
 }
 const DEFAULT_CYCLE_DEPS: UsageCycleDeps = {
-  readToken, autoRenew, recordTick, onUsageReading, recordLedgerTick, resetLedgerRecorder, setForecastProfile
+  readToken, autoRenew, onUsageReading, resetLedgerRecorder
 };
 let cycleDeps: UsageCycleDeps = DEFAULT_CYCLE_DEPS;
 
 /** Test seam: override the cycle's token source, renewer or recorders; `null` restores the real ones. */
 export function setUsageCycleDeps(over: Partial<UsageCycleDeps> | null): void {
   cycleDeps = over ? { ...DEFAULT_CYCLE_DEPS, ...over } : DEFAULT_CYCLE_DEPS;
-}
-
-/** Test seam: forget the cached reading and any in-flight cycle, as at boot. */
-export function resetUsageCache(): void {
-  cached = null;
-  cachedStatus = 'unavailable';
-  cachedAt = 0;
-  lastGoodAt = 0;
-  refreshing = null;
-  refreshStartedAt = 0;
 }
 
 export interface UsageState {
@@ -349,155 +335,198 @@ export function shouldRefresh(gate: RefreshGate, now: number, force = false): bo
   return gate.cachedAt === 0 || now - gate.cachedAt > CACHE_TTL_MS;
 }
 
-/** Module state as the gate sees it. */
-function gateState(): RefreshGate {
-  return { inFlight: refreshing !== null, startedAt: refreshStartedAt, cachedAt };
+export interface UsageReading extends UsageState {
+  /** When `usage` was fetched; null without one. */
+  readAtMs: number | null;
+}
+
+/** One login's limits: its token, its cache, its single flight. */
+export interface UsageCycle {
+  /** One fetch, unless the cache is fresh or one is running; the promise is for tests, callers read {@link state}. */
+  refreshNow(force?: boolean): Promise<void>;
+  /** The last fetched value, at once; starts a refresh in the background when it is stale. `unavailable` until the first fetch lands. */
+  state(): UsageReading;
+  /** What this login's recorder has learned about its week. */
+  profile(): ProfileState;
+  /** Test seam: forget the reading and any in-flight cycle, as at boot. */
+  reset(): void;
+}
+
+/** A window whose reset time has passed is empty, whatever the last fetch said, and the next one starts only with the next message. */
+function sinceReset(w: RateLimit, now: number): RateLimit {
+  return w.resetsAt !== null && Date.parse(w.resetsAt) <= now ? { utilization: 0, resetsAt: null, ratePerHour: null, projectedExhaustAt: null } : w;
 }
 
 /**
- * What a cycle stores when the fetch itself missed: the last good reading while it is younger than {@link STALE_MAX_MS}, else `unavailable`. The kept
- * reading already carries its pace, so it is not fed to the pace store again.
+ * The fetch cycle of one login, with its history in `dir`. `folder` null is a machine where no account can be named (a container with the credentials passed
+ * in, a login without an identity): it reads where this server always read and records in the state folder itself. The token ledger is not a login's to write
+ * — one walk serves them all (`account-usage.ts`).
  */
-function missed(): UsageState {
-  return cachedStatus === 'ok' && Date.now() - lastGoodAt <= STALE_MAX_MS
-    ? { usage: cached, status: 'ok' }
-    : { usage: null, status: 'unavailable' };
-}
+export function createUsageCycle({ folder, dir }: { folder: LoginFolder | null; dir?: string }): UsageCycle {
+  const pace = folder ? createPace() : plainPace;
+  const recorder = folder ? createRecorder(dir) : plainRecorder;
+  if (folder) rehydrate(recorder, pace, dir);
+  const recordTick: UsageRecorder['recordTick'] = s => (cycleDeps.recordTick ?? recorder.recordTick)(s);
+  const setForecastProfile: PaceStore['setForecastProfile'] = p => (cycleDeps.setForecastProfile ?? pace.setForecastProfile)(p);
+  let cached: UsageLimits | null = null;
+  let cachedStatus: UsageStatus = 'unavailable';
+  let cachedAt = 0;
+  /** When a cycle last stored a fresh `ok` reading; bounds how long a failed fetch may keep serving it ({@link STALE_MAX_MS}). */
+  let lastGoodAt = 0;
+  let refreshing: Promise<void> | null = null;
+  let refreshStartedAt = 0;
+  let cycleSeq = 0;
 
-/**
- * One fetch cycle: token → endpoint → cache. Single-flight via `refreshing`,
- * but the flight is *abandonable* — see {@link shouldRefresh}. Exported for
- * tests, which need its promise; callers use `refreshUsageNow` /
- * `getCachedUsageState`.
- */
-export function refreshNow(force = false): Promise<void> {
-  const now = Date.now();
-  if (!shouldRefresh(gateState(), now, force)) return refreshing ?? Promise.resolve();
-  const mine = ++cycleSeq;
-  refreshStartedAt = now;
-  const cycle = (async () => {
-    let next: UsageState = { usage: null, status: 'unavailable' };
-    let fresh = false;
-    try {
-      const t = await cycleDeps.readToken();
-      if (t.state !== 'ok') {
-        next = { usage: null, status: statusForToken(t.state) };
-        // A stored token only ever expires — and nothing renews it in a
-        // desktop-only workflow, since only a real `claude` CLI process writes
-        // the keychain item we read. So ask the CLI to, in the background.
-        // This cycle still reports `token-expired`; a later poll picks up the
-        // renewed token. `missing` and `signed-out` are deliberately excluded:
-        // no spawn can conjure credentials that were never stored, and a
-        // blanked-out one has no refresh token left to renew — both need a
-        // login. Widening this gate spends a `claude -p` turn to learn that.
-        if (t.state === 'expired' && autoRefreshEnabled) {
-          void cycleDeps.autoRenew({
-            probe: async () => (await cycleDeps.readToken()).state === 'ok',
-            // Drop the TTL so the very next poll refetches, instead of serving
-            // a known-stale `token-expired` for up to another CACHE_TTL_MS.
-            onRenewed: () => { cachedAt = 0; }
-          });
-        }
-        return;
-      }
-      const limits = await fetchUsage(t.token);
-      // Record before pacing: the classifier ring the weekly active rate is
-      // measured against must already include the interval ending now. The 5h
-      // window is the sensor (its utilization is verified monotonic and moves
-      // in ~10%/h steps, where the weekly crawls in ~1% ones).
-      if (getSettings().recordUsageHistory) {
-        try {
-          if (limits && limits.fiveHour.utilization != null) {
-            // The weekly reading rides along on the same line — one log, one
-            // rotation policy, no join between two files written on different
-            // grids. Omitted entirely when the endpoint reported no weekly
-            // utilization: a window it did not report is not a window at 0%.
-            const week = limits.sevenDay.utilization != null
-              ? {
-                  utilization: limits.sevenDay.utilization,
-                  resetsAt: limits.sevenDay.resetsAt
-                }
-              : undefined;
-            cycleDeps.recordTick({
-              t: Date.now(),
-              utilization: limits.fiveHour.utilization,
-              resetsAt: limits.fiveHour.resetsAt,
-              ...(week ? { week } : {})
+  /** This cycle's state as the gate sees it. */
+  function gateState(): RefreshGate {
+    return { inFlight: refreshing !== null, startedAt: refreshStartedAt, cachedAt };
+  }
+
+  /**
+   * What a cycle stores when the fetch itself missed: the last good reading while it is younger than {@link STALE_MAX_MS}, else `unavailable`. The kept
+   * reading already carries its pace, so it is not fed to the pace store again.
+   */
+  function missed(): UsageState {
+    return cachedStatus === 'ok' && Date.now() - lastGoodAt <= STALE_MAX_MS
+      ? { usage: cached, status: 'ok' }
+      : { usage: null, status: 'unavailable' };
+  }
+
+  /**
+   * One fetch cycle: token → endpoint → cache. Single-flight via `refreshing`,
+   * but the flight is *abandonable* — see {@link shouldRefresh}.
+   */
+  function refreshNow(force = false): Promise<void> {
+    const now = Date.now();
+    if (!shouldRefresh(gateState(), now, force)) return refreshing ?? Promise.resolve();
+    const mine = ++cycleSeq;
+    refreshStartedAt = now;
+    const cycle = (async () => {
+      let next: UsageState = { usage: null, status: 'unavailable' };
+      let fresh = false;
+      try {
+        const t = await cycleDeps.readToken(folder);
+        if (t.state !== 'ok') {
+          next = { usage: null, status: statusForToken(t.state) };
+          // A stored token only ever expires — and nothing renews it in a
+          // desktop-only workflow, since only a real `claude` CLI process writes
+          // the keychain item we read. So ask the CLI to, in the background.
+          // This cycle still reports `token-expired`; a later poll picks up the
+          // renewed token. `missing` and `signed-out` are deliberately excluded:
+          // no spawn can conjure credentials that were never stored, and a
+          // blanked-out one has no refresh token left to renew — both need a
+          // login. Widening this gate spends a `claude -p` turn to learn that.
+          if (t.state === 'expired' && autoRefreshEnabled) {
+            void cycleDeps.autoRenew({
+              folder,
+              probe: async () => (await cycleDeps.readToken(folder)).state === 'ok',
+              // Drop the TTL so the very next poll refetches, instead of serving
+              // a known-stale `token-expired` for up to another CACHE_TTL_MS.
+              onRenewed: () => { cachedAt = 0; }
             });
           }
-          // After the recorder, outside its `if`: a failed fetch (`limits === null`) is still a reading the detector must see as "no reading".
-          cycleDeps.onUsageReading(limits);
-          // Beside `recordTick`, not inside it: the ledger measures what this
-          // machine *spent* over the same minute the sample prices, and the
-          // rate fitter joins the two by time. It records even when `limits`
-          // came back null — the tokens were still spent. Awaited, so the profile below is derived after the line is written; the tick walks in
-          // slices, so the await yields the loop rather than holding it.
-          await cycleDeps.recordLedgerTick();
-          cycleDeps.setForecastProfile(deriveProfile(profileSnapshot()));
-        } catch {
-          /* recording must never break the usage fetch */
+          return;
         }
-      } else {
-        // Retire the profile the moment recording is switched off, in the same
-        // place the active-time source retires itself. Leaving the last-pushed
-        // profile in place would shape the walk with learned weights while the
-        // rate had already reverted to a raw *wall* slope — the double discount,
-        // inverted, and a silently under-projected week.
-        cycleDeps.setForecastProfile(null);
-        // The ledger's offsets go with it: kept, the first tick back on would read everything appended while off and book it as one abutting line.
-        cycleDeps.resetLedgerRecorder();
-      }
-      // Feed the pace store one sample per window and attach burn rate +
-      // projected exhaustion (null until enough history accumulates).
-      next = {
-        usage: limits
-          ? {
-              fiveHour: recordAndPace('fiveHour', limits.fiveHour),
-              sevenDay: recordAndPace('sevenDay', limits.sevenDay)
+        const limits = await fetchUsage(t.token);
+        // Record before pacing: the classifier ring the weekly active rate is
+        // measured against must already include the interval ending now. The 5h
+        // window is the sensor (its utilization is verified monotonic and moves
+        // in ~10%/h steps, where the weekly crawls in ~1% ones).
+        if (getSettings().recordUsageHistory) {
+          try {
+            if (limits && limits.fiveHour.utilization != null) {
+              // The weekly reading rides along on the same line — one log, one
+              // rotation policy, no join between two files written on different
+              // grids. Omitted entirely when the endpoint reported no weekly
+              // utilization: a window it did not report is not a window at 0%.
+              const week = limits.sevenDay.utilization != null
+                ? {
+                    utilization: limits.sevenDay.utilization,
+                    resetsAt: limits.sevenDay.resetsAt
+                  }
+                : undefined;
+              recordTick({
+                t: Date.now(),
+                utilization: limits.fiveHour.utilization,
+                resetsAt: limits.fiveHour.resetsAt,
+                ...(week ? { week } : {})
+              });
             }
-          : null,
-        status: limits ? 'ok' : 'unavailable'
-      };
-      fresh = limits !== null;
-      if (!limits) next = missed();
-    } catch {
-      // Fail open: this promise is often fire-and-forget (`void refreshNow()`),
-      // so a rejection here would be unhandled and kill the process.
-      next = missed();
-    } finally {
-      // Only the newest cycle owns the cache: one the gate already abandoned as
-      // stalled must not clobber fresher state if it ever wakes up.
-      if (mine === cycleSeq) {
-        cached = next.usage;
-        cachedStatus = next.status;
-        cachedAt = Date.now();
-        if (fresh) lastGoodAt = cachedAt;
+            // Outside that `if`: a failed fetch (`limits === null`) is still a reading the detector must see as "no reading". The main login only, for now.
+            if (!folder || folder.main) cycleDeps.onUsageReading(limits, Date.now(), folder);
+            setForecastProfile(deriveProfile(recorder.profileSnapshot()));
+          } catch {
+            /* recording must never break the usage fetch */
+          }
+        } else {
+          // Retire the profile the moment recording is switched off, in the same
+          // place the active-time source retires itself. Leaving the last-pushed
+          // profile in place would shape the walk with learned weights while the
+          // rate had already reverted to a raw *wall* slope — the double discount,
+          // inverted, and a silently under-projected week.
+          setForecastProfile(null);
+          // The ledger's offsets go with it: kept, the first tick back on would read everything appended while off and book it as one abutting line.
+          cycleDeps.resetLedgerRecorder();
+        }
+        // Feed the pace store one sample per window and attach burn rate +
+        // projected exhaustion (null until enough history accumulates).
+        next = {
+          usage: limits
+            ? {
+                fiveHour: pace.recordAndPace('fiveHour', limits.fiveHour),
+                sevenDay: pace.recordAndPace('sevenDay', limits.sevenDay)
+              }
+            : null,
+          status: limits ? 'ok' : 'unavailable'
+        };
+        fresh = limits !== null;
+        if (!limits) next = missed();
+      } catch {
+        // Fail open: this promise is often fire-and-forget (`void refreshNow()`),
+        // so a rejection here would be unhandled and kill the process.
+        next = missed();
+      } finally {
+        // Only the newest cycle owns the cache: one the gate already abandoned as
+        // stalled must not clobber fresher state if it ever wakes up.
+        if (mine === cycleSeq) {
+          cached = next.usage;
+          cachedStatus = next.status;
+          cachedAt = Date.now();
+          if (fresh) lastGoodAt = cachedAt;
+        }
       }
+    })();
+    refreshing = cycle;
+    // Released here rather than in the body's `finally`: a cycle with no usable
+    // token settles synchronously, before `refreshing = cycle` above runs, and
+    // clearing from inside would then leave a settled promise pinned in its place.
+    const release = () => {
+      if (refreshing === cycle) refreshing = null;
+    };
+    cycle.then(release, release);
+    return cycle;
+  }
+
+  return {
+    refreshNow,
+    state() {
+      const now = Date.now();
+      if (shouldRefresh(gateState(), now)) void refreshNow();
+      const usage = cached && { fiveHour: sinceReset(cached.fiveHour, now), sevenDay: sinceReset(cached.sevenDay, now) };
+      return { usage, status: cachedStatus, readAtMs: cached ? lastGoodAt : null };
+    },
+    profile: () => recorder.profileSnapshot(),
+    reset() {
+      cached = null;
+      cachedStatus = 'unavailable';
+      cachedAt = 0;
+      lastGoodAt = 0;
+      refreshing = null;
+      refreshStartedAt = 0;
     }
-  })();
-  refreshing = cycle;
-  // Released here rather than in the body's `finally`: a cycle with no usable
-  // token settles synchronously, before `refreshing = cycle` above runs, and
-  // clearing from inside would then leave a settled promise pinned in its place.
-  const release = () => {
-    if (refreshing === cycle) refreshing = null;
   };
-  cycle.then(release, release);
-  return cycle;
 }
 
-/**
- * Force one fetch cycle now, bypassing the cache TTL. Fire-and-forget.
- *
- * The recorder's timer needs this rather than `getCachedUsageState`: that call
- * only refreshes when the cache is older than `CACHE_TTL_MS`, and with the timer
- * running at the same 60s the two alternate — measured, the recorder sampled
- * every ~120s instead of every 60s, halving the profile's resolution. Still
- * exactly one path to Anthropic (`refreshNow`, single-flight), just not
- * TTL-gated; and because a forced refresh also stamps `cachedAt`, the
- * browser-poll path stays quiet for its own 60s afterwards, so the combined
- * request rate is unchanged.
- */
 /**
  * Arm or disarm automatic token renewal (boot-time, from `USAGE_AUTO_REFRESH`).
  * Server-side rather than a per-device UI toggle for the same reason the usage
@@ -509,16 +538,15 @@ export function setUsageAutoRefresh(on: boolean): void {
   autoRefreshEnabled = on;
 }
 
-export function refreshUsageNow(): void {
-  void refreshNow(true);
-}
+/** The cycle of a machine where no account can be named; `account-usage.ts` has the others and says which one a reader gets. */
+export const plainCycle = createUsageCycle({ folder: null });
 
-/**
- * Current usage snapshot + status (synchronous). Returns the last fetched value
- * and triggers a non-blocking background refresh when stale. The very first
- * call returns `unavailable` until the first fetch lands (next poll picks it up).
- */
+/** {@link plainCycle}'s fetch, for tests. */
+export const refreshNow = plainCycle.refreshNow;
+/** Test seam: {@link plainCycle} as at boot. */
+export const resetUsageCache = plainCycle.reset;
+
 export function getCachedUsageState(): UsageState {
-  if (shouldRefresh(gateState(), Date.now())) void refreshNow();
-  return { usage: cached, status: cachedStatus };
+  const { usage, status } = plainCycle.state();
+  return { usage, status };
 }

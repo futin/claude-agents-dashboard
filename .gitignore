@@ -13,6 +13,8 @@ client/dist/
 .usage-history.jsonl
 .usage-ledger.jsonl
 .usage-profile.json
+# the same three files per account, in the state folder (server/lib/account-state.ts)
+/accounts/
 # per-session plugin-trim settings files for trimmed headless spawns (docs/subsystems/spawn-options.md §Plugin trim)
 .plugin-trim/
 test-results/

@@ -6,7 +6,7 @@ import path from 'node:path';
 
 import {
   FAIL_TTL_MS, LAUNCH_TTL_MS, NAME_CAP, PERMISSION_MODES, PROMPT_CAP, PROMPT_PREVIEW_CAP,
-  DESKTOP_KICKOFF_PROMPT, MAX_LAUNCHING, RESUME_RAIL_MS, SUGGEST_MARKER_PROMPT, STDERR_TAIL_CAP, STOP_GRACE_MS, adoptLaunched, buildSpawnArgs,
+  DESKTOP_KICKOFF_PROMPT, MAX_LAUNCHING, RESUME_RAIL_MS, SUGGEST_MARKER_PROMPT, STDERR_TAIL_CAP, STOP_GRACE_MS, adoptLaunched, buildSpawnArgs, copyName,
   clampPermission, escalateStop, forceStopSession, hasLiveChild, launch, launchRailFull, ownsLiveChild, launchEntryState, listLaunching,
   parseSpawnRequest, probeSpawn, resetLaunches, resumePermission, stoppedSessions, resetSpawnProbe, setGroupKiller, setSpawnProbeClock,
   setSpawnProbeTimeoutMs, setSpawner, stopSession, stopStates
@@ -373,6 +373,22 @@ export async function run(): Promise<number> {
     if (r.ok) assert.strictEqual(r.input.permissionMode, 'auto');
   })) p++; else f++;
 
+  if (test('account and copy: kept when well formed, 400 texts otherwise', () => {
+    const ACC = 'aaaaaaaa-0000-4000-8000-000000000001';
+    const err = (body: unknown): string | null => { const r = parseSpawnRequest(body, 'auto'); return r.ok ? null : r.error; };
+    const fresh = parseSpawnRequest({ prompt: 'x', account: ACC }, 'auto');
+    assert.ok(fresh.ok && fresh.account === ACC && !('copy' in fresh));
+    const plain = parseSpawnRequest({ prompt: 'x' }, 'auto');
+    assert.ok(plain.ok && !('account' in plain) && !('copy' in plain));
+    const copy = parseSpawnRequest({ prompt: 'x', resume: UUID, account: ACC, copy: true }, 'auto');
+    assert.ok(copy.ok && copy.copy === true && copy.account === ACC && copy.resumeId === UUID);
+    for (const account of [7, '', {}, null]) assert.strictEqual(err({ prompt: 'x', account }), 'bad account', JSON.stringify(account));
+    assert.strictEqual(err({ resume: UUID, surface: 'desktop', account: ACC }), 'account cannot be set on a hand-over');
+    for (const copy of ['true', 1, null, {}]) assert.strictEqual(err({ prompt: 'x', resume: UUID, account: ACC, copy }), 'bad copy', String(copy));
+    assert.strictEqual(err({ prompt: 'x', copy: true, account: ACC }), 'copy needs resume and account');
+    assert.strictEqual(err({ prompt: 'x', copy: true, resume: UUID }), 'copy needs resume and account');
+  })) p++; else f++;
+
   if (test('remoteControl: true is kept', () => {
     const r = parseSpawnRequest({ prompt: 'x', remoteControl: true }, 'auto');
     assert.ok(r.ok);
@@ -539,6 +555,23 @@ export async function run(): Promise<number> {
     assert.ok(resumed.ok && !('trim' in resumed), 'a resume keeps its first launch’s plugin set');
     const smuggled = parseSpawnRequest({ prompt: 'x', settingsFile: '/etc/evil.json' }, 'auto');
     assert.ok(smuggled.ok && !('settingsFile' in smuggled.input));
+  })) p++; else f++;
+
+  if (test('copyFrom forks the original into an id of its own, everything else as for a new session', () => {
+    const O = '99999999-9999-4999-8999-999999999999';
+    assert.deepStrictEqual(
+      buildSpawnArgs({ sessionId: UUID, prompt: 'hi', permissionMode: 'plan', copyFrom: O, name: 'Copy of "Grün" x' }),
+      ['-p', '--resume', O, '--fork-session', '--session-id', UUID, '--permission-mode', 'plan', '-n', 'Copy of "Grün" x']);
+  })) p++; else f++;
+
+  if (test('copyName: the session name else the project, control characters as spaces, NAME_CAP in total', () => {
+    assert.strictEqual(copyName('Grün "a"/b', 'proj'), 'Copy of Grün "a"/b');
+    assert.strictEqual(copyName(null, 'proj'), 'Copy of proj');
+    assert.strictEqual(copyName(' \n ', 'proj'), 'Copy of proj');
+    assert.strictEqual(copyName('a\nb\tc\u0007d\u2028e', 'proj'), 'Copy of a b c d e');
+    const cut = copyName('x'.repeat(100), 'proj');
+    assert.strictEqual(cut, `Copy of ${'x'.repeat(52)}`);
+    assert.strictEqual(copyName(`${'x'.repeat(51)}😀tail`, 'proj'), `Copy of ${'x'.repeat(51)}`, 'never half an emoji');
   })) p++; else f++;
 
   if (test('oneShot adds nothing to argv — it travels as an env var, not a CLI flag', () => {

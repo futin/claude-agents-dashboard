@@ -8,7 +8,8 @@ import { markGitWatched } from './git-fetch.js';
 import { viewUrl } from './notify.js';
 import { readGitStats } from './git-stats.js';
 import { scanSnapshot } from './scan-snapshot.js';
-import { getCachedUsageState, type UsageState } from './usage.js';
+import { defaultUsage } from './account-usage.js';
+import type { UsageState } from './usage.js';
 
 export interface HubSources {
   usage?: () => UsageState;
@@ -79,7 +80,7 @@ export function gitPendingRows(repos: RepoGitStats[]): GitRow[] {
 
 /** Getters default to the live usage cache and a fresh session scan; tests inject fixtures. */
 export function createDashboardHub(config: Config, sources: HubSources = {}): HubHandler {
-  const usage = sources.usage ?? getCachedUsageState;
+  const usage = sources.usage ?? defaultUsage;
   const sessions = sources.sessions ?? (async () => (await scanSnapshot(config)).sessions);
   const git = sources.git ?? (async () => (await readGitStats(config)).repos);
   const watchGit = sources.watchGit ?? markGitWatched;

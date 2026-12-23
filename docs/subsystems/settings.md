@@ -15,7 +15,8 @@ phone, where every tree stands open (`.rail-sub`). The page band used to carry a
 phone-only pill switch of its own; it is gone, so `settingsTab` has exactly one control
 at any width, as Usage's Forecast / Token value / History does. Each page is a band
 (title, a scope pill, one line) over sub-category cards: Local has Display, Live data,
-New sessions, Git Sync, Notify this browser, Connection and Reset; Shared has Push notifications,
+New sessions, Git Sync, Notify this browser, Connection and Reset; Shared has Accounts
+(names, badges, colours, the default and sign-in; stored per machine in `accounts.json`, not in the settings file — [accounts](accounts.md)), Push notifications,
 Remote answers, Write access, Usage forecast, Git fetch and New sessions.
 
 The Management › Projects page (`management/ProjectsView.tsx`) is no Settings card at all: it draws on the app ground under its own band, "Management ·

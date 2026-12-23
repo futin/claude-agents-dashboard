@@ -22,8 +22,9 @@ export interface Dom {
   calls: FetchCall[];
   /** Replace the handler `fetch` answers from. The default answers 404 with `{}`. */
   onFetch(handler: FetchHandler): void;
-  /** Run every live interval's callback once, in the order they were set, then let the promises they started settle (inside `act`). */
-  tick(): Promise<void>;
+  /** Run every live interval's callback once, in the order they were set, then let the promises they started settle (inside `act`). With `ms`, only the
+   * intervals of that delay. */
+  tick(ms?: number): Promise<void>;
   /** How many intervals are set and not yet cleared. */
   intervals(): number;
   restore(): Promise<void>;
@@ -73,9 +74,9 @@ export function installDom(url = 'http://localhost:5174/'): Dom {
   (window as unknown as Record<string, unknown>).fetch = fetchStub;
 
   // Intervals never fire on their own: a poll under test runs once on mount, and again only when the test calls tick().
-  const live = new Map<number, () => void>();
+  const live = new Map<number, { fn: () => void; ms: number | undefined }>();
   let nextId = 1;
-  const setIntervalFake = (fn: () => void) => { const id = nextId++; live.set(id, fn); return id; };
+  const setIntervalFake = (fn: () => void, ms?: number) => { const id = nextId++; live.set(id, { fn, ms }); return id; };
   const clearIntervalFake = (id: number | undefined) => { if (id !== undefined) live.delete(id); };
   put('setInterval', setIntervalFake);
   put('clearInterval', clearIntervalFake);
@@ -88,8 +89,8 @@ export function installDom(url = 'http://localhost:5174/'): Dom {
     window,
     calls,
     onFetch(h) { handler = h; },
-    async tick() {
-      await act(async () => { for (const fn of [...live.values()]) fn(); });
+    async tick(ms) {
+      await act(async () => { for (const i of [...live.values()]) if (ms === undefined || i.ms === ms) i.fn(); });
       await settle();
     },
     intervals: () => live.size,

@@ -6,10 +6,12 @@ import { PermissionBanner } from './PermissionBanner';
 import QuestionPanel from './QuestionPanel';
 import PlanPanel from './PlanPanel';
 import MessagePanel from './MessagePanel';
+import { ContinueOn } from './ContinueOn';
 import ResumePanel from './ResumePanel';
 import { TasksCard } from './TasksCard';
 import { PrCard } from './PrCard';
 import { SessionStopControl } from './sessions/SessionStopControl';
+import { useContinueOffer } from '../hooks/useContinueOffer';
 import { useBackClose } from '../hooks/useBackClose';
 import { useSessionChat } from '../hooks/useSessionChat';
 import { useSessionSpend } from '../hooks/useSessionSpend';
@@ -133,7 +135,7 @@ function SessionIdCopy({ id }: { id: string }) {
  * turn can always be scrolled out from under a composer, which is otherwise
  * tall enough to swallow it whole.
  */
-export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAvailable, suggestionSource }: {
+export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAvailable, suggestionSource, onOpenSession }: {
   session: Session; onClose: () => void;
   /** From the health poll SessionsView owns — gates the resume composer. */
   spawnAvailable?: boolean;
@@ -141,6 +143,8 @@ export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAv
   desktopAvailable?: boolean;
   /** Same poll (`HealthResponse.suggestionSource`) — which text source feeds Tab; absent on an older server ⇒ echo. */
   suggestionSource?: SuggestionSource;
+  /** Shows another session's chat in this one's place: a copy continued on another account. Only Sessions can. */
+  onOpenSession?: (id: string) => void;
 }) {
   const atBottom = useRef(true);
   // The cap re-tails only a reader following the tail (`trimDue`, lib/chatPaging.ts).
@@ -159,6 +163,8 @@ export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAv
   // Gated here, not in `resumeEligible`: a successful hand-over is this drawer's own state, and the row only turns `desktopOwned` once the app writes its
   // registry record (seconds later). Until then the resume composer would be a second writer one tap away.
   const canResume = resumeEligible(session, holds, spawnAvailable) && !handedOver;
+  // The app is taking the session, so the row does not say whose it is yet.
+  const offer = useContinueOffer(session, spawnAvailable && !handedOver, holds);
   async function onHandOver() {
     setHandedOver(false);
     // `prompt` stays a required string in SpawnRequest; the server ignores it on a hand-over.
@@ -449,7 +455,17 @@ export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAv
                     path; the same transcript (same id) continues, so this drawer
                     live-tails the answer. Can render under MessagePanel's "gone" note,
                     which is the natural hand-off. */}
-                {canResume && <ResumePanel session={session} suggestion={suggestion} nextStep={nextStep} onDraft={onDraft.resume} />}
+                {canResume && <ResumePanel session={session} suggestion={suggestion} nextStep={nextStep} continueOn={offer} onDraft={onDraft.resume} />}
+
+                {offer?.copy && (
+                  <div className="qpanel resume">
+                    <div className="qp-head">
+                      <span className="qp-badge">session ended</span>
+                      <span className="qp-hint">a copy takes the conversation with it, this session stays as it is</span>
+                    </div>
+                    <ContinueOn s={session} offer={offer} onOpenChat={onOpenSession} />
+                  </div>
+                )}
 
                 {/* A dashboard session whose process is alive but not this server's to stop (`processLive`): the composer would only meet a 409,
                     so say why it is missing. The composer returns on the first poll after the process exits. */}

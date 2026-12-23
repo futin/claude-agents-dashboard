@@ -28,7 +28,8 @@ export const LIB_MODULES: readonly LibModule[] = [
   { source: 'server/lib/spend-tally.ts', out: 'spend-tally.mjs' },
   { source: 'server/lib/transcript-record.ts', out: 'transcript-record.mjs' },
   { source: 'server/lib/paths.ts', out: 'paths.mjs' },
-  { source: 'server/lib/transcript-text.ts', out: 'transcript-text.mjs' }
+  { source: 'server/lib/transcript-text.ts', out: 'transcript-text.mjs' },
+  { source: 'server/lib/account-folders.ts', out: 'account-folders.mjs' }
 ];
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');

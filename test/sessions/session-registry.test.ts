@@ -67,6 +67,30 @@ export function run(): number {
     assert.strictEqual(parentLiveOf('S', probe([], ['7']), reg), false, 'both dead');
   })) p++; else f++;
 
+  if (test('18: the registries of every login folder are one; only an unreadable main one is null', () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-registry-'));
+    const login = (name: string, uuid: string): string => {
+      const dir = path.join(home, name);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(name === '.claude' ? path.join(home, '.claude.json') : path.join(dir, '.claude.json'), JSON.stringify({ oauthAccount: { accountUuid: uuid } }));
+      return dir;
+    };
+    const entry = (dir: string, pid: number, sessionId: string): void => {
+      fs.mkdirSync(path.join(dir, 'sessions'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'sessions', `${pid}.json`), JSON.stringify({ pid, sessionId }));
+    };
+    const main = login('.claude', 'A');
+    const second = login('.claude-b', 'B');
+    login('.claude-c', 'C');
+    entry(second, 2, 'T');
+    entry(second, 3, 'S');
+    assert.strictEqual(readSessionRegistry(home), null, 'the main folder has no registry');
+    entry(main, 1, 'S');
+    assert.deepStrictEqual(readSessionRegistry(home), new Map([['S', ['1', '3']], ['T', ['2']]]));
+    entry(login('.claude-d', 'A'), 4, 'U');
+    assert.deepStrictEqual(readSessionRegistry(home)?.get('U'), ['4'], 'a second folder on an account another folder holds is read too');
+  })) p++; else f++;
+
   console.log('\nPassed: ' + p + '  Failed: ' + f + '\n');
   return f;
 }

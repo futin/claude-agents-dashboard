@@ -35,6 +35,8 @@ export const DESKTOP_HANDOVER_FAILED_TEXT = "Couldn't move this session to the d
 export const DESKTOP_STOP_FIRST_TEXT = 'Stop it first';
 /** Beside the disabled hand-over button once the app already holds the session. */
 export const DESKTOP_OWNED_TEXT = 'Already open in the desktop app';
+/** Under the launch form's account field: the dashboard cannot choose which of two Claude windows receives the session. */
+export const DESKTOP_ACCOUNT_NOTE = 'Later turns use the account of the Claude window that opens it.';
 /** Under the launch-form toggles a desktop launch fixes: remote control off, close when done on. */
 export const DESKTOP_HANDOVER_NOTE = 'A short first turn plans here, then the session moves to the desktop app.';
 

@@ -2,7 +2,7 @@
  * rates-audit.ts — audit the Token-value card's inputs against the transcripts.
  *
  *   tsx scripts/rates-audit.ts <ledger|surfaces|modifiers|offbook|gap>
- *       [--root <projects dir>]... [--dir <repo root>] [--days N] [--model <id>] [--tz <IANA zone>]
+ *       [--root <projects dir>]... [--dir <state dir, or accounts/<uuid> in it>] [--days N] [--model <id>] [--tz <IANA zone>]
  *
  * Every token figure here is re-derived from `~/.claude/projects/**.jsonl`
  * directly — a data path independent of `.usage-ledger.jsonl` — so the recorder
@@ -22,14 +22,15 @@
  *              context? Per UTC day for `--model`. Report only.
  *   offbook    spend with no usage record — API errors, usage-less assistant
  *              lines, compactions — per `entrypoint`. Raw line counts, not
- *              deduplicated. Report only.
+ *              deduplicated, and of every account: most of them name none. Report only.
  *   gap        why does a headless token spend more of the 5-hour window than
  *              an interactive one? Over the full baseline range, `--model`
  *              bins split interactive vs headless, the foreign-spend check,
  *              one table per on-disk covariate (permission mode, concurrency,
  *              nested share, utilization band, API errors) with the share of
  *              the gap each explains, and a verdict. `--root` may repeat: the
- *              roots are walked as one corpus, deduplicated on `message.id`.
+ *              roots are walked as one corpus, deduplicated on `message.id`. Another machine's
+ *              records count whole: nothing here says which account they were spent on.
  *              Report only.
  *
  * `probe-usage-split.ts --reconstruct` has its own transcript replay for the
@@ -37,9 +38,11 @@
  *
  *   exit 0   the report ran (for `ledger`: and every gated row reconciles)
  *   exit 1   `ledger` found a row that does not reconcile
- *   exit 2   usage: unknown subcommand, or `--days` is not a positive whole number, or has no value
+ *   exit 2   usage: unknown subcommand, or `--days` is not a positive whole number, or has no value, or the state
+ *            folder records per account and nothing says which one is meant
  */
 
+import { machineAccounts } from '../server/lib/account-of.js';
 import { projectsRoot } from '../server/lib/scan.js';
 import { RATES_HISTORY_BYTES, readRecentSamples } from '../server/lib/usage-history.js';
 import { ledgerStartMs, rawTokens, readLedgerSince } from '../server/lib/usage-ledger.js';
@@ -48,13 +51,14 @@ import {
 } from '../server/lib/usage-rate.js';
 import type { DriftRow, Interval } from '../server/lib/usage-rate.js';
 import {
-  addBin as addBinFor, binCovariates, completeDays, COVARIATES, DAY_MS, emptyAcc, explainedShare, formatShares,
+  accountOfDir, addBin as addBinFor, binCovariates, completeDays, COVARIATES, DAY_MS, emptyAcc, explainedShare, formatShares,
   GATE_FLOOR_WEIGHTED, gapRatio, gapVerdict, gateFailures, isInteractive, ledgerRows, mergeBins, mergeLevels,
-  MIXED_SURFACE, modelDominates, modifierRows, readOffbookMarks, readRecords, rebuildLedger, recordWeighted, scanFiles,
+  MIXED_SURFACE, modelDominates, modifierRows, readOffbookMarks, readRecords, rebuildLedger, recordsOfAccount, recordWeighted, scanFiles,
   stratify, surfaceLabel, walkTranscripts
 } from './lib/transcript-audit.js';
 import type { Acc, AuditFile, AuditRecord, Bin, Covariate, LabelledBin } from './lib/transcript-audit.js';
 import { flagValue, flagValues, parseDays } from './lib/cli-args.js';
+import { usageDir } from './lib/usage-dir.js';
 
 /** The first bare word that is not a flag's value — `pnpm audit:rates -- surfaces` may pass the `--` through. */
 function subcommand(): string | undefined {
@@ -70,7 +74,12 @@ function subcommand(): string | undefined {
 const SUB = subcommand();
 const ROOT = flagValue('root') ?? projectsRoot();
 const ROOTS = flagValues('root').length > 0 ? flagValues('root') : [ROOT];
-const DIR = flagValue('dir');
+/**
+ * One account's history and ledger, the default one's unless told otherwise. The disk side of a report is then that account's records, but those of a root
+ * other than this machine's own count whole. Asked for on first use: `offbook` reads neither, and runs where nothing says which account is meant.
+ */
+let dirRead: string | undefined;
+const usage = (): string => dirRead ??= usageDir();
 const DAYS = parseDays(7);
 const MODEL = flagValue('model') ?? 'claude-opus-5';
 const TZ = flagValue('tz') ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -83,8 +92,24 @@ const M = (n: number): string => (n / 1e6).toFixed(2) + 'M';
 const K = (n: number): string => (n / 1e3).toFixed(0) + 'k';
 const P = (n: number, d: number): string => (d > 0 ? ((n / d) * 100).toFixed(1) + '%' : '-');
 
-function header(title: string, files: number, records: number, roots: string[] = [ROOT]): void {
-  console.log(`\n${title}\n  root ${roots.join(', ')}\n  ${files} transcripts, ${records} records\n`);
+const plural = (n: number): string => `${n} record${n === 1 ? '' : 's'}`;
+
+/** The records under audit: those of {@link usage}'s account, and what the report must say about the choice. */
+function own(records: AuditRecord[]): { records: AuditRecord[]; notes: string[] } {
+  const account = accountOfDir(usage());
+  const kept = recordsOfAccount(records, account);
+  const left = records.length - kept.length, foreign = kept.filter(r => r.foreign).length;
+  const notes = [`history and ledger ${usage()}`];
+  if (left > 0) notes.push(`${plural(left)} of other accounts left out`);
+  if (machineAccounts().accounts.length > 1) {
+    if (account === null) notes.push('the folder is no account\'s, so the records are those of every account');
+    else if (foreign > 0) notes.push(`${plural(foreign)} from another root counted whole, whichever account they are of`);
+  }
+  return { records: kept, notes };
+}
+
+function header(title: string, files: number, records: number, notes: string[] = [], roots: string[] = [ROOT]): void {
+  console.log(`\n${title}\n${[`root ${roots.join(', ')}`, `${files} transcripts, ${records} records`, ...notes].map(l => `  ${l}\n`).join('')}`);
 }
 
 // ── ledger ──
@@ -92,9 +117,9 @@ function header(title: string, files: number, records: number, roots: string[] =
 function runLedger(): number {
   const { sinceMs, untilMs } = completeDays(NOW, DAYS);
   const files = walkTranscripts(ROOT, sinceMs);
-  const records = readRecords(files);
-  const rows = ledgerRows(records, readLedgerSince(sinceMs, DIR), sinceMs, untilMs);
-  header(`ledger — ${DAYS} complete UTC days, disk vs recorded weighted tokens`, files.length, records.length);
+  const { records, notes } = own(readRecords(files));
+  const rows = ledgerRows(records, readLedgerSince(sinceMs, usage()), sinceMs, untilMs);
+  header(`ledger — ${DAYS} complete UTC days, disk vs recorded weighted tokens`, files.length, records.length, notes);
 
   console.log('  day         model                          disk-top   nested     disk       in-ticks   recorded   ratio');
   for (const r of rows) {
@@ -159,17 +184,17 @@ function printDrift(label: string, row: DriftRow): void {
 function runSurfaces(): number {
   const sinceMs = NOW - BASELINE_MS;
   const files = walkTranscripts(ROOT, sinceMs);
-  const all = readRecords(files);
+  const { records: all, notes } = own(readRecords(files));
   // Every model goes into the rebuild — an interval's owner is judged on its
   // whole spend — and only this model's records label a bin's surface.
   const records = all.filter(r => r.model === MODEL && rawTokens(r.tok) > 0).sort((a, b) => a.ts - b.ts);
-  const ticks = readLedgerSince(sinceMs, DIR);
+  const ticks = readLedgerSince(sinceMs, usage());
   const rebuild = rebuildLedger(all, ticks);
-  const samples = readRecentSamples(DIR, RATES_HISTORY_BYTES);
-  const start = ledgerStartMs(DIR);
+  const samples = readRecentSamples(usage(), RATES_HISTORY_BYTES);
+  const start = ledgerStartMs(usage());
   const synthetic: Interval[] = joinIntervals(samples, rebuild.lines, start);
   const real: Interval[] = joinIntervals(samples, ticks, start);
-  header(`surfaces — ${MODEL}, bins by dominant entrypoint (tz ${TZ})`, files.length, all.length);
+  header(`surfaces — ${MODEL}, bins by dominant entrypoint (tz ${TZ})`, files.length, all.length, notes);
   console.log(`  ${ticks.length} ledger ticks, ${all.length - rebuild.outsideTick} records placed, `
     + `${rebuild.outsideTick} outside every tick\n`);
 
@@ -222,8 +247,8 @@ function runSurfaces(): number {
 function runModifiers(): number {
   const sinceMs = NOW - DAYS * DAY_MS;
   const files = walkTranscripts(ROOT, sinceMs);
-  const records = readRecords(files).filter(r => r.ts >= sinceMs);
-  header(`modifiers — ${MODEL}, per UTC day`, files.length, records.length);
+  const { records, notes } = own(readRecords(files).filter(r => r.ts >= sinceMs));
+  header(`modifiers — ${MODEL}, per UTC day`, files.length, records.length, notes);
   for (const r of modifierRows(records, MODEL)) {
     console.log(`  ${r.day}  ${M(r.weighted)} weighted, ${r.requests} requests, `
       + `mean context ${K(r.contextSum / r.requests)}, mean output ${K(r.outputSum / r.requests)}, `
@@ -299,7 +324,7 @@ function runOffbook(): number {
       count(o.errorPrefixes, errorText(raw));
     }
   });
-  header(`offbook — last ${DAYS} days, raw lines per entrypoint`, files.length, lines);
+  header(`offbook — last ${DAYS} days, raw lines per entrypoint, every account`, files.length, lines);
   for (const [ep, o] of [...byEp].sort((a, b) => b[1].assistant - a[1].assistant)) {
     console.log(`  ${ep}: ${o.sessions.size} sessions, ${o.assistant} assistant lines, ${o.noUsage} without usage, `
       + `${o.apiErrors} API errors`);
@@ -323,17 +348,17 @@ function runGap(): number {
   for (const root of ROOTS) {
     for (const f of walkTranscripts(root, sinceMs)) if (!seenFiles.has(f.file)) { seenFiles.add(f.file); files.push(f); }
   }
-  const all = readRecords(files);
+  const { records: all, notes } = own(readRecords(files));
   const records = all.filter(r => r.model === MODEL && rawTokens(r.tok) > 0).sort((a, b) => a.ts - b.ts);
-  const ticks = readLedgerSince(sinceMs, DIR);
+  const ticks = readLedgerSince(sinceMs, usage());
   const rebuild = rebuildLedger(all, ticks);
-  const samples = readRecentSamples(DIR, RATES_HISTORY_BYTES);
-  const intervals: Interval[] = joinIntervals(samples, rebuild.lines, ledgerStartMs(DIR))
+  const samples = readRecentSamples(usage(), RATES_HISTORY_BYTES);
+  const intervals: Interval[] = joinIntervals(samples, rebuild.lines, ledgerStartMs(usage()))
     .filter(iv => iv.toT >= sinceMs);
   const utilAt = new Map(samples.map(s => [s.t, s.utilization]));
   const offbook = readOffbookMarks(files);
   header(`gap — ${MODEL}, interactive vs headless window cost, full ${BASELINE_MS / DAY_MS}-day range (tz ${TZ})`,
-    files.length, all.length, ROOTS);
+    files.length, all.length, notes, ROOTS);
   console.log(`  ${ticks.length} ledger ticks, ${samples.length} usage samples, ${all.length - rebuild.outsideTick} records placed, `
     + `${rebuild.outsideTick} outside every tick\n`);
 
@@ -436,7 +461,7 @@ const SUBCOMMANDS: Record<string, () => number> = {
 const run = SUB === undefined ? undefined : SUBCOMMANDS[SUB];
 if (!run) {
   console.error(`usage: tsx scripts/rates-audit.ts <${Object.keys(SUBCOMMANDS).join('|')}> `
-    + '[--root <dir>] [--dir <repo root>] [--days N] [--model <id>] [--tz <zone>]');
+    + '[--root <dir>] [--dir <state dir, or accounts/<uuid> in it>] [--days N] [--model <id>] [--tz <zone>]');
   process.exit(2);
 }
 process.exit(run());

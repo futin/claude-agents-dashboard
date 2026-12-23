@@ -109,7 +109,7 @@ export function setPluginLister(fn: PluginLister | null): void {
   inventoryCache.clear();
 }
 
-/** Per project path. The promise is cached, not the result, so two launches racing on a cold entry share one `claude` child. */
+/** Per login folder and project path: each account has its own claude.ai plugins. The promise is cached, not the result, so two launches racing on a cold entry share one `claude` child. */
 const inventoryCache = new Map<string, { at: number; inventory: Promise<PluginEntry[] | null> }>();
 
 function parseInventory(stdout: string): PluginEntry[] | null {
@@ -123,7 +123,8 @@ function parseInventory(stdout: string): PluginEntry[] | null {
 
 /** The project's plugin inventory, or `null` (one warn) when the CLI failed. A failure is not cached, so the next launch asks again. */
 function inventoryFor(config: Config, cwd: string, env: NodeJS.ProcessEnv, now: number): Promise<PluginEntry[] | null> {
-  const hit = inventoryCache.get(cwd);
+  const key = `${env.CLAUDE_CONFIG_DIR ?? ''}\0${cwd}`;
+  const hit = inventoryCache.get(key);
   if (hit && now - hit.at < INVENTORY_TTL_MS) return hit.inventory;
   const inventory = (lister ?? execLister)(config.claudeBin, cwd, env).then(
     stdout => {
@@ -136,10 +137,10 @@ function inventoryFor(config: Config, cwd: string, env: NodeJS.ProcessEnv, now: 
       return null;
     }
   ).then(list => {
-    if (!list && inventoryCache.get(cwd)?.inventory === inventory) inventoryCache.delete(cwd);
+    if (!list && inventoryCache.get(key)?.inventory === inventory) inventoryCache.delete(key);
     return list;
   });
-  inventoryCache.set(cwd, { at: now, inventory });
+  inventoryCache.set(key, { at: now, inventory });
   return inventory;
 }
 
@@ -198,6 +199,18 @@ export async function resolveTrimFile(
 ): Promise<string | null> {
   const map = await trimMap(config, ref, keep, env, now);
   return map ? writeTrimFile(sessionId, map, now) : null;
+}
+
+/** The trim file of `fromId` written again for its copy, so the replies the copy gets later find one under their own id; `null` when there is none. */
+export function copyTrimFile(fromId: string, toId: string): string | null {
+  const from = existingTrimFile(fromId);
+  if (!from) return null;
+  try {
+    const { enabledPlugins } = JSON.parse(fs.readFileSync(from, 'utf8')) as { enabledPlugins: Record<string, false> };
+    return writeTrimFile(toId, enabledPlugins) ?? from;
+  } catch {
+    return from;
+  }
 }
 
 /**

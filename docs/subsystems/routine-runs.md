@@ -38,6 +38,14 @@ value ranks as `auto`), the one function the drawer's permission note also calls
 `claude cli not configured`. `--name` (the run's local start time) writes a `custom-title` record, so the Sessions board leads with the job and shows the
 project as a pill; every step of one run shares the name. See [spawn](spawn.md#routine-runs-the-other-detached-launch) for how Run now launches it.
 
+### The account
+
+Every step of a run, its `when:` gate and script steps included, runs on the dashboard's default [account](accounts.md#names-numbers-and-the-default). The
+wrapper reads `accounts.json` itself, once per run, because launchd starts it without the server, and checks the folder again before each step: a step whose
+account is signed out, holds another login or does not share `projects` fails with that reason instead of running elsewhere. With no account chosen it runs on the
+main login unchecked, as before there were accounts. Where the file cannot be read and there are several logins, every step fails with
+`the default account cannot be read from accounts.json`. The wrapper is part of the installed plugin, so a change here reaches routines after `pnpm plugin:sync`.
+
 **The hook marker.** The child gets `CLAUDE_DASHBOARD_ROUTINE=<job>` and `--disallowed-tools AskUserQuestion`. The five user-global hooks
 (`ask-remote`, `plan-remote`, `permission-notify`, `stop-notify`, `remote-decision`) exit at once on the marker, so a step is never held for the answer
 window and never pushes "finished"; the routine's own failure push is the only one. With the question tool disallowed a step cannot stop to ask, so a

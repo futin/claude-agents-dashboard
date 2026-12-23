@@ -16,7 +16,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { listUsageTranscripts } from '../../server/lib/scan.js';
+import { accountAt, accountContext, machineAccounts } from '../../server/lib/account-of.js';
+import { listUsageTranscripts, projectsRoot } from '../../server/lib/scan.js';
 import { rawTokens, sumWindow, weightedTokens, weightsFor } from '../../server/lib/usage-ledger.js';
 import type { LedgerLine, UsageEvent } from '../../server/lib/usage-ledger.js';
 import { assistantUsage } from '../../server/lib/usage-line.js';
@@ -52,7 +53,13 @@ export interface AuditFile {
   /** The top-level session: a nested file's parent session, else the file's own basename. */
   session: string;
   mtimeMs: number;
+  /** Walked from another root than this machine's own transcripts: a copy, or another machine's. */
+  foreign?: boolean;
 }
+
+const real = (dir: string): string => {
+  try { return fs.realpathSync(dir); } catch { return path.resolve(dir); }
+};
 
 /**
  * Every transcript under `root` modified at or after `sinceMs`.
@@ -63,11 +70,12 @@ export interface AuditFile {
  * used here.
  */
 export function walkTranscripts(root: string, sinceMs: number): AuditFile[] {
+  const foreign = real(root) !== real(projectsRoot());
   return listUsageTranscripts(root)
     .filter(ref => ref.mtimeMs >= sinceMs)
     .map(ref => ({
       file: ref.file, nested: ref.parentId !== null, session: ref.parentId ?? path.basename(ref.file, '.jsonl'),
-      mtimeMs: ref.mtimeMs
+      mtimeMs: ref.mtimeMs, foreign
     }));
 }
 
@@ -120,6 +128,8 @@ export interface AuditRecord {
   serviceTier: string;
   isApiError: boolean;
   stopReason: string;
+  /** {@link AuditFile.foreign} of the file it was read from. */
+  foreign: boolean;
 }
 
 function str(v: unknown): string {
@@ -147,7 +157,8 @@ export function recordFromLine(raw: Record<string, any>, nested: boolean, sessio
     speed: str(u.speed),
     serviceTier: str(u.service_tier),
     isApiError: raw.isApiErrorMessage === true,
-    stopReason: str(raw.message.stop_reason)
+    stopReason: str(raw.message.stop_reason),
+    foreign: false
   };
 }
 
@@ -172,6 +183,8 @@ export function modeAt(marks: ModeMark[] | undefined, ts: number): string | unde
  * Every record in `files`, deduplicated **globally** on `message.id` — one
  * assistant message is copied into as many transcripts as reference it. A line
  * with no id is kept as-is: under-counting a real turn is the worse error.
+ * Of a copy here and one from another machine's root the one here counts,
+ * because only its account can be told.
  *
  * The same pass reads the `user` lines that carry `permissionMode` and gives
  * each record its inherited mode (see {@link AuditRecord.permissionMode}).
@@ -179,7 +192,7 @@ export function modeAt(marks: ModeMark[] | undefined, ts: number): string | unde
 export function readRecords(files: AuditFile[]): AuditRecord[] {
   const out: AuditRecord[] = [];
   const fileOf: AuditFile[] = [];
-  const seen = new Set<string>();
+  const seen = new Map<string, number>();
   const byFile = new Map<string, ModeMark[]>();
   const bySession = new Map<string, ModeMark[]>();
   const push = (m: Map<string, ModeMark[]>, key: string, mark: ModeMark): void => {
@@ -196,11 +209,14 @@ export function readRecords(files: AuditFile[]): AuditRecord[] {
     }
     const rec = recordFromLine(raw, f.nested, f.session);
     if (!rec) return;
+    rec.foreign = f.foreign === true;
     const id = str(raw.message?.id);
-    if (id) {
-      if (seen.has(id)) return;
-      seen.add(id);
+    const at = seen.get(id);
+    if (at !== undefined) {
+      if (out[at]!.foreign && !rec.foreign) { out[at] = rec; fileOf[at] = f; }
+      return;
     }
+    if (id) seen.set(id, out.length);
     out.push(rec);
     fileOf.push(f);
   }, ['"usage"', '"permissionMode"']);
@@ -235,6 +251,37 @@ export function readOffbookMarks(files: AuditFile[]): Map<string, number[]> {
 
 export function recordWeighted(r: AuditRecord): number {
   return weightedTokens(r.tok, r.model);
+}
+
+// ── accounts ──
+
+const ACCOUNT_DIR = /^(unknown|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i;
+
+/** The account whose state folder `dir` is; null for any other folder, which holds what the whole machine spent. */
+export function accountOfDir(dir: string | undefined): string | null {
+  const [parent, name] = dir ? path.resolve(dir).split(path.sep).slice(-2) : [];
+  return parent === 'accounts' && name !== undefined && ACCOUNT_DIR.test(name) ? name : null;
+}
+
+/**
+ * The records one account spent, by the rule the recorder splits its ledgers with (`shares`, `usage-ledger.ts`): what nobody can name, or an account outside
+ * `listed`, is `unknown`'s. All of them when `uuid` is null or no account is known. A foreign record always stays: the sources asked here know this machine's
+ * sessions only, and a second root is given to have its records counted.
+ */
+export function recordsOfAccount(
+  records: AuditRecord[], uuid: string | null, ctx = uuid === null ? null : accountContext(), listed = machineAccounts().accounts.map(a => a.accountUuid)
+): AuditRecord[] {
+  if (uuid === null || !ctx) return records;
+  const owners = new Map<string, string | null>();
+  const ownerOf = (id: string): string | null => {
+    if (!owners.has(id)) owners.set(id, ctx.ownerOf(id));
+    return owners.get(id)!;
+  };
+  const shareOf = (r: AuditRecord): string => {
+    const account = accountAt(ctx, { sessionId: r.session, atMs: r.ts, desktop: r.entrypoint === 'claude-desktop', owner: ownerOf(r.session) });
+    return account !== null && listed.includes(account) ? account : 'unknown';
+  };
+  return records.filter(r => r.foreign || shareOf(r) === uuid);
 }
 
 // ── rebuild ──

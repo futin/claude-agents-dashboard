@@ -61,7 +61,8 @@ pins the split against `server/api.ts`, and fails on any non-GET route `server/i
   spawn composers.
 - **Gate-only write** — the write gate and nothing else: `POST /api/settings`, `POST /api/remote-answer`, the three [push](push-notify.md) routes
   (`permissions/notify`, `notify/event`, `notify/test`), `POST /api/pins`, `POST /api/pins/order`, `POST /api/open-folder`, `POST /api/git-fetch`,
-  `POST /api/git-quick`, the hub's [widget action paths](hub-widgets.md) (`POST /api/hub/…`, all 404 today), and the routine writes: `POST /api/routines`, `PUT`, `PATCH` and `DELETE /api/routines/:name`,
+  `POST /api/git-quick`, the [account](accounts.md) writes (`POST /api/accounts/:uuid`, `…/default`, `…/sign-in` and
+  `…/sign-in/cancel`), the hub's [widget action paths](hub-widgets.md) (`POST /api/hub/…`, all 404 today), and the routine writes: `POST /api/routines`, `PUT`, `PATCH` and `DELETE /api/routines/:name`,
   `POST /api/routines/reconcile`, `POST /api/routines/:name/run`, `…/:name/stop` and `POST /api/routines/reveal`. Those also answer `409 not-owner` on a
   server that does not own the machine's routines; `POST /api/routines/validate` is read-only and sits outside the gate.
 
