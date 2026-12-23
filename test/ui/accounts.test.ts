@@ -5,7 +5,7 @@ import type { ReactNode } from 'react';
 import { account, accountsOf, limits } from '../accounts-fixture.js';
 import { installDom, renderHook, settle, test, type Dom } from '../client-dom.js';
 import {
-  accountLine, accountTagOf, currentUsage, filterAccount, fullestLimits, limitsOf, pickedAccount, severalAccounts
+  accountLine, accountTagOf, currentUsage, filterAccount, fullestLimits, limitsOf, pickedAccount, severalAccounts, signInNote, switchable
 } from '../../client/src/lib/accounts.js';
 
 export async function run(): Promise<number> {
@@ -37,6 +37,21 @@ export async function run(): Promise<number> {
     assert.strictEqual(pickedAccount(two, 'acct-9'), null);
     assert.strictEqual(pickedAccount(one, 'acct-1'), null);
     assert.strictEqual(pickedAccount(null, 'acct-1'), null);
+  }));
+  tally(await test('where no account has a login, as in a container over the host\'s ~/.claude, there is nothing to switch and no pick applies', () => {
+    const none = accountsOf([account(1, { signedIn: false }), account(2, { signedIn: false })]);
+    assert.deepStrictEqual([severalAccounts(none), switchable(none), switchable(two), switchable(null)], [true, false, true, false]);
+    assert.strictEqual(pickedAccount(none, 'acct-1'), null);
+    const emptied = accountsOf([account(1, { usageStatus: 'signed-out' }), account(2, { signedIn: false })]);
+    assert.strictEqual(switchable(emptied), true);
+  }));
+  tally(await test('an account that cannot be read says why and what to do; one that can says nothing', () => {
+    assert.strictEqual(signInNote(account(1)), null);
+    assert.strictEqual(signInNote(account(1, { usageStatus: 'unavailable' })), null);
+    assert.strictEqual(signInNote(account(1, { signedIn: false })), 'Timify 1 has no login here. Sign in under Settings › Shared › Accounts.');
+    assert.strictEqual(signInNote(account(1, { usageStatus: 'signed-out' })), 'Timify 1 is signed out. Sign in again under Settings › Shared › Accounts.');
+    assert.strictEqual(signInNote(account(1, { usageStatus: 'token-expired' })),
+      'Timify 1\'s token expired. The dashboard renews it on one of the next polls.');
   }));
   tally(await test('what the poll asks for: the stored pick until the list is known, then only a pick the list holds', () => {
     assert.strictEqual(filterAccount(null, 'acct-9'), 'acct-9');

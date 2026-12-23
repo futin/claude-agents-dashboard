@@ -35,9 +35,17 @@ export function severalAccounts(data: AccountsResponse | null): boolean {
   return data !== null && data.accounts.length > 1;
 }
 
-/** The account picked in the header, null for *All accounts*: also when the stored pick is no longer listed, or only one account is left. */
+/**
+ * Whether the header offers the switcher. Not where no account has a login (a container over the host's `~/.claude`): the only limits there are the ones
+ * `/api/account` reads, which the plain chip shows.
+ */
+export function switchable(data: AccountsResponse | null): data is AccountsResponse {
+  return data !== null && severalAccounts(data) && anySignedIn(data);
+}
+
+/** The account picked in the header, null for *All accounts*: also when the stored pick is no longer listed, or there is no switcher to pick with. */
 export function pickedAccount(data: AccountsResponse | null, picked: string | null): AccountInfo | null {
-  if (!data || !severalAccounts(data)) return null;
+  if (!switchable(data)) return null;
   return data.accounts.find(a => a.accountUuid === picked) ?? null;
 }
 
@@ -95,6 +103,14 @@ export function limitsText(a: AccountInfo, nowMs: number): string {
   const l = limitsOf(a, nowMs);
   if (!l) return 'limits unknown';
   return [l.fiveHour !== null && `5h ${l.fiveHour}%`, l.week !== null && `week ${l.week}%`].filter(Boolean).join(' · ');
+}
+
+/** Why an account's limits cannot be read and what brings them back, null when nothing is wrong that the reader can act on. */
+export function signInNote(a: AccountInfo): string | null {
+  if (!a.signedIn) return `${a.name} has no login here. Sign in under Settings › Shared › Accounts.`;
+  if (a.usageStatus === 'signed-out') return `${a.name} is signed out. Sign in again under Settings › Shared › Accounts.`;
+  if (a.usageStatus === 'token-expired') return `${a.name}'s token expired. The dashboard renews it on one of the next polls.`;
+  return null;
 }
 
 /** The start panel's account field. `selected` is null when the account meant has no login: `missing` then names it, and nothing else is chosen instead. */
