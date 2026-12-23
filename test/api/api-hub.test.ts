@@ -11,6 +11,8 @@ import type { AddressInfo } from 'node:net';
 import { serveHub } from '../../server/api.js';
 import { loadConfig } from '../../server/lib/config.js';
 import { resetSettings } from '../../server/lib/settings.js';
+import { refreshAllAccounts } from '../../server/lib/account-usage.js';
+import { A, B, bed, settled } from '../account-bed.js';
 import { request, testAsync, withServer } from '../api-harness.js';
 import type { HubHandler } from 'lookout-widgets';
 
@@ -69,6 +71,23 @@ export async function run(): Promise<number> {
       });
     }));
   }
+
+  check(await testAsync('the usage tile serves the account it names, the default without one, and never another for a signed-out one', () => bed(async b => {
+    void refreshAllAccounts();
+    await settled(A, B);
+    const usage = (query = '') => b.h.req(`/api/hub/widgets/usage${query}`);
+    const percents = async (query = '') => ((await usage(query)).json?.bars as { percent: number }[]).map(x => x.percent);
+    const options = async () => (await b.h.req('/api/hub/widgets/usage/params/account/options')).json?.options;
+    const listed = [{ value: A, label: 'Account 1' }, { value: B, label: 'Account 2' }];
+    assert.deepStrictEqual(await percents(), [10, 42]);
+    assert.deepStrictEqual(await percents(`?account=${A}`), [10, 42]);
+    assert.deepStrictEqual(await percents(`?account=${B}`), [1, 0]);
+    assert.deepStrictEqual(await options(), listed);
+    b.signOut('.claude-b');
+    const gone = await usage(`?account=${B}`);
+    assert.deepStrictEqual([gone.status, gone.json], [500, { error: 'usage signed-out' }]);
+    assert.deepStrictEqual(await options(), listed, 'an account without a login is still offered');
+  })));
 
   check(await testAsync('POST with a body over the cap is 400 and closes the connection, like every other bad-body route, and the server keeps answering', async () => {
     await withServer(ENV, async h => {

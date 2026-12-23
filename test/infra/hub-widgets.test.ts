@@ -136,6 +136,67 @@ export async function run(): Promise<number> {
     assert.equal(json.rows.some(x => 'actions' in x), false);
   }));
 
+  // ── account choice ───────────────────────────────────────────────────────────
+  type Accounts = { accountUuid: string; name: string }[];
+  const two = (): Accounts => [{ accountUuid: 'u-a', name: 'Main' }, { accountUuid: 'u-b', name: 'Spare' }];
+  const reading = (five: number, seven: number): UsageState => ({ usage: limits(win(five, null), win(seven, null)), status: 'ok' });
+  const READINGS: Record<string, UsageState> = { default: reading(42, 10), 'u-a': reading(11, 12), 'u-b': reading(21, 22) };
+  const bars = (five: number, seven: number) => [{ label: '5-hour', percent: five }, { label: 'Weekly', percent: seven }];
+  /** A hub over two accounts that notes which account each getter was asked for. */
+  const accountsHub = (over: Parameters<typeof createDashboardHub>[1] = {}, showUsage = true) => {
+    const asked: (string | null)[] = [];
+    const hub = createDashboardHub(cfg(showUsage), {
+      accounts: two, usage: a => { asked.push(a); return READINGS[a ?? 'default']!; }, sessions: () => [], git: async () => [], watchGit: () => {}, ...over
+    });
+    return { hub, asked, ask: (path: string, query = '') => hub.handle({ method: 'GET', path: `/api/hub/widgets${path}`, query: new URLSearchParams(query) }) };
+  };
+  const paramsOf = async (ask: ReturnType<typeof accountsHub>['ask'], id: string): Promise<unknown> =>
+    ((await ask(''))?.json as { widgets: { id: string; params?: unknown }[] }).widgets.find(w => w.id === id)?.params;
+  const accountParam = (widget: string) =>
+    [{ id: 'account', label: 'Account', type: 'choice', optionsFrom: `/api/hub/widgets/${widget}/params/account/options`, optional: true }];
+  const TWO_OPTIONS = { options: [{ value: 'u-a', label: 'Main' }, { value: 'u-b', label: 'Spare' }] };
+
+  check(await testAsync('usage offers an optional Account choice', async () => {
+    assert.deepStrictEqual(await paramsOf(accountsHub().ask, 'usage'), accountParam('usage'));
+  }));
+
+  check(await testAsync('the options follow the account list while the server runs; none known is an empty list', async () => {
+    let list = two();
+    const { ask } = accountsHub({ accounts: () => list });
+    const options = async () => (await ask('/usage/params/account/options'))?.json;
+    assert.deepStrictEqual(await options(), TWO_OPTIONS);
+    list = [{ accountUuid: 'u-a', name: 'Work' }, list[1]!, { accountUuid: 'u-c', name: 'Third' }];
+    assert.deepStrictEqual(await options(), { options: [{ value: 'u-a', label: 'Work' }, { value: 'u-b', label: 'Spare' }, { value: 'u-c', label: 'Third' }] });
+    list = [];
+    assert.deepStrictEqual(await options(), { options: [] });
+  }));
+
+  check(await testAsync('usage serves the chosen account, and the default one for no choice or an empty one', async () => {
+    const { ask, asked } = accountsHub();
+    const served = async (query: string) => ((await ask('/usage', query))?.json as { bars: unknown }).bars;
+    assert.deepStrictEqual(await served(''), bars(42, 10));
+    assert.deepStrictEqual(await served('account='), bars(42, 10));
+    assert.deepStrictEqual(await served('account=u-a'), bars(11, 12));
+    assert.deepStrictEqual(await served('account=u-b'), bars(21, 22));
+    assert.deepStrictEqual(asked, [null, null, 'u-a', 'u-b']);
+  }));
+
+  check(await testAsync('usage for an account the machine does not list is 500 unknown account, and nothing is read', async () => {
+    const { ask, asked } = accountsHub();
+    assert.deepStrictEqual(await ask('/usage', 'account=u-x'), { status: 500, json: { error: 'unknown account' } });
+    assert.deepStrictEqual(asked, []);
+  }));
+
+  check(await testAsync('usage for a signed-out account is 500 usage signed-out', async () => {
+    const { ask } = accountsHub({ usage: a => a === 'u-b' ? { usage: null, status: 'signed-out' } : READINGS.default! });
+    assert.deepStrictEqual(await ask('/usage', 'account=u-b'), { status: 500, json: { error: 'usage signed-out' } });
+  }));
+
+  check(await testAsync('checkWidgets finds nothing wrong with and without an account', async () => {
+    const cases = ['usage', 'sessions'].flatMap(widget => ['', 'u-b'].map(account => ({ widget, params: { account } })));
+    assert.deepStrictEqual(await checkWidgets(accountsHub().hub, cases), []);
+  }));
+
   // ── git ──────────────────────────────────────────────────────────────────────
   check(await testAsync('git is a list "Git pending", every 30s, opening /?view=git', async () => {
     const widgets = ((await get(OK)('/api/hub/widgets'))?.json as { widgets: Record<string, unknown>[] }).widgets;
