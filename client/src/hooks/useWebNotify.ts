@@ -245,15 +245,18 @@ export async function fireTestNotification(): Promise<string> {
  *    every page load.
  *  - **The ref updates even while the switch is off**, so turning it on
  *    mid-session cannot replay a backlog.
+ *  - **An answer to another question seeds again.** Under a newly picked account or project every hold is new to this tab, not new.
+ *    `answers` must name the query `sessions` came from, not the one just asked: the rows of the old one are still here when a filter changes.
  */
-export function useWebNotify(sessions: Session[] | null | undefined): void {
+export function useWebNotify(sessions: Session[] | null | undefined, answers: string | null = null): void {
   const { settings } = useSettings();
-  const previous = useRef<Map<string, NotifyKind> | null>(null);
+  const previous = useRef<{ answers: string | null; baseline: Map<string, NotifyKind> } | null>(null);
 
   useEffect(() => {
     if (!sessions) return;
-    const { baseline, targets } = notifyStep(previous.current, sessions, settings.notifyBrowser);
-    previous.current = baseline;
+    const last = previous.current;
+    const { baseline, targets } = notifyStep(last?.answers === answers ? last.baseline : null, sessions, settings.notifyBrowser);
+    previous.current = { answers, baseline };
     announce(targets, baseline, sessions);
-  }, [sessions, settings.notifyBrowser]);
+  }, [sessions, answers, settings.notifyBrowser]);
 }

@@ -37,7 +37,8 @@ override it (see `dashboard.section` below).
   by the … filters." with a **Clear filters** button (`clearFilters(view)`, which resets the
   three facets and keeps the sort). `SessionsView` computes one `nowMs` for `applyView` and
   `describeEmpty` together, so the window predicate cannot disagree with its own explanation.
-  An account picked in the header is a third cause, outside `View`: an empty payload under one names it and offers **Show all accounts**.
+  An account picked in the header is a third cause, outside `View`: an empty payload under one names it and offers **Show all accounts**. With a
+  project filter on as well, the answer cannot say which of the two emptied it, so the text names both and offers **Clear filters** too.
   This is the general case `pruneProjects` deliberately does not cover: a status filter, an
   activity window, or a selected project that still exists but has nothing inside the window
   — none of them stale, all of them able to empty the list.

@@ -66,7 +66,7 @@ export function SessionsView({ onLink }: {
   // The account picked in the header is filtered there too, for the same reason.
   const { data: accounts, picked, pick } = useAccounts();
   const account = pickedAccount(accounts, picked);
-  const { data, connected, scanFailed } = useSessions({
+  const { data, answers, connected, scanFailed } = useSessions({
     projects: view.projects, account: filterAccount(accounts, picked), whileHidden: settings.notifyBrowser
   });
   const working = data?.sessions.some(s => s.status === 'working') ?? false;
@@ -118,7 +118,7 @@ export function SessionsView({ onLink }: {
   const remoteAnswer = useRemoteAnswer();
   // Rides this view's poll, so it is bound to it: nothing announces while
   // another section is open. See docs/subsystems/push-notify.md.
-  useWebNotify(data?.sessions);
+  useWebNotify(data?.sessions, answers);
 
   // The project facet is persisted, so a selection can outlive the sessions it
   // named: every row then fails the filter and the list claims there are no
@@ -194,7 +194,7 @@ export function SessionsView({ onLink }: {
         failed={scanFailed}
         empty={empty}
         onClearFilters={() => setView(clearFilters(view))}
-        account={account ? { name: account.name, onShowAll: () => pick(null) } : undefined}
+        account={account ? { name: account.name, inProjects: view.projects.length > 0, onShowAll: () => pick(null) } : undefined}
       />
     );
   } else {

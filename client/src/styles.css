@@ -1172,6 +1172,7 @@ code,kbd,samp,pre{font-family:inherit}
 .empty{text-align:center;padding:60px 20px;color:var(--ink3);font-size:13px}
 .empty .e{font-size:34px;margin-bottom:10px;opacity:.3}
 .empty .clear-filters{margin-top:12px;height:32px;padding:0 12px;font-family:var(--font);font-size:13px;font-weight:500;color:var(--ink2);background:var(--strip);border:1px solid var(--hairline2);border-radius:12px;cursor:pointer;transition:border-color .15s,color .15s}
+.empty .clear-filters+.clear-filters{margin-left:8px}
 .empty .clear-filters:hover{color:var(--ink);border-color:var(--ink3)}
 
 /* ── md: density and control-fitting turn ─────────────────────────────────

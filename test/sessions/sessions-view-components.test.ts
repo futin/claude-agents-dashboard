@@ -31,7 +31,8 @@ export async function run(): Promise<number> {
   const { AccountsProvider, useAccounts } = await import('../../client/src/hooks/useAccounts.js');
   const { SessionsView } = await import('../../client/src/components/SessionsView.js');
   const { DESKTOP_LAUNCHED_TEXT } = await import('../../client/src/lib/launchSurface.js');
-  const { DEFAULT_VIEW } = await import('../../client/src/lib/filterSort.js');
+  const { DEFAULT_VIEW, availableProjects } = await import('../../client/src/lib/filterSort.js');
+  const { SettingsProvider } = await import('../../client/src/hooks/useSettings.js');
   let p = 0, f = 0;
   const tally = (ok: boolean) => { if (ok) p++; else f++; };
 
@@ -359,7 +360,7 @@ export async function run(): Promise<number> {
     const Picker = () => { pick = useAccounts().pick; return null; };
     const mountPicked = async (picked: string | null): Promise<Mounted> => {
       if (picked) localStorage.setItem('dashboard.account', JSON.stringify(picked));
-      const m = await render(h(AccountsProvider, null, h(Picker), h(View, {})));
+      const m = await render(h(SettingsProvider, null, h(AccountsProvider, null, h(Picker), h(View, {}))));
       await settle();
       return m;
     };
@@ -441,6 +442,58 @@ export async function run(): Promise<number> {
       await until(() => n.container.querySelector('.clear-filters') !== null, 'the empty state');
       assert.strictEqual($(n.container, '.s-card.empty').textContent, '◌The only session is hidden by the status filter.Clear filters');
       await n.unmount();
+    }));
+
+    tally(await test('an account without sessions in the picked project blames both filters, each with its own way out', async () => {
+      const project = availableProjects(answer([mine]))[0]!;
+      const start = async (): Promise<Mounted> => {
+        fresh();
+        localStorage.setItem('dashboard.view', JSON.stringify({ ...DEFAULT_VIEW, projects: [project] }));
+        // Both filters are the server's, so the account's sessions elsewhere are not in the answer; `projects` still names every project.
+        serve({ payload: url => url.includes('account=acct-2') ? { ...answer(url.includes('project=') ? [] : [other]), projects: [project] } : answer([mine]), accounts: TWO });
+        const m = await mountPicked('acct-2');
+        await until(() => m.container.querySelector('.clear-filters') !== null, 'the empty state');
+        assert.strictEqual($(m.container, '.s-card.empty').textContent, '◌No recent sessions on Personal match the project filter.Clear filtersShow all accounts');
+        return m;
+      };
+      const exits = (m: Mounted) => [...m.container.querySelectorAll<HTMLElement>('.clear-filters')];
+      const m = await start();
+      await click(exits(m)[0]!);
+      await until(() => names(m)[0] === 'On two', 'the account\'s session in another project');
+      await m.unmount();
+      const n = await start();
+      await click(exits(n)[1]!);
+      await until(() => names(n)[0] === 'On one', 'the other account\'s session in the project');
+      assert.deepStrictEqual(JSON.parse(localStorage.getItem('dashboard.view')!).projects, [project]);
+      await n.unmount();
+    }));
+
+    tally(await test('picking an account does not announce the questions already waiting on it; one asked afterwards is announced', async () => {
+      const g = globalThis as Record<string, unknown>;
+      const saved = Object.getOwnPropertyDescriptor(g, 'Notification');
+      const tags: string[] = [];
+      g.Notification = class { static permission = 'granted'; constructor(_t: string, o: NotificationOptions) { tags.push(o.tag!); } };
+      try {
+        fresh();
+        localStorage.setItem('dashboard.settings', JSON.stringify({ notifyBrowser: true }));
+        const waiting: Session = { ...other, surface: 'dashboard', remoteQuestion: true };
+        let later = false;
+        serve({
+          payload: url => url.includes('account=acct-2') ? answer([waiting, { ...waiting, id: 'other-2', remoteQuestion: later }]) : answer([mine]), accounts: TWO
+        });
+        const m = await mountPicked(null);
+        await until(() => names(m)[0] === 'On one', 'every account');
+        await act(async () => { pick('acct-2'); });
+        await until(() => names(m)[0] === 'On two', 'the picked account');
+        assert.deepStrictEqual(tags, []);
+        later = true;
+        await dom.tick();
+        await until(() => tags.length > 0, 'the new question');
+        assert.deepStrictEqual(tags, ['other-2']);
+        await m.unmount();
+      } finally {
+        if (saved) Object.defineProperty(g, 'Notification', saved); else delete g.Notification;
+      }
     }));
 
     tally(await test('phone: the strip\'s + opens the spawn panel', async () => {

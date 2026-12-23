@@ -26,7 +26,9 @@ export async function run(): Promise<number> {
     dom.onFetch(() => body);
     const r = await renderHook((o: { limit?: number; projects?: string[] }) => useSessions(o), { limit: 5, projects: ['/p q'] });
     assert.strictEqual(dom.calls.at(-1)?.url, `/api/sessions${scanQuery(DEFAULT_SETTINGS, 5, ['/p q'])}`);
-    assert.deepStrictEqual(r.result.current, { data: { sessions: [{ id: 'a' }] }, connected: true, scanFailed: false });
+    assert.deepStrictEqual(r.result.current, {
+      data: { sessions: [{ id: 'a' }] }, answers: scanQuery(DEFAULT_SETTINGS, 5, ['/p q']), connected: true, scanFailed: false
+    });
 
     body = { sessions: [], error: 'scan failed', launching: [] };
     await dom.tick();
@@ -53,11 +55,31 @@ export async function run(): Promise<number> {
     await r.unmount();
   }));
 
+  tally(await test('useSessions: `answers` names the query the rows on screen came from: the old one until the new answer lands, and past a failed scan', async () => {
+    const all = scanQuery(DEFAULT_SETTINGS), two = `${all}&account=acct-2`;
+    let hold: Promise<void> = Promise.resolve(), release = () => {};
+    let body: unknown = { sessions: [{ id: 'a' }] };
+    dom.onFetch(async () => { await hold; return body; });
+    const r = await renderHook((o: { account?: string | null }) => useSessions(o), { account: null } as { account?: string | null });
+    assert.strictEqual(r.result.current.answers, all);
+    hold = new Promise(done => { release = done; });
+    await r.rerender({ account: 'acct-2' });
+    assert.deepStrictEqual([r.result.current.answers, r.result.current.data?.sessions], [all, [{ id: 'a' }]], 'in flight');
+    body = { sessions: [], error: 'scan failed', launching: [] };
+    await act(async () => { release(); await new Promise(done => setTimeout(done, 0)); });
+    assert.strictEqual(r.result.current.scanFailed, true);
+    assert.deepStrictEqual([r.result.current.answers, r.result.current.data?.sessions], [all, [{ id: 'a' }]], 'the failed scan kept the old rows');
+    body = { sessions: [{ id: 'b' }] };
+    await dom.tick();
+    assert.deepStrictEqual([r.result.current.answers, r.result.current.data?.sessions], [two, [{ id: 'b' }]]);
+    await r.unmount();
+  }));
+
   tally(await test('useSessions: disabled fetches nothing and reads as an empty, connected state', async () => {
     const before = dom.calls.length;
     const r = await renderHook(() => useSessions({ enabled: false }), undefined);
     assert.strictEqual(dom.calls.length, before);
-    assert.deepStrictEqual(r.result.current, { data: null, connected: true, scanFailed: false });
+    assert.deepStrictEqual(r.result.current, { data: null, answers: null, connected: true, scanFailed: false });
     assert.strictEqual(dom.intervals(), 0);
     await r.unmount();
   }));
