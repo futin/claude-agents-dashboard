@@ -18,7 +18,8 @@ import { ORIGIN } from './origin.js';
 
 /**
  * Pathname pattern → JSON response body. `/api/sessions` or `/api/sessions/:id/chat` (any `:name` segment matches one path segment). A body may be a function
- * of the request URL, for the one endpoint whose answer must depend on its query: the chat drawer's `?after=` tail poll, which appends whatever it gets.
+ * of the request URL, for an endpoint whose answer must depend on its query: the chat drawer's `?after=` tail poll, which appends whatever it gets. It may
+ * return a promise, which holds the answer back until it resolves (`task-list.spec.ts` stages the order cards land in).
  */
 export type FixtureMap = Record<string, unknown>;
 
@@ -97,7 +98,7 @@ export async function installMockApi(page: Page, fixtures: FixtureMap): Promise<
         record(page, `${method} ${where}: no fixture`);
         return route.fulfill({ status: 404, contentType: 'application/json', body: '{"error":"no fixture"}' });
       }
-      const body = typeof hit.body === 'function' ? (hit.body as (url: URL) => unknown)(url) : hit.body;
+      const body = typeof hit.body === 'function' ? await (hit.body as (url: URL) => unknown)(url) : hit.body;
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
     }
 

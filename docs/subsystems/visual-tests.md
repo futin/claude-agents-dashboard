@@ -14,6 +14,7 @@ of `pnpm test`. Design and plan: [2026-10-01-visual-regression-design.md](../sup
 | `layout.spec.ts` | 80 overflow + 10 contrast | overflow: the 7 views and 3 several-accounts ones (`STAGED`) × 8 daylight tiers; contrast: the same 10, daylight, 1280, axe `color-contrast` |
 | `stage.spec.ts` | 24 | the staging itself: seeded theme beats the default, clock, UTC, DPR 1, font loaded, deep link, every section reachable; the chat drawer's two-stage stop control in its sidecar at 1280 and 375 (armed and cancelled, never fired, since the mock serves no `/stop`), and no stop control on a session this dashboard did not spawn; the drawer head's desktop hand-over button at 1280 and 375 (an idle `dashboard` session under a long name, via a `/api/sessions` override: no overflow, no overlap, the title and pill give way) and its `Stop it first` note on the working session at 375; the launch form's Dashboard \| Desktop picker at 1280 and 375 (Desktop greys out the name and drops the permission-ceiling note) — the health fixture carries `desktopAvailable: true` so these render |
 | `chat-tail.spec.ts` | 1 | the chat drawer at 375: its own tail write and the phone band growing in one task must still leave the transcript on its tail — the scroll event that write queues used to read the shrunk box as scrolled away (#695); non-pixel, the gap is polled below 1px |
+| `task-list.spec.ts` | 2 | the chat drawer at 1280: the task list is centred on the running task again after each of `/api/spend` and the PR answer lands and shrinks it, in either order — that order used to decide the 1280 detail shot; non-pixel, the order is forced by holding both answers back |
 | `scroll-hit.spec.ts` | 9 + 1 mirror | Management › Projects with 60 offered projects, Tiles / Columns / Lists at 1280, 1536 and 1921 (`full`): scrolled to the bottom, every on-screen Pin must take the hit — every row must render one and at least one must be on screen, so a selector matching nothing fails — and `.wrap` must hold the whole view (#194); the mirror checks Analytics stays pinned to the viewport |
 | `mock-api.spec.ts` | 5 | the mock: 404 for no fixture, 405 for writes, query ignored, exact path beats `:param`, off-origin refused |
 
@@ -53,8 +54,12 @@ machine's transcripts. The mock matches on pathname only — the query string is
 answers 404, any non-GET 405, and any off-origin request is aborted; all three are recorded, and `harness.ts`'s auto fixture fails the case afterwards, so a
 case cannot pass on an error or empty state. Google Fonts are served from `test/visual/fonts/` (Hanken Grotesk, OFL — see its README).
 
-A fixture body may be a function of the request URL. One uses it: the chat transcript returns no messages when `?after=` is present, because the drawer's
-tail poll would otherwise append the whole transcript again on every tick.
+A fixture body may be a function of the request URL. The chat transcript uses one: it returns no messages when `?after=` is present, because the drawer's
+tail poll would otherwise append the whole transcript again on every tick. The function may return a promise, which holds the answer back until it resolves;
+a case about the order answers land in opens that gate itself (`task-list.spec.ts`) instead of adding a delay.
+
+`isReady` waits for every answer, not for a given order of them, so a view must settle on one layout whichever answer lands last. A shot that differs only
+under load usually means the view measured something before a late answer moved it: fix the view, not the tolerance.
 
 `stage.ts` puts a page into a known state: fixed clock at `EPOCH` (2026-09-30T14:00:00Z, `fixtures/epoch.ts`), UTC, `en-US`, DPR 1, sRGB, the viewport at
 the case's width × 900, and the full `Settings` object seeded into `localStorage` (theme, landing section, content width, Sessions layout, Management
@@ -121,6 +126,7 @@ Dark-theme contrast is off: those themes are due for a redesign, and recording t
     - test/visual/layout.spec.ts
     - test/visual/scroll-hit.spec.ts
     - test/visual/chat-tail.spec.ts
+    - test/visual/task-list.spec.ts
     - test/visual/stage.ts
     - test/visual/mock-api.ts
     - test/visual/harness.ts
