@@ -50,7 +50,7 @@ via `tsx`, dev and prod alike).
     never forced;
   - [Routines](subsystems/routines.md): job files in `ROUTINES_DIR` (default `~/.claude/routines/jobs`), state under `~/.claude/routines/`, and the
     launchd jobs or crontab lines that install them;
-  - the 5-hour [usage alerts](subsystems/push-delivery.md#the-usage-events-usage-limit-and-usage-reset)' claim in `~/.claude/dashboard/usage-alerts.json`;
+  - the 5-hour [usage alerts](subsystems/push-delivery.md#the-usage-events-usage-limit-and-usage-reset)' claim in `~/.claude/dashboard/usage-alerts-by-account.json`;
   - [accounts](subsystems/accounts.md): `accounts.json` and `account-launches.jsonl` in `~/.claude/dashboard/`, and in other login folders the links to the main
     setup; a sign-in the user starts makes a new `~/.claude-account<N>`;
   - one read: the [`tick-capped` push](subsystems/push-delivery.md#the-backlog-tick-event-tick-capped) reads `~/.backlog-manager/tick/*/last-decide.json`
@@ -112,7 +112,7 @@ that area:
 - [account-header](subsystems/account-header.md) — the shell's account chip: its two homes, the switcher that replaces it with several accounts, the `oauthAccount` profile reader, and `GET /api/account`
 - [usage-limits](subsystems/usage-limits.md) — the rate-limit gauges the account chip draws, and the Usage tab behind them: pace, the duty-cycle forecast, and token value per model
 - [usage-forecast](subsystems/usage-forecast.md) — the duty-cycle forecast: interval classification, the provably-idle sub-span, storage and the opt-in
-- [usage-tab](subsystems/usage-tab.md) — the Usage tab's inspector and history view
+- [usage-tab](subsystems/usage-tab.md) — the Usage tab: all accounts side by side, the forecast inspector and the history view
 - [usage-ledger](subsystems/usage-ledger.md) — token value per model: the per-minute ledger and the measurements behind it
 - [usage-rate-fit](subsystems/usage-rate-fit.md) — the 5-hour rate fitter, its coverage breakdown and the separated rate
 - [usage-rate-splits](subsystems/usage-rate-splits.md) — the two-term and one-term joint fits

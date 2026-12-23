@@ -10,7 +10,8 @@ import type { KnownAccount, KnownAccounts } from './account-store.js';
 import { getSettings } from './settings.js';
 import { createUsageCycle, plainCycle, type UsageCycle, type UsageReading, type UsageState } from './usage.js';
 import { loadProfileState, startUsageRecording, type ProfileState } from './usage-history.js';
-import { recordLedgerTick, type LedgerOwners } from './usage-ledger.js';
+import { ledgerStartMs, rawTokens, readLedgerSince, recordLedgerTick, type LedgerOwners } from './usage-ledger.js';
+import type { AccountTokensResponse } from '../../shared/types.js';
 
 const cycles = new Map<string, UsageCycle>();
 
@@ -81,18 +82,47 @@ export function defaultUsageDir(): string | undefined {
   return uuid ? accountStateDir(uuid) : undefined;
 }
 
-/** {@link defaultUsageDir} for a route: with usage reading off nothing hands the one-account files over at start, and the first to look would find none. */
-export function servedUsageDir(): string | undefined {
+/**
+ * The folder a route reads `uuid`'s past from, {@link defaultUsageDir} for null. With usage reading off nothing hands the one-account files over at start, and
+ * the first to look would find none.
+ */
+export function servedUsageDir(uuid: string | null = null): string | undefined {
   handOverPast();
-  return defaultUsageDir();
+  return uuid ? accountStateDir(uuid) : defaultUsageDir();
+}
+
+/** The week one account's recorder has learned; without a login here, the one it saved last. */
+export function accountProfile(uuid: string): ProfileState {
+  const folder = machineAccounts().accounts.find(a => a.accountUuid === uuid)?.folder;
+  return folder ? cycleOf(folder).profile() : loadProfileState(accountStateDir(uuid));
 }
 
 /** The week the default account's recorder has learned. */
 export function defaultProfile(): ProfileState {
   const account = defaultAccount();
-  if (account?.folder) return cycleOf(account.folder).profile();
+  if (account) return accountProfile(account.accountUuid);
   const dir = defaultUsageDir();
   return dir ? loadProfileState(dir) : plainCycle.profile();
+}
+
+const TOKEN_SPAN_MS = 7 * 24 * 3_600_000;
+
+/** What each account's ledger holds of the last 7 days. A line that reaches back past them counts whole: it is one minute, or one gap of the recorder. */
+export function accountTokens(nowMs: number): Omit<AccountTokensResponse, 'recording' | 'error'> {
+  handOverPast();
+  const sinceT = nowMs - TOKEN_SPAN_MS;
+  const starts: (number | null)[] = [];
+  const sum = (uuid: string | null): number => {
+    const dir = accountStateDir(uuid);
+    const lines = readLedgerSince(sinceT, dir);
+    if (lines.length > 0) starts.push(ledgerStartMs(dir));
+    return lines.reduce((all, line) => Object.values(line.tok).reduce((n, tok) => n + rawTokens(tok), all), 0);
+  };
+  const accounts = machineAccounts().accounts.map(({ accountUuid }) => ({ accountUuid, tokens: sum(accountUuid) }));
+  const unknown = sum(null);
+  // One ledger that cannot prove when it began may hold the whole span, and then nothing is missing from the total.
+  const began = starts.length > 0 && !starts.includes(null) ? Math.min(...starts as number[]) : null;
+  return { sinceT, nowT: nowMs, fromT: began !== null && began > sinceT ? began : null, accounts, unknown };
 }
 
 /** Who the tokens of a tick belong to; undefined with no known account, where the ledger is the one-account file. */

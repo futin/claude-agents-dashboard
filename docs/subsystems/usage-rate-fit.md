@@ -198,7 +198,8 @@ basis: `intervals` = usable intervals in S in which M spent anything, `days` = t
   a memo hit (2026-11-09, 12,437 intervals), paid once an hour plus once when a model enters the horizon. A hit pairs bands from earlier in the hour with the
   current point rates; bands are ratios, so that is second-order. `resetSeparationMemo` exists for tests, whose fixtures share a clock hour but not their data.
   **On the request path the bootstrap runs in slices** (#619): `GET /api/usage/rates` (`serveUsageRates`) joins the intervals once, awaits
-  `separationBands` — the same key, backed by `bootstrapBandsAsync`, which draws in the same seeded order as `bootstrapBands` and yields to the event loop after
+  `separationBands` — the same key, held per account folder (two accounts share the hour and mostly the models, never the bands), backed by
+  `bootstrapBandsAsync`, which draws in the same seeded order as `bootstrapBands` and yields to the event loop after
   every resample — and hands the bands to `shapeUsageRates`, whose `separationContext` then neither reads nor writes the sync memo. Two card opens while one
   bootstrap runs share its promise; a settled result also fills the sync memo, and a rejected one is dropped. The sync `separationContext` path stays for every
   other caller.

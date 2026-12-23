@@ -950,6 +950,25 @@ export interface AccountSignIn {
   reading?: true;
 }
 
+/**
+ * `GET /api/usage/accounts` — the tokens this machine spent in the last 7 days, by account. Raw counts from the session transcripts, so what was used on
+ * claude.ai or on another machine is not in them. Read-only, unpolled, and served with recording off too. Times are ms epoch.
+ */
+export interface AccountTokensResponse {
+  /** Whether tokens are being counted now. */
+  recording: boolean;
+  sinceT: number;
+  nowT: number;
+  /** When counting began, where that was less than 7 days ago; null when the 7 days are whole, or their beginning cannot be proven. */
+  fromT: number | null;
+  /** Every account of `GET /api/accounts`, in its order. */
+  accounts: { accountUuid: string; tokens: number }[];
+  /** Tokens of sessions no known account claims. */
+  unknown: number;
+  /** The ledgers could not be read, and the zeros say nothing. */
+  error?: true;
+}
+
 /** `GET /api/accounts`, and the answer of every `POST /api/accounts/…` that succeeds. */
 export interface AccountsResponse {
   /** By `number`. */

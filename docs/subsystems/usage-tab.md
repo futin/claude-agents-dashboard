@@ -9,6 +9,28 @@ Each tab runs to several sheets on its own, so stacking would bury whichever one
 not come for; only the active sub-view mounts, which also means each one's fetch-per-mount
 hook fires when its tab is opened rather than on every visit to the section.
 
+## Several accounts
+
+Where the header has [the switcher](account-header.md#several-accounts-the-switcher), the section follows its pick. `UsageView` decides which of these to draw:
+
+| Header | Forecast | Token value, History |
+|---|---|---|
+| no switcher | the page below, of the default account | the same |
+| *All accounts* | *Limits by account* and the tokens of the last 7 days by account | *Pick an account*, with the same rows |
+| one account | the page below for that account, its name in the title | the same |
+
+- **No combined percentage.** Every account has its own limit, so a sum or an average of percentages would say nothing. Tokens can be added up, and are.
+- **A row's forecast** (`forecastOf`, `client/src/lib/usageAccounts.ts`) reads the weekly window through the same `paceView` as the header's strip. A window
+  whose reset has passed counts as empty without a pace, so an old 100% never reads as *Used up*. A click on the row picks the account, as in the header.
+- **The token split** (`useUsageByAccount`) is `GET /api/usage/accounts` ([accounts](accounts.md#the-usage-pages)). *Unknown* is listed only when it has
+  tokens. The bar is decoration; the key under it carries every number.
+- **Nothing is asked for until the list of accounts has been read** (`asked` in `useAccounts`), or a stored pick would show the default account's page first. A
+  list that cannot be read counts as no switcher.
+- **A switch starts from nothing.** The views are keyed by account and an answer for the account before is dropped, so a read that fails after a switch shows
+  *could not be read*, never the old account's numbers under the new name.
+- **A new account** has limits before it has a learned hour. Its walk then reads *Not enough history yet*; without a switcher the page keeps its older sentence
+  about the burn rate.
+
 ## The inspector
 
 `GET /api/usage/profile` (read-only; `server/lib/usage-shape.ts`'s `shapeUsageProfile` is the pure
@@ -221,7 +243,7 @@ before `confidence` leaves `thin`, and no test substitutes for that.
 
 Usage → **History** (`client/src/components/usage/UsageHistory.tsx`) answers "how full was the week last Tuesday": the weekly windows, each filled day by day, over the last 7d / 30d / 90d (persisted per device as `usage.historyDays`, default 7d — see [view-persistence](view-persistence.md)), read back from `.usage-history.jsonl`.
 
-- **Endpoint.** `GET /api/usage/history?days=N` (`server/api.ts` `serveUsageHistory`; read-only, unpolled, no token). `days` is accepted only as digits, clamped
+- **Endpoint.** `GET /api/usage/history?days=N[&account=<accountUuid>]` (`server/api.ts` `serveUsageHistory`; read-only, unpolled, no token). `days` is accepted only as digits, clamped
   to `[1, 365]`, and is 7 otherwise. The body is `UsageHistoryResponse` in `shared/types.ts`: downsampled utilization with ms-epoch times, never paths or token
   counts. A throw still answers 200 with empty series, one gap over the range and `error: true` — the same fail-open posture as `/api/usage/rates`.
   That body is `emptyHistory(days, since, now, true)` (`lib/usage-shape.ts`), and `usableHistory` (`client/src/lib/usageBody.ts`) refuses it, so the view
@@ -263,6 +285,9 @@ wears a hatch, and its tooltip says how many hours its jump covers; a gap the re
     - client/src/lib/walkChart.ts
     - client/src/lib/usageProfile.ts
     - client/src/components/usage/UsageView.tsx
+    - client/src/components/usage/UsageAccounts.tsx
+    - client/src/lib/usageAccounts.ts
+    - client/src/hooks/useUsageByAccount.ts
     - client/src/components/usage/UsageProfile.tsx
     - client/src/components/usage/UsageHistory.tsx
     - client/src/components/usage/ReadingAids.tsx

@@ -161,7 +161,18 @@ state folder. `accounts/unknown/` takes the tokens nobody here can place, and th
 - **The ledger ticks once per round for all accounts**, after the fetches but at most 10 s later. The transcripts are walked once however many accounts there
   are, and also when no login is usable, because the tokens were still spent. Each record goes to its account's ledger by the order above. The records a copy
   brought along are skipped, so nothing counts twice.
-- The [5-hour alerts](push-delivery.md#the-usage-events-usage-limit-and-usage-reset) watch the main account only.
+- The [5-hour alerts](push-delivery.md#the-usage-events-usage-limit-and-usage-reset) watch every login, and name the account once there are two.
+
+### The Usage pages
+
+`/api/usage/profile`, `/api/usage/rates` and `/api/usage/history` answer for `?account=<accountUuid>`, and without the parameter for the default account, so
+callers from before accounts read what they did. An id this machine does not list is a 404 `unknown account`, never the default's numbers under another name
+(`usageAccountParam` in `server/api.ts`).
+
+`GET /api/usage/accounts` adds up each account's ledger over the last 7 days (`accountTokens` in `server/lib/account-usage.ts`): a count per listed account,
+and `unknown` for the sessions nobody can be named for. The counts come from the transcripts of this machine, so neither claude.ai nor another machine is in
+them. `fromT` is set where counting began less than 7 days ago, and the page then says since when. What the pages show is in
+[usage-tab](usage-tab.md#several-accounts).
 
 ## Signing in
 

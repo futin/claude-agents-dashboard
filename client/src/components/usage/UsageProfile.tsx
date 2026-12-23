@@ -1,6 +1,6 @@
 import { useState } from 'react';
 
-import type { UsageProfileCell, UsageProfileResponse } from '../../../../shared/types';
+import type { AccountInfo, UsageProfileCell, UsageProfileResponse } from '../../../../shared/types';
 import type { PinHandlers, TipHandlers } from '../../hooks/useFloatingTip';
 import { useFloatingTip } from '../../hooks/useFloatingTip';
 import { useUsageProfile } from '../../hooks/useUsageProfile';
@@ -347,8 +347,9 @@ function HourGrid({ wide, cells, tipHandlers }: {
   );
 }
 
-export function UsageProfile() {
-  const { profile, loading, error } = useUsageProfile();
+/** `account` is the one picked in the header; without it the page is the default account's, which is the only one where nothing can be picked. */
+export function UsageProfile({ account }: { account?: AccountInfo }) {
+  const { profile, loading, error } = useUsageProfile(account?.accountUuid);
   const [showNumbers, setShowNumbers] = useState(false);
 
   // Both bundles off the one panel: hover-only for the grid cells and the
@@ -369,6 +370,8 @@ export function UsageProfile() {
   );
 
   const progress = profileProgress(cells);
+  // With several accounts one of them is usually new, and "starts spending again" would be wrong about an account that has hardly been used.
+  const fresh = account !== undefined && walkAbsent === 'no-rate' && progress.trusted === 0 && utilizationPct !== null;
   const startHead = utilizationPct === null ? 100 : 100 - utilizationPct;
   const table = walkRows(walk, { resetsAt, startHead, offsetMinutes });
   const scale = headroomScale(walk, startHead);
@@ -425,7 +428,9 @@ export function UsageProfile() {
         {walk.length === 0 ? (
           // Never an unmounted section: idle is a normal state, and a panel that
           // vanishes reads as a broken feature rather than as nothing to draw.
-          <p className="note">{absentText(walkAbsent ?? 'no-window')}</p>
+          fresh
+            ? <div className="usg-none"><b>Not enough history yet</b>The forecast starts once this account has been recorded for a while. Its limits above are live.</div>
+            : <p className="note">{absentText(walkAbsent ?? 'no-window')}</p>
         ) : (
           <>
             <HeadroomChart

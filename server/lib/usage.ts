@@ -452,8 +452,8 @@ export function createUsageCycle({ folder, dir }: { folder: LoginFolder | null; 
                 ...(week ? { week } : {})
               });
             }
-            // Outside that `if`: a failed fetch (`limits === null`) is still a reading the detector must see as "no reading". The main login only, for now.
-            if (!folder || folder.main) cycleDeps.onUsageReading(limits, Date.now(), folder);
+            // Outside that `if`: a failed fetch (`limits === null`) is still a reading the detector must see as "no reading".
+            cycleDeps.onUsageReading(limits, Date.now(), folder);
             setForecastProfile(deriveProfile(recorder.profileSnapshot()));
           } catch {
             /* recording must never break the usage fetch */

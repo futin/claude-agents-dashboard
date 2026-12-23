@@ -67,7 +67,7 @@ export async function run(): Promise<number> {
       assert.deepStrictEqual(texts(pop, '.arow small'), ['Chip shows the fullest', 'Team · read 4m ago', 'Max 5× · read 4m ago']);
       assert.deepStrictEqual([1, 2].map(i => texts(row(m, i), '.mm > span')), [['5h42%', 'wk3%'], ['5h1%', 'wk95%']]);
       assert.deepStrictEqual([0, 1, 2].map(i => row(m, i).getAttribute('aria-pressed')), ['true', 'false', 'false']);
-      assert.strictEqual($(pop, '.scope').textContent, 'Applies to Sessions. Usage shows Timify 1 for now.');
+      assert.strictEqual($(pop, '.scope').textContent, 'Applies to Sessions and Usage.');
       assert.ok(pop.querySelector('.usage') === null, 'no gauges until one is picked');
       await m.unmount();
     }));
@@ -110,13 +110,13 @@ export async function run(): Promise<number> {
       await m.unmount();
     }));
 
-    tally(await test('with limits turned off there are no meters and no word of Usage, and a pick still works', async () => {
+    tally(await test('with limits turned off there are no meters, and a pick still works', async () => {
       const off = [ONE, TWO].map(a => ({ ...a, usage: null, usageStatus: 'unavailable' as const, readAtMs: null }));
       const m = await mount(accountsOf(off, { usageShown: false }));
       const pop = await open(m);
       assert.ok(m.container.querySelector('.meters') === null && pop.querySelector('.mm') === null);
       assert.deepStrictEqual(texts(pop, '.arow small'), ['Shows every session', 'Team', 'Max 5×']);
-      assert.strictEqual($(pop, '.scope').textContent, 'Applies to Sessions.');
+      assert.strictEqual($(pop, '.scope').textContent, 'Applies to Sessions and Usage.');
       await click(row(m, 1));
       assert.strictEqual($(m.container, '.acct .nm').textContent, 'Timify 1');
       assert.ok(pop.querySelector('.usage') === null);

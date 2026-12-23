@@ -595,6 +595,16 @@ export async function run(): Promise<number> {
     await Promise.all([first, nextHour]);
   })) p++; else f++;
 
+  if (await testAsync('separationBands: two accounts with the same models in the same hour each get their own bands, running or settled', async () => {
+    const calm = fortnight(() => 500_000);
+    const noisy = fortnight(alternating);
+    const [a, b] = [separationBands(calm, NOW, 'a'), separationBands(noisy, NOW, 'b')];
+    assert.ok((await a).get('B')!.over < 0.005, 'the calm account');
+    assert.ok((await b).get('B')!.over > 0.02, 'the noisy one, asked while the first was still computing');
+    assert.strictEqual(await separationBands(calm, NOW, 'a'), await a, 'a switch back does not compute again');
+    assert.strictEqual(await separationBands(noisy, NOW, 'b'), await b);
+  })) p++; else f++;
+
   if (await testAsync('separationContext with an error map uses it and leaves the memo alone', async () => {
     const ivs = fortnight(alternating);
     const m = new Map([['A', { under: 0.5, over: 0.5 }]]);

@@ -58,7 +58,7 @@ export function AccountSwitcher({ data, narrow, onGo }: {
             ))}
           </div>
           {warning && <p className="acct-warn">{warning}</p>}
-          <p className="scope">Applies to Sessions.{usageShown && main ? ` Usage shows ${main.name} for now.` : ''}</p>
+          <p className="scope">Applies to Sessions and Usage.</p>
           {usage && usageBars(usage).length > 0 && (
             <>
               <div className="gsep" />
@@ -79,7 +79,7 @@ function metersOf(l: AccountLimits | null, fiveHour: string, week: string): Mete
   return [{ short: fiveHour, pct: l?.fiveHour ?? null }, { short: week, pct: l?.week ?? null }].filter((m): m is Meter => m.pct !== null);
 }
 
-function Avatar({ account }: { account: AccountInfo }) {
+export function Avatar({ account }: { account: AccountInfo }) {
   return <span className="av" style={{ background: accountFill(account.color) }} aria-hidden="true">{account.badge}</span>;
 }
 
