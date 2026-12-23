@@ -112,7 +112,7 @@ function shell(name: string, fn: (s: Shell) => void): boolean {
   const prev = process.cwd();
   const prevStateDir = process.env.DASHBOARD_STATE_DIR;
   const home = path.join(dir, 'home');
-  const file = path.join(dir, 'state', 'usage-alerts.json');
+  const file = path.join(dir, 'state', 'usage-alerts-by-account.json');
   const sent: NotifyPayload[] = [];
   try {
     process.chdir(dir);
@@ -375,6 +375,31 @@ export function run(): number {
     onUsageReading(limits(100), T);
     onUsageReading(limits(100), T + MIN, a);
     assert.strictEqual(sent.length, 1);
+  })) p++; else f++;
+
+  // A server from before accounts writes `usage-alerts.json` beside this one, and keeps only its own account's record there (#844's `decideUsageAlert`).
+  if (shell('shell: an older server\'s hit is not pushed again, and its file is left alone', ({ sent, home, file }) => {
+    const [a] = logins(home, ['ann@x']);
+    const old = path.join(path.dirname(file), 'usage-alerts.json');
+    const theirs = JSON.stringify({ windows: { 'ann@x': { account: 'ann@x', stamp: S, hitT: T, pushed: true, resetSent: false, lastSeenT: T } } });
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(old, theirs);
+    onUsageReading(limits(100), T + MIN, a);
+    assert.strictEqual(sent.length, 0);
+    assert.strictEqual(fs.readFileSync(old, 'utf8'), theirs);
+    onUsageReading(limits(5, shift(5 * HOUR)), S_MS + MIN, a);
+    assert.deepStrictEqual(sent.map(x => x.title), ['5-hour limit reset']);
+  })) p++; else f++;
+
+  if (shell('shell: beside an older server that rewrites its file every minute, each account is pushed once', ({ sent, home, file }) => {
+    const [a, b] = logins(home, ['ann@x', 'bob@x']);
+    const old = path.join(path.dirname(file), 'usage-alerts.json');
+    for (let i = 0; i < 4; i++) {
+      onUsageReading(limits(100), T + i * MIN, a);
+      onUsageReading(limits(100), T + i * MIN, b);
+      fs.writeFileSync(old, JSON.stringify({ windows: {} }));
+    }
+    assert.strictEqual(sent.length, 2);
   })) p++; else f++;
 
   if (shell('shell: unarmed sends nothing', ({ sent }) => {

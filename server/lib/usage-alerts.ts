@@ -169,7 +169,20 @@ export function resetUsageAlertsMemory(): void {
  * not under `SCHEDULES_STATE_ROOT`.
  */
 function ledgerFile(): string {
-  return fileOverride ?? path.join(claudeHome(), 'dashboard', 'usage-alerts.json');
+  return fileOverride ?? path.join(claudeHome(), 'dashboard', 'usage-alerts-by-account.json');
+}
+
+/**
+ * The window a server from before accounts has on record for this e-mail address, in `usage-alerts.json` beside the ledger. Read only, and a file of its own:
+ * such a server drops every record but its own account's each minute, so in a shared file it would delete ours and a limit would be pushed again and again.
+ */
+function olderRecord(email: string): UsageAlertRecord | undefined {
+  try {
+    const raw = fs.readFileSync(path.join(path.dirname(ledgerFile()), 'usage-alerts.json'), 'utf8');
+    return (JSON.parse(raw) as Partial<UsageAlertLedger> | null)?.windows?.[email];
+  } catch {
+    return undefined;
+  }
 }
 
 function readLedger(): UsageAlertLedger {
@@ -221,7 +234,10 @@ export function onUsageReading(limits: UsageLimits | null, now: number = Date.no
     };
     const canSend = { reached: usageCanSend('reached', config), reset: usageCanSend('reset', config) };
     const before = readLedger();
-    const { ledger, push } = decideUsageAlert(before, reading, canSend);
+    const known = before.windows[reading.account] ?? before.windows[profile.email];
+    const older = known ? undefined : olderRecord(profile.email);
+    const base = older ? { windows: { ...before.windows, [profile.email]: older } } : before;
+    const { ledger, push } = decideUsageAlert(base, reading, canSend);
     memory = ledger;
     // Claim before send; a failed write keeps the claim in memory and still sends. Unchanged (no hit on record) → no write, so the file appears
     // only once a window has been hit.
