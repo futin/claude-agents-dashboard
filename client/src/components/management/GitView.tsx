@@ -15,6 +15,7 @@ import { DEFAULT_GIT_LAYOUT, drawableGitLayout, gitLayoutsFor, parseGitLayout, t
 import { quickNoteExpired } from '../../lib/gitQuick';
 import { SYNC_SCAN_LIMIT } from '../../lib/gitSync';
 import { GIT_BAND_SUB, GIT_NO_PINS, gitFirstLoadText } from '../../lib/gitStatsText';
+import { serverNow } from '../../lib/serverClock';
 import { LoadBoundary } from '../LoadBoundary';
 import { Band } from '../usage/Sheet';
 import GitBranches from './GitBranches';
@@ -72,7 +73,7 @@ export default function GitView() {
     },
   };
   const props: GitLayoutProps = {
-    repos: data?.repos ?? [], sessions, nowMs: Date.now(), clock: data?.fetch, sync, fetchCtl, quick, unpin, openFolder: folder.open, narrow, setLayout: setStored,
+    repos: data?.repos ?? [], sessions, nowMs: serverNow(), clock: data?.fetch, sync, fetchCtl, quick, unpin, openFolder: folder.open, narrow, setLayout: setStored,
   };
 
   return (

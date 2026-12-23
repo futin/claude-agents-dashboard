@@ -4,6 +4,7 @@ import type { AccountInfo, UsageProfileCell, UsageProfileResponse } from '../../
 import type { PinHandlers, TipHandlers } from '../../hooks/useFloatingTip';
 import { useFloatingTip } from '../../hooks/useFloatingTip';
 import { useUsageProfile } from '../../hooks/useUsageProfile';
+import { serverNow } from '../../lib/serverClock';
 import {
   cellTitle, DAY_ORDER, DAYS, earliestWeightMs, fmtLeft, fmtPts, forecastStats, hostZoneNote, nextWeekStartMs,
   profileGlossary, profileProgress, profileStep, profileTip, TRUST_FLOOR_MIN, type ProfileTerm
@@ -388,7 +389,7 @@ export function UsageProfile({ account }: { account?: AccountInfo }) {
     hasWalk: walk.length > 0,
     progress,
     confidence,
-    nowMs: Date.now(),
+    nowMs: serverNow(),
     offsetMinutes
   });
 
@@ -396,7 +397,7 @@ export function UsageProfile({ account }: { account?: AccountInfo }) {
   // folds at its next occurrence, which is usually days before the next Monday.
   // With nothing recorded there is no occurrence to date, and the week boundary
   // is then the true floor — an hour has to be observed before it can fold.
-  const now = Date.now();
+  const now = serverNow();
   const first = earliestWeightMs(cells, now, offsetMinutes) ?? nextWeekStartMs(now, offsetMinutes);
   const when = fmtWallDate(first, { weekday: 'short', day: 'numeric', month: 'short' }, offsetMinutes);
   const zoneNote = hostZoneNote(offsetMinutes, now);

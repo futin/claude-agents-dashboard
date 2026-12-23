@@ -1,6 +1,7 @@
 import { useSessionDetail } from '../hooks/useSessionDetail';
 import { agentTypeLabel } from '../lib/agentLabel';
 import { fmtDuration } from '../lib/format';
+import { serverNow } from '../lib/serverClock';
 import { agentBar, agentMeta, timeRange } from '../lib/sessionDetail';
 
 /** Expanded panel under a selected row: subagent counts + per-agent rows, each
@@ -13,7 +14,7 @@ export function SessionDetail({ id }: { id: string }) {
     return <div className="detail"><div className="detail-empty">{failed ? 'Couldn’t read this session.' : 'Loading agents…'}</div></div>;
   }
 
-  const now = Date.now();
+  const now = serverNow();
   const range = timeRange(detail.agents, now);
 
   return (

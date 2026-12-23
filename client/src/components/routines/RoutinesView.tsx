@@ -15,6 +15,7 @@ import { useSettings } from '../../hooks/useSettings';
 import { deepLinkRun } from '../../lib/deepLink';
 import { drawerRow, routineLock, type RoutineDrawerState } from '../../lib/routineDrawer';
 import { chipClass, copyLabel, jobsSubtitle, launchdLabel, reconcileChip, reconcilePreview, type ReconcilePreview } from '../../lib/routines';
+import { serverNow } from '../../lib/serverClock';
 import type { RoutineRunFilters } from '../../lib/settings';
 import { LoadBoundary } from '../LoadBoundary';
 import type { RoutineCtl } from './ctl';
@@ -59,7 +60,7 @@ export default function RoutinesView() {
   const { send, setNote } = write;
   const enc = encodeURIComponent;
   const ctl: RoutineCtl = {
-    now: new Date(),
+    now: new Date(serverNow()),
     machine: data?.machine ?? 'mac',
     dir: data?.dir ?? '',
     timeZone: data?.timeZone,

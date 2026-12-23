@@ -9,7 +9,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { createPollGate } from '../../client/src/lib/gitClock.js';
-import { createPollSeq, pollFetch } from '../../client/src/lib/pollSeq.js';
+import { boundedFetch, createPollSeq, pollFetch } from '../../client/src/lib/pollSeq.js';
+import { _resetServerClock, serverNow } from '../../client/src/lib/serverClock.js';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 /** Long enough that only a request with no bound at all reaches it. */
@@ -88,6 +89,29 @@ export async function run(): Promise<number> {
     assert.strictEqual(gate.end(), false);
     assert.strictEqual(gate.request(), 'run');
   }))) p++; else f++;
+
+  for (const [name, get] of [['boundedFetch', boundedFetch], ['pollFetch', pollFetch]] as const) {
+    if (await test(`${name} hands the answer's Date header to the server clock`, () => withServer((_req, res) => {
+      res.setHeader('Date', new Date(Date.now() + 3_600_000).toUTCString());
+      res.end('{}');
+    }, async url => {
+      _resetServerClock();
+      try {
+        await get(url, 500);
+        const off = serverNow() - Date.now();
+        // The header is cut to the second, so the hour reads up to a second short, and the round trip adds a little.
+        assert.ok(off > 3_600_000 - GUARD_MS && off <= 3_600_000, `an hour behind reads ${off} ms`);
+      } finally { _resetServerClock(); }
+    }))) p++; else f++;
+
+    if (await test(`${name} resolves an answer without headers, as a test double gives`, async () => {
+      const realFetch = globalThis.fetch;
+      const answer = { ok: true } as Response;
+      globalThis.fetch = async () => answer;
+      try { assert.strictEqual(await get('/x'), answer); }
+      finally { globalThis.fetch = realFetch; }
+    })) p++; else f++;
+  }
 
   const hooks = ['useSessions', 'usePullRequest', 'useRoutines', 'useRoutineRuns', 'useSessionChat', 'useGitStats', 'usePendingReply'];
   for (const hook of hooks) {

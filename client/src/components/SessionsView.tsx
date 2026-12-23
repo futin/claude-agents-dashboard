@@ -24,6 +24,7 @@ import { useSettings } from '../hooks/useSettings';
 import { useWebNotify } from '../hooks/useWebNotify';
 import { applyView, availableProjects, clearFilters, describeEmpty, drawableLayout, phantomRows, pruneProjects, sessionsEmpty, DEFAULT_LAYOUT, DEFAULT_VIEW, type Layout, type View } from '../lib/filterSort';
 import { DESKTOP_LAUNCHED_TEXT } from '../lib/launchSurface';
+import { serverNow } from '../lib/serverClock';
 import { resolveLayout } from '../lib/settings';
 import type { Session, SessionsResponse } from '../../../shared/types';
 
@@ -137,7 +138,7 @@ export function SessionsView({ onLink }: {
   // out of the window while the explanation says it is in.
   const { shown, empty } = useMemo(() => {
     if (!data) return { shown: null, empty: null };
-    const nowMs = Date.now();
+    const nowMs = serverNow();
     const rows = onAccount(data.sessions, accountUuid);
     // Every row is another account's: this answer predates the pick and cannot say whether the picked one has sessions.
     if (!rows.length && data.sessions.length) return { shown: null, empty: null };

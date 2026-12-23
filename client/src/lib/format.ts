@@ -1,4 +1,5 @@
 /** Display formatters for the dashboard. (React escapes text, so no esc().) */
+import { serverNow } from './serverClock';
 
 /** Compact token count: 1.2M, 3.4k, 500. */
 export function fmtTok(n: number): string {
@@ -48,13 +49,13 @@ export function ageAt(ms: number, nowMs: number): string {
   return Math.round(h / 24) + 'd';
 }
 
-/** Relative age of an epoch-ms timestamp against the clock: 5s, 3m, 2h, 1d. */
+/** Relative age of an epoch-ms timestamp against the server's clock: 5s, 3m, 2h, 1d. */
 export function formatAgo(ms: number): string {
-  return ageAt(ms, Date.now());
+  return ageAt(ms, serverNow());
 }
 
 /** Reset clock time for a usage window: 2:14pm (today), or Thu 2:14pm (later). */
-export function formatResetTime(iso: string, nowMs: number = Date.now()): string {
+export function formatResetTime(iso: string, nowMs: number = serverNow()): string {
   const d = new Date(iso);
   const now = new Date(nowMs);
   const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).toLowerCase().replace(' ', '');

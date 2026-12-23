@@ -8,6 +8,7 @@
  */
 
 import type { ForecastConfidence, RateLimit } from '../../../shared/types';
+import { serverNow } from './serverClock';
 
 export const FIVE_HOUR_MS = 5 * 3_600_000;
 export const SEVEN_DAY_MS = 7 * 24 * 3_600_000;
@@ -63,7 +64,7 @@ function tickPct(iso: string | null | undefined, start: number, end: number, win
 }
 
 /** Derive the time-strip view for one window; null when resetsAt is unknown. */
-export function paceView(rl: RateLimit, windowMs: number, now = Date.now()): PaceView | null {
+export function paceView(rl: RateLimit, windowMs: number, now = serverNow()): PaceView | null {
   if (!rl.resetsAt) return null;
   const end = Date.parse(rl.resetsAt);
   if (Number.isNaN(end)) return null;

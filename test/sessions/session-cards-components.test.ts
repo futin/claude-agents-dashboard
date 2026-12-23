@@ -30,6 +30,7 @@ export async function run(): Promise<number> {
   const { PrCard } = await import('../../client/src/components/PrCard.js');
   const { TasksCard } = await import('../../client/src/components/TasksCard.js');
   const { SessionDetail } = await import('../../client/src/components/SessionDetail.js');
+  const { _resetServerClock } = await import('../../client/src/lib/serverClock.js');
   let p = 0, f = 0;
   const tally = (ok: boolean) => { if (ok) p++; else f++; };
 
@@ -314,6 +315,25 @@ export async function run(): Promise<number> {
       assert.ok(m2.container.querySelector('.tl-axis') === null, 'no axis');
       await m2.unmount();
     }));
+
+    for (const [way, offMs] of [['behind', -60_000], ['ahead', 60_000]] as const) {
+      tally(await test(`SessionDetail: a 30 s agent reads 30s with a full bar on a browser 60 s ${way}`, async () => {
+        const realNow = Date.now;
+        const serverMs = Date.UTC(2026, 11, 23, 12, 0, 0);
+        Date.now = () => serverMs + offMs;
+        try {
+          const detail: Detail = {
+            id: 'abc', running: 1, finished: 0, agents: [agent({ id: 'r', status: 'running', startedAt: new Date(serverMs - 30_000).toISOString() })]
+          };
+          dom.onFetch(() => new Response(JSON.stringify(detail), { headers: { 'content-type': 'application/json', date: new Date(serverMs).toUTCString() } }));
+          const m = await render(h(SessionDetail, { id: 'abc' }));
+          assert.strictEqual($(m.container, '.ag-dur').textContent, '30s');
+          assert.strictEqual($(m.container, '.tl-bar').style.width, '100%');
+          assert.strictEqual([...m.container.querySelectorAll('.tl-axis span')].at(-1)?.textContent, '30s');
+          await m.unmount();
+        } finally { Date.now = realNow; _resetServerClock(); }
+      }));
+    }
   } finally {
     await dom.restore();
   }

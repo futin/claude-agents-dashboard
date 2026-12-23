@@ -12,6 +12,7 @@ import { useSpawn } from '../hooks/useSpawn';
 import { accountChoice, limitsText } from '../lib/accounts';
 import { appendTranscript } from '../lib/dictation';
 import { DESKTOP_ACCOUNT_NOTE, DESKTOP_HANDOVER_NOTE, initialSurface, offeredSurfaces } from '../lib/launchSurface';
+import { serverNow } from '../lib/serverClock';
 import {
   EFFORTS, MODELS, NAME_CAP, PERMISSION_MODE_LABEL, PERMISSION_MODES, PROMPT_CAP,
   allowedPermissionModes, buildSpawnRequest, defaultPermissionMode, nameProblem
@@ -213,7 +214,7 @@ export default function SpawnPanel({ onClose, onLaunched, spawnMaxPermission, sp
               <span className="sp-select">
                 <select value={choice.selected ?? ''} disabled={pending} onChange={e => { setAccount(e.target.value); clearError(); }}>
                   {choice.selected === null && <option value="">{choice.missing}</option>}
-                  {choice.options.map(a => <option key={a.accountUuid} value={a.accountUuid}>{a.name} · {limitsText(a, Date.now())}</option>)}
+                  {choice.options.map(a => <option key={a.accountUuid} value={a.accountUuid}>{a.name} · {limitsText(a, serverNow())}</option>)}
                 </select>
               </span>
               {desktop && <span className="sp-note">{DESKTOP_ACCOUNT_NOTE}</span>}

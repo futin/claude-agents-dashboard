@@ -2,6 +2,7 @@
  * pollSeq.ts — kept apart from `routines.ts` so `useSessions`, in the eager Sessions bundle, can use it without pulling the lazy Routines section's view
  * logic in with it. `routines.ts` re-exports it for the Routines hooks and their tests.
  */
+import { noteServerDate } from './serverClock';
 
 /**
  * The poll hooks' ordering rule, apart from React. A timed or visibility tick (`next(false)`) is skipped while a fetch is out, so a slow 90-day fold is not
@@ -47,10 +48,14 @@ export const POLL_TIMEOUT_MS = 30_000;
 /**
  * `fetch` for a one-shot GET (a page load, a click), bounded like a poll: a server that accepts the socket and goes quiet would otherwise leave the hook on
  * its loading state for good. The signal also fails a stalled body read, so the caller's `res.json()` is bounded too; a timeout rejects like any failed
- * fetch. Every GET a hook or component sends goes through this or {@link pollFetch} (`test/guards/poll-hooks.test.ts`).
+ * fetch. Every GET a hook or component sends goes through this or {@link pollFetch} (`test/guards/poll-hooks.test.ts`), which is why the server clock is
+ * read here, from the answer's `Date` header (`serverClock.ts`).
  */
-export function boundedFetch(url: string, timeoutMs = POLL_TIMEOUT_MS): Promise<Response> {
-  return fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+export async function boundedFetch(url: string, timeoutMs = POLL_TIMEOUT_MS): Promise<Response> {
+  const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+  // `headers?.get?.` because test doubles answer without them.
+  noteServerDate(res.headers?.get?.('date'));
+  return res;
 }
 
 /** `fetch` for a guarded poll: {@link boundedFetch} under the name the poll hooks read, so the two bounds cannot drift. A timeout reads as any failed poll. */
