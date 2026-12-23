@@ -76,7 +76,8 @@ what the route will answer.
 (DNS rebinding) and a cross-site state-changing request (CSRF) are both a 403. Loopback, IP literals and single-label names always pass; a public
 tunnel's name needs `ALLOWED_HOSTS` ([configuration](../workflows/configuration.md)), which Vite's `allowedHosts` reads too. Both 403 bodies are the
 `RequestGuardError` union in `shared/types.ts`; the client reads them through `guardRefusalText` and shows that text, never a token prompt, since no token
-fixes either.
+fixes either. Ahead of both checks the listener sets the module's `FRAME_HEADERS`, so every response, a refusal included, tells the browser never to show it in a frame
+([remote-access](remote-access.md#browser-side-guards)).
 
 ⚠️ Every `/api` route in `index.ts` matches on the whole pathname: the `:id` detail route is `$`-anchored, so it cannot answer
 `/api/sessions/:id/chat|spend|row|question|answer|plan|pr|plan-answer|stop|message|message-answer` or any other sub-path, and an `/api` path no route

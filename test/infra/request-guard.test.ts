@@ -1,12 +1,13 @@
 /**
  * `lib/request-guard.ts` and the three refusals the request listener makes before routing: a `//` target that would throw out of `new URL`, a `Host`
  * that could be a rebound public name, and a browser write from another site. The pure cases pin the rules; the router cases pin that the listener
- * actually runs them first, and that a bad target no longer kills the process.
+ * actually runs them first, and that a bad target no longer kills the process. The framing cases pin the two headers that keep another site from
+ * showing the dashboard in a frame, on a reply of every kind: a refusal, an API reply, an HTML page and the static handler (#849).
  */
 
 import assert from 'node:assert';
 
-import { testAsync, withServer } from '../api-harness.js';
+import { testAsync, withServer, type RequestOptions } from '../api-harness.js';
 import { parseRequestUrl } from '../../server/index.js';
 import { crossSiteWrite, hostAllowed, hostname } from '../../server/lib/request-guard.js';
 
@@ -135,6 +136,29 @@ export async function run(): Promise<number> {
       assert.notEqual(bare.json?.error, 'cross-site request refused');
     });
   }));
+
+  // Literal values, not the exported constant: a test that read the constant would follow it to a wrong value.
+  const framing: [name: string, path: string, status: number | null, options?: RequestOptions][] = [
+    ['a JSON reply', '/api/health', 200],
+    ['the /api/dismiss page', '/api/dismiss', 200],
+    ['a hub reply', '/api/hub/widgets', 200],
+    ['an unknown /api path', '/api/nope', 404],
+    ['an unparsable target', '//', 400],
+    ['a refused Host', '/api/health', 403, { headers: { Host: 'evil.example' } }],
+    ['a refused cross-site POST', '/api/pins', 403, { method: 'POST', body: '{}', headers: { 'Sec-Fetch-Site': 'cross-site' } }],
+    // The page a clickjacker frames. No status: it is 200 or the "not built" 404, depending on whether this checkout has a client/dist.
+    ['the static handler', '/?view=routines', null]
+  ];
+  for (const [name, path, status, options] of framing) {
+    check(await testAsync(`${name} refuses to be framed`, async () => {
+      await withServer(ENV, async h => {
+        const reply = await h.req(path, options);
+        if (status !== null) assert.equal(reply.status, status);
+        assert.equal(reply.headers['x-frame-options'], 'DENY');
+        assert.equal(reply.headers['content-security-policy'], "frame-ancestors 'none'");
+      });
+    }));
+  }
 
   console.log(`\nrequest guard: ${ok}/${total} passed`);
   return total - ok;

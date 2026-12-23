@@ -4,6 +4,7 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
 import { loadConfig } from './server/lib/config';
+import { FRAME_HEADERS } from './server/lib/request-guard';
 import { findCli } from './scripts/tailnet.js';
 
 // Reuse the backend config loader so the dev proxy targets the same PORT the
@@ -74,6 +75,8 @@ export default defineConfig({
     port: webPort,
     host: true,
     open: !inContainer,
+    // Vite serves the page in dev, so the headers server/index.ts sets never reach it.
+    headers: { ...FRAME_HEADERS },
     // Vite ≥5.4.12 rejects any Host header that isn't localhost or a bare IP
     // (DNS-rebinding guard), so a tailnet MagicDNS name 403s without this. The
     // leading dot allows subdomains, scoping the exemption to tailnet hosts
