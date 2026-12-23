@@ -181,6 +181,14 @@ export async function run(): Promise<number> {
     assert.deepEqual([ledger(A), ledger(B), ledger(null)], [[10], [200], []]);
   })));
 
+  check(await testAsync('a copy made in a terminal, which no launch records: a turn both transcripts hold is the original\'s, and spent once', () => recording(async b => {
+    const turn = spent('a1', 10);
+    write(b, 'on-a', [turn]);
+    write(b, 'a-fork', [turn, ownedBy(B), spent('k1', 200)]); // listed before the original, and naming B alone
+    await tick();
+    assert.deepEqual([ledger(A), ledger(B), ledger(null)], [[10], [200], []]);
+  })));
+
   check(await testAsync('the owner a session names after the start of recording is taken as it passes', () => recording(async b => {
     write(b, 'late', [spent('l1', 5)]);
     await tick();
@@ -206,6 +214,15 @@ export async function run(): Promise<number> {
     write(b, 'on-b', [spent('b1', 20)]);
     await tick();
     assert.deepEqual([ledger(A), ledger(B)], [[10, 0], [0, 20]]);
+  })));
+
+  check(await testAsync('the ledger line reaches past the samples fetched in the same round', () => recording(async b => {
+    b.answers['tok-a'] = { fiveHour: 12, sevenDay: 42 };
+    b.tokens[A] = new Promise(resolve => setTimeout(resolve, 40, { state: 'ok', token: 'tok-a' })) as never;
+    await tick();
+    const sample = readRecentSamples(accountStateDir(A)).at(-1)!;
+    assert.equal(sample.utilization, 12);
+    assert.ok(readLedgerSince(0, accountStateDir(A)).at(-1)!.t >= sample.t);
   })));
 
   check(await testAsync('a login whose token source hangs does not hold the ledger back', () => recording(async b => {
@@ -246,15 +263,32 @@ export async function run(): Promise<number> {
       fs.writeFileSync(path.join(accountStateDir(uuid), PROFILE_FILE), JSON.stringify(state));
       fs.writeFileSync(path.join(accountStateDir(uuid), HISTORY_FILE), JSON.stringify({ t: Date.now() - 60_000, utilization, resetsAt: null }) + '\n');
     }
-    const served = async (): Promise<string> => 
-      JSON.stringify((await Promise.all(['/api/usage/profile', '/api/usage/history'].map(u => b.h.req(u)))).map(r => r.json));
-    const [a, other] = [await served(), (setDefaultAccount(B), await served())];
-    assert.ok(a.includes('600') && a.includes('11') && !a.includes('900'), a.slice(0, 300));
-    assert.ok(other.includes('900') && other.includes('22') && !other.includes('600'), other.slice(0, 300));
+    const served = async (): Promise<unknown[]> => {
+      const [profile, history] = (await Promise.all(['/api/usage/profile', '/api/usage/history'].map(u => b.h.req(u)))).map(r => r.json as any);
+      return [profile.cells[33].observedMin, history.fiveHour[0]?.peakPct];
+    };
+    assert.deepEqual(await served(), [600, 11]);
+    setDefaultAccount(B);
+    assert.deepEqual(await served(), [900, 22]);
   })));
 
+  check(await testAsync('with usage reading off, the first request for the past finds the files of a one-account past', () => bed(async b => {
+    setSettings({ recordUsageHistory: true });
+    fs.writeFileSync(path.join(b.h.home, HISTORY_FILE), JSON.stringify({ t: Date.now() - 60_000, utilization: 33, resetsAt: null }) + '\n');
+    const history = (await b.h.req('/api/usage/history')).json as any;
+    assert.equal(history.fiveHour[0]?.peakPct, 33);
+  }, { env: 'SHOW_USAGE=false\nSKIP_PROC_SCAN=true\n' })));
+
+  check(await testAsync('the same when the rates are asked for first', () => bed(async b => {
+    setSettings({ recordUsageHistory: true });
+    plant(b.h.home, 'old');
+    assert.equal((await b.h.req('/api/usage/rates')).status, 200);
+    assert.deepEqual(FILES.map(f => [readIn(accountStateDir(A), f), readIn(b.h.home, f)]), FILES.map(f => [`old ${f}`, null]));
+  }, { env: 'SHOW_USAGE=false\nSKIP_PROC_SCAN=true\n' })));
+
   const readings: (string | undefined)[] = [];
-  check(await testAsync('the limit alerts watch the main account only', () => recording(async b => {
+  check(await testAsync('the limit alerts watch the main account only, also when another one is the default', () => recording(async b => {
+    setDefaultAccount(B);
     b.answers['tok-b'] = { fiveHour: 100, sevenDay: 100 };
     await tick();
     await settled(A, B);

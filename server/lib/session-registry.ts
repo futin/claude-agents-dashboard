@@ -10,17 +10,17 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { listLoginFolders } from './account-folders.js';
+import { signedInFolders } from './account-folders.js';
 import { claudeHome } from './paths.js';
 import type { ProcProbe } from './scan.js';
 
 /**
- * sessionId → pids, from every parsable `*.json` entry carrying a string `sessionId` and a numeric `pid`, over the registries of every login folder. null
- * when the main one cannot be read, ENOENT included: a Claude Code build that writes no registry cannot prove a session absent. Another account's folder
- * without one has only never run a session.
+ * sessionId → pids, from every parsable `*.json` entry carrying a string `sessionId` and a numeric `pid`, over the registries of every signed-in
+ * folder, two on one account included. null when the main one cannot be read, ENOENT included: a Claude Code build that writes no registry cannot prove a
+ * session absent. Another account's folder without one has only never run a session.
  */
 export function readSessionRegistry(homeDir?: string): Map<string, string[]> | null {
-  const folders = listLoginFolders(homeDir);
+  const folders = signedInFolders(homeDir);
   const main = folders.find(f => f.main)?.dir ?? claudeHome(homeDir);
   const out = new Map<string, string[]>();
   if (!addRegistry(out, main)) return null;

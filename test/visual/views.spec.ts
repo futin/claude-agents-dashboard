@@ -14,9 +14,10 @@ import { pinsWithGone } from './fixtures/pins.js';
 import { expect, test } from './harness.js';
 import { isReady, stage, type StageOpts } from './stage.js';
 import { DAYLIGHT_TIERS } from './tiers.js';
+import { twoAccounts } from './fixtures/two-accounts.js';
 
 interface ShotCase extends StageOpts {
-  kind: 'shot' | 'detail' | 'triage' | 'git-matrix' | 'git-inspector' | 'git-branches' | 'projects-tiles' | 'projects-columns' | 'projects-lists' | 'routines-runs' | 'releases';
+  kind: 'shot' | 'detail' | 'triage' | 'git-matrix' | 'git-inspector' | 'git-branches' | 'projects-tiles' | 'projects-columns' | 'projects-lists' | 'routines-runs' | 'releases' | 'accounts' | 'accounts-list' | 'accounts-spawn';
   /** Per-pixel colour tolerance overriding the config's `0`; `maxDiffPixels` stays `0`, so a pixel that really changes colour still fails the shot. */
   threshold?: number;
   /** Selectors painted over before the comparison, for a native control whose glyphs Chromium places a pixel apart at random. */
@@ -70,6 +71,7 @@ const PROJ = {
   managementTab: 'projects' as const,
   fixtures: { '/api/pins': pinsWithGone }
 };
+const ACCOUNTS = { theme: 'daylight' as ThemeId, contentWidth: 'fixed' as const, fixtures: twoAccounts };
 
 const CASES: ShotCase[] = [
   ...SECTIONS.flatMap((s) => casesFor(s.id)).map(ROUTINES).map(CONFIGS_1921),
@@ -95,14 +97,24 @@ const CASES: ShotCase[] = [
   { section: 'routines', theme: 'daylight', width: 1280, contentWidth: 'fixed', routinesTab: 'runs', kind: 'routines-runs', threshold: AA_NOISE },
   // What's new, opened from the version chip: full screen on the phone (reached through the menu, whose last row the chip is), the 400px panel from `md`.
   { section: 'sessions', theme: 'daylight', width: 375, contentWidth: 'fixed', kind: 'releases' },
-  { section: 'sessions', theme: 'daylight', width: 1280, contentWidth: 'fixed', kind: 'releases' }
+  { section: 'sessions', theme: 'daylight', width: 1280, contentWidth: 'fixed', kind: 'releases' },
+  // Several accounts: the badges and *Continue* on the board's cards and the list's rows, the start panel's field, and the Settings card on a phone, at
+  // The start panel's rounded fields see the corner noise above (channel differences up to 7, 2026-12-23), so it takes the wide tolerance.
+  // The Settings card stands at lg in one column, and at xl, where two cards stand side by side and each is hardly wider than on the phone.
+  { ...ACCOUNTS, section: 'sessions', width: 375, kind: 'accounts' },
+  { ...ACCOUNTS, section: 'sessions', width: 1280, layout: 'list', kind: 'accounts-list' },
+  { ...ACCOUNTS, section: 'sessions', width: 1280, kind: 'accounts-spawn', threshold: AA_NOISE_WIDE },
+  { ...ACCOUNTS, section: 'settings', width: 375, settingsTab: 'shared', kind: 'accounts' },
+  { ...ACCOUNTS, section: 'settings', width: 1024, settingsTab: 'shared', kind: 'accounts' },
+  { ...ACCOUNTS, section: 'settings', width: 1280, settingsTab: 'shared', kind: 'accounts' }
 ];
 
 /**
- * 12 per view × 7 views + 2 drawer details + 2 triage + 5 git layouts + 3 projects layouts + 2 routines runs + 2 What's new drawers. A changed `SECTIONS` fails here until the
+ * 12 per view × 7 views + 2 drawer details + 2 triage + 5 git layouts + 3 projects layouts + 2 routines runs + 2 What's new drawers + 6 with several
+ * accounts. A changed `SECTIONS` fails here until the
  * matrix (and its baselines) are reconsidered.
  */
-const EXPECTED_SHOTS = 100;
+const EXPECTED_SHOTS = 106;
 
 /** Click the version chip — through the phone menu below `md`, where the rail is folded away — and wait until the drawer is drawn and settled. */
 async function openReleases(page: Page): Promise<void> {
@@ -123,14 +135,19 @@ for (const c of CASES) {
   test(title(c), async ({ page }) => {
     await stage(page, c);
     if (c.kind === 'releases') await openReleases(page);
+    if (c.kind === 'accounts-spawn') {
+      await page.locator('.newbtn').click();
+      await expect(page.locator('.spawn')).toBeVisible();
+      await expect.poll(() => isReady(page), { timeout: 5000, message: 'the start panel never settled' }).toBe(true);
+    }
     // `isReady` can hold while the board still shows, before the drawer has opened (#695): wait for the thing the shot photographs.
     if (c.kind === 'detail') {
       await expect(page.locator('.chat-body')).toBeVisible();
       await expect.poll(() => isReady(page), { timeout: 5000, message: 'the chat drawer never settled' }).toBe(true);
     }
-    // The drawer is `position: fixed`, so its shots are the viewport: a full-page shot would append the board scrolled out beneath it.
+    // The drawer and the start panel are `position: fixed`, so their shots are the viewport: a full-page shot would append the board scrolled out beneath.
     await expect(page).toHaveScreenshot(title(c).replaceAll(' · ', '-') + '.png', {
-      fullPage: c.kind !== 'releases',
+      fullPage: c.kind !== 'releases' && c.kind !== 'accounts-spawn',
       ...(c.threshold !== undefined && { threshold: c.threshold }),
       ...(c.mask && { mask: c.mask.map((s) => page.locator(s)) })
     });

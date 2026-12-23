@@ -1,5 +1,5 @@
 import type { AccountInfo, AccountsResponse, Session } from '../../../shared/types';
-import { anySignedIn, hasLogin, limitsOf } from './accounts';
+import { hasLogin, limitsOf } from './accounts';
 import { resumeEligible } from './resume';
 
 /** What the session is told when it moves: it has the conversation, so it needs no more than a nudge. */
@@ -8,7 +8,7 @@ export const CONTINUE_PROMPT = 'Continue where you stopped.';
 export interface ContinueOffer {
   /** The conversation is copied into a new session, because another program may still write to this one. */
   copy: boolean;
-  /** Most room first. Empty when no other account has any. */
+  /** Most room first. Empty when every other account signed in here is full. */
   targets: AccountInfo[];
 }
 
@@ -31,8 +31,10 @@ export function continueOffer(
   s: Row, accounts: AccountsResponse | null, holds: Holds, spawnAvailable: boolean | undefined, nowMs: number
 ): ContinueOffer | null {
   if (!accounts || accounts.accounts.length < 2 || spawnAvailable !== true || s.accountUuid === undefined) return null;
-  if (!anySignedIn(accounts)) return null;
   const own = accounts.accounts.find(a => a.accountUuid === s.accountUuid);
+  const others = accounts.accounts.filter(a => a !== own && hasLogin(a));
+  // What is missing then is a sign-in, which "no room" would not say.
+  if (!others.length) return null;
   if (s.apiError?.kind !== 'rate_limit' && own && hasLogin(own)) return null;
   if (s.permissionWait || holds.question || holds.plan || holds.message) return null;
   const here = resumeEligible(s, holds, spawnAvailable);
@@ -43,8 +45,7 @@ export function continueOffer(
     return l ? Math.max(l.fiveHour ?? 0, l.week ?? 0) : Infinity;
   };
   const isDefault = (a: AccountInfo): number => (a.accountUuid === accounts.defaultAccountUuid ? 0 : 1);
-  const targets = accounts.accounts
-    .filter(a => a !== own && hasLogin(a))
+  const targets = others
     .map(a => ({ a, full: fullest(a) }))
     .filter(t => t.full < 100 || t.full === Infinity)
     // Two unread accounts are Infinity apart from nothing: subtracting them would give NaN.

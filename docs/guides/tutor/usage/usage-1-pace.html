@@ -224,7 +224,7 @@
     a place you would not expect.</p>
     <p>The 5h utilization is the good sensor: verified monotonic within a window, and it
     moves in roughly 10%-per-hour steps. The weekly figure crawls in ~1% integer steps
-    (<code>usage.ts:405-407</code>). That resolution gap is why the sampling policy differs
+    (<code>usage.ts:431-434</code>). That resolution gap is why the sampling policy differs
     per window, and it is also why boot-time rehydration is deliberately one-sided:</p>
     <pre>// usage-pace.ts:121-129
   /**
@@ -252,7 +252,7 @@
         <p class="quiz-feedback">The climb 32 → 35 → 51 is consistent with monotonicity, but
         it does not test it — a sliding window's utilization could also rise across three
         fetches. Monotonicity of the 5h series is asserted separately, at
-        <code>usage.ts:405-407</code>, and it is what makes the 5h window usable as the
+        <code>usage.ts:431-434</code>, and it is what makes the 5h window usable as the
         recorder's sensor.</p>
       </div>
       <div class="quiz-option" data-correct="false">
@@ -311,8 +311,8 @@
       <summary>If the 5h window is a fixed session, why does the bar ever show a decrease?</summary>
       <p>Only at the boundary. Utilization drops to 0% all at once when the session resets,
       and that drop is precisely what <code>recordAndPace</code> watches for at
-      <code>usage-pace.ts:186</code> to clear stale history. Within a window the 5h series is
-      treated as monotonic (<code>usage.ts:405-407</code>), which is what qualifies it as the
+      <code>usage-pace.ts:192</code> to clear stale history. Within a window the 5h series is
+      treated as monotonic (<code>usage.ts:431-434</code>), which is what qualifies it as the
       recorder's sensor. A mid-window decrease would be a signal the model of the window is
       wrong.</p>
     </details>
@@ -702,7 +702,7 @@ export function prunedSamples(
     <div class="quiz-options">
       <div class="quiz-option" data-correct="false">
         <button class="quiz-option-btn">So the profile can be swapped at runtime when the user changes settings</button>
-        <p class="quiz-feedback">Runtime replacement is a real consequence — <code>usage.ts:445</code>
+        <p class="quiz-feedback">Runtime replacement is a real consequence — <code>usage.ts:462-467</code>
         pushes <code>null</code> the moment recording is switched off. But it is a benefit the
         shape enables, not the constraint that forced it; an import could not be used here at
         all.</p>
@@ -826,7 +826,7 @@ export function prunedSamples(
     <p class="eyebrow">Questions you might ask</p>
     <details class="qa-item">
       <summary>Why is the 5h window left out of all of this?</summary>
-      <p>Two reasons, both at <code>usage-pace.ts:166-171</code>. Its 30-minute lookback
+      <p>Two reasons, both at <code>usage-pace.ts:172-177</code>. Its 30-minute lookback
       bounds any idle dilution to the first half hour after you resume work, so the wall
       slope barely drifts. And duty cycle inside a five-hour session is ~1 by
       construction — you opened the session by working. The correction would cost complexity
@@ -998,7 +998,7 @@ function tickPct(iso: string | null | undefined, start: number, end: number, win
         <button class="quiz-option-btn">The walk re-derives the true span while stepping to <code>resetsAt</code>, so any error cancels</button>
         <p class="quiz-feedback">The walk consumes the span, it cannot validate it — and it
         is named as the <em>second</em> thing depending on the assumption
-        (<code>usage-limits.md:185-189</code>): a wrong span gives it too few hours or too many.
+        (<code>usage-limits.md:193-196</code>): a wrong span gives it too few hours or too many.
         Nothing there cancels.</p>
       </div>
       <div class="quiz-option" data-correct="true">
@@ -1015,7 +1015,7 @@ function tickPct(iso: string | null | undefined, start: number, end: number, win
     <p class="eyebrow">Section 5 · Two ticks and a band</p>
     <h2>Drawing doubt only while it exists</h2>
     <p>Both ticks always render. The <em>band</em> between them is conditional:</p>
-    <pre>// HeaderAccount.tsx:229-239
+    <pre>// HeaderAccount.tsx:227-237
           {view.wallPct != null &amp;&amp; view.wallPctPessimistic != null &amp;&amp; view.confidence !== 'ok' &amp;&amp; (
             &lt;div
               className="u-band"
@@ -1090,7 +1090,7 @@ function tickPct(iso: string | null | undefined, start: number, end: number, win
       <p>To stay pure. <code>localOffsetMinutes</code> is documented as the module's only
       impure line (<code>usage-forecast.ts:212-214</code>), and production calls it in exactly
       one place — building <code>base</code> in <code>recordAndPace</code>
-      (<code>usage-pace.ts:234-236</code>). Passing the offset in means the walk can be tested
+      (<code>usage-pace.ts:242-243</code>). Passing the offset in means the walk can be tested
       across arbitrary timezones and DST boundaries with fixed inputs, instead of depending on
       whatever machine runs the suite.</p>
     </details>

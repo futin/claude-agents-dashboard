@@ -8,9 +8,10 @@ import { keychainService, listLoginFolders, plainFolder } from '../../server/lib
 import { machineAccounts } from '../../server/lib/account-of.js';
 import { accountStateDir, takeOverUsageFiles } from '../../server/lib/account-state.js';
 import { knownAccounts, setDefaultAccount } from '../../server/lib/account-store.js';
-import { accountUsage, defaultAccount, defaultUsage, defaultUsageDir, refreshAllAccounts } from '../../server/lib/account-usage.js';
+import { accountUsage, defaultAccount, defaultProfile, defaultUsage, defaultUsageDir, refreshAllAccounts } from '../../server/lib/account-usage.js';
 import { setSettings } from '../../server/lib/settings.js';
 import { readToken } from '../../server/lib/usage.js';
+import { PROFILE_FILE } from '../../server/lib/usage-history.js';
 import { A, B, bed, read, settled, until, type Bed } from '../account-bed.js';
 import { testAsync } from '../api-harness.js';
 
@@ -160,14 +161,14 @@ export async function run(): Promise<number> {
     assert.equal(defaultUsage().usage?.fiveHour.utilization, 3);
   })));
 
-  check(await testAsync('default B without a login: the answer of an expired login, never A\'s numbers', () => bed(async b => {
+  check(await testAsync('default B without a login: signed out, never A\'s numbers', () => bed(async b => {
     setDefaultAccount(B);
     b.signOut('.claude-b');
     void refreshAllAccounts();
     await settled(A);
     const [account, sessions] = await outside(b) as any[];
-    assert.deepEqual(account, { profile: null, usage: null, usageStatus: 'token-expired' });
-    assert.deepEqual([sessions.usage, sessions.usageStatus], [null, 'token-expired']);
+    assert.deepEqual(account, { profile: null, usage: null, usageStatus: 'signed-out' });
+    assert.deepEqual([sessions.usage, sessions.usageStatus], [null, 'signed-out']);
   })));
 
   check(await testAsync('main account as default: its own profile and numbers, with a second account beside it', () => bed(async b => {
@@ -210,6 +211,83 @@ export async function run(): Promise<number> {
     b.signOut('.claude-b');
     assert.equal(defaultAccount()?.accountUuid, A);
     assert.equal(defaultUsageDir(), accountStateDir(A));
+  })));
+
+  check(await testAsync('the main login gone and no default ever chosen: the recorded past still shows, and no other account\'s', () => bed(async b => {
+    setSettings({ recordUsageHistory: true });
+    await refreshAllAccounts(true);
+    b.signOut('.claude');
+    const file = path.join(accountStateDir(A), PROFILE_FILE);
+    const learned = JSON.parse(fs.readFileSync(file, 'utf8'));
+    learned.buckets[33].lifetimeObservedMin = 1234;
+    fs.writeFileSync(file, JSON.stringify(learned));
+    assert.equal(defaultAccount(), null);
+    assert.equal(defaultUsageDir(), accountStateDir(A));
+    assert.equal(defaultProfile().buckets[33]!.lifetimeObservedMin, 1234);
+    const history = (await b.h.req('/api/usage/history')).json as any;
+    assert.equal(history.fiveHour[0]?.peakPct, 10, JSON.stringify(history).slice(0, 300));
+  })));
+
+  check(await testAsync('one login, in a ~/.claude-* folder: its past is the past, with nobody chosen', () => bed(async () => {
+    assert.equal(defaultAccount(), null);
+    assert.equal(defaultUsageDir(), accountStateDir(B));
+  }, { accounts: 'b' })));
+
+  check(await testAsync('a damaged accounts.json with two logins: no numbers at all, because nothing says whose are meant', () => bed(async b => {
+    setDefaultAccount(B);
+    await refreshAllAccounts(true);
+    fs.writeFileSync(path.join(b.h.home, '.claude', 'dashboard', 'accounts.json'), '{nope');
+    await outside(b);
+    await new Promise(r => setTimeout(r, 50)); // time for a read of the plain login, which would be a guess as well
+    const [account, sessions] = await outside(b) as any[];
+    assert.deepEqual(account, { profile: null, usage: null, usageStatus: 'unavailable' });
+    assert.deepEqual([sessions.usage, sessions.usageStatus], [null, 'unavailable']);
+    b.signOut('.claude-b');
+    assert.equal(defaultUsage().usage?.fiveHour.utilization, 10, 'one login left can only mean that one');
+  })));
+
+  check(await testAsync('SHOW_USAGE=false: the usage profile reads no token either', () => bed(async b => {
+    setSettings({ recordUsageHistory: true });
+    let asked = 0;
+    for (const uuid of [A, B]) Object.defineProperty(b.tokens, uuid, { get: () => { asked++; return { state: 'ok', token: 'tok-a' }; }, configurable: true });
+    assert.equal((await b.h.req('/api/usage/profile')).status, 200);
+    await new Promise(r => setTimeout(r, 30));
+    assert.equal(asked, 0);
+  }, { env: 'SHOW_USAGE=false\nSKIP_PROC_SCAN=true\n' })));
+
+  check(await testAsync('a login that leaves its folder and comes back starts from the files, not from what it held in memory', () => bed(async b => {
+    setSettings({ recordUsageHistory: true });
+    await refreshAllAccounts(true);
+    const signIn = (uuid: string): void => fs.writeFileSync(path.join(b.h.home, '.claude.json'), JSON.stringify({ oauthAccount: { accountUuid: uuid } }));
+    const file = path.join(accountStateDir(B), PROFILE_FILE);
+    signIn(B); // B is read through ~/.claude from here on
+    await refreshAllAccounts(true);
+    const learned = JSON.parse(fs.readFileSync(file, 'utf8'));
+    learned.buckets[33].lifetimeObservedMin = 4321;
+    fs.writeFileSync(file, JSON.stringify(learned));
+    signIn(A);
+    assert.equal(accountUsage(B).readAtMs, null, 'the reading of the first time is gone');
+    setDefaultAccount(B);
+    assert.equal(defaultProfile().buckets[33]!.lifetimeObservedMin, 4321);
+  })));
+
+  check(await testAsync('the same between two ticks, when only a page asked for it', () => bed(async b => {
+    await refreshAllAccounts(true);
+    const signIn = (uuid: string): void => fs.writeFileSync(path.join(b.h.home, '.claude.json'), JSON.stringify({ oauthAccount: { accountUuid: uuid } }));
+    signIn(B);
+    accountUsage(B);
+    signIn(A);
+    assert.equal(accountUsage(B).readAtMs, null);
+  })));
+
+  check(await testAsync('a login that was gone for a while does not come back with its old reading', () => bed(async b => {
+    await refreshAllAccounts(true);
+    const file = path.join(b.folderB, '.claude.json');
+    const identity = fs.readFileSync(file);
+    fs.rmSync(file);
+    await refreshAllAccounts(true);
+    fs.writeFileSync(file, identity);
+    assert.deepEqual(accountUsage(B), { usage: null, status: 'unavailable', readAtMs: null });
   })));
 
   console.log(`\n${p} passed, ${f} failed`);

@@ -668,6 +668,18 @@ export async function run(): Promise<number> {
     assert.deepStrictEqual(roots, ['.claude', '.claude-b', 'Library/Application Support/Claude', 'Library/Application Support/Claude-Second']);
   }));
 
+  tally(await test('defaultClaudeRoots: ~/.claude stays a root when CLAUDE_CONFIG_DIR names another folder, which is one too', async () => {
+    const saved = process.env.CLAUDE_CONFIG_DIR;
+    process.env.CLAUDE_CONFIG_DIR = '/srv/claude-work';
+    try {
+      const roots = paths.defaultClaudeRoots();
+      assert.ok(roots.includes('/srv/claude-work'));
+      assert.ok(roots.includes(path.join(os.homedir(), '.claude')), roots.join(', '));
+    } finally {
+      if (saved === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = saved;
+    }
+  }));
+
   tally(await test('isClaudeOwned: a cwd at or under a root is owned; a sibling that only shares a prefix is not', async () => {
     const roots = ['/Users/me/.claude', '/Users/me/Library/Application Support/Claude'];
     assert.strictEqual(paths.isClaudeOwned('/Users/me/.claude/dashboard-refresh', roots), true);

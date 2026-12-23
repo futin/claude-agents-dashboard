@@ -39,7 +39,10 @@ export default function ResumePanel({ session, suggestion, nextStep = null, cont
   /** Told whether this panel holds unsent text, and `false` on unmount: ChatDrawer's stray exits stay shut while it does. */
   onDraft?: (held: boolean) => void;
 }) {
-  const { launch, pending: busy, error, needsToken, setToken } = useSpawn();
+  const { launch, pending, error, needsToken, setToken } = useSpawn();
+  // Two starts of one session: the second is refused, and its reason would read as the first one's.
+  const [continuing, setContinuing] = useState(false);
+  const busy = pending || continuing;
   const [text, setText] = useState('');
   const boxRef = useRef<HTMLTextAreaElement>(null);
   const accept = (s: string) => {
@@ -57,12 +60,14 @@ export default function ResumePanel({ session, suggestion, nextStep = null, cont
     return () => clearTimeout(timer);
   }, [sent]);
 
+  function onStarted() {
+    setSent(true);
+    setText('');
+  }
+
   async function onSend() {
     const result = await launch({ prompt: text, resume: session.id });
-    if (result?.surface === 'dashboard') {
-      setSent(true);
-      setText('');
-    }
+    if (result?.surface === 'dashboard') onStarted();
   }
 
   if (sent) {
@@ -80,7 +85,12 @@ export default function ResumePanel({ session, suggestion, nextStep = null, cont
         <span className="qp-hint">send a follow-up to resume it</span>
       </div>
 
-      {continueOn && <ContinueOn s={session} offer={continueOn} prompt={text} />}
+      {continueOn && (
+        <ContinueOn
+          s={session} offer={continueOn} prompt={text} disabled={pending}
+          onStart={step => { setContinuing(step === 'sent'); if (step === 'started') onStarted(); }}
+        />
+      )}
 
       {needsToken && <TokenPrompt onSave={setToken} />}
 
@@ -112,7 +122,7 @@ export default function ResumePanel({ session, suggestion, nextStep = null, cont
           disabled={busy || !text.trim()}
           onClick={() => void onSend()}
         >
-          {busy ? 'resuming…' : 'resume session'}
+          {pending ? 'resuming…' : 'resume session'}
         </button>
       </div>
     </div>

@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import {
-  accountDataDir, folderAccountUuid, folderEnv, keychainService, listLoginFolders
+  accountDataDir, folderAccountUuid, folderEnv, keychainService, listLoginFolders, sharesProjects
 } from '../../server/lib/account-folders.js';
 
 function test(name: string, fn: () => void): boolean {
@@ -77,6 +77,29 @@ export function run(): number {
     assert.deepEqual(listLoginFolders(home, { CLAUDE_CONFIG_DIR: own }).map(x => [x.accountUuid, x.main]), [[A, true], [D, false]]);
   })) p++; else f++;
 
+  if (test('a given folder that keeps its own sessions is main, signed in or not, because a launch on ~/.claude would write where this process never looks', () => {
+    const home = newHome();
+    const a = plant(home, '.claude', A);
+    const b = plant(home, '.claude-b', B);
+    const env = { CLAUDE_CONFIG_DIR: b };
+    const main = (): string[] => listLoginFolders(home, env).filter(x => x.main).map(x => x.accountUuid);
+    const shares = (): boolean[] => [a, b].map(dir => sharesProjects(dir, home, env));
+    fs.mkdirSync(path.join(a, 'projects'));
+    assert.deepEqual([main(), shares()], [[A], [true, false]], 'no projects yet: the link is made at the next launch');
+    fs.symlinkSync(path.join(a, 'projects'), path.join(b, 'projects'));
+    assert.deepEqual([main(), shares()], [[A], [true, true]]);
+    fs.rmSync(path.join(b, 'projects'));
+    fs.mkdirSync(path.join(b, 'projects'));
+    assert.deepEqual([main(), shares()], [[B], [false, true]]);
+    assert.deepEqual(listLoginFolders(home, {}).filter(x => x.main).map(x => x.accountUuid), [A], 'for a process that was not given it nothing changes');
+    fs.rmSync(path.join(b, '.claude.json'));
+    assert.deepEqual([main(), shares()], [[], [false, true]], 'it runs on an API key there');
+    fs.rmSync(path.join(b, 'projects'), { recursive: true });
+    assert.deepEqual([main(), shares()], [[], [false, true]], 'the same before its first session');
+    fs.symlinkSync(path.join(a, 'projects'), path.join(b, 'projects'));
+    assert.deepEqual([main(), shares()], [[A], [true, true]], 'signed out of a folder that shares');
+  })) p++; else f++;
+
   if (test('one account in two folders is listed once: the main folder wins, else the first by name', () => {
     const home = newHome();
     const a = plant(home, '.claude', A);
@@ -112,6 +135,8 @@ export function run(): number {
     assert.deepEqual(listLoginFolders(home, {}).map(x => x.accountUuid), [A, B]);
     assert.equal(folderAccountUuid(b, home), B);
     plant(home, '.claude-b', C);
+    // The same length and inode, so on a coarse clock only this tells the two writes apart.
+    fs.utimesSync(path.join(b, '.claude.json'), new Date(), new Date(Date.now() + 5000));
     assert.deepEqual(listLoginFolders(home, {}).map(x => x.accountUuid), [A, C]);
     assert.equal(folderAccountUuid(b, home), C);
     assert.equal(folderAccountUuid(path.join(home, '.claude'), home), A, "~/.claude's identity is in ~/.claude.json, beside it");

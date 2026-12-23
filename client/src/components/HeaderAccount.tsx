@@ -22,15 +22,13 @@ import Chevron from './Chevron';
  * Three states, and they are the four `UsageStatus` values folded to what the
  * reader can do about them:
  *   ok / (SHOW_USAGE off)  → the profile chip, with meters when there are any
- *   signed-out             → an empty ring, the state, and `claude auth login`
+ *   signed-out             → an empty ring, the state, and the way to Settings
  *   token-expired          → the same shape, saying it renews itself
  *   unavailable            → nothing at all, unless there is still a profile to
  *                            name; most of what lands there is not actionable.
  *
  * The remedy is VISIBLE TEXT, never a `title`: this board is read on a phone,
- * where `title` never fires, and the dashboard cannot sign anyone in — OAuth
- * login is an interactive terminal + browser flow — so naming the command is
- * the whole of what it can offer.
+ * where `title` never fires. Signing in happens in Settings › Shared › Accounts.
  */
 export function HeaderAccount({ account, onGo }: {
   account: AccountResponse | null;
@@ -91,7 +89,7 @@ export function HeaderAccount({ account, onGo }: {
       </button>
       {open && (
         <div className="acct-pop" role="dialog" aria-label="Account">
-          {out ? <SignedOut out={out} /> : <SignedIn profile={profile} bars={bars} onGo={onGo} close={close} />}
+          {out ? <SignedOut out={out} onSettings={() => { onGo('settings'); close(); }} /> : <SignedIn profile={profile} bars={bars} onGo={onGo} close={close} />}
         </div>
       )}
     </div>
@@ -139,7 +137,7 @@ function SignedIn({ profile, bars, onGo, close }: {
 }
 
 /** No windows to draw, so the popover is the sentence and the fix. */
-function SignedOut({ out }: { out: OutState }) {
+function SignedOut({ out, onSettings }: { out: OutState; onSettings: () => void }) {
   return (
     <>
       <div className="out-head">
@@ -147,8 +145,8 @@ function SignedOut({ out }: { out: OutState }) {
         <span className="n">{out.title}</span>
       </div>
       <div className="out-body">{out.body}</div>
-      {out.command && <span className="cmd">{out.command}</span>}
       <div className="out-note">{out.note}</div>
+      <div className="acct-foot"><button type="button" onClick={onSettings}>Settings</button></div>
     </>
   );
 }

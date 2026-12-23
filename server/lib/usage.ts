@@ -22,7 +22,7 @@ import http from 'node:http';
 import https from 'node:https';
 
 import type { RateLimit, UsageLimits, UsageStatus } from '../../shared/types.js';
-import { createPace, mainPace, type PaceStore } from './usage-pace.js';
+import { createPace, plainPace, type PaceStore } from './usage-pace.js';
 import { createRecorder, deriveProfile, plainRecorder, rehydrate, type ProfileState, type UsageRecorder } from './usage-history.js';
 import { resetLedgerRecorder } from './usage-ledger.js';
 import { onUsageReading } from './usage-alerts.js';
@@ -363,7 +363,7 @@ function sinceReset(w: RateLimit, now: number): RateLimit {
  * — one walk serves them all (`account-usage.ts`).
  */
 export function createUsageCycle({ folder, dir }: { folder: LoginFolder | null; dir?: string }): UsageCycle {
-  const pace = folder ? createPace() : mainPace;
+  const pace = folder ? createPace() : plainPace;
   const recorder = folder ? createRecorder(dir) : plainRecorder;
   if (folder) rehydrate(recorder, pace, dir);
   const recordTick: UsageRecorder['recordTick'] = s => (cycleDeps.recordTick ?? recorder.recordTick)(s);

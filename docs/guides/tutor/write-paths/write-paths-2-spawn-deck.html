@@ -158,7 +158,7 @@
     that starts with dashes and treats it as the next option, not as the previous one's value.</p>
     <p>So the prompt goes somewhere the flag parser never looks. <code>launch</code> writes it to
     the child's stdin and closes the stream:</p>
-<pre>// spawn.ts:928-929
+<pre>// spawn.ts:931-932
   child.stdin?.write(input.prompt);
   child.stdin?.end();</pre>
     <p>The obvious alternative — append the prompt to argv, quote it carefully — fails because
@@ -176,7 +176,7 @@
  *    which re-tokenizes it — the exact step that turns a value into code if
  *    it contains a quote, `;`, `$(...)`, or a stray space. Array-form `spawn`</pre>
     <p>The actual call keeps that promise, and the option that would break it is simply absent:</p>
-<pre>// spawn.ts:906
+<pre>// spawn.ts:909
     child = doSpawn(config.claudeBin, args, { cwd: ref.path, env, detached: true, stdio: ['pipe', 'ignore', 'pipe'] });</pre>
     <p><code>shell: true</code> is genuinely tempting: it is what lets you write
     <code>cd dir &amp;&amp; claude …</code>, expand a <code>~</code>, or glob a path. Every one of
@@ -272,7 +272,7 @@ const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9 ._-]*$/;</pre>
       <p>No — the two appearances are different flags' values. <code>-n</code> takes the name as the
       session's display name (<code>spawn.ts:270</code>), and <code>--remote-control</code> takes its
       own optional name argument (<code>spawn.ts:274-277</code>):</p>
-<pre>// spawn.ts:356-359
+<pre>// spawn.ts:359-362
   if (input.remoteControl) {
     args.push('--remote-control');
     if (input.name) args.push(input.name);
@@ -324,8 +324,8 @@ export function clampPermission(requested: unknown, ceiling: unknown): Permissio
     <p>Every other field in the request fails soft. An unrecognized <code>model</code>,
     <code>effort</code>, or <code>name</code> is dropped to <code>undefined</code>; a
     <code>permissionMode</code> outside the enum is clamped; only the prompt can reject a request for
-    what it says (the next card covers the two fields that refuse on shape):</p>
-<pre>// spawn.ts:256-270 (compacted here)
+    what it says (the next card covers the fields that refuse on shape):</p>
+<pre>// spawn.ts:259-273 (compacted here)
   if (typeof b.prompt !== 'string') {
     return { ok: false, error: 'prompt is required' };
   }
@@ -355,10 +355,10 @@ export function clampPermission(requested: unknown, ceiling: unknown): Permissio
     <h2>The fields that refuse instead</h2>
     <p><code>resume</code> breaks the drop-don't-reject rule on purpose, and the comment states
     the reasoning as a comparison of harms:</p>
-<pre>// spawn.ts:282-291 (compacted here)
-  // `resume` is the one optional field that REJECTS when present-but-malformed
-  // instead of dropping: silently ignoring it would launch a fresh session
-  // somewhere the user never asked for, which is worse than any 400. A valid
+<pre>// spawn.ts:285-294 (compacted here)
+  // `resume` REJECTS when present-but-malformed instead of dropping, as
+  // `surface`, `account` and `copy` do above: silently ignoring it would
+  // launch a fresh session somewhere the user never asked for, which is worse
   …
   if (b.resume !== undefined) {
     if (!isSafeSessionId(b.resume)) {
@@ -367,9 +367,11 @@ export function clampPermission(requested: unknown, ceiling: unknown): Permissio
     ignored? A dropped model gives them the default model. A dropped resume id gives them a brand
     new session in a project they were only trying to continue. <code>surface</code>, added with the desktop
     launch, refuses for the same reason (spawn.ts:183): a headless launch the user believed was going to the
-    desktop app is worse than a 400.</p>
-    <p>Resume also changes argv's shape, and only its shape:</p>
-<pre>// spawn.ts:346-348
+    desktop app is worse than a 400. So do <code>account</code> and <code>copy</code>: dropped, they would charge
+    another account or write into the original.</p>
+    <p>Resume also changes argv's shape (and adds one flag, <code>--allow-account-switch</code>, when the user
+    moved the session to another account):</p>
+<pre>// spawn.ts:349-351
   const args = input.resume
     ? ['-p', '--resume', input.sessionId, '--permission-mode', input.permissionMode]
     : ['-p', ...(input.copyFrom ? ['--resume', input.copyFrom, '--fork-session'] : []), '--session-id', input.sessionId, '--permission-mode', input.permissionMode];</pre>
@@ -389,7 +391,7 @@ export function clampPermission(requested: unknown, ceiling: unknown): Permissio
       <div class="quiz-option" data-correct="false">
         <button class="quiz-option-btn">Success, with both unknown fields dropped</button>
         <p class="quiz-feedback">Dropping is right for <code>model</code> and wrong for
-        <code>resume</code>. Resume is the single optional field that rejects when
+        <code>resume</code>. Resume, like <code>surface</code> and <code>account</code>, rejects when
         present-but-malformed (spawn.ts:237-240), exactly so a bad id can never quietly become a
         fresh session.</p>
       </div>
@@ -465,7 +467,7 @@ export function clampPermission(requested: unknown, ceiling: unknown): Permissio
     <h2>Register first, spawn second</h2>
     <p>The store entry is created <em>before</em> the process is, which looks backwards until you
     ask where a synchronous failure would otherwise be recorded:</p>
-<pre>// spawn.ts:895-910 (compacted here)
+<pre>// spawn.ts:898-913 (compacted here)
   entries.set(sessionId, entry);
   …
   let child: ChildProcess;
@@ -491,7 +493,7 @@ export function clampPermission(requested: unknown, ceiling: unknown): Permissio
     <h2>Two environment variables, deleted on purpose</h2>
     <p>The child inherits this server's environment with two keys removed, and each set back only to a value
     this server chose (<code>folderEnv</code> does the same for the account's config folder):</p>
-<pre>// spawn.ts:835-839
+<pre>// spawn.ts:838-842
   const env = folder ? folderEnv(process.env, folder.dir) : { ...process.env };
   delete env.CLAUDE_CODE_ENTRYPOINT;
   if (config.spawnOwnEntrypoint) env.CLAUDE_CODE_ENTRYPOINT = DASHBOARD_ENTRYPOINT;
@@ -523,7 +525,7 @@ export function clampPermission(requested: unknown, ceiling: unknown): Permissio
     stdin/stderr streams, and a nonzero <code>'exit'</code> — and all four route through one
     function, safe to call twice or after the entry is gone (spawn.ts:669-682).</p>
     <p>The third of those is the one worth slowing down for:</p>
-<pre>// spawn.ts:925-927
+<pre>// spawn.ts:928-930
   child.stdin?.on('error', err =&gt; {
     fail(sessionId, undefined, errMessage(err), child);
   });</pre>
@@ -659,7 +661,7 @@ export function clampPermission(requested: unknown, ceiling: unknown): Permissio
     <p class="eyebrow">Section 4 · The store</p>
     <h2>A store defined by what it refuses to be</h2>
     <p>The store's doc comment opens with a charter, and what it refuses is the part worth reading:</p>
-<pre>// spawn.ts:543-553
+<pre>// spawn.ts:546-556
  * RAM-only store of launches still being watched. Charter: explain the first
  * ~3 seconds of a launch, report ones that never became a real session — and,
  * since the Stop control, **hold the live `ChildProcess` handle for as long as
@@ -691,14 +693,14 @@ export function clampPermission(requested: unknown, ceiling: unknown): Permissio
   <div class="card card-concept">
     <h2>No reaper, because someone is already looking</h2>
     <p>Here is the direct contrast with the other three paths, in the code's own words:</p>
-<pre>// spawn.ts:986-989
+<pre>// spawn.ts:989-992
  * Expiry is evaluated lazily here rather than on a timer: `pending.ts`/
  * `plans.ts`/`messages.ts` each need a reaper because nothing else would ever
  * read their entries, but the dashboard already polls every 3s, so the next
  * `listLaunching` call is strictly simpler and cannot hold the process open.</pre>
     <p>Expiry is a side effect of being read. Both TTLs are checked inside the loop that builds
     the response, and an expired entry is dealt with on the way past:</p>
-<pre>// spawn.ts:996-1013 (compacted here)
+<pre>// spawn.ts:999-1016 (compacted here)
   for (const [id, entry] of entries) {
     …
     if (entry.state === 'running') continue;
@@ -725,7 +727,7 @@ export function clampPermission(requested: unknown, ceiling: unknown): Permissio
     <h2>A rail against accidents, not attackers</h2>
     <p><code>MAX_LAUNCHING</code> caps in-flight launches at four, and the comment is unusually
     careful to say what kind of limit it is <em>not</em>:</p>
-<pre>// spawn.ts:668-675
+<pre>// spawn.ts:671-678
  *  - **`'launching'` only.** A `failed` entry lingers for `FAIL_TTL_MS`
  *    (5 minutes) purely so the UI can explain itself, and it holds no process
  *    at all — letting it hold a slot would lock a user out of launching for
@@ -877,7 +879,7 @@ export function clampPermission(requested: unknown, ceiling: unknown): Permissio
   <div class="card card-concept">
     <h2>The witness that proves nothing</h2>
     <p>Adoption has one exception, and it is the case where the evidence is worthless:</p>
-<pre>// spawn.ts:1037-1043
+<pre>// spawn.ts:1040-1046
     // A resume entry's id names a transcript that already exists, so seeing it
     // in a scan proves nothing — adopting it here would swallow a failure
     // before the user's next poll could ever render it. Resume entries reach
@@ -904,7 +906,7 @@ export function clampPermission(requested: unknown, ceiling: unknown): Permissio
     <h2>Stopping a launch is a deletion, not a state</h2>
     <p>Stopping goes through <code>stopSession</code>, and for an entry still launching it signals the child
     and removes the entry in the same breath:</p>
-<pre>// spawn.ts:1086-1096
+<pre>// spawn.ts:1089-1099
 export function stopSession(id: string, now: number = Date.now()): StopResult {
   const entry = entries.get(id);
   if (!entry || !entry.child || entry.state === 'failed') return 'not-found';

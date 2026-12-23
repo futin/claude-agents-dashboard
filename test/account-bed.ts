@@ -12,6 +12,7 @@ import { clearAccountCache } from '../server/lib/account.js';
 import { accountUsage, resetAccountUsage } from '../server/lib/account-usage.js';
 import type { AutoRenewOptions } from '../server/lib/token-refresh.js';
 import { resetUsageCache, setUsageCycleDeps, type TokenState, type UsageCycleDeps } from '../server/lib/usage.js';
+import { resetRecorder } from '../server/lib/usage-history.js';
 import { resetLedgerRecorder } from '../server/lib/usage-ledger.js';
 import { resetPaceStore } from '../server/lib/usage-pace.js';
 import { withServer, type Harness } from './api-harness.js';
@@ -41,7 +42,7 @@ export async function until(what: string, ok: () => boolean): Promise<void> {
   throw new Error(`never happened: ${what}`);
 }
 
-export async function bed(fn: (b: Bed) => Promise<void>, opts: { accounts?: 0 | 1 | 2; env?: string; deps?: Partial<UsageCycleDeps> } = {}): Promise<void> {
+export async function bed(fn: (b: Bed) => Promise<void>, opts: { accounts?: 0 | 1 | 2 | 'b'; env?: string; deps?: Partial<UsageCycleDeps> } = {}): Promise<void> {
   const prevDir = process.env.CLAUDE_CONFIG_DIR;
   const prevBase = process.env.CLAUDE_USAGE_BASE_URL;
   delete process.env.CLAUDE_CONFIG_DIR;
@@ -68,9 +69,9 @@ export async function bed(fn: (b: Bed) => Promise<void>, opts: { accounts?: 0 | 
         return dir;
       };
       const count = opts.accounts ?? 2;
-      if (count > 0) signIn('.claude', A, 'Ann');
+      if (count === 1 || count === 2) signIn('.claude', A, 'Ann');
       const folderB = path.join(h.home, '.claude-b');
-      if (count > 1) signIn('.claude-b', B, 'Ben');
+      if (count === 2 || count === 'b') signIn('.claude-b', B, 'Ben');
       const tokens: Bed['tokens'] = {
         [A]: { state: 'ok', token: 'tok-a' }, [B]: { state: 'ok', token: 'tok-b' }, plain: { state: 'ok', token: 'tok-plain' }
       };
@@ -78,6 +79,7 @@ export async function bed(fn: (b: Bed) => Promise<void>, opts: { accounts?: 0 | 
       resetUsageCache();
       resetAccountUsage();
       resetPaceStore();
+      resetRecorder();
       resetLedgerRecorder();
       clearAccountCache();
       setUsageCycleDeps({
@@ -93,6 +95,7 @@ export async function bed(fn: (b: Bed) => Promise<void>, opts: { accounts?: 0 | 
     resetUsageCache();
     resetAccountUsage();
     resetPaceStore();
+    resetRecorder();
     resetLedgerRecorder();
     clearAccountCache();
     server.closeAllConnections();

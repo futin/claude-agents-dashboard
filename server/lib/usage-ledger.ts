@@ -77,6 +77,8 @@ export interface UsageEvent {
   surface: string;
   /** The account that spent it; null when nothing on this machine says. Absent where nobody asked ({@link LedgerOwners}). */
   account?: string | null;
+  /** `message.id`: a transcript copied from another holds the same turns under the same ids. Absent on a record that carried none. */
+  id?: string;
 }
 
 /** How a tick is split between accounts: `account-usage.ts` answers from the launch log, the transcripts and the desktop app's store. */
@@ -423,7 +425,7 @@ function eventFromRecord(raw: unknown, cursor: FileCursor): UsageEvent | null {
 
   const rec = raw as Record<string, any>;
   const surface = typeof rec.entrypoint === 'string' ? rec.entrypoint : '';
-  return { ts, model, tok, surface };
+  return { ts, model, tok, surface, ...(id ? { id } : {}) };
 }
 
 function noteOwner(raw: unknown, sessionId: string): void {
@@ -444,6 +446,9 @@ function accountOfEvent(event: UsageEvent, sessionId: string, owners: LedgerOwne
  * while we read it ends mid-line, and re-reading that fragment next tick is the
  * only way it is ever seen whole. The read loop is `jsonl-tail.ts`'s `foldLines`.
  *
+ * A turn is spent once however many transcripts hold it. A copy made in a terminal (`--resume --fork-session`) brings the original's turns along under their
+ * own ids and times, and no launch record names it as a copy. Transcripts already followed are read first, so the original keeps the turn.
+ *
  * Its own untiered walk, every tick, never the held listing (`transcript-listing.ts`) (#662): `sumWindow` drops an event at or before the previous tick,
  * so bytes this tick does not see are lost for good, not counted late. The held listing may be up to 3 s old, and its tiered stats see an append to a
  * transcript idle over 7 days up to 30 s late — either gap straddling a tick would silently drop that spend. One full walk a minute is the price, paid in
@@ -455,7 +460,10 @@ async function collectEvents(root: string, gen: number, owners?: LedgerOwners): 
   const listing = await listUsageTranscriptsInSlices(root);
   if (gen !== generation) throw new TickSuperseded();
   const tick = sliceClock();
-  for (const ref of listing) {
+  const counted = new Set(pending.map(e => e.id));
+  const followed = listing.filter(ref => cursors.has(ref.file));
+  const fresh = listing.filter(ref => !cursors.has(ref.file));
+  for (const ref of [...followed, ...fresh]) {
     const size = ref.size; // the listing's own stat — a second one per file doubled every tick's syscalls
     let cursor = cursors.get(ref.file);
     if (!cursor) {
@@ -489,6 +497,10 @@ async function collectEvents(root: string, gen: number, owners?: LedgerOwners): 
         if (owners) {
           if (owners.copied(sessionId, event.ts)) return;
           event.account = accountOfEvent(event, sessionId, owners);
+        }
+        if (event.id) {
+          if (counted.has(event.id)) return;
+          counted.add(event.id);
         }
         events.push(event);
       }, { onRead: n => { bytesRead += n; } });
@@ -577,15 +589,14 @@ export interface LedgerTickOptions {
  * Record one tick: everything the transcripts on this machine consumed since
  * the previous tick, per model, as one line.
  *
- * Called beside `recordTick` so a ledger line and a history sample describe the
- * same instant — the whole basis of the join in `usage-rate.ts`. A line is
+ * Called by `refreshAllAccounts` (`account-usage.ts`) once the round's fetches have settled, or its wait for them ran out, so a line reaches past the
+ * history samples it is joined with in `usage-rate.ts`. A line is
  * written every tick, even an empty one, and the first tick after start writes
  * nothing; `docs/subsystems/usage-limits.md` covers why both matter.
  *
  * With `owners` the tick is split: one line per account, in that account's own folder, all from the same walk and over the same stretch. Without them — a
- * machine where no account can be named — it is one line in `dir`. `dir` and `root` are injectable for tests. Never rejects — this runs inside
- * the usage fetch. One tick at a time: a call while another is still walking resolves at once and does nothing (its minute's bytes are read by the
- * next tick, inside that tick's window), and a {@link resetLedgerRecorder} during a walk makes that tick write nothing at all.
+ * machine where no account can be named — it is one line in `dir`. `dir` and `root` are injectable for tests. Never rejects. One tick at a time: a call while
+ * another is still walking resolves at once and does nothing (its minute's bytes are read by the next tick, inside that tick's window), and a {@link resetLedgerRecorder} during a walk makes that tick write nothing at all.
  */
 export function recordLedgerTick(opts?: LedgerTickOptions): Promise<void> {
   if (inFlight) return Promise.resolve();

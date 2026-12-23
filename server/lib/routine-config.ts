@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+import { listLoginFolders } from './account-folders.js';
 import type { Config } from './config.js';
 import { DASHBOARD_ENTRYPOINT } from './entrypoint.js';
 
@@ -112,13 +113,30 @@ export function routineDirs(config: Config, host: Partial<RoutineHost> = {}): { 
 }
 
 /**
+ * The server's own config folder when the wrapper would not settle on the same main login without it, else null: a folder that is neither `~/.claude` nor a
+ * `~/.claude-*`, which the wrapper does not list, or one that is main only because this server was given it. Any other is not named, because that would
+ * rewrite every installed job whenever a dev server started inside that account's session takes over from the production one.
+ */
+function ownLogin(h: RoutineHost): string | null {
+  const given = h.env.CLAUDE_CONFIG_DIR?.trim();
+  if (!given) return null;
+  const dir = path.resolve(given);
+  const home = homeOf(h);
+  const listed = path.dirname(dir) === path.resolve(home) && /^\.claude(-|$)/.test(path.basename(dir));
+  const mainWith = (env: NodeJS.ProcessEnv): string | undefined => listLoginFolders(home, env).find(f => f.main)?.dir;
+  return listed && mainWith({ CLAUDE_CONFIG_DIR: dir }) === mainWith({}) ? null : dir;
+}
+
+/**
  * The environment baked into a plist, a crontab line and a `/run` spawn: `.env` values live in `Config`, never in `process.env`, and launchd and cron
  * give a job no shell rc. Exactly these keys — the wrapper's `PATH`/`HOME`/`USER`/`LOGNAME` are the server's own, everything else comes from `Config`.
  * `USER` is load-bearing on macOS: the `claude` CLI finds its claude.ai login in the Keychain by that account name, and without it reports
- * "Not logged in · Please run /login". `CLAUDE_CODE_ENTRYPOINT` joins them only under `SPAWN_OWN_ENTRYPOINT` (`entrypoint.ts`).
+ * "Not logged in · Please run /login". `CLAUDE_CODE_ENTRYPOINT` joins them only under `SPAWN_OWN_ENTRYPOINT` (`entrypoint.ts`), and `CLAUDE_CONFIG_DIR`
+ * only where the wrapper would not settle on the server's main login by itself ({@link ownLogin}).
  */
 export function routineEnv(config: Config, host: Partial<RoutineHost> = {}): Record<string, string> {
   const h = { ...realHost(), ...host };
+  const login = ownLogin(h);
   return {
     PATH: h.env.PATH ?? '',
     HOME: homeOf(h),
@@ -129,6 +147,7 @@ export function routineEnv(config: Config, host: Partial<RoutineHost> = {}): Rec
     SYNC_PERMISSION_MODE: config.syncPermissionMode,
     ROUTINE_MACHINE: machineName(config, h).name,
     ROUTINES_DIR: routineDirs(config, h).routines,
+    ...(login ? { CLAUDE_CONFIG_DIR: login } : {}),
     ...(config.spawnOwnEntrypoint ? { CLAUDE_CODE_ENTRYPOINT: DASHBOARD_ENTRYPOINT } : {})
   };
 }

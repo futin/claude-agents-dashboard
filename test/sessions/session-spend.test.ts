@@ -555,6 +555,12 @@ export async function run(): Promise<number> {
     assert.strictEqual((await readSessionSpendAsync(fx.main, cut))?.main, 40);
     assert.deepStrictEqual(await readSessionSpendAsync(fx.main), readSessionSpend(fx.main));
     assert.strictEqual((await readSessionSpendAsync(fx.main))?.main, 3370);
+    fx.agent('own', turns('s', 3), 'toolu_2');
+    for (const rec of [at(launch('toolu_2'), '2026-11-05T12:02:00Z'), at(done('toolu_2', 'own', 3), '2026-11-05T12:03:00Z'), at(BOUNDARY, '2026-11-05T12:04:00Z')]) {
+      fs.appendFileSync(fx.main, line(rec));
+    }
+    const own = await readSessionSpendAsync(fx.main, cut);
+    assert.deepStrictEqual([own?.subagents, own?.compactions], [9, 1], 'what the copy started itself counts');
   });
 
   const ok = results.filter(Boolean).length;

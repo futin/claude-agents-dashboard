@@ -353,7 +353,7 @@ export function createRequestListener(config: Config): http.RequestListener {
       if (req.method !== 'POST') return methodNotAllowed(res);
       return void serveGitQuick(config, req, res);
     }
-    // Who the CLI is signed in as + the two rate windows, on one small body the
+    // Who the default account is + its two rate windows, on one small body the
     // header account chip polls on its own 30s clock from every section.
     if (u.pathname === '/api/account') {
       return void serveAccount(config, res);
@@ -389,7 +389,7 @@ export function createRequestListener(config: Config): http.RequestListener {
     // The duty-cycle profile behind the weekly forecast — read-only, and never
     // carrying raw samples (see docs/subsystems/usage-limits.md).
     if (u.pathname === '/api/usage/profile') {
-      return void serveUsageProfile(res);
+      return void serveUsageProfile(config, res);
     }
     // What a percent of the 5h window costs in tokens, per model, and whether
     // that rate has drifted. Read-only, unpolled, empty-honest.

@@ -11,7 +11,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import type { AccountColor, AccountPatch } from '../../shared/types.js';
-import { accountDataDir, listLoginFolders, type LoginFolder } from './account-folders.js';
+import {
+  accountDataDir, accountStoreFile, listLoginFolders, readAccountStore, type LoginFolder, type StoredAccount, type StoredFile
+} from './account-folders.js';
 import { writeFileAtomic } from './atomic-write.js';
 
 export const ACCOUNT_COLORS: readonly AccountColor[] = ['a1', 'a2', 'a3', 'a4', 'a5', 'a6'];
@@ -31,6 +33,8 @@ export interface KnownAccount {
   /** Whether the user chose the name, or it is the "Account N" default. */
   nameSet: boolean;
   badgeSet: boolean;
+  /** First seen in the desktop app's store, with no login here then: never the account that ran what is older than the list. */
+  desktopOnly: boolean;
   /** null: known, but no folder on this machine is signed in to it. */
   folder: LoginFolder | null;
 }
@@ -47,60 +51,16 @@ export interface KnownAccounts {
   accounts: KnownAccount[];
   /** The account of the main login folder; null when none is signed in. */
   mainUuid: string | null;
-  /** The account new sessions run on: the user's choice, else the main one. */
+  /** The account new sessions run on: the user's choice, else the main one. Null when neither is there, and with {@link defaultLost}. */
   defaultUuid: string | null;
+  /** The choice cannot be read and there is more than one login it could mean, so nothing may be charged to either by guessing. */
+  defaultLost: boolean;
   editable: boolean;
 }
 
 export type AccountEdit = { ok: true } | { ok: false; error: string };
 
-interface StoredAccount {
-  accountUuid: string;
-  number: number;
-  addedAtMs: number;
-  name?: string;
-  badge?: string;
-  color?: string;
-}
-
-interface StoredFile {
-  version: 1;
-  defaultAccountUuid: string | null;
-  accounts: StoredAccount[];
-}
-
 const NOT_EDITABLE: AccountEdit = { ok: false, error: 'accounts cannot be edited here' };
-
-function storeFile(homeDir?: string): string {
-  return path.join(accountDataDir(homeDir), 'accounts.json');
-}
-
-function isStoredAccount(a: unknown): a is StoredAccount {
-  if (!a || typeof a !== 'object') return false;
-  const r = a as Record<string, unknown>;
-  const optionalText = (v: unknown): boolean => v === undefined || typeof v === 'string';
-  return typeof r.accountUuid === 'string' && r.accountUuid !== '' && Number.isInteger(r.number) && (r.number as number) > 0
-    && typeof r.addedAtMs === 'number' && optionalText(r.name) && optionalText(r.badge) && optionalText(r.color);
-}
-
-/** The file as stored; an empty one when it does not exist yet; null when it is there and cannot be trusted. */
-function readStore(homeDir?: string): StoredFile | null {
-  let text: string;
-  try {
-    text = fs.readFileSync(storeFile(homeDir), 'utf8');
-  } catch (e) {
-    return (e as NodeJS.ErrnoException).code === 'ENOENT' ? { version: 1, defaultAccountUuid: null, accounts: [] } : null;
-  }
-  try {
-    const parsed = JSON.parse(text) as StoredFile;
-    const def = parsed?.defaultAccountUuid ?? null;
-    if (parsed?.version !== 1 || (def !== null && typeof def !== 'string')) return null;
-    if (!Array.isArray(parsed.accounts) || !parsed.accounts.every(isStoredAccount)) return null;
-    return { ...parsed, defaultAccountUuid: def };
-  } catch {
-    return null;
-  }
-}
 
 /** Whether `p`, or the nearest folder above it that exists, takes a write. */
 export function writableHere(p: string): boolean {
@@ -117,12 +77,37 @@ function pause(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
+/** `lstat`: whatever sits in the lock's place is judged itself, not what it points to. */
+const abandoned = (file: string): boolean => Date.now() - fs.lstatSync(file).mtimeMs > LOCK_ABANDONED_MS;
+
+/**
+ * Take an abandoned lock out of the way; false when there is none, or it does not move. It is renamed first and looked at again, because another server may
+ * have taken it over in between: what we hold is then that server's new lock, and goes back.
+ */
+function clearAbandoned(lock: string): boolean {
+  const aside = `${lock}.${process.pid}.${Math.random()}`;
+  try {
+    if (!abandoned(lock)) return false;
+    fs.renameSync(lock, aside);
+  } catch {
+    return false; // released, or not ours to move
+  }
+  try {
+    const cleared = abandoned(aside);
+    if (!cleared) fs.linkSync(aside, lock);
+    fs.unlinkSync(aside);
+    return cleared;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Run `fn` while holding `accounts.json.lock`. False when the lock could not be had: the folder is not writable, or another process kept it for a second.
  * The file holds a token of ours, so a holder whose lock was taken over as abandoned does not remove the new holder's.
  */
 function withLock(homeDir: string | undefined, fn: () => void): boolean {
-  const lock = `${storeFile(homeDir)}.lock`;
+  const lock = `${accountStoreFile(homeDir)}.lock`;
   const token = `${process.pid}.${Date.now()}.${Math.random()}`;
   const deadline = Date.now() + LOCK_WAIT_MS;
   try {
@@ -137,14 +122,7 @@ function withLock(homeDir: string | undefined, fn: () => void): boolean {
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== 'EEXIST') return false;
     }
-    try {
-      if (Date.now() - fs.statSync(lock).mtimeMs > LOCK_ABANDONED_MS) {
-        fs.unlinkSync(lock);
-        continue;
-      }
-    } catch {
-      continue; // released between the two calls
-    }
+    if (clearAbandoned(lock)) continue;
     if (Date.now() >= deadline) return false;
     pause(10);
   }
@@ -159,16 +137,17 @@ function withLock(homeDir: string | undefined, fn: () => void): boolean {
 }
 
 function write(store: StoredFile, homeDir?: string): void {
-  writeFileAtomic(storeFile(homeDir), `${JSON.stringify(store, null, 2)}\n`);
+  writeFileAtomic(accountStoreFile(homeDir), `${JSON.stringify(store, null, 2)}\n`);
 }
 
 /** Append an entry for each uuid the store lacks, numbered one above the highest there is. Returns whether anything was added. */
-function addMissing(store: StoredFile, uuids: readonly string[], nowMs: number): boolean {
+function addMissing(store: StoredFile, uuids: readonly string[], folders: readonly LoginFolder[], nowMs: number): boolean {
   const before = store.accounts.length;
   for (const accountUuid of uuids) {
     if (store.accounts.some(a => a.accountUuid === accountUuid)) continue;
     const number = Math.max(0, ...store.accounts.map(a => a.number)) + 1;
-    store.accounts.push({ accountUuid, number, addedAtMs: nowMs });
+    const signedIn = folders.some(f => f.accountUuid === accountUuid);
+    store.accounts.push({ accountUuid, number, addedAtMs: nowMs, ...(signedIn ? {} : { desktopOnly: true }) });
   }
   return store.accounts.length > before;
 }
@@ -180,15 +159,15 @@ export function knownAccounts(opts: AccountStoreOptions = {}): KnownAccounts {
   const { homeDir, desktopUuids = [] } = opts;
   const folders = listLoginFolders(homeDir);
   const uuids = [...folders.map(f => f.accountUuid), ...desktopUuids];
-  let store = readStore(homeDir);
+  let store = readAccountStore(homeDir);
   let editable = store !== null && writableHere(accountDataDir(homeDir));
 
   if (editable && uuids.some(u => !store!.accounts.some(a => a.accountUuid === u))) {
     try {
       withLock(homeDir, () => {
-        const fresh = readStore(homeDir);
+        const fresh = readAccountStore(homeDir);
         if (!fresh) return;
-        if (addMissing(fresh, uuids, opts.nowMs ?? Date.now())) write(fresh, homeDir);
+        if (addMissing(fresh, uuids, folders, opts.nowMs ?? Date.now())) write(fresh, homeDir);
         store = fresh;
       });
     } catch {
@@ -196,7 +175,7 @@ export function knownAccounts(opts: AccountStoreOptions = {}): KnownAccounts {
     }
   }
   const shown: StoredFile = store ?? { version: 1, defaultAccountUuid: null, accounts: [] };
-  addMissing(shown, uuids, 0); // whatever could not be written down still lists
+  addMissing(shown, uuids, folders, 0); // whatever could not be written down still lists
 
   const accounts = shown.accounts.map((a): KnownAccount => ({
     accountUuid: a.accountUuid,
@@ -207,10 +186,12 @@ export function knownAccounts(opts: AccountStoreOptions = {}): KnownAccounts {
     color: ACCOUNT_COLORS.find(c => c === a.color) ?? ACCOUNT_COLORS[(a.number - 1) % ACCOUNT_COLORS.length]!,
     nameSet: !!a.name,
     badgeSet: !!a.badge,
+    desktopOnly: a.desktopOnly === true,
     folder: folders.find(f => f.accountUuid === a.accountUuid) ?? null
   })).sort((x, y) => x.number - y.number);
   const mainUuid = folders.find(f => f.main)?.accountUuid ?? null;
-  return { accounts, mainUuid, defaultUuid: shown.defaultAccountUuid ?? mainUuid, editable };
+  const defaultLost = store === null && folders.length > 1;
+  return { accounts, mainUuid, defaultUuid: defaultLost ? null : shown.defaultAccountUuid ?? mainUuid, defaultLost, editable };
 }
 
 /** Text as the user meant it: one line, no control characters, no space at the ends; null when it is not text at all. */
@@ -257,7 +238,7 @@ function editStore(opts: AccountStoreOptions, edit: (store: StoredFile) => Accou
   let result: AccountEdit = NOT_EDITABLE;
   try {
     const held = withLock(opts.homeDir, () => {
-      const store = readStore(opts.homeDir);
+      const store = readAccountStore(opts.homeDir);
       if (!store) return;
       result = edit(store);
       if (result.ok) write(store, opts.homeDir);

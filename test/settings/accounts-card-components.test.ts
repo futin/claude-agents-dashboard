@@ -40,6 +40,13 @@ export async function run(): Promise<number> {
     $<HTMLInputElement>([...row.querySelectorAll('label')].find(l => l.textContent?.startsWith(label))!, 'input');
   const button = (root: ParentNode, text: string) => [...root.querySelectorAll('button')].find(b => b.textContent === text) ?? null;
   const press = (root: ParentNode, text: string) => click(button(root, text)!);
+  /** How often two seconds passing make the card read the accounts: 1 while it follows a sign-in, else 0. */
+  const readsPerTick = async () => {
+    const before = dom.calls.filter(c => c.url === '/api/accounts').length;
+    await dom.tick(2_000);
+    await settle();
+    return dom.calls.filter(c => c.url === '/api/accounts').length - before;
+  };
   const has = (m: Mounted, text: string) => m.container.textContent!.includes(text);
   const patch = (uuid: string, over: Partial<AccountInfo>) => { now = { ...now, accounts: now.accounts.map(a => (a.accountUuid === uuid ? { ...a, ...over } : a)) }; };
 
@@ -58,7 +65,8 @@ export async function run(): Promise<number> {
     }));
 
     tally(await test('New sessions run on: the signed-in accounts, the default chosen; a pick is saved, a refusal shown', async () => {
-      const m = await mount(accountsOf([A, B, OUT]));
+      const emptied = account(4, { usageStatus: 'signed-out', usage: null });
+      const m = await mount(accountsOf([A, B, OUT, emptied]));
       const sel = $<HTMLSelectElement>(m.container, 'select');
       assert.ok(has(m, 'New sessions run on') && has(m, 'Also used by routines, backlog-manager and audit-manager'));
       assert.deepStrictEqual([...sel.options].map(o => o.textContent), ['Timify 1', 'Personal']);
@@ -86,7 +94,7 @@ export async function run(): Promise<number> {
     }));
 
     tally(await test('an account: badge, name, plan and the age of its limits', async () => {
-      const m = await mount(accountsOf([A, B]));
+      const m = await mount(accountsOf([account(1), B])); // read four minutes before this case, not before the suite was loaded
       const [a, b] = rows(m);
       assert.strictEqual(field(a, 'Name').value, 'Timify 1');
       assert.strictEqual(field(a, 'Badge').value, 'T1');
@@ -143,6 +151,31 @@ export async function run(): Promise<number> {
       await done(m);
     }));
 
+    tally(await test('the badge goes back to its default on its own, whatever the name is set to', async () => {
+      const m = await mount(accountsOf([A, account(2, { badge: 'PX', badgeSet: true })]));
+      const badge = field(rows(m)[1], 'Badge');
+      post = () => { patch('acct-2', { badge: 'T2', badgeSet: false }); return now; };
+      await typeInto(badge, '');
+      await blur(badge);
+      assert.deepStrictEqual(posts(), [['/api/accounts/acct-2', { badge: null }]]);
+      assert.strictEqual(badge.value, 'T2');
+      await done(m);
+    }));
+
+    tally(await test('what is typed while a save is out stays in the box', async () => {
+      const m = await mount(accountsOf([A, B]));
+      const name = field(rows(m)[0], 'Name');
+      let land: () => void = () => {};
+      post = (_u, b) => new Promise(r => { land = () => { patch('acct-1', b); r(now); }; });
+      await typeInto(name, 'Work');
+      await blur(name);
+      await typeInto(name, 'Work laptop');
+      await act(async () => { land(); });
+      await settle();
+      assert.strictEqual(name.value, 'Work laptop');
+      await done(m);
+    }));
+
     tally(await test('a refused name keeps what was typed and says why, until it is changed', async () => {
       const m = await mount(accountsOf([A, B]));
       const row = rows(m)[0], name = field(row, 'Name');
@@ -175,7 +208,7 @@ export async function run(): Promise<number> {
     }));
 
     tally(await test('no login here: Sign in; an expired or emptied login: Sign in again; each for that account', async () => {
-      const m = await mount(accountsOf([A, account(2, { usageStatus: 'token-expired' }), account(3, { usageStatus: 'signed-out' }), account(4, { signedIn: false, usage: null, readAtMs: null })]));
+      const m = await mount(accountsOf([A, account(2, { usageStatus: 'token-expired' }), account(3, { usageStatus: 'signed-out' }), account(4, { signedIn: false, usageStatus: 'signed-out', usage: null, readAtMs: null })]));
       const [ok, expired, emptied, out] = rows(m);
       assert.ok(button(ok, 'Sign in') === null && button(ok, 'Sign in again') === null);
       assert.ok(button(expired, 'Sign in again') !== null && button(emptied, 'Sign in again') !== null);
@@ -183,6 +216,43 @@ export async function run(): Promise<number> {
       await press(expired, 'Sign in again');
       await press(out, 'Sign in');
       assert.deepStrictEqual(posts(), [['/api/accounts/sign-in', { accountUuid: 'acct-2' }], ['/api/accounts/sign-in', { accountUuid: 'acct-4' }]]);
+      await done(m);
+    }));
+
+    tally(await test('with usage turned off nothing is known about a login: every row can be signed in again, and none promises limits', async () => {
+      const off = (n: number, over: Partial<AccountInfo> = {}) => account(n, { usage: null, usageStatus: 'unavailable', readAtMs: null, ...over });
+      const m = await mount(accountsOf([off(1), off(2, { signedIn: false })], { usageShown: false }));
+      const [here, out] = rows(m);
+      assert.strictEqual($(here, '.inf').textContent, 'TeamLimits are turned off');
+      assert.ok(button(here, 'Sign in again') !== null && button(out, 'Sign in') !== null);
+      await done(m);
+      const cold = await mount(accountsOf([off(1), B]));
+      assert.strictEqual($(rows(cold)[0], '.inf').textContent, 'TeamLimits not read yet');
+      assert.ok(button(rows(cold)[0], 'Sign in again') === null, 'only not read yet');
+      await done(cold);
+    }));
+
+    tally(await test('one sign-in at a time: a second click sends nothing, and the rows wait while one is open', async () => {
+      const m = await mount(accountsOf([A, OUT]));
+      let land: () => void = () => {};
+      post = () => new Promise(r => { land = () => { now = { ...now, signIn: waiting(OUT.accountUuid) }; r(now); }; });
+      const b = button(rows(m)[1], 'Sign in')!;
+      await act(async () => { b.click(); b.click(); });
+      await settle();
+      assert.strictEqual(posts().length, 1);
+      await act(async () => { land(); });
+      await settle();
+      assert.strictEqual(button(rows(m)[1], 'Sign in')!.disabled, true);
+      assert.ok(m.container.querySelector('[role="alert"]') === null);
+      await done(m);
+    }));
+
+    tally(await test('a sign-in that was refused can be tried again', async () => {
+      const m = await mount(accountsOf([A, OUT]));
+      post = () => json({ error: 'claude could not be started' }, 409);
+      await press(rows(m)[1], 'Sign in');
+      await press(rows(m)[1], 'Sign in');
+      assert.strictEqual(posts().length, 2);
       await done(m);
     }));
 
@@ -217,9 +287,10 @@ export async function run(): Promise<number> {
     tally(await test('a new account that signed in is in the list with the cursor in its name', async () => {
       const m = await mount(accountsOf([A, B], { signIn: waiting() }));
       const C = account(3);
+      assert.strictEqual(await readsPerTick(), 1);
       now = accountsOf([A, B, C], { signIn: { accountUuid: C.accountUuid, state: 'done', name: C.name } });
-      await dom.tick();
-      await settle();
+      assert.strictEqual(await readsPerTick(), 1);
+      assert.strictEqual(await readsPerTick(), 0, 'the sign-in is over');
       assert.strictEqual(rows(m).length, 3);
       assert.strictEqual(document.activeElement, field(rows(m)[2], 'Name'));
       assert.ok(m.container.querySelector('.steps') === null);
@@ -233,6 +304,84 @@ export async function run(): Promise<number> {
       await dom.tick();
       await settle();
       assert.ok(document.activeElement === document.body);
+      await done(m);
+    }));
+
+    tally(await test('signed in again: that row waits for the login to be read, for half a minute at most', async () => {
+      const dead = account(2, { usageStatus: 'token-expired' });
+      const read = { accountUuid: 'acct-2', state: 'done', name: dead.name } as const;
+      const reading = { ...read, reading: true } as const;
+      const m = await mount(accountsOf([A, dead, OUT], { signIn: waiting('acct-2') }));
+      now = accountsOf([A, dead, OUT], { signIn: reading });
+      await readsPerTick();
+      assert.strictEqual(button(rows(m)[1], 'Sign in again')!.disabled, true, 'nothing to do yet');
+      assert.strictEqual(button(rows(m)[2], 'Sign in')!.disabled, false, 'another account can');
+      assert.strictEqual(await readsPerTick(), 1, 'still asking');
+      now = { ...now, accounts: [A, account(2)] };
+      await readsPerTick();
+      assert.ok(button(rows(m)[1], 'Sign in again') === null);
+      assert.strictEqual(await readsPerTick(), 0);
+      await done(m);
+
+      const still = await mount(accountsOf([A, dead], { signIn: waiting('acct-2') }));
+      now = accountsOf([A, dead], { signIn: reading });
+      for (let i = 0; i < 20; i++) await readsPerTick();
+      assert.strictEqual(await readsPerTick(), 0, 'given up');
+      assert.strictEqual(button(rows(still)[1], 'Sign in again')!.disabled, false);
+      post = () => { now = { ...now, signIn: waiting('acct-2') }; return now; };
+      await press(rows(still)[1], 'Sign in again');
+      now = { ...now, signIn: reading };
+      await readsPerTick();
+      assert.strictEqual(button(rows(still)[1], 'Sign in again')!.disabled, true, 'the next sign-in is waited for as well');
+      now = { ...now, signIn: read };
+      await readsPerTick();
+      assert.strictEqual(button(rows(still)[1], 'Sign in again')!.disabled, false, 'read, and it still does not work');
+      assert.strictEqual(await readsPerTick(), 0);
+      await done(still);
+
+      const later = await mount(accountsOf([A, dead], { signIn: reading }));
+      assert.strictEqual(button(rows(later)[1], 'Sign in again')!.disabled, true, 'also on a card opened meanwhile');
+      now = accountsOf([A, account(2)], { signIn: read });
+      assert.strictEqual(await readsPerTick(), 1);
+      assert.ok(button(rows(later)[1], 'Sign in again') === null);
+      await done(later);
+    }));
+
+    tally(await test('what went wrong with a click is not said any more once that sign-in is over', async () => {
+      const m = await mount(accountsOf([A, OUT]));
+      post = () => { now = { ...now, signIn: waiting(OUT.accountUuid) }; return json({ error: 'a sign-in is already open' }, 409); };
+      await press(rows(m)[1], 'Sign in');
+      assert.ok(m.container.querySelector('[role="alert"]') !== null);
+      await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+      await settle();
+      assert.ok(m.container.querySelector('.steps') !== null, 'the open sign-in is seen');
+      now = accountsOf([A, account(3)], { signIn: { accountUuid: OUT.accountUuid, state: 'done', name: OUT.name } });
+      await dom.tick();
+      await settle();
+      assert.ok(m.container.querySelector('.steps') === null);
+      assert.ok(m.container.querySelector('[role="alert"]') === null);
+      await done(m);
+    }));
+
+    tally(await test('a tick leaves a slow answer alone, so it still lands', async () => {
+      const m = await mount(accountsOf([A, B], { signIn: waiting('acct-2') }));
+      const ended = accountsOf([A, B], { signIn: { accountUuid: null, state: 'unfinished', name: null } });
+      const lands: (() => void)[] = [];
+      dom.onFetch(url => (url === '/api/accounts' ? new Promise(r => { lands.push(() => r(ended)); }) : json({}, 404)));
+      await dom.tick();
+      await dom.tick();
+      await act(async () => { lands[0](); });
+      await settle();
+      assert.strictEqual($(m.container, '.sacc-said').textContent, 'Sign-in was not finished.');
+      await done(m);
+    }));
+
+    tally(await test('another account than the one asked for came back: both are named', async () => {
+      const m = await mount(accountsOf([A, OUT], { signIn: waiting(OUT.accountUuid) }));
+      now = accountsOf([A, OUT, account(4)], { signIn: { accountUuid: 'acct-4', state: 'other', name: 'Timify 4' } });
+      await dom.tick();
+      await settle();
+      assert.strictEqual($(m.container, '.sacc-said').textContent, 'Timify 4 was signed in, not Timify 3. The browser may be signed in to that account.');
       await done(m);
     }));
 

@@ -28,7 +28,7 @@ import { resumeLaunchModes } from './lib/resume-modes.js';
 import { buildSessionDetail } from './lib/session-detail.js';
 import { readSessionRegistry } from './lib/session-registry.js';
 import { readSessionSpendAsync } from './lib/session-spend.js';
-import { accountUsage, defaultAccount, defaultProfile, defaultUsage, defaultUsageDir, refreshAccount } from './lib/account-usage.js';
+import { accountUsage, defaultAccount, defaultProfile, defaultUsage, servedUsageDir, refreshAccount } from './lib/account-usage.js';
 import { isRefreshSession } from './lib/token-refresh.js';
 import { readAccountProfile } from './lib/account.js';
 import { RATES_HISTORY_BYTES, readRecentSamples, readSamplesSince } from './lib/usage-history.js';
@@ -703,13 +703,13 @@ export function serveSettingsRead(config: Config, res: ServerResponse): void {
  * Fails open to an empty grid rather than a 500: this is a disclosure view, and
  * a torn one is worse than an honest empty one.
  */
-export function serveUsageProfile(res: ServerResponse): void {
+export function serveUsageProfile(config: Config, res: ServerResponse): void {
   try {
     const now = Date.now();
     sendJson(res, 200, shapeUsageProfile({
       recording: getSettings().recordUsageHistory,
       state: defaultProfile(),
-      weekly: defaultUsage().usage?.sevenDay ?? null,
+      weekly: (config.showUsage && defaultUsage().usage?.sevenDay) || null,
       nowMs: now,
       offsetMinutes: localOffsetMinutes(now)
     }));
@@ -724,7 +724,7 @@ export function serveUsageProfile(res: ServerResponse): void {
  * The header account chip sits in the shell above every section, so it cannot
  * ride `/api/sessions`: that snapshot is a full transcript scan, polled every
  * 3s and only while the Sessions section is mounted. This body is two cached
- * reads — the memoised `~/.claude.json` profile and the same 60s usage cache
+ * reads — the memoised profile from the default account's identity file and the same 60s usage cache
  * `serveSessions` attaches — so the client can poll it slowly from anywhere.
  *
  * `usage`/`usageStatus` are gated on `SHOW_USAGE` and absent when it is off,
@@ -741,7 +741,7 @@ export function serveAccount(config: Config, res: ServerResponse, homeDir?: stri
   try {
     const account = defaultAccount();
     // A default account whose login is gone has no profile to read, and somebody else's name over its missing numbers would be wrong.
-    const profile = account && !account.folder ? null : readAccountProfile(homeDir, account?.folder);
+    const profile = (account && !account.folder) || machineAccounts().defaultLost ? null : readAccountProfile(homeDir, account?.folder);
     if (!config.showUsage) return sendJson(res, 200, { profile } satisfies AccountResponse);
     const u = defaultUsage();
     sendJson(res, 200, { profile, usage: u.usage, usageStatus: u.status } satisfies AccountResponse);
@@ -762,6 +762,7 @@ function accountsBody(config: Config): AccountsResponse {
     }),
     defaultAccountUuid: known.defaultUuid,
     editable: known.editable,
+    usageShown: config.showUsage,
     machine: os.hostname().replace(/\.local$/, ''),
     mac: process.platform === 'darwin',
     signIn: signInState()
@@ -803,7 +804,7 @@ export async function serveAccountSignIn(config: Config, req: IncomingMessage, r
   if (refuseWrite(config, req, res)) return;
   const body = objectBody(await readJsonBody(req)) as Unvalidated<AccountSignInRequest> | null;
   if (!body || (body.accountUuid !== undefined && typeof body.accountUuid !== 'string')) return sendBadBody(res, { error: 'expected {accountUuid?: string}' });
-  const started = startSignIn({ accountUuid: body.accountUuid }, uuid => { if (config.showUsage) refreshAccount(uuid); });
+  const started = startSignIn({ accountUuid: body.accountUuid }, async uuid => { if (config.showUsage) await refreshAccount(uuid); });
   if (!started.ok) return sendJson(res, 409, { error: started.error });
   sendJson(res, 200, accountsBody(config));
 }
@@ -829,9 +830,9 @@ export async function serveReleases(res: ServerResponse): Promise<void> {
  * reason: this is a disclosure view, and a torn one is worse than an empty one.
  *
  * `dir` is injectable so a test can point all three readers at a fixture;
- * production omits it and they all resolve from the repo root.
+ * production omits it and they all read the default account's folder.
  */
-export async function serveUsageRates(res: ServerResponse, dir: string | undefined = defaultUsageDir()): Promise<void> {
+export async function serveUsageRates(res: ServerResponse, dir: string | undefined = servedUsageDir()): Promise<void> {
   const now = Date.now();
   try {
     const recording = getSettings().recordUsageHistory;
@@ -862,7 +863,7 @@ function historyDays(raw: string | null): number {
  * tells the view why the line stops. Fails open to a 200 with empty series and one gap over the range — the same posture as `serveUsageRates`.
  * `dir` and `nowMs` are injectable for tests.
  */
-export function serveUsageHistory(res: ServerResponse, query: URLSearchParams, dir: string | undefined = defaultUsageDir(), nowMs: number = Date.now()): void {
+export function serveUsageHistory(res: ServerResponse, query: URLSearchParams, dir: string | undefined = servedUsageDir(), nowMs: number = Date.now()): void {
   const days = historyDays(query.get('days'));
   const sinceMs = nowMs - days * 86_400_000;
   const head = { days, sinceT: sinceMs, nowT: nowMs };
@@ -1355,7 +1356,10 @@ export async function serveSpawn(config: Config, req: IncomingMessage, res: Serv
     }
   }
   // Read before the rail for the same reason: the process probe behind it is an await.
-  const copyStatus = parsed.copy && parsed.resumeId ? await sessionStatus(config, parsed.resumeId).catch(() => null) : null;
+  const copyStatus = parsed.copy && parsed.resumeId ? await sessionStatus(config, parsed.resumeId).catch(e => {
+    console.error('[dashboard] session status failed:', (e as Error).message);
+    return null;
+  }) : null;
   // The accident rail (`launchRailFull`, server/lib/spawn.ts).
   if (launchRailFull()) {
     return sendJson(res, 429, { error: 'too many launches in flight' });

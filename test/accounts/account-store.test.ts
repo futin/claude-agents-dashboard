@@ -47,10 +47,10 @@ function brief(home: string, nowMs = 1000, desktopUuids: string[] = []): unknown
 const nameOf = (home: string, id: string): string | undefined => knownAccounts({ homeDir: home }).accounts.find(a => a.accountUuid === id)?.name;
 
 /** Run one `.mts` child under tsx to its end. It lives outside the repo, hence the suffix (c8 would otherwise see two transforms of one file). */
-function child(file: string, args: string[]): Promise<void> {
+function child(file: string, args: string[], timeout?: number): Promise<void> {
   return new Promise((resolve, reject) => {
     const p = spawn(process.execPath, ['--import', pathToFileURL(path.join(REPO, 'node_modules', 'tsx', 'dist', 'loader.mjs')).href, file, ...args],
-      { stdio: ['ignore', 'ignore', 'pipe'] });
+      { stdio: ['ignore', 'ignore', 'pipe'], timeout, killSignal: 'SIGKILL' });
     let err = '';
     p.stderr.on('data', c => { err += c; });
     p.on('error', reject);
@@ -99,6 +99,16 @@ export async function run(): Promise<number> {
     const home = twoAccounts();
     const known = knownAccounts({ homeDir: home, nowMs: 5, desktopUuids: [B, C] });
     assert.deepEqual(known.accounts.map(a => [a.accountUuid, a.number, a.folder === null]), [[A, 1, false], [B, 2, false], [C, 3, true]]);
+    assert.deepEqual(knownAccounts({ homeDir: home }).accounts.map(a => [a.accountUuid, a.number]), [[A, 1], [B, 2], [C, 3]], 'its number is written down');
+  })) p++; else f++;
+
+  if (await test('the main account is the login of ~/.claude, whatever its number', () => {
+    const home = twoAccounts();
+    knownAccounts({ homeDir: home });
+    plant(home, '.claude', C);
+    const known = knownAccounts({ homeDir: home });
+    assert.deepEqual(known.accounts.map(a => [a.accountUuid, a.number]), [[A, 1], [B, 2], [C, 3]]);
+    assert.deepEqual([known.mainUuid, known.defaultUuid], [C, C]);
   })) p++; else f++;
 
   if (await test('names, badges and colours follow the rules, and null goes back to the default', () => {
@@ -120,6 +130,12 @@ export async function run(): Promise<number> {
     assert.equal(patch(B, { badge: 'T2' }), 'ok');
     assert.equal(patch(B, { badge: 'T23' }), 'badge must be 1 or 2 characters');
     assert.equal(patch(B, { badge: ' ' }), 'badge must be 1 or 2 characters');
+    assert.equal(patch(B, { badge: '👨‍👩‍👧🚀' }), 'ok', 'a character is what a reader counts as one');
+    assert.equal(patch(B, { badge: '👨‍👩‍👧🚀x' }), 'badge must be 1 or 2 characters');
+    assert.equal(patch(B, { badge: 'T2' }), 'ok');
+    assert.equal(patch(B, { name: ' Two\n lines\u0007 here ' }), 'ok');
+    assert.equal(nameOf(home, B), 'Two lines here');
+    assert.equal(patch(B, { name: null }), 'ok');
     assert.equal(patch(B, { color: 'a7' as 'a1' }), 'unknown colour');
     assert.equal(patch(C, { name: 'Free' }), 'unknown account');
 
@@ -148,17 +164,24 @@ export async function run(): Promise<number> {
     const home = twoAccounts();
     knownAccounts({ homeDir: home });
     const script = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'account-store-child-')), 'edit.mts');
+    // Both wait for each other before the first edit, and each looks for its last edit before the next: one the other wrote over is gone by then.
     fs.writeFileSync(script, `
-      const { patchAccount } = await import(${JSON.stringify(pathToFileURL(path.join(REPO, 'server', 'lib', 'account-store.ts')).href)});
-      const [home, uuid, tag] = process.argv.slice(2);
-      for (let i = 1; i <= 20; i++) {
+      import fs from 'node:fs';
+      const { knownAccounts, patchAccount } = await import(${JSON.stringify(pathToFileURL(path.join(REPO, 'server', 'lib', 'account-store.ts')).href)});
+      const [home, uuid, tag, other] = process.argv.slice(2);
+      fs.writeFileSync(home + '/' + tag, '');
+      while (!fs.existsSync(home + '/' + other)) await new Promise(r => setTimeout(r, 1));
+      for (let i = 1; i <= 40; i++) {
+        const name = knownAccounts({ homeDir: home }).accounts.find(a => a.accountUuid === uuid).name;
+        if (i > 1 && name !== tag + ' ' + (i - 1)) throw new Error('edit ' + (i - 1) + ' was lost: ' + name);
         const r = patchAccount(uuid, { name: tag + ' ' + i }, { homeDir: home });
         if (!r.ok) throw new Error(r.error);
       }
     `);
-    await Promise.all([child(script, [home, A, 'left']), child(script, [home, B, 'right'])]);
-    assert.equal(nameOf(home, A), 'left 20');
-    assert.equal(nameOf(home, B), 'right 20');
+    // Bounded: one that dies before its first edit would leave the other waiting for it.
+    await Promise.all([child(script, [home, A, 'left', 'right'], 60_000), child(script, [home, B, 'right', 'left'], 60_000)]);
+    assert.equal(nameOf(home, A), 'left 40');
+    assert.equal(nameOf(home, B), 'right 40');
     assert.deepEqual(fs.readdirSync(path.dirname(fileOf(home))), ['accounts.json'], 'no lock and no temp file is left');
   })) p++; else f++;
 
@@ -169,13 +192,54 @@ export async function run(): Promise<number> {
     fs.writeFileSync(lock, 'someone');
     const started = Date.now();
     const busy = patchAccount(A, { name: 'No' }, { homeDir: home });
-    assert.equal(busy.ok, false);
+    assert.deepEqual(busy, { ok: false, error: 'accounts are being edited elsewhere, try again' });
     assert.ok(Date.now() - started >= 900, 'it waited for the holder');
     assert.equal(fs.readFileSync(lock, 'utf8'), 'someone', "another process's lock is not removed");
     const old = new Date(Date.now() - 11_000);
     fs.utimesSync(lock, old, old);
     assert.deepEqual(patchAccount(A, { name: 'Yes' }, { homeDir: home }), { ok: true });
     assert.equal(fs.existsSync(lock), false);
+    assert.deepEqual(fs.readdirSync(path.dirname(lock)), ['accounts.json'], 'nor is anything left of the old one');
+  })) p++; else f++;
+
+  if (await test('something else in the place of the lock ends in a refusal or a takeover, never in a wait without end', async () => {
+    const home = twoAccounts();
+    knownAccounts({ homeDir: home });
+    const lock = `${fileOf(home)}.lock`;
+    fs.symlinkSync(path.join(home, 'nowhere'), lock);
+    // In a child, so a loop that never ends fails the case instead of hanging the run.
+    const script = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'account-store-child-')), 'busy.mts');
+    fs.writeFileSync(script, `
+      const { patchAccount } = await import(${JSON.stringify(pathToFileURL(path.join(REPO, 'server', 'lib', 'account-store.ts')).href)});
+      const r = patchAccount(process.argv[3], { name: 'No' }, { homeDir: process.argv[2] });
+      if (r.ok || !/elsewhere/.test(r.error)) throw new Error(JSON.stringify(r));
+    `);
+    await child(script, [home, A], 8_000);
+    assert.ok(fs.lstatSync(lock).isSymbolicLink());
+    fs.unlinkSync(lock);
+    fs.mkdirSync(lock);
+    const old = new Date(Date.now() - 11_000);
+    fs.utimesSync(lock, old, old);
+    assert.deepEqual(patchAccount(A, { name: 'Yes' }, { homeDir: home }), { ok: true });
+  })) p++; else f++;
+
+  if (await test('a lock that turns out to be new once it was moved aside goes back to its holder', () => {
+    const home = twoAccounts();
+    knownAccounts({ homeDir: home });
+    const lock = `${fileOf(home)}.lock`;
+    fs.writeFileSync(lock, 'dead');
+    const old = new Date(Date.now() - 11_000);
+    fs.utimesSync(lock, old, old);
+    const rename = fs.renameSync;
+    // Another server takes the old lock over between our look at it and our move.
+    fs.renameSync = (from, to) => { if (from === lock) { fs.unlinkSync(lock); fs.writeFileSync(lock, 'theirs'); } rename(from, to); };
+    try {
+      assert.deepEqual(patchAccount(A, { name: 'No' }, { homeDir: home }), { ok: false, error: 'accounts are being edited elsewhere, try again' });
+    } finally {
+      fs.renameSync = rename;
+    }
+    assert.equal(fs.readFileSync(lock, 'utf8'), 'theirs');
+    assert.deepEqual(fs.readdirSync(path.dirname(lock)).sort(), ['accounts.json', 'accounts.json.lock']);
   })) p++; else f++;
 
   if (await test('a damaged file is left byte for byte, and the accounts still list under default names', () => {
@@ -185,8 +249,9 @@ export async function run(): Promise<number> {
       fs.writeFileSync(fileOf(home), body);
       const known = knownAccounts({ homeDir: home });
       assert.deepEqual(known.accounts.map(a => [a.accountUuid, a.name, a.folder !== null]), [[A, 'Account 1', true], [B, 'Account 2', true]], body);
+      assert.deepEqual(known.accounts.map(a => a.addedAtMs), [0, 0], 'when they were first seen could not be written down');
       assert.equal(known.editable, false);
-      assert.equal(known.defaultUuid, A);
+      assert.deepEqual([known.defaultUuid, known.mainUuid, known.defaultLost], [null, A, true], 'who was chosen cannot be told, and is not guessed');
       assert.deepEqual(patchAccount(A, { name: 'X' }, { homeDir: home }), { ok: false, error: 'accounts cannot be edited here' });
       assert.deepEqual(setDefaultAccount(B, { homeDir: home }), { ok: false, error: 'accounts cannot be edited here' });
       assert.equal(fs.readFileSync(fileOf(home), 'utf8'), body);
@@ -203,6 +268,7 @@ export async function run(): Promise<number> {
     try {
       const known = knownAccounts({ homeDir: home });
       assert.deepEqual(known.accounts.map(a => a.name), ['Timify 1', 'Account 2', 'Account 3']);
+      assert.deepEqual(known.accounts.map(a => a.addedAtMs > 0), [true, true, false]);
       assert.equal(known.editable, false);
       assert.deepEqual(patchAccount(A, { name: 'X' }, { homeDir: home }), { ok: false, error: 'accounts cannot be edited here' });
       assert.equal(fs.readFileSync(fileOf(home), 'utf8'), before);
@@ -214,8 +280,26 @@ export async function run(): Promise<number> {
   if (await test('with no login and no desktop account nothing is written', () => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'account-store-'));
     fs.mkdirSync(path.join(home, '.claude'));
-    assert.deepEqual(knownAccounts({ homeDir: home, desktopUuids: [] }), { accounts: [], mainUuid: null, defaultUuid: null, editable: true });
+    assert.deepEqual(knownAccounts({ homeDir: home, desktopUuids: [] }), { accounts: [], mainUuid: null, defaultUuid: null, defaultLost: false, editable: true });
     assert.deepEqual(fs.readdirSync(path.join(home, '.claude')), []);
+  })) p++; else f++;
+
+  if (await test('a damaged file with one login here: the choice can only have been that one', () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'account-store-'));
+    plant(home, '.claude', A);
+    fs.mkdirSync(path.dirname(fileOf(home)), { recursive: true });
+    fs.writeFileSync(fileOf(home), '{');
+    const known = knownAccounts({ homeDir: home, desktopUuids: [B] });
+    assert.deepEqual([known.defaultUuid, known.defaultLost, known.editable], [A, false, false]);
+  })) p++; else f++;
+
+  if (await test('an account that came in from the desktop app says so, also once it has a login', () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'account-store-'));
+    plant(home, '.claude', B);
+    const flags = (): unknown[] => knownAccounts({ homeDir: home, desktopUuids: [A, B] }).accounts.map(a => [a.accountUuid, a.desktopOnly]);
+    assert.deepEqual(flags(), [[B, false], [A, true]]);
+    plant(home, '.claude-a', A);
+    assert.deepEqual(flags(), [[B, false], [A, true]]);
   })) p++; else f++;
 
   console.log(`\n  Passed: ${p}   Failed: ${f}`);

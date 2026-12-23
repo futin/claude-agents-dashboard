@@ -66,12 +66,12 @@ export function defaultClaudeRoots(homeDir) {
     if (claudeRootsOverride)
         return claudeRootsOverride;
     const home = homeDir || os.homedir();
-    const roots = [os.tmpdir(), '/tmp', '/private/tmp', claudeHome(homeDir), ...otherLoginDirs(home), ...desktopDataDirs(homeDir)];
+    const roots = [os.tmpdir(), '/tmp', '/private/tmp', path.join(home, '.claude'), claudeHome(homeDir), ...otherLoginDirs(home), ...desktopDataDirs(homeDir)];
     try {
         roots.push(fs.realpathSync(os.tmpdir()));
     }
     catch { /* keep the literal */ }
-    return roots;
+    return [...new Set(roots)];
 }
 /**
  * Where the dashboard writes its own state files (settings, remote toggle, usage ledger, history, profile): `DASHBOARD_STATE_DIR` when set, else

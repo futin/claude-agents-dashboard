@@ -78,6 +78,14 @@ export async function run(): Promise<number> {
       }));
     }
 
+    tally(await test('a card keeps quiet while the session waits on a question, a plan or a reply', async () => {
+      for (const over of [{ remoteQuestion: true }, { remotePlan: true }, { remoteReply: true }]) {
+        const m = await mount(board(row(over)));
+        assert.strictEqual(m.container.querySelectorAll('.cont').length, 0, Object.keys(over)[0]);
+        await m.unmount();
+      }
+    }));
+
     tally(await test('a terminal session is copied, and the chat of the copy opens', async () => {
       opened.length = 0;
       answer = () => ({ surface: 'dashboard', sessionId: 'copy-1' });
@@ -169,7 +177,31 @@ export async function run(): Promise<number> {
       await typeInto($<HTMLTextAreaElement>(m.container, '.qpanel.resume textarea'), 'then run the tests');
       await click(go(m));
       assert.deepStrictEqual(bodies(), [{ prompt: 'then run the tests', resume: 'sess-1', account: 'acct-2' }]);
+      assert.ok(m.container.querySelector('.qpanel.resume') === null, 'the follow-up is on its way, so it cannot be sent a second time');
+      assert.ok($(m.container, '.qpanel.sent .qp-note').textContent!.includes('Resuming'));
       await m.unmount();
+    }));
+
+    tally(await test('the chat: one start at a time, whichever of the two buttons made it', async () => {
+      let land: (v: unknown) => void = () => {};
+      answer = () => new Promise(r => { land = r; });
+      const send = (m: Mounted) => $<HTMLButtonElement>(m.container, '.qpanel.resume .qp-actions .qp-send');
+      const m = await mount(drawer(row()));
+      const box = $<HTMLTextAreaElement>(m.container, '.qpanel.resume textarea');
+      await typeInto(box, 'then run the tests');
+      await click(go(m));
+      assert.deepStrictEqual([send(m).disabled, box.disabled], [true, true]);
+      await act(async () => { land(json({ error: 'account folder holds another account' }, 409)); });
+      await settle();
+      assert.deepStrictEqual([send(m).disabled, box.value], [false, 'then run the tests'], 'a refusal gives both back');
+      await click(send(m));
+      assert.strictEqual(go(m).disabled, true);
+      await click(go(m));
+      assert.strictEqual(bodies().length, 2);
+      await act(async () => { land({ surface: 'dashboard', sessionId: 'sess-1' }); });
+      await settle();
+      await m.unmount();
+      answer = () => ({ surface: 'dashboard', sessionId: 'sess-1' });
     }));
 
     tally(await test('the chat of a session that can only be copied: the control alone, and the copy opens', async () => {

@@ -10,6 +10,7 @@ import { SHARED_ITEMS } from '../../server/lib/account-folders.js';
 import {
   cancelSignIn, resetSignIn, setSignInDeps, signInState, startSignIn, type SignInChild, type SignInDeps
 } from '../../server/lib/account-login.js';
+import { machineAccounts } from '../../server/lib/account-of.js';
 import { patchAccount } from '../../server/lib/account-store.js';
 import { testAsync } from '../api-harness.js';
 
@@ -116,7 +117,7 @@ export async function run(): Promise<number> {
 
   if (await testAsync('an identity in the folder ends it as done, under the account\'s name, and tells the caller', () => bed(async b => {
     const told: string[] = [];
-    startSignIn({}, uuid => told.push(uuid));
+    startSignIn({}, async uuid => { told.push(uuid); });
     b.login(b.starts[0]!.dir, C);
     await over();
     assert.deepEqual(signInState(), { accountUuid: C, state: 'done', name: 'Account 3' });
@@ -177,6 +178,59 @@ export async function run(): Promise<number> {
     assert.ok(!fs.existsSync(b.path('.claude-account3')));
     mainIsWhole(b);
     assert.equal(await cancelSignIn(), false, 'nothing is open any more');
+  }))) p++; else f++;
+
+  if (await testAsync('a login that lands while a cancelled sign-in is being stopped comes to nothing too', () => bed(async b => {
+    startSignIn({});
+    const { child, dir } = b.starts[0]!;
+    child.stubborn = true;
+    const cancelled = cancelSignIn();
+    b.login(dir, C);
+    await cancelled;
+    assert.deepEqual(signInState(), { accountUuid: null, state: 'unfinished', name: null });
+    assert.ok(!fs.existsSync(dir));
+  }))) p++; else f++;
+
+  if (await testAsync('the same on ~/.claude, where the login stays: it says so, and the caller hears of it', () => bed(async b => {
+    fs.rmSync(b.path('.claude.json'));
+    const told: string[] = [];
+    startSignIn({}, async uuid => { told.push(uuid); });
+    const { child, dir } = b.starts[0]!;
+    assert.equal(dir, b.path('.claude'));
+    child.stubborn = true;
+    const cancelled = cancelSignIn();
+    b.login(dir, C);
+    await cancelled;
+    assert.deepEqual([signInState()?.accountUuid, signInState()?.state, told], [C, 'done', [C]]);
+  }))) p++; else f++;
+
+  if (await testAsync('a login that came back is `reading` until the caller has read it, also when that fails, and not after a newer sign-in', () => bed(async b => {
+    for (const end of ['resolve', 'reject'] as const) {
+      let settle = (): void => {};
+      startSignIn({ accountUuid: B }, () => new Promise<void>((resolve, reject) => { settle = end === 'resolve' ? resolve : () => reject(new Error('no')); }));
+      b.starts.at(-1)!.child.exit(0);
+      await over();
+      assert.deepEqual(signInState(), { accountUuid: B, state: 'done', name: 'Account 2', reading: true });
+      settle();
+      await new Promise(r => setImmediate(r));
+      assert.deepEqual(signInState(), { accountUuid: B, state: 'done', name: 'Account 2' });
+    }
+    let late = (): void => {};
+    startSignIn({ accountUuid: B }, () => new Promise<void>(resolve => { late = resolve; }));
+    b.starts.at(-1)!.child.exit(0);
+    await over();
+    startSignIn({ accountUuid: A });
+    late();
+    await new Promise(r => setImmediate(r));
+    assert.equal(signInState()?.state, 'waiting');
+  }))) p++; else f++;
+
+  if (await testAsync('a server that keeps its sessions apart, on an API key: Add account never signs in over the login in ~/.claude', () => bed(async b => {
+    const apart = b.path('apart');
+    fs.mkdirSync(path.join(apart, 'projects'), { recursive: true });
+    process.env.CLAUDE_CONFIG_DIR = apart;
+    startSignIn({});
+    assert.equal(b.starts[0]!.dir, b.path('.claude-account3'));
   }))) p++; else f++;
 
   if (await testAsync('a child that ignores the request is killed before its folder goes', () => bed(async b => {
@@ -250,6 +304,50 @@ export async function run(): Promise<number> {
     await over();
     assert.deepEqual(signInState(), { accountUuid: B, state: 'done', name: 'Work' });
     assert.ok(fs.existsSync(b.path('.claude-account3')));
+  }))) p++; else f++;
+
+  if (await testAsync('a known account without a folder, and another one comes back: it says so', () => bed(async b => {
+    fs.rmSync(path.join(b.path('.claude-b'), '.claude.json'));
+    patchAccount(A, { name: 'Main' }); // writes the list down, B included
+    b.login(b.path('.claude-b'), B);
+    patchAccount(B, { name: 'Work' });
+    fs.rmSync(path.join(b.path('.claude-b'), '.claude.json'));
+    const told: string[] = [];
+    startSignIn({ accountUuid: B }, async uuid => { told.push(uuid); });
+    b.login(b.starts[0]!.dir, C);
+    await over();
+    assert.deepEqual(signInState(), { accountUuid: C, state: 'other', name: 'Account 3' });
+    assert.ok(fs.existsSync(b.path('.claude-account3')), 'it is a login all the same');
+    assert.deepEqual(told, [C]);
+  }))) p++; else f++;
+
+  if (await testAsync('nobody signed in to ~/.claude: the sign-in goes there, so plain claude and new sessions have a login', () => bed(async b => {
+    fs.rmSync(b.path('.claude.json'));
+    fs.rmSync(path.join(b.path('.claude-b'), '.claude.json'));
+    const told: string[] = [];
+    startSignIn({}, async uuid => { told.push(uuid); });
+    assert.ok(!('CLAUDE_CONFIG_DIR' in b.starts[0]!.env));
+    assert.ok(!fs.existsSync(b.path('.claude-account3')));
+    b.login(b.path('.claude'), C);
+    await over();
+    assert.deepEqual([signInState()?.accountUuid, signInState()?.state], [C, 'done']);
+    assert.deepEqual(told, [C]);
+    const { mainUuid, defaultUuid } = machineAccounts();
+    assert.deepEqual([mainUuid, defaultUuid], [C, C]);
+    mainIsWhole(b);
+  }))) p++; else f++;
+
+  if (await testAsync('a sign-in to ~/.claude that comes to nothing leaves the folder, whoever it was for', () => bed(async b => {
+    fs.rmSync(b.path('.claude.json'));
+    startSignIn({});
+    await cancelSignIn();
+    assert.equal(signInState()?.state, 'unfinished');
+    mainIsWhole(b);
+    startSignIn({});
+    b.login(b.path('.claude'), B);
+    await over();
+    assert.deepEqual([signInState()?.accountUuid, signInState()?.state], [B, 'already']);
+    mainIsWhole(b);
   }))) p++; else f++;
 
   console.log(`\n  ${p} passed, ${f} failed`);

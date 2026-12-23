@@ -158,13 +158,13 @@ Both files are per [account](accounts.md#limits-and-recording), in its folder un
   [settings](./settings.md)). Switching it on makes the server call Anthropic about once a
   minute for as long as the process lives, with nobody necessarily watching — that should
   be a choice, not a surprise. The timer exists because sampling is otherwise
-  request-driven: `getCachedUsageState` is only called by the `/api/sessions` handler, so
+  request-driven: the limits are only read when a handler asks for them (`defaultUsage`, `accountUsage`), so
   with no browser open the recorded history would describe when the dashboard was
   *watched* rather than when work happened. It re-reads the setting on every tick, is
   `unref()`'d, and forces the refresh rather than going through the 60s cache TTL (at the
   same 60s the two alternate, and the recorder measured out at ~120s).
-- Each recorder fetch, failed ones included, also goes to the 5-hour limit alert detector (`onUsageReading`, `lib/usage-alerts.ts`), whose one-window
-  claim lives in `~/.claude/dashboard/usage-alerts.json` — machine-wide, unlike the two files above. Recording off means no alerts. See
+- Each recorder fetch of the main account, failed ones included, also goes to the 5-hour limit alert detector (`onUsageReading`, `lib/usage-alerts.ts`), whose
+  one-window claim lives in `~/.claude/dashboard/usage-alerts.json` — machine-wide, unlike the two files above. Recording off means no alerts. See
   [push-notify](push-delivery.md#the-usage-events-usage-limit-and-usage-reset).
 
 <!-- docs-sync:

@@ -1,6 +1,6 @@
 # Account header
 
-The shell carries one account chip above every section: who the CLI is signed in as, both
+The shell carries one account chip above every section: the [account](accounts.md#names-numbers-and-the-default) new sessions run on, both
 rate windows as micro-meters, and a popover with the full gauges. It replaced the
 **Account card** in the sessions aside.
 
@@ -52,14 +52,13 @@ Four `UsageStatus` values, folded to what the reader can do about them.
 | Status | Chip | Popover |
 |---|---|---|
 | `ok` | avatar, name, both meters | identity block, both gauges, **Usage detail** / **Settings** |
-| `signed-out` | dashed ring, *Signed out*, amber pip | the sentence, then **`claude auth login`** as a visible command block |
-| `token-expired` | dashed ring, *Token expired*, amber pip | says it renews itself on a later poll; no command to run |
+| `signed-out` | dashed ring, *Signed out*, amber pip | the sentence, then where to sign in (Settings › Shared › Accounts), and the **Settings** button |
+| `token-expired` | dashed ring, *Token expired*, amber pip | says it renews itself on a later poll, and where to sign in if it does not |
 | `unavailable` | nothing, unless a profile still names someone | — |
 
 The remedy is **visible text, never a `title`**: this board is read on a phone, where
-`title` never fires, and the dashboard cannot sign anyone in — OAuth login is an
-interactive terminal + browser flow, so naming the command is the whole of what it can
-offer. Same rule the aside card followed.
+`title` never fires. Signing in happens in one place, the Accounts card in Settings ([accounts](accounts.md#signing-in)), so the popover sends the reader
+there instead of naming a terminal command.
 
 ## Where the identity comes from
 
@@ -129,7 +128,7 @@ both deliberate:
   whether the developer's own token happens to be valid.
 - `test/usage/usage-gauge.test.ts` — the chip's gauge rules, out of `HeaderAccount.tsx` into `client/src/lib/usageGauge.ts`: which bars draw
   (`usageBars`), the rounded 0–100 percent (`clampPct`), the `mid`/`high` levels from 60 and 90 (`gaugeLevel`), and the §States copy (`outState`:
-  signed-out names the command, token-expired has none).
+  signed-out and token-expired both point to Settings › Shared › Accounts, and neither names a terminal command).
 - `test/guards/breakpoints.test.ts` — `useShellNarrow` mirrors the `sm` tier (639.98), which is
   what keeps the chip out of a phone bar that is already `display:none` in the 640–767
   band.

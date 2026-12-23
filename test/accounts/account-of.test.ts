@@ -10,6 +10,8 @@ import path from 'node:path';
 
 import { accountAt, accountContext, currentAccount, type AccountContext } from '../../server/lib/account-of.js';
 import { recordLaunch, type LaunchRecord } from '../../server/lib/account-launches.js';
+import { takeOverUsageFiles } from '../../server/lib/account-state.js';
+import { knownAccounts } from '../../server/lib/account-store.js';
 import { resetArchivedCache } from '../../server/lib/archived.js';
 import { resetListingCache } from '../../server/lib/transcript-listing.js';
 
@@ -26,17 +28,17 @@ interface Facts {
   launches?: LaunchRecord[];
   desktop?: Record<string, string>;
   owners?: Record<string, string>;
-  main?: string | null;
+  first?: string | null;
   second?: number | null;
 }
 
-/** A context over plain data. The main account is C unless the case says otherwise, so a rule falling through to it is seen. */
+/** A context over plain data. The first account is C unless the case says otherwise, so a rule falling through to it is seen. */
 function ctx(f: Facts): AccountContext {
   return {
     launches: id => (f.launches ?? []).filter(l => l.sessionId === id),
     desktopAccount: id => f.desktop?.[id] ?? null,
     ownerOf: id => f.owners?.[id] ?? null,
-    mainUuid: f.main === undefined ? C : f.main,
+    firstUuid: f.first === undefined ? C : f.first,
     secondAddedAtMs: f.second === undefined ? 0 : f.second
   };
 }
@@ -64,16 +66,19 @@ export function run(): number {
     assert.equal(at(c, 's', 2000, { desktop: true, owner: B }), A);
     assert.equal(at(c, 's', 2000, { desktop: false, owner: B }), B);
     assert.equal(at(ctx({ desktop: { s: A } }), 's', 2000, { desktop: true, owner: B }), B, 'without a launch record the owner comes first');
+    assert.equal(at(c, 's', 999, { desktop: true, owner: B }), B, 'nor with one that came later');
   })) p++; else f++;
 
   if (test("2: what a copy brought along keeps the original's account", () => {
     const c = ctx({ launches: [launch('copy', B, 1000, 'orig')], owners: { orig: A } });
     assert.equal(at(c, 'copy', 500, { owner: B }), A);
     assert.equal(at(c, 'copy', 1500, { owner: B }), B);
-    const deep = ctx({ launches: [launch('c2', C, 2000, 'c1'), launch('c1', B, 1000, 'orig')], owners: { orig: A, c1: B }, main: null });
+    const deep = ctx({ launches: [launch('c2', C, 2000, 'c1'), launch('c1', B, 1000, 'orig')], owners: { orig: A, c1: B }, first: null });
     assert.equal(at(deep, 'c2', 2500), C);
     assert.equal(at(deep, 'c2', 1500), B);
     assert.equal(at(deep, 'c2', 500), A);
+    const moved = ctx({ launches: [launch('copy', B, 1000, 'orig'), launch('copy', C, 3000)], owners: { orig: A } });
+    assert.deepEqual([500, 1500, 3500].map(ms => at(moved, 'copy', ms, { owner: B })), [A, B, C], 'continued elsewhere since');
   })) p++; else f++;
 
   if (test('2: a copy that names itself, or a ring of copies, ends in Unknown', () => {
@@ -88,7 +93,7 @@ export function run(): number {
     assert.equal(at(ctx({ desktop: { s: B } }), 's', 1), B);
   })) p++; else f++;
 
-  if (test('5 and 6: without evidence an old record is the main account\'s, a newer one is Unknown', () => {
+  if (test('5 and 6: without evidence an old record is the first account\'s, a newer one is Unknown', () => {
     const c = ctx({ second: 1000 });
     assert.equal(at(c, 's', 999), C);
     assert.equal(at(c, 's', 1000), null);
@@ -107,8 +112,10 @@ export function run(): number {
 
   if (test('the context reads the launch log, the desktop store, the transcripts and the account list of one home', () => {
     const prev = process.env.HOME;
+    const prevState = process.env.DASHBOARD_STATE_DIR;
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'account-of-'));
     process.env.HOME = home;
+    process.env.DASHBOARD_STATE_DIR = path.join(home, 'state');
     resetArchivedCache();
     resetListingCache();
     try {
@@ -116,7 +123,7 @@ export function run(): number {
       fs.mkdirSync(path.join(home, '.claude', 'projects', '-p'), { recursive: true });
       fs.writeFileSync(path.join(home, '.claude.json'), JSON.stringify({ oauthAccount: { accountUuid: A } }));
       const one = accountContext()!;
-      assert.equal(one.mainUuid, A);
+      assert.equal(one.firstUuid, A);
       assert.equal(one.secondAddedAtMs, null);
 
       const store = path.join(home, 'Library', 'Application Support', 'Claude', 'claude-code-sessions', B, 'org-1');
@@ -131,8 +138,26 @@ export function run(): number {
       assert.equal(two.ownerOf('owned'), B);
       assert.equal(two.ownerOf('nope'), null);
       assert.deepEqual(two.launches('moved').map(l => l.accountUuid), [B]);
+
+      fs.writeFileSync(path.join(home, '.claude.json'), JSON.stringify({ oauthAccount: { accountUuid: C } }));
+      assert.equal(accountContext()!.firstUuid, A, 'who signs in to ~/.claude later did not write the old records');
+      fs.rmSync(path.join(home, '.claude.json'));
+      assert.equal(accountContext()!.firstUuid, null, 'nobody was ever the main account as far as this machine recorded');
+      // C took the files over in this state folder, which says nothing about who came first on the machine.
+      takeOverUsageFiles(C);
+      assert.equal(accountContext()!.firstUuid, A, 'signed out for now');
+
+      // The same machine, but the desktop app was there before the first login.
+      fs.rmSync(path.join(home, '.claude', 'dashboard', 'accounts.json'));
+      assert.deepEqual(accountContext()!.firstUuid, null, 'the desktop app alone ran nothing in a terminal');
+      fs.writeFileSync(path.join(home, '.claude.json'), JSON.stringify({ oauthAccount: { accountUuid: A } }));
+      const late = accountContext()!;
+      assert.deepEqual(knownAccounts({}).accounts.map(a => [a.accountUuid, a.number, a.desktopOnly]), [[B, 1, true], [A, 2, false]]);
+      assert.equal(late.firstUuid, A);
+      assert.equal(accountAt(late, { sessionId: 'old', atMs: 1, desktop: false, owner: null }), A);
     } finally {
       if (prev === undefined) delete process.env.HOME; else process.env.HOME = prev;
+      if (prevState === undefined) delete process.env.DASHBOARD_STATE_DIR; else process.env.DASHBOARD_STATE_DIR = prevState;
       resetArchivedCache();
       resetListingCache();
     }

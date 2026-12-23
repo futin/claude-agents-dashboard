@@ -105,7 +105,7 @@ export function cancelLaunch(sessionId: string, atMs: number, homeDir?: string):
   append({ sessionId, atMs, failed: true }, homeDir);
 }
 
-/** Whether a launch could be written down. Asked before one on any but the main account, which would otherwise read as main afterwards. */
+/** Whether a launch could be written down. Asked before one on any but the main account, and before a reply on the main one to a session that reads as another's. */
 export function canRecordLaunches(homeDir?: string): boolean {
   return writableHere(logFile(homeDir));
 }

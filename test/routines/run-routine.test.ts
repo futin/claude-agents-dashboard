@@ -999,8 +999,7 @@ export async function run(): Promise<number> {
     ['default account A', (fx: Fx) => defaultIs(fx, A)],
     ['no default chosen', (fx: Fx) => defaultIs(fx, null)],
     ['no accounts file', () => {}],
-    ['a damaged accounts file', (fx: Fx) => choose(fx, `{"version":1,"defaultAccountUuid":"${B}"`)],
-    ['an accounts file of another version', (fx: Fx) => choose(fx, JSON.stringify({ version: 2, defaultAccountUuid: B }))]
+    ['a damaged accounts file with one login here', (fx: Fx) => { choose(fx, '{'); fs.rmSync(path.join(loginB(fx), '.claude.json')); }]
   ] as const) {
     tally(await test(`${what}: the main login, so the variable is absent even when the wrapper has it`, () => {
       const fx = twoLogins();
@@ -1008,6 +1007,40 @@ export async function run(): Promise<number> {
       assert.deepStrictEqual(givenTo(fx, { CLAUDE_CONFIG_DIR: loginB(fx) }), all('-'));
     }));
   }
+
+  for (const [what, text] of [
+    ['cut short', `{"version":1,"defaultAccountUuid":"${B}"`],
+    ['of another version', JSON.stringify({ version: 2, defaultAccountUuid: B, accounts: [] })],
+    ['without a list', JSON.stringify({ version: 1, defaultAccountUuid: B })],
+    ['with a bad entry beside a good one', JSON.stringify({
+      version: 1, defaultAccountUuid: B, accounts: [{ accountUuid: A, number: 1, addedAtMs: 1 }, { accountUuid: B, number: 2, addedAtMs: 1, color: 3 }]
+    })]
+  ] as const) {
+    tally(await test(`an accounts file ${what}, two logins here: every step fails and nothing runs on either`, () => {
+      const fx = twoLogins();
+      choose(fx, text);
+      claudeJob(fx, 'ask', ['when: touch "$FAKE_REC/gate"']);
+      shellJob(fx, 'sh', 'touch "$FAKE_REC/script"');
+      for (const job of ['ask', 'sh']) assert.strictEqual(wrap(fx, [job, '--trigger', 'manual']).code, 1);
+      const why = 'the default account cannot be read from accounts.json';
+      assert.deepStrictEqual(ofKind(log(fx), 'step-end').map((r) => [r.outcome, r.why]), [['failed', why], ['failed', why]]);
+      assert.deepStrictEqual(fs.readdirSync(fx.rec), []);
+    }));
+  }
+
+  tally(await test('the only login in a ~/.claude-* folder: main through the variable the server passes on', () => {
+    const fx = twoLogins();
+    fs.rmSync(path.join(fx.home, '.claude.json'));
+    assert.deepStrictEqual(givenTo(fx, { CLAUDE_CONFIG_DIR: loginB(fx) }), all(loginB(fx)));
+  }));
+
+  tally(await test('default account B in a folder only the server names: found through the variable the server passes on', () => {
+    const fx = twoLogins();
+    const work = path.join(fx.home, 'claude-work');
+    fs.renameSync(loginB(fx), work);
+    defaultIs(fx, B);
+    assert.deepStrictEqual(givenTo(fx, { CLAUDE_CONFIG_DIR: work }), all(work));
+  }));
 
   tally(await test('nobody signed in: the environment stays as it was', () => {
     const fx = setup();

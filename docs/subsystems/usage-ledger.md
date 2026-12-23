@@ -58,8 +58,10 @@ be re-read by a human; what the command removes is the need to re-derive the
 `scripts/rates-audit.ts`, which rebuilds the ledger from the transcripts on the real ledger's own tick boundaries — `ledger` exits 1 when a (day, model) with ≥ 5M
 weighted on disk was recorded outside ±5%, `surfaces` splits each window's rate by the session surface that spent it, beside the card's own `driftRow`.
 `gap` asks why a headless token spends more window than an interactive one: it stratifies the full baseline range by five on-disk covariates and gives each
-one's share of the gap (`--root` repeats, so another machine's transcripts can join). Each reads the default account's ledger and only that account's records;
-`--dir <state dir>` names another ledger.
+one's share of the gap (`--root` repeats, so another machine's transcripts can join). Each reads the default account's ledger and leaves out the records of
+other accounts, except `offbook`, which covers every account and needs no ledger. The records of a root other than this machine's own count whole, and so does
+everything when `--dir` is no account's folder; the header says when either was the case. `--dir` names another ledger: an account folder (`<state dir>/accounts/<uuid>`), or a state dir,
+which stands for the default account's folder in it. Where that cannot be told, the script exits 2 and lists the folders (`scripts/lib/usage-dir.ts`).
 
 **Drift is judged on the weighted rate only, and the card leads with it.**
 Weighted tokens per percent are invariant to the token-*type* mix — thinking
@@ -209,7 +211,7 @@ Fifteen things are deliberate:
   the one every session-shaped consumer needs, since a subagent file must never
   become a session row — cannot see them. Turn ids are remembered per file (a
   bounded ring) because the records of one turn share a `message.id` and each
-  carries a copy of the same usage block.
+  carries a copy of the same usage block. Within one tick they are also told apart across files, so a turn that a copied session brings along counts once.
 - **The first tick after start writes nothing**, and switching recording off
   drops the offsets so switching it back on reseeds the same way. One lost
   minute, rather than a backlog dumped into a single interval. Two callers drop them, because neither runs in every case: the usage cycle's

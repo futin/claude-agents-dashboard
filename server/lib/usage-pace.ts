@@ -263,6 +263,6 @@ export function createPace() {
   return { resetPaceStore, seedSamples, setForecastProfile, setActiveTimeSource, recordAndPace };
 }
 
-/** The store of the main account, or of the one login of a machine with no account to name. */
-export const mainPace = createPace();
-export const { resetPaceStore, seedSamples, setForecastProfile, setActiveTimeSource, recordAndPace } = mainPace;
+/** The store of the plain cycle: a machine with no account to name. Every named account has one of its own (`createUsageCycle`). */
+export const plainPace = createPace();
+export const { resetPaceStore, seedSamples, setForecastProfile, setActiveTimeSource, recordAndPace } = plainPace;

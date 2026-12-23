@@ -32,7 +32,8 @@ the readers that know only one account get the default one's. What follows names
 - **Token:** read from the macOS keychain
   (`security find-generic-password -s "Claude Code-credentials"`, an async `execFile` with a 5 s timeout, so a slow or prompting keychain no longer
   blocks the event loop — spec `2026-11-14-poll-path-probes-design.md` A2), falling back to
-  `~/.claude/.credentials.json` (`$CLAUDE_CONFIG_DIR/.credentials.json` when that variable is set, `claudeHome()`) → `claudeAiOauth.accessToken`. Expired tokens are
+  `~/.claude/.credentials.json` → `claudeAiOauth.accessToken`. `$CLAUDE_CONFIG_DIR/.credentials.json` (`claudeHome()`) takes its place only
+  where that folder is the main login or no [account](accounts.md#login-folders) can be named. Expired tokens are
   skipped. ⚠️ The first keychain read by the dashboard process triggers a macOS GUI
   prompt — approve once with **"Always Allow"**. In Docker the keychain isn't reachable;
   pass the blob in as `CLAUDE_CREDENTIALS_JSON` instead — see
@@ -59,9 +60,8 @@ the readers that know only one account get the default one's. What follows names
   cause, incl. the endpoint's own 429 rate limit). A failed fetch — non-2xx, timeout, bad body — keeps serving the last good reading as `ok` while it is
   younger than `STALE_MAX_MS` (10 min), and only past that turns `unavailable`; the token states blank at once. The client renders bars only on `ok`;
   `token-expired` and `signed-out` each swap the chip for an empty ring and put the
-  remedy in the popover as visible text — `claude auth login` for the second, "it renews
-  itself" for the first (no action button either way: the dashboard cannot drive an
-  interactive OAuth login). See [account-header](account-header.md) §States. `unavailable` stays silent: most of what lands there
+  remedy in the popover as visible text, with a button to Settings › Shared › Accounts, where
+  the [sign-in](accounts.md#signing-in) runs. See [account-header](account-header.md) §States. `unavailable` stays silent: most of what lands there
   (non-macOS host, denied keychain read, network) is not something the reader can act on.
   The mapping is `statusForToken()` in `lib/usage.ts`, and `pickTokenState()` resolves the
   three credential stores when they disagree (`ok` > `expired` > `signed-out` > `missing`;
@@ -108,8 +108,8 @@ call a logout `expired` and spend a `claude -p` turn to learn otherwise.
 **Backoff** (`shouldAutoRefresh`, pure): 5 min after the first failure, doubling, capped at
 an hour. The common failure is *structural* — logged out, no `claude` on PATH under a
 launchd PATH, subscription lapsed — not transient, so a fixed retry would spawn a process
-a minute forever against it. `cliMissing` (ENOENT on **both** steps) disables renewal for
-the process lifetime: that is the Docker case, and there is nothing to wait for.
+a minute forever against it. `cliMissing` (ENOENT on **both** steps) disables renewal of
+that login folder for the process lifetime: that is the Docker case, and there is nothing to wait for.
 
 **The turn's transcript is filtered out.** It runs in `~/.claude/dashboard-refresh` (under `$CLAUDE_CONFIG_DIR` when that variable is set), and
 `scan.ts` drops any transcript whose cwd is that directory — otherwise the dashboard's own

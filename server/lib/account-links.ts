@@ -28,7 +28,7 @@ export function ownItems(dir: string, homeDir?: string): string[] {
 /** Create the missing links and say which items are the account's own. Never throws: a folder that cannot be written simply stays unshared. */
 export function ensureLinks(dir: string, homeDir?: string): { ownItems: string[]; sharesProjects: boolean } {
   const main = plainFolder(homeDir);
-  if (dir === main) return { ownItems: [], sharesProjects: true };
+  if (dir === main) return { ownItems: [], sharesProjects: sharesProjects(dir, homeDir) };
   for (const item of SHARED_ITEMS) {
     const source = path.join(main, item);
     if (!fs.existsSync(source)) continue;

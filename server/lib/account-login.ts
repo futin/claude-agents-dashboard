@@ -3,7 +3,8 @@
  * the machine this server runs on. The password goes to that page; what comes back here is the identity Claude writes into the folder
  * (`docs/subsystems/accounts.md` §Signing in).
  *
- * The folder is made and linked before Claude starts, because Claude makes its own `plugins/` and `skills/` on first run and a link can no longer take their
+ * A new account gets a folder of its own, but the first login goes to `~/.claude`: it is what plain `claude` and a session with no account chosen run on. The
+ * folder is made and linked before Claude starts, because Claude makes its own `plugins/` and `skills/` on first run and a link can no longer take their
  * place. A folder made for a sign-in that brought no new account is removed again, and only that one.
  */
 
@@ -55,8 +56,10 @@ interface OpenSignIn {
   dir: string;
   /** Made for this sign-in, so it is ours to remove. */
   made: boolean;
-  /** Whose login the folder held at the start; null for a new one. */
+  /** Whose login the folder held at the start; null for a new one, and for a `~/.claude` nobody was signed in to. */
   before: string | null;
+  /** The account the sign-in was asked for; null for a new one. */
+  asked: string | null;
   /** The accounts that had a folder at the start. */
   listed: ReadonlySet<string>;
   child: SignInChild;
@@ -139,21 +142,24 @@ async function follow(job: OpenSignIn): Promise<AccountSignIn> {
     return uuid !== null && uuid !== job.before;
   };
   while (!job.exited && !job.cancelled && !arrived() && Date.now() < deadline) await pause(job, deps.pollMs);
-  // Cancelled wins over a login that lands while the child is being stopped: the user was told it would come to nothing.
+  // Cancelled wins over a login that lands while the child is being stopped, but only in a folder made for it, which goes again. In `~/.claude` the login stays.
   const cancelled = job.cancelled;
   if (!cancelled && arrived()) await gone(job, deps.settleMs);
   await stop(job);
 
   const uuid = folderAccountUuid(job.dir);
   const unfinished: AccountSignIn = { accountUuid: job.before, state: 'unfinished', name: nameOf(job.before) };
-  if (!job.made) {
+  if (job.before !== null) {
     if (uuid && uuid !== job.before) return { accountUuid: uuid, state: 'changed', name: nameOf(uuid) };
     // The identity was there before, so only Claude itself can say that the login behind it is new.
     return !cancelled && job.code === 0 ? { ...unfinished, state: 'done' } : unfinished;
   }
-  if (uuid && !cancelled && !job.listed.has(uuid)) return { accountUuid: uuid, state: 'done', name: nameOf(uuid) };
-  removeFolder(job.dir);
-  return uuid && !cancelled ? { accountUuid: uuid, state: 'already', name: nameOf(uuid) } : unfinished;
+  const stays = uuid !== null && !(cancelled && job.made);
+  if (stays && !job.listed.has(uuid)) {
+    return { accountUuid: uuid, state: job.asked === null || uuid === job.asked ? 'done' : 'other', name: nameOf(uuid) };
+  }
+  if (job.made) removeFolder(job.dir);
+  return stays ? { accountUuid: uuid, state: 'already', name: nameOf(uuid) } : unfinished;
 }
 
 /** A server that stops mid-way would leave a page nobody waits for and a folder nobody asked for. Synchronous: it runs on `exit`. */
@@ -168,18 +174,18 @@ function hookExit(): void {
 }
 
 /**
- * Open a sign-in: on the account's own folder when it has one, else on a new folder. `onSignedIn` hears which account a login came back for, so its limits
- * need not wait for the next read.
+ * Open a sign-in: on the account's own folder when it has one, else on `~/.claude` while there is no main login and it is free, else on a new folder. `onSignedIn` hears
+ * which account a login came back for, so its limits need not wait for the next read.
  */
 export function startSignIn(
-  req: { accountUuid?: string }, onSignedIn: (uuid: string) => void = () => {}
+  req: { accountUuid?: string }, onSignedIn: (uuid: string) => Promise<void> = async () => {}
 ): { ok: true } | { ok: false; error: string } {
   if (open) return { ok: false, error: 'a sign-in is already open' };
-  const { accounts } = machineAccounts();
+  const { accounts, mainUuid } = machineAccounts();
   const account = accounts.find(a => a.accountUuid === req.accountUuid);
   if (req.accountUuid !== undefined && !account) return { ok: false, error: 'unknown account' };
 
-  let dir = account?.folder?.dir;
+  let dir = account?.folder?.dir ?? (mainUuid === null && folderAccountUuid(plainFolder()) === null ? plainFolder() : undefined);
   const made = !dir;
   try {
     dir ??= makeFolder();
@@ -198,7 +204,8 @@ export function startSignIn(
     return { ok: false, error: 'claude could not be started' };
   }
   const job: OpenSignIn = {
-    dir, made, before: made ? null : folderAccountUuid(dir), listed: new Set(accounts.flatMap(a => (a.folder ? [a.accountUuid] : []))),
+    dir, made, before: made ? null : folderAccountUuid(dir), asked: account?.accountUuid ?? null,
+    listed: new Set(accounts.flatMap(a => (a.folder ? [a.accountUuid] : []))),
     child, exited: false, code: null, cancelled: false, wake: () => {}, finished: Promise.resolve()
   };
   const ended = (code: number | null): void => { job.exited = true; job.code = code; job.wake(); };
@@ -212,7 +219,10 @@ export function startSignIn(
     if (open !== job) return;
     open = null;
     shown = { ...result, accountUuid: result.accountUuid ?? account?.accountUuid ?? null, name: result.name ?? account?.name ?? null };
-    if (result.accountUuid && (result.state === 'done' || result.state === 'changed')) onSignedIn(result.accountUuid);
+    if (!result.accountUuid || result.state === 'already' || result.state === 'unfinished') return;
+    const outcome = shown = { ...shown, reading: true };
+    const read = (): void => { if (shown === outcome) shown = { accountUuid: outcome.accountUuid, state: outcome.state, name: outcome.name }; };
+    void onSignedIn(result.accountUuid).then(read, read);
   });
   return { ok: true };
 }

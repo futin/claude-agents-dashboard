@@ -12,10 +12,15 @@ import type { AccountColor, AccountInfo, AccountPatch, AccountSignIn, AccountsRe
 
 /** While Claude's page is open in a browser the server learns the outcome on its own, and the card should show it soon after. */
 const SIGN_IN_POLL_MS = 2_000;
+/** How many of those polls wait for a login that came back to be read: a source that hangs would keep the server at it. */
+const READ_POLLS = 15;
 const COLORS: readonly AccountColor[] = ['a1', 'a2', 'a3', 'a4', 'a5', 'a6'];
 
 /** One write under `/api/accounts/`; null when it went through, else why it did not. */
 type Send = (path: string, body: object) => Promise<string | null>;
+
+/** A login that is here and no longer works, as far as the last read of it tells. */
+const loginEnded = (a: AccountInfo): boolean => a.signedIn && (a.usageStatus === 'token-expired' || a.usageStatus === 'signed-out');
 
 /** Settings › Shared › Accounts: which account new sessions run on, what each is called, and signing one in. See docs/subsystems/accounts.md. */
 export function AccountsCard() {
@@ -38,18 +43,34 @@ function Card({ data, send, reload }: { data: AccountsResponse; send: Send; relo
   const [signInError, setSignInError] = useState<string | null>(null);
   const [defaultError, setDefaultError] = useState<string | null>(null);
   // The server keeps the last outcome, so only a card that saw the sign-in open says how it ended.
-  const [watched, setWatched] = useState<{ forNew: boolean } | null>(null);
+  const [watched, setWatched] = useState<{ asked: string | null } | null>(null);
+  const [gaveUp, setGaveUp] = useState(false);
+  // The server's word, not `watched`: the login may have come back while Settings was closed.
+  const back = signIn?.state === 'done' && signIn.reading ? accounts.find(a => a.accountUuid === signIn.accountUuid) : undefined;
+  const reading = !!back && loginEnded(back) && !gaveUp;
+  // State alone lets a second click through before the first one has rendered.
+  const sending = useRef(false);
   const nameInputs = useRef(new Map<string, HTMLInputElement>());
 
   useEffect(() => {
     if (!waiting) return;
-    setWatched(w => w ?? { forNew: waiting.accountUuid === null });
+    setWatched(w => w ?? { asked: waiting.accountUuid });
+    setGaveUp(false);
     setAdding(false);
-    return startVisiblePoll({ ...documentVisibility(), poll: reload, intervalMs: SIGN_IN_POLL_MS, pollOnStart: false });
+    const stop = startVisiblePoll({ ...documentVisibility(), poll: reload, intervalMs: SIGN_IN_POLL_MS, pollOnStart: false });
+    // Whatever went wrong with a click was about this sign-in, which is over.
+    return () => { stop(); setSignInError(null); };
   }, [!!waiting, reload]);
 
   useEffect(() => {
-    if (!watched?.forNew || signIn?.state !== 'done' || !signIn.accountUuid) return;
+    if (!reading) return;
+    let left = READ_POLLS;
+    const poll = () => { if (left-- > 0) reload(); else setGaveUp(true); };
+    return startVisiblePoll({ ...documentVisibility(), poll, intervalMs: SIGN_IN_POLL_MS, pollOnStart: false });
+  }, [reading, reload]);
+
+  useEffect(() => {
+    if (!watched || watched.asked !== null || signIn?.state !== 'done' || !signIn.accountUuid) return;
     const input = nameInputs.current.get(signIn.accountUuid);
     if (!input) return; // its row comes with a later answer
     input.focus();
@@ -58,12 +79,15 @@ function Card({ data, send, reload }: { data: AccountsResponse; send: Send; relo
   }, [watched, signIn, accounts]);
 
   async function startSignIn(accountUuid?: string) {
+    if (sending.current) return;
+    sending.current = true;
     setWatched(null);
     setSignInError(await send('sign-in', accountUuid ? { accountUuid } : {}));
+    sending.current = false;
   }
 
   return (
-    <SettingsGroup title="Accounts" sub={`Claude logins on this ${data.mac ? 'Mac' : 'machine'}`}>
+    <SettingsGroup className="accts" title="Accounts" sub={`Claude logins on this ${data.mac ? 'Mac' : 'machine'}`}>
       {several && (
         <SettingsRow name="New sessions run on" hint="Also used by routines, backlog-manager and audit-manager">
           <DefaultSelect data={data} onPick={async uuid => setDefaultError(await send('default', { accountUuid: uuid }))} />
@@ -76,8 +100,9 @@ function Card({ data, send, reload }: { data: AccountsResponse; send: Send; relo
           key={a.accountUuid}
           a={a}
           editable={editable}
+          usageShown={data.usageShown}
           onPatch={patch => send(encodeURIComponent(a.accountUuid), patch)}
-          onSignIn={waiting ? null : () => void startSignIn(a.accountUuid)}
+          onSignIn={waiting || (reading && a === back) ? null : () => void startSignIn(a.accountUuid)}
           nameRef={el => { if (el) nameInputs.current.set(a.accountUuid, el); else nameInputs.current.delete(a.accountUuid); }}
         />
       ))}
@@ -87,7 +112,7 @@ function Card({ data, send, reload }: { data: AccountsResponse; send: Send; relo
           <p className="sacc-note">Sessions you move between accounts in a terminal are counted for the first account.</p>
         </>
       )}
-      {watched && !waiting && signIn && <Ended signIn={signIn} />}
+      {watched && !waiting && signIn && <Ended signIn={signIn} asked={accounts.find(a => a.accountUuid === watched.asked)?.name} />}
       {waiting || adding ? (
         <Steps
           machine={data.machine}
@@ -123,16 +148,17 @@ function DefaultSelect({ data, onPick }: { data: AccountsResponse; onPick: (uuid
   );
 }
 
-function AccountRow({ a, editable, onPatch, onSignIn, nameRef }: {
-  a: AccountInfo; editable: boolean;
+function AccountRow({ a, editable, usageShown, onPatch, onSignIn, nameRef }: {
+  a: AccountInfo; editable: boolean; usageShown: boolean;
   onPatch: (patch: AccountPatch) => Promise<string | null>;
-  /** null while another sign-in is open: one runs at a time. */
+  /** null while a sign-in is open, or this one's login is still to be read: one runs at a time. */
   onSignIn: (() => void) | null;
   nameRef: (el: HTMLInputElement | null) => void;
 }) {
   const [picking, setPicking] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const expired = a.signedIn && (a.usageStatus === 'token-expired' || a.usageStatus === 'signed-out');
+  // With usage off no login is read, so a dead one looks like any other.
+  const again = loginEnded(a) || (a.signedIn && !usageShown);
   const save = async (patch: AccountPatch): Promise<boolean> => {
     const why = await onPatch(patch);
     setError(why);
@@ -152,12 +178,12 @@ function AccountRow({ a, editable, onPatch, onSignIn, nameRef }: {
         {a.signedIn ? (
           <>
             {a.plan && <b>{a.plan}</b>}
-            {a.readAtMs === null ? 'Limits not read yet' : `Limits read ${formatAgo(a.readAtMs)} ago`}
+            {!usageShown ? 'Limits are turned off' : a.readAtMs === null ? 'Limits not read yet' : `Limits read ${formatAgo(a.readAtMs)} ago`}
           </>
         ) : 'Not signed in here'}
       </span>
-      {(expired || !a.signedIn) && (
-        <button type="button" className="addb sacc-in" disabled={!onSignIn} onClick={() => onSignIn?.()}>{expired ? 'Sign in again' : 'Sign in'}</button>
+      {(again || !a.signedIn) && (
+        <button type="button" className="addb sacc-in" disabled={!onSignIn} onClick={() => onSignIn?.()}>{again ? 'Sign in again' : 'Sign in'}</button>
       )}
       {picking && editable && (
         <div className="swatches" role="group" aria-label={`Colour of ${a.name}`}>
@@ -236,9 +262,10 @@ function Steps({ machine, waiting, naming, error, onSignIn, onClose }: {
   );
 }
 
-function Ended({ signIn }: { signIn: AccountSignIn }) {
+function Ended({ signIn, asked }: { signIn: AccountSignIn; asked: string | undefined }) {
   const text = signIn.state === 'already' ? `${signIn.name} is already signed in here.`
     : signIn.state === 'changed' ? `This login now belongs to ${signIn.name}.`
+    : signIn.state === 'other' ? `${signIn.name} was signed in, not ${asked ?? 'the account you picked'}. The browser may be signed in to that account.`
     : signIn.state === 'unfinished' ? 'Sign-in was not finished.' : null;
   return text && <p className="sacc-said" role="status">{text}</p>;
 }

@@ -7,12 +7,13 @@
  *   run-routine <job> [--trigger schedule|manual] [--only <pin>...]
  *
  * Exit 0 every step ok (or a refusal), 1 a step failed or the run failed before its first step, 75 the job's lock is held by a live wrapper,
- * 143 SIGTERM (130 SIGINT, 129 SIGHUP, handled the same way), 64 a usage error. The environment is exactly what reconcile bakes: PATH, HOME,
- * CLAUDE_BIN, SPAWN_MAX_PERMISSION, SYNC_PERMISSION_MODE, ROUTINE_MACHINE, ROUTINES_DIR. `RUN_ROUTINE_GRACE_MS` (not baked) is a test seam for the
+ * 143 SIGTERM (130 SIGINT, 129 SIGHUP, handled the same way), 64 a usage error. The environment is exactly what reconcile bakes (`routineEnv`,
+ * routine-config.ts): PATH, HOME, USER, LOGNAME, CLAUDE_BIN, SPAWN_MAX_PERMISSION, SYNC_PERMISSION_MODE, ROUTINE_MACHINE, ROUTINES_DIR, and only where it is
+ * needed CLAUDE_CONFIG_DIR, which names a login folder this wrapper would not find or not take for the main one. `RUN_ROUTINE_GRACE_MS` (not baked) is a test seam for the
  * 10 s TERM→KILL grace, `RUN_ROUTINE_WHEN_TIMEOUT_MS` (not baked) one for the 60 s `when:` gate limit.
  *
  * Every step runs on the dashboard's default account, read once per run from `~/.claude/dashboard/accounts.json` because the server may not be up
- * (docs/subsystems/accounts.md).
+ * (docs/subsystems/accounts.md). Where that file cannot be read and several logins are here, every step fails: nothing says which one was chosen.
  *
  * An error thrown mid-run (a full disk under `append`) exits 1 without an `end` record; the server's fold reads that run as lost, which is the truth.
  *
@@ -25,7 +26,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { accountDataDir, folderAccountUuid, folderEnv, listLoginFolders, sharesProjects } from './account-folders.mjs';
+import { folderAccountUuid, folderEnv, listLoginFolders, readAccountStore, sharesProjects } from './account-folders.mjs';
 import { lastBefore, parseCron } from './cron.mjs';
 import { clampPermission, isWrapperCommand, parseJob, sameBoot } from './routine-file.mjs';
 
@@ -130,16 +131,6 @@ function reasonOf(line) {
     if (v && typeof v === 'object' && !Array.isArray(v) && typeof v.reason === 'string') return v.reason;
   } catch { /* plain text */ }
   return line;
-}
-
-/** The account chosen for new sessions; null, the main one, when none is or the file cannot be trusted. The format is server/lib/account-store.ts's. */
-function defaultAccount() {
-  try {
-    const store = JSON.parse(fs.readFileSync(path.join(accountDataDir(home()), 'accounts.json'), 'utf8'));
-    return store?.version === 1 && typeof store.defaultAccountUuid === 'string' ? store.defaultAccountUuid : null;
-  } catch {
-    return null;
-  }
 }
 
 function tailOf(text) {
@@ -282,14 +273,19 @@ class Wrapper {
 
   /** Settle which login the run uses, and with it the environment its steps get. */
   chooseLogin() {
-    this.account = defaultAccount();
+    const store = readAccountStore(home());
     const folders = listLoginFolders(home());
+    // The choice cannot be read and could mean either login: the server refuses a new session then, too (`defaultLost`, account-store.ts).
+    this.defaultLost = store === null && folders.length > 1;
+    // Null is the main one.
+    this.account = store?.defaultAccountUuid ?? null;
     this.login = folders.find((f) => (this.account === null ? f.main : f.accountUuid === this.account)) ?? null;
     this.env = { ...(this.login ? folderEnv(process.env, this.login.dir, home()) : process.env), CLAUDE_DASHBOARD_ROUTINE: this.job };
   }
 
   /** Why the chosen account cannot run a step now, else null. Asked before every step: a run can outlast a login. Links are the server's to make, not ours. */
   loginProblem() {
+    if (this.defaultLost) return 'the default account cannot be read from accounts.json';
     if (this.account === null) return null;
     if (!this.login) return 'account is not signed in';
     if (folderAccountUuid(this.login.dir, home()) !== this.account) return 'account folder holds another account';

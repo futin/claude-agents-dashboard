@@ -1978,6 +1978,11 @@ export async function run(): Promise<number> {
     assert.deepStrictEqual(ids(`--resume ${O} --fork-session --session-id ${N} -n Copy of x`), [N]);
     assert.deepStrictEqual(ids(`--session-id ${N} --resume=${O} --fork-session`), [N]);
     assert.deepStrictEqual(ids(`--resume ${O} --session-id ${N}`), [O, N]);
+    assert.deepStrictEqual(ids(`--resume ${O} --fork-session`), [], 'a terminal fork names no session of its own');
+    assert.deepStrictEqual(ids(`--fork-session --resume ${O}`), []);
+    assert.deepStrictEqual(ids(`why does --fork-session --resume ${O}`), [O], 'a prompt may come first as well');
+    assert.deepStrictEqual(ids(`--resume ${O} why does --fork-session keep the id`), [O], 'a prompt is on the line too');
+    assert.deepStrictEqual(ids(`--resume ${O} explain --resume ${N} --fork-session`), [O], 'each --resume is judged by its own neighbours');
     assert.deepStrictEqual([...scan.parsePsSessionIds(`1 claude --resume ${O} --fork-session --session-id ${N}\n2 claude --resume ${O}`)], [N, O]);
   })) p++; else f++;
 

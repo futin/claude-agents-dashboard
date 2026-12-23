@@ -26,6 +26,42 @@ export function plainFolder(homeDir) {
 export function accountDataDir(homeDir) {
     return path.join(plainFolder(homeDir), 'dashboard');
 }
+export function accountStoreFile(homeDir) {
+    return path.join(accountDataDir(homeDir), 'accounts.json');
+}
+function isStoredAccount(a) {
+    if (!a || typeof a !== 'object')
+        return false;
+    const r = a;
+    const optionalText = (v) => v === undefined || typeof v === 'string';
+    return typeof r.accountUuid === 'string' && r.accountUuid !== '' && Number.isInteger(r.number) && r.number > 0
+        && typeof r.addedAtMs === 'number' && optionalText(r.name) && optionalText(r.badge) && optionalText(r.color);
+}
+/**
+ * The file as stored; an empty one when it does not exist yet; null when it is there and cannot be trusted. Here and not in `account-store.ts`, because the
+ * routine wrapper has to reject exactly the files the server rejects, or the two would run on different accounts.
+ */
+export function readAccountStore(homeDir) {
+    let text;
+    try {
+        text = fs.readFileSync(accountStoreFile(homeDir), 'utf8');
+    }
+    catch (e) {
+        return e.code === 'ENOENT' ? { version: 1, defaultAccountUuid: null, accounts: [] } : null;
+    }
+    try {
+        const parsed = JSON.parse(text);
+        const def = parsed?.defaultAccountUuid ?? null;
+        if (parsed?.version !== 1 || (def !== null && typeof def !== 'string'))
+            return null;
+        if (!Array.isArray(parsed.accounts) || !parsed.accounts.every(isStoredAccount))
+            return null;
+        return { ...parsed, defaultAccountUuid: def };
+    }
+    catch {
+        return null;
+    }
+}
 /** `~/.claude`'s identity is in `~/.claude.json`, beside it; every other folder keeps its own inside. */
 export function identityFile(dir, homeDir) {
     return dir === plainFolder(homeDir) ? claudeJsonPath(homeDir) : path.join(dir, '.claude.json');
@@ -64,16 +100,32 @@ function listedIdentity(dir, homeDir) {
     identities.set(file, { key, uuid });
     return uuid;
 }
+/** The folder in `CLAUDE_CONFIG_DIR`; null when that is unset. */
+function givenFolder(env) {
+    const given = env.CLAUDE_CONFIG_DIR?.trim();
+    return given ? path.resolve(given) : null;
+}
 /**
- * Every signed-in folder, the main one first and the rest by folder name, one per account. `~/.claude` is main whenever it holds a login, whatever
- * `CLAUDE_CONFIG_DIR` this process was started with, so a dev server started inside another account's session, production and the routines agree. Only
- * without a login there is it the folder this process was given.
+ * The folder whose `projects/` this process reads (`projectsRoot`, `scan.ts`, follows `CLAUDE_CONFIG_DIR`): `~/.claude`, unless the given folder keeps its
+ * sessions apart. A login folder that merely lacks the link is not apart, because it gets one at the next start or launch.
  */
-export function listLoginFolders(homeDir, env = process.env) {
+function sessionsFolder(homeDir, env) {
+    const plain = plainFolder(homeDir);
+    const given = givenFolder(env);
+    if (!given || given === plain || sharesItem(given, 'projects', homeDir))
+        return plain;
+    return fs.existsSync(path.join(given, 'projects')) || !listedIdentity(given, homeDir) ? given : plain;
+}
+/**
+ * Every signed-in folder, the main one first and the rest by folder name, also when two hold the same account. `~/.claude` is main whenever it holds a
+ * login, whatever `CLAUDE_CONFIG_DIR` this process was started with, so a dev server started inside another account's session, production and the routines
+ * agree. The folder this process was given is main without a login there, and whenever it keeps its sessions apart: a launch on `~/.claude` would then write
+ * where this process never looks. Apart and not signed in, it leaves no main at all.
+ */
+export function signedInFolders(homeDir, env = process.env) {
     const home = homeDir || os.homedir();
     const plain = plainFolder(homeDir);
-    const given = env.CLAUDE_CONFIG_DIR?.trim();
-    const own = given ? path.resolve(given) : null;
+    const own = givenFolder(env);
     let names = [];
     try {
         names = fs.readdirSync(home).filter(n => n.startsWith('.claude-'));
@@ -86,16 +138,16 @@ export function listLoginFolders(homeDir, env = process.env) {
         const accountUuid = listedIdentity(dir, homeDir);
         return accountUuid ? [{ dir, accountUuid }] : [];
     });
-    const mainDir = [plain, own].find(d => signedIn.some(x => x.dir === d));
+    const apart = sessionsFolder(homeDir, env) !== plain;
+    const mainDir = (apart ? [own] : [plain, own]).find(d => signedIn.some(x => x.dir === d));
     const order = (dir) => `${path.basename(dir)}\0${dir}`;
     signedIn.sort((x, y) => Number(y.dir === mainDir) - Number(x.dir === mainDir) || (order(x.dir) < order(y.dir) ? -1 : 1));
+    return signedIn.map(({ dir, accountUuid }) => ({ dir, main: dir === mainDir, accountUuid }));
+}
+/** {@link signedInFolders}, one per account: the folder a session on that account runs in. */
+export function listLoginFolders(homeDir, env = process.env) {
     const seen = new Set();
-    return signedIn.flatMap(({ dir, accountUuid }) => {
-        if (seen.has(accountUuid))
-            return [];
-        seen.add(accountUuid);
-        return [{ dir, main: dir === mainDir, accountUuid }];
-    });
+    return signedInFolders(homeDir, env).filter(({ accountUuid }) => !seen.has(accountUuid) && seen.add(accountUuid));
 }
 /** The macOS Keychain entry Claude Code keeps a folder's login under: the plain name for `~/.claude`, a hash of the path behind it for any other. */
 export function keychainService(dir, homeDir) {
@@ -114,16 +166,21 @@ export function folderEnv(base, dir, homeDir) {
         env.CLAUDE_CONFIG_DIR = dir;
     return env;
 }
-/** Whether `dir/item` and `~/.claude/item` are the same thing on disk, through however many links. */
-export function sharesItem(dir, item, homeDir) {
+/** Through however many links; false when either is missing. */
+function sameOnDisk(a, b) {
     try {
-        return fs.realpathSync(path.join(dir, item)) === fs.realpathSync(path.join(plainFolder(homeDir), item));
+        return fs.realpathSync(a) === fs.realpathSync(b);
     }
     catch {
         return false;
     }
 }
+/** Whether `dir/item` and `~/.claude/item` are the same thing on disk. */
+export function sharesItem(dir, item, homeDir) {
+    return sameOnDisk(path.join(dir, item), path.join(plainFolder(homeDir), item));
+}
 /** Whether a session run in `dir` lands where the dashboard reads transcripts. Without it a launch would vanish from the board, so it is refused. */
-export function sharesProjects(dir, homeDir) {
-    return dir === plainFolder(homeDir) || sharesItem(dir, 'projects', homeDir);
+export function sharesProjects(dir, homeDir, env = process.env) {
+    const read = sessionsFolder(homeDir, env);
+    return dir === read || sameOnDisk(path.join(dir, 'projects'), path.join(read, 'projects'));
 }

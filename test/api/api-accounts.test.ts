@@ -6,10 +6,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { cancelSignIn, resetSignIn, setSignInDeps, type SignInChild } from '../../server/lib/account-login.js';
+import { cancelSignIn, resetSignIn, setSignInDeps, signInState, type SignInChild } from '../../server/lib/account-login.js';
 import type { AccountsResponse } from '../../shared/types.js';
-import { A, B, bed, settled, type Bed } from '../account-bed.js';
+import { A, B, bed, settled, until, type Bed } from '../account-bed.js';
 import { testAsync, type Reply } from '../api-harness.js';
+
+const C = 'cccccccc-3333-4333-8333-333333333333';
 
 const post = (b: Bed, at: string, body?: unknown): Promise<Reply> =>
   b.h.req(at, { method: 'POST', body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body) });
@@ -54,7 +56,7 @@ export async function run(): Promise<number> {
     assert.deepEqual(body.accounts.map(a => a.usageStatus), ['ok', 'ok']);
     assert.ok(body.accounts.every(a => typeof a.readAtMs === 'number'));
     assert.equal(body.defaultAccountUuid, A);
-    assert.equal(body.editable, true);
+    assert.deepEqual([body.editable, body.usageShown], [true, true]);
     assert.equal(body.machine, os.hostname().replace(/\.local$/, ''));
     assert.equal(body.mac, process.platform === 'darwin');
     assert.equal(body.signIn, null);
@@ -76,14 +78,22 @@ export async function run(): Promise<number> {
     await list(b);
     b.signOut('.claude-b');
     const account = (await list(b)).accounts[1]!;
-    assert.deepEqual([account.signedIn, account.usage, account.plan, account.ownItems], [false, null, null, []]);
+    assert.deepEqual([account.signedIn, account.usage, account.usageStatus, account.plan, account.ownItems], [false, null, 'signed-out', null, []]);
+  }))) p++; else f++;
+
+  if (await testAsync('GET says when the names cannot be edited: an accounts.json that does not parse', () => bed(async b => {
+    await list(b);
+    fs.writeFileSync(path.join(b.h.home, '.claude', 'dashboard', 'accounts.json'), '{');
+    const body = await list(b);
+    assert.deepEqual([body.editable, body.accounts.map(a => a.name)], [false, ['Account 1', 'Account 2']]);
   }))) p++; else f++;
 
   if (await testAsync('with SHOW_USAGE off nothing about limits is read or answered', () => bed(async b => {
     let asked = 0;
     b.tokens[A] = b.tokens[B] = { get state() { asked++; return 'expired' as const; } } as never;
-    const { accounts } = await list(b);
-    assert.deepEqual(accounts.map(a => [a.usage, a.readAtMs]), [[null, null], [null, null]]);
+    const { accounts, usageShown } = await list(b);
+    assert.deepEqual(accounts.map(a => [a.usage, a.readAtMs, a.usageStatus]), [[null, null, 'unavailable'], [null, null, 'unavailable']]);
+    assert.equal(usageShown, false);
     assert.equal(asked, 0);
   }, { env: 'SHOW_USAGE=false\nSKIP_PROC_SCAN=true\n' }))) p++; else f++;
 
@@ -108,6 +118,15 @@ export async function run(): Promise<number> {
     }
     for (const bad of ['{not json', '[]', 'null', '"x"']) assert.equal((await post(b, `/api/accounts/${A}`, bad)).status, 400, bad);
     assert.equal((await list(b)).accounts[0]!.name, 'Account 1');
+  }))) p++; else f++;
+
+  if (await testAsync('a name and a badge are each said to be set on their own', () => bed(async b => {
+    const set = async (patch: object): Promise<boolean[]> => {
+      const { accounts } = (await post(b, `/api/accounts/${B}`, patch)).json as unknown as AccountsResponse;
+      return [accounts[1]!.nameSet, accounts[1]!.badgeSet];
+    };
+    assert.deepEqual(await set({ name: 'Work' }), [true, false]);
+    assert.deepEqual(await set({ name: null, badge: 'W' }), [false, true]);
   }))) p++; else f++;
 
   if (await testAsync('POST /default changes the default, and refuses an account that cannot be one', () => bed(async b => {
@@ -146,6 +165,28 @@ export async function run(): Promise<number> {
       resetSignIn();
     }
   }))) p++; else f++;
+
+  for (const shown of [true, false]) {
+    if (await testAsync(`a login that came back is ${shown ? 'read at once' : 'not read'} with SHOW_USAGE=${shown}`, () => bed(async b => {
+      const { dirs } = fakeLogin();
+      try {
+        let asked = 0;
+        Object.defineProperty(b.tokens, C, { get: () => { asked++; return { state: 'expired' }; } });
+        await post(b, '/api/accounts/sign-in', {});
+        fs.writeFileSync(path.join(dirs[0]!, '.claude.json'), JSON.stringify({ oauthAccount: { accountUuid: C, fullName: 'Cy', emailAddress: 'cy@example.com' } }));
+        await until('the sign-in ends', () => signInState()?.state === 'done');
+        // Nothing has asked for the list since, so only the sign-in itself can have read the limits.
+        if (shown) await until('the new login is read', () => asked > 0);
+        else await new Promise(r => setTimeout(r, 50));
+        assert.equal(asked > 0, shown);
+        assert.equal((await list(b)).accounts[2]!.accountUuid, C);
+      } finally {
+        await cancelSignIn();
+        setSignInDeps(null);
+        resetSignIn();
+      }
+    }, { env: `SHOW_USAGE=${shown}\nSKIP_PROC_SCAN=true\n` }))) p++; else f++;
+  }
 
   if (await testAsync('only POST writes, and an undecodable id is a 400', () => bed(async b => {
     for (const at of [`/api/accounts/${A}`, '/api/accounts/default', '/api/accounts/sign-in', '/api/accounts/sign-in/cancel']) {

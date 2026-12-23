@@ -62,7 +62,8 @@ export async function run(): Promise<number> {
     if (await test(`${theme}: the control's and the card's small text reads at 4.5:1`, () => {
       const t = tokens(theme);
       // The list's open row is --strip-hi; everything else here stands on a card.
-      const pairs = [['.cont-list .hint', 'strip'], ['.cont-list .hint', 'strip-hi'], ['.cont-err', 'strip'], ['.cont-err', 'strip-hi'], ['.sacc-err', 'strip']];
+      const pairs = [['.cont-list .hint', 'strip'], ['.cont-list .hint', 'strip-hi'], ['.cont-err', 'strip'], ['.cont-err', 'strip-hi'], ['.sacc-err', 'strip'],
+        ['.sacc-err', 'board']];
       const fails = pairs.map(([sel, bg]) => [sel, bg, contrast(textColor(sel, t), t[bg])] as const).filter(([, , r]) => r < 4.5);
       assert.deepStrictEqual(fails.map(([sel, bg, r]) => `${sel} on --${bg}: ${r.toFixed(2)}:1`), []);
     })) p++; else f++;

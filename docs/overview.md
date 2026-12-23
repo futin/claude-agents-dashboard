@@ -37,8 +37,9 @@ via `tsx`, dev and prod alike).
   The exceptions:
   - the answer POST endpoints, into RAM-only stores ([remote answers](subsystems/remote-answer.md));
   - six gitignored state files at the repo root, found by walking up for `package.json` (`dashboardStateDir()`; under `DASHBOARD_STATE_DIR` when set,
-    [docker](workflows/docker.md)): `.remote-answer.json`, `.dashboard-settings.json` ([settings](subsystems/settings.md)), the three usage-recording files, one set per
-    [account](subsystems/accounts.md#limits-and-recording), written only while recording is on (off by default, [usage limits](subsystems/usage-limits.md)), and `.plugin-trim/`
+    [docker](workflows/docker.md)): `.remote-answer.json`, `.dashboard-settings.json` ([settings](subsystems/settings.md)), the three usage-recording files, in
+    `accounts/<accountUuid>/` there once an [account](subsystems/accounts.md#limits-and-recording) is known (beside `accounts/taken-over.json`, the
+    note that the older files moved), written only while recording is on (off by default, [usage limits](subsystems/usage-limits.md)), and `.plugin-trim/`
     ([spawn options](subsystems/spawn-options.md#plugin-trim-trimplugins));
   - [spawning a `claude -p` process](subsystems/spawn.md), off by default (empty `CLAUDE_BIN`): the first exception outside the dashboard's own state, since
     it writes a whole new session's transcript ([session surfaces](subsystems/session-surfaces.md) maps where that session can be continued);

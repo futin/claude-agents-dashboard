@@ -489,9 +489,9 @@ code,kbd,samp,pre{font-family:inherit}
 /* signed out · token expired — the credential is readable but blank (or stale),
    so there are no windows to draw and the account has no name. The chip keeps
    its geometry and swaps its contents: an empty ring where the avatar was, the
-   state where the name was. The command itself is in the popover, as VISIBLE
-   text: `title` never fires on a phone, and the dashboard cannot sign anyone in
-   — so saying the command is the whole of the remedy.
+   state where the name was. What to do about it is in the popover, as VISIBLE
+   text: `title` never fires on a phone. It points to Settings, where the
+   sign-in runs.
    Declared on its own rather than under `.acct.out`, because the popover draws
    the same mark at a second size. */
 .ring{flex:none;display:grid;place-items:center;width:26px;height:26px;border-radius:999px;border:1.5px dashed var(--hairline2);color:var(--ink3)}
@@ -538,7 +538,6 @@ code,kbd,samp,pre{font-family:inherit}
 .acct-pop .out-head{display:flex;align-items:center;gap:10px;margin-bottom:10px}
 .acct-pop .out-head .n{font-size:14px;font-weight:600}
 .acct-pop .out-body{font-size:12.5px;line-height:1.5;color:var(--ink2)}
-.acct-pop .cmd{display:block;margin-top:12px;padding:10px 12px;background:var(--steel);border-radius:12px;font-size:12.5px;font-weight:600;color:var(--ink)}
 .acct-pop .out-note{margin-top:12px;font-size:11.5px;color:var(--ink3);line-height:1.45}
 
 /* the chip's phone home. The bar has a wordmark and a 44px burger already, so
@@ -1021,7 +1020,8 @@ code,kbd,samp,pre{font-family:inherit}
 .ledger tr.selected td{background:var(--strip-hi);border-top-color:transparent;padding-bottom:12px}
 .ledger tr.expand td{padding:0 20px 18px 45px;border-top:0;background:var(--strip-hi)}
 .ledger tr.selected td:first-child,.ledger tr.expand td{box-shadow:inset 3px 0 0 var(--ink)}
-.ledger tr.expand+tr td{border-top-color:transparent}
+/* The continue line of a closed row is a `tr.expand` too, but no block that ends there: the session below keeps its divider. */
+.ledger tr.expand:not(.cont-line)+tr td{border-top-color:transparent}
 .ledger tr.expand .expanded{margin-top:0;padding-top:14px;border-top:1px solid var(--hairline2)}
 .ledger .name{font-size:14px;font-weight:500;letter-spacing:-.01em;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ledger .name .ag-pill{margin-left:6px;vertical-align:1px}
@@ -2422,7 +2422,9 @@ body.pj-dragging,body.pj-dragging *{cursor:grabbing!important;user-select:none}
 .steps li .addb{grid-column:2;justify-self:start}
 .steps .sacc-err{margin-top:12px}
 .steps-wait{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:16px;padding-top:14px;border-top:1px solid var(--hairline);font-size:13px;color:var(--ink2)}
-@media (min-width:640px){
+/* By the card's own width: two of them stand side by side from lg, where each is as narrow as on a phone and the name would be cut off. */
+.set-group.accts{container-type:inline-size}
+@container (min-width:420px){
   .sacc{grid-template-columns:36px minmax(0,1fr) 64px minmax(0,1.25fr)}
   .sacc .inf{grid-column:auto}
   .steps li{grid-template-columns:24px minmax(0,1fr) auto}
@@ -2450,7 +2452,7 @@ body.pj-dragging,body.pj-dragging *{cursor:grabbing!important;user-select:none}
 /* Settings holds its phone density as the base tier — a settings row is short
    text ending in a control, not a measure that needs width — and restores the
    desktop shape at md: centred rows and the fixed control widths the phone
-   traded for full-width wrapping. The two columns follow at lg, below. At 375px two stacked
+   traded for full-width wrapping. The two columns follow at xl, below. At 375px two stacked
    columns are ~155px each and the prose under every heading breaks to three
    words a line; that is the phone shape this block leaves alone. */
 @media (min-width:768px){
@@ -2465,9 +2467,8 @@ body.pj-dragging,body.pj-dragging *{cursor:grabbing!important;user-select:none}
   .set-seg button{flex:0 1 auto;min-height:auto}
   .set-themes{grid-template-columns:repeat(5,1fr)}
 }
-/* Two columns wait for lg: at md each would be 232px, a 184px row inside its
-   padding, and the 220px text input above would run past it. */
-@media (min-width:1024px){
+/* Two columns wait for xl: at lg the 220px text input and the wider selects above leave the text beside them one or two words a line. */
+@media (min-width:1280px){
   .set-cols{grid-template-columns:1fr 1fr}
 }
 
@@ -2499,7 +2500,7 @@ body.pj-dragging,body.pj-dragging *{cursor:grabbing!important;user-select:none}
    the floor — tapping one opens a native picker sheet rather than putting a
    caret in the page, which is the thing that triggers the zoom. */
 @media (pointer:coarse){
-  .qp-feedback,.qp-other,.mgmt-filter,.pin-filter,
+  .qp-feedback,.qp-other,.mgmt-filter,.pin-filter,.sacc-f input,
   .set-control input[type=number],.set-control input[type=text]{font-size:max(16px,calc(16px / var(--font-scale,1)))}
 }
 

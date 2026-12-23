@@ -433,6 +433,7 @@ export function run(): number {
     assert.strictEqual(ownerCase([ownerRec('A')], []), 'A');
     assert.strictEqual(ownerCase([], [ownerRec('B')]), 'B');
     assert.strictEqual(ownerCase([ownerRec('A')], [ownerRec('B')]), 'B');
+    assert.strictEqual(ownerCase([], [ownerRec('A'), ownerRec('B')]), 'B');
     assert.strictEqual(ownerCase([ownerRec('A'), ownerRec('B')], []), 'A');
     assert.strictEqual(ownerCase([], []), null);
     assert.strictEqual(ownerCase([], [turn('a line that only says "session-owner","accountUuid":"Z"')]), null, 'text is not a record');

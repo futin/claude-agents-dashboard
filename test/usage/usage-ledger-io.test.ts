@@ -146,6 +146,18 @@ export async function run(): Promise<number> {
     });
   })) p++; else f++;
 
+  if (await test('a turn carried over to the next tick is not counted again from a copy of its transcript', async () => {
+    await withFixture(async fx => {
+      await recordLedgerTick({ dir: fx.dir, root: fx.root, nowMs: T0 });
+      const turn = assistantLine(T0 + MIN + 5_000, 'opus-5', 'm1', { in: 4, out: 0, cc: 0, cr: 0 }) + '\n';
+      fs.appendFileSync(fx.transcript, turn);
+      await recordLedgerTick({ dir: fx.dir, root: fx.root, nowMs: T0 + MIN });
+      fs.writeFileSync(path.join(path.dirname(fx.transcript), 'copy.jsonl'), turn);
+      await recordLedgerTick({ dir: fx.dir, root: fx.root, nowMs: T0 + 2 * MIN });
+      assert.deepStrictEqual(JSON.parse(fx.ledgerLines()[1]).tok, { 'opus-5': { in: 4, out: 0, cc: 0, cr: 0 } });
+    });
+  })) p++; else f++;
+
   if (await test('every tick stats each transcript once — the listing\'s stat, not a second one', async () => {
     await withFixture(async fx => {
       const realStat = fs.statSync;

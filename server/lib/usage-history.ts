@@ -55,7 +55,7 @@ import { getSettings } from './settings.js';
 import { HOURS_PER_WEEK, hourOfWeek, localOffsetMinutes } from './usage-forecast.js';
 import type { DutyProfile } from './usage-forecast.js';
 import { resetLedgerRecorder } from './usage-ledger.js';
-import { mainPace, type PaceStore } from './usage-pace.js';
+import { plainPace, type PaceStore } from './usage-pace.js';
 
 const HOUR_MS = 3_600_000;
 const MINUTE_MS = 60_000;
@@ -868,7 +868,7 @@ let timer: ReturnType<typeof setInterval> | null = null;
  */
 export function startUsageRecording(refresh: () => void, dir?: string): void {
   try {
-    rehydrate(plainRecorder, mainPace, dir);
+    rehydrate(plainRecorder, plainPace, dir);
 
     stopUsageRecording();
     timer = setInterval(() => {

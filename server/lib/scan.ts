@@ -773,15 +773,16 @@ export async function probeProcesses(opts: { exec?: ProbeExec; timeoutMs?: numbe
  * positive on some unrelated command mentioning both. Deliberate — a false
  * positive costs one refused resume, a false negative costs a second writer.
  *
- * With `--fork-session` the `--resume` id is only read: the process writes the session its `--session-id` names, and the original is free.
+ * A fork only reads its `--resume` id, so the original is free: `--fork-session` beside a `--session-id`, which names the session the process writes, or
+ * right next to the `--resume`, as a terminal has it (before it, only among the first options, which no prompt comes before). Anywhere else the word may be prompt text, which is on the line too, so the id counts.
  */
 export function parsePsSessionIds(out: string): Set<string> {
   const ids = new Set<string>();
   for (const line of out.split('\n')) {
     if (!line.includes('claude')) continue;
-    const fork = /--fork-session(?=\s|$)/.test(line);
-    for (const m of line.matchAll(/--(session-id|resume)[ =]([A-Za-z0-9._-]+)(?=\s|$)/g)) {
-      if (!(fork && m[1] === 'resume')) ids.add(m[2]);
+    const fork = /--fork-session(?=\s|$)/.test(line) && /--session-id[ =]/.test(line);
+    for (const m of line.matchAll(/(claude\S*(?: +-\S+)* +--fork-session +)?--(session-id|resume)[ =]([A-Za-z0-9._-]+)(?=\s|$)( +--fork-session(?=\s|$))?/g)) {
+      if (m[2] === 'session-id' || !(fork || m[1] || m[4])) ids.add(m[3]);
     }
   }
   return ids;

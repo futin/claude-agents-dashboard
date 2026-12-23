@@ -87,6 +87,8 @@ export function run(): number {
     assert.strictEqual(readSessionRegistry(home), null, 'the main folder has no registry');
     entry(main, 1, 'S');
     assert.deepStrictEqual(readSessionRegistry(home), new Map([['S', ['1', '3']], ['T', ['2']]]));
+    entry(login('.claude-d', 'A'), 4, 'U');
+    assert.deepStrictEqual(readSessionRegistry(home)?.get('U'), ['4'], 'a second folder on an account another folder holds is read too');
   })) p++; else f++;
 
   console.log('\nPassed: ' + p + '  Failed: ' + f + '\n');

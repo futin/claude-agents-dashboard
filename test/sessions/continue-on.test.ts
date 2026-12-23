@@ -49,6 +49,9 @@ export async function run(): Promise<number> {
   tally(await test('an account without a login is not offered', () => {
     assert.deepStrictEqual(names(limited(), accountsOf([A, account(2, { signedIn: false }), account(3, { usageStatus: 'signed-out' }), C])), ['C']);
   }));
+  tally(await test('nothing where no other account has a login: what is missing is a sign-in, not room', () => {
+    assert.strictEqual(offer(limited(), accountsOf([A, account(2, { signedIn: false }), account(3, { usageStatus: 'signed-out' })])), null);
+  }));
   tally(await test('a full account whose window has reset since the reading has room again', () => {
     const back = account(1, { name: 'A', usage: limits(100, 40, { fiveHourResetMs: NOW - 1000 }) });
     assert.deepStrictEqual(names(limited({ accountUuid: C.accountUuid }), accountsOf([back, C])), ['A']);

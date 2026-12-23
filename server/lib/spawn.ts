@@ -226,9 +226,12 @@ export function parseSpawnRequest(body: unknown, ceiling: PermissionMode): Parse
   }
   const surface: LaunchSurface = b.surface === 'desktop' ? 'desktop' : 'dashboard';
 
-  // Both reject for the same reason: work silently charged to another account, or written into the original instead of a copy.
+  // These reject for the same reason: work silently charged to another account, or written into the original instead of a copy.
   if (b.account !== undefined && (typeof b.account !== 'string' || b.account === '')) {
     return { ok: false, error: 'bad account' };
+  }
+  if (b.copy !== undefined && typeof b.copy !== 'boolean') {
+    return { ok: false, error: 'bad copy' };
   }
   const copy = b.copy === true;
   if (copy && (b.resume === undefined || b.account === undefined)) {
@@ -279,10 +282,10 @@ export function parseSpawnRequest(body: unknown, ceiling: PermissionMode): Parse
   const remoteControl = b.remoteControl === true;
   const oneShot = b.oneShot === true;
 
-  // `resume` is the one optional field that REJECTS when present-but-malformed
-  // instead of dropping: silently ignoring it would launch a fresh session
-  // somewhere the user never asked for, which is worse than any 400. A valid
-  // one also forces the identity fields off — `-n` renames and
+  // `resume` REJECTS when present-but-malformed instead of dropping, as
+  // `surface`, `account` and `copy` do above: silently ignoring it would
+  // launch a fresh session somewhere the user never asked for, which is worse
+  // than any 400. A valid one also forces the identity fields off — `-n` renames and
   // `--remote-control` registration on a resumed session are unverified CLI
   // combos, so they are never sent. `oneShot` goes too: resuming is the act of
   // wanting a conversation, so a resumed turn holds for a reply.
@@ -342,7 +345,7 @@ export function copyName(sessionName: string | null, project: string): string {
 export function buildSpawnArgs(input: SpawnInput): string[] {
   // Resume swaps how the id is passed and nothing else: `--resume <id>` in
   // place of `--session-id <id>` (the CLI refuses the pair without
-  // `--fork-session`). Every append below stays mode-agnostic.
+  // `--fork-session`). Every append below but the account switch stays mode-agnostic.
   const args = input.resume
     ? ['-p', '--resume', input.sessionId, '--permission-mode', input.permissionMode]
     : ['-p', ...(input.copyFrom ? ['--resume', input.copyFrom, '--fork-session'] : []), '--session-id', input.sessionId, '--permission-mode', input.permissionMode];

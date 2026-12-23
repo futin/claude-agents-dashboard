@@ -384,6 +384,7 @@ export async function run(): Promise<number> {
     assert.ok(copy.ok && copy.copy === true && copy.account === ACC && copy.resumeId === UUID);
     for (const account of [7, '', {}, null]) assert.strictEqual(err({ prompt: 'x', account }), 'bad account', JSON.stringify(account));
     assert.strictEqual(err({ resume: UUID, surface: 'desktop', account: ACC }), 'account cannot be set on a hand-over');
+    for (const copy of ['true', 1, null, {}]) assert.strictEqual(err({ prompt: 'x', resume: UUID, account: ACC, copy }), 'bad copy', String(copy));
     assert.strictEqual(err({ prompt: 'x', copy: true, account: ACC }), 'copy needs resume and account');
     assert.strictEqual(err({ prompt: 'x', copy: true, resume: UUID }), 'copy needs resume and account');
   })) p++; else f++;

@@ -268,8 +268,13 @@ function project(roots: readonly string[], field: 'archivedId' | 'liveId'): Read
   return ids;
 }
 
+/** The archived ids that no data folder still holds open: hiding a session somebody works in is the harmful mistake. */
+function archivedIn(roots: readonly string[], live: ReadonlySet<string>): ReadonlySet<string> {
+  return new Set([...project(roots, 'archivedId')].filter(id => !live.has(id)));
+}
+
 /**
- * Transcript ids (`cliSessionId`) of every session the app has archived.
+ * Transcript ids (`cliSessionId`) of every session the app has archived, and holds open in none of its data folders.
  *
  * Empty when the store is absent or unreadable — nothing is hidden. Cheap
  * enough to call once per poll: a stat sweep plus a re-read of only the records
@@ -278,7 +283,7 @@ function project(roots: readonly string[], field: 'archivedId' | 'liveId'): Read
 export function archivedSessionIds(options: ArchivedOptions = {}): ReadonlySet<string> {
   const roots = storeRoots(options);
   sweep(roots);
-  return project(roots, 'archivedId');
+  return archivedIn(roots, project(roots, 'liveId'));
 }
 
 /**
@@ -303,7 +308,8 @@ export function desktopStoreIds(options: ArchivedOptions = {}): {
 } {
   const roots = storeRoots(options);
   sweep(roots);
-  return { archived: project(roots, 'archivedId'), live: project(roots, 'liveId'), accounts: accountsIn(roots) };
+  const live = project(roots, 'liveId');
+  return { archived: archivedIn(roots, live), live, accounts: accountsIn(roots) };
 }
 
 /** The warm now running, held so a second call and {@link desktopStoreReady} share it; cleared when it settles. */

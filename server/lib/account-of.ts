@@ -5,6 +5,7 @@
  */
 
 import { launchesOf, type LaunchRecord } from './account-launches.js';
+import { takenOverBy } from './account-state.js';
 import { knownAccounts, type KnownAccounts } from './account-store.js';
 import { desktopAccountUuids, desktopStoreIds } from './archived.js';
 import { findTranscript, projectsRoot, type AccountEvidence } from './scan.js';
@@ -17,8 +18,12 @@ export interface AccountContext {
   desktopAccount(id: string): string | null;
   /** The account the transcript of `id` names itself; asked only for the original of a copy. */
   ownerOf(id: string): string | null;
-  mainUuid: string | null;
-  /** When this machine learned of a second account; null while there is one. Anything older can only be the main account's. */
+  /**
+   * The first account that had a login here, not whoever is signed in to `~/.claude` now; null when there never was a main login to have run the rest. One
+   * that came from the desktop app alone is passed over: a terminal session cannot have run on it.
+   */
+  firstUuid: string | null;
+  /** When this machine learned of a second account; null while there is one. Anything older can only be the first account's. */
   secondAddedAtMs: number | null;
 }
 
@@ -40,7 +45,8 @@ export function accountContext(opts: { desktopAccounts?: ReadonlyMap<string, str
   const known = opts.known ?? machineAccounts();
   if (known.accounts.length === 0) return null;
   const desktop = opts.desktopAccounts ?? desktopStoreIds().accounts;
-  const second = [...known.accounts].sort((a, b) => a.number - b.number)[1];
+  const byNumber = [...known.accounts].sort((a, b) => a.number - b.number);
+  const first = byNumber.find(a => !a.desktopOnly);
   return {
     launches: id => launchesOf(id),
     desktopAccount: id => desktop.get(id) ?? null,
@@ -49,8 +55,8 @@ export function accountContext(opts: { desktopAccounts?: ReadonlyMap<string, str
       const ref = findTranscript(root, id, sharedListing(root));
       return ref ? readTranscript(ref.file)?.owner ?? null : null;
     },
-    mainUuid: known.mainUuid,
-    secondAddedAtMs: second?.addedAtMs ?? null
+    firstUuid: known.mainUuid !== null || takenOverBy() !== null ? first?.accountUuid ?? null : null,
+    secondAddedAtMs: byNumber[1]?.addedAtMs ?? null
   };
 }
 
@@ -70,14 +76,14 @@ export function accountAt(ctx: AccountContext, rec: RecordEvidence): string | nu
       continue;
     }
     // A session handed to the app runs on the app's login from there on, which neither the launch nor the first owner knows of.
-    if (!(rec.desktop && launches.length > 0)) {
+    if (!(rec.desktop && launches.length > 0 && launches[0]!.atMs <= rec.atMs)) {
       const launch = launches.filter(l => l.atMs <= rec.atMs).at(-1);
       if (launch) return launch.accountUuid;
       if (owner) return owner;
     }
     const app = ctx.desktopAccount(sessionId);
     if (app) return app;
-    return ctx.secondAddedAtMs === null || rec.atMs < ctx.secondAddedAtMs ? ctx.mainUuid : null;
+    return ctx.secondAddedAtMs === null || rec.atMs < ctx.secondAddedAtMs ? ctx.firstUuid : null;
   }
 }
 

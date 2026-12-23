@@ -26,6 +26,7 @@ export const accounts: AccountsResponse = {
   ],
   defaultAccountUuid: UUID,
   editable: true,
+  usageShown: true,
   machine: 'example-mac',
   mac: true,
   signIn: null

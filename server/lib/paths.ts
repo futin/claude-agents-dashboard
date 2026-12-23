@@ -68,9 +68,9 @@ function otherLoginDirs(home: string): string[] {
 export function defaultClaudeRoots(homeDir?: string): readonly string[] {
   if (claudeRootsOverride) return claudeRootsOverride;
   const home = homeDir || os.homedir();
-  const roots = [os.tmpdir(), '/tmp', '/private/tmp', claudeHome(homeDir), ...otherLoginDirs(home), ...desktopDataDirs(homeDir)];
+  const roots = [os.tmpdir(), '/tmp', '/private/tmp', path.join(home, '.claude'), claudeHome(homeDir), ...otherLoginDirs(home), ...desktopDataDirs(homeDir)];
   try { roots.push(fs.realpathSync(os.tmpdir())); } catch { /* keep the literal */ }
-  return roots;
+  return [...new Set(roots)];
 }
 
 /**

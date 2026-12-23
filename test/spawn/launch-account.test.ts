@@ -18,6 +18,7 @@ import { resetHandOvers } from '../../server/lib/handover.js';
 import { overrideClaudeRoots } from '../../server/lib/paths.js';
 import { existingTrimFile, setPluginLister, writeTrimFile } from '../../server/lib/plugin-trim.js';
 import { setPsRunner } from '../../server/lib/scan.js';
+import { resetListingCache } from '../../server/lib/transcript-listing.js';
 import { listLaunching, resetLaunches, resetSpawnProbe, setSpawner } from '../../server/lib/spawn.js';
 import type { Spawner } from '../../server/lib/spawn.js';
 import type { SpawnRequest } from '../../shared/types.js';
@@ -55,7 +56,7 @@ interface Bed {
 /** What `spawn` does in place of a child: 'ok' emits `spawn` on the next tick, as Node does; the others are its two ways to fail to start. */
 type Start = 'ok' | 'throw' | 'error';
 
-async function bed(fn: (b: Bed) => Promise<void>, opts: { serverOnB?: boolean; start?: Start; accounts?: 0 | 1 | 2 } = {}): Promise<void> {
+async function bed(fn: (b: Bed) => Promise<void>, opts: { serverOnB?: boolean; start?: Start; accounts?: 0 | 1 | 2 | 'b' } = {}): Promise<void> {
   const prevDir = process.env.CLAUDE_CONFIG_DIR;
   delete process.env.CLAUDE_CONFIG_DIR;
   await withServer('CLAUDE_BIN=/bin/echo\nSHOW_USAGE=false\nSKIP_PROC_SCAN=true\n', async h => {
@@ -65,10 +66,11 @@ async function bed(fn: (b: Bed) => Promise<void>, opts: { serverOnB?: boolean; s
       fs.writeFileSync(name === '.claude' ? path.join(h.home, '.claude.json') : path.join(dir, '.claude.json'), JSON.stringify({ oauthAccount: { accountUuid: uuid } }));
       return dir;
     };
+    // 'b': `~/.claude` holds no login, as where plain `claude` runs on an API key.
     const accounts = opts.accounts ?? 2;
-    if (accounts > 0) signIn('.claude', A);
+    if (accounts !== 0 && accounts !== 'b') signIn('.claude', A);
     const folderB = path.join(h.home, '.claude-b');
-    if (accounts > 1) {
+    if (accounts === 2 || accounts === 'b') {
       signIn('.claude-b', B);
       fs.symlinkSync(path.join(h.home, '.claude', 'projects'), path.join(folderB, 'projects'));
       knownAccounts({ nowMs: Date.parse('2026-01-01T00:00:00Z') }); // everything planted below is newer than the second account, so no rule 5
@@ -280,24 +282,110 @@ export async function run(): Promise<number> {
     assert.deepEqual(launchesOf(ON_A).map(l => l.switched), [undefined]);
   })));
 
-  check(await testAsync('refused: any account but the main one while the launch log cannot be written', () => bed(async b => {
+  // Root may write anywhere, so there the case would prove nothing.
+  if (process.getuid?.() !== 0) check(await testAsync('refused: whatever would read as another account while the launch log cannot be written', () => bed(async b => {
     fs.mkdirSync(path.join(b.h.home, '.claude', 'dashboard', 'account-launches.jsonl'), { recursive: true });
     fs.chmodSync(path.join(b.h.home, '.claude', 'dashboard', 'account-launches.jsonl'), 0o555);
     try {
       await refused(b, { ...FRESH, account: B }, 'launches cannot be recorded');
-      assert.equal((await b.spawn({ ...FRESH, account: A })).status, 200);
+      await refused(b, { resume: ON_B, account: A }, 'launches cannot be recorded');
+      await refused(b, { resume: ON_B, account: A, copy: true }, 'launches cannot be recorded');
+      for (const body of [{ ...FRESH, account: A }, { resume: ON_A }, { resume: ON_A, account: A }]) {
+        resetLaunches();
+        assert.equal((await b.spawn(body)).status, 200, JSON.stringify(body));
+      }
     } finally {
       fs.chmodSync(path.join(b.h.home, '.claude', 'dashboard', 'account-launches.jsonl'), 0o755);
     }
   })));
 
-  check(await testAsync('a damaged accounts.json refuses nothing: B when asked, the main account otherwise', () => bed(async b => {
-    fs.writeFileSync(path.join(b.h.home, '.claude', 'dashboard', 'accounts.json'), '{nope');
-    assert.equal((await b.spawn({ ...FRESH, account: B })).status, 200);
+  if (process.getuid?.() !== 0) check(await testAsync('one account known: a reply needs no record, whatever its transcript names', () => bed(async b => {
+    const log = path.join(b.h.home, '.claude', 'dashboard', 'account-launches.jsonl');
+    fs.mkdirSync(log, { recursive: true });
+    fs.chmodSync(log, 0o555);
+    try {
+      for (const id of [ON_A, ON_B, UNKNOWN]) {
+        resetLaunches();
+        assert.equal((await b.spawn({ resume: id })).status, 200, id);
+      }
+    } finally {
+      fs.chmodSync(log, 0o755);
+    }
+  }, { accounts: 1 })));
+
+  check(await testAsync('no login in ~/.claude and no default chosen: launches run in the plain environment, a named account on its own', () => bed(async b => {
+    for (const body of [FRESH, { resume: UNKNOWN }, { resume: ON_A }]) {
+      resetLaunches();
+      b.calls.length = 0;
+      const { status, json } = await b.spawn(body);
+      assert.equal(status, 200, String(json?.error));
+      assert.ok(!('CLAUDE_CONFIG_DIR' in b.calls[0]!.env));
+      assert.ok(!b.calls[0]!.args.includes('--allow-account-switch'));
+    }
+    assert.deepEqual(logLines(b.h), [], 'nobody can say whose limit it spent');
+    resetLaunches();
+    b.calls.length = 0;
+    for (const body of [{ ...FRESH, account: B }, { resume: ON_B }]) {
+      resetLaunches();
+      b.calls.length = 0;
+      assert.equal((await b.spawn(body)).status, 200);
+      assert.equal(b.calls[0]!.env.CLAUDE_CONFIG_DIR, b.folderB, 'a reply to a session of B goes on there');
+    }
+  }, { accounts: 'b' })));
+
+  check(await testAsync('a server on a folder with sessions of its own: launches run where it reads, and ~/.claude is refused', () => bed(async b => {
+    const own = path.join(b.folderB, 'projects');
+    fs.rmSync(own);
+    fs.mkdirSync(path.join(own, '-fake-proj'), { recursive: true });
+    fs.copyFileSync(path.join(b.h.home, '.claude', 'projects', '-fake-proj', `${ON_B}.jsonl`), path.join(own, '-fake-proj', `${ON_B}.jsonl`));
+    process.env.CLAUDE_CONFIG_DIR = b.folderB;
+    resetListingCache();
+    for (const body of [FRESH, { resume: ON_B }]) {
+      resetLaunches();
+      b.calls.length = 0;
+      const { status, json } = await b.spawn(body);
+      assert.equal(status, 200, String(json?.error));
+      assert.equal(b.calls[0]!.env.CLAUDE_CONFIG_DIR, b.folderB);
+    }
+    resetLaunches();
+    b.calls.length = 0;
+    await refused(b, { ...FRESH, account: A }, 'account does not share its sessions');
+    // The same folder on an API key: nobody is main, and the child inherits the folder as it did before accounts.
+    fs.rmSync(path.join(b.folderB, '.claude.json'));
+    assert.equal((await b.spawn(FRESH)).status, 200);
+    assert.equal(b.calls[0]!.env.CLAUDE_CONFIG_DIR, b.folderB);
+  })));
+
+  check(await testAsync('the main login gone, no default chosen, B still here: new sessions as before accounts, a reply of B on B, one of A refused', () => bed(async b => {
+    fs.rmSync(path.join(b.h.home, '.claude.json'));
+    assert.equal((await b.spawn(FRESH)).status, 200);
+    assert.ok(!('CLAUDE_CONFIG_DIR' in b.calls[0]!.env));
+    resetLaunches();
+    b.calls.length = 0;
+    assert.equal((await b.spawn({ resume: ON_B })).status, 200);
     assert.equal(b.calls[0]!.env.CLAUDE_CONFIG_DIR, b.folderB);
     resetLaunches();
+    b.calls.length = 0;
+    await refused(b, { resume: ON_A }, 'account is not signed in');
+  })));
+
+  check(await testAsync('a damaged accounts.json: a new session that names no account is refused, everything that says which one goes on', () => bed(async b => {
+    setDefaultAccount(B);
+    fs.writeFileSync(path.join(b.h.home, '.claude', 'dashboard', 'accounts.json'), '{nope');
+    const why = 'the default account cannot be read from ~/.claude/dashboard/accounts.json: pick an account, or repair the file';
+    await refused(b, FRESH, why);
+    for (const [body, dir] of [[{ ...FRESH, account: B }, b.folderB], [{ ...FRESH, account: A }, undefined], [{ resume: ON_B }, b.folderB]] as const) {
+      resetLaunches();
+      b.calls.length = 0;
+      assert.equal((await b.spawn(body)).status, 200);
+      assert.equal(b.calls[0]!.env.CLAUDE_CONFIG_DIR, dir);
+    }
+    // One login left: there is nothing else the choice could mean that would run.
+    fs.rmSync(path.join(b.folderB, '.claude.json'));
+    resetLaunches();
+    b.calls.length = 0;
     assert.equal((await b.spawn(FRESH)).status, 200);
-    assert.ok(!('CLAUDE_CONFIG_DIR' in b.calls[1]!.env));
+    assert.ok(!('CLAUDE_CONFIG_DIR' in b.calls[0]!.env));
   })));
 
   check(await testAsync('no account known: the environment is passed on as it is and nothing is written down', () => bed(async b => {
@@ -456,6 +544,7 @@ export async function run(): Promise<number> {
     assert.deepEqual(both.map(r => r.status).sort(), [200, 409]);
     assert.equal(both.find(r => r.status === 409)?.json?.error, 'already resuming');
     assert.equal((await b.spawn({ resume: TERM, account: A, copy: true })).status, 200);
+    assert.equal((await b.spawn({ resume: ON_A, account: B, copy: true })).status, 200, 'another session, while the first copy is still starting');
   })));
 
   check(await testAsync('copy: keeps the plugin set of the original, also for the replies that follow', () => bed(async b => {
@@ -468,7 +557,7 @@ export async function run(): Promise<number> {
     assert.equal(file, existingTrimFile(id));
   })));
 
-  check(await testAsync('copy: its spend starts at the copy, on both routes', () => bed(async b => {
+  check(await testAsync('copy: its spend starts at the copy, on both routes; a session continued elsewhere keeps what it spent before', () => bed(async b => {
     plantTerm(b);
     const id = (await b.spawn({ resume: TERM, account: B, copy: true })).json?.sessionId as string;
     const atMs = launchesOf(id)[0]!.atMs;
@@ -477,9 +566,18 @@ export async function run(): Promise<number> {
       message: { id: `m${n}`, role: 'assistant', model: 'claude-opus-5-6', content: [], usage: { input_tokens: 10 ** n, output_tokens: 0 } }
     });
     b.h.plant(id, [turn(3, atMs - 5000), turn(2, atMs - 1000), turn(1, atMs + 1000)]);
-    b.h.plant(ON_A, [turn(3, atMs - 5000), turn(1, atMs + 1000)]);
-    assert.equal((await b.h.req(`/api/sessions/${id}/spend`)).json?.main, 10);
-    assert.equal((await b.h.req(`/api/sessions/${ON_A}/spend`)).json?.main, 1010);
+    b.h.plant(ON_A, [{ type: 'session-owner', accountUuid: A, sessionId: ON_A }, turn(3, atMs - 5000), turn(1, atMs + 1000)]);
+    resetLaunches();
+    const old = new Date(Date.now() - 60_000);
+    fs.utimesSync(b.session(ON_B, B), old, old);
+    assert.equal((await b.spawn({ resume: ON_B, account: A })).status, 200);
+    b.h.plant(ON_B, [turn(3, atMs - 5000), turn(1, atMs + 1000)]);
+    assert.equal(launchesOf(ON_B).length, 1);
+    for (const [session, main] of [[id, 10], [ON_A, 1010], [ON_B, 1010]] as const) {
+      assert.equal((await b.h.req(`/api/sessions/${session}/spend`)).json?.main, main, session);
+    }
+    const batch = (await b.h.req(`/api/spend?ids=${[id, ON_A, ON_B].join(',')}`)).json as unknown as { spends: { id: string; main: number }[] };
+    assert.deepEqual(batch.spends.map(s => [s.id, s.main]), [[id, 10], [ON_A, 1010], [ON_B, 1010]]);
   })));
 
   console.log(`\n  ${ok}/${total} passed`);

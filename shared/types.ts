@@ -940,9 +940,14 @@ export interface AccountInfo {
 export interface AccountSignIn {
   /** The account asked for, or once a login came back the one it belongs to; null for a new account until then. */
   accountUuid: string | null;
-  /** `already`: the account has a login here; `changed`: the folder signed in again came back as somebody else; `unfinished`: cancelled, timed out or failed. */
-  state: 'waiting' | 'done' | 'already' | 'changed' | 'unfinished';
+  /**
+   * `already`: the account has a login here; `changed`: the folder signed in again came back as somebody else; `other`: a new login came back, but not the
+   * account asked for; `unfinished`: cancelled, timed out or failed.
+   */
+  state: 'waiting' | 'done' | 'already' | 'changed' | 'other' | 'unfinished';
   name: string | null;
+  /** The login that came back is being read, so its account's limits may still be those of the one it replaced. */
+  reading?: true;
 }
 
 /** `GET /api/accounts`, and the answer of every `POST /api/accounts/…` that succeeds. */
@@ -953,6 +958,8 @@ export interface AccountsResponse {
   defaultAccountUuid: string | null;
   /** False when the file the names are kept in cannot be written. */
   editable: boolean;
+  /** False with `SHOW_USAGE=false`: no login is read then, so an account's `usageStatus` says nothing about it. */
+  usageShown: boolean;
   /** The machine the server runs on, where a sign-in page opens. */
   machine: string;
   mac: boolean;
@@ -1034,7 +1041,7 @@ export interface ReleasesResponse {
  * (30s) from anywhere in the app.
  */
 export interface AccountResponse {
-  /** null when `~/.claude.json` is missing, unreadable, or carries no account. */
+  /** The default account's, from the identity file of its login folder; null when it has no login or the file is missing, unreadable or names nobody. */
   profile: AccountProfile | null;
   /** Same field, same meaning, as {@link SessionsResponse.usage}. */
   usage?: UsageLimits | null;
@@ -1130,7 +1137,7 @@ export interface SessionDetail {
   finished: number;
   /**
    * Whether the session's own (parent) process is alive, for backlog-manager's subagent list to tell a waiting parent from an orphaning one (#588 D3).
-   * `true`: a live `claude` argv names this id, or Claude Code's session registry (`~/.claude/sessions/<pid>.json`) maps it to a live `claude` pid — the
+   * `true`: a live `claude` argv names this id, or Claude Code's session registry (`sessions/<pid>.json` in every login folder) maps it to a live `claude` pid — the
    * registry is what proves a plain terminal `claude`, whose argv carries no id. `false`: the process probe, its pid read and the registry all answered and
    * none matched. `null`: any of them could not answer (the probe is skipped in Docker), so absence cannot be proven. This server always sends it; absent
    * means an older dashboard.
@@ -2509,8 +2516,8 @@ export interface SessionsResponse {
   /**
    * Why `usage` is or isn't populated: 'ok' → bars render; 'token-expired' →
    * stored OAuth token is past expiresAt (header shows a hint instead of bars);
-   * 'signed-out' → the stored credential is present but blank, i.e. the CLI is
-   * logged out (header shows a hint naming `claude auth login`);
+   * 'signed-out' → the stored credential is present but blank, or the default account
+   * has no login folder any more (header shows a hint pointing to Settings);
    * 'unavailable' → any other fail-open cause (no token, network, bad payload).
    * Absent when SHOW_USAGE is off; attached on both success and error snapshots.
    */

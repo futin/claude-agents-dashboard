@@ -16,7 +16,7 @@ import { readTranscript, type ParsedTranscript } from './transcript.js';
 import { resolveTranscript } from './transcript-listing.js';
 
 /**
- * `folder: null` is a machine without any login folder: the child then gets the environment it always got. `switched` marks a resume the user moved off the
+ * `folder: null` is a launch no account can be named for: the child then gets the environment it always got. `switched` marks a resume the user moved off the
  * account the session ran on before, the only kind `claude` may be told to accept.
  */
 export type LaunchAccount = { folder: LoginFolder | null; switched?: boolean } | { refuse: { status: number; error: string } };
@@ -51,19 +51,29 @@ export function launchAccount(req: { account?: string; resumeId?: string }): Lau
   // Nobody is signed in on this machine, though the desktop app may name accounts: `claude` runs on whatever it finds (an API key, the container's token).
   if (req.account === undefined && known.accounts.every(a => !a.folder)) return { folder: null };
 
-  // With one account there is nothing to tell apart, and a transcript that names a former one must not block a reply.
-  const uuid = req.account ?? (req.resumeId !== undefined && known.accounts.length > 1 ? sessionAccount(req.resumeId, known) : known.defaultUuid);
+  if (req.account === undefined && req.resumeId === undefined && known.defaultLost) {
+    return refuse('the default account cannot be read from ~/.claude/dashboard/accounts.json: pick an account, or repair the file');
+  }
+
+  // With one account there is nothing to tell apart, and a transcript that names a former one must not block a reply. Without a default the one account is
+  // asked for all the same: its login is not the one plain `claude` finds.
+  const several = known.accounts.length > 1;
+  const now = req.resumeId !== undefined && (several || known.defaultUuid === null) ? sessionAccount(req.resumeId, known) : null;
+  const onSession = several || known.accounts.some(a => a.accountUuid === now);
+  const uuid = req.account ?? (req.resumeId !== undefined && onSession ? now : known.defaultUuid);
+  // No default chosen and no login in `~/.claude`: plain `claude` runs on something no account names (an API key, Bedrock), as it did before.
+  if (uuid === null && known.defaultUuid === null) return { folder: null };
   const account = known.accounts.find(a => a.accountUuid === uuid);
   if (!account) return refuse('unknown account');
   const { folder } = account;
   if (!folder) return refuse('account is not signed in');
   // The listing remembers identities by file stat; whose limit gets spent is worth reading the file.
   if (folderAccountUuid(folder.dir) !== account.accountUuid) return refuse('account folder holds another account');
-  const switched = req.resumeId !== undefined && known.accounts.length > 1 && userSwitched(req.resumeId, account.accountUuid, req.account !== undefined);
-  if (folder.main) return { folder, switched };
+  const switched = req.resumeId !== undefined && several && userSwitched(req.resumeId, account.accountUuid, req.account !== undefined);
   if (!ensureLinks(folder.dir).sharesProjects) return refuse('account does not share its sessions');
-  // Unrecorded, the session would read as the main account's from here on. The main account needs no record to be read right.
-  if (!canRecordLaunches()) return refuse('launches cannot be recorded');
+  // Unrecorded, the session would go on reading as the account it was on, or as the main one's when it is new. Only what already reads right needs no record.
+  const readsRight = folder.main && (req.resumeId === undefined || !several || now === account.accountUuid);
+  if (!readsRight && !canRecordLaunches()) return refuse('launches cannot be recorded');
   return { folder, switched };
 }
 

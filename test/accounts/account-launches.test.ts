@@ -66,6 +66,9 @@ export function run(): number {
     fs.appendFileSync(fileOf(home), `${JSON.stringify({ sessionId: 's1', accountUuid: 'B', atMs: 3000 })}\n`);
     assert.deepEqual(brief('s1', home), [['A', 1000], ['B', 3000]]);
     assert.equal(launchLogReads(), before + 1);
+    fs.writeFileSync(fileOf(home), fs.readFileSync(fileOf(home), 'utf8').replace('"B"', '"C"'));
+    fs.utimesSync(fileOf(home), new Date(), new Date(Date.now() + 5000));
+    assert.deepEqual(brief('s1', home), [['A', 1000], ['C', 3000]], 'the same length, a later mtime');
     fs.rmSync(fileOf(home));
     assert.deepEqual(brief('s1', home), []);
   })) p++; else f++;

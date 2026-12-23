@@ -10,7 +10,8 @@ export const ACCOUNTS_POLL_MS = 30_000;
 export interface AccountsState {
   /** The last good answer; null before the first one, and outside the provider. */
   data: AccountsResponse | null;
-  /** Read again now, for a change this page did not make itself (a sign-in finishing in another window). */
+  /** Read again now, for a change this page did not make itself (a sign-in finishing in a browser). Skipped while a read is out: called on a timer, it would
+   * otherwise turn away every answer slower than the timer. */
   reload(): void;
   /** Take the list a `POST /api/accounts/…` answered with, over any poll already out. */
   apply(next: AccountsResponse): void;
@@ -25,8 +26,8 @@ export function AccountsProvider({ children }: { children?: ReactNode }) {
   const alive = useRef(true);
 
   const { poll, state } = useMemo(() => {
-    const poll = async (force: boolean): Promise<void> => {
-      const n = seq.next(force);
+    const poll = async (): Promise<void> => {
+      const n = seq.next(false);
       if (n === null) return;
       try {
         const res = await pollFetch('/api/accounts');
@@ -41,12 +42,12 @@ export function AccountsProvider({ children }: { children?: ReactNode }) {
       if (n !== null) seq.settle(n);
       setData(next);
     };
-    return { poll, state: { reload: () => void poll(true), apply } };
+    return { poll, state: { reload: () => void poll(), apply } };
   }, [seq]);
 
   useEffect(() => {
     alive.current = true;
-    const stop = startVisiblePoll({ ...documentVisibility(), poll: () => void poll(false), intervalMs: ACCOUNTS_POLL_MS });
+    const stop = startVisiblePoll({ ...documentVisibility(), poll: () => void poll(), intervalMs: ACCOUNTS_POLL_MS });
     return () => { alive.current = false; stop(); };
   }, [poll]);
 

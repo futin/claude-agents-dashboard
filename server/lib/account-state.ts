@@ -13,7 +13,7 @@ import { LEDGER_FILE } from './usage-ledger.js';
 
 const FILES = [HISTORY_FILE, PROFILE_FILE, LEDGER_FILE];
 
-const accountsDir = (): string => path.join(dashboardStateDir(), 'accounts');
+const accountsDir = (stateDir = dashboardStateDir()): string => path.join(stateDir, 'accounts');
 
 /** An account id comes out of files other programs write, so one that is not shaped like an id never becomes part of a path. */
 export function accountStateDir(uuid: string | null): string {
@@ -32,9 +32,9 @@ function readMarker(file: string): TakeOver | null {
   }
 }
 
-/** Whether this state folder records per account, or has begun to. */
-export function recordsPerAccount(): boolean {
-  return readMarker(path.join(accountsDir(), 'taken-over.json')) !== null;
+/** The account the files of a one-account past went to: the main one when this state folder began to record per account; null while it has not. */
+export function takenOverBy(stateDir?: string): string | null {
+  return readMarker(path.join(accountsDir(stateDir), 'taken-over.json'))?.accountUuid ?? null;
 }
 
 /**

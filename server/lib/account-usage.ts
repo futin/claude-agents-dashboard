@@ -5,7 +5,7 @@
 
 import { accountAt, accountContext, machineAccounts } from './account-of.js';
 import type { LoginFolder } from './account-folders.js';
-import { accountStateDir, recordsPerAccount, takeOverUsageFiles } from './account-state.js';
+import { accountStateDir, takenOverBy, takeOverUsageFiles } from './account-state.js';
 import type { KnownAccount, KnownAccounts } from './account-store.js';
 import { getSettings } from './settings.js';
 import { createUsageCycle, plainCycle, type UsageCycle, type UsageReading, type UsageState } from './usage.js';
@@ -14,11 +14,15 @@ import { recordLedgerTick, type LedgerOwners } from './usage-ledger.js';
 
 const cycles = new Map<string, UsageCycle>();
 
-/** Keyed by all three, so a folder signed in to somebody else, or a login that became the main one, starts without the old one's reading. */
+/**
+ * Keyed by all three, so a folder signed in to somebody else, or a login that became the main one, starts without the old one's reading. One per account: an
+ * older one of the same account would, on its return, save what it still holds over what the newer one has learned in the same files.
+ */
 function cycleOf(folder: LoginFolder): UsageCycle {
   const key = `${folder.accountUuid}\0${folder.main}\0${folder.dir}`;
   let cycle = cycles.get(key);
   if (!cycle) {
+    for (const old of cycles.keys()) if (old.startsWith(`${folder.accountUuid}\0`)) cycles.delete(old);
     // At start it has been done already, unless the machine learned of its first account only now.
     if (folder.main) takeOverUsageFiles(folder.accountUuid);
     cycles.set(key, cycle = createUsageCycle({ folder, dir: accountStateDir(folder.accountUuid) }));
@@ -32,10 +36,10 @@ export function accountUsage(uuid: string): UsageReading {
   return folder ? cycleOf(folder).state() : { usage: null, status: 'signed-out', readAtMs: null };
 }
 
-/** Read one account's limits now, for a login that has just come back: its last reading still says it was gone. */
-export function refreshAccount(uuid: string): void {
+/** Read one account's limits now, for a login that has just come back: its last reading still says it was gone. Settles once the new one is in. */
+export async function refreshAccount(uuid: string): Promise<void> {
   const folder = machineAccounts().accounts.find(a => a.accountUuid === uuid)?.folder;
-  if (folder) void cycleOf(folder).refreshNow(true);
+  if (folder) await cycleOf(folder).refreshNow(true);
 }
 
 /**
@@ -44,7 +48,7 @@ export function refreshAccount(uuid: string): void {
  */
 function usageAccounts(): KnownAccounts {
   const known = machineAccounts();
-  return known.accounts.some(a => a.folder) || recordsPerAccount() ? known : { ...known, accounts: [], mainUuid: null, defaultUuid: null };
+  return known.accounts.some(a => a.folder) || takenOverBy() !== null ? known : { ...known, accounts: [], mainUuid: null, defaultUuid: null };
 }
 
 /** The account new sessions run on; null when none can be named, and every reader then sees what it saw before there were accounts. */
@@ -55,26 +59,40 @@ export function defaultAccount(): KnownAccount | null {
 
 /**
  * What `/api/sessions`, `/api/account`, the usage profile and the hub widget report: backlog-manager holds work back on these numbers, so they have to be of
- * the account its sessions will run on. A default account that lost its login answers as an expired one, never with another account's numbers.
+ * the account its sessions will run on. A default account that lost its login answers as signed out, never with another account's numbers; a choice that
+ * cannot be read answers with none, as a session that names no account is then refused.
  */
 export function defaultUsage(): UsageState {
+  if (machineAccounts().defaultLost) return { usage: null, status: 'unavailable' };
   const account = defaultAccount();
-  if (account && !account.folder) return { usage: null, status: 'token-expired' };
+  if (account && !account.folder) return { usage: null, status: 'signed-out' };
   const { usage, status } = (account?.folder ? cycleOf(account.folder) : plainCycle).state();
   return { usage, status };
 }
 
-/** The folder the default account's history and ledger are in; undefined, the state folder itself, when no account can be named. */
+/**
+ * The folder the default account's history and ledger are in. With none to name, because the main login is gone and no other was chosen, it is the folder the
+ * one-account past went to: signing out does not hide what was recorded. Where there never was a main login, it is the only account's. Undefined, the state
+ * folder itself, where nothing has been recorded per account, or for several accounts and nothing says which is meant.
+ */
 export function defaultUsageDir(): string | undefined {
-  const account = defaultAccount();
-  return account ? accountStateDir(account.accountUuid) : undefined;
+  const { accounts } = usageAccounts();
+  const uuid = defaultAccount()?.accountUuid ?? takenOverBy() ?? (accounts.length === 1 ? accounts[0]!.accountUuid : null);
+  return uuid ? accountStateDir(uuid) : undefined;
+}
+
+/** {@link defaultUsageDir} for a route: with usage reading off nothing hands the one-account files over at start, and the first to look would find none. */
+export function servedUsageDir(): string | undefined {
+  handOverPast();
+  return defaultUsageDir();
 }
 
 /** The week the default account's recorder has learned. */
 export function defaultProfile(): ProfileState {
   const account = defaultAccount();
   if (account?.folder) return cycleOf(account.folder).profile();
-  return account ? loadProfileState(accountStateDir(account.accountUuid)) : plainCycle.profile();
+  const dir = defaultUsageDir();
+  return dir ? loadProfileState(dir) : plainCycle.profile();
 }
 
 /** Who the tokens of a tick belong to; undefined with no known account, where the ledger is the one-account file. */
@@ -108,6 +126,7 @@ export async function refreshAllAccounts(force = false, waitMs = 10_000): Promis
   try {
     const folders = machineAccounts().accounts.flatMap(a => (a.folder ? [a.folder] : []));
     const all = folders.map(cycleOf);
+    for (const [key, cycle] of cycles) if (!all.includes(cycle)) cycles.delete(key);
     if (!folders.some(f => f.main)) all.push(plainCycle);
     await Promise.race([Promise.all(all.map(cycle => cycle.refreshNow(force))), new Promise(resolve => { timer = setTimeout(resolve, waitMs); })]);
     if (getSettings().recordUsageHistory) await recordLedgerTick({ owners: ledgerOwners() });
@@ -118,10 +137,15 @@ export async function refreshAllAccounts(force = false, waitMs = 10_000): Promis
   }
 }
 
-/** Start sampling, on the timer of `usage-history.ts`, after handing the files of a one-account past to the main account. */
-export function startAccountRecording(): void {
+/** Hand the files of a one-account past to the main account, once. */
+function handOverPast(): void {
   const { mainUuid } = machineAccounts();
   if (mainUuid) takeOverUsageFiles(mainUuid);
+}
+
+/** Start sampling, on the timer of `usage-history.ts`. */
+export function startAccountRecording(): void {
+  handOverPast();
   startUsageRecording(() => { void refreshAllAccounts(true); });
 }
 

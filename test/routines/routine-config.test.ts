@@ -76,6 +76,31 @@ export function run(): number {
     const leaky = routineEnv(cfg(''), { ...macHost, ...homed, env: { HOME, PATH: '/bin', CLAUDE_CODE_ENTRYPOINT: 'claude-desktop' } });
     assert.ok(!('CLAUDE_CODE_ENTRYPOINT' in leaky));
   });
+  // The wrapper lists `~/.claude` and `~/.claude-*` itself; a login anywhere else it can only be told about, or its account could be the default and yet fail.
+  t('routineEnv names the server\'s own config folder only when the wrapper could not find it', () => {
+    const given = (dir: string): string | undefined =>
+      routineEnv(cfg(''), { ...macHost, ...homed, env: { HOME, PATH: '/bin', CLAUDE_CONFIG_DIR: dir } }).CLAUDE_CONFIG_DIR;
+    assert.strictEqual(given('/srv/claude-work'), '/srv/claude-work');
+    assert.strictEqual(given(` ${HOME}/claude-work/ `), path.join(HOME, 'claude-work'));
+    for (const found of ['', ' ', path.join(HOME, '.claude'), path.join(HOME, '.claude-b'), path.join(HOME, '.claude-b') + '/']) assert.strictEqual(given(found), undefined, found);
+    for (const dir of [path.join(HOME, '.claude-b', 'nested'), '/srv/.claude-work', path.join(HOME, '.claudework')]) assert.strictEqual(given(dir), dir);
+  });
+  // The wrapper takes `~/.claude` for the main login unless it is told otherwise, and with none there it has none.
+  t('routineEnv names a ~/.claude-* folder too while that is the main login only because the server was given it', () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'routine-login-'));
+    const work = path.join(home, '.claude-work');
+    const identity = (file: string, uuid: string): void => fs.writeFileSync(file, JSON.stringify({ oauthAccount: { accountUuid: uuid } }));
+    const given = (): string | undefined =>
+      routineEnv(cfg(''), { ...macHost, homedir: () => home, env: { HOME: home, PATH: '/bin', CLAUDE_CONFIG_DIR: work } }).CLAUDE_CONFIG_DIR;
+    fs.mkdirSync(path.join(home, '.claude', 'projects'), { recursive: true });
+    fs.mkdirSync(work);
+    identity(path.join(work, '.claude.json'), 'b');
+    assert.strictEqual(given(), work, 'no login in ~/.claude');
+    identity(path.join(home, '.claude.json'), 'a');
+    assert.strictEqual(given(), undefined, 'the main login is there');
+    fs.mkdirSync(path.join(work, 'projects'));
+    assert.strictEqual(given(), work, 'the folder keeps its sessions apart');
+  });
   t('routineEnv takes only PATH, HOME and USER from the process env, the rest from Config', () => {
     const c = cfg('CLAUDE_BIN=/opt/claude\nSPAWN_MAX_PERMISSION=acceptEdits\nSYNC_PERMISSION_MODE=plan\nROUTINE_MACHINE=wsl\nROUTINES_DIR=/srv/jobs\n');
     const env = routineEnv(c, { ...macHost, homedir: () => '/ignored', username: () => 'ignored', env: { PATH: '/usr/bin:/bin', HOME, USER: 'ada', CLAUDE_BIN: 'from-process', SECRET: 'x', ROUTINES_DIR: '/nope' } });
