@@ -123,8 +123,10 @@ write, or JSON that is not an object all fail open to `null` the same way.
   `serveSessions` attaches), so it is cheap to poll slowly.
 
 `useAccount` polls it every **30s**, owned by `App` so the chip's two homes cannot both
-poll. It follows the `pollSeq` rule: a tick is skipped while a request is out, and only the newest answer is applied. A failed poll keeps the last good snapshot: the endpoint fails open, so a *thrown*
-fetch means the server is gone, which is not a statement about the account —
+poll. It follows the `pollSeq` rule: a tick is skipped while a request is out, and only the newest answer is applied. The poll pauses
+while the tab is hidden and asks again at once on return (`startVisiblePoll`), then once more 3s later (`ACCOUNT_REREAD_MS`): a read past the server's
+60s usage cache answers with the old limits and only starts the refresh, so the first read alone would leave them up for 30s.
+A failed poll keeps the last good snapshot: the endpoint fails open, so a *thrown* fetch means the server is gone, which is not a statement about the account —
 `useSessions` already owns saying the link is down.
 
 `usage` / `usageStatus` are gated on `SHOW_USAGE` and **absent** when it is off, exactly as

@@ -1,5 +1,5 @@
 /**
- * The Sessions-side poll schedule (`docs/subsystems/sessions.md`), apart from React and the DOM so it can be node-tested with fake timers. Each poll hook
+ * The client's poll schedule (`docs/subsystems/sessions.md`), apart from React and the DOM so it can be node-tested with fake timers. Each poll hook
  * hands it `documentVisibility()` and its own tick; a test hands it counters.
  *
  * - one poll on start, whatever the visibility (`pollOnStart`, default on): a tab opened in the background has data the moment it is first looked at

@@ -2,7 +2,9 @@
  * API answered by a stub: what each shows while loading, on a good body, on a bad one, on a network failure, and what it keeps from the last good read. */
 import assert from 'node:assert';
 
-import { installDom, json, renderHook, test, type Dom } from '../client-dom.js';
+import { act } from 'react';
+
+import { installDom, json, renderHook, settle, test, type Dom } from '../client-dom.js';
 
 export async function run(): Promise<number> {
   console.log('\n=== usage and analytics hooks ===\n');
@@ -10,10 +12,17 @@ export async function run(): Promise<number> {
   const { useUsageRates } = await import('../../client/src/hooks/useUsageRates.js');
   const { useUsageProfile } = await import('../../client/src/hooks/useUsageProfile.js');
   const { useUsageHistory } = await import('../../client/src/hooks/useUsageHistory.js');
-  const { useAccount, ACCOUNT_POLL_MS } = await import('../../client/src/hooks/useAccount.js');
+  const { useAccount, ACCOUNT_POLL_MS, ACCOUNT_REREAD_MS } = await import('../../client/src/hooks/useAccount.js');
   const { useAnalytics } = await import('../../client/src/hooks/useAnalytics.js');
   let p = 0, f = 0;
   const tally = (ok: boolean) => { if (ok) p++; else f++; };
+  let visibility: 'visible' | 'hidden' = 'visible';
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibility });
+  const show = async (to: 'visible' | 'hidden') => {
+    visibility = to;
+    await act(async () => { document.dispatchEvent(new dom.window.Event('visibilitychange') as unknown as Event); });
+    await settle();
+  };
 
   tally(await test('useUsageRates: a body with models is shown; a fetch that throws keeps nothing and flags the error', async () => {
     dom.onFetch(url => { assert.strictEqual(url, '/api/usage/rates'); return { models: [{ model: 'opus' }] }; });
@@ -141,6 +150,73 @@ export async function run(): Promise<number> {
     assert.strictEqual(dom.intervals(), 0);
   }));
 
+  tally(await test('useAccount: mounted visible sends one request on one interval; a hidden tab has no interval and sends nothing; coming back asks at once', async () => {
+    dom.onFetch(url => { assert.strictEqual(url, '/api/account'); return { email: 'a@x' }; });
+    const start = dom.calls.length;
+    const r = await renderHook(() => useAccount(), undefined);
+    assert.deepStrictEqual([dom.calls.length - start, dom.intervals()], [1, 1], 'mounted visible');
+    await show('hidden');
+    await dom.tick();
+    assert.deepStrictEqual([dom.calls.length - start, dom.intervals()], [1, 0], 'hidden');
+    await show('visible');
+    assert.deepStrictEqual([dom.calls.length - start, dom.intervals()], [2, 1], 'back');
+    await r.unmount();
+    assert.strictEqual(dom.intervals(), 0, 'unmounted');
+    await show('hidden');
+    await show('visible');
+    assert.deepStrictEqual([dom.calls.length - start, dom.intervals()], [2, 0], 'a visibility change after unmount sends nothing');
+  }));
+
+  tally(await test('useAccount: mounted in a hidden tab sends one request and sets no interval until the tab is shown', async () => {
+    dom.onFetch(() => ({ email: 'a@x' }));
+    await show('hidden');
+    const start = dom.calls.length;
+    const r = await renderHook(() => useAccount(), undefined);
+    assert.deepStrictEqual([dom.calls.length - start, dom.intervals()], [1, 0], 'mounted hidden');
+    await show('visible');
+    assert.deepStrictEqual([dom.calls.length - start, dom.intervals()], [2, 1], 'shown');
+    await r.unmount();
+  }));
+
+  tally(await test('useAccount: a return reads once more a few seconds later, for the limits the first read made the server refresh; hiding or unmounting drops it', async () => {
+    // Only the hook's own one-shot is held back, told apart by its delay; every other timeout runs as usual.
+    const due = new Map<number, () => void>();
+    const real = { set: window.setTimeout, clear: window.clearTimeout };
+    let id = -1;
+    window.setTimeout = ((fn: () => void, ms?: number) => {
+      if (ms !== ACCOUNT_REREAD_MS) return real.set.call(window, fn, ms);
+      due.set(--id, fn);
+      return id;
+    }) as typeof window.setTimeout;
+    window.clearTimeout = ((t?: number) => { if (t === undefined || !due.delete(t)) real.clear.call(window, t); }) as typeof window.clearTimeout;
+    try {
+      let n = 0;
+      dom.onFetch(() => ({ email: `a${++n}@x` }));
+      const r = await renderHook(() => useAccount(), undefined);
+      assert.strictEqual(due.size, 0, 'a mount in a visible tab sets none');
+      await show('hidden');
+      await show('visible');
+      assert.deepStrictEqual([r.result.current, due.size, dom.intervals()], [{ email: 'a2@x' }, 1, 1], 'back');
+      const [[key, fire]] = [...due];
+      due.delete(key);
+      await act(async () => { fire(); });
+      await settle();
+      assert.deepStrictEqual([r.result.current, due.size], [{ email: 'a3@x' }, 0], 'the second read lands, and there is only one');
+      await show('hidden');
+      await show('visible');
+      assert.strictEqual(due.size, 1);
+      await show('hidden');
+      assert.strictEqual(due.size, 0, 'hiding drops it');
+      await show('visible');
+      assert.strictEqual(due.size, 1);
+      await r.unmount();
+      assert.strictEqual(due.size, 0, 'unmounting drops it');
+    } finally {
+      window.setTimeout = real.set;
+      window.clearTimeout = real.clear;
+    }
+  }));
+
   tally(await test('useAccount: a non-object body is ignored', async () => {
     dom.onFetch(() => null);
     const r = await renderHook(() => useAccount(), undefined);
@@ -183,6 +259,7 @@ export async function run(): Promise<number> {
     await r.unmount();
   }));
 
+  delete (document as unknown as Record<string, unknown>).visibilityState;
   await dom.restore();
   console.log(`\n  ${p} passed, ${f} failed`);
   return f;
