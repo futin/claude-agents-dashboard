@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAnswerToken } from './useAnswerToken';
 import { createPollSeq, pollFetch } from '../lib/pollSeq';
 import { postWrite } from '../lib/postWrite';
+import { documentVisibility, startVisiblePoll } from '../lib/visiblePoll';
 import { refusalFlags } from '../lib/writeRefusal';
 import type { HealthResponse, RemoteAnswerRequest, RemoteAnswerState } from '../../../shared/types';
 
@@ -24,8 +25,9 @@ export interface RemoteAnswerControl {
  * flips it with `POST /api/remote-answer`.
  *
  * Polled (not just fetched once) because the other surface can flip it — your
- * phone turning it on should show up on the laptop without a reload. The read follows the `pollSeq` rule, and a successful toggle forces one that
- * supersedes any read still in flight, so a health answer sent before the flip cannot put the old state back.
+ * phone turning it on should show up on the laptop without a reload. Ticks stop while the tab is hidden and one runs at once on return
+ * (`lib/visiblePoll.ts`). The read follows the `pollSeq` rule, and a successful toggle forces one that supersedes any read still in flight, so a health
+ * answer sent before the flip cannot put the old state back.
  */
 export function useRemoteAnswer(): RemoteAnswerControl {
   const [state, setState] = useState<HealthResponse | null>(null);
@@ -50,9 +52,8 @@ export function useRemoteAnswer(): RemoteAnswerControl {
       }
     }
     readRef.current = force => void read(force);
-    void read(false);
-    const timer = setInterval(() => void read(false), POLL_MS);
-    return () => { live = false; readRef.current = () => {}; clearInterval(timer); };
+    const stop = startVisiblePoll({ ...documentVisibility(), poll: () => void read(false), intervalMs: POLL_MS });
+    return () => { live = false; readRef.current = () => {}; stop(); };
   }, []);
 
   const toggle = useCallback(async () => {

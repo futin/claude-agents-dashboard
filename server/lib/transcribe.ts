@@ -124,8 +124,8 @@ async function computeProbe(config: Config): Promise<ProbeResult> {
  * Is dictation available? Success is cached for the process lifetime — the engine does not go away — so the normal case spawns once per server run.
  * A failure is retried on the first call at least {@link PROBE_RETRY_MS} after the last probe, so an engine that was slow or missing at startup comes
  * back without a restart, and a server with no engine spawns at most one probe a minute, and only while something calls `/api/health`
- * (`useRemoteAnswer` polls it every 15 s; `useTranscribeAvailable` fetches it on mount). A failure logs its reason once per distinct reason. Callers
- * that arrive while a probe runs share it. The server kicks it at startup, so the first `/api/health` normally finds it settled.
+ * (`useRemoteAnswer` polls it every 15 s while its tab is visible; `useTranscribeAvailable` fetches it on mount). A failure logs its reason once per
+ * distinct reason. Callers that arrive while a probe runs share it. The server kicks it at startup, so the first `/api/health` normally finds it settled.
  */
 export function probeTranscribe(config: Config): Promise<boolean> {
   if (probed === true) return Promise.resolve(true);

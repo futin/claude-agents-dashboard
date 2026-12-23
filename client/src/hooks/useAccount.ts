@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 
 import { createPollSeq, pollFetch } from '../lib/pollSeq';
+import { documentVisibility, startVisiblePoll } from '../lib/visiblePoll';
 import type { AccountResponse } from '../../../shared/types';
 
 /**
@@ -16,7 +17,8 @@ import type { AccountResponse } from '../../../shared/types';
  * not a statement about the account. `useSessions` already owns saying the link
  * is down.
  *
- * Follows the `pollSeq` rule: a tick is skipped while a request is out, and only the newest answer is applied.
+ * Follows the `pollSeq` rule: a tick is skipped while a request is out, and only the newest answer is applied. Ticks stop while the tab is hidden and one
+ * runs at once on return (`lib/visiblePoll.ts`).
  */
 export const ACCOUNT_POLL_MS = 30_000;
 
@@ -40,11 +42,10 @@ export function useAccount(): AccountResponse | null {
       }
     }
 
-    void poll();
-    const timer = setInterval(() => void poll(), ACCOUNT_POLL_MS);
+    const stop = startVisiblePoll({ ...documentVisibility(), poll: () => void poll(), intervalMs: ACCOUNT_POLL_MS });
     return () => {
       alive = false;
-      clearInterval(timer);
+      stop();
     };
   }, []);
 

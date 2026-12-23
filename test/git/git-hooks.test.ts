@@ -31,6 +31,11 @@ export async function run(): Promise<number> {
   const flush = () => act(async () => { for (let i = 0; i < 6; i++) await new Promise(r => setImmediate(r)); });
   let visibility: 'visible' | 'hidden' = 'visible';
   Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibility });
+  const show = async (to: 'visible' | 'hidden') => {
+    visibility = to;
+    await act(async () => { document.dispatchEvent(new dom.window.Event('visibilitychange') as unknown as Event); });
+    await flush();
+  };
   const bodyOf = (i = -1) => JSON.parse(String(dom.calls.at(i)!.init?.body)) as Record<string, unknown>;
   const auth = (i = -1) => (dom.calls.at(i)!.init?.headers as Record<string, string>).Authorization;
   const readOnly403 = () => json({ error: 'read-only from this network' }, 403);
@@ -244,6 +249,34 @@ export async function run(): Promise<number> {
     assert.strictEqual(r.result.current.state?.enabled, true);
     await r.unmount();
     assert.strictEqual(dom.intervals(), 0);
+  }));
+
+  tally(await test('useRemoteAnswer: mounted visible sends one request on one interval; a hidden tab has no interval and sends nothing; coming back asks at once', async () => {
+    dom.onFetch(url => { assert.strictEqual(url, '/api/health'); return { ok: true, available: true, enabled: false, remoteAnswer: false }; });
+    const start = dom.calls.length;
+    const r = await renderHook(() => useRemoteAnswer(), undefined);
+    assert.deepStrictEqual([dom.calls.length - start, dom.intervals()], [1, 1], 'mounted visible');
+    await show('hidden');
+    await dom.tick();
+    assert.deepStrictEqual([dom.calls.length - start, dom.intervals()], [1, 0], 'hidden');
+    await show('visible');
+    assert.deepStrictEqual([dom.calls.length - start, dom.intervals()], [2, 1], 'back');
+    await r.unmount();
+    assert.strictEqual(dom.intervals(), 0, 'unmounted');
+    await show('hidden');
+    await show('visible');
+    assert.deepStrictEqual([dom.calls.length - start, dom.intervals()], [2, 0], 'a visibility change after unmount sends nothing');
+  }));
+
+  tally(await test('useRemoteAnswer: mounted in a hidden tab sends one request and sets no interval until the tab is shown', async () => {
+    dom.onFetch(() => ({ ok: true, available: true, enabled: false, remoteAnswer: false }));
+    await show('hidden');
+    const start = dom.calls.length;
+    const r = await renderHook(() => useRemoteAnswer(), undefined);
+    assert.deepStrictEqual([dom.calls.length - start, dom.intervals()], [1, 0], 'mounted hidden');
+    await show('visible');
+    assert.deepStrictEqual([dom.calls.length - start, dom.intervals()], [2, 1], 'shown');
+    await r.unmount();
   }));
 
   tally(await test('useRemoteAnswer: toggle posts the flipped switch, merges the answer over health, then re-reads; a refusal sets its flag; unavailable sends nothing', async () => {

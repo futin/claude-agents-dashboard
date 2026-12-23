@@ -156,8 +156,9 @@ normal case spawns once per server run. A `false` is re-probed on the first call
 no engine spawns at most one `-h` a minute, and only while something calls `/api/health`. Every failure logs one `dictation unavailable: <reason>` line
 on stderr (`WHISPER_MODEL unset`, the missing model path, or the binary's spawn error code), once per distinct reason, and a timeout that counted as
 present logs `whisper probe timed out after 2s; treating the binary as present`. `/api/health` itself is polled every 15s by `useRemoteAnswer`
-(`POLL_MS` in `useRemoteAnswer.ts`) for the remote-answer toggle; `useTranscribeAvailable`, the hook that actually reads this field, does not poll — it
-fetches on mount and memoises only a `true`, so after a `false` the next composer to mount asks again and the mic comes back without a page reload.
+(`POLL_MS` in `useRemoteAnswer.ts`) for the remote-answer toggle, only while the tab is visible and at once on return;
+`useTranscribeAvailable`, the hook that actually reads this field, does not poll — it fetches on mount and memoises only a `true`, so after a
+`false` the next composer to mount asks again and the mic comes back without a page reload.
 
 **`transcribe` reports engine availability only — it does not fold in `remoteAnswer`**,
 even though the endpoint 404s on both. That's deliberate, not a missed AND: a

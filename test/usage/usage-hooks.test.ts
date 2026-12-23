@@ -2,7 +2,9 @@
  * API answered by a stub: what each shows while loading, on a good body, on a bad one, on a network failure, and what it keeps from the last good read. */
 import assert from 'node:assert';
 
-import { installDom, json, renderHook, test, type Dom } from '../client-dom.js';
+import { act } from 'react';
+
+import { installDom, json, renderHook, settle, test, type Dom } from '../client-dom.js';
 
 export async function run(): Promise<number> {
   console.log('\n=== usage and analytics hooks ===\n');
@@ -14,6 +16,13 @@ export async function run(): Promise<number> {
   const { useAnalytics } = await import('../../client/src/hooks/useAnalytics.js');
   let p = 0, f = 0;
   const tally = (ok: boolean) => { if (ok) p++; else f++; };
+  let visibility: 'visible' | 'hidden' = 'visible';
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibility });
+  const show = async (to: 'visible' | 'hidden') => {
+    visibility = to;
+    await act(async () => { document.dispatchEvent(new dom.window.Event('visibilitychange') as unknown as Event); });
+    await settle();
+  };
 
   tally(await test('useUsageRates: a body with models is shown; a fetch that throws keeps nothing and flags the error', async () => {
     dom.onFetch(url => { assert.strictEqual(url, '/api/usage/rates'); return { models: [{ model: 'opus' }] }; });
@@ -141,6 +150,34 @@ export async function run(): Promise<number> {
     assert.strictEqual(dom.intervals(), 0);
   }));
 
+  tally(await test('useAccount: mounted visible sends one request on one interval; a hidden tab has no interval and sends nothing; coming back asks at once', async () => {
+    dom.onFetch(url => { assert.strictEqual(url, '/api/account'); return { email: 'a@x' }; });
+    const start = dom.calls.length;
+    const r = await renderHook(() => useAccount(), undefined);
+    assert.deepStrictEqual([dom.calls.length - start, dom.intervals()], [1, 1], 'mounted visible');
+    await show('hidden');
+    await dom.tick();
+    assert.deepStrictEqual([dom.calls.length - start, dom.intervals()], [1, 0], 'hidden');
+    await show('visible');
+    assert.deepStrictEqual([dom.calls.length - start, dom.intervals()], [2, 1], 'back');
+    await r.unmount();
+    assert.strictEqual(dom.intervals(), 0, 'unmounted');
+    await show('hidden');
+    await show('visible');
+    assert.deepStrictEqual([dom.calls.length - start, dom.intervals()], [2, 0], 'a visibility change after unmount sends nothing');
+  }));
+
+  tally(await test('useAccount: mounted in a hidden tab sends one request and sets no interval until the tab is shown', async () => {
+    dom.onFetch(() => ({ email: 'a@x' }));
+    await show('hidden');
+    const start = dom.calls.length;
+    const r = await renderHook(() => useAccount(), undefined);
+    assert.deepStrictEqual([dom.calls.length - start, dom.intervals()], [1, 0], 'mounted hidden');
+    await show('visible');
+    assert.deepStrictEqual([dom.calls.length - start, dom.intervals()], [2, 1], 'shown');
+    await r.unmount();
+  }));
+
   tally(await test('useAccount: a non-object body is ignored', async () => {
     dom.onFetch(() => null);
     const r = await renderHook(() => useAccount(), undefined);
@@ -183,6 +220,7 @@ export async function run(): Promise<number> {
     await r.unmount();
   }));
 
+  delete (document as unknown as Record<string, unknown>).visibilityState;
   await dom.restore();
   console.log(`\n  ${p} passed, ${f} failed`);
   return f;
