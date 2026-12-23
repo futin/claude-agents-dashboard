@@ -2550,6 +2550,9 @@ body.pj-dragging,body.pj-dragging *{cursor:grabbing!important;user-select:none}
 .usg-band{display:flex;align-items:flex-start;gap:16px}
 .usg-title{font-size:19px;font-weight:500;color:var(--ink);letter-spacing:-.01em;line-height:1.3}
 .usg-sub{font-size:13px;color:var(--ink2);line-height:1.45;margin-top:4px;max-width:92ch}
+.usg-warn{margin:0;font-size:13px;line-height:1.45;color:var(--ink);max-width:92ch}
+.usg-none{padding:34px 0;text-align:center;font-size:13px;line-height:1.45;color:var(--ink2)}
+.usg-none b{display:block;margin-bottom:4px;font-size:15px;font-weight:600;color:var(--ink)}
 /* Usage → History: range switch, the weekly-fill chart (one bar per weekly window, drawn at measured pixel width, so strokes need no vector-effect), its legend. */
 .usg-hist-range{align-self:flex-start}
 .usg-wf{position:relative;width:100%;margin-top:12px}

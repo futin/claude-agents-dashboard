@@ -1,4 +1,4 @@
-import type { ModelRateRow } from '../../../../shared/types';
+import type { AccountInfo, ModelRateRow } from '../../../../shared/types';
 import type { PinHandlers, TipHandlers } from '../../hooks/useFloatingTip';
 import { useFloatingTip } from '../../hooks/useFloatingTip';
 import { useUsageRates } from '../../hooks/useUsageRates';
@@ -220,8 +220,8 @@ function RateRow({ row, share, generatedAt, tip, pin }: {
   );
 }
 
-export function UsageRates() {
-  const { rates, loading, error } = useUsageRates();
+export function UsageRates({ account }: { account?: AccountInfo }) {
+  const { rates, loading, error } = useUsageRates(account?.accountUuid);
   const { tipRef, tipHandlers, pinHandlers } = useFloatingTip();
 
   if (loading) return <p className="note">fitting the token rates…</p>;

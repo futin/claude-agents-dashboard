@@ -11,6 +11,8 @@ export const ACCOUNTS_POLL_MS = 30_000;
 export interface AccountsState {
   /** The last good answer; null before the first one, and outside the provider. */
   data: AccountsResponse | null;
+  /** The first read has ended, well or not: from here on a null `data` means there is no list to wait for. True outside the provider, where none is read. */
+  asked: boolean;
   /** Read again now, for a change this page did not make itself (a sign-in finishing in a browser). Skipped while a read is out: called on a timer, it would
    * otherwise turn away every answer slower than the timer. */
   reload(): void;
@@ -21,11 +23,12 @@ export interface AccountsState {
   pick(accountUuid: string | null): void;
 }
 
-const Ctx = createContext<AccountsState>({ data: null, reload: () => {}, apply: () => {}, picked: null, pick: () => {} });
+const Ctx = createContext<AccountsState>({ data: null, asked: true, reload: () => {}, apply: () => {}, picked: null, pick: () => {} });
 
 /** The one poll of `/api/accounts`, held by `App`: the badges, the start panel, *Continue* and the Settings card all read the same answer. */
 export function AccountsProvider({ children }: { children?: ReactNode }) {
   const [data, setData] = useState<AccountsResponse | null>(null);
+  const [asked, setAsked] = useState(false);
   const [picked, pick] = usePersistedState<string | null>('dashboard.account', null);
   const [seq] = useState(createPollSeq);
   const alive = useRef(true);
@@ -41,11 +44,13 @@ export function AccountsProvider({ children }: { children?: ReactNode }) {
       } catch {
         seq.settle(n); // keep what is on screen
       }
+      if (alive.current) setAsked(true);
     };
     const apply = (next: AccountsResponse): void => {
       const n = seq.next(true);
       if (n !== null) seq.settle(n);
       setData(next);
+      setAsked(true);
     };
     return { poll, state: { reload: () => void poll(), apply } };
   }, [seq]);
@@ -56,7 +61,7 @@ export function AccountsProvider({ children }: { children?: ReactNode }) {
     return () => { alive.current = false; stop(); };
   }, [poll]);
 
-  const value = useMemo<AccountsState>(() => ({ data, ...state, picked, pick }), [data, state, picked, pick]);
+  const value = useMemo<AccountsState>(() => ({ data, asked, ...state, picked, pick }), [data, asked, state, picked, pick]);
   return createElement(Ctx.Provider, { value }, children);
 }
 

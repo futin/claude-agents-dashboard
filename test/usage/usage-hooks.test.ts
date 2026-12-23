@@ -95,6 +95,32 @@ export async function run(): Promise<number> {
     await r.unmount();
   }));
 
+  tally(await test('a late answer for the account before is dropped, and a failed read for the new one keeps nothing of it', async () => {
+    const cells = (n: number) => Array.from({ length: 168 }, () => ({ requests: n }));
+    const hooks: [string, (account: string) => { loading: boolean; error: boolean }, (n: number) => object][] = [
+      ['/api/usage/profile?account=', a => useUsageProfile(a), n => ({ cells: cells(n) })],
+      ['/api/usage/rates?account=', a => useUsageRates(a), n => ({ models: [{ model: `m${n}` }] })],
+      ['/api/usage/history?days=7&account=', a => useUsageHistory(7, a), n => ({ fiveHour: [{ t: n }], weekly: [], gaps: [] })]
+    ];
+    for (const [url, hook, body] of hooks) {
+      const answers = new Map<string, (v: unknown) => void>();
+      dom.onFetch(u => new Promise(r => answers.set(u, r)));
+      const r = await renderHook(hook, 'A');
+      await r.rerender('B');
+      answers.get(`${url}B`)!(json(body(2)));
+      await r.rerender('B');
+      answers.get(`${url}A`)!(json(body(1)));
+      await r.rerender('B');
+      const shown = JSON.stringify(r.result.current);
+      assert.ok(shown.includes(JSON.stringify(body(2)).slice(1, -1)), `${url}: ${shown.slice(0, 200)}`);
+      dom.onFetch(() => { throw new Error('offline'); });
+      await r.rerender('C');
+      const { loading, error, ...rest } = r.result.current;
+      assert.deepStrictEqual([loading, error, Object.values(rest)], [false, true, [null]], url);
+      await r.unmount();
+    }
+  }));
+
   tally(await test('useAccount: shows the account, polls every 30s, keeps it through a failure, and stops polling on unmount', async () => {
     assert.strictEqual(ACCOUNT_POLL_MS, 30_000);
     let n = 0;
