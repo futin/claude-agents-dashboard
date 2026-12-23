@@ -2,7 +2,7 @@
  * session-registry.ts — whether a session's own `claude` process is alive, for `SessionDetail.parentLive` (#588 D3).
  *
  * The process probe's argv read (`ProcProbe.liveSessionIds`) only knows ids passed as `--session-id`/`--resume`, so a plain `claude` started in a terminal
- * would read dead. Claude Code also writes a registry, `~/.claude/sessions/<pid>.json` (`{ pid, sessionId, cwd, kind, status, … }`); an entry whose `pid`
+ * would read dead. Claude Code also writes a registry, `sessions/<pid>.json` in the config folder it runs on (`{ pid, sessionId, cwd, kind, status, … }`); an entry whose `pid`
  * is a live `claude` pid proves its `sessionId` live. A disk read — no new outbound kind. The directory also holds `<pid>.<hash>.key` files, which are
  * never opened.
  */
@@ -10,28 +10,40 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { signedInFolders } from './account-folders.js';
 import { claudeHome } from './paths.js';
 import type { ProcProbe } from './scan.js';
 
 /**
- * sessionId → pids, from every parsable `*.json` entry carrying a string `sessionId` and a numeric `pid`. null when the directory cannot be read, ENOENT
- * included: a Claude Code build that writes no registry cannot prove a session absent.
+ * sessionId → pids, from every parsable `*.json` entry carrying a string `sessionId` and a numeric `pid`, over the registries of every signed-in
+ * folder, two on one account included. null when the main one cannot be read, ENOENT included: a Claude Code build that writes no registry cannot prove a
+ * session absent. Another account's folder without one has only never run a session.
  */
 export function readSessionRegistry(homeDir?: string): Map<string, string[]> | null {
-  const dir = path.join(claudeHome(homeDir), 'sessions');
-  let names: string[];
-  try { names = fs.readdirSync(dir); } catch { return null; }
+  const folders = signedInFolders(homeDir);
+  const main = folders.find(f => f.main)?.dir ?? claudeHome(homeDir);
   const out = new Map<string, string[]>();
+  if (!addRegistry(out, main)) return null;
+  for (const { dir } of folders) if (dir !== main) addRegistry(out, dir);
+  return out;
+}
+
+/** Add one folder's entries to `out`; false when its `sessions/` cannot be read. */
+function addRegistry(out: Map<string, string[]>, folder: string): boolean {
+  const dir = path.join(folder, 'sessions');
+  let names: string[];
+  try { names = fs.readdirSync(dir); } catch { return false; }
   for (const name of names) {
     if (!name.endsWith('.json')) continue;
     let rec: any;
     try { rec = JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8')); } catch { continue; }
     if (!rec || typeof rec.sessionId !== 'string' || typeof rec.pid !== 'number' || !Number.isFinite(rec.pid)) continue;
+    const pid = String(rec.pid);
     const pids = out.get(rec.sessionId);
-    if (pids) pids.push(String(rec.pid));
-    else out.set(rec.sessionId, [String(rec.pid)]);
+    if (!pids) out.set(rec.sessionId, [pid]);
+    else if (!pids.includes(pid)) pids.push(pid);
   }
-  return out;
+  return true;
 }
 
 /**

@@ -19,11 +19,13 @@ import { LEDGER_FILE, serializeLedgerLine } from '../../server/lib/usage-ledger.
 import type { LedgerLine, TokenCounts } from '../../server/lib/usage-ledger.js';
 import type { Interval } from '../../server/lib/usage-rate.js';
 import {
+  accountOfDir, recordsOfAccount,
   binCovariates, DAY_MS, emptyAcc, explainedShare, formatShares, gapVerdict, gateFailures, ledgerRows, mergeBins,
   isInteractive, MIXED_SURFACE, modifierRows, readRecords, rebuildLedger, recordWeighted, surfaceLabel, walkTranscripts
 } from '../../scripts/lib/transcript-audit.js';
+import { usageDirOf } from '../../scripts/lib/usage-dir.js';
 import { rateSurface } from '../../server/lib/usage-rate.js';
-import type { Acc, AuditRecord } from '../../scripts/lib/transcript-audit.js';
+import type { Acc, AuditFile, AuditRecord } from '../../scripts/lib/transcript-audit.js';
 import { writeUsageFixture } from '../usage-fixture.js';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -52,10 +54,53 @@ function line(model: string, tsMs: number, tok: TokenCounts, id?: string): strin
   });
 }
 
+const UUID_A = 'aaaaaaaa-1111-4111-8111-111111111111';
+const UUID_B = 'bbbbbbbb-2222-4222-8222-222222222222';
+const UUID_C = 'cccccccc-3333-4333-8333-333333333333';
+
+/**
+ * A home with account A in `~/.claude` and B in `~/.claude-b`, one session of each from yesterday, and a state folder recorded per account. `noDefault`: only
+ * `~/.claude-*` logins, none chosen and none ever main, so nothing says whose ledger is meant.
+ */
+function twoAccountWorld({ noDefault = false, defaultUuid = null as string | null } = {}) {
+  const ts = Math.floor(Date.now() / DAY_MS) * DAY_MS - DAY_MS / 2;
+  const home = fs.realpathSync(tmp('ra-home-')), state = path.join(home, 'state');
+  const projects = path.join(home, '.claude', 'projects');
+  fs.mkdirSync(path.join(projects, '-p'), { recursive: true });
+  fs.mkdirSync(path.join(home, '.claude', 'dashboard'));
+  const login = (dir: string, uuid: string): void => {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, '.claude.json'), JSON.stringify({ oauthAccount: { accountUuid: uuid } }));
+  };
+  login(noDefault ? path.join(home, '.claude-a') : home, UUID_A);
+  login(path.join(home, '.claude-b'), UUID_B);
+  fs.writeFileSync(path.join(home, '.claude', 'dashboard', 'accounts.json'), JSON.stringify({
+    version: 1, defaultAccountUuid: defaultUuid, accounts: [{ accountUuid: UUID_A, number: 1, addedAtMs: 1 }, { accountUuid: UUID_B, number: 2, addedAtMs: 2 }]
+  }));
+  fs.writeFileSync(path.join(home, '.claude', 'dashboard', 'account-launches.jsonl'),
+    [['one', UUID_A], ['two', UUID_B]].map(([sessionId, accountUuid]) => JSON.stringify({ sessionId, accountUuid, atMs: 1 })).join('\n') + '\n');
+  // B spent twice what A did, so one's ledger never reconciles with the other's records.
+  for (const [id, spent] of [['one', 50_000_000], ['two', 100_000_000]] as const) {
+    fs.writeFileSync(path.join(projects, '-p', `${id}.jsonl`), line('claude-opus-5', ts, tc(spent, 0, 0, 0), id).replace('claude-desktop', 'cli') + '\n');
+  }
+  for (const [uuid, spent] of [[UUID_A, 50_000_000], [UUID_B, 100_000_000]] as const) {
+    fs.mkdirSync(path.join(state, 'accounts', uuid), { recursive: true });
+    const tick: LedgerLine = { t: ts + 30_000, prevT: ts - 30_000, tok: { 'claude-opus-5': tc(spent, 0, 0, 0) } };
+    fs.writeFileSync(path.join(state, 'accounts', uuid, LEDGER_FILE), serializeLedgerLine(tick) + '\n');
+  }
+  const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, DASHBOARD_STATE_DIR: state };
+  delete env.CLAUDE_CONFIG_DIR;
+  const run = (script: string, args: string[]): { status: number; out: string } => {
+    const r = spawnSync('npx', ['tsx', script, ...args], { cwd: REPO, encoding: 'utf8', env });
+    return { status: r.status ?? -1, out: (r.stdout ?? '') + (r.stderr ?? '') };
+  };
+  return { state, projects, run, audit: (...args: string[]) => run(SCRIPT, args) };
+}
+
 function rec(over: Partial<AuditRecord>): AuditRecord {
   return {
     ts: 0, model: 'claude-opus-5', tok: tc(0, 0, 0, 0), entrypoint: '', effort: '', nested: false,
-    session: '', permissionMode: '', speed: '', serviceTier: '', isApiError: false, stopReason: '', ...over
+    session: '', permissionMode: '', speed: '', serviceTier: '', isApiError: false, stopReason: '', foreign: false, ...over
   };
 }
 
@@ -111,6 +156,110 @@ function runLedgerGate(root: string, dir: string): { status: number; out: string
 export function run(): number {
   console.log('\n=== rates-audit.ts (transcript audit) ===\n');
   let p = 0, f = 0;
+
+  // ── accounts ──
+
+  if (test('accounts: a state folder names its account, and only that account\'s records are audited', () => {
+    assert.deepStrictEqual([`/x/accounts/${UUID_A}`, '/x/accounts/unknown/', '/x/accounts', '/x', undefined].map(accountOfDir), [UUID_A, 'unknown', null, null, null]);
+    assert.strictEqual(accountOfDir('/home/me/accounts/claude-agents-dashboard'), null, 'a checkout that happens to sit in a folder of that name');
+    const ctx = {
+      launches: (id: string) => (id === 'moved' ? [{ sessionId: id, accountUuid: 'u-2', atMs: 50 }] : []),
+      desktopAccount: () => null, ownerOf: (id: string) => (id === 'nobody' ? null : 'u-1'), firstUuid: 'u-1', secondAddedAtMs: 0
+    };
+    const all = [rec({ session: 's', ts: 10 }), rec({ session: 'moved', ts: 40 }), rec({ session: 'moved', ts: 60 }), rec({ session: 'nobody', ts: 10 })];
+    const listed = ['u-1', 'u-2'];
+    const of = (uuid: string | null, accounts = listed): [string, number][] => recordsOfAccount(all, uuid, ctx, accounts).map(r => [r.session, r.ts]);
+    assert.deepStrictEqual(of('u-1'), [['s', 10], ['moved', 40]]);
+    assert.deepStrictEqual(of('u-2'), [['moved', 60]]);
+    assert.deepStrictEqual(of('unknown'), [['nobody', 10]]);
+    assert.strictEqual(of(null).length, 4);
+    assert.deepStrictEqual(of('unknown', ['u-1']), [['moved', 60], ['nobody', 10]], 'an account the machine does not list is written to unknown too');
+    const elsewhere = rec({ session: 'nobody', ts: 10, foreign: true });
+    assert.deepStrictEqual(recordsOfAccount([...all, elsewhere], 'u-1', ctx, listed).at(-1), elsewhere, 'nothing here knows who another machine\'s records belong to');
+  })) p++; else f++;
+
+  if (test('--dir: a state folder that records per account stands for its default account\'s folder, or is refused by name', () => {
+    const plain = tmp('ra-plain-'), split = tmp('ra-split-');
+    fs.mkdirSync(path.join(plain, 'accounts', 'notes'), { recursive: true });
+    for (const uuid of [UUID_A, UUID_B]) {
+      fs.mkdirSync(path.join(split, 'accounts', uuid), { recursive: true });
+      fs.writeFileSync(path.join(split, 'accounts', uuid, LEDGER_FILE), '');
+    }
+    assert.deepStrictEqual(usageDirOf(plain, UUID_A), { dir: plain });
+    assert.deepStrictEqual(usageDirOf(split, UUID_B), { dir: path.join(split, 'accounts', UUID_B) });
+    assert.deepStrictEqual(usageDirOf(path.join(split, 'accounts', UUID_A), UUID_B), { dir: path.join(split, 'accounts', UUID_A) });
+    for (const uuid of [null, UUID_C]) {
+      const { error } = usageDirOf(split, uuid) as { error: string };
+      assert.ok(error.includes(path.join(split, 'accounts', UUID_A)) && error.includes(path.join(split, 'accounts', UUID_B)), error);
+    }
+    fs.writeFileSync(path.join(split, 'accounts', 'taken-over.json'), JSON.stringify({ accountUuid: UUID_A }));
+    assert.deepStrictEqual(usageDirOf(split, null), { dir: path.join(split, 'accounts', UUID_A) }, 'nobody named: the account the older files went to');
+    assert.deepStrictEqual(usageDirOf(split, UUID_B), { dir: path.join(split, 'accounts', UUID_B) }, 'a named account comes first');
+    if (process.getuid?.() !== 0) {
+      fs.chmodSync(path.join(split, 'accounts'), 0o000);
+      try {
+        const { error } = usageDirOf(split, UUID_B) as { error: string };
+        assert.ok(error?.includes('Cannot read the account folders'), 'an unreadable list is not an empty one');
+      } finally {
+        fs.chmodSync(path.join(split, 'accounts'), 0o755);
+      }
+    }
+  })) p++; else f++;
+
+  if (test('two accounts (CLI): ledger, surfaces, modifiers and gap read the default account only, and say what they left out', () => {
+    const world = twoAccountWorld();
+    for (const sub of ['ledger', 'surfaces', 'modifiers', 'gap']) {
+      const r = world.audit(sub, ...(sub === 'ledger' ? ['--dir', world.state] : []));
+      if (sub === 'ledger') assert.ok(r.status === 0 && /claude-opus-5 .* 1\.000\n/.test(r.out), r.out);
+      assert.ok(/ 1 records\n/.test(r.out) && r.out.includes('1 record of other accounts left out'), sub + r.out);
+    }
+    assert.ok(world.audit('offbook').out.includes('every account'));
+    const plain = world.audit('modifiers', '--dir', tmp('ra-none-'));
+    assert.ok(/ 2 records\n/.test(plain.out) && plain.out.includes('those of every account'), plain.out);
+  })) p++; else f++;
+
+  if (test('two accounts (CLI): the chosen default is the one read, with or without --dir', () => {
+    const world = twoAccountWorld({ defaultUuid: UUID_B });
+    for (const args of [[], ['--dir', world.state]]) {
+      const r = world.audit('ledger', ...args);
+      assert.ok(r.status === 0 && / 100\.00M .* 1\.000\n/.test(r.out), r.out);
+      assert.ok(r.out.includes(`history and ledger ${path.join(world.state, 'accounts', UUID_B)}\n`), r.out);
+    }
+  })) p++; else f++;
+
+  if (test('two accounts (CLI): before the first server with accounts, the recordings are still in the state folder', () => {
+    const world = twoAccountWorld();
+    fs.renameSync(path.join(world.state, 'accounts', UUID_A, LEDGER_FILE), path.join(world.state, LEDGER_FILE));
+    fs.rmSync(path.join(world.state, 'accounts'), { recursive: true });
+    const r = world.audit('ledger');
+    assert.ok(r.out.includes(`history and ledger ${world.state}\n`) && / 50\.00M +\d/.test(r.out), r.out);
+  })) p++; else f++;
+
+  if (test('readRecords: of a copy here and one from another root the one here counts, in either order', () => {
+    const at = (name: string): string => { const d = tmp('ra-copy-'); fs.writeFileSync(path.join(d, name), line('claude-opus-5', 1000, tc(5, 0, 0, 0), 'm') + '\n'); return path.join(d, name); };
+    const here = { file: at('here.jsonl'), session: 'here', nested: false, mtimeMs: 1, foreign: false }, far = { file: at('far.jsonl'), session: 'far', nested: false, mtimeMs: 1, foreign: true };
+    for (const files of [[here, far], [far, here]]) assert.deepStrictEqual(readRecords(files as AuditFile[]).map(r => [r.session, r.foreign]), [['here', false]]);
+    assert.deepStrictEqual(readRecords([far, { ...far, file: at('again.jsonl'), session: 'again' }] as AuditFile[]).map(r => r.session), ['far']);
+  })) p++; else f++;
+
+  if (test('two accounts (CLI): another machine\'s --root is joined whole', () => {
+    const world = twoAccountWorld();
+    const other = tmp('ra-other-');
+    fs.mkdirSync(path.join(other, '-p'));
+    fs.writeFileSync(path.join(other, '-p', 'far.jsonl'), line('claude-opus-5', Date.now() - 60_000, tc(5, 0, 0, 0), 'far') + '\n');
+    const r = world.audit('gap', '--root', world.projects, '--root', other);
+    assert.ok(/3 transcripts, 2 records\n/.test(r.out) && r.out.includes('1 record of other accounts left out') && r.out.includes('1 record from another root counted whole'), r.out);
+  })) p++; else f++;
+
+  if (test('two accounts (CLI): with no account to pick, both audits name the folders and exit 2', () => {
+    const world = twoAccountWorld({ noDefault: true });
+    for (const script of [SCRIPT, path.join(REPO, 'scripts', 'probe-usage-split.ts')]) {
+      const r = world.run(script, script === SCRIPT ? ['ledger'] : []);
+      assert.strictEqual(r.status, 2, r.out);
+      assert.ok(r.out.includes(path.join('accounts', UUID_B)), r.out);
+    }
+    assert.strictEqual(world.audit('offbook').status, 0, 'it reads no ledger, so it needs none');
+  })) p++; else f++;
 
   // ── walk ──
 

@@ -27,6 +27,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { folderEnv, type LoginFolder } from './account-folders.js';
 import { claudeHome } from './paths.js';
 import { isSafeSessionId } from './session-id.js';
 
@@ -59,18 +60,22 @@ export function refreshCwd(homeDir?: string): string {
  */
 export const REFRESH_MARKER_ENV = 'CLAUDE_DASHBOARD_REFRESH';
 
-/**
- * The env a refresh child runs with. Strips API-key/proxy vars: with them the spawned turn could bill an API key or route to a gateway and exit 0 WITHOUT
- * touching the OAuth creds this refresh exists to renew (same misroute class as the usage endpoint vs ANTHROPIC_BASE_URL — see CLAUDE.md "Usage limits").
- */
-export function refreshEnv(parent: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+/** `parent` without the variables that send Claude to an API key or a gateway, for a child whose whole point is the OAuth login. */
+export function withoutApiLogin(parent: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const env = { ...parent };
   delete env.ANTHROPIC_API_KEY;
   delete env.ANTHROPIC_AUTH_TOKEN;
   delete env.ANTHROPIC_BASE_URL;
   delete env.CLAUDE_CODE_API_BASE_URL;
-  env[REFRESH_MARKER_ENV] = '1';
   return env;
+}
+
+/**
+ * The env a refresh child runs with. Without the API-key/proxy vars: with them the spawned turn could bill an API key or route to a gateway and exit 0 WITHOUT
+ * touching the OAuth creds this refresh exists to renew (same misroute class as the usage endpoint vs ANTHROPIC_BASE_URL — see CLAUDE.md "Usage limits").
+ */
+export function refreshEnv(parent: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return { ...withoutApiLogin(parent), [REFRESH_MARKER_ENV]: '1' };
 }
 
 /**
@@ -96,13 +101,12 @@ export interface SpawnResult {
 export type Spawner = (
   cmd: string,
   args: string[],
-  opts: { cwd: string; timeout: number }
+  opts: { cwd: string; timeout: number; env: NodeJS.ProcessEnv }
 ) => Promise<SpawnResult>;
 
 const defaultSpawner: Spawner = (cmd, args, opts) =>
   new Promise((resolve) => {
-    const env = refreshEnv(process.env);
-    const child = execFile(cmd, args, { cwd: opts.cwd, timeout: opts.timeout, env }, (err) => {
+    const child = execFile(cmd, args, { cwd: opts.cwd, timeout: opts.timeout, env: opts.env }, (err) => {
       if (!err) return resolve({ code: 0 });
       const e = err as NodeJS.ErrnoException & { killed?: boolean };
       if (e.code === 'ENOENT') {
@@ -129,6 +133,8 @@ export type RefreshOutcome =
 export interface RefreshOptions {
   spawner?: Spawner;
   cwd?: string;
+  /** The login to renew; absent on a machine with no account to name, where the child gets this process's own environment. */
+  folder?: LoginFolder | null;
   /**
    * Re-read the credential store: `true` once the stored token is usable.
    * Required, not defaulted, so this module never imports usage.ts back —
@@ -213,16 +219,31 @@ async function spawnWatching(
   return outcome.result;
 }
 
-let inFlight = false;
+interface FolderState {
+  inFlight: boolean;
+  gate: AutoRefreshGate;
+}
+
+/** Per login folder, so one account's failing or slow renewal never holds another's back. */
+const states = new Map<string, FolderState>();
+
+function stateOf(folder: LoginFolder | null | undefined): FolderState {
+  const key = folder?.dir ?? '';
+  let s = states.get(key);
+  if (!s) states.set(key, s = { inFlight: false, gate: { inFlight: false, lastAttempt: 0, failures: 0, disabled: false } });
+  return s;
+}
 
 /**
- * Get the stored token renewed. Single-flight: a second call while one runs
+ * Get the stored token renewed. Single-flight per folder: a second call while one runs
  * bounces with 409. Costs nothing when `claude auth status` suffices, and one
  * haiku turn when it doesn't.
  */
 export async function runTokenRefresh(opts: RefreshOptions): Promise<RefreshOutcome> {
-  if (inFlight) return { ok: false, httpStatus: 409, error: 'refresh already running' };
-  inFlight = true;
+  const state = stateOf(opts.folder);
+  if (state.inFlight) return { ok: false, httpStatus: 409, error: 'refresh already running' };
+  state.inFlight = true;
+  const env = refreshEnv(opts.folder ? folderEnv(process.env, opts.folder.dir) : process.env);
   const spawner = opts.spawner || defaultSpawner;
   const cwd = opts.cwd || refreshCwd();
   try {
@@ -241,7 +262,7 @@ export async function runTokenRefresh(opts: RefreshOptions): Promise<RefreshOutc
 
     // 1. Free path. A non-zero exit here is not fatal — step 2 still might work.
     const status = await spawnWatching(
-      () => spawner('claude', ['auth', 'status'], { cwd, timeout: STATUS_TIMEOUT_MS }),
+      () => spawner('claude', ['auth', 'status'], { cwd, timeout: STATUS_TIMEOUT_MS, env }),
       opts.probe,
       pollMs
     );
@@ -251,7 +272,7 @@ export async function runTokenRefresh(opts: RefreshOptions): Promise<RefreshOutc
 
     // 2. Cheapest real turn.
     const turn = await spawnWatching(
-      () => spawner('claude', ['-p', 'ok', '--model', 'haiku'], { cwd, timeout: TURN_TIMEOUT_MS }),
+      () => spawner('claude', ['-p', 'ok', '--model', 'haiku'], { cwd, timeout: TURN_TIMEOUT_MS, env }),
       opts.probe,
       pollMs
     );
@@ -270,25 +291,21 @@ export async function runTokenRefresh(opts: RefreshOptions): Promise<RefreshOutc
   } catch (e) {
     return { ok: false, httpStatus: 502, error: (e as Error).message };
   } finally {
-    inFlight = false;
+    state.inFlight = false;
   }
 }
 
 /**
- * Process-lifetime gate for the automatic path. Module state rather than a
- * caller-held object so every call site shares one backoff — two poll paths
- * both noticing the same expired token must not each spawn a CLI.
+ * A copy of a folder's gate — for tests and for anything that wants to report state. The gate lives in this module for the life of the process rather than
+ * with the caller so every call site shares one backoff: two poll paths both noticing the same expired token must not each spawn a CLI.
  */
-let gate: AutoRefreshGate = { inFlight: false, lastAttempt: 0, failures: 0, disabled: false };
-
-/** A copy of the gate — for tests and for anything that wants to report state. */
-export function autoRenewGate(): AutoRefreshGate {
-  return { ...gate };
+export function autoRenewGate(folder?: LoginFolder | null): AutoRefreshGate {
+  return { ...stateOf(folder).gate };
 }
 
-/** Tests only. The gate is otherwise process-lifetime by design. */
+/** Tests only: every folder's gate as at boot. A renewal still running keeps its flight. */
 export function resetAutoRenew(): void {
-  gate = { inFlight: false, lastAttempt: 0, failures: 0, disabled: false };
+  for (const s of states.values()) s.gate = { inFlight: false, lastAttempt: 0, failures: 0, disabled: false };
 }
 
 export interface AutoRenewOptions {
@@ -300,6 +317,8 @@ export interface AutoRenewOptions {
   run?: (o: RefreshOptions) => Promise<RefreshOutcome>;
   spawner?: Spawner;
   cwd?: string;
+  /** As {@link RefreshOptions.folder}. */
+  folder?: LoginFolder | null;
   /** Called once the token is usable again — e.g. to invalidate a usage cache. */
   onRenewed?: () => void;
 }
@@ -312,26 +331,27 @@ export interface AutoRenewOptions {
  */
 export async function autoRenew(opts: AutoRenewOptions): Promise<void> {
   const now = opts.now ?? Date.now();
-  if (!shouldAutoRefresh(gate, now)) return;
-  gate = { ...gate, inFlight: true, lastAttempt: now };
+  const state = stateOf(opts.folder);
+  if (!shouldAutoRefresh(state.gate, now)) return;
+  state.gate = { ...state.gate, inFlight: true, lastAttempt: now };
   try {
     const run = opts.run || runTokenRefresh;
-    const r = await run({ probe: opts.probe, spawner: opts.spawner, cwd: opts.cwd });
+    const r = await run({ probe: opts.probe, spawner: opts.spawner, cwd: opts.cwd, folder: opts.folder });
     if (r.ok) {
-      gate = { ...gate, failures: 0 };
+      state.gate = { ...state.gate, failures: 0 };
       opts.onRenewed?.();
     } else if (r.httpStatus !== 409) {
       // 409 means another call already holds the flight — losing that race is
       // not evidence that renewal is broken, so it must not extend the backoff.
-      gate = {
-        ...gate,
-        failures: gate.failures + 1,
-        disabled: gate.disabled || r.cliMissing === true
+      state.gate = {
+        ...state.gate,
+        failures: state.gate.failures + 1,
+        disabled: state.gate.disabled || r.cliMissing === true
       };
     }
   } catch {
-    gate = { ...gate, failures: gate.failures + 1 };
+    state.gate = { ...state.gate, failures: state.gate.failures + 1 };
   } finally {
-    gate = { ...gate, inFlight: false };
+    state.gate = { ...state.gate, inFlight: false };
   }
 }

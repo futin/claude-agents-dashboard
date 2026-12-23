@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+import { plainFolder } from '../../server/lib/account-folders.js';
 import * as tr from '../../server/lib/token-refresh.js';
 
 async function test(name: string, fn: () => void | Promise<void>): Promise<boolean> {
@@ -309,6 +310,55 @@ export async function run(): Promise<number> {
     });
     assert.strictEqual(tr.autoRenewGate().failures, 1);
     assert.strictEqual(tr.autoRenewGate().inFlight, false, 'flight released after a throw');
+  })) p++; else f++;
+
+  // ---- one renewal per login folder ----
+
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'renew-folders-'));
+  const folderA = { dir: plainFolder(), main: true, accountUuid: 'a' };
+  const folderB = { dir: path.join(home, '.claude-b'), main: false, accountUuid: 'b' };
+
+  if (await test('runTokenRefresh runs claude on the folder it was given; the main one has no CLAUDE_CONFIG_DIR key', async () => {
+    const prev = process.env.CLAUDE_CONFIG_DIR;
+    process.env.CLAUDE_CONFIG_DIR = '/elsewhere';
+    try {
+      const envs: NodeJS.ProcessEnv[] = [];
+      const spawner: tr.Spawner = async (_c, _a, o) => { envs.push(o.env); return { code: 1 }; };
+      await tr.runTokenRefresh({ spawner, cwd: tmpCwd(), probe: () => false, folder: folderB });
+      await tr.runTokenRefresh({ spawner, cwd: tmpCwd(), probe: () => false, folder: folderA });
+      assert.deepStrictEqual(envs.map(e => e.CLAUDE_CONFIG_DIR), [folderB.dir, folderB.dir, undefined, undefined]);
+      assert.ok(!('CLAUDE_CONFIG_DIR' in envs[2]!), 'a key set to undefined would still reach some readers');
+      assert.ok(envs.every(e => e[tr.REFRESH_MARKER_ENV] === '1'));
+    } finally {
+      if (prev === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = prev;
+    }
+  })) p++; else f++;
+
+  if (await test('one folder backing off does not hold another back', async () => {
+    tr.resetAutoRenew();
+    const ran: string[] = [];
+    const run = async (o: tr.RefreshOptions): Promise<tr.RefreshOutcome> => { ran.push(o.folder!.accountUuid); return { ok: false, httpStatus: 502, error: 'nope' }; };
+    await tr.autoRenew({ probe: () => false, run, now: 1_000_000, folder: folderA });
+    await tr.autoRenew({ probe: () => false, run, now: 1_000_001, folder: folderA });
+    await tr.autoRenew({ probe: () => false, run, now: 1_000_001, folder: folderB });
+    assert.deepStrictEqual(ran, ['a', 'b']);
+    assert.strictEqual(tr.autoRenewGate(folderA).failures, 1);
+    assert.strictEqual(tr.autoRenewGate().failures, 0, 'nor the source of a machine without accounts');
+  })) p++; else f++;
+
+  if (await test('a second folder renews while the first is still running', async () => {
+    tr.resetAutoRenew();
+    let release: (r: tr.SpawnResult) => void = () => {};
+    const slow: tr.Spawner = () => new Promise(r => { release = r; });
+    let renewedA = false;
+    const first = tr.runTokenRefresh({ spawner: slow, cwd: tmpCwd(), probe: () => renewedA, probePollMs: 5, folder: folderA });
+    const second = await tr.runTokenRefresh({ spawner: async () => ({ code: 0 }), cwd: tmpCwd(), probe: () => true, folder: folderB });
+    const again = await tr.runTokenRefresh({ spawner: slow, cwd: tmpCwd(), probe: () => false, folder: folderA });
+    renewedA = true;
+    release({ code: 0 });
+    await first;
+    assert.strictEqual(second.ok, true);
+    assert.deepStrictEqual(again, { ok: false, httpStatus: 409, error: 'refresh already running' });
   })) p++; else f++;
 
   if (await test('refreshCwd is a dedicated dir under the given home', () => {

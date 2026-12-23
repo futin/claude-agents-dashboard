@@ -19,6 +19,10 @@ process.env.CAD_TEST_TMP_ROOT = TEST_TMP_ROOT;
 // cwd, so a suite that forgets to point DASHBOARD_STATE_DIR at its tmpdir would write the repo's own `.dashboard-settings.json`. With this set it writes
 // into the run's root instead. Always overwritten: the root is fresh, so no value set before this module ran can already lie under it.
 process.env.DASHBOARD_STATE_DIR = fs.mkdtempSync(path.join(TEST_TMP_ROOT, 'state-'));
+// The same net for $HOME: the account list and the launch log are written under it (`accountDataDir`, server/lib/account-folders.ts), and a developer with
+// two logins would get two-account answers from every suite that expects one. Git gets no global config at all, so a developer's settings decide no case.
+process.env.GIT_CONFIG_GLOBAL = '/dev/null';
+process.env.HOME = fs.mkdtempSync(path.join(TEST_TMP_ROOT, 'home-'));
 
 function cleanup(): void {
   try { fs.rmSync(TEST_TMP_ROOT, { recursive: true, force: true }); } catch { /* best-effort at exit */ }

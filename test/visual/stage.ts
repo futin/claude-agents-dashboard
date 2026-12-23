@@ -26,6 +26,8 @@ export interface StageOpts {
   managementTab?: ManagementTab;
   /** The Routines sub-view; `jobs` when omitted. */
   routinesTab?: RoutinesTab;
+  /** The Settings page; `local` when omitted. */
+  settingsTab?: Settings['settingsTab'];
   /** Extra localStorage keys, each JSON-encoded the way usePersistedState reads them back. */
   storage?: Record<string, unknown>;
   /** Endpoints to answer differently from the shared fixtures, by pathname. */
@@ -55,7 +57,7 @@ function seededSettings(opts: StageOpts): Settings {
     syncEffort: '',
     notifyBrowser: false,
     usageTab: 'forecast',
-    settingsTab: 'local',
+    settingsTab: opts.settingsTab ?? 'local',
     managementTab: opts.managementTab ?? 'git',
     routinesTab: opts.routinesTab ?? 'jobs',
     routineWindow: 30,

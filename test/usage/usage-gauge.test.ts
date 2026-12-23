@@ -40,9 +40,13 @@ export function run(): number {
     assert.deepStrictEqual(usageBars(limits(0, 0)).map(b => b.label), ['5h', 'Week']);
   })) p++; else f++;
 
-  if (test('outState: signed-out names the command, token-expired has none, the rest are null', () => {
-    assert.strictEqual(outState('signed-out')?.command, 'claude auth login');
-    assert.strictEqual(outState('token-expired')?.command, null);
+  if (test('outState: signed-out and token-expired say where to sign in, the rest are null', () => {
+    // Never a terminal command: `claude auth login` signs in ~/.claude, which need not be the default account's folder.
+    for (const s of ['signed-out', 'token-expired'] as const) {
+      assert.ok(outState(s)!.note.includes('Settings › Shared › Accounts'), s);
+      assert.ok(!/claude auth|terminal/.test(Object.values(outState(s)!).join(' ')), s);
+    }
+    assert.strictEqual(outState('signed-out')?.chip, 'Signed out');
     assert.strictEqual(outState('token-expired')?.chip, 'Token expired');
     assert.strictEqual(outState('ok'), null);
     assert.strictEqual(outState(undefined), null);

@@ -18,6 +18,8 @@
  *   GET  /api/git-stats         → local git state of each pinned project (see lib/git-stats.ts)
  *   POST /api/git-fetch         → fetch every pinned repo's origin now (see lib/git-fetch.ts)
  *   POST /api/git-quick         → fast-forward pull or push of one pinned repo, no session (see lib/git-quick.ts)
+ *   GET  /api/accounts          → every account with its limits (see lib/account-*.ts)
+ *   POST /api/accounts/:uuid    → name, badge, colour; also …/default, …/sign-in and …/sign-in/cancel
  *   GET  /api/releases          → the dashboard's own releases from its local tags (see lib/releases.ts)
  *   GET  /api/dismiss           → a tapped desk push lands here; the page closes itself
  *   GET  /api/hub/widgets       → Lookout hub catalog (see lib/hub-widgets.ts)
@@ -35,6 +37,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 
+import { linkLoginFolders } from './lib/account-links.js';
 import { allowedHostsWarning, loadConfig } from './lib/config.js';
 import type { Config } from './lib/config.js';
 import {
@@ -44,6 +47,7 @@ import {
   serveRemoteAnswerToggle, servePermissionNotify,
   servePlanWait, serveSessionPlan, serveSessionPlanAnswer, serveSessionPr,
   serveMessageWait, serveSessionMessage, serveSessionMessageAnswer,
+  serveAccounts, serveAccountPatch, serveAccountDefault, serveAccountSignIn, serveAccountSignInCancel,
   serveSettingsRead, serveSettingsWrite, servePinsRead, servePinsWrite, servePinsOrder, serveGitStats, serveGitFetch, serveGitQuick,
   serveNotifyEvent, serveNotifyTest,
   serveTranscribe, serveSpawn, serveSpawnStop, serveSessionStop, serveUsageProfile, serveUsageRates, serveUsageHistory,
@@ -63,8 +67,8 @@ import { probeTranscribe } from './lib/transcribe.js';
 import { crossSiteWrite, hostAllowed } from './lib/request-guard.js';
 import type { RequestGuardError } from '../shared/types.js';
 import { armUsageAlerts } from './lib/usage-alerts.js';
-import { startUsageRecording } from './lib/usage-history.js';
-import { refreshUsageNow, setUsageAutoRefresh } from './lib/usage.js';
+import { startAccountRecording } from './lib/account-usage.js';
+import { setUsageAutoRefresh } from './lib/usage.js';
 
 const config = loadConfig();
 // Arm automatic OAuth-token renewal. Gated on showUsage too: with usage off
@@ -349,10 +353,34 @@ export function createRequestListener(config: Config): http.RequestListener {
       if (req.method !== 'POST') return methodNotAllowed(res);
       return void serveGitQuick(config, req, res);
     }
-    // Who the CLI is signed in as + the two rate windows, on one small body the
+    // Who the default account is + its two rate windows, on one small body the
     // header account chip polls on its own 30s clock from every section.
     if (u.pathname === '/api/account') {
       return void serveAccount(config, res);
+    }
+    // Every account, and the writes on them. The fixed words come before `:uuid`, which would take them for an account.
+    if (u.pathname === '/api/accounts') {
+      if (req.method !== 'GET' && req.method !== 'HEAD') return methodNotAllowed(res, 'GET');
+      return serveAccounts(config, res);
+    }
+    if (u.pathname === '/api/accounts/default') {
+      if (req.method !== 'POST') return methodNotAllowed(res);
+      return void serveAccountDefault(config, req, res);
+    }
+    if (u.pathname === '/api/accounts/sign-in') {
+      if (req.method !== 'POST') return methodNotAllowed(res);
+      return void serveAccountSignIn(config, req, res);
+    }
+    if (u.pathname === '/api/accounts/sign-in/cancel') {
+      if (req.method !== 'POST') return methodNotAllowed(res);
+      return void serveAccountSignInCancel(config, req, res);
+    }
+    const accountEdit = u.pathname.match(/^\/api\/accounts\/([^/]+)$/);
+    if (accountEdit) {
+      if (req.method !== 'POST') return methodNotAllowed(res);
+      const uuid = decodePath(accountEdit[1]);
+      if (uuid === null) return badRequest(res);
+      return void serveAccountPatch(config, uuid, req, res);
     }
     // The version chip and What's new drawer: fetched on load and on each open, memoised on HEAD + the tag refs.
     if (u.pathname === '/api/releases') {
@@ -361,7 +389,7 @@ export function createRequestListener(config: Config): http.RequestListener {
     // The duty-cycle profile behind the weekly forecast — read-only, and never
     // carrying raw samples (see docs/subsystems/usage-limits.md).
     if (u.pathname === '/api/usage/profile') {
-      return void serveUsageProfile(res);
+      return void serveUsageProfile(config, res);
     }
     // What a percent of the 5h window costs in tokens, per model, and whether
     // that rate has drifted. Read-only, unpolled, empty-honest.
@@ -547,7 +575,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     // the recorded history describe when the dashboard was watched rather than
     // when work happened. See docs/subsystems/usage-limits.md.
     if (config.showUsage) {
-      startUsageRecording(refreshUsageNow);
+      startAccountRecording();
       // The 5-hour limit alerts ride the recorder's ticks; arming hands them this config so they never call `loadConfig()` again.
       armUsageAlerts(config);
     }
@@ -557,6 +585,8 @@ if (import.meta.url === `file://${process.argv[1]}`) {
 
     // Off the request path: without it the first /api/sessions poll after a restart classifies the whole desktop store synchronously (#559).
     void warmDesktopStore().catch(() => {});
+    // Other logins share this one's setup through links; each launch checks its own folder again.
+    linkLoginFolders();
     // Same, for the cwd cache: without it the first /api/pins or /api/git-stats after a restart parses every project dir's newest transcript inline (#619).
     void warmProjectCwds().catch(() => {});
     // And the task folds of the default rows: without it the first poll folds each candidate's whole transcript in its own turn (#721).

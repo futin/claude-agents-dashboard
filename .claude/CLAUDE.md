@@ -20,7 +20,7 @@ the typed JSON in `shared/types.ts`, plus four zero-dep modules both sides run: 
   folder, and being a `*.test.ts` there is all it takes: `test/run-all.ts` finds every suite on disk (`listSuites`, `test/suites.ts`).
 - `plugin/` — the installable Claude Code plugin (the repo root's `.claude-plugin/marketplace.json` points at it): the skills the dashboard depends on, plain
   JS, never imported by server or client at runtime; `plugin/lib/` holds the Routines wrapper and the generated `.mjs` copies of the shared modules and of
-  kaizen's seven server modules.
+  kaizen's seven server modules and `account-folders`.
   `test/guards/plugin-manifest.test.ts` pins what may live in it.
 
 **`docs/overview.md` maps the domains and the docs; each module's header comment describes its file.** The overview is not auto-loaded —
@@ -47,8 +47,8 @@ read it (plus the relevant `docs/subsystems/*.md`) *before* changing an area. `d
 - `pnpm plugin:sync` — reinstall the plugin once a `plugin/` change is pushed to `main`; the installed copy is a snapshot, not a link, so until this
   runs the edit reaches no session. Refuses an unpushed tree (`scripts/sync-plugin.ts`).
 - `pnpm plugin:gen` — regenerates `plugin/lib/*.mjs` from the sources `LIB_MODULES` lists in `scripts/gen-plugin-lib.ts`: `shared/{cron,frontmatter,
-  routine-file}.ts` and kaizen's `server/lib/{agents,subagent-usage,usage-line,spend-tally,transcript-record,paths,transcript-text}.ts`. Run it after
-  editing any of the ten, or `test/guards/plugin-manifest.test.ts` fails.
+  routine-file}.ts` and kaizen's `server/lib/{agents,subagent-usage,usage-line,spend-tally,transcript-record,paths,transcript-text}.ts`, and the routine
+  wrapper's `server/lib/account-folders.ts`. Run it after editing any of the eleven, or `test/guards/plugin-manifest.test.ts` fails.
 - `pnpm typecheck` — `tsc --noEmit`.
 - CI (`.github/workflows/ci.yml`) runs `pnpm typecheck`, `pnpm build`, `pnpm test` on every PR into `main`, plus `pnpm test:skills` when the PR touches
   `plugin/skills/git-sync/**` (`docs/workflows/ci.md`). A docs-only PR runs only the suites that read the changed docs (`scripts/ci-scope.ts`,
@@ -91,7 +91,7 @@ config; a public tunnel's hostname needs `ALLOWED_HOSTS` (the DNS-rebinding guar
   and `test/guards/ui-kit-guard.test.ts` (ui-kit's `checkHostCss`) fails on any other rule. The chip's place is the `.rel-chip` wrapper, nothing more.
 - **Keep new deps out of `server/`.** It reads disk and makes exactly two kinds of outbound call itself — the ntfy push in `lib/notify.ts` and the usage
   read in `lib/usage.ts`. A third needs a reason. Launching a local program is not a third kind, even when that program makes network calls of its own:
-  `lib/token-refresh.ts` and `lib/spawn.ts` launch `claude`; `lib/plugin-trim.ts` launches `claude plugin list --json` for a trimmed spawn's inventory; `lib/git-fetch.ts` launches `git fetch`; `lib/pr-status.ts` launches `gh pr view` with `GH_NO_UPDATE_NOTIFIER=1` and
+  `lib/token-refresh.ts` and `lib/spawn.ts` launch `claude`; `lib/account-login.ts` launches `claude auth login` to sign in an account; `lib/plugin-trim.ts` launches `claude plugin list --json` for a trimmed spawn's inventory; `lib/git-fetch.ts` launches `git fetch`; `lib/pr-status.ts` launches `gh pr view` with `GH_NO_UPDATE_NOTIFIER=1` and
   `GH_PROMPT_DISABLED=1` set; `lib/git-quick.ts` launches `git fetch`,
   `git merge --ff-only` and `git push` for the Sync menu; `lib/routine-reconcile.ts` launches `launchctl`, `crontab` and
   `pgrep`; `lib/git-bin.ts` launches `git --exec-path` once per process to name the binary `lib/git-stats.ts` and `lib/git-fetch.ts` both launch;

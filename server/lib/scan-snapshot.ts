@@ -4,6 +4,7 @@
  * not in the router: a lib module importing `api.ts` would close a cycle through every route the router pulls in.
  */
 
+import { rowAccounts } from './account-of.js';
 import { desktopStoreIds, desktopStoreReady } from './archived.js';
 import { readAgentsCachedAsync } from './agents-cache.js';
 import type { Config } from './config.js';
@@ -14,11 +15,12 @@ import { permissionWaits } from './permissions.js';
 import { planSessionIds, sweepDecided as sweepDecidedPlans } from './plans.js';
 import { lastMessageMs, lookbackRefs, parentsWithFreshSubagents, probeProcesses, projectsRoot, scanCandidates, scanSessions } from './scan.js';
 import type { ProcProbe, ScanOptions, TranscriptRef } from './scan.js';
+import { buildSessionRowAsync } from './session-row.js';
 import { stopStates, stoppedSessions } from './spawn.js';
 import { warmSessionTasks } from './tasks.js';
 import { warmLaunchCwds, warmTranscripts } from './transcript.js';
-import { sharedListing, warmListing } from './transcript-listing.js';
-import type { SessionsResponse } from '../../shared/types.js';
+import { resolveTranscript, sharedListing, warmListing } from './transcript-listing.js';
+import type { Session, SessionsResponse } from '../../shared/types.js';
 
 /**
  * Release held question/plan waits whose session has moved on — the terminal
@@ -125,7 +127,7 @@ export async function scanSnapshot(config: Config, projects?: ReadonlySet<string
   // Before the scan, not after: a wait the terminal already decided must not
   // colour this tick's row blue either.
   sweepTerminalDecisions(root, transcripts);
-  // One sweep of the desktop app's store for both id sets (#721): two readers each re-stat every record.
+  // One sweep of the desktop app's store for all it answers (#721): two readers each re-stat every record.
   const desktop = desktopStoreIds();
   // The scan below reads heads, task folds and tails synchronously; cold (the first poll after a restart, a newly listed session) that held the loop for
   // whole files. Read exactly what it will read in slices first (#721).
@@ -150,6 +152,7 @@ export async function scanSnapshot(config: Config, projects?: ReadonlySet<string
     permissionWaits: permissionWaits(),
     archivedIds: desktop.archived,
     desktopOwnedIds: desktop.live,
+    accountOf: rowAccounts(desktop.accounts),
     handOverFailedIds: handOverFailedIds(),
     // stopStates is the same injection again, and the only one that is not a
     // hint about a wait: it says which rows this server can actually signal,
@@ -161,4 +164,19 @@ export async function scanSnapshot(config: Config, projects?: ReadonlySet<string
     root,
     transcripts
   });
+}
+
+/** One session's status as the list would show it now, or null when it has no readable transcript. */
+export async function sessionStatus(config: Config, id: string): Promise<Session['status'] | null> {
+  await desktopStoreReady();
+  const probe = await sharedProcProbe(config);
+  const ref = resolveTranscript(projectsRoot(), id);
+  if (!ref) return null;
+  const now = Date.now();
+  const row = await buildSessionRowAsync(ref, {
+    now, activeWindowMin: config.activeWindowMin, liveCwds: probe?.liveCwds ?? null, liveSessionIds: probe?.liveSessionIds ?? null, lessons: null,
+    pendingIds: pendingSessionIds(), planIds: planSessionIds(), messageIds: messageSessionIds(), permissionWaits: permissionWaits(),
+    stopStates: stopStates(), stoppedAt: stoppedSessions(now, config.activeWindowMin * 60_000)
+  });
+  return row?.status ?? null;
 }

@@ -137,8 +137,9 @@ export async function run(): Promise<number> {
       await m.unmount();
     }));
 
-    tally(await test('signed out: the ring chip with its warning dot, and a popover naming the state and the command', async () => {
-      const m = await mount({ profile: PROFILE, usageStatus: 'signed-out', usage: { fiveHour: rl(50), sevenDay: rl(50) } });
+    tally(await test('signed out: the ring chip with its warning dot, and a popover naming the state, with the way to Settings', async () => {
+      const went: Section[] = [];
+      const m = await mount({ profile: PROFILE, usageStatus: 'signed-out', usage: { fiveHour: rl(50), sevenDay: rl(50) } }, went);
       const chip = $(m.container, 'button.acct');
       assert.deepStrictEqual([chip.className, chip.getAttribute('aria-label')], ['acct out', 'Signed out']);
       assert.strictEqual($(chip, '.ring').className, 'ring');
@@ -148,14 +149,18 @@ export async function run(): Promise<number> {
       const pop = $(m.container, '.acct-pop');
       assert.strictEqual($(pop, '.out-head .ring').className, 'ring lg');
       assert.strictEqual($(pop, '.out-head .n').textContent, 'Not signed in');
-      assert.ok($(pop, '.out-body').textContent!.startsWith('The stored credential is there but blank'));
-      assert.strictEqual($(pop, '.cmd').textContent, 'claude auth login');
-      assert.ok($(pop, '.out-note').textContent!.length > 0);
-      assert.ok(pop.querySelector('.acct-foot') === null && pop.querySelector('.acct-id') === null);
+      assert.ok($(pop, '.out-body').textContent!.length > 0);
+      assert.strictEqual($(pop, '.out-note').textContent, 'Sign in again under Settings › Shared › Accounts.');
+      assert.ok(pop.querySelector('.acct-id') === null);
+      const buttons = [...pop.querySelectorAll<HTMLElement>('.acct-foot button')];
+      assert.deepStrictEqual(buttons.map(b => b.textContent), ['Settings']);
+      await click(buttons[0]);
+      assert.deepStrictEqual(went, ['settings']);
+      assert.ok(m.container.querySelector('.acct-pop') === null, 'closed by the jump');
       await m.unmount();
     }));
 
-    tally(await test('token expired draws even with no profile, and has no command to run', async () => {
+    tally(await test('token expired draws even with no profile, and has no command', async () => {
       const m = await mount({ profile: null, usageStatus: 'token-expired' });
       assert.strictEqual($(m.container, '.acct.out .nm').textContent, 'Token expired');
       await click($(m.container, 'button.acct'));

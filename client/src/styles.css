@@ -24,6 +24,8 @@
   --cyan:#55d0dd;             /* the one interactive accent */
   --red:#e0533f;              /* danger thresholds */
   --magenta:#cf6f9e;          /* Task subagent / kaizen */
+  /* one colour per account, the fill behind a badge whose text is --strip (4.5:1 in every theme: test/guards/account-contrast.test.ts) */
+  --a1:#8fb0ff;--a2:#c3a1f5;--a3:#5cc6cf;--a4:#f08bb8;--a5:#dfae62;--a6:#a5c96d;
   --on-accent:#0c1220;        /* ink ON a filled accent (the amber Send button) */
   --scrim:rgba(4,8,16,.66);   /* drawer backdrop */
   --shadow:rgba(0,0,0,.4);    /* card lift — lighter themes need far less */
@@ -72,6 +74,7 @@
   --ink:#e4e5e7;--ink2:#a6a9ae;--ink3:#6d7176;
   --green:#5ac98a;--amber:#e6a445;--mustard:#c8b45e;--cyan:#6fc5cf;
   --red:#dd5f4c;--magenta:#c47fa4;
+  --a1:#8fb0ff;--a2:#c3a1f5;--a3:#5cc6cf;--a4:#f08bb8;--a5:#dfae62;--a6:#a5c96d;
   --on-accent:#111214;--scrim:rgba(0,0,0,.66);
   --shadow:rgba(0,0,0,.45);--shadow2:rgba(0,0,0,.55);
 }
@@ -84,6 +87,7 @@
   --ink:#ffcf7a;--ink2:#c69a4f;--ink3:#8a6a35;
   --green:#c8d24a;--amber:#ffb03a;--mustard:#e0a63c;--cyan:#ffc76b;
   --red:#e2603a;--magenta:#e0975a;
+  --a1:#8fb0ff;--a2:#c3a1f5;--a3:#5cc6cf;--a4:#f08bb8;--a5:#dfae62;--a6:#a5c96d;
   --on-accent:#0a0805;--scrim:rgba(10,6,0,.72);
   --shadow:rgba(0,0,0,.55);--shadow2:rgba(0,0,0,.65);
 }
@@ -95,6 +99,7 @@
   --ink:#d7ecdf;--ink2:#94b7a4;--ink3:#5e7e6c;
   --green:#4fe09a;--amber:#ffbe52;--mustard:#cfc55e;--cyan:#54cfba;
   --red:#e2664b;--magenta:#c982ad;
+  --a1:#8fb0ff;--a2:#c3a1f5;--a3:#5cc6cf;--a4:#f08bb8;--a5:#dfae62;--a6:#a5c96d;
   --on-accent:#07120d;--scrim:rgba(2,10,7,.68);
   --shadow:rgba(0,0,0,.42);--shadow2:rgba(0,0,0,.52);
 }
@@ -143,6 +148,7 @@
   --amber-tint:color-mix(in srgb,#c4761f 11%,transparent);--amber-ink:#945917;
   --mustard-tint:color-mix(in srgb,#9a8712 13%,transparent);--mustard-ink:#74660e;
   --red-tint:color-mix(in srgb,#aa3927 14%,transparent);--magenta-tint:color-mix(in srgb,#6950a5 14%,transparent);
+  --a1:#2f5fd0;--a2:#7a4bc2;--a3:#0f7780;--a4:#ad3671;--a5:#8a5a12;--a6:#4a6b1f;
   --on-accent:#ffffff;--scrim:rgba(19,19,19,.28);
   --shadow:rgba(0,0,0,.06);--shadow2:rgba(0,0,0,.1);
 }
@@ -483,9 +489,9 @@ code,kbd,samp,pre{font-family:inherit}
 /* signed out · token expired — the credential is readable but blank (or stale),
    so there are no windows to draw and the account has no name. The chip keeps
    its geometry and swaps its contents: an empty ring where the avatar was, the
-   state where the name was. The command itself is in the popover, as VISIBLE
-   text: `title` never fires on a phone, and the dashboard cannot sign anyone in
-   — so saying the command is the whole of the remedy.
+   state where the name was. What to do about it is in the popover, as VISIBLE
+   text: `title` never fires on a phone. It points to Settings, where the
+   sign-in runs.
    Declared on its own rather than under `.acct.out`, because the popover draws
    the same mark at a second size. */
 .ring{flex:none;display:grid;place-items:center;width:26px;height:26px;border-radius:999px;border:1.5px dashed var(--hairline2);color:var(--ink3)}
@@ -532,7 +538,6 @@ code,kbd,samp,pre{font-family:inherit}
 .acct-pop .out-head{display:flex;align-items:center;gap:10px;margin-bottom:10px}
 .acct-pop .out-head .n{font-size:14px;font-weight:600}
 .acct-pop .out-body{font-size:12.5px;line-height:1.5;color:var(--ink2)}
-.acct-pop .cmd{display:block;margin-top:12px;padding:10px 12px;background:var(--steel);border-radius:12px;font-size:12.5px;font-weight:600;color:var(--ink)}
 .acct-pop .out-note{margin-top:12px;font-size:11.5px;color:var(--ink3);line-height:1.45}
 
 /* the chip's phone home. The bar has a wordmark and a 44px burger already, so
@@ -808,6 +813,9 @@ code,kbd,samp,pre{font-family:inherit}
 /* A long session name clips with an ellipsis rather than pushing out of the
    card: nowrap alone cannot shrink inside `.r1`, so min-width:0 unlocks it. */
 .sname{font-size:15px;font-weight:500;letter-spacing:-.01em;white-space:nowrap;color:var(--ink);min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+/* the account badge before a session's name, drawn only while the machine knows two or more; `.atag i` is filled inline with the account's token */
+.atag{display:inline-flex;align-items:center;margin-right:7px;vertical-align:1px;white-space:nowrap}
+.atag i{display:grid;place-items:center;width:17px;height:17px;border-radius:999px;color:var(--strip);font-style:normal;font-size:8.5px;font-weight:700;letter-spacing:0;line-height:1;flex:none}
 /* pills: project (when a title leads), branch (outlined), surface + kaizen.
    Shared with the chat drawer's head, which is why they keep their names. */
 .proj-pill{font-size:11px;font-weight:500;padding:3px 9px;border-radius:12px;background:var(--strip-hi);color:var(--ink2);white-space:nowrap}
@@ -886,6 +894,9 @@ code,kbd,samp,pre{font-family:inherit}
 .cbtn.permission{background:var(--mustard-tint);border-color:transparent;color:var(--mustard-ink);animation:qpulse 1.6s ease-in-out infinite}
 .cbtn.answer:hover,.cbtn.permission:hover{color:var(--ink)}
 .cbtn.wide{flex:1}
+.cbtn.go{background:var(--ink);color:var(--strip);border-color:var(--ink)}
+.cbtn.go:hover{color:var(--strip);border-color:var(--ink);opacity:.88}
+.cbtn.go:disabled{opacity:.6;cursor:default}
 @keyframes qpulse{0%,100%{opacity:1}50%{opacity:.55}}
 
 /* ── the open body: kaizen lesson, stop control, subagent timeline ─────────── */
@@ -964,7 +975,22 @@ code,kbd,samp,pre{font-family:inherit}
 .bmeta-l{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;min-width:0}
 .bcard .act-line{margin-top:10px}
 .bcard .ag-desc{font-size:12px}
-.bfoot{margin-top:14px;display:flex;gap:8px}
+.bfoot{margin-top:14px;display:flex;flex-wrap:wrap;gap:8px}
+/* Continue on another account. The list opens in the flow: cards and the table clip what hangs out of them. */
+.cont{flex:1 1 100%;min-width:0;display:flex;flex-direction:column;gap:8px;cursor:default}
+.cont-row{display:flex;gap:4px;min-width:0}
+.cont-go{flex:1;min-width:0}
+.cont-t{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cont-more{width:32px;padding:0}
+.cont-list{display:flex;flex-direction:column;border:1px solid var(--hairline2);border-radius:12px;padding:4px}
+.cont-list .hint{margin-left:auto;flex:none;color:var(--ink2)}
+.cont-none,.cont-done,.cont-note,.cont-err{font-size:12px;line-height:1.45;color:var(--ink2);overflow-wrap:anywhere}
+.cont-err{color:color-mix(in srgb,var(--red) 70%,var(--ink))}
+.inspect>.cont,.tile>.cont{margin-top:14px}
+.quiet>.cont{padding:0 20px 14px}
+.ledger tr.expand.cont-line td{background:none;box-shadow:none;padding-bottom:14px}
+.ledger tr.expand.cont-line.selected td{background:var(--strip-hi);box-shadow:inset 3px 0 0 var(--ink)}
+@media (min-width:768px){.inspect>.cont,.quiet>.cont,.ledger .cont{max-width:360px}}
 
 /* ── List: one table, the open row expands underneath itself ──────────────── */
 /* Edge-to-edge cards: rows carry their own 20px inset, so the card must not
@@ -994,7 +1020,8 @@ code,kbd,samp,pre{font-family:inherit}
 .ledger tr.selected td{background:var(--strip-hi);border-top-color:transparent;padding-bottom:12px}
 .ledger tr.expand td{padding:0 20px 18px 45px;border-top:0;background:var(--strip-hi)}
 .ledger tr.selected td:first-child,.ledger tr.expand td{box-shadow:inset 3px 0 0 var(--ink)}
-.ledger tr.expand+tr td{border-top-color:transparent}
+/* The continue line of a closed row is a `tr.expand` too, but no block that ends there: the session below keeps its divider. */
+.ledger tr.expand:not(.cont-line)+tr td{border-top-color:transparent}
 .ledger tr.expand .expanded{margin-top:0;padding-top:14px;border-top:1px solid var(--hairline2)}
 .ledger .name{font-size:14px;font-weight:500;letter-spacing:-.01em;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ledger .name .ag-pill{margin-left:6px;vertical-align:1px}
@@ -2367,6 +2394,43 @@ body.pj-dragging,body.pj-dragging *{cursor:grabbing!important;user-select:none}
 /* The git-fetch interval is six segments, not two to four: at 375px the 13px/14px-sided buttons overflow the row by 4px, so this one trims the type and the
    sides at every width (no media query — the width ladder is fixed). The compound selector outranks `.set-seg button` whatever the source order. */
 .set-seg.git-fetch-seg button{font-size:12px;padding:6px 9px}
+/* Shared › Accounts */
+.sacc{display:grid;grid-template-columns:36px minmax(0,1fr) 60px;gap:6px 16px;align-items:end;padding:16px 0;border-top:1px solid var(--hairline)}
+.set-rows>.sacc:first-child{border-top:0}
+.sacc-av{width:36px;height:36px;padding:0;border:0;border-radius:999px;display:grid;place-items:center;font:700 12px var(--font);color:var(--strip);cursor:pointer}
+.sacc-f{display:block;min-width:0;font-size:12px;color:var(--ink2)}
+.sacc-f input{display:block;box-sizing:border-box;width:100%;height:36px;margin-top:4px;padding:0 12px;border:1px solid var(--hairline2);border-radius:12px;background:var(--strip);font:500 14px var(--font);color:var(--ink)}
+.sacc-f input[aria-invalid]{border-color:var(--red)}
+.sacc-av:disabled,.sacc-f input:disabled,.addb:disabled{opacity:.55;cursor:default}
+.sacc .inf{grid-column:2/-1;font-size:12px;line-height:1.45;color:var(--ink2);align-self:center}
+.sacc .inf b{display:block;font-weight:600;color:var(--ink)}
+.sacc .swatches,.sacc-in,.sacc .sacc-err,.sacc-own{grid-column:2/-1;justify-self:start}
+.swatches{display:flex;gap:8px;padding:4px 0}
+.swatch{width:28px;height:28px;padding:0;border:0;border-radius:999px;cursor:pointer}
+.swatch[aria-pressed=true]{box-shadow:0 0 0 2px var(--strip),0 0 0 4px var(--ink)}
+.sacc-err{font-size:12px;line-height:1.45;color:color-mix(in srgb,var(--red) 70%,var(--ink));overflow-wrap:anywhere}
+.sacc-own,.sacc-note,.sacc-said{margin:0;font-size:12px;line-height:1.5;color:var(--ink2)}
+.sacc-note{padding-bottom:4px}
+.sacc-said{margin-top:12px;color:var(--ink)}
+.addb{height:36px;padding:0 16px;border:1px solid var(--hairline2);border-radius:12px;background:var(--strip);font:500 13px var(--font);color:var(--ink);white-space:nowrap;cursor:pointer}
+.set-rows>.addb{margin-top:12px}
+.steps{margin-top:12px;padding:18px 20px;border-radius:14px;background:var(--board)}
+.steps ol{margin:0;padding:0;list-style:none;display:grid;gap:14px}
+.steps li{display:grid;grid-template-columns:24px minmax(0,1fr);gap:12px;align-items:center;font-size:13px;line-height:1.45;color:var(--ink2)}
+.steps li>i{font-style:normal;font-weight:600;color:var(--ink)}
+.steps li b{display:block;font-size:14px;font-weight:500;color:var(--ink)}
+.steps li .addb{grid-column:2;justify-self:start}
+.steps .sacc-err{margin-top:12px}
+.steps-wait{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:16px;padding-top:14px;border-top:1px solid var(--hairline);font-size:13px;color:var(--ink2)}
+/* By the card's own width: two of them stand side by side from lg, where each is as narrow as on a phone and the name would be cut off. */
+.set-group.accts{container-type:inline-size}
+@container (min-width:420px){
+  .sacc{grid-template-columns:36px minmax(0,1fr) 64px minmax(0,1.25fr)}
+  .sacc .inf{grid-column:auto}
+  .steps li{grid-template-columns:24px minmax(0,1fr) auto}
+  .steps li .addb{grid-column:auto}
+}
+
 /* theme picker: five swatches, each previewing its own palette so it is
    legible before you commit to it (the inline colours are SWATCHES). Selected
    is an ink border — the accent never marks state here (DESIGN.md §5). */
@@ -2388,7 +2452,7 @@ body.pj-dragging,body.pj-dragging *{cursor:grabbing!important;user-select:none}
 /* Settings holds its phone density as the base tier — a settings row is short
    text ending in a control, not a measure that needs width — and restores the
    desktop shape at md: centred rows and the fixed control widths the phone
-   traded for full-width wrapping. The two columns follow at lg, below. At 375px two stacked
+   traded for full-width wrapping. The two columns follow at xl, below. At 375px two stacked
    columns are ~155px each and the prose under every heading breaks to three
    words a line; that is the phone shape this block leaves alone. */
 @media (min-width:768px){
@@ -2403,9 +2467,8 @@ body.pj-dragging,body.pj-dragging *{cursor:grabbing!important;user-select:none}
   .set-seg button{flex:0 1 auto;min-height:auto}
   .set-themes{grid-template-columns:repeat(5,1fr)}
 }
-/* Two columns wait for lg: at md each would be 232px, a 184px row inside its
-   padding, and the 220px text input above would run past it. */
-@media (min-width:1024px){
+/* Two columns wait for xl: at lg the 220px text input and the wider selects above leave the text beside them one or two words a line. */
+@media (min-width:1280px){
   .set-cols{grid-template-columns:1fr 1fr}
 }
 
@@ -2437,7 +2500,7 @@ body.pj-dragging,body.pj-dragging *{cursor:grabbing!important;user-select:none}
    the floor — tapping one opens a native picker sheet rather than putting a
    caret in the page, which is the thing that triggers the zoom. */
 @media (pointer:coarse){
-  .qp-feedback,.qp-other,.mgmt-filter,.pin-filter,
+  .qp-feedback,.qp-other,.mgmt-filter,.pin-filter,.sacc-f input,
   .set-control input[type=number],.set-control input[type=text]{font-size:max(16px,calc(16px / var(--font-scale,1)))}
 }
 

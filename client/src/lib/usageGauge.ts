@@ -27,8 +27,7 @@ export interface OutState {
   chip: string;
   title: string;
   body: string;
-  /** The one command that fixes it, or null when there is nothing to run. */
-  command: string | null;
+  /** What to do about it. Settings, never `claude auth login`: that signs in `~/.claude`, which need not be the default account's folder. */
   note: string;
 }
 
@@ -41,11 +40,8 @@ export function outState(status: UsageStatus | undefined): OutState | null {
     return {
       chip: 'Signed out',
       title: 'Not signed in',
-      body: 'The stored credential is there but blank, so the account usage endpoint has '
-        + 'nothing to answer with: no name, no rate windows, no forecast. Sign in from a '
-        + 'terminal — this board cannot do it for you.',
-      command: 'claude auth login',
-      note: 'The dashboard is read-only here: it can name the command, not run it.'
+      body: 'The account new sessions run on has no login here, so there are no limits to read and no forecast.',
+      note: 'Sign in again under Settings › Shared › Accounts.'
     };
   }
   if (status === 'token-expired') {
@@ -54,8 +50,7 @@ export function outState(status: UsageStatus | undefined): OutState | null {
       title: 'Token expired',
       body: 'The stored OAuth token is past its expiry, so the usage endpoint refuses it. '
         + 'Nothing to do — it renews itself on one of the next polls and the gauges come back.',
-      command: null,
-      note: 'If it stays expired, the refresh token is gone too: sign in again from a terminal.'
+      note: 'If it stays expired, the refresh token is gone too: sign in again under Settings › Shared › Accounts.'
     };
   }
   return null;

@@ -1971,6 +1971,21 @@ export async function run(): Promise<number> {
     assert.deepStrictEqual(scan.parsePsSessionIds(''), new Set());
   })) p++; else f++;
 
+  if (test('parsePsSessionIds: a copy names its original with --resume but only runs its own id', () => {
+    const O = '11111111-1111-4111-8111-111111111111';
+    const N = '22222222-2222-4222-8222-222222222222';
+    const ids = (args: string): string[] => [...scan.parsePsSessionIds(`  111 /usr/local/bin/claude -p ${args}`)];
+    assert.deepStrictEqual(ids(`--resume ${O} --fork-session --session-id ${N} -n Copy of x`), [N]);
+    assert.deepStrictEqual(ids(`--session-id ${N} --resume=${O} --fork-session`), [N]);
+    assert.deepStrictEqual(ids(`--resume ${O} --session-id ${N}`), [O, N]);
+    assert.deepStrictEqual(ids(`--resume ${O} --fork-session`), [], 'a terminal fork names no session of its own');
+    assert.deepStrictEqual(ids(`--fork-session --resume ${O}`), []);
+    assert.deepStrictEqual(ids(`why does --fork-session --resume ${O}`), [O], 'a prompt may come first as well');
+    assert.deepStrictEqual(ids(`--resume ${O} why does --fork-session keep the id`), [O], 'a prompt is on the line too');
+    assert.deepStrictEqual(ids(`--resume ${O} explain --resume ${N} --fork-session`), [O], 'each --resume is judged by its own neighbours');
+    assert.deepStrictEqual([...scan.parsePsSessionIds(`1 claude --resume ${O} --fork-session --session-id ${N}\n2 claude --resume ${O}`)], [N, O]);
+  })) p++; else f++;
+
   if (test('liveSessionIds: a failing ps returns null — an unanswerable probe must never refuse', () => {
     scan.setPsRunner(() => { throw new Error('ps: command not found'); });
     try { assert.strictEqual(scan.liveSessionIds(), null); }
@@ -2054,6 +2069,25 @@ export async function run(): Promise<number> {
     } finally {
       setWarmSliceMs(null);
     }
+  })) p++; else f++;
+
+  if (test('accountUuid: each row carries what the injected reader says of its evidence, and is absent without one', () => {
+    const owned = (uuid: string) => ({ type: 'session-owner', accountUuid: uuid });
+    const root = makeRoot([
+      { dirName: '-p', id: 'a', records: [owned('A'), at(entryRec('cli'), '2026-07-01T10:00:00Z')] },
+      { dirName: '-p', id: 'b', records: [owned('B'), at(entryRec('claude-desktop'), '2026-07-01T10:00:01Z')] },
+      { dirName: '-p', id: 'c', records: [entryRec('cli')], mtimeMs: 5_000 }
+    ]);
+    const cfg = { maxSessions: 5, lookbackHours: 1e6, showAnalytics: false };
+    const seen: unknown[] = [];
+    const rows = scan.scanSessions(cfg, { root, accountOf: e => { seen.push(e); return e.owner; } }).sessions;
+    assert.deepStrictEqual(Object.fromEntries(rows.map(r => [r.id, r.accountUuid])), { a: 'A', b: 'B', c: null });
+    assert.deepStrictEqual(seen.sort((x, y) => JSON.stringify(x) < JSON.stringify(y) ? -1 : 1), [
+      { sessionId: 'a', lastRecordMs: Date.parse('2026-07-01T10:00:00Z'), desktop: false, owner: 'A' },
+      { sessionId: 'b', lastRecordMs: Date.parse('2026-07-01T10:00:01Z'), desktop: true, owner: 'B' },
+      { sessionId: 'c', lastRecordMs: 5_000, desktop: false, owner: null }
+    ]);
+    assert.ok(scan.scanSessions(cfg, { root }).sessions.every(r => !('accountUuid' in r)));
   })) p++; else f++;
 
   console.log('\nPassed: ' + p + '  Failed: ' + f + '\n');

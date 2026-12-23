@@ -2,7 +2,7 @@
  * probe-usage-split.ts — run both joint rate fits against this machine's real
  * logs, and print what they say about the per-token ratio between two models.
  *
- *   tsx scripts/probe-usage-split.ts [--dir <state dir>] [--reconstruct] [--days N] [--weekly]
+ *   tsx scripts/probe-usage-split.ts [--dir <state dir, or accounts/<uuid> in it>] [--reconstruct] [--days N] [--weekly]
  *
  * Exists because green unit tests are not evidence about live data here: the
  * first version of this fitter's join classified **759 of 759** real intervals
@@ -26,9 +26,9 @@
  * counts for ledger lines written before the recorder produced them, so the
  * probe can be run before a day of live recording exists. It is an
  * approximation of what the recorder would have written, not the same thing:
- * the recorder dedups `message.id` per transcript against a bounded ring as it
- * streams, while this dedups globally over whole files, and any transcript
- * since deleted or rotated is simply missing. Both differences can only
+ * the recorder dedups `message.id` within one tick and, per transcript, against a
+ * bounded ring as it streams, while this dedups globally over whole files, and any
+ * transcript since deleted or rotated is simply missing. Both differences can only
  * *under*-count requests for older ticks. Lines that already carry `req` are
  * left exactly as they are.
  *
@@ -39,14 +39,13 @@
  *   stdout   one report, human-readable
  *   exit 0   the fit ran (whatever it concluded)
  *   exit 1   not enough data to fit anything
- *   exit 2   usage: `--days` is not a positive whole number, or has no value
+ *   exit 2   usage: `--days` is not a positive whole number, or has no value, or the state folder records per account and nothing says which one is meant
  */
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { dashboardStateDir } from '../server/lib/paths.js';
 import { listUsageTranscripts, projectsRoot } from '../server/lib/scan.js';
 import { readRecentSamples, sameWindow } from '../server/lib/usage-history.js';
 import type { UsageSample } from '../server/lib/usage-history.js';
@@ -61,7 +60,8 @@ import {
 import type { RateFloors } from '../server/lib/usage-rate.js';
 import { assistantUsage } from '../server/lib/usage-line.js';
 
-import { flagValue, parseDays } from './lib/cli-args.js';
+import { parseDays } from './lib/cli-args.js';
+import { usageDir } from './lib/usage-dir.js';
 
 /** No floor: the probe reports the evidence itself rather than hiding it. */
 const NO_FLOOR: RateFloors = { minIntervals: 1, minUtil: 0, minDays: 0 };
@@ -73,7 +73,7 @@ const MTOK = 1_000_000;
 
 const RECONSTRUCT = process.argv.includes('--reconstruct');
 const WEEKLY = process.argv.includes('--weekly');
-const DIR = flagValue('dir') ?? dashboardStateDir();
+const DIR = usageDir();
 const DAYS = parseDays(3);
 
 /**

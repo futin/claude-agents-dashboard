@@ -5,9 +5,10 @@ import assert from 'node:assert';
 
 import { createElement as h } from 'react';
 
+import { account, accountsOf, limits } from '../accounts-fixture.js';
 import { $, click, installDom, json, render, settle, test, typeInto, type Dom, type Mounted } from '../client-dom.js';
 import { sessions as FIXTURE, SESSION_IDS } from '../visual/fixtures/sessions.js';
-import type { ProjectRef, Session, SessionsResponse } from '../../shared/types.js';
+import type { AccountsResponse, ProjectRef, Session, SessionsResponse } from '../../shared/types.js';
 
 const LAUNCHED = 'aaaaaaaa-1111-4222-8333-444444444444';
 const SECOND = 'bbbbbbbb-1111-4222-8333-444444444444';
@@ -19,6 +20,7 @@ interface Serve {
   spawn?: Handler;
   row?: Handler;
   spawnAvailable?: boolean;
+  accounts?: AccountsResponse;
 }
 
 // Elements are compared as booleans (`assert.ok(a === b)`), never handed to `strictEqual`: inspecting a happy-dom node on failure hangs the case.
@@ -26,6 +28,7 @@ export async function run(): Promise<number> {
   console.log('\n=== sessions view component ===\n');
   const dom: Dom = installDom();
   const { act } = await import('react');
+  const { AccountsProvider } = await import('../../client/src/hooks/useAccounts.js');
   const { SessionsView } = await import('../../client/src/components/SessionsView.js');
   const { DESKTOP_LAUNCHED_TEXT } = await import('../../client/src/lib/launchSurface.js');
   const { DEFAULT_VIEW } = await import('../../client/src/lib/filterSort.js');
@@ -42,6 +45,7 @@ export async function run(): Promise<number> {
       if (/^\/api\/sessions\/[^/?]+\/row$/.test(url)) return o.row ? o.row(url, init) : json({}, 404);
       if (url.startsWith('/api/sessions?')) return o.payload ? o.payload() : copy();
       if (url === '/api/spawn') return o.spawn ? o.spawn(url, init) : { surface: 'dashboard', sessionId: LAUNCHED };
+      if (url === '/api/accounts' && o.accounts) return o.accounts;
       if (url === '/api/configs') return { generatedAt: '', global: {}, projects: PROJECTS };
       if (url === '/api/pins') return { pinned: [], recent: [], older: [], home: '/home/me' };
       // What the drawer reads, answered as an empty session.
@@ -309,6 +313,32 @@ export async function run(): Promise<number> {
       await dom.tick();
       await until(() => m.container.querySelector('aside.chat') !== null, 'the second launch\'s drawer');
       assert.deepStrictEqual(rowCalls(), [`/api/sessions/${LAUNCHED}/row`, `/api/sessions/${SECOND}/row`]);
+      await m.unmount();
+    }));
+
+    tally(await test('two accounts: every shape offers to continue, and the copy\'s chat opens from the card and from the drawer', async () => {
+      fresh();
+      const accounts = accountsOf([account(1, { usage: limits(100, 40) }), account(2)]);
+      const stopped: Session = { ...rowFor('term-1'), status: 'incomplete', surface: 'local', accountUuid: 'acct-1', stopState: undefined,
+        apiError: { kind: 'rate_limit', resetsAtMs: null, text: '' } };
+      const copied: Session = { ...rowFor(LAUNCHED), sessionName: 'Second half', accountUuid: 'acct-2' };
+      serve({ payload: () => copy({ sessions: [stopped, copied], launching: [] }), accounts });
+      const m = await render(h(AccountsProvider, null, h(View, {})));
+      await until(() => m.container.querySelector('.cont-go') !== null, 'the control on the board');
+      for (const label of ['List', 'Tiles', 'Triage', 'Split', 'Board']) {
+        await click(tab(m, label));
+        if (label === 'Split') await click([...m.container.querySelectorAll<HTMLElement>('.split .lrow')].find(r => r.textContent!.includes('Launched one'))!);
+        assert.strictEqual($(m.container, '.s-body .cont-go').textContent, 'Continue a copy on Timify 2', label);
+      }
+      const title = () => m.container.querySelector('aside.chat')?.textContent ?? '';
+      await click($(m.container, '.s-body .cont-go'));
+      await until(() => title().includes('Second half'), 'the copy\'s chat');
+      await click($(m.container, 'aside.chat .chat-x'));
+      await until(() => m.container.querySelector('aside.chat') === null, 'the chat to close');
+      await click($([...m.container.querySelectorAll('.board .bcard')].find(c => c.querySelector('.cont-go'))!, '.bfoot > .cbtn'));
+      await until(() => title().includes('Launched one'), 'the stopped session\'s chat');
+      await click($(m.container, 'aside.chat .cont-go'));
+      await until(() => title().includes('Second half'), 'the copy\'s chat, opened from the drawer');
       await m.unmount();
     }));
 

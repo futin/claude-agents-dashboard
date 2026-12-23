@@ -37,8 +37,8 @@ transcript whose `projectPath` is `token-refresh.ts`'s `refreshCwd()`
 **archive** — it flips `isArchived` in the app's own record and never touches the
 transcript, so the row used to survive every 3s poll and only vanish once it aged out of
 `lookbackHours`. `server/lib/archived.ts` reads the app's store
-(`~/Library/Application Support/Claude/claude-code-sessions/<install>/<account>/local_*.json`,
-both segments wildcards — a second signed-in account adds a second account dir) and returns
+(`~/Library/Application Support/Claude/claude-code-sessions/<accountUuid>/<organizationUuid>/local_*.json`,
+both segments wildcards — a second signed-in account adds a second first segment, and names the [account](accounts.md) of its sessions) and returns
 the `cliSessionId` of every archived record. That id, not the app's own `local_<uuid>`
 `sessionId`, is what the `.jsonl` is named after; a record without one never started a CLI
 run. Un-archiving is free: reopening from the app's Archived list rewrites the record, so

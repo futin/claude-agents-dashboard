@@ -2,6 +2,7 @@
 import type { FixtureMap } from '../mock-api.js';
 
 import { account } from './account.js';
+import { accounts } from './accounts.js';
 import { analytics } from './analytics.js';
 import { configs } from './configs.js';
 import { configsFile } from './configs-file.js';
@@ -42,6 +43,7 @@ export const fixtures: FixtureMap = {
   '/api/sessions/:id/message': sessionMessage,
   '/api/sessions/:id/question': sessionQuestion,
   '/api/account': account,
+  '/api/accounts': accounts,
   '/api/releases': releases,
   '/api/usage/profile': usageProfile,
   '/api/usage/rates': usageRates,

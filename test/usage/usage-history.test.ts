@@ -26,7 +26,8 @@ import {
   MAX_HISTORY_BYTES,
   recordTick,
   observedActiveMs,
-  resetRecorder
+  resetRecorder,
+  createRecorder
 } from '../../server/lib/usage-history.js';
 import type { UsageSample } from '../../server/lib/usage-history.js';
 import { HOURS_PER_WEEK } from '../../server/lib/usage-forecast.js';
@@ -828,6 +829,16 @@ export function run(): number {
     const lines = fs.readFileSync(path.join(dir, HISTORY_FILE), 'utf8').trim().split('\n');
     assert.strictEqual(lines.length, 1, 'the unchanged sample must not be appended');
     assert.strictEqual(observedActiveMs(MON_09, MON_09 + MIN), 0, 'idle, but observed');
+  })) p++; else f++;
+
+  if (test('createRecorder: two recorders keep their own log, profile and ring, and make their folder', () => {
+    const [a, b] = ['rec/a', 'rec/b'].map((d) => path.join(tmp, d));
+    const [ra, rb] = [createRecorder(a), createRecorder(b)];
+    for (const [i, u] of [10, 12].entries()) ra.recordTick({ t: MON_09 + i * MIN, utilization: u, resetsAt: null });
+    rb.recordTick({ t: MON_09, utilization: 50, resetsAt: null });
+    assert.deepStrictEqual([a, b].map((d) => readSamplesSince(0, d).map((x) => x.utilization)), [[10, 12], [50]]);
+    assert.deepStrictEqual([ra, rb].map((r) => r.observedActiveMs(MON_09, MON_09 + MIN)), [60_000, null]);
+    assert.ok(fs.existsSync(path.join(a, PROFILE_FILE)) && fs.existsSync(path.join(b, PROFILE_FILE)));
   })) p++; else f++;
 
   if (test('readSamplesSince: reads past 256 KB, filters to t >= sinceMs', () => {

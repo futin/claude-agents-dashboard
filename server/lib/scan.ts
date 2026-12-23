@@ -8,6 +8,7 @@ import path from 'node:path';
 import { execFile, execFileSync } from 'node:child_process';
 
 import { launchCwd, readTranscript, sliceClock } from './transcript.js';
+import type { ParsedTranscript } from './transcript.js';
 import { readAgentsCached } from './agents-cache.js';
 import { cachedEntries } from './dir-cache.js';
 import { SUBAGENT_DIR } from './subagent-usage.js';
@@ -28,6 +29,32 @@ export interface TranscriptRef {
   mtimeMs: number;
   /** Bytes at listing time — lets the usage ledger skip a second `stat` per file. */
   size: number;
+}
+
+/** What a transcript itself says about the account it is on ({@link ScanOptions.accountOf}). */
+export interface AccountEvidence {
+  sessionId: string;
+  lastRecordMs: number | null;
+  /** The newest record was written by the desktop app. */
+  desktop: boolean;
+  /** {@link ParsedTranscript.owner}. */
+  owner: string | null;
+}
+
+/** When the newest conversational message was written; NaN when none carries a time. */
+function messageMsOf(parsed: ParsedTranscript): number {
+  return parsed.lastMessageTs ? Date.parse(parsed.lastMessageTs) : NaN;
+}
+
+/** When a session last did something: its newest message, or the file's mtime when that has no time. */
+function lastActivityMs(ref: TranscriptRef, parsed: ParsedTranscript): number {
+  const ms = messageMsOf(parsed);
+  return Number.isFinite(ms) ? ms : ref.mtimeMs;
+}
+
+/** One parsed transcript as {@link AccountEvidence}: the row and a reply to it must agree on the account. */
+export function accountEvidence(ref: TranscriptRef, parsed: ParsedTranscript): AccountEvidence {
+  return { sessionId: ref.id, lastRecordMs: lastActivityMs(ref, parsed), desktop: parsed.entrypoint === 'claude-desktop', owner: parsed.owner };
 }
 
 export interface ScanOptions {
@@ -84,6 +111,8 @@ export interface ScanOptions {
    * set carries `desktopOwned`, whatever its surface; omitted/null ⇒ none does.
    */
   desktopOwnedIds?: ReadonlySet<string> | null;
+  /** The account a row is on (`account-of.ts` `rowAccounts()`), injected like `archivedIds`. Omitted ⇒ no row carries `accountUuid`. */
+  accountOf?: (evidence: AccountEvidence) => string | null;
   /**
    * Transcript ids whose hand-over watch gave up (`handover.ts` `handOverFailedIds()`), injected the same way. A `dashboard` row in the set carries
    * `handOverFailed`, unless the app holds it.
@@ -743,13 +772,17 @@ export async function probeProcesses(opts: { exec?: ProbeExec; timeoutMs?: numbe
  * carries the whole command line: an argv-based match can therefore false-
  * positive on some unrelated command mentioning both. Deliberate — a false
  * positive costs one refused resume, a false negative costs a second writer.
+ *
+ * A fork only reads its `--resume` id, so the original is free: `--fork-session` beside a `--session-id`, which names the session the process writes, or
+ * right next to the `--resume`, as a terminal has it (before it, only among the first options, which no prompt comes before). Anywhere else the word may be prompt text, which is on the line too, so the id counts.
  */
 export function parsePsSessionIds(out: string): Set<string> {
   const ids = new Set<string>();
   for (const line of out.split('\n')) {
     if (!line.includes('claude')) continue;
-    for (const m of line.matchAll(/--(?:session-id|resume)[ =]([A-Za-z0-9._-]+)(?=\s|$)/g)) {
-      ids.add(m[1]);
+    const fork = /--fork-session(?=\s|$)/.test(line) && /--session-id[ =]/.test(line);
+    for (const m of line.matchAll(/(claude\S*(?: +-\S+)* +--fork-session +)?--(session-id|resume)[ =]([A-Za-z0-9._-]+)(?=\s|$)( +--fork-session(?=\s|$))?/g)) {
+      if (m[2] === 'session-id' || !(fork || m[1] || m[4])) ids.add(m[3]);
     }
   }
   return ids;
@@ -804,7 +837,7 @@ export function liveSessionIds(): Set<string> | null {
 }
 
 /** What one row needs beyond its transcript: the clock, the activity window and the injected sets `scanSessions` documents on {@link ScanOptions}. */
-export interface RowOptions extends Pick<ScanOptions, 'homeDir' | 'claudeRoots' | 'pendingIds' | 'planIds' | 'messageIds' | 'permissionWaits' | 'stopStates' | 'stoppedAt' | 'desktopOwnedIds' | 'handOverFailedIds'> {
+export interface RowOptions extends Pick<ScanOptions, 'homeDir' | 'claudeRoots' | 'pendingIds' | 'planIds' | 'messageIds' | 'permissionWaits' | 'stopStates' | 'stoppedAt' | 'desktopOwnedIds' | 'handOverFailedIds' | 'accountOf'> {
   now: number;
   activeWindowMin: number;
   /** The live-cwd set; null fails open, as `skipProcScan` does. */
@@ -852,8 +885,8 @@ export function sessionFromRef(ref: TranscriptRef, opts: RowOptions): Session | 
   // conversational message's timestamp; fall back to mtime only if absent. The row's
   // `updatedMs` (the Last column) reads the same value: Claude Code also appends `cost-state`
   // records to several idle transcripts at once, which made them all read the same "Last".
-  const lastMsgMs = parsed.lastMessageTs ? Date.parse(parsed.lastMessageTs) : NaN;
-  const activityMs = Number.isFinite(lastMsgMs) ? lastMsgMs : ref.mtimeMs;
+  const lastMsgMs = messageMsOf(parsed);
+  const activityMs = lastActivityMs(ref, parsed);
   const recent = opts.now - activityMs <= opts.activeWindowMin * 60 * 1000;
   let status: Session['status'];
   // Dead process (cwd not in the live set) → nothing is running and nothing
@@ -945,6 +978,7 @@ export function sessionFromRef(ref: TranscriptRef, opts: RowOptions): Session | 
     ...(processLive ? { processLive: true as const } : {}),
     ...(desktopOwned ? { desktopOwned: true as const } : {}),
     ...(handOverFailed ? { handOverFailed: true as const } : {}),
+    ...(opts.accountOf ? { accountUuid: opts.accountOf(accountEvidence(ref, parsed)) } : {}),
     ...(parsed.apiError ? { apiError: parsed.apiError } : {}),
     activity: parsed.activity,
     lastTimestamp: parsed.lastTimestamp,
@@ -1096,7 +1130,7 @@ export function scanSessions(config: Partial<Config>, options: ScanOptions = {})
     homeDir: options.homeDir, claudeRoots, now, activeWindowMin, liveCwds: live, liveSessionIds: liveIds, lessons, scanSkips: true,
     pendingIds: options.pendingIds, planIds: options.planIds, messageIds: options.messageIds,
     permissionWaits: options.permissionWaits, stopStates: options.stopStates, stoppedAt: options.stoppedAt, desktopOwnedIds: options.desktopOwnedIds,
-    handOverFailedIds: options.handOverFailedIds
+    handOverFailedIds: options.handOverFailedIds, accountOf: options.accountOf
   };
   const sessions: Session[] = [];
   for (const c of candidates) {

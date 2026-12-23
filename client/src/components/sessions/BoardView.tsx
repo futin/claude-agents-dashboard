@@ -1,5 +1,6 @@
 import type { LaunchingSession, Session } from '../../../../shared/types';
 import { triageGroups } from '../../lib/triage';
+import { ContinueRow } from '../ContinueOn';
 import { ActLine, Bar, ChatButton, Dot, LaunchPill, Pct, Tags, Title, Tok, keyActivate, launchState } from './atoms';
 import { Expanded } from './Expanded';
 import { SpentInline } from './Spent';
@@ -9,7 +10,7 @@ import type { ViewProps } from './views';
  * Three columns by what the session wants from you: Needs you · Working ·
  * Quiet. A phantom launch sits at the head of Working — it is about to be one.
  */
-export function BoardView({ sessions, launching, expanded, onToggle, onOpenChat }: ViewProps) {
+export function BoardView({ sessions, launching, expanded, onToggle, onOpenChat, spawnAvailable }: ViewProps) {
   const g = triageGroups(sessions);
   const cols: { key: string; label: string; items: Session[]; phantoms?: LaunchingSession[] }[] = [
     { key: 'ask', label: 'Needs you', items: g.needs },
@@ -25,7 +26,7 @@ export function BoardView({ sessions, launching, expanded, onToggle, onOpenChat 
           </div>
           {c.phantoms?.map(p => <LaunchCard key={p.sessionId} entry={p} />)}
           {c.items.map(s => (
-            <Card key={s.id} s={s} open={expanded.has(s.id)} onToggle={() => onToggle(s.id)} onOpenChat={() => onOpenChat(s.id)} />
+            <Card key={s.id} s={s} open={expanded.has(s.id)} onToggle={() => onToggle(s.id)} onOpenChat={onOpenChat} spawnAvailable={spawnAvailable} />
           ))}
           {c.items.length + (c.phantoms?.length ?? 0) === 0 && <div className="bempty" aria-hidden="true" />}
         </div>
@@ -34,7 +35,9 @@ export function BoardView({ sessions, launching, expanded, onToggle, onOpenChat 
   );
 }
 
-function Card({ s, open, onToggle, onOpenChat }: { s: Session; open: boolean; onToggle: () => void; onOpenChat: () => void }) {
+function Card({ s, open, onToggle, onOpenChat, spawnAvailable }: {
+  s: Session; open: boolean; onToggle: () => void; onOpenChat: (id: string) => void; spawnAvailable?: boolean;
+}) {
   return (
     <div className={`bcard ${s.status}${open ? ' selected' : ''}`}>
       <div className="bmain" onClick={onToggle} onKeyDown={keyActivate(onToggle)} tabIndex={0} role="button" aria-expanded={open}>
@@ -44,7 +47,10 @@ function Card({ s, open, onToggle, onOpenChat }: { s: Session; open: boolean; on
         <ActLine s={s} />
       </div>
       {open && <Expanded s={s} />}
-      <div className="bfoot"><ChatButton s={s} onOpenChat={onOpenChat} wide /></div>
+      <div className="bfoot">
+        <ContinueRow s={s} spawnAvailable={spawnAvailable} onOpenChat={onOpenChat} />
+        <ChatButton s={s} onOpenChat={() => onOpenChat(s.id)} wide />
+      </div>
     </div>
   );
 }

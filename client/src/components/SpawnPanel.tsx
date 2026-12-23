@@ -3,13 +3,15 @@ import { useEffect, useRef, useState } from 'react';
 import TokenPrompt from './TokenPrompt';
 import MicButton from './MicButton';
 import PinPicker from './PinPicker';
+import { useAccounts } from '../hooks/useAccounts';
 import { useBackClose } from '../hooks/useBackClose';
 import { useConfigsIndex } from '../hooks/useConfigs';
 import { usePins } from '../hooks/usePins';
 import { useSettings } from '../hooks/useSettings';
 import { useSpawn } from '../hooks/useSpawn';
+import { accountChoice, limitsText } from '../lib/accounts';
 import { appendTranscript } from '../lib/dictation';
-import { DESKTOP_HANDOVER_NOTE, initialSurface, offeredSurfaces } from '../lib/launchSurface';
+import { DESKTOP_ACCOUNT_NOTE, DESKTOP_HANDOVER_NOTE, initialSurface, offeredSurfaces } from '../lib/launchSurface';
 import {
   EFFORTS, MODELS, NAME_CAP, PERMISSION_MODE_LABEL, PERMISSION_MODES, PROMPT_CAP,
   allowedPermissionModes, buildSpawnRequest, defaultPermissionMode, nameProblem
@@ -114,6 +116,10 @@ export default function SpawnPanel({ onClose, onLaunched, spawnMaxPermission, sp
   const remoteShown = desktop ? false : remoteControl;
   const oneShotShown = desktop ? true : oneShot;
 
+  const { data: accounts } = useAccounts();
+  const [account, setAccount] = useState<string | null>(null);
+  const choice = accountChoice(accounts, account);
+
   const selectedProject = project ?? projects[0]?.dirName ?? '';
 
   // Only offer modes the server will actually honor — it clamps anything
@@ -129,7 +135,7 @@ export default function SpawnPanel({ onClose, onLaunched, spawnMaxPermission, sp
     : undefined;
 
   const nameIssue = nameProblem(name);
-  const canLaunch = !pending && surface !== null && prompt.trim() !== '' && selectedProject !== '' && nameIssue === null;
+  const canLaunch = !pending && (choice === null || choice.selected !== null) && surface !== null && prompt.trim() !== '' && selectedProject !== '' && nameIssue === null;
 
   // ✕ is refused mid-launch, so no exit can unmount the request's own `pending` guard.
   function close(): void {
@@ -167,7 +173,8 @@ export default function SpawnPanel({ onClose, onLaunched, spawnMaxPermission, sp
   async function doLaunch(): Promise<void> {
     if (!canLaunch) return;
     const req = buildSpawnRequest({
-      project: selectedProject, prompt, name, model, effort, permissionMode: selectedMode, desktop, remoteControl, oneShot
+      project: selectedProject, prompt, name, model, effort, permissionMode: selectedMode, desktop, remoteControl, oneShot,
+      account: choice?.selected ?? undefined
     });
     const result = await launch(req);
     if (result) onLaunched(result);
@@ -198,6 +205,19 @@ export default function SpawnPanel({ onClose, onLaunched, spawnMaxPermission, sp
                 </button>
               </span>
             </div>
+          )}
+
+          {choice && (
+            <label className="sp-field">
+              <span className="sp-label">account</span>
+              <span className="sp-select">
+                <select value={choice.selected ?? ''} disabled={pending} onChange={e => { setAccount(e.target.value); clearError(); }}>
+                  {choice.selected === null && <option value="">{choice.missing}</option>}
+                  {choice.options.map(a => <option key={a.accountUuid} value={a.accountUuid}>{a.name} · {limitsText(a, Date.now())}</option>)}
+                </select>
+              </span>
+              {desktop && <span className="sp-note">{DESKTOP_ACCOUNT_NOTE}</span>}
+            </label>
           )}
 
           <label className="sp-field">

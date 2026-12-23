@@ -103,7 +103,8 @@ impossible, because that is the difference between "the model is missing a term"
 and "this data cannot see the term".
 
 ⚠️ **On this machine's data, the per-request hypothesis is refuted.** Run
-`pnpm probe:usage-split -- --reconstruct --days 3` (`--dir` now names a state dir; it defaults to `dashboardStateDir()`) — it replays the
+`pnpm probe:usage-split -- --reconstruct --days 3` (it reads the default account's folder; `--dir` names another, as [`check:ledger`'s](usage-ledger.md) does) —
+it replays the
 transcripts to synthesize counts for ledger lines written before counts existed,
 so the fit can be exercised before a day of live recording exists. Measured
 2026-09-02 over 407 usable intervals: `claude-opus-5` fits at 2.198 pt/Mtok +
@@ -120,7 +121,7 @@ finding, not the decimals.)
 
 ⚠️ **But the probe has never seen a live-recorded count.** `--reconstruct`
 dedups `message.id` globally over whole transcripts while the recorder dedups
-per transcript from a byte cursor, and measured on the real transcripts 263 of
+within one tick and, per transcript, from a byte cursor, so a copy written in a later tick still counts there, and measured on the real transcripts 263 of
 5614 assistant turn ids in the last four days appear in more than one file — so
 the reconstruction under-counts requests by roughly 4.5%, unevenly across ticks.
 Re-run `pnpm probe:usage-split` after a day of real recording and re-confirm the

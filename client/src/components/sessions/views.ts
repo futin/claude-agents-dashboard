@@ -9,4 +9,6 @@ export interface ViewProps {
   expanded: ReadonlySet<string>;
   onToggle: (id: string) => void;
   onOpenChat: (id: string) => void;
+  /** From the health poll `SessionsView` owns: without it no row offers to continue on another account. */
+  spawnAvailable?: boolean;
 }

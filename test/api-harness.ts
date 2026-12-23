@@ -94,7 +94,7 @@ export interface Harness {
 }
 
 /** The project directory every planted transcript goes in. */
-const PROJECT_DIR = '-fake-proj';
+export const PROJECT_DIR = '-fake-proj';
 
 /** A minimal user record — enough for `listTranscripts` and the chat reader. */
 export function userRecord(uuid: string, text: string, cwd: string): unknown {

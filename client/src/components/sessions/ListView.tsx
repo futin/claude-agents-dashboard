@@ -1,8 +1,11 @@
 import { Fragment } from 'react';
 
 import type { LaunchingSession, Session } from '../../../../shared/types';
+import { useContinueOffer } from '../../hooks/useContinueOffer';
 import { formatAgo } from '../../lib/format';
 import { modelLabel } from '../../lib/modelLabel';
+import { AccountTag } from '../AccountTag';
+import { ContinueOn } from '../ContinueOn';
 import { ApiErrBadge, Bar, ChatButton, Dot, LaunchPill, Pct, StatusPill, TaskPill, Tok, ToolChip, keyActivate, launchState } from './atoms';
 import { stopControl } from '../../lib/stopControl';
 import { surfacePill } from '../../lib/surface';
@@ -14,7 +17,7 @@ import type { ViewProps } from './views';
  * One table. The open row expands underneath itself across every column, so
  * the timeline gets the full width the cards cannot give it.
  */
-export function ListView({ sessions, launching, expanded, onToggle, onOpenChat }: ViewProps) {
+export function ListView({ sessions, launching, expanded, onToggle, onOpenChat, spawnAvailable }: ViewProps) {
   return (
     <div className="s-card ledger">
       <table>
@@ -33,6 +36,7 @@ export function ListView({ sessions, launching, expanded, onToggle, onOpenChat }
             return (
               <Fragment key={s.id}>
                 <Row s={s} open={open} onToggle={() => onToggle(s.id)} onOpenChat={() => onOpenChat(s.id)} />
+                <ContinueLine s={s} open={open} spawnAvailable={spawnAvailable} onOpenChat={onOpenChat} />
                 {open && (
                   <tr className="expand"><td colSpan={10}><Expanded s={s} /></td></tr>
                 )}
@@ -42,6 +46,14 @@ export function ListView({ sessions, launching, expanded, onToggle, onOpenChat }
         </tbody>
       </table>
     </div>
+  );
+}
+
+/** Its own line under the row: the last column has room for *Chat* and nothing wider. */
+function ContinueLine({ s, open, spawnAvailable, onOpenChat }: { s: Session; open: boolean; spawnAvailable?: boolean; onOpenChat: (id: string) => void }) {
+  const offer = useContinueOffer(s, spawnAvailable);
+  return offer && (
+    <tr className={`expand cont-line${open ? ' selected' : ''}`}><td colSpan={10}><ContinueOn s={s} offer={offer} onOpenChat={onOpenChat} /></td></tr>
   );
 }
 
@@ -56,7 +68,7 @@ function Row({ s, open, onToggle, onOpenChat }: { s: Session; open: boolean; onT
       <td><Dot status={s.status} /></td>
       <td>
         <div className="name">
-          {s.sessionName || s.project}
+          <AccountTag s={s} />{s.sessionName || s.project}
           {surface && <span className={`ag-pill surface ${s.surface}`} title={surface.title}>{surface.label}</span>}
           {s.kaizenLesson && <span className="ag-pill kaizen" title={s.kaizenLesson}>kaizen</span>}
           <TaskPill s={s} />

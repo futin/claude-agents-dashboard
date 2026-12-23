@@ -69,7 +69,7 @@ The UI guards it from the other end. The field takes the server's own bounds, mi
 every value the store keeps, up to 1800s:
 
 ```tsx
-// client/src/components/settings/SettingsView.tsx:359-365
+// client/src/components/settings/SettingsView.tsx:363-369
                     <NumberField
                       value={server.state.answerSecs}
                       min={ANSWER_SECS_MIN}
@@ -83,7 +83,7 @@ Above 615 (the installed 630 less the hooks' 15s margin), it warns and names the
 `client/src/lib/answerWindow.ts`, whose `HOOK_TIMEOUT_SECS` a test pins to the installer's 630:
 
 ```tsx
-// client/src/components/settings/SettingsView.tsx:381-390
+// client/src/components/settings/SettingsView.tsx:384-393
                   {needsHookTimeoutRaise(server.state.answerSecs) && (
                     <div className="set-warn">
                       <span>⚠</span>

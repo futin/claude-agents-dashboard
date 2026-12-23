@@ -9,9 +9,10 @@
  * Archived list rewrites the record.
  *
  * The store is one JSON file per session:
- * `~/Library/Application Support/Claude/claude-code-sessions/<install>/<account>/local_<uuid>.json`.
- * Both path segments are wildcards — a second signed-in account adds a second
- * account directory. The app's own `sessionId` (`local_<uuid>`) is *not* the
+ * `~/Library/Application Support/<data dir>/claude-code-sessions/<accountUuid>/<organizationUuid>/local_<uuid>.json`.
+ * Every data dir of the app is read (`desktopDataDirs`): a second copy of the app keeps its own. The
+ * first segment is the account the session ran on, which `account-of.ts` asks
+ * for; both are wildcards here. The app's own `sessionId` (`local_<uuid>`) is *not* the
  * transcript's name; `cliSessionId` is, and it's the only join key to
  * `~/.claude/projects`. A record without one never started a CLI run.
  *
@@ -31,22 +32,27 @@
  */
 
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { setImmediate as yieldToLoop } from 'node:timers/promises';
 
 import { openAhead } from './open-ahead.js';
+import { desktopDataDirs } from './paths.js';
 
 export interface ArchivedOptions {
-  /** Store root override (tests). Wins over homeDir. */
+  /** One store root instead of every data dir's (tests). Wins over homeDir. */
   root?: string;
   /** $HOME override (tests). */
   homeDir?: string;
 }
 
-/** Where the desktop app keeps its session records. macOS layout. */
+/** Where the desktop app keeps its session records, in its standard data dir. */
 export function appSessionsRoot(homeDir?: string): string {
-  return path.join(homeDir || os.homedir(), 'Library', 'Application Support', 'Claude', 'claude-code-sessions');
+  return storeRoots({ homeDir })[0]!;
+}
+
+/** Every record store on this machine: one per data dir of the app, the standard one first. */
+function storeRoots(options: ArchivedOptions): string[] {
+  return options.root ? [options.root] : desktopDataDirs(options.homeDir).map(dir => path.join(dir, 'claude-code-sessions'));
 }
 
 /**
@@ -106,20 +112,20 @@ export function holdDesktopWarm(): () => void {
   return release;
 }
 
-/** Every `local_*.json` under `<root>/<install>/<account>/`, with its mtime. */
+/** Every `local_*.json` under `<root>/<accountUuid>/<organizationUuid>/`, with its mtime. */
 function listRecords(root: string): { file: string; mtimeMs: number }[] {
   const out: { file: string; mtimeMs: number }[] = [];
-  for (const install of subdirs(root)) {
-    for (const account of subdirs(install)) {
+  for (const account of subdirs(root)) {
+    for (const organization of subdirs(account)) {
       let names: string[];
       try {
-        names = fs.readdirSync(account);
+        names = fs.readdirSync(organization);
       } catch {
         continue;
       }
       for (const name of names) {
         if (!name.startsWith('local_') || !name.endsWith('.json')) continue;
-        const file = path.join(account, name);
+        const file = path.join(organization, name);
         try {
           const stat = fs.statSync(file);
           if (stat.isFile()) out.push({ file, mtimeMs: stat.mtimeMs });
@@ -203,44 +209,81 @@ function readPrefix(file: string): string | null {
 }
 
 /**
- * Bring the cache in line with the store under `root`: re-classify only the records whose mtime moved, and drop the entries for records no longer there.
+ * Bring the cache in line with the stores under `roots`: re-classify only the records whose mtime moved, and drop the entries for records no longer there.
  * Records the app deleted for real (or another store root's, in tests) must not keep answering from the cache.
  */
-function sweep(root: string): void {
+function sweep(roots: readonly string[]): void {
   sweeps++;
   const seen = new Set<string>();
-  for (const rec of listRecords(root)) {
+  for (const rec of roots.flatMap(listRecords)) {
     seen.add(rec.file);
     const cached = cache.get(rec.file);
     if (cached && cached.mtimeMs === rec.mtimeMs) continue;
     cache.set(rec.file, { mtimeMs: rec.mtimeMs, ...classifyRecord(rec.file) });
   }
   for (const file of cache.keys()) {
-    if (!seen.has(file) && file.startsWith(root + path.sep)) cache.delete(file);
+    if (!seen.has(file) && rootOf(roots, file)) cache.delete(file);
   }
 }
 
-/** The non-null `field` of every cached record under `root`. */
-function project(root: string, field: 'archivedId' | 'liveId'): ReadonlySet<string> {
+/** The store a cached record lies in, or undefined when it is another store's. */
+function rootOf(roots: readonly string[], file: string): string | undefined {
+  return roots.find(root => file.startsWith(root + path.sep));
+}
+
+const ACCOUNT_SEGMENT = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+/**
+ * `cliSessionId` → the account whose folder its record lies in. An archived session still ran on an account, so archived records count; where two stores list
+ * one session, the record still held open wins, then the newer one.
+ */
+function accountsIn(roots: readonly string[]): ReadonlyMap<string, string> {
+  const best = new Map<string, { uuid: string; live: boolean; mtimeMs: number }>();
+  for (const [file, v] of cache) {
+    const id = v.liveId ?? v.archivedId;
+    const root = id && rootOf(roots, file);
+    if (!id || !root) continue;
+    const uuid = path.relative(root, file).split(path.sep)[0]!;
+    if (!ACCOUNT_SEGMENT.test(uuid)) continue;
+    const rec = { uuid, live: v.liveId !== null, mtimeMs: v.mtimeMs };
+    const prev = best.get(id);
+    if (!prev || (rec.live !== prev.live ? rec.live : rec.mtimeMs > prev.mtimeMs)) best.set(id, rec);
+  }
+  return new Map([...best].map(([id, rec]) => [id, rec.uuid]));
+}
+
+/** Every account the app keeps sessions of, sorted. Folder names only: no record is opened. */
+export function desktopAccountUuids(options: ArchivedOptions = {}): string[] {
+  const names = storeRoots(options).flatMap(subdirs).map(dir => path.basename(dir)).filter(name => ACCOUNT_SEGMENT.test(name));
+  return [...new Set(names)].sort();
+}
+
+/** The non-null `field` of every cached record under `roots`. */
+function project(roots: readonly string[], field: 'archivedId' | 'liveId'): ReadonlySet<string> {
   const ids = new Set<string>();
   for (const [file, v] of cache) {
     const id = v[field];
-    if (id && file.startsWith(root + path.sep)) ids.add(id);
+    if (id && rootOf(roots, file)) ids.add(id);
   }
   return ids;
 }
 
+/** The archived ids that no data folder still holds open: hiding a session somebody works in is the harmful mistake. */
+function archivedIn(roots: readonly string[], live: ReadonlySet<string>): ReadonlySet<string> {
+  return new Set([...project(roots, 'archivedId')].filter(id => !live.has(id)));
+}
+
 /**
- * Transcript ids (`cliSessionId`) of every session the app has archived.
+ * Transcript ids (`cliSessionId`) of every session the app has archived, and holds open in none of its data folders.
  *
  * Empty when the store is absent or unreadable — nothing is hidden. Cheap
  * enough to call once per poll: a stat sweep plus a re-read of only the records
  * whose mtime advanced.
  */
 export function archivedSessionIds(options: ArchivedOptions = {}): ReadonlySet<string> {
-  const root = options.root || appSessionsRoot(options.homeDir);
-  sweep(root);
-  return project(root, 'archivedId');
+  const roots = storeRoots(options);
+  sweep(roots);
+  return archivedIn(roots, project(roots, 'liveId'));
 }
 
 /**
@@ -251,19 +294,22 @@ export function archivedSessionIds(options: ArchivedOptions = {}): ReadonlySet<s
  * (`appSessionsRoot`), so a test can point it at a fixture.
  */
 export function desktopLiveSessionIds(options: ArchivedOptions = {}): ReadonlySet<string> {
-  const root = options.root || appSessionsRoot(options.homeDir);
-  sweep(root);
-  return project(root, 'liveId');
+  const roots = storeRoots(options);
+  sweep(roots);
+  return project(roots, 'liveId');
 }
 
 /**
- * Both projections of one sweep: the archived ids ({@link archivedSessionIds}) and the live ids ({@link desktopLiveSessionIds}). What the sessions poll
- * calls, so it stats the store once per poll rather than once per set.
+ * Every projection of one sweep: the archived ids ({@link archivedSessionIds}), the live ids ({@link desktopLiveSessionIds}) and the account of each
+ * session, archived ones included. What the sessions poll calls, so it stats the store once per poll rather than once per set.
  */
-export function desktopStoreIds(options: ArchivedOptions = {}): { archived: ReadonlySet<string>; live: ReadonlySet<string> } {
-  const root = options.root || appSessionsRoot(options.homeDir);
-  sweep(root);
-  return { archived: project(root, 'archivedId'), live: project(root, 'liveId') };
+export function desktopStoreIds(options: ArchivedOptions = {}): {
+  archived: ReadonlySet<string>; live: ReadonlySet<string>; accounts: ReadonlyMap<string, string>;
+} {
+  const roots = storeRoots(options);
+  sweep(roots);
+  const live = project(roots, 'liveId');
+  return { archived: archivedIn(roots, live), live, accounts: accountsIn(roots) };
 }
 
 /** The warm now running, held so a second call and {@link desktopStoreReady} share it; cleared when it settles. */
@@ -294,8 +340,7 @@ export function desktopStoreReady(): Promise<void> {
 
 async function classifyStore(options: ArchivedOptions): Promise<void> {
   try {
-    const root = options.root || appSessionsRoot(options.homeDir);
-    for (const rec of listRecords(root)) {
+    for (const rec of storeRoots(options).flatMap(listRecords)) {
       const cached = cache.get(rec.file);
       if (!cached || cached.mtimeMs < rec.mtimeMs) {
         await openAhead(rec.file);

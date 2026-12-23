@@ -27,7 +27,7 @@ cap (or one the client aborted), anywhere under `/api/hub/`, is answered 400 wit
 **`usage`** — gauge, "Claude usage", refreshed every 60 s (the usage cache's own age). Declared only when `SHOW_USAGE` is on, so with it off the catalog
 holds `sessions` and `git` alone and `/api/hub/widgets/usage` is 404.
 
-| Source (`getCachedUsageState()`) | Served |
+| Source (`defaultUsage()`, the default [account](accounts.md)'s limits) | Served |
 |---|---|
 | `fiveHour.utilization`, `fiveHour.resetsAt` | bar "5-hour", `resetsAt` only when non-null |
 | `sevenDay.utilization`, `sevenDay.resetsAt` | bar "Weekly", `resetsAt` only when non-null |

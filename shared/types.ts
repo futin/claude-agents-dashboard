@@ -166,6 +166,11 @@ export interface Session {
    */
   desktopOwned?: true;
   /**
+   * The account the session is on now, as an `accountUuid`; null when nothing on this machine says which ("Unknown"). **Absent** while the dashboard knows
+   * fewer than two accounts: with one there is nothing to tell apart.
+   */
+  accountUuid?: string | null;
+  /**
    * `true` when a fresh desktop launch's hand-over gave up on a failure (`open` rejected, `HANDOVER_MAX_MS` passed, the watch threw), so the session stayed
    * here though the launch form said it would move. **Absent, never `false`**, the encoding `desktopOwned` uses. Cleared by a hand-over that reaches the app
    * or a headless resume. Held in memory like the watch itself, so a server restart drops it. Never set on a `desktopOwned` row.
@@ -895,6 +900,82 @@ export interface AccountProfile {
   extraUsage: boolean;
 }
 
+/** One of the six account colours, by theme token: `a1` is `var(--a1)` in `styles.css`. A seventh account starts over at `a1`. */
+export type AccountColor = 'a1' | 'a2' | 'a3' | 'a4' | 'a5' | 'a6';
+
+/** Body of `POST /api/accounts/:uuid`. A field left out stays as it is; `null` returns it to the account's default. */
+export interface AccountPatch {
+  /** 1–24 characters, unique among the accounts without regard to case. */
+  name?: string | null;
+  /** 1–2 characters; two accounts may share one. */
+  badge?: string | null;
+  color?: AccountColor | null;
+}
+
+/** One account of this machine. Never carries its folder or its e-mail address. */
+export interface AccountInfo {
+  accountUuid: string;
+  /** Given once, in the order this machine saw the accounts; the default name, badge and colour come from it. */
+  number: number;
+  name: string;
+  badge: string;
+  color: AccountColor;
+  /** Whether the user chose the name, or it is the default. */
+  nameSet: boolean;
+  badgeSet: boolean;
+  /** As {@link AccountProfile.plan}; null when there is none to name. */
+  plan: string | null;
+  /** Whether a login folder on this machine holds the account. Its token can still be expired: `usageStatus` says so. */
+  signedIn: boolean;
+  /** null before the first reading, without a login, and with `SHOW_USAGE=false`. */
+  usage: UsageLimits | null;
+  usageStatus: UsageStatus;
+  /** When `usage` was read. */
+  readAtMs: number | null;
+  /** Parts of the main setup (`CLAUDE.md`, `skills`, …) this login has its own copy of, so changes to the main one do not reach it. */
+  ownItems: string[];
+}
+
+/** The sign-in that is open, or how the last one ended. */
+export interface AccountSignIn {
+  /** The account asked for, or once a login came back the one it belongs to; null for a new account until then. */
+  accountUuid: string | null;
+  /**
+   * `already`: the account has a login here; `changed`: the folder signed in again came back as somebody else; `other`: a new login came back, but not the
+   * account asked for; `unfinished`: cancelled, timed out or failed.
+   */
+  state: 'waiting' | 'done' | 'already' | 'changed' | 'other' | 'unfinished';
+  name: string | null;
+  /** The login that came back is being read, so its account's limits may still be those of the one it replaced. */
+  reading?: true;
+}
+
+/** `GET /api/accounts`, and the answer of every `POST /api/accounts/…` that succeeds. */
+export interface AccountsResponse {
+  /** By `number`. */
+  accounts: AccountInfo[];
+  /** The account new sessions run on. */
+  defaultAccountUuid: string | null;
+  /** False when the file the names are kept in cannot be written. */
+  editable: boolean;
+  /** False with `SHOW_USAGE=false`: no login is read then, so an account's `usageStatus` says nothing about it. */
+  usageShown: boolean;
+  /** The machine the server runs on, where a sign-in page opens. */
+  machine: string;
+  mac: boolean;
+  signIn: AccountSignIn | null;
+}
+
+/** Body of `POST /api/accounts/default`. */
+export interface AccountDefaultRequest {
+  accountUuid: string;
+}
+
+/** Body of `POST /api/accounts/sign-in`: the account to sign in again, or nothing for a new one. */
+export interface AccountSignInRequest {
+  accountUuid?: string;
+}
+
 /**
  * What a release is: `feat`, `fix` and `perf` cut one; `baseline` is the hand-cut tag versioning starts from. Four members where release-kit's own
  * `ReleaseType` has three — release-kit types `Release.type` as `ReleaseType | 'baseline'`, so the two are assignable but are not the same name.
@@ -960,7 +1041,7 @@ export interface ReleasesResponse {
  * (30s) from anywhere in the app.
  */
 export interface AccountResponse {
-  /** null when `~/.claude.json` is missing, unreadable, or carries no account. */
+  /** The default account's, from the identity file of its login folder; null when it has no login or the file is missing, unreadable or names nobody. */
   profile: AccountProfile | null;
   /** Same field, same meaning, as {@link SessionsResponse.usage}. */
   usage?: UsageLimits | null;
@@ -1056,7 +1137,7 @@ export interface SessionDetail {
   finished: number;
   /**
    * Whether the session's own (parent) process is alive, for backlog-manager's subagent list to tell a waiting parent from an orphaning one (#588 D3).
-   * `true`: a live `claude` argv names this id, or Claude Code's session registry (`~/.claude/sessions/<pid>.json`) maps it to a live `claude` pid — the
+   * `true`: a live `claude` argv names this id, or Claude Code's session registry (`sessions/<pid>.json` in every login folder) maps it to a live `claude` pid — the
    * registry is what proves a plain terminal `claude`, whose argv carries no id. `false`: the process probe, its pid read and the registry all answered and
    * none matched. `null`: any of them could not answer (the probe is skipped in Docker), so absence cannot be proven. This server always sends it; absent
    * means an older dashboard.
@@ -2360,6 +2441,15 @@ export interface SpawnRequest {
    */
   resume?: string;
   /**
+   * The account to run on (`accountUuid`). Absent means the default account for a new session and the session's own for a `resume`, never the default there.
+   * An account that cannot be used is a 409 with the reason, never another account. Not allowed on a hand-over: the app picks its own login.
+   */
+  account?: string;
+  /**
+   * With `resume` and `account`: start a new session from a copy of that one and leave the original as it is. Anything but literal `true` means off.
+   */
+  copy?: boolean;
+  /**
    * A plugin-trimmed headless launch: the child gets `--settings <file>` switching off every enabled plugin not on backlog-manager's headless allowlist
    * (`~/.backlog-manager/settings/headless.json`) or in `keepPlugins`. Anything but literal `true` means off. Ignored with `surface: 'desktop'` and on a
    * resume, which keeps whatever plugin set the session was launched with (docs/subsystems/spawn-options.md §Plugin trim, decisions 2 and 3). The dashboard's own
@@ -2426,8 +2516,8 @@ export interface SessionsResponse {
   /**
    * Why `usage` is or isn't populated: 'ok' → bars render; 'token-expired' →
    * stored OAuth token is past expiresAt (header shows a hint instead of bars);
-   * 'signed-out' → the stored credential is present but blank, i.e. the CLI is
-   * logged out (header shows a hint naming `claude auth login`);
+   * 'signed-out' → the stored credential is present but blank, or the default account
+   * has no login folder any more (header shows a hint pointing to Settings);
    * 'unavailable' → any other fail-open cause (no token, network, bad payload).
    * Absent when SHOW_USAGE is off; attached on both success and error snapshots.
    */

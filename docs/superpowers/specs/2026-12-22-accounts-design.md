@@ -29,22 +29,23 @@ of D4), or if adding an account changes or signs out an existing one.
 | - | - |
 | Two logins on one Mac | Works. `CLAUDE_CONFIG_DIR` gives each account its own folder and Keychain entry ([documented](https://code.claude.com/docs/en/authentication)). Account 1 stayed signed in. |
 | Start on account 2 | Works. `claude -p` with that variable ran on account 2 and reported account 2's limits (1% / 0%; account 1 was at 10% / 42%). |
-| Account 2 continues account 1's session | Works with `--resume`, once both folders share `projects/`. It recalled a word given on account 1. |
+| Account 2 continues account 1's session | Works with `--resume`, once both folders share `projects/` (since refused without `--allow-account-switch`, see D3). It recalled a word given on account 1. |
 | Account 2 continues a copy | Works with `--resume --fork-session`: a new session on account 2 that knew the word, with `session-owner` naming account 2. The original file was byte-identical afterwards. |
 | The dashboard picks the copy's id and name | Works. `--session-id` and `--name` are both honoured together with `--resume --fork-session`. |
 | A copy of a desktop session | Works, on a small idle one. The copied lines are rewritten to the copy's `entrypoint`, so the new row reads as a dashboard session at once. |
 | Limits of an idle account | Works. `claude -p "/usage"` on account 2 returned its 5-hour and weekly limits. |
 | The user's setup on account 2 | With the links of D2, hooks and agents matched account 1. 93 of 100 skills and 23 of 25 plugins loaded. Missing: the plugins `timify-core` and `timify-experimental`. |
 | Work a session starts itself | A `claude` run by a Bash command inside an account 2 session used account 2, so orchestrate and `/improve` children should stay on their parent's account. |
+| The dashboard's own request for an idle account's limits | Works. `fetchUsage` with the Keychain entry `Claude Code-credentials-<hash>` of account 2 returned the same numbers and weekly reset time as `/usage` there. The 5-hour window has no reset time while it is unused. |
+| `claude auth login` without a terminal | Works. With stdin closed and an empty folder it reported that it opened the browser and kept waiting; it was stopped after 11 s without finishing the sign-in. |
 | Who a session belongs to | Transcripts carry `session-owner` records with `accountUuid`: 173 of 238 main transcripts touched in 7 days had one. **After account 2 continued account 1's session, the records still named account 1** (D4). |
 
-**Not proven yet.** The plan's first task proves these before any other code:
+**Not proven yet.** Neither blocks the first PR, and no fallback was needed for the two proofs its first task made:
 
-- The dashboard's own usage request (`server/lib/usage.ts`) with account 2's Keychain entry. If it fails, limits come from `claude -p "/usage"`.
-- `claude auth login` started by the server, without a terminal. If it fails, Settings shows the command to copy.
 - A session that really stopped at a limit, continued on another account. The tests above used sessions that ended normally. If continuing fails, those
   sessions get the copy instead. A real limit stop cannot be staged, so the first PR may ship before that part is seen.
-- That `timify-core` and `timify-experimental` load on account 2 once they are enabled for it on claude.ai.
+- That `timify-core` and `timify-experimental` load on account 2 once they are enabled for it on claude.ai. Still missing there on 2026-12-22; enabling them is the
+  user's step.
 
 **Where sessions stop.** Of the 18 stops found on 2026-12-22 in transcripts touched in the last 60 days (one per session and kind), 12 were in desktop app
 sessions (7 individual spend limit, 3 five-hour, 1 weekly, 1 organisation spend limit) and 6 in dashboard-run ones (3 five-hour, 3 weekly). A button for
@@ -125,6 +126,9 @@ folder.
   most room, never the session's current one, meaning the lowest value of its fuller limit; on a tie the default account, then the lowest number. With three or
   more accounts a menu lists the rest. Accounts at 100% are not offered; if that leaves none, the text "No other account has room" replaces the button. An
   account without a reading comes last and says "limits unknown". It sends "Continue where you stopped." and is also in the chat's resume panel.
+- Amended 2026-12-23 in implementation: `claude -p --resume` (2.1.354) refuses a session that began on another account, in both directions, since its history would
+  go through a login whose organisation's admins may be able to read it. The user chose to keep one session: the dashboard passes `--allow-account-switch` for an
+  account the user named and for later replies to a session moved that way, never otherwise, and the control says that the account gets the whole conversation.
 - **Continue a copy on …** takes its place on a session the dashboard does not run itself: one the desktop app holds, or a terminal one. Two programs must never
   write one conversation, so the dashboard starts a new session from it and leaves the original as it is. The new row says "Copy of" and the original's name. A
   dashboard-run session held by nobody else is continued, never copied.

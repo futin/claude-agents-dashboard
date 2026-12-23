@@ -7,15 +7,20 @@
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import os from 'node:os';
 import nodePath from 'node:path';
 
 import type { HubHandler } from 'lookout-widgets';
 
 import { launchRowIds, projectsRoot } from './lib/scan.js';
-import { scanSnapshot, sharedProcProbe } from './lib/scan-snapshot.js';
+import { scanSnapshot, sessionStatus, sharedProcProbe } from './lib/scan-snapshot.js';
 import { resolveTranscript, sharedListing } from './lib/transcript-listing.js';
 import { readSessionAnalyticsLog } from './lib/sessionAnalyticsLog.js';
-import { desktopLiveSessionIds, desktopStoreReady } from './lib/archived.js';
+import { ownItems } from './lib/account-links.js';
+import { cancelSignIn, signInState, startSignIn } from './lib/account-login.js';
+import { machineAccounts, rowAccounts } from './lib/account-of.js';
+import { patchAccount, setDefaultAccount } from './lib/account-store.js';
+import { desktopStoreIds, desktopStoreReady } from './lib/archived.js';
 import { lastSessionPermissionMode } from './lib/transcript.js';
 import { SAFE_SESSION_ID_RE as ID_RE } from './lib/session-id.js';
 import { buildSessionRowAsync } from './lib/session-row.js';
@@ -23,10 +28,10 @@ import { resumeLaunchModes } from './lib/resume-modes.js';
 import { buildSessionDetail } from './lib/session-detail.js';
 import { readSessionRegistry } from './lib/session-registry.js';
 import { readSessionSpendAsync } from './lib/session-spend.js';
-import { getCachedUsageState } from './lib/usage.js';
+import { accountUsage, defaultAccount, defaultProfile, defaultUsage, servedUsageDir, refreshAccount } from './lib/account-usage.js';
 import { isRefreshSession } from './lib/token-refresh.js';
 import { readAccountProfile } from './lib/account.js';
-import { profileSnapshot, RATES_HISTORY_BYTES, readRecentSamples, readSamplesSince } from './lib/usage-history.js';
+import { RATES_HISTORY_BYTES, readRecentSamples, readSamplesSince } from './lib/usage-history.js';
 import { buildUsageHistory } from './lib/usage-history-series.js';
 import { ledgerStartMs, readLedgerSince } from './lib/usage-ledger.js';
 import { BASELINE_MS, joinIntervals, separationBands } from './lib/usage-rate.js';
@@ -66,7 +71,9 @@ import {
 import { clearHandOverFailed, handOverFailedIds, watchHandOver } from './lib/handover.js';
 import { openFolder, openFolderPlatform, revealFile } from './lib/open-folder.js';
 import { runQuickOp } from './lib/git-quick.js';
-import { resumeTarget } from './lib/resume-target.js';
+import { launchesOf } from './lib/account-launches.js';
+import { launchAccount } from './lib/launch-account.js';
+import { copyTarget, resumeTarget } from './lib/resume-target.js';
 import { ANY_PR_RE, readSessionPrAsync } from './lib/pr-detect.js';
 import { readPrStatus } from './lib/pr-status.js';
 import { invalidateGitStatsWindow, readGitStats, readGitStatsOrLast } from './lib/git-stats.js';
@@ -74,10 +81,10 @@ import { classifyOrigin, resolvePeer, type PeerOptions } from './lib/origin.js';
 import { releasesPayload } from './lib/releases.js';
 import { extForMime, isTranscribing, probeTranscribe, transcribe } from './lib/transcribe.js';
 import {
-  adoptLaunched, clampPermission, forceStopSession, launch, launchRailFull, listLaunching, parseSpawnRequest,
+  adoptLaunched, clampPermission, copyLaunching, copyName, forceStopSession, launch, launchRailFull, listLaunching, parseSpawnRequest,
   ownsLiveChild, probeSpawn, spawnEnv, stopSession, stoppedSessions, type ParseResult
 } from './lib/spawn.js';
-import { existingTrimFile, trimMap, writeTrimFile } from './lib/plugin-trim.js';
+import { copyTrimFile, existingTrimFile, trimMap, writeTrimFile } from './lib/plugin-trim.js';
 import { staleEnvKeys, toPosInt, type Config } from './lib/config.js';
 import { describeCron, isManualCron, nextAfter, parseCron } from '../shared/cron.js';
 import { NAME_RE, checkPins, parseJob, serializeEnabled } from '../shared/routine-file.js';
@@ -89,6 +96,7 @@ import { applyReconcile, lastReconcile, planReconcile, planReconcileCached, sche
 import { runJob, stopJob } from './lib/routine-run.js';
 import { RoutineStoreError, deleteJob, isOwner, readJobs, writeJob, writePinsSnapshot } from './lib/routine-store.js';
 import type {
+  AccountDefaultRequest, AccountInfo, AccountPatch, AccountSignInRequest, AccountsResponse,
   AnalyticsResponse, GitQuickRequest, ManagementIndex, MessageWaitResult, OpenFolderResponse, PinsResponse, PinsSavedError, PlanWaitResult, ScopeConfig,
   SessionMessage, SessionPlan, SessionPrInfo, SessionPrResponse, SessionQuestion, SessionsResponse, SessionChat, SessionDetail, SessionSpend, SpawnRequest, SpendBatch,
   ProjectRef, ServerSettings, SpawnResponse,
@@ -171,7 +179,7 @@ export async function serveSessions(baseConfig: Config, res: ServerResponse, par
   // Account usage (5h + weekly). Synchronous cache read; refresh happens in the
   // background. Fails open to null so it never blocks or breaks the response.
   if (config.showUsage) {
-    const u = getCachedUsageState();
+    const u = defaultUsage();
     data.usage = u.usage;
     data.usageStatus = u.status;
   }
@@ -222,7 +230,8 @@ async function spendOf(id: string): Promise<{ code: number; body: SessionSpend }
   try {
     const ref = resolveTranscript(projectsRoot(), id);
     if (!ref) return fail(404);
-    const spend = await readSessionSpendAsync(ref.file);
+    const first = launchesOf(id)[0];
+    const spend = await readSessionSpendAsync(ref.file, first?.copyOf ? first.atMs : undefined);
     if (!spend) return fail(404);
     return { code: 200, body: { id, ...spend } };
   } catch (e) {
@@ -694,13 +703,13 @@ export function serveSettingsRead(config: Config, res: ServerResponse): void {
  * Fails open to an empty grid rather than a 500: this is a disclosure view, and
  * a torn one is worse than an honest empty one.
  */
-export function serveUsageProfile(res: ServerResponse): void {
+export function serveUsageProfile(config: Config, res: ServerResponse): void {
   try {
     const now = Date.now();
     sendJson(res, 200, shapeUsageProfile({
       recording: getSettings().recordUsageHistory,
-      state: profileSnapshot(),
-      weekly: getCachedUsageState().usage?.sevenDay ?? null,
+      state: defaultProfile(),
+      weekly: (config.showUsage && defaultUsage().usage?.sevenDay) || null,
       nowMs: now,
       offsetMinutes: localOffsetMinutes(now)
     }));
@@ -710,12 +719,12 @@ export function serveUsageProfile(res: ServerResponse): void {
 }
 
 /**
- * `GET /api/account` — who the CLI is signed in as, plus the two rate windows.
+ * `GET /api/account` — who the default account is, plus its two rate windows.
  *
  * The header account chip sits in the shell above every section, so it cannot
  * ride `/api/sessions`: that snapshot is a full transcript scan, polled every
  * 3s and only while the Sessions section is mounted. This body is two cached
- * reads — the memoised `~/.claude.json` profile and the same 60s usage cache
+ * reads — the memoised profile from the default account's identity file and the same 60s usage cache
  * `serveSessions` attaches — so the client can poll it slowly from anywhere.
  *
  * `usage`/`usageStatus` are gated on `SHOW_USAGE` and absent when it is off,
@@ -730,13 +739,81 @@ export function serveUsageProfile(res: ServerResponse): void {
  */
 export function serveAccount(config: Config, res: ServerResponse, homeDir?: string): void {
   try {
-    const profile = readAccountProfile(homeDir);
+    const account = defaultAccount();
+    // A default account whose login is gone has no profile to read, and somebody else's name over its missing numbers would be wrong.
+    const profile = (account && !account.folder) || machineAccounts().defaultLost ? null : readAccountProfile(homeDir, account?.folder);
     if (!config.showUsage) return sendJson(res, 200, { profile } satisfies AccountResponse);
-    const u = getCachedUsageState();
+    const u = defaultUsage();
     sendJson(res, 200, { profile, usage: u.usage, usageStatus: u.status } satisfies AccountResponse);
   } catch {
     sendJson(res, 200, { profile: null } satisfies AccountResponse);
   }
+}
+
+function accountsBody(config: Config): AccountsResponse {
+  const known = machineAccounts();
+  return {
+    accounts: known.accounts.map(({ folder, accountUuid, number, name, badge, color, nameSet, badgeSet }): AccountInfo => {
+      const { usage, status, readAtMs } = config.showUsage ? accountUsage(accountUuid) : { usage: null, status: 'unavailable' as const, readAtMs: null };
+      return {
+        accountUuid, number, name, badge, color, nameSet, badgeSet, usage, readAtMs, usageStatus: status, signedIn: folder !== null,
+        plan: (folder && readAccountProfile(undefined, folder)?.plan) || null, ownItems: folder ? ownItems(folder.dir) : []
+      };
+    }),
+    defaultAccountUuid: known.defaultUuid,
+    editable: known.editable,
+    usageShown: config.showUsage,
+    machine: os.hostname().replace(/\.local$/, ''),
+    mac: process.platform === 'darwin',
+    signIn: signInState()
+  };
+}
+
+/** `GET /api/accounts` — every account of this machine with its limits, the default, and the sign-in that is open or last ended. */
+export function serveAccounts(config: Config, res: ServerResponse): void {
+  sendJson(res, 200, accountsBody(config));
+}
+
+/** A parsed body that is a plain object; null for anything else. */
+function objectBody(body: unknown): Record<string, unknown> | null {
+  return body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : null;
+}
+
+/** `POST /api/accounts/:uuid` — name, badge and colour. A gate-only write; 400 with the store's reason. */
+export async function serveAccountPatch(config: Config, uuid: string, req: IncomingMessage, res: ServerResponse): Promise<void> {
+  if (refuseWrite(config, req, res)) return;
+  const patch = objectBody(await readJsonBody(req)) as AccountPatch | null;
+  if (!patch) return sendBadBody(res, { error: 'expected {name?, badge?, color?}' });
+  const done = patchAccount(uuid, patch);
+  if (!done.ok) return sendJson(res, 400, { error: done.error });
+  sendJson(res, 200, accountsBody(config));
+}
+
+/** `POST /api/accounts/default` — the account new sessions, routines and the board's own launches run on. A gate-only write. */
+export async function serveAccountDefault(config: Config, req: IncomingMessage, res: ServerResponse): Promise<void> {
+  if (refuseWrite(config, req, res)) return;
+  const body = objectBody(await readJsonBody(req)) as Unvalidated<AccountDefaultRequest> | null;
+  if (typeof body?.accountUuid !== 'string') return sendBadBody(res, { error: 'expected {accountUuid: string}' });
+  const done = setDefaultAccount(body.accountUuid);
+  if (!done.ok) return sendJson(res, 409, { error: done.error });
+  sendJson(res, 200, accountsBody(config));
+}
+
+/** `POST /api/accounts/sign-in` — open Claude's sign-in page on this machine. A gate-only write; the caller names an account, never a folder. */
+export async function serveAccountSignIn(config: Config, req: IncomingMessage, res: ServerResponse): Promise<void> {
+  if (refuseWrite(config, req, res)) return;
+  const body = objectBody(await readJsonBody(req)) as Unvalidated<AccountSignInRequest> | null;
+  if (!body || (body.accountUuid !== undefined && typeof body.accountUuid !== 'string')) return sendBadBody(res, { error: 'expected {accountUuid?: string}' });
+  const started = startSignIn({ accountUuid: body.accountUuid }, async uuid => { if (config.showUsage) await refreshAccount(uuid); });
+  if (!started.ok) return sendJson(res, 409, { error: started.error });
+  sendJson(res, 200, accountsBody(config));
+}
+
+/** `POST /api/accounts/sign-in/cancel` — stop the open sign-in, answered once it is over. A gate-only write; with none open it changes nothing. */
+export async function serveAccountSignInCancel(config: Config, req: IncomingMessage, res: ServerResponse): Promise<void> {
+  if (refuseWrite(config, req, res)) return;
+  await cancelSignIn();
+  sendJson(res, 200, accountsBody(config));
 }
 
 /** `GET /api/releases` — the dashboard's own release history; always 200, the empty shape when there is nothing to read (lib/releases.ts). */
@@ -753,9 +830,9 @@ export async function serveReleases(res: ServerResponse): Promise<void> {
  * reason: this is a disclosure view, and a torn one is worse than an empty one.
  *
  * `dir` is injectable so a test can point all three readers at a fixture;
- * production omits it and they all resolve from the repo root.
+ * production omits it and they all read the default account's folder.
  */
-export async function serveUsageRates(res: ServerResponse, dir?: string): Promise<void> {
+export async function serveUsageRates(res: ServerResponse, dir: string | undefined = servedUsageDir()): Promise<void> {
   const now = Date.now();
   try {
     const recording = getSettings().recordUsageHistory;
@@ -786,7 +863,7 @@ function historyDays(raw: string | null): number {
  * tells the view why the line stops. Fails open to a 200 with empty series and one gap over the range — the same posture as `serveUsageRates`.
  * `dir` and `nowMs` are injectable for tests.
  */
-export function serveUsageHistory(res: ServerResponse, query: URLSearchParams, dir?: string, nowMs: number = Date.now()): void {
+export function serveUsageHistory(res: ServerResponse, query: URLSearchParams, dir: string | undefined = servedUsageDir(), nowMs: number = Date.now()): void {
   const days = historyDays(query.get('days'));
   const sinceMs = nowMs - days * 86_400_000;
   const head = { days, sinceT: sinceMs, nowT: nowMs };
@@ -1267,12 +1344,22 @@ export async function serveSpawn(config: Config, req: IncomingMessage, res: Serv
   if (!parsed.resumeId && parsed.trim) {
     try {
       fresh = resolveSpawnProject(config, body, options);
-      if (!('refuse' in fresh)) trim = await trimMap(config, fresh, parsed.trim.keep, spawnEnv(config, false));
+      if (!('refuse' in fresh)) {
+        // Asked again below, after this await: a login can change while the plugins are being listed.
+        const on = launchAccount({ account: parsed.account });
+        if ('refuse' in on) return sendJson(res, on.refuse.status, { error: on.refuse.error });
+        trim = await trimMap(config, fresh, parsed.trim.keep, spawnEnv(config, false, undefined, on.folder));
+      }
     } catch (e) {
       console.error('[dashboard] spawn failed:', (e as Error).message);
       return sendJson(res, 500, { error: 'spawn failed' });
     }
   }
+  // Read before the rail for the same reason: the process probe behind it is an await.
+  const copyStatus = parsed.copy && parsed.resumeId ? await sessionStatus(config, parsed.resumeId).catch(e => {
+    console.error('[dashboard] session status failed:', (e as Error).message);
+    return null;
+  }) : null;
   // The accident rail (`launchRailFull`, server/lib/spawn.ts).
   if (launchRailFull()) {
     return sendJson(res, 429, { error: 'too many launches in flight' });
@@ -1289,29 +1376,43 @@ export async function serveSpawn(config: Config, req: IncomingMessage, res: Serv
   try {
     if (parsed.resumeId) {
       const rid = parsed.resumeId;
-      const target = resumeTarget(rid, true);
+      const target = parsed.copy ? copyTarget(rid, copyStatus) : resumeTarget(rid, true);
       if ('refuse' in target) return sendJson(res, target.refuse.status, { error: target.refuse.error });
       // A hand-over leaves no trace in the launch store, and until the app writes its registry record nothing above can see it.
-      if (handOverInFlight(rid)) return sendJson(res, 409, { error: 'already resuming' });
+      if (!parsed.copy && handOverInFlight(rid)) return sendJson(res, 409, { error: 'already resuming' });
+      const on = launchAccount({ account: parsed.account, resumeId: rid });
+      if ('refuse' in on) return sendJson(res, on.refuse.status, { error: on.refuse.error });
       const { t, tr } = target;
       const cwd = tr.cwd as string;
       const ref = { dirName: t.dirName, name: nodePath.basename(cwd), path: cwd, lastActiveMs: t.mtimeMs };
       const modes = resumeLaunchModes(t.file, {
         ...parsed.input, permissionModeNamed: typeof body.permissionMode === 'string', ceiling: config.spawnMaxPermission
       });
-      // A resume keeps the plugin set its first launch had, whatever this request asks: the trim file that launch wrote, or none.
-      const settingsFile = existingTrimFile(rid) ?? undefined;
-      sessionId = launch(config, ref, { ...parsed.input, ...modes, suggestMarker, ...(settingsFile ? { settingsFile } : {}) }, rid);
-      clearHandOverFailed(rid);
+      const input = { ...parsed.input, ...modes, suggestMarker, folder: on.folder };
+      if (parsed.copy) {
+        if (copyLaunching(rid, on.folder?.accountUuid)) return sendJson(res, 409, { error: 'already resuming' });
+        const id = randomUUID();
+        const settingsFile = copyTrimFile(rid, id) ?? undefined;
+        const name = copyName(tr.sessionName, ref.name);
+        sessionId = launch(config, ref, { ...input, copyFrom: rid, name, ...(settingsFile ? { settingsFile } : {}) }, undefined, id);
+      } else {
+        // A resume keeps the plugin set its first launch had, whatever this request asks: the trim file that launch wrote, or none.
+        const settingsFile = existingTrimFile(rid) ?? undefined;
+        sessionId = launch(config, ref, { ...input, allowAccountSwitch: on.switched, ...(settingsFile ? { settingsFile } : {}) }, rid);
+        clearHandOverFailed(rid);
+      }
     } else {
       const ref = fresh ?? resolveSpawnProject(config, body, options);
       if ('refuse' in ref) return sendJson(res, 400, { error: ref.refuse });
+      const on = launchAccount({ account: parsed.account });
+      if ('refuse' in on) return sendJson(res, on.refuse.status, { error: on.refuse.error });
+      const input = { ...parsed.input, suggestMarker, folder: on.folder };
       // The trim file is named by the session id, so a trimmed launch mints the id itself.
       const id = randomUUID();
       const settingsFile = trim ? writeTrimFile(id, trim) : null;
       sessionId = settingsFile
-        ? launch(config, ref, { ...parsed.input, suggestMarker, settingsFile }, undefined, id)
-        : launch(config, ref, { ...parsed.input, suggestMarker });
+        ? launch(config, ref, { ...input, settingsFile }, undefined, id)
+        : launch(config, ref, input);
     }
   } catch (e) {
     console.error('[dashboard] spawn failed:', (e as Error).message);
@@ -1375,7 +1476,9 @@ async function launchForDesktop(
   try {
     const ref = resolveSpawnProject(config, body, options);
     if ('refuse' in ref) return sendJson(res, 400, { error: ref.refuse });
-    sessionId = launch(config, ref, { ...parsed.input, oneShot: true, remoteControl: false, kickoff: true });
+    const on = launchAccount({ account: parsed.account });
+    if ('refuse' in on) return sendJson(res, on.refuse.status, { error: on.refuse.error });
+    sessionId = launch(config, ref, { ...parsed.input, oneShot: true, remoteControl: false, kickoff: true, folder: on.folder });
   } catch (e) {
     console.error('[dashboard] spawn failed:', (e as Error).message);
     return sendJson(res, 500, { error: 'spawn failed' });
@@ -2123,9 +2226,11 @@ export async function serveSessionRow(config: Config, id: string, res: ServerRes
     await desktopStoreReady();
     const ref = resolveTranscript(projectsRoot(), id);
     if (!ref) return sendJson(res, 404, { error: 'no such session' });
+    const desktop = desktopStoreIds();
     const row = await buildSessionRowAsync(ref, {
       now: Date.now(), activeWindowMin: config.activeWindowMin, liveCwds: null,
-      lessons: config.showAnalytics === false ? null : readSessionAnalyticsLog(), desktopOwnedIds: desktopLiveSessionIds(),
+      lessons: config.showAnalytics === false ? null : readSessionAnalyticsLog(), desktopOwnedIds: desktop.live,
+      accountOf: rowAccounts(desktop.accounts),
       handOverFailedIds: handOverFailedIds(),
       // The one liveness fact this route has: a session this server stopped is gone, and with `liveCwds` null nothing else would say so.
       stoppedAt: stoppedSessions(Date.now(), config.activeWindowMin * 60_000)

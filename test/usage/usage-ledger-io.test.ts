@@ -146,6 +146,18 @@ export async function run(): Promise<number> {
     });
   })) p++; else f++;
 
+  if (await test('a turn carried over to the next tick is not counted again from a copy of its transcript', async () => {
+    await withFixture(async fx => {
+      await recordLedgerTick({ dir: fx.dir, root: fx.root, nowMs: T0 });
+      const turn = assistantLine(T0 + MIN + 5_000, 'opus-5', 'm1', { in: 4, out: 0, cc: 0, cr: 0 }) + '\n';
+      fs.appendFileSync(fx.transcript, turn);
+      await recordLedgerTick({ dir: fx.dir, root: fx.root, nowMs: T0 + MIN });
+      fs.writeFileSync(path.join(path.dirname(fx.transcript), 'copy.jsonl'), turn);
+      await recordLedgerTick({ dir: fx.dir, root: fx.root, nowMs: T0 + 2 * MIN });
+      assert.deepStrictEqual(JSON.parse(fx.ledgerLines()[1]).tok, { 'opus-5': { in: 4, out: 0, cc: 0, cr: 0 } });
+    });
+  })) p++; else f++;
+
   if (await test('every tick stats each transcript once — the listing\'s stat, not a second one', async () => {
     await withFixture(async fx => {
       const realStat = fs.statSync;
@@ -391,6 +403,27 @@ export async function run(): Promise<number> {
         setActiveTimeSource(null);
         setForecastProfile(null);
       }
+    });
+  })) p++; else f++;
+
+  if (await test('owners: a record stamped after its tick reaches its account on the next one; the owner is asked for once', async () => {
+    await withFixture(async fx => {
+      const asked: string[] = [];
+      const owners = {
+        accounts: ['a', 'b'], dirOf: (u: string | null) => path.join(fx.dir, u ?? 'unknown'), copied: () => false,
+        accountAt: (r: { owner: string | null }) => r.owner, ownerOf: (id: string) => { asked.push(id); return 'b'; }
+      };
+      const tick = (n: number): Promise<void> => recordLedgerTick({ root: fx.root, nowMs: T0 + n * MIN, owners });
+      const spend = (at: number, id: string): void =>
+        fs.appendFileSync(fx.transcript, assistantLine(T0 + at * MIN, 'opus-5', id, { in: 500, out: 0, cc: 0, cr: 0 }) + '\n');
+      await tick(0);
+      spend(1.5, 'm1');
+      await tick(1);
+      spend(1.7, 'm2');
+      await tick(2);
+      const of = (u: string): number[] => readLedgerSince(0, path.join(fx.dir, u)).map(l => l.tok['opus-5']?.in ?? 0);
+      assert.deepStrictEqual([of('a'), of('b'), of('unknown')], [[0, 0], [0, 1000], []]);
+      assert.deepStrictEqual(asked, ['sess-1']);
     });
   })) p++; else f++;
 

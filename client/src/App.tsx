@@ -10,6 +10,7 @@ import { deepLinkRun, deepLinkSession, deepLinkView, startSection, takeDeepLinkT
 import { LAST_SEEN_KEY } from './lib/releases';
 import { wrapClass, type Section } from './lib/sections';
 import { useAccount } from './hooks/useAccount';
+import { AccountsProvider } from './hooks/useAccounts';
 import { useShellNarrow } from './hooks/useNarrow';
 import { usePersistedState } from './hooks/usePersistedState';
 import { ConfigsScopeProvider } from './hooks/useConfigsScope';
@@ -27,7 +28,9 @@ const SettingsView = lazy(() => import('./components/settings/SettingsView'));
 export function App() {
   return (
     <SettingsProvider>
-      <AppShell />
+      <AccountsProvider>
+        <AppShell />
+      </AccountsProvider>
     </SettingsProvider>
   );
 }

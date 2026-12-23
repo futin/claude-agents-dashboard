@@ -49,7 +49,7 @@ Two things a container can't reach on its own:
 - **State lives on the `dashboard-state` volume, mounted at `/data`.** `~/.claude` is mounted read-only, and `/app` is the container's own writable layer, which
   a recreate (`docker compose up --build`) throws away. So the runtime stage sets `DASHBOARD_STATE_DIR=/data` and the production compose file mounts a named
   volume there; the five state files live on it — `.dashboard-settings.json`, `.remote-answer.json`, `.usage-ledger.jsonl`, `.usage-history.jsonl` and
-  `.usage-profile.json` — and survive a rebuild, beside the `.plugin-trim/` directory of trimmed-spawn settings files. `docker compose down -v` deletes the
+  `.usage-profile.json` (the last three under `accounts/<accountUuid>/` once the container can see a login folder, [accounts](../subsystems/accounts.md)) — and survive a rebuild, beside the `.plugin-trim/` directory of trimmed-spawn settings files. `docker compose down -v` deletes the
   volume and them with it. The dev compose needs none of this: it bind-mounts the repo, so those files already sit in your checkout.
 - **Usage alerts lose their dedupe claim.** One more state file is not on the volume: the usage-alert claim, `~/.claude/dashboard/usage-alerts.json`
   (`server/lib/usage-alerts.ts`), sits under the Claude root (`claudeHome()`: `$CLAUDE_CONFIG_DIR` when set) on purpose so a prod and a dev dashboard

@@ -185,7 +185,8 @@ overlays the rest from the subagent's own files (`subagent-facts.ts`: the meta f
 transcript's mtime and its last 64 KiB, memoized on size and mtime). `blockedReason: 'rate-limit'` needs an API-error record (`isApiErrorMessage`) whose
 `error` is `rate_limit` or whose text names 429 / rate limit / usage limit — an ordinary reply that mentions a rate limit never matches. The "didn't finish
 before the previous session ended" notification already closes its row, as `stopped`; only its `endStatus` reads `killed`. `parentLive` is `true` when a live
-`claude` argv names the session, or when Claude Code's registry (`~/.claude/sessions/<pid>.json`) maps it to a live `claude` pid — the only proof for a plain
+`claude` argv names the session, or when Claude Code's registry (`sessions/<pid>.json` in `~/.claude` and every other [login folder](accounts.md#login-folders))
+maps it to a live `claude` pid — the only proof for a plain
 terminal `claude` — `false` only when the probe and the registry both answered, and `null` otherwise (Docker's skipped probe included).
 
 `useSessionDetail` keeps polling that endpoint **every 3s for as long as the row stays
