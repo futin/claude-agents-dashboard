@@ -182,28 +182,47 @@ control (the type is a column now, not a collapsible header) and the
   `serveSessionDetail`). Content capped at 256 KB (`truncated` flag). `~/.claude.json`
   (large, private) is read for its two `mcpServers` locations and nothing else, parsed at most once per (path, mtime, size),
   and is **never servable** — nor is any `.mcp.json`, project or plugin: each can hold `env` values, and `normalizeMcpServers`
-  reduces `env`/`headers` to key names so no value reaches the payload, and passes `args` through `redactArgs` and `url` through `redactUrl` (#408). (A plugin
+  reduces `env`/`headers` to key names so no value reaches the payload, and passes `command` through `scrubSecretText`, `args` through `redactArgs` and `url`
+  through `redactUrl` (#408, #851); every row's description is scrubbed too, so a list row shows the same text as the file behind it. (A plugin
   manifest with inline `mcpServers` stays servable as the Plugins row's file, through the same JSON redactor as a settings file, below.)
 - **⚠️ Settings files and plugin manifests are served redacted, to every peer (#355, #408).** `settings.json` and `settings.local.json` directly under a `.claude`
   dir, a plugin's `.claude-plugin/plugin.json` and a plugin's `hooks/hooks.json`, stay viewable, but `readServableFile` parses them whole and re-serializes through `redactSettings`: every `env`,
   `headers` and `apiKeyHelper` value, at any depth, becomes `[redacted]`, and an object under those keys keeps its key names. **It fails closed:** JSON that does not parse answers null (HTTP 404), never the raw text, and it never edits the raw text by
   pattern, because a duplicate or escaped `env` key would slip past that. The cap applies to the redacted text, so `truncated` describes that text while `size` stays
   the byte size on disk. The answer does not vary by peer: `resolvePeer` reads a tunnel without `X-Forwarded-For` as `local`, so a per-peer answer would rest the
-  secret on that header. The cost is that the owner too sees `[redacted]` here and opens the file in an editor to read a value. Every other string (`permissions` entries,
+  secret on that header. The cost is that the owner too sees `[redacted]` here and opens the file in an editor to read a value. Under any other secret-named key
+  (`"options": {"password": …}`) a string or number goes too, and so do those in a list and the direct ones of an object; an empty string, a boolean and null
+  stay. An object inside that list, or an object or list inside that object, is decided by its own keys as if the secret name were not there: `hooks.SessionStart`
+  keeps its commands, and `"credentials": {"github": {"value": "v"}}` keeps `v` (#851, a known gap below). Every other string (`permissions` entries,
   `pluginConfigs` values, hook and `statusLine` `command` strings) goes through `scrubSecretText`, and `mcpServers.*.args`/`url` through `redactArgs`/`redactUrl` —
-  the same scrubbers the scope payload uses for MCP args/urls and `HookInfo.command`. The scrubber redacts `Bearer`/`Basic` values, values beside a secret-ish name
-  (`key`, `token`, `secret`, `auth`, … in `NAME=v`, `NAME="v"`, `--flag=v`, `Header: v`, or a secret-named flag's next arg), every URL query value, URL userinfo
-  (any `scheme://`, so a `postgresql://user:pw@…` connection string too), and raw
-  credentials (≥ 32 chars with a letter and a digit, or a `sk-`/`ghp_`/`xoxb-`-style prefix). It is a heuristic: a secret with no secret-ish name, under 32 chars
-  and outside a URL (`--k abc`) still passes through. Object keys are never altered.
+  the same scrubbers the scope payload uses for MCP args/urls and `HookInfo.command`. Object keys are never altered.
+- **⚠️ One scrubber, `server/lib/redact.ts` (#851).** The file route's leaks were fixed four times, each for the file kind or shape that was reported, so
+  `test/guards/config-secrets.test.ts` now fails on a second scrubber pattern under `server/` and on a served body that skips this one. It redacts:
+  - `Bearer`/`Basic` values, a private key block (without its `END` line, everything after it), and raw credentials: ≥ 32 chars with a letter and a digit, or
+    a vendor prefix (`sk-`, `ghp_`, `glpat-`, `xoxb-`, `AKIA`, …) plus 10 or more;
+  - every URL query value and URL userinfo, for any `scheme://`, so a `postgresql://user:pw@…` connection string too;
+  - the value beside a secret name. `isSecretName` alone decides, for free text, the cap cut, CLI flags and JSON keys: `key`, `token`, `secret`, `password`,
+    `auth`, `session`, … anywhere in the name, and `pass` as a word of its own (`DB_PASS`, not `bypass`). `author` and its forms, `keyword(s)`, `keyboard`
+    and `keybindings` do not count, or every plugin manifest would lose its `author`.
+  - The shapes: `NAME=v`, `Header: v`, `--flag v`, `--flag=v`; a quoted value after `=`, `:`, `:=`, `=>` or a comparison, spaced or not, under a quoted or
+    a bare name (`"password": "v"`, `API_TOKEN = "v"`, `{\"password\": \"v\"}`); the strings and words of a list (`"tokens": ["v"]`); the value behind a type
+    annotation (`TOKEN: str = "v"`). An unquoted value must stand on its name's line, and after a spaced `=` it counts only where `name = v` starts the
+    line (`~/.aws/credentials`): anywhere else that is code, and every `const key = …` would be blanked.
+  - A list is read across lines only while it looks like one: a bare word past the first line of an unquoted key's list ends it, comments aside, so a stray
+    `[` in prose does not swallow the text after it, and a `NAME=v` inside a list is read as any other.
+
+  **Known gaps**, all heuristic: a secret with no secret-ish name, under 32 chars and outside a URL (`--k abc`); a YAML list item or block scalar under a
+  secret name, an unquoted value on the line below its name included; the words after the first in an unquoted value (`password: correct horse`); what
+  follows a URL inside a quoted value; an unquoted item past the first line of an unquoted key's list; and, in settings-shaped JSON, a value deeper than the
+  direct ones of a secret-named key, when its own key is not secret (`"credentials": {"github": {"value": "v"}}`, `"tokens": [{"value": "v"}]`).
 - **⚠️ Every other served body is text-scrubbed, to every peer (#628).** Hook scripts, skill-dir files, agents, commands, rules, `CLAUDE.md` and memory
   files go through the same `scrubSecretText` as a hook command, over the whole body, so a quoted value that spans lines (`KEY="-----BEGIN …"`) is one
   value. A body past the cap is cut back to its last whitespace before scrubbing, so a credential the cap splits cannot survive as a prefix too short to
   read as one, and further back to before a secret-named quoted value the cap left open (`DB_PASSWORD="correct horse `), whose missing closing quote
-  would otherwise stop the scrubber reading it as a value. It is display-only — there is no write route back to these files — and errs toward redacting: prose beside a secret-ish word reads
+  would otherwise leave the scrubber to guess where the value ends. It is display-only — there is no write route back to these files — and errs toward redacting: prose beside a secret-ish word reads
   `## Basic [redacted]` or `session: [redacted]`, and an apostrophe after `token='` can redact text up to the next one. The owner opens the file in an
   editor for the real text; a narrower body rule would leak short secrets (`password: hunter`) to a tokenless peer. Its false negatives are
-  `scrubSecretText`'s, above. The scrubber's `NAME=value` and `scheme://` patterns start only at the head of a word run, so a 256 KB body scrubs in linear time.
+  the known gaps above. The scrubber reads a name only from the head of its run and resumes past each value it took, so a 256 KB body scrubs in linear time.
 - **⚠️ The skill-dir walk feeds that set, so it enumerates only what it can see itself:**
   **symlinks and dotfiles/dot-dirs are skipped**. A symlink inside a skill dir pointing at
   `~/.claude/.credentials.json` or a project `.env` would otherwise turn into a servable
@@ -211,22 +230,27 @@ control (the type is a column now, not a collapsible header) and the
   `withFileTypes` dirents never report a symlink as a file, so the explicit
   `isSymbolicLink()` guard is belt-and-braces; a refactor to plain `readdir` + `stat`
   would silently follow links, which is exactly what the regression test pins.
-- **⚠️ A project scope is confined to its own tree (#289).** `readProjectScope` keeps a skill, agent, command, rule, `CLAUDE.md`, settings file,
+- **⚠️ A project scope and a plugin are each confined to their own tree (#289, #851).** `readProjectScope` keeps a skill, agent, command, rule, `CLAUDE.md`, settings file,
   hook script or `.mcp.json` only when no symlink lies between the project root and it — its realpath is exactly the root's realpath plus its
   relative path (`unlinkedUnder`). A cloned repo is somebody else's tree: `CLAUDE.md -> ~/.ssh/id_rsa`, a symlinked `settings.json`, a `.claude` that
   links out, or `CLAUDE.md -> .env` (a gitignored secret inside the repo itself) would otherwise land in the servable set and be read by any LAN peer,
   no token. That is why it refuses every link rather than only links that leave the tree, at the cost of an in-repo `CLAUDE.md -> AGENTS.md` not being
-  listed. A link above the root (macOS's `/var`) is fine. The global scope and the memory store (both under `~/.claude`) are deliberately not
+  listed. A link above the root (macOS's `/var`) is fine. `readPlugin` holds a plugin to its `installPath` through the same `linkFilter`, disabled plugins
+  included: a linked skill, agent, command or rule, or one under a linked folder, is dropped and not counted; a linked `hooks.json` gives no hooks; a linked
+  hook script keeps its row without a script path; a linked `plugin.json` counts as absent, so name and version come from the registry; and a linked
+  `.mcp.json`, or a linked file the manifest names, gives no servers. An `installPath` that is itself a link is fine, and an entry without one reads nothing.
+  `test/guards/config-secrets.test.ts` fails on a reader call in `management.ts` that skips the filter. The global scope and the memory store (both under `~/.claude`) are deliberately not
   confined — a dotfiles setup links `~/.claude/CLAUDE.md` out on purpose.
 - **The global user dirs follow links; plugin and project trees never do (#683).** `readSkillsDir` and `readMdDir` take an opt-in `followLinks` that only
   `readGlobalScope` passes, for `~/.claude/{skills,agents,commands,rules}`: a skill dir, agent, command or command namespace that is a symlink (a dotfiles
   setup) is listed under its lexical path, never its realpath, so the servable set holds exactly the path the client asks for. A dangling link is skipped.
-  Plugin trees stay unfollowed because a plugin is third-party code nothing filters the way `unlinkedUnder` filters a project — `agents/x.md ->
-  ~/.ssh/id_rsa` there would become servable — and links *inside* a skill dir stay skipped in every scope, a followed global one included.
+  A linked `SKILL.md` inside a real skill folder there is followed as well. Every other link *inside* a skill dir stays skipped in every scope, a followed
+  global one included.
 
 <!-- docs-sync:
   sources:
     - server/lib/management.ts
+    - server/lib/redact.ts
     - shared/frontmatter.ts
     - server/api.ts
     - client/src/components/configs/

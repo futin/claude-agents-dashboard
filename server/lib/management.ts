@@ -4,8 +4,8 @@
  * settings for the global scope (~/.claude, including every installed
  * plugin's subtree) and for individual project scopes (<cwd>/.claude), plus
  * the MCP servers each scope declares (~/.claude.json, <cwd>/.mcp.json,
- * plugin .mcp.json) — env/header values redacted to key names here, args and
- * urls scrubbed of secret-shaped values (#408).
+ * plugin .mcp.json) — env/header values redacted to key names here, commands,
+ * args and urls scrubbed of secret-shaped values (#408) by `redact.ts`.
  *
  * Also owns the project lists and the pin rows every pinned-project reader shares ({@link listRecentProjects}, {@link listOlderProjects},
  * {@link listPinRows}): which projects are listed and which path a pin resolves to. `pin-rows.ts` is the entry point for the stored pins.
@@ -27,6 +27,7 @@ import { setImmediate as yieldToLoop } from 'node:timers/promises';
 import { parseFrontmatter } from '../../shared/frontmatter.js';
 import { archivedSessionIds, desktopStoreReady } from './archived.js';
 import { claudeHome, claudeJsonPath, defaultClaudeRoots, isClaudeOwned, isUnder } from './paths.js';
+import { cutOpenSecretQuote, redactArgs, redactSettings, redactUrl, scrubSecretText } from './redact.js';
 import { listTranscripts, projectsRoot } from './scan.js';
 import type { TranscriptRef } from './scan.js';
 import { sharedListing, warmListing } from './transcript-listing.js';
@@ -43,108 +44,9 @@ export const FILE_CONTENT_CAP = 256 * 1024;
 /** A scope's settings files, both directly under its `.claude` dir. */
 const SETTINGS_FILES = ['settings.json', 'settings.local.json'];
 
-/** Keys of a served settings file or plugin manifest whose values never leave the server, at any depth. */
-const REDACTED_KEYS = new Set(['env', 'headers', 'apiKeyHelper']);
-const REDACTED = '[redacted]';
-
-/* ---------------------------------------------------------- secret scrubbing (#408) */
-
-/** A name that marks the value beside it as secret: `--api-key`, `X_AUTH_TOKEN`, `client_secret` match; `--port`, `--model` do not. */
-const SECRET_NAME = /key|token|secret|password|passwd|pwd|auth|bearer|credential|cookie|session/i;
-const BEARER = /\b(Bearer|Basic)(\s+)(?!\[redacted\])[^\s"')]+/gi;
-/**
- * `name=value`, or the header form `name: value` (whitespace required, so `Bash(gh auth:*)` is not read as one). The value is a quoted run (`NAME="v"`,
- * `NAME='v'`, quotes kept) or an unquoted one ending at whitespace, a quote or a paren; an unquoted `Bearer`/`Basic` is left to {@link BEARER}. The
- * lookbehind starts a name only at the head of its run, where the unanchored match began anyway: unanchored, one long word run cost O(n²) (#628).
- */
-const NAME_VALUE = /(?<![A-Za-z0-9_-])([A-Za-z0-9_-]+)(=|:\s+)("[^"]*"|'[^']*'|(?!(?:Bearer|Basic)\s)[^\s"')]+)/g;
-/**
- * Any `scheme://…` — http(s), but also `postgresql://user:pw@…`, `redis://:pw@…`, `ws://…` connection strings. Anchored at the first letter of a scheme-char
- * run, the same place the unanchored match began (`1https://…` still matches from `h`), so a long run is scanned once, not once per position (#628).
- */
-const URL_IN_TEXT = /(?=[A-Za-z])(?<![A-Za-z][0-9+.-]*)([A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s"'<>)]+)/;
-const TOKEN_RUN = /[A-Za-z0-9_.-]+/g;
-const KNOWN_PREFIXES = ['sk-', 'ghp_', 'gho_', 'github_pat_', 'xoxb-', 'xoxp-'];
-
-/** A whole token shaped like a raw credential: ≥ 32 chars with a letter and a digit, or a known vendor prefix plus ≥ 10 chars. */
-function isRawCredential(tok: string): boolean {
-  if (!/^[A-Za-z0-9_.-]+$/.test(tok)) return false;
-  if (KNOWN_PREFIXES.some(pre => tok.startsWith(pre) && tok.length - pre.length >= 10)) return true;
-  return tok.length >= 32 && /[A-Za-z]/.test(tok) && /[0-9]/.test(tok);
-}
-
-/** The non-URL rules: Bearer/Basic values, secret-named values, raw credentials. */
-function scrubPlain(s: string): string {
-  return s
-    .replace(BEARER, (_m, scheme: string, ws: string) => `${scheme}${ws}${REDACTED}`)
-    .replace(NAME_VALUE, (m, name: string, sep: string, value: string) => {
-      if (!SECRET_NAME.test(name)) return m;
-      const quote = value[0] === '"' || value[0] === "'" ? value[0] : '';
-      const inner = quote ? value.slice(1, -1) : value;
-      if (!inner || inner === REDACTED || (!quote && inner.startsWith(REDACTED))) return m;
-      return `${name}${sep}${quote}${REDACTED}${quote}`;
-    })
-    .replace(TOKEN_RUN, tok => (isRawCredential(tok) ? REDACTED : tok));
-}
-
-/**
- * Free text with secret-shaped values replaced by `[redacted]` and everything else untouched, so a command still reads as itself. Heuristic: a secret with
- * no secret-ish name, under 32 chars and outside a URL (`--k abc`) passes through.
- */
-export function scrubSecretText(s: string): string {
-  // split with a capture group alternates plain text (even) and URLs (odd); a URL gets only the URL rules, so a query value is never redacted twice.
-  return s.split(URL_IN_TEXT).map((part, i) => (i % 2 ? redactUrl(part) : scrubPlain(part))).join('');
-}
-
-/**
- * A capped body cut back to before a secret-named quoted value the cap left open: with its closing quote gone, {@link NAME_VALUE} no longer reads it as a
- * value, so `DB_PASSWORD="correct horse ` or a key's base64 lines would be served in clear (#628). A non-secret name's open quote is kept.
- */
-function cutOpenSecretQuote(head: string): string {
-  const lastQuote = { '"': head.lastIndexOf('"'), "'": head.lastIndexOf("'") };
-  for (const m of head.matchAll(/(?<![A-Za-z0-9_-])([A-Za-z0-9_-]+)(=|:\s+)(["'])/g)) {
-    const quoteAt = m.index + m[0].length - 1;
-    if (SECRET_NAME.test(m[1]) && lastQuote[m[3] as '"' | "'"] === quoteAt) return head.slice(0, m.index);
-  }
-  return head;
-}
-
-/**
- * A URL keeping scheme, host, port and ordinary path segments; userinfo, credential-shaped path segments and every query value become `[redacted]`, and a
- * fragment is dropped. Returned byte-identical when none of those is present; unparseable → `[redacted]` (fails closed).
- */
-export function redactUrl(u: string): string {
-  let parsed: URL;
-  try {
-    parsed = new URL(u);
-  } catch {
-    return REDACTED;
-  }
-  const segments = parsed.pathname.split('/');
-  const redactedSegments = segments.map(seg => (isRawCredential(seg) ? REDACTED : seg));
-  const pathChanged = redactedSegments.some((seg, i) => seg !== segments[i]);
-  const hasUserinfo = parsed.username !== '' || parsed.password !== '';
-  if (!pathChanged && !hasUserinfo && !parsed.search && !parsed.hash) return u;
-  const query = parsed.search
-    .slice(1)
-    .split('&')
-    .filter(Boolean)
-    .map(pair => (pair.includes('=') ? `${pair.slice(0, pair.indexOf('='))}=${REDACTED}` : REDACTED))
-    .join('&');
-  return `${parsed.protocol}//${hasUserinfo ? `${REDACTED}@` : ''}${parsed.host}${redactedSegments.join('/')}${query ? `?${query}` : ''}`;
-}
-
-/** MCP/CLI args: a secret-named flag with no `=` (`--api-key`, `-token`) redacts the next arg whole, then every arg goes through {@link scrubSecretText}. */
-export function redactArgs(args: string[]): string[] {
-  let redactNext = false;
-  return args.map(arg => {
-    if (redactNext) {
-      redactNext = false;
-      return REDACTED;
-    }
-    if (/^--?[A-Za-z0-9_-]+$/.test(arg) && SECRET_NAME.test(arg)) redactNext = true;
-    return scrubSecretText(arg);
-  });
+/** A description or any other display string of a row: scrubbed like the file behind it (#851); null when absent or empty. */
+function scrubbed(v: unknown): string | null {
+  return typeof v === 'string' && v ? scrubSecretText(v) : null;
 }
 
 /** Max files listed per skill dir (after sorting, so SKILL.md always survives). */
@@ -288,7 +190,7 @@ export async function readSkillsDir(dir: string, source: string, followLinks = f
     const files = await readSkillFiles(skillDir);
     return {
       name: fm.name || e.name,
-      description: fm.description || null,
+      description: scrubbed(fm.description),
       path: file,
       source,
       ...(files.length > 1 ? { files } : {})
@@ -324,13 +226,13 @@ export async function readMdDir(dir: string, source: string, depth = 2, followLi
       const text = await readTextIfFile(full);
       if (text === null) return [];
       const fm = parseFrontmatter(text).data;
-      return [{ name: fm.name || stem, description: fm.description || null, path: full, source }];
+      return [{ name: fm.name || stem, description: scrubbed(fm.description), path: full, source }];
     }
     if (e.name.endsWith('.toml')) {
       const text = await readTextIfFile(full);
       if (text === null) return [];
       const m = text.match(TOML_DESC_RE);
-      return [{ name: stem, description: m ? m[1] : null, path: full, source }];
+      return [{ name: stem, description: scrubbed(m?.[1]), path: full, source }];
     }
     return [];
   }));
@@ -444,8 +346,8 @@ function stringList(v: unknown): string[] {
 
 /**
  * One `mcpServers` object → rows sorted by name. `env` and `headers` are reduced to their key names, so no
- * value of either can reach the payload; `args` go through {@link redactArgs} and `url` through
- * {@link redactUrl}. A served settings file or plugin manifest has its own, {@link redactSettings}.
+ * value of either can reach the payload; `command` goes through {@link scrubSecretText}, `args` through
+ * {@link redactArgs} and `url` through {@link redactUrl}. A served settings file or plugin manifest has its own, {@link redactSettings}.
  */
 export function normalizeMcpServers(raw: unknown, source: string, declaredIn: string, disabledNames: ReadonlySet<string>): McpServerInfo[] {
   if (!isObject(raw)) return [];
@@ -456,7 +358,7 @@ export function normalizeMcpServers(raw: unknown, source: string, declaredIn: st
       name,
       source,
       transport: typeof entry.type === 'string' && entry.type ? entry.type : 'stdio',
-      command: typeof entry.command === 'string' ? entry.command : null,
+      command: typeof entry.command === 'string' ? scrubSecretText(entry.command) : null,
       args: redactArgs(stringList(entry.args)),
       url: typeof entry.url === 'string' ? (entry.url ? redactUrl(entry.url) : entry.url) : null,
       envKeys: sortedKeys(entry.env),
@@ -476,20 +378,22 @@ async function readMcpJson(p: string, source: string, disabledNames: ReadonlySet
 
 /**
  * A plugin's servers: `<installPath>/.mcp.json`, plus the manifest's `mcpServers` — inline when it
- * is an object, a file when it is a string that resolves inside installPath (anything else ignored).
+ * is an object, a file when it is a string that resolves inside installPath (anything else ignored). A file behind a link is not read.
  */
-async function readPluginMcp(installPath: string, manifest: JsonObject | null, manifestPath: string, source: string, enabled: boolean): Promise<McpServerInfo[]> {
-  if (!installPath) return [];
+async function readPluginMcp(
+  installPath: string, links: LinkFilter, manifest: JsonObject | null, manifestPath: string, source: string, enabled: boolean
+): Promise<McpServerInfo[]> {
   const disabled = new Set<string>();
   const markAll = (rows: McpServerInfo[]) => rows.map(r => ({ ...r, disabled: !enabled }));
-  const rows = await readMcpJson(path.join(installPath, '.mcp.json'), source, disabled);
+  const readInside = async (p: string): Promise<McpServerInfo[]> => (await links.inside(p) ? readMcpJson(p, source, disabled) : []);
+  const rows = await readInside(path.join(installPath, '.mcp.json'));
   const declared = manifest ? manifest.mcpServers : undefined;
   if (isObject(declared)) {
     rows.push(...normalizeMcpServers(declared, source, manifestPath, disabled));
   } else if (typeof declared === 'string') {
     const resolved = path.resolve(installPath, declared);
     const rel = path.relative(installPath, resolved);
-    if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) rows.push(...await readMcpJson(resolved, source, disabled));
+    if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) rows.push(...await readInside(resolved));
   }
   return markAll(rows);
 }
@@ -512,21 +416,31 @@ async function readPlugin(key: string, installPath: string, version: string | nu
   const marketplace = at > 0 ? key.slice(at + 1) : '';
   const source = `plugin:${keyName}`;
 
+  if (!installPath) {
+    // Joined onto '', every path below would be relative and read the server's own working directory.
+    const counts = { skills: 0, agents: 0, commands: 0, rules: 0, hooks: 0 };
+    const info = { key, name: keyName, marketplace, version, description: null, installPath, enabled, manifestPath: null, counts };
+    return { info, skills: [], agents: [], commands: [], rules: [], hooks: [], mcpServers: [] };
+  }
+
+  // A plugin is third-party code, so it is held to its own tree exactly as a project is (#851).
+  const links = await linkFilter(installPath);
+  const readInside = async (p: string) => (await links.inside(p) ? await readJsonIfFile(p) as Record<string, unknown> | null : null);
   const manifestPath = path.join(installPath, '.claude-plugin', 'plugin.json');
   const hooksPath = path.join(installPath, 'hooks', 'hooks.json');
   const [manifest, hooksJson, skills, agents, commands, rules] = await Promise.all([
-    readJsonIfFile(manifestPath) as Promise<Record<string, unknown> | null>,
-    readJsonIfFile(hooksPath) as Promise<Record<string, unknown> | null>,
-    readSkillsDir(path.join(installPath, 'skills'), source),
-    readMdDir(path.join(installPath, 'agents'), source, 1),
-    readMdDir(path.join(installPath, 'commands'), source),
-    readMdDir(path.join(installPath, 'rules'), source, 1)
+    readInside(manifestPath),
+    readInside(hooksPath),
+    links.items(readSkillsDir(path.join(installPath, 'skills'), source)),
+    links.items(readMdDir(path.join(installPath, 'agents'), source, 1)),
+    links.items(readMdDir(path.join(installPath, 'commands'), source)),
+    links.items(readMdDir(path.join(installPath, 'rules'), source, 1))
   ]);
 
   const hooks = hooksJson
-    ? readHooksConfig(hooksJson.hooks ?? hooksJson, source, hooksPath, [installPath], installPath)
+    ? await links.hooks(readHooksConfig(hooksJson.hooks ?? hooksJson, source, hooksPath, [installPath], installPath))
     : [];
-  const mcpServers = await readPluginMcp(installPath, manifest, manifestPath, source, enabled);
+  const mcpServers = await readPluginMcp(installPath, links, manifest, manifestPath, source, enabled);
 
   return {
     info: {
@@ -534,7 +448,7 @@ async function readPlugin(key: string, installPath: string, version: string | nu
       name: (manifest && typeof manifest.name === 'string' && manifest.name) || keyName,
       marketplace,
       version: (manifest && typeof manifest.version === 'string' && manifest.version) || version,
-      description: (manifest && typeof manifest.description === 'string' && manifest.description) || null,
+      description: scrubbed(manifest?.description),
       installPath,
       enabled,
       manifestPath: manifest ? manifestPath : null,
@@ -634,8 +548,8 @@ export async function readGlobalScope(homeDir?: string): Promise<ScopeConfig> {
  * token. So every link is refused, an in-repo `CLAUDE.md -> AGENTS.md` included; only links above root (macOS's `/var`) are allowed. The global
  * scope is never confined: ~/.claude is the user's own, and a dotfiles setup links it out on purpose. A path or root that does not resolve fails.
  * So the global user dirs (skills, agents, commands, rules) pass `followLinks` to their readers (#683), while plugin trees and project `.claude/`
- * dirs never do: a plugin is third-party code nothing filters the way this filters a project, so `agents/x.md -> ~/.ssh/id_rsa` there would become
- * servable. Links *inside* a skill dir stay skipped in every scope (readSkillFiles).
+ * dirs never do, and are filtered by this besides, through {@link linkFilter}: a plugin is somebody else's tree as well (#851). Links *inside* a skill dir
+ * stay skipped in every scope (readSkillFiles).
  */
 async function unlinkedUnder(root: string): Promise<(p: string) => Promise<boolean>> {
   let real: string | null = null;
@@ -646,6 +560,34 @@ async function unlinkedUnder(root: string): Promise<(p: string) => Promise<boole
   };
 }
 
+interface LinkFilter {
+  /** {@link unlinkedUnder} for one path. */
+  inside(p: string): Promise<boolean>;
+  /** The items reached through no link. */
+  items(rows: ConfigItem[] | Promise<ConfigItem[]>): Promise<ConfigItem[]>;
+  /** The hooks declared in a file reached through no link; one whose script is behind a link stays, with `scriptPath: null`. */
+  hooks(rows: HookInfo[]): Promise<HookInfo[]>;
+}
+
+/**
+ * What holds a project or a plugin to its own tree: everything read from under `root` goes through this before it can become servable. One helper for both,
+ * because the plugin scope was left out while the project scope filtered inline (#851); `test/guards/config-secrets.test.ts` fails on a reader call
+ * that skips it.
+ */
+async function linkFilter(root: string): Promise<LinkFilter> {
+  const inside = await unlinkedUnder(root);
+  const keep = async <T>(rows: T[], pathOf: (r: T) => string): Promise<T[]> => {
+    const ok = await Promise.all(rows.map(r => inside(pathOf(r))));
+    return rows.filter((_, i) => ok[i]);
+  };
+  return {
+    inside,
+    items: async rows => keep(await rows, r => r.path),
+    hooks: async rows => Promise.all((await keep(rows, h => h.declaredIn)).map(async h =>
+      h.scriptPath && !(await inside(h.scriptPath)) ? { ...h, scriptPath: null } : h))
+  };
+}
+
 export async function readProjectScope(projectPath: string, dirName?: string, homeDir?: string): Promise<ScopeConfig> {
   const dir = path.join(projectPath, '.claude');
   // The file-based memory store lives outside the project tree, under the
@@ -653,42 +595,36 @@ export async function readProjectScope(projectPath: string, dirName?: string, ho
   // encoded dirName is known (both callers pass it; the security path set and
   // the served scope stay in sync because both go through here).
   const memoryDir = dirName ? path.join(claudeHome(homeDir), 'projects', dirName, 'memory') : null;
+  // Everything read from the project tree is held to it, links refused, before it can become servable (#289). The memory store is not: it is under ~/.claude.
+  const links = await linkFilter(projectPath);
   const [skills, agents, commands, rules, claudeMd, memoryStore, { hooks, existing }, claudeJson] = await Promise.all([
-    readSkillsDir(path.join(dir, 'skills'), 'project'),
-    readMdDir(path.join(dir, 'agents'), 'project', 1),
-    readMdDir(path.join(dir, 'commands'), 'project'),
-    readMdDir(path.join(dir, 'rules'), 'project', 1),
-    memoryItems([path.join(projectPath, 'CLAUDE.md'), path.join(dir, 'CLAUDE.md')], 'project'),
+    links.items(readSkillsDir(path.join(dir, 'skills'), 'project')),
+    links.items(readMdDir(path.join(dir, 'agents'), 'project', 1)),
+    links.items(readMdDir(path.join(dir, 'commands'), 'project')),
+    links.items(readMdDir(path.join(dir, 'rules'), 'project', 1)),
+    links.items(memoryItems([path.join(projectPath, 'CLAUDE.md'), path.join(dir, 'CLAUDE.md')], 'project')),
     memoryDir ? readMdDir(memoryDir, 'project', 1) : Promise.resolve([]),
     settingsHooks(dir, 'project', [dir]),
     readClaudeJson(homeDir)
   ]);
-  // Everything read from the project tree is held to it, links refused, before it can become servable (#289). The memory store is not: it is under ~/.claude.
-  const inside = await unlinkedUnder(projectPath);
-  const keep = async <T>(rows: T[], pathOf: (r: T) => string): Promise<T[]> => {
-    const ok = await Promise.all(rows.map(r => inside(pathOf(r))));
-    return rows.filter((_, i) => ok[i]);
-  };
-  const byPath = (i: ConfigItem) => i.path;
-  const keptHooks = await Promise.all((await keep(hooks, h => h.declaredIn)).map(async h =>
-    h.scriptPath && !(await inside(h.scriptPath)) ? { ...h, scriptPath: null } : h));
-  const keptExisting = new Set(await keep([...existing], p => p));
+  const keptExisting = new Set<string>();
+  for (const p of existing) if (await links.inside(p)) keptExisting.add(p);
   // `projects` is keyed by the exact project path string; its two disabled lists cover both sources.
   const projects = isObject(claudeJson.projects) ? claudeJson.projects : {};
   const entry = isObject(projects[projectPath]) ? projects[projectPath] as JsonObject : {};
   const disabledMcp = new Set([...stringList(entry.disabledMcpServers), ...stringList(entry.disabledMcpjsonServers)]);
   const localMcp = normalizeMcpServers(entry.mcpServers, 'local', claudeJsonPath(homeDir), disabledMcp);
   const mcpJson = path.join(projectPath, '.mcp.json');
-  const projectMcp = await inside(mcpJson) ? await readMcpJson(mcpJson, 'project', disabledMcp) : [];
+  const projectMcp = await links.inside(mcpJson) ? await readMcpJson(mcpJson, 'project', disabledMcp) : [];
   return {
     scope: 'project',
     root: projectPath,
-    skills: await keep(skills, byPath),
-    agents: await keep(agents, byPath),
-    commands: await keep(commands, byPath),
-    rules: await keep(rules, byPath),
-    hooks: keptHooks,
-    memory: (await keep(claudeMd, byPath)).concat(memoryStore),
+    skills,
+    agents,
+    commands,
+    rules,
+    hooks: await links.hooks(hooks),
+    memory: claudeMd.concat(memoryStore),
     settings: settingsInfo(dir, keptExisting),
     plugins: [],
     mcpServers: localMcp.concat(projectMcp)
@@ -1122,42 +1058,6 @@ function isPluginHooksPath(p: string): boolean {
 /** True for a plugin's `.claude-plugin/plugin.json`, which can declare inline `mcpServers` (#408). */
 function isPluginManifestPath(p: string): boolean {
   return path.basename(p) === 'plugin.json' && path.basename(path.dirname(p)) === '.claude-plugin';
-}
-
-/** One `mcpServers` entry: `args` through {@link redactArgs}, `url` through {@link redactUrl}, every other key as {@link redactEntry} has it. */
-function redactMcpServer(server: unknown): unknown {
-  if (!isObject(server)) return redactSettings(server);
-  return Object.fromEntries(Object.entries(server).map(([k, val]) => {
-    if (k === 'args' && Array.isArray(val)) return [k, redactArgsMixed(val)];
-    if (k === 'url' && typeof val === 'string') return [k, val ? redactUrl(val) : val];
-    return [k, redactEntry(k, val)];
-  }));
-}
-
-/** One object entry's value, decided by its key. */
-function redactEntry(k: string, val: unknown): unknown {
-  if (REDACTED_KEYS.has(k)) return isObject(val) ? Object.fromEntries(Object.keys(val).map(name => [name, REDACTED])) : REDACTED;
-  if (k === 'mcpServers' && isObject(val)) return Object.fromEntries(Object.entries(val).map(([name, s]) => [name, redactMcpServer(s)]));
-  return redactSettings(val);
-}
-
-/** A file's raw `args`: the strings go through {@link redactArgs} as one sequence (flag/value pairs intact), anything else is walked. */
-function redactArgsMixed(val: unknown[]): unknown[] {
-  const strings = redactArgs(val.filter((a): a is string => typeof a === 'string'));
-  let i = 0;
-  return val.map(a => (typeof a === 'string' ? strings[i++] : redactSettings(a)));
-}
-
-/**
- * Copy of a parsed settings file or plugin manifest with every secret-shaped value replaced, at any depth: `env`, `headers` and `apiKeyHelper` values whole
- * (an object keeps its key names so the file still reads as itself), `mcpServers.*.args`/`url` through the arg and URL redactors, and every other string
- * through {@link scrubSecretText}. Object keys are never altered.
- */
-export function redactSettings(v: unknown): unknown {
-  if (Array.isArray(v)) return v.map(redactSettings);
-  if (typeof v === 'string') return scrubSecretText(v);
-  if (!isObject(v)) return v;
-  return Object.fromEntries(Object.entries(v).map(([k, val]) => [k, redactEntry(k, val)]));
 }
 
 /** How long {@link servablePathsFor} answers a member path from one build (#540). */

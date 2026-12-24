@@ -2093,6 +2093,7 @@ export interface McpServerInfo {
   source: ItemSource;
   /** Declared `type` ('stdio' | 'http' | 'sse' | …), else 'stdio'. */
   transport: string;
+  /** Secret-shaped values are redacted server-side, as in `args` (#851). */
   command: string | null;
   /** String args only; anything else is dropped. Secret-shaped values are redacted server-side (#408): the value after a secret-named flag, `NAME=…`, `Bearer …`, raw credentials. */
   args: string[];
