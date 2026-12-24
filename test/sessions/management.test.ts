@@ -1761,6 +1761,13 @@ export async function run(): Promise<number> {
     }));
   }
 
+  // The search for the outer `"` is kept, and the inner quote's search starts inside it: kept for any quote, an escaped `\"` or a `'` would be closed at the
+  // outer `"` and take the text before it into the value.
+  tally(await test('scrubSecretText: a kept search for one kind of quote never answers another kind (#851)', () => {
+    assert.strictEqual(redact.scrubSecretText('key=X=" token=\\"abc\\" x" z'), 'key=[redacted]" token=\\"[redacted]\\" x" z');
+    assert.strictEqual(redact.scrubSecretText(`key=X=" token='abc' more" z`), `key=[redacted]" token='[redacted]' more" z`);
+  }));
+
   tally(await test('scrubSecretText: an unspaced != or !== compares, the same as the spaced form (#851)', () => {
     for (const s of ['if(token!=null) x', 'if(token!==null) x', 'if (token != null) x', 'if (token !== null) x']) assert.strictEqual(redact.scrubSecretText(s), s);
     assert.strictEqual(redact.scrubSecretText('if(token!=="abc")'), 'if(token!=="[redacted]")');
