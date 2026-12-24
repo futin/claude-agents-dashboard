@@ -143,7 +143,8 @@ test('M5.7c after one PR-head fetch that timed out, no other PR head is fetched;
   for (const [hang, expected] of [[true, 1], [false, 2]]) {
     const { w, tip } = grownPr(t)
     const fetches = w.logFetches({ hang })
-    const r = repo(w.a, { env: { ...w.env, GIT_SYNC_GIT_NET_TIMEOUT_MS: '1000' } })
+    // The short limit is for the hanging fetch only: a real one may need longer on a loaded machine.
+    const r = repo(w.a, { env: { ...w.env, ...(hang ? { GIT_SYNC_GIT_NET_TIMEOUT_MS: '1000' } : {}) } })
     for (const number of [501, 502]) {
       ghSays(w, prJson('MERGED', 'd'.repeat(40), { number }))
       assert.equal(prLookup(r, NAME, tip).state, 'none')

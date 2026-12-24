@@ -82,13 +82,13 @@ A branch no proof holds for is **superseded** (R38) when its work reached the tr
 `origin/<trunk>` is identical there (same mode and blob, or absent on both sides for a deletion). A branch with no changed paths at all — an empty
 "verification only" commit — counts. This catches a squash that also carried other files (M3 misses it) and a tip rebased or amended after its PR merged
 (M4 misses it). It is not a merge proof: the branch's commits and messages are not on the trunk, only their end state, so it never joins the merged set.
-It is always judged on `origin/<trunk>`, whichever ref the merge proofs use, and only when the PR lookup answered (R17).
+It is always judged on `origin/<trunk>`, whichever ref the merge proofs use, and offered only when the PR lookup answered (R17, R48).
 
 Buckets, first match wins:
 
 | Bucket | Condition | Outcome |
 | --- | --- | --- |
-| `protected` | has an open PR (the PR lookup of M4 and M5), is checked out in a locked worktree, or is the current HEAD | never offered for deletion |
+| `protected` | has an open PR (the PR lookup of M4 and M5), is checked out in a locked worktree, or is the current HEAD; or would be one of the three unproven buckets below, on a GitHub remote whose PR lookup gave no answer (R48) | never offered for deletion |
 | `merged` | any of M1–M5 | offered for deletion in one confirmation |
 | `superseded` | no merge proof, every unproven tip superseded | asked on its own; the user ticks which to delete; never pushed, never deleted unattended |
 | `gone-unproven` | upstream is gone, no proof | asked, whatever its age, labelled "remote deleted, not provably merged" |
@@ -196,8 +196,9 @@ A check still running at the timeout, or one whose backgrounded grandchild keeps
 Checks, installs and the git calls that talk to the network run under `tools/bounded-run.mjs`, in a process group of their own. Every 500 ms the
 supervisor looks whether git-sync is still its parent; when it is not, it kills the whole group, so stopping git-sync, its session or its routine also
 ends a hung test suite (R46). It has a limit of its own, 5 s above git-sync's, passes output and exit code through, reports a command ended by a signal as
-128 + the signal's number, and one that cannot be started as 127. Accepted limit: a check that puts its own child into another process group, or leaves
-one running with its output closed, leaves that child running.
+128 + the signal's number (a plain 128 when Node has no name for the signal), and one that cannot be started, for whatever reason, as 127. The command
+runs under a second copy of the script that waits in `spawnSync`: an async child reports a death by an unnamed signal as exit 0. Accepted limit: a check that
+puts its own child into another process group, or leaves one running with its output closed, leaves that child running.
 
 Each check has a 10-minute timeout. Full output goes to a log file; `verify.json` records per check the command, exit code, duration and log path, so the
 model reads a log tail only when a check fails. A `.nvmrc` that does not match the active node version is a report warning, never a switch.
@@ -276,7 +277,9 @@ stub returning canned JSON. Commit dates are fixed with `GIT_COMMITTER_DATE`. Ca
 - Stopped engine (R46): SIGTERM or SIGKILL to git-sync's group while a check sleeps ends the check and its grandchild within 5 s; the same for a fetch
   whose transport hangs.
 - Stalled `gh` (R47): with `gh` hanging and 6 branches, 3 calls and 6 `unavailable`; a success or a quick failure starts the count again; 6 quick failures
-  are 6 calls. An unfetchable PR head is fetched once for two tips, and after a fetch that timed out no other head is fetched.
+  are 6 calls. Unread PR status (R48): after three timeouts, with a failing `gh`, with output that is not JSON and with no `gh`, no stale, gone or
+  superseded branch is offered, an answer naming one is `bad-answers`, and every ref stays; with an answering `gh` or a GitLab remote it is
+  offered. An unfetchable PR head is fetched once for two tips, and after a fetch that timed out no other head is fetched.
 - Idempotence: a second full run on the result of the first yields an empty plan and no writes.
 
 ## 14. Decisions log
@@ -425,8 +428,13 @@ Rulings made while the tasks were implemented that change behaviour this spec de
   with no limit. `bounded-run.mjs` sits in the child's group and kills it once the engine is gone. A signal handler in the engine was not an option: it
   waits in `spawnSync`, where no handler runs, and SIGKILL has none. `gh` calls are not detached, so a stop of the engine's group reaches them.
 - R47 — a stalled `gh` stops costing time (2026-12-24, #857, narrows R17). After 3 `gh pr list` calls in a row for one repo have timed out, no more start
-  in that run and every later branch reads `unavailable`, the answer that already keeps a branch from being deleted. A success or a quick failure sets the
+  in that run and every later branch reads `unavailable`, which keeps it from being offered for deletion (R48). A success or a quick failure sets the
   count back to 0. A PR head whose fetch failed is not fetched again in the run, and after a fetch that timed out no other PR head is fetched.
+- R48 — no PR answer, no offer (2026-12-24, #857, widens R17). A failed lookup kept a branch out of the merged set but not out of the abandoned and
+  gone-unproven question, whose picks `apply` runs with no PR lookup, so a stale branch with an open PR could be deleted. On a GitHub remote a branch
+  that would be superseded, gone-unproven or abandoned is now `protected` when its lookup gave no answer: a timeout, the R47 limit, a failed call, bad
+  output, or no `gh`. The reason ends in `PR status unknown (gh failed)` or `(gh absent)`. M1–M3 still delete with `gh` absent (R17): they need no PR.
+  The cost, accepted: without `gh`, a GitHub repo's old unmerged branches have to be deleted by hand.
 - Phase B (2026-10-15): PR-only trunks — `main` of the dashboard repo accepts changes only through a pull request, so git-sync reads the trunk's rules
   (§6), never pushes a PR-only trunk, and offers to carry its local commits to a PR branch (`carry-trunk`, invariant 11). The design and the rest of the
   release pipeline are in `docs/superpowers/specs/2026-10-15-release-pipeline-design.md`.

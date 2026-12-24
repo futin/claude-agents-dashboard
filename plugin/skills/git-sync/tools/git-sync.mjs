@@ -1048,8 +1048,8 @@ function belowPrHead(ctx, pr, tip) {
 //
 // A root whose `gh` is `absent` is not asked again: ENOENT is deterministic, so it costs one spawn attempt per survey rather than one per branch.
 // Any other failure is this branch's alone (R17): an `unavailable` answer poisoning the cache would silently drop every later branch's open-PR
-// protection, and `branchRecords` refuses to call a branch merged when its own lookup failed. The one limit is `GH_TIMEOUTS_IN_A_ROW` (R47): past it
-// every branch gets that same safe `unavailable` without a call.
+// protection, and `branchRecords` refuses to call a branch merged, or to offer it for deletion at all (R48), when its own lookup failed. The one limit is
+// `GH_TIMEOUTS_IN_A_ROW` (R47): past it every branch gets that same `unavailable` without a call.
 //
 // GitHub only: a GitLab or self-hosted remote has no such lookup, so `remoteKind` is checked before ever touching a child process, not after a
 // failed one — the brief's "otherwise none without spawning".
@@ -1296,6 +1296,9 @@ function refsUnder(repo, prefix) {
   return refs
 }
 
+// The buckets a user can delete a branch from without a merge proof (R48, below).
+const UNPROVEN_DELETABLE = new Set(['superseded', 'gone-unproven', 'abandoned'])
+
 // §5 classification, one record per branch name across `refs/heads/*` and `refs/remotes/origin/*`, minus the trunk and the name `HEAD` on both
 // sides (`origin/HEAD` is a symref, and a local `refs/heads/HEAD` is a pathological ref no user means as a branch).
 //
@@ -1308,10 +1311,13 @@ function refsUnder(repo, prefix) {
 // deleting both would lose that work. M4 and M5 (a merged PR whose head is at, below or above a tip) only fill in for the tips M1–M3 left unproven,
 // each judged on its own (R43). The same `prList` answers the open-PR check, so it runs for every record.
 // When that lookup failed on a GitHub remote (R17), nothing is proven at all: an open PR can't be ruled out, and §5 never offers an open-PR branch
-// for deletion, so the record takes its unproven bucket with `PR status unknown (gh failed)` appended to the reason. `gh` being absent is the
-// exception — that is the machine's standing situation, not a failed check, so M1–M3 stand and the survey's `gh: 'absent'` carries the caveat.
+// for deletion, so the record is unproven, with `PR status unknown (gh failed)` appended to the reason. `gh` being absent is the exception — that is the
+// machine's standing situation, not a failed check, so M1–M3 stand and the survey's `gh: 'absent'` carries the caveat.
 //
-// Buckets, first match wins (§5): protected (open PR, locked worktree, mid-rebase/bisect in a worktree, or checked out in this tree — including
+// R48: without a merge proof, only the PR lookup can say that nobody has the branch open for review. So when it gave no answer, `gh` absent included, a
+// record from a bucket the user could delete it from (`UNPROVEN_DELETABLE`) is `protected` instead: no question offers it, so no pick can name it.
+//
+// Buckets, first match wins (§5): protected (open PR, R48, locked worktree, mid-rebase/bisect in a worktree, or checked out in this tree — including
 // mid-rebase/bisect here, when HEAD reads detached but the branch is still git's to move back onto), merged, superseded (R38: no merge proof, but
 // every unproven tip's changed files are identical on `origin/<trunk>`), gone-unproven, abandoned, active.
 // `git worktree add -f` can put one branch in several worktrees, so they are grouped per branch: any locked one protects it. `worktree` names the
@@ -1394,7 +1400,8 @@ export function branchRecords(repo, worktrees = listWorktrees(repo), trunkPrOnly
     // there is no local).
     const verdicts = new Map(unproven.map((sha) => [sha, prVerdict(repo, pr, sha)]))
     const prProof = (sha) => PR_PROOF[verdicts.get(sha)?.state] ?? null
-    const prUnknown = pr.state === 'unavailable' && ghStatus(repo) !== 'absent'
+    const unread = pr.state !== 'unavailable' ? null : ghStatus(repo) === 'absent' ? 'gh absent' : 'gh failed'
+    const prUnknown = unread === 'gh failed'
     const proof = !prUnknown && unproven.every(prProof) ? (proofOf(tips[0]) ?? prProof(tips[0])) : null
     let reason = proof ? `merged: ${PROOF_LABELS[proof] ?? prLabel(verdicts.get(tips[0]), repo.trunk)} (${proof})` : null
     // #598: each tip also carries its own proof, so a deletion names the proof of the tip it deletes — `proof` above is the local tip's, and a
@@ -1421,7 +1428,9 @@ export function branchRecords(repo, worktrees = listWorktrees(repo), trunkPrOnly
     else if (local?.gone) [bucket, reason] = ['gone-unproven', 'remote deleted, not provably merged']
     else if (now - newest > staleSecs) [bucket, reason] = ['abandoned', `${Math.floor((now - newest) / 86400)}d without commits`]
     else [bucket, reason] = ['active', 'recent']
-    if (prUnknown) reason = `${reason}; PR status unknown (gh failed)`
+    const held = unread !== null && UNPROVEN_DELETABLE.has(bucket)
+    if (held) bucket = 'protected'
+    if (prUnknown || held) reason = `${reason}; PR status unknown (${unread})`
 
     let unpushed = null
     if (bucket === 'active' && !repo.downgraded && local) {

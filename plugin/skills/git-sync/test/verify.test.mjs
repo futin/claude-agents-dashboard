@@ -6,7 +6,8 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 import { discoverChecks, installFor } from '../tools/git-sync.mjs'
 import { isAlive, until, world } from './world.mjs'
 
@@ -411,4 +412,41 @@ test('T9.17 the exit code and both output streams of a check come through unchan
   }
   assert.deepEqual(run(`echo "a  b"; echo 'c $d' >&2; exit 3`), { status: 'red', exit: 3, timedOut: false, log: 'a  b\nc $d\n' })
   assert.deepEqual(run('kill -TERM $$'), { status: 'red', exit: 143, timedOut: false, log: '' })
+})
+
+// #857: the supervisor run on its own, as the leader of its own group, the way `runBounded` starts it.
+const SUPERVISOR = fileURLToPath(new URL('../tools/bounded-run.mjs', import.meta.url))
+const supervise = (cmd, ...args) =>
+  spawnSync(process.execPath, [SUPERVISOR, String(process.pid), '20000', 'the check', cmd, ...args], { encoding: 'utf8', detached: true })
+
+test('T9.18 a signal Node has no name for is not exit 0 either', () => {
+  // SIGEMT on macOS, a real-time signal on Linux.
+  const n = process.platform === 'darwin' ? 7 : 40
+  assert.equal(supervise('/bin/sh', '-c', `kill -${n} $$`).status, 128)
+  assert.equal(supervise('/bin/sh', '-c', 'exit 0').status, 0)
+})
+
+test('T9.19 a command that cannot be started is 127 with the reason, whichever way the launch fails', (t) => {
+  const file = path.join(tmpDir(t), 'plain')
+  fs.writeFileSync(file, '')
+  for (const [cmd, code] of [['no-such-command', 'ENOENT'], [file, 'EACCES'], [path.join(file, 'below'), 'ENOTDIR']]) {
+    const { status, stderr } = supervise(cmd)
+    assert.equal(status, 127, code)
+    assert.equal(stderr, `git-sync: could not run the check: spawn ${cmd} ${code}\n`)
+  }
+})
+
+test('T9.20 the supervisor ends its group at its own limit while the engine is still there', async (t) => {
+  const pidFile = path.join(tmpDir(t), 'pids')
+  const args = [SUPERVISOR, String(process.pid), '2000', 'the check', '/bin/sh', '-c', `/bin/sleep 60 & echo "$$ $!" > '${pidFile}'; wait`]
+  const child = spawn(process.execPath, args, { detached: true, stdio: 'ignore' })
+  const ended = new Promise((resolve) => child.on('exit', (code, signal) => resolve(signal)))
+  let pids = []
+  t.after(() => {
+    for (const pid of pids) if (isAlive(pid)) process.kill(pid, 'SIGKILL')
+  })
+  assert.equal(await ended, 'SIGKILL')
+  pids = fs.readFileSync(pidFile, 'utf8').trim().split(' ').map(Number)
+  assert.equal(pids.length, 2)
+  assert.ok(await until(() => !pids.some(isAlive), 5000), `still running: ${pids.filter(isAlive).join(', ')}`)
 })
