@@ -31,8 +31,9 @@ are pure functions in `client/src/lib/projectsView.ts` (`test/sessions/projects-
 what the sheet uses. Every Pinned project, in all three layouts, leads with a `⠿` drag grip (`hooks/usePinReorder.ts`, its key, label and error-place rules in `lib/pins.ts`, #193): drag it, or press ↑/← (one
 place earlier) or ↓/→ (one place later) on it focused, and the whole order saves at once through `usePins.reorder`, flashing `Saved` beside the Pinned count —
 beside the card's title in Lists. The drag is a drop line: nothing moves until release, the source dims, a ghost follows the pointer, a bar from `dropMark`
-(`lib/pins.ts`) marks the gap it would land in, and the head reads `Moving <name> · n of N`. A dead pin shows a `Folder gone` chip whose tooltip holds the
-sentence, so every tile keeps one height. While the filter is non-blank the grips are hidden behind an empty cell of the same width, since a filtered list has
+(`lib/pins.ts`) marks the gap it would land in, and the head reads `Moving <name> · n of N`. An unlisted pin shows a chip in place of its age, `Folder gone`
+only when the folder is (`PinRow.unlisted`, `unlistedChip`) and `Not listed` for a worktree, a folder of Claude's own or a pin with no session left; its
+tooltip holds the sentence, so every tile keeps one height. While the filter is non-blank the grips are hidden behind an empty cell of the same width, since a filtered list has
 gaps. A failed `GET /api/pins` (`usePins`' `failed`) shows "Couldn’t load the projects." with a Retry in place of the toolbar and the groups.
 Where a drop lands is `dropIndex` in `lib/pins.ts`: in one column (Columns, Lists, Tiles on the phone) the pointer passes an item at its vertical midpoint, as
 #191 had it; on a multi-column Tiles grid it goes by reading order — every row wholly above the pointer, plus the items in the pointer's row whose horizontal

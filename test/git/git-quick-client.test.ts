@@ -22,7 +22,7 @@ function ok(over: Partial<OkRepo> = {}): OkRepo {
   return {
     dirName: '-r', name: 'repo', path: '/r', state: 'ok', toplevel: '/r', branch, detachedSha: branch === null ? 'abc1234' : null,
     onTrunk: branch === 'main', uncommitted: 0, trunk: 'main', hasOrigin: true, originUrl: null, trunkVsOrigin: { ahead: 0, behind: 0 },
-    trunkRefs: { local: true, origin: true }, trunkCheckedOutElsewhere: false, currentVsUpstream: null, fetchedAtMs: null, lastFetch: null,
+    trunkRefs: { local: true, origin: true }, trunkCheckedOutElsewhere: false, mainWorktree: null, currentVsUpstream: null, fetchedAtMs: null, lastFetch: null,
     branches: [], unmergedTotal: 0, mergedCount: 0, ...over,
   };
 }
@@ -66,6 +66,28 @@ export async function run(): Promise<number> {
   }));
   check(test('pull with both parts → fix/x by 3 · main by 5', () => {
     assert.deepStrictEqual(pull(ok({ branch: 'fix/x', ...tvo(0, 5), ...up('origin/fix/x', { ahead: 0, behind: 3 }) })), on('fix/x by 3 · main by 5'));
+  }));
+
+  // No trunk: the server refuses both ops, since nobody can say the branch is not the trunk
+  for (const [side, counts] of [['ahead', { ahead: 2, behind: 0 }], ['behind', { ahead: 0, behind: 2 }]] as const) {
+    check(test(`no trunk found, develop 2 ${side} of origin/develop → pull and push both off; Sync stays; trunk main → unchanged`, () => {
+      const r = ok({ branch: 'develop', trunk: null, trunkVsOrigin: null, trunkRefs: null, ...up('origin/develop', counts) });
+      const none = off('No trunk found: no main, master or origin/HEAD');
+      assert.deepStrictEqual(pull(r), none);
+      assert.deepStrictEqual(push(r), none);
+      assert.strictEqual(quickMenu(r, ctx()).sync.enabled, true);
+      const withTrunk = ok({ branch: 'develop', ...up('origin/develop', counts) });
+      assert.deepStrictEqual(side === 'ahead' ? push(withTrunk) : pull(withTrunk),
+        on(side === 'ahead' ? '2 commits to origin/develop' : 'Fast-forward develop by 2 commits'));
+    }));
+  }
+  check(test('a payload without currentVsUpstream (an older server) → no throw, push says No upstream', () => {
+    const { currentVsUpstream: _, ...old } = ok({ branch: 'fix/x' });
+    assert.deepStrictEqual(push(old as OkRepo), off('No upstream — use Sync'));
+    assert.deepStrictEqual(pull(old as OkRepo), off('Nothing to pull'));
+  }));
+  check(test('an upstream on another remote → push says No upstream', () => {
+    assert.deepStrictEqual(push(ok({ branch: 'fix/x', ...up('fork/fix/x', { ahead: 2, behind: 0 }) })), off('No upstream — use Sync'));
   }));
 
   // Pull blocked

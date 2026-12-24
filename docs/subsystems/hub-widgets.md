@@ -60,7 +60,7 @@ the background fetch running while `gitFetchSecs > 0` — see [git-stats](git-st
 | `ok` with uncommitted files, or ahead, or behind | `title` the repo name, `subtitle` `<N> changed · ↑<ahead> · ↓<behind>`, each zero part left out |
 | behind anything (`↓` > 0) | `status: warn` — a pull is due |
 | changed or ahead only | `status: running` |
-| `missing` / `not-git` / `error` | `status: error`, `subtitle` `folder missing` / `not a git repo` / `timed out` (a message matching "timed out") / `git error` |
+| `missing` / `not-git` / `error` | `status: error`, `subtitle` `folder missing` (`folder unknown` for a pin with no path) / `not a git repo` / `timed out` (a message matching "timed out") / `git error` |
 
 Ahead and behind sum two comparisons: the local trunk against `origin/<trunk>`, and the current branch against its upstream. The upstream half is skipped when
 that upstream *is* `origin/<trunk>` (it would count the same commits twice) and when it is gone (`counts: null`); a branch with no upstream adds nothing. Rows

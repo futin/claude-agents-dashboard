@@ -475,6 +475,7 @@ async function readGitFacts(base: { dirName: string; name: string; path: string 
     trunkVsOrigin,
     trunkRefs: trunk === null ? null : { local: localTrunk !== undefined, origin: originTrunk !== null },
     trunkCheckedOutElsewhere,
+    mainWorktree,
     currentVsUpstream,
     branches,
     unmergedTotal: unmerged.length,

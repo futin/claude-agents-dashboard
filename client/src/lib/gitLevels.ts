@@ -91,17 +91,20 @@ const AGENT_ORDER: Partial<Record<Session['status'], number>> = { working: 0, qu
 
 /**
  * The session sitting on `branch` of this repo, or null (spec §5.2). The join is by path, not by name: a session counts when its launch directory lies under
- * the repo's toplevel, its pin path, or the worktree the branch is checked out in, and its own `gitBranch` is that branch. A working agent beats a waiting one
- * beats an idle one, then the most recently active.
+ * the repo's toplevel, its pin path, its main worktree, or the worktree the branch is checked out in, and its own `gitBranch` is that branch. The main worktree
+ * is asked for by name because `worktreePath` is null for a branch checked out there, which a pin on a linked worktree would miss. A working agent beats a
+ * waiting one beats an idle one, then the most recently active.
  */
 export function agentOn(repo: RepoGitStats, branch: string | null, sessions: readonly Session[]): GitAgent | null {
   if (repo.state !== 'ok' || branch === null) return null;
   const worktree = repo.branches.find(b => b.name === branch)?.worktreePath ?? null;
+  // `?? null`: an older server sends no field.
+  const roots = [repo.toplevel, repo.path, repo.mainWorktree ?? null, worktree].filter(r => r !== null);
   let best: Session | null = null;
   for (const s of sessions) {
     if (s.gitBranch !== branch || s.projectPath === null || AGENT_ORDER[s.status] === undefined) continue;
     const at = s.projectPath;
-    if (!(within(at, repo.toplevel) || (repo.path !== null && within(at, repo.path)) || (worktree !== null && within(at, worktree)))) continue;
+    if (!roots.some(root => within(at, root))) continue;
     if (best === null) { best = s; continue; }
     const rank = AGENT_ORDER[s.status]! - AGENT_ORDER[best.status]!;
     if (rank < 0 || (rank === 0 && s.updatedMs > best.updatedMs)) best = s;
@@ -117,7 +120,7 @@ export function agentOn(repo: RepoGitStats, branch: string | null, sessions: rea
 /** The spec §5.1 table: a repo's problems, worst first, ties in build order. A non-`ok` repo has one, and it fixes its level to `dead`. */
 export function gitProblems(repo: RepoGitStats, sessions: readonly Session[], nowMs: number): GitProblem[] {
   switch (repo.state) {
-    case 'missing': return [{ sev: 2, k: 'gone', short: 'folder gone', text: gitStateSentence(repo) }];
+    case 'missing': return [{ sev: 2, k: 'gone', short: repo.path === null ? 'folder unknown' : 'folder gone', text: gitStateSentence(repo) }];
     case 'not-git': return [{ sev: 1, k: 'notgit', short: 'not a repository', text: gitStateSentence(repo) }];
     case 'error': return [{ sev: 1, k: 'error', short: "couldn't read", text: gitStateSentence(repo) }];
   }

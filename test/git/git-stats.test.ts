@@ -661,6 +661,21 @@ export async function run(): Promise<number> {
     });
   }));
 
+  check(await test('mainWorktree: the main checkout, from a pin on it and from one on its linked worktree; null when the main record is bare', async () => {
+    await withGitFixture(async fx => {
+      const work = cleanClone(fx);
+      const wt = fx.p('wt');
+      fx.git(work, ['worktree', 'add', '-q', '-b', 'side', wt]);
+      assert.strictEqual(ok(await read(work)).mainWorktree, fs.realpathSync(work));
+      assert.strictEqual(ok(await read(wt)).mainWorktree, fs.realpathSync(work));
+
+      const bare = fx.bare('alone.git');
+      const ofBare = fx.p('of-bare');
+      fx.git(bare, ['worktree', 'add', '-q', '-b', 'side', ofBare]);
+      assert.strictEqual(ok(await read(ofBare)).mainWorktree, null);
+    });
+  }));
+
   // #521: the main worktree was guessed as the common dir's parent, which is wrong whenever the git dir is not `<worktree>/.git`.
   check(await test('worktree badge: a pinned submodule\'s own branch → null (common dir under <super>/.git/modules)', async () => {
     await withGitFixture(async fx => {

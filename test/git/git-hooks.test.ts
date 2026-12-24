@@ -461,6 +461,83 @@ export async function run(): Promise<number> {
     await r.unmount();
   }));
 
+  /** The Git page's Sync hook against a health that can spawn, with the spawn answer held until `answer` is called. */
+  const heldSync = async () => {
+    localStorage.removeItem('management.syncRuns');
+    let answer: (r: Response) => void = () => {};
+    dom.onFetch(url => (url === '/api/spawn'
+      ? new Promise<Response>(res => { answer = res; })
+      : json({ ok: true, available: true, enabled: false, remoteAnswer: false, spawnAvailable: true })));
+    const open = async () => {
+      const r = await renderHook((p: SyncProps) => useGitSync(() => {}, p.data as never), { data: null });
+      await flush();
+      return r;
+    };
+    return { open, reply: async (r: Response) => { answer(r); await flush(); }, spawns: () => dom.calls.filter(c => c.url === '/api/spawn').length };
+  };
+  const launched = (id: string) => json({ surface: 'dashboard', sessionId: id });
+
+  tally(await test('useGitSync: the page is left before the answer: the run is stored, and the page opened again offers no second sync', async () => {
+    const { open, reply, spawns } = await heldSync();
+    const other = { sessionId: 'sync-o', dirName: '-r-other', name: 'other', launchedAtMs: Date.now(), seen: false };
+    localStorage.setItem('management.syncRuns', JSON.stringify({ '/r/other': other }));
+    const repo = okRepo('zeta');
+    const first = await open();
+    await act(async () => { first.result.current.start(repo); });
+    const sent = spawns();
+    await first.unmount();
+    await reply(launched('sync-z'));
+    assert.strictEqual(runsStored()['/r/zeta']?.sessionId, 'sync-z');
+    assert.deepStrictEqual(runsStored()['/r/other'], other, 'a run of another repo is kept');
+
+    const again = await open();
+    assert.deepStrictEqual(again.result.current.phaseFor(repo), { kind: 'unseen' });
+    await act(async () => { again.result.current.start(repo); });
+    assert.strictEqual(spawns(), sent, 'no second launch');
+    await again.unmount();
+  }));
+
+  tally(await test('useGitSync: the page is left and opened again before the answer: it reads Starting, sends no second launch, then takes the run', async () => {
+    const { open, reply, spawns } = await heldSync();
+    const repo = okRepo('eta');
+    const first = await open();
+    await act(async () => { first.result.current.start(repo); });
+    const sent = spawns();
+    await first.unmount();
+
+    const again = await open();
+    assert.strictEqual(again.result.current.starting, '/r/eta');
+    assert.strictEqual(again.result.current.pending, true);
+    await act(async () => { again.result.current.start(repo); });
+    assert.strictEqual(spawns(), sent, 'no second launch');
+    await reply(launched('sync-e'));
+    assert.strictEqual(again.result.current.starting, null);
+    assert.strictEqual(again.result.current.pending, false);
+    assert.deepStrictEqual(again.result.current.phaseFor(repo), { kind: 'unseen' });
+    assert.strictEqual(runsStored()['/r/eta']?.sessionId, 'sync-e');
+    await again.unmount();
+  }));
+
+  tally(await test('useGitSync: the page is left and the launch is refused: nothing is stored and the key works again', async () => {
+    const { open, reply, spawns } = await heldSync();
+    const repo = okRepo('theta');
+    const first = await open();
+    await act(async () => { first.result.current.start(repo); });
+    const sent = spawns();
+    await first.unmount();
+    await reply(json({ error: 'unknown project' }, 400));
+    assert.deepStrictEqual(runsStored(), {});
+
+    const again = await open();
+    assert.strictEqual(again.result.current.starting, null);
+    await act(async () => { again.result.current.start(repo); });
+    assert.strictEqual(spawns(), sent + 1, 'a new launch goes out');
+    await reply(launched('sync-t'));
+    assert.strictEqual(runsStored()['/r/theta']?.sessionId, 'sync-t');
+    await again.unmount();
+    localStorage.removeItem('management.syncRuns');
+  }));
+
   await dom.restore();
   console.log(`\n  ${p} passed, ${f} failed`);
   return f;

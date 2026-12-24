@@ -22,7 +22,7 @@ function okRepo(over: Partial<Ok> = {}): Ok {
   return {
     dirName: '-r', name: 'repo', path: '/r', state: 'ok', toplevel: '/r', branch: 'main', detachedSha: null, onTrunk: true, uncommitted: 0,
     trunk: 'main', hasOrigin: true, originUrl: null, trunkVsOrigin: { ahead: 0, behind: 0 }, trunkRefs: { local: true, origin: true },
-    trunkCheckedOutElsewhere: false, currentVsUpstream: null, fetchedAtMs: null, lastFetch: null, branches: [], unmergedTotal: 0, mergedCount: 0,
+    trunkCheckedOutElsewhere: false, mainWorktree: null, currentVsUpstream: null, fetchedAtMs: null, lastFetch: null, branches: [], unmergedTotal: 0, mergedCount: 0,
     ...over,
   };
 }

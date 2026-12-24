@@ -525,6 +525,35 @@ export async function run(): Promise<number> {
     assert.deepStrictEqual(mgmt.listRecentProjects(cfg, { root, now: NOW }).map(r => r.path), [scratch, repo]);
   }));
 
+  for (const reason of ['gone', 'worktree', 'claude', 'no-transcript', 'listed'] as const) {
+    tally(await test(`listPinRows: unlisted reason — ${reason === 'listed' ? 'a listed pin carries no field' : reason}`, async () => {
+      const NOW = Date.parse('2026-07-12T12:00:00Z');
+      const base = makeProject();
+      const mk = (...seg: string[]): string => { const d = path.join(base, ...seg); fs.mkdirSync(d, { recursive: true }); return d; };
+      const linked = mk('linked');
+      fs.writeFileSync(path.join(linked, '.git'), `gitdir: ${path.join(base, 'repo', '.git', 'worktrees', 'linked')}\n`);
+      const file = path.join(base, 'a-file');
+      fs.writeFileSync(file, '');
+      const cwds: Record<typeof reason, string[]> = {
+        // A deleted worktree is gone, not a worktree; so is a path that is a file now.
+        gone: [path.join(base, 'deleted'), path.join(base, '.claude', 'worktrees', 'deleted'), file],
+        worktree: [linked, mk('.claude', 'worktrees', 'x'), mk('.worktrees', 'y')],
+        claude: [mk('claude-root', 'scratch')],
+        'no-transcript': [],
+        listed: [mk('repo')]
+      };
+      const root = makeProjectsRoot(cwds[reason].map((cwd, i) => ({ dirName: `-p${i}`, id: `t${i}`, cwd, mtimeMs: NOW - 1000 - i })));
+      const pins = reason === 'no-transcript' ? ['-none'] : cwds[reason].map((_, i) => `-p${i}`);
+      const rows = mgmt.listPinRows({ lookbackHours: 24 }, pins, { root, now: NOW, claudeRoots: [path.join(base, 'claude-root')] });
+      assert.deepStrictEqual(rows.map(r => r.path), reason === 'no-transcript' ? [null] : cwds[reason]);
+      for (const r of rows) {
+        assert.strictEqual(r.listed, reason === 'listed', String(r.path));
+        if (reason === 'listed') assert.ok(!('unlisted' in r), 'absent, not undefined');
+        else assert.strictEqual(r.unlisted, reason, String(r.path));
+      }
+    }));
+  }
+
   tally(await test('readyPinListOptions: every key /api/pins needs — a Claude-root pin reads listed:false, an ordinary one listed:true (#447, #580)', async () => {
     const home = makeHome();
     const prev = process.env.HOME;

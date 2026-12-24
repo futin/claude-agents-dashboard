@@ -41,7 +41,7 @@ can tell that the network has become writable (`useGitFetch`).
 (`client/src/lib/gitLayouts.ts`). GitView hands every layout one `GitLayoutProps` (`gitLayoutProps.ts`: the repos in pin order, the sessions, the clock, the
 Sync / Fetch / Quick pull and push /
 Unpin / Open folder controls), so none fetches for itself, and they share `GitParts.tsx` (level dot, agent chip, `GitDv`, `GitDvBar`, `GitKeys`,
-`gitTracked` re-exported from `client/src/lib/gitMatrixCells.ts`, `GitInBranchRow`):
+`gitTracked` re-exported from `shared/gitUpstream.ts`, `GitInBranchRow`):
 
 | Layout    | Shape |
 | --------- | ----- |
@@ -59,7 +59,8 @@ descending, then pin order, so a repo moves between levels but equal repos never
 `working` agent calms it: a waiting or idle one does not.
 
 **The session join** (`agentOn`). `GitView` reads `useSessions({limit: 50})`, the same cap Sync's run scan uses. A session sits on a branch when its
-`projectPath` equals or lies under the repo's `toplevel`, its pin `path`, or that branch's `worktreePath`, **and** its `gitBranch` is that branch. Status
+`projectPath` equals or lies under the repo's `toplevel`, its pin `path`, its `mainWorktree` (so a pin on a linked worktree finds the agent in the main
+checkout, whose branch carries no `worktreePath`), or that branch's `worktreePath`, **and** its `gitBranch` is that branch. Status
 `working` reads `working`, `question` reads `waiting` (`needs answer`), `idle` reads `idle <age>`, and `incomplete` is no agent; several sessions on one
 branch pick working over waiting over idle, then the most recent.
 
@@ -79,10 +80,11 @@ repo's key live while another POST is out although the menu's Sync with Claude i
 placement and arrow-key focus are `client/src/lib/gitQuickMenu.ts`. **Unpin** is the only key on a dead repo and goes through `usePins`. **Open PR**
 is a link on a Ready card in Branches, from `gitCompareUrl` (`client/src/lib/gitLinks.ts`) over `originUrl`, for `github.com` and `gitlab.com` only: any other
 host gets no key. **Open folder** is on the Inspector pane for an `ok` repo with a path: `useOpenFolder` posts `POST /api/open-folder` `{path}` with the Answer
-token, and the server runs macOS `open` on it only when the path string-equals a listed pin's (`server/lib/open-folder.ts`, argv through `execFile`, no
+token, and the server runs macOS `open` on it only when the path string-equals a stored pin's, listed or not, the same set Pull
+and Push reach (`server/lib/open-folder.ts`, argv through `execFile`, no
 shell). The order of its answers is `405` for a non-POST, `403 bad token` or
 `read-only from this network`, `400`, `501 open folder needs macOS`, `403 not a pinned project` for a path that is not absolute (a relative or `-`-prefixed
-one, refused before the pin list is read), `500 pins read failed` when the pin list cannot be read, `403 not a pinned project` for an absolute path no listed
+one, refused before the pin list is read), `500 pins read failed` when the pin list cannot be read, `403 not a pinned project` for an absolute path no stored
 pin has, `500 open failed`,
 then `200 {ok: true}`; the hook turns each into a note under the toolbar. It is not a third kind of outbound call: `open` makes none.
 
@@ -128,7 +130,9 @@ Sync reads the sessions payload `GitView` already polls for the session join (`u
 `/api/sessions` request per tick. A refused launch (no Answer
 token), a launch error, or a launch the server reports failed leaves one amber line under the band; a reply that cannot be read (`UNREADABLE_LAUNCH_REPLY`)
 drops that line's "couldn't start", since the sync may be running (`syncLaunchErrorText`). One launch at a time: every pill disables while one is
-in flight, and only the clicked one reads "Starting…". The runs key is not a setting, so Settings › Reset leaves it alone.
+in flight, and only the clicked one reads "Starting…". The launch belongs to `gitSyncRuns.ts`, not to the mounted page: when the answer comes the run is
+written to storage at once, so a page left in between still has it on return, and a page opened again before the answer reads "Starting…" for that repo
+and starts nothing until it lands. The runs key is not a setting, so Settings › Reset leaves it alone.
 
 <!-- docs-sync:
   sources:

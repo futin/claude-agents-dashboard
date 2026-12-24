@@ -176,6 +176,11 @@ export async function run(): Promise<number> {
       assert.deepStrictEqual(pins.older, []);
       assert.equal((await post(h, { dirName: clone.dirName, pinned: true })).status, 404);
       assert.equal((await post(h, { dirName: leftover.dirName, pinned: true })).status, 404);
+
+      // A pin stored there before the rule says why no list shows it, though its folder is still on disk.
+      setPinned(clone.dirName, true);
+      const after = (await h.req('/api/pins')).json as unknown as PinsResponse;
+      assert.deepStrictEqual(after.pinned.map(r => [r.path, r.listed, r.unlisted]), [[clone.cwd, false, 'worktree']]);
     });
   }));
 
@@ -186,7 +191,7 @@ export async function run(): Promise<number> {
       fs.rmSync(cwd, { recursive: true, force: true });
 
       const dead = (await h.req('/api/pins')).json as unknown as PinsResponse;
-      assert.deepStrictEqual(dead.pinned.map(r => [r.dirName, r.path, r.listed]), [[dirName, cwd, false]]);
+      assert.deepStrictEqual(dead.pinned.map(r => [r.dirName, r.path, r.listed, r.unlisted]), [[dirName, cwd, false, 'gone']]);
 
       const reply = await post(h, { dirName, pinned: false });
       assert.equal(reply.status, 200);
