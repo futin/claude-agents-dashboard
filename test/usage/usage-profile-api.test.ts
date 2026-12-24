@@ -371,10 +371,29 @@ export function run(): number {
     assert.strictEqual(absent({ ratePerHour: null }), 'no-rate');
   })) p++; else f++;
 
-  if (test('walkAbsent: no-window for an unparseable resetsAt and for a null utilization', () => {
+  if (test('walkAbsent: no-window for a resetsAt that is missing or cannot be parsed', () => {
     assert.strictEqual(absent({ resetsAt: 'not a date' }), 'no-window');
     assert.strictEqual(absent({ resetsAt: null }), 'no-window');
-    assert.strictEqual(absent({ utilization: null }), 'no-window');
+  })) p++; else f++;
+
+  // Limits nobody has read always come without a rate (`usage-pace.ts` answers null for a null utilization), so the rate must not be asked first (#861).
+  if (test('walkAbsent: no-window when the limits were never read — weekly null, or a null utilization with its null rate', () => {
+    const unread = shapeUsageProfile({ recording: true, state: emptyState(), weekly: null, nowMs: SUN_00, offsetMinutes: 0 });
+    assert.strictEqual(unread.walkAbsent, 'no-window');
+    assert.strictEqual(absent({ utilization: null, ratePerHour: null }), 'no-window');
+  })) p++; else f++;
+
+  if (test('walkAbsent: no-rate just after a reset — 0% read, no reset time and no rate yet', () => {
+    assert.strictEqual(absent({ utilization: 0, resetsAt: null, ratePerHour: null }), 'no-rate');
+  })) p++; else f++;
+
+  if (test('walkAbsent: recording off comes before every other cause', () => {
+    const unread = shapeUsageProfile({ recording: false, state: emptyState(), weekly: null, nowMs: SUN_00, offsetMinutes: 0 });
+    assert.strictEqual(unread.walkAbsent, 'recording-off');
+    const causes: Partial<Weekly>[] = [
+      { utilization: null, ratePerHour: null }, { utilization: 0, resetsAt: null, ratePerHour: null }, { ratePerHour: null }, { resetsAt: null }
+    ];
+    for (const over of causes) assert.strictEqual(absent(over, false), 'recording-off', JSON.stringify(over));
   })) p++; else f++;
 
   if (test('walkAbsent: null whenever the walk is non-empty', () => {

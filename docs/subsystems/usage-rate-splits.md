@@ -210,7 +210,8 @@ way for a reader to see it happened; and the two-term fit's own cross-model rati
 the more trustworthy one. Since 2026-11-09 the fit has two further jobs inside the separated rate, both through `separationContext`: one run over the full
 17-day horizon is the `rate_m` each other model's spend is subtracted at, and the 3-day run the card already publishes is what the `repriced` guard compares
 it against. Neither makes the fitted figure the published rate, and `fitDeviationPct` still compares `fittedWeightedPerPct` against whatever the row
-publishes — now the separated rate. `bug-13`'s limit — this card must not claim cross-model comparability — applies to the fitted rate exactly as it does to
+publishes — now the separated rate; the card prints it under the Fitted figure.
+`bug-13`'s limit — this card must not claim cross-model comparability — applies to the fitted rate exactly as it does to
 the separated one. Regularising toward the clean-interval rate was also considered and rejected: this file answers ill-conditioning by refusing, and a prior
 would make the fitted number partly an echo of the rate it exists to check independently.
 

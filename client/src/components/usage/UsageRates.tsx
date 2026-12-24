@@ -6,7 +6,8 @@ import {
   boostLine, coverageCaveat, coverageRows, cutFraction, DAY_FLOOR_PTS, dayClass, dayLabel, dayTip,
   DRIFT_BAND_PCT, figureTip, formatDeviation, formatShare, formatTok, ledgerReading,
   measuredShare, movedLabel, movedTotal, pricedShare, RATES_EMPTY_TEXT, RATES_GLOSSARY, ratesStats, SEPARATION_THIN_NOTE, sharedLine, showsDays,
-  spanText, surfaceText, thinNotes, verdictClass, verdictText, weekendBoostLine, weeklyPendingNote
+  spanText, surfaceText, thinNotes, verdictClass, verdictText, weekendBoostLine, weeklyCoverageLine,
+  weeklyPendingNote
 } from '../../lib/usageRatesFormat';
 import { InfoDot } from './ReadingAids';
 import { Definitions, RowHead, Sheet, StatStrip } from './Sheet';
@@ -38,8 +39,8 @@ import { Definitions, RowHead, Sheet, StatStrip } from './Sheet';
  *
  * **Share is of the priced points, not of everything that moved.** The column
  * answers "of the evidence behind these rates, how much is this model's", so
- * the bars read as one breakdown and the priced share underneath them is the
- * total they sum into. What was left *out* of that denominator is the last
+ * the bars read as one breakdown, summing to 100% of the rows' own points
+ * (`pricedShare`), not to the owned share printed underneath. What was left *out* of that denominator is the last
  * sheet's subject, in words — the dataviz palette validator fails this board's
  * status hues on the lightness band, the chroma floor and adjacent-pair CVD
  * separation, so a six-hue categorical bar of the refusals could not be built
@@ -195,7 +196,10 @@ function RateRow({ row, share, generatedAt, tip, pin }: {
         {formatTok(row.weightedPerPct)}
       </td>
       <td data-l="Raw" className={row.rawPerPct === null ? 'n mut' : 'n'}>{formatTok(row.rawPerPct)}</td>
-      <td data-l="Fitted" className={showFitted ? 'n' : 'n mut'}>{formatTok(row.fittedWeightedPerPct)}</td>
+      <td data-l="Fitted" className={showFitted ? 'n' : 'n mut'}>
+        {formatTok(row.fittedWeightedPerPct)}
+        {row.fitDeviationPct !== null && <small className="rates-surf">{formatDeviation(row.fitDeviationPct)} vs weighted</small>}
+      </td>
       <td data-l="Δ baseline" className="n">
         {row.deviationPct === null
           ? <span className="mut">—</span>
@@ -238,7 +242,8 @@ export function UsageRates({ account }: { account?: AccountInfo }) {
   const windows = rates.windows;
   const notes = thinNotes(models);
   const shared = sharedLine(rates.coverage);
-  const pricedPts = Math.round(rates.coverage.pricedPct).toLocaleString('en-US');
+  const ownedPts = Math.round(rates.coverage.pricedPct).toLocaleString('en-US');
+  const weeklyCoverage = weeklyCoverageLine(rates.weeklyCoverage);
   const weekdayBoost = boostLine(rates.boost);
   const weekendBoost = weekendBoostLine(rates.boost);
 
@@ -305,9 +310,9 @@ export function UsageRates({ account }: { account?: AccountInfo }) {
                   />
                 ))}
                 <tr className="tot">
-                  <td className="name">Priced share</td>
+                  <td className="name">Owned share</td>
                   <td />
-                  <td data-l="Priced" className="n">{pricedPts}</td>
+                  <td data-l="Owned" className="n">{ownedPts}</td>
                   <td className="n mut" colSpan={2}>
                     owned outright, of {movedTotal(rates.coverage)} pts moved
                   </td>
@@ -378,6 +383,7 @@ export function UsageRates({ account }: { account?: AccountInfo }) {
               recent use, so a first weekly rate within about a day.
             </p>
           )}
+          {weeklyCoverage !== null && <p className="note">{weeklyCoverage}</p>}
         </Sheet>
       )}
 
@@ -385,7 +391,7 @@ export function UsageRates({ account }: { account?: AccountInfo }) {
         <Sheet>
           <RowHead
             title="Where the unpriced points went"
-            sub={'Every point the 5-hour counter moved that no rate read, and what refused it'}
+            sub="Every point the 5-hour counter moved that was kept out of the fit, and why"
             right={<span className="chip">{movedTotal(rates.coverage)} pts moved</span>}
           />
           <table className="dt">
