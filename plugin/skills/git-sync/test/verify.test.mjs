@@ -419,10 +419,13 @@ const SUPERVISOR = fileURLToPath(new URL('../tools/bounded-run.mjs', import.meta
 const supervise = (cmd, ...args) =>
   spawnSync(process.execPath, [SUPERVISOR, String(process.pid), '20000', 'the check', cmd, ...args], { encoding: 'utf8', detached: true })
 
-test('T9.18 a signal Node has no name for is not exit 0 either', () => {
-  // SIGEMT on macOS, a real-time signal on Linux.
-  const n = process.platform === 'darwin' ? 7 : 40
-  assert.equal(supervise('/bin/sh', '-c', `kill -${n} $$`).status, 128)
+// A signal that ends a process and that Node has no name for: SIGEMT on macOS, a real-time signal on Linux. No such signal is known here for any other
+// platform, so the two cases that need one are skipped there.
+const UNNAMED_SIGNAL = { darwin: 7, linux: 40 }[process.platform]
+const needsUnnamed = { skip: UNNAMED_SIGNAL === undefined && `no signal without a Node name is known for ${process.platform}` }
+
+test('T9.18 a signal Node has no name for is not exit 0 either', needsUnnamed, () => {
+  assert.equal(supervise('/bin/sh', '-c', `kill -${UNNAMED_SIGNAL} $$`).status, 128)
   assert.equal(supervise('/bin/sh', '-c', 'exit 0').status, 0)
 })
 
@@ -449,4 +452,27 @@ test('T9.20 the supervisor ends its group at its own limit while the engine is s
   pids = fs.readFileSync(pidFile, 'utf8').trim().split(' ').map(Number)
   assert.equal(pids.length, 2)
   assert.ok(await until(() => !pids.some(isAlive), 5000), `still running: ${pids.filter(isAlive).join(', ')}`)
+})
+
+// The command's parent is the `--run` copy. Once that copy is dead nobody knows how the command ended, so no exit code of the command may count.
+const killRunCopy = (signal, exit) => supervise('/bin/sh', '-c', `kill -${signal} $PPID; /bin/sleep 0.3; exit ${exit}`).status
+
+test('T9.21 a `--run` copy killed by a signal Node has no name for is 128, never exit 0', needsUnnamed, () => {
+  assert.equal(killRunCopy(UNNAMED_SIGNAL, 3), 128)
+  assert.equal(killRunCopy(UNNAMED_SIGNAL, 0), 128)
+})
+
+test('T9.22 a `--run` copy killed by a named signal is 128 + its number', () => {
+  assert.equal(killRunCopy('TERM', 0), 143)
+  assert.equal(killRunCopy('KILL', 0), 137)
+})
+
+test('T9.23 the command cannot reach the channel its result travels on, and a grandchild with its output closed does not hold the supervisor', () => {
+  const forged = supervise('/bin/sh', '-c', 'for fd in 3 4 5 6 7 8 9; do (eval "echo 0 >&$fd") 2>/dev/null && echo "fd $fd is open"; done; exit 5')
+  assert.deepEqual([forged.status, forged.stdout, forged.stderr], [5, '', ''])
+
+  const start = Date.now()
+  const { status, stdout } = supervise('/bin/sh', '-c', '/bin/sleep 8 >/dev/null 2>&1 & echo done; exit 4')
+  assert.deepEqual([status, stdout], [4, 'done\n'])
+  assert.ok(Date.now() - start < 6000, 'the supervisor waited for the grandchild')
 })

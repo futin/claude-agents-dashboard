@@ -195,12 +195,21 @@ A check still running at the timeout, or one whose backgrounded grandchild keeps
 
 Checks, installs and the git calls that talk to the network run under `tools/bounded-run.mjs`, in a process group of their own. Every 500 ms the
 supervisor looks whether git-sync is still its parent; when it is not, it kills the whole group, so stopping git-sync, its session or its routine also
-ends a hung test suite (R46). It has a limit of its own, 5 s above git-sync's, passes output and exit code through, reports a command ended by a signal as
-128 + the signal's number (a plain 128 when Node has no name for the signal), and one that cannot be started, for whatever reason, as 127. The command
-runs under a second copy of the script that waits in `spawnSync`: an async child reports a death by an unnamed signal as exit 0. Accepted limit: a check that
-puts its own child into another process group, or leaves one running with its output closed, leaves that child running.
+ends a hung test suite (R46). It has a limit of its own, 5 s above git-sync's, and passes output through. The command runs under a second copy of the
+script that waits in `spawnSync`, because an async child reports a death by a signal Node has no name for as exit 0. That copy sends the result to the
+supervisor over a pipe the command does not inherit. The supervisor's exit code, when nothing kills the supervisor itself:
 
-Each check has a 10-minute timeout. Full output goes to a log file; `verify.json` records per check the command, exit code, duration and log path, so the
+| What happened | Exit code |
+|---|---|
+| the command exited by itself | its exit code; the only way to a 0 |
+| a signal ended the command | 128 + the signal's number, a plain 128 when Node has no name for the signal |
+| the system refused to start the command | 127 |
+| a signal ended the second copy before it sent a result | 128 + that signal's number, or a plain 128, by the same rule |
+| the second copy failed by itself, or could not be started | not 0 |
+
+Accepted limit: a check that puts its own child into another process group, or leaves one running with its output closed, leaves that child running.
+
+Each check has a 10-minute timeout. Full output goes to a log file; `verify.json` records per check the command, exit code (null after a timeout), duration and log path, so the
 model reads a log tail only when a check fails. A `.nvmrc` that does not match the active node version is a report warning, never a switch.
 
 ## 10. Safety invariants
@@ -216,8 +225,8 @@ model reads a log tail only when a check fails. A `.nvmrc` that does not match t
 6. `push-trunk` refuses unless `verify.json` exists for the current trunk HEAD SHA with a status of green or unverified.
 7. Every deleted branch's name and tip SHA is appended to `deleted.log`, and the report prints one `git branch <name> <sha>` recovery line per deleted
    local branch and one `git push origin <sha>:refs/heads/<name>` per deleted remote branch.
-8. The script waits only on processes it started; it starts no servers and never kills by pattern. A check, an install or a network git call it started
-   does not outlive it (§9, R46).
+8. The script waits only on processes it started; it starts no servers and never kills by pattern. When it dies, the process group of a check, an
+   install or a network git call it was running is killed at the supervisor's next look, 500 ms apart (§9, with its accepted limit; R46).
 9. Apply order: stash actions, worktree removals, branch pushes, remote deletions, local deletions, `carry-trunk`. One failed action does not stop the rest.
 10. Re-running the whole skill is always safe; a second run on a tidy repo changes nothing.
 11. `carry-trunk` moves the trunk only after its carry branch is on `origin`, only by `reset --keep`, and only when HEAD is the trunk at the surveyed tip.
@@ -274,8 +283,8 @@ stub returning canned JSON. Commit dates are fixed with `GIT_COMMITTER_DATE`. Ca
   20 git launches. A path starting with `:` is still read. A token is found in a file git calls binary, by NUL byte, `-diff`, `binary` or diff driver.
 - Checks: discovery and install command per lockfile type, the order typecheck → lint → test, `CI=1` present in the child environment, the config override,
   install triggered by a lockfile change and skipped without one, `push-trunk` refused after a red verify and after a verify for a different SHA.
-- Stopped engine (R46): SIGTERM or SIGKILL to git-sync's group while a check sleeps ends the check and its grandchild within 5 s; the same for a fetch
-  whose transport hangs.
+- Stopped engine (R46): SIGTERM or SIGKILL to git-sync's group while a check sleeps ends the check and its grandchild within 5 s; SIGKILL does the same
+  for a fetch whose transport hangs. Exit codes (§9): the second copy killed by an unnamed signal is 128, never 0.
 - Stalled `gh` (R47): with `gh` hanging and 6 branches, 3 calls and 6 `unavailable`; a success or a quick failure starts the count again; 6 quick failures
   are 6 calls. Unread PR status (R48): after three timeouts, with a failing `gh`, with output that is not JSON and with no `gh`, no stale, gone or
   superseded branch is offered, an answer naming one is `bad-answers`, and every ref stays; with an answering `gh` or a GitLab remote it is
@@ -309,7 +318,7 @@ Each was settled while the implementation plan was written; where one differs fr
 - `git worktree prune` moved from survey to the start of `apply`, keeping survey strictly read-only.
 - A record is merged only when every present tip — local and remote — is proven; a remote copy the other box moved on keeps the record unmerged.
 - New stops: `not-a-repo`, `linked-worktree` (preflight and apply refuse a linked worktree), `dirty-tree` (sync), `bad-answers` (plan).
-- Exit codes: 0 for `ok: true`, 1 for bad arguments (usage on stderr, nothing on stdout), 2 for a stop. Run state lives under `git-common-dir`, so a linked
+- Exit codes: 0 for `ok: true`, 1 for bad arguments (usage on stderr, nothing on stdout) or an engine failure (R33), 2 for a stop. Run state lives under `git-common-dir`, so a linked
   worktree and its main tree share one state dir.
 - `push-trunk` not pushing is `ok: true` with a `reason`, never a stop.
 - `verify` runs every check even after one fails, so the report shows all of them.
