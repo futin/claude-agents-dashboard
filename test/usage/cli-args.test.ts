@@ -8,11 +8,11 @@
  */
 
 import assert from 'node:assert';
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { runTsx } from '../tsx-child.js';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const LIB = pathToFileURL(path.join(REPO, 'scripts', 'lib', 'cli-args.ts')).href;
@@ -31,7 +31,7 @@ function child(expr: string, ...args: string[]): Child {
   dir ??= fs.mkdtempSync(path.join(os.tmpdir(), 'cli-args-'));
   const file = path.join(dir, `c${Math.random().toString(36).slice(2)}.mts`);
   fs.writeFileSync(file, `const m = await import(${JSON.stringify(LIB)});\nconst v = ${expr};\nconsole.log(JSON.stringify(v ?? null));\n`);
-  const r = spawnSync('npx', ['tsx', file, ...args], { cwd: REPO, encoding: 'utf8' });
+  const r = runTsx([file, ...args], { cwd: REPO, encoding: 'utf8' });
   return { status: r.status ?? -1, stdout: (r.stdout ?? '').trim(), stderr: (r.stderr ?? '').trim() };
 }
 
@@ -75,7 +75,7 @@ export function run(): number {
       refused(child(days, '--days', '--root', 'x'), '--days must be a positive whole number, got nothing'))) p++; else f++;
 
     if (test('end to end: rates-audit --root --days 7 exits 2 before reading any transcript', () => {
-      const r = spawnSync('npx', ['tsx', path.join(REPO, 'scripts', 'rates-audit.ts'), '--root', '--days', '7'], { cwd: REPO, encoding: 'utf8' });
+      const r = runTsx([path.join(REPO, 'scripts', 'rates-audit.ts'), '--root', '--days', '7'], { cwd: REPO, encoding: 'utf8' });
       assert.strictEqual(r.status, 2, (r.stdout ?? '') + (r.stderr ?? ''));
       assert.strictEqual((r.stdout ?? '').trim(), '');
       assert.strictEqual((r.stderr ?? '').trim(), '--root needs a value, got nothing');
