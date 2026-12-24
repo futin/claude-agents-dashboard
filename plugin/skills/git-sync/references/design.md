@@ -148,7 +148,8 @@ An action on the `merged` basis also carries `proof`, the survey's proof of the 
 ## 8. Stage and scan
 
 `stage-scan` copies the index, runs `git add -A` on the copy and inspects the staged set there; the copy replaces the index only when the scan is clean
-(R44). It stops, the index untouched, when it finds:
+(R44). The same scan covers every commit the engine makes: a stash is scanned before `stash-branch` commits it (R45). `stage-scan` stops, the index
+untouched, when it finds:
 
 - secret-shaped paths: `.env*` (except `.env.example`/`.env.sample`), `*.pem`, `*.key`, `id_rsa*`/`id_ed25519*`;
 - secret-shaped added lines: private-key headers, AWS access keys, GitHub tokens, Anthropic API keys;
@@ -159,6 +160,10 @@ judged by its new name. A path refused by its name is not measured or read, and 
 
 What cannot be read stops the scan as `scan-failed` instead of passing: a staged blob missing from the object store, and a file name that is not valid UTF-8,
 which cannot be passed back to git. A staged submodule is judged by its path, whatever `diff.ignoreSubmodules` says.
+
+Every other file is read as text, also one git calls binary because of a NUL byte or an attribute such as `*.sql -diff` (R45). A real binary file that
+holds, say, a private-key header is therefore refused; the user can still commit it by hand. Accepted limit: a token in UTF-16 text, or inside a
+compressed or encrypted file, is not seen.
 
 Output names each hit with its path and reason, never the secret itself. The model additionally reads the staged stat (names only, not the diff) before
 writing the message. The commit follows the session's normal attribution rules.
@@ -190,8 +195,8 @@ model reads a log tail only when a check fails. A `.nvmrc` that does not match t
 3. `delete-remote` uses a lease on the expected remote tip, so a branch the other machine has since pushed to is not deleted.
 4. `push-branch` never forces; a non-fast-forward rejection is reported.
 5. Stashes are addressed by SHA, never by `stash@{n}`, because indexes shift as others are dropped. `stash-branch` builds the branch in a temporary detached
-   worktree at the stash's base, applies the stash there, commits, and drops the stash only after the branch commit exists; a conflict keeps the stash and
-   skips.
+   worktree at the stash's base, applies the stash there, scans the result (§8), commits, and drops the stash only after the branch commit exists; a
+   conflict or a scan hit keeps the stash and skips.
 6. `push-trunk` refuses unless `verify.json` exists for the current trunk HEAD SHA with a status of green or unverified.
 7. Every deleted branch's name and tip SHA is appended to `deleted.log`, and the report prints one `git branch <name> <sha>` recovery line per deleted
    local branch and one `git push origin <sha>:refs/heads/<name>` per deleted remote branch.
@@ -240,7 +245,8 @@ stub returning canned JSON. Commit dates are fixed with `GIT_COMMITTER_DATE`. Ca
 - Worktrees: a locked worktree is never offered; a dirty worktree is asked about; a clean worktree on a merged branch is removed with it; `prune` clears a
   worktree whose directory was deleted.
 - Stashes: `stash-branch` produces base + one commit with the stash's changes and drops the stash; a conflicting stash is kept; dropping one stash does not
-  retarget an action aimed at another.
+  retarget an action aimed at another. A stash with a `.env` or a token is kept with no branch here or on origin, for both branch answers, and the other
+  actions still run; a stash that deletes a committed `.env` is branched.
 - Downgraded: an `origin` on a GitLab host yields no `delete-remote`, no `push-branch`, no trunk push; `git-sync.push=false` does the same on GitHub.
 - Races: clone B pushes the trunk after A's sync → trunk push rejected and reported; clone B pushes to a branch after A's survey → `delete-remote` lease
   fails and is skipped; the local tip moves after survey → `delete-local` skipped.
@@ -248,7 +254,7 @@ stub returning canned JSON. Commit dates are fixed with `GIT_COMMITTER_DATE`. Ca
 - Stage-scan: `.env` staged, a private-key line, `node_modules/` staged, a 10 MB file — each stops and leaves the index as it was before the scan,
   including anything the user had staged by hand; `.env.example` passes. A deleted `.env`, a deleted `node_modules/` file and a rename away from `.env`
   pass; a rename to `.env` stops. A scan killed part-way leaves the index byte-identical, and so does the run after it. 1,000 small files take at most
-  20 git launches. A path starting with `:` is still read.
+  20 git launches. A path starting with `:` is still read. A token is found in a file git calls binary, by NUL byte, `-diff`, `binary` or diff driver.
 - Checks: discovery per lockfile type, the order typecheck → lint → test, `CI=1` present in the child environment, the config override, install triggered by
   a lockfile change and skipped without one, `push-trunk` refused after a red verify and after a verify for a different SHA.
 - Idempotence: a second full run on the result of the first yields an empty plan and no writes.
@@ -321,7 +327,8 @@ Rulings made while the tasks were implemented that change behaviour this spec de
   `lease-failed` also covers a remote branch that is already gone, so it is worded neutrally.
 - R25 — a `done` stash-branch result names the new branch in `reason` and, when it was pushed, carries `push: 'done' | 'downgraded' | 'rejected'`.
   A parent-path ref blocking the name skips it as `name-conflict`, a `stash -a` holding ignored files as `stash-conflict`, and a filesystem failure
-  around the temporary worktree as `io-failed`; the stash is kept in each case.
+  around the temporary worktree as `io-failed`; the stash is kept in each case. So it is when the scan refuses the stash's content: `skipped` /
+  `secret-or-junk` (R45).
   A branch commit that fails for any reason but "nothing to commit" (no identity, a signing hook) is `failed` / `git-failed`, detail `stash kept: …`.
 - R26 — a stash is dropped after `stash-branch` only when the new branch commit provably holds it exactly; otherwise the new branch is deleted, the stash
   kept, and the action skipped as `stash-conflict`.
@@ -387,6 +394,11 @@ Rulings made while the tasks were implemented that change behaviour this spec de
   `<index>.lock` and refuses with `scan-failed` when another process has it, as `add -A` on the real index did, or when the index is no longer
   byte-identical to the one copied: a merge or a branch switch that finished during the scan moved HEAD too, and the copy would stage its reversal. An index an older version left fully staged cannot be told apart from the user's own staging
   and is left alone. Names and sizes are read in one git call each and contents in batches, never one launch per path.
+- R45 — the scan covers every commit the engine makes and every file in it (2026-12-24, #850). `stash-branch` committed what it had staged itself, with
+  the user's hooks off and no scan, so a `.env` that stopped `stage-scan` and was then stashed reached origin through "Branch + push". `scanStaged` now
+  runs in the temporary worktree before that commit; a hit is `skipped` / `secret-or-junk`, with up to five `<path> (<reason>)` in `detail` and never the
+  matched text. "Branch, local" is scanned too, since the next run would offer that branch for pushing and a branch push has no scan. The content read
+  passes `--text`, so a file git calls binary is read like any other; the staged stat still says `Bin`.
 - Phase B (2026-10-15): PR-only trunks — `main` of the dashboard repo accepts changes only through a pull request, so git-sync reads the trunk's rules
   (§6), never pushes a PR-only trunk, and offers to carry its local commits to a PR branch (`carry-trunk`, invariant 11). The design and the rest of the
   release pipeline are in `docs/superpowers/specs/2026-10-15-release-pipeline-design.md`.

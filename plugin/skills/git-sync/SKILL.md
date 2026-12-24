@@ -112,7 +112,8 @@ hold only what the user chose in the round. `survey.autoModes` says which flags 
 
 7. **Apply.** `node "${CLAUDE_PLUGIN_ROOT}/skills/git-sync/tools/git-sync.mjs" apply`. It prunes stale worktree metadata, then carries out `plan.json` in a
    fixed order, re-proving each action against the live repo first. Each result is `done`, `skipped` or `failed` with a reason; one refusal never
-   stops the rest. Retry nothing it skipped.
+   stops the rest. Retry nothing it skipped. A stash skipped as `secret-or-junk` holds a secret- or junk-shaped file, named in `detail`, and is kept:
+   the user cleans it by hand; never branch or push it another way.
 
 8. **Report.** `node "${CLAUDE_PLUGIN_ROOT}/skills/git-sync/tools/git-sync.mjs" report`. Relay its `markdown` as-is: it already words every reason code and
    prints a recovery line for every deleted branch, so never re-derive a reason, a count or a bucket in prose. Keep its `## Warnings` visible — above

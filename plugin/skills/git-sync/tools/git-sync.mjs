@@ -503,15 +503,17 @@ function blobSizes(ctx, ids) {
 // Every added line staged for `files`, in one list: the caller knows which paths it asked for, and no path is ever parsed out of a diff header, where
 // `diff.noprefix` or a control character in a filename could desync a match from its file. `--literal-pathspecs` because these are paths, not patterns:
 // a leading `:` would otherwise be pathspec magic and the file would go unread. `--no-renames` because paths read together could be paired up, and a copy
-// (`diff.renames=copies`) prints only its differences. `-U0` means every remaining `+` line is content, not context; binary files never emit content
-// lines at all. A content line that itself begins `++` is skipped along with the real `+++ b/<path>` header line, a known, accepted edge case.
+// (`diff.renames=copies`) prints only its differences. `-U0` means every remaining `+` line is content, not context. `--text` because git prints no
+// lines for a file it calls binary, by a NUL byte or by an attribute (`*.sql -diff`), and a token in one would pass unread (#850); it is not in
+// `scanDiff`'s own flags, since the `--stat` the commit message is written from must keep saying `Bin`. A content line that itself begins `++`
+// is skipped along with the real `+++ b/<path>` header line, a known, accepted edge case.
 //
 // A path that matches nothing would leave its file unread and look clean, so the headers are counted and a shortfall throws. A name that is not valid UTF-8
 // does that: it was decoded to U+FFFD and cannot be passed back. `core.precomposeunicode` would do it on macOS to a decomposed name, by recomposing the
 // argument, so it is off here. `--diff-filter=d` keeps the count exact: a file that replaced a directory also matches the deletions under that directory.
 function stagedAddedLines(ctx, files) {
   const paths = files.map((file) => file.path)
-  const lines = scanDiff(ctx, ['--cached', '-U0', '--no-renames', '--diff-filter=d', '--', ...paths], {
+  const lines = scanDiff(ctx, ['--cached', '--text', '-U0', '--no-renames', '--diff-filter=d', '--', ...paths], {
     global: ['-c', 'core.precomposeunicode=false', '--literal-pathspecs'],
   }).split('\n')
   const expected = files.reduce((sum, file) => sum + file.headers, 0)
@@ -549,8 +551,8 @@ function contentBatches(files) {
 
 // §8's guard proper: every staged path that brings content against SCAN_RULES, one `{ path, reason }` per rule that matches, in the order of the staged
 // paths. Names and sizes take one git call each and contents one per batch, never one per path (#858): a large untracked directory took minutes. Only a
-// batch that matches a content rule is read again path by path, to name the file. Exported so a future phase (or a test) can ask "would this staged set
-// trip the guard" without going through stage-scan's index copy.
+// batch that matches a content rule is read again path by path, to name the file. Every commit the engine makes goes through here first:
+// `stageScan` for the user's tree, `stashBranch` for a stash (R45).
 export function scanStaged(ctx) {
   const blobs = stagedBlobs(ctx)
   const reasons = new Map(blobs.map((blob) => [blob.path, reasonsFor('path', blob.path)]))
@@ -2347,6 +2349,11 @@ function stashNotHeld(r, stash, commit) {
   return [...new Set(missing)]
 }
 
+// The first five of `items`, and how many more there are: a result's `detail` stays one readable line.
+function firstFive(items) {
+  return items.slice(0, 5).join(', ') + (items.length > 5 ? ` (+${items.length - 5} more)` : '')
+}
+
 // §10.5, invariant 5. The branch is built in a throwaway detached worktree at the plan's `baseSha` (the stash's own base unless a hand-written
 // plan says otherwise), so the user's tree, index and HEAD are never touched — and a conflicting apply leaves its mess there, not here. Stash
 // refs and objects are shared by every worktree, so `stash apply <sha>` restores the untracked part of a `-u` stash there as well. The temp
@@ -2355,7 +2362,8 @@ function stashNotHeld(r, stash, commit) {
 // hold the stash exactly (`stashNotHeld`, R26); any failure or miss keeps the stash, and a miss deletes the branch again, by the commit it was
 // made at. The stash is dropped only after that proof, by the index it has at that moment. The push is its own part: the branch is `done`
 // whether it was pushed (`push: 'done'`), withheld on a downgraded repo (`'downgraded'`), or refused (`'rejected'`, git's stderr in `detail`) —
-// never forced.
+// never forced. What the stash holds is scanned before the commit, whether the branch is to be pushed or not (R45): a stash is where a file that
+// stage-scan refused ends up, and a later run would offer a local branch for pushing with no scan of its own.
 function stashBranch(r, a) {
   const stash = listStashes(r).find((s) => s.sha === a.target)
   if (!stash) return ['skipped', 'stash-gone']
@@ -2380,6 +2388,8 @@ function stashBranch(r, a) {
       const res = git(tree, [...inTree, ...args], opts)
       if (res.status !== 0) return ['skipped', 'stash-conflict', res.stderr.trim() || res.stdout.trim()]
     }
+    const hits = scanStaged({ ...r, root: tree })
+    if (hits.length > 0) return ['skipped', 'secret-or-junk', firstFive(hits.map((hit) => `${hit.path} (${hit.reason})`))]
     // Final review Minor 6: a commit with nothing to commit means the branch could not hold the stash (only ignored files, say), a conflict of
     // the stash's own; any other commit failure — no identity, a signing hook — is git failing, reported as such, with the stash still kept.
     const committed = git(tree, [...inTree, 'commit', '--no-verify', '-q', '-m', msg], opts)
@@ -2401,8 +2411,7 @@ function stashBranch(r, a) {
     }
     if (missing.length > 0) {
       unmake()
-      const shown = missing.slice(0, 5).join(', ') + (missing.length > 5 ? ` (+${missing.length - 5} more)` : '')
-      return ['skipped', 'stash-conflict', `a branch commit would not hold the stash exactly: ${shown}`]
+      return ['skipped', 'stash-conflict', `a branch commit would not hold the stash exactly: ${firstFive(missing)}`]
     }
   } finally {
     // Non-throwing, so a cleanup failure never masks the outcome above; the prune drops the entry even if the removal itself failed, and a
@@ -2558,10 +2567,11 @@ const REASON_TEXT = {
   'not-superseded-on-origin': 'its changes are no longer all identical on the trunk on origin',
   // R36: an error that is not git's own, caught per action so the rest of the plan still ran.
   internal: 'an unexpected engine error; see detail',
-  // R25/R26: these four skip reasons must say the stash itself was kept, except `stash-gone` —
+  // R25/R26/R45: these five reasons must say the stash itself was kept, except `stash-gone` —
   // there is no stash left to have kept.
   'io-failed': 'filesystem error while branching the stash; stash kept',
   'stash-conflict': 'the stash could not be applied cleanly; stash kept',
+  'secret-or-junk': 'the stash holds a secret- or junk-shaped file; stash kept',
   'name-conflict': 'the branch name is already in use; stash kept',
   'stash-gone': 'the stash no longer exists',
   // push-trunk's own refusal reasons (§10.6).
