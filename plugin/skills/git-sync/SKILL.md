@@ -70,6 +70,8 @@ hold only what the user chose in the round. `survey.autoModes` says which flags 
    stashes and worktrees, and hands back the decision round ready to ask: `rounds` (a list of calls,
    each a list of at most 4 questions), `followups.merged`, and `unattended`, the answers to use when there is no AskUserQuestion. When
    `remoteKind` is `github` and `gh` is `absent`, open-PR protection was off for this run — a branch with an open PR can be offered as merged — so say that in one line right before the decision round, not only at the end.
+   A branch with no merge proof whose PR status could not be read (`PR status unknown` in its `reason`) is `protected` and in no question; never
+   delete one yourself.
    Likewise when `trunkPrOnlyReason` is `gh-absent` or `gh-failed`: the survey could not read the trunk's rules, so it treats the trunk as PR-only, and
    one line right before the decision round says that and why.
 

@@ -76,6 +76,7 @@ test('T7.1 buckets: merged, active, abandoned, gone-unproven, protected; the tru
 
 test('T7.2 git-sync.staleDays=7 makes a 10-day-old branch abandoned', (t) => {
   const w = world(t)
+  w.rules([]) // a gh that answers: a branch whose PR status is unknown is protected (R48)
   w.git(w.a, 'config', 'git-sync.staleDays', '7')
   branch(w, 'tenday', { daysAgo: 10 })
   const rec = records(w).get('tenday')

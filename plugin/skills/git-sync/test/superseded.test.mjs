@@ -94,6 +94,7 @@ test('S4 relaxed M4 still needs the PR merged into the trunk (R15)', (t) => {
 
 test('S5 a docs branch landed byte for byte inside a bigger squash is superseded, not merged (M3 misses it)', (t) => {
   const w = world(t)
+  w.rules([]) // a gh that answers: a branch whose PR status is unknown is protected (R48)
   w.git(w.a, 'checkout', '-b', 'docs/guide')
   commitFiles(w, w.a, [['docs/a.md', '# A\n']], 'docs: a')
   commitFiles(w, w.a, [['docs/b.md', '# B\n']], 'docs: b')
@@ -126,6 +127,7 @@ test('S6 a tip that diverged from its merged PR head is not merged, but supersed
 
 test('S7 a branch holding only an empty commit is superseded', (t) => {
   const w = world(t)
+  w.rules([]) // a gh that answers: a branch whose PR status is unknown is protected (R48)
   w.git(w.a, 'checkout', '-b', 'verify-only')
   w.git(w.a, 'commit', '--allow-empty', '-m', 'chore: verification only')
   w.git(w.a, 'checkout', 'main')
@@ -139,6 +141,7 @@ test('S7 a branch holding only an empty commit is superseded', (t) => {
 
 test('S8 one changed file that differs on the trunk keeps the old buckets: active when recent, abandoned when old', (t) => {
   const w = world(t)
+  w.rules([]) // a gh that answers: a branch whose PR status is unknown is protected (R48)
   w.git(w.a, 'checkout', '-b', 'differs')
   commitFiles(w, w.a, [['shared.txt', 'branch version\n']], 'branch edit')
   w.git(w.a, 'checkout', '-b', 'differs-old', 'main')

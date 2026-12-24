@@ -79,6 +79,7 @@ test('T8.1 the merged question comes first; abandoned and gone-unproven share th
 
 test('T8.2 overflow is chunked into ≤ 4 options per question and ≤ 4 questions per call, order preserved', (t) => {
   const w = world(t)
+  w.rules([]) // a gh that answers: a branch whose PR status is unknown is protected (R48)
   // Nine abandoned branches on one 40-day-old unmerged commit and six local-only ones on one fresh commit: a `git branch` each, not a commit each.
   w.git(w.a, 'checkout', '-b', 'old-1')
   w.commit(w.a, { file: 'old.txt', content: 'old\n', msg: 'old work', daysAgo: 40 })
@@ -310,6 +311,7 @@ test('T8.9 rounds skip locked, in-progress and prunable worktrees; a detached or
 
 test('T8.10 a single candidate gets a sentinel second option that maps to no names (R19)', (t) => {
   const w = world(t)
+  w.rules([]) // a gh that answers: a branch whose PR status is unknown is protected (R48)
   branch(w, 'stale', { daysAgo: 40 })
   branch(w, 'solo')
   const s = surveyOf(w)
@@ -415,6 +417,7 @@ test('T8.15 plan --unattended plans survey.unattended with no answers given at a
 
   // The mirror: --unattended plans only what survey.unattended holds, so nothing merged is an empty plan even with questions open.
   const quiet = world(t)
+  quiet.rules([])
   branch(quiet, 'stale', { daysAgo: 40 })
   assert.ok(surveyOf(quiet).rounds.length > 0)
   const empty = quiet.cli(quiet.a, ['plan', '--unattended'])
@@ -474,4 +477,63 @@ test('B2.8 the trunk carry sorts after every deletion', (t) => {
   const s = surveyOf(carryWorld(t))
   const kinds = buildPlan(s, { carry: 'pr', merged: 'all' }).map((a) => a.kind)
   assert.deepEqual(kinds, ['delete-local', 'carry-trunk'])
+})
+
+// #857: a branch whose PR status nobody could read may have an open PR, so it is never offered for deletion and naming it in an answer is refused —
+// whichever way the lookup came to nothing. `stale4` is the branch with the open PR; three lookups before it time out, so its own is never made.
+const openPr4 = { sleepMs: 0, exit: 0, stdout: `${JSON.stringify([{ number: 4, state: 'OPEN', headRefOid: 'a'.repeat(40), baseRefName: 'main' }])}\n` }
+const noRules = { 'rules/branches': { sleepMs: 0, exit: 0, stdout: '[]' } }
+const UNREAD = {
+  'three timeouts in a row': { gh: { sleepMs: 60_000, byArgs: { ...noRules, '--head stale4': openPr4 } }, why: 'gh failed' },
+  'a failing gh': { gh: { exit: 1, byArgs: noRules }, why: 'gh failed' },
+  'an answer that is not JSON': { gh: { stdout: 'not json', byArgs: noRules }, why: 'gh failed' },
+  'no gh at all': { gh: null, why: 'gh absent' },
+}
+for (const [name, { gh, why }] of Object.entries(UNREAD)) {
+  test(`T8.17 PR status unread (${name}): no stale, gone or superseded branch is offered, and a pick of one is refused (R48)`, (t) => {
+    const w = world(t)
+    const stale = ['stale1', 'stale2', 'stale3', 'stale4']
+    for (const b of stale) branch(w, b, { daysAgo: 40, push: true })
+    branch(w, 'x-gone', { push: true })
+    w.git(w.b, 'push', 'origin', '--delete', 'x-gone')
+    w.git(w.a, 'fetch', '--prune', 'origin')
+    // Superseded: its one file is identical on the trunk, inside a commit that also carries another one.
+    branch(w, 'y-sup')
+    fs.writeFileSync(path.join(w.a, 'y-sup.txt'), 'y-sup\n')
+    w.git(w.a, 'add', 'y-sup.txt')
+    w.commit(w.a, { file: 'other.txt', content: 'other\n', msg: 'squash' })
+    w.git(w.a, 'push', 'origin', 'main')
+    if (gh) w.stub('gh', gh)
+
+    const result = w.cli(w.a, ['survey', '--auto-merged', '--auto-clean'], name.startsWith('three') ? { GIT_SYNC_GH_TIMEOUT_MS: '700' } : {})
+    assert.equal(result.status, 0, result.stdout + result.stderr)
+    const s = result.json
+    assert.deepEqual(questions(s).filter((q) => /^(asked|superseded|merged)/.test(q.id)), [])
+    assert.deepEqual(s.auto, {})
+    for (const b of [...stale, 'x-gone']) {
+      const rec = s.branches.find((r) => r.name === b)
+      assert.equal(rec.bucket, 'protected', b)
+      assert.ok(rec.reason.endsWith(`; PR status unknown (${why})`), rec.reason)
+    }
+    assert.ok(!w.calls().some((c) => name.startsWith('three') && c.argv.includes('stale4')), 'stale4 was looked up after three timeouts')
+
+    const tips = () => w.git(w.a, 'for-each-ref', 'refs/heads', 'refs/remotes/origin')
+    const before = tips()
+    for (const answers of [{ asked: ['stale4'] }, { asked: ['x-gone'] }, { superseded: ['y-sup'] }]) {
+      const planned = planCli(w, answers)
+      assert.equal(planned.status, 2, JSON.stringify(answers))
+      assert.equal(planned.json.stop, 'bad-answers')
+      w.cli(w.a, ['apply'])
+    }
+    assert.equal(tips(), before)
+  })
+}
+
+test('T8.18 mirror: once gh answers that there is no PR, or the remote is not GitHub, a stale branch is offered', (t) => {
+  for (const host of ['github.com', 'gitlab.com']) {
+    const w = world(t, { host })
+    branch(w, 'stale', { daysAgo: 40 })
+    if (host === 'github.com') w.rules([])
+    assert.deepEqual(byId(surveyOf(w), 'asked:0').options.map((o) => o.label), ['stale', 'Keep all'], host)
+  }
 })

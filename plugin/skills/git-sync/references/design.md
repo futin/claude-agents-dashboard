@@ -35,6 +35,7 @@ Non-goals (each weighed and set aside):
 skills/git-sync/
   SKILL.md                  procedure: run the tool, own the judgement steps, ask the decision round, report
   tools/git-sync.mjs     deterministic engine, one subcommand per phase, JSON on stdout
+  tools/bounded-run.mjs  supervisor for the engine's children that have a time limit (§9)
   test/*.test.mjs           node:test suite, one file per area, sharing the test/world.mjs fixture
   references/design.md      this file
 ```
@@ -81,13 +82,13 @@ A branch no proof holds for is **superseded** (R38) when its work reached the tr
 `origin/<trunk>` is identical there (same mode and blob, or absent on both sides for a deletion). A branch with no changed paths at all — an empty
 "verification only" commit — counts. This catches a squash that also carried other files (M3 misses it) and a tip rebased or amended after its PR merged
 (M4 misses it). It is not a merge proof: the branch's commits and messages are not on the trunk, only their end state, so it never joins the merged set.
-It is always judged on `origin/<trunk>`, whichever ref the merge proofs use, and only when the PR lookup answered (R17).
+It is always judged on `origin/<trunk>`, whichever ref the merge proofs use, and offered only when the PR lookup answered (R17, R48).
 
 Buckets, first match wins:
 
 | Bucket | Condition | Outcome |
 | --- | --- | --- |
-| `protected` | has an open PR (the PR lookup of M4 and M5), is checked out in a locked worktree, or is the current HEAD | never offered for deletion |
+| `protected` | has an open PR (the PR lookup of M4 and M5), is checked out in a locked worktree, or is the current HEAD; or would be one of the three unproven buckets below, on a GitHub remote whose PR lookup gave no answer (R48) | never offered for deletion |
 | `merged` | any of M1–M5 | offered for deletion in one confirmation |
 | `superseded` | no merge proof, every unproven tip superseded | asked on its own; the user ticks which to delete; never pushed, never deleted unattended |
 | `gone-unproven` | upstream is gone, no proof | asked, whatever its age, labelled "remote deleted, not provably merged" |
@@ -172,19 +173,43 @@ writing the message. The commit follows the session's normal attribution rules.
 
 `git-sync.checks` wins when set. Otherwise:
 
-1. Node (`package.json`): package manager from the lockfile (`pnpm-lock.yaml`, `yarn.lock`, `package-lock.json`, `bun.lockb`). Run whichever exist, in this
-   order: `typecheck` or `type-check`, `lint`, `test`. Root scripts only. Every check runs with `CI=1` so vitest and jest do not enter watch mode.
+1. Node (`package.json`): package manager from the lockfile (the table below). Run whichever exist, in this order: `typecheck` or `type-check`, `lint`,
+   `test`. Root scripts only. Every check runs with `CI=1` so vitest and jest do not enter watch mode.
 2. Else a `Makefile` with `lint` / `test` targets.
 3. Else pytest when `pytest.ini` exists or `pyproject.toml` has a `[tool.pytest` section — via `uv run` when `uv.lock` exists, else `python -m pytest -q`.
 4. Else no checks: verify records `unverified`, the report says so, and the trunk push is still allowed.
 
 Install runs before the checks when `node_modules` is missing, or when the lockfile blob differs between the start HEAD and the synced trunk HEAD — the
-start HEAD is what the installed tree most likely matches. It uses the frozen variant (`pnpm install --frozen-lockfile`, `npm ci`, `yarn install
---frozen-lockfile`, `bun install --frozen-lockfile`). A failed install is red.
+start HEAD is what the installed tree most likely matches. A failed install is red. The first lockfile present decides the command, which never rewrites it:
+
+| Lockfile | Install |
+|---|---|
+| `pnpm-lock.yaml` | `pnpm install --frozen-lockfile` |
+| `yarn.lock` | `yarn install --frozen-lockfile` |
+| `package-lock.json`, `npm-shrinkwrap.json` | `npm ci` |
+| `bun.lock`, `bun.lockb` | `bun install --frozen-lockfile` |
+| none | `npm install --no-package-lock`: `npm ci` always refuses without a lockfile, and verify must not leave a new one in the tree |
+
 It runs only when the chosen checks came from `package.json`, never beside a `git-sync.checks` override or a Makefile or pytest source that won.
 A check still running at the timeout, or one whose backgrounded grandchild keeps its output open past it, is a timeout: red, with its process group killed.
 
-Each check has a 10-minute timeout. Full output goes to a log file; `verify.json` records per check the command, exit code, duration and log path, so the
+Checks, installs and the git calls that talk to the network run under `tools/bounded-run.mjs`, in a process group of their own. Every 500 ms the
+supervisor looks whether git-sync is still its parent; when it is not, it kills the whole group, so stopping git-sync, its session or its routine also
+ends a hung test suite (R46). It has a limit of its own, 5 s above git-sync's, and passes output through. The command runs under a second copy of the
+script that waits in `spawnSync`, because an async child reports a death by a signal Node has no name for as exit 0. That copy sends the result to the
+supervisor over a pipe the command does not inherit. The supervisor's exit code, when nothing kills the supervisor itself:
+
+| What happened | Exit code |
+|---|---|
+| the command exited by itself | its exit code; the only way to a 0 |
+| a signal ended the command | 128 + the signal's number, a plain 128 when Node has no name for the signal |
+| the system refused to start the command | 127 |
+| a signal ended the second copy before it sent a result | 128 + that signal's number, or a plain 128, by the same rule |
+| the second copy failed by itself, or could not be started | not 0 |
+
+Accepted limit: a check that puts its own child into another process group, or leaves one running with its output closed, leaves that child running.
+
+Each check has a 10-minute timeout. Full output goes to a log file; `verify.json` records per check the command, exit code (null after a timeout), duration and log path, so the
 model reads a log tail only when a check fails. A `.nvmrc` that does not match the active node version is a report warning, never a switch.
 
 ## 10. Safety invariants
@@ -200,7 +225,8 @@ model reads a log tail only when a check fails. A `.nvmrc` that does not match t
 6. `push-trunk` refuses unless `verify.json` exists for the current trunk HEAD SHA with a status of green or unverified.
 7. Every deleted branch's name and tip SHA is appended to `deleted.log`, and the report prints one `git branch <name> <sha>` recovery line per deleted
    local branch and one `git push origin <sha>:refs/heads/<name>` per deleted remote branch.
-8. The script waits only on processes it started for checks; it starts no servers and never kills by pattern.
+8. The script waits only on processes it started; it starts no servers and never kills by pattern. When it dies, the process group of a check, an
+   install or a network git call it was running is killed at the supervisor's next look, 500 ms apart (§9, with its accepted limit; R46).
 9. Apply order: stash actions, worktree removals, branch pushes, remote deletions, local deletions, `carry-trunk`. One failed action does not stop the rest.
 10. Re-running the whole skill is always safe; a second run on a tidy repo changes nothing.
 11. `carry-trunk` moves the trunk only after its carry branch is on `origin`, only by `reset --keep`, and only when HEAD is the trunk at the surveyed tip.
@@ -255,8 +281,14 @@ stub returning canned JSON. Commit dates are fixed with `GIT_COMMITTER_DATE`. Ca
   including anything the user had staged by hand; `.env.example` passes. A deleted `.env`, a deleted `node_modules/` file and a rename away from `.env`
   pass; a rename to `.env` stops. A scan killed part-way leaves the index byte-identical, and so does the run after it. 1,000 small files take at most
   20 git launches. A path starting with `:` is still read. A token is found in a file git calls binary, by NUL byte, `-diff`, `binary` or diff driver.
-- Checks: discovery per lockfile type, the order typecheck → lint → test, `CI=1` present in the child environment, the config override, install triggered by
-  a lockfile change and skipped without one, `push-trunk` refused after a red verify and after a verify for a different SHA.
+- Checks: discovery and install command per lockfile type, the order typecheck → lint → test, `CI=1` present in the child environment, the config override,
+  install triggered by a lockfile change and skipped without one, `push-trunk` refused after a red verify and after a verify for a different SHA.
+- Stopped engine (R46): SIGTERM or SIGKILL to git-sync's group while a check sleeps ends the check and its grandchild within 5 s; SIGKILL does the same
+  for a fetch whose transport hangs. Exit codes (§9): the second copy killed by an unnamed signal is 128, never 0.
+- Stalled `gh` (R47): with `gh` hanging and 6 branches, 3 calls and 6 `unavailable`; a success or a quick failure starts the count again; 6 quick failures
+  are 6 calls. Unread PR status (R48): after three timeouts, with a failing `gh`, with output that is not JSON and with no `gh`, no stale, gone or
+  superseded branch is offered, an answer naming one is `bad-answers`, and every ref stays; with an answering `gh` or a GitLab remote it is
+  offered. An unfetchable PR head is fetched once for two tips, and after a fetch that timed out no other head is fetched.
 - Idempotence: a second full run on the result of the first yields an empty plan and no writes.
 
 ## 14. Decisions log
@@ -286,13 +318,14 @@ Each was settled while the implementation plan was written; where one differs fr
 - `git worktree prune` moved from survey to the start of `apply`, keeping survey strictly read-only.
 - A record is merged only when every present tip — local and remote — is proven; a remote copy the other box moved on keeps the record unmerged.
 - New stops: `not-a-repo`, `linked-worktree` (preflight and apply refuse a linked worktree), `dirty-tree` (sync), `bad-answers` (plan).
-- Exit codes: 0 for `ok: true`, 1 for bad arguments (usage on stderr, nothing on stdout), 2 for a stop. Run state lives under `git-common-dir`, so a linked
+- Exit codes: 0 for `ok: true`, 1 for bad arguments (usage on stderr, nothing on stdout) or an engine failure (R33), 2 for a stop. Run state lives under `git-common-dir`, so a linked
   worktree and its main tree share one state dir.
 - `push-trunk` not pushing is `ok: true` with a `reason`, never a stop.
 - `verify` runs every check even after one fails, so the report shows all of them.
 - `GIT_SYNC_CHECK_TIMEOUT_MS` overrides the 10-minute check timeout; it is a test-only hook, not a user setting.
 - The git calls that talk to the network — `sync`'s fetch, the PR-head fetch, the trunk push, a branch push and a remote delete — time out after 5 minutes,
   their whole process group SIGKILLed, and fail the way any non-zero exit fails there (#682). `GIT_SYNC_GIT_NET_TIMEOUT_MS` overrides it, a test-only hook.
+- `GIT_SYNC_GH_TIMEOUT_MS` overrides the 20-second limit of a `gh` call, a test-only hook.
 - A downgraded survey omits remote-only records altogether.
 - A deleted remote branch's recovery line is `git push origin <sha>:refs/heads/<name>`.
 - `sync` rebases onto the fetched `origin/<trunk>` instead of running `git pull`, so the user's `pull.*` config cannot pick the strategy.
@@ -313,7 +346,7 @@ Rulings made while the tasks were implemented that change behaviour this spec de
 - R16 — `apply` re-proves each tip it deletes on its own (local before `branch -D`, remote before `push --delete`) against `origin/<trunk>`, never
   trusting survey's `proof` label. The label only decides whether the PR lookup may stand in (M4), and since R42 it names the tip the action deletes.
 - R17 — a failed `gh` lookup on a GitHub remote makes a record unmergeable ("PR status unknown"); `gh` absent leaves M1–M3 standing, and the report warns
-  that open-PR protection was off.
+  that open-PR protection was off. One failure costs only its own branch, up to the limit in R47.
 - R18 — a worktree mid-rebase or mid-bisect is never asked about and never acted on, like a locked one; its branch is `protected`.
 - R19 — every question has 2–4 options; multiSelect chunks are balanced (never a 1-option chunk), and a single candidate gets a sentinel option (`Keep all`,
   or `Push none` for pushes) that names no branch.
@@ -399,6 +432,18 @@ Rulings made while the tasks were implemented that change behaviour this spec de
   runs in the temporary worktree before that commit; a hit is `skipped` / `secret-or-junk`, with up to five `<path> (<reason>)` in `detail` and never the
   matched text. "Branch, local" is scanned too, since the next run would offer that branch for pushing and a branch push has no scan. The content read
   passes `--text`, so a file git calls binary is read like any other; the staged stat still says `Bin`.
+- R46 — a child with a time limit runs under a supervisor (2026-12-24, #857). The limit of a check, an install or a network git call was a timer in the
+  engine, and the child had its own process group, so a signal to the engine's group ended the timer and not the child: a hung test suite kept running
+  with no limit. `bounded-run.mjs` sits in the child's group and kills it once the engine is gone. A signal handler in the engine was not an option: it
+  waits in `spawnSync`, where no handler runs, and SIGKILL has none. `gh` calls are not detached, so a stop of the engine's group reaches them.
+- R47 — a stalled `gh` stops costing time (2026-12-24, #857, narrows R17). After 3 `gh pr list` calls in a row for one repo have timed out, no more start
+  in that run and every later branch reads `unavailable`, which keeps it from being offered for deletion (R48). A success or a quick failure sets the
+  count back to 0. A PR head whose fetch failed is not fetched again in the run, and after a fetch that timed out no other PR head is fetched.
+- R48 — no PR answer, no offer (2026-12-24, #857, widens R17). A failed lookup kept a branch out of the merged set but not out of the abandoned and
+  gone-unproven question, whose picks `apply` runs with no PR lookup, so a stale branch with an open PR could be deleted. On a GitHub remote a branch
+  that would be superseded, gone-unproven or abandoned is now `protected` when its lookup gave no answer: a timeout, the R47 limit, a failed call, bad
+  output, or no `gh`. The reason ends in `PR status unknown (gh failed)` or `(gh absent)`. M1–M3 still delete with `gh` absent (R17): they need no PR.
+  The cost, accepted: without `gh`, a GitHub repo's old unmerged branches have to be deleted by hand.
 - Phase B (2026-10-15): PR-only trunks — `main` of the dashboard repo accepts changes only through a pull request, so git-sync reads the trunk's rules
   (§6), never pushes a PR-only trunk, and offers to carry its local commits to a PR branch (`carry-trunk`, invariant 11). The design and the rest of the
   release pipeline are in `docs/superpowers/specs/2026-10-15-release-pipeline-design.md`.
