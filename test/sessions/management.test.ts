@@ -1746,6 +1746,19 @@ export async function run(): Promise<number> {
     }));
   }
 
+  // One opener and then a run without it: a search that runs on to the next name, bracket or quote is far from it here, where a repeated opener is near.
+  for (const [prefix, unit] of [['const key = [', '. '], ['const keys = [\n', '#\n'], ['api_keys = [\n', '#\n'], ['const key = [', 'é '], ['const key = [', '.,'],
+    ['key: ["', '. '], ['--key ', '. '], ['const keys = [\n# ', '. '], ['-----BEGIN PRIVATE KEY-----', '. '], ['', 'key:[{'], ['', 'key=`']] as const) {
+    tally(await test(`scrubber stays linear on ${JSON.stringify(prefix)} and 256 KB of ${JSON.stringify(unit)} (#851)`, () => {
+      const text = prefix + unit.repeat(Math.ceil(256 * 1024 / unit.length));
+      const t0 = Date.now();
+      redact.scrubSecretText(text);
+      redact.cutOpenSecretQuote(text);
+      const ms = Date.now() - t0;
+      assert.ok(ms < 1000, `${ms} ms`);
+    }));
+  }
+
   tally(await test('scrubber stays linear on a secret name followed by 256 KB of spaces (#851)', () => {
     const text = 'key' + ' '.repeat(256 * 1024);
     const t0 = Date.now();

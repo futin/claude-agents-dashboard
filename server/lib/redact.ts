@@ -32,6 +32,8 @@ const NAME = /(?<![A-Za-z0-9_-])[A-Za-z0-9_-]+/g;
 const SEPARATOR = /(\\*["'])?\]?[?!]?([ \t]*)(={2,3}|!==?|=>|:=|(?:\?\?|\|\||[?+])?=|:)/y;
 /** An opening quote, with an optional Python/C#/shell string prefix and the backslashes of a string inside a string. */
 const OPENER = /(?:(?:[bBrRuUfF]{1,2}|[@$])(?=\\*["']))?(\\*)(["'`])/y;
+/** The text of a template literal up to its next backtick or the end of its line, whichever is first. */
+const TEMPLATE_TEXT = /[^`\n]*/y;
 const WORD = /[^\s"')]+/y;
 const ARRAY_WORD = /[^\s,[\]{}"'`]+/y;
 /** Left to {@link BEARER}, which keeps the scheme readable. */
@@ -79,13 +81,18 @@ function quotedAt(text: string, at: number): Quoted | null {
   const depth = m[1].length;
   const quote = m[2];
   let body = at + m[0].length;
-  // A template literal is held to its line: in Markdown a lone backtick, or a ``` fence, would otherwise swallow the text after it.
-  const limit = quote === '`' ? lineEnd(text, body) : text.length;
   const triple = depth === 0 && quote !== '`' && text.startsWith(quote + quote, body);
   const delimiter = triple ? quote.repeat(3) : quote;
   if (triple) body += 2;
-  const first = text.indexOf(delimiter, body);
-  for (let i = first; i !== -1 && i < limit; i = text.indexOf(delimiter, i + 1)) {
+  // A template literal is held to its line: in Markdown a lone backtick, or a ``` fence, would otherwise swallow the text after it. The search stops at the
+  // first backtick and does not look for the line's end up front, which would read a long line again for every literal on it.
+  const nextDelimiter = (from: number): number => {
+    if (quote !== '`') return text.indexOf(delimiter, from);
+    const i = skip(TEMPLATE_TEXT, text, from);
+    return text[i] === '`' ? i : -1;
+  };
+  const first = nextDelimiter(body);
+  for (let i = first; i !== -1; i = nextDelimiter(i + 1)) {
     let slashes = 0;
     while (i - slashes > body && text[i - slashes - 1] === '\\') slashes++;
     // Unescaped inside a plain string; inside `\"…\"` the closing quote carries no more backslashes than the opening one did.
@@ -93,7 +100,7 @@ function quotedAt(text: string, at: number): Quoted | null {
       return { kind: 'quoted', body, end: depth === 0 ? i : i - slashes, next: i + delimiter.length, open: false };
     }
   }
-  const end = quote === '`' ? limit : Math.max(lineEnd(text, body), first);
+  const end = quote === '`' ? lineEnd(text, body) : Math.max(lineEnd(text, body), first);
   return { kind: 'quoted', body, end, next: end, open: quote !== '`' };
 }
 
@@ -185,20 +192,26 @@ function quotedBehind(text: string, { kind, body, end }: Word | Quoted): { quote
   return counts ? { quoted, nameStart: start } : null;
 }
 
-/** Whether a secret name that starts in `[from, to)` marks a value of its own. */
+/** Whether a secret name in `[from, to)` marks a value of its own. Only that slice is searched: {@link NAME} would run on to the next name, however far. */
 function marksValue(text: string, from: number, to: number, firstIsLineStart: boolean): boolean {
-  for (let m = matchAt(NAME, text, from); m && m.index < to; m = matchAt(NAME, text, m.index + m[0].length)) {
-    if (isSecretName(m[0]) && valueOf(text, m.index, m.index + m[0].length, firstIsLineStart)) return true;
+  const run = text.slice(from, to);
+  for (let m = matchAt(NAME, run, 0); m; m = matchAt(NAME, run, m.index + m[0].length)) {
+    const start = from + m.index;
+    if (isSecretName(m[0]) && valueOf(text, start, start + m[0].length, firstIsLineStart)) return true;
   }
   return false;
 }
 
 /**
  * Walk `text` once and report the span of every secret value, quotes excluded, in order. Returns where the first name whose quoted value never closes
- * starts, or -1. Every step resumes past what it read, so the walk is linear.
+ * starts, or -1. To stay linear, a step resumes past what it read, or reads no further than the word, line or closing quote it was asked about; a search that
+ * may run on to the end of the text must not be started again for each word, quote or bracket.
  */
 function walkSecrets(text: string, firstIsLineStart: boolean, onSpan: (start: number, end: number) => void): number {
   let openAt = -1;
+  let commentEnd = -1;
+  /** The end of the line at `at`, read once per line: one long line can open a list and a comment many times. The walk only moves forward. */
+  const endOfComment = (at: number): number => (commentEnd < at ? (commentEnd = lineEnd(text, at)) : commentEnd);
   const report = (start: number, end: number) => { if (end > start) onSpan(start, end); };
   /** Reports one value, and what stands behind a word that turns out to be a name itself; returns where to go on. */
   const take = (first: Value, firstName: number): number => {
@@ -245,8 +258,9 @@ function walkSecrets(text: string, firstIsLineStart: boolean, onSpan: (start: nu
     let i = at;
     /** The list ends at `i`: an unquoted value runs on to the next blank, so what is glued to the bracket or brace goes as well. */
     const finish = (): number | Word => {
+      if (!words || !(keyQuoted || onFirstLine)) return i;
       const end = skip(WORD, text, i);
-      return !words || !(keyQuoted || onFirstLine) || holdsNoValue(text.slice(i, end)) ? i : { kind: 'word', body: i, end };
+      return holdsNoValue(text.slice(i, end)) ? i : { kind: 'word', body: i, end };
     };
     while (i < text.length) {
       const c = text[i];
@@ -262,7 +276,7 @@ function walkSecrets(text: string, firstIsLineStart: boolean, onSpan: (start: nu
         if (!(keyQuoted && isJsonLiteral(text.slice(i, end)))) report(i, end);
       } else {
         const comment = c === '#' || text.startsWith('//', i);
-        if (comment) end = lineEnd(text, i);
+        if (comment) end = endOfComment(i);
         if ((!comment && !onFirstLine) || marksValue(text, i, end, firstIsLineStart)) return i;
       }
       i = end;
