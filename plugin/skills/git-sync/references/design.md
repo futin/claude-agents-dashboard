@@ -157,6 +157,9 @@ An action on the `merged` basis also carries `proof`, the survey's proof of the 
 A deletion is not judged: it adds nothing to a commit, and removing a committed `.env` or `node_modules/` is the cleanup these rules ask for. A rename is
 judged by its new name. A path refused by its name is not measured or read, and a file over 10 MB is not read.
 
+What cannot be read stops the scan as `scan-failed` instead of passing: a staged blob missing from the object store, and a file name that is not valid UTF-8,
+which cannot be passed back to git. A staged submodule is judged by its path, whatever `diff.ignoreSubmodules` says.
+
 Output names each hit with its path and reason, never the secret itself. The model additionally reads the staged stat (names only, not the diff) before
 writing the message. The commit follows the session's normal attribution rules.
 
@@ -380,8 +383,9 @@ Rulings made while the tasks were implemented that change behaviour this spec de
   (`rev-parse --git-path index`, which honours `GIT_INDEX_FILE`) to `<index>.git-sync-scan`, points `GIT_INDEX_FILE` at the copy for `add -A` and every
   scan call, and renames it over the index at the end; a hit or an error deletes it. Before this a run killed by a timeout left everything staged, secrets
   included, and the next run took that state for the user's own. It is a file copy and never `write-tree`/`read-tree`, so skip-worktree, assume-unchanged
-  and intent-to-add entries survive a stop. A leftover copy, and git's lock on it, are deleted at the start of the next run. The rename refuses while
-  `<index>.lock` exists, as `add -A` on the real index did. An index an older version left fully staged cannot be told apart from the user's own staging
+  and intent-to-add entries survive a stop. A leftover copy, and git's lock on it, are deleted at the start of the next run. The rename holds
+  `<index>.lock` and refuses with `scan-failed` when another process has it, as `add -A` on the real index did, or when the index is no longer
+  byte-identical to the one copied: a merge or a branch switch that finished during the scan moved HEAD too, and the copy would stage its reversal. An index an older version left fully staged cannot be told apart from the user's own staging
   and is left alone. Names and sizes are read in one git call each and contents in batches, never one launch per path.
 - Phase B (2026-10-15): PR-only trunks — `main` of the dashboard repo accepts changes only through a pull request, so git-sync reads the trunk's rules
   (§6), never pushes a PR-only trunk, and offers to carry its local commits to a PR branch (`carry-trunk`, invariant 11). The design and the rest of the

@@ -136,7 +136,7 @@ Two stops are the exception: relay their envelope directly and never run `report
 | `no-origin` | preflight and later | Add an `origin` remote; this skill works only against `origin`. |
 | `no-trunk` | preflight and later | Set `origin/HEAD` (`git remote set-head origin -a`) or create `main`/`master`. |
 | `secret-or-junk-staged` | stage-scan | Remove, ignore or commit by hand each hit in `detail.hits`; the index is as it was. |
-| `scan-failed` | stage-scan | The scan itself failed; the index is as it was. Report `detail.message`. |
+| `scan-failed` | stage-scan | The scan itself failed, or another git process wrote the index while it ran; stage-scan changed nothing. Report `detail.message`. |
 | `dirty-tree` | sync | Something is still uncommitted after phase 1; commit or stash it by hand. |
 | `fetch-failed` | sync | Fix network or auth for `origin`; classifying against a stale origin is unsafe. |
 | `no-upstream` | sync | Set the trunk's upstream to `origin/<trunk>`. |

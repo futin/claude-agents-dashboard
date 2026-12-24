@@ -15,8 +15,9 @@ const REAL_GIT = spawnSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf
 
 // Installs a `git` on PATH, ahead of the world's own sandboxed one, that proxies straight through to the real binary except where told not to
 // (fixture-only; nothing in the engine itself is stubbed or bypassed). `failOn` fails any call whose argv holds that exact word, `killParentOn`
-// SIGKILLs the engine that made the call, and every call's argv is logged first. `calls()` reads that log; `PATH` goes to `w.cli`'s `extraEnv`.
-function wrapGit(w, { failOn = null, killParentOn = null } = {}) {
+// SIGKILLs the engine that made the call, and every call's argv is logged first. `peer` is a git argv another session runs, on the real index, once: during
+// the first content read. `calls()` reads that log; `PATH` goes to `w.cli`'s `extraEnv`.
+function wrapGit(w, { failOn = null, killParentOn = null, peer = null } = {}) {
   const dir = fs.mkdtempSync(path.join(w.root, 'wrapped-git-'))
   const log = path.join(dir, 'calls.jsonl')
   const script = [
@@ -32,6 +33,13 @@ function wrapGit(w, { failOn = null, killParentOn = null } = {}) {
     `  process.kill(process.ppid, 'SIGKILL')`,
     `  process.exit(1)`,
     `}`,
+    `const peer = ${JSON.stringify(peer)}`,
+    `const peerRan = ${JSON.stringify(path.join(dir, 'peer-ran'))}`,
+    `if (peer && argv.includes('-U0') && !require('fs').existsSync(peerRan)) {`,
+    `  const { GIT_INDEX_FILE, ...env } = process.env`,
+    `  const ran = spawnSync(${JSON.stringify(REAL_GIT)}, ['-C', ${JSON.stringify(w.a)}, ...peer], { env })`,
+    `  require('fs').writeFileSync(peerRan, String(ran.status))`,
+    `}`,
     `const result = spawnSync(${JSON.stringify(REAL_GIT)}, argv, { stdio: 'inherit' })`,
     `process.exit(result.status ?? 1)`,
     '',
@@ -40,7 +48,8 @@ function wrapGit(w, { failOn = null, killParentOn = null } = {}) {
   fs.writeFileSync(file, script, { mode: 0o755 })
   fs.chmodSync(file, 0o755)
   const calls = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : [])
-  return { PATH: `${dir}:${w.env.PATH}`, calls }
+  const peerStatus = () => fs.readFileSync(path.join(dir, 'peer-ran'), 'utf8')
+  return { PATH: `${dir}:${w.env.PATH}`, calls, peerStatus }
 }
 
 // `-U0` is what tells the scan's content reads from its other diffs.
@@ -582,4 +591,124 @@ test('T3.33 the committed versions count towards a batch: two shrunken 20 MB fil
   const wrapped = wrapGit(w)
   assert.equal(w.cli(w.a, ['stage-scan'], { PATH: wrapped.PATH }).json.ok, true)
   assert.deepEqual(contentReads(wrapped).map((argv) => argv.slice(argv.indexOf('--') + 1)), [['a.txt'], ['b.txt']])
+})
+
+test('T3.34 a merge that finishes during the scan stops it as scan-failed and keeps the index the merge wrote', (t) => {
+  const w = world(t)
+  w.git(w.a, 'checkout', '-q', '-b', 'peer')
+  w.commit(w.a, { file: 'peer.txt', content: 'peer\n', msg: 'peer work' })
+  w.git(w.a, 'checkout', '-q', 'main')
+  fs.writeFileSync(path.join(w.a, 'plain.txt'), 'x\n')
+  const before = indexBytes(w)
+  const wrapped = wrapGit(w, { peer: ['merge', '--ff-only', 'peer'] })
+
+  const result = w.cli(w.a, ['stage-scan'], { PATH: wrapped.PATH })
+  assert.equal(wrapped.peerStatus(), '0', 'fixture: the merge ran during the scan')
+  assert.notEqual(indexBytes(w), before, 'fixture: the merge wrote the index')
+  assert.equal(result.json.stop, 'scan-failed', JSON.stringify(result.json))
+  assert.match(result.json.detail.message, /changed during the scan/)
+  assert.equal(w.git(w.a, 'status', '--porcelain'), '?? plain.txt')
+  assert.deepEqual(strayIndexFiles(w), [])
+
+  assert.deepEqual(w.cli(w.a, ['stage-scan']).json.staged, ['plain.txt'], 'the next run stages on top of the merge')
+})
+
+test('T3.35 an index that appears during the scan of a repo without one is kept', (t) => {
+  const w = world(t)
+  fs.rmSync(path.join(w.a, '.git', 'index'))
+  fs.writeFileSync(path.join(w.a, 'plain.txt'), 'x\n')
+  const wrapped = wrapGit(w, { peer: ['read-tree', 'HEAD'] })
+  const result = w.cli(w.a, ['stage-scan'], { PATH: wrapped.PATH })
+  assert.equal(wrapped.peerStatus(), '0', 'fixture: read-tree ran during the scan')
+  assert.equal(result.json.stop, 'scan-failed', JSON.stringify(result.json))
+  assert.equal(w.git(w.a, 'ls-files'), '.gitignore')
+  assert.deepEqual(strayIndexFiles(w), [])
+})
+
+// A repository inside `w.a` at `name`, committed there as a submodule entry and then moved to a new commit.
+function movedSubmodule(w, name) {
+  const dir = path.join(w.a, name)
+  w.git(w.a, 'init', '-q', dir)
+  w.commit(dir, { file: 'in.txt', content: 'one\n', msg: 'one' })
+  w.git(w.a, '-c', 'advice.addEmbeddedRepo=false', 'add', name)
+  w.git(w.a, 'commit', '-q', '-m', 'add submodule')
+  w.commit(dir, { file: 'in.txt', content: 'two\n', msg: 'two' })
+}
+
+test('T3.36 no diff setting hides a staged submodule: a moved one at .env is refused, elsewhere it is allowed and listed', (t) => {
+  for (const [key, value] of [['diff.ignoreSubmodules', 'all'], ['diff.submodule', 'log']]) {
+    const secret = world(t)
+    movedSubmodule(secret, '.env')
+    secret.git(secret.a, 'config', key, value)
+    assert.deepEqual(secret.cli(secret.a, ['stage-scan']).json.detail?.hits, [{ path: '.env', reason: 'secret-path' }], key)
+
+    const plain = world(t)
+    movedSubmodule(plain, 'lib')
+    plain.git(plain.a, 'config', key, value)
+    const result = plain.cli(plain.a, ['stage-scan'])
+    assert.equal(result.json.ok, true, JSON.stringify(result.json))
+    assert.deepEqual(result.json.staged, ['lib'], key)
+  }
+})
+
+// `git diff` reads an unchanged working-tree file in place of its missing blob, so only the size read can see that it is gone.
+test('T3.37 a staged file whose blob is missing stops the scan as scan-failed, never as 0 bytes', (t) => {
+  const w = world(t)
+  const file = path.join(w.a, 'big.txt')
+  fs.writeFileSync(file, 'x\n'.repeat(5.5 * 1024 * 1024))
+  // Older than the index, so git trusts the entry and `add -A` does not write the blob again.
+  fs.utimesSync(file, new Date(Date.now() - 60_000), new Date(Date.now() - 60_000))
+  w.git(w.a, 'add', 'big.txt')
+  const id = w.git(w.a, 'rev-parse', ':big.txt')
+  fs.rmSync(path.join(w.a, '.git', 'objects', id.slice(0, 2), id.slice(2)))
+  const before = indexBytes(w)
+
+  const result = w.cli(w.a, ['stage-scan'])
+  assert.equal(result.json.stop, 'scan-failed', JSON.stringify(result.json))
+  assert.match(result.json.detail.message, new RegExp(id))
+  assert.equal(indexBytes(w), before)
+})
+
+// Stages `content` under a name given as bytes. macOS cannot create such a file, so the entry is skip-worktree, which `add -A` leaves alone.
+function stageBytesName(w, name, content) {
+  const id = w.gitIn(w.a, content, 'hash-object', '-w', '--stdin')
+  w.gitIn(w.a, Buffer.concat([Buffer.from(`100644 ${id}\t`), name, Buffer.from('\0')]), 'update-index', '-z', '--index-info')
+  w.gitIn(w.a, Buffer.concat([name, Buffer.from('\0')]), 'update-index', '-z', '--skip-worktree', '--stdin')
+}
+
+test('T3.38 a name that is not valid UTF-8 cannot be read back, so it stops the scan instead of passing unread', (t) => {
+  const w = world(t)
+  stageBytesName(w, Buffer.from('caf\xe9.txt', 'latin1'), `key=${AWS_TOKEN}\n`)
+  fs.writeFileSync(path.join(w.a, 'plain.txt'), 'x\n')
+  const before = indexBytes(w)
+  const result = w.cli(w.a, ['stage-scan'])
+  assert.equal(result.json.stop, 'scan-failed', JSON.stringify(result.json))
+  assert.match(result.json.detail.message, /1 of 2 staged diffs.*not valid UTF-8: caf\uFFFD\.txt/)
+  assert.ok(!result.stdout.includes(AWS_TOKEN))
+  assert.equal(indexBytes(w), before)
+})
+
+test('T3.39 a decomposed name is read under its own spelling with core.precomposeunicode on', (t) => {
+  const w = world(t)
+  w.git(w.a, 'config', 'core.precomposeunicode', 'true')
+  const name = 'cafe\u0301.txt'
+  stageBytesName(w, Buffer.from(name), `key=${AWS_TOKEN}\n`)
+  assert.deepEqual(w.cli(w.a, ['stage-scan']).json.detail?.hits, [{ path: name, reason: 'secret-content:aws' }])
+})
+
+test('T3.40 a file that became a symlink, and a file that replaced a directory, are read without a miscount', (t) => {
+  const w = world(t)
+  w.commit(w.a, { file: 'link', content: 'x\n', msg: 'add link' })
+  for (const file of ['dir/a.txt', 'dir/b.txt']) w.commit(w.a, { file, content: 'x\n', msg: `add ${file}` })
+  fs.rmSync(path.join(w.a, 'link'))
+  fs.symlinkSync('elsewhere', path.join(w.a, 'link'))
+  fs.rmSync(path.join(w.a, 'dir'), { recursive: true })
+  fs.writeFileSync(path.join(w.a, 'dir'), 'plain\n')
+  fs.writeFileSync(path.join(w.a, 'empty.txt'), '')
+  fs.writeFileSync(path.join(w.a, 'blob.bin'), Buffer.from([0, 1, 2]))
+  const result = w.cli(w.a, ['stage-scan'])
+  assert.equal(result.json.ok, true, JSON.stringify(result.json))
+
+  fs.writeFileSync(path.join(w.a, 'dir'), `key=${AWS_TOKEN}\n`)
+  assert.deepEqual(w.cli(w.a, ['stage-scan']).json.detail?.hits, [{ path: 'dir', reason: 'secret-content:aws' }])
 })

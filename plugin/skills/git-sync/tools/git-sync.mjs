@@ -436,13 +436,25 @@ function reasonsFor(kind, value) {
 // strips `GIT_EXTERNAL_DIFF` itself for defense in depth, so this belt-and-braces here even if that
 // changes later. `--no-color` and explicit prefixes are cheap insurance against `color.ui=always`
 // and `diff.noprefix` leaking into anything this function's callers still read as text. `global`
-// holds git's own options, the ones that go before the subcommand.
+// holds git's own options, the ones that go before the subcommand. `--ignore-submodules=none` and `--submodule=short` do the same for the submodule
+// settings: `diff.ignoreSubmodules=all` hides a staged submodule from every listing, and `diff.submodule=log` prints it without a `diff --git` header.
 function scanDiff(ctx, args, { raw = false, global = [] } = {}) {
   const env = { ...ctx.env }
   delete env.GIT_EXTERNAL_DIFF
   return (raw ? gitRaw : gitOk)(
     ctx.root,
-    [...global, 'diff', '--no-ext-diff', '--no-textconv', '--no-color', '--src-prefix=a/', '--dst-prefix=b/', ...args],
+    [
+      ...global,
+      'diff',
+      '--no-ext-diff',
+      '--no-textconv',
+      '--no-color',
+      '--ignore-submodules=none',
+      '--submodule=short',
+      '--src-prefix=a/',
+      '--dst-prefix=b/',
+      ...args,
+    ],
     { env },
   )
 }
@@ -455,42 +467,61 @@ function stagedNames(ctx) {
   return raw === '' ? [] : raw.split('\0').filter(Boolean)
 }
 
-// What the scan judges: every staged path that brings content, with the blob ids of its new and its committed version. `d` leaves deletions out, since they
-// add nothing to a commit; `--no-renames` lists a rename under its new name as a plain new path. Each record is `:<modes> <old> <new> <status>` NUL
-// `<path>` NUL.
+// What the scan judges: every staged path that brings content, with the blob ids of its new and its committed version, null where that side has no blob (a
+// new file's old side, a submodule's commit). `d` leaves deletions out, since they add nothing to a commit; `--no-renames` lists a rename under its new
+// name as a plain new path. Each record is `:<old mode> <new mode> <old id> <new id> <status>` NUL `<path>` NUL. `headers` is how many `diff --git`
+// headers the path's diff has: git prints a change of type (a file that became a symlink) as a removal and an addition.
 function stagedBlobs(ctx) {
   const raw = scanDiff(ctx, ['--cached', '--raw', '-z', '--no-abbrev', '--no-renames', '--diff-filter=d'], { raw: true })
   const fields = raw.split('\0')
   const blobs = []
   for (let i = 0; i + 1 < fields.length; i += 2) {
-    const [, , oldId, newId] = fields[i].split(' ')
-    blobs.push({ path: fields[i + 1], oldId, newId })
+    const [oldMode, newMode, oldId, newId, status] = fields[i].slice(1).split(' ')
+    const blobId = (mode, id) => (mode === '000000' || mode === '160000' ? null : id)
+    blobs.push({ path: fields[i + 1], oldId: blobId(oldMode, oldId), newId: blobId(newMode, newId), headers: status === 'T' ? 2 : 1 })
   }
   return blobs
 }
 
 // The size of each blob id, from one `cat-file` call. Staged blobs, never the working-tree files (§8), so a filter or a working-tree-only edit can never
-// change the verdict. An id with no blob here is 0 bytes: the all-zero id of a new file's old side, and a submodule's commit.
+// change the verdict. A null id is 0 bytes. A blob git cannot find throws: its size is unknown, and the content read would not fail on it, because git diff
+// reads an unchanged working-tree file in its place.
 function blobSizes(ctx, ids) {
-  const sizes = new Map(ids.map((id) => [id, 0]))
-  if (sizes.size === 0) return sizes
-  const out = gitOk(ctx.root, ['cat-file', '--batch-check'], { env: ctx.env, input: [...sizes.keys()].join('\n') + '\n' })
+  const sizes = new Map([[null, 0]])
+  const wanted = [...new Set(ids)].filter((id) => id !== null)
+  if (wanted.length === 0) return sizes
+  const out = gitOk(ctx.root, ['cat-file', '--batch-check'], { env: ctx.env, input: wanted.join('\n') + '\n' })
   for (const line of out.split('\n')) {
     const [id, type, size] = line.split(' ')
     if (type === 'blob') sizes.set(id, Number(size))
   }
+  const missing = wanted.find((id) => !sizes.has(id))
+  if (missing) throw new Error(`blob ${missing} is staged or committed but cannot be read from the object store`)
   return sizes
 }
 
-// Every added line staged for `paths`, in one list: the caller knows which paths it asked for, and no path is ever parsed out of a diff header, where
+// Every added line staged for `files`, in one list: the caller knows which paths it asked for, and no path is ever parsed out of a diff header, where
 // `diff.noprefix` or a control character in a filename could desync a match from its file. `--literal-pathspecs` because these are paths, not patterns:
 // a leading `:` would otherwise be pathspec magic and the file would go unread. `--no-renames` because paths read together could be paired up, and a copy
 // (`diff.renames=copies`) prints only its differences. `-U0` means every remaining `+` line is content, not context; binary files never emit content
 // lines at all. A content line that itself begins `++` is skipped along with the real `+++ b/<path>` header line, a known, accepted edge case.
-function stagedAddedLines(ctx, paths) {
-  const diffText = scanDiff(ctx, ['--cached', '-U0', '--no-renames', '--', ...paths], { global: ['--literal-pathspecs'] })
-  return diffText
-    .split('\n')
+//
+// A path that matches nothing would leave its file unread and look clean, so the headers are counted and a shortfall throws. A name that is not valid UTF-8
+// does that: it was decoded to U+FFFD and cannot be passed back. `core.precomposeunicode` would do it on macOS to a decomposed name, by recomposing the
+// argument, so it is off here. `--diff-filter=d` keeps the count exact: a file that replaced a directory also matches the deletions under that directory.
+function stagedAddedLines(ctx, files) {
+  const paths = files.map((file) => file.path)
+  const lines = scanDiff(ctx, ['--cached', '-U0', '--no-renames', '--diff-filter=d', '--', ...paths], {
+    global: ['-c', 'core.precomposeunicode=false', '--literal-pathspecs'],
+  }).split('\n')
+  const expected = files.reduce((sum, file) => sum + file.headers, 0)
+  const shown = lines.filter((line) => line.startsWith('diff --git ')).length
+  if (shown !== expected) {
+    const undecodable = paths.filter((p) => p.includes('\uFFFD'))
+    const why = undecodable.length > 0 ? `; not valid UTF-8: ${undecodable.join(', ')}` : ''
+    throw new Error(`the content read returned ${shown} of ${expected} staged diffs, so a file would go unscanned${why}`)
+  }
+  return lines
     .filter((line) => line.startsWith('+') && !line.startsWith('+++'))
     .map((line) => line.slice(1))
 }
@@ -498,7 +529,7 @@ function stagedAddedLines(ctx, paths) {
 // The bounds of one content read: its paths fit an argv, and its diff fits SPAWN_MAX_BUFFER.
 const CONTENT_BATCH = { paths: 500, bytes: 32 * 1024 * 1024, pathBytes: 128 * 1024 }
 
-// Splits `[{ path, bytes }]` into runs within CONTENT_BATCH, in order; a file over a bound on its own still gets a batch.
+// Splits `[{ path, bytes, headers }]` into runs within CONTENT_BATCH, in order; a file over a bound on its own still gets a batch.
 function contentBatches(files) {
   const batches = []
   let room = null
@@ -508,7 +539,7 @@ function contentBatches(files) {
       batches.push([])
       room = { ...CONTENT_BATCH }
     }
-    batches.at(-1).push(file.path)
+    batches.at(-1).push(file)
     room.paths -= 1
     room.bytes -= file.bytes
     room.pathBytes -= pathBytes
@@ -530,12 +561,12 @@ export function scanStaged(ctx) {
   for (const blob of measured) reasons.set(blob.path, reasonsFor('size', sizes.get(blob.newId)))
 
   // The committed version counts too: the diff prints the lines it loses.
-  const readable = measured.filter(passed).map((blob) => ({ path: blob.path, bytes: sizes.get(blob.newId) + sizes.get(blob.oldId) }))
+  const readable = measured.filter(passed).map((blob) => ({ ...blob, bytes: sizes.get(blob.newId) + sizes.get(blob.oldId) }))
   for (const batch of contentBatches(readable)) {
     const found = reasonsFor('content', stagedAddedLines(ctx, batch))
     if (found.length === 0) continue
-    if (batch.length === 1) reasons.set(batch[0], found)
-    else for (const p of batch) reasons.set(p, reasonsFor('content', stagedAddedLines(ctx, [p])))
+    if (batch.length === 1) reasons.set(batch[0].path, found)
+    else for (const file of batch) reasons.set(file.path, reasonsFor('content', stagedAddedLines(ctx, [file])))
   }
 
   return [...reasons].flatMap(([p, list]) => list.map((reason) => ({ path: p, reason })))
@@ -545,6 +576,26 @@ export function scanStaged(ctx) {
 // prints relative to the cwd git ran in — `-C root` — so it is resolved against `root`, as `--git-common-dir` is in `context()`.
 function indexPath(ctx) {
   return path.resolve(ctx.root, gitOk(ctx.root, ['rev-parse', '--git-path', 'index'], { env: ctx.env }))
+}
+
+// Puts the scanned copy in the index's place, or throws when the index is no longer the one that was copied (`taken`: its bytes, null when there was none).
+// A git command that ran during the scan, a merge or a branch switch, may have moved HEAD and the working tree with the index, and the copy would then
+// stage the reversal of its work. Git's own lock is held around the comparison and the rename, so no git process can write the index between the two.
+function replaceIndex(index, copy, taken) {
+  const lock = `${index}.lock`
+  try {
+    fs.closeSync(fs.openSync(lock, 'wx'))
+  } catch (err) {
+    throw err.code === 'EEXIST' ? new Error(`${lock} exists: another git process is using the index`) : err
+  }
+  try {
+    const now = fs.existsSync(index) ? fs.readFileSync(index) : null
+    const same = taken === null || now === null ? taken === now : taken.equals(now)
+    if (!same) throw new Error(`${index} changed during the scan: another git process wrote it`)
+    if (fs.existsSync(copy)) fs.renameSync(copy, index)
+  } finally {
+    fs.rmSync(lock, { force: true })
+  }
 }
 
 // Phase 1 (§4, §8). `repo()` is called for the same reason it backs preflight: no-origin/no-trunk
@@ -569,6 +620,7 @@ function stageScan(ctx) {
   try {
     discardCopy()
     if (fs.existsSync(index)) fs.copyFileSync(index, copy)
+    const taken = fs.existsSync(copy) ? fs.readFileSync(copy) : null
     const scan = { ...ctx, env: { ...ctx.env, GIT_INDEX_FILE: copy } }
     gitOk(scan.root, ['add', '-A'], { env: scan.env })
 
@@ -577,9 +629,7 @@ function stageScan(ctx) {
 
     const staged = stagedNames(scan)
     const stat = scanDiff(scan, ['--cached', '--stat'])
-    // A rename does not ask for git's lock, so ask here: another git process is writing the index.
-    if (fs.existsSync(`${index}.lock`)) throw new Error(`${index}.lock exists: another git process is using the index`)
-    if (fs.existsSync(copy)) fs.renameSync(copy, index)
+    replaceIndex(index, copy, taken)
     return { staged, stat, clean: staged.length === 0 }
   } catch (err) {
     discardCopy()
