@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+import { dirCacheStats, resetDirCache } from '../../server/lib/dir-cache.js';
 import { copyTarget } from '../../server/lib/resume-target.js';
 import * as scan from '../../server/lib/scan.js';
 import { setWarmSliceMs } from '../../server/lib/transcript.js';
@@ -1844,6 +1845,27 @@ export async function run(): Promise<number> {
     const warm = countReaddirs(root, () => usageKeys(root));
     assert.deepStrictEqual(warm.result, want);
     assert.strictEqual(warm.readdirs, 0, 'a warm tree costs 0 readdirs');
+  })) p++; else f++;
+
+  if (test('dir cache: five deleted sessions with subagents leave 2 entries held after the next usage walk, the root and the project', () => {
+    resetDirCache();
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-usage-deleted-'));
+    const project = path.join(root, '-a-p1');
+    const ids = ['s1', 's2', 's3', 's4', 's5'];
+    for (const id of ids) {
+      fs.mkdirSync(path.join(project, id, 'subagents'), { recursive: true });
+      fs.writeFileSync(path.join(project, `${id}.jsonl`), '{}\n');
+      fs.writeFileSync(path.join(project, id, 'subagents', `agent-${id}.jsonl`), '{}\n');
+    }
+    ageTree(root);
+    assert.strictEqual(scan.listUsageTranscripts(root).length, 10);
+    assert.strictEqual(dirCacheStats().entries, 7);
+    for (const id of ids) {
+      fs.rmSync(path.join(project, id), { recursive: true });
+      fs.rmSync(path.join(project, `${id}.jsonl`));
+    }
+    assert.strictEqual(scan.listUsageTranscripts(root).length, 0);
+    assert.strictEqual(dirCacheStats().entries, 2);
   })) p++; else f++;
 
   if (test('dir cache: a subagent file written into a warm subagents/ dir appears with its parent id', () => {

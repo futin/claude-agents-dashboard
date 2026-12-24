@@ -136,8 +136,8 @@ the walk: on 2026-11-24 (macOS, 366 project dirs, 3,477 top-level transcripts) `
 dir and 8.7 ms the stats. A directory's mtime does move when an entry is added, removed or renamed, so `cachedEntries(dir)` stats the dir and serves the held
 entry list while its `mtimeMs` and `ino` are unchanged — and only when that list was read at least `RACY_MS` (2 s) after the mtime, git's "racily clean" rule,
 so a coarse-mtime filesystem (1 s on HFS+ and some WSL or network mounts) cannot hide an entry created in the same tick as the read. Re-reading a dir drops
-the held lists of child dirs it no longer names. A walk without tiers still stats every file, so there an append to an old file shows on the next walk.
-After, on the same machine (2026-11-24, macOS, 367 project dirs, 3,480 top-level transcripts): `listTranscripts` 52 → 16 ms warm median, and
+the held lists of every dir below a child it no longer names. A walk without tiers still stats every file, so there an append to an old file shows on the
+next walk. After, on the same machine (2026-11-24, macOS, 367 project dirs, 3,480 top-level transcripts): `listTranscripts` 52 → 16 ms warm median, and
 `findTranscript`'s no-refs name walk 35 → 1.2 ms. Two smaller per-poll costs went with it: `subagentRunning` keeps each subagent file's verdict against
 its `mtimeMs` and `size` and re-parses only a file that changed (each scan starts with `pruneSubagentVerdicts`, which drops every entry past `SUBAGENT_STALL_MS`, so a session that left the candidate pool does not
 keep its entries, #790), and launch adoption's

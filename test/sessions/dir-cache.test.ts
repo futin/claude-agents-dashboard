@@ -107,6 +107,77 @@ export function run(): number {
     assert.strictEqual(dirCacheStats().entries, 1);
   })) p++; else f++;
 
+  /** A fresh dir with an aged `<session>/subagents/` for each name in `sessions`. */
+  const project = (dir: string, sessions: string[]): string => {
+    for (const s of sessions) {
+      fs.mkdirSync(path.join(dir, s, 'subagents'), { recursive: true });
+      age(path.join(dir, s, 'subagents'));
+      age(path.join(dir, s));
+    }
+    age(dir);
+    return dir;
+  };
+  const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'cad-dc-'));
+  const agents = (dir: string, s: string) => path.join(dir, s, 'subagents');
+
+  if (test('a deleted session drops its subagents listing when the project is re-read, though the session dir itself was never held', () => {
+    resetDirCache();
+    const P = project(tmp(), ['s']);
+    cachedEntries(P);
+    cachedEntries(agents(P, 's'));
+    assert.strictEqual(dirCacheStats().entries, 2);
+    fs.rmSync(path.join(P, 's'), { recursive: true });
+    cachedEntries(P);
+    assert.strictEqual(dirCacheStats().entries, 1);
+  })) p++; else f++;
+
+  if (test('a deleted project drops the listings of all its sessions when the root is re-read', () => {
+    resetDirCache();
+    const root = tmp();
+    const P = project(path.join(root, 'P'), ['s1', 's2']);
+    age(root);
+    for (const d of [root, P, agents(P, 's1'), agents(P, 's2')]) cachedEntries(d);
+    assert.strictEqual(dirCacheStats().entries, 4);
+    fs.rmSync(P, { recursive: true });
+    cachedEntries(root);
+    assert.strictEqual(dirCacheStats().entries, 1);
+  })) p++; else f++;
+
+  if (test('mirror: deleting s1 keeps the held listing of s10, which is served without a readdir', () => {
+    resetDirCache();
+    const P = project(tmp(), ['s1', 's10']);
+    for (const d of [P, agents(P, 's1'), agents(P, 's10')]) cachedEntries(d);
+    fs.rmSync(path.join(P, 's1'), { recursive: true });
+    cachedEntries(P);
+    assert.strictEqual(dirCacheStats().entries, 2);
+    const { readdirs } = dirCacheStats();
+    cachedEntries(agents(P, 's10'));
+    assert.strictEqual(dirCacheStats().readdirs, readdirs);
+  })) p++; else f++;
+
+  if (test('a held dir read after it was deleted answers [] and drops the listings below it too', () => {
+    resetDirCache();
+    const P = project(tmp(), ['s']);
+    cachedEntries(path.join(P, 's'));
+    cachedEntries(agents(P, 's'));
+    assert.strictEqual(dirCacheStats().entries, 2);
+    fs.rmSync(path.join(P, 's'), { recursive: true });
+    assert.deepStrictEqual(cachedEntries(path.join(P, 's')), []);
+    assert.strictEqual(dirCacheStats().entries, 0);
+  })) p++; else f++;
+
+  if (test('a missing dir that was never held does not go through the map: what is held below it waits for the parent to be re-read', () => {
+    resetDirCache();
+    const P = project(tmp(), ['s']);
+    cachedEntries(P);
+    cachedEntries(agents(P, 's'));
+    fs.rmSync(path.join(P, 's'), { recursive: true });
+    assert.deepStrictEqual(cachedEntries(path.join(P, 's')), []);
+    assert.strictEqual(dirCacheStats().entries, 2);
+    cachedEntries(P);
+    assert.strictEqual(dirCacheStats().entries, 1);
+  })) p++; else f++;
+
   console.log('\n  ' + p + ' passed, ' + f + ' failed');
   return f;
 }
