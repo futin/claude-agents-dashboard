@@ -33,12 +33,31 @@ interface Held {
 const held = new Map<string, Held>();
 let readdirs = 0;
 
-/** Drop the held listings of `dir`'s former child dirs that its new listing no longer names, so the map cannot outgrow the tree. */
+/**
+ * Drop the listing of `dir` and of every held path below it. The walks hold `<project>/<session>/subagents` without ever holding `<project>/<session>`, so
+ * deleting the one key would leave those listings behind for good. Goes through the whole map: call it only for a dir that is known to have gone.
+ */
+function dropTree(dir: string): void {
+  held.delete(dir);
+  const below = dir + path.sep;
+  for (const key of held.keys()) if (key.startsWith(below)) held.delete(key);
+}
+
+/**
+ * The answer for a dir that cannot be stat-ed or read. Only a dir that was held is dropped: the usage walk asks for `subagents/` in every session folder, and
+ * most have none (996 of them against 1,180 held listings, 2026-12-24), so going through the map for each would cost about 120 ms a walk.
+ */
+function unreadable(dir: string): readonly DirEntry[] {
+  if (held.has(dir)) dropTree(dir);
+  return [];
+}
+
+/** Drop the held listings of `dir`'s former child dirs that its new listing no longer names, and all below them, so the map cannot outgrow the tree. */
 function pruneChildren(dir: string, before: readonly DirEntry[] | undefined, after: readonly DirEntry[]): void {
   if (!before) return;
   const kept = new Set(after.filter(e => e.isDir).map(e => e.name));
   for (const e of before) {
-    if (e.isDir && !kept.has(e.name)) held.delete(path.join(dir, e.name));
+    if (e.isDir && !kept.has(e.name)) dropTree(path.join(dir, e.name));
   }
 }
 
@@ -51,12 +70,10 @@ export function cachedEntries(dir: string, nowMs: number = Date.now()): readonly
   try {
     stat = fs.statSync(dir);
   } catch {
-    held.delete(dir);
-    return [];
+    return unreadable(dir);
   }
   if (!stat.isDirectory()) {
-    held.delete(dir);
-    return [];
+    return unreadable(dir);
   }
   const prev = held.get(dir);
   if (prev && prev.mtimeMs === stat.mtimeMs && prev.ino === stat.ino && prev.listedAtMs - stat.mtimeMs >= RACY_MS) return prev.entries;
@@ -66,8 +83,7 @@ export function cachedEntries(dir: string, nowMs: number = Date.now()): readonly
     readdirs++;
     dirents = fs.readdirSync(dir, { withFileTypes: true });
   } catch {
-    held.delete(dir);
-    return [];
+    return unreadable(dir);
   }
   const entries = dirents.map(d => ({ name: d.name, isDir: d.isDirectory() }));
   pruneChildren(dir, prev?.entries, entries);
