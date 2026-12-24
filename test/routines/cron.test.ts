@@ -6,9 +6,9 @@ import type { Cron } from '../../shared/cron.js';
 // Every case runs twice: against the source, and against `plugin/lib/cron.mjs`, the transpiled copy the routine wrapper runs under plain node. The guard
 // in test/guards/plugin-manifest.test.ts proves the copy is today's transpile; this proves the transpile behaves the same.
 type CronModule = typeof shared;
-let { describeCron, isManualCron, lastBefore, nextAfter, parseCron, toCalendarIntervals }: CronModule = shared;
+let { describeCron, isManualCron, lastBefore, nextAfter, parseCron, slotAt, toCalendarIntervals }: CronModule = shared;
 function use(m: CronModule): void {
-  ({ describeCron, isManualCron, lastBefore, nextAfter, parseCron, toCalendarIntervals } = m);
+  ({ describeCron, isManualCron, lastBefore, nextAfter, parseCron, slotAt, toCalendarIntervals } = m);
 }
 const PLUGIN_COPY = new URL('../../plugin/lib/cron.mjs', import.meta.url).href;
 
@@ -191,6 +191,23 @@ function cases(label: string): number {
 
   if (test('lastBefore: "0 0 29 2 *" from 2026 reaches back to the 2024 leap day', () => {
     assert.strictEqual(lastBefore(must('0 0 29 2 *'), at(2026, 10, 19))?.getTime(), at(2024, 2, 29).getTime());
+  })) p++; else f++;
+
+  for (const [cron, now, want] of [
+    ['0 * * * *', new Date(2026, 9, 19, 9, 59, 20), at(2026, 10, 19, 9, 0)],
+    ['0 * * * *', new Date(2026, 9, 19, 10, 0, 0, 0), at(2026, 10, 19, 10, 0)],
+    ['0 * * * *', new Date(2026, 9, 19, 10, 0, 0, 500), at(2026, 10, 19, 10, 0)],
+    ['0 * * * *', new Date(2026, 9, 19, 10, 0, 59, 999), at(2026, 10, 19, 10, 0)],
+    ['* * * * *', new Date(2026, 9, 19, 10, 0, 0, 500), at(2026, 10, 19, 10, 0)],
+  ] as Array<[string, Date, Date]>) {
+    const hms = (d: Date): string => d.toTimeString().slice(0, 8) + '.' + String(d.getMilliseconds()).padStart(3, '0');
+    if (test(`slotAt: "${cron}" at ${hms(now)} is ${hms(want).slice(0, 5)}`, () => {
+      assert.strictEqual(slotAt(must(cron), now)?.getTime(), want.getTime());
+    })) p++; else f++;
+  }
+
+  if (test('slotAt: an expression that never fires is null', () => {
+    assert.strictEqual(slotAt(must('0 0 31 2 *'), at(2026, 10, 19)), null);
   })) p++; else f++;
 
   if (test('toCalendarIntervals: "0 22 * * *" is one Minute/Hour dict', () => {

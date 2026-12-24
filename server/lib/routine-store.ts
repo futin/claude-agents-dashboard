@@ -111,9 +111,7 @@ export async function writePinsSnapshotWhenReady(config: Config): Promise<void> 
 function readBootId(): string | null {
   try {
     if (process.platform === 'darwin') {
-      const out = execFileSync('sysctl', ['-n', 'kern.boottime'], { encoding: 'utf8', timeout: 2000 });
-      const m = out.match(/sec = (\d+)/);
-      return m ? m[1] : out.trim();
+      return execFileSync('sysctl', ['-n', 'kern.bootsessionuuid'], { encoding: 'utf8', timeout: 2000 }).trim() || null;
     }
     return fs.readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim();
   } catch {
@@ -131,8 +129,9 @@ export function resetBootId(reader?: (() => string | null) | null): void {
 }
 
 /**
- * The boot id exactly as the wrapper computes it (`bootId()` in `plugin/lib/run-routine.mjs`): the `sec` of `sysctl -n kern.boottime` on macOS, the trimmed
- * `/proc/sys/kernel/random/boot_id` elsewhere, null when neither reads. A lock or owner file from another boot is stale whatever pid it names.
+ * The boot id exactly as the wrapper computes it (`bootId()` in `plugin/lib/run-routine.mjs`): `sysctl -n kern.bootsessionuuid` on macOS, the trimmed
+ * `/proc/sys/kernel/random/boot_id` elsewhere, null when neither reads — never the boot time, which macOS moves with the wall clock, so a live lock read as
+ * another boot's (#853). A lock or owner file from another boot is stale whatever pid it names; `sameBoot` compares.
  * The first non-null answer is kept for the process lifetime — a boot id cannot change under a running process — so the lock sweep pays one `sysctl`
  * per server run, not one per call (#721); a null is not kept, so a transient failure is retried.
  */

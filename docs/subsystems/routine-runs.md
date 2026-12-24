@@ -14,16 +14,26 @@ only process that runs a job. In order:
 2. Take `locks/<job>.lock` by linking a complete temp file into place (it fails on an existing lock, and no reader sees it empty), pid and boot id inside.
    A live pid from this boot whose command line is `run-routine <job>` (or the pre-rename `run-schedule <job>`) makes it append
    `refused` (`running`) and exit **75**; any other lock is stale and taken over, and the reader shows that run as lost. That test and the boot comparison
-   are `isWrapperCommand` and `sameBoot` in `shared/routine-file.ts`, the same two the server's lock sweep runs. The boot id is the seconds of
-   `sysctl -n kern.boottime` on mac and `/proc/sys/kernel/random/boot_id` on WSL. The wrapper and the server (`bootId()` in `routine-store.ts`) both run
+   are `isWrapperCommand` and `sameBoot` in `shared/routine-file.ts`, the same two the server's lock sweep runs. The boot id is
+   `sysctl -n kern.bootsessionuuid` on mac and `/proc/sys/kernel/random/boot_id` on WSL: a UUID per boot, never the boot time, which macOS moves with the
+   wall clock, so that a live lock read as another boot's (#853). A lock still holding the old all-digits id counts as this boot's, and the pid and
+   command-line test decides. The wrapper and the server (`bootId()` in `routine-store.ts`) both run
    `sysctl` with a 2 s timeout and memoise the first non-null id for the process, since the boot id cannot change under a running process (#721); a null
-   is not kept, so a failed read is retried. `test/guards/exec-timeout.test.ts` fails on an `execFileSync` in either file without a `timeout`.
-3. A scheduled fire more than 10 minutes after its slot is marked `late` (never a manual one).
+   is not kept, so a failed read is retried. `test/guards/exec-timeout.test.ts` fails on an `execFileSync` in either file without a `timeout`,
+   and on a boot id compared by hand in any file under `server/`, `shared/` or `plugin/lib/`.
+3. A scheduled fire's slot is the last one at or before the minute it starts in (`slotAt` in `shared/cron.ts`). More than 10 minutes after it, the run is
+   marked `late` (never a manual one).
 4. Compute the steps, append `start`, then per step: run the `when:` gate if the job has one (`bash -c` in the step's cwd and env, its own process
    group, killed at 60 s), then `step-start` — with a `session` only when the step will launch — launch in its own process group, wait (kill at
    `timeout`), `step-end`; then `end`. A gated-out step never mints a session id, exactly like a pin-skipped one, and neither does a step whose cwd is
    missing: that check runs first for every step, gated or not, and fails it `no such cwd <path>` unlaunched. A stop that lands as the gate exits 0
    still ends the step `stopped`, unlaunched.
+
+   **A step ends with everything it started.** When the shell script, the `when:` line or `claude` exits by itself and leaves a process in its group, the
+   wrapper sends the group SIGTERM, then SIGKILL after 10 s, and holds the job's lock until then. The step keeps its own result: `timeout` no longer counts, and
+   a Stop in that window marks only the run `stopped`. The gate is the exception: a Stop while its leftovers are being ended makes the step `stopped`,
+   whatever the gate exited with. A program that must outlive the run has to start its own session (`detached: true` in Node, or what a daemon does by
+   itself); `&` and `nohup` do not do that.
 5. Exit 0 if every step passed, **1** if not, and an `end` with `stopped: true` and exit **143**/**130**/**129** on SIGTERM/SIGINT/SIGHUP: the signal goes
    to the current step's process group, which has 10 s to exit before SIGKILL. A usage error is **64**. An error thrown mid-run exits 1 with no `end`
    record, so the run reads as lost.

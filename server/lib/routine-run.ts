@@ -7,7 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { NAME_RE } from '../../shared/routine-file.js';
+import { NAME_RE, sameBoot } from '../../shared/routine-file.js';
 import type { RoutineRunConflict, RoutineWriteError } from '../../shared/types.js';
 import type { Config } from './config.js';
 import { foldLines } from './jsonl-tail.js';
@@ -41,8 +41,7 @@ function liveLockPid(config: Config, name: string, probe: Probe): number | null 
   try { held = JSON.parse(fs.readFileSync(path.join(routineDirs(config).locks, `${name}.lock`), 'utf8')); } catch { return null; }
   const pid = held?.pid;
   if (typeof pid !== 'number' || !Number.isInteger(pid) || pid <= 0) return null;
-  const mine = bootId();
-  if (held.bootId != null && mine != null && held.bootId !== mine) return null;
+  if (!sameBoot(held.bootId, bootId())) return null;
   return wrapperAlive(pid, name, probe) === true ? pid : null;
 }
 

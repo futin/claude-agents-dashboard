@@ -17,8 +17,8 @@
  *
  * An error thrown mid-run (a full disk under `append`) exits 1 without an `end` record; the server's fold reads that run as lost, which is the truth.
  *
- * Boot id (lock files, and the server's owner.json — keep both readers on this one form): mac = the `sec` of `sysctl -n kern.boottime`,
- * wsl = `/proc/sys/kernel/random/boot_id` trimmed.
+ * Boot id (lock files, and the server's owner.json — keep both readers on this one form): mac = `sysctl -n kern.bootsessionuuid`,
+ * wsl = `/proc/sys/kernel/random/boot_id`, both trimmed. Never the boot time: macOS moves it with the wall clock (#853).
  */
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -27,7 +27,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { folderAccountUuid, folderEnv, listLoginFolders, readAccountStore, sharesProjects } from './account-folders.mjs';
-import { lastBefore, parseCron } from './cron.mjs';
+import { parseCron, slotAt } from './cron.mjs';
 import { clampPermission, isWrapperCommand, parseJob, sameBoot } from './routine-file.mjs';
 
 const NAME_RE = /^[a-z0-9-]+$/;
@@ -92,9 +92,7 @@ function bootId() {
 function readBootId() {
   try {
     if (process.platform === 'darwin') {
-      const out = execFileSync('sysctl', ['-n', 'kern.boottime'], { encoding: 'utf8', timeout: 2000 });
-      const m = out.match(/sec = (\d+)/);
-      return m ? m[1] : out.trim();
+      return execFileSync('sysctl', ['-n', 'kern.bootsessionuuid'], { encoding: 'utf8', timeout: 2000 }).trim() || null;
     }
     return fs.readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim();
   } catch {
@@ -302,8 +300,7 @@ class Wrapper {
     let late = false;
     if (this.trigger === 'schedule') {
       const parsed = parseCron(job.cron);
-      // The fire may land anywhere inside its slot minute, so the slot is the last one strictly before the next minute.
-      const slot = parsed.ok ? lastBefore(parsed.cron, new Date(t0 + 60_000)) : null;
+      const slot = parsed.ok ? slotAt(parsed.cron, new Date(t0)) : null;
       if (slot) { start.slot = slot.toISOString(); late = t0 - slot.getTime() > LATE_MS; }
     }
     Object.assign(start, { late, steps: steps.length, pid: process.pid });
@@ -404,14 +401,16 @@ class Wrapper {
 
   /**
    * Run one step's child in its own process group, so a timeout or a SIGTERM reaches whatever the script backgrounded too. `outcome` is set only
-   * when the wrapper ended it: `timeout` or `stopped`. Once it has, the step does not settle until the whole group is gone — a member that traps
-   * TERM outlives its leader — or the grace runs out and the group is SIGKILLed; only then may the lock go.
+   * when the wrapper ended it: `timeout` or `stopped`. However the leader ended, the step does not settle until the whole group is gone — a member that
+   * traps TERM outlives its leader — or the grace runs out and the group is SIGKILLed; only then may the lock go. What a leader that exited by itself left
+   * behind is ended the same way and the step keeps the leader's own result (#853); a program meant to go on must start its own session.
    */
   spawnStep(cmd, args, opts, input, timeoutMs, combine) {
     return new Promise((resolve) => {
       let stdout = '', stderr = '', combined = '';
       let outcome = null;
       let leader = null;
+      let exited = false;
       let settled = false;
       let deadline = 0;
       let killTimer = null;
@@ -429,8 +428,8 @@ class Wrapper {
         try { process.kill(-child.pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
       };
       const end = (why) => {
-        // A step whose leader already exited on its own keeps its result; only the wait for its pipes was left.
-        if (outcome || settled || leader || child.exitCode !== null) return;
+        // A step whose leader already exited on its own keeps its result; only the wait for its pipes and its group was left.
+        if (outcome || exited || leader) return;
         outcome = why;
         deadline = Date.now() + KILL_GRACE_MS;
         this.killGroup(child, 'SIGTERM');
@@ -449,7 +448,10 @@ class Wrapper {
       const settle = (code, signal) => {
         if (leader) return;
         leader = { code, signal };
-        if (!outcome) return finish();
+        if (!outcome && groupAlive()) {
+          deadline = Date.now() + KILL_GRACE_MS;
+          this.killGroup(child, 'SIGTERM');
+        }
         const poll = () => {
           if (!groupAlive()) return finish();
           if (Date.now() >= deadline) { this.killGroup(child, 'SIGKILL'); return finish(); }
@@ -460,6 +462,8 @@ class Wrapper {
       child.on('error', (e) => { stderr += `${e.message}\n`; if (combine) combined += `${e.message}\n`; settle(null, null); });
       // 'close' waits for every holder of the pipes; a backgrounded grandchild may hold them long after the child exits.
       child.on('exit', (code, signal) => {
+        exited = true;
+        clearTimeout(timer);
         if (outcome) settle(code, signal);
         else setTimeout(() => settle(code, signal), 1000).unref();
       });
