@@ -62,9 +62,17 @@ export function isWrapperCommand(command: string, job: string): boolean {
   return tokens.some((t, i) => WRAPPER_NAMES.has(t.slice(t.lastIndexOf('/') + 1)) && tokens[i + 1] === job);
 }
 
-/** A lock's `bootId` against this host's: one missing on either side counts as the same boot, so a host that cannot read one never reads every lock stale. */
+/** The macOS boot id from before #853: the boot time in seconds, which moved with the wall clock. */
+const OLD_BOOT_ID_RE = /^\d+$/;
+
+/**
+ * A lock's `bootId` against this host's, the one comparison of two boot ids. One missing on either side counts as the same boot, so a host that cannot read
+ * one never reads every lock stale; so does the old all-digits form against the new one, which says nothing either way. The caller's pid and command-line
+ * check then decides: a wrong "same boot" costs that check, a wrong "other boot" removes a live lock.
+ */
 export function sameBoot(held: unknown, mine: string | null): boolean {
-  return held == null || mine == null || held === mine;
+  if (held == null || mine == null || held === mine) return true;
+  return typeof held === 'string' && OLD_BOOT_ID_RE.test(held) !== OLD_BOOT_ID_RE.test(mine);
 }
 
 export const DEFAULT_TIMEOUT_MS = 3_600_000;

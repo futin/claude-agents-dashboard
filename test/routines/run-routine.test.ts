@@ -104,9 +104,7 @@ const after = (argv: string[], flag: string): string | undefined => { const i = 
 function bootId(): string | null {
   try {
     if (process.platform === 'darwin') {
-      const out = execFileSync('sysctl', ['-n', 'kern.boottime'], { encoding: 'utf8' });
-      const m = out.match(/sec = (\d+)/);
-      return m ? m[1] : out.trim();
+      return execFileSync('sysctl', ['-n', 'kern.bootsessionuuid'], { encoding: 'utf8' }).trim();
     }
     return fs.readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim();
   } catch { return null; }
@@ -146,6 +144,14 @@ async function waitFor(pred: () => boolean, ms = 5000): Promise<void> {
     if (Date.now() > until) throw new Error('timed out waiting');
     await sleepMs(25);
   }
+}
+
+/** Whether the pid in `file` is gone within 1 s; one still there is killed, so a failing case leaves no process behind. */
+async function gonePid(file: string): Promise<boolean> {
+  const pid = readPid(file);
+  const dead = await gone(pid, 1000);
+  if (!dead) try { process.kill(pid, 'SIGKILL'); } catch { /* went meanwhile */ }
+  return dead;
 }
 
 function readPid(p: string): number { return Number(fs.readFileSync(p, 'utf8').trim()); }
@@ -371,6 +377,18 @@ export async function run(): Promise<number> {
     assert.deepStrictEqual([recs[0].why, recs[0].heldBy, recs[0].job, recs[0].trigger], ['running', kid.pid, 'held', 'schedule']);
     assert.strictEqual(recs[0].pid, r.pid, 'the refusing wrapper names itself, so Run now can tell its own child\'s refusal from another\'s');
     assert.strictEqual(JSON.parse(fs.readFileSync(path.join(fx.state, 'locks', 'held.lock'), 'utf8')).pid, kid.pid, 'lock left alone');
+    kid.kill('SIGKILL');
+  }));
+
+  tally(await test('a live wrapper whose lock holds the old all-digits boot id still holds it → exit 75 (#853)', async () => {
+    const fx = setup();
+    shellJob(fx, 'held', 'echo hi');
+    const kid = fakeWrapper('held');
+    kids.push(kid);
+    await sleepMs(150);
+    writeLock(fx, 'held', { pid: kid.pid, bootId: '1733000000', job: 'held' });
+    assert.strictEqual(wrap(fx, ['held', '--trigger', 'manual']).code, 75);
+    assert.strictEqual(log(fx)[0].heldBy, kid.pid);
     kid.kill('SIGKILL');
   }));
 
@@ -647,7 +665,7 @@ export async function run(): Promise<number> {
   tally(await test('SIGTERM after the step\'s leader exited 0 (still draining pipes) keeps outcome ok; end.stopped true, exit 143', async () => {
     const fx = setup();
     // The backgrounded sleep inherits stdout, so 'close' waits on it and the wrapper sits in its post-exit window.
-    shellJob(fx, 'drain', 'sleep 3 &\necho $! > "$FAKE_REC/bg.pid"\ntouch "$FAKE_REC/done"');
+    shellJob(fx, 'drain', 'sleep 20 &\necho $! > "$FAKE_REC/bg.pid"\ntouch "$FAKE_REC/done"');
     const kid = spawn(process.execPath, [WRAPPER, 'drain', '--trigger', 'manual'], { env: envFor(fx), stdio: 'ignore' });
     kids.push(kid);
     const exited = new Promise<number | null>((r) => kid.on('exit', (code) => r(code)));
@@ -655,11 +673,83 @@ export async function run(): Promise<number> {
     await sleepMs(150);
     kid.kill('SIGTERM');
     assert.strictEqual(await exited, 143);
-    const bg = readPid(path.join(fx.rec, 'bg.pid'));
-    try { process.kill(bg, 'SIGKILL'); } catch { /* already gone */ }
+    assert.ok(await gonePid(path.join(fx.rec, 'bg.pid')), 'the backgrounded sleep outlived the wrapper');
     const recs = log(fx);
     assert.strictEqual(ofKind(recs, 'step-end')[0].outcome, 'ok');
     assert.strictEqual(ofKind(recs, 'end')[0].stopped, true);
+  }));
+
+  for (const [what, redirect] of [['holding the step\'s pipes', ''], ['with its output redirected', ' > /dev/null 2>&1']]) {
+    tally(await test(`a job that backgrounds a sleep ${what} ends ok, and the sleep is gone when the wrapper exits (#853)`, async () => {
+      const fx = setup();
+      shellJob(fx, 'leaves', `sleep 20${redirect} &\necho $! > "$FAKE_REC/bg.pid"\necho hi`);
+      assert.strictEqual(wrap(fx, ['leaves', '--trigger', 'manual']).code, 0);
+      assert.ok(await gonePid(path.join(fx.rec, 'bg.pid')), 'the sleep outlived the wrapper');
+      const se = ofKind(log(fx), 'step-end')[0];
+      assert.deepStrictEqual([se.outcome, se.exit, se.tail], ['ok', 0, 'hi']);
+      assert.ok(!fs.existsSync(path.join(fx.state, 'locks', 'leaves.lock')), 'lock released');
+    }));
+  }
+
+  const TRAPPED_LEFT = TRAPPED.replace(/\nwait$/, '');
+
+  tally(await test('a background process that ignores SIGTERM is SIGKILLed after the grace; the step stays ok past its timeout: (#853)', async () => {
+    const fx = setup();
+    shellJob(fx, 'leaves', TRAPPED_LEFT, ['timeout: 1s']);
+    assert.strictEqual(wrap(fx, ['leaves', '--trigger', 'manual'], { RUN_ROUTINE_GRACE_MS: '700' }).code, 0);
+    assert.ok(await gonePid(path.join(fx.rec, 'trap.pid')), 'the trapped sleep outlived the wrapper');
+    const se = ofKind(log(fx), 'step-end')[0];
+    assert.strictEqual(se.outcome, 'ok');
+    assert.ok(se.ms >= 1600, `the step did not wait out the grace (${se.ms} ms)`);
+  }));
+
+  tally(await test('a leader killed by a signal keeps that result when timeout: passes while its background process is ended (#853)', async () => {
+    const fx = setup();
+    shellJob(fx, 'leaves', `${TRAPPED_LEFT}\nsleep 0.4\nkill -9 $$`, ['timeout: 1s']);
+    assert.strictEqual(wrap(fx, ['leaves', '--trigger', 'manual'], { RUN_ROUTINE_GRACE_MS: '700' }).code, 1);
+    assert.ok(await gonePid(path.join(fx.rec, 'trap.pid')), 'the trapped sleep outlived the wrapper');
+    const se = ofKind(log(fx), 'step-end')[0];
+    assert.deepStrictEqual([se.outcome, se.why], ['failed', 'signal SIGKILL']);
+  }));
+
+  tally(await test('SIGTERM while a background process is being ended: the lock is still held, the step stays ok, end.stopped true, exit 143 (#853)', async () => {
+    const fx = setup();
+    shellJob(fx, 'leaves', `${TRAPPED_LEFT}\ntouch "$FAKE_REC/done"`);
+    const kid = spawn(process.execPath, [WRAPPER, 'leaves', '--trigger', 'manual'], { env: envFor(fx, { RUN_ROUTINE_GRACE_MS: '2000' }), stdio: 'ignore' });
+    kids.push(kid);
+    const exited = new Promise<number | null>((r) => kid.on('exit', (code) => r(code)));
+    await waitFor(() => fs.existsSync(path.join(fx.rec, 'done')));
+    // Past the 1 s pipe wait, inside the 2 s grace.
+    await sleepMs(1500);
+    const held = fs.existsSync(path.join(fx.state, 'locks', 'leaves.lock'));
+    kid.kill('SIGTERM');
+    const code = await exited;
+    assert.ok(await gonePid(path.join(fx.rec, 'trap.pid')), 'the trapped sleep outlived the wrapper');
+    assert.ok(held, 'the lock was released with the group alive');
+    assert.strictEqual(code, 143);
+    assert.strictEqual(ofKind(log(fx), 'step-end')[0].outcome, 'ok');
+    assert.strictEqual(ofKind(log(fx), 'end')[0].stopped, true);
+  }));
+
+  tally(await test('mirror: a background process in its own session survives the run (#853)', async () => {
+    const fx = setup();
+    const js = 'const c = require("child_process").spawn("sleep", ["20"], { detached: true, stdio: "ignore" }); '
+      + 'require("fs").writeFileSync(process.env.FAKE_REC + "/own.pid", String(c.pid)); c.unref()';
+    shellJob(fx, 'daemon', `"${process.execPath}" -e '${js}'`);
+    assert.strictEqual(wrap(fx, ['daemon', '--trigger', 'manual']).code, 0);
+    const pid = readPid(path.join(fx.rec, 'own.pid'));
+    const survived = alive(pid);
+    try { process.kill(pid, 'SIGKILL'); } catch { /* the failing case */ }
+    assert.ok(survived, 'a process in its own session was ended');
+    assert.strictEqual(ofKind(log(fx), 'step-end')[0].outcome, 'ok');
+  }));
+
+  tally(await test('mirror: a job that leaves nothing behind waits for no grace (#853)', () => {
+    const fx = setup();
+    shellJob(fx, 'plain', 'sleep 0.1 &\nwait\necho hi');
+    assert.strictEqual(wrap(fx, ['plain', '--trigger', 'manual']).code, 0);
+    const { ms } = ofKind(log(fx), 'step-end')[0];
+    assert.ok(ms < 1000, `took ${ms} ms`);
   }));
 
   tally(await test('SIGINT is handled like SIGTERM: end.stopped true, exit 130', async () => {
@@ -712,6 +802,22 @@ export async function run(): Promise<number> {
     assert.strictEqual(start.trigger, 'schedule');
     assert.strictEqual(start.slot, slot.toISOString());
     assert.strictEqual(start.late, true);
+  }));
+
+  tally(await test('--trigger schedule 59 min after an hourly slot → late true, slot the past one, not the next minute\'s (#853)', () => {
+    // The cron minute is the one after the fire's, so a fire that slips into it is on time: run again then.
+    for (let attempt = 0; ; attempt++) {
+      const fx = setup();
+      const next = new Date(Math.floor(Date.now() / 60_000) * 60_000 + 60_000);
+      writeJob(fx, 'hourly', [`cron: "${next.getMinutes()} * * * *"`, 'run: shell'], '```bash\ntrue\n```');
+      assert.strictEqual(wrap(fx, ['hourly', '--trigger', 'schedule']).code, 0);
+      const start = log(fx)[0];
+      if (Date.parse(start.at) >= next.getTime() && attempt < 3) continue;
+      assert.ok(Date.parse(start.slot) <= Date.parse(start.at), `slot ${start.slot} is after the start ${start.at}`);
+      assert.strictEqual(start.slot, new Date(next.getTime() - 3_600_000).toISOString());
+      assert.strictEqual(start.late, true);
+      return;
+    }
   }));
 
   tally(await test('--trigger schedule on a `cron: manual` job runs and records no slot and no late flag', () => {
@@ -861,6 +967,15 @@ export async function run(): Promise<number> {
     assert.deepStrictEqual([se.outcome, se.why, se.exit], ['timeout', 'when: timeout', null]);
     assert.ok(await gone(readPid(path.join(fx.rec, 'sleep.pid'))), 'sleep still alive');
     assert.ok(!launched(fx));
+  }));
+
+  tally(await test('a gate that backgrounds a sleep: the sleep is gone when the wrapper exits, and claude launched (#853)', async () => {
+    const fx = setup();
+    claudeJob(fx, 'gated', ['when: sleep 20 & echo $! > "$FAKE_REC/bg.pid"']);
+    assert.strictEqual(wrap(fx, ['gated', '--trigger', 'manual']).code, 0);
+    assert.ok(await gonePid(path.join(fx.rec, 'bg.pid')), 'the sleep outlived the wrapper');
+    assert.ok(fs.existsSync(path.join(fx.rec, 'argv')), 'claude launched');
+    assert.strictEqual(ofKind(log(fx), 'step-end')[0].outcome, 'ok');
   }));
 
   tally(await test('G6 when: exit 10 printing nothing → skipped, why "when: exit 10"', () => {

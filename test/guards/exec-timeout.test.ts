@@ -2,6 +2,9 @@
  * Every synchronous `execFileSync` in the routine lock path passes a `timeout` (#721): `bootId()` and the wrapper-alive check run inside the lock step of
  * both `server/lib/routine-store.ts` and the plugin wrapper `plugin/lib/run-routine.mjs`, and a wedged `sysctl` or `ps` without one would hold that step —
  * and, on the server, the event loop — for as long as the child hangs.
+ *
+ * The same path compares boot ids only through `sameBoot` (shared/routine-file.ts) and never reads the boot time (#853): macOS moves that value with the
+ * wall clock, and a hand-written `===` beside it read a live wrapper's lock as another boot's.
  */
 import assert from 'node:assert';
 import fs from 'node:fs';
@@ -38,6 +41,23 @@ export function untimedExecCalls(src: string): string[] {
   return out;
 }
 
+/** The boot-time sysctl key, split so this file does not name it: a search for the key finds only real uses. */
+const BOOT_TIME_KEY = ['kern', 'boottime'].join('.');
+
+/** Every line of `src` that names the boot-time key (comments too) or puts a `bootId` directly beside `===` or `!==`. */
+export function bootIdFaults(src: string): string[] {
+  const compared = /\bbootId\b(?:\(\))?\s*[!=]==|[!=]==\s*(?:[\w$]+\??\.)*bootId\b/;
+  return src.split('\n').filter(l => l.includes(BOOT_TIME_KEY) || compared.test(l)).map(l => l.trim());
+}
+
+function sourceFiles(dir: string): string[] {
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap(e => {
+    const full = path.join(dir, e.name);
+    if (e.isDirectory()) return e.name === 'node_modules' ? [] : sourceFiles(full);
+    return /\.(ts|mjs|js)$/.test(e.name) ? [full] : [];
+  });
+}
+
 export function run(): number {
   console.log('\n=== exec timeouts (routine lock path) ===\n');
   let p = 0, f = 0;
@@ -52,10 +72,25 @@ export function run(): number {
   }
 
   if (test('mirror: a sysctl call without a timeout is caught; one with it, and one only in a comment, are not', () => {
-    const bare = "const out = execFileSync('sysctl', ['-n', 'kern.boottime'], { encoding: 'utf8' });";
-    assert.deepStrictEqual(untimedExecCalls(bare), ["execFileSync('sysctl', ['-n', 'kern.boottime'], { encoding: 'utf8' })"]);
+    const bare = "const out = execFileSync('sysctl', ['-n', 'kern.bootsessionuuid'], { encoding: 'utf8' });";
+    assert.deepStrictEqual(untimedExecCalls(bare), ["execFileSync('sysctl', ['-n', 'kern.bootsessionuuid'], { encoding: 'utf8' })"]);
     assert.deepStrictEqual(untimedExecCalls("execFileSync('sysctl', ['-n', String(x)], { encoding: 'utf8', timeout: 2000 });"), []);
     assert.deepStrictEqual(untimedExecCalls("// execFileSync('sysctl', [])\nimport { execFileSync, spawn } from 'node:child_process';"), []);
+  })) p++; else f++;
+
+  if (test('server/, shared/ and the wrapper never read the boot time and compare a bootId only through sameBoot (#853)', () => {
+    const files = [...sourceFiles(path.join(root, 'server')), ...sourceFiles(path.join(root, 'shared')), path.join(root, 'plugin/lib/run-routine.mjs')];
+    const holders = files.filter(file => /\bbootId\b/.test(fs.readFileSync(file, 'utf8')));
+    assert.ok(holders.length >= 3, 'bootId is gone from the routine files — retarget this guard');
+    assert.deepStrictEqual(files.flatMap(file => bootIdFaults(fs.readFileSync(file, 'utf8')).map(l => `${path.relative(root, file)}: ${l}`)), []);
+  })) p++; else f++;
+
+  if (test('mirror: the boot-time key and each hand-written bootId comparison are caught; sameBoot and a null check are not', () => {
+    for (const bad of [`execFileSync('sysctl', ['-n', '${BOOT_TIME_KEY}'])`, `// ${BOOT_TIME_KEY}`, 'if (held.bootId !== mine) return null;',
+      'mine === held?.bootId', 'x === this.bootId', 'bootId() === held']) assert.deepStrictEqual(bootIdFaults(bad), [bad]);
+    for (const good of ['sameBoot(held.bootId, mine)', 'held.bootId != null', 'if (bootMemo !== null) return bootMemo;', 'const mine = bootId();']) {
+      assert.deepStrictEqual(bootIdFaults(good), []);
+    }
   })) p++; else f++;
 
   console.log(`\n  ${p} passed, ${f} failed`);

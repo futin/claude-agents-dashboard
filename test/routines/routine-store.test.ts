@@ -278,6 +278,22 @@ export async function run(): Promise<number> {
     } finally { releaseOwner(); h.done(); }
   });
 
+  t('an owner and a lock in the old boot-id form are kept while their pid is live, against a UUID boot id (#853)', () => {
+    const h = homed();
+    resetBootId(() => 'A1E7F476-02A9-4069-970B-3FEC505ADAC7');
+    try {
+      fs.mkdirSync(h.state, { recursive: true });
+      const text = JSON.stringify({ pid: FOREIGN, bootId: '1733000000', cwd: '/work/tree', port: 4273, at: 'x' });
+      fs.writeFileSync(path.join(h.state, 'owner.json'), text);
+      assert.deepStrictEqual(claimOwner(config(), fakeProbe({ [FOREIGN]: SERVER_CMD })), { ownedBy: '/work/tree:4273' });
+      assert.strictEqual(fs.readFileSync(path.join(h.state, 'owner.json'), 'utf8'), text);
+      writeLock(h.state, 'old-form', lockText(101, '1733000000'));
+      writeLock(h.state, 'old-dead', lockText(999, '1733000000'));
+      assert.deepStrictEqual(sweepLocks(config(), fakeProbe({ 101: 'node /p/lib/run-routine.mjs old-form' })), ['old-dead']);
+      assert.deepStrictEqual(fs.readdirSync(path.join(h.state, 'locks')), ['old-form.lock']);
+    } finally { resetBootId(null); releaseOwner(); h.done(); }
+  });
+
   t('claimOwner: a live pid reused by a process that is not a dashboard server is taken over', () => {
     const h = homed();
     try {
@@ -465,9 +481,7 @@ export async function run(): Promise<number> {
   t('drift guard: the wrapper source still holds the boot id, ps and lock-shape expressions this module mirrors', () => {
     const src = fs.readFileSync(WRAPPER, 'utf8');
     for (const needle of [
-      `execFileSync('sysctl', ['-n', 'kern.boottime'], { encoding: 'utf8', timeout: 2000 })`,
-      'out.match(/sec = (\\d+)/)',
-      `m ? m[1] : out.trim()`,
+      `execFileSync('sysctl', ['-n', 'kern.bootsessionuuid'], { encoding: 'utf8', timeout: 2000 }).trim() || null`,
       `fs.readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim()`,
       `execFileSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8', timeout: 2000 })`,
       `JSON.stringify({ pid: process.pid, bootId: this.bootId, job: this.job })`
