@@ -1647,7 +1647,36 @@ export async function run(): Promise<number> {
     ['{"a_token":1234,"port":1}', '{"a_token":[redacted],"port":1}'],
     ['credentials:\n  "password": "hunter2"', 'credentials:\n  "password": "[redacted]"'],
     ['curl --auth-header X-Api-Key: hunter2 x', 'curl --auth-header [redacted] [redacted] x'],
-    ['password="hunter2 open\nnext', 'password="[redacted]\nnext']
+    ['password="hunter2 open\nnext', 'password="[redacted]\nnext'],
+    // A name inside a list, or after a stray `[`, still marks its own value.
+    ['secrets: [\n  DB_PASSWORD=hunter2,\n  API_KEY=hunter3\n]', 'secrets: [\n  DB_PASSWORD=[redacted]\n  API_KEY=[redacted]\n]'],
+    ['const keys = [\n  // DB_PASSWORD=hunter2\n  a\n]', 'const keys = [\n  // DB_PASSWORD=[redacted]\n  a\n]'],
+    ['# Session: [draft\n\nAPI_TOKEN=hunter2\n\nTOKEN: hunter2', '# Session: [[redacted]\n\nAPI_TOKEN=[redacted]\n\nTOKEN: [redacted]'],
+    ['const keys = [DB_PASSWORD=hunter2, a]', 'const keys = [DB_PASSWORD=[redacted] a]'],
+    ['const keys = [a, "hunter2"]', 'const keys = [a, "[redacted]"]'],
+    ['API_KEYS = [\n  # prod\n  "hunter2", # it\'s old\n  "hunter3"\n]', 'API_KEYS = [\n  # prod\n  "[redacted]", # it\'s old\n  "[redacted]"\n]'],
+    // What was read as the value is itself `NAME=` before a quote: the quoted value goes too.
+    ['deploy --secret DB_PASSWORD="hunter2"', 'deploy --secret [redacted]"[redacted]"'],
+    ["deploy --secret DB_PASSWORD='hunter2' now", "deploy --secret [redacted]'[redacted]' now"],
+    ['run --use-keychain DB_PASSWORD="hunter2" ./go', 'run --use-keychain [redacted]"[redacted]" ./go'],
+    ['deploy --secret FOO="hunter2" now', 'deploy --secret [redacted]"[redacted]" now'],
+    ['token = API_KEY="hunter2"', 'token = [redacted]"[redacted]"'],
+    ['-c "deploy --secret DB_PASSWORD=\\"hunter2\\" now"', '-c "deploy --secret [redacted]\\"[redacted]\\" now"'],
+    // The quote after base64 padding closes the string around it, and does not open a value.
+    ['curl -H "X-Api-Key: YWJjZGU=" -d "text"', 'curl -H "X-Api-Key: [redacted]" -d "text"'],
+    // An unquoted value holds brackets and braces as any other character.
+    ['PASSWORD={hunter2}', 'PASSWORD=[redacted]'],
+    ['PASSWORD=[ab]hunter2 x', 'PASSWORD=[[redacted]][redacted] x'],
+    ['PASSWORD=[ab}hunter2 x', 'PASSWORD=[[redacted][redacted] x'],
+    ['PASSWORD:\u00a0hunter2', 'PASSWORD:\u00a0[redacted]'],
+    ['password="[redacted] hunter2"', 'password="[redacted]"'],
+    ["token = 'DB_PASSWORD='hunter2' x", "token = '[redacted]'[redacted]' x"],
+    ['token = "password: "hunter2" x', 'token = "[redacted]"[redacted]" x'],
+    ['TOKEN==[redacted]hunter2 x', 'TOKEN==[redacted][redacted] x'],
+    ['TOKEN=`id`hunter2 x', 'TOKEN=`[redacted]`[redacted] x'],
+    ['auth: {user: hunter2}', 'auth: [redacted] [redacted]'],
+    ['token:\n  "hunter2": x', 'token:\n  "[redacted]": x'],
+    ['TOKEN="\nhunter2\\"\nnext', 'TOKEN="[redacted]"\nnext']
   ];
   for (const [input, want] of SHAPES) {
     tally(await test(`scrubSecretText shape: ${JSON.stringify(input)} (#851)`, () => { assert.strictEqual(redact.scrubSecretText(input), want); }));
@@ -1705,7 +1734,8 @@ export async function run(): Promise<number> {
     assert.strictEqual(redact.scrubSecretText('Basic dXNlcg'), 'Basic [redacted]');
   }));
 
-  for (const unit of ['-', 'k="', 'key="', 'key: [', 'key: ["', 'key:\n', 'key: a ', "key='key=\"", 'key="\\"', 'key="""', '-----BEGIN ', '--key ', '\\', 'password=']) {
+  for (const unit of ['-', 'k="', 'key="', 'key: [', 'key: ["', 'key: [{', 'key=[}', 'key={', 'key: [a\n', 'key=[//key ', '"key": [a ', 'const key = [a ', 'key: key="', 'key: {a: ', 'key=`a`', "key: 'key='", 'key="key: ', 'key: [{a: ', 'key:\n"key": ', 'key="a\\"',
+    'key:\n', 'key: a ', "key='key=\"", 'key="\\"', 'key="""', '-----BEGIN ', '--key ', '\\', 'password=']) {
     tally(await test(`scrubber stays linear on 256 KB of ${JSON.stringify(unit)} (#851)`, () => {
       const text = unit.repeat(Math.ceil(256 * 1024 / unit.length));
       const t0 = Date.now();
@@ -1729,6 +1759,13 @@ export async function run(): Promise<number> {
       { options: { password: '[redacted]', pin_password: '[redacted]', tokens: ['[redacted]'] } });
     assert.deepStrictEqual(redact.redactSettings({ auth: { user: 'hunter2', pin: 1, on: true, deep: { note: 'plain' } } }),
       { auth: { user: '[redacted]', pin: '[redacted]', on: true, deep: { note: 'plain' } } });
+  }));
+
+  tally(await test('redactSettings: below the direct values of a secret-named key, each key decides for itself (#851, a known gap)', () => {
+    const kept = { credentials: { github: { value: 'hunter2', n: 1234 } }, tokens: [{ value: 'abc123' }] };
+    assert.deepStrictEqual(redact.redactSettings(kept), kept);
+    assert.deepStrictEqual(redact.redactSettings({ credentials: { github: { password: 'hunter2', note: 'TOKEN=hunter2' } }, tokens: [{ token: 'abc123' }, ['v']] }),
+      { credentials: { github: { password: '[redacted]', note: 'TOKEN=[redacted]' } }, tokens: [{ token: '[redacted]' }, ['[redacted]']] });
   }));
 
   tally(await test('redactSettings: author, keywords and empty or boolean values come back equal (#851 mirror)', () => {
@@ -1767,7 +1804,7 @@ export async function run(): Promise<number> {
     assert.strictEqual(file!.content, '{\n  "password": "[redacted]",\n  "port": 1\n}\n');
   }));
 
-  for (const open of ["DB_PASSWORD='correct horse", '"password": "correct horse', 'DB_PASSWORD="correct \\"horse', '"tokens": ["a", "correct horse', '--password "correct horse']) {
+  for (const open of ["DB_PASSWORD='correct horse", '"password": "correct horse', 'DB_PASSWORD="correct \\"horse', '"tokens": ["a", "correct horse', '--password "correct horse', '--secret DB_PASSWORD="correct horse']) {
     tally(await test(`cap cut inside ${open} … leaves no part of the value (#851)`, async () => {
       const lead = 'a\n'.repeat(80);
       // The value runs on over a line break, so only the cut, never the end of its first line, can stop it.

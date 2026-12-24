@@ -41,7 +41,9 @@ const FLAG_GAP = /(?:[ \t]|\\\r?\n)+/y;
 /** The rest of a type annotation up to its `=`, right after the annotation's first word: `TOKEN: str = "v"`. */
 const ANNOTATION_REST = /[\w.[\],|<>? \t]{0,80}(?<=[ \t])=(?![=>])/y;
 const SPACES = /\s*/y;
-const BLANKS = /[ \t]*/y;
+const BLANKS = /[^\S\n]*/y;
+/** Brackets and punctuation, and one `name:` behind them if there is one. */
+const BRACKETS = /^[[\]{},;.]*(?:([A-Za-z0-9_-]+):)?$/;
 
 /** Run a sticky pattern at `at`. */
 function matchAt(re: RegExp, text: string, at: number): RegExpExecArray | null {
@@ -53,13 +55,20 @@ function skip(re: RegExp, text: string, at: number): number {
   return at + (matchAt(re, text, at)?.[0].length ?? 0);
 }
 
+/** Whether a run holds no value: only brackets, or brackets and a secret `name:`, which marks a value of its own (`{password:`). */
+function holdsNoValue(run: string): boolean {
+  const m = BRACKETS.exec(run);
+  return m !== null && (m[1] === undefined || isSecretName(m[1]));
+}
+
 function lineEnd(text: string, at: number): number {
   const i = text.indexOf('\n', at);
   return i === -1 ? text.length : i;
 }
 
-/** A quoted value: its text runs from `body` to `end`, and `next` is past the closing quote. No closing quote → `open`, and `end` is the end of its line. */
-interface Quoted { kind: 'quoted'; body: number; end: number; next: number; open: boolean }
+/** A quoted value: its text runs from `body` to `end`, and `next` is past the closing quote. No closing quote → `open`, and `end`
+ * is the end of its line, or the first escaped quote where that is further on. `glued`: an unquoted value may run on behind the closing quote. */
+interface Quoted { kind: 'quoted'; body: number; end: number; next: number; open: boolean; glued?: boolean }
 interface Word { kind: 'word'; body: number; end: number }
 interface List { kind: 'list'; at: number; words: boolean; keyQuoted: boolean }
 type Value = Quoted | Word | List;
@@ -75,7 +84,8 @@ function quotedAt(text: string, at: number): Quoted | null {
   const triple = depth === 0 && quote !== '`' && text.startsWith(quote + quote, body);
   const delimiter = triple ? quote.repeat(3) : quote;
   if (triple) body += 2;
-  for (let i = text.indexOf(delimiter, body); i !== -1 && i < limit; i = text.indexOf(delimiter, i + 1)) {
+  const first = text.indexOf(delimiter, body);
+  for (let i = first; i !== -1 && i < limit; i = text.indexOf(delimiter, i + 1)) {
     let slashes = 0;
     while (i - slashes > body && text[i - slashes - 1] === '\\') slashes++;
     // Unescaped inside a plain string; inside `\"…\"` the closing quote carries no more backslashes than the opening one did.
@@ -83,14 +93,15 @@ function quotedAt(text: string, at: number): Quoted | null {
       return { kind: 'quoted', body, end: depth === 0 ? i : i - slashes, next: i + delimiter.length, open: false };
     }
   }
-  const end = lineEnd(text, body);
+  const end = quote === '`' ? limit : Math.max(lineEnd(text, body), first);
   return { kind: 'quoted', body, end, next: end, open: quote !== '`' };
 }
 
-/** An unquoted value at `at`, or null for one that is no value: a bracket, an auth scheme, or a JSON literal under a quoted key. */
+/** An unquoted value at `at`, or null for one that is no value: a bare bracket or brace, an auth scheme, or a JSON literal under a quoted key. */
 function wordAt(text: string, at: number, keyQuoted: boolean): Word | null {
-  if (text[at] === '[' || text[at] === '{' || matchAt(AUTH_SCHEME, text, at)) return null;
+  if ((text[at] === '[' && !text.startsWith(REDACTED, at)) || matchAt(AUTH_SCHEME, text, at)) return null;
   let end = skip(WORD, text, at);
+  if (text[at] === '{' && holdsNoValue(text.slice(at, end))) return null;
   if (keyQuoted) while (end > at && ',}]'.includes(text[end - 1])) end--;
   if (end === at || (keyQuoted && isJsonLiteral(text.slice(at, end)))) return null;
   return { kind: 'word', body: at, end };
@@ -100,14 +111,20 @@ function isJsonLiteral(s: string): boolean {
   return s === 'true' || s === 'false' || s === 'null';
 }
 
+function isQuotedName(text: string, { body, end }: Quoted): boolean {
+  const s = text.slice(body, end);
+  return /^[A-Za-z0-9_-]+$/.test(s) && isSecretName(s);
+}
+
 /** The value that starts after a separator ending at `from`. `words`: whether an unquoted one counts here. */
 function valueFrom(text: string, from: number, words: boolean, keyQuoted: boolean): Value | null {
   const sameLine = skip(BLANKS, text, from);
   const anyLine = skip(SPACES, text, sameLine);
   const quoted = quotedAt(text, anyLine);
-  if (quoted && anyLine === sameLine) return quoted;
-  // On a later line only a real string counts: not a Markdown fence, and not the quoted key of a nested mapping.
-  if (quoted && text[anyLine] !== '`' && !matchAt(/[ \t]*[:=]/y, text, quoted.next)) return quoted;
+  // A template literal is no quote to a shell or in prose, so the word it stands in runs on behind it.
+  if (quoted && anyLine === sameLine) return { ...quoted, glued: words && text[quoted.next - 1] === '`' };
+  // On a later line only a real string counts: not a Markdown fence, and not a secret name as the quoted key of a nested mapping.
+  if (quoted && text[anyLine] !== '`' && !(matchAt(/[ \t]*[:=]/y, text, quoted.next) && isQuotedName(text, quoted))) return quoted;
   if (text[sameLine] === '[' && !text.startsWith(REDACTED, sameLine)) return { kind: 'list', at: sameLine, words, keyQuoted };
   return words ? wordAt(text, sameLine, keyQuoted) : null;
 }
@@ -128,7 +145,7 @@ function valueOf(text: string, start: number, nameEnd: number, firstIsLineStart:
   if (!sep) {
     const gap = /^--?[A-Za-z0-9]/.test(text.slice(start, start + 3)) ? skip(FLAG_GAP, text, nameEnd) : nameEnd;
     if (gap === nameEnd) return null;
-    const value = quotedAt(text, gap) ?? (quotedOnly || /[-|&;<>\\]/.test(text[gap] ?? '-') ? null : wordAt(text, gap, false));
+    const value = quotedAt(text, gap) ?? (quotedOnly || /[-|&;<>\\[{]/.test(text[gap] ?? '-') ? null : wordAt(text, gap, false));
     return value && { value, annotated: false };
   }
   const [whole, keyQuote, before, op] = sep;
@@ -147,37 +164,107 @@ function valueOf(text: string, start: number, nameEnd: number, firstIsLineStart:
 }
 
 /**
+ * The quoted value right behind a value that ends in `NAME=` (`--secret DB_PASSWORD="v"`), and where that name starts, or null. Behind a name that is not
+ * secret the quote may as well close the string around the word (`"X-Api-Key: YWJjZGU="`), so there it counts only with text straight after it. Behind a
+ * quoted value (`'DB_PASSWORD='v'`) only a secret name counts, and `NAME: ` does too.
+ */
+function quotedBehind(text: string, { kind, body, end }: Word | Quoted): { quoted: Quoted; nameStart: number } | null {
+  let from = end;
+  while (from > body && text[from - 1] === '\\') from--;
+  let sep = from - 1;
+  if (kind === 'quoted' && text[sep] !== '=') {
+    while (sep > body && /\s/.test(text[sep])) sep--;
+    if (sep === from - 1 || text[sep] !== ':') return null;
+  } else if (text[sep] !== '=') return null;
+  let start = sep;
+  while (start > body && /[A-Za-z0-9_-]/.test(text[start - 1])) start--;
+  if (start === sep) return null;
+  const quoted = quotedAt(text, from);
+  if (!quoted) return null;
+  const counts = isSecretName(text.slice(start, sep)) || (kind === 'word' && /[^\s"'`)\]},;:|&\\]/.test(text[quoted.body] ?? ' '));
+  return counts ? { quoted, nameStart: start } : null;
+}
+
+/** Whether a secret name that starts in `[from, to)` marks a value of its own. */
+function marksValue(text: string, from: number, to: number, firstIsLineStart: boolean): boolean {
+  for (let m = matchAt(NAME, text, from); m && m.index < to; m = matchAt(NAME, text, m.index + m[0].length)) {
+    if (isSecretName(m[0]) && valueOf(text, m.index, m.index + m[0].length, firstIsLineStart)) return true;
+  }
+  return false;
+}
+
+/**
  * Walk `text` once and report the span of every secret value, quotes excluded, in order. Returns where the first name whose quoted value never closes
  * starts, or -1. Every step resumes past what it read, so the walk is linear.
  */
 function walkSecrets(text: string, firstIsLineStart: boolean, onSpan: (start: number, end: number) => void): number {
   let openAt = -1;
-  const report = (start: number, end: number) => { if (end > start && !text.startsWith(REDACTED, start)) onSpan(start, end); };
-  /** Reports one value; returns where to go on. */
-  const take = (value: Value, nameStart: number): number => {
-    if (value.kind === 'list') return takeList(value, nameStart);
-    report(value.body, value.end);
-    if (value.kind === 'word') return value.end;
-    if (value.open && openAt === -1) openAt = nameStart;
-    return value.next;
+  const report = (start: number, end: number) => { if (end > start) onSpan(start, end); };
+  /** Reports one value, and what stands behind a word that turns out to be a name itself; returns where to go on. */
+  const take = (first: Value, firstName: number): number => {
+    let value = first;
+    let nameStart = firstName;
+    for (;;) {
+      if (value.kind === 'list') {
+        const after = takeList(value, nameStart);
+        if (typeof after === 'number') return after;
+        value = after;
+        continue;
+      }
+      if (value.kind === 'quoted') {
+        if (text.slice(value.body, value.end) !== REDACTED) report(value.body, value.end);
+        if (value.open && openAt === -1) openAt = nameStart;
+        const nested = value.open ? null : quotedBehind(text, value);
+        if (nested) { value = nested.quoted; nameStart = nested.nameStart; continue; }
+        const wordEnd = value.glued ? skip(WORD, text, value.next) : value.next;
+        if (holdsNoValue(text.slice(value.next, wordEnd))) return value.next;
+        value = { kind: 'word', body: value.next, end: wordEnd };
+        continue;
+      }
+      const glued = quotedBehind(text, value);
+      // The backslashes of an escaped quote belong to the quote, not to the word.
+      const end = glued ? text.lastIndexOf('=', value.end) + 1 : value.end;
+      // Behind an earlier `[redacted]` only real text counts, so a scrubbed text scrubs to itself.
+      const from = text.startsWith(REDACTED, value.body) ? value.body + REDACTED.length : value.body;
+      if (from === value.body || /\w/.test(text.slice(from, end))) report(from, end);
+      const behind = glued?.quoted ?? (text[end - 1] === ':' ? valueFrom(text, end, true, false) : null);
+      if (!behind) return end;
+      if (glued) nameStart = glued.nameStart;
+      value = behind;
+    }
   };
-  /** The strings and words of a list, nested lists included; stops at an object, whose own names decide. */
-  const takeList = ({ at, words, keyQuoted }: List, nameStart: number): number => {
+  /**
+   * The strings and words of a list, nested lists included. Whatever is passed over without a report must not hide a name that marks a value, so the walk
+   * stops, and the main one goes on, at an object, at a word or comment with such a name in it, and at a bare word past the first line of an unquoted
+   * key's list, which is more likely prose after a stray `[`. Returns where to go on, or a word glued to the end of the list for `take` to go on with:
+   * calling it from here would recurse once per list.
+   */
+  const takeList = ({ at, words, keyQuoted }: List, nameStart: number): number | Word => {
     let depth = 0;
     let onFirstLine = true;
     let i = at;
+    /** The list ends at `i`: an unquoted value runs on to the next blank, so what is glued to the bracket or brace goes as well. */
+    const finish = (): number | Word => {
+      const end = skip(WORD, text, i);
+      return !words || !(keyQuoted || onFirstLine) || holdsNoValue(text.slice(i, end)) ? i : { kind: 'word', body: i, end };
+    };
     while (i < text.length) {
       const c = text[i];
-      if (c === '{' || c === '}') return i;
-      if (c === ']') { i++; if (--depth === 0) return i; continue; }
+      if (c === '{' || c === '}') return finish();
+      if (c === ']') { i++; if (--depth === 0) return finish(); continue; }
       if (c === '[' && !text.startsWith(REDACTED, i)) { depth++; i++; continue; }
       if (c === '[') { i += REDACTED.length; continue; }
       if (c === ',' || /\s/.test(c)) { if (c === '\n') onFirstLine = false; i++; continue; }
       const quoted = quotedAt(text, i);
       if (quoted) { i = take(quoted, nameStart); continue; }
-      const end = skip(ARRAY_WORD, text, i);
-      // Past the first line of an unquoted key's list a bare word is more likely prose after a stray `[`.
-      if (words && (keyQuoted || onFirstLine) && !(keyQuoted && isJsonLiteral(text.slice(i, end)))) report(i, end);
+      let end = skip(ARRAY_WORD, text, i);
+      if (words && (keyQuoted || onFirstLine)) {
+        if (!(keyQuoted && isJsonLiteral(text.slice(i, end)))) report(i, end);
+      } else {
+        const comment = c === '#' || text.startsWith('//', i);
+        if (comment) end = lineEnd(text, i);
+        if ((!comment && !onFirstLine) || marksValue(text, i, end, firstIsLineStart)) return i;
+      }
       i = end;
     }
     return i;
@@ -190,11 +277,10 @@ function walkSecrets(text: string, firstIsLineStart: boolean, onSpan: (start: nu
     const found = valueOf(text, m.index, pos, firstIsLineStart);
     if (!found) continue;
     pos = take(found.value, m.index);
-    if (found.value.kind !== 'word') continue;
-    // What read as the value may be a type (`TOKEN: str = "v"`) or a header's name (`--auth-header X-Api-Key: v`), so the value behind it goes as well.
-    const isName = text[pos - 1] === ':';
-    const rest = found.annotated && !isName ? matchAt(ANNOTATION_REST, text, pos) : null;
-    const behind = isName || rest ? valueFrom(text, pos + (rest?.[0].length ?? 0), true, false) : null;
+    // What read as the value may be a type (`TOKEN: str = "v"`), so the value behind it goes as well.
+    if (!found.annotated || text[pos - 1] === ':') continue;
+    const rest = matchAt(ANNOTATION_REST, text, pos);
+    const behind = rest && valueFrom(text, pos + rest[0].length, true, false);
     if (behind) pos = take(behind, m.index);
   }
   return openAt;
@@ -319,8 +405,9 @@ function redactEntry(k: string, val: unknown): unknown {
 }
 
 /**
- * The value of a secret-named key: its own strings and numbers go, whether it is one, a list or an object; an empty string, a boolean and null stay.
- * Anything deeper is walked by its own keys, so `hooks.SessionStart` keeps its commands.
+ * The value of a secret-named key. What goes: a string or number, those in a list (or a list in it), and an object's direct ones. An empty string, a boolean
+ * and null stay. An object inside a list, and an object or list inside an object, is walked as if the secret name were not there: its own keys decide, so
+ * `hooks.SessionStart` keeps its commands, and `{"credentials": {"github": {"value": "v"}}}` keeps `v` (a known gap, `docs/subsystems/configs.md`).
  */
 function redactNamed(val: unknown): unknown {
   if (Array.isArray(val)) return val.map(v => (isObject(v) ? redactSettings(v) : redactNamed(v)));
@@ -337,8 +424,8 @@ function redactArgsMixed(val: unknown[]): unknown[] {
 
 /**
  * Copy of a parsed settings file or plugin manifest with every secret-shaped value replaced, at any depth: `env`, `headers` and `apiKeyHelper` values whole
- * (an object keeps its key names so the file still reads as itself), `mcpServers.*.args`/`url` through the arg and URL redactors, the values
- * of any other secret-named key by {@link redactNamed}, and every other string through {@link scrubSecretText}. Object keys are never altered.
+ * (an object keeps its key names so the file still reads as itself), `mcpServers.*.args`/`url` through the arg and URL redactors, the direct
+ * values of any other secret-named key by {@link redactNamed}, and every other string through {@link scrubSecretText}. Object keys are never altered.
  */
 export function redactSettings(v: unknown): unknown {
   if (Array.isArray(v)) return v.map(redactSettings);

@@ -189,8 +189,9 @@ control (the type is a column now, not a collapsible header) and the
   pattern, because a duplicate or escaped `env` key would slip past that. The cap applies to the redacted text, so `truncated` describes that text while `size` stays
   the byte size on disk. The answer does not vary by peer: `resolvePeer` reads a tunnel without `X-Forwarded-For` as `local`, so a per-peer answer would rest the
   secret on that header. The cost is that the owner too sees `[redacted]` here and opens the file in an editor to read a value. Under any other secret-named key
-  (`"options": {"password": …}`) the value's own strings and numbers go too, whether it is one, a list or an object; an empty string, a boolean and null stay, and
-  anything deeper is decided by its own keys, so `hooks.SessionStart` keeps its commands (#851). Every other string (`permissions` entries,
+  (`"options": {"password": …}`) a string or number goes too, and so do those in a list and the direct ones of an object; an empty string, a boolean and null
+  stay. An object inside that list, or an object or list inside that object, is decided by its own keys as if the secret name were not there: `hooks.SessionStart`
+  keeps its commands, and `"credentials": {"github": {"value": "v"}}` keeps `v` (#851, a known gap below). Every other string (`permissions` entries,
   `pluginConfigs` values, hook and `statusLine` `command` strings) goes through `scrubSecretText`, and `mcpServers.*.args`/`url` through `redactArgs`/`redactUrl` —
   the same scrubbers the scope payload uses for MCP args/urls and `HookInfo.command`. Object keys are never altered.
 - **⚠️ One scrubber, `server/lib/redact.ts` (#851).** The file route's leaks were fixed four times, each for the file kind or shape that was reported, so
@@ -205,9 +206,13 @@ control (the type is a column now, not a collapsible header) and the
     a bare name (`"password": "v"`, `API_TOKEN = "v"`, `{\"password\": \"v\"}`); the strings and words of a list (`"tokens": ["v"]`); the value behind a type
     annotation (`TOKEN: str = "v"`). An unquoted value must stand on its name's line, and after a spaced `=` it counts only where `name = v` starts the
     line (`~/.aws/credentials`): anywhere else that is code, and every `const key = …` would be blanked.
+  - A list is read across lines only while it looks like one: a bare word past the first line of an unquoted key's list ends it, comments aside, so a stray
+    `[` in prose does not swallow the text after it, and a `NAME=v` inside a list is read as any other.
 
   **Known gaps**, all heuristic: a secret with no secret-ish name, under 32 chars and outside a URL (`--k abc`); a YAML list item or block scalar under a
-  secret name; the words after the first in an unquoted value (`password: correct horse`); and what follows a URL inside a quoted value.
+  secret name, an unquoted value on the line below its name included; the words after the first in an unquoted value (`password: correct horse`); what
+  follows a URL inside a quoted value; an unquoted item past the first line of an unquoted key's list; and, in settings-shaped JSON, a value deeper than the
+  direct ones of a secret-named key, when its own key is not secret (`"credentials": {"github": {"value": "v"}}`, `"tokens": [{"value": "v"}]`).
 - **⚠️ Every other served body is text-scrubbed, to every peer (#628).** Hook scripts, skill-dir files, agents, commands, rules, `CLAUDE.md` and memory
   files go through the same `scrubSecretText` as a hook command, over the whole body, so a quoted value that spans lines (`KEY="-----BEGIN …"`) is one
   value. A body past the cap is cut back to its last whitespace before scrubbing, so a credential the cap splits cannot survive as a prefix too short to
