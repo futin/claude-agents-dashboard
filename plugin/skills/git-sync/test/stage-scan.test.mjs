@@ -332,7 +332,7 @@ test('T3.12 GIT_INDEX_FILE is the index that is copied and, once clean, replaced
 })
 
 // #464: Node's spawnSync caps captured output at 1 MB by default and kills the child past it (ENOBUFS), which the scan used to report as
-// `scan-failed`. A zero-filled binary (T3.4) diffs as one "Binary files differ" line, so a text diff is what crosses the cap. A staged name list over
+// `scan-failed`. A diff of many short lines is what crosses the cap here. A staged name list over
 // 1 MB would fail through the same `git` helper; it is not tested on its own because it takes thousands of files to build.
 test('T3.13 a staged text diff over 1 MB still scans clean', (t) => {
   const w = world(t)
@@ -711,4 +711,33 @@ test('T3.40 a file that became a symlink, and a file that replaced a directory, 
 
   fs.writeFileSync(path.join(w.a, 'dir'), `key=${AWS_TOKEN}\n`)
   assert.deepEqual(w.cli(w.a, ['stage-scan']).json.detail?.hits, [{ path: 'dir', reason: 'secret-content:aws' }])
+})
+
+// #850: git prints one "Binary files differ" line for each of these, so a content read without `--text` saw no added line in them.
+const BINARY_TO_GIT = [
+  { name: '-diff', file: 'dump.sql', attributes: '*.sql -diff\n' },
+  { name: 'binary', file: 'dump.sql', attributes: '*.sql binary\n' },
+  { name: 'a diff driver with binary = true', file: 'dump.sql', attributes: '*.sql diff=foo\n', config: ['diff.foo.binary', 'true'] },
+  { name: 'NUL bytes', file: 'dump.bin', lead: '\0\0\0\n' },
+]
+
+test('T3.41 a token in a file git calls binary is refused; the same file without one passes and its stat still says Bin', async (t) => {
+  for (const { name, file, attributes, config, lead = '' } of BINARY_TO_GIT) {
+    await t.test(name, (t) => {
+      const w = world(t)
+      if (config) w.git(w.a, 'config', ...config)
+      if (attributes) w.commit(w.a, { file: '.gitattributes', content: attributes, msg: 'attributes' })
+
+      fs.writeFileSync(path.join(w.a, file), `${lead}key=${AWS_TOKEN}\n`)
+      const refused = w.cli(w.a, ['stage-scan'])
+      assert.equal(refused.json.stop, 'secret-or-junk-staged', JSON.stringify(refused.json))
+      assert.deepEqual(refused.json.detail.hits, [{ path: file, reason: 'secret-content:aws' }])
+      assert.ok(!refused.stdout.includes(AWS_TOKEN))
+
+      fs.writeFileSync(path.join(w.a, file), `${lead}key=none\n`)
+      const clean = w.cli(w.a, ['stage-scan'])
+      assert.equal(clean.json.ok, true, JSON.stringify(clean.json))
+      assert.match(clean.json.stat, new RegExp(`${file.replace('.', '\\.')} +\\| +Bin 0 -> `))
+    })
+  }
 })

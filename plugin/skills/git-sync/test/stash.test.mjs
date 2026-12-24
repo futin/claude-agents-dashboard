@@ -396,3 +396,77 @@ test('T12.16 stashIndexOf is the live position of a SHA, or null', (t) => {
   assert.equal(stashIndexOf(ctx, older), 0)
   assert.equal(stashIndexOf(ctx, newer), null)
 })
+
+// #850: the stash's commit is the one commit the engine makes itself, with the user's hooks off, so the stage-scan rules apply to it too. Tokens are
+// built at runtime (R10).
+const GITHUB_TOKEN = 'gh' + 'p_' + 'a'.repeat(36)
+
+// The stash is still there and nothing of the branch is, here or on origin.
+function assertStashKept(w, sha) {
+  assert.ok(stashList(w).includes(sha))
+  assert.deepEqual(stashBranches(w), [])
+  assert.equal(w.git(w.origin, 'for-each-ref', 'refs/heads/stash/'), '')
+  assert.equal(worktreeCount(w), 1)
+  assert.deepEqual(tmpLeft(w), [])
+}
+
+for (const answer of ['branch-push', 'branch-local']) {
+  test(`T12.17 a -u stash holding .env, answered ${answer}, is skipped as secret-or-junk and kept`, (t) => {
+    const w = world(t)
+    const sha = stash(w, [['.env', `TOKEN=${GITHUB_TOKEN}\n`], ['notes.txt', 'plain\n']], ['-u'])
+    const json = appliedFromAnswers(w, { stashes: { [sha]: answer } })
+    assert.deepEqual(json.results, [
+      { kind: 'stash-branch', target: sha, status: 'skipped', reason: 'secret-or-junk', detail: '.env (secret-path)' },
+    ])
+    assertStashKept(w, sha)
+  })
+}
+
+test('T12.18 a stash with a token in a tracked file is skipped, and the token is never printed', (t) => {
+  const w = world(t)
+  const base = w.commit(w.a, { file: 'config.js', content: 'export const token = null\n', msg: 'config' })
+  const sha = stash(w, [['config.js', `export const token = '${GITHUB_TOKEN}'\n`]])
+  const json = applied(w, [branchAction(sha, base, true)])
+  assert.deepEqual(outcomes(json), [['stash-branch', 'skipped', 'secret-or-junk']])
+  assert.equal(json.results[0].detail, 'config.js (secret-content:github)')
+  assert.ok(!JSON.stringify(json).includes(GITHUB_TOKEN))
+  assertStashKept(w, sha)
+})
+
+test('T12.19 the detail names five hits and counts the rest', (t) => {
+  const w = world(t)
+  const base = w.git(w.a, 'rev-parse', 'HEAD')
+  const names = ['a.pem', 'b.pem', 'c.pem', 'd.pem', 'e.pem', 'f.pem', 'g.pem']
+  const sha = stash(w, names.map((n) => [n, 'k\n']), ['-u'])
+  const json = applied(w, [branchAction(sha, base)])
+  assert.equal(json.results[0].detail, `${names.slice(0, 5).map((n) => `${n} (secret-path)`).join(', ')} (+2 more)`)
+  assertStashKept(w, sha)
+})
+
+test('T12.20 a stash that deletes a committed .env is branched', (t) => {
+  const w = world(t)
+  const base = w.commit(w.a, { file: '.env', content: 'X=1\n', msg: 'env by mistake' })
+  fs.rmSync(path.join(w.a, '.env'))
+  const sha = stash(w, [])
+  const name = `stash/main-${ymd(w, sha)}`
+  const json = applied(w, [branchAction(sha, base)])
+  assert.deepEqual(outcomes(json), [['stash-branch', 'done', name]])
+  assert.equal(entryAt(w, name, '.env'), '')
+  assert.deepEqual(stashList(w), [])
+})
+
+test('T12.21 a refused stash does not stop the next one from being branched and pushed', (t) => {
+  const w = world(t)
+  const base = w.git(w.a, 'rev-parse', 'HEAD')
+  const secret = stash(w, [['.env', 'X=1\n']], ['-u'])
+  const plain = stash(w, [['notes.txt', 'plain\n']], ['-u'])
+  const name = `stash/main-${ymd(w, plain)}`
+  const json = applied(w, [branchAction(secret, base, true), branchAction(plain, base, true)])
+  assert.deepEqual(outcomes(json), [
+    ['stash-branch', 'skipped', 'secret-or-junk'],
+    ['stash-branch', 'done', name],
+  ])
+  assert.equal(json.results[1].push, 'done')
+  assert.deepEqual(stashList(w), [secret])
+  assert.equal(w.git(w.origin, 'for-each-ref', '--format=%(refname)', 'refs/heads/stash/'), `refs/heads/${name}`)
+})
