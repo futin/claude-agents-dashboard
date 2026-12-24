@@ -13,19 +13,32 @@ import { gitRaw, GitError, scanStaged } from '../tools/git-sync.mjs'
 // proxy through to it for every call it isn't deliberately failing.
 const REAL_GIT = spawnSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim()
 
-// Installs a `git` on PATH, ahead of the world's own sandboxed one, that fails outright for any
-// invocation whose argv contains `failMarker` and otherwise proxies straight through to the real
-// binary — used to force a git failure at one exact, chosen point mid-scan (fixture-only; nothing
-// in the engine itself is stubbed or bypassed). Returns the PATH to hand to `w.cli`'s `extraEnv`.
-function pathWithFailingGit(w, failMarker) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'git-sync-failing-git-'))
+// Installs a `git` on PATH, ahead of the world's own sandboxed one, that proxies straight through to the real binary except where told not to
+// (fixture-only; nothing in the engine itself is stubbed or bypassed). `failOn` fails any call whose argv holds that exact word, `killParentOn`
+// SIGKILLs the engine that made the call, and every call's argv is logged first. `peer` is a git argv another session runs, on the real index, once: during
+// the first content read. `calls()` reads that log; `PATH` goes to `w.cli`'s `extraEnv`.
+function wrapGit(w, { failOn = null, killParentOn = null, peer = null } = {}) {
+  const dir = fs.mkdtempSync(path.join(w.root, 'wrapped-git-'))
+  const log = path.join(dir, 'calls.jsonl')
   const script = [
     `#!${process.execPath}`,
     `const { spawnSync } = require('child_process')`,
     `const argv = process.argv.slice(2)`,
-    `if (argv.includes(${JSON.stringify(failMarker)})) {`,
+    `require('fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify(argv) + '\\n')`,
+    `if (argv.includes(${JSON.stringify(failOn)})) {`,
     `  process.stderr.write('simulated git failure\\n')`,
     `  process.exit(1)`,
+    `}`,
+    `if (argv.includes(${JSON.stringify(killParentOn)})) {`,
+    `  process.kill(process.ppid, 'SIGKILL')`,
+    `  process.exit(1)`,
+    `}`,
+    `const peer = ${JSON.stringify(peer)}`,
+    `const peerRan = ${JSON.stringify(path.join(dir, 'peer-ran'))}`,
+    `if (peer && argv.includes('-U0') && !require('fs').existsSync(peerRan)) {`,
+    `  const { GIT_INDEX_FILE, ...env } = process.env`,
+    `  const ran = spawnSync(${JSON.stringify(REAL_GIT)}, ['-C', ${JSON.stringify(w.a)}, ...peer], { env })`,
+    `  require('fs').writeFileSync(peerRan, String(ran.status))`,
     `}`,
     `const result = spawnSync(${JSON.stringify(REAL_GIT)}, argv, { stdio: 'inherit' })`,
     `process.exit(result.status ?? 1)`,
@@ -34,8 +47,17 @@ function pathWithFailingGit(w, failMarker) {
   const file = path.join(dir, 'git')
   fs.writeFileSync(file, script, { mode: 0o755 })
   fs.chmodSync(file, 0o755)
-  return `${dir}:${w.env.PATH}`
+  const calls = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : [])
+  const peerStatus = () => fs.readFileSync(path.join(dir, 'peer-ran'), 'utf8')
+  return { PATH: `${dir}:${w.env.PATH}`, calls, peerStatus }
 }
+
+// `-U0` is what tells the scan's content reads from its other diffs.
+const contentReads = (wrapped) => wrapped.calls().filter((argv) => argv.includes('-U0'))
+const indexBytes = (w) => fs.readFileSync(path.join(w.a, '.git', 'index')).toString('base64')
+const strayIndexFiles = (w) => fs.readdirSync(path.join(w.a, '.git')).filter((n) => n.startsWith('index') && n !== 'index')
+// Built at runtime (R10), as every planted token in this file is.
+const AWS_TOKEN = 'AK' + 'IA' + '1234ABCD1234ABCD'
 
 test('T3.1 stages everything and reports names, stat, clean:false', (t) => {
   const w = world(t)
@@ -144,7 +166,7 @@ test('T3.4 junk paths and the too-large blob-size threshold', (t) => {
   assert.deepEqual(okSizeResult.json.staged, ['ok.bin'])
 })
 
-test('T3.5 a hit restores the index exactly: staged-by-hand, unstaged-modified and untracked all survive untouched', (t) => {
+test('T3.5 a hit leaves the index exactly as it was: staged-by-hand, unstaged-modified and untracked all survive untouched', (t) => {
   const w = world(t)
   w.commit(w.a, { file: 'a.txt', content: 'orig a\n', msg: 'add a' })
   w.commit(w.a, { file: 'b.txt', content: 'orig b\n', msg: 'add b' })
@@ -166,6 +188,7 @@ test('T3.5 a hit restores the index exactly: staged-by-hand, unstaged-modified a
   assert.match(status, /^ M b\.txt$/m, `b.txt should stay modified-unstaged: ${status}`)
   assert.match(status, /^\?\? \.env$/m, `.env should stay untracked: ${status}`)
   assert.ok(fs.existsSync(path.join(w.a, '.env')))
+  assert.deepEqual(strayIndexFiles(w), [])
 })
 
 test('T3.6 clean tree: ok, staged empty, clean:true', (t) => {
@@ -204,17 +227,17 @@ test('T3.7 hostile diff.external (config and env var) cannot hide a secret from 
 })
 
 // Fix round 1, Important: any git failure once `add -A` has run — not just a detected hit — must
-// still restore the index and emit an ok:false envelope rather than crash. Forced with a PATH
-// wrapper that fails only the one diff call that scans `broken.txt`'s content, so `write-tree`,
-// `add -A` and the `--name-only` listing all run for real first.
-test('T3.8 a git failure mid-scan restores the index and still emits an ok:false envelope', (t) => {
+// still leave the index alone and emit an ok:false envelope rather than crash. Forced with a PATH
+// wrapper that fails only the one diff call that reads `broken.txt`'s content, so `add -A` and the
+// listing of names and sizes all run for real first.
+test('T3.8 a git failure mid-scan leaves the index alone and still emits an ok:false envelope', (t) => {
   const w = world(t)
   fs.writeFileSync(path.join(w.a, 'broken.txt'), 'hello world\n')
 
   const beforeHead = w.git(w.a, 'rev-parse', 'HEAD')
   const beforeStatus = w.git(w.a, 'status', '--porcelain')
 
-  const result = w.cli(w.a, ['stage-scan'], { PATH: pathWithFailingGit(w, 'broken.txt') })
+  const result = w.cli(w.a, ['stage-scan'], { PATH: wrapGit(w, { failOn: 'broken.txt' }).PATH })
   assert.equal(result.json.ok, false)
   assert.equal(result.json.cmd, 'stage-scan')
   assert.ok(result.json.stop, 'must emit a stop, not crash')
@@ -222,10 +245,11 @@ test('T3.8 a git failure mid-scan restores the index and still emits an ok:false
   assert.equal(w.git(w.a, 'rev-parse', 'HEAD'), beforeHead)
   assert.equal(w.git(w.a, 'diff', '--cached', '--name-only'), '')
   assert.equal(w.git(w.a, 'status', '--porcelain'), beforeStatus)
+  assert.deepEqual(strayIndexFiles(w), [])
 })
 
-// Fix round 1, Minor: a filename with a space must not desync from its content match now that
-// content scanning is per-path rather than reattributed from a parsed `+++ b/<path>` header.
+// Fix round 1, Minor: a filename with a space must not desync from its content match: a hit's path
+// comes from the staged list, never from a parsed `+++ b/<path>` header.
 test('T3.9 a filename with a space still matches its own planted content', (t) => {
   const w = world(t)
   const ghToken = 'gh' + 'p_' + 'a'.repeat(36)
@@ -235,8 +259,8 @@ test('T3.9 a filename with a space still matches its own planted content', (t) =
   assert.deepEqual(result.json.detail.hits, [{ path: 'my notes.txt', reason: 'secret-content:github' }])
 })
 
-// R35 (final review I1): a tree object carries no index flags, so a `write-tree`/`read-tree` round trip drops skip-worktree and assume-unchanged
-// bits and loses intent-to-add entries outright. The restore must put the index file itself back, so every flag survives byte for byte.
+// R44 (R35 before it): a tree object carries no index flags, so a `write-tree`/`read-tree` round trip drops skip-worktree and assume-unchanged
+// bits and loses intent-to-add entries outright. The scan runs on a copy of the index file, so a stop leaves every flag as it was, byte for byte.
 function flaggedIndexWorld(t) {
   const w = world(t)
   w.commit(w.a, { file: 'sparse.txt', content: 'tracked sparse\n', msg: 'add sparse' })
@@ -257,7 +281,7 @@ function indexSnapshot(w) {
   }
 }
 
-test('T3.10 a hit restores skip-worktree, assume-unchanged and intent-to-add entries byte for byte (R35)', (t) => {
+test('T3.10 a hit leaves skip-worktree, assume-unchanged and intent-to-add entries byte for byte (R44)', (t) => {
   const w = flaggedIndexWorld(t)
   const before = indexSnapshot(w)
   assert.match(before.flags, /^S sparse\.txt$/m, 'fixture: skip-worktree set')
@@ -269,20 +293,21 @@ test('T3.10 a hit restores skip-worktree, assume-unchanged and intent-to-add ent
   assert.equal(result.json.stop, 'secret-or-junk-staged')
 
   assert.deepEqual(indexSnapshot(w), before)
-  assert.deepEqual(fs.readdirSync(path.join(w.a, '.git')).filter((n) => n.startsWith('index') && n !== 'index'), [], 'no snapshot file left behind')
+  assert.deepEqual(strayIndexFiles(w), [], 'no index copy left behind')
 })
 
-test('T3.11 a scan-failed restore keeps the index flags too (R35)', (t) => {
+test('T3.11 a scan-failed stop keeps the index flags too (R44)', (t) => {
   const w = flaggedIndexWorld(t)
   const before = indexSnapshot(w)
   fs.writeFileSync(path.join(w.a, 'broken.txt'), 'hello world\n')
 
-  const result = w.cli(w.a, ['stage-scan'], { PATH: pathWithFailingGit(w, 'broken.txt') })
+  const result = w.cli(w.a, ['stage-scan'], { PATH: wrapGit(w, { failOn: 'broken.txt' }).PATH })
   assert.equal(result.json.stop, 'scan-failed')
   assert.deepEqual(indexSnapshot(w), before)
+  assert.deepEqual(strayIndexFiles(w), [])
 })
 
-test('T3.12 GIT_INDEX_FILE is the index that is snapshotted and restored (R35)', (t) => {
+test('T3.12 GIT_INDEX_FILE is the index that is copied and, once clean, replaced (R44)', (t) => {
   const w = world(t)
   w.commit(w.a, { file: 'a.txt', content: 'a\n', msg: 'add a' })
   const alt = path.join(w.root, 'alt-index')
@@ -298,11 +323,17 @@ test('T3.12 GIT_INDEX_FILE is the index that is snapshotted and restored (R35)',
   assert.equal(result.json.stop, 'secret-or-junk-staged')
   assert.equal(fs.readFileSync(alt).toString('base64'), altBefore)
   assert.equal(fs.readFileSync(path.join(w.a, '.git', 'index')).toString('base64'), mainBefore)
+  assert.deepEqual(fs.readdirSync(w.root).filter((n) => n.startsWith('alt-index') && n !== 'alt-index'), [])
+
+  fs.renameSync(path.join(w.a, '.env'), path.join(w.a, 'plain.txt'))
+  assert.equal(w.cli(w.a, ['stage-scan'], altEnv).json.ok, true)
+  assert.notEqual(fs.readFileSync(alt).toString('base64'), altBefore)
+  assert.equal(fs.readFileSync(path.join(w.a, '.git', 'index')).toString('base64'), mainBefore)
 })
 
 // #464: Node's spawnSync caps captured output at 1 MB by default and kills the child past it (ENOBUFS), which the scan used to report as
 // `scan-failed`. A zero-filled binary (T3.4) diffs as one "Binary files differ" line, so a text diff is what crosses the cap. A staged name list over
-// 1 MB fails through the same `git` helper; it is not tested on its own because ~1 MB of paths makes the per-path scan take minutes.
+// 1 MB would fail through the same `git` helper; it is not tested on its own because it takes thousands of files to build.
 test('T3.13 a staged text diff over 1 MB still scans clean', (t) => {
   const w = world(t)
   const lines = []
@@ -382,4 +413,302 @@ test('T3.18 gitRaw returns stdout byte for byte and still throws GitError on fai
   w.git(w.a, 'add', '-A')
   assert.equal(gitRaw(w.a, ['diff', '--cached', '--name-only', '-z'], { env: w.env }), ' a\0')
   assert.throws(() => gitRaw(w.a, ['rev-parse', '--verify', 'no-such-ref'], { env: w.env }), GitError)
+})
+
+// #858: the path rules keep content from entering a commit, and a deletion adds none — refusing it blocked the very cleanup the rules ask for.
+test('T3.19 deleting a committed .env and a committed node_modules file is allowed, and staged lists both', (t) => {
+  const w = world(t)
+  fs.rmSync(path.join(w.a, '.gitignore'))
+  w.commit(w.a, { file: '.env', content: 'X=1\n', msg: 'add env' })
+  w.commit(w.a, { file: 'node_modules/x/index.js', content: 'module.exports = {}\n', msg: 'add junk' })
+  w.git(w.a, 'rm', '-q', '--cached', '.gitignore')
+  w.git(w.a, 'commit', '-q', '-m', 'drop gitignore')
+  fs.rmSync(path.join(w.a, '.env'))
+  fs.rmSync(path.join(w.a, 'node_modules'), { recursive: true })
+
+  const result = w.cli(w.a, ['stage-scan'])
+  assert.equal(result.json.ok, true, JSON.stringify(result.json))
+  assert.deepEqual(result.json.staged, ['.env', 'node_modules/x/index.js'])
+  assert.equal(result.json.clean, false)
+  assert.equal(w.git(w.a, 'diff', '--cached', '--name-status'), 'D\t.env\nD\tnode_modules/x/index.js')
+})
+
+test('T3.20 a deleted .env next to a new .env.local: only the new one is a hit', (t) => {
+  const w = world(t)
+  w.commit(w.a, { file: '.env', content: 'X=1\n', msg: 'add env' })
+  fs.rmSync(path.join(w.a, '.env'))
+  fs.writeFileSync(path.join(w.a, '.env.local'), 'SOMETHING=else entirely\n')
+  const result = w.cli(w.a, ['stage-scan'])
+  assert.deepEqual(result.json.detail?.hits, [{ path: '.env.local', reason: 'secret-path' }])
+})
+
+test('T3.21 a rename is judged by its new name: away from .env passes, to .env is refused', (t) => {
+  const away = world(t)
+  away.commit(away.a, { file: '.env', content: 'X=1\n', msg: 'add env' })
+  // Off, so the old name is listed as a deletion of its own rather than folded into the rename.
+  away.git(away.a, 'config', 'diff.renames', 'false')
+  away.git(away.a, 'mv', '.env', 'plain.txt')
+  const awayResult = away.cli(away.a, ['stage-scan'])
+  assert.equal(awayResult.json.ok, true, JSON.stringify(awayResult.json))
+  assert.deepEqual(awayResult.json.staged, ['.env', 'plain.txt'])
+
+  const to = world(t)
+  to.commit(to.a, { file: 'a.txt', content: 'X=1\n', msg: 'add a' })
+  to.git(to.a, 'mv', 'a.txt', '.env')
+  assert.deepEqual(to.cli(to.a, ['stage-scan']).json.detail?.hits, [{ path: '.env', reason: 'secret-path' }])
+})
+
+test('T3.22 removing the line that holds a token is allowed', (t) => {
+  const w = world(t)
+  w.commit(w.a, { file: 'notes.txt', content: `one\nkey=${AWS_TOKEN}\ntwo\n`, msg: 'add notes' })
+  fs.writeFileSync(path.join(w.a, 'notes.txt'), 'one\ntwo\n')
+  const result = w.cli(w.a, ['stage-scan'])
+  assert.equal(result.json.ok, true, JSON.stringify(result.json))
+  assert.deepEqual(result.json.staged, ['notes.txt'])
+})
+
+test('T3.23 every Python junk directory is refused, at the root and nested', (t) => {
+  const w = world(t)
+  fs.rmSync(path.join(w.a, '.gitignore'))
+  const files = ['.venv/a.py', '__pycache__/b.pyc', 'pkg/__pycache__/c.pyc', 'venv/d.py']
+  for (const file of files) {
+    fs.mkdirSync(path.dirname(path.join(w.a, file)), { recursive: true })
+    fs.writeFileSync(path.join(w.a, file), 'x\n')
+  }
+  const result = w.cli(w.a, ['stage-scan'])
+  assert.deepEqual(result.json.detail?.hits, files.map((p) => ({ path: p, reason: 'junk-path' })))
+})
+
+test('T3.24 a path a path rule refused is not read: .env holding a token is one secret-path hit', (t) => {
+  const w = world(t)
+  fs.writeFileSync(path.join(w.a, '.env'), `key=${AWS_TOKEN}\n`)
+  assert.deepEqual(w.cli(w.a, ['stage-scan']).json.detail?.hits, [{ path: '.env', reason: 'secret-path' }])
+})
+
+test('T3.25 the size rule runs before the content read: an oversized text file is too-large and is never diffed', (t) => {
+  const w = world(t)
+  const line = `key=${AWS_TOKEN}\n`
+  fs.writeFileSync(path.join(w.a, 'big.txt'), line + 'x'.repeat(10 * 1024 * 1024 + 1 - line.length))
+  const wrapped = wrapGit(w)
+  const result = w.cli(w.a, ['stage-scan'], { PATH: wrapped.PATH })
+  assert.deepEqual(result.json.detail?.hits, [{ path: 'big.txt', reason: 'too-large' }])
+  assert.ok(wrapped.calls().length > 0, 'fixture: the wrapper logged the run')
+  assert.deepEqual(contentReads(wrapped).filter((argv) => argv.includes('big.txt')), [])
+})
+
+test('T3.26 1,000 small files take at most 20 git launches', (t) => {
+  const w = world(t)
+  for (let i = 0; i < 1000; i++) fs.writeFileSync(path.join(w.a, `f${i}.txt`), `${i}\n`)
+  const wrapped = wrapGit(w)
+  const result = w.cli(w.a, ['stage-scan'], { PATH: wrapped.PATH })
+  assert.equal(result.json.ok, true, JSON.stringify(result.json).slice(0, 500))
+  assert.equal(result.json.staged.length, 1000)
+  const launches = wrapped.calls().length
+  assert.ok(launches > 0 && launches <= 20, `${launches} git launches`)
+  assert.equal(contentReads(wrapped).length, 2, 'batches of 500')
+})
+
+test('T3.27 a token in the last of 600 files is found and named', (t) => {
+  const w = world(t)
+  for (let i = 0; i < 599; i++) fs.writeFileSync(path.join(w.a, `f${String(i).padStart(3, '0')}.txt`), `${i}\n`)
+  fs.writeFileSync(path.join(w.a, 'z-last.txt'), `key=${AWS_TOKEN}\n`)
+  const wrapped = wrapGit(w)
+  const result = w.cli(w.a, ['stage-scan'], { PATH: wrapped.PATH })
+  assert.deepEqual(result.json.detail?.hits, [{ path: 'z-last.txt', reason: 'secret-content:aws' }])
+  assert.ok(contentReads(wrapped).length <= 102, 'only the matching batch is read again path by path')
+})
+
+test('T3.28 a path starting with ":" is read as a path, not as pathspec magic', (t) => {
+  const w = world(t)
+  fs.writeFileSync(path.join(w.a, ':x.txt'), `key=${AWS_TOKEN}\n`)
+  assert.deepEqual(w.cli(w.a, ['stage-scan']).json.detail?.hits, [{ path: ':x.txt', reason: 'secret-content:aws' }])
+})
+
+test('T3.29 a killed scan leaves the index byte-identical, and so does the next run', (t) => {
+  const w = world(t)
+  w.commit(w.a, { file: 'a.txt', content: 'a\n', msg: 'add a' })
+  fs.writeFileSync(path.join(w.a, '.env'), 'X=1\n')
+  fs.writeFileSync(path.join(w.a, 'notes.txt'), 'plain\n')
+  const before = indexBytes(w)
+
+  const killed = w.cli(w.a, ['stage-scan'], { PATH: wrapGit(w, { killParentOn: '-U0' }).PATH })
+  assert.equal(killed.status, null, 'fixture: the engine died mid-scan')
+  assert.equal(killed.stdout, '')
+  assert.equal(indexBytes(w), before)
+
+  // A kill during `add -A` itself leaves git's lock on the copy as well.
+  fs.writeFileSync(path.join(w.a, '.git', 'index.git-sync-scan.lock'), 'torn')
+  const next = w.cli(w.a, ['stage-scan'])
+  assert.equal(next.json.stop, 'secret-or-junk-staged', JSON.stringify(next.json))
+  assert.equal(indexBytes(w), before)
+  assert.deepEqual(strayIndexFiles(w), [])
+})
+
+test('T3.30 a repo with no index file: a hit creates none, a clean scan creates it', (t) => {
+  const w = world(t)
+  const index = path.join(w.a, '.git', 'index')
+  fs.rmSync(index)
+  fs.writeFileSync(path.join(w.a, '.env'), 'X=1\n')
+  assert.deepEqual(w.cli(w.a, ['stage-scan']).json.detail?.hits, [{ path: '.env', reason: 'secret-path' }])
+  assert.ok(!fs.existsSync(index))
+  assert.deepEqual(strayIndexFiles(w), [])
+
+  fs.renameSync(path.join(w.a, '.env'), path.join(w.a, 'plain.txt'))
+  assert.deepEqual(w.cli(w.a, ['stage-scan']).json.staged, ['plain.txt'])
+  assert.equal(w.git(w.a, 'diff', '--cached', '--name-only'), 'plain.txt')
+  assert.deepEqual(strayIndexFiles(w), [])
+})
+
+// `add -A` on the real index used to refuse while another git process held `index.lock`; the rename must not slip past that lock.
+test('T3.31 a held index.lock still stops a clean scan as scan-failed, index untouched', (t) => {
+  const w = world(t)
+  fs.writeFileSync(path.join(w.a, 'plain.txt'), 'x\n')
+  const before = indexBytes(w)
+  fs.writeFileSync(path.join(w.a, '.git', 'index.lock'), '')
+  const result = w.cli(w.a, ['stage-scan'])
+  assert.equal(result.json.stop, 'scan-failed')
+  assert.match(result.json.detail.message, /index\.lock/)
+  assert.equal(indexBytes(w), before)
+  assert.deepEqual(strayIndexFiles(w), ['index.lock'])
+})
+
+// Reading many paths in one diff lets git pair them up: with `diff.renames=copies` a new copy of a changed file would print only its differences.
+test('T3.32 diff.renames=copies cannot hide a token that arrives in a copy of another staged file', (t) => {
+  const w = world(t)
+  const body = Array.from({ length: 40 }, (_, i) => `line ${i}\n`).join('') + `key=${AWS_TOKEN}\n`
+  w.commit(w.a, { file: 'a.txt', content: body, msg: 'add a' })
+  w.git(w.a, 'config', 'diff.renames', 'copies')
+  fs.writeFileSync(path.join(w.a, 'a.txt'), body + 'one more\n')
+  fs.writeFileSync(path.join(w.a, 'b.txt'), body)
+  assert.deepEqual(w.cli(w.a, ['stage-scan']).json.detail?.hits, [{ path: 'b.txt', reason: 'secret-content:aws' }])
+})
+
+// The diff prints the removed lines too, so a batch sized on the new blobs alone could pass SPAWN_MAX_BUFFER where one path never would.
+test('T3.33 the committed versions count towards a batch: two shrunken 20 MB files are read apart', (t) => {
+  const w = world(t)
+  for (const file of ['a.txt', 'b.txt']) w.commit(w.a, { file, content: 'x\n'.repeat(10 * 1024 * 1024), msg: `add ${file}` })
+  for (const file of ['a.txt', 'b.txt']) fs.writeFileSync(path.join(w.a, file), 'small\n')
+  const wrapped = wrapGit(w)
+  assert.equal(w.cli(w.a, ['stage-scan'], { PATH: wrapped.PATH }).json.ok, true)
+  assert.deepEqual(contentReads(wrapped).map((argv) => argv.slice(argv.indexOf('--') + 1)), [['a.txt'], ['b.txt']])
+})
+
+test('T3.34 a merge that finishes during the scan stops it as scan-failed and keeps the index the merge wrote', (t) => {
+  const w = world(t)
+  w.git(w.a, 'checkout', '-q', '-b', 'peer')
+  w.commit(w.a, { file: 'peer.txt', content: 'peer\n', msg: 'peer work' })
+  w.git(w.a, 'checkout', '-q', 'main')
+  fs.writeFileSync(path.join(w.a, 'plain.txt'), 'x\n')
+  const before = indexBytes(w)
+  const wrapped = wrapGit(w, { peer: ['merge', '--ff-only', 'peer'] })
+
+  const result = w.cli(w.a, ['stage-scan'], { PATH: wrapped.PATH })
+  assert.equal(wrapped.peerStatus(), '0', 'fixture: the merge ran during the scan')
+  assert.notEqual(indexBytes(w), before, 'fixture: the merge wrote the index')
+  assert.equal(result.json.stop, 'scan-failed', JSON.stringify(result.json))
+  assert.match(result.json.detail.message, /changed during the scan/)
+  assert.equal(w.git(w.a, 'status', '--porcelain'), '?? plain.txt')
+  assert.deepEqual(strayIndexFiles(w), [])
+
+  assert.deepEqual(w.cli(w.a, ['stage-scan']).json.staged, ['plain.txt'], 'the next run stages on top of the merge')
+})
+
+test('T3.35 an index that appears during the scan of a repo without one is kept', (t) => {
+  const w = world(t)
+  fs.rmSync(path.join(w.a, '.git', 'index'))
+  fs.writeFileSync(path.join(w.a, 'plain.txt'), 'x\n')
+  const wrapped = wrapGit(w, { peer: ['read-tree', 'HEAD'] })
+  const result = w.cli(w.a, ['stage-scan'], { PATH: wrapped.PATH })
+  assert.equal(wrapped.peerStatus(), '0', 'fixture: read-tree ran during the scan')
+  assert.equal(result.json.stop, 'scan-failed', JSON.stringify(result.json))
+  assert.equal(w.git(w.a, 'ls-files'), '.gitignore')
+  assert.deepEqual(strayIndexFiles(w), [])
+})
+
+// A repository inside `w.a` at `name`, committed there as a submodule entry and then moved to a new commit.
+function movedSubmodule(w, name) {
+  const dir = path.join(w.a, name)
+  w.git(w.a, 'init', '-q', dir)
+  w.commit(dir, { file: 'in.txt', content: 'one\n', msg: 'one' })
+  w.git(w.a, '-c', 'advice.addEmbeddedRepo=false', 'add', name)
+  w.git(w.a, 'commit', '-q', '-m', 'add submodule')
+  w.commit(dir, { file: 'in.txt', content: 'two\n', msg: 'two' })
+}
+
+test('T3.36 no diff setting hides a staged submodule: a moved one at .env is refused, elsewhere it is allowed and listed', (t) => {
+  for (const [key, value] of [['diff.ignoreSubmodules', 'all'], ['diff.submodule', 'log']]) {
+    const secret = world(t)
+    movedSubmodule(secret, '.env')
+    secret.git(secret.a, 'config', key, value)
+    assert.deepEqual(secret.cli(secret.a, ['stage-scan']).json.detail?.hits, [{ path: '.env', reason: 'secret-path' }], key)
+
+    const plain = world(t)
+    movedSubmodule(plain, 'lib')
+    plain.git(plain.a, 'config', key, value)
+    const result = plain.cli(plain.a, ['stage-scan'])
+    assert.equal(result.json.ok, true, JSON.stringify(result.json))
+    assert.deepEqual(result.json.staged, ['lib'], key)
+  }
+})
+
+// `git diff` reads an unchanged working-tree file in place of its missing blob, so only the size read can see that it is gone.
+test('T3.37 a staged file whose blob is missing stops the scan as scan-failed, never as 0 bytes', (t) => {
+  const w = world(t)
+  const file = path.join(w.a, 'big.txt')
+  fs.writeFileSync(file, 'x\n'.repeat(5.5 * 1024 * 1024))
+  // Older than the index, so git trusts the entry and `add -A` does not write the blob again.
+  fs.utimesSync(file, new Date(Date.now() - 60_000), new Date(Date.now() - 60_000))
+  w.git(w.a, 'add', 'big.txt')
+  const id = w.git(w.a, 'rev-parse', ':big.txt')
+  fs.rmSync(path.join(w.a, '.git', 'objects', id.slice(0, 2), id.slice(2)))
+  const before = indexBytes(w)
+
+  const result = w.cli(w.a, ['stage-scan'])
+  assert.equal(result.json.stop, 'scan-failed', JSON.stringify(result.json))
+  assert.match(result.json.detail.message, new RegExp(id))
+  assert.equal(indexBytes(w), before)
+})
+
+// Stages `content` under a name given as bytes. macOS cannot create such a file, so the entry is skip-worktree, which `add -A` leaves alone.
+function stageBytesName(w, name, content) {
+  const id = w.gitIn(w.a, content, 'hash-object', '-w', '--stdin')
+  w.gitIn(w.a, Buffer.concat([Buffer.from(`100644 ${id}\t`), name, Buffer.from('\0')]), 'update-index', '-z', '--index-info')
+  w.gitIn(w.a, Buffer.concat([name, Buffer.from('\0')]), 'update-index', '-z', '--skip-worktree', '--stdin')
+}
+
+test('T3.38 a name that is not valid UTF-8 cannot be read back, so it stops the scan instead of passing unread', (t) => {
+  const w = world(t)
+  stageBytesName(w, Buffer.from('caf\xe9.txt', 'latin1'), `key=${AWS_TOKEN}\n`)
+  fs.writeFileSync(path.join(w.a, 'plain.txt'), 'x\n')
+  const before = indexBytes(w)
+  const result = w.cli(w.a, ['stage-scan'])
+  assert.equal(result.json.stop, 'scan-failed', JSON.stringify(result.json))
+  assert.match(result.json.detail.message, /1 of 2 staged diffs.*not valid UTF-8: caf\uFFFD\.txt/)
+  assert.ok(!result.stdout.includes(AWS_TOKEN))
+  assert.equal(indexBytes(w), before)
+})
+
+test('T3.39 a decomposed name is read under its own spelling with core.precomposeunicode on', (t) => {
+  const w = world(t)
+  w.git(w.a, 'config', 'core.precomposeunicode', 'true')
+  const name = 'cafe\u0301.txt'
+  stageBytesName(w, Buffer.from(name), `key=${AWS_TOKEN}\n`)
+  assert.deepEqual(w.cli(w.a, ['stage-scan']).json.detail?.hits, [{ path: name, reason: 'secret-content:aws' }])
+})
+
+test('T3.40 a file that became a symlink, and a file that replaced a directory, are read without a miscount', (t) => {
+  const w = world(t)
+  w.commit(w.a, { file: 'link', content: 'x\n', msg: 'add link' })
+  for (const file of ['dir/a.txt', 'dir/b.txt']) w.commit(w.a, { file, content: 'x\n', msg: `add ${file}` })
+  fs.rmSync(path.join(w.a, 'link'))
+  fs.symlinkSync('elsewhere', path.join(w.a, 'link'))
+  fs.rmSync(path.join(w.a, 'dir'), { recursive: true })
+  fs.writeFileSync(path.join(w.a, 'dir'), 'plain\n')
+  fs.writeFileSync(path.join(w.a, 'empty.txt'), '')
+  fs.writeFileSync(path.join(w.a, 'blob.bin'), Buffer.from([0, 1, 2]))
+  const result = w.cli(w.a, ['stage-scan'])
+  assert.equal(result.json.ok, true, JSON.stringify(result.json))
+
+  fs.writeFileSync(path.join(w.a, 'dir'), `key=${AWS_TOKEN}\n`)
+  assert.deepEqual(w.cli(w.a, ['stage-scan']).json.detail?.hits, [{ path: 'dir', reason: 'secret-content:aws' }])
 })

@@ -52,7 +52,8 @@ hold only what the user chose in the round. `survey.autoModes` says which flags 
    trunk and never touches a remote branch; say so in one line before going on.
 
 1. **Commit.** `node "${CLAUDE_PLUGIN_ROOT}/skills/git-sync/tools/git-sync.mjs" stage-scan`. It runs `git add -A` and scans what is staged; a secret- or
-   junk-shaped hit restores the index exactly and stops with `secret-or-junk-staged`, whose `detail.hits` name each path and reason (never the secret).
+   junk-shaped hit stops with `secret-or-junk-staged`, whose `detail.hits` name each path and reason (never the secret). The scan runs on a copy of the
+   index, so a hit leaves the index as it was, and so does a killed run. Deleting a secret or junk file is no hit.
    With `clean: true` there is nothing to commit; go to phase 2. Otherwise write one conventional-commit message (`type(scope): subject`, a short body
    only when the subject cannot carry the why) from its `staged` list and `stat` alone — never read the diff — ending with the session's attribution
    trailer, and commit on the current branch with `git -C <root> commit -F -`, `<root>` spelled out in full and the message on stdin through a
@@ -135,7 +136,7 @@ Two stops are the exception: relay their envelope directly and never run `report
 | `no-origin` | preflight and later | Add an `origin` remote; this skill works only against `origin`. |
 | `no-trunk` | preflight and later | Set `origin/HEAD` (`git remote set-head origin -a`) or create `main`/`master`. |
 | `secret-or-junk-staged` | stage-scan | Remove, ignore or commit by hand each hit in `detail.hits`; the index is as it was. |
-| `scan-failed` | stage-scan | The scan itself failed; the index was restored. Report `detail.message`. |
+| `scan-failed` | stage-scan | The scan itself failed, or another git process wrote the index while it ran; stage-scan changed nothing. Report `detail.message`. |
 | `dirty-tree` | sync | Something is still uncommitted after phase 1; commit or stash it by hand. |
 | `fetch-failed` | sync | Fix network or auth for `origin`; classifying against a stale origin is unsafe. |
 | `no-upstream` | sync | Set the trunk's upstream to `origin/<trunk>`. |
