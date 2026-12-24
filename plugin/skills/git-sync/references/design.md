@@ -47,7 +47,7 @@ Run state lives in `<git-common-dir>/git-sync/` of the target repo — never com
 | # | Phase | Owner | Behaviour |
 | --- | --- | --- | --- |
 | 0 | Preflight | script | Refuse (`ok:false`, `stop`) when a rebase, merge, cherry-pick or bisect is in progress, HEAD is detached, there is no `origin` remote, or the trunk cannot be determined. Record the start branch and start HEAD SHA. |
-| 1 | Commit | script + model | Only when the tree is dirty. `stage-scan` stages everything and scans it (§8). A hit unstages and stops. Otherwise the model writes one conventional-commit message from the staged stat and commits on the current branch. |
+| 1 | Commit | script + model | Only when the tree is dirty. `stage-scan` stages everything and scans it (§8). A hit stops with the index as it was. Otherwise the model writes one conventional-commit message from the staged stat and commits on the current branch. |
 | 2 | Sync trunk | script | `fetch --all --prune`; check out the trunk; rebase it onto the fetched `origin/<trunk>` (never `git pull`). A conflict runs `rebase --abort` and stops. A fetch failure stops — classifying against a stale origin is unsafe. |
 | 3 | Survey | script | Read-only classification (§5) plus detected checks (§9) and the push rules (§6). |
 | 4 | Decision round | model + script | Every question at once (§7), as `survey` pre-chunked them; `plan` turns the answers into `plan.json`. Skipped when nothing needs deciding. |
@@ -147,12 +147,15 @@ An action on the `merged` basis also carries `proof`, the survey's proof of the 
 
 ## 8. Stage and scan
 
-`stage-scan` records the current index, runs `git add -A` and inspects the staged set. It stops, restoring the index to exactly what it was before the
-scan, when it finds:
+`stage-scan` copies the index, runs `git add -A` on the copy and inspects the staged set there; the copy replaces the index only when the scan is clean
+(R44). It stops, the index untouched, when it finds:
 
 - secret-shaped paths: `.env*` (except `.env.example`/`.env.sample`), `*.pem`, `*.key`, `id_rsa*`/`id_ed25519*`;
 - secret-shaped added lines: private-key headers, AWS access keys, GitHub tokens, Anthropic API keys;
 - junk paths: anything under `node_modules/`, `.venv/`, `venv/`, `__pycache__/`, `.DS_Store`, or any file over 10 MB.
+
+A deletion is not judged: it adds nothing to a commit, and removing a committed `.env` or `node_modules/` is the cleanup these rules ask for. A rename is
+judged by its new name. A path refused by its name is not measured or read, and a file over 10 MB is not read.
 
 Output names each hit with its path and reason, never the secret itself. The model additionally reads the staged stat (names only, not the diff) before
 writing the message. The commit follows the session's normal attribution rules.
@@ -240,7 +243,9 @@ stub returning canned JSON. Commit dates are fixed with `GIT_COMMITTER_DATE`. Ca
   fails and is skipped; the local tip moves after survey → `delete-local` skipped.
 - Stops: each preflight refusal; rebase conflict aborted with the tree left clean; fetch failure stops before survey.
 - Stage-scan: `.env` staged, a private-key line, `node_modules/` staged, a 10 MB file — each stops and leaves the index as it was before the scan,
-  including anything the user had staged by hand; `.env.example` passes.
+  including anything the user had staged by hand; `.env.example` passes. A deleted `.env`, a deleted `node_modules/` file and a rename away from `.env`
+  pass; a rename to `.env` stops. A scan killed part-way leaves the index byte-identical, and so does the run after it. 1,000 small files take at most
+  20 git launches. A path starting with `:` is still read.
 - Checks: discovery per lockfile type, the order typecheck → lint → test, `CI=1` present in the child environment, the config override, install triggered by
   a lockfile change and skipped without one, `push-trunk` refused after a red verify and after a verify for a different SHA.
 - Idempotence: a second full run on the result of the first yields an empty plan and no writes.
@@ -328,8 +333,7 @@ Rulings made while the tasks were implemented that change behaviour this spec de
   unexpected git error rethrown by `main()`), and the skill stops, runs `report` and relays stderr.
 - R34 — after `not-a-repo` or `linked-worktree` the skill relays the stop envelope directly and never runs `report`: the first leaves no state dir,
   and the second (R32) leaves this run nothing in it, so `report` would show nothing or the main tree's own run.
-- R35 — `stage-scan` snapshots the index by copying the index file itself (`rev-parse --git-path index`, which honours `GIT_INDEX_FILE`) and restores
-  it by renaming the copy back, never with `write-tree`/`read-tree`, so skip-worktree, assume-unchanged and intent-to-add entries survive a stop.
+- R35 — replaced by R44: `stage-scan` ran `add -A` on the real index and renamed a copy back on a stop, which a kill never reached.
 - R36 — `apply` writes `apply.json` on every exit once the plan is loaded. A failed `worktree prune` becomes a warning in the payload's new
   `warnings` list, which the report shows; an error inside one action that is not git's own is that action's `failed` result with reason `internal`;
   a `deleted.log` write that fails after a deletion keeps the `done` result and adds a warning; and an error outside every action writes the results
@@ -372,6 +376,13 @@ Rulings made while the tasks were implemented that change behaviour this spec de
   only, so a local tip below the PR head with the remote tip at that head was never merged. `apply` re-proves an action labelled M4 or M5 with the
   same lookup and accepts either answer. M5 branches join the merged set like any other, so `--auto-merged` and `unattended` delete them, and the
   merged set still leaves out a branch with a dirty worktree: `--auto-merged` asks about that worktree, while `unattended` removes it as R37 says.
+- R44 — `stage-scan` never writes the real index until the scan is clean (2026-12-24, #858, replaces R35). It copies the index file itself
+  (`rev-parse --git-path index`, which honours `GIT_INDEX_FILE`) to `<index>.git-sync-scan`, points `GIT_INDEX_FILE` at the copy for `add -A` and every
+  scan call, and renames it over the index at the end; a hit or an error deletes it. Before this a run killed by a timeout left everything staged, secrets
+  included, and the next run took that state for the user's own. It is a file copy and never `write-tree`/`read-tree`, so skip-worktree, assume-unchanged
+  and intent-to-add entries survive a stop. A leftover copy, and git's lock on it, are deleted at the start of the next run. The rename refuses while
+  `<index>.lock` exists, as `add -A` on the real index did. An index an older version left fully staged cannot be told apart from the user's own staging
+  and is left alone. Names and sizes are read in one git call each and contents in batches, never one launch per path.
 - Phase B (2026-10-15): PR-only trunks — `main` of the dashboard repo accepts changes only through a pull request, so git-sync reads the trunk's rules
   (§6), never pushes a PR-only trunk, and offers to carry its local commits to a PR branch (`carry-trunk`, invariant 11). The design and the rest of the
   release pipeline are in `docs/superpowers/specs/2026-10-15-release-pipeline-design.md`.

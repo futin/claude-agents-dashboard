@@ -57,6 +57,7 @@ export const SPAWN_MAX_BUFFER = 256 * 1024 * 1024
 // deleted after the merge (never just omitted from `opts.env`) because omission alone would still
 // let it leak in from an inherited `process.env` — this is defense in depth for every diff any
 // current or future phase reads, on top of the `--no-ext-diff` the scan's own diff calls also pass.
+// `opts.input` is text for the child's stdin.
 export function git(root, args, opts = {}) {
   const env = {
     ...process.env,
@@ -74,6 +75,7 @@ export function git(root, args, opts = {}) {
     env,
     encoding: 'utf8',
     maxBuffer: SPAWN_MAX_BUFFER,
+    input: opts.input,
     ...(timed ? { timeout: opts.timeoutMs, killSignal: 'SIGKILL', detached: true } : {}),
   })
   if (timed && (result.error?.code === 'ETIMEDOUT' || (result.signal === 'SIGKILL' && result.status === null))) {
@@ -413,14 +415,18 @@ const CONTENT_RULES = [
 // One 10 MiB blob is the line design.md §8 draws between "large file" and "too large".
 const TOO_LARGE_BYTES = 10 * 1024 * 1024
 
-// The rule table scanStaged walks, one entry per reason, kept as data so the reasons a hit can
-// carry are all visible in one place rather than scattered across scanStaged's branches.
+// The rule table scanStaged walks, one entry per reason, kept as data so the reasons a hit can carry are all visible in one place rather than scattered
+// across scanStaged's branches. The order is the order of the work: a path an earlier kind refused is not looked at by a later one.
 export const SCAN_RULES = [
   { reason: 'secret-path', kind: 'path', test: isSecretPath },
   { reason: 'junk-path', kind: 'path', test: isJunkPath },
-  ...CONTENT_RULES.map((rule) => ({ ...rule, kind: 'content' })),
-  { reason: 'too-large', kind: 'size' },
+  { reason: 'too-large', kind: 'size', test: (bytes) => bytes > TOO_LARGE_BYTES },
+  ...CONTENT_RULES.map(({ reason, pattern }) => ({ reason, kind: 'content', test: (lines) => lines.some((line) => pattern.test(line)) })),
 ]
+
+function reasonsFor(kind, value) {
+  return SCAN_RULES.filter((rule) => rule.kind === kind && rule.test(value)).map((rule) => rule.reason)
+}
 
 // Every diff this guard reads goes through here, never through `git`/`gitOk` directly: a hostile
 // `diff.external` (or `GIT_EXTERNAL_DIFF`) replaces the whole diff body with an external tool's own
@@ -429,17 +435,19 @@ export const SCAN_RULES = [
 // regardless of whether the setting came from repo config or an inherited env var; `git()` also
 // strips `GIT_EXTERNAL_DIFF` itself for defense in depth, so this belt-and-braces here even if that
 // changes later. `--no-color` and explicit prefixes are cheap insurance against `color.ui=always`
-// and `diff.noprefix` leaking into anything this function's callers still read as text.
-function scanDiff(ctx, args, { raw = false } = {}) {
+// and `diff.noprefix` leaking into anything this function's callers still read as text. `global`
+// holds git's own options, the ones that go before the subcommand.
+function scanDiff(ctx, args, { raw = false, global = [] } = {}) {
   const env = { ...ctx.env }
   delete env.GIT_EXTERNAL_DIFF
   return (raw ? gitRaw : gitOk)(
     ctx.root,
-    ['diff', '--no-ext-diff', '--no-textconv', '--no-color', '--src-prefix=a/', '--dst-prefix=b/', ...args],
+    [...global, 'diff', '--no-ext-diff', '--no-textconv', '--no-color', '--src-prefix=a/', '--dst-prefix=b/', ...args],
     { env },
   )
 }
 
+// Every staged path, deletions included: what the payload reports, not what is scanned (`stagedBlobs`).
 // `-z`-terminated so a path holding a literal newline (git would otherwise quote it) can never be
 // mis-split; empty stdout (nothing staged) must become `[]`, not `['']`, after the split.
 function stagedNames(ctx) {
@@ -447,126 +455,136 @@ function stagedNames(ctx) {
   return raw === '' ? [] : raw.split('\0').filter(Boolean)
 }
 
-// Every added line staged for one path. Scoped with `-- <path>` (the exact raw bytes `-z` already
-// gave us, never re-parsed from a header) rather than one global diff split by each hunk's own
-// `+++ b/<path>` line — so there is no path to attribute back to, and so no way for `diff.noprefix`
-// or a control character/quote in a filename to desync a match from the path it belongs to (both
-// were real gaps in that header-parsing approach). `-U0` (no context lines) means every remaining
-// `+` line is content, not context; binary files never emit content lines at all, so they fall out
-// for free. Matches the brief's literal rule ("lines starting `+` but not `+++`"): a content line
-// that itself begins `++` is skipped along with the real `+++ b/<path>` header line, a known,
-// accepted edge case.
-function addedLinesForPath(ctx, p) {
-  const diffText = scanDiff(ctx, ['--cached', '-U0', '--', p])
+// What the scan judges: every staged path that brings content, with the blob ids of its new and its committed version. `d` leaves deletions out, since they
+// add nothing to a commit; `--no-renames` lists a rename under its new name as a plain new path. Each record is `:<modes> <old> <new> <status>` NUL
+// `<path>` NUL.
+function stagedBlobs(ctx) {
+  const raw = scanDiff(ctx, ['--cached', '--raw', '-z', '--no-abbrev', '--no-renames', '--diff-filter=d'], { raw: true })
+  const fields = raw.split('\0')
+  const blobs = []
+  for (let i = 0; i + 1 < fields.length; i += 2) {
+    const [, , oldId, newId] = fields[i].split(' ')
+    blobs.push({ path: fields[i + 1], oldId, newId })
+  }
+  return blobs
+}
+
+// The size of each blob id, from one `cat-file` call. Staged blobs, never the working-tree files (§8), so a filter or a working-tree-only edit can never
+// change the verdict. An id with no blob here is 0 bytes: the all-zero id of a new file's old side, and a submodule's commit.
+function blobSizes(ctx, ids) {
+  const sizes = new Map(ids.map((id) => [id, 0]))
+  if (sizes.size === 0) return sizes
+  const out = gitOk(ctx.root, ['cat-file', '--batch-check'], { env: ctx.env, input: [...sizes.keys()].join('\n') + '\n' })
+  for (const line of out.split('\n')) {
+    const [id, type, size] = line.split(' ')
+    if (type === 'blob') sizes.set(id, Number(size))
+  }
+  return sizes
+}
+
+// Every added line staged for `paths`, in one list: the caller knows which paths it asked for, and no path is ever parsed out of a diff header, where
+// `diff.noprefix` or a control character in a filename could desync a match from its file. `--literal-pathspecs` because these are paths, not patterns:
+// a leading `:` would otherwise be pathspec magic and the file would go unread. `--no-renames` because paths read together could be paired up, and a copy
+// (`diff.renames=copies`) prints only its differences. `-U0` means every remaining `+` line is content, not context; binary files never emit content
+// lines at all. A content line that itself begins `++` is skipped along with the real `+++ b/<path>` header line, a known, accepted edge case.
+function stagedAddedLines(ctx, paths) {
+  const diffText = scanDiff(ctx, ['--cached', '-U0', '--no-renames', '--', ...paths], { global: ['--literal-pathspecs'] })
   return diffText
     .split('\n')
     .filter((line) => line.startsWith('+') && !line.startsWith('+++'))
     .map((line) => line.slice(1))
 }
 
-// The staged blob's own size, via the index's stage-0 object rather than the working-tree file
-// (§8: "measured on the staged blob", so a filter or a working-tree-only edit can never change the
-// verdict). A path that vanished from the index by the time this runs (e.g. staged as a deletion)
-// has no blob to size — 0 is the correct answer, not a crash.
-function blobSize(ctx, p) {
-  const result = git(ctx.root, ['cat-file', '-s', `:${p}`], { env: ctx.env })
-  return result.status === 0 ? Number(result.stdout.trim()) : 0
-}
+// The bounds of one content read: its paths fit an argv, and its diff fits SPAWN_MAX_BUFFER.
+const CONTENT_BATCH = { paths: 500, bytes: 32 * 1024 * 1024, pathBytes: 128 * 1024 }
 
-// §8's guard proper: every currently-staged path against every rule in SCAN_RULES, in that order,
-// so hits come back in "the order the paths come in from `diff --cached --name-only -z`" with one
-// entry per path+reason — guaranteed by construction (each path visited once, each rule visited
-// once per path) rather than by a separate dedup pass. Exported so a future phase (or a test) can
-// ask "would this staged set trip the guard" without going through the stage/restore dance. A
-// path's added lines are fetched at most once (cached in `addedLines`, reused across all four
-// content rules) rather than once per rule.
-export function scanStaged(ctx) {
-  const hits = []
-  for (const p of stagedNames(ctx)) {
-    let addedLines = null
-    for (const rule of SCAN_RULES) {
-      let hit
-      if (rule.kind === 'path') {
-        hit = rule.test(p)
-      } else if (rule.kind === 'content') {
-        addedLines ??= addedLinesForPath(ctx, p)
-        hit = addedLines.some((line) => rule.pattern.test(line))
-      } else {
-        hit = blobSize(ctx, p) > TOO_LARGE_BYTES
-      }
-      if (hit) hits.push({ path: p, reason: rule.reason })
+// Splits `[{ path, bytes }]` into runs within CONTENT_BATCH, in order; a file over a bound on its own still gets a batch.
+function contentBatches(files) {
+  const batches = []
+  let room = null
+  for (const file of files) {
+    const pathBytes = Buffer.byteLength(file.path) + 1
+    if (!room || room.paths < 1 || room.bytes < file.bytes || room.pathBytes < pathBytes) {
+      batches.push([])
+      room = { ...CONTENT_BATCH }
     }
+    batches.at(-1).push(file.path)
+    room.paths -= 1
+    room.bytes -= file.bytes
+    room.pathBytes -= pathBytes
   }
-  return hits
+  return batches
 }
 
-// R35: the index file that `add -A` is about to rewrite. `--git-path index` already honours `GIT_INDEX_FILE` and a linked worktree's own index, and
+// §8's guard proper: every staged path that brings content against SCAN_RULES, one `{ path, reason }` per rule that matches, in the order of the staged
+// paths. Names and sizes take one git call each and contents one per batch, never one per path (#858): a large untracked directory took minutes. Only a
+// batch that matches a content rule is read again path by path, to name the file. Exported so a future phase (or a test) can ask "would this staged set
+// trip the guard" without going through stage-scan's index copy.
+export function scanStaged(ctx) {
+  const blobs = stagedBlobs(ctx)
+  const reasons = new Map(blobs.map((blob) => [blob.path, reasonsFor('path', blob.path)]))
+  const passed = (blob) => reasons.get(blob.path).length === 0
+
+  const measured = blobs.filter(passed)
+  const sizes = blobSizes(ctx, measured.flatMap((blob) => [blob.newId, blob.oldId]))
+  for (const blob of measured) reasons.set(blob.path, reasonsFor('size', sizes.get(blob.newId)))
+
+  // The committed version counts too: the diff prints the lines it loses.
+  const readable = measured.filter(passed).map((blob) => ({ path: blob.path, bytes: sizes.get(blob.newId) + sizes.get(blob.oldId) }))
+  for (const batch of contentBatches(readable)) {
+    const found = reasonsFor('content', stagedAddedLines(ctx, batch))
+    if (found.length === 0) continue
+    if (batch.length === 1) reasons.set(batch[0], found)
+    else for (const p of batch) reasons.set(p, reasonsFor('content', stagedAddedLines(ctx, [p])))
+  }
+
+  return [...reasons].flatMap(([p, list]) => list.map((reason) => ({ path: p, reason })))
+}
+
+// R44: the index file that a clean scan replaces. `--git-path index` already honours `GIT_INDEX_FILE` and a linked worktree's own index, and
 // prints relative to the cwd git ran in — `-C root` — so it is resolved against `root`, as `--git-common-dir` is in `context()`.
 function indexPath(ctx) {
   return path.resolve(ctx.root, gitOk(ctx.root, ['rev-parse', '--git-path', 'index'], { env: ctx.env }))
 }
 
-// R35: the snapshot is a byte copy of the index file, never a `write-tree`: a tree object carries no index flags, so a `read-tree` restore would drop
-// skip-worktree and assume-unchanged bits and lose intent-to-add entries outright — exactly the flags a user sets to keep a local credential out of
-// commits. The copy sits next to the index so the restore is a same-directory rename, atomic over the index `add -A` wrote. A repo with no index yet
-// (nothing ever staged) snapshots as `null` and restores by removing whatever `add -A` created.
-function snapshotIndex(ctx) {
-  const file = indexPath(ctx)
-  if (!fs.existsSync(file)) return { file, copy: null }
-  const copy = `${file}.git-sync-snapshot`
-  fs.copyFileSync(file, copy)
-  return { file, copy }
-}
-
-function restoreIndex(snapshot) {
-  if (snapshot.copy === null) fs.rmSync(snapshot.file, { force: true })
-  else fs.renameSync(snapshot.copy, snapshot.file)
-}
-
-function discardSnapshot(snapshot) {
-  if (snapshot.copy !== null) fs.rmSync(snapshot.copy, { force: true })
-}
-
-// Runs `fn`, restoring the index from `snapshot` and normalising any throw into a `Stop` first: a
-// deliberate `Stop` (there isn't one on this path today, but a future rule could throw one) passes
-// through as-is, and any other error — a `GitError` from a git call that failed mid-scan, most
-// likely — is wrapped as `Stop('scan-failed', …)` so main's Stop-only catch still has an envelope
-// to emit instead of the process crashing with the index left mutated by `add -A`.
-function withRestoreOnError(snapshot, fn) {
-  try {
-    return fn()
-  } catch (err) {
-    restoreIndex(snapshot)
-    throw err instanceof Stop ? err : new Stop('scan-failed', { message: err.message })
-  }
-}
-
 // Phase 1 (§4, §8). `repo()` is called for the same reason it backs preflight: no-origin/no-trunk
 // must refuse here too, not just when preflight happened to run first in this invocation — even
-// though this phase's own payload never touches the Repo fields. The index file is copied (R35)
-// *before* `add -A` so a hit — or any other failure once `add -A` has run, `add -A` itself included — can be undone exactly: putting the copy back
-// rewrites only the index, flags and all, leaving the working tree — and so every unstaged edit and untracked file the guard never touched — exactly
-// as the user left it. Everything after the copy runs under `withRestoreOnError` so that guarantee holds on every path out of this function, not just
-// the detected-hit one.
+// though this phase's own payload never touches the Repo fields.
+//
+// R44: `add -A` and the whole scan run on a copy of the index, and the real one is only ever replaced, by a rename, once the scan is clean. So a hit, a
+// failure and a kill at any point all leave it untouched. It is a byte copy, never a `write-tree`: a tree object carries no index flags, so skip-worktree
+// and assume-unchanged bits and intent-to-add entries would be lost — exactly what a user sets to keep a local credential out of commits. It sits next to
+// the index so the rename is atomic, and a repo with no index yet gets none: git starts an empty one at that path. Any error that is not a `Stop`
+// becomes `Stop('scan-failed', …)`, so main's Stop-only catch still has an envelope to emit.
 function stageScan(ctx) {
   repo(ctx.root, { env: ctx.env })
 
-  const snapshot = snapshotIndex(ctx)
-  withRestoreOnError(snapshot, () => gitOk(ctx.root, ['add', '-A'], { env: ctx.env }))
-
-  const hits = withRestoreOnError(snapshot, () => scanStaged(ctx))
-  if (hits.length > 0) {
-    restoreIndex(snapshot)
-    throw new Stop('secret-or-junk-staged', { hits })
+  const index = indexPath(ctx)
+  const copy = `${index}.git-sync-scan`
+  // Both can be a killed run's leftovers; git's own lock on the copy would fail `add -A`.
+  const discardCopy = () => {
+    for (const file of [copy, `${copy}.lock`]) fs.rmSync(file, { force: true })
   }
 
-  const payload = withRestoreOnError(snapshot, () => {
-    const staged = stagedNames(ctx)
-    const stat = scanDiff(ctx, ['--cached', '--stat'])
+  try {
+    discardCopy()
+    if (fs.existsSync(index)) fs.copyFileSync(index, copy)
+    const scan = { ...ctx, env: { ...ctx.env, GIT_INDEX_FILE: copy } }
+    gitOk(scan.root, ['add', '-A'], { env: scan.env })
+
+    const hits = scanStaged(scan)
+    if (hits.length > 0) throw new Stop('secret-or-junk-staged', { hits })
+
+    const staged = stagedNames(scan)
+    const stat = scanDiff(scan, ['--cached', '--stat'])
+    // A rename does not ask for git's lock, so ask here: another git process is writing the index.
+    if (fs.existsSync(`${index}.lock`)) throw new Error(`${index}.lock exists: another git process is using the index`)
+    if (fs.existsSync(copy)) fs.renameSync(copy, index)
     return { staged, stat, clean: staged.length === 0 }
-  })
-  discardSnapshot(snapshot)
-  return payload
+  } catch (err) {
+    discardCopy()
+    throw err instanceof Stop ? err : new Stop('scan-failed', { message: err.message })
+  }
 }
 
 // Review Focus 4: a hostile `rebase.autoStash`/`rebase.updateRefs`/`rebase.autoSquash`/
