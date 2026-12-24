@@ -128,6 +128,30 @@ test('M5.7 a PR head that cannot be fetched proves nothing', (t) => {
   assert.equal(rec.bucket, 'gone-unproven')
 })
 
+// #857: a failed fetch is not asked again for the branch's other tip.
+test('M5.7b a PR head that cannot be fetched is fetched once for a branch with two unproven tips', (t) => {
+  const { w } = grownPr(t, { keepRemote: true, squashExtra: true })
+  ghSays(w, prJson('MERGED', 'd'.repeat(40)))
+  const fetches = w.logFetches()
+  const rec = record(w)
+  assert.notEqual(rec.local.sha, rec.remote.sha)
+  assert.equal(rec.proof, null)
+  assert.equal(fetches().length, 1, fetches().join('\n'))
+})
+
+test('M5.7c after one PR-head fetch that timed out, no other PR head is fetched; after one that only failed, the next still is', (t) => {
+  for (const [hang, expected] of [[true, 1], [false, 2]]) {
+    const { w, tip } = grownPr(t)
+    const fetches = w.logFetches({ hang })
+    const r = repo(w.a, { env: { ...w.env, GIT_SYNC_GIT_NET_TIMEOUT_MS: '1000' } })
+    for (const number of [501, 502]) {
+      ghSays(w, prJson('MERGED', 'd'.repeat(40), { number }))
+      assert.equal(prLookup(r, NAME, tip).state, 'none')
+    }
+    assert.equal(fetches().length, expected, `hang: ${hang}`)
+  }
+})
+
 test('M5.8 a PR number that is not a positive integer never reaches a refspec', (t) => {
   const { w, tip, head } = grownPr(t)
   for (const number of ['467', -467, 0, 4.5]) {

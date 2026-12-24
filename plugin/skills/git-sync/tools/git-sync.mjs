@@ -47,6 +47,41 @@ export const USAGE = `Usage: git-sync <command> [--cwd <dir>] [--answers <file>|
 // list or a check's log over 1 MB failed the run (#464). Every spawn that captures output passes this ceiling instead.
 export const SPAWN_MAX_BUFFER = 256 * 1024 * 1024
 
+const BOUNDED_RUN = fileURLToPath(new URL('./bounded-run.mjs', import.meta.url))
+
+// How much longer the supervisor's own limit is than the engine's, so the engine's always fires first and its result is the one reported.
+const BOUNDED_RUN_GRACE_MS = 5000
+
+const boundedArgs = (what, cmd, args, timeoutMs) => [BOUNDED_RUN, String(process.pid), String(timeoutMs + BOUNDED_RUN_GRACE_MS), what, cmd, ...args]
+
+// Runs `cmd` with a hard limit, under `bounded-run.mjs`: the one way this engine starts a detached child. Returns spawnSync's `result` and `timedOut`.
+//
+// `detached: true` makes the supervisor the leader of its own process group (POSIX), with the command and all it spawns inside. spawnSync's `timeout` kills
+// only the supervisor, so a synchronous `process.kill(-pid)` right after sweeps the rest of a real `pnpm → node → jest` chain. The supervisor stays while
+// anything still holds the command's output, so a backgrounded grandchild that keeps it open past the limit is a timeout too, never a green exit 0.
+//
+// The same group is why a signal to the engine's own group — a Ctrl-C, a routine's timeout, the dashboard's Stop — does not reach the command, and the
+// `timeout` here dies with the engine. The supervisor covers that: it kills the group once the engine is gone (R46).
+function runBounded(what, cmd, args, timeoutMs, opts) {
+  const result = spawnSync(process.execPath, boundedArgs(what, cmd, args, timeoutMs), {
+    ...opts,
+    encoding: 'utf8',
+    maxBuffer: SPAWN_MAX_BUFFER,
+    timeout: timeoutMs,
+    killSignal: 'SIGKILL',
+    detached: true,
+  })
+  const timedOut = result.error?.code === 'ETIMEDOUT' || (result.signal === 'SIGKILL' && result.status === null)
+  if (timedOut && result.pid) {
+    try {
+      process.kill(-result.pid, 'SIGKILL')
+    } catch {
+      // Nothing left in the group to clean up.
+    }
+  }
+  return { result, timedOut }
+}
+
 // Every git invocation goes through here so the whole engine shares one hardening pass:
 // `-C <root>` instead of relying on process.cwd, colour and quoting forced off so stdout stays
 // script-safe no matter the user's own config (a hostile `color.ui=always` must not leak escape
@@ -68,25 +103,18 @@ export function git(root, args, opts = {}) {
     GIT_MERGE_AUTOEDIT: 'no',
   }
   delete env.GIT_EXTERNAL_DIFF
-  // `opts.timeoutMs` is for the calls that talk to the network (gitNetTimeoutMs): GIT_TERMINAL_PROMPT stops a prompt, not a stalled transport. It takes
-  // runCheck's shape — its own process group, SIGKILLed whole on a timeout, so an `ssh` or `git-remote-https` grandchild dies with git.
-  const timed = opts.timeoutMs > 0
-  const result = spawnSync('git', ['-C', root, '-c', 'color.ui=never', '-c', 'core.quotepath=off', ...args], {
-    env,
-    encoding: 'utf8',
-    maxBuffer: SPAWN_MAX_BUFFER,
-    input: opts.input,
-    ...(timed ? { timeout: opts.timeoutMs, killSignal: 'SIGKILL', detached: true } : {}),
-  })
-  if (timed && (result.error?.code === 'ETIMEDOUT' || (result.signal === 'SIGKILL' && result.status === null))) {
-    if (result.pid) {
-      try {
-        process.kill(-result.pid, 'SIGKILL')
-      } catch {
-        // Nothing left in the group to clean up.
-      }
+  const argv = ['-C', root, '-c', 'color.ui=never', '-c', 'core.quotepath=off', ...args]
+  // `opts.timeoutMs` is for the calls that talk to the network (gitNetTimeoutMs): GIT_TERMINAL_PROMPT stops a prompt, not a stalled transport. Under
+  // `runBounded` an `ssh` or `git-remote-https` grandchild dies with git. `timedOut` is set on that one failure only.
+  let result
+  if (opts.timeoutMs > 0) {
+    const bounded = runBounded('git', 'git', argv, opts.timeoutMs, { env, input: opts.input })
+    if (bounded.timedOut) {
+      return { status: 1, stdout: '', stderr: `git ${args.join(' ')}: timed out after ${opts.timeoutMs} ms`, timedOut: true }
     }
-    return { status: 1, stdout: '', stderr: `git ${args.join(' ')}: timed out after ${opts.timeoutMs} ms` }
+    result = bounded.result
+  } else {
+    result = spawnSync('git', argv, { env, encoding: 'utf8', maxBuffer: SPAWN_MAX_BUFFER, input: opts.input })
   }
   // spawnSync sets `.error` (and leaves `.status` null) when the binary itself can't be
   // launched at all. Folding that into a synthetic failure keeps this function's contract —
@@ -743,9 +771,21 @@ function sync(ctx) {
   return { trunk, switchedFrom, before, after, pulled, lockfileChanged: lockfileChanged(ctx, fromSha, after) }
 }
 
-// §9: the lockfiles whose presence decides the package manager, and whose blob identity between
-// two commits decides whether a dependency install is needed before checks run.
-export const LOCKFILES = ['pnpm-lock.yaml', 'yarn.lock', 'package-lock.json', 'bun.lockb', 'uv.lock']
+// §9: each Node lockfile, its package manager and the install that never rewrites it. The first one present wins — only one ever is in practice, but a
+// fixed order keeps the pick deterministic if more than one survives a merge. With none, `npm ci` always refuses, and a plain `npm install` would write a
+// package-lock.json into the user's tree (#857).
+const NODE_LOCKFILES = [
+  { file: 'pnpm-lock.yaml', cmd: 'pnpm', args: ['install', '--frozen-lockfile'] },
+  { file: 'yarn.lock', cmd: 'yarn', args: ['install', '--frozen-lockfile'] },
+  { file: 'package-lock.json', cmd: 'npm', args: ['ci'] },
+  { file: 'npm-shrinkwrap.json', cmd: 'npm', args: ['ci'] },
+  { file: 'bun.lock', cmd: 'bun', args: ['install', '--frozen-lockfile'] },
+  { file: 'bun.lockb', cmd: 'bun', args: ['install', '--frozen-lockfile'] },
+]
+const NO_NODE_LOCKFILE = { cmd: 'npm', args: ['install', '--no-package-lock'] }
+
+// The lockfiles whose blob identity between two commits decides whether a dependency install is needed before checks run.
+export const LOCKFILES = [...NODE_LOCKFILES.map(({ file }) => file), 'uv.lock']
 
 // The blob id of `file` as of `sha`, or `null` when it doesn't exist there — `rev-parse --verify
 // -q` reports "no such path in that tree" the same way it reports "no such commit", both folded to
@@ -913,7 +953,13 @@ function aboveMergedHead(ctx, head, tip, ref) {
   return Number(gitOk(ctx.root, ['rev-list', '--count', `${head}..${tip}`], { env: ctx.env }))
 }
 
-const GH_TIMEOUT_MS = 20_000
+// The bound on every `gh` call. `GIT_SYNC_GH_TIMEOUT_MS` is a test hook, read like `GIT_SYNC_GIT_NET_TIMEOUT_MS`.
+const DEFAULT_GH_TIMEOUT_MS = 20_000
+
+function ghTimeoutMs(env) {
+  const n = Number(env?.GIT_SYNC_GH_TIMEOUT_MS ?? process.env.GIT_SYNC_GH_TIMEOUT_MS)
+  return Number.isFinite(n) && n > 0 ? n : DEFAULT_GH_TIMEOUT_MS
+}
 
 // `ghStatus` is per-root, not per-call: §9's survey reports the tool's situation once, and every `prLookup` for that root warms or reads the same
 // entry. Only `'absent'` (ENOENT) is trusted to hold for the rest of the run, since a missing binary doesn't reappear between branches; a failed
@@ -921,6 +967,11 @@ const GH_TIMEOUT_MS = 20_000
 // success anywhere marks the root `'ok'` whatever failed before or after it. Keyed by `root`, not a single module-level value, so two worlds open
 // in the same test process — or two repos in one run — never see each other's status.
 const ghStatusCache = new Map()
+
+// R47: how many `gh pr list` calls in a row have timed out, per root. At the limit a stalled connection is taken to stay stalled, and `prList` asks no more
+// in this run: without that, 30 branches cost 10 minutes. Any call that ends by itself, a failed one included, starts the count again.
+const GH_TIMEOUTS_IN_A_ROW = 3
+const ghTimeouts = new Map()
 
 // Runs `gh pr list`, classifying every way it can end up unusable onto the one axis both exported functions share: `'ok'` (ran, gave back a
 // JSON array), `'absent'` (`gh` isn't on PATH at all — spawnSync's `ENOENT`), or `'unavailable'` (found but unusable some other way: non-zero
@@ -932,8 +983,9 @@ function runGhPrList(repo, headArgs) {
   const result = spawnSync(
     'gh',
     ['pr', 'list', ...headArgs, '--state', 'all', '--json', 'number,state,headRefOid,baseRefName', '--limit', '20'],
-    { cwd: repo.root, env, encoding: 'utf8', timeout: GH_TIMEOUT_MS, maxBuffer: SPAWN_MAX_BUFFER },
+    { cwd: repo.root, env, encoding: 'utf8', timeout: ghTimeoutMs(repo.env), maxBuffer: SPAWN_MAX_BUFFER },
   )
+  ghTimeouts.set(repo.root, result.error?.code === 'ETIMEDOUT' ? (ghTimeouts.get(repo.root) ?? 0) + 1 : 0)
   // `.error` is spawnSync's own signal that the child never ran at all (ENOENT) or was killed (a timeout sets `ETIMEDOUT`) — either way there is
   // no exit status to read, so this is checked before `.status`.
   if (result.error) return { status: result.error.code === 'ENOENT' ? 'absent' : 'unavailable', prs: null }
@@ -958,22 +1010,33 @@ export function ghStatus(repo) {
   return status
 }
 
+// R47, per root: `numbers` holds the PRs whose head fetch failed in this run, `stalled` whether one of those fetches timed out.
+const failedHeadFetches = new Map()
+
 // R43, M5: is `tip` one of the commits inside merged PR `pr`, below its final head? The number of commits in `tip..head` when it is, `null` when
 // not. This is the branch whose PR got more commits after the local branch last moved — pushed from the other machine, or added on GitHub — and then
 // merged by squash or rebase, so no commit of the tip's is on the trunk and the head is not below the tip (R39 needs that). The head comes from `gh`'s
 // JSON, so it reaches git only as a full sha, and the PR number only as a positive integer inside the refspec. When the head object is not in this
 // repo yet, one `git fetch` of `refs/pull/<n>/head` brings it in, writing no ref and no FETCH_HEAD (a shared file another run may be reading); a fetch
-// that fails, or that brings in some other commit, leaves the head missing, which proves nothing.
+// that fails, or that brings in some other commit, leaves the head missing, which proves nothing. It is not tried again in this run, and after one that
+// timed out no other PR head is fetched either (R47): each may take the full network timeout.
 function belowPrHead(ctx, pr, tip) {
   const head = pr.headRefOid
   if (head === tip || !Number.isSafeInteger(pr.number) || pr.number <= 0) return null
   const hasHead = () => git(ctx.root, ['cat-file', '-e', `${head}^{commit}`], { env: ctx.env }).status === 0
   if (!hasHead()) {
-    git(ctx.root, [...SAFE_MUTATE_CONFIG, 'fetch', '--no-tags', '--no-write-fetch-head', 'origin', `refs/pull/${pr.number}/head`], {
+    const failed = failedHeadFetches.get(ctx.root) ?? { numbers: new Set(), stalled: false }
+    if (failed.stalled || failed.numbers.has(pr.number)) return null
+    const fetched = git(ctx.root, [...SAFE_MUTATE_CONFIG, 'fetch', '--no-tags', '--no-write-fetch-head', 'origin', `refs/pull/${pr.number}/head`], {
       env: ctx.env,
       timeoutMs: gitNetTimeoutMs(ctx.env),
     })
-    if (!hasHead()) return null
+    if (!hasHead()) {
+      failed.numbers.add(pr.number)
+      if (fetched.timedOut) failed.stalled = true
+      failedHeadFetches.set(ctx.root, failed)
+      return null
+    }
   }
   if (git(ctx.root, ['merge-base', '--is-ancestor', tip, head], { env: ctx.env }).status !== 0) return null
   return Number(gitOk(ctx.root, ['rev-list', '--count', `${tip}..${head}`], { env: ctx.env }))
@@ -985,7 +1048,8 @@ function belowPrHead(ctx, pr, tip) {
 //
 // A root whose `gh` is `absent` is not asked again: ENOENT is deterministic, so it costs one spawn attempt per survey rather than one per branch.
 // Any other failure is this branch's alone (R17): an `unavailable` answer poisoning the cache would silently drop every later branch's open-PR
-// protection, and `branchRecords` refuses to call a branch merged when its own lookup failed.
+// protection, and `branchRecords` refuses to call a branch merged when its own lookup failed. The one limit is `GH_TIMEOUTS_IN_A_ROW` (R47): past it
+// every branch gets that same safe `unavailable` without a call.
 //
 // GitHub only: a GitLab or self-hosted remote has no such lookup, so `remoteKind` is checked before ever touching a child process, not after a
 // failed one — the brief's "otherwise none without spawning".
@@ -993,6 +1057,7 @@ function prList(repo, branch) {
   const none = { state: 'none', number: null, merged: [] }
   if (repo.remoteKind !== 'github') return none
   if (ghStatusCache.get(repo.root) === 'absent') return { ...none, state: 'unavailable' }
+  if ((ghTimeouts.get(repo.root) ?? 0) >= GH_TIMEOUTS_IN_A_ROW) return { ...none, state: 'unavailable' }
 
   const { status, prs } = runGhPrList(repo, ['--head', branch])
   if (status !== 'unavailable' || !ghStatusCache.has(repo.root)) ghStatusCache.set(repo.root, status)
@@ -1059,7 +1124,7 @@ export function trunkRules(repo) {
     cwd: repo.root,
     env,
     encoding: 'utf8',
-    timeout: GH_TIMEOUT_MS,
+    timeout: ghTimeoutMs(repo.env),
     maxBuffer: SPAWN_MAX_BUFFER,
   })
   if (result.error) return { prOnly: true, reason: result.error.code === 'ENOENT' ? 'gh-absent' : 'gh-failed' }
@@ -1787,19 +1852,9 @@ function plan(ctx, answersFile, unattended) {
   return { actions: buildPlan(surveyed, foldAuto(answers, surveyed.auto)) }
 }
 
-// §9 check discovery: package manager per lockfile, in priority order — only one is ever present
-// in practice, but a fixed order keeps the pick deterministic if more than one lockfile survives a
-// merge. No lockfile at all defaults to npm, per the brief.
-const NODE_PACKAGE_MANAGERS = [
-  ['pnpm-lock.yaml', 'pnpm'],
-  ['yarn.lock', 'yarn'],
-  ['package-lock.json', 'npm'],
-  ['bun.lockb', 'bun'],
-]
-
+// The package manager (`cmd`) and install arguments of the Node project at `root`, by its lockfile.
 function nodePackageManager(root) {
-  const found = NODE_PACKAGE_MANAGERS.find(([file]) => fs.existsSync(path.join(root, file)))
-  return found ? found[1] : 'npm'
+  return NODE_LOCKFILES.find(({ file }) => fs.existsSync(path.join(root, file))) ?? NO_NODE_LOCKFILE
 }
 
 // Root `package.json` scripts, in the fixed order the brief wants them run: typecheck (else
@@ -1821,8 +1876,8 @@ function nodeChecks(root) {
   if (typeof scripts.lint === 'string') names.push('lint')
   if (typeof scripts.test === 'string') names.push('test')
   if (names.length === 0) return null
-  const pm = nodePackageManager(root)
-  return names.map((name) => ({ name, cmd: pm, args: ['run', name], shell: false }))
+  const { cmd } = nodePackageManager(root)
+  return names.map((name) => ({ name, cmd, args: ['run', name], shell: false }))
 }
 
 // A root Makefile with a `lint:` and/or `test:` target line — checked by literal prefix, not
@@ -1864,15 +1919,6 @@ export function discoverChecks(root, config) {
   return nodeChecks(root) ?? makeChecks(root) ?? pytestChecks(root) ?? []
 }
 
-// The frozen-install command per Node package manager (§9) — never the mutating variant, since an
-// unattended check run must never rewrite a lockfile the survey/plan phases haven't seen.
-const NODE_INSTALL_COMMANDS = {
-  pnpm: ['pnpm', ['install', '--frozen-lockfile']],
-  npm: ['npm', ['ci']],
-  yarn: ['yarn', ['install', '--frozen-lockfile']],
-  bun: ['bun', ['install', '--frozen-lockfile']],
-}
-
 // §9: whether an install must run before checks, and why — `null` when none is needed. Node only:
 // a Makefile- or pytest-driven repo installs its own dependencies (or doesn't) outside this engine's
 // remit. `node_modules` missing wins over a lockfile change when both are true, since either reason
@@ -1880,7 +1926,7 @@ const NODE_INSTALL_COMMANDS = {
 // `verify` asks only when the Node source supplied the checks it chose, so a package.json alone never triggers it.
 export function installFor(root, startHead, head, ctx) {
   if (!fs.existsSync(path.join(root, 'package.json'))) return null
-  const [cmd, args] = NODE_INSTALL_COMMANDS[nodePackageManager(root)]
+  const { cmd, args } = nodePackageManager(root)
   if (!fs.existsSync(path.join(root, 'node_modules'))) return { cmd, args, reason: 'node_modules-missing' }
   if (lockfileChanged(ctx, startHead, head)) return { cmd, args, reason: 'lockfile-changed' }
   return null
@@ -1905,50 +1951,17 @@ function sanitizeCheckName(name) {
   return name.replace(/[^a-zA-Z0-9._-]/g, '-')
 }
 
-// Runs one check (or the install step, given the same shape) to completion: full stdout+stderr to
-// its own log file, `CI=1` so a watch-mode test runner behaves, and a hard timeout. A check that
-// could not be launched at all (ENOENT) has no output of its own, so spawnSync's error is logged
-// instead: SKILL.md reads the log's tail for every failed check, and an empty one explains nothing.
-//
-// Timeout kill: `detached: true` makes the child the leader of its own process group (POSIX), and
-// `timeout`/`killSignal` are spawnSync's own — built into the native synchronous wait, so they fire
-// even though this call blocks the whole event loop. spawnSync's internal kill only ever signals
-// that one pid, though, which is not enough for a real `pnpm → node → jest` chain: SIGKILL gives the
-// direct child no chance to forward anything to what it spawned, so those grandchildren would live
-// on as orphans. The fix needs no concurrency, because spawnSync has already returned by the time
-// it runs: a synchronous `process.kill(-pid, 'SIGKILL')` right after, targeting the negative (group)
-// pid, sweeps up anything the timeout left behind. (An async `spawn` + manual timer was the other
-// option; this one stays inside the "spawnSync only" rule and needs no separate wait loop.)
-//
-// A timeout has two shapes. The direct child still running is killed by spawnSync (`SIGKILL`, no status). But a child that exits while a
-// backgrounded grandchild still holds its stdout keeps spawnSync waiting on the pipe until the timeout, which then reports `error.code:
-// 'ETIMEDOUT'` with no signal and the child's own status — often 0. Both are timeouts, never green, and both get the group kill, which reaches the
-// grandchild because it inherited the group. The same group is why a Ctrl-C at the terminal does not reach a running check: it is no longer in the
-// terminal's foreground group, so it runs on until its own timeout, which bounds it.
+// Runs one check (or the install step, given the same shape) to completion under `runBounded`: full stdout+stderr to its own log file, `CI=1` so a
+// watch-mode test runner behaves, and a hard timeout. A check that could not be launched at all (ENOENT) exits 127 with the supervisor's reason in its log:
+// SKILL.md reads the log's tail for every failed check, and an empty one explains nothing. `git-sync.checks` is a shell command and gets its shell here.
 function runCheck(ctx, check, timeoutMs) {
   fs.mkdirSync(ctx.stateDir, { recursive: true })
   const logPath = path.join(ctx.stateDir, `check-${sanitizeCheckName(check.name)}.log`)
   const env = { ...process.env, ...ctx.env, CI: '1' }
   const start = Date.now()
-  const result = spawnSync(check.cmd, check.args, {
-    cwd: ctx.root,
-    env,
-    shell: check.shell,
-    encoding: 'utf8',
-    maxBuffer: SPAWN_MAX_BUFFER,
-    timeout: timeoutMs,
-    killSignal: 'SIGKILL',
-    detached: true,
-  })
+  const [cmd, args] = check.shell ? ['/bin/sh', ['-c', check.cmd]] : [check.cmd, check.args]
+  const { result, timedOut } = runBounded('the check', cmd, args, timeoutMs, { cwd: ctx.root, env })
   const durationMs = Date.now() - start
-  const timedOut = result.error?.code === 'ETIMEDOUT' || (result.signal === 'SIGKILL' && result.status === null)
-  if (timedOut && result.pid) {
-    try {
-      process.kill(-result.pid, 'SIGKILL')
-    } catch {
-      // Nothing left in the group to clean up.
-    }
-  }
   const launchError = result.error && !timedOut ? `git-sync: could not run the check: ${result.error.message}\n` : ''
   fs.writeFileSync(logPath, (result.stdout ?? '') + (result.stderr ?? '') + launchError)
   const command = check.shell ? check.cmd : [check.cmd, ...check.args].join(' ')
@@ -2007,7 +2020,7 @@ function verify(ctx) {
   if (installSpec) {
     const record = runCheck(ctx, { name: 'install', cmd: installSpec.cmd, args: installSpec.args, shell: false }, timeoutMs)
     install = { command: record.command, exit: record.exit, timedOut: record.timedOut, log: record.log, reason: installSpec.reason }
-    // A timeout is a failed install even at exit 0 — runCheck's held-pipe shape above — so the checks never run on a half-finished one.
+    // A timeout is a failed install, so the checks never run on a half-finished one.
     if (record.exit !== 0 || record.timedOut) return { sha: head, status: 'red', install, checks: [], warnings }
   }
 
@@ -2485,7 +2498,7 @@ function carryTrunk(r, a) {
     cwd: r.root,
     env: { ...process.env, ...r.env },
     encoding: 'utf8',
-    timeout: GH_TIMEOUT_MS,
+    timeout: ghTimeoutMs(r.env),
     maxBuffer: SPAWN_MAX_BUFFER,
   })
   const extra = { pr: null, tip: a.expectTip }

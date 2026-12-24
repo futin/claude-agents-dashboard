@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { git, gitNetTimeoutMs } from '../tools/git-sync.mjs'
-import { world } from './world.mjs'
+import { isAlive, until, world } from './world.mjs'
 
 test('T4.1 fast-forwards onto origin/<trunk> and switches off the starting branch', (t) => {
   const w = world(t)
@@ -97,6 +97,26 @@ test('T4.5b a stalled origin transport stops with fetch-failed once the network 
   assert.equal(result.json.ok, false)
   assert.equal(result.json.stop, 'fetch-failed')
   assert.match(result.json.detail.stderr, /timed out after 500 ms/)
+})
+
+// #857: the bound above lives in the engine, and the fetch has its own process group, so stopping the engine used to leave a hung fetch with no limit.
+test('T4.5d an engine killed during a stalled fetch takes the transport with it', async (t) => {
+  const w = world(t)
+  const pidFile = path.join(w.root, 'ssh.pid')
+  const sleeper = path.join(w.root, 'stalled-ssh')
+  fs.writeFileSync(sleeper, `#!/bin/sh\necho $$ > '${pidFile}'\nexec /bin/sleep 60\n`, { mode: 0o755 })
+  w.git(w.a, 'remote', 'set-url', 'origin', 'ssh://example.invalid/x.git')
+  const engine = w.start(w.a, ['sync'], { GIT_SSH_COMMAND: `'${sleeper}'` })
+  let ssh = 0
+  t.after(() => {
+    for (const pid of [engine.pid, ssh]) if (pid && isAlive(pid)) process.kill(pid, 'SIGKILL')
+  })
+  const readPid = () => (fs.existsSync(pidFile) ? Number(fs.readFileSync(pidFile, 'utf8')) : 0)
+  assert.ok(await until(() => readPid() > 0, 20_000), 'the fetch never started')
+  ssh = readPid()
+
+  process.kill(-engine.pid, 'SIGKILL')
+  assert.ok(await until(() => !isAlive(ssh), 5000), `the transport ${ssh} is still running 5 s after the engine was killed`)
 })
 
 test('T4.5c gitNetTimeoutMs: a positive number wins; unset, zero, negative or non-numeric falls back to 5 minutes', () => {

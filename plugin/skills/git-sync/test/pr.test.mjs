@@ -4,6 +4,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import path from 'node:path'
+import { spawnSync } from 'node:child_process'
 import { repo, prLookup, ghStatus } from '../tools/git-sync.mjs'
 import { world } from './world.mjs'
 
@@ -136,4 +138,46 @@ test('T6.11 gh absent is deterministic: once seen, later lookups do not look for
 
   assert.deepEqual(prLookup(r, BRANCH, tip), { state: 'unavailable', number: null })
   assert.deepEqual(w.calls(), [])
+})
+
+// #857: a `gh` whose behaviour the branch name picks: `slow*` hangs, `bad*` fails at once, anything else answers with no PRs. A shell script, not
+// world.mjs's node stub: every call must reach the log before a short timeout ends it.
+function ghByBranch(w) {
+  const log = path.join(w.root, 'gh.log')
+  const file = path.join(w.root, 'stubs', 'gh')
+  const cases = "case \"$*\" in *'--head slow'*) exec /bin/sleep 60;; *'--head bad'*) exit 1;; esac"
+  fs.writeFileSync(file, `#!/bin/sh\n[ "$1" = warm ] && exit 0\necho "$*" >> '${log}'\n${cases}\necho '[]'\n`, { mode: 0o755 })
+  fs.chmodSync(file, 0o755)
+  spawnSync(file, ['warm'])
+  return () => fs.readFileSync(log, 'utf8').trim().split('\n').length
+}
+
+function lookups(t, branches) {
+  const w = world(t)
+  const callCount = ghByBranch(w)
+  const r = repo(w.a, { env: { ...w.env, GIT_SYNC_GH_TIMEOUT_MS: '500' } })
+  const tip = w.git(w.a, 'rev-parse', 'HEAD')
+  const states = branches.map((branch) => prLookup(r, branch, tip).state)
+  return { states, calls: callCount() }
+}
+
+test('T6.12 gh hangs for 6 branches: 3 calls, then no more, and all 6 are unavailable (R47)', (t) => {
+  const { states, calls } = lookups(t, ['slow1', 'slow2', 'slow3', 'slow4', 'slow5', 'slow6'])
+  assert.equal(calls, 3)
+  assert.deepEqual(states, Array(6).fill('unavailable'))
+})
+
+test('T6.13 only timeouts in a row count: an answer or a quick failure between them starts the count again', (t) => {
+  for (const between of ['ok', 'bad']) {
+    const { states, calls } = lookups(t, ['slow1', 'slow2', `${between}1`, 'slow3', 'slow4', `${between}2`])
+    assert.equal(calls, 6, between)
+    const answer = between === 'ok' ? 'none' : 'unavailable'
+    assert.deepEqual(states, ['unavailable', 'unavailable', answer, 'unavailable', 'unavailable', answer])
+  }
+})
+
+test('T6.14 quick failures never stop the lookups: 6 failing branches are 6 calls (R17)', (t) => {
+  const { states, calls } = lookups(t, ['bad1', 'bad2', 'bad3', 'bad4', 'bad5', 'bad6'])
+  assert.equal(calls, 6)
+  assert.deepEqual(states, Array(6).fill('unavailable'))
 })

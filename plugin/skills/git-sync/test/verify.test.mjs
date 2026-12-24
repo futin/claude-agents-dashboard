@@ -8,7 +8,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { discoverChecks, installFor } from '../tools/git-sync.mjs'
-import { world } from './world.mjs'
+import { isAlive, until, world } from './world.mjs'
 
 // discoverChecks/installFor work off a plain directory — no git repo needed — so their own unit
 // tests use a bare temp dir rather than a full world.
@@ -46,6 +46,11 @@ test('T9.1 discoverChecks: package manager by lockfile, script names in typechec
   writePackageJson(bunDir, { test: 'x' })
   assert.equal(discoverChecks(bunDir, {})[0].cmd, 'bun')
 
+  const bunTextDir = tmpDir(t)
+  fs.writeFileSync(path.join(bunTextDir, 'bun.lock'), '')
+  writePackageJson(bunTextDir, { test: 'x' })
+  assert.deepEqual(discoverChecks(bunTextDir, {}), [{ name: 'test', cmd: 'bun', args: ['run', 'test'], shell: false }])
+
   const noLockfileDir = tmpDir(t)
   writePackageJson(noLockfileDir, { test: 'x' })
   assert.equal(discoverChecks(noLockfileDir, {})[0].cmd, 'npm')
@@ -53,6 +58,41 @@ test('T9.1 discoverChecks: package manager by lockfile, script names in typechec
   const typeCheckDir = tmpDir(t)
   writePackageJson(typeCheckDir, { 'type-check': 'z', test: 'x' })
   assert.deepEqual(discoverChecks(typeCheckDir, {}).map((c) => c.name), ['type-check', 'test'])
+})
+
+// #857: one case per row of the engine's install table. A frozen install never rewrites a lockfile; without one, `npm ci` always refuses and a plain
+// `npm install` would write a new package-lock.json into the user's tree.
+const INSTALLS = [
+  ['pnpm-lock.yaml', 'pnpm', ['install', '--frozen-lockfile']],
+  ['yarn.lock', 'yarn', ['install', '--frozen-lockfile']],
+  ['package-lock.json', 'npm', ['ci']],
+  ['npm-shrinkwrap.json', 'npm', ['ci']],
+  ['bun.lock', 'bun', ['install', '--frozen-lockfile']],
+  ['bun.lockb', 'bun', ['install', '--frozen-lockfile']],
+  [null, 'npm', ['install', '--no-package-lock']],
+]
+for (const [lockfile, cmd, args] of INSTALLS) {
+  test(`T9.1b installFor with ${lockfile ?? 'no lockfile'}: ${cmd} ${args.join(' ')}`, (t) => {
+    const dir = tmpDir(t)
+    writePackageJson(dir, { test: 'x' })
+    if (lockfile) fs.writeFileSync(path.join(dir, lockfile), '')
+    assert.deepEqual(installFor(dir, 'HEAD', 'HEAD', null), { cmd, args, reason: 'node_modules-missing' })
+  })
+}
+
+test('T9.1c installFor with node_modules present: only a lockfile change between the two commits asks for an install', (t) => {
+  for (const lockfile of ['bun.lock', 'npm-shrinkwrap.json']) {
+    const w = world(t)
+    const ctx = w.ctx(w.a)
+    writePackageJson(w.a, { test: 'x' })
+    fs.mkdirSync(path.join(w.a, 'node_modules'))
+    const v1 = w.commit(w.a, { file: lockfile, content: '1\n', msg: 'lockfile v1' })
+    const other = w.commit(w.a, { file: 'README.md', content: 'x\n', msg: 'docs' })
+    const v2 = w.commit(w.a, { file: lockfile, content: '2\n', msg: 'lockfile v2' })
+    assert.equal(installFor(w.a, v1, other, ctx), null)
+    assert.equal(installFor(w.a, v1, v2, ctx).reason, 'lockfile-changed', lockfile)
+  }
+  assert.equal(installFor(tmpDir(t), 'HEAD', 'HEAD', null), null, 'no package.json')
 })
 
 test('T9.2 discoverChecks: Makefile targets, no marker means no checks, package.json falls through to Makefile', (t) => {
@@ -144,12 +184,21 @@ test('T9.7 no discoverable checks: unverified, empty checks array', (t) => {
 test('T9.8 install: node_modules missing, then lockfile-changed, then a failed install skips checks', (t) => {
   const missing = world(t)
   writePackageJson(missing.a, { test: 'x' })
-  missing.stub('npm', { stdout: 'installed\n' })
+  // As real npm does: `ci` refuses without a lockfile (#857).
+  const ciRefuses = { ci: { exit: 1, stderr: 'npm error The `npm ci` command can only install with an existing package-lock.json\n' } }
+  missing.stub('npm', { stdout: 'installed\n', byArgs: ciRefuses })
   const missingResult = missing.cli(missing.a, ['verify'])
   assert.equal(missingResult.json.install.reason, 'node_modules-missing')
   assert.equal(missingResult.json.install.exit, 0)
   assert.equal(missingResult.json.status, 'green')
-  assert.deepEqual(missing.calls().map((c) => c.argv.join(' ')), ['ci', 'run test'])
+  assert.deepEqual(missing.calls().map((c) => c.argv.join(' ')), ['install --no-package-lock', 'run test'])
+
+  const locked = world(t)
+  writePackageJson(locked.a, { test: 'x' })
+  fs.writeFileSync(path.join(locked.a, 'package-lock.json'), '{}\n')
+  locked.stub('npm', { stdout: 'installed\n' })
+  assert.equal(locked.cli(locked.a, ['verify']).json.status, 'green')
+  assert.deepEqual(locked.calls().map((c) => c.argv.join(' ')), ['ci', 'run test'])
 
   const changed = world(t)
   const beforeSha = changed.commit(changed.a, { file: 'package-lock.json', content: '{"v":1}\n', msg: 'lockfile v1' })
@@ -173,7 +222,7 @@ test('T9.8 install: node_modules missing, then lockfile-changed, then a failed i
   assert.equal(failedResult.json.status, 'red')
   assert.equal(failedResult.json.install.exit, 1)
   assert.deepEqual(failedResult.json.checks, [])
-  assert.deepEqual(failedInstall.calls().map((c) => c.argv.join(' ')), ['ci'])
+  assert.deepEqual(failedInstall.calls().map((c) => c.argv.join(' ')), ['install --no-package-lock'])
 })
 
 test('T9.9 a hung check is killed at the overridden timeout and the call still returns in well under 3s', (t) => {
@@ -190,8 +239,8 @@ test('T9.9 a hung check is killed at the overridden timeout and the call still r
   assert.equal(result.json.checks[0].timedOut, true)
 })
 
-// #635: the install gets T9.13's shape — npm exits 0 at once while a backgrounded grandchild holds stdout, so spawnSync waits out the timeout and
-// reports ETIMEDOUT with status 0. That install is half-finished: verify goes red on it and runs no check, the way a failed install does (T9.8).
+// #635: the install gets T9.13's shape — npm exits 0 at once while a backgrounded grandchild holds stdout, so the supervisor stays with it and
+// spawnSync waits out the timeout. That install is half-finished: verify goes red on it and runs no check, the way a failed install does (T9.8).
 test('T9.9b an install that exits 0 but times out on a held pipe is red and skips the checks', (t) => {
   const w = world(t)
   writePackageJson(w.a, { test: 'x' })
@@ -218,10 +267,10 @@ test('T9.9b an install that exits 0 but times out on a held pipe is red and skip
   grandchild = Number(fs.readFileSync(pidFile, 'utf8').trim())
   assert.ok(elapsed < 3000, `expected the whole call to return in under 3s, took ${elapsed}ms`)
   assert.equal(result.json.status, 'red')
-  assert.equal(result.json.install.exit, 0)
+  assert.equal(result.json.install.exit, null)
   assert.equal(result.json.install.timedOut, true)
   assert.deepEqual(result.json.checks, [])
-  assert.deepEqual(fs.readFileSync(argvLog, 'utf8').trim().split('\n'), ['ci'], 'no check ran after the timed-out install')
+  assert.deepEqual(fs.readFileSync(argvLog, 'utf8').trim().split('\n'), ['install --no-package-lock'], 'no check ran after the timed-out install')
 })
 
 test('T9.10 .nvmrc warns only when it names a numeric version whose components do not prefix-match active node', (t) => {
@@ -273,8 +322,8 @@ test('T9.12 install runs only when the chosen checks came from package.json', (t
   assert.deepEqual(customWorld.calls(), [])
 })
 
-// Final review Minor 1 (T9 group kill): a check whose shell exits 0 at once but leaves a backgrounded grandchild holding stdout makes spawnSync wait
-// out the timeout and report `error.code: 'ETIMEDOUT'` with no signal. That is a timeout, never green, and the grandchild is swept with the group.
+// Final review Minor 1 (T9 group kill): a check whose shell exits 0 at once but leaves a backgrounded grandchild holding stdout keeps
+// the supervisor, and so spawnSync, waiting until the timeout. That is a timeout, never green, and the grandchild is swept with the group.
 test('T9.13 a grandchild holding stdout past the timeout is a timeout, and the group is killed', (t) => {
   const w = world(t)
   const pidFile = path.join(w.root, 'grandchild.pid')
@@ -312,7 +361,9 @@ test('T9.14 a check that cannot be spawned logs why', (t) => {
   fs.writeFileSync(path.join(w.a, 'Makefile'), 'test:\n\ttrue\n')
   const result = w.cli(w.a, ['verify'])
   assert.equal(result.json.status, 'red')
-  assert.match(fs.readFileSync(result.json.checks[0].log, 'utf8'), /ENOENT/)
+  assert.equal(result.json.checks[0].exit, 127)
+  assert.equal(result.json.checks[0].timedOut, false)
+  assert.equal(fs.readFileSync(result.json.checks[0].log, 'utf8'), 'git-sync: could not run the check: spawn make ENOENT\n')
 })
 
 // #464: a check that prints more than spawnSync's default 1 MB maxBuffer was killed with ENOBUFS and logged as red although it passed.
@@ -327,4 +378,37 @@ test('T9.15 a check printing more than 1 MB stays green and keeps its whole log'
   assert.equal(result.json.status, 'green', JSON.stringify(result.json.checks))
   assert.equal(result.json.checks[0].exit, 0)
   assert.equal(fs.statSync(result.json.checks[0].log).size, big.length)
+})
+
+// #857: a check has its own process group, so a signal to the engine's group — a routine's timeout, the dashboard's Stop — never reaches it, and the
+// timeout that bounded it died with the engine. The check's supervisor sees the engine gone and kills the group.
+for (const signal of ['SIGTERM', 'SIGKILL']) {
+  test(`T9.16 an engine stopped by ${signal} takes the running check and its grandchild with it`, async (t) => {
+    const w = world(t)
+    const pidFile = path.join(w.root, 'check.pids')
+    w.git(w.a, 'config', 'git-sync.checks', `/bin/sleep 60 & echo "$$ $!" > '${pidFile}'; wait`)
+    const engine = w.start(w.a, ['verify'])
+    let pids = []
+    t.after(() => {
+      for (const pid of [engine.pid, ...pids]) if (isAlive(pid)) process.kill(pid, 'SIGKILL')
+    })
+    const readPids = () => (fs.existsSync(pidFile) ? fs.readFileSync(pidFile, 'utf8').trim().split(' ').filter(Boolean).map(Number) : [])
+    assert.ok(await until(() => readPids().length === 2, 20_000), 'the check never started')
+    pids = readPids()
+    assert.ok(pids.every(isAlive))
+
+    process.kill(-engine.pid, signal)
+    assert.ok(await until(() => !pids.some(isAlive), 5000), `still running 5 s after the engine stopped: ${pids.filter(isAlive).join(', ')}`)
+  })
+}
+
+test('T9.17 the exit code and both output streams of a check come through unchanged, and a death by signal is never exit 0', (t) => {
+  const run = (checks) => {
+    const w = world(t)
+    w.git(w.a, 'config', 'git-sync.checks', checks)
+    const { status, checks: [check] } = w.cli(w.a, ['verify']).json
+    return { status, exit: check.exit, timedOut: check.timedOut, log: fs.readFileSync(check.log, 'utf8') }
+  }
+  assert.deepEqual(run(`echo "a  b"; echo 'c $d' >&2; exit 3`), { status: 'red', exit: 3, timedOut: false, log: 'a  b\nc $d\n' })
+  assert.deepEqual(run('kill -TERM $$'), { status: 'red', exit: 143, timedOut: false, log: '' })
 })
