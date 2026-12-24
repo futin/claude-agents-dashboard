@@ -49,8 +49,11 @@ export function unreadFields(fields: string[], sources: string[]): string[] {
   return fields.filter(f => !words.has(f.split('.')[1]));
 }
 
-function clientSources(): string[] {
-  return (fs.readdirSync(CLIENT, { recursive: true }) as string[]).filter(f => /\.tsx?$/.test(f)).map(f => fs.readFileSync(path.join(CLIENT, f), 'utf8'));
+/** The text of every client source in the listing. With none, every field counts as unread and the exception case below would pass having read nothing. */
+function clientSources(listing = fs.readdirSync(CLIENT, { recursive: true }) as string[]): string[] {
+  const files = listing.filter(f => /\.tsx?$/.test(f));
+  assert.ok(files.length > 0, 'no .ts or .tsx file found under client/src, so nothing was scanned');
+  return files.map(f => fs.readFileSync(path.join(CLIENT, f), 'utf8'));
 }
 
 export function run(): number {
@@ -64,6 +67,11 @@ export function run(): number {
     assert.deepStrictEqual(fields, ['Row.kept', 'Row.shown', 'Row.part']);
     assert.deepStrictEqual(unreadFields(fields, ['// kept\nrow.shown; row.partial;']), ['Row.kept', 'Row.part']);
     assert.throws(() => contractFields(types, ['Gone']), /Gone/);
+  }));
+
+  r(test('a listing with no client source is an error, not an empty scan', () => {
+    assert.throws(() => clientSources([]), /no \.ts or \.tsx file found under client\/src/);
+    assert.throws(() => clientSources(['styles.css']), /no \.ts or \.tsx file found under client\/src/);
   }));
 
   const fields = contractFields(fs.readFileSync(path.join(ROOT, 'shared', 'types.ts'), 'utf8'), INTERFACES);

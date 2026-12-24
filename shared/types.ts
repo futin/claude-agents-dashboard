@@ -408,7 +408,7 @@ export interface ModelWeeklyRate {
   weightedPerPct: number | null;
   /** Raw tokens per 1%, the courtesy translation. Null under the same condition. */
   rawPerPct: number | null;
-  /** The same quantity from the one-term joint fit. Null when that fit has too little evidence to say. */
+  /** The same quantity from the one-term joint fit. Null when it has too little evidence, cannot single this model out, or gives a cost of zero or less. */
   fittedWeightedPerPct: number | null;
   /** Whether the pooled weekly rate above is reported. */
   verdict: ModelFitVerdict;
@@ -522,8 +522,8 @@ export interface ModelRateRow {
   /**
    * Weighted tokens per 1%, fitted **jointly** across every model over the
    * same current window by least squares, where `weightedPerPct` prices other
-   * models out one model at a time. Null when the
-   * fit has too little evidence to say. A model can carry this and nothing else: one whose spend can never be separated has no `weightedPerPct`.
+   * models out one model at a time. Null when the fit has too little evidence, cannot single the model out, or gives a cost of zero or less. A model can
+   * carry this and nothing else: one whose spend can never be separated has no `weightedPerPct`.
    *
    * Published beside the separated rate rather than instead of it, and no more
    * comparable across models than that rate is: a model that fires more
@@ -723,7 +723,7 @@ export interface BoostWeekend {
 }
 
 /**
- * How much of the measured spend reached a rate, and what each refusal cost.
+ * How much of the measured movement fell in intervals one model owned, and where the rest went.
  *
  * Every field but `recorderBreakHours` and `startProvable` is in utilization
  * percentage **points** — not percentages — so a reader can check that the

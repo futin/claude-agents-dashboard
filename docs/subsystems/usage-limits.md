@@ -59,8 +59,9 @@ the readers that know only one account get the default one's; [the Usage pages](
   but blank — `claude auth logout` leaves it that way), `unavailable` (any other fail-open
   cause, incl. the endpoint's own 429 rate limit). A failed fetch — non-2xx, timeout, bad body — keeps serving the last good reading as `ok` while it is
   younger than `STALE_MAX_MS` (10 min), and only past that turns `unavailable`; the token states blank at once.
-  The limit holds for every read, not only after a failed fetch (`youngEnough` in `lib/usage.ts`): after hours with no browser open and recording off, or while
-  a fetch hangs, the first read answers `unavailable` and starts the refresh the next one shows. The client renders bars only on `ok`;
+  The limit holds for every read, not only after a failed fetch (`youngEnough` in `lib/usage.ts`): after hours with no browser open and recording off, the
+  first read answers `unavailable` and starts a refresh, which a read within the next 10 minutes shows; while a fetch hangs, reads answer `unavailable`
+  until one lands. The client renders bars only on `ok`;
   `token-expired` and `signed-out` each swap the chip for an empty ring and put the
   remedy in the popover as visible text, with a button to Settings › Shared › Accounts, where
   the [sign-in](accounts.md#signing-in) runs. See [account-header](account-header.md) §States. `unavailable` stays silent: most of what lands there

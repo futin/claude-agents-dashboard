@@ -39,8 +39,8 @@ import { Definitions, RowHead, Sheet, StatStrip } from './Sheet';
  *
  * **Share is of the priced points, not of everything that moved.** The column
  * answers "of the evidence behind these rates, how much is this model's", so
- * the bars read as one breakdown and the owned share underneath them is the
- * total they sum into. What was left *out* of that denominator is the last
+ * the bars read as one breakdown, summing to 100% of the rows' own points
+ * (`pricedShare`), not to the owned share printed underneath. What was left *out* of that denominator is the last
  * sheet's subject, in words — the dataviz palette validator fails this board's
  * status hues on the lightness band, the chroma floor and adjacent-pair CVD
  * separation, so a six-hue categorical bar of the refusals could not be built

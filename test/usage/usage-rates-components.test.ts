@@ -20,13 +20,13 @@ const T0 = Date.parse('2026-08-29T09:00:00.000Z');
 const WEEK_RESETS = '2026-09-04T08:00:00.000Z';
 
 /**
- * One model working `hours` hours on each of `days` UTC dates, both counters up by `step` points an hour. Days start 24 h apart, so the interval bridging
- * two of them is only part-covered by the recorder.
+ * One model working `hours` hours on each of `days` UTC dates, both counters up by `step` points an hour, or the weekly one by `weekStep`. Days start 24 h
+ * apart, so the interval bridging two of them is only part-covered by the recorder.
  */
-function bodyOf(o: { days: number; hours: number; step: number }): UsageRatesResponse {
+function bodyOf(o: { days: number; hours: number; step: number; weekStep?: number }): UsageRatesResponse {
   const samples: UsageSample[] = [];
   const ledger: LedgerLine[] = [];
-  let used = 10;
+  let used = 10, weekUsed = 10;
   for (let day = 0; day < o.days; day++) {
     const base = T0 + day * DAY;
     const resetsAt = new Date(base + 12 * HOUR).toISOString();
@@ -34,9 +34,10 @@ function bodyOf(o: { days: number; hours: number; step: number }): UsageRatesRes
       const t = base + i * HOUR;
       if (i > 0) {
         used += o.step;
+        weekUsed += o.weekStep ?? o.step;
         ledger.push({ t, prevT: t - HOUR, tok: { 'opus-5': { in: 100_000, out: 0, cc: 0, cr: 0 } } });
       }
-      samples.push({ t, utilization: used, resetsAt, week: { utilization: used, resetsAt: WEEK_RESETS } });
+      samples.push({ t, utilization: used, resetsAt, week: { utilization: weekUsed, resetsAt: WEEK_RESETS } });
     }
   }
   resetSeparationMemo();
@@ -99,10 +100,11 @@ export async function run(): Promise<number> {
       await m.unmount();
     }));
 
-    tally(await test('nothing moved: no weekly line, whatever the page shows', async () => {
-      const body = bodyOf({ days: 1, hours: 5, step: 0 });
-      assert.deepStrictEqual([body.weeklyRecorded, body.weeklyCoverage.movedPct], [true, 0]);
+    tally(await test('the weekly counter stood still while the 5-hour one moved: the evidence ledger is drawn, without a weekly line', async () => {
+      const body = bodyOf({ days: 1, hours: 5, step: 1, weekStep: 0 });
+      assert.deepStrictEqual([body.weeklyRecorded, body.coverage.movedPct, body.weeklyCoverage.movedPct], [true, 5, 0]);
       const m = await mount(body);
+      assert.ok(sheet(m, 'Evidence ledger'), 'the sheet that holds the line');
       assert.ok(!m.container.textContent!.includes('Weekly limit:'), m.container.textContent!);
       await m.unmount();
     }));

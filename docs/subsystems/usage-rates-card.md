@@ -61,10 +61,10 @@ both end with roughly when to expect a first figure. The show rule is `weeklyPen
 2026-09-06 case.
 
 `weeklyAsideText` renders the weekly figure as one line that closes the row's own reading in the evidence ledger (`ledgerReading`), on `thin` rows too: the
-weekly rate has its own evidence, and on a new account it arrives days before the 5-hour verdict. It is not a column — the columns read as one comparable set
-and this prices a different window — naming the week explicitly — a weekly rate is 8–14× a 5-hour one,
+weekly rate has its own evidence, and on a new account it arrives days before the 5-hour verdict. It is not a column: the columns read as one comparable set
+and this prices a different window. The line names the week explicitly: a weekly rate is 8–14× a 5-hour one,
 so a line that did not say which window it priced would read as a tenfold drift
-in the row above. It makes **no comparison to the 5-hour rate**: the two are
+from the row's 5-hour figures. It makes **no comparison to the 5-hour rate**: the two are
 different quantities, and the two clean measurements of the ratio between them
 disagree by 57%, so a conversion factor would be a claim the data does not
 carry. Expect roughly one `partial` weekly interval per night on a laptop that

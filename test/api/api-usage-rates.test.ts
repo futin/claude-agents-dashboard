@@ -512,7 +512,7 @@ export async function run(): Promise<number> {
       });
       assert.strictEqual(body.models.length, 1, JSON.stringify(body.models));
       const row = body.models[0];
-      // This fixture fits the two-term split, so every one of these had a value to send while it was on the contract (#861).
+      // This fixture fits the two-term split, so all but `baselineRawPerPct` (no baseline here, so null) had a value while on the contract (#861).
       for (const name of ['pctPerMWeighted', 'pctPerRequest', 'splitVerdict', 'fitVerdict', 'baselineRawPerPct']) {
         assert.ok(!(name in row), `the row still sends ${name}`);
       }

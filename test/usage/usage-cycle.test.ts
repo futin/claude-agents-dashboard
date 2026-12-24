@@ -60,10 +60,10 @@ export async function run(): Promise<number> {
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const port = (server.address() as AddressInfo).port;
-  const waitForRequests = (n: number): Promise<void> => new Promise((resolve) => {
+  const waitForRequests = (n: number): Promise<void> => within(new Promise((resolve) => {
     const check = () => { if (held.length >= n) resolve(); else waiters.push(check); };
     check();
-  });
+  }), 2000, `request ${n}`);
 
   const prevBase = process.env.CLAUDE_USAGE_BASE_URL;
   process.env.CLAUDE_USAGE_BASE_URL = `http://127.0.0.1:${port}`;
