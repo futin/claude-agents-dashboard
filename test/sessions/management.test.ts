@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import * as mgmt from '../../server/lib/management.js';
+import * as redact from '../../server/lib/redact.js';
 import * as paths from '../../server/lib/paths.js';
 import { resetListingCache } from '../../server/lib/transcript-listing.js';
 
@@ -940,12 +941,13 @@ export async function run(): Promise<number> {
     put(outside, 'CLAUDE.md', 'secret');
     put(outside, 'agents/a.md', 'secret');
     put(outside, 'rules/r.md', 'secret');
+    put(outside, 'commands/c.md', 'secret');
     put(outside, 'skills/s/SKILL.md', SKILL_MD);
     put(outside, 'settings.json', '{}');
     const proj = makeProject();
     fs.symlinkSync(outside, path.join(proj, '.claude'));
     const scope = await mgmt.readProjectScope(proj);
-    for (const k of ['skills', 'agents', 'rules', 'memory', 'hooks'] as const) assert.deepStrictEqual(scope[k], [], k);
+    for (const k of ['skills', 'agents', 'commands', 'rules', 'memory', 'hooks'] as const) assert.deepStrictEqual(scope[k], [], k);
     const allowed = await servableFor(proj);
     assert.ok(![...allowed].some(p => p.startsWith(proj + path.sep)), [...allowed].join(', '));
   }));
@@ -1069,6 +1071,128 @@ export async function run(): Promise<number> {
     assert.ok(!allowed.has(path.join(home, '.claude/skills/foo/creds.json')));
   }));
 
+  /* ------------------------------------------------- a plugin is held to its own tree (#851) */
+
+  /** Move `rel` of a plugin out of its tree and leave a link in its place: the same content, reached through a link. */
+  function linkOut(installPath: string, rel: string): string {
+    const link = path.join(installPath, rel);
+    const target = path.join(makeProject(), path.basename(rel));
+    fs.renameSync(link, target);
+    fs.symlinkSync(target, link);
+    return link;
+  }
+
+  /** A plugin with one of everything, `.mcp.json` included; `servable` is every path of it the file endpoint should offer. */
+  function fullPlugin(home: string): { installPath: string; servable: string[] } {
+    const installPath = putPlugin(home, 'plug@mkt');
+    put(installPath, '.mcp.json', JSON.stringify({ mcpServers: { pw: { command: 'p' } } }));
+    const servable = ['.claude-plugin/plugin.json', 'skills/plug-skill/SKILL.md', 'agents/helper.md', 'rules/tone.md', 'commands/go.toml', 'commands/go2.md',
+      'hooks/hooks.json', 'scripts/on-start.sh'];
+    return { installPath, servable };
+  }
+
+  const LINKED: { rel: string; gone: string[]; counts?: object }[] = [
+    { rel: 'skills/plug-skill/SKILL.md', gone: ['skills/plug-skill/SKILL.md'], counts: { skills: 0 } },
+    { rel: 'skills', gone: ['skills/plug-skill/SKILL.md'], counts: { skills: 0 } },
+    { rel: 'agents', gone: ['agents/helper.md'], counts: { agents: 0 } },
+    { rel: 'commands', gone: ['commands/go.toml', 'commands/go2.md'], counts: { commands: 0 } },
+    { rel: 'rules', gone: ['rules/tone.md'], counts: { rules: 0 } },
+    { rel: '.claude-plugin/plugin.json', gone: ['.claude-plugin/plugin.json'] },
+    { rel: '.claude-plugin', gone: ['.claude-plugin/plugin.json'] },
+    { rel: 'hooks/hooks.json', gone: ['hooks/hooks.json', 'scripts/on-start.sh'], counts: { hooks: 0 } },
+    { rel: 'scripts/on-start.sh', gone: ['scripts/on-start.sh'] }
+  ];
+  for (const { rel, gone, counts } of LINKED) {
+    tally(await test(`plugin tree: a linked ${rel} is neither listed nor servable (#851)`, async () => {
+      const home = makeHome();
+      const { installPath, servable } = fullPlugin(home);
+      linkOut(installPath, rel);
+      const allowed = await servableFor(makeProject(), home);
+      for (const f of servable) {
+        const p = path.join(installPath, f);
+        assert.strictEqual(allowed.has(p), !gone.includes(f), f);
+        if (gone.includes(f)) assert.strictEqual(await mgmt.readServableFile(p, allowed), null, f);
+      }
+      const { plugins } = await mgmt.readGlobalScope(home);
+      assert.deepStrictEqual(plugins[0].counts, { skills: 1, agents: 1, commands: 2, rules: 1, hooks: 1, ...counts });
+    }));
+  }
+
+  tally(await test('plugin tree: a linked hook script keeps its row, without a script path (#851)', async () => {
+    const home = makeHome();
+    linkOut(fullPlugin(home).installPath, 'scripts/on-start.sh');
+    const { hooks } = await mgmt.readGlobalScope(home);
+    assert.deepStrictEqual(hooks.map(h => [h.event, h.scriptPath]), [['SessionStart', null]]);
+  }));
+
+  tally(await test('plugin tree: a linked plugin.json counts as absent, so name and version come from the registry (#851)', async () => {
+    const home = makeHome();
+    const installPath = putPlugin(home, 'plug@mkt', { pluginJson: { name: 'other', version: '9.9.9', description: 'd', mcpServers: { inline: { command: 'i' } } } });
+    linkOut(installPath, '.claude-plugin/plugin.json');
+    const { plugins: [info], mcpServers } = await mgmt.readGlobalScope(home);
+    assert.deepStrictEqual([info.name, info.version, info.description, info.manifestPath], ['plug', '1.0.0', null, null]);
+    assert.deepStrictEqual(mcpServers, []);
+  }));
+
+  tally(await test('plugin tree: a linked .mcp.json, or a linked file the manifest names, gives no servers (#851)', async () => {
+    const home = makeHome();
+    linkOut(fullPlugin(home).installPath, '.mcp.json');
+    assert.deepStrictEqual((await mgmt.readGlobalScope(home)).mcpServers, []);
+    const home2 = makeHome();
+    const installPath = putPlugin(home2, 'plug@mkt', { pluginJson: { name: 'plug', mcpServers: './cfg/mcp.json' } });
+    put(installPath, 'cfg/mcp.json', JSON.stringify({ mcpServers: { viaPath: { command: 'v' } } }));
+    linkOut(installPath, 'cfg/mcp.json');
+    assert.deepStrictEqual((await mgmt.readGlobalScope(home2)).mcpServers, []);
+  }));
+
+  tally(await test('plugin tree: an installPath that is itself a link lists everything (#851 mirror)', async () => {
+    const home = makeHome();
+    const { installPath, servable } = fullPlugin(home);
+    linkOut(path.dirname(installPath), path.basename(installPath));
+    const allowed = await servableFor(makeProject(), home);
+    for (const f of servable) assert.ok(allowed.has(path.join(installPath, f)), f);
+    const scope = await mgmt.readGlobalScope(home);
+    assert.deepStrictEqual(scope.plugins[0].counts, { skills: 1, agents: 1, commands: 2, rules: 1, hooks: 1 });
+    assert.deepStrictEqual(scope.mcpServers.map(m => m.name), ['pw']);
+  }));
+
+  tally(await test('plugin tree: a registry entry without an installPath gives an empty row and reads nothing (#851)', async () => {
+    const home = makeHome();
+    put(home, '.claude/plugins/installed_plugins.json', JSON.stringify({ version: 2, plugins: { 'plug@mkt': [{ scope: 'user', version: '1.0.0' }] } }));
+    // With an empty root every path would be relative, so the plugin would read the server's own working directory.
+    const cwd = process.cwd();
+    const decoy = makeProject();
+    put(decoy, 'agents/leak.md', 'x');
+    put(decoy, '.claude-plugin/plugin.json', JSON.stringify({ name: 'leak' }));
+    process.chdir(decoy);
+    try {
+      const scope = await mgmt.readGlobalScope(home);
+      assert.deepStrictEqual(scope.agents, []);
+      assert.deepStrictEqual(scope.plugins, [{
+        key: 'plug@mkt', name: 'plug', marketplace: 'mkt', version: '1.0.0', description: null, installPath: '', enabled: true, manifestPath: null,
+        counts: { skills: 0, agents: 0, commands: 0, rules: 0, hooks: 0 }
+      }]);
+    } finally {
+      process.chdir(cwd);
+    }
+  }));
+
+  tally(await test('project scope: a .mcp.json linked outside the project gives no server row (#851)', async () => {
+    const proj = makeProject();
+    put(proj, '.mcp.json', JSON.stringify({ mcpServers: { b: { command: 'b' } } }));
+    assert.deepStrictEqual((await mgmt.readProjectScope(proj, undefined, makeHome())).mcpServers.map(m => m.name), ['b']);
+    linkOut(proj, '.mcp.json');
+    assert.deepStrictEqual((await mgmt.readProjectScope(proj, undefined, makeHome())).mcpServers, []);
+  }));
+
+  tally(await test('project scope: a commands folder linked outside the project lists no command (#851)', async () => {
+    const proj = makeProject();
+    const p = put(proj, '.claude/commands/c.md', 'body');
+    linkOut(proj, '.claude/commands');
+    assert.deepStrictEqual((await mgmt.readProjectScope(proj)).commands, []);
+    assert.ok(!(await servableFor(proj)).has(p));
+  }));
+
   /* ------------------------------------------------- settings file redaction */
 
   const SECRET = 'FAKE-SECRET-VALUE';
@@ -1137,7 +1261,7 @@ export async function run(): Promise<number> {
     assert.ok(file, 'the hooks file is served');
     assert.ok(!file!.content.includes(SECRET));
     const served = JSON.parse(file!.content).hooks.Stop[0].hooks[0];
-    assert.strictEqual(served.command, mgmt.scrubSecretText(command));
+    assert.strictEqual(served.command, redact.scrubSecretText(command));
     assert.strictEqual(served.type, 'command');
   }));
 
@@ -1372,66 +1496,66 @@ export async function run(): Promise<number> {
   /* ------------------------------------------- secret scrubbing (#408) */
 
   tally(await test('redactArgs: a secret-ish flag redacts the next arg whole; other flags and values untouched', () => {
-    assert.deepStrictEqual(mgmt.redactArgs(['--api-key', 'abc123', '--port', '8080']), ['--api-key', '[redacted]', '--port', '8080']);
+    assert.deepStrictEqual(redact.redactArgs(['--api-key', 'abc123', '--port', '8080']), ['--api-key', '[redacted]', '--port', '8080']);
   }));
 
   tally(await test('redactArgs: --flag=value redacts the value; package names untouched', () => {
-    assert.deepStrictEqual(mgmt.redactArgs(['--token=abc', '-y', '@scope/server']), ['--token=[redacted]', '-y', '@scope/server']);
+    assert.deepStrictEqual(redact.redactArgs(['--token=abc', '-y', '@scope/server']), ['--token=[redacted]', '-y', '@scope/server']);
   }));
 
   tally(await test('redactArgs: NAME=value, Bearer and URL query values inside a bash -c script are scrubbed', () => {
-    const out = mgmt.redactArgs(['API_KEY=xyz', 'bash', '-c', 'curl -H "Authorization: Bearer tok" https://h/x?key=k']);
+    const out = redact.redactArgs(['API_KEY=xyz', 'bash', '-c', 'curl -H "Authorization: Bearer tok" https://h/x?key=k']);
     assert.deepStrictEqual(out, ['API_KEY=[redacted]', 'bash', '-c', 'curl -H "Authorization: Bearer [redacted]" https://h/x?key=[redacted]']);
     assert.ok(!out.join(' ').includes('tok'));
     assert.ok(!out.join(' ').includes('key=k'));
   }));
 
   tally(await test('redactArgs: a non-http connection string loses its userinfo password', () => {
-    const out = mgmt.redactArgs(['-y', '@modelcontextprotocol/server-postgres', 'postgresql://user:hunter2@localhost/db', 'redis://:secretpw@localhost:6379']);
+    const out = redact.redactArgs(['-y', '@modelcontextprotocol/server-postgres', 'postgresql://user:hunter2@localhost/db', 'redis://:secretpw@localhost:6379']);
     assert.deepStrictEqual(out, ['-y', '@modelcontextprotocol/server-postgres', 'postgresql://[redacted]@localhost/db', 'redis://[redacted]@localhost:6379']);
   }));
 
   tally(await test('redactArgs mirror: ordinary args come back byte-identical', () => {
     for (const args of [['--model', 'claude-opus'], ['--port', '3000'], ['npx', '-y', '@modelcontextprotocol/server-filesystem', '/Users/x/dir'], ['serve', '--mcp'], ['file:///Users/x/dir']]) {
-      assert.deepStrictEqual(mgmt.redactArgs(args), args);
+      assert.deepStrictEqual(redact.redactArgs(args), args);
     }
   }));
 
   tally(await test('scrubSecretText: header form, raw credentials and known prefixes redacted; a plain command untouched', () => {
-    assert.strictEqual(mgmt.scrubSecretText('X-Api-Key: xyz'), 'X-Api-Key: [redacted]');
-    assert.strictEqual(mgmt.scrubSecretText('Authorization: xyz'), 'Authorization: [redacted]');
-    assert.strictEqual(mgmt.scrubSecretText('API_KEY="xyz" node s.js'), 'API_KEY="[redacted]" node s.js');
-    assert.strictEqual(mgmt.scrubSecretText("Bash(OPENAI_API_KEY='sk-abc' python x.py)"), "Bash(OPENAI_API_KEY='[redacted]' python x.py)");
-    assert.strictEqual(mgmt.scrubSecretText('Bash(export GH_TOKEN="ghp_short")'), 'Bash(export GH_TOKEN="[redacted]")');
-    assert.strictEqual(mgmt.scrubSecretText('MODE="fast" PORT=3000'), 'MODE="fast" PORT=3000');
-    assert.strictEqual(mgmt.scrubSecretText('echo ghp_abcdefghij0123'), 'echo [redacted]');
-    assert.strictEqual(mgmt.scrubSecretText('use a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7 now'), 'use [redacted] now');
+    assert.strictEqual(redact.scrubSecretText('X-Api-Key: xyz'), 'X-Api-Key: [redacted]');
+    assert.strictEqual(redact.scrubSecretText('Authorization: xyz'), 'Authorization: [redacted]');
+    assert.strictEqual(redact.scrubSecretText('API_KEY="xyz" node s.js'), 'API_KEY="[redacted]" node s.js');
+    assert.strictEqual(redact.scrubSecretText("Bash(OPENAI_API_KEY='sk-abc' python x.py)"), "Bash(OPENAI_API_KEY='[redacted]' python x.py)");
+    assert.strictEqual(redact.scrubSecretText('Bash(export GH_TOKEN="ghp_short")'), 'Bash(export GH_TOKEN="[redacted]")');
+    assert.strictEqual(redact.scrubSecretText('MODE="fast" PORT=3000'), 'MODE="fast" PORT=3000');
+    assert.strictEqual(redact.scrubSecretText('echo ghp_abcdefghij0123'), 'echo [redacted]');
+    assert.strictEqual(redact.scrubSecretText('use a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7 now'), 'use [redacted] now');
     for (const plain of ['echo hi', 'Bash(gh auth status)', 'Bash(git push:*)', '"$CLAUDE_PROJECT_DIR"/.claude/hooks/x.sh', 'x'.repeat(40)]) {
-      assert.strictEqual(mgmt.scrubSecretText(plain), plain);
+      assert.strictEqual(redact.scrubSecretText(plain), plain);
     }
   }));
 
   tally(await test('scrubSecretText stays linear on one long word run, now that it scrubs whole file bodies (#628)', () => {
     const run = 'a'.repeat(64 * 1024) + 'a1'.repeat(32 * 1024);
     const t0 = Date.now();
-    mgmt.scrubSecretText(run);
+    redact.scrubSecretText(run);
     const ms = Date.now() - t0;
     assert.ok(ms < 1000, `${ms} ms`);
   }));
 
   tally(await test('scrubSecretText: a URL or name=value that begins mid-run still matches (#628 mirror)', () => {
-    assert.strictEqual(mgmt.scrubSecretText('1https://h.com/?k=v'), '1https://h.com/?k=[redacted]');
-    assert.strictEqual(mgmt.scrubSecretText('see.https://u:p@h.com/'), 'see.https://[redacted]@h.com/');
-    assert.strictEqual(mgmt.scrubSecretText('x MY_TOKEN=abc'), 'x MY_TOKEN=[redacted]');
+    assert.strictEqual(redact.scrubSecretText('1https://h.com/?k=v'), '1https://h.com/?k=[redacted]');
+    assert.strictEqual(redact.scrubSecretText('see.https://u:p@h.com/'), 'see.https://[redacted]@h.com/');
+    assert.strictEqual(redact.scrubSecretText('x MY_TOKEN=abc'), 'x MY_TOKEN=[redacted]');
   }));
 
   tally(await test('redactUrl: plain URL unchanged; userinfo, credential path segment and every query value redacted; unparseable fails closed', () => {
-    assert.strictEqual(mgmt.redactUrl('https://mcp.example.com/sse'), 'https://mcp.example.com/sse');
-    assert.strictEqual(mgmt.redactUrl('https://x'), 'https://x');
-    const out = mgmt.redactUrl('https://u:p@h.com/v1/abcdef0123456789abcdef0123456789/sse?apiKey=s&region=eu#frag');
+    assert.strictEqual(redact.redactUrl('https://mcp.example.com/sse'), 'https://mcp.example.com/sse');
+    assert.strictEqual(redact.redactUrl('https://x'), 'https://x');
+    const out = redact.redactUrl('https://u:p@h.com/v1/abcdef0123456789abcdef0123456789/sse?apiKey=s&region=eu#frag');
     for (const gone of ['u:p', 'abcdef0123456789abcdef0123456789', 'apiKey=s', 'region=eu', 'frag']) assert.ok(!out.includes(gone), gone);
     for (const kept of ['h.com', '/v1/', '/sse', 'apiKey=', 'region=']) assert.ok(out.includes(kept), kept);
-    assert.strictEqual(mgmt.redactUrl('not a url'), '[redacted]');
+    assert.strictEqual(redact.redactUrl('not a url'), '[redacted]');
   }));
 
   tally(await test('normalizeMcpServers: args and url values are redacted in the row', () => {
@@ -1491,6 +1615,179 @@ export async function run(): Promise<number> {
     assert.strictEqual(JSON.parse(file!.content).mcpServers.s.env.K, '[redacted]');
     fs.writeFileSync(manifest, '{"mcpServers":');
     assert.strictEqual(await mgmt.readServableFile(manifest, new Set([manifest])), null);
+  }));
+
+  /* ------------------------------------------------- the shapes and names of #851 */
+
+  const SHAPES: [string, string][] = [
+    ['"password": "hunter2"', '"password": "[redacted]"'],
+    ['"password":"hunter2"', '"password":"[redacted]"'],
+    ["'password' => 'hunter2'", "'password' => '[redacted]'"],
+    ['API_TOKEN = "hunter2"', 'API_TOKEN = "[redacted]"'],
+    ['token := "hunter2"', 'token := "[redacted]"'],
+    ['if (token === "hunter2")', 'if (token === "[redacted]")'],
+    ['password = hunter2', 'password = [redacted]'],
+    ['password : hunter2', 'password : [redacted]'],
+    ['DB_PASSWORD="hun\\"ter2 more"', 'DB_PASSWORD="[redacted]"'],
+    ['-d "{\\"password\\": \\"hunter2\\"}"', '-d "{\\"password\\": \\"[redacted]\\"}"'],
+    ['deploy --password hunter2 now', 'deploy --password [redacted] now'],
+    ['credentials:\n  password: hunter2', 'credentials:\n  password: [redacted]'],
+    ['-----BEGIN PRIVATE KEY-----\nab+cd/ef\n-----END PRIVATE KEY-----', '[redacted]'],
+    ['x\n-----BEGIN RSA PRIVATE KEY-----\nab+cd/ef\n', 'x\n[redacted]'],
+    // Beyond the item's table: the same names in the neighbouring spellings.
+    ['DB_PASS=hunter2', 'DB_PASS=[redacted]'],
+    ['[default]\n  aws_secret_access_key = hunter2\nregion = eu', '[default]\n  aws_secret_access_key = [redacted]\nregion = eu'],
+    ['export TOKEN = hunter2', 'export TOKEN = [redacted]'],
+    ['os.environ["API_TOKEN"] = "hunter2"', 'os.environ["API_TOKEN"] = "[redacted]"'],
+    ['password = """hunter2"""', 'password = """[redacted]"""'],
+    ['password = b"hunter2"', 'password = b"[redacted]"'],
+    ['const token = `hunter2`', 'const token = `[redacted]`'],
+    ['deploy --password \\\n  hunter2', 'deploy --password \\\n  [redacted]'],
+    ['deploy --password "hunter2 x" now', 'deploy --password "[redacted]" now'],
+    ['{"a_token":1234,"port":1}', '{"a_token":[redacted],"port":1}'],
+    ['credentials:\n  "password": "hunter2"', 'credentials:\n  "password": "[redacted]"'],
+    ['curl --auth-header X-Api-Key: hunter2 x', 'curl --auth-header [redacted] [redacted] x'],
+    ['password="hunter2 open\nnext', 'password="[redacted]\nnext']
+  ];
+  for (const [input, want] of SHAPES) {
+    tally(await test(`scrubSecretText shape: ${JSON.stringify(input)} (#851)`, () => { assert.strictEqual(redact.scrubSecretText(input), want); }));
+  }
+
+  /** Shapes where only what must go and what must stay is fixed, not the exact text. */
+  const LOOSE: [string, string[], string[]][] = [
+    ['TOKEN: str = "hunter2"', ['hunter2'], ['TOKEN']],
+    ['auth: {password: hunter2}', ['hunter2'], ['password']],
+    ['"tokens": ["hunter2", "b"]', ['hunter2', '"b"'], ['"tokens"']],
+    ['tokens: [hunter2, hunter3]', ['hunter2', 'hunter3'], ['tokens']],
+    ['"tokens": [\n  ["hunter2"],\n  1234\n]', ['hunter2', '1234'], ['"tokens"']]
+  ];
+  for (const [input, gone, kept] of LOOSE) {
+    tally(await test(`scrubSecretText shape: ${JSON.stringify(input)} loses its values (#851)`, () => {
+      const out = redact.scrubSecretText(input);
+      for (const g of gone) assert.ok(!out.includes(g), out);
+      for (const k of kept) assert.ok(out.includes(k), out);
+      assert.ok(out.startsWith(input.slice(0, 5)), out);
+    }));
+  }
+
+  const UNCHANGED = [
+    'const key = path.join(a, b)', 'session => session.id', 'if (token == null) return', 'PORT = 3000',
+    'use `--token` here', 'author: Jane', 'Co-Authored-By: Claude', '"includeCoAuthoredBy": true',
+    '"password": "", "x": "y"', '"SessionStart": [{"matcher": "startup"}]',
+    '"useAuth": true, "token": null', 'run --token --port 3000', 'login --token && next'
+  ];
+  for (const plain of UNCHANGED) {
+    tally(await test(`scrubSecretText leaves ${JSON.stringify(plain)} as it is (#851 mirror)`, () => { assert.strictEqual(redact.scrubSecretText(plain), plain); }));
+  }
+
+  tally(await test('scrubSecretText: unquoted `name = value` after a URL is not at a line start (#851)', () => {
+    assert.strictEqual(redact.scrubSecretText('https://x.io/a token = foo'), 'https://x.io/a token = foo');
+  }));
+
+  tally(await test('isSecretName: the names that count', () => {
+    for (const n of ['api-key', 'apiKey', 'X_AUTH_TOKEN', 'client_secret', 'Authorization', 'oauth', 'oauthOrigin', 'PGPASSWORD', 'DB_PASS', 'dbPass', 'pass',
+      'passphrase', 'AUTHOR_TOKEN']) assert.strictEqual(redact.isSecretName(n), true, n);
+  }));
+
+  tally(await test('isSecretName: the names that do not', () => {
+    for (const n of ['author', 'authors', 'authority', 'Co-Authored-By', 'includeCoAuthoredBy', 'keywords', 'keyboard', 'keybindings', 'bypass', 'passed',
+      'PASSED', 'compass', 'port', 'model']) assert.strictEqual(redact.isSecretName(n), false, n);
+  }));
+
+  for (const pre of ['sk-', 'ghp_', 'gho_', 'ghs_', 'ghu_', 'ghr_', 'github_pat_', 'glpat-', 'xoxb-', 'xoxp-', 'AKIA', 'ASIA']) {
+    tally(await test(`scrubSecretText: a bare ${pre} token is redacted from 10 characters up`, () => {
+      assert.strictEqual(redact.scrubSecretText(`echo ${pre}abcde12345`), 'echo [redacted]');
+      assert.strictEqual(redact.scrubSecretText(`echo ${pre}abcde1234`), `echo ${pre}abcde1234`);
+    }));
+  }
+
+  tally(await test('scrubSecretText: a short Basic credential is redacted', () => {
+    assert.strictEqual(redact.scrubSecretText('Basic dXNlcg'), 'Basic [redacted]');
+  }));
+
+  for (const unit of ['-', 'k="', 'key="', 'key: [', 'key: ["', 'key:\n', 'key: a ', "key='key=\"", 'key="\\"', 'key="""', '-----BEGIN ', '--key ', '\\', 'password=']) {
+    tally(await test(`scrubber stays linear on 256 KB of ${JSON.stringify(unit)} (#851)`, () => {
+      const text = unit.repeat(Math.ceil(256 * 1024 / unit.length));
+      const t0 = Date.now();
+      redact.scrubSecretText(text);
+      redact.cutOpenSecretQuote(text);
+      const ms = Date.now() - t0;
+      assert.ok(ms < 1000, `${ms} ms`);
+    }));
+  }
+
+  tally(await test('scrubber stays linear on a secret name followed by 256 KB of spaces (#851)', () => {
+    const text = 'key' + ' '.repeat(256 * 1024);
+    const t0 = Date.now();
+    redact.scrubSecretText(text);
+    redact.cutOpenSecretQuote(text);
+    assert.ok(Date.now() - t0 < 1000);
+  }));
+
+  tally(await test('redactSettings: a value under a secret-named key goes, the keys stay (#851)', () => {
+    assert.deepStrictEqual(redact.redactSettings({ options: { password: 'hunter2', pin_password: 1234, tokens: ['hunter2'] } }),
+      { options: { password: '[redacted]', pin_password: '[redacted]', tokens: ['[redacted]'] } });
+    assert.deepStrictEqual(redact.redactSettings({ auth: { user: 'hunter2', pin: 1, on: true, deep: { note: 'plain' } } }),
+      { auth: { user: '[redacted]', pin: '[redacted]', on: true, deep: { note: 'plain' } } });
+  }));
+
+  tally(await test('redactSettings: author, keywords and empty or boolean values come back equal (#851 mirror)', () => {
+    for (const v of [
+      { author: 'Jane', keywords: ['a'], includeCoAuthoredBy: true },
+      { password: '', token: null, useAuth: false },
+      { hooks: { SessionStart: [{ hooks: [{ type: 'command', command: 'echo hi' }] }] } }
+    ]) assert.deepStrictEqual(redact.redactSettings(v), v);
+  }));
+
+  tally(await test('normalizeMcpServers: a secret in `command` is scrubbed in the row (#851)', () => {
+    const [row] = mgmt.normalizeMcpServers({ s: { command: 'TOKEN=hunter2 npx x' } }, 'user', '/d', new Set());
+    assert.strictEqual(row.command, 'TOKEN=[redacted] npx x');
+  }));
+
+  tally(await test('rows: a secret in a skill, agent, command or plugin description is scrubbed (#851)', async () => {
+    const home = makeHome();
+    const md = '---\nname: n\ndescription: run with API_KEY=hunter2 set\n---\n';
+    put(home, '.claude/skills/s/SKILL.md', md);
+    put(home, '.claude/agents/a.md', md);
+    const installPath = putPlugin(home, 'plug@mkt', { pluginJson: { name: 'plug', description: 'run with API_KEY=hunter2 set' } });
+    put(installPath, 'commands/go.toml', 'description = "run with API_KEY=hunter2 set"');
+    const scope = await mgmt.readGlobalScope(home);
+    const want = 'run with API_KEY=[redacted] set';
+    assert.strictEqual(scope.skills.find(s => s.source === 'user')!.description, want);
+    assert.strictEqual(scope.agents.find(a => a.source === 'user')!.description, want);
+    assert.strictEqual(scope.commands.find(c => c.name === 'go')!.description, want);
+    assert.strictEqual(scope.plugins[0].description, want);
+  }));
+
+  tally(await test("a skill's config.json with a quoted password key is served without its value (#851)", async () => {
+    const home = makeHome();
+    put(home, '.claude/skills/s/SKILL.md', SKILL_MD);
+    const p = put(home, '.claude/skills/s/config.json', '{\n  "password": "hunter2",\n  "port": 1\n}\n');
+    const file = await mgmt.readServableFile(p, await servableFor(makeProject(), home));
+    assert.strictEqual(file!.content, '{\n  "password": "[redacted]",\n  "port": 1\n}\n');
+  }));
+
+  for (const open of ["DB_PASSWORD='correct horse", '"password": "correct horse', 'DB_PASSWORD="correct \\"horse', '"tokens": ["a", "correct horse', '--password "correct horse']) {
+    tally(await test(`cap cut inside ${open} … leaves no part of the value (#851)`, async () => {
+      const lead = 'a\n'.repeat(80);
+      // The value runs on over a line break, so only the cut, never the end of its first line, can stop it.
+      const p = put(makeHome(), '.claude/skills/s/env.sh', `${lead}${open}\nhorse battery staple${open.includes("'") ? "'" : '"'}\nmore\n`);
+      const r = await mgmt.readServableFile(p, new Set([p]), lead.length + open.length + 8);
+      assert.strictEqual(r!.truncated, true);
+      for (const gone of ['correct', 'horse']) assert.ok(!r!.content.includes(gone), r!.content.slice(-40));
+    }));
+  }
+
+  tally(await test('cap cut: a stray apostrophe before the open value does not hide it (#851)', () => {
+    // Read left to right, the apostrophe of 'tis pairs with the opening quote of the password, which leaves the password outside any quotes.
+    assert.strictEqual(redact.cutOpenSecretQuote("session: 'tis\nDB_PASSWORD='correct horse "), "session: 'tis\n");
+  }));
+
+  tally(await test('cap cut inside a single-quoted value of a non-secret name keeps the text (#851 mirror)', async () => {
+    const lead = 'a\n'.repeat(80);
+    const p = put(makeHome(), '.claude/skills/s/env.sh', `${lead}MSG='correct horse battery staple'\nmore\n`);
+    const r = await mgmt.readServableFile(p, new Set([p]), lead.length + 22);
+    assert.ok(r!.content.endsWith("MSG='correct horse "), JSON.stringify(r!.content.slice(-40)));
   }));
 
   /* ------------------------------------------------- servable-set memo (#540) */
