@@ -11,7 +11,7 @@ import path from 'node:path';
 import { testAsync, userRecord, withServer } from '../api-harness.js';
 import type { Harness, Reply } from '../api-harness.js';
 import { installedFrom, overridePinRows } from '../../server/api.js';
-import { encodeProjectDir } from '../../server/lib/management.js';
+import { encodeProjectDir, holdCwdWarm } from '../../server/lib/management.js';
 import { overrideClaudeRoots } from '../../server/lib/paths.js';
 import { overrideOpenFolder } from '../../server/lib/open-folder.js';
 import type { ChildProcess } from 'node:child_process';
@@ -360,11 +360,72 @@ export async function run(): Promise<number> {
       assert.strictEqual(fs.readFileSync(file, 'utf8'), outside);
 
       const blind = await send(c.h, 'PUT', '/api/routines/x', { text: mine });
-      assert.strictEqual(blind.status, 200, 'no mtimeMs keeps the unconditional replace');
+      assert.strictEqual(blind.status, 200, 'no mtimeMs replaces whatever version is there');
       assert.strictEqual(fs.readFileSync(file, 'utf8'), mine);
 
       assert.strictEqual((await send(c.h, 'PUT', '/api/routines/x', { text: outside, mtimeMs: 'x' })).status, 400);
       assert.strictEqual(fs.readFileSync(file, 'utf8'), mine);
+    });
+  }));
+
+  /**
+   * Sends `bodies` as PUTs of job `x` (each given the mtime it was loaded at), holds the startup warm their validation waits for, runs `meanwhile` on the
+   * file once they are parked there, and answers their replies after the release.
+   */
+  const putDuringWarm = async (c: Ctx, bodies: (mtimeMs: number) => unknown[], meanwhile: (file: string, mtimeMs: number) => void): Promise<Reply[]> => {
+    const file = writeJob(c, 'x', job());
+    const { mtimeMs } = (await send(c.h, 'GET', '/api/routines/x')).json as unknown as RoutineFile;
+    const release = holdCwdWarm();
+    try {
+      const replies = bodies(mtimeMs).map(b => send(c.h, 'PUT', '/api/routines/x', b));
+      const first = await Promise.race([...replies.map(r => r.then(() => 'answered')), new Promise(r => setTimeout(() => r('waiting'), 250))]);
+      assert.strictEqual(first, 'waiting', 'the save waits for the warm');
+      meanwhile(file, mtimeMs);
+      release();
+      return await within(Promise.all(replies));
+    } finally { release(); }
+  };
+  const mine = job({ extra: ['model: sonnet'] });
+  const outside = job({ extra: ['model: haiku'] });
+  const editOutside = (file: string, mtimeMs: number): void => {
+    fs.writeFileSync(file, outside);
+    const later = new Date(mtimeMs + 5_000);
+    fs.utimesSync(file, later, later);
+  };
+
+  tally(await testAsync('PUT {text, mtimeMs}: the file edited while the save waits for the warm → 409 changed and the outside edit stays (#860)', async () => {
+    await withRoutines('', true, async c => {
+      const [r] = await putDuringWarm(c, mtimeMs => [{ text: mine, mtimeMs }], editOutside);
+      assert.deepStrictEqual([r.status, r.json], [409, { error: 'changed' }], r.raw);
+      assert.strictEqual(fs.readFileSync(path.join(c.routines, 'x.md'), 'utf8'), outside);
+      assert.deepStrictEqual(listing(c.routines), ['x.md']);
+    });
+  }));
+
+  tally(await testAsync('PUT with and without mtimeMs: the file deleted while the save waits for the warm → 404 and it does not come back (#860)', async () => {
+    for (const withMtime of [true, false]) {
+      await withRoutines('', true, async c => {
+        const [r] = await putDuringWarm(c, mtimeMs => [withMtime ? { text: mine, mtimeMs } : { text: mine }], file => fs.unlinkSync(file));
+        assert.deepStrictEqual([r.status, r.json], [404, { error: 'no such job' }], r.raw);
+        assert.deepStrictEqual(listing(c.routines), []);
+      });
+    }
+  }));
+
+  tally(await testAsync('two PUTs with the same mtimeMs waiting for the warm: one 200, one 409, and the file holds the text that got 200 (#860)', async () => {
+    await withRoutines('', true, async c => {
+      const texts = [mine, outside];
+      const replies = await putDuringWarm(c, mtimeMs => texts.map(text => ({ text, mtimeMs })), () => {});
+      assert.deepStrictEqual(replies.map(r => r.status).sort(), [200, 409]);
+      assert.strictEqual(fs.readFileSync(path.join(c.routines, 'x.md'), 'utf8'), texts[replies.findIndex(r => r.status === 200)]);
+    });
+  }));
+
+  tally(await testAsync('PUT without mtimeMs: the file edited while the save waits for the warm is replaced, as for an older client (#860)', async () => {
+    await withRoutines('', true, async c => {
+      const [r] = await putDuringWarm(c, () => [{ text: mine }], editOutside);
+      assert.strictEqual(r.status, 200, r.raw);
+      assert.strictEqual(fs.readFileSync(path.join(c.routines, 'x.md'), 'utf8'), mine);
     });
   }));
 

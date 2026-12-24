@@ -2,6 +2,7 @@
  * `JobDrawer` mounted in a browser: Escape, the backdrop and Back close a clean drawer and leave a dirty one open with its edits, a refused Back re-arms
  * the history entry so the next one is still caught, and a job gone from the poll closes a clean drawer but keeps a dirty one with Save off (#434) —
  * on its own and inside `RoutinesView`, whose poll is what drops the job. After a disk change, a Reload that fails says so and keeps the edits (#859).
+ * Clearing the Timeout amount keeps its unit, and the delete question promises nothing about another machine (#860).
  */
 import assert from 'node:assert';
 
@@ -54,16 +55,16 @@ export async function run(): Promise<number> {
   });
 
   const send = async (): Promise<RoutineWriteResult> => ({ ok: false, status: 0, body: undefined, failure: 'not expected in this suite' });
-  type Props = { gone?: boolean; ctl?: RoutineCtl; row?: RoutineJobRow };
+  type Props = { gone?: boolean; ctl?: RoutineCtl; row?: RoutineJobRow; confirmDelete?: boolean };
 
   /** Mounts the edit drawer on the nightly-sync row; `closes()` reads how many times `onClose` ran. The one `onClose` identity spans rerenders. */
-  const mount = async (): Promise<{ m: Mounted; closes: () => number; rerender(props: Props): Promise<void> }> => {
+  const mount = async (first: Props = {}): Promise<{ m: Mounted; closes: () => number; rerender(props: Props): Promise<void> }> => {
     let n = 0;
     const onClose = () => { n++; };
     const el = (props: Props = {}) => h(JobDrawer, {
-      mode: 'edit', row: props.row ?? ROW, confirmDelete: false, existing: [ROW.name], ctl: props.ctl ?? mkCtl(), send, onClose, gone: props.gone ?? false
+      mode: 'edit', row: props.row ?? ROW, confirmDelete: props.confirmDelete ?? false, existing: [ROW.name], ctl: props.ctl ?? mkCtl(), send, onClose, gone: props.gone ?? false
     });
-    const m = await render(el());
+    const m = await render(el(first));
     await wait();
     return { m, closes: () => n, rerender: props => m.rerender(el(props)) };
   };
@@ -248,6 +249,68 @@ export async function run(): Promise<number> {
         assert.ok(warning?.textContent?.startsWith('The file changed on disk'));
         await drop(m);
       } finally { file = read; }
+    }));
+
+    /** Opens the Limits row of a job whose file says `timeout: <timeout>` (null: no such line), and hands `fn` the Timeout field and the text it leads to. */
+    const withTimeout = async (timeout: string | null, fn: (f: {
+      type(s: string): Promise<void>; unit(u: string): Promise<void>; pressed(): string | null | undefined; text(): Promise<string>;
+    }) => Promise<void>): Promise<void> => {
+      const read = file;
+      const text = timeout === null ? ROW.text : ROW.text.replace('\n---\n', `\ntimeout: ${timeout}\n---\n`);
+      file = () => ({ name: ROW.name, text, mtimeMs: ROW.mtimeMs });
+      try {
+        const { m } = await mount();
+        await click([...m.container.querySelectorAll('.rtn-f-arh')].find(b => b.querySelector('.rtn-f-k')?.textContent === 'Limits')!);
+        const units = () => [...$(m.container, '[aria-label="Timeout unit"]').querySelectorAll('button')];
+        await fn({
+          type: s => typeInto($<HTMLInputElement>(m.container, 'input[aria-label="Timeout"]'), s),
+          unit: u => click(units().find(b => b.textContent === u)!),
+          pressed: () => units().find(b => b.getAttribute('aria-pressed') === 'true')?.textContent,
+          text: async () => { await fileView(m.container); return ta(m.container).value; }
+        });
+        await drop(m);
+      } finally { file = read; }
+    };
+
+    tally(await test('Timeout: clearing the 2 of 2h keeps h pressed and drops the timeout line', async () => {
+      await withTimeout('2h', async f => {
+        assert.strictEqual(f.pressed(), 'h');
+        await f.type('');
+        assert.strictEqual(f.pressed(), 'h');
+        assert.ok(!(await f.text()).includes('timeout:'));
+      });
+    }));
+
+    tally(await test('Timeout: 2h cleared, then 3 typed, is 3h', async () => {
+      await withTimeout('2h', async f => {
+        await f.type('');
+        await f.type('3');
+        assert.match(await f.text(), /^timeout: 3h$/m);
+      });
+    }));
+
+    tally(await test('Timeout: 2h cleared, s clicked, then 3 typed, is 3s', async () => {
+      await withTimeout('2h', async f => {
+        await f.type('');
+        await f.unit('s');
+        await f.type('3');
+        assert.match(await f.text(), /^timeout: 3s$/m);
+      });
+    }));
+
+    tally(await test('Timeout: 3 typed into a job without a timeout is 3m', async () => {
+      await withTimeout(null, async f => {
+        await f.type('3');
+        assert.match(await f.text(), /^timeout: 3m$/m);
+      });
+    }));
+
+    tally(await test('the delete question speaks for this machine only', async () => {
+      const { m } = await mount({ confirmDelete: true });
+      const said = $(m.container, '.rtn-confirm').textContent ?? '';
+      assert.ok(said.includes('A job with the same name on another machine is not touched.'), said);
+      assert.ok(!said.includes('next pull'), said);
+      await drop(m);
     }));
 
     /** Mounts the Routines page and opens nightly-sync's drawer through its row menu, as a user does. */

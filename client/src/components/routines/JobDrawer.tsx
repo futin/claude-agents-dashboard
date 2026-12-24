@@ -178,8 +178,8 @@ export default function JobDrawer({ mode, row, confirmDelete, existing, ctl, sen
           <div className="rtn-confirm">
             <div className="rtn-strong">Delete {row.name}?</div>
             <div className="rtn-dsub">
-              Removes the file from <code>{ctl.dir}</code> and the {ctl.machine === 'mac' ? 'launchd' : 'cron'} job from this machine. Runs stay in the log. The
-              other machine drops it on its next pull.
+              Removes the file from <code>{ctl.dir}</code> and the {ctl.machine === 'mac' ? 'launchd' : 'cron'} job from this machine. Runs stay in the log. A
+              job with the same name on another machine is not touched.
             </div>
             {failure && <div className="rtn-vmsg err">{failure}</div>}
             <div className="rtn-dfoot">
