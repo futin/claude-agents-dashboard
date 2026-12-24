@@ -7,7 +7,7 @@ import { useAnswerToken } from './useAnswerToken';
 import { LONG_WRITE_TIMEOUT_MS, postWrite } from '../lib/postWrite';
 
 export interface GitFetchControl {
-  /** Fetch all now: `POST /api/git-fetch`. A no-op while this tab's own POST is out, while a token the server wants is not stored, on a read-only network, and after a refusal (`fetchStartBlocked`). */
+  /** Fetch all now: `POST /api/git-fetch`. A no-op while this tab's own POST is out, while a token the server wants is not stored, on a read-only network, and after a token refusal (`fetchStartBlocked`). */
   start(): void;
   /** This tab's own POST is out; a fetch another tab or the timer started is the payload's `runningSinceMs`, not this. */
   pending: boolean;
@@ -29,16 +29,23 @@ export function useGitFetch(tokenRequired: boolean | undefined, writeAccess: Wri
   const onDoneRef = useRef(onDone);
   onDoneRef.current = onDone;
   const tokenStored = token !== '';
+  const nowRef = useRef({ token, writeAccess });
+  nowRef.current = { token, writeAccess };
 
-  // A refusal is about the token that was sent; a different one has not been refused.
-  useEffect(() => setFailure(f => (f === 'refused' ? null : f)), [token]);
+  // A refusal is about the token and the network the press was sent with; once either changes, nothing has been refused.
+  useEffect(() => setFailure(f => (f === 'refused' || f === 'read-only' ? null : f)), [token, writeAccess]);
 
   const start = useCallback((): void => {
     if (fetchStartBlocked({ pending: pendingRef.current, writeAccess, tokenRequired, tokenStored, failure })) return;
     pendingRef.current = true;
     setPending(true);
     postWrite('/api/git-fetch', { token, timeoutMs: LONG_WRITE_TIMEOUT_MS })
-      .then(result => setFailure(result.ok ? null : fetchFailureOf(result.status === 0 ? 'network' : result.status, result.body)))
+      .then(result => {
+        const why = result.ok ? null : fetchFailureOf(result.status === 0 ? 'network' : result.status, result.body);
+        // The same rule for a change made while the POST was out: a refusal of the old token must not block the new one. Health's first answer is no change.
+        const changed = nowRef.current.token !== token || (writeAccess !== undefined && nowRef.current.writeAccess !== writeAccess);
+        setFailure(changed && why !== 'failed' ? null : why);
+      })
       .finally(() => {
         pendingRef.current = false;
         setPending(false);

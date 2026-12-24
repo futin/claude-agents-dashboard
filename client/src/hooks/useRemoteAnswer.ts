@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useAnswerToken } from './useAnswerToken';
 import { createPollSeq, pollFetch } from '../lib/pollSeq';
-import { postWrite } from '../lib/postWrite';
+import { failedWriteText, postWrite } from '../lib/postWrite';
 import { documentVisibility, startVisiblePoll } from '../lib/visiblePoll';
 import { refusalFlags } from '../lib/writeRefusal';
 import type { HealthResponse, RemoteAnswerRequest, RemoteAnswerState } from '../../../shared/types';
@@ -17,6 +17,8 @@ export interface RemoteAnswerControl {
   needsToken: boolean;
   /** Set when the server says this network is read-only: no token can help, so the surface says so instead of prompting. */
   readOnly: boolean;
+  /** Why the last toggle failed when it was neither refusal above; null otherwise. Shown in place of the flags, which a failure leaves as they were. */
+  error: string | null;
   toggle: () => Promise<void>;
 }
 
@@ -34,6 +36,7 @@ export function useRemoteAnswer(): RemoteAnswerControl {
   const [busy, setBusy] = useState(false);
   const [needsToken, setNeedsToken] = useState(false);
   const [readOnly, setReadOnly] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [token] = useAnswerToken();
   const readRef = useRef<(force: boolean) => void>(() => {});
 
@@ -60,8 +63,9 @@ export function useRemoteAnswer(): RemoteAnswerControl {
     if (!state?.available || busy) return;
     setBusy(true);
     try {
-      // A network failure leaves the pill as it was; the poll will re-sync.
+      // Any failure leaves the switch as it was; the poll will re-sync it, and only the next toggle clears the text.
       const result = await postWrite('/api/remote-answer', { token, body: { enabled: !state.enabled } satisfies RemoteAnswerRequest });
+      setError(failedWriteText(result));
       if (result.refusal) {
         const flags = refusalFlags(result.refusal);
         setReadOnly(flags.readOnly);
@@ -81,5 +85,5 @@ export function useRemoteAnswer(): RemoteAnswerControl {
     }
   }, [state, busy, token]);
 
-  return { state, busy, needsToken, readOnly, toggle };
+  return { state, busy, needsToken, readOnly, error, toggle };
 }

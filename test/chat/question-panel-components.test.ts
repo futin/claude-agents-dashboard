@@ -146,6 +146,19 @@ export async function run(): Promise<number> {
       await m.unmount();
     }));
 
+    tally(await test('a send that failed on the network shows the reason, and the typed text is still in the box', async () => {
+      const { state } = makeState({ pending: ask('q1', [pickOne]) });
+      const m = await render(h(QuestionPanel, { state }));
+      await click([...m.container.querySelectorAll<HTMLElement>('.qp-opt')].at(-1)!);
+      const box = () => $<HTMLInputElement>(m.container, '.qp-otherbox input');
+      await typeInto(box(), 'my words');
+      const failed = { ...state, refused: 'Could not reach the server.' };
+      await m.rerender(h(QuestionPanel, { state: failed }));
+      assert.strictEqual($(m.container, '.qp-refused').textContent, 'Could not reach the server.');
+      assert.strictEqual(box().value, 'my words');
+      await m.unmount();
+    }));
+
     tally(await test('read-only shows its note; needs-token shows the token prompt, whose save goes to setToken', async () => {
       const { state, log } = makeState({ pending: ask('q1', [pickOne]), readOnly: true, needsToken: true });
       const m = await render(h(QuestionPanel, { state }));

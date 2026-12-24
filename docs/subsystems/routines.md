@@ -259,7 +259,8 @@ A poll that lacks an open edit drawer's job (renamed or deleted on the other mac
 `RoutinesView` (#434): the drawer stays mounted on the last row it saw with `gone` set, and decides by the same rule — clean, it closes on its own; dirty,
 it stays open with Save disabled and a note that the file is gone on disk, so the edits can be copied out before Cancel. A row that comes back clears
 `gone`, and the `diskChanged` mtime check covers any change. That check only sees a change a poll has already delivered, so Save also sends the `mtimeMs` it
-opened with and the server answers `409 changed` when the file moved since (#510); the drawer prints `the file changed on disk since it was opened`.
+opened with and the server answers `409 changed` when the file moved since (#510); the drawer prints `the file changed on disk since it was opened`. A Reload that
+fails says so in the drawer's disk-change warning, with the edits kept and Reload still there. Of two Reloads out at once only the newer one lands.
 
 - **Jobs:** the stats band and the ledger, one row per file, which folds open to the job's stats and last three runs; a lost run counts as failed.
 - **Reconcile** (owner only, Jobs page) applies nothing on its first click: it POSTs `/api/routines/reconcile` without `apply` and shows the dry plan

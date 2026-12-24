@@ -315,6 +315,40 @@ export async function run(): Promise<number> {
     await off.unmount();
   }));
 
+  tally(await test('useRemoteAnswer: a guard 403, a 409, a 500 and a network failure each set error and leave the switch and flags; a poll keeps the text, a success clears it', async () => {
+    const health = { ok: true, available: true, enabled: false, remoteAnswer: false };
+    const guard = 'host not allowed — add it to ALLOWED_HOSTS (docs/subsystems/remote-access.md)';
+    const failures: Array<[() => Response, string]> = [
+      [() => json({ error: guard }, 403), guard],
+      [() => json({ error: 'remote answers are disabled' }, 409), 'remote answers are disabled'],
+      [() => new Response(null, { status: 500 }), 'Failed (500).'],
+      [() => { throw new Error('offline'); }, NETWORK_TEXT],
+    ];
+    let post: () => Response = () => json({});
+    dom.onFetch((_url, init) => (init?.method === 'POST' ? post() : json(health)));
+    const r = await renderHook(() => useRemoteAnswer(), undefined);
+    const seen = () => { const c = r.result.current; return { error: c.error, on: c.state?.enabled, t: c.needsToken, ro: c.readOnly, busy: c.busy }; };
+    assert.strictEqual(r.result.current.error, null);
+    for (const [answer, text] of failures) {
+      post = answer;
+      await act(async () => { await r.result.current.toggle(); });
+      assert.deepStrictEqual(seen(), { error: text, on: false, t: false, ro: false, busy: false });
+    }
+    await dom.tick();
+    assert.strictEqual(r.result.current.error, NETWORK_TEXT, 'a poll does not clear it');
+
+    post = () => json({ error: 'bad token' }, 403);
+    await act(async () => { await r.result.current.toggle(); });
+    assert.deepStrictEqual(seen(), { error: null, on: false, t: true, ro: false, busy: false }, 'a token refusal is a flag, not an error');
+    post = () => new Response(null, { status: 500 });
+    await act(async () => { await r.result.current.toggle(); });
+    assert.deepStrictEqual(seen(), { error: 'Failed (500).', on: false, t: true, ro: false, busy: false }, 'a failure leaves the flags as they were');
+    post = () => json({ available: true, enabled: true, remoteAnswer: true });
+    await act(async () => { await r.result.current.toggle(); });
+    assert.deepStrictEqual([r.result.current.error, r.result.current.needsToken], [null, false], 'a success clears it');
+    await r.unmount();
+  }));
+
   // ── useGitSync ──────────────────────────────────────────────────────────
 
   const wrap = (children: ReactNode) => createElement(SettingsProvider, null, children);

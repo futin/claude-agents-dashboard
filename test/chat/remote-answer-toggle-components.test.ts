@@ -1,5 +1,5 @@
-/** `RemoteAnswerToggle` mounted in a browser: nothing before the first health read, the kill-switch pill, the switch's on/off state and title, the three
- * warnings (unsaved, token, read-only — read-only's title winning), busy disabling it, and a click handing off to `toggle`. */
+/** `RemoteAnswerToggle` mounted in a browser: nothing before the first health read, the kill-switch pill, the switch's on/off state and title, the
+ * warnings (unsaved, and one of failed, read-only, token in that order, its text in the title), busy disabling it, and a click handing off to `toggle`. */
 import assert from 'node:assert';
 
 import { createElement as h } from 'react';
@@ -11,7 +11,7 @@ import type { RemoteAnswerControl } from '../../client/src/hooks/useRemoteAnswer
 const health = (over: Partial<HealthResponse> = {}): HealthResponse =>
   ({ ok: true, available: true, enabled: true, remoteAnswer: true, persisted: true, ...over });
 const control = (over: Partial<RemoteAnswerControl> = {}): RemoteAnswerControl =>
-  ({ state: health(), busy: false, needsToken: false, readOnly: false, toggle: async () => {}, ...over });
+  ({ state: health(), busy: false, needsToken: false, readOnly: false, error: null, toggle: async () => {}, ...over });
 
 // Elements are compared as booleans, never handed to `strictEqual`: inspecting a happy-dom node on a failing assert hangs the case.
 export async function run(): Promise<number> {
@@ -73,10 +73,17 @@ export async function run(): Promise<number> {
       await m.unmount();
     }));
 
-    tally(await test('a read-only network: the read-only title wins over the token one; both flags shown', async () => {
+    tally(await test('a read-only network: its title and mark win over the token ones', async () => {
       const m = await mount(control({ readOnly: true, needsToken: true }));
       assert.strictEqual($(m.container, 'button.ra-switch').getAttribute('title'), READ_ONLY_TEXT);
-      assert.deepStrictEqual(warns(m.container), ['token?', 'read-only']);
+      assert.deepStrictEqual(warns(m.container), ['read-only']);
+      await m.unmount();
+    }));
+
+    tally(await test('a failed flip: the failed mark alone, with the error as the title, ahead of both flags', async () => {
+      const m = await mount(control({ error: 'Failed (500).', readOnly: true, needsToken: true }));
+      assert.strictEqual($(m.container, 'button.ra-switch').getAttribute('title'), 'Failed (500).');
+      assert.deepStrictEqual(warns(m.container), ['failed']);
       await m.unmount();
     }));
 

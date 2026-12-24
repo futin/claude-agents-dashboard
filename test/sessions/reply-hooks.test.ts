@@ -199,7 +199,7 @@ export async function run(): Promise<number> {
     await r.unmount();
   }));
 
-  tally(await test('usePendingQuestion: a dismiss posts dismiss and drops the panel; a refused one sets only its own flag; a 409 is gone', async () => {
+  tally(await test('usePendingQuestion: a dismiss posts dismiss and drops the panel; a refused one sets its flag and clears the other; a 409 is gone', async () => {
     const rt = routes(() => ({ id: 's1', pending: question('q1') }));
     const r = await renderHook((id: string) => usePendingQuestion(id), 's1');
     rt.answer = () => json({ error: 'read-only from this network' }, 403);
@@ -209,7 +209,7 @@ export async function run(): Promise<number> {
 
     rt.answer = () => json({ error: 'bad token' }, 403);
     await act(async () => { await r.result.current.dismiss(); });
-    assert.deepStrictEqual([r.result.current.readOnly, r.result.current.needsToken], [true, true], 'a dismiss refusal leaves the other flag as it was');
+    assert.deepStrictEqual([r.result.current.readOnly, r.result.current.needsToken], [false, true], 'a dismiss refusal clears the other flag');
 
     rt.answer = () => json({}, 500);
     await act(async () => { await r.result.current.dismiss(); });
@@ -224,7 +224,7 @@ export async function run(): Promise<number> {
     rt.answer = () => json({ ok: true });
     await act(async () => { await r.result.current.dismiss(); });
     assert.deepStrictEqual([r.result.current.phase, r.result.current.pending], ['idle', null], 'a dismissed panel goes without waiting for the poll');
-    assert.deepStrictEqual([r.result.current.readOnly, r.result.current.needsToken], [true, true], 'a dismiss success touches neither flag');
+    assert.deepStrictEqual([r.result.current.readOnly, r.result.current.needsToken], [false, false], 'an accepted dismiss clears both flags');
     await r.unmount();
   }));
 
@@ -314,6 +314,151 @@ export async function run(): Promise<number> {
     releaseS1({ id: 's1', pending: question('q-old') });
     await flush();
     assert.strictEqual(r.result.current.pending, null, "s1's question must not appear on s2's panel");
+    await r.unmount();
+  }));
+
+  /** What each failure that is no refusal must show, on a send and on a dismiss alike. */
+  const FAILURES: Array<[string, () => unknown, string]> = [
+    ['a network failure', () => { throw new Error('offline'); }, 'Could not reach the server.'],
+    ['a 400', () => json({ error: 'bad answer' }, 400), 'bad answer'],
+    ['a 500 without a body', () => new Response(null, { status: 500 }), 'Failed (500).'],
+  ];
+  /** Everything a POST's result can change on a panel. */
+  const all = (c: { phase: string; refused: string | null; pending: unknown; needsToken: boolean; readOnly: boolean }): unknown[] =>
+    [c.phase, c.refused, c.pending !== null, c.needsToken, c.readOnly];
+  const PANELS: Array<[string, () => Promise<{ send(): Promise<void>; dismiss(): Promise<void>; seen(): unknown[]; all(): unknown[]; unmount(): Promise<void> }>]> = [
+    ['question', async () => {
+      const r = await renderHook((id: string) => usePendingQuestion(id), 's1');
+      return { send: () => r.result.current.submit([{ index: 0, selected: ['x'] }]), dismiss: () => r.result.current.dismiss(),
+        seen: () => [r.result.current.phase, r.result.current.refused, r.result.current.pending !== null], all: () => all(r.result.current), unmount: () => r.unmount() };
+    }],
+    ['plan', async () => {
+      const r = await renderHook((id: string) => usePendingPlan(id), 's1');
+      return { send: () => r.result.current.reject('again'), dismiss: () => r.result.current.dismiss(),
+        seen: () => [r.result.current.phase, r.result.current.refused, r.result.current.pending !== null], all: () => all(r.result.current), unmount: () => r.unmount() };
+    }],
+    ['message', async () => {
+      const r = await renderHook((id: string) => usePendingMessage(id), 's1');
+      return { send: () => r.result.current.send('hi'), dismiss: () => r.result.current.dismiss(),
+        seen: () => [r.result.current.phase, r.result.current.refused, r.result.current.pending !== null], all: () => all(r.result.current), unmount: () => r.unmount() };
+    }],
+  ];
+  const POLLS: Record<string, unknown> = { question: question('q1'), plan: plan('p1'), message: message('m1') };
+
+  for (const [what, answer, text] of FAILURES) {
+    for (const press of ['send', 'dismiss'] as const) {
+      tally(await test(`all three panels: ${press} that ends in ${what} goes back to idle and says "${text}"; the next accepted one clears it`, async () => {
+        for (const [name, mount] of PANELS) {
+          const rt = routes(() => ({ id: 's1', pending: POLLS[name] }));
+          const panel = await mount();
+          rt.answer = answer;
+          await act(async () => { await panel[press](); });
+          assert.deepStrictEqual(panel.seen(), ['idle', text, true], name);
+          rt.answer = () => json({ ok: true });
+          await act(async () => { await panel[press](); });
+          assert.strictEqual(panel.seen()[1], null, `${name}: cleared`);
+          await panel.unmount();
+        }
+      }));
+    }
+  }
+
+  const NEXT: Record<string, unknown> = { question: question('q2'), plan: plan('p2'), message: message('m2') };
+  /** How a POST held open while another reply came on screen can end; none of it is about the new reply. */
+  const LATE: Array<[string, (end: { ok(res: Response): void; fail(e: Error): void }) => void]> = [
+    ['a network failure', end => end.fail(new Error('offline'))],
+    ['a timeout', end => end.fail(new DOMException('timed out', 'TimeoutError'))],
+    ['a 500', end => end.ok(json({ error: 'write failed' }, 500))],
+    ['a 409', end => end.ok(json({}, 409))],
+    ['a token 403', end => end.ok(json({ error: 'bad token' }, 403))],
+    ['a read-only 403', end => end.ok(json({ error: 'read-only from this network' }, 403))],
+    ['a 200', end => end.ok(json({ ok: true }))],
+  ];
+  for (const [what, finish] of LATE) {
+    for (const press of ['send', 'dismiss'] as const) {
+      tally(await test(`all three panels: a ${press} that ends in ${what} once another reply is on screen changes nothing there, also while that one is being sent`, async () => {
+        for (const [name, mount] of PANELS) {
+          for (const nextOut of [false, true]) {
+            const rt = routes(() => ({ id: 's1', pending: POLLS[name] }));
+            const panel = await mount();
+            let end = { ok: (_res: Response): void => {}, fail: (_e: Error): void => {} };
+            rt.answer = () => new Promise<Response>((ok, fail) => { end = { ok, fail }; });
+            let first: Promise<void> = Promise.resolve();
+            await act(async () => { first = panel[press](); });
+            assert.strictEqual(panel.seen()[0], 'submitting', name);
+            const old = end;
+
+            rt.poll = () => ({ id: 's1', pending: NEXT[name] });
+            await dom.tick();
+            assert.deepStrictEqual(panel.all(), ['idle', null, true, false, false], `${name}: the new reply starts clean`);
+            let second: Promise<void> = Promise.resolve();
+            if (nextOut) await act(async () => { second = panel.send(); });
+
+            finish(old);
+            await act(async () => { await first; });
+            assert.deepStrictEqual(panel.all(), [nextOut ? 'submitting' : 'idle', null, true, false, false], `${name}: the old result is dropped`);
+            if (nextOut) {
+              end.ok(json({ error: 'its own' }, 500));
+              await act(async () => { await second; });
+              assert.deepStrictEqual(panel.seen(), ['idle', 'its own', true], `${name}: the new reply still gets its own result`);
+            }
+            await panel.unmount();
+          }
+        }
+      }));
+    }
+  }
+
+  tally(await test('usePendingQuestion: an accepted answer that ends late leaves no labels on the next question', async () => {
+    const rt = routes(() => ({ id: 's1', pending: question('q1') }));
+    const r = await renderHook((id: string) => usePendingQuestion(id), 's1');
+    let release: (res: Response) => void = () => {};
+    rt.answer = () => new Promise<Response>(res => { release = res; });
+    let out: Promise<void> = Promise.resolve();
+    await act(async () => { out = r.result.current.submit([{ index: 0, selected: ['old'] }]); });
+    rt.poll = () => ({ id: 's1', pending: question('q2') });
+    await dom.tick();
+    release(json({ ok: true }));
+    await act(async () => { await out; });
+    assert.deepStrictEqual([r.result.current.phase, r.result.current.sentLabels], ['idle', []]);
+    await r.unmount();
+  }));
+
+  tally(await test('usePendingQuestion: a poll that finds the store empty before the POST answers does not cost the accepted banner', async () => {
+    const rt = routes(() => ({ id: 's1', pending: question('q1') }));
+    const r = await renderHook((id: string) => usePendingQuestion(id), 's1');
+    let release: (res: Response) => void = () => {};
+    rt.answer = () => new Promise<Response>(res => { release = res; });
+    let out: Promise<void> = Promise.resolve();
+    await act(async () => { out = r.result.current.submit([{ index: 0, selected: ['A'] }]); });
+    rt.poll = () => ({ id: 's1', pending: null });
+    await dom.tick();
+    release(json({ ok: true }));
+    await act(async () => { await out; });
+    assert.deepStrictEqual([r.result.current.phase, r.result.current.sentLabels], ['submitted', ['A']]);
+    await r.unmount();
+  }));
+
+  tally(await test('a 409 with a server text is gone with no note, on a send and on a dismiss', async () => {
+    for (const press of ['send', 'dismiss'] as const) {
+      routes(() => ({ id: 's1', pending: question('q1') }), () => json({ error: 'a newer question is waiting' }, 409));
+      const panel = await PANELS[0]![1]();
+      await act(async () => { await panel[press](); });
+      assert.deepStrictEqual(panel.seen(), ['gone', null, true], press);
+      await panel.unmount();
+    }
+  }));
+
+  tally(await test('a token refusal, then an accepted dismiss: the next question starts with neither flag', async () => {
+    const rt = routes(() => ({ id: 's1', pending: question('q1') }), () => json({ error: 'bad token' }, 403));
+    const r = await renderHook((id: string) => usePendingQuestion(id), 's1');
+    await act(async () => { await r.result.current.dismiss(); });
+    assert.strictEqual(r.result.current.needsToken, true);
+    rt.answer = () => json({ ok: true });
+    await act(async () => { await r.result.current.dismiss(); });
+    rt.poll = () => ({ id: 's1', pending: question('q2') });
+    await dom.tick();
+    assert.deepStrictEqual([r.result.current.pending?.questionId, r.result.current.needsToken, r.result.current.readOnly], ['q2', false, false]);
     await r.unmount();
   }));
 

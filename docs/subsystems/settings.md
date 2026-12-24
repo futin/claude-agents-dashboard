@@ -33,7 +33,7 @@ place earlier) or ↓/→ (one place later) on it focused, and the whole order s
 beside the card's title in Lists. The drag is a drop line: nothing moves until release, the source dims, a ghost follows the pointer, a bar from `dropMark`
 (`lib/pins.ts`) marks the gap it would land in, and the head reads `Moving <name> · n of N`. A dead pin shows a `Folder gone` chip whose tooltip holds the
 sentence, so every tile keeps one height. While the filter is non-blank the grips are hidden behind an empty cell of the same width, since a filtered list has
-gaps.
+gaps. A failed `GET /api/pins` (`usePins`' `failed`) shows "Couldn’t load the projects." with a Retry in place of the toolbar and the groups.
 Where a drop lands is `dropIndex` in `lib/pins.ts`: in one column (Columns, Lists, Tiles on the phone) the pointer passes an item at its vertical midpoint, as
 #191 had it; on a multi-column Tiles grid it goes by reading order — every row wholly above the pointer, plus the items in the pointer's row whose horizontal
 midpoint it has passed.
@@ -113,7 +113,9 @@ write: a tailnet device that does so loses its own write access from its next re
 non-boolean reads back as the default, and a `POST /api/settings` patch carrying one is refused whole. A Shared save refused as `read-only from this
 network` shows `READ_ONLY_TEXT` (`client/src/lib/writeRefusal.ts`) under Remote answers in place of the token warning, since no token could help
 (`useServerSettings`' `readOnly`). Any other failed save — a 400 for a value the server refused, a 500, no answer — shows one line there too
-(`saveError`, worded by `client/src/lib/serverSettingsSave.ts`) instead of the row snapping back in silence.
+(`saveError`, worded by `client/src/lib/serverSettingsSave.ts`) instead of the row snapping back in silence. The Remote answers switch writes through
+`useRemoteAnswer`, not `useServerSettings`, so its refusal is drawn from that hook, directly under its row and also when the server's settings could not be
+read: its `error`, else `READ_ONLY_TEXT`, else the token warning. A refusal both writes hold is drawn once, there.
 
 Every server-backed control on the Shared page is drawn only once `GET /api/settings` has answered with a snapshot: until then the row keeps its name and
 hint and its control slot stays empty, so no row shows a default the server may not hold and no save can be sent before the warnings above can draw. When

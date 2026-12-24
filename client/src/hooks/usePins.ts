@@ -10,6 +10,10 @@ import type { PinOrderRequest, PinWriteRequest, PinsResponse } from '../../../sh
 export interface PinsControl {
   /** null until `GET /api/pins` answers, or if it never does. */
   pins: PinsResponse | null;
+  /** The last read brought no list: an error status, a body without `pinned`, or no answer. Any list that arrives, also from a write, clears it. */
+  failed: boolean;
+  /** Read the list again; clears `failed` while it runs. */
+  reload: () => void;
   /** The dirName whose pin/unpin is in flight, `'order'` while a reorder is, else null. Real dirNames start with `-`, so the two never collide. */
   busy: string | null;
   /**
@@ -27,7 +31,7 @@ export interface PinsControl {
 
 /**
  * Pinned projects (#161) over `GET/POST /api/pins` and `POST /api/pins/order`, for the launch sheet and
- * Management › Projects. Fetched once on mount, not polled — the pin list changes
+ * Management › Projects. Fetched once on mount and on `reload`, not polled — the pin list changes
  * only through this tab's own Pin/Unpin or reorder; another tab's change surfaces
  * as the reorder's 409. A successful POST answers with the fresh payload,
  * so no second request follows it. Same `dashboard.answerToken` Bearer pattern
@@ -35,17 +39,27 @@ export interface PinsControl {
  */
 export function usePins(): PinsControl {
   const [pins, setPins] = useState<PinsResponse | null>(null);
+  const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [token] = useAnswerToken();
 
-  useEffect(() => {
-    let live = true;
+  // Only the newest read may land; an unmount retires it too.
+  const readSeq = useRef(0);
+  const reload = useCallback((): void => {
+    const mine = ++readSeq.current;
+    setFailed(false);
     boundedFetch('/api/pins')
-      .then(res => res.json() as Promise<PinsResponse>)
-      .then(body => { if (live && Array.isArray(body?.pinned)) setPins(body); })
-      .catch(() => { /* leave null — both UIs then hide what depends on it */ });
-    return () => { live = false; };
+      .then(res => { if (!res.ok) throw new Error(`HTTP ${res.status}`); return res.json() as Promise<PinsResponse>; })
+      .then(body => {
+        if (!Array.isArray(body?.pinned)) throw new Error('no pinned list');
+        if (mine === readSeq.current) setPins(body);
+      })
+      .catch(() => { if (mine === readSeq.current) setFailed(true); }); // pins stay as they were; Projects offers a retry, the rest hide what needs them
   }, []);
+  useEffect(() => {
+    reload();
+    return () => { readSeq.current++; };
+  }, [reload]);
 
   const setPin = useCallback(async (dirName: string, pinned: boolean): Promise<string | null> => {
     setBusy(dirName);
@@ -53,6 +67,7 @@ export function usePins(): PinsControl {
       const outcome = pinWriteOutcome(await postWrite('/api/pins', { token, body: { dirName, pinned } satisfies PinWriteRequest }));
       if (outcome.kind === 'fresh') {
         setPins(outcome.pins);
+        setFailed(false);
         return null;
       }
       return outcome.text;
@@ -73,11 +88,12 @@ export function usePins(): PinsControl {
       const outcome = pinWriteOutcome(await postWrite('/api/pins/order', { token, body: { order } satisfies PinOrderRequest }));
       const settled = await settleReorder(outcome, before, () => boundedFetch('/api/pins'));
       if ('pins' in settled) setPins(settled.pins ?? null);
+      if (settled.pins) setFailed(false);
       return settled.text;
     } finally {
       setBusy(null);
     }
   }, [token]);
 
-  return { pins, busy, setPin, reorder };
+  return { pins, failed, reload, busy, setPin, reorder };
 }

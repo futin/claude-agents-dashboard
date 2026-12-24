@@ -1,6 +1,6 @@
 import assert from 'node:assert';
 
-import { afterDismiss, afterPoll, afterSend, canSend, replyDraftHeld, replyOutcome, replyRefusedText } from '../../client/src/lib/pendingReply.js';
+import { afterDismiss, afterPoll, afterSend, canSend, replyDraftHeld, replyOutcome } from '../../client/src/lib/pendingReply.js';
 import type { WriteResult } from '../../client/src/lib/postWrite.js';
 
 function test(name: string, fn: () => void): boolean {
@@ -27,18 +27,10 @@ export function run(): number {
     assert.strictEqual(replyOutcome(result(400)), 'error');
     assert.strictEqual(replyOutcome(result(500)), 'error');
     assert.strictEqual(replyOutcome(result(0)), 'error');
-  }));
-
-  tally(test('replyRefusedText: a guard 403 gives its text; a gate 403, another status or another body gives null', () => {
-    assert.strictEqual(replyRefusedText(result(403, null, { error: 'host not allowed — add it to ALLOWED_HOSTS (docs/subsystems/remote-access.md)' })), 'host not allowed — add it to ALLOWED_HOSTS (docs/subsystems/remote-access.md)');
-    assert.strictEqual(replyRefusedText(result(403, null, { error: 'cross-site request refused' })), 'cross-site request refused');
     assert.strictEqual(replyOutcome(result(403, null, { error: 'cross-site request refused' })), 'error', 'a guard 403 is an error outcome');
-    assert.strictEqual(replyRefusedText(result(403, 'token', { error: 'bad token' })), null);
-    assert.strictEqual(replyRefusedText(result(500, null, { error: 'cross-site request refused' })), null, 'only a 403 is the guard');
-    assert.strictEqual(replyRefusedText(result(0)), null);
   }));
 
-  tally(test('afterSend: success clears both flags; a refusal sets its flag and clears the other; only error shows the guard text, every outcome else clears it', () => {
+  tally(test('afterSend: success clears both flags; a refusal sets its flag and clears the other; only error shows the failure text, every outcome else clears it', () => {
     assert.deepStrictEqual(afterSend('ok', 'sent'), { phase: 'sent', needsToken: false, readOnly: false, refused: null });
     assert.deepStrictEqual(afterSend('ok', 'submitted'), { phase: 'submitted', needsToken: false, readOnly: false, refused: null });
     assert.deepStrictEqual(afterSend('token', 'sent'), { phase: 'idle', needsToken: true, readOnly: false, refused: null });
@@ -48,15 +40,13 @@ export function run(): number {
     assert.deepStrictEqual(afterSend('error', 'sent', 'cross-site request refused'), { phase: 'idle', refused: 'cross-site request refused' });
   }));
 
-  tally(test('afterDismiss: a refusal sets only its own flag — the other flag key is absent', () => {
-    assert.deepStrictEqual(afterDismiss('ok'), { phase: 'idle', clearPending: true, refused: null });
-    assert.deepStrictEqual(afterDismiss('token'), { phase: 'idle', needsToken: true, refused: null });
-    assert.ok(!('readOnly' in afterDismiss('token')), 'token dismiss leaves readOnly alone');
-    assert.deepStrictEqual(afterDismiss('read-only'), { phase: 'idle', readOnly: true, refused: null });
-    assert.ok(!('needsToken' in afterDismiss('read-only')), 'read-only dismiss leaves needsToken alone');
+  tally(test('afterDismiss: the flags follow afterSend — success clears both, a refusal sets its own and clears the other, gone touches neither', () => {
+    assert.deepStrictEqual(afterDismiss('ok'), { phase: 'idle', clearPending: true, needsToken: false, readOnly: false, refused: null });
+    assert.deepStrictEqual(afterDismiss('token'), { phase: 'idle', needsToken: true, readOnly: false, refused: null });
+    assert.deepStrictEqual(afterDismiss('read-only'), { phase: 'idle', needsToken: false, readOnly: true, refused: null });
     assert.deepStrictEqual(afterDismiss('gone'), { phase: 'gone', refused: null });
     assert.deepStrictEqual(afterDismiss('error'), { phase: 'idle', refused: null });
-    assert.deepStrictEqual(afterDismiss('error', 'cross-site request refused'), { phase: 'idle', refused: 'cross-site request refused' });
+    assert.deepStrictEqual(afterDismiss('error', 'Failed (500).'), { phase: 'idle', refused: 'Failed (500).' });
   }));
 
   tally(test('afterPoll: a fresh accepted banner outlives the wait; a new id resets the panel', () => {
