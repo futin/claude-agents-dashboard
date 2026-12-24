@@ -127,24 +127,46 @@ export async function run(): Promise<number> {
 
   t('writeJob: replaces, leaves no temp file, creates the folder', () => {
     const dir = path.join(tmp(), 'new', 'routines');
-    writeJob(dir, 'nightly', GOOD);
-    writeJob(dir, 'nightly', GOOD + 'more\n');
+    writeJob(dir, 'nightly', GOOD, 'absent');
+    writeJob(dir, 'nightly', GOOD + 'more\n', 'present');
     assert.strictEqual(fs.readFileSync(path.join(dir, 'nightly.md'), 'utf8'), GOOD + 'more\n');
     assert.deepStrictEqual(fs.readdirSync(dir), ['nightly.md']);
   });
 
-  t('writeJob create: an existing name is `exists` and the file is untouched', () => {
+  t('writeJob absent: an existing name is `exists` and the file is untouched', () => {
     const dir = tmp();
-    writeJob(dir, 'nightly', GOOD, 'create');
-    assert.throws(() => writeJob(dir, 'nightly', 'other', 'create'), (e: unknown) => e instanceof RoutineStoreError && e.code === 'exists');
+    writeJob(dir, 'nightly', GOOD, 'absent');
+    assert.throws(() => writeJob(dir, 'nightly', 'other', 'absent'), (e: unknown) => e instanceof RoutineStoreError && e.code === 'exists');
     assert.strictEqual(fs.readFileSync(path.join(dir, 'nightly.md'), 'utf8'), GOOD);
     assert.deepStrictEqual(fs.readdirSync(dir), ['nightly.md']);
+  });
+
+  t('writeJob {mtimeMs}: the current mtime writes; another one is `changed`, the file is untouched and no temp file is left', () => {
+    const dir = tmp();
+    const file = path.join(dir, 'nightly.md');
+    writeJob(dir, 'nightly', GOOD, 'absent');
+    const opened = readJobs(dir, 'mac')[0].mtimeMs;
+    writeJob(dir, 'nightly', GOOD + 'mine\n', { mtimeMs: opened });
+    assert.strictEqual(fs.readFileSync(file, 'utf8'), GOOD + 'mine\n');
+    const later = new Date(opened + 5_000);
+    fs.utimesSync(file, later, later);
+    assert.throws(() => writeJob(dir, 'nightly', 'other', { mtimeMs: opened }), (e: unknown) => e instanceof RoutineStoreError && e.code === 'changed');
+    assert.strictEqual(fs.readFileSync(file, 'utf8'), GOOD + 'mine\n');
+    assert.deepStrictEqual(fs.readdirSync(dir), ['nightly.md']);
+  });
+
+  t('writeJob {mtimeMs} and present: a missing file is `gone` and nothing is created', () => {
+    const dir = tmp();
+    for (const expect of [{ mtimeMs: 1 }, 'present'] as const) {
+      assert.throws(() => writeJob(dir, 'nightly', GOOD, expect), (e: unknown) => e instanceof RoutineStoreError && e.code === 'gone', JSON.stringify(expect));
+      assert.deepStrictEqual(fs.readdirSync(dir), []);
+    }
   });
 
   t('writeJob / deleteJob refuse a name that could leave the folder', () => {
     const dir = tmp();
     for (const bad of ['../x', 'a/b', 'A', '', 'x.md', '.']) {
-      assert.throws(() => writeJob(dir, bad, GOOD), (e: unknown) => e instanceof RoutineStoreError && e.code === 'bad-name', bad);
+      assert.throws(() => writeJob(dir, bad, GOOD, 'absent'), (e: unknown) => e instanceof RoutineStoreError && e.code === 'bad-name', bad);
       assert.throws(() => deleteJob(dir, bad), (e: unknown) => e instanceof RoutineStoreError && e.code === 'bad-name', bad);
     }
     assert.deepStrictEqual(fs.readdirSync(dir), []);
@@ -152,7 +174,7 @@ export async function run(): Promise<number> {
 
   t('deleteJob: true when removed, false when absent', () => {
     const dir = tmp();
-    writeJob(dir, 'gone', GOOD);
+    writeJob(dir, 'gone', GOOD, 'absent');
     assert.strictEqual(deleteJob(dir, 'gone'), true);
     assert.strictEqual(deleteJob(dir, 'gone'), false);
     assert.deepStrictEqual(readJobs(dir, 'mac'), []);
@@ -162,7 +184,7 @@ export async function run(): Promise<number> {
     const dir = tmp();
     const A = 'a'.repeat(1_000_000);
     const B = 'b'.repeat(1_000_000);
-    writeJob(dir, 'big', A);
+    writeJob(dir, 'big', A, 'absent');
     const done = path.join(dir, '.done');
     const script = path.join(tmp(), 'writer.mts');
     fs.writeFileSync(script, [
@@ -170,7 +192,7 @@ export async function run(): Promise<number> {
       `import { writeJob } from ${JSON.stringify(pathToFileURL(path.join(REPO, 'server', 'lib', 'routine-store.ts')).href)};`,
       `const [dir, done] = process.argv.slice(2);`,
       `const A = 'a'.repeat(1_000_000), B = 'b'.repeat(1_000_000);`,
-      `for (let i = 0; i < 300; i++) writeJob(dir, 'big', i % 2 ? A : B);`,
+      `for (let i = 0; i < 300; i++) writeJob(dir, 'big', i % 2 ? A : B, 'present');`,
       `fs.writeFileSync(done, 'x');`
     ].join('\n'));
     const child = spawn(path.join(REPO, 'node_modules', '.bin', 'tsx'), [script, dir, done], { cwd: REPO, stdio: 'ignore' });

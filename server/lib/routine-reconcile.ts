@@ -536,7 +536,7 @@ function watch(dir: string, onChange: (file: string | null) => void): void {
 }
 
 /**
- * Re-run reconcile on: the routines folder (a `sync.sh pull` lands several files, hence the debounce), `installed_plugins.json` (a plugin reinstall moves
+ * Re-run reconcile on: the routines folder (several files can land at once, hence the debounce), `installed_plugins.json` (a plugin reinstall moves
  * the baked wrapper path), and the runs folder while a change is pending on a running job (its `end` record means the lock has gone). The caller runs the
  * start-up reconcile itself.
  */

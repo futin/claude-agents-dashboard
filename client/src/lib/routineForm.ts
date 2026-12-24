@@ -406,6 +406,17 @@ export function timeoutUnitView(timeout: string | null, pick: TimeoutUnit | null
   return { amount: timeout, shown: pick, commit: pick ?? 'm' };
 }
 
+/**
+ * What typing `typed` into the amount field writes, and the unit that stays picked. A blank amount drops the whole `timeout:` line, the file's unit with
+ * it, so the unit on screen becomes the pick and the next digit commits with it: `2h`, cleared, then `3` is `3h` (#860).
+ */
+export function timeoutAmountEdit(timeout: string | null, pick: TimeoutUnit | null, typed: string): { timeout: string | null; pick: TimeoutUnit | null } {
+  const view = timeoutUnitView(timeout, pick);
+  const amount = typed.trim();
+  if (amount !== '') return { timeout: `${amount}${view.commit}`, pick };
+  return { timeout: null, pick: timeout === null ? pick : view.shown };
+}
+
 /** The timeout a unit click writes, or null to write nothing: a bare positive whole number is repaired to carry the unit, anything else unparsed is left. */
 export function timeoutWithUnit(timeout: string | null, u: TimeoutUnit): string | null {
   const parsed = TIMEOUT_RE.exec(timeout ?? '');
