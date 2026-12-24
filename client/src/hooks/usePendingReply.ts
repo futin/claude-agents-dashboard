@@ -46,10 +46,10 @@ export interface PendingReplyControl<P extends PendingPollPath, S extends string
   setToken: (t: string) => void;
   /**
    * Post `bodyOf(pending)` as the reply. A no-op unless `canSend(pending, phase, text)`; leave `text` out to skip the blank check. `onOk` runs on success,
-   * in the same update as the accepted phase.
+   * in the same update as the accepted phase. A result that ends once another reply is on screen is dropped whole, `onOk` included.
    */
   send: <B>(bodyOf: (pending: PendingOf<P>) => B, opts?: { text?: string; onOk?: () => void }) => Promise<void>;
-  /** Post `bodyOf(pending)` as a dismissal. */
+  /** Post `bodyOf(pending)` as a dismissal; a late result is dropped as `send`'s is. */
   dismiss: <B>(bodyOf: (pending: PendingOf<P>) => B) => Promise<void>;
 }
 
@@ -137,8 +137,14 @@ export function usePendingReply<P extends PendingPollPath, S extends string>(
     if (patch.clearPending) setPending(null);
   }, []);
 
-  const post = useCallback(async (body: unknown): Promise<{ outcome: ReplyOutcome; refused: string | null }> => {
+  /** Post `body` for the reply `current`. Null when that reply is not the one on screen, before the POST (nothing is sent) or by the time it ends. */
+  const post = useCallback(async (current: PendingOf<P>, body: unknown): Promise<{ outcome: ReplyOutcome; refused: string | null } | null> => {
+    const replyId = idOfRef.current(current);
+    // A poll can swap the reply just before the render that shows it: 'submitting' would then stick on the new one, its result being dropped below.
+    if (phaseFor.current !== replyId) return null;
+    setPhase('submitting');
     const result = await postWrite(`/api/sessions/${encodeURIComponent(id)}/${answerPath}`, { token: tokenRef.current, body });
+    if (phaseFor.current !== replyId) return null;
     const outcome = replyOutcome(result);
     return { outcome, refused: outcome === 'error' ? failedWriteText(result) : null };
   }, [id, answerPath]);
@@ -146,18 +152,17 @@ export function usePendingReply<P extends PendingPollPath, S extends string>(
   const send = useCallback(async <B>(bodyOf: (pending: PendingOf<P>) => B, opts: { text?: string; onOk?: () => void } = {}): Promise<void> => {
     const current = pending;
     if (!current || !canSend(current, phase, opts.text)) return;
-    setPhase('submitting');
-    const { outcome, refused: why } = await post(bodyOf(current));
-    if (outcome === 'ok') opts.onOk?.();
-    apply(afterSend(outcome, sentPhase, why));
+    const result = await post(current, bodyOf(current));
+    if (!result) return;
+    if (result.outcome === 'ok') opts.onOk?.();
+    apply(afterSend(result.outcome, sentPhase, result.refused));
   }, [pending, phase, post, apply, sentPhase]);
 
   const dismiss = useCallback(async <B>(bodyOf: (pending: PendingOf<P>) => B): Promise<void> => {
     const current = pending;
     if (!current || !canSend(current, phase)) return;
-    setPhase('submitting');
-    const { outcome, refused: why } = await post(bodyOf(current));
-    apply(afterDismiss(outcome, why));
+    const result = await post(current, bodyOf(current));
+    if (result) apply(afterDismiss(result.outcome, result.refused));
   }, [pending, phase, post, apply]);
 
   return { pending, phase, needsToken, readOnly, refused, setToken, send, dismiss };

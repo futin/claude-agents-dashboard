@@ -45,7 +45,8 @@ the field to supply ([remote-access](remote-access.md)). Every other failure of 
 `failedWriteText` in `lib/postWrite.ts`), again with no field: no answer at all, the server's own `{error}` text (the request guard's 403 for a host not in
 `ALLOWED_HOSTS` or a cross-site request included), else the status. The typed text and the picks stay. The next answer clears the note, and so do a new reply
 id and a session switch, so it never outlives the request it answers. A 404 or 409 is no failure: the panel turns to its gone note. An accepted send or
-dismiss clears the token and read-only rows too, and a refusal sets its own and clears the other.
+dismiss clears the token and read-only rows too, and a refusal sets its own and clears the other. A result belongs to the reply it was sent for: when another
+reply is on screen by the time the POST ends, `usePendingReply` drops all of it, the phase and the rows included.
 
 - **`QuestionPanel` is the terminal's AskUserQuestion dialog, not a chip wrap.** The question
   is the heading; each option is a full-width row — 15/500 label over a 13px description —

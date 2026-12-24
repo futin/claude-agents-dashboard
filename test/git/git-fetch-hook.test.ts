@@ -106,6 +106,35 @@ export async function run(): Promise<number> {
     }
   }));
 
+  tally(await test('a refusal that lands after the token or the write access changed is dropped; a plain failure still shows, and so does a refusal when health only answered meanwhile', async () => {
+    const REFUSED = () => json({ error: 'bad token' }, 403), READ_ONLY = () => json({ error: 'read-only from this network' }, 403), DOWN = () => json({}, 500);
+    const cases: Array<[string, () => Response, 'token' | 'access' | 'health', string | null]> = [
+      ['refused, new token', REFUSED, 'token', null], ['refused, new access', REFUSED, 'access', null],
+      ['read-only, new token', READ_ONLY, 'token', null], ['read-only, new access', READ_ONLY, 'access', null],
+      ['500, new token', DOWN, 'token', 'failed'], ['500, new access', DOWN, 'access', 'failed'],
+      ['refused, first health answer', REFUSED, 'health', 'refused'], ['read-only, first health answer', READ_ONLY, 'health', 'read-only'],
+    ];
+    for (const [what, answer, change, after] of cases) {
+      answerTokenStore.set('t1');
+      let release: (v: unknown) => void = () => {};
+      dom.onFetch(() => new Promise(res => { release = res; }));
+      const r = await renderHook((a: Args) => useGitFetch(a.tokenRequired, a.writeAccess, () => {}),
+        { tokenRequired: false, writeAccess: change === 'health' ? undefined : 'token' } as Args);
+      await act(async () => { r.result.current.start(); });
+      if (change === 'token') await act(async () => { answerTokenStore.set('t2'); });
+      else await r.rerender({ tokenRequired: false, writeAccess: change === 'health' ? 'token' : 'open' });
+      release(answer());
+      await settleAll();
+      assert.deepStrictEqual([r.result.current.pending, r.result.current.failure], [false, after], what);
+      const before = dom.calls.length;
+      await act(async () => { r.result.current.start(); });
+      assert.strictEqual(dom.calls.length, before + (after === 'refused' ? 0 : 1), `${what}: the next press`);
+      release(json({ ok: true }));
+      await settleAll();
+      await r.unmount();
+    }
+  }));
+
   tally(await test('nothing is sent on a read-only network, with no token where one is required, or while a press is out', async () => {
     answerTokenStore.set('');
     let release: (v: unknown) => void = () => {};

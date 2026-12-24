@@ -7,7 +7,7 @@ import type {
 import { useAnswerToken } from '../../hooks/useAnswerToken';
 import { useBackClose } from '../../hooks/useBackClose';
 import type { RoutineWriteControl } from '../../hooks/useRoutineWrite';
-import { boundedFetch } from '../../lib/pollSeq';
+import { boundedFetch, createLatest } from '../../lib/pollSeq';
 import { postWrite } from '../../lib/postWrite';
 import { drawerGate } from '../../lib/routineDrawer';
 import { FIELDS, UNREADABLE } from '../../lib/routineForm';
@@ -68,13 +68,23 @@ export default function JobDrawer({ mode, row, confirmDelete, existing, ctl, sen
     return () => document.removeEventListener('keydown', onKey);
   }, [onClose]);
 
+  // Reload stays live while a read is out, so two can overlap: only the newest may land, its failure included.
+  const [reads] = useState(createLatest);
   const load = () => {
     if (!row) return;
+    const mine = reads.next();
     setLoadFailed(false);
     boundedFetch(`/api/routines/${encodeURIComponent(row.name)}`)
       .then(res => { if (!res.ok) throw new Error(`HTTP ${res.status}`); return res.json() as Promise<RoutineFile>; })
-      .then(file => { setText(file.text); setLoaded({ text: file.text, mtimeMs: file.mtimeMs }); setServerErrors(null); setFailure(null); })
-      .catch(() => setLoadFailed(true));
+      .then(file => {
+        if (!reads.isLatest(mine)) return;
+        setText(file.text);
+        setLoaded({ text: file.text, mtimeMs: file.mtimeMs });
+        setLoadFailed(false);
+        setServerErrors(null);
+        setFailure(null);
+      })
+      .catch(() => { if (reads.isLatest(mine)) setLoadFailed(true); });
   };
   useEffect(() => { if (mode === 'edit') load(); }, []);
 

@@ -3,7 +3,8 @@
  * user presses, nothing changes and nothing is said. That came back after #828, which worded only one failure (#859).
  *
  * This finds each file in `client/src` that calls `postWrite(` and holds the set against `WORDED_BY`, which names the function that words that file's
- * failures. Source text, not behaviour: whether the text is drawn is each view's own suite; what nothing else pins is that a new write has one at all.
+ * failures and how many calls it words, so a new call in a listed file is found too. Source text, not behaviour: whether the text is drawn is each view's
+ * own suite; what nothing else pins is that a new write has one at all.
  */
 import assert from 'node:assert';
 import fs from 'node:fs';
@@ -21,21 +22,21 @@ const CALL = 'postWrite(';
 /** Where `postWrite` is defined, so its own name is no call. */
 const HOME = 'lib/postWrite.ts';
 
-/** Each file under `client/src` that sends a write, and the function whose text it shows when the write fails. */
-const WORDED_BY: Record<string, string> = {
-  'components/settings/AccountsCard.tsx': 'replyError',
-  'components/settings/SettingsView.tsx': 'pushTestText',
-  'hooks/useDictation.ts': 'transcribeErrorText',
-  'hooks/useGitFetch.ts': 'fetchFailureOf',
-  'hooks/useGitQuick.ts': 'quickFailureLine',
-  'hooks/useOpenFolder.ts': 'openFolderNote',
-  'hooks/usePendingReply.ts': 'failedWriteText',
-  'hooks/usePins.ts': 'pinWriteOutcome',
-  'hooks/useRemoteAnswer.ts': 'failedWriteText',
-  'hooks/useRoutineWrite.ts': 'writeFailureText',
-  'hooks/useServerSettings.ts': 'settingsSaveOutcome',
-  'hooks/useSpawn.ts': 'spawnOutcome',
-  'hooks/useStopSession.ts': 'stopOutcome',
+/** Each file under `client/src` that sends a write: the function whose text it shows when the write fails, and its number of `postWrite` calls. */
+const WORDED_BY: Record<string, [words: string, calls: number]> = {
+  'components/settings/AccountsCard.tsx': ['replyError', 1],
+  'components/settings/SettingsView.tsx': ['pushTestText', 1],
+  'hooks/useDictation.ts': ['transcribeErrorText', 1],
+  'hooks/useGitFetch.ts': ['fetchFailureOf', 1],
+  'hooks/useGitQuick.ts': ['quickFailureLine', 1],
+  'hooks/useOpenFolder.ts': ['openFolderNote', 1],
+  'hooks/usePendingReply.ts': ['failedWriteText', 1],
+  'hooks/usePins.ts': ['pinWriteOutcome', 2],
+  'hooks/useRemoteAnswer.ts': ['failedWriteText', 1],
+  'hooks/useRoutineWrite.ts': ['writeFailureText', 1],
+  'hooks/useServerSettings.ts': ['settingsSaveOutcome', 1],
+  'hooks/useSpawn.ts': ['spawnOutcome', 1],
+  'hooks/useStopSession.ts': ['stopOutcome', 1],
 };
 
 /** Calls that are silent on purpose. The validate call runs while the user types and writes nothing; Save asks the server again and shows its answer. */
@@ -44,17 +45,18 @@ const SILENT: Record<string, string> = {
 };
 
 /** What is wrong with `sources` (path under `client/src` → text), one line each; empty when every write is worded. */
-function problems(sources: Map<string, string>): string[] {
+function problems(sources: Map<string, string>, wordedBy = WORDED_BY): string[] {
   const out: string[] = [];
   for (const [file, src] of sources) {
     if (file === HOME) continue;
     const calls = src.split(CALL).length - 1 - (SILENT[file] ? src.split(SILENT[file]).length - 1 : 0);
-    const words = WORDED_BY[file];
+    const [words, listed] = wordedBy[file] ?? [undefined, 0];
     if (calls > 0 && !words) out.push(`${file}: calls postWrite but is not in WORDED_BY — show its failure (failedWriteText in lib/postWrite.ts) and list it`);
     if (calls === 0 && words) out.push(`${file}: no longer calls postWrite — drop it from WORDED_BY`);
+    if (calls > 0 && words && calls !== listed) out.push(`${file}: ${calls} postWrite calls, WORDED_BY says ${listed} — show the new one's failure, then update the count`);
     if (calls > 0 && words && !src.includes(`${words}(`)) out.push(`${file}: does not call ${words}, which WORDED_BY says words its failures`);
   }
-  for (const file of Object.keys(WORDED_BY)) if (!sources.has(file)) out.push(`${file}: is in WORDED_BY but does not exist`);
+  for (const file of Object.keys(wordedBy)) if (!sources.has(file)) out.push(`${file}: is in WORDED_BY but does not exist`);
   for (const [file, call] of Object.entries(SILENT)) if (!sources.get(file)?.includes(call)) out.push(`${file}: no longer makes the call SILENT excuses`);
   return out;
 }
@@ -73,13 +75,16 @@ export function run(): number {
     assert.deepStrictEqual(problems(sources), []);
   }));
 
-  tally(test('an unlisted write, a second call beside the silent one, a dropped wording and a stale entry are each reported by file', () => {
+  tally(test('an unlisted write, a second call beside the silent one or in a listed file, a dropped wording and a stale entry are each reported by file', () => {
     const drawer = 'components/routines/JobDrawer.tsx', remote = 'hooks/useRemoteAnswer.ts';
     const hits = (over: Map<string, string>) => problems(over).map(line => line.slice(0, line.indexOf(':')));
     assert.deepStrictEqual(hits(withFile('hooks/useNew.ts', "void postWrite('/api/x', { token });")), ['hooks/useNew.ts']);
     assert.deepStrictEqual(hits(withFile(drawer, `${sources.get(drawer)}\npostWrite('/api/x', { token });`)), [drawer]);
     assert.deepStrictEqual(hits(withFile(remote, "void postWrite('/api/remote-answer', { token });")), [remote]);
     assert.deepStrictEqual(hits(withFile(remote, '')), [remote]);
+    assert.deepStrictEqual(hits(withFile(remote, `${sources.get(remote)}\nvoid postWrite('/api/x', { token });`)), [remote], 'a new call in a listed file');
+    assert.deepStrictEqual(hits(withFile(drawer, '')), [drawer], 'a silent call that is gone');
+    assert.deepStrictEqual(problems(sources, { ...WORDED_BY, 'hooks/useGone.ts': ['failedWriteText', 1] }), ['hooks/useGone.ts: is in WORDED_BY but does not exist']);
   }));
 
   console.log(`\n  ${p} passed, ${f} failed`);

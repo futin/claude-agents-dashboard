@@ -183,6 +183,12 @@ export async function run(): Promise<number> {
     await act(async () => { await r.result.current.setPin('-a', true); });
     assert.deepStrictEqual([order(r.result.current.pins), r.result.current.failed], [['-a'], false]);
     await r.unmount();
+
+    const q = await renderHook(() => usePins(), undefined);
+    assert.strictEqual(q.result.current.failed, true);
+    await act(async () => { await q.result.current.reorder(['-a']); });
+    assert.deepStrictEqual([order(q.result.current.pins), q.result.current.failed], [['-a'], false], 'a reorder answered with a list too');
+    await q.unmount();
   }));
 
   await dom.restore();

@@ -193,6 +193,63 @@ export async function run(): Promise<number> {
       } finally { file = read; }
     }));
 
+    for (const newer of ['loads', 'fails'] as const) {
+      for (const older of ['fails', 'loads'] as const) {
+        tally(await test(`two Reloads out: the newer one ${newer}, then the older one ${older} and changes nothing`, async () => {
+          const read = file;
+          try {
+            const { m, rerender } = await mount();
+            await dirty(m.container);
+            await rerender({ row: { ...ROW, mtimeMs: ROW.mtimeMs + 1000 } });
+            const warning = () => [...m.container.querySelectorAll('.rtn-vmsg.warn')].find(w => w.querySelector('.git-link') !== null)?.textContent ?? null;
+            const reload = () => click([...m.container.querySelectorAll('.git-link')].find(b => b.textContent === 'Reload')!);
+            const outs: Array<{ ok(v: unknown): void; fail(e: Error): void }> = [];
+            file = () => new Promise((ok, fail) => { outs.push({ ok, fail }); });
+            await reload();
+            await reload();
+            assert.strictEqual(outs.length, 2);
+            const end = async (i: number, how: 'loads' | 'fails', text: string) => {
+              if (how === 'loads') outs[i]!.ok({ name: ROW.name, text: ROW.text + text, mtimeMs: ROW.mtimeMs + 1000 });
+              else outs[i]!.fail(new Error('offline'));
+              await wait();
+            };
+            await end(1, newer, 'newer\n');
+            const after = newer === 'loads' ? [ROW.text + 'newer\n', null] : [EDITED, 'Couldn’t read the file. Your edits are still here. Reload'];
+            assert.deepStrictEqual([ta(m.container).value, warning()], after);
+            await end(0, older, 'older\n');
+            assert.deepStrictEqual([ta(m.container).value, warning()], after);
+
+            if (newer === 'loads') {
+              // The flag shows only once the disk moves again, so a stale failure would surface here, as a read nobody asked for.
+              await dirty(m.container);
+              await rerender({ row: { ...ROW, mtimeMs: ROW.mtimeMs + 2000 } });
+              assert.ok(warning()?.startsWith('The file changed on disk'), 'the next disk change warns that a Reload drops the edits');
+            }
+            await drop(m);
+          } finally { file = read; }
+        }));
+      }
+    }
+
+    tally(await test('an older Reload that fails while the newer one is still out says nothing', async () => {
+      const read = file;
+      try {
+        const { m, rerender } = await mount();
+        await dirty(m.container);
+        await rerender({ row: { ...ROW, mtimeMs: ROW.mtimeMs + 1000 } });
+        const reload = () => click([...m.container.querySelectorAll('.git-link')].find(b => b.textContent === 'Reload')!);
+        const fails: Array<(e: Error) => void> = [];
+        file = () => new Promise((_ok, fail) => { fails.push(fail); });
+        await reload();
+        await reload();
+        fails[0]!(new Error('offline'));
+        await wait();
+        const warning = [...m.container.querySelectorAll('.rtn-vmsg.warn')].find(w => w.querySelector('.git-link') !== null);
+        assert.ok(warning?.textContent?.startsWith('The file changed on disk'));
+        await drop(m);
+      } finally { file = read; }
+    }));
+
     /** Mounts the Routines page and opens nightly-sync's drawer through its row menu, as a user does. */
     const openFromView = async (): Promise<Mounted> => {
       listing = routines;

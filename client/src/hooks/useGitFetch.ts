@@ -29,6 +29,8 @@ export function useGitFetch(tokenRequired: boolean | undefined, writeAccess: Wri
   const onDoneRef = useRef(onDone);
   onDoneRef.current = onDone;
   const tokenStored = token !== '';
+  const nowRef = useRef({ token, writeAccess });
+  nowRef.current = { token, writeAccess };
 
   // A refusal is about the token and the network the press was sent with; once either changes, nothing has been refused.
   useEffect(() => setFailure(f => (f === 'refused' || f === 'read-only' ? null : f)), [token, writeAccess]);
@@ -38,7 +40,12 @@ export function useGitFetch(tokenRequired: boolean | undefined, writeAccess: Wri
     pendingRef.current = true;
     setPending(true);
     postWrite('/api/git-fetch', { token, timeoutMs: LONG_WRITE_TIMEOUT_MS })
-      .then(result => setFailure(result.ok ? null : fetchFailureOf(result.status === 0 ? 'network' : result.status, result.body)))
+      .then(result => {
+        const why = result.ok ? null : fetchFailureOf(result.status === 0 ? 'network' : result.status, result.body);
+        // The same rule for a change made while the POST was out: a refusal of the old token must not block the new one. Health's first answer is no change.
+        const changed = nowRef.current.token !== token || (writeAccess !== undefined && nowRef.current.writeAccess !== writeAccess);
+        setFailure(changed && why !== 'failed' ? null : why);
+      })
       .finally(() => {
         pendingRef.current = false;
         setPending(false);

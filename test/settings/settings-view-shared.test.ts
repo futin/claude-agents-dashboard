@@ -97,6 +97,20 @@ export async function run(): Promise<number> {
     }
   }
 
+  tally(await test('Remote answers: a flip refused by a 403, then one that fails: only the newer reason is drawn', async () => {
+    for (const [what, refusal, text] of REFUSALS.slice(0, 2)) {
+      let write = refusal;
+      routes(() => write(), true);
+      const m = await mount();
+      await click(segOn(m.container, 'Remote answers'));
+      assert.strictEqual(warnings(m.container, text).length, 1, what);
+      write = REFUSALS[2]![1];
+      await click(segOn(m.container, 'Remote answers'));
+      assert.deepStrictEqual([warnings(m.container, text).length, warnings(m.container, 'Failed (500).').length], [0, 1], what);
+      await m.unmount();
+    }
+  }));
+
   tally(await test('the same refusal from the switch and from a settings save shows once, under Remote answers; a different one shows as well', async () => {
     // A 500 or no answer is worded by each write for itself, so only these three can be the same line twice.
     const same: typeof REFUSALS = [...REFUSALS.slice(0, 2), ['a guard 403', () => json({ error: 'cross-site request refused' }, 403), 'cross-site request refused']];
