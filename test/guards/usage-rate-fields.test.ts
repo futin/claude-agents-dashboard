@@ -16,7 +16,9 @@ function test(name: string, fn: () => void): boolean {
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const CLIENT = path.join(ROOT, 'client', 'src');
 
-const INTERFACES = ['UsageRatesResponse', 'ModelRateRow', 'ModelWeeklyRate', 'ModelDayRate', 'UsageCoverage', 'UsageBoost', 'BoostWeekend'];
+const INTERFACES = [
+  'UsageRatesResponse', 'ModelRateRow', 'ModelSurfaceRate', 'ModelWeeklyRate', 'ModelDayRate', 'UsageCoverage', 'UsageBoost', 'BoostHour', 'BoostWeekend'
+];
 
 /** Fields no page reads, on purpose, each with why it stays in the response. */
 const UNREAD: Record<string, string> = {

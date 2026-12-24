@@ -522,9 +522,9 @@ export function run(): number {
     assert.strictEqual(ledgerReading(rowOf({ verdict: 'thin', days: 9, baselineDays: 12, intervals: 6 })), NOT_SEPARATED);
   })) p++; else f++;
 
-  if (test('weeklyCoverageLine: the priced share, the refusals largest first, then the shared points', () => {
+  if (test('weeklyCoverageLine: the share one model owned, the refusals largest first, then the shared points', () => {
     assert.strictEqual(weeklyCoverageLine(cov({ movedPct: 40, pricedPct: 10, partialPct: 16, externalPct: 4, mixedPct: 10 })),
-      'Weekly limit: 25% of 40 pts moved reached a weekly rate. Refused: 40% windows the recorder only part-covered; '
+      'Weekly limit: of 40 pts moved, 25% in windows one model owned. Refused: 40% windows the recorder only part-covered; '
       + '10% spent on another device · excluded from the fit. Shared between models: 25%.');
   })) p++; else f++;
 
@@ -534,12 +534,12 @@ export function run(): number {
 
   if (test('weeklyCoverageLine: no refusal drops the Refused sentence', () => {
     assert.strictEqual(weeklyCoverageLine(cov({ movedPct: 40, pricedPct: 30, mixedPct: 10 })),
-      'Weekly limit: 75% of 40 pts moved reached a weekly rate. Shared between models: 25%.');
+      'Weekly limit: of 40 pts moved, 75% in windows one model owned. Shared between models: 25%.');
   })) p++; else f++;
 
   if (test('weeklyCoverageLine: no mixed points drops the shared sentence', () => {
     assert.strictEqual(weeklyCoverageLine(cov({ movedPct: 40, pricedPct: 30, partialPct: 10 })),
-      'Weekly limit: 75% of 40 pts moved reached a weekly rate. Refused: 25% windows the recorder only part-covered.');
+      'Weekly limit: of 40 pts moved, 75% in windows one model owned. Refused: 25% windows the recorder only part-covered.');
   })) p++; else f++;
 
   if (test('movedTotal is the bare denominator movedLabel wraps', () => {

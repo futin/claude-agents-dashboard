@@ -112,8 +112,8 @@ const COUNTED_END = T0 + DAY + COUNTED_PER_DAY[1] * MIN;
  * across the date boundary, so splitting the fixture over two dates leaves the
  * design matrix — and therefore the recovered coefficients — untouched. 25
  * intervals, ~16 cumulative points and 2 dates clear `SPLIT_FLOORS`
- * (20 / 10 / 1) as well as the pooled `CURRENT_FLOORS` (10 / 5 / 2), so one
- * fixture exercises both sets of numbers on the same row.
+ * (20 / 10 / 1) as well as the pooled `CURRENT_FLOORS` (10 / 5 / 2). The row
+ * carries the pooled numbers only; the split fit is not in the response.
  */
 function countedFixtureDir(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rates-counted-'));

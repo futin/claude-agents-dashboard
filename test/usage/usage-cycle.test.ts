@@ -269,6 +269,19 @@ export async function run(): Promise<number> {
     })) p++; else f++;
     Date.now = realNow;
 
+    if (await test('state: the age is the reading\'s, not the last cycle\'s — a failed cycle in between does not make it younger', async () => {
+      const t0 = realNow();
+      await goodAt(t0);
+      onRequest = (h) => reply(h.res, 503, '{}');
+      Date.now = () => t0 + usage.STALE_MAX_MS / 2;
+      await within(usage.refreshNow(true), 2000, 'failed cycle');
+      assert.strictEqual(usage.getCachedUsageState().status, 'ok', 'kept while young enough');
+      Date.now = () => t0 + usage.STALE_MAX_MS + 1;
+      assert.deepStrictEqual(usage.getCachedUsageState(), { usage: null, status: 'unavailable' });
+      await within(usage.refreshNow(), 2000, 'background cycle');
+    })) p++; else f++;
+    Date.now = realNow;
+
     if (await test('state: a request that never answers does not keep the old reading past STALE_MAX_MS', async () => {
       const t0 = realNow();
       await goodAt(t0);

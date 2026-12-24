@@ -36,7 +36,7 @@ the response at all; only the probe reads it.
 On the card the fitted rate is the Fitted column, a dash when there is none, with the deviation under the figure (`+6.0% vs weighted`) whenever both rates
 exist. The badge is still the separated rate's verdict. The empty state names both routes onto the card, because 90% dominance is no longer the only one.
 
-**A field is in this response because the page draws it.** `test/guards/usage-rate-fields.test.ts` fails on any field of the seven rate interfaces that no
+**A field is in this response because the page draws it.** `test/guards/usage-rate-fields.test.ts` fails on any field of the nine rate interfaces that no
 client file names, and lists the four kept unread on purpose.
 
 Every row also carries a `weekly` object (`ModelWeeklyRate`), **always present**
@@ -74,7 +74,9 @@ stays at 0.8 and that is correct, not a false negative: a collapsed weekly
 interval spanning an overnight sleep genuinely has no ledger for most of its
 span, so we cannot know whether another device spent inside it. It is disclosed
 through `weeklyCoverage` rather than hidden by loosening the floor: `weeklyCoverageLine` prints it as one note at the end of the evidence ledger, in the words
-the 5-hour refusals use. It is not in the sheet of refusals, which is not drawn at all when the 5-hour set has none.
+the 5-hour refusals use. It leads with the share of the points moved in windows one model owned and never says they reached a weekly rate: a rate also needs
+`WEEKLY_FLOORS`, so on a new account every point can be owned while the pending note above the line says none is priced yet. It is
+not in the sheet of refusals, which is not drawn at all when the 5-hour set has none.
 
 Every row also carries **`daily`** (`ModelDayRate[]`): one cell per UTC date of
 the 17-day horizon the verdict is fitted over, oldest first, from `dailyRates`
@@ -157,10 +159,9 @@ the figure the phone reader came for.
 
    **Share is of the priced points** (`pricedShare`): `utilSum` over the sum of the rows'
    own `utilSum`, so the column sums to 100% and the bars read as one breakdown with the
-   `Priced share` total row underneath them (its Priced cell is the owned points, labelled
-   "owned outright, of N pts moved" — not all that the rates read). Not of everything that moved — that would sum
-   to the priced share and make each bar answer a question the column is not asking. Null,
-   never 0, when nothing is priced.
+   `Owned share` total row underneath them (the owned points, labelled "owned outright, of N pts moved" — not all that the
+   rates read, and not a claim that any rate exists yet). Not of everything that moved — that would sum to the owned share and make each
+   bar answer a question the column is not asking. Null, never 0, when nothing is priced.
 3. **The evidence ledger** — what each rate was fitted on, and against what. Its `Reading` cell is `ledgerReading` and its `Span` cell `spanText`; their headers
    say what each prints and why the `collecting` hint is not repeated on every row.
 4. **Where the unpriced points went** (`coverageRows`, `coverageCaveat`), and then the

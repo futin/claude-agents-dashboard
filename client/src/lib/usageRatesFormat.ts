@@ -298,8 +298,8 @@ export function formatShareOf(points: number, movedPct: number): string {
 }
 
 /**
- * The coverage bar's headline: how much of the measured movement actually
- * reached a rate. Null when nothing moved — a share of nothing is not 0%, and
+ * The coverage bar's headline: how much of the measured movement fell in
+ * windows one model owned — not how much reached a rate. Null when nothing moved — a share of nothing is not 0%, and
  * the whole block is omitted rather than drawn empty.
  */
 export function measuredShare(coverage: UsageCoverage): string | null {
@@ -596,7 +596,7 @@ export function figureTip(key: typeof RATES_GLOSSARY[number]['key']): string {
  * not everything that moved. Those are different questions, and this column is
  * answering "of the evidence behind these rates, how much is this model's",
  * which is the one that makes the bars in the column read as a single
- * breakdown summing to the priced share underneath them.
+ * breakdown over the owned share underneath them.
  *
  * Null, not 0, when there is nothing priced: a share of nothing is not zero.
  */
@@ -625,8 +625,8 @@ export function verdictClass(verdict: ModelRateVerdict): string {
 
 /**
  * The token-value page's five figures: how many models are priced, how many
- * have moved, how many are still collecting, how much of the spend reached a
- * rate at all, and how many windows are behind the whole thing.
+ * have moved, how many are still collecting, how much of the spend one model
+ * owned outright, and how many windows are behind the whole thing.
  *
  * Counts of *models* on the left, points and windows on the right — the strip
  * reads left to right as "what the fit concluded, then what it read".
@@ -770,14 +770,16 @@ export function weekendBoostLine(boost: UsageBoost): string | null {
 }
 
 /**
- * How much of the weekly counter's movement reached a weekly rate and what refused the rest, in the words the 5-hour refusals use. One line, because it
- * discloses a second window beside the ledger rather than opening a second breakdown. Null when the weekly counter has not moved.
+ * How much of the weekly counter's movement fell in windows one model owned and what refused the rest, in the words the 5-hour refusals use. It never says
+ * the points reached a rate: `pricedPct` counts ownership, and a rate also needs the weekly floors, so on a new account that claim would contradict
+ * {@link weeklyPendingNote} right above it. One line, because it discloses a second window beside the ledger rather than opening a second breakdown. Null
+ * when the weekly counter has not moved.
  */
 export function weeklyCoverageLine(coverage: UsageCoverage): string | null {
   const { movedPct, pricedPct, mixedPct } = coverage;
   if (movedPct <= 0) return null;
   const refused = coverageRows(coverage).map(r => `${r.value} ${r.label}`);
-  return `Weekly limit: ${formatShareOf(pricedPct, movedPct)} of ${movedTotal(coverage)} pts moved reached a weekly rate.`
+  return `Weekly limit: of ${movedTotal(coverage)} pts moved, ${formatShareOf(pricedPct, movedPct)} in windows one model owned.`
     + (refused.length === 0 ? '' : ` Refused: ${refused.join('; ')}.`)
     + (mixedPct > 0 ? ` Shared between models: ${formatShareOf(mixedPct, movedPct)}.` : '');
 }

@@ -38,8 +38,8 @@ the readers that know only one account get the default one's; [the Usage pages](
   prompt — approve once with **"Always Allow"**. In Docker the keychain isn't reachable;
   pass the blob in as `CLAUDE_CREDENTIALS_JSON` instead — see
   [docker](../workflows/docker.md).
-- **Caching:** a cycle's `state()` is **synchronous** — it returns the last value and
-  fires a **non-blocking** background refresh when older than 60s. So the 3s
+- **Caching:** a cycle's `state()` is **synchronous** — it returns the last value (unless that
+  is an `ok` reading past `STALE_MAX_MS`, see **Status**) and fires a **non-blocking** background refresh when older than 60s. So the 3s
   `/api/sessions` poll never blocks on the network, and Anthropic is hit at most
   ~once/min. First load shows no bars until the first fetch lands (next poll picks it up).
   One cycle at a time (`refreshing`), but that flight is **abandonable**: `shouldRefresh()`

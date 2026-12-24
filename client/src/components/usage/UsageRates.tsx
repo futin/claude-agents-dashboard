@@ -39,7 +39,7 @@ import { Definitions, RowHead, Sheet, StatStrip } from './Sheet';
  *
  * **Share is of the priced points, not of everything that moved.** The column
  * answers "of the evidence behind these rates, how much is this model's", so
- * the bars read as one breakdown and the priced share underneath them is the
+ * the bars read as one breakdown and the owned share underneath them is the
  * total they sum into. What was left *out* of that denominator is the last
  * sheet's subject, in words — the dataviz palette validator fails this board's
  * status hues on the lightness band, the chroma floor and adjacent-pair CVD
@@ -242,7 +242,7 @@ export function UsageRates({ account }: { account?: AccountInfo }) {
   const windows = rates.windows;
   const notes = thinNotes(models);
   const shared = sharedLine(rates.coverage);
-  const pricedPts = Math.round(rates.coverage.pricedPct).toLocaleString('en-US');
+  const ownedPts = Math.round(rates.coverage.pricedPct).toLocaleString('en-US');
   const weeklyCoverage = weeklyCoverageLine(rates.weeklyCoverage);
   const weekdayBoost = boostLine(rates.boost);
   const weekendBoost = weekendBoostLine(rates.boost);
@@ -310,9 +310,9 @@ export function UsageRates({ account }: { account?: AccountInfo }) {
                   />
                 ))}
                 <tr className="tot">
-                  <td className="name">Priced share</td>
+                  <td className="name">Owned share</td>
                   <td />
-                  <td data-l="Priced" className="n">{pricedPts}</td>
+                  <td data-l="Owned" className="n">{ownedPts}</td>
                   <td className="n mut" colSpan={2}>
                     owned outright, of {movedTotal(rates.coverage)} pts moved
                   </td>
@@ -391,7 +391,7 @@ export function UsageRates({ account }: { account?: AccountInfo }) {
         <Sheet>
           <RowHead
             title="Where the unpriced points went"
-            sub={'Every point the 5-hour counter moved that no rate read, and what refused it'}
+            sub="Every point the 5-hour counter moved that was kept out of the fit, and why"
             right={<span className="chip">{movedTotal(rates.coverage)} pts moved</span>}
           />
           <table className="dt">
