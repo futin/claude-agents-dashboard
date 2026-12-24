@@ -4,10 +4,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+import { copyTarget } from '../../server/lib/resume-target.js';
 import * as scan from '../../server/lib/scan.js';
 import { setWarmSliceMs } from '../../server/lib/transcript.js';
 import { DEFAULTS, parseEnv, toPosInt, loadConfig, isDockerContainer } from '../../server/lib/config.js';
 import { refreshCwd } from '../../server/lib/token-refresh.js';
+import { resetListingCache } from '../../server/lib/transcript-listing.js';
 import { holdKind, type HoldKind } from '../../client/src/lib/holds.js';
 
 function test(name: string, fn: () => void): boolean {
@@ -2131,6 +2133,92 @@ export async function run(): Promise<number> {
     assert.deepStrictEqual(idsOf({ account: 'A', projects: new Set(['beta']) }), ['A2']);
     const out = scan.scanSessions(accCfg, { root: accountRoot(), now: accNow, skipProcScan: true, accountOf: ownerOf, account: 'B', projects: new Set(['beta']) });
     assert.deepStrictEqual(out.projects, ['alpha', 'beta']);
+  })) p++; else f++;
+
+  /* ------------------------------------------ #854: oversized records, command echoes, renewals */
+  const okCfg = { maxSessions: 5, activeWindowMin: 5, lookbackHours: 24, showAnalytics: false };
+  const bigResult = { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't', content: 'x'.repeat(300_000) }] } };
+
+  if (test('scanSessions: a session whose last record is a 300,000-character tool result keeps its row, working', () => {
+    const now = 1_700_000_000_000;
+    const root = makeRoot([{ dirName: '-a-big', id: 'big', mtimeMs: now - 1000, records: [metaRec('/a/big', 'main'), assistantPending(), bigResult] }]);
+    const rows = scan.scanSessions(okCfg, { root, now, skipProcScan: true }).sessions;
+    assert.deepStrictEqual(rows.map(r => [r.id, r.status, r.tokens]), [['big', 'working', 1000]]);
+  })) p++; else f++;
+
+  if (test('subagentRunning: a subagent whose last record is a 300,000-character tool result still runs', () => {
+    const root = makeRoot([{
+      dirName: '-a-par', id: 'par',
+      records: [
+        metaRec('/a/par', 'main'),
+        { type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'c1', name: 'Agent', input: { description: 'd', prompt: 'p' } }] } },
+        { type: 'mode' }
+      ]
+    }]);
+    const dir = path.join(root, '-a-par', 'par', 'subagents');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'agent-a1.jsonl'), [assistantPending(), bigResult].map(r => JSON.stringify(r)).join('\n') + '\n');
+    assert.strictEqual(scan.subagentRunning(path.join(root, '-a-par', 'par.jsonl'), 'par', Date.now()), true);
+    const parent = scan.findTranscript(root, 'par')!;
+    assert.strictEqual(scan.sessionFromRef(parent, { now: Date.now(), activeWindowMin: 5, liveCwds: null, lessons: null })!.status, 'working');
+  })) p++; else f++;
+
+  if (test('scanSessions: /model after a finished turn reads incomplete, then idle — never working — and the session can be copied both times', () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-home-'));
+    const prevHome = process.env.HOME;
+    process.env.HOME = home;
+    resetListingCache();
+    try {
+      const cwd = path.join(home, 'proj');
+      const id = '11111111-2222-4333-8444-555555555555';
+      const root = path.join(home, '.claude', 'projects');
+      fs.mkdirSync(path.join(root, '-proj'), { recursive: true });
+      fs.mkdirSync(cwd);
+      const now = Date.now();
+      const said = (content: string) => ({ type: 'user', cwd, timestamp: new Date(now).toISOString(), message: { role: 'user', content } });
+      fs.writeFileSync(path.join(root, '-proj', id + '.jsonl'), [
+        { cwd, type: 'attachment' }, at(assistantDone(), new Date(now - 60_000).toISOString()),
+        said('<command-name>/model</command-name>'), said('<local-command-stdout>Set model</local-command-stdout>')
+      ].map(r => JSON.stringify(r)).join('\n') + '\n');
+      for (const [when, want] of [[now, 'incomplete'], [now + 6 * 60_000, 'idle']] as const) {
+        const { status } = scan.scanSessions(okCfg, { root, now: when, skipProcScan: true }).sessions[0]!;
+        assert.strictEqual(status, want);
+        assert.ok('t' in copyTarget(id, status), `copy refused while ${status}`);
+      }
+    } finally {
+      if (prevHome === undefined) delete process.env.HOME; else process.env.HOME = prevHome;
+      resetListingCache();
+    }
+  })) p++; else f++;
+
+  const renewals = (home: string, now: number) => Array.from({ length: 10 }, (_, i) =>
+    ({ dirName: '-refresh', id: `r${i}`, mtimeMs: now - (i + 1) * 1000, records: [metaRec(refreshCwd(home), 'main'), usageRec(10)] }));
+
+  if (test('scanCandidates: 10 renewals newer than 5 real sessions take no pool slot: 5 rows', () => {
+    const now = 1_700_000_000_000;
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-home-'));
+    const real = [1, 2, 3, 4, 5].map(i => ({ dirName: '-a-real', id: `x${i}`, mtimeMs: now - i * 60_000, records: [metaRec('/a/real', 'main'), usageRec(1000)] }));
+    const opts = { root: makeRoot([...renewals(home, now), ...real]), now, homeDir: home, skipProcScan: true };
+    assert.deepStrictEqual(scan.scanSessions(okCfg, opts).sessions.map(s => s.id), ['x1', 'x2', 'x3', 'x4', 'x5']);
+    assert.deepStrictEqual(scan.scanCandidates(okCfg, opts).candidates.map(c => c.id), ['x1', 'x2', 'x3', 'x4', 'x5']);
+  })) p++; else f++;
+
+  if (test('scanCandidates with a project filter: renewals do not fill the pool of unknown projects either', () => {
+    const now = 1_700_000_000_000;
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-home-'));
+    const root = makeRoot([...renewals(home, now), { dirName: '-x-nocwd', id: 'u1', mtimeMs: now - 60_000, records: [usageRec(1000)] }]);
+    const opts = { root, now, homeDir: home, skipProcScan: true, projects: new Set(['nocwd']) };
+    assert.deepStrictEqual(scan.scanCandidates(okCfg, opts).candidates.map(c => c.id), ['u1']);
+    assert.deepStrictEqual(scan.scanSessions(okCfg, opts).sessions.map(s => s.id), ['u1']);
+  })) p++; else f++;
+
+  if (test('scanCandidates with an account filter reads no renewal\'s tail', () => {
+    const now = 1_700_000_000_000;
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-home-'));
+    const asked: string[] = [];
+    const root = makeRoot([...renewals(home, now), { dirName: '-a-real', id: 'x1', mtimeMs: now - 60_000, records: [metaRec('/a/real', 'main'), usageRec(1000)] }]);
+    scan.scanCandidates(okCfg, { root, now, homeDir: home, skipProcScan: true, account: 'A', accountOf: e => { asked.push(e.sessionId); return 'A'; } });
+    assert.deepStrictEqual(asked, ['x1']);
   })) p++; else f++;
 
   console.log('\nPassed: ' + p + '  Failed: ' + f + '\n');

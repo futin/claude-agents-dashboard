@@ -152,6 +152,16 @@ export function run(): number {
     assert.strictEqual(readSubagentFacts(main, 'a1', true).lastTool, 'Grep(needle)');
   })) p++; else f++;
 
+  if (test('15: a 100,000-character tool result as the last record hides neither lastTool nor blockedReason (#854)', () => {
+    const { main, dir } = session();
+    const file = path.join(dir, 'agent-a1.jsonl');
+    const result = (content: string) => ({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content }] } });
+    fs.writeFileSync(file, jsonl([assistantTool('Bash', { command: 'pnpm test' }), result('x'.repeat(100_000))]));
+    assert.strictEqual(readSubagentFacts(main, 'a1', true).lastTool, 'Bash(pnpm test)');
+    fs.writeFileSync(file, jsonl([assistantTool('Bash', { command: 'pnpm test' }), result('The tool use was rejected' + 'x'.repeat(100_000))]));
+    assert.strictEqual(readSubagentFacts(main, 'a1', true).blockedReason, 'rejected');
+  })) p++; else f++;
+
   console.log('\nPassed: ' + p + '  Failed: ' + f + '\n');
   return f;
 }

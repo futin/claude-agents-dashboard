@@ -160,11 +160,31 @@ case (override with `SKIP_PROC_SCAN` env either way); `sharedProcProbe` (`scan-s
 no `proc` and fails open. See [docker](../workflows/docker.md).
 
 **Signals** come from the **newest message record** (newest tail record with
-`message.role` of `user`/`assistant`): `transcript.ts` exposes `turnComplete` (default
-true; false unless that record is an assistant with `end_turn` or an API-error record), `apiError`, `waitingOnQuestion`, and
-`lastMessageTs` (that record's timestamp — the recency signal). Records without a role
+`message.role` of `user`/`assistant`): `transcript.ts` exposes `lastMessageTs` (that record's timestamp — the recency signal), and `turnComplete` (default
+true; false unless the record is an assistant with `end_turn` or an API-error record), `apiError` and `waitingOnQuestion`, which skip the echo of a local
+command (next section). Records without a role
 (usage-only, meta, last-prompt, queue-operation) are ignored for state, and so are `api-request-blob` records, which carry a role but only replay
 turns already recorded (`isConversationRecord` in `transcript.ts`).
+
+### The echo of a local command is not the turn
+
+`/model`, `/context` or `/login` appends user-role records with fresh timestamps, but no turn runs. Read as the newest message they made a finished session
+`working` for the active window, then `incomplete`, never `idle`, and a copy of it was refused meanwhile (#854). So the turn state comes from the newest message
+that is not such an echo: a user record whose text starts with `<command-name>` or `<local-command-…>`. A finished session reads `incomplete` ("your turn") for
+the active window after the command, because `lastMessageTs` still counts it, and `idle` after that; a command typed during a turn leaves the turn open; an
+API error stays on the row until the next turn. Two look-alikes do open a turn (2026-12-24): a record that starts with `<command-message>` is a skill or prompt
+command (777 of 777 were followed by a turn), and the model answers a `!` command, `<bash-input>` (115 of 121).
+
+A compaction writes its boundary, then a summary as a user record (`isCompactSummary`). When the summary is the newest message, the boundary's `trigger` decides:
+`manual` (`/compact`) is a finished turn, `auto` runs inside one, and a summary with no boundary reads open.
+
+### The context figure after a compaction is an estimate
+
+Until a turn has run on the compacted context, no usage record describes it, and the newest one is from before: the bar kept showing 95 % after a `/compact`.
+So when a main-chain `compact_boundary` is newer than every usage record, `tokens` is the boundary's `postTokens` plus the usage of the session's first turn,
+never more than its `preTokens`. `postTokens` alone would be about a third of the truth: it leaves out the system prompt, the tools and the files attached
+again, and the next real turn read 3.1 times as much (median of 1,182 compactions, 2026-12-24). With the first turn added, the estimate lands within 0.90 to 1.14 of
+it. The first turn is read once per file, from its first 2 MiB. A boundary without a usable `postTokens` leaves the old figure standing.
 
 <!-- docs-sync:
   sources:

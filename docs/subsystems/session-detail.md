@@ -111,9 +111,10 @@ fields are filled, usually within two records, while the title sits deeper.
 textually hold the `"custom-title"` marker, so the break stays and an *unnamed* session
 never pays a full-window parse on every poll.
 
-**It sinks below the tail window.** `readTranscript` reads only the last 256KB; on a busy
+**It sinks below the tail window.** `readTranscript` reads only the last 256KB
+([more only when no turn fits in that](session-scan.md)); on a busy
 session the record ends up far below that (observed 764KB below EOF on a 1.2MB
-transcript), where no scan order helps. Widening the window is not the fix — transcripts
+transcript), where no scan order helps. Widening the window for it is not the fix — transcripts
 here run to several megabytes and the scan re-reads every session that changed on every poll. So
 `title-cache.ts` searches the tail first (free — those bytes are already decoded) and only
 on a miss hunts backward through the rest of the file a chunk at a time, newest hit wins.
