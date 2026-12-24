@@ -8,6 +8,7 @@ import { readAgents } from '../../server/lib/agents.js';
 import {
   readAgentsCached, readAgentsCachedAsync, readSessionFold, readSessionFoldAsync, _resetAgentsCache, _agentsCacheSize, _setFoldSliceBytes
 } from '../../server/lib/agents-cache.js';
+import { SESSION_CACHE_MAX } from '../../server/lib/jsonl-tail.js';
 import { bytesRead, withReadFaultAsync } from '../fs-bytes.js';
 
 function test(name: string, fn: () => void): boolean {
@@ -273,28 +274,28 @@ export async function run(): Promise<number> {
   if (test('LRU cap: cache size stays bounded', () => {
     _resetAgentsCache();
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-agents-lru-'));
-    for (let i = 0; i < 40; i++) {
+    for (let i = 0; i < SESSION_CACHE_MAX + 8; i++) {
       const file = path.join(dir, `s${i}.jsonl`);
       fs.writeFileSync(file, JSON.stringify(taskRec('t' + i, 'Explore', 'x', '2026-07-01T10:00:00Z')) + '\n');
       readAgentsCached(file);
     }
-    assert.ok(_agentsCacheSize() <= 32, `cache size ${_agentsCacheSize()} > 32`);
+    assert.strictEqual(_agentsCacheSize(), SESSION_CACHE_MAX);
   })) p++; else f++;
 
   // A hit on an unchanged file returns the entry's stored `jobs` array itself, while a miss re-reads and builds a new one — so reference identity tells
   // a cached entry from an evicted one.
-  if (test('LRU cap: 33rd insert stays cached and evicts the oldest entry', () => {
+  if (test('LRU cap: insert number SESSION_CACHE_MAX + 1 stays cached and evicts the oldest entry', () => {
     _resetAgentsCache();
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-agents-lru-'));
     const files: string[] = [];
     const first: (AgentJob[] | null)[] = [];
-    for (let i = 0; i < 33; i++) {
+    for (let i = 0; i < SESSION_CACHE_MAX + 1; i++) {
       const file = path.join(dir, `s${i}.jsonl`);
       fs.writeFileSync(file, JSON.stringify(taskRec('t' + i, 'Explore', 'x', '2026-07-01T10:00:00Z')) + '\n');
       files.push(file);
       first.push(readAgentsCached(file));
     }
-    assert.strictEqual(readAgentsCached(files[32]), first[32], '33rd transcript was not cached — it evicted itself');
+    assert.strictEqual(readAgentsCached(files[SESSION_CACHE_MAX]), first[SESSION_CACHE_MAX], 'the newest transcript was not cached — it evicted itself');
     assert.strictEqual(readAgentsCached(files[1]), first[1], 'second-oldest entry was evicted instead of the oldest');
     assert.notStrictEqual(readAgentsCached(files[0]), first[0], 'oldest entry was not evicted');
   })) p++; else f++;
@@ -450,9 +451,9 @@ export async function run(): Promise<number> {
     _setFoldSliceBytes(64);
     const file = written(jsonl(SAMPLE));
     const fold = readSessionFoldAsync(file);
-    for (let i = 0; i < 32; i++) readSessionFold(written(jsonl([taskRec('o' + i, 'Explore', 'x', '2026-07-01T10:00:00Z')])));
+    for (let i = 0; i < SESSION_CACHE_MAX; i++) readSessionFold(written(jsonl([taskRec('o' + i, 'Explore', 'x', '2026-07-01T10:00:00Z')])));
     assert.deepStrictEqual((await fold)!.jobs, readAgents(file));
-    assert.ok(_agentsCacheSize() <= 32, `cache size ${_agentsCacheSize()} > 32`);
+    assert.strictEqual(_agentsCacheSize(), SESSION_CACHE_MAX);
     assert.strictEqual(bytesRead(() => readSessionFold(file), q => q === file).bytes, sizeOf(file), 'the orphan entry was re-inserted');
   })) p++; else f++;
 

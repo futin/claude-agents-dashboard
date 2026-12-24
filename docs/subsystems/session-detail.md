@@ -46,8 +46,9 @@ uses it to label the card.
 `TaskCreate` is typically written at a session's start, far below that window, so `server/lib/tasks.ts` folds the file from byte 0 — once — and keeps, per file,
 the byte offset it reached plus the calls still waiting on a result and the tasks so far. Every later poll reads only the appended bytes; `size === offset`
 returns the remembered list without reading the file. Transcripts are append-only, so a file that shrank is a rotated one and starts over. The cache is an LRU
-of 256 files (`MAX_ENTRIES`): every device polls with its own `?limit=` (up to `SCAN_CAPS.limit`, 50) and `?project=`, and notify and row lookups add more, so
-the cap must exceed that union — an LRU smaller than a cyclic working set re-folds every file in full on every poll (#635). Eviction then reaches only
+of 256 files (`SESSION_CACHE_MAX`, `jsonl-tail.ts`, shared with the two spend caches behind `/api/spend`): every device polls with
+its own `?limit=` (up to `SCAN_CAPS.limit`, 50) and `?project=`, and notify and row lookups add more, so the cap
+must exceed that union — an LRU smaller than a cyclic working set re-folds every file in full on every poll (#635). Eviction then reaches only
 sessions no device shows, and one that comes back re-folds in full.
 
 **A cold fold never runs on the poll's synchronous path** (#721). `scanSessions` calls `readSessionTasks` row by row, synchronously, so a cold fold of a

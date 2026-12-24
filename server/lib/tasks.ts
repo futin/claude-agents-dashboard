@@ -22,16 +22,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import type { SessionTask, TaskStatus } from '../../shared/types.js';
-import { FOLD_CHUNK_BYTES, foldLines, foldLinesInSlices } from './jsonl-tail.js';
+import { FOLD_CHUNK_BYTES, foldLines, foldLinesInSlices, SESSION_CACHE_MAX } from './jsonl-tail.js';
 import { openAhead } from './open-ahead.js';
 import { composePlanTasks, planSignals, readPlanHeadings, resetPlanCache, resolvePlanFile, type PlanSignal } from './plan-progress.js';
 import { isConversationRecord } from './transcript-record.js';
 
 /** Most bytes per read (MiB, as `record-cache.ts`): `jsonl-tail.ts`'s chunk, named here for the tests that pin a chunk boundary. */
 export const CHUNK_BYTES = FOLD_CHUNK_BYTES;
-/** Files held. Must exceed one poll's union across devices — `SCAN_CAPS.limit` (50) rows per device, a few devices, plus notify and row lookups — or a
- * cyclic working set misses on every access and each transcript re-folds from byte 0 every poll (#635). Entries are small task/plan maps. */
-export const MAX_ENTRIES = 256;
 
 const CREATE = 'TaskCreate';
 const UPDATE = 'TaskUpdate';
@@ -183,11 +180,11 @@ function freshEntry(): Entry {
   return { offset: 0, size: 0, pending: new Map(), tasks: new Map(), created: false, plan: null, heldDone: new Set(), heldLive: null };
 }
 
-/** Insert a fresh entry for `filePath` as the newest, evicting the least recently used past {@link MAX_ENTRIES}. */
+/** Insert a fresh entry for `filePath` as the newest, evicting the least recently used past {@link SESSION_CACHE_MAX}. */
 function insertEntry(filePath: string): Entry {
   const entry = freshEntry();
   cache.set(filePath, entry);
-  if (cache.size > MAX_ENTRIES) cache.delete(cache.keys().next().value!);
+  if (cache.size > SESSION_CACHE_MAX) cache.delete(cache.keys().next().value!);
   return entry;
 }
 
