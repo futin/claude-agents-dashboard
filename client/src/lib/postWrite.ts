@@ -106,3 +106,13 @@ export function replyError(body: unknown): string | undefined {
   const error = body !== null && typeof body === 'object' ? (body as { error?: unknown }).error : undefined;
   return typeof error === 'string' ? error : undefined;
 }
+
+/**
+ * What to show for a write that failed: `NETWORK_TEXT` with no answer, else the server's own text, else the status. Null for a success, and for a token or
+ * read-only refusal, which the caller draws itself (`refusal`). An empty server text falls through to the status, since it would draw nothing.
+ */
+export function failedWriteText(result: WriteResult): string | null {
+  if (result.ok || result.refusal) return null;
+  if (result.status === 0) return NETWORK_TEXT;
+  return replyError(result.body) || `Failed (${result.status}).`;
+}

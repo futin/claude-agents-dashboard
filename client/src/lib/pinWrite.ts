@@ -2,7 +2,7 @@
  * pinWrite.ts — what one pin write's reply means, apart from React so a node test can drive it. `usePins` holds the state; this decides what happens to it.
  */
 
-import { NETWORK_TEXT, replyError } from './postWrite';
+import { NETWORK_TEXT, failedWriteText } from './postWrite';
 import type { WriteResult } from './postWrite';
 import { READ_ONLY_TEXT, TOKEN_SETTING } from './writeRefusal';
 import type { PinsResponse, PinsSavedError } from '../../../shared/types';
@@ -27,10 +27,9 @@ function refusalText(result: WriteResult): string {
   return result.refusal === 'read-only' ? READ_ONLY_TEXT : TOKEN_TEXT;
 }
 
-/** A refused write's note: the 403 text, else the server's own message. */
+/** A failed write's note: the 403 text, else `failedWriteText`'s. */
 function failureText(result: WriteResult): string {
-  if (result.refusal) return refusalText(result);
-  return replyError(result.body) ?? `Failed (${result.status}).`;
+  return failedWriteText(result) ?? refusalText(result);
 }
 
 /** The fresh payload a successful pin write answers with, or null when the reply is not one. */

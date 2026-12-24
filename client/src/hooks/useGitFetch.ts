@@ -7,7 +7,7 @@ import { useAnswerToken } from './useAnswerToken';
 import { LONG_WRITE_TIMEOUT_MS, postWrite } from '../lib/postWrite';
 
 export interface GitFetchControl {
-  /** Fetch all now: `POST /api/git-fetch`. A no-op while this tab's own POST is out, while a token the server wants is not stored, on a read-only network, and after a refusal (`fetchStartBlocked`). */
+  /** Fetch all now: `POST /api/git-fetch`. A no-op while this tab's own POST is out, while a token the server wants is not stored, on a read-only network, and after a token refusal (`fetchStartBlocked`). */
   start(): void;
   /** This tab's own POST is out; a fetch another tab or the timer started is the payload's `runningSinceMs`, not this. */
   pending: boolean;
@@ -30,8 +30,8 @@ export function useGitFetch(tokenRequired: boolean | undefined, writeAccess: Wri
   onDoneRef.current = onDone;
   const tokenStored = token !== '';
 
-  // A refusal is about the token that was sent; a different one has not been refused.
-  useEffect(() => setFailure(f => (f === 'refused' ? null : f)), [token]);
+  // A refusal is about the token and the network the press was sent with; once either changes, nothing has been refused.
+  useEffect(() => setFailure(f => (f === 'refused' || f === 'read-only' ? null : f)), [token, writeAccess]);
 
   const start = useCallback((): void => {
     if (fetchStartBlocked({ pending: pendingRef.current, writeAccess, tokenRequired, tokenStored, failure })) return;

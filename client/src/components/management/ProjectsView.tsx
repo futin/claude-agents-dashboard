@@ -52,7 +52,7 @@ const NO_PINS: PinRow[] = [];
  * A dead pin's note is the `Folder gone` chip's tooltip, not a line under its dir, so every tile keeps one height.
  */
 export default function ProjectsView() {
-  const { pins, busy, setPin, reorder } = usePins();
+  const { pins, failed, reload, busy, setPin, reorder } = usePins();
   const [stored, setStored] = usePersistedState<string>('management.projectsLayout', DEFAULT_PROJECTS_LAYOUT);
   const layout: ProjectsLayout = isProjectsLayout(stored) ? stored : DEFAULT_PROJECTS_LAYOUT;
   const [query, setQuery] = useState('');
@@ -75,7 +75,9 @@ export default function ProjectsView() {
     return (
       <div className="usage-section pj-view">
         {band}
-        <div className="git-empty">Loading…</div>
+        <div className="git-empty">
+          {failed ? <>Couldn’t load the projects. <button type="button" className="git-link" onClick={reload}>Retry</button></> : 'Loading…'}
+        </div>
       </div>
     );
   }

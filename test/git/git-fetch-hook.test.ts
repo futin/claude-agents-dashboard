@@ -1,5 +1,6 @@
 /** The Git view's Fetch all key (`useGitFetch`) mounted in a browser, with `POST /api/git-fetch` answered by a stub: what a press sends, each failure it
- * reads back, the presses it refuses, `onDone` after every answer, and a refusal clearing once the token changes. */
+ * reads back, the presses it refuses, `onDone` after every answer, and a refusal or a read-only answer clearing once the token or the
+ * write access changes. */
 import assert from 'node:assert';
 
 import { act } from 'react';
@@ -10,6 +11,8 @@ export async function run(): Promise<number> {
   console.log('\n=== useGitFetch ===\n');
   const dom: Dom = installDom();
   const { useGitFetch } = await import('../../client/src/hooks/useGitFetch.js');
+  const { fetchKeyStateOf } = await import('../../client/src/lib/gitClock.js');
+  const { READ_ONLY_TEXT } = await import('../../client/src/lib/writeRefusal.js');
   const { answerTokenStore } = await import('../../client/src/lib/answerToken.js');
   let p = 0, f = 0;
   const tally = (ok: boolean) => { if (ok) p++; else f++; };
@@ -45,7 +48,7 @@ export async function run(): Promise<number> {
     await r.unmount();
   }));
 
-  tally(await test('a token refusal blocks the key until the token changes; a read-only answer blocks it for good', async () => {
+  tally(await test('a token refusal blocks the key until the token changes, with the same token and access nothing is sent', async () => {
     answerTokenStore.set('bad');
     let reply: () => Response = () => json({ error: 'bad token' }, 403);
     dom.onFetch(() => reply());
@@ -53,22 +56,54 @@ export async function run(): Promise<number> {
     await act(async () => { r.result.current.start(); });
     await settleAll();
     assert.strictEqual(r.result.current.failure, 'refused');
-    let before = dom.calls.length;
+    const before = dom.calls.length;
     await act(async () => { r.result.current.start(); });
     assert.strictEqual(dom.calls.length, before, 'a refused key sends nothing');
 
     await act(async () => { answerTokenStore.set('good'); });
     assert.strictEqual(r.result.current.failure, null, 'a new token clears the refusal');
-    reply = () => json({ error: 'read-only from this network' }, 403);
+    await r.unmount();
+  }));
+
+  tally(await test('a press after a read-only answer sends a request, with writeAccess open all the time: the text shows and the key stays enabled', async () => {
+    answerTokenStore.set('');
+    let reply: () => Response = () => json({ error: 'read-only from this network' }, 403);
+    dom.onFetch(() => reply());
+    const r = await renderHook(() => useGitFetch(false, 'open', () => {}), undefined);
     await act(async () => { r.result.current.start(); });
     await settleAll();
     assert.strictEqual(r.result.current.failure, 'read-only');
-    await act(async () => { answerTokenStore.set('other'); });
-    assert.strictEqual(r.result.current.failure, 'read-only', 'only a refusal clears on a token change');
-    before = dom.calls.length;
+    const key = fetchKeyStateOf(r.result.current, false, 'open', undefined);
+    assert.deepStrictEqual([key.disabled, key.sub], [false, READ_ONLY_TEXT]);
+    const before = dom.calls.length;
+    reply = () => json({ ok: true });
     await act(async () => { r.result.current.start(); });
-    assert.strictEqual(dom.calls.length, before);
+    await settleAll();
+    assert.strictEqual(dom.calls.length, before + 1);
+    assert.strictEqual(r.result.current.failure, null);
     await r.unmount();
+  }));
+
+  tally(await test('a change of token or of writeAccess clears a refusal and a read-only answer; a plain failure stays', async () => {
+    const cases: Array<[() => Response, string | null]> = [
+      [() => json({ error: 'read-only from this network' }, 403), null],
+      [() => json({ error: 'bad token' }, 403), null],
+      [() => json({}, 500), 'failed'],
+    ];
+    for (const [answer, after] of cases) {
+      for (const change of ['token', 'access'] as const) {
+        answerTokenStore.set('t1');
+        dom.onFetch(answer);
+        const r = await renderHook((a: Args) => useGitFetch(a.tokenRequired, a.writeAccess, () => {}), { tokenRequired: false, writeAccess: 'token' });
+        await act(async () => { r.result.current.start(); });
+        await settleAll();
+        assert.notStrictEqual(r.result.current.failure, null);
+        if (change === 'token') await act(async () => { answerTokenStore.set('t2'); });
+        else await r.rerender({ tokenRequired: false, writeAccess: 'open' });
+        assert.strictEqual(r.result.current.failure, after, change);
+        await r.unmount();
+      }
+    }
   }));
 
   tally(await test('nothing is sent on a read-only network, with no token where one is required, or while a press is out', async () => {

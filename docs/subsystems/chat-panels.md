@@ -41,9 +41,11 @@ control since nothing outside that terminal can answer it.
 
 `QuestionPanel`, `PlanPanel` and `MessagePanel` each have three refusal rows above their actions, all `.qp-token`. A 403 `bad token` shows the token field
 (`needsToken`; `components/TokenPrompt.tsx`, the one copy every write panel draws, `ResumePanel` included). A 403 `read-only from this network` shows `READ_ONLY_TEXT` from `lib/writeRefusal.ts` (`readOnly`) and no field, because no token was set for
-the field to supply ([remote-access](remote-access.md)). A 403 from the request guard (a host not in `ALLOWED_HOSTS`, a cross-site request) shows the
-guard's own text in a `.qp-refused` note (`refused`, from `replyRefusedText` in `lib/pendingReply.ts`), again with no field. Every other outcome of a send or dismiss
-clears it, and so does a new reply id, so the note never outlives the request it answers.
+the field to supply ([remote-access](remote-access.md)). Every other failure of a send or dismiss shows its reason in a `.qp-refused` note (`refused`, from
+`failedWriteText` in `lib/postWrite.ts`), again with no field: no answer at all, the server's own `{error}` text (the request guard's 403 for a host not in
+`ALLOWED_HOSTS` or a cross-site request included), else the status. The typed text and the picks stay. The next answer clears the note, and so do a new reply
+id and a session switch, so it never outlives the request it answers. A 404 or 409 is no failure: the panel turns to its gone note. An accepted send or
+dismiss clears the token and read-only rows too, and a refusal sets its own and clears the other.
 
 - **`QuestionPanel` is the terminal's AskUserQuestion dialog, not a chip wrap.** The question
   is the heading; each option is a full-width row — 15/500 label over a 13px description —

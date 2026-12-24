@@ -1,13 +1,13 @@
 /**
  * `JobDrawer` mounted in a browser: Escape, the backdrop and Back close a clean drawer and leave a dirty one open with its edits, a refused Back re-arms
  * the history entry so the next one is still caught, and a job gone from the poll closes a clean drawer but keeps a dirty one with Save off (#434) —
- * on its own and inside `RoutinesView`, whose poll is what drops the job.
+ * on its own and inside `RoutinesView`, whose poll is what drops the job. After a disk change, a Reload that fails says so and keeps the edits (#859).
  */
 import assert from 'node:assert';
 
 import { act, createElement as h } from 'react';
 
-import { $, click, installDom, keyDown, render, test, typeInto, type Dom, type Mounted } from '../client-dom.js';
+import { $, click, installDom, json, keyDown, render, test, typeInto, type Dom, type Mounted } from '../client-dom.js';
 import { health } from '../visual/fixtures/health.js';
 import { pins } from '../visual/fixtures/pins.js';
 import { routineRuns, routines } from '../visual/fixtures/routines.js';
@@ -42,25 +42,26 @@ export async function run(): Promise<number> {
   const back = async () => { await act(async () => { window.history.back(); }); await wait(); };
 
   let listing: RoutinesResponse = routines;
+  let file: () => unknown = () => ({ name: ROW.name, text: ROW.text, mtimeMs: ROW.mtimeMs });
   dom.onFetch((url, init) => {
     if (url === '/api/routines') return listing;
     if (url.startsWith('/api/routines/runs')) return routineRuns;
     if (url === '/api/routines/validate' && init?.method === 'POST') return { errors: [], summary: 'daily at 03:00', nextAt: null };
-    if (url === `/api/routines/${ROW.name}`) return { name: ROW.name, text: ROW.text, mtimeMs: ROW.mtimeMs };
+    if (url === `/api/routines/${ROW.name}`) return file();
     if (url === '/api/health') return health;
     if (url === '/api/pins') return pins;
     return new Response('{}', { status: 404 });
   });
 
   const send = async (): Promise<RoutineWriteResult> => ({ ok: false, status: 0, body: undefined, failure: 'not expected in this suite' });
-  type Props = { gone?: boolean; ctl?: RoutineCtl };
+  type Props = { gone?: boolean; ctl?: RoutineCtl; row?: RoutineJobRow };
 
   /** Mounts the edit drawer on the nightly-sync row; `closes()` reads how many times `onClose` ran. The one `onClose` identity spans rerenders. */
   const mount = async (): Promise<{ m: Mounted; closes: () => number; rerender(props: Props): Promise<void> }> => {
     let n = 0;
     const onClose = () => { n++; };
     const el = (props: Props = {}) => h(JobDrawer, {
-      mode: 'edit', row: ROW, confirmDelete: false, existing: [ROW.name], ctl: props.ctl ?? mkCtl(), send, onClose, gone: props.gone ?? false
+      mode: 'edit', row: props.row ?? ROW, confirmDelete: false, existing: [ROW.name], ctl: props.ctl ?? mkCtl(), send, onClose, gone: props.gone ?? false
     });
     const m = await render(el());
     await wait();
@@ -160,6 +161,36 @@ export async function run(): Promise<number> {
       await keyDown(document.body, 'Escape');
       assert.strictEqual(closes(), 1);
       await drop(m);
+    }));
+
+    tally(await test('a Reload that fails says so, keeps the edits and offers Reload again; one that works loads the new file and drops the warning', async () => {
+      const read = file;
+      try {
+        const { m, rerender } = await mount();
+        await dirty(m.container);
+        const changed = { ...ROW, mtimeMs: ROW.mtimeMs + 1000 };
+        await rerender({ row: changed });
+        const warning = () => [...m.container.querySelectorAll('.rtn-vmsg.warn')].find(w => w.querySelector('.git-link') !== null);
+        const reload = () => click([...m.container.querySelectorAll('.git-link')].find(b => b.textContent === 'Reload')!);
+        assert.ok(warning()?.textContent?.startsWith('The file changed on disk'), 'the disk-change warning first');
+
+        file = () => json({ error: 'read failed' }, 500);
+        await reload();
+        await wait();
+        assert.strictEqual(warning()?.textContent, 'Couldn’t read the file. Your edits are still here. Reload');
+        assert.strictEqual(ta(m.container).value, EDITED);
+        assert.strictEqual(primary(m.container).disabled, true, 'Save stays off');
+
+        let release: (v: unknown) => void = () => {};
+        file = () => new Promise(res => { release = res; });
+        await reload();
+        assert.ok(warning()?.textContent?.startsWith('The file changed on disk'), 'a new Reload clears the failure while it runs');
+        release({ name: ROW.name, text: ROW.text + 'from disk\n', mtimeMs: changed.mtimeMs });
+        await wait();
+        assert.strictEqual(ta(m.container).value, ROW.text + 'from disk\n');
+        assert.ok(warning() === undefined, 'no warning once the new file is loaded');
+        await drop(m);
+      } finally { file = read; }
     }));
 
     /** Mounts the Routines page and opens nightly-sync's drawer through its row menu, as a user does. */

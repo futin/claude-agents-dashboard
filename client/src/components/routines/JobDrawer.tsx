@@ -228,7 +228,9 @@ export default function JobDrawer({ mode, row, confirmDelete, existing, ctl, sen
             )}
             {diskChanged && (
               <div className="rtn-vmsg warn">
-                The file changed on disk since it was opened. Reload it to save; your edits here are dropped.{' '}
+                {loadFailed
+                  ? 'Couldn’t read the file. Your edits are still here.'
+                  : 'The file changed on disk since it was opened. Reload it to save; your edits here are dropped.'}{' '}
                 <button type="button" className="git-link" onClick={load}>Reload</button>
               </div>
             )}

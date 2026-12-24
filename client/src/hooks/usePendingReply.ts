@@ -2,8 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useAnswerToken } from './useAnswerToken';
 import { useSettings } from './useSettings';
-import { postWrite } from '../lib/postWrite';
-import { afterDismiss, afterPoll, afterSend, canSend, replyOutcome, replyRefusedText } from '../lib/pendingReply';
+import { failedWriteText, postWrite } from '../lib/postWrite';
+import { afterDismiss, afterPoll, afterSend, canSend, replyOutcome } from '../lib/pendingReply';
 import { createPollSeq, pollFetch } from '../lib/pollSeq';
 import { documentVisibility, startVisiblePoll } from '../lib/visiblePoll';
 import type { ReplyOutcome, ReplyPatch, ReplyPhase } from '../lib/pendingReply';
@@ -41,7 +41,7 @@ export interface PendingReplyControl<P extends PendingPollPath, S extends string
   phase: ReplyPhase<S>;
   needsToken: boolean;
   readOnly: boolean;
-  /** The request guard's refusal text from the last send or dismiss, shown as a note; null when none. */
+  /** Why the last send or dismiss failed when it was no token or read-only refusal, shown as a note; null when none. */
   refused: string | null;
   setToken: (t: string) => void;
   /**
@@ -117,7 +117,7 @@ export function usePendingReply<P extends PendingPollPath, S extends string>(
       phaseFor.current = step.phaseFor;
       setPhase(cur => afterPoll(before, nextId, cur, sentPhase).phase);
       if (step.fresh) {
-        setRefused(null); // a guard note belongs to the reply it was refused on, not the next one
+        setRefused(null); // a failure note belongs to the reply it failed on, not the next one
         onFreshRef.current?.();
       }
     }
@@ -139,24 +139,25 @@ export function usePendingReply<P extends PendingPollPath, S extends string>(
 
   const post = useCallback(async (body: unknown): Promise<{ outcome: ReplyOutcome; refused: string | null }> => {
     const result = await postWrite(`/api/sessions/${encodeURIComponent(id)}/${answerPath}`, { token: tokenRef.current, body });
-    return { outcome: replyOutcome(result), refused: replyRefusedText(result) };
+    const outcome = replyOutcome(result);
+    return { outcome, refused: outcome === 'error' ? failedWriteText(result) : null };
   }, [id, answerPath]);
 
   const send = useCallback(async <B>(bodyOf: (pending: PendingOf<P>) => B, opts: { text?: string; onOk?: () => void } = {}): Promise<void> => {
     const current = pending;
     if (!current || !canSend(current, phase, opts.text)) return;
     setPhase('submitting');
-    const { outcome, refused: guard } = await post(bodyOf(current));
+    const { outcome, refused: why } = await post(bodyOf(current));
     if (outcome === 'ok') opts.onOk?.();
-    apply(afterSend(outcome, sentPhase, guard));
+    apply(afterSend(outcome, sentPhase, why));
   }, [pending, phase, post, apply, sentPhase]);
 
   const dismiss = useCallback(async <B>(bodyOf: (pending: PendingOf<P>) => B): Promise<void> => {
     const current = pending;
     if (!current || !canSend(current, phase)) return;
     setPhase('submitting');
-    const { outcome, refused: guard } = await post(bodyOf(current));
-    apply(afterDismiss(outcome, guard));
+    const { outcome, refused: why } = await post(bodyOf(current));
+    apply(afterDismiss(outcome, why));
   }, [pending, phase, post, apply]);
 
   return { pending, phase, needsToken, readOnly, refused, setToken, send, dismiss };

@@ -199,7 +199,7 @@ export async function run(): Promise<number> {
     await r.unmount();
   }));
 
-  tally(await test('usePendingQuestion: a dismiss posts dismiss and drops the panel; a refused one sets only its own flag; a 409 is gone', async () => {
+  tally(await test('usePendingQuestion: a dismiss posts dismiss and drops the panel; a refused one sets its flag and clears the other; a 409 is gone', async () => {
     const rt = routes(() => ({ id: 's1', pending: question('q1') }));
     const r = await renderHook((id: string) => usePendingQuestion(id), 's1');
     rt.answer = () => json({ error: 'read-only from this network' }, 403);
@@ -209,7 +209,7 @@ export async function run(): Promise<number> {
 
     rt.answer = () => json({ error: 'bad token' }, 403);
     await act(async () => { await r.result.current.dismiss(); });
-    assert.deepStrictEqual([r.result.current.readOnly, r.result.current.needsToken], [true, true], 'a dismiss refusal leaves the other flag as it was');
+    assert.deepStrictEqual([r.result.current.readOnly, r.result.current.needsToken], [false, true], 'a dismiss refusal clears the other flag');
 
     rt.answer = () => json({}, 500);
     await act(async () => { await r.result.current.dismiss(); });
@@ -224,7 +224,7 @@ export async function run(): Promise<number> {
     rt.answer = () => json({ ok: true });
     await act(async () => { await r.result.current.dismiss(); });
     assert.deepStrictEqual([r.result.current.phase, r.result.current.pending], ['idle', null], 'a dismissed panel goes without waiting for the poll');
-    assert.deepStrictEqual([r.result.current.readOnly, r.result.current.needsToken], [true, true], 'a dismiss success touches neither flag');
+    assert.deepStrictEqual([r.result.current.readOnly, r.result.current.needsToken], [false, false], 'an accepted dismiss clears both flags');
     await r.unmount();
   }));
 
@@ -314,6 +314,72 @@ export async function run(): Promise<number> {
     releaseS1({ id: 's1', pending: question('q-old') });
     await flush();
     assert.strictEqual(r.result.current.pending, null, "s1's question must not appear on s2's panel");
+    await r.unmount();
+  }));
+
+  /** What each failure that is no refusal must show, on a send and on a dismiss alike. */
+  const FAILURES: Array<[string, () => unknown, string]> = [
+    ['a network failure', () => { throw new Error('offline'); }, 'Could not reach the server.'],
+    ['a 400', () => json({ error: 'bad answer' }, 400), 'bad answer'],
+    ['a 500 without a body', () => new Response(null, { status: 500 }), 'Failed (500).'],
+  ];
+  const PANELS: Array<[string, () => Promise<{ send(): Promise<void>; dismiss(): Promise<void>; seen(): unknown[]; unmount(): Promise<void> }>]> = [
+    ['question', async () => {
+      const r = await renderHook((id: string) => usePendingQuestion(id), 's1');
+      return { send: () => r.result.current.submit([{ index: 0, selected: ['x'] }]), dismiss: () => r.result.current.dismiss(),
+        seen: () => [r.result.current.phase, r.result.current.refused, r.result.current.pending !== null], unmount: () => r.unmount() };
+    }],
+    ['plan', async () => {
+      const r = await renderHook((id: string) => usePendingPlan(id), 's1');
+      return { send: () => r.result.current.reject('again'), dismiss: () => r.result.current.dismiss(),
+        seen: () => [r.result.current.phase, r.result.current.refused, r.result.current.pending !== null], unmount: () => r.unmount() };
+    }],
+    ['message', async () => {
+      const r = await renderHook((id: string) => usePendingMessage(id), 's1');
+      return { send: () => r.result.current.send('hi'), dismiss: () => r.result.current.dismiss(),
+        seen: () => [r.result.current.phase, r.result.current.refused, r.result.current.pending !== null], unmount: () => r.unmount() };
+    }],
+  ];
+  const POLLS: Record<string, unknown> = { question: question('q1'), plan: plan('p1'), message: message('m1') };
+
+  for (const [what, answer, text] of FAILURES) {
+    for (const press of ['send', 'dismiss'] as const) {
+      tally(await test(`all three panels: ${press} that ends in ${what} goes back to idle and says "${text}"; the next accepted one clears it`, async () => {
+        for (const [name, mount] of PANELS) {
+          const rt = routes(() => ({ id: 's1', pending: POLLS[name] }));
+          const panel = await mount();
+          rt.answer = answer;
+          await act(async () => { await panel[press](); });
+          assert.deepStrictEqual(panel.seen(), ['idle', text, true], name);
+          rt.answer = () => json({ ok: true });
+          await act(async () => { await panel[press](); });
+          assert.strictEqual(panel.seen()[1], null, `${name}: cleared`);
+          await panel.unmount();
+        }
+      }));
+    }
+  }
+
+  tally(await test('a 409 with a server text is gone with no note, on a send and on a dismiss', async () => {
+    for (const press of ['send', 'dismiss'] as const) {
+      routes(() => ({ id: 's1', pending: question('q1') }), () => json({ error: 'a newer question is waiting' }, 409));
+      const panel = await PANELS[0]![1]();
+      await act(async () => { await panel[press](); });
+      assert.deepStrictEqual(panel.seen(), ['gone', null, true], press);
+      await panel.unmount();
+    }
+  }));
+
+  tally(await test('a token refusal, then an accepted dismiss: the next question starts with neither flag', async () => {
+    const rt = routes(() => ({ id: 's1', pending: question('q1') }), () => json({ error: 'bad token' }, 403));
+    const r = await renderHook((id: string) => usePendingQuestion(id), 's1');
+    await act(async () => { await r.result.current.dismiss(); });
+    assert.strictEqual(r.result.current.needsToken, true);
+    rt.answer = () => json({ ok: true });
+    await act(async () => { await r.result.current.dismiss(); });
+    rt.poll = () => ({ id: 's1', pending: question('q2') });
+    await dom.tick();
+    assert.deepStrictEqual([r.result.current.pending?.questionId, r.result.current.needsToken, r.result.current.readOnly], ['q2', false, false]);
     await r.unmount();
   }));
 

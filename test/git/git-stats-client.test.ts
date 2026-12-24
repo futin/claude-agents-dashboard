@@ -360,7 +360,10 @@ export function run(): number {
     // A read-only network's 403 is not a token refusal: its body says so, and the key reads READ_ONLY_TEXT rather than FETCH_REFUSED.
     assert.strictEqual(fetchFailureOf(403, { error: 'read-only from this network' }), 'read-only');
     assert.strictEqual(fetchFailureOf(403, { error: 'bad token' }), 'refused');
-    assert.deepStrictEqual(k({ failure: 'read-only' }), { disabled: true, label: 'now', sub: READ_ONLY_TEXT, subTone: 'amber' });
+    assert.deepStrictEqual(k({ failure: 'read-only' }), { disabled: false, label: 'now', sub: READ_ONLY_TEXT, subTone: 'amber' }, 'the next press asks the server again');
+    assert.strictEqual(k({ failure: 'read-only', writeAccess: 'none' }).disabled, true);
+    assert.strictEqual(k({ failure: 'read-only', pending: true }).label, 'fetching…', 'a press out outranks the last answer');
+    assert.strictEqual(k({ failure: 'read-only', running: true }).label, 'fetching…');
   })) p++; else f++;
 
   if (test('fetchKeyStateOf: the fetch control, health and clock read as fetchKeyState — a refusal disables, no failure does not', () => {
@@ -368,19 +371,19 @@ export function run(): number {
     const clock = { runningSinceMs: null, intervalSecs: 300 } as unknown as FetchClock;
     assert.strictEqual(fetchKeyStateOf(ctl('refused'), true, 'token', clock).disabled, true);
     assert.strictEqual(fetchKeyStateOf(ctl(null), true, 'token', clock).disabled, false);
-    assert.strictEqual(fetchKeyStateOf(ctl('read-only'), undefined, undefined, undefined).disabled, true);
+    assert.strictEqual(fetchKeyStateOf(ctl('read-only'), undefined, undefined, undefined).disabled, false);
     assert.strictEqual(fetchKeyStateOf(ctl(null), undefined, undefined, { runningSinceMs: 1, intervalSecs: 300 } as unknown as FetchClock).disabled, true, 'running');
     assert.deepStrictEqual(fetchKeyStateOf(ctl('refused'), true, 'token', clock),
       fetchKeyState({ tokenRequired: true, writeAccess: 'token', tokenStored: true, failure: 'refused', pending: false, running: false, intervalSecs: 300 }));
   })) p++; else f++;
 
-  if (test('fetchStartBlocked: a press sends nothing while pending, read-only, tokenless, refused or read-only-failed; a plain failure retries', () => {
+  if (test('fetchStartBlocked: a press sends nothing while pending, read-only, tokenless or refused; a read-only answer and a plain failure retry', () => {
     const b = (over: Partial<Parameters<typeof fetchStartBlocked>[0]>) =>
       fetchStartBlocked({ pending: false, writeAccess: undefined, tokenRequired: false, tokenStored: true, failure: null, ...over });
     assert.strictEqual(b({}), false);
     assert.strictEqual(b({ failure: 'failed' }), false);
     assert.strictEqual(b({ failure: 'refused' }), true);
-    assert.strictEqual(b({ failure: 'read-only' }), true);
+    assert.strictEqual(b({ failure: 'read-only' }), false);
     assert.strictEqual(b({ pending: true }), true);
     assert.strictEqual(b({ writeAccess: 'none' }), true);
     assert.strictEqual(b({ tokenRequired: true, tokenStored: false }), true);

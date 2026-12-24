@@ -1,7 +1,7 @@
 import assert from 'node:assert';
 import fs from 'node:fs';
 
-import { postWrite, replyError, WRITE_TIMEOUT_MS, LONG_WRITE_TIMEOUT_MS } from '../../client/src/lib/postWrite.js';
+import { failedWriteText, NETWORK_TEXT, postWrite, replyError, WRITE_TIMEOUT_MS, LONG_WRITE_TIMEOUT_MS } from '../../client/src/lib/postWrite.js';
 import { openFolderNote } from '../../client/src/lib/openFolder.js';
 import { replyOutcome } from '../../client/src/lib/pendingReply.js';
 import { settingsSaveFailure, settingsSaveOutcome } from '../../client/src/lib/serverSettingsSave.js';
@@ -222,6 +222,33 @@ export async function run(): Promise<number> {
     assert.match(src('useGitFetch'), /postWrite\('\/api\/git-fetch', \{ token, timeoutMs: LONG_WRITE_TIMEOUT_MS \}\)/);
     assert.match(src('useGitQuick'), /postWrite\('\/api\/git-quick', \{ token, body, timeoutMs: LONG_WRITE_TIMEOUT_MS \}\)/);
     assert.match(src('useGitQuick'), /quickFailureLine\(repo\.name, quickFailureKind\(status, json\), json\)/);
+  }));
+
+  const written = (status: number, body?: unknown, refusal: 'token' | 'read-only' | null = null) =>
+    failedWriteText({ status, ok: status >= 200 && status < 300, refusal, body });
+
+  tally(await test('failedWriteText: a success and a token or read-only refusal are null — the caller draws the refusal', async () => {
+    assert.strictEqual(written(200, { error: 'ignored' }), null);
+    assert.strictEqual(written(403, { error: 'bad token' }, 'token'), null);
+    assert.strictEqual(written(403, { error: 'read-only from this network' }, 'read-only'), null);
+  }));
+
+  tally(await test('failedWriteText: no answer is the network text', async () => {
+    assert.strictEqual(NETWORK_TEXT, 'Could not reach the server.');
+    assert.strictEqual(written(0), 'Could not reach the server.');
+  }));
+
+  tally(await test('failedWriteText: a string error in the body is the text, a request-guard 403 included', async () => {
+    assert.strictEqual(written(400, { error: 'bad answer' }), 'bad answer');
+    assert.strictEqual(written(403, { error: 'cross-site request refused' }), 'cross-site request refused');
+    assert.strictEqual(written(403, { error: 'host not allowed — add it to ALLOWED_HOSTS (docs/subsystems/remote-access.md)' }),
+      'host not allowed — add it to ALLOWED_HOSTS (docs/subsystems/remote-access.md)');
+  }));
+
+  tally(await test('failedWriteText: anything else names the status, an empty error string included', async () => {
+    assert.strictEqual(written(500), 'Failed (500).');
+    assert.strictEqual(written(502, { error: 42 }), 'Failed (502).');
+    assert.strictEqual(written(500, { error: '' }), 'Failed (500).', 'an empty text would draw no note at all');
   }));
 
   tally(await test('replyError reads a string error, the empty one included', async () => {

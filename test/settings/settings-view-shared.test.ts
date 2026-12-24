@@ -1,12 +1,14 @@
 /**
  * Settings › Shared rendered in a browser with `/api/settings` stubbed: when the server's settings could not be read, every server-backed row draws no
- * control (so nothing shows a default the server may not hold, and no save can be sent), and one warning says why (#750).
+ * control (so nothing shows a default the server may not hold, and no save can be sent), and one warning says why (#750). And the Remote answers switch: a
+ * refused or failed flip says why under its row, whether or not the settings were read, and a refusal both writes hold is drawn once (#859).
  */
 import assert from 'node:assert';
 
 import { createElement } from 'react';
 
-import { installDom, json, render, test, type Dom } from '../client-dom.js';
+import { click, installDom, json, render, test, type Dom } from '../client-dom.js';
+import { health } from '../visual/fixtures/health.js';
 import { settings as snapshot } from '../visual/fixtures/settings.js';
 
 const GATED_ROWS = ['Record usage history', 'Auto-fetch', 'New sessions open in', 'Reply suggestion', 'Send push notifications',
@@ -25,6 +27,7 @@ export async function run(): Promise<number> {
   const { SettingsProvider } = await import('../../client/src/hooks/useSettings.js');
   const { default: SettingsView } = await import('../../client/src/components/settings/SettingsView.js');
   const { NOTIFY_EVENT_ROWS } = await import('../../client/src/lib/notifyRows.js');
+  const { READ_ONLY_TEXT } = await import('../../client/src/lib/writeRefusal.js');
   let p = 0, f = 0;
   const tally = (ok: boolean) => { if (ok) p++; else f++; };
   const mount = () => {
@@ -53,6 +56,67 @@ export async function run(): Promise<number> {
     assert.strictEqual(on?.textContent, 'On');
     for (const name of GATED_ROWS) assert.ok(row(m.container, name).querySelector('.set-seg, select'), `${name} draws its control`);
     assert.ok(![...m.container.querySelectorAll('.set-warn')].some(w => w.textContent?.includes(LOAD_WARNING)), 'no load-failure warning');
+    await m.unmount();
+  }));
+
+  const segOn = (root: ParentNode, name: string) => {
+    const on = [...row(root, name).querySelectorAll<HTMLButtonElement>('.set-seg button')].find(b => b.textContent === 'On');
+    if (!on) throw new Error(`no On button in ${name}`);
+    return on;
+  };
+  const warnings = (root: ParentNode, text: string) => [...root.querySelectorAll('.set-warn')].filter(w => w.textContent?.includes(text));
+  const TOKEN_LINE = 'Set the Answer token under';
+  const REFUSALS: Array<[string, () => Response, string]> = [
+    ['a token 403', () => json({ error: 'bad token' }, 403), TOKEN_LINE],
+    ['a read-only 403', () => json({ error: 'read-only from this network' }, 403), READ_ONLY_TEXT],
+    ['a 500', () => new Response(null, { status: 500 }), 'Failed (500).'],
+    ['a network failure', () => { throw new Error('offline'); }, 'Could not reach the server.'],
+  ];
+  /** Health with the switch off, `/api/settings` read or not, and both writes answered by `write`. */
+  const routes = (write: () => Response, settingsRead: boolean) => dom.onFetch((url, init) => {
+    if (init?.method === 'POST') return write();
+    if (url === '/api/health') return json({ ...health, enabled: false, remoteAnswer: false });
+    if (url.startsWith('/api/settings')) return settingsRead ? json({ ...snapshot, trustTailnet: false }) : json({ error: 'nope' }, 500);
+    return json({}, 404);
+  });
+
+  for (const settingsRead of [true, false]) {
+    for (const [what, write, text] of REFUSALS) {
+      tally(await test(`Remote answers, On refused by ${what}${settingsRead ? '' : ', with the settings unread'}: one warning right under the row says why, the switch stays Off`, async () => {
+        routes(write, settingsRead);
+        const m = await mount();
+        assert.strictEqual(warnings(m.container, text).length, 0, 'nothing before the click');
+        await click(segOn(m.container, 'Remote answers'));
+        assert.ok(dom.calls.some(c => c.url === '/api/remote-answer' && c.init?.method === 'POST'), 'the flip was sent');
+        assert.strictEqual(warnings(m.container, text).length, 1);
+        const next = row(m.container, 'Remote answers').nextElementSibling;
+        assert.ok(next?.className === 'set-warn' && next.textContent?.includes(text), 'directly under its row');
+        assert.strictEqual(row(m.container, 'Remote answers').querySelector('.set-seg button.on')?.textContent, 'Off');
+        await m.unmount();
+      }));
+    }
+  }
+
+  tally(await test('the same refusal from the switch and from a settings save shows once, under Remote answers; a different one shows as well', async () => {
+    // A 500 or no answer is worded by each write for itself, so only these three can be the same line twice.
+    const same: typeof REFUSALS = [...REFUSALS.slice(0, 2), ['a guard 403', () => json({ error: 'cross-site request refused' }, 403), 'cross-site request refused']];
+    for (const [what, write, text] of same) {
+      routes(write, true);
+      const m = await mount();
+      await click(segOn(m.container, 'Trust tailnet devices'));
+      assert.strictEqual(warnings(m.container, text).length, 1, `${what}: the save alone`);
+      await click(segOn(m.container, 'Remote answers'));
+      assert.strictEqual(warnings(m.container, text).length, 1, `${what}: both`);
+      assert.ok(row(m.container, 'Remote answers').nextElementSibling?.textContent?.includes(text), what);
+      await m.unmount();
+    }
+    let write = REFUSALS[1]![1];
+    routes(() => write(), true);
+    const m = await mount();
+    await click(segOn(m.container, 'Trust tailnet devices'));
+    write = REFUSALS[2]![1];
+    await click(segOn(m.container, 'Remote answers'));
+    assert.deepStrictEqual([warnings(m.container, READ_ONLY_TEXT).length, warnings(m.container, 'Failed (500).').length], [1, 1]);
     await m.unmount();
   }));
 

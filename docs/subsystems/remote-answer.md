@@ -260,6 +260,9 @@ then turn tailnet trust off and use the token; behind a *public* tunnel it is th
   and permission decisions as well as plain replies, so naming one device understates it.
   And never "instead of the terminal": on only *allows* remote answers, gate 3 still
   sends desk-time questions to the terminal.
+  A flip that does not happen leaves the switch where it was and says why, with one mark at a time and its reason as the tooltip: `failed` (the hook's `error`,
+  worded by `failedWriteText`), then `read-only`, then `token?`. Polls do not clear `error`; the next toggle does. Settings › Shared draws the same three
+  from its own `useRemoteAnswer`, as a warning under its Remote answers row ([settings](settings.md)).
 - **`usePendingQuestion`** — like `usePendingPlan` and `usePendingMessage`, a thin wrapper over `usePendingReply` (`client/src/hooks/usePendingReply.ts`),
   whose every transition is a pure function in `client/src/lib/pendingReply.ts` — polls the question endpoint at the configured refresh rate
   (`useSettings().settings.refreshMs`, same cadence as `useSessionChat`; the response is a

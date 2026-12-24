@@ -29,10 +29,11 @@ while a payload says a fetch is running it polls every 3s until it clears; both 
 the server watched forever. The chip opens a popover (`.git-pop`, dismissed by `useDismiss`, anchored to the chip's right edge and capped at `100vw - 32px`)
 with two rows — **Local sync** (`now` = the old ↻) and **Fetch all** (`now` = `POST /api/git-fetch` through `useGitFetch`, then a poll) — and, under them, one
 amber line per repo whose last fetch failed with anything but `lock`. The Fetch all key is disabled with a reason when the server wants an Answer token this
-device has not stored, or after a `403`.
+device has not stored, or after a token `403`, until the token or the write access changes.
 A read-only network (`writeAccess: 'none'` from `GET /api/health`) outranks both: the key is disabled with `READ_ONLY_TEXT`, since no token could make the press
 work (`fetchKeyState`). A press made before health answers can still meet that network: its `403 read-only from this network` reads as `failure: 'read-only'` (`fetchFailureOf`
-through `refusalKind`) and shows the same `READ_ONLY_TEXT`, never the bad-token line.
+through `refusalKind`) and shows the same `READ_ONLY_TEXT`, never the bad-token line, but leaves the key live: health is up to 15s old, so only another press
+can tell that the network has become writable (`useGitFetch`).
 
 **The layouts.** A `.seg` switcher offers `gitLayoutsFor(narrow)` and stores the pick per device in `management.gitLayout` (default `inbox`), read through
 `parseGitLayout`; what is drawn is `drawableGitLayout`, so a phone draws Inbox while a stored Matrix waits for the next wide window
@@ -69,7 +70,7 @@ plain key, disabled during a quick op through `GitSyncButton`'s `blocked`. The l
 `.git-sync-note` for a warning), cleared when a sync starts or by the first poll after it has stood 30s (`quickNoteExpired`). **Retry fetch**
 shows
 for a failed fetch and runs Fetch all, since no per-repo fetch route exists; it is disabled by the same `fetchKeyStateOf` gate as the chip's Fetch all key,
-and `useGitFetch.start` refuses after a refusal too (`fetchStartBlocked`), so a refused token is never re-sent (#436). Whether Retry shows and which key
+and `useGitFetch.start` refuses after a token refusal too (`fetchStartBlocked`), so a refused token is never re-sent (#436). Whether Retry shows and which key
 leads is `gitKeyRoles` (`client/src/lib/gitLevels.ts`); the Sync key's disabled rule is `syncKeyDisabled` (`client/src/lib/gitSync.ts`), which keeps a running
 repo's key live while another POST is out although the menu's Sync with Claude item is disabled then — a known difference, pinned by a test; the menu's
 placement and arrow-key focus are `client/src/lib/gitQuickMenu.ts`. **Unpin** is the only key on a dead repo and goes through `usePins`. **Open PR**
