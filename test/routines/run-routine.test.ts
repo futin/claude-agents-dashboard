@@ -693,6 +693,16 @@ export async function run(): Promise<number> {
 
   const TRAPPED_LEFT = TRAPPED.replace(/\nwait$/, '');
 
+  tally(await test('a background process gets SIGTERM first and may clean up before the wrapper exits (#853)', async () => {
+    const fx = setup();
+    // The leader waits for `ready`, so the trap is set before the group is signalled.
+    shellJob(fx, 'leaves', '(trap \'touch "$FAKE_REC/term"; exit 0\' TERM; touch "$FAKE_REC/ready"; while :; do sleep 0.05 || :; done) &\n'
+      + 'echo $! > "$FAKE_REC/bg.pid"\nuntil [ -f "$FAKE_REC/ready" ]; do sleep 0.05; done');
+    assert.strictEqual(wrap(fx, ['leaves', '--trigger', 'manual'], { RUN_ROUTINE_GRACE_MS: '3000' }).code, 0);
+    assert.ok(await gonePid(path.join(fx.rec, 'bg.pid')), 'the background process outlived the wrapper');
+    assert.ok(fs.existsSync(path.join(fx.rec, 'term')), 'it was killed without a SIGTERM');
+  }));
+
   tally(await test('a background process that ignores SIGTERM is SIGKILLed after the grace; the step stays ok past its timeout: (#853)', async () => {
     const fx = setup();
     shellJob(fx, 'leaves', TRAPPED_LEFT, ['timeout: 1s']);

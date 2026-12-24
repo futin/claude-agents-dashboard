@@ -20,7 +20,7 @@ only process that runs a job. In order:
    command-line test decides. The wrapper and the server (`bootId()` in `routine-store.ts`) both run
    `sysctl` with a 2 s timeout and memoise the first non-null id for the process, since the boot id cannot change under a running process (#721); a null
    is not kept, so a failed read is retried. `test/guards/exec-timeout.test.ts` fails on an `execFileSync` in either file without a `timeout`,
-   and on a boot id compared by hand anywhere in `server/`, `shared/` or the wrapper.
+   and on a boot id compared by hand in any file under `server/`, `shared/` or `plugin/lib/`.
 3. A scheduled fire's slot is the last one at or before the minute it starts in (`slotAt` in `shared/cron.ts`). More than 10 minutes after it, the run is
    marked `late` (never a manual one).
 4. Compute the steps, append `start`, then per step: run the `when:` gate if the job has one (`bash -c` in the step's cwd and env, its own process
@@ -31,8 +31,9 @@ only process that runs a job. In order:
 
    **A step ends with everything it started.** When the shell script, the `when:` line or `claude` exits by itself and leaves a process in its group, the
    wrapper sends the group SIGTERM, then SIGKILL after 10 s, and holds the job's lock until then. The step keeps its own result: `timeout` no longer counts, and
-   a Stop in that window marks only the run `stopped`. A program that must outlive the run has to start its own session (`detached: true` in Node, or what a
-   daemon does by itself); `&` and `nohup` do not do that.
+   a Stop in that window marks only the run `stopped`. The gate is the exception: a Stop while its leftovers are being ended makes the step `stopped`,
+   whatever the gate exited with. A program that must outlive the run has to start its own session (`detached: true` in Node, or what a daemon does by
+   itself); `&` and `nohup` do not do that.
 5. Exit 0 if every step passed, **1** if not, and an `end` with `stopped: true` and exit **143**/**130**/**129** on SIGTERM/SIGINT/SIGHUP: the signal goes
    to the current step's process group, which has 10 s to exit before SIGKILL. A usage error is **64**. An error thrown mid-run exits 1 with no `end`
    record, so the run reads as lost.
