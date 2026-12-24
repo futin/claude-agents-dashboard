@@ -8,7 +8,6 @@
  */
 
 import assert from 'node:assert';
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -16,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 
 import { usageEvents } from '../../scripts/probe-usage-split.js';
 import { writeUsageFixture } from '../usage-fixture.js';
+import { runTsx } from '../tsx-child.js';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SCRIPT = path.join(REPO, 'scripts', 'probe-usage-split.ts');
@@ -33,7 +33,7 @@ function probe(...args: string[]): { status: number; stdout: string; stderr: str
 /** Run the probe over state dir `dir`, with `home` as the Claude home its `--reconstruct` replays (null: an empty one). */
 function probeAt(dir: string, home: string | null, ...args: string[]): { status: number; stdout: string; stderr: string } {
   const claudeHome = home ?? fs.mkdtempSync(path.join(os.tmpdir(), 'pus-home-'));
-  const r = spawnSync('npx', ['tsx', SCRIPT, '--dir', dir, ...args], {
+  const r = runTsx([SCRIPT, '--dir', dir, ...args], {
     cwd: REPO, encoding: 'utf8', env: { ...process.env, CLAUDE_CONFIG_DIR: claudeHome }
   });
   return { status: r.status ?? -1, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
