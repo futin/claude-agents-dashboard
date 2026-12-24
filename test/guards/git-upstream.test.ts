@@ -24,9 +24,9 @@ const READERS: Record<string, string> = {
 const TRUNK_REF = '`origin/\\$\\{[^}]*trunk\\}`';
 const COMPARES = new RegExp(`[!=]==?\\s*${TRUNK_REF}|${TRUNK_REF}\\s*[!=]==?`, 'i');
 
-/** Blanks `/* … *\/` and `// …` comments, newlines kept so a line number still points at the source; `://` inside a URL string is left alone. */
+/** Blanks `/* … *\/` and `// …` comments, newlines kept so a line number still points at the source; `://` inside a URL string is left alone. One pass, so a `/*` inside a line comment opens nothing. */
 function stripComments(src: string): string {
-  return src.replace(/\/\*[\s\S]*?\*\//g, c => c.replace(/[^\n]/g, '')).replace(/(^|[^:])\/\/.*$/gm, '$1');
+  return src.replace(/\/\*[\s\S]*?\*\/|(^|[^:])\/\/.*$/gm, (c, lead: string | undefined) => (lead === undefined ? c.replace(/[^\n]/g, '') : lead));
 }
 
 /** Each stray read among `files` (repo-relative path → text), as `file:line`, in file order. */

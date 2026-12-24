@@ -72,8 +72,11 @@ export function originData(repo: OkRepo, clock: FetchClock | undefined): GitChec
 }
 
 export function stateCheck(repo: Exclude<GitAssessed['repo'], OkRepo>): GitCheck {
+  const pane = { k: 'State', c: 'meh' as const, v: gitStateSentence(repo) };
+  // With no path nothing was looked for on disk, and the sentence already says what to do.
+  if (repo.state === 'missing' && repo.path === null) return pane;
   const h = repo.state === 'missing'
     ? 'The folder moved or was deleted. Unpin it, or pin it again at its new path under Projects.'
     : repo.state === 'not-git' ? 'No .git above this folder. Pin the repo root instead.' : 'Git failed reading it; the next poll tries again.';
-  return { k: 'State', c: 'meh', v: gitStateSentence(repo), h };
+  return { ...pane, h };
 }

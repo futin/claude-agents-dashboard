@@ -25,7 +25,7 @@ export async function run(): Promise<number> {
   const { READ_ONLY_TEXT } = await import('../../client/src/lib/writeRefusal.js');
   const { NETWORK_TEXT } = await import('../../client/src/lib/postWrite.js');
   const { UNREADABLE_LAUNCH_REPLY } = await import('../../client/src/lib/spawnResponse.js');
-  const { SYNC_NEEDS_TOKEN, GIT_SYNC_PROMPT } = await import('../../client/src/lib/gitSync.js');
+  const { SYNC_NEEDS_TOKEN, GIT_SYNC_PROMPT, syncPhase } = await import('../../client/src/lib/gitSync.js');
   let p = 0, f = 0;
   const tally = (ok: boolean) => { if (ok) p++; else f++; };
   const flush = () => act(async () => { for (let i = 0; i < 6; i++) await new Promise(r => setImmediate(r)); });
@@ -535,6 +535,97 @@ export async function run(): Promise<number> {
     await reply(launched('sync-t'));
     assert.strictEqual(runsStored()['/r/theta']?.sessionId, 'sync-t');
     await again.unmount();
+    localStorage.removeItem('management.syncRuns');
+  }));
+
+  tally(await test('useGitSync: refused after the page was left and opened again: the page says why, once, and a new launch clears it', async () => {
+    const { open, reply } = await heldSync();
+    const repo = okRepo('iota');
+    for (const [answer, want] of [
+      [() => json({ error: 'unknown project' }, 400), /^Sync in iota couldn't start: unknown project$/],
+      [() => json({ error: 'bad token' }, 403), /Answer token/],
+      [readOnly403, /^Read-only from this network/]
+    ] as [() => Response, RegExp][]) {
+      const first = await open();
+      await act(async () => { first.result.current.start(repo); });
+      await first.unmount();
+      const again = await open();
+      assert.strictEqual(again.result.current.note, null);
+      await reply(answer());
+      assert.match(again.result.current.note ?? '', want);
+      assert.strictEqual(again.result.current.starting, null);
+      assert.strictEqual(again.result.current.phaseFor(repo), null);
+      await act(async () => { again.result.current.start(okRepo('kappa')); });
+      assert.strictEqual(again.result.current.note, null, 'a new launch clears it');
+      await reply(json({ surface: 'desktop' }));
+      assert.strictEqual(again.result.current.note, null);
+      await again.unmount();
+      const third = await open();
+      assert.strictEqual(third.result.current.note, null, 'shown once');
+      await third.unmount();
+    }
+  }));
+
+  tally(await test('useGitSync: refused while no page is open: the next page says why, and the one after it does not', async () => {
+    const { open, reply } = await heldSync();
+    const first = await open();
+    await act(async () => { first.result.current.start(okRepo('lambda')); });
+    await first.unmount();
+    await reply(json({ error: 'unknown project' }, 400));
+    const again = await open();
+    assert.strictEqual(again.result.current.note, "Sync in lambda couldn't start: unknown project");
+    await again.unmount();
+    const third = await open();
+    assert.strictEqual(third.result.current.note, null);
+    await third.unmount();
+  }));
+
+  tally(await test('useGitSync: the launch is in storage before the POST answers, so a reloaded page or another tab offers no second sync', async () => {
+    const { open, reply } = await heldSync();
+    const repo = okRepo('mu');
+    const r = await open();
+    await act(async () => { r.result.current.start(repo); });
+    const held = runsStored()['/r/mu'];
+    assert.strictEqual(held?.sessionId, '', 'no session is known yet');
+    assert.deepStrictEqual(syncPhase(held as never, sessions([]), Date.now()), { kind: 'unseen' }, 'what a reloaded page reads: Syncing…, disabled');
+    await reply(launched('sync-m'));
+    assert.strictEqual(runsStored()['/r/mu'].sessionId, 'sync-m');
+    await r.unmount();
+    localStorage.removeItem('management.syncRuns');
+  }));
+
+  tally(await test('useGitSync: a lost or unreadable answer keeps the launch, so no second sync starts, until it expires after 10 min', async () => {
+    for (const [answer, want] of [
+      [() => json({ surface: 'nope' }), UNREADABLE_LAUNCH_REPLY],
+      [() => new Response('bad gateway', { status: 502 }), 'Launch failed (502).'],
+      [() => Promise.reject(new Error('reset')) as never, NETWORK_TEXT]
+    ] as [() => Response, string][]) {
+      const { open, reply, spawns } = await heldSync();
+      const repo = okRepo('nu');
+      const r = await open();
+      await act(async () => { r.result.current.start(repo); });
+      const sent = spawns();
+      await reply(answer());
+      assert.strictEqual(r.result.current.starting, null);
+      const note = r.result.current.note ?? '';
+      assert.ok(note.includes(want), note);
+      assert.ok(!note.includes("couldn't start"), 'it may be running');
+      assert.match(note, /check Sessions/);
+      assert.deepStrictEqual(r.result.current.phaseFor(repo), { kind: 'unseen' });
+      await act(async () => { r.result.current.start(repo); });
+      assert.strictEqual(spawns(), sent, 'no second launch');
+
+      await r.rerender({ data: sessions([]) });
+      assert.deepStrictEqual(r.result.current.phaseFor(repo), { kind: 'unseen' }, 'a payload without it is no end yet');
+      await r.unmount();
+      const held = runsStored()['/r/nu'];
+      localStorage.setItem('management.syncRuns', JSON.stringify({ '/r/nu': { ...held, launchedAtMs: Date.now() - 10 * 60_000 } }));
+      const late = await open();
+      await late.rerender({ data: sessions([]) });
+      assert.strictEqual(late.result.current.phaseFor(repo), null, 'expired: the key works again');
+      assert.deepStrictEqual(runsStored(), {});
+      await late.unmount();
+    }
     localStorage.removeItem('management.syncRuns');
   }));
 

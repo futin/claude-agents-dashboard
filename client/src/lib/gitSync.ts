@@ -31,6 +31,7 @@ export const SYNC_NEEDS_TOKEN = needsTokenText('Sync');
 
 /** One launched sync, remembered per device under its repo's toplevel. */
 export interface SyncRun {
+  /** Empty while no answer has named the session: the POST is out, or its answer was lost. It matches no row, so the run ends after `SYNC_NEVER_SEEN_TTL_MS`. */
   sessionId: string;
   dirName: string;
   /** `repo.name`, for the notes — not the session name. */
@@ -153,8 +154,9 @@ export function syncFailedText(name: string, error: string | null): string {
   return error ? `git-sync in ${name} failed to start: ${error}` : `git-sync in ${name} failed to start.`;
 }
 
-export function syncLaunchErrorText(name: string, error: string): string {
+export function syncLaunchErrorText(name: string, error: string, mayHaveRun = false): string {
   // The sync may be running: "couldn't start" would invite a second one.
   if (error === UNREADABLE_LAUNCH_REPLY) return `Sync in ${name}: ${error}`;
+  if (mayHaveRun) return `Sync in ${name}: ${error} It may be running — check Sessions before trying again.`;
   return `Sync in ${name} couldn't start: ${error}`;
 }

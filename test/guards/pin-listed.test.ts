@@ -23,16 +23,17 @@ const API = 'server/api.ts';
 const WORDS: Record<string, string> = {
   'client/src/lib/projectsView.ts': "said for `unlisted: 'gone'`, which the server stat'd",
   'client/src/lib/gitStatsText.ts': "said for a `missing` repo with a path, which the server stat'd",
+  'client/src/lib/gitChecks.ts': "said for a `missing` repo with a path, which the server stat'd",
   'client/src/lib/gitLevels.ts': "said for a `missing` repo with a path, which the server stat'd",
   'server/lib/hub-widgets.ts': "said for a `missing` repo with a path, which the server stat'd",
   'server/lib/resume-target.ts': "checks the session's working folder itself",
 };
 
-const GONE = /folder (is )?(gone|missing)|folder no longer exists/i;
+const GONE = /folder (is )?(gone|missing)|folder no longer exists|moved or was deleted/i;
 
-/** Blanks `/* … *\/` and `// …` comments, newlines kept so a line number still points at the source; `://` inside a URL string is left alone. */
+/** Blanks `/* … *\/` and `// …` comments, newlines kept so a line number still points at the source; `://` inside a URL string is left alone. One pass, so a `/*` inside a line comment opens nothing. */
 function stripComments(src: string): string {
-  return src.replace(/\/\*[\s\S]*?\*\//g, c => c.replace(/[^\n]/g, '')).replace(/(^|[^:])\/\/.*$/gm, '$1');
+  return src.replace(/\/\*[\s\S]*?\*\/|(^|[^:])\/\/.*$/gm, (c, lead: string | undefined) => (lead === undefined ? c.replace(/[^\n]/g, '') : lead));
 }
 
 /** Each line of `api` (the text of `server/api.ts`) reading `.listed` outside `pinSnapshot`, whose body ends at the first `}` in column 0. */
@@ -81,8 +82,10 @@ export function run(): number {
   if (test('scanner: the gone words count in any case, not in a comment, not in a listed file', () => {
     assert.deepStrictEqual(scanGoneWords({
       'a.ts': "const a = 'Folder gone';\n// folder gone\nconst b = 'the folder is gone';\nconst c = 'folder missing';\nconst d = 'Folder no longer exists.';",
+      'b.ts': "'The folder moved or was deleted.'",
+      'c.ts': "// memory/*.md\nconst a = 'Folder gone';\n/* folder gone */\n",
       'client/src/lib/projectsView.ts': "'Folder gone'",
-    }), ['a.ts:1', 'a.ts:3', 'a.ts:4', 'a.ts:5']);
+    }), ['a.ts:1', 'a.ts:3', 'a.ts:4', 'a.ts:5', 'b.ts:1', 'c.ts:2']);
   })) p++; else f++;
 
   if (test('server/api.ts reads .listed only in pinSnapshot', () => {

@@ -198,6 +198,18 @@ export async function run(): Promise<number> {
     }, 'darwin', true);
   }));
 
+  check(await testAsync('a pinned path that is a file now is 500 open failed, and open never runs: it would launch the file', async () => {
+    await withOpen(ENV, async (h, calls) => {
+      const cwd = pinOne(h);
+      fs.rmSync(cwd, { recursive: true, force: true });
+      fs.writeFileSync(cwd, '');
+      const reply = await post(h, { path: cwd });
+      assert.equal(reply.status, 500, reply.raw);
+      assert.equal(reply.json?.error, 'open failed');
+      assert.deepStrictEqual(calls, []);
+    });
+  }));
+
   check(await testAsync('a runner that rejects is 500 open failed', async () => {
     await withOpen(ENV, async (h, calls) => {
       const cwd = pinOne(h);

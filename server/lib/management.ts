@@ -844,6 +844,24 @@ function refsByCwd(newest: Newest, transcripts: readonly TranscriptRef[]): Map<s
 }
 
 /**
+ * The one transcript per project dir that {@link listRecentProjects} judges: the newest non-archived one inside the lookback, else, for a pinned dir, the
+ * newest of all. {@link listPinRows} names an unlisted pin from the same one: two sessions of one dir can have different cwds (`my-app` and `my_app` encode
+ * alike), and a row that took its path from another session than the list did would give the reason of one folder beside the path of the other.
+ */
+function judgedPerDir(config: Partial<Config>, options: ProjectsOptions, transcripts: readonly TranscriptRef[]): Newest {
+  const now = nowOf(options);
+  const lookbackMs = lookbackMsOf(config);
+  const archived = options.archivedIds || null;
+  const pinned = options.pinnedDirs || null;
+  const newest = newestPerDir(transcripts, t => !(archived && archived.has(t.id)) && now - t.mtimeMs <= lookbackMs);
+  if (pinned && pinned.size > 0) {
+    const stale = newestPerDir(transcripts, t => pinned.has(t.dirName) && !newest.has(t.dirName));
+    for (const [dirName, t] of stale) newest.set(dirName, t);
+  }
+  return newest;
+}
+
+/**
  * Recently-active projects for the Claude Configs side-menu: per project dir the
  * newest transcript within the lookback window, resolved to the cwd that dir is
  * named for; deduped by cwd (newest wins), minus dead paths and linked worktrees
@@ -858,17 +876,9 @@ function refsByCwd(newest: Newest, transcripts: readonly TranscriptRef[]): Map<s
  * three intended; the servable-path widening is the security-relevant one.
  */
 export function listRecentProjects(config: Partial<Config>, options: ProjectsOptions = {}): ProjectRef[] {
-  const now = nowOf(options);
-  const lookbackMs = lookbackMsOf(config);
-  const archived = options.archivedIds || null;
   const pinned = options.pinnedDirs || null;
   const transcripts = transcriptsOf(options);
-
-  const newest = newestPerDir(transcripts, t => !(archived && archived.has(t.id)) && now - t.mtimeMs <= lookbackMs);
-  if (pinned && pinned.size > 0) {
-    const stale = newestPerDir(transcripts, t => pinned.has(t.dirName) && !newest.has(t.dirName));
-    for (const [dirName, t] of stale) newest.set(dirName, t);
-  }
+  const newest = judgedPerDir(config, options, transcripts);
 
   // bug-21: only now, once each dir has settled on its cwd, ask whether that cwd belongs on the rail at all.
   const claudeRoots = options.claudeRoots;
@@ -907,27 +917,26 @@ export function listOlderProjects(config: Partial<Config>, options: ProjectsOpti
  * One {@link PinRow} per stored pin, in pin order (#161). A pin is `listed` when
  * {@link listRecentProjects} lists its cwd — under its own dirName, or under
  * another dir that won the cwd dedupe. Otherwise `unlisted` says why not, its cwd
- * still resolved from its newest transcript when one is left, so Projects can name it.
+ * still resolved from the transcript the list judged ({@link judgedPerDir}) when one is left, so Projects can name it.
  */
 export function listPinRows(config: Partial<Config>, dirNames: readonly string[], options: ProjectsOptions = {}): PinRow[] {
-  const recent = listRecentProjects(config, { ...options, pinnedDirs: new Set(dirNames) });
+  // One listing and one clock for both passes, so they judge the same transcripts.
+  const transcripts = transcriptsOf(options);
+  const opts: ProjectsOptions = { ...options, pinnedDirs: new Set(dirNames), transcripts, now: nowOf(options) };
+  const recent = listRecentProjects(config, opts);
   const byDir = new Map(recent.map(r => [r.dirName, r]));
   const listedPaths = new Set(recent.map(r => r.path));
-  const unlisted = new Set(dirNames.filter(d => !byDir.has(d)));
-  const transcripts = unlisted.size > 0 ? transcriptsOf(options) : [];
-  const stale = unlisted.size > 0
-    ? newestPerDir(transcripts, t => unlisted.has(t.dirName))
-    : new Map() as Newest;
+  const judged: Newest = dirNames.some(d => !byDir.has(d)) ? judgedPerDir(config, opts, transcripts) : new Map();
 
   return dirNames.map(dirName => {
     const hit = byDir.get(dirName);
     if (hit) return { dirName, name: hit.name, path: hit.path, lastActiveMs: hit.lastActiveMs, listed: true };
-    const t = stale.get(dirName);
+    const t = judged.get(dirName);
     const ref = t ? [...refsByCwd(new Map([[dirName, t]]), transcripts).values()][0] : undefined;
     if (!ref) return { dirName, name: dirName, path: null, lastActiveMs: null, listed: false, unlisted: 'no-transcript' };
     const row = { dirName, name: ref.name, path: ref.path, lastActiveMs: ref.lastActiveMs };
     if (listedPaths.has(ref.path)) return { ...row, listed: true };
-    // The list above dropped this path, so a null here is a folder that came back between the two checks: it was gone when the list was made.
+    // The list above judged this same path and dropped it, so a null here is a folder that came back between the two checks: it was gone then.
     return { ...row, listed: false, unlisted: unlistedReason(ref.path, options.claudeRoots) ?? 'gone' };
   });
 }

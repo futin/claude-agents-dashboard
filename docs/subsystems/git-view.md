@@ -128,11 +128,18 @@ payload is not an end, since the scan caps rows by recency and a sync parked on 
 once its row has shown, or 10 min after launch if it never has: a launch that failed while no tab watched leaves no trace once the server drops it.
 Sync reads the sessions payload `GitView` already polls for the session join (`useSessions({limit: 50})`, the server's maximum), so the view makes one
 `/api/sessions` request per tick. A refused launch (no Answer
-token), a launch error, or a launch the server reports failed leaves one amber line under the band; a reply that cannot be read (`UNREADABLE_LAUNCH_REPLY`)
-drops that line's "couldn't start", since the sync may be running (`syncLaunchErrorText`). One launch at a time: every pill disables while one is
+token), a launch error, or a launch the server reports failed leaves one amber line under the band, until the next launch starts. An answer that leaves open
+whether the session runs drops that line's "couldn't start" and points at Sessions (`syncLaunchErrorText`): a reply that cannot be read
+(`UNREADABLE_LAUNCH_REPLY`), no reply, or an error status without the server's own text (`SpawnOutcome.mayHaveRun`). One launch at a time: every pill disables while one is
 in flight, and only the clicked one reads "Starting…". The launch belongs to `gitSyncRuns.ts`, not to the mounted page: when the answer comes the run is
 written to storage at once, so a page left in between still has it on return, and a page opened again before the answer reads "Starting…" for that repo
-and starts nothing until it lands. The runs key is not a setting, so Settings › Reset leaves it alone.
+and starts nothing until it lands. A refusal's amber line shows on that page too, or once on the next one opened when none was.
+
+The run is stored before the POST goes out, with an empty `sessionId`, so a page reloaded before the answer, and another tab, read "Syncing…" instead of
+offering a second sync. The answer gives it its id; only a definite refusal (the server's own error text or a 403) forgets it at once. When the answer is
+lost or unreadable, or the page is reloaded before it, nothing names the session: the run matches no row and ends 10 min after launch
+(`SYNC_NEVER_SEEN_TTL_MS`). Two limits follow: Sync stays disabled for those 10 min when the launch never happened, and is offered again after them even if
+an unnamed sync still runs. The runs key is not a setting, so Settings › Reset leaves it alone.
 
 <!-- docs-sync:
   sources:

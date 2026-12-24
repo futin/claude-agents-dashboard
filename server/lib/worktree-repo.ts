@@ -4,9 +4,9 @@
  * A session launched inside a worktree has the worktree folder as its `project` (`zen-joliot-19719c`), which names nothing a reader recognises. Measured
  * 2026-10-19: 111 of the 181 dirs under `~/.claude/projects` are worktree sessions.
  *
- * One "is this a linked worktree" rule, {@link linkedWorktreeGitdir}, shared with `management.ts`'s `isListedProjectPath`. The path-shape fallback stays
+ * One "is this a linked worktree" rule, {@link linkedWorktreeGitdir}, shared with `management.ts`'s `unlistedReason`. The path-shape fallback stays
  * narrower than that file's path rule on purpose: this one names a repo, and a bare `.../worktrees/<x>` segment does not say which folder is the repo
- * (`ab/worktrees/v1/repo`), while `isListedProjectPath` only hides a project, which fails safe.
+ * (`ab/worktrees/v1/repo`), while `unlistedReason` only hides a project, which fails safe.
  */
 
 import fs from 'node:fs';

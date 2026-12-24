@@ -153,6 +153,8 @@ export function run(): number {
     const error = { ...pin, state: 'error' as const, message: 'boom' };
     assert.deepStrictEqual(stateCheck(missing),
       { k: 'State', c: 'meh', v: gitStateSentence(missing), h: 'The folder moved or was deleted. Unpin it, or pin it again at its new path under Projects.' });
+    const unknown = { ...missing, path: null };
+    assert.deepStrictEqual(stateCheck(unknown), { k: 'State', c: 'meh', v: gitStateSentence(unknown) }, 'no path: nothing was checked, so no hint claims it');
     assert.strictEqual(stateCheck(notGit).h, 'No .git above this folder. Pin the repo root instead.');
     assert.strictEqual(stateCheck(error).h, 'Git failed reading it; the next poll tries again.');
   }));

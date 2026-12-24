@@ -2185,12 +2185,12 @@ export interface GitBranch {
 interface RepoGitStatsPin {
   dirName: string;
   name: string;
-  /** The pin's cwd, which may be a subdirectory of the repo; null for a dead pin. */
+  /** The pin's cwd, which may be a subdirectory of the repo; null when no transcript is left to tell it. */
   path: string | null;
 }
 
 /**
- * Local git state of one pinned project, read-only. `missing` is a dead pin or a folder that is gone, `not-git` a folder outside any
+ * Local git state of one pinned project, read-only. `missing` is a pin with no path or a folder that is gone, `not-git` a folder outside any
  * repo, `error` a git call that failed or timed out.
  */
 export type RepoGitStats =
@@ -2222,7 +2222,10 @@ export type RepoGitStats =
        * is no local trunk or it is checked out nowhere else.
        */
       trunkCheckedOutElsewhere: boolean;
-      /** The main worktree's root, symlinks resolved: another folder than `toplevel` when the pin is a linked worktree. Null when the main record is bare. */
+      /**
+       * The main worktree's root, symlinks resolved: another folder than `toplevel` when the pin is a linked worktree. Null when the main record is bare, or
+       * when git does not say where it is (a linked worktree of a `--separate-git-dir` repo).
+       */
       mainWorktree: string | null;
       /**
        * The current branch against its configured upstream (`%(upstream)`), counted over local refs only. `upstream` is the short name (`origin/feat/x`);

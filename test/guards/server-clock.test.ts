@@ -25,8 +25,9 @@ const BROWSER_CLOCK: Record<string, { reads: number; why: string }> = {
   'hooks/useDictation.ts': { reads: 2, why: 'times its own recording' },
   'hooks/useGitQuick.ts': { reads: 1, why: 'stamps its own note, which expires against the arrival of a stats answer on this clock' },
   'hooks/useGitStats.ts': { reads: 1, why: 'the arrival time skewMs is measured from' },
-  'hooks/useGitSync.ts': { reads: 3, why: 'times the launches it stamped itself' },
+  'hooks/useGitSync.ts': { reads: 2, why: 'times the launches gitSyncRuns.ts stamped' },
   'hooks/useWebNotify.ts': { reads: 1, why: 'times its own announcements' },
+  'lib/gitSyncRuns.ts': { reads: 2, why: 'stamps the launches, which only this clock times' },
 };
 
 /** How many times the source reads the browser's clock: `Date.now()` and `new Date()` with no argument. Comments are stripped first. */

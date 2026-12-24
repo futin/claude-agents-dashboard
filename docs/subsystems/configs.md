@@ -95,7 +95,7 @@ control (the type is a column now, not a collapsible header) and the
   back to launch-then-newest when the name matches neither. One entry per dir, never two:
   `dirName` is the rail's React key, the spawn `<option>` value and `resolveProject`'s
   argument, so it has to stay unique.
-  Only then is each cwd checked on disk (`isListedProjectPath`, bug-21): a path that is no
+  Only then is each cwd checked on disk (`unlistedReason`, bug-21): a path that is no
   longer a directory is dropped (an orchestrator run merges and prunes its worktrees, so most
   throwaway rows are dead paths; deleted or moved repos go too), and so is a linked git
   worktree — `.git` is a file whose `gitdir:` points into some git dir's `worktrees/`,
