@@ -81,11 +81,16 @@ export function linkProblems(src: string): string[] {
   for (const [name, text] of functionsOf(src)) {
     const body = text.slice(text.indexOf('(') + 1);
     let unfiltered = 0;
+    // Each `links.hooks(` vouches for one hooks read: the hooks are often filtered lines after they were read, so the filter cannot be looked for beside the
+    // call, but a second read must not ride on the first one's filter.
+    let hookFilters = body.split('links.hooks(').length - 1;
     for (const m of body.matchAll(new RegExp(`\\b(${Object.keys(READERS).join('|')})\\(`, 'g'))) {
       callers.add(name);
       const how = READERS[m[1]];
-      // Rows are wrapped where they are read, so one bare call shows; hooks and .mcp.json are filtered beside the read.
-      const held = how === 'items' ? body.slice(0, m.index).endsWith('links.items(') : body.includes(`links.${how}(`);
+      // Rows are wrapped where they are read, so one bare call shows; a `.mcp.json` read is gated on its own line (`await links.inside(p) ? readMcpJson(p…`).
+      const held = how === 'items' ? body.slice(0, m.index).endsWith('links.items(')
+        : how === 'inside' ? body.slice(body.lastIndexOf('\n', m.index) + 1, m.index).includes('links.inside(')
+          : hookFilters-- > 0;
       if (!held) unfiltered++;
     }
     const allowed = UNFILTERED[name]?.calls ?? 0;
@@ -157,6 +162,16 @@ export function run(): number {
     assert.deepStrictEqual(names(management.replace("links.items(readMdDir(path.join(installPath, 'rules'), source, 1))", "readMdDir(path.join(installPath, 'rules'), source, 1)")), ['readPlugin']);
     assert.deepStrictEqual(names(management + "\nasync function readExtras(d: string) {\n  return readSkillsDir(d, 'x');\n}\n"), ['readExtras']);
     assert.deepStrictEqual(names(management.replace(/readMcpJson\(p, source, disabled\)/, '[]')), ['readPluginMcp']);
+  }));
+
+  tally(test('scanner: a second read that rides on another read\'s filter is reported by name', () => {
+    const names = (src: string) => [...new Set(linkProblems(src).map(s => s.split(':')[0]))];
+    const mcp = 'const rows = await readInside(';
+    assert.ok(management.includes(mcp), 'the readPluginMcp fixture still matches');
+    assert.deepStrictEqual(names(management.replace(mcp, "const extra = await readMcpJson(path.join(installPath, 'x.json'), source, disabled);\n  " + mcp)), ['readPluginMcp']);
+    const hooks = "settingsHooks(dir, 'project', [dir]),";
+    assert.ok(management.includes(hooks), 'the readProjectScope fixture still matches');
+    assert.deepStrictEqual(names(management.replace(hooks, `${hooks}\n    settingsHooks(projectPath, 'project', [projectPath]),`)), ['readProjectScope']);
   }));
 
   console.log(`\n  ${p} passed, ${f} failed`);

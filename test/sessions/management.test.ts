@@ -1748,7 +1748,9 @@ export async function run(): Promise<number> {
 
   // One opener and then a run without it: a search that runs on to the next name, bracket or quote is far from it here, where a repeated opener is near.
   for (const [prefix, unit] of [['const key = [', '. '], ['const keys = [\n', '#\n'], ['api_keys = [\n', '#\n'], ['const key = [', 'é '], ['const key = [', '.,'],
-    ['key: ["', '. '], ['--key ', '. '], ['const keys = [\n# ', '. '], ['-----BEGIN PRIVATE KEY-----', '. '], ['', 'key:[{'], ['', 'key=`']] as const) {
+    ['key: ["', '. '], ['--key ', '. '], ['const keys = [\n# ', '. '], ['-----BEGIN PRIVATE KEY-----', '. '], ['', 'key:[{'], ['', 'key=`'],
+    // Every line of a list holds an escaped quote, so no quote ahead ever closes: the search for one must not start again on each line.
+    ['key: [', 'a\\"\n'], ['"key": [', 'a\\"\n'], ['key: [', "a\\'\n"], ['tokens: [', 'a\\"\n']] as const) {
     tally(await test(`scrubber stays linear on ${JSON.stringify(prefix)} and 256 KB of ${JSON.stringify(unit)} (#851)`, () => {
       const text = prefix + unit.repeat(Math.ceil(256 * 1024 / unit.length));
       const t0 = Date.now();
@@ -1758,6 +1760,13 @@ export async function run(): Promise<number> {
       assert.ok(ms < 1000, `${ms} ms`);
     }));
   }
+
+  tally(await test('scrubSecretText: an unspaced != or !== compares, the same as the spaced form (#851)', () => {
+    for (const s of ['if(token!=null) x', 'if(token!==null) x', 'if (token != null) x', 'if (token !== null) x']) assert.strictEqual(redact.scrubSecretText(s), s);
+    assert.strictEqual(redact.scrubSecretText('if(token!=="abc")'), 'if(token!=="[redacted]")');
+    assert.strictEqual(redact.scrubSecretText('token?: "abc"'), 'token?: "[redacted]"');
+    assert.strictEqual(redact.scrubSecretText('token?=abc'), 'token?=[redacted]');
+  }));
 
   tally(await test('scrubber stays linear on a secret name followed by 256 KB of spaces (#851)', () => {
     const text = 'key' + ' '.repeat(256 * 1024);

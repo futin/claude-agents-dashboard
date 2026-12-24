@@ -28,8 +28,11 @@ export function isSecretName(name: string): boolean {
 
 /** A whole name run. The lookbehind starts it only at the head of the run, so one long run is scanned once, not once per position (#628). */
 const NAME = /(?<![A-Za-z0-9_-])[A-Za-z0-9_-]+/g;
-/** After a name: the closing quote of a quoted key (escaped or not), a subscript's `]`, a TypeScript `?`/`!`, then the operator. */
-const SEPARATOR = /(\\*["'])?\]?[?!]?([ \t]*)(={2,3}|!==?|=>|:=|(?:\?\?|\|\||[?+])?=|:)/y;
+/**
+ * After a name: the closing quote of a quoted key (escaped or not), a subscript's `]`, a TypeScript `?`/`!`, then the operator. The `?`/`!` is never the
+ * first character of an operator, or `if(token!=null)` read as `token!` `=` `null` and blanked the `null` the spaced form keeps.
+ */
+const SEPARATOR = /(\\*["'])?\]?(?:[?!](?!=))?([ \t]*)(={2,3}|!==?|=>|:=|(?:\?\?|\|\||[?+])?=|:)/y;
 /** An opening quote, with an optional Python/C#/shell string prefix and the backslashes of a string inside a string. */
 const OPENER = /(?:(?:[bBrRuUfF]{1,2}|[@$])(?=\\*["']))?(\\*)(["'`])/y;
 /** The text of a template literal up to its next backtick or the end of its line, whichever is first. */
@@ -75,6 +78,22 @@ interface Word { kind: 'word'; body: number; end: number }
 interface List { kind: 'list'; at: number; words: boolean; keyQuoted: boolean }
 type Value = Quoted | Word | List;
 
+/**
+ * Where the last search for a closing quote ended, per kind of quote, for the one text being walked. Whether a quote closes a string depends only on the
+ * backslashes right in front of it, never on where the string opened: the character before a body is always its opening quote, so no run of backslashes
+ * reaches past it. A search from `from` that found its close at `at` therefore answers every later search that starts in `[from, at]`, and one that found
+ * none (`at` -1) answers every search that starts at or after `from`. Without it a list whose every line holds an escaped quote (`key: [` and then `a\"` on
+ * each line) searched past every later quote once per line: 42 s on a 256 KB body (#851). Template literals stop at the end of their line and are not kept.
+ */
+let closes: { text: string; byKind: Map<string, { from: number; at: number }> } | null = null;
+
+/** Runs `fn` with {@link closes} kept for `text`, and puts back the one before. */
+function withCloses<T>(text: string, fn: () => T): T {
+  const outer = closes;
+  closes = { text, byKind: new Map() };
+  try { return fn(); } finally { closes = outer; }
+}
+
 function quotedAt(text: string, at: number): Quoted | null {
   const m = matchAt(OPENER, text, at);
   if (!m) return null;
@@ -91,15 +110,24 @@ function quotedAt(text: string, at: number): Quoted | null {
     const i = skip(TEMPLATE_TEXT, text, from);
     return text[i] === '`' ? i : -1;
   };
-  const first = nextDelimiter(body);
-  for (let i = first; i !== -1; i = nextDelimiter(i + 1)) {
+  const slashesBefore = (i: number): number => {
     let slashes = 0;
     while (i - slashes > body && text[i - slashes - 1] === '\\') slashes++;
-    // Unescaped inside a plain string; inside `\"…\"` the closing quote carries no more backslashes than the opening one did.
-    if (depth === 0 ? slashes % 2 === 0 : slashes <= depth) {
-      return { kind: 'quoted', body, end: depth === 0 ? i : i - slashes, next: i + delimiter.length, open: false };
-    }
+    return slashes;
+  };
+  // Unescaped inside a plain string; inside `\"…\"` the closing quote carries no more backslashes than the opening one did.
+  const closesAt = (i: number): boolean => (depth === 0 ? slashesBefore(i) % 2 === 0 : slashesBefore(i) <= depth);
+  const first = nextDelimiter(body);
+  const kept = quote !== '`' && closes?.text === text ? closes.byKind : null;
+  const key = depth + delimiter;
+  const last = kept?.get(key);
+  let close = -1;
+  if (last && body >= last.from && (last.at === -1 || body <= last.at)) close = last.at;
+  else {
+    for (let i = first; i !== -1; i = nextDelimiter(i + 1)) if (closesAt(i)) { close = i; break; }
+    kept?.set(key, { from: body, at: close });
   }
+  if (close !== -1) return { kind: 'quoted', body, end: depth === 0 ? close : close - slashesBefore(close), next: close + delimiter.length, open: false };
   const end = quote === '`' ? lineEnd(text, body) : Math.max(lineEnd(text, body), first);
   return { kind: 'quoted', body, end, next: end, open: quote !== '`' };
 }
@@ -208,6 +236,7 @@ function marksValue(text: string, from: number, to: number, firstIsLineStart: bo
  * may run on to the end of the text must not be started again for each word, quote or bracket.
  */
 function walkSecrets(text: string, firstIsLineStart: boolean, onSpan: (start: number, end: number) => void): number {
+  if (closes?.text !== text) return withCloses(text, () => walkSecrets(text, firstIsLineStart, onSpan));
   let openAt = -1;
   let commentEnd = -1;
   /** The end of the line at `at`, read once per line: one long line can open a list and a comment many times. The walk only moves forward. */
@@ -346,6 +375,8 @@ export function scrubSecretText(s: string): string {
  * ends, so `DB_PASSWORD="correct horse ` or a key's base64 lines could be served in clear (#628). A non-secret name's open quote is kept.
  */
 export function cutOpenSecretQuote(head: string): string {
+  // The walk and the second pass below read the same quotes, so they share one record of where each search for a close ended.
+  if (closes?.text !== head) return withCloses(head, () => cutOpenSecretQuote(head));
   let cut = walkSecrets(head, true, () => {});
   // Every name once more on its own: a stray quote earlier in the text can make the walk step over the name whose value is open.
   for (const m of head.matchAll(NAME)) {
