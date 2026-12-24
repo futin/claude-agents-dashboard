@@ -32,12 +32,14 @@ import { fileURLToPath } from 'node:url';
 
 import { loadConfig } from '../../server/lib/config.js';
 import {
+  CLI_CANDIDATES,
   offArgs,
   parseArgs,
   resolvePort,
   serveArgs,
   serveFailureRemedies,
-  serveUrl
+  serveUrl,
+  shownCli
 } from '../../scripts/tailnet.js';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -101,7 +103,8 @@ export function run(): number {
     // two numbers are deliberately different, because --https takes only 443,
     // 8443 and 10000 and so can never mirror an arbitrary dev port.
     assert.strictEqual(
-      stdout.trim().split(' ').slice(1).join(' '),
+      // Everything after the CLI, whose own path may be quoted and hold a space.
+      stdout.trim().replace(/^("[^"]*"|\S+) /, ''),
       `serve --bg --https=443 http://127.0.0.1:${WEB_PORT}`
     );
   }));
@@ -246,6 +249,14 @@ export function run(): number {
     assert.deepStrictEqual(offArgs('https', 5211), ['serve', '--https=443', 'off']);
     assert.deepStrictEqual(serveArgs('http', 5211), ['serve', '--bg', '--http=5211', 'http://127.0.0.1:5211']);
     assert.deepStrictEqual(offArgs('http', 5211), ['serve', '--http=5211', 'off']);
+  }));
+
+  r(test('finds the Windows-side CLI under WSL, after every native one, and prints its path quoted', () => {
+    const windows = '/mnt/c/Program Files/Tailscale/tailscale.exe';
+    assert.strictEqual(CLI_CANDIDATES.at(-1), windows);
+    assert.strictEqual(shownCli(windows), `"${windows}"`);
+    assert.strictEqual(shownCli('/usr/bin/tailscale'), '/usr/bin/tailscale');
+    assert.strictEqual(shownCli(undefined), 'tailscale');
   }));
 
   r(test('names the logged-out cause and the certificate cause, not just the operator one', () => {
