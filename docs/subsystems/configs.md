@@ -72,10 +72,10 @@ control (the type is a column now, not a collapsible header) and the
   in that project entry's `disabledMcpServers`/`disabledMcpjsonServers`. No dedupe across scopes. The group sits right after
   Plugins (first in a project), and its detail card renders from the payload — no FileBlock, see Invariants. Recent projects
   come from transcript cwds (same lookback as sessions, except pinned ones — below), deduped by cwd, newest-first.
-  The two cwds are read once per transcript and kept in memory against its mtime and size (`transcriptCwds` in `management.ts`), so a list rebuild parses
+  The two cwds are read once per transcript and kept in memory against its mtime and size (`cwdCache` in `management.ts`), so a list rebuild parses
   only the transcripts written since the last one; parsing all ~300 newest transcripts (2026-11-10) took 1.5–2.4s and stalled the server for every request.
-  The server fills that cache at startup (`warmProjectCwds`: every dir's newest transcript at any age, its two cwds alone, one asynchronous open each), and
-  starts it, with the
+  The server fills that cache at startup (`warmProjectCwds`: every dir's newest transcript at any age, its two cwds alone, one asynchronous open each,
+  plus the older ones the walk below asks), and starts it, with the
   desktop-store warm (`warmDesktopStore`), before the routines boot. **Every** pin-row and desktop-store reader awaits both warms while either is in
   flight (`pinWarmsReady`, #662) instead of doing their pass inline on the event loop: the pin-row readers through `server/lib/pin-rows.ts` (over
   `readyPinListOptions`) — `GET /api/pins`, the pin writes and their `pins.json` snapshot, `GET /api/configs`, `GET /api/git-stats`, the git-fetch timer, the
@@ -83,7 +83,9 @@ control (the type is a column now, not a collapsible header) and the
   sweeps no desktop store at all (`resolveProject` never reads the archive set). `GET /api/sessions/:id/row` awaits the desktop warm alone. `pinListOptions`,
   the synchronous builder, is private to `management.ts`; `test/guards/pin-options.test.ts` fails on a call anywhere else. Accepted gap: a dir whose newest
   transcript is archived is warmed on that transcript, so the reader's next-newest costs one parse on the first request.
-  Each dir publishes the cwd **it is named for**: of the newest transcript's launch and
+  The cwd belongs to the dir, not to its newest transcript: when that one names none (a session that has only queued a prompt), the dir's others are asked,
+  newest first, at any age and archived or not, at most 10 files (`cwdWalk`, #854). Only the name comes from them; `lastActiveMs` stays the newest one's.
+  Each dir publishes the cwd **it is named for**: of that transcript's launch and
   newest cwds, the one whose `encodeProjectDir` spelling equals the dirName. A session that
   chdir'd into a worktree drifts away from the dir it is filed under *and* writes into the
   worktree's dir too, so both dirs hold a transcript reporting the repo as launch cwd and the

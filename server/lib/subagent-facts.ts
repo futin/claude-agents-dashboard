@@ -13,7 +13,7 @@ import path from 'node:path';
 
 import type { AgentJob } from '../../shared/types.js';
 import { subagentDirOf } from './subagent-usage.js';
-import { describeTool, readTail } from './transcript.js';
+import { describeTool, readTailUntil } from './transcript.js';
 import { contentText } from './transcript-text.js';
 
 export interface SubagentFacts {
@@ -25,6 +25,7 @@ export interface SubagentFacts {
   blockedReason: NonNullable<AgentJob['blockedReason']> | null;
 }
 
+/** The first window; it grows while it holds no tool call or no message (`readTailUntil`). */
 const TAIL_BYTES = 64 * 1024;
 const LABEL_MAX = 80;
 const MEMO_MAX = 512;
@@ -90,17 +91,23 @@ function classify(rec: any): SubagentFacts['blockedReason'] {
   return null;
 }
 
-function readTailFacts(transcript: string): { lastTool: string | null; blockedReason: SubagentFacts['blockedReason'] } {
-  const tail = readTail(transcript, TAIL_BYTES);
-  if (!tail) return { lastTool: null, blockedReason: null };
+type TailFacts = Pick<SubagentFacts, 'lastTool' | 'blockedReason'>;
+
+function readTailFacts(transcript: string): TailFacts {
+  const found = readTailUntil(transcript, TAIL_BYTES, factsIn, f => f.lastTool !== null && f.classified);
+  return { lastTool: found?.lastTool ?? null, blockedReason: found?.blockedReason ?? null };
+}
+
+/** The facts one window's whole lines hold; `classified` once a message record decided `blockedReason`. */
+function factsIn(lines: string[], first: number): TailFacts & { classified: boolean } {
   const recs: any[] = [];
-  for (const line of tail.text.split('\n')) {
-    const t = line.trim();
+  for (let i = first; i < lines.length; i++) {
+    const t = lines[i]!.trim();
     if (!t) continue;
     try {
       const r = JSON.parse(t);
       if (r && typeof r === 'object') recs.push(r);
-    } catch { /* a cut first line, or a torn last one */ }
+    } catch { /* a torn line */ }
   }
   let lastTool: string | null = null;
   let blockedReason: SubagentFacts['blockedReason'] = null;
@@ -118,7 +125,7 @@ function readTailFacts(transcript: string): { lastTool: string | null; blockedRe
       }
     }
   }
-  return { lastTool, blockedReason };
+  return { lastTool, blockedReason, classified };
 }
 
 /**

@@ -73,6 +73,19 @@ export async function run(): Promise<number> {
     });
   }));
 
+  check(await testAsync('a pin whose newest transcript has no cwd is named by an older transcript of its folder (#854)', async () => {
+    await withProjects(async a => {
+      const dir = path.join(process.env.HOME!, '.claude', 'projects', a);
+      const old = path.join(dir, 'alpha.jsonl');
+      const past = Date.now() / 1000 - 40 * 86_400;
+      fs.utimesSync(old, past, past);
+      const fresh = path.join(dir, 'fresh.jsonl');
+      fs.writeFileSync(fresh, JSON.stringify({ type: 'queue-operation' }) + '\n');
+      const [row] = await readReadyPinRows(CONFIG, [a]);
+      assert.deepStrictEqual(row, { dirName: a, name: 'alpha', path: path.join(process.env.HOME!, 'alpha'), lastActiveMs: fs.statSync(fresh).mtimeMs, listed: true });
+    });
+  }));
+
   console.log(`\npin rows: ${ok}/${total} passed`);
   return total - ok;
 }

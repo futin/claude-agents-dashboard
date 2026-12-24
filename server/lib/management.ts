@@ -714,7 +714,9 @@ export const OLDER_PROJECTS_DAYS = 30;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-type Newest = Map<string, { file: string; mtimeMs: number; size: number }>;
+/** What the cwd cache needs of a transcript: its path and the stat that keys its entry. */
+type StampedFile = { file: string; mtimeMs: number; size: number };
+type Newest = Map<string, StampedFile>;
 
 function lookbackMsOf(config: Partial<Config>): number {
   const lookbackHours = (config.lookbackHours ?? 0) > 0 ? (config.lookbackHours as number) : 48;
@@ -748,37 +750,78 @@ function newestPerDir(transcripts: readonly TranscriptRef[], keep: (t: { id: str
 /** The two cwds {@link refsByCwd} reads off a transcript, or null when it could not be parsed. */
 type TranscriptCwds = { originCwd: string | null; cwd: string | null } | null;
 
-/** Above this many files the cache is dropped whole: one entry per project dir is the steady state, so this is only reached by churn. */
+/** Above this many files the cache is dropped whole: about one entry per project dir is the steady state, so this is only reached by churn. */
 const CWD_CACHE_MAX = 4096;
-const cwdCache = new Map<string, { mtimeMs: number; size: number; cwds: TranscriptCwds }>();
 
 /**
- * The cwds of one transcript, parsed once per (mtime, size). `refsByCwd` runs over every project dir's newest transcript, about 300 of them on this
+ * The cwds held per transcript, parsed once per (mtime, size). `refsByCwd` runs over every project dir's newest transcript, about 300 of them on this
  * machine (2026-11-10), synchronously and several times per `GET /api/pins` and `GET /api/git-stats`. Parsing them all took 1.5-2.4s and stalled every
  * other request behind it. An appended transcript changes both keys, so only the sessions that wrote since the last read are parsed again. The server
  * fills it at startup ({@link warmProjectCwds}), so the first read after a restart does not pay that pass either.
  */
-function transcriptCwds(t: { file: string; mtimeMs: number; size: number }): TranscriptCwds {
-  const hit = cwdCache.get(t.file);
-  if (hit && hit.mtimeMs === t.mtimeMs && hit.size === t.size) return hit.cwds;
-  const parsed = readTranscript(t.file);
-  return rememberCwds(t, parsed ? { originCwd: parsed.originCwd, cwd: parsed.cwd } : null);
-}
+const cwdCache = new Map<string, { mtimeMs: number; size: number; cwds: TranscriptCwds }>();
 
-function rememberCwds(t: { file: string; mtimeMs: number; size: number }, cwds: TranscriptCwds): TranscriptCwds {
+function rememberCwds(t: StampedFile, cwds: TranscriptCwds): TranscriptCwds {
   if (cwdCache.size >= CWD_CACHE_MAX) cwdCache.clear();
   cwdCache.set(t.file, { mtimeMs: t.mtimeMs, size: t.size, cwds });
   return cwds;
+}
+
+/** One transcript's two cwds through the full parse, whose tail memo the sessions poll shares. */
+function transcriptCwds(file: string): TranscriptCwds {
+  const parsed = readTranscript(file);
+  return parsed && { originCwd: parsed.originCwd, cwd: parsed.cwd };
+}
+
+/** Most transcripts of one folder {@link cwdWalk} asks for a cwd. */
+const CWD_WALK_MAX = 10;
+
+/**
+ * The cwds a project folder is known by: its `newest` transcript's, or, when that one names none (a session that has only queued a prompt), those of the
+ * folder's next newest that does. The cwd belongs to the folder, so any age and an archived transcript will do; at most {@link CWD_WALK_MAX} are asked.
+ * Yields each file the cache does not hold and expects its cwds back, so the request path (`folderCwds`) and the startup warm (`warmFolderCwds`) take the
+ * same walk, one reading inline and one off the event loop. `test/guards/transcript-windows.test.ts` pins that nothing reads a transcript's cwds around it.
+ */
+function* cwdWalk(dirName: string, newest: StampedFile, transcripts: readonly TranscriptRef[]): Generator<StampedFile, TranscriptCwds, TranscriptCwds> {
+  const ask = function* (t: StampedFile): Generator<StampedFile, TranscriptCwds, TranscriptCwds> {
+    const hit = cwdCache.get(t.file);
+    const cwds = hit && hit.mtimeMs === t.mtimeMs && hit.size === t.size ? hit.cwds : rememberCwds(t, yield t);
+    return cwds && (cwds.originCwd || cwds.cwd) ? cwds : null;
+  };
+  const named = yield* ask(newest);
+  if (named) return named;
+  const others = transcripts.filter(t => t.dirName === dirName && t.file !== newest.file).sort((a, b) => b.mtimeMs - a.mtimeMs);
+  for (const t of others.slice(0, CWD_WALK_MAX - 1)) {
+    const cwds = yield* ask(t);
+    if (cwds) return cwds;
+  }
+  return null;
+}
+
+/** {@link cwdWalk}, reading each file inline. */
+function folderCwds(dirName: string, newest: StampedFile, transcripts: readonly TranscriptRef[]): TranscriptCwds {
+  const walk = cwdWalk(dirName, newest, transcripts);
+  let step = walk.next();
+  while (!step.done) step = walk.next(transcriptCwds(step.value.file));
+  return step.value;
+}
+
+/** {@link cwdWalk}, reading each file through one asynchronous open. */
+async function warmFolderCwds(dirName: string, newest: StampedFile, transcripts: readonly TranscriptRef[]): Promise<void> {
+  const walk = cwdWalk(dirName, newest, transcripts);
+  let step = walk.next();
+  while (!step.done) step = walk.next(await readCwds(step.value.file));
 }
 
 /** The cwd warm now running, held so a second call and {@link projectCwdsReady} share it; cleared when it settles. */
 let cwdWarm: Promise<void> | null = null;
 
 /**
- * Read the cwds of every project dir's newest transcript into the cwd cache, one asynchronous open each (`readCwds`), so the first `GET /api/pins` after a
- * restart finds the cache warm instead of parsing ~300 transcripts inline. No age and no archive filter: it warms the superset any reader's filter
- * picks from, bar a dir whose newest transcript is archived, which costs one parse on the first request. While one warm runs, every further call
- * returns that same promise; once it settles, the next call starts a new pass. Never rejects: an absent root resolves at once.
+ * Read the cwds of every project dir's newest transcript into the cwd cache ({@link cwdWalk}), one asynchronous open each (`readCwds`), so the first `GET
+ * /api/pins` after a restart finds the cache warm instead of parsing ~300 transcripts inline. No age and no archive filter: it warms the superset any reader's
+ * filter picks from, bar a dir whose newest transcript is archived, which costs one parse on the first request (more only when the next newest names no cwd).
+ * While one warm runs, every further call returns that same promise; once it settles, the next call starts a new pass. Never rejects: an absent root resolves
+ * at once.
  */
 export function warmProjectCwds(options: { root?: string } = {}): Promise<void> {
   if (cwdWarm) return cwdWarm;
@@ -816,9 +859,9 @@ export function resetProjectCwdsCache(): void {
 async function parseNewestCwds(root: string): Promise<void> {
   try {
     await warmListing(root);
-    for (const t of newestPerDir(sharedListing(root), () => true).values()) {
-      const hit = cwdCache.get(t.file);
-      if (!hit || hit.mtimeMs !== t.mtimeMs || hit.size !== t.size) rememberCwds(t, await readCwds(t.file));
+    const transcripts = sharedListing(root);
+    for (const [dirName, t] of newestPerDir(transcripts, () => true)) {
+      await warmFolderCwds(dirName, t, transcripts);
       await yieldToLoop();
     }
   } catch {
@@ -827,13 +870,13 @@ async function parseNewestCwds(root: string): Promise<void> {
 }
 
 /**
- * Resolve each dir's newest transcript to the cwd that dir is named for, deduped
+ * Resolve each dir to the cwd it is named for ({@link cwdWalk} over `transcripts`), deduped
  * by cwd (newest wins). Not yet filtered by {@link isListedProjectPath}.
  */
-function refsByCwd(newest: Newest): Map<string, ProjectRef> {
+function refsByCwd(newest: Newest, transcripts: readonly TranscriptRef[]): Map<string, ProjectRef> {
   const byCwd = new Map<string, ProjectRef>();
   for (const [dirName, t] of newest) {
-    const parsed = transcriptCwds(t);
+    const parsed = folderCwds(dirName, t, transcripts);
     if (!parsed) continue;
     // A session that chdir's into a worktree drifts away from the dir it is
     // filed under, and writes into the worktree's dir as well — so both dirs
@@ -893,7 +936,7 @@ export function listRecentProjects(config: Partial<Config>, options: ProjectsOpt
 
   // bug-21: only now, once each dir has settled on its cwd, ask whether that cwd belongs on the rail at all.
   const claudeRoots = options.claudeRoots;
-  return [...refsByCwd(newest).values()]
+  return [...refsByCwd(newest, transcripts).values()]
     .filter(r => isListedProjectPath(r.path) && !(claudeRoots && isClaudeOwned(r.path, claudeRoots)))
     .map(r => (pinned && pinned.has(r.dirName) ? { ...r, pinned: true as const } : r))
     .sort((a, b) => b.lastActiveMs - a.lastActiveMs);
@@ -919,7 +962,7 @@ export function listOlderProjects(config: Partial<Config>, options: ProjectsOpti
   // One guard for "already listed", by cwd: it drops every recent and pinned dir, and an old dir
   // sharing a cwd with a listed one — a project is offered once or not at all.
   const listed = new Set(listRecentProjects(config, options).map(r => r.path));
-  return [...refsByCwd(newest).values()]
+  return [...refsByCwd(newest, transcripts).values()]
     .filter(r => !listed.has(r.path) && !isClaudeOwned(r.path, claudeRoots) && isListedProjectPath(r.path))
     .sort((a, b) => b.lastActiveMs - a.lastActiveMs);
 }
@@ -935,15 +978,16 @@ export function listPinRows(config: Partial<Config>, dirNames: readonly string[]
   const byDir = new Map(recent.map(r => [r.dirName, r]));
   const listedPaths = new Set(recent.map(r => r.path));
   const unlisted = new Set(dirNames.filter(d => !byDir.has(d)));
+  const transcripts = unlisted.size > 0 ? transcriptsOf(options) : [];
   const stale = unlisted.size > 0
-    ? newestPerDir(transcriptsOf(options), t => unlisted.has(t.dirName))
+    ? newestPerDir(transcripts, t => unlisted.has(t.dirName))
     : new Map() as Newest;
 
   return dirNames.map(dirName => {
     const hit = byDir.get(dirName);
     if (hit) return { dirName, name: hit.name, path: hit.path, lastActiveMs: hit.lastActiveMs, listed: true };
     const t = stale.get(dirName);
-    const ref = t ? [...refsByCwd(new Map([[dirName, t]])).values()][0] : undefined;
+    const ref = t ? [...refsByCwd(new Map([[dirName, t]]), transcripts).values()][0] : undefined;
     if (!ref) return { dirName, name: dirName, path: null, lastActiveMs: null, listed: false };
     return { dirName, name: ref.name, path: ref.path, lastActiveMs: ref.lastActiveMs, listed: listedPaths.has(ref.path) };
   });

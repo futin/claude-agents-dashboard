@@ -1647,6 +1647,79 @@ export async function run(): Promise<number> {
     await second;
   }));
 
+  /* ------------------------------------------------ #854: a project keeps its name when its newest transcript has none */
+
+  /** What `fn` opened under `root`, by file name. */
+  const openedUnder = (root: string, fn: () => void): string[] => {
+    const real = fs.openSync;
+    const seen: string[] = [];
+    fs.openSync = ((...a: Parameters<typeof fs.openSync>) => {
+      if (String(a[0]).startsWith(root)) seen.push(path.basename(String(a[0])));
+      return real(...a);
+    }) as typeof fs.openSync;
+    try { fn(); } finally { fs.openSync = real; }
+    return [...new Set(seen)].sort();
+  };
+  const NAMELESS_NOW = Date.parse('2026-12-01T12:00:00Z');
+  const hoursAgo = (h: number) => NAMELESS_NOW - h * 3600_000;
+
+  tally(await test('listRecentProjects: an older transcript names the project when the newest has no cwd', async () => {
+    const proj = makeProject();
+    for (const olderHours of [2, 24 * 90]) {
+      mgmt.resetProjectCwdsCache();
+      const root = makeProjectsRoot([
+        { dirName: '-n', id: 'new', cwd: null, mtimeMs: hoursAgo(1) },
+        { dirName: '-n', id: 'old', cwd: proj, mtimeMs: hoursAgo(olderHours) }
+      ]);
+      const refs = mgmt.listRecentProjects({ lookbackHours: 24 }, { root, now: NAMELESS_NOW });
+      assert.deepStrictEqual(refs.map(r => [r.dirName, r.path, r.lastActiveMs]), [['-n', proj, hoursAgo(1)]], `older by ${olderHours} h`);
+      const archived = mgmt.listRecentProjects({ lookbackHours: 24 }, { root, now: NAMELESS_NOW, archivedIds: new Set(['old']) });
+      assert.deepStrictEqual(archived, refs, 'an archived transcript still names its folder');
+    }
+  }));
+
+  tally(await test('listRecentProjects: the folder\'s transcripts are tried newest first, and only until one names a cwd', async () => {
+    mgmt.resetProjectCwdsCache();
+    const [a, b] = [makeProject(), makeProject()];
+    const root = makeProjectsRoot([
+      { dirName: '-n', id: 't4', cwd: b, mtimeMs: hoursAgo(4) },
+      { dirName: '-n', id: 't1', cwd: null, mtimeMs: hoursAgo(1) },
+      { dirName: '-n', id: 't3', cwd: a, mtimeMs: hoursAgo(3) },
+      { dirName: '-n', id: 't2', cwd: null, mtimeMs: hoursAgo(2) }
+    ]);
+    let paths: string[] = [];
+    const opened = openedUnder(root, () => { paths = mgmt.listRecentProjects({ lookbackHours: 24 }, { root, now: NAMELESS_NOW }).map(r => r.path); });
+    assert.deepStrictEqual(paths, [a]);
+    assert.deepStrictEqual(opened, ['t1.jsonl', 't2.jsonl', 't3.jsonl']);
+  }));
+
+  tally(await test('listRecentProjects: a folder no transcript names is not listed, after at most 10 files', async () => {
+    mgmt.resetProjectCwdsCache();
+    const root = makeProjectsRoot(Array.from({ length: 14 }, (_, i) => ({ dirName: '-n', id: `t${i}`, cwd: null, mtimeMs: hoursAgo(1 + i / 10) })));
+    let refs: unknown[] = [null];
+    const opened = openedUnder(root, () => { refs = mgmt.listRecentProjects({ lookbackHours: 24 }, { root, now: NAMELESS_NOW }); });
+    assert.deepStrictEqual(refs, []);
+    assert.strictEqual(opened.length, 10);
+    assert.strictEqual(mgmt.listPinRows({ lookbackHours: 24 }, ['-n'], { root, now: NAMELESS_NOW })[0]!.path, null);
+  }));
+
+  tally(await test('warmProjectCwds walks a nameless folder too: the first listRecentProjects after it opens no file', async () => {
+    mgmt.resetProjectCwdsCache();
+    resetListingCache();
+    const proj = makeProject();
+    const root = makeProjectsRoot([
+      { dirName: '-n', id: 'new', cwd: null, mtimeMs: hoursAgo(1) },
+      { dirName: '-n', id: 'old', cwd: proj, mtimeMs: hoursAgo(50) },
+      { dirName: '-none', id: 'z1', cwd: null, mtimeMs: hoursAgo(1) },
+      { dirName: '-none', id: 'z2', cwd: null, mtimeMs: hoursAgo(2) }
+    ]);
+    await mgmt.warmProjectCwds({ root });
+    let paths: string[] = [];
+    const opened = openedUnder(root, () => { paths = mgmt.listRecentProjects({ lookbackHours: 24 }, { root, now: NAMELESS_NOW }).map(r => r.path); });
+    assert.deepStrictEqual([paths, opened], [[proj], []]);
+    resetListingCache();
+  }));
+
   console.log(`\nmanagement: ${p} passed, ${f} failed`);
   return f;
 }

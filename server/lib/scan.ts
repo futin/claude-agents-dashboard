@@ -1031,7 +1031,10 @@ function pickerProjectOf(cwd: string, claudeRoots: readonly string[]): string | 
 export interface ScanCandidates {
   /** The candidate pool, newest first: every ref the row loop may parse, at most `maxSessions * 2` per pool. */
   candidates: TranscriptRef[];
-  /** Project of every transcript in the lookback, from the cached head read alone; null = unknown until the row is parsed, '' = no picker project. */
+  /**
+   * Project of every transcript in the lookback but the token renewals', from the cached head read alone; null = unknown until the row is parsed, '' = no
+   * picker project.
+   */
   projectOf: Map<TranscriptRef, string | null>;
   /** The `?project=` filter, null when there is none. */
   wanted: ReadonlySet<string> | null;
@@ -1084,14 +1087,16 @@ export function scanCandidates(config: Partial<Config>, options: ScanOptions = {
 
   // Project of every transcript in the lookback from the cached head read alone (`launchCwd`), never the tail parse: this runs over all of them each
   // poll, ~226 at a 7-day lookback (2026-10-21). null = the head holds no cwd yet, so the project is unknown until the row is parsed. The dashboard's own
-  // token-renewal cwd is plumbing that `sessionFromRef` drops, so it is no project to offer.
+  // token-renewal transcripts are left out here, before anything is counted or a tail is read: `sessionFromRef` would drop them only after each had taken a
+  // pool slot. Its own check stays for a renewal whose head holds no cwd.
   const refresh = normCwd(refreshCwd(options.homeDir));
   const claudeRoots = options.claudeRoots ?? defaultClaudeRoots(options.homeDir);
   const projectOf = new Map<TranscriptRef, string | null>();
   for (const t of inLookback) {
     const cwd = launchCwd(t.file, t.size);
+    if (cwd && normCwd(cwd) === refresh) continue;
     // '' = a cwd the picker offers nothing for: known, so a `?project=` filter drops it here instead of parsing it.
-    projectOf.set(t, cwd && normCwd(cwd) !== refresh ? pickerProjectOf(cwd, claudeRoots) ?? '' : null);
+    projectOf.set(t, cwd ? pickerProjectOf(cwd, claudeRoots) ?? '' : null);
   }
   const wanted = options.projects && options.projects.size ? options.projects : null;
   // Under a filter, matching and still-unknown transcripts each get a pool of their own: unknowns sharing one pool could fill it ahead of every
@@ -1105,10 +1110,11 @@ export function scanCandidates(config: Partial<Config>, options: ScanOptions = {
   const poolSize = maxSessions * 2;
   const candidates: TranscriptRef[] = [];
   let matched = 0, unknown = 0;
-  for (const t of inLookback) {
+  // In insertion order, so newest first.
+  for (const [t, project] of projectOf) {
     if (matched >= poolSize && (!wanted || unknown >= poolSize)) break;
-    const p = wanted ? projectOf.get(t) : '';
-    if (p == null) { if (unknown < poolSize && onAccount(t)) { unknown++; candidates.push(t); } }
+    const p = wanted ? project : '';
+    if (p === null) { if (unknown < poolSize && onAccount(t)) { unknown++; candidates.push(t); } }
     else if ((!wanted || wanted.has(p)) && matched < poolSize && onAccount(t)) { matched++; candidates.push(t); }
   }
 

@@ -353,13 +353,15 @@ export function run(): number {
 
   // A record big enough to pad a fixture past a window boundary, carrying no cwd.
   const pad = (i: number) => ({ type: 'progress', note: 'p' + i + '-' + 'x'.repeat(280) });
+  // A newest record with everything the scan wants (a turn, usage, a cwd), so a 400-byte window is enough and never grows into the head (#854).
+  const lastTurn = (cwd: string) => ({ type: 'assistant', cwd, message: { role: 'assistant', stop_reason: 'end_turn', usage: { input_tokens: 5 } } });
 
   if (test('originCwd is the oldest cwd, cwd the newest, when the tail is truncated', () => {
     tr.resetOriginCache();
     const file = fixture([
       { type: 'attachment', cwd: '/a/repo', timestamp: '2026-09-01T10:00:00Z' },
       ...Array.from({ length: 8 }, (_, i) => pad(i)),
-      { type: 'user', cwd: '/a/repo/sub', message: { role: 'user', content: 'x' }, timestamp: '2026-09-01T10:05:00Z' }
+      lastTurn('/a/repo/sub')
     ]);
     const p = tr.readTranscript(file, { tailBytes: 400 })!;
     assert.strictEqual(p.originCwd, '/a/repo');
@@ -371,7 +373,7 @@ export function run(): number {
     const file = fixture([
       { type: 'attachment', cwd: '/a/repo', timestamp: '2026-09-01T10:00:00Z' },
       ...Array.from({ length: 8 }, (_, i) => pad(i)),
-      { type: 'user', cwd: '/a/repo', message: { role: 'user', content: 'x' }, timestamp: '2026-09-01T10:05:00Z' }
+      lastTurn('/a/repo')
     ]);
     const p = tr.readTranscript(file, { tailBytes: 400 })!;
     assert.strictEqual(p.originCwd, '/a/repo');
@@ -384,7 +386,7 @@ export function run(): number {
     // 16 KB head window genuinely misses. No guess is made.
     const file = fixture([
       ...Array.from({ length: 60 }, (_, i) => pad(i)),
-      { type: 'user', cwd: '/a/repo/sub', message: { role: 'user', content: 'x' }, timestamp: '2026-09-01T10:05:00Z' }
+      lastTurn('/a/repo/sub')
     ]);
     const p = tr.readTranscript(file, { tailBytes: 400 })!;
     assert.strictEqual(p.originCwd, null);
@@ -398,7 +400,7 @@ export function run(): number {
     const line = (r: unknown) => JSON.stringify(r) + '\n';
     const head = line({ type: 'attachment', cwd: '/a/repo', timestamp: '2026-09-01T10:00:00Z' });
     const body = (n: number) => Array.from({ length: n }, (_, i) => line(pad(i))).join('');
-    const newest = line({ type: 'user', cwd: '/a/repo/sub', message: { role: 'user', content: 'x' }, timestamp: '2026-09-01T10:05:00Z' });
+    const newest = line(lastTurn('/a/repo/sub'));
 
     fs.writeFileSync(file, head + body(20) + newest);
     assert.strictEqual(tr.readTranscript(file, { tailBytes: 400 })!.originCwd, '/a/repo');
@@ -419,7 +421,7 @@ export function run(): number {
 
   // ---- owner: the account a transcript names itself ---------------------------
   const ownerRec = (accountUuid: string) => ({ type: 'session-owner', accountUuid, organizationUuid: 'org', sessionId: 's' });
-  const turn = (text: string) => ({ type: 'assistant', message: { role: 'assistant', model: 'claude-opus-4-8', stop_reason: 'end_turn', content: [{ type: 'text', text }], usage: { input_tokens: 5 } } });
+  const turn = (text: string) => ({ type: 'assistant', cwd: '/a/repo', message: { role: 'assistant', model: 'claude-opus-4-8', stop_reason: 'end_turn', content: [{ type: 'text', text }], usage: { input_tokens: 5 } } });
   /** Longer than the head window and the tail window together, so neither reaches into the other. */
   const middle = Array.from({ length: 700 }, (_, i) => turn(`${i} ${'x'.repeat(500)}`));
   const ownerCase = (head: unknown[], tail: unknown[]): string | null => {
@@ -510,7 +512,7 @@ export function run(): number {
     tc.resetTitleCache();
     mi.resetModelIdentityCache();
     const line = (r: unknown) => JSON.stringify(r) + '\n';
-    const body = Array.from({ length: 20 }, (_, i) => line(pad(i))).join('');
+    const body = Array.from({ length: 20 }, (_, i) => line(pad(i))).join('') + line(lastTurn('/a/repo'));
     const a = originFile('/a/repo', body);
     const b = originFile('/b/repo', body);
     for (const file of [a, b]) assert.ok(tr.readTranscript(file, { tailBytes: 400 }));
@@ -708,9 +710,9 @@ export function run(): number {
     assert.strictEqual(tr.lastSessionEffort(file), 'max');
   })) p++; else f++;
 
-  if (test('lastSessionEffort: an effort older than the window is not found', () => {
-    const file = rawFixture(effLine('high') + padLine(WINDOW + 1024));
-    assert.strictEqual(tr.readTail(file, WINDOW)!.text.includes('"effort"'), false, 'fixture must bury the effort');
+  if (test('lastSessionEffort: an effort older than the largest window is not found', () => {
+    const file = rawFixture(effLine('high') + padLine(tr.TAIL_MAX_BYTES + 1024));
+    assert.strictEqual(tr.readTail(file, tr.TAIL_MAX_BYTES)!.text.includes('"effort"'), false, 'fixture must bury the effort');
     assert.strictEqual(tr.lastSessionEffort(file), null);
   })) p++; else f++;
 
@@ -747,8 +749,8 @@ export function run(): number {
   })) p++; else f++;
 
   if (test('lastSessionPermissionMode: a mode only in the head window is still found', () => {
-    const file = rawFixture(modeLine('plan') + padLine(WINDOW + 1024));
-    assert.strictEqual(tr.readTail(file, WINDOW)!.text.includes('"permissionMode"'), false, 'fixture must bury the mode below the tail');
+    const file = rawFixture(modeLine('plan') + padLine(tr.TAIL_MAX_BYTES + 1024));
+    assert.strictEqual(tr.readTail(file, tr.TAIL_MAX_BYTES)!.text.includes('"permissionMode"'), false, 'fixture must bury the mode below the tail');
     assert.strictEqual(tr.lastSessionPermissionMode(file), 'plan');
   })) p++; else f++;
 
@@ -764,6 +766,193 @@ export function run(): number {
     assert.ok(tail.text.startsWith('{'), 'fixture must open the window on a parseable fragment');
     // The head's first line is the same record behind an `x`, so it fails to parse there too: null proves the tail skipped it.
     assert.strictEqual(tr.lastSessionPermissionMode(file), null);
+  })) p++; else f++;
+
+  /* ------------------------------------------------ #854: a tail window that grows until it is enough */
+  const big = (chars: number, extra: Record<string, unknown> = {}) =>
+    ({ type: 'user', ...extra, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't', content: 'x'.repeat(chars) }] } });
+  const asst = (stop: string, tokens: number, extra: Record<string, unknown> = {}) => ({
+    type: 'assistant', cwd: '/g/repo', entrypoint: 'cli', version: '2.1.0', effort: 'high', timestamp: '2026-07-01T09:00:00Z', ...extra,
+    message: {
+      role: 'assistant', model: 'claude-haiku-4-5-20251001', stop_reason: stop, usage: { input_tokens: tokens },
+      content: stop === 'tool_use' ? [{ type: 'tool_use', name: 'Bash', input: { command: 'ls' } }] : [{ type: 'text', text: 'ok' }]
+    }
+  });
+  const said = (content: string, extra: Record<string, unknown> = {}) =>
+    ({ type: 'user', cwd: '/g/repo', timestamp: '2026-07-01T09:10:00Z', ...extra, message: { role: 'user', content } });
+  const echo = (cmd: string) => said(`<command-name>/${cmd}</command-name>\n<command-message>${cmd}</command-message>\n<command-args></command-args>`);
+  const stdout = said('<local-command-stdout>done</local-command-stdout>', { timestamp: '2026-07-01T09:11:00Z' });
+  const caveat = said('<local-command-caveat>Caveat: local commands</local-command-caveat>', { isMeta: true });
+  /** Every `readSync` `fn` makes, as [length asked for, position]. */
+  const readsOf = (fn: () => void): [number, number][] => {
+    const real = fs.readSync;
+    const seen: [number, number][] = [];
+    (fs as { readSync: unknown }).readSync = (fd: number, buf: Buffer, offset: number, length: number, position: number) => {
+      seen.push([length, position]);
+      return real(fd, buf, offset, length, position);
+    };
+    try { fn(); } finally { (fs as { readSync: unknown }).readSync = real; }
+    return seen;
+  };
+  /** The window sizes read up to the end of `file`, in order. */
+  const tailWindows = (file: string, fn: () => void): number[] => {
+    const { size } = fs.statSync(file);
+    return readsOf(fn).filter(([length, position]) => position + length === size).map(([length]) => length);
+  };
+
+  if (test('a 300,000-character tool result as the last record: the session keeps its message, tokens and entrypoint', () => {
+    const s = tr.readTranscript(fixture([asst('tool_use', 5000), big(300_000)]))!;
+    assert.deepStrictEqual(
+      [s.hasMessages, s.tokens, s.turnComplete, s.entrypoint, s.cwd, s.commandOnly], [true, 5000, false, 'cli', '/g/repo', false]);
+  })) p++; else f++;
+
+  if (test('a 300,000-character attachment before a /model echo: the real session is not "only slash commands"', () => {
+    const s = tr.readTranscript(fixture([asst('end_turn', 5000), { type: 'attachment', pad: 'x'.repeat(300_000) }, echo('model')]))!;
+    assert.deepStrictEqual([s.commandOnly, s.tokens, s.turnComplete], [false, 5000, true]);
+  })) p++; else f++;
+
+  if (test('a last record of 5 MB: no message, no throw, and no window above 4 MiB', () => {
+    const file = fixture([asst('tool_use', 5000), big(5_000_000)]);
+    let s: tr.ParsedTranscript | null = null;
+    const windows = tailWindows(file, () => { s = tr.readTranscript(file); });
+    assert.strictEqual(s!.hasMessages, false);
+    assert.deepStrictEqual(windows, [256 * 1024, 1024 * 1024, 4 * 1024 * 1024]);
+    assert.strictEqual(tr.TAIL_MAX_BYTES, 4 * 1024 * 1024);
+  })) p++; else f++;
+
+  if (test('a 257 KB file with everything in the first window: the tail is read once', () => {
+    const file = fixture([{ type: 'attachment', cwd: '/g/repo', pad: 'x'.repeat(257 * 1024) }, asst('end_turn', 5000)]);
+    assert.ok(fs.statSync(file).size > tr.DEFAULT_TAIL_BYTES, 'fixture must exceed the window');
+    assert.deepStrictEqual(tailWindows(file, () => { tr.readTranscript(file); }), [tr.DEFAULT_TAIL_BYTES]);
+  })) p++; else f++;
+
+  if (test('a grown window is one memo scan, and an unchanged file is not read again', () => {
+    tr.resetTranscriptMemo();
+    const file = fixture([asst('tool_use', 5000), big(300_000)]);
+    tr.readTranscript(file);
+    assert.deepStrictEqual(tailWindows(file, () => { tr.readTranscript(file); }), []);
+    assert.deepStrictEqual([tr.transcriptMemoStats().scans, tr.transcriptMemoStats().hits], [1, 1]);
+    tr.resetTranscriptMemo();
+  })) p++; else f++;
+
+  if (test('lastSessionEffort and lastSessionPermissionMode look past a 300,000-character record', () => {
+    assert.strictEqual(tr.lastSessionEffort(fixture([asst('tool_use', 5000), big(300_000)])), 'high');
+    // The mode sits mid-file: past the 16 KB head, so only a grown tail reaches it.
+    const mid = fixture([{ type: 'attachment', pad: 'x'.repeat(40_000) }, said('go', { permissionMode: 'plan' }), big(300_000)]);
+    assert.strictEqual(tr.lastSessionPermissionMode(mid), 'plan');
+  })) p++; else f++;
+
+  if (test('readTailUntil: an unreadable file answers null; nothing enough answers the last window\'s value', () => {
+    assert.strictEqual(tr.readTailUntil(path.join(os.tmpdir(), 'cad-tr-absent'), 100, () => 1, () => true), null);
+    const file = fixture(['x'.repeat(1000)]);
+    const seen: number[] = [];
+    assert.strictEqual(tr.readTailUntil(file, 100, (_l, _f, tail) => { seen.push(tail.text.length); return seen.length; }, () => false), 3);
+    assert.deepStrictEqual(seen, [100, 400, 1000]);
+  })) p++; else f++;
+
+  /* ------------------------------------------------ #854: the echo of a local command is not the turn */
+  const boundary = (trigger: string, meta: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) =>
+    ({ type: 'system', subtype: 'compact_boundary', ...extra, compactMetadata: { trigger, ...meta } });
+  const summary = said('This session is being continued from a previous conversation', { isCompactSummary: true });
+  const complete = (...recs: unknown[]): boolean => tr.readTranscript(fixture(recs))!.turnComplete;
+
+  if (test('a /model echo after end_turn leaves the turn finished; lastMessageTs is still the echo\'s', () => {
+    const s = tr.readTranscript(fixture([asst('end_turn', 100), echo('model'), stdout]))!;
+    assert.strictEqual(s.turnComplete, true);
+    assert.strictEqual(s.lastMessageTs, '2026-07-01T09:11:00Z');
+    assert.strictEqual(s.commandOnly, false);
+  })) p++; else f++;
+
+  if (test('a /model echo typed during a turn leaves the turn open, and a question waiting', () => {
+    assert.strictEqual(complete(asst('tool_use', 100), echo('model'), stdout), false);
+    const ask = { type: 'assistant', message: { role: 'assistant', stop_reason: 'tool_use', content: [{ type: 'tool_use', name: 'AskUserQuestion', input: {} }] } };
+    assert.strictEqual(tr.readTranscript(fixture([ask, echo('model'), stdout]))!.waitingOnQuestion, true);
+  })) p++; else f++;
+
+  if (test('a skill command and a ! command open a turn: they are not echoes', () => {
+    const skill = said('<command-message>review</command-message>\n<command-name>/review</command-name>');
+    assert.strictEqual(complete(asst('end_turn', 100), skill), false);
+    assert.strictEqual(complete(asst('end_turn', 100), skill, said('Base directory for this skill: /s', { isMeta: true })), false);
+    assert.strictEqual(complete(asst('end_turn', 100), said('<bash-input>ls</bash-input>')), false);
+  })) p++; else f++;
+
+  if (test('an API error stays on the row after a /login', () => {
+    const err = { type: 'assistant', isApiErrorMessage: true, error: 'authentication_failed', message: { role: 'assistant', model: '<synthetic>', content: [{ type: 'text', text: 'Please run /login' }] } };
+    const s = tr.readTranscript(fixture([asst('end_turn', 100), err, echo('login'), stdout]))!;
+    assert.strictEqual(s.turnComplete, true);
+    assert.strictEqual(s.apiError!.kind, 'authentication_failed');
+  })) p++; else f++;
+
+  if (test('a manual compaction ends the turn, an automatic one runs inside it', () => {
+    assert.strictEqual(complete(asst('end_turn', 100), boundary('manual'), summary, caveat, echo('compact'), stdout), true);
+    assert.strictEqual(complete(asst('end_turn', 100), boundary('manual'), summary), true);
+    assert.strictEqual(complete(asst('end_turn', 100), boundary('auto'), summary), false);
+    assert.strictEqual(complete(asst('end_turn', 100), summary), false, 'a summary with no boundary reads open');
+    assert.strictEqual(complete(boundary('manual'), boundary('auto'), summary), false, 'the next older boundary decides');
+    assert.strictEqual(complete(asst('end_turn', 100), boundary('auto'), boundary('manual', {}, { isSidechain: true }), summary), false);
+  })) p++; else f++;
+
+  if (test('a file of nothing but echoes is still commandOnly', () => {
+    const s = tr.readTranscript(fixture([caveat, echo('login'), stdout]))!;
+    assert.deepStrictEqual([s.commandOnly, s.hasMessages, s.tokens], [true, true, 0]);
+  })) p++; else f++;
+
+  /* ------------------------------------------------ #854: the context figure after a compaction */
+  const compacted = (first: number, last: number, meta: Record<string, unknown>, ...after: unknown[]) =>
+    fixture([asst('end_turn', first), asst('end_turn', last), boundary('manual', meta), summary, ...after]);
+
+  if (test('after a compaction the figure is postTokens plus the first turn: 30000 + 20000 = 50000, 25 %', () => {
+    const s = tr.readTranscript(compacted(20_000, 190_000, { preTokens: 190_000, postTokens: 30_000 }))!;
+    assert.deepStrictEqual([s.tokens, s.contextPct, s.contextWindow, s.model, s.effort], [50_000, 25, 200_000, 'claude-haiku-4-5-20251001', 'high']);
+  })) p++; else f++;
+
+  if (test('the next assistant record\'s usage replaces the estimate', () => {
+    assert.strictEqual(tr.readTranscript(compacted(20_000, 190_000, { preTokens: 190_000, postTokens: 30_000 }, asst('end_turn', 61_000)))!.tokens, 61_000);
+  })) p++; else f++;
+
+  if (test('no usable postTokens: the last turn\'s figure, even with an older compaction that has one', () => {
+    for (const postTokens of [undefined, 0, '30000', null]) {
+      assert.strictEqual(tr.readTranscript(compacted(20_000, 190_000, { preTokens: 190_000, postTokens }))!.tokens, 190_000, String(postTokens));
+    }
+    const twice = fixture([asst('end_turn', 20_000), boundary('auto', { preTokens: 150_000, postTokens: 10_000 }), boundary('auto', { preTokens: 190_000 }), summary]);
+    assert.strictEqual(tr.readTranscript(twice)!.tokens, 20_000);
+  })) p++; else f++;
+
+  if (test('the estimate never exceeds preTokens', () => {
+    assert.strictEqual(tr.readTranscript(compacted(20_000, 25_000, { preTokens: 25_000, postTokens: 10_000 }))!.tokens, 25_000);
+  })) p++; else f++;
+
+  if (test('a boundary on a sidechain record is ignored, and a sidechain record is not the first turn', () => {
+    const side = fixture([asst('end_turn', 190_000), boundary('manual', { preTokens: 190_000, postTokens: 30_000 }, { isSidechain: true }), said('hi')]);
+    assert.strictEqual(tr.readTranscript(side)!.tokens, 190_000);
+    const first = fixture([
+      asst('end_turn', 7_000, { isSidechain: true }), asst('end_turn', 20_000), asst('end_turn', 190_000),
+      boundary('manual', { preTokens: 190_000, postTokens: 30_000 }), summary
+    ]);
+    assert.strictEqual(tr.readTranscript(first)!.tokens, 50_000);
+  })) p++; else f++;
+
+  if (test('the first turn is read from disk once, and forgotten with its transcript', () => {
+    tr.resetFirstTurnCache();
+    const file = compacted(20_000, 190_000, { preTokens: 190_000, postTokens: 30_000 });
+    assert.strictEqual(tr.readTranscript(file)!.tokens, 50_000);
+    fs.appendFileSync(file, '\n' + JSON.stringify(echo('model')));
+    assert.strictEqual(tr.readTranscript(file)!.tokens, 50_000);
+    assert.deepStrictEqual(tr.firstTurnStats(), { entries: 1, reads: 1 });
+    fs.rmSync(file);
+    assert.strictEqual(tr.readTranscript(file), null);
+    assert.strictEqual(tr.firstTurnStats().entries, 0);
+  })) p++; else f++;
+
+  if (test('the first turn is found past a 256 KB step, not past 2 MiB, and a miss is not kept', () => {
+    const at = (pad: number) => fixture([
+      { type: 'attachment', pad: 'é'.repeat(pad / 2) }, asst('end_turn', 20_000), asst('end_turn', 190_000),
+      boundary('manual', { preTokens: 190_000, postTokens: 30_000 }), summary
+    ]);
+    assert.strictEqual(tr.readTranscript(at(700_000))!.tokens, 50_000);
+    tr.resetFirstTurnCache();
+    assert.strictEqual(tr.readTranscript(at(2_200_000))!.tokens, 30_000);
+    assert.strictEqual(tr.firstTurnStats().entries, 0);
   })) p++; else f++;
 
   cw.setCompactWindowHome(null);
