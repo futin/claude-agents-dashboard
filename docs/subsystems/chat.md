@@ -276,7 +276,9 @@ and the summary record is skipped.
 
 The same figure rides every Sessions view (`components/sessions/Spent.tsx`): a Spent column in List, a second metric on a tile, `Σ` beside the context
 tokens on a Board card and a Triage quiet row (`md` and up), "spent" in a Needs-you card's meta line, and a third inspector card in Split carrying the
-drawer's main/subagents split. The list holds at most `maxSessions` rows, under the caches' 32-session LRU, so a steady tick reads only appended bytes per row.
+drawer's main/subagents split. A list holds at most 50 rows (`SCAN_CAPS.limit`) and the two fold caches 256 sessions each
+(`SESSION_CACHE_MAX`, `jsonl-tail.ts`), so a steady tick reads only appended bytes per row. The cap has to stay above what all devices list together: ids come
+in the same order every tick, so one session too many makes an LRU miss on every one of them, and a slow fold is evicted before its answer is read (#855).
 
 - **One batched poll for the page.** Every mounted figure subscribes its id to the store in `useSessionSpend.ts`, and one `GET /api/spend?ids=a,b,…`
   (`serveSpendBatch`, `server/api.ts`) per tick answers them all. A poll per figure held one of the browser's six connections per host each, so a full
@@ -291,7 +293,8 @@ drawer's main/subagents split. The list holds at most `maxSessions` rows, under 
 - **The main figure rides the agents cache.** The main transcript is folded once, in the same pass as the drawer's agents list (`readSessionFoldAsync`,
   `agents-cache.ts`, in yielding slices; the reducers are `spend-tally.ts`), so a first open reads it once for both cards and an Analytics sweep cannot evict that fold.
 - **The subagent cache is shared with Analytics.** `readSubagentUsage` in `session-spend.ts` folds every subagent transcript for `analyzeSession` through the
-  same per-session entry (LRU over 32 sessions; the server uses its sliced twin `readSubagentUsageAsync`), so a file this poll has followed is not read again when Analytics opens, and the reverse. That entry holds
+  same per-session entry (LRU over `SESSION_CACHE_MAX`, 256 sessions; the server uses its sliced twin `readSubagentUsageAsync`), so a file this
+  poll has followed is not read again when Analytics opens, and the reverse. That entry holds
   subagent tallies only, so an Analytics sweep that evicts it costs the drawer a re-read of its subagent files, never of the main transcript.
 - **Subagent files fold in yielding slices too** (#803). `readSessionSpendAsync` reads at most 1 MB of them per event-loop turn, counted across files, so a
   cold open of a session with many or large subagents never stalls the other requests. Overlapping reads share one follow per file. `readSessionSpend` is the

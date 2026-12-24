@@ -9,17 +9,18 @@ interface WatchOptions {
 
 /**
  * Wraps the default `node:fs` export, which is the object `jsonl-tail.ts` reads through, until `restore` runs: counts the bytes `fs.readSync` returned for
- * fds opened on a path `watch` accepts (an fd is attributed to a path at `openSync`), and with `failAt` makes that watched `readSync` throw instead.
+ * fds opened on a path `watch` accepts, and those opens (an fd is attributed to a path
+ * at `openSync`), and with `failAt` makes that watched `readSync` throw instead.
  */
-function installWatch(watch: (p: string) => boolean, opts: WatchOptions): { stats: { bytes: number }; restore: () => void } {
+function installWatch(watch: (p: string) => boolean, opts: WatchOptions): { stats: { bytes: number; opens: number }; restore: () => void } {
   const origOpen = fs.openSync, origRead = fs.readSync, origClose = fs.closeSync;
   const watched = new Set<number>();
-  const stats = { bytes: 0 };
+  const stats = { bytes: 0, opens: 0 };
   let reads = 0;
   const f = fs as any;
   f.openSync = (...args: any[]) => {
     const fd = (origOpen as any)(...args);
-    if (watch(String(args[0]))) watched.add(fd);
+    if (watch(String(args[0]))) { watched.add(fd); stats.opens++; }
     return fd;
   };
   f.readSync = (...args: any[]) => {
@@ -38,9 +39,11 @@ function withWatchedReads<T>(fn: () => T, watch: (p: string) => boolean, opts: W
   finally { w.restore(); }
 }
 
-async function withWatchedReadsAsync<T>(fn: () => Promise<T>, watch: (p: string) => boolean, opts: WatchOptions): Promise<{ result: T; bytes: number }> {
+async function withWatchedReadsAsync<T>(
+  fn: () => Promise<T>, watch: (p: string) => boolean, opts: WatchOptions
+): Promise<{ result: T; bytes: number; opens: number }> {
   const w = installWatch(watch, opts);
-  try { const result = await fn(); return { result, bytes: w.stats.bytes }; }
+  try { const result = await fn(); return { result, ...w.stats }; }
   finally { w.restore(); }
 }
 
@@ -54,10 +57,13 @@ export function withReadFaultOnce<T>(fn: () => T, watch: (p: string) => boolean)
   return withWatchedReads(fn, watch, { failAt: 0 }).result;
 }
 
-/** {@link bytesRead} over everything `fn`'s promise does until it settles; `onRead` sees each watched read as it happens. */
+/**
+ * {@link bytesRead} over everything `fn`'s promise does until it settles, and how often it opened such a path; `onRead` sees each watched read as it
+ * happens.
+ */
 export function bytesReadAsync<T>(
   fn: () => Promise<T>, watch: (p: string) => boolean, onRead?: (bytes: number) => void
-): Promise<{ result: T; bytes: number }> {
+): Promise<{ result: T; bytes: number; opens: number }> {
   return withWatchedReadsAsync(fn, watch, { onRead });
 }
 

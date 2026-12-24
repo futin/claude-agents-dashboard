@@ -7,7 +7,8 @@
  * `analyzeSession`, subagents once per `message.id`. Tests pin the two equal.
  *
  * It is also the one reader of subagent transcripts for Analytics: {@link readSubagentUsage} folds every `agent-*.jsonl` through the same per-session
- * cache (LRU over 32 sessions) the drawer poll uses, so a repeat Analytics read with no new bytes reads nothing and a grown file costs its appended bytes.
+ * cache (LRU over `SESSION_CACHE_MAX` sessions) the drawer poll uses, so a repeat Analytics read with no new bytes reads nothing and a grown file costs
+ * its appended bytes.
  *
  * Compaction cannot lower it. Transcripts are append-only, a replayed turn dedupes
  * by `message.id`, and the summary record is skipped. The compaction call itself is
@@ -34,7 +35,7 @@ import path from 'node:path';
 
 import type { AgentJob, SessionSpend } from '../../shared/types.js';
 import { readSessionFold, readSessionFoldAsync } from './agents-cache.js';
-import { createTail, followJsonl, FOLD_CHUNK_BYTES, type JsonlTail } from './jsonl-tail.js';
+import { createTail, followJsonl, FOLD_CHUNK_BYTES, SESSION_CACHE_MAX, type JsonlTail } from './jsonl-tail.js';
 import { billableOf, combinedOf, createTally, onMainRecord, onSubagentRecord, totalsOf, type SpendTally } from './spend-tally.js';
 import { claimTranscript, subagentDirOf, type SubagentFileUsage } from './subagent-usage.js';
 
@@ -63,7 +64,6 @@ interface CacheEntry {
   lastUsed: number;
 }
 
-const MAX_ENTRIES = 32;
 const cache = new Map<string, CacheEntry>();
 
 /** The tally of `filePath` at `size`: created when absent, replaced when the file shrank below what it consumed. */
@@ -151,7 +151,7 @@ function readToolUseId(dir: string, agentId: string): string | null {
   }
 }
 
-/** The cache entry for `mainPath`, created when absent; marks it used and evicts the least recently used one past {@link MAX_ENTRIES}. */
+/** The cache entry for `mainPath`, created when absent; marks it used and evicts the least recently used one past {@link SESSION_CACHE_MAX}. */
 function entryFor(mainPath: string): CacheEntry {
   let entry = cache.get(mainPath);
   if (!entry) {
@@ -164,7 +164,7 @@ function entryFor(mainPath: string): CacheEntry {
 }
 
 function evictIfNeeded(): void {
-  if (cache.size <= MAX_ENTRIES) return;
+  if (cache.size <= SESSION_CACHE_MAX) return;
   let oldestKey: string | null = null;
   let oldest = Infinity;
   for (const [k, e] of cache) {

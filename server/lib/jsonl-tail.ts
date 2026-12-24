@@ -35,6 +35,13 @@ export function createTail(): JsonlTail {
 /** Most bytes one `readSync` asks for. */
 export const FOLD_CHUNK_BYTES = 1024 * 1024;
 
+/**
+ * Sessions held by each per-session cache that a poll reads (agents-cache.ts, session-spend.ts, tasks.ts). It must exceed what all devices poll together —
+ * `SCAN_CAPS.limit` (50) rows per device, a few devices, plus notify and row lookups — or a cyclic working set misses on every access and each transcript
+ * re-folds from byte 0 every poll (#635, #855). One number for all of them, so a new poller has one place to check: `test/guards/session-cache-caps.test.ts`.
+ */
+export const SESSION_CACHE_MAX = 256;
+
 export interface FoldOptions {
   /** Most bytes per read; default {@link FOLD_CHUNK_BYTES}. */
   chunkBytes?: number;

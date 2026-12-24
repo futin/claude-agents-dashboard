@@ -16,10 +16,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { testAsync, userRecord, withServer } from '../api-harness.js';
-import { withReadFaultAsync } from '../fs-bytes.js';
+import { bytesReadAsync, withReadFaultAsync } from '../fs-bytes.js';
 import { appSessionsRoot, resetArchivedCache } from '../../server/lib/archived.js';
 import { TEXT_CAP } from '../../server/lib/chat.js';
-import { setSpendBatchDeadline, SPEND_BATCH_MAX } from '../../server/api.js';
+import { SCAN_CAPS, setSpendBatchDeadline, SPEND_BATCH_MAX } from '../../server/api.js';
 import type { SessionSpend } from '../../shared/types.js';
 
 /** A session id that satisfies `ID_RE` and looks like a real transcript name. */
@@ -252,6 +252,53 @@ export async function run(): Promise<number> {
       assert.equal((second.json?.spends as SessionSpend[])[0].pending, undefined);
       assert.equal((second.json?.spends as SessionSpend[])[0].main, 6 * 6000);
       setSpendBatchDeadline(250);
+    });
+  }));
+
+  /** As many ids as the longest list a page can show (#855). */
+  const LISTED = Array.from({ length: SCAN_CAPS.limit }, (_, i) => `33333333-3333-4333-8333-${String(i).padStart(12, '0')}`);
+
+  check(await testAsync('GET /api/spend asked twice for 50 ids: the second answer has no pending entry and opens no transcript', async () => {
+    await withServer(ENV, async h => {
+      for (const id of LISTED) h.plant(id, [usage('m1')]);
+      setSpendBatchDeadline(60_000);
+      try {
+        const ask = () => bytesReadAsync(() => h.req(`/api/spend?ids=${LISTED.join(',')}`), p => p.endsWith('.jsonl') && p.startsWith(h.home));
+        const first = await ask();
+        assert.equal(LISTED.length, 50);
+        assert.ok(first.opens >= 50, 'the watch sees the folds');
+        const second = await ask();
+        const spends = second.result.json?.spends as SessionSpend[];
+        assert.deepEqual(spends.map(s => [s.pending, s.main]), LISTED.map(() => [undefined, 6]));
+        assert.equal(second.opens, 0);
+      } finally {
+        setSpendBatchDeadline(250);
+      }
+    });
+  }));
+
+  check(await testAsync('GET /api/spend reads a fold slower than the deadline once, beside 49 other ids: pending first, its figure later', async () => {
+    await withServer(ENV, async h => {
+      const [slow, ...others] = LISTED;
+      const file = h.plant(slow, Array.from({ length: 6000 }, (_, i) => ({ ...usage(`m${i}`), pad: 'x'.repeat(1000) })));
+      for (const id of others) h.plant(id, [usage('m1')]);
+      setSpendBatchDeadline(0);
+      try {
+        const { result: answers, bytes } = await bytesReadAsync(async () => {
+          const seen: SessionSpend[] = [];
+          do {
+            const reply = await h.req(`/api/spend?ids=${LISTED.join(',')}`);
+            seen.push((reply.json?.spends as SessionSpend[])[0]);
+          } while (seen.at(-1)!.pending && seen.length < 200);
+          return seen;
+        }, p => p === file);
+        assert.equal(answers[0].pending, true);
+        assert.equal(answers.at(-1)!.pending, undefined, `still pending after ${answers.length} answers`);
+        assert.equal(answers.at(-1)!.main, 6 * 6000);
+        assert.equal(bytes, fs.statSync(file).size, 'read once, however many answers it took');
+      } finally {
+        setSpendBatchDeadline(250);
+      }
     });
   }));
 
