@@ -6,7 +6,8 @@ import {
   boostLine, coverageCaveat, coverageRows, cutFraction, DAY_FLOOR_PTS, dayClass, dayLabel, dayTip,
   DRIFT_BAND_PCT, figureTip, formatDeviation, formatShare, formatTok, ledgerReading,
   measuredShare, movedLabel, movedTotal, pricedShare, RATES_EMPTY_TEXT, RATES_GLOSSARY, ratesStats, SEPARATION_THIN_NOTE, sharedLine, showsDays,
-  spanText, surfaceText, thinNotes, verdictClass, verdictText, weekendBoostLine, weeklyPendingNote
+  spanText, surfaceText, thinNotes, verdictClass, verdictText, weekendBoostLine, weeklyCoverageLine,
+  weeklyPendingNote
 } from '../../lib/usageRatesFormat';
 import { InfoDot } from './ReadingAids';
 import { Definitions, RowHead, Sheet, StatStrip } from './Sheet';
@@ -195,7 +196,10 @@ function RateRow({ row, share, generatedAt, tip, pin }: {
         {formatTok(row.weightedPerPct)}
       </td>
       <td data-l="Raw" className={row.rawPerPct === null ? 'n mut' : 'n'}>{formatTok(row.rawPerPct)}</td>
-      <td data-l="Fitted" className={showFitted ? 'n' : 'n mut'}>{formatTok(row.fittedWeightedPerPct)}</td>
+      <td data-l="Fitted" className={showFitted ? 'n' : 'n mut'}>
+        {formatTok(row.fittedWeightedPerPct)}
+        {row.fitDeviationPct !== null && <small className="rates-surf">{formatDeviation(row.fitDeviationPct)} vs weighted</small>}
+      </td>
       <td data-l="Δ baseline" className="n">
         {row.deviationPct === null
           ? <span className="mut">—</span>
@@ -239,6 +243,7 @@ export function UsageRates({ account }: { account?: AccountInfo }) {
   const notes = thinNotes(models);
   const shared = sharedLine(rates.coverage);
   const pricedPts = Math.round(rates.coverage.pricedPct).toLocaleString('en-US');
+  const weeklyCoverage = weeklyCoverageLine(rates.weeklyCoverage);
   const weekdayBoost = boostLine(rates.boost);
   const weekendBoost = weekendBoostLine(rates.boost);
 
@@ -378,6 +383,7 @@ export function UsageRates({ account }: { account?: AccountInfo }) {
               recent use, so a first weekly rate within about a day.
             </p>
           )}
+          {weeklyCoverage !== null && <p className="note">{weeklyCoverage}</p>}
         </Sheet>
       )}
 

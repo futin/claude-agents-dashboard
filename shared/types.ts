@@ -383,30 +383,7 @@ export interface ModelSurfaceRate {
   utilSum: number;
 }
 
-/**
- * Whether the two-term (tokens + requests) split is reported for one model.
- *
- * Separate from {@link ModelRateVerdict} on purpose: that verdict is about
- * drift of the single separated rate and means the same thing it always has.
- * `thin` here is the only failure mode — no counts recorded yet, too little
- * evidence, regressors that cannot be told apart, or a fit that came back
- * physically impossible all reduce to "not enough evidence to separate them".
- */
-export type ModelSplitVerdict = 'fitted' | 'thin';
-
-/**
- * Whether the one-term joint fit — the rate measured across the windows the
- * pooled dominance rate discards — is reported for one model.
- *
- * Collapses that fit's **three** refusals the same way {@link ModelSplitVerdict}
- * collapses the split's four: too little evidence, a model this data cannot
- * single out from the ones it always runs beside, and a physically impossible
- * coefficient all reduce to "not enough evidence to say". Three and not four
- * because the split's `collinear` has no counterpart here — it compares a
- * model's own two regressors, and this fit gives a model one. Which gate refused
- * stays diagnostic-only (`scripts/probe-usage-split.ts`); the API carries the
- * verdict, not the reason.
- */
+/** Whether a model's pooled weekly rate is reported. `thin` covers every refusal of it: the API carries the verdict, not the reason. */
 export type ModelFitVerdict = 'fitted' | 'thin';
 
 /**
@@ -431,12 +408,10 @@ export interface ModelWeeklyRate {
   weightedPerPct: number | null;
   /** Raw tokens per 1%, the courtesy translation. Null under the same condition. */
   rawPerPct: number | null;
-  /** The same quantity from the one-term joint fit. Null whenever `fitVerdict` is `thin`. */
+  /** The same quantity from the one-term joint fit. Null when that fit has too little evidence to say. */
   fittedWeightedPerPct: number | null;
   /** Whether the pooled weekly rate above is reported. */
   verdict: ModelFitVerdict;
-  /** Whether the fitted weekly rate above is reported. */
-  fitVerdict: ModelFitVerdict;
   /** Weekly intervals this model owned in the current window — evidence, shown either way. */
   intervals: number;
   /** Cumulative weekly utilization points behind them. */
@@ -510,7 +485,6 @@ export interface ModelRateRow {
    * spend there is priced out at their own fitted rates.
    */
   weightedPerPct: number | null;
-  baselineRawPerPct: number | null;
   baselineWeightedPerPct: number | null;
   /** Signed percent change of the weighted rate against baseline. */
   deviationPct: number | null;
@@ -546,27 +520,10 @@ export interface ModelRateRow {
    */
   baselineDays: number;
   /**
-   * Utilization points per 1M weighted tokens, from the two-term fit over the
-   * same current window — the token half of the cost, with per-request spend
-   * held out of it. Null whenever `splitVerdict` is `thin`.
-   */
-  pctPerMWeighted: number | null;
-  /**
-   * Utilization points per request, from the same fit — the half a single ratio
-   * has nowhere to put, and hands to the token term instead. Null under the
-   * same condition.
-   */
-  pctPerRequest: number | null;
-  /**
-   * Whether the split above is reported. The fields beside it — every rate,
-   * the deviation and the verdict — are the single-ratio numbers either way,
-   * unchanged by this fit.
-   */
-  splitVerdict: ModelSplitVerdict;
-  /**
    * Weighted tokens per 1%, fitted **jointly** across every model over the
    * same current window by least squares, where `weightedPerPct` prices other
-   * models out one model at a time. Null whenever `fitVerdict` is `thin`.
+   * models out one model at a time. Null when the
+   * fit has too little evidence to say. A model can carry this and nothing else: one whose spend can never be separated has no `weightedPerPct`.
    *
    * Published beside the separated rate rather than instead of it, and no more
    * comparable across models than that rate is: a model that fires more
@@ -574,12 +531,6 @@ export interface ModelRateRow {
    * number too.
    */
   fittedWeightedPerPct: number | null;
-  /**
-   * Whether the fitted rate above is reported. A model can carry this and
-   * nothing else — a model whose spend can never be separated has no
-   * `weightedPerPct`, and this is the only figure the card can show for it.
-   */
-  fitVerdict: ModelFitVerdict;
   /**
    * Signed percent of the fitted rate against the separated one — the disclosure
    * that the two estimators disagree. Null when either rate is null.
@@ -594,7 +545,7 @@ export interface ModelRateRow {
    * What a point of the **weekly** limit costs this model — the number that
    * actually constrains a week of work.
    *
-   * **Always present.** A model with no weekly evidence carries `thin` verdicts,
+   * **Always present.** A model with no weekly evidence carries a `thin` verdict,
    * null rates and zeroed counters, the shape this file already uses for the
    * 5-hour fit — not an absent key the card has to null-check.
    */

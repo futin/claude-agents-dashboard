@@ -572,7 +572,6 @@ export interface DriftRow {
   model: string;
   rawPerPct: number | null;
   weightedPerPct: number | null;
-  baselineRawPerPct: number | null;
   baselineWeightedPerPct: number | null;
   /** Signed percent change of the weighted rate against baseline. */
   deviationPct: number | null;
@@ -1173,7 +1172,6 @@ export function driftRow(
     model,
     rawPerPct: current?.rawPerPct ?? null,
     weightedPerPct: current?.weightedPerPct ?? null,
-    baselineRawPerPct: baseline?.rawPerPct ?? null,
     baselineWeightedPerPct: baseline?.weightedPerPct ?? null,
     deviationPct: null,
     mixAdjustedDeviationPct: null,

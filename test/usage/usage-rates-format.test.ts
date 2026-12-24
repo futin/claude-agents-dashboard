@@ -41,6 +41,7 @@ import {
   verdictText,
   waitingText,
   weeklyAsideText,
+  weeklyCoverageLine,
   weeklyPendingNote
 } from '../../client/src/lib/usageRatesFormat.js';
 
@@ -161,7 +162,6 @@ export function run(): number {
     model: 'claude-opus-5',
     rawPerPct: 1_332_086,
     weightedPerPct: 220_077,
-    baselineRawPerPct: null,
     baselineWeightedPerPct: null,
     deviationPct: null,
     verdict: 'thin',
@@ -169,15 +169,11 @@ export function run(): number {
     utilSum: 663,
     days: 4,
     baselineDays: 4,
-    pctPerMWeighted: null,
-    pctPerRequest: null,
-    splitVerdict: 'thin',
     fittedWeightedPerPct: 332_070,
-    fitVerdict: 'fitted',
     fitDeviationPct: 50.888,
     weekly: {
       weightedPerPct: null, rawPerPct: null, fittedWeightedPerPct: null,
-      verdict: 'thin', fitVerdict: 'thin', intervals: 0, utilSum: 0, days: 0
+      verdict: 'thin', intervals: 0, utilSum: 0, days: 0
     },
     daily: [],
     mixAdjustedDeviationPct: null,
@@ -482,10 +478,68 @@ export function run(): number {
     const withWeekly = ledgerReading(rowOf({
       verdict: 'stable',
       weekly: { weightedPerPct: 5600, rawPerPct: null, fittedWeightedPerPct: null,
-        verdict: 'fitted', fitVerdict: 'thin', intervals: 3, utilSum: 4, days: 2 }
+        verdict: 'fitted', intervals: 3, utilSum: 4, days: 2 }
     }));
     assert.ok(withWeekly.startsWith(verdictText('stable').hint), withWeekly);
     assert.ok(withWeekly.includes('weekly limit'), withWeekly);
+  })) p++; else f++;
+
+  /** A thin row with a weekly rate — a new account, whose weekly rate arrives days before its 5-hour verdict (#861). */
+  const thinWeekly = (over: Partial<ModelRateRow>, weekly: Partial<ModelRateRow['weekly']>): ModelRateRow => {
+    const row = rowOf({ verdict: 'thin', ...over });
+    return { ...row, weekly: { ...row.weekly, ...weekly } };
+  };
+  const NOT_SEPARATED = '6 windows, not yet enough to separate this model from the ones it runs beside';
+  const thinCases: { name: string; row: ModelRateRow; text: string }[] = [
+    {
+      name: 'on the day floors, pooled weekly rate',
+      row: thinWeekly({ thinReason: 'floor', baselineDays: 2, days: 1 }, { weightedPerPct: 2_000_000 }),
+      text: 'waiting on 2 of 7 baseline days and 1 of 2 current days. weekly limit: pooled 2.0M weighted / 1%'
+    },
+    {
+      name: 'mixed, fitted weekly rate only',
+      row: thinWeekly({ thinReason: 'mixed' }, { fittedWeightedPerPct: 1_500_000 }),
+      text: `${verdictText('thin', 'mixed').hint}. weekly limit: fitted 1.5M weighted / 1%`
+    },
+    {
+      name: 'past both day floors',
+      row: thinWeekly({ days: 9, baselineDays: 12, intervals: 6 }, { weightedPerPct: 2_000_000 }),
+      text: `${NOT_SEPARATED}. weekly limit: pooled 2.0M weighted / 1%`
+    }
+  ];
+  for (const c of thinCases) {
+    if (test(`ledgerReading: a thin row with a weekly rate prints it — ${c.name}`, () => {
+      assert.strictEqual(ledgerReading(c.row), c.text);
+      // The figure that hides the "not priced yet" note is the figure the row prints: never neither.
+      assert.strictEqual(weeklyPendingNote({ recording: true, models: [c.row] }), false);
+    })) p++; else f++;
+  }
+
+  if (test('ledgerReading: a thin row without a weekly rate reads as before', () => {
+    assert.strictEqual(ledgerReading(rowOf({ verdict: 'thin', thinReason: 'floor', baselineDays: 2, days: 1 })),
+      'waiting on 2 of 7 baseline days and 1 of 2 current days');
+    assert.strictEqual(ledgerReading(rowOf({ verdict: 'thin', thinReason: 'mixed' })), verdictText('thin', 'mixed').hint);
+    assert.strictEqual(ledgerReading(rowOf({ verdict: 'thin', days: 9, baselineDays: 12, intervals: 6 })), NOT_SEPARATED);
+  })) p++; else f++;
+
+  if (test('weeklyCoverageLine: the priced share, the refusals largest first, then the shared points', () => {
+    assert.strictEqual(weeklyCoverageLine(cov({ movedPct: 40, pricedPct: 10, partialPct: 16, externalPct: 4, mixedPct: 10 })),
+      'Weekly limit: 25% of 40 pts moved reached a weekly rate. Refused: 40% windows the recorder only part-covered; '
+      + '10% spent on another device · excluded from the fit. Shared between models: 25%.');
+  })) p++; else f++;
+
+  if (test('weeklyCoverageLine: null when the weekly counter has not moved', () => {
+    assert.strictEqual(weeklyCoverageLine(cov({ movedPct: 0 })), null);
+  })) p++; else f++;
+
+  if (test('weeklyCoverageLine: no refusal drops the Refused sentence', () => {
+    assert.strictEqual(weeklyCoverageLine(cov({ movedPct: 40, pricedPct: 30, mixedPct: 10 })),
+      'Weekly limit: 75% of 40 pts moved reached a weekly rate. Shared between models: 25%.');
+  })) p++; else f++;
+
+  if (test('weeklyCoverageLine: no mixed points drops the shared sentence', () => {
+    assert.strictEqual(weeklyCoverageLine(cov({ movedPct: 40, pricedPct: 30, partialPct: 10 })),
+      'Weekly limit: 75% of 40 pts moved reached a weekly rate. Refused: 25% windows the recorder only part-covered.');
   })) p++; else f++;
 
   if (test('movedTotal is the bare denominator movedLabel wraps', () => {
@@ -501,13 +555,12 @@ export function run(): number {
   });
   const rowWith = (over: Partial<ModelRateRow>): ModelRateRow => ({
     model: 'claude-opus-5', rawPerPct: 875_000, weightedPerPct: 141_000,
-    baselineRawPerPct: 1_300_000, baselineWeightedPerPct: 228_461, deviationPct: -38.1,
+    baselineWeightedPerPct: 228_461, deviationPct: -38.1,
     verdict: 'drift', intervals: 257, utilSum: 301, days: 4, baselineDays: 8,
-    pctPerMWeighted: null, pctPerRequest: null, splitVerdict: 'thin',
-    fittedWeightedPerPct: 281_000, fitVerdict: 'fitted', fitDeviationPct: 99,
+    fittedWeightedPerPct: 281_000, fitDeviationPct: 99,
     weekly: {
       weightedPerPct: null, rawPerPct: null, fittedWeightedPerPct: null,
-      verdict: 'thin', fitVerdict: 'thin', intervals: 0, utilSum: 0, days: 0
+      verdict: 'thin', intervals: 0, utilSum: 0, days: 0
     },
     daily: [day({})],
     mixAdjustedDeviationPct: null,

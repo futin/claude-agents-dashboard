@@ -26,26 +26,21 @@ partner, so its row reads `thin` with `thinReason` `mixed` (or `repriced` / `unp
 honest and is not special-cased anywhere; `driftRow` produces it unaided. The sort key is unchanged (`utilSum` desc — now the residual points — then model
 name), so a minor partner sorts below the model that drove the spend.
 
-Each row also carries `pctPerMWeighted`, `pctPerRequest` and `splitVerdict`
-from the two-term fit, and `fittedWeightedPerPct`, `fitVerdict` and
-`fitDeviationPct` from the one-term fit. **Both fits run over the same
-`currentRange(nowMs)` window the row's own separated rate describes**, so a row's
-three numbers never describe different spans. `splitVerdict: 'thin'` and
-`fitVerdict: 'thin'` each cover every refusal of their own fit — the row does
-not say which, and `scripts/probe-usage-split.ts` is where the reasons live.
-`fitDeviationPct` is computed on the server (`fitDeviation`) so the comparison
-lives in one place and the card owns no threshold; it is null when either rate
-is null and null rather than `Infinity` when the row's rate is not positive.
-Every drift field on the row is the separated rate, never a fit's figure: both
-fits are **additive** (the one-term fit's rates are what the separation subtracts, not what it publishes).
+Each row also carries `fittedWeightedPerPct` and `fitDeviationPct` from the one-term fit. **The fit runs over the same `currentRange(nowMs)` window the row's
+own separated rate describes**, so the two never describe different spans. A null fitted rate covers every refusal of the fit — the row does not say which, and
+`scripts/probe-usage-split.ts` is where the reasons live. `fitDeviationPct` is computed on the server (`fitDeviation`) so the comparison lives in one place and
+the card owns no threshold; it is null when either rate is null and null rather than `Infinity` when the row's rate is not positive. Every drift field on the
+row is the separated rate, never the fit's figure: the fit's rates are what the separation subtracts, not what it publishes. The two-term split fit is not in
+the response at all; only the probe reads it.
 
-On the card the fitted rate is a third tile beside the raw one (omitted
-entirely when there is no fitted rate — never a dash), and the badge above it is
-still the separated rate's verdict. The empty state names both routes onto the card,
-because 90% dominance is no longer the only one.
+On the card the fitted rate is the Fitted column, a dash when there is none, with the deviation under the figure (`+6.0% vs weighted`) whenever both rates
+exist. The badge is still the separated rate's verdict. The empty state names both routes onto the card, because 90% dominance is no longer the only one.
+
+**A field is in this response because the page draws it.** `test/guards/usage-rate-fields.test.ts` fails on any field of the seven rate interfaces that no
+client file names, and lists the four kept unread on purpose.
 
 Every row also carries a `weekly` object (`ModelWeeklyRate`), **always present**
-— a thin weekly reading is `thin` verdicts, null rates and zeroed counters, the
+— a thin weekly reading is a `thin` verdict, null rates and zeroed counters, the
 shape this file already uses for the 5-hour fit, not an absent key the card has
 to null-check. A model priced only weekly gets a row on those terms, exactly as
 a fitted-only model does, and still sorts on the **5-hour** `utilSum`, so it
@@ -65,9 +60,9 @@ widening, or the counter has not ticked enough inside a recorded window — and
 both end with roughly when to expect a first figure. The show rule is `weeklyPendingNote` (`client/src/lib/usageRatesFormat.ts`), whose tests pin the
 2026-09-06 case.
 
-`weeklyAsideText` renders the weekly figure as one line under the tiles rather
-than as a fourth tile — the tile row reads as one comparable set and this prices
-a different window — naming the week explicitly — a weekly rate is 8–14× a 5-hour one,
+`weeklyAsideText` renders the weekly figure as one line that closes the row's own reading in the evidence ledger (`ledgerReading`), on `thin` rows too: the
+weekly rate has its own evidence, and on a new account it arrives days before the 5-hour verdict. It is not a column — the columns read as one comparable set
+and this prices a different window — naming the week explicitly — a weekly rate is 8–14× a 5-hour one,
 so a line that did not say which window it priced would read as a tenfold drift
 in the row above. It makes **no comparison to the 5-hour rate**: the two are
 different quantities, and the two clean measurements of the ratio between them
@@ -78,7 +73,8 @@ and so ~10× more likely to contain a recorder break. `LEDGER_COVERAGE_MIN`
 stays at 0.8 and that is correct, not a false negative: a collapsed weekly
 interval spanning an overnight sleep genuinely has no ledger for most of its
 span, so we cannot know whether another device spent inside it. It is disclosed
-through `weeklyCoverage` rather than hidden by loosening the floor.
+through `weeklyCoverage` rather than hidden by loosening the floor: `weeklyCoverageLine` prints it as one note at the end of the evidence ledger, in the words
+the 5-hour refusals use. It is not in the sheet of refusals, which is not drawn at all when the 5-hour set has none.
 
 Every row also carries **`daily`** (`ModelDayRate[]`): one cell per UTC date of
 the 17-day horizon the verdict is fitted over, oldest first, from `dailyRates`

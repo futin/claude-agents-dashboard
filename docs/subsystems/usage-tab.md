@@ -157,8 +157,10 @@ Two things the grid alone cannot do:
     sliver. Past the cap `headroomScale` returns `clamped: true` and the sheet prints a
     sentence saying the line is sitting on the floor, rather than flattening quietly.
   - **"Nothing to draw" is a sentence, not an unmounted section.** `walkAbsent` names
-    which precondition failed — `recording-off`, `no-rate` (the RAM-only pace ring reads 0
-    when idle, so this fires within minutes of going quiet), or `no-window` — and is
+    which precondition failed, in this order — `recording-off`; `no-window` when the limits
+    were not read, asked before the rate because unread limits never have one; `no-rate`
+    (the RAM-only pace ring reads 0 when idle, so this fires within minutes of going
+    quiet); `no-window` again when they were read but carry no reset time — and is
     `null` whenever the walk is non-empty. A `walk.length > 0` render gate would make the
     whole panel appear and disappear with no text saying why, which reads as a broken
     feature rather than as an idle account.

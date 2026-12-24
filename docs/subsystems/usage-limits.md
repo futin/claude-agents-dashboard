@@ -58,7 +58,9 @@ the readers that know only one account get the default one's; [the Usage pages](
   `token-expired` (stored token past expiresAt), `signed-out` (the credential is present
   but blank — `claude auth logout` leaves it that way), `unavailable` (any other fail-open
   cause, incl. the endpoint's own 429 rate limit). A failed fetch — non-2xx, timeout, bad body — keeps serving the last good reading as `ok` while it is
-  younger than `STALE_MAX_MS` (10 min), and only past that turns `unavailable`; the token states blank at once. The client renders bars only on `ok`;
+  younger than `STALE_MAX_MS` (10 min), and only past that turns `unavailable`; the token states blank at once.
+  The limit holds for every read, not only after a failed fetch (`youngEnough` in `lib/usage.ts`): after hours with no browser open and recording off, or while
+  a fetch hangs, the first read answers `unavailable` and starts the refresh the next one shows. The client renders bars only on `ok`;
   `token-expired` and `signed-out` each swap the chip for an empty ring and put the
   remedy in the popover as visible text, with a button to Settings › Shared › Accounts, where
   the [sign-in](accounts.md#signing-in) runs. See [account-header](account-header.md) §States. `unavailable` stays silent: most of what lands there
@@ -209,7 +211,8 @@ entries, and why nothing may assume 168.
 ## Invariants
 
 - **Fail-open everywhere:** no token / expired / signed-out → `usage: null` at once → the header simply omits the bars. A network error, non-2xx
-  (the 429s) or unparseable body keeps the last good reading as `ok` for up to `STALE_MAX_MS` (10 min), then `usage: null`. Never throws into
+  (the 429s) or unparseable body keeps the last good reading as `ok` for up to `STALE_MAX_MS` (10 min), then `usage: null`.
+  No read serves an older one as `ok`, whatever the fetch is doing. Never throws into
   `scanSessions` (which stays pure).
 - **We never write credentials ourselves — we make the CLI do it.** Direct OAuth refresh
   is still rejected: undocumented endpoint, and taking a rotated refresh token and then

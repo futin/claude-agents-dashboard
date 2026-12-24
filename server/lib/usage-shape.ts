@@ -10,7 +10,7 @@ import { deriveProfile } from './usage-history.js';
 import type { LedgerLine } from './usage-ledger.js';
 import {
   BASELINE_MS, WEEKLY_FLOORS, coverageBreakdown, currentRange, dailyRates, distinctWindows, driftRow, externalShare,
-  fitDeviation, fitRates, fitSplits, joinIntervals, joinWeeklyIntervals, ledgerBreakMs,
+  fitDeviation, fitRates, joinIntervals, joinWeeklyIntervals, ledgerBreakMs,
   poolRate, rateFor, separationContext
 } from './usage-rate.js';
 import type { ErrorBand, Interval } from './usage-rate.js';
@@ -93,12 +93,16 @@ export function shapeUsageProfile(opts: {
   const resetsAt = Number.isFinite(resetsAtMs) ? new Date(resetsAtMs).toISOString() : null;
   // Ordered, not combined: the strip states *which* precondition is missing, so
   // "there is nothing to draw" reads as a state rather than as a broken panel.
-  // Recording first — with it off nothing else has been measured either.
+  // Recording first — with it off nothing else has been measured either. The
+  // utilization before the rate: limits nobody has read always come without a
+  // rate. The reset time last: just after a reset the window reads 0% with
+  // neither, and there "nothing spent yet" is the true cause.
   const absent: UsageProfileResponse['walkAbsent'] =
     !recording ? 'recording-off'
-      : rate == null || rate <= 0 ? 'no-rate'
-        : weekly?.utilization == null || !Number.isFinite(resetsAtMs) ? 'no-window'
-          : null;
+      : utilizationPct === null ? 'no-window'
+        : rate == null || rate <= 0 ? 'no-rate'
+          : !Number.isFinite(resetsAtMs) ? 'no-window'
+            : null;
 
   if (absent !== null) {
     return {
@@ -238,10 +242,9 @@ export function shapeUsageRates(opts: {
     if (typeof interval.kind === 'object') models.add(interval.kind.model);
   }
 
-  // Both joint fits run over the same current window the pooled rows report,
-  // so a row's three numbers never describe different spans.
+  // The joint fit runs over the same current window the separated rate reports,
+  // so a row's two numbers never describe different spans.
   const cur = currentRange(nowMs);
-  const splits = fitSplits(intervals, cur.sinceMs, cur.untilMs);
   const fitted = fitRates(intervals, cur.sinceMs, cur.untilMs);
   for (const model of fitted.keys()) models.add(model);
 
@@ -264,7 +267,6 @@ export function shapeUsageRates(opts: {
 
   const rows: ModelRateRow[] = [...models]
     .map((model) => {
-      const split = splits.get(model);
       const fit = fitted.get(model);
       const drift = driftRow(intervals, model, nowMs, ctx);
       const weeklyPooled = rateFor(
@@ -277,11 +279,7 @@ export function shapeUsageRates(opts: {
       const weeklyEvidence = poolRate(weeklyIntervals, model, cur.sinceMs, cur.untilMs);
       return {
         ...drift,
-        pctPerMWeighted: split?.pctPerMWeighted ?? null,
-        pctPerRequest: split?.pctPerRequest ?? null,
-        splitVerdict: split === undefined ? ('thin' as const) : ('fitted' as const),
         fittedWeightedPerPct: fit?.weightedPerPct ?? null,
-        fitVerdict: fit === undefined ? ('thin' as const) : ('fitted' as const),
         // Against the pooled rate the row already publishes, so the number the
         // card compares is the number the card shows.
         fitDeviationPct: fitDeviation(fit?.weightedPerPct ?? null, drift.weightedPerPct),
@@ -290,7 +288,6 @@ export function shapeUsageRates(opts: {
           rawPerPct: weeklyPooled?.rawPerPct ?? null,
           fittedWeightedPerPct: weeklyFit?.weightedPerPct ?? null,
           verdict: weeklyPooled === null ? ('thin' as const) : ('fitted' as const),
-          fitVerdict: weeklyFit === undefined ? ('thin' as const) : ('fitted' as const),
           intervals: weeklyEvidence?.intervals ?? 0,
           utilSum: weeklyEvidence?.utilSum ?? 0,
           days: weeklyEvidence?.days ?? 0

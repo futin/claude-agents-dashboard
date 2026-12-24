@@ -231,6 +231,60 @@ export async function run(): Promise<number> {
     })) p++; else f++;
     Date.now = realNow;
 
+    // #861: the limit used to be asked only when a fetch had failed, so the first look after hours without one got the old number as `ok`.
+    const goodAt = async (t0: number): Promise<void> => {
+      setup(() => ({ state: 'ok', token: 'tok' }));
+      onRequest = (h) => reply(h.res, 200, body(30));
+      Date.now = () => t0;
+      await within(usage.refreshNow(true), 2000, 'good cycle');
+      onRequest = (h) => held.push(h);
+    };
+
+    if (await test('state: a good reading exactly STALE_MAX_MS old is still served, status ok', async () => {
+      const t0 = realNow();
+      await goodAt(t0);
+      Date.now = () => t0 + usage.STALE_MAX_MS;
+      const state = usage.getCachedUsageState();
+      assert.strictEqual(state.status, 'ok');
+      assert.strictEqual(state.usage?.fiveHour.utilization, 30);
+      await waitForRequests(1);
+      reply(held[0].res, 200, body(31));
+      await within(usage.refreshNow(), 2000, 'background cycle');
+    })) p++; else f++;
+    Date.now = realNow;
+
+    if (await test('state: 1 ms past STALE_MAX_MS → unavailable, one request started, and its answer is served next', async () => {
+      const t0 = realNow();
+      await goodAt(t0);
+      Date.now = () => t0 + usage.STALE_MAX_MS + 1;
+      assert.deepStrictEqual(usage.plainCycle.state(), { usage: null, status: 'unavailable', readAtMs: null });
+      await waitForRequests(1);
+      assert.strictEqual(held.length, 1);
+      const refreshed = usage.refreshNow();
+      reply(held[0].res, 200, body(44));
+      await within(refreshed, 2000, 'background cycle');
+      const state = usage.getCachedUsageState();
+      assert.strictEqual(state.status, 'ok');
+      assert.strictEqual(state.usage?.fiveHour.utilization, 44);
+    })) p++; else f++;
+    Date.now = realNow;
+
+    if (await test('state: a request that never answers does not keep the old reading past STALE_MAX_MS', async () => {
+      const t0 = realNow();
+      await goodAt(t0);
+      const hung = usage.refreshNow(true);
+      await waitForRequests(1);
+      Date.now = () => t0 + usage.STALE_MAX_MS;
+      assert.strictEqual(usage.getCachedUsageState().status, 'ok', 'young enough, whatever the request does');
+      Date.now = () => t0 + usage.STALE_MAX_MS + 1;
+      assert.deepStrictEqual(usage.getCachedUsageState(), { usage: null, status: 'unavailable' });
+      await waitForRequests(2);
+      const second = usage.refreshNow();
+      held.forEach((h) => reply(h.res, 503, '{}'));
+      await within(Promise.all([hung, second]), 2000, 'both cycles');
+    })) p++; else f++;
+    Date.now = realNow;
+
     if (await test('refreshNow: an expired token after a good reading blanks at once → token-expired', async () => {
       let state: TokenState = { state: 'ok', token: 'tok' };
       setup(() => state);
