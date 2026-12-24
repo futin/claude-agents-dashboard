@@ -310,6 +310,21 @@ async function readMainWorktree(git: (dir: string, args: string[]) => Promise<{ 
   return realpathOr(wt.slice('worktree '.length));
 }
 
+/**
+ * The main checkout's folder for the payload's `mainWorktree`, from {@link readMainWorktree}'s `recorded`. That value stays as git spells it for the worktree
+ * badge, but for a submodule or a `--separate-git-dir` repo git records the git dir there, where nobody works. A pin on the main checkout is that checkout.
+ * From a linked worktree, the common dir's `core.worktree` names it (git sets it for a submodule); without that setting nothing does, so null. Git reads it
+ * with the common dir as its git dir, not from one file: sparse checkout moves the setting from `config` to `config.worktree`.
+ */
+async function mainCheckout(git: GitCall, where: { toplevel: string; commonDir: string; gitDir: string }, recorded: string | null): Promise<string | null> {
+  const { toplevel, commonDir, gitDir } = where;
+  if (gitDir === commonDir) return realpathOr(toplevel);
+  if (recorded !== commonDir) return recorded;
+  const r = await git(toplevel, ['config', '--get', 'core.worktree'], { GIT_DIR: commonDir });
+  const dir = r.code === 0 ? r.stdout.trim() : '';
+  return dir === '' ? null : realpathOr(path.resolve(commonDir, dir));
+}
+
 /** The runner wrapped twice: `git` tags a rejection with the args it came from (so a timeout names the subcommand), `expect0` throws on a non-zero exit. */
 function gitCalls(run: GitRunner): { git: GitCall; expect0: (dir: string, args: string[]) => Promise<string> } {
   const git: GitCall = async (dir, args, env) => {
@@ -475,6 +490,7 @@ async function readGitFacts(base: { dirName: string; name: string; path: string 
     trunkVsOrigin,
     trunkRefs: trunk === null ? null : { local: localTrunk !== undefined, origin: originTrunk !== null },
     trunkCheckedOutElsewhere,
+    mainWorktree: await mainCheckout(git, where, mainWorktree),
     currentVsUpstream,
     branches,
     unmergedTotal: unmerged.length,

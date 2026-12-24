@@ -245,8 +245,8 @@ export function GitKeys({ a, ctx, bare = false, compact = false, work = false }:
   );
 }
 
-// Moved to the pure lib so Matrix's cells and the Sync plan can read it under node; re-exported for Inspector.
-export { gitTracked } from '../../lib/gitMatrixCells';
+// The shared upstream rule, re-exported for Inspector.
+export { gitTracked } from '../../../../shared/gitUpstream';
 
 export function GitInBranchRow({ repo, b, max, nowMs, sessions }: { repo: OkRepo; b: GitBranch; max: number; nowMs: number; sessions: readonly Session[] }) {
   return (

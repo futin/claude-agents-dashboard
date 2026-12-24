@@ -7,8 +7,8 @@ import { usePins } from '../../hooks/usePins';
 import { usePersistedState } from '../../hooks/usePersistedState';
 import { formatAgo } from '../../lib/format';
 import {
-  DEFAULT_PROJECTS_LAYOUT, LIST_SUB_OFFERS, LIST_SUB_PINNED, PROJECTS_BAND_SUB, PROJECTS_GONE_CHIP, PROJECTS_LAYOUTS, PROJECTS_MISSING,
-  isProjectsLayout, noOffersText, noPinsText, projectDir, splitProjects, type ProjectsLayout,
+  DEFAULT_PROJECTS_LAYOUT, LIST_SUB_OFFERS, LIST_SUB_PINNED, PROJECTS_BAND_SUB, PROJECTS_LAYOUTS, unlistedChip,
+  isProjectsLayout, noOffersText, noPinsText, projectDir, splitProjects, type ProjectsLayout, type UnlistedChip,
 } from '../../lib/projectsView';
 import { SettingsBand, SettingsGroup, SettingsRow } from '../settings/SettingsRow';
 import type { PinRow, ProjectRef } from '../../../../shared/types';
@@ -20,8 +20,8 @@ interface Item {
   dir: string;
   lastActiveMs: number | null;
   on: boolean;
-  /** A dead pin: stored, but its folder is gone, so every other list hides it. */
-  gone: boolean;
+  /** Set for a pin every other list hides: the chip and tooltip that say why. Null for a listed pin and for an offer. */
+  unlisted: UnlistedChip | null;
   error: string | null;
   label: string;
   disabled: boolean;
@@ -49,7 +49,7 @@ const NO_PINS: PinRow[] = [];
  * a bar marks the gap and the Pinned head reads `Moving <name> · <n> of <N>`. A filtered list has gaps, so while the filter is non-blank each pin keeps an
  * empty cell in the grip's place and nothing can be dragged.
  *
- * A dead pin's note is the `Folder gone` chip's tooltip, not a line under its dir, so every tile keeps one height.
+ * An unlisted pin's note is its chip's tooltip (`unlistedChip`), not a line under its dir, so every tile keeps one height.
  */
 export default function ProjectsView() {
   const { pins, failed, reload, busy, setPin, reorder } = usePins();
@@ -89,7 +89,7 @@ export default function ProjectsView() {
     dir: r.path === null ? '' : projectDir(r.path, pins.home),
     lastActiveMs: r.lastActiveMs,
     on,
-    gone: on && (r as PinRow).listed === false,
+    unlisted: on && (r as PinRow).listed === false ? unlistedChip((r as PinRow).unlisted) : null,
     error: error?.dirName === r.dirName ? error.text : moves.errorFor(r.dirName),
     label: busy === r.dirName ? (on ? 'Unpinning…' : 'Pinning…') : (on ? 'Unpin' : 'Pin'),
     disabled: busy !== null,
@@ -171,13 +171,13 @@ export default function ProjectsView() {
   );
 }
 
-/** The refusal line under a project's dir; a dead pin's sentence is its chip's tooltip, so a tile's height never depends on it. */
+/** The refusal line under a project's dir; an unlisted pin's sentence is its chip's tooltip, so a tile's height never depends on it. */
 function Notes({ it }: { it: Item }) {
   return <>{it.error && <span className="pin-sub err">{it.error}</span>}</>;
 }
 
-/** A dead pin's chip, drawn where a live one shows its age. The tooltip opens on hover and on focus, so a keyboard reaches the sentence too. */
-function GoneChip({ dirName }: { dirName: string }) {
+/** An unlisted pin's chip, drawn where a listed one shows its age. The tooltip opens on hover and on focus, so a keyboard reaches the sentence too. */
+function UnlistedPinChip({ dirName, text }: { dirName: string; text: UnlistedChip }) {
   const tipId = `pj-tip-${dirName}`;
   return (
     <button type="button" className="pj-gone" aria-describedby={tipId}>
@@ -185,8 +185,8 @@ function GoneChip({ dirName }: { dirName: string }) {
         <path d="M6 1.5 11 10.5H1z" />
         <path d="M6 5v2.2M6 8.6v.1" />
       </svg>
-      {PROJECTS_GONE_CHIP}
-      <span className="pj-tip" role="tooltip" id={tipId}>{PROJECTS_MISSING}</span>
+      {text.chip}
+      <span className="pj-tip" role="tooltip" id={tipId}>{text.tip}</span>
     </button>
   );
 }
@@ -206,7 +206,7 @@ function TileGroup({ title, total, items, empty, aside }: { title: string; total
       {items.length > 0 ? (
         <ul className="pj-tiles">
           {items.map(it => (
-            <li key={it.dirName} className={`pj-tile${it.on ? '' : ' off'}${it.gone ? ' gone' : ''}${leadCls(it)}`} ref={it.ref}>
+            <li key={it.dirName} className={`pj-tile${it.on ? '' : ' off'}${it.unlisted ? ' gone' : ''}${leadCls(it)}`} ref={it.ref}>
               {it.grip}
               <span className="pj-id">
                 <span className="pj-name">{it.name}</span>
@@ -214,7 +214,7 @@ function TileGroup({ title, total, items, empty, aside }: { title: string; total
                 <Notes it={it} />
               </span>
               <span className="pj-tfoot">
-                {it.gone ? <GoneChip dirName={it.dirName} /> : (
+                {it.unlisted ? <UnlistedPinChip dirName={it.dirName} text={it.unlisted} /> : (
                   <span className="pj-age">{it.lastActiveMs === null ? 'No sessions' : `Last session ${formatAgo(it.lastActiveMs)} ago`}</span>
                 )}
                 <PinButton it={it} />
@@ -238,13 +238,13 @@ function ListCard({ title, total, items, sub, empty, aside }: {
         return (
           <SettingsRow
             key={it.dirName}
-            className={`pj-srw${it.gone ? ' gone' : ''}${leadCls(it)}`}
+            className={`pj-srw${it.unlisted ? ' gone' : ''}${leadCls(it)}`}
             name={it.name}
             hint={hint}
             lead={it.grip}
             rowRef={it.ref}
           >
-            {it.gone ? <GoneChip dirName={it.dirName} /> : (
+            {it.unlisted ? <UnlistedPinChip dirName={it.dirName} text={it.unlisted} /> : (
               <span className="pj-age">{it.lastActiveMs === null ? 'No sessions' : `${formatAgo(it.lastActiveMs)} ago`}</span>
             )}
             <PinButton it={it} />

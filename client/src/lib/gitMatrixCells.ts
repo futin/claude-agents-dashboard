@@ -2,6 +2,7 @@
  * Matrix's six check columns (Working tree · Push · Pull · Prune · Open branches · Fetched), whether a row has work for Sync, and the header's repo count.
  * Each of Push / Pull / Prune answers "does Sync have something to do here", so a row reads clean only when Sync would do nothing. Pure: no React, no DOM.
  */
+import { gitTracked } from '../../../shared/gitUpstream';
 import type { FetchClock } from '../../../shared/types';
 import { formatAgo } from './format';
 import { gitPlural, isStaleBranch, type GitAssessed } from './gitLevels';
@@ -16,16 +17,6 @@ export interface MatrixCellInput { a: GitAssessed; repo: OkRepo; nowMs: number; 
 export const MATRIX_COLUMNS = ['Working tree', 'Push', 'Pull', 'Prune', 'Open branches', 'Fetched'] as const;
 /** Working tree, Push, Pull and Prune: the columns whose bad or meh cell means Sync has work. */
 const WORK_COLUMNS = 4;
-
-/**
- * The branch's upstream, unless it is absent or is `origin/<trunk>` itself, whose numbers `trunkVsOrigin` already carries. Unlike `gitUpstreamShown`, a level
- * (0 / 0) upstream stays: Inspector's list figure reads it.
- */
-export function gitTracked(r: OkRepo): NonNullable<OkRepo['currentVsUpstream']> | null {
-  const u = r.currentVsUpstream ?? null;
-  if (u === null || (r.trunk !== null && u.upstream === `origin/${r.trunk}`)) return null;
-  return u;
-}
 
 export interface BranchCount { branch: string; n: number }
 

@@ -22,6 +22,6 @@ export const pinsWithGone: PinsResponse = {
   ...pins,
   pinned: [
     ...pins.pinned,
-    { dirName: '-Users-dev-code-old-scripts', name: 'old-scripts', path: `${HOME}/code/old-scripts`, lastActiveMs: null, listed: false }
+    { dirName: '-Users-dev-code-old-scripts', name: 'old-scripts', path: `${HOME}/code/old-scripts`, lastActiveMs: null, listed: false, unlisted: 'gone' }
   ]
 };

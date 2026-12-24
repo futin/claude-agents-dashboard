@@ -32,7 +32,7 @@ function okRepo(name: string, over: Partial<Ok> = {}): Ok {
     dirName: name, name, path: `/p/${name}`, state: 'ok', toplevel: `/p/${name}`,
     branch: 'main', detachedSha: null, onTrunk: true, uncommitted: 0,
     trunk: 'main', hasOrigin: true, originUrl: null,
-    trunkVsOrigin: { ahead: 0, behind: 0 }, trunkRefs: { local: true, origin: true }, trunkCheckedOutElsewhere: false, currentVsUpstream: null,
+    trunkVsOrigin: { ahead: 0, behind: 0 }, trunkRefs: { local: true, origin: true }, trunkCheckedOutElsewhere: false, mainWorktree: null, currentVsUpstream: null,
     fetchedAtMs: null, lastFetch: null, branches: [], unmergedTotal: 0, mergedCount: 0,
     ...over,
   };

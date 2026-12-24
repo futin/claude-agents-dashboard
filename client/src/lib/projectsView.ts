@@ -1,4 +1,4 @@
-import type { PinRow, PinsResponse, ProjectRef } from '../../../shared/types.js';
+import type { PinRow, PinsResponse, PinUnlistedReason, ProjectRef } from '../../../shared/types.js';
 import { matchesPinFilter, shortenHome, splitPath } from './pins.js';
 
 /**
@@ -56,11 +56,21 @@ export const OLDER_PROJECTS_DAYS = 30;
 export const PROJECTS_BAND_SUB =
   `Every project with a session in the last ${OLDER_PROJECTS_DAYS} days. Pin one to keep it in the launch sheet whatever the lookback; pins are stored by the dashboard server, so they show up on every device.`;
 
-/** The chip a dead pin wears where a live one shows its age; its sentence is `PROJECTS_MISSING`, the chip's tooltip. */
-export const PROJECTS_GONE_CHIP = 'Folder gone';
+/** The chip an unlisted pin wears where a listed one shows its age, and the sentence in its tooltip. */
+export interface UnlistedChip { chip: string; tip: string }
 
-/** The gone chip's tooltip: the pin's cwd is gone, so every list hides it until it is unpinned. */
-export const PROJECTS_MISSING = 'Folder no longer exists. Hidden from every list until unpinned.';
+/** The words for why a pin is on no list. Only `gone` may say the folder is gone; a reason that is absent or unknown (another server version) says none. */
+export function unlistedChip(reason: PinUnlistedReason | undefined): UnlistedChip {
+  switch (reason) {
+    case 'gone': return { chip: 'Folder gone', tip: 'Folder no longer exists. Hidden from every list until unpinned.' };
+    case 'worktree': return {
+      chip: 'Not listed', tip: 'A git worktree, or a folder inside a worktrees folder. Hidden from the project lists; Git still shows it.',
+    };
+    case 'claude': return { chip: 'Not listed', tip: 'A folder Claude made for itself. Hidden from the project lists; Git still shows it.' };
+    case 'no-transcript': return { chip: 'Not listed', tip: 'No session is left to tell where its folder is. Hidden from every list until unpinned.' };
+    default: return { chip: 'Not listed', tip: 'Hidden from every list until unpinned.' };
+  }
+}
 
 /** The pinned group's empty state; `total` is the unfiltered count, so a filter that matches nothing reads differently from no pins at all. */
 export function noPinsText(total: number): string {

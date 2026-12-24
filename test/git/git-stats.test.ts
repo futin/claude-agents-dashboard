@@ -661,6 +661,58 @@ export async function run(): Promise<number> {
     });
   }));
 
+  check(await test('mainWorktree: the main checkout, from a pin on it and from one on its linked worktree; null when the main record is bare', async () => {
+    await withGitFixture(async fx => {
+      const work = cleanClone(fx);
+      const wt = fx.p('wt');
+      fx.git(work, ['worktree', 'add', '-q', '-b', 'side', wt]);
+      assert.strictEqual(ok(await read(work)).mainWorktree, fs.realpathSync(work));
+      assert.strictEqual(ok(await read(wt)).mainWorktree, fs.realpathSync(work));
+
+      const bare = fx.bare('alone.git');
+      const ofBare = fx.p('of-bare');
+      fx.git(bare, ['worktree', 'add', '-q', '-b', 'side', ofBare]);
+      assert.strictEqual(ok(await read(ofBare)).mainWorktree, null);
+    });
+  }));
+
+  check(await test('mainWorktree: a submodule gives its own checkout, from a pin on it and from one on its linked worktree, sparse checkout or not; the badge is unchanged', async () => {
+    await withGitFixture(async fx => {
+      const sup = cleanClone(fx);
+      fx.git(sup, ['-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', fx.bare('sub-origin.git'), 'sub']);
+      const sub = path.join(sup, 'sub');
+      fx.git(sub, ['checkout', '-q', '-b', 'feat']);
+      fx.commit(sub, 'in submodule');
+      const wt = fx.p('sub-wt');
+      fx.git(sub, ['worktree', 'add', '-q', '-b', 'side', wt]);
+      fx.commit(wt, 'in linked worktree');
+      const check = async (state: string) => {
+        for (const dir of [sub, wt]) {
+          const r = ok(await read(dir));
+          assert.strictEqual(r.mainWorktree, fs.realpathSync(sub), `${state}: ${dir}`);
+          assert.deepStrictEqual(Object.fromEntries(r.branches.map(b => [b.name, b.worktreePath])), { side: fs.realpathSync(wt), feat: null }, `${state}: ${dir}`);
+        }
+      };
+      await check('plain');
+      // Sparse checkout moves `core.worktree` from the common dir's `config` to its `config.worktree`.
+      fx.git(sub, ['sparse-checkout', 'set', 'd']);
+      const common = fx.git(sub, ['rev-parse', '--absolute-git-dir']).trim();
+      assert.doesNotMatch(fs.readFileSync(path.join(common, 'config'), 'utf8'), /worktree = /, 'the fixture has moved the setting');
+      await check('sparse');
+    });
+  }));
+
+  check(await test('mainWorktree: a --separate-git-dir repo gives its checkout from a pin on it, and null from its linked worktree, where git does not name it', async () => {
+    await withGitFixture(async fx => {
+      const sep = fx.p('sep');
+      fx.git(fx.root, ['clone', '-q', '--separate-git-dir', fx.p('sep-gitdir'), fx.bare('origin.git'), sep]);
+      const wt = fx.p('sep-wt');
+      fx.git(sep, ['worktree', 'add', '-q', '-b', 'side', wt]);
+      assert.strictEqual(ok(await read(sep)).mainWorktree, fs.realpathSync(sep));
+      assert.strictEqual(ok(await read(wt)).mainWorktree, null);
+    });
+  }));
+
   // #521: the main worktree was guessed as the common dir's parent, which is wrong whenever the git dir is not `<worktree>/.git`.
   check(await test('worktree badge: a pinned submodule\'s own branch → null (common dir under <super>/.git/modules)', async () => {
     await withGitFixture(async fx => {

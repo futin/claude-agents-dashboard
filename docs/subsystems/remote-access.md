@@ -23,7 +23,7 @@ encrypted. That is *stronger* than a shared LAN, which is why the write gate tru
 
 Reads stay open. Every write route — `grep -c 'refuseWrite(config, req, res)' server/api.ts` for the current count, including [spawn](spawn.md), which starts a
 brand-new `claude` process on this machine, [dictation](dictation.md), the [push](push-notify.md) endpoints the hooks POST to, and `POST /api/open-folder`,
-which can only open a folder that is already a listed pin — runs one gate, `refuseWrite` in `server/api.ts`. A write is allowed when **either**:
+which can only open a folder that is already a stored pin — runs one gate, `refuseWrite` in `server/api.ts`. A write is allowed when **either**:
 
 1. **Trusted network:** the peer (`resolvePeer`, below) is `local`, or it is `tailnet` and **Settings › Shared › Trust tailnet devices** (`trustTailnet`,
    default on, live without a restart) is on; **or**

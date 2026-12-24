@@ -5,6 +5,7 @@
  */
 import fs from 'node:fs';
 
+import { isTrunkUpstream } from '../../shared/gitUpstream.js';
 import type { GitQuickOp, GitQuickPart, GitQuickPartKind, GitQuickRefusal, GitQuickResponse } from '../../shared/types.js';
 import { fetchInFlight, makeFetchRunner, promptlessEnv } from './git-fetch.js';
 import type { FetchRunner } from './git-fetch.js';
@@ -79,7 +80,7 @@ export async function runQuickOp(pin: { name: string; toplevel: string }, op: Gi
     const upstream = await (async (): Promise<string | null> => {
       const u = await local(['rev-parse', '--abbrev-ref', `${branch}@{u}`]);
       const name = u.stdout.trim();
-      return u.code === 0 && name.startsWith('origin/') && name !== `origin/${trunk}` ? name : null;
+      return u.code === 0 && name.startsWith('origin/') && !isTrunkUpstream(name, trunk) ? name : null;
     })();
 
     /** `[ahead, behind]` of `a` against `b`, or null when either ref is missing. */

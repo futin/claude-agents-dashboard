@@ -80,7 +80,8 @@ the reader; unlike the fetch, it writes local refs and the working tree — but 
   folder was deleted — is `not-ok` too, never a rejected request, and so is one whose git stops spawning once the lock is taken, unless a fast-forward
   already landed, which is then reported as its part; a push, pull fetch, fast-forward or trunk move that cannot spawn is `fetch-failed` or a failed part
   carrying the spawn error, like any other git failure); no merge, rebase, cherry-pick, revert
-  or bisect in progress (`in-progress`); a checked-out branch (`detached`); something to do (`nothing`). The server re-reads all of it; the client's menu
+  or bisect in progress (`in-progress`); a checked-out branch (`detached`); something to do (`nothing`, which
+  a repo with no trunk answers too: nobody can then say the branch is not the trunk, and the menu turns both items off). The server re-reads all of it; the client's menu
   rules (`client/src/lib/gitQuick.ts`) only decide what is offered.
 - **Push** pushes the checked-out branch to its configured upstream, only when that upstream is on `origin` and is not `origin/<trunk>`, with an explicit
   `refs/heads/B:refs/heads/<upstream>` refspec so `push.default` cannot widen it. The trunk is never pushed: `main` is PR-only.
@@ -112,6 +113,7 @@ Every variant carries `dirName`, `name` and `path` (the pin's cwd). `state` is o
 | `hasOrigin`     | a remote named `origin` exists                                                                                                                   |
 | `originUrl`     | `git remote get-url origin`, local config only (no network). URL-form userinfo is cleared and an scp-like `user@` is dropped (`stripUserinfo`), so no credential reaches the client; `null` without an origin or when unreadable. The client's compare link (`gitCompareUrl`) is built from it |
 | `trunkVsOrigin` | local trunk ahead/behind `origin/<trunk>`; `null` with no origin, no trunk, no `origin/<trunk>` or no local trunk                                |
+| `mainWorktree`  | the main worktree's root, symlinks resolved; differs from `toplevel` when the pin is a linked worktree. `null` when the main record is bare or git does not say where it is |
 | `trunkRefs`     | `{ local, origin }` — whether the local `<trunk>` and `origin/<trunk>` exist; `null` exactly when `trunk` is `null`. It lets the client tell "not on origin" from "only on origin", which `trunkVsOrigin: null` cannot |
 | `currentVsUpstream` | the current branch against its configured upstream (`%(upstream)`): `{ upstream, counts: { ahead, behind } }`, `upstream` the short name (`origin/feat/x`), same orientation as `GitBranch`. `counts: null` = the upstream is configured but its ref does not resolve (gone, e.g. after `fetch --prune`), never an `error`. The whole field is `null` when detached, on the trunk (`trunkVsOrigin` covers it), on an unborn branch, or with no upstream configured. An upstream on a remote other than `origin` is counted too, but is only as fresh as your own fetch of that remote: the timer fetches `origin` alone |
 | `fetchedAtMs`   | newest mtime of `FETCH_HEAD` (see below); `null` = never fetched                                                                                 |
@@ -171,8 +173,11 @@ the entries computed before the throw but pruning nothing until a read finishes.
   worktree**, compared by realpath; the main worktree is the first record of `git worktree list --porcelain` (`null` when that record is bare), not
   `--show-toplevel` and not the common dir's parent, which is wrong for a submodule or a `--separate-git-dir` repo; only a failed call falls back to that
   guess. For a pin that is itself a linked worktree the main worktree and the toplevel differ, so the pin's own branch gets the badge and the main
-  worktree's branch does not.
-- A pin whose cwd is a linked worktree is dropped from the Projects list (`isListedProjectPath`) but is still read here like any other.
+  worktree's branch does not. The main worktree itself is sent as `mainWorktree`, so the client can match an agent working there (`agentOn`).
+- For a submodule and a `--separate-git-dir` repo that first record is the **git dir**, not the checkout. The badge compares git's own spelling, so it keeps it;
+  the `mainWorktree` field does not (`mainCheckout`): from the main checkout it is the toplevel, from a linked worktree the common dir's `core.worktree`,
+  which git sets for a submodule (in `config`, or in `config.worktree` once sparse checkout is on), else `null`.
+- A pin whose cwd is a linked worktree is dropped from the Projects list (`unlistedReason`) but is still read here like any other.
 - `FETCH_HEAD` is **per worktree**: a fetch run inside a linked worktree writes `<common-dir>/worktrees/<name>/FETCH_HEAD` and leaves `<common-dir>/FETCH_HEAD`
   alone. `fetchedAtMs` is the newest of all of them, since orchestrator runs fetch from linked worktrees and the main file alone would read "stale".
 

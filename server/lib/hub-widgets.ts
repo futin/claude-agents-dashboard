@@ -50,7 +50,7 @@ type GitRow = { id: string; title: string; subtitle: string; status: RowStatus; 
 const GIT_OPEN = viewUrl('', 'git');
 
 function unreadableReason(r: Exclude<RepoGitStats, { state: 'ok' }>): string {
-  if (r.state === 'missing') return 'folder missing';
+  if (r.state === 'missing') return r.path === null ? 'folder unknown' : 'folder missing';
   if (r.state === 'not-git') return 'not a git repo';
   return /timed out/.test(r.message) ? 'timed out' : 'git error';
 }

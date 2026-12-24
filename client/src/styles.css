@@ -2068,7 +2068,7 @@ button.qp-min:hover,.qp-minrow:hover .qp-min,.qp-minrow:hover .qp-hint{color:var
 
 /* Management › Projects (ProjectsView.tsx): the ledger on the app ground, no card around it — the band, a toolbar of the
    Tiles | Columns | Lists `.seg` and the filter box, then the two groups under `.pin-group` heads. A pin is a paper tile, an
-   offer its dashed outline, a dead pin an amber edge. No lift: the live cards (`.set-group`) carry none. */
+   offer its dashed outline, an unlisted pin an amber edge. No lift: the live cards (`.set-group`) carry none. */
 .pin-filter{height:36px;width:100%;padding:0 12px;font-family:var(--font);font-size:13px;color:var(--ink);border:1px solid var(--hairline2);border-radius:12px;background:var(--strip)}
 .pin-filter::placeholder{color:var(--ink3)}
 .pin-filter:focus{outline:none;border-color:var(--ink3)}
@@ -2083,7 +2083,7 @@ button.qp-min:hover,.qp-minrow:hover .qp-min,.qp-minrow:hover .qp-hint{color:var
 .pj-tile.off{background:transparent;border:1px dashed var(--hairline2)}
 .pj-tile.off .pj-name{color:var(--ink2)}
 .pj-tile.gone{border-color:var(--amber-solid)}
-/* The dead pin's chip and its tooltip: the sentence lives in the tooltip so a gone tile is no taller than a live one. */
+/* The unlisted pin's chip and its tooltip: the sentence lives in the tooltip so a gone tile is no taller than a live one. */
 .pj-gone{position:relative;display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 10px;border:0;border-radius:999px;background:var(--amber-tint);color:var(--amber-ink);font-family:var(--font);font-size:12px;font-weight:500;white-space:nowrap;cursor:help}
 .pj-gone svg{flex:none}
 /* In a Lists row the chip is a `.set-control>button`, whose Settings face (36px, bordered, ink on strip) would outrank the chip's own. */

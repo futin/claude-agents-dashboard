@@ -97,7 +97,7 @@ import { runJob, stopJob } from './lib/routine-run.js';
 import { RoutineStoreError, deleteJob, isOwner, readJobs, writeJob, writePinsSnapshot } from './lib/routine-store.js';
 import type {
   AccountDefaultRequest, AccountInfo, AccountPatch, AccountSignInRequest, AccountsResponse, AccountTokensResponse,
-  AnalyticsResponse, GitQuickRequest, ManagementIndex, MessageWaitResult, OpenFolderResponse, PinsResponse, PinsSavedError, PlanWaitResult, ScopeConfig,
+  AnalyticsResponse, GitQuickRequest, ManagementIndex, MessageWaitResult, OpenFolderResponse, PinRow, PinsResponse, PinsSavedError, PlanWaitResult, ScopeConfig,
   SessionMessage, SessionPlan, SessionPrInfo, SessionPrResponse, SessionQuestion, SessionsResponse, SessionChat, SessionDetail, SessionSpend, SpawnRequest, SpendBatch,
   ProjectRef, ServerSettings, SpawnResponse,
   UsageHistoryResponse, WaitResult, ConnectionOrigin, WriteAccess,
@@ -1712,6 +1712,14 @@ async function readPinRows(config: Config): Promise<ReturnType<typeof listPinRow
 }
 
 /**
+ * The first stored pin with a path that `match` accepts. Not `listed`: git-stats draws every pin with a path, a linked worktree's included, so the Git page's
+ * writes (Pull, Push, Open folder) must accept the same set. `test/guards/pin-listed.test.ts` pins that.
+ */
+function pinWithPath(rows: readonly PinRow[], match: (pin: PinRow) => boolean): (PinRow & { path: string }) | undefined {
+  return rows.find((r): r is PinRow & { path: string } => r.path !== null && match(r));
+}
+
+/**
  * A project Claude made for itself (a scratch workspace, a dir under `~/.claude`) is on no list at all (`readyPinListOptions`). A pin stored there before that
  * rule still shows under `pinned`, unlisted — that is where it can be removed.
  */
@@ -1788,9 +1796,8 @@ export async function serveGitQuick(config: Config, req: IncomingMessage, res: S
     console.error('[dashboard] git quick failed:', (e as Error).message);
     return sendJson(res, 500, { error: 'pins read failed' });
   }
-  // Not `listed`: git-stats draws every pin with a path, a linked worktree's included, so the menu it feeds must reach git for the same set.
-  const pin = rows.find(r => r.dirName === dirName && r.path !== null);
-  if (!pin || pin.path === null) return sendJson(res, 404, { error: 'not a pinned project' });
+  const pin = pinWithPath(rows, r => r.dirName === dirName);
+  if (!pin) return sendJson(res, 404, { error: 'not a pinned project' });
   try {
     const answer = await runQuickOp({ name: pin.name, toplevel: pin.path }, op);
     // Anything past the 409s may have moved a ref — a pull's own fetch included, even one that then found `nothing` — so the poll this answer queues must
@@ -1880,8 +1887,8 @@ export async function servePinsOrder(config: Config, req: IncomingMessage, res: 
 /**
  * `POST /api/open-folder` `{path}` — open a pinned project's folder in Finder on the server host (management redesign spec §6.3). The method check is the
  * router's. This launches a process on the host from a request that may come over LAN or the tailnet, so beyond the write gate the path must string-equal the
- * path of a pin listed now: nothing is joined or normalised, so the request can name only a folder the pin list already shows. The platform gate sits before
- * the pin read so a non-macOS host answers 501 without listing anything.
+ * path of a stored pin ({@link pinWithPath}, so a pinned linked worktree counts): nothing is joined or normalised, so the request can name only a folder the
+ * user pinned. The platform gate sits before the pin read so a non-macOS host answers 501 without listing anything.
  */
 export async function serveOpenFolder(config: Config, req: IncomingMessage, res: ServerResponse): Promise<void> {
   if (refuseWrite(config, req, res)) return;
@@ -1900,7 +1907,7 @@ export async function serveOpenFolder(config: Config, req: IncomingMessage, res:
     console.error(`[dashboard] open folder failed: ${(e as Error).message}`);
     return sendJson(res, 500, { error: 'pins read failed' });
   }
-  if (!rows.some(r => r.listed === true && r.path === path)) return sendJson(res, 403, { error: 'not a pinned project' satisfies OpenFolderError });
+  if (!pinWithPath(rows, r => r.path === path)) return sendJson(res, 403, { error: 'not a pinned project' satisfies OpenFolderError });
   try {
     await openFolder(path);
   } catch (e) {

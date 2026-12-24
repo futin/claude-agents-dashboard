@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import type { RepoGitStats, Session, SessionsResponse, SuggestionSource, WriteAccess } from '../../../shared/types';
 import {
   SYNC_NEEDS_TOKEN, canSync, parseSyncRuns, runFor, syncFailedText, syncLaunchErrorText, syncPhase, syncRequest,
   type OkRepo, type SyncPhase,
 } from '../lib/gitSync';
-import { reconcileRuns } from '../lib/gitSyncRuns';
+import { beginSyncLaunch, endSyncLaunch, reconcileRuns, syncLaunching, takeSyncNote, watchSyncLaunch, withSyncRun } from '../lib/gitSyncRuns';
+import type { SpawnOutcome } from '../lib/spawnResponse';
 import { READ_ONLY_TEXT } from '../lib/writeRefusal';
 import { usePersistedState } from './usePersistedState';
 import { useRemoteAnswer } from './useRemoteAnswer';
@@ -26,7 +27,7 @@ export interface GitSyncControl {
   /** The repo's remembered run as it stands now; null when it has none. */
   phaseFor(repo: RepoGitStats): SyncPhase | null;
   start(repo: OkRepo): void;
-  /** A launch is in flight. Shared by every button: one launch at a time. */
+  /** A launch is in flight, one sent before this page was opened included. Shared by every button: one launch at a time. */
   pending: boolean;
   /** The toplevel whose launch is in flight, so only its button reads "Starting…"; null otherwise. */
   starting: string | null;
@@ -38,15 +39,24 @@ export interface GitSyncControl {
   closeChat(): void;
 }
 
+/** The amber line a launch leaves, null for one that started. */
+function launchNote(name: string, o: SpawnOutcome): string | null {
+  if (o.readOnly) return READ_ONLY_TEXT;
+  if (o.needsToken) return SYNC_NEEDS_TOKEN;
+  return o.error ? syncLaunchErrorText(name, o.error, o.mayHaveRun) : null;
+}
+
 /**
  * Management › Git's Sync button (git-stats spec §9). Runs are remembered per device under their repo's toplevel; the hook polls nothing itself but reads
  * the sessions payload `GitView` already polls at the server's row cap (`SYNC_SCAN_LIMIT`), so a sync parked on its question rarely falls off the list and
  * the view makes one `/api/sessions` request per tick. A run that ends is forgotten and `onEnded` re-polls git stats, once per payload however many ended.
+ * A launch belongs to `gitSyncRuns.ts`, not to this mount: the page may be left before the answer, and the run is stored and a refusal's note shown all the
+ * same, on the next page if none is open.
  */
 export function useGitSync(onEnded: () => void, sessions: SessionsResponse | null): GitSyncControl {
   const { settings } = useSettings();
   const remote = useRemoteAnswer();
-  const { launch, pending, error, needsToken, readOnly } = useSpawn();
+  const { launchOutcome, pending: posting } = useSpawn();
   // The literal key, not SYNC_RUNS_KEY: the Reset sweep in test/settings/client-settings.test.ts reads keys off the source.
   const [stored, setStored] = usePersistedState<unknown>('management.syncRuns', {});
   const runs = parseSyncRuns(stored);
@@ -75,19 +85,18 @@ export function useGitSync(onEnded: () => void, sessions: SessionsResponse | nul
     if (liveChat) setLastChat(liveChat);
   }, [liveChat]);
 
-  // useSpawn reports a refusal through state, so it is read when `pending` drops, in the render that carries it — not in `start`'s stale closure,
-  // and not off `needsToken`, which a second 403 in a row leaves unchanged.
-  const startedName = useRef<string | null>(null);
-  const [starting, setStarting] = useState<string | null>(null);
-  useEffect(() => {
-    if (pending || startedName.current === null) return;
-    const name = startedName.current;
-    startedName.current = null;
-    setStarting(null);
-    if (readOnly) setNote(READ_ONLY_TEXT);
-    else if (needsToken) setNote(SYNC_NEEDS_TOKEN);
-    else if (error) setNote(syncLaunchErrorText(name, error));
-  }, [pending]);
+  const starting = useSyncExternalStore(watchSyncLaunch, syncLaunching);
+  const pending = starting !== null;
+  // A layout effect, so no answer lands between the first render's read of storage and this.
+  useLayoutEffect(() => {
+    const missed = takeSyncNote();
+    if (missed !== null) setNote(missed);
+    return watchSyncLaunch((toplevel, run, said) => {
+      setStored((cur: unknown) => withSyncRun(parseSyncRuns(cur), toplevel, run));
+      // A launch that started says nothing: the line may be another repo's failure, reported while this one was out. `start` does the clearing.
+      if (said !== null) setNote(said);
+    });
+  }, [setStored]);
 
   const available = remote.state?.spawnAvailable === true;
   const desktopAvailable = remote.state?.desktopAvailable === true;
@@ -95,20 +104,18 @@ export function useGitSync(onEnded: () => void, sessions: SessionsResponse | nul
   const remoteAnswer = remote.state?.remoteAnswer;
 
   const start = useCallback((repo: OkRepo): void => {
-    if (pending || !available || !canSync(repo) || runFor(runs, repo)) return;
+    if (syncLaunching() !== null || posting || !available || !canSync(repo) || runFor(runs, repo)) return;
     setNote(null);
-    startedName.current = repo.name;
-    setStarting(repo.toplevel);
-    void launch(syncRequest(repo, settings, { syncPermissionMode, remoteAnswer })).then(result => {
+    beginSyncLaunch(repo);
+    void launchOutcome(syncRequest(repo, settings, { syncPermissionMode, remoteAnswer })).then(o => {
       // A sync request sends no `surface`, so only a headless answer can come back; it alone carries the id the run is tracked by.
-      if (result?.surface !== 'dashboard') return;
-      const { sessionId } = result;
-      setStored((cur: unknown) => ({
-        ...parseSyncRuns(cur),
-        [repo.toplevel]: { sessionId, dirName: repo.dirName, name: repo.name, launchedAtMs: Date.now(), seen: false },
-      }));
+      endSyncLaunch({
+        sessionId: o.response?.surface === 'dashboard' ? o.response.sessionId : null,
+        mayHaveRun: o.mayHaveRun === true,
+        note: launchNote(repo.name, o),
+      });
     });
-  }, [pending, available, runs, launch, settings, syncPermissionMode, remoteAnswer, setStored]);
+  }, [posting, available, runs, launchOutcome, settings, syncPermissionMode, remoteAnswer]);
 
   const phaseFor = (repo: RepoGitStats): SyncPhase | null => {
     const run = runFor(runs, repo);

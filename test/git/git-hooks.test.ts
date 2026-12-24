@@ -25,7 +25,7 @@ export async function run(): Promise<number> {
   const { READ_ONLY_TEXT } = await import('../../client/src/lib/writeRefusal.js');
   const { NETWORK_TEXT } = await import('../../client/src/lib/postWrite.js');
   const { UNREADABLE_LAUNCH_REPLY } = await import('../../client/src/lib/spawnResponse.js');
-  const { SYNC_NEEDS_TOKEN, GIT_SYNC_PROMPT } = await import('../../client/src/lib/gitSync.js');
+  const { SYNC_NEEDS_TOKEN, GIT_SYNC_PROMPT, syncPhase } = await import('../../client/src/lib/gitSync.js');
   let p = 0, f = 0;
   const tally = (ok: boolean) => { if (ok) p++; else f++; };
   const flush = () => act(async () => { for (let i = 0; i < 6; i++) await new Promise(r => setImmediate(r)); });
@@ -459,6 +459,210 @@ export async function run(): Promise<number> {
     assert.strictEqual(r.result.current.note, null, 'a new attempt clears the note');
     assert.deepStrictEqual(runsStored(), {}, 'only a headless answer carries an id to track');
     await r.unmount();
+  }));
+
+  /** The Git page's Sync hook against a health that can spawn, with the spawn answer held until `answer` is called. */
+  const heldSync = async () => {
+    localStorage.removeItem('management.syncRuns');
+    let answer: (r: Response) => void = () => {};
+    dom.onFetch(url => (url === '/api/spawn'
+      ? new Promise<Response>(res => { answer = res; })
+      : json({ ok: true, available: true, enabled: false, remoteAnswer: false, spawnAvailable: true })));
+    const open = async () => {
+      const r = await renderHook((p: SyncProps) => useGitSync(() => {}, p.data as never), { data: null });
+      await flush();
+      return r;
+    };
+    return { open, reply: async (r: Response) => { answer(r); await flush(); }, spawns: () => dom.calls.filter(c => c.url === '/api/spawn').length };
+  };
+  const launched = (id: string) => json({ surface: 'dashboard', sessionId: id });
+
+  tally(await test('useGitSync: the page is left before the answer: the run is stored, and the page opened again offers no second sync', async () => {
+    const { open, reply, spawns } = await heldSync();
+    const other = { sessionId: 'sync-o', dirName: '-r-other', name: 'other', launchedAtMs: Date.now(), seen: false };
+    localStorage.setItem('management.syncRuns', JSON.stringify({ '/r/other': other }));
+    const repo = okRepo('zeta');
+    const first = await open();
+    await act(async () => { first.result.current.start(repo); });
+    const sent = spawns();
+    await first.unmount();
+    await reply(launched('sync-z'));
+    assert.strictEqual(runsStored()['/r/zeta']?.sessionId, 'sync-z');
+    assert.deepStrictEqual(runsStored()['/r/other'], other, 'a run of another repo is kept');
+
+    const again = await open();
+    assert.deepStrictEqual(again.result.current.phaseFor(repo), { kind: 'unseen' });
+    await act(async () => { again.result.current.start(repo); });
+    assert.strictEqual(spawns(), sent, 'no second launch');
+    await again.unmount();
+  }));
+
+  tally(await test('useGitSync: the page is left and opened again before the answer: it reads Starting, sends no second launch, then takes the run', async () => {
+    const { open, reply, spawns } = await heldSync();
+    const repo = okRepo('eta');
+    const first = await open();
+    await act(async () => { first.result.current.start(repo); });
+    const sent = spawns();
+    await first.unmount();
+
+    const again = await open();
+    assert.strictEqual(again.result.current.starting, '/r/eta');
+    assert.strictEqual(again.result.current.pending, true);
+    await act(async () => { again.result.current.start(repo); });
+    assert.strictEqual(spawns(), sent, 'no second launch');
+    await reply(launched('sync-e'));
+    assert.strictEqual(again.result.current.starting, null);
+    assert.strictEqual(again.result.current.pending, false);
+    assert.deepStrictEqual(again.result.current.phaseFor(repo), { kind: 'unseen' });
+    assert.strictEqual(runsStored()['/r/eta']?.sessionId, 'sync-e');
+    await again.unmount();
+  }));
+
+  tally(await test('useGitSync: the page is left and the launch is refused: nothing is stored and the key works again', async () => {
+    const { open, reply, spawns } = await heldSync();
+    const repo = okRepo('theta');
+    const first = await open();
+    await act(async () => { first.result.current.start(repo); });
+    const sent = spawns();
+    await first.unmount();
+    await reply(json({ error: 'unknown project' }, 400));
+    assert.deepStrictEqual(runsStored(), {});
+
+    const again = await open();
+    assert.strictEqual(again.result.current.starting, null);
+    await act(async () => { again.result.current.start(repo); });
+    assert.strictEqual(spawns(), sent + 1, 'a new launch goes out');
+    await reply(launched('sync-t'));
+    assert.strictEqual(runsStored()['/r/theta']?.sessionId, 'sync-t');
+    await again.unmount();
+    localStorage.removeItem('management.syncRuns');
+  }));
+
+  tally(await test('useGitSync: refused after the page was left and opened again: the page says why, once, and a new launch clears it', async () => {
+    const { open, reply } = await heldSync();
+    const repo = okRepo('iota');
+    for (const [answer, want] of [
+      [() => json({ error: 'unknown project' }, 400), /^Sync in iota couldn't start: unknown project$/],
+      [() => json({ error: 'bad token' }, 403), /Answer token/],
+      [readOnly403, /^Read-only from this network/]
+    ] as [() => Response, RegExp][]) {
+      const first = await open();
+      await act(async () => { first.result.current.start(repo); });
+      await first.unmount();
+      const again = await open();
+      assert.strictEqual(again.result.current.note, null);
+      await reply(answer());
+      assert.match(again.result.current.note ?? '', want);
+      assert.strictEqual(again.result.current.starting, null);
+      assert.strictEqual(again.result.current.phaseFor(repo), null);
+      await act(async () => { again.result.current.start(okRepo('kappa')); });
+      assert.strictEqual(again.result.current.note, null, 'a new launch clears it');
+      await reply(json({ surface: 'desktop' }));
+      assert.strictEqual(again.result.current.note, null);
+      await again.unmount();
+      const third = await open();
+      assert.strictEqual(third.result.current.note, null, 'shown once');
+      await third.unmount();
+    }
+  }));
+
+  tally(await test('useGitSync: refused while no page is open: the next page says why, and the one after it does not', async () => {
+    const { open, reply } = await heldSync();
+    const first = await open();
+    await act(async () => { first.result.current.start(okRepo('lambda')); });
+    await first.unmount();
+    await reply(json({ error: 'unknown project' }, 400));
+    const again = await open();
+    assert.strictEqual(again.result.current.note, "Sync in lambda couldn't start: unknown project");
+    await again.unmount();
+    const third = await open();
+    assert.strictEqual(third.result.current.note, null);
+    await third.unmount();
+  }));
+
+  tally(await test("useGitSync: another repo's failure reported while a launch is out stays when that launch starts; a refusal still replaces it, a new launch clears it", async () => {
+    const { open, reply } = await heldSync();
+    const failedNote = 'git-sync in ypsilon failed to start: exit 1';
+    const failed = sessions([], [{ sessionId: 'sync-y', state: 'failed', error: 'exit 1' }]);
+    const remember = () => localStorage.setItem('management.syncRuns',
+      JSON.stringify({ '/r/ypsilon': { sessionId: 'sync-y', dirName: '-r-ypsilon', name: 'ypsilon', launchedAtMs: Date.now(), seen: false } }));
+
+    remember();
+    const r = await open();
+    await act(async () => { r.result.current.start(okRepo('xi')); });
+    await r.rerender({ data: failed });
+    assert.strictEqual(r.result.current.note, failedNote);
+    await reply(launched('sync-x'));
+    assert.strictEqual(r.result.current.starting, null);
+    assert.strictEqual(runsStored()['/r/xi']?.sessionId, 'sync-x');
+    assert.strictEqual(r.result.current.note, failedNote, 'the launch that started says nothing, so the line stays');
+
+    await act(async () => { r.result.current.start(okRepo('pi')); });
+    assert.strictEqual(r.result.current.note, null, 'a new launch clears it as it starts');
+    await reply(json({ error: 'unknown project' }, 400));
+    assert.strictEqual(r.result.current.note, "Sync in pi couldn't start: unknown project");
+    await r.unmount();
+
+    // The other order: the launch has started before the failure is reported.
+    localStorage.removeItem('management.syncRuns');
+    remember();
+    const later = await open();
+    await act(async () => { later.result.current.start(okRepo('xi')); });
+    await reply(launched('sync-x'));
+    assert.strictEqual(later.result.current.note, null);
+    await later.rerender({ data: failed });
+    assert.strictEqual(later.result.current.note, failedNote);
+    await later.unmount();
+    localStorage.removeItem('management.syncRuns');
+  }));
+
+  tally(await test('useGitSync: the launch is in storage before the POST answers, so a reloaded page or another tab offers no second sync', async () => {
+    const { open, reply } = await heldSync();
+    const repo = okRepo('mu');
+    const r = await open();
+    await act(async () => { r.result.current.start(repo); });
+    const held = runsStored()['/r/mu'];
+    assert.strictEqual(held?.sessionId, '', 'no session is known yet');
+    assert.deepStrictEqual(syncPhase(held as never, sessions([]), Date.now()), { kind: 'unseen' }, 'what a reloaded page reads: Syncing…, disabled');
+    await reply(launched('sync-m'));
+    assert.strictEqual(runsStored()['/r/mu'].sessionId, 'sync-m');
+    await r.unmount();
+    localStorage.removeItem('management.syncRuns');
+  }));
+
+  tally(await test('useGitSync: a lost or unreadable answer keeps the launch, so no second sync starts, until it expires after 10 min', async () => {
+    for (const [answer, want] of [
+      [() => json({ surface: 'nope' }), UNREADABLE_LAUNCH_REPLY],
+      [() => new Response('bad gateway', { status: 502 }), 'Launch failed (502).'],
+      [() => Promise.reject(new Error('reset')) as never, NETWORK_TEXT]
+    ] as [() => Response, string][]) {
+      const { open, reply, spawns } = await heldSync();
+      const repo = okRepo('nu');
+      const r = await open();
+      await act(async () => { r.result.current.start(repo); });
+      const sent = spawns();
+      await reply(answer());
+      assert.strictEqual(r.result.current.starting, null);
+      const note = r.result.current.note ?? '';
+      assert.ok(note.includes(want), note);
+      assert.ok(!note.includes("couldn't start"), 'it may be running');
+      assert.match(note, /check Sessions/);
+      assert.deepStrictEqual(r.result.current.phaseFor(repo), { kind: 'unseen' });
+      await act(async () => { r.result.current.start(repo); });
+      assert.strictEqual(spawns(), sent, 'no second launch');
+
+      await r.rerender({ data: sessions([]) });
+      assert.deepStrictEqual(r.result.current.phaseFor(repo), { kind: 'unseen' }, 'a payload without it is no end yet');
+      await r.unmount();
+      const held = runsStored()['/r/nu'];
+      localStorage.setItem('management.syncRuns', JSON.stringify({ '/r/nu': { ...held, launchedAtMs: Date.now() - 10 * 60_000 } }));
+      const late = await open();
+      await late.rerender({ data: sessions([]) });
+      assert.strictEqual(late.result.current.phaseFor(repo), null, 'expired: the key works again');
+      assert.deepStrictEqual(runsStored(), {});
+      await late.unmount();
+    }
+    localStorage.removeItem('management.syncRuns');
   }));
 
   await dom.restore();

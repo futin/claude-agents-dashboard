@@ -43,7 +43,7 @@ function okRepo(name: string, over: Partial<Ok> = {}): Ok {
     dirName: name, name, path: `/p/${name}`, state: 'ok', toplevel: `/p/${name}`,
     branch: 'main', detachedSha: null, onTrunk: true, uncommitted: 0,
     trunk: 'main', hasOrigin: true, originUrl: null,
-    trunkVsOrigin: { ahead: 0, behind: 0 }, trunkRefs: { local: true, origin: true }, trunkCheckedOutElsewhere: false, currentVsUpstream: null,
+    trunkVsOrigin: { ahead: 0, behind: 0 }, trunkRefs: { local: true, origin: true }, trunkCheckedOutElsewhere: false, mainWorktree: null, currentVsUpstream: null,
     fetchedAtMs: null, lastFetch: null, branches: [], unmergedTotal: 0, mergedCount: 0,
     ...over,
   };
@@ -144,7 +144,7 @@ export function run(): number {
 
   if (test('non-ok states: missing with a path, missing without, not-git, error', () => {
     assert.strictEqual(gitStateSentence({ dirName: 'a', name: 'a', path: '/x/y', state: 'missing' }), 'Folder is gone — /x/y. Unpin it under Projects.');
-    assert.strictEqual(gitStateSentence({ dirName: 'a', name: 'a', path: null, state: 'missing' }), 'Folder is gone. Unpin it under Projects.');
+    assert.strictEqual(gitStateSentence({ dirName: 'a', name: 'a', path: null, state: 'missing' }), 'No session is left to tell where its folder is. Unpin it under Projects.');
     assert.strictEqual(gitStateSentence({ dirName: 'a', name: 'a', path: '/x', state: 'not-git' }), 'Not a git repository.');
     assert.strictEqual(gitStateSentence({ dirName: 'a', name: 'a', path: '/x', state: 'error', message: 'timed out' }), "Couldn't read: timed out");
   })) p++; else f++;
@@ -448,7 +448,7 @@ export function run(): number {
     assert.deepStrictEqual([METER_SYNC, METER_FETCH, METER_NEXT, ROW_LOCAL_SYNC, ROW_FETCH_ALL, KEY_NOW], ['SYNC', 'FETCH', 'next', 'Local sync', 'Fetch all', 'now']);
     assert.deepStrictEqual([GIT_CLOCK_NAME, GIT_POP_LABEL], ['Sync and fetch clocks', 'Sync and fetch']);
     assert.deepStrictEqual([SYNC_ROW_SUB, SYNC_ROW_FAILED_SUB], ['re-reads the repos on disk · every 30s', "couldn't update · retrying every 30s"]);
-    assert.strictEqual(GIT_BAND_SUB, 'Local state of your pinned repos. Fetches from origin on the timer set in Settings; nothing here pulls or pushes.');
+    assert.strictEqual(GIT_BAND_SUB, 'Local state of your pinned repos. Fetches from origin on the timer set in Settings; pulls and pushes only when you pick them.');
   })) p++; else f++;
 
   if (test('poll schedule report: arm, every fire, hide, show and stop say when the next poll is — and null only when a timer was cleared', () => {

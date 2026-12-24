@@ -30,7 +30,7 @@ function okRepo(name: string, over: Partial<Ok> = {}): Ok {
     dirName: name, name, path: `/p/${name}`, state: 'ok', toplevel: `/p/${name}`,
     branch: 'main', detachedSha: null, onTrunk: true, uncommitted: 0,
     trunk: 'main', hasOrigin: true, originUrl: null,
-    trunkVsOrigin: { ahead: 0, behind: 0 }, trunkRefs: { local: true, origin: true }, trunkCheckedOutElsewhere: false, currentVsUpstream: null,
+    trunkVsOrigin: { ahead: 0, behind: 0 }, trunkRefs: { local: true, origin: true }, trunkCheckedOutElsewhere: false, mainWorktree: null, currentVsUpstream: null,
     fetchedAtMs: null, lastFetch: null, branches: [], unmergedTotal: 0, mergedCount: 0,
     ...over,
   };
@@ -69,6 +69,8 @@ export function run(): number {
     const missing: RepoGitStats = { dirName: 'm', name: 'm', path: '/p/m', state: 'missing' };
     const pm = gitProblems(missing, [], NOW);
     assert.deepStrictEqual(pm, [{ sev: 2, k: 'gone', short: 'folder gone', text: 'Folder is gone — /p/m. Unpin it under Projects.' }]);
+    // No path: only the transcripts are known to be gone.
+    assert.deepStrictEqual(gitProblems({ ...missing, path: null }, [], NOW), [{ sev: 2, k: 'gone', short: 'folder unknown', text: 'No session is left to tell where its folder is. Unpin it under Projects.' }]);
     assert.strictEqual(gitLevelOf(missing, pm), 'dead');
 
     const notGit: RepoGitStats = { dirName: 'n', name: 'n', path: '/p/n', state: 'not-git' };
@@ -247,6 +249,22 @@ export function run(): number {
     assert.notStrictEqual(agentOn(r, 'feat', [sess({ projectPath: '/wt/feat/src' })]), null);
     // another branch's worktree does not count for this one
     assert.strictEqual(agentOn(okRepo('a', { branches: [branch('other', { worktreePath: '/wt/feat' })] }), 'feat', [sess({ projectPath: '/wt/feat' })]), null);
+  })) p++; else f++;
+
+  if (test('agentOn: a pin on a linked worktree finds the agent in the main checkout, on that branch only', () => {
+    const wt = '/repo/.claude/worktrees/a';
+    const feat = branch('feat/x');
+    const r = okRepo('a', { path: wt, toplevel: wt, mainWorktree: '/repo', branch: 'a', onTrunk: false, branches: [feat] });
+    const inMain = sess({ projectPath: '/repo', gitBranch: 'feat/x' });
+    assert.strictEqual(agentOn(r, 'feat/x', [inMain])?.kind, 'working');
+    assert.strictEqual(agentOn(r, 'feat/x', [{ ...inMain, projectPath: '/repo/packages/x' }])?.kind, 'working');
+    assert.strictEqual(gitBranchColumn(r, feat, [inMain], NOW), 'agent');
+    assert.strictEqual(agentOn(r, 'feat/x', [{ ...inMain, gitBranch: 'other' }]), null);
+    assert.strictEqual(agentOn(r, 'feat/x', [{ ...inMain, projectPath: '/repo2' }]), null);
+    // An older server sends no field; a bare main record sends null.
+    const { mainWorktree: _, ...old } = r;
+    assert.strictEqual(agentOn(old as RepoGitStats, 'feat/x', [inMain]), null);
+    assert.strictEqual(agentOn({ ...r, mainWorktree: null }, 'feat/x', [inMain]), null);
   })) p++; else f++;
 
   if (test('agentOn: projectPath null → none; branch null → none; missing repo → none; branch mismatch → none; incomplete → none', () => {

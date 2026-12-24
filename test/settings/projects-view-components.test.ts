@@ -31,6 +31,17 @@ export async function run(): Promise<number> {
     await m.unmount();
   }));
 
+  tally(await test('the chip follows the pin\'s own reason: a worktree pin says Not listed, a gone one Folder gone', async () => {
+    const pin = pins.pinned[0]!;
+    for (const [unlisted, chip] of [['worktree', 'Not listed'], ['gone', 'Folder gone']] as const) {
+      dom.onFetch(() => json({ ...pins, pinned: [{ ...pin, listed: false, unlisted }] }));
+      const m = await render(h(ProjectsView));
+      await settle();
+      assert.ok($(m.container, '.pj-gone').textContent?.startsWith(chip), unlisted);
+      await m.unmount();
+    }
+  }));
+
   await dom.restore();
   console.log(`\n  ${p} passed, ${f} failed`);
   return f;

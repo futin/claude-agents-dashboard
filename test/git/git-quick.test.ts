@@ -449,6 +449,23 @@ export async function run(): Promise<number> {
     });
   }));
 
+  check(await test('no trunk (develop only, origin/HEAD unset), 2 ahead of origin/develop → nothing for both ops, and no call to origin', async () => {
+    await withGitFixture(async fx => {
+      const work = fx.clone(fx.bare('dev.git', ['develop']), 'dev');
+      fx.git(work, ['remote', 'set-head', 'origin', '--delete']);
+      fx.commit(work, 'one');
+      fx.commit(work, 'two');
+      const s = spy();
+      overrideQuickRunner(s.run);
+      try {
+        for (const op of ['push', 'pull'] as const) assert.strictEqual((await runQuickOp(pin(work), op)).refusal, 'nothing', op);
+        assert.deepStrictEqual(s.calls.filter(c => c.args[0] === 'push' || c.args[0] === 'fetch').map(c => c.args), []);
+      } finally {
+        overrideQuickRunner(null);
+      }
+    });
+  }));
+
   console.log(`\ngit-quick: ${ok_}/${total} passed`);
   return total - ok_;
 }

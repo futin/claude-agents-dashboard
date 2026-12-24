@@ -525,6 +525,56 @@ export async function run(): Promise<number> {
     assert.deepStrictEqual(mgmt.listRecentProjects(cfg, { root, now: NOW }).map(r => r.path), [scratch, repo]);
   }));
 
+  for (const reason of ['gone', 'worktree', 'claude', 'no-transcript', 'listed'] as const) {
+    tally(await test(`listPinRows: unlisted reason — ${reason === 'listed' ? 'a listed pin carries no field' : reason}`, async () => {
+      const NOW = Date.parse('2026-07-12T12:00:00Z');
+      const base = makeProject();
+      const mk = (...seg: string[]): string => { const d = path.join(base, ...seg); fs.mkdirSync(d, { recursive: true }); return d; };
+      const linked = mk('linked');
+      fs.writeFileSync(path.join(linked, '.git'), `gitdir: ${path.join(base, 'repo', '.git', 'worktrees', 'linked')}\n`);
+      const file = path.join(base, 'a-file');
+      fs.writeFileSync(file, '');
+      const cwds: Record<typeof reason, string[]> = {
+        // A deleted worktree is gone, not a worktree; so is a path that is a file now.
+        gone: [path.join(base, 'deleted'), path.join(base, '.claude', 'worktrees', 'deleted'), file, path.join(base, 'claude-root', 'deleted')],
+        worktree: [linked, mk('.claude', 'worktrees', 'x'), mk('.worktrees', 'y'), mk('claude-root', 'worktrees', 'z')],
+        claude: [mk('claude-root', 'scratch')],
+        'no-transcript': [],
+        listed: [mk('repo')]
+      };
+      const root = makeProjectsRoot(cwds[reason].map((cwd, i) => ({ dirName: `-p${i}`, id: `t${i}`, cwd, mtimeMs: NOW - 1000 - i })));
+      const pins = reason === 'no-transcript' ? ['-none'] : cwds[reason].map((_, i) => `-p${i}`);
+      const rows = mgmt.listPinRows({ lookbackHours: 24 }, pins, { root, now: NOW, claudeRoots: [path.join(base, 'claude-root')] });
+      assert.deepStrictEqual(rows.map(r => r.path), reason === 'no-transcript' ? [null] : cwds[reason]);
+      for (const r of rows) {
+        assert.strictEqual(r.listed, reason === 'listed', String(r.path));
+        if (reason === 'listed') assert.ok(!('unlisted' in r), 'absent, not undefined');
+        else assert.strictEqual(r.unlisted, reason, String(r.path));
+      }
+    }));
+  }
+
+  tally(await test('listPinRows: a renamed folder sharing its project dir, the newest session archived → the row names the folder the list judged', async () => {
+    const NOW = Date.parse('2026-07-12T12:00:00Z');
+    const base = makeProject();
+    const before = path.join(base, 'my-app');
+    const after = path.join(base, 'my_app');
+    fs.mkdirSync(after);
+    const dirName = mgmt.encodeProjectDir(before);
+    assert.strictEqual(mgmt.encodeProjectDir(after), dirName, 'both names encode to one project dir');
+    const root = makeProjectsRoot([
+      { dirName, id: 'new', cwd: after, mtimeMs: NOW - 1000 },
+      { dirName, id: 'old', cwd: before, mtimeMs: NOW - 2000 }
+    ]);
+    const cfg = { lookbackHours: 24 };
+    const row = (archivedIds: Set<string> | null) => mgmt.listPinRows(cfg, [dirName], { root, now: NOW, archivedIds })[0];
+    assert.deepStrictEqual(row(new Set(['new'])),
+      { dirName, name: 'my-app', path: before, lastActiveMs: NOW - 2000, listed: false, unlisted: 'gone' });
+    assert.deepStrictEqual([row(null).path, row(null).listed], [after, true]);
+    // Every session archived: the list falls back to the newest of all, and so does the row.
+    assert.deepStrictEqual([row(new Set(['new', 'old'])).path, row(new Set(['new', 'old'])).listed], [after, true]);
+  }));
+
   tally(await test('readyPinListOptions: every key /api/pins needs — a Claude-root pin reads listed:false, an ordinary one listed:true (#447, #580)', async () => {
     const home = makeHome();
     const prev = process.env.HOME;

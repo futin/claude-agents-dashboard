@@ -6,6 +6,7 @@
  */
 
 import { execFile } from 'node:child_process';
+import fs from 'node:fs';
 
 /** Runs `cmd` with `args`, resolving when it exits 0 and rejecting with the error otherwise. */
 export type OpenRunner = (cmd: string, args: string[]) => Promise<void>;
@@ -23,8 +24,10 @@ export function openFolderPlatform(): string {
   return platform ?? process.platform;
 }
 
-/** `open <path>` through the current runner. */
-export function openFolder(path: string): Promise<void> {
+/** `open <path>` through the current runner. Rejects for a path that is a file now: `open` would launch it in its default app. A missing one is `open`'s to refuse. */
+export async function openFolder(path: string): Promise<void> {
+  const stat = await fs.promises.stat(path).catch(() => null);
+  if (stat && !stat.isDirectory()) throw new Error(`not a folder: ${path}`);
   return run('open', [path]);
 }
 

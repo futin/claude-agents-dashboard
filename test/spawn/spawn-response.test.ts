@@ -46,6 +46,15 @@ export function run(): number {
     assert.strictEqual('readOnly' in outcome, false);
   })) p++; else f++;
 
+  if (test('spawnOutcome: mayHaveRun is set for a lost or unreadable answer and a status without the server\'s text, never for its own refusal', () => {
+    const may = (r: Parameters<typeof spawnOutcome>[0]) => spawnOutcome(r).mayHaveRun === true;
+    assert.deepStrictEqual([
+      may({ status: 0, ok: false, refusal: null, body: undefined }), may(reply(200, { surface: 'x' })), may(reply(502, undefined)),
+      may(reply(400, { error: 'unknown project' })), may(reply(500, { error: 'spawn failed' })), may(reply(200, { surface: 'dashboard', sessionId: 's1' })),
+      may({ status: 403, ok: false, refusal: 'token', body: { error: 'bad token' } })
+    ], [true, true, true, false, false, false, false]);
+  })) p++; else f++;
+
   if (test('spawnOutcome: a token refusal asks for the token and shows no text', () => {
     assert.deepStrictEqual(spawnOutcome({ status: 403, ok: false, refusal: 'token', body: { error: 'bad token' } }), {
       response: null, error: null, needsToken: true, readOnly: false
@@ -71,7 +80,7 @@ export function run(): number {
   })) p++; else f++;
 
   if (test('spawnOutcome: a 200 that does not parse says so, and never says failed', () => {
-    const unreadable = { response: null, error: UNREADABLE, needsToken: false, readOnly: false };
+    const unreadable = { response: null, error: UNREADABLE, mayHaveRun: true, needsToken: false, readOnly: false };
     assert.deepStrictEqual(spawnOutcome(reply(200, { surface: 'x' })), unreadable);
     assert.deepStrictEqual(spawnOutcome(reply(200, undefined)), unreadable, 'a 200 that was not JSON');
     assert.strictEqual(/failed/i.test(UNREADABLE), false, 'a 200 means the launch ran: told "failed", a person retries and starts a second session');
@@ -85,7 +94,7 @@ export function run(): number {
 
   if (test('spawnOutcome: a non-2xx without an error text names the status', () => {
     assert.deepStrictEqual(spawnOutcome(reply(500, undefined)), {
-      response: null, error: 'Launch failed (500).', needsToken: false, readOnly: false
+      response: null, error: 'Launch failed (500).', mayHaveRun: true, needsToken: false, readOnly: false
     });
   })) p++; else f++;
 

@@ -2100,6 +2100,12 @@ export interface ProjectRef {
   pinned?: true;
 }
 
+/**
+ * Why a stored pin is on no project list: `gone`, its folder does not exist or is not a folder (a deleted worktree included); `worktree`, a linked git worktree or
+ * a folder inside a `worktrees` / `.worktrees` one; `claude`, a folder Claude made for itself; `no-transcript`, no session is left to read a path from.
+ */
+export type PinUnlistedReason = 'gone' | 'worktree' | 'claude' | 'no-transcript';
+
 /** One stored pin, as `GET /api/pins` reports it (#161). */
 export interface PinRow {
   dirName: string;
@@ -2108,19 +2114,18 @@ export interface PinRow {
   /** The cwd the dir resolves to, or null when no transcript is left. */
   path: string | null;
   lastActiveMs: number | null;
-  /**
-   * False for a dead pin: its cwd is gone or is now a linked worktree, so every
-   * list hides it. It stays stored until unpinned.
-   */
+  /** False when every project list hides the pin, for the reason in `unlisted`; its folder may still exist. It stays stored until unpinned. */
   listed: boolean;
+  /** Present exactly when `listed` is false. */
+  unlisted?: PinUnlistedReason;
 }
 
-/** Body of `POST /api/open-folder`: the path of a pin listed now, compared as a string with nothing normalised. */
+/** Body of `POST /api/open-folder`: the path of a stored pin, listed or not, compared as a string with nothing normalised. */
 export interface OpenFolderRequest {
   path: string;
 }
 
-/** The `error` of a refused `POST /api/open-folder` or `POST /api/routines/reveal`: 403 for a path no listed pin has, 500 when `open` itself failed. */
+/** The `error` of a refused `POST /api/open-folder` or `POST /api/routines/reveal`: 403 for a path no stored pin has, 500 when `open` itself failed. */
 export type OpenFolderError = 'not a pinned project' | 'open failed';
 
 /** Payload of a successful `POST /api/open-folder`: macOS `open` launched on the server host. */
@@ -2180,12 +2185,12 @@ export interface GitBranch {
 interface RepoGitStatsPin {
   dirName: string;
   name: string;
-  /** The pin's cwd, which may be a subdirectory of the repo; null for a dead pin. */
+  /** The pin's cwd, which may be a subdirectory of the repo; null when no transcript is left to tell it. */
   path: string | null;
 }
 
 /**
- * Local git state of one pinned project, read-only. `missing` is a dead pin or a folder that is gone, `not-git` a folder outside any
+ * Local git state of one pinned project, read-only. `missing` is a pin with no path or a folder that is gone, `not-git` a folder outside any
  * repo, `error` a git call that failed or timed out.
  */
 export type RepoGitStats =
@@ -2217,6 +2222,11 @@ export type RepoGitStats =
        * is no local trunk or it is checked out nowhere else.
        */
       trunkCheckedOutElsewhere: boolean;
+      /**
+       * The main worktree's root, symlinks resolved: another folder than `toplevel` when the pin is a linked worktree. Null when the main record is bare, or
+       * when git does not say where it is (a linked worktree of a `--separate-git-dir` repo).
+       */
+      mainWorktree: string | null;
       /**
        * The current branch against its configured upstream (`%(upstream)`), counted over local refs only. `upstream` is the short name (`origin/feat/x`);
        * `counts` is null when the upstream is configured but its ref does not resolve (gone, e.g. after `fetch --prune`). The whole field is null when

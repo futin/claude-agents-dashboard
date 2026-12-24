@@ -807,7 +807,7 @@ async function parseNewestCwds(root: string): Promise<void> {
 
 /**
  * Resolve each dir to the cwd it is named for ({@link cwdWalk} over `transcripts`), deduped
- * by cwd (newest wins). Not yet filtered by {@link isListedProjectPath}.
+ * by cwd (newest wins). Not yet filtered by {@link unlistedReason}.
  */
 function refsByCwd(newest: Newest, transcripts: readonly TranscriptRef[]): Map<string, ProjectRef> {
   const byCwd = new Map<string, ProjectRef>();
@@ -844,10 +844,28 @@ function refsByCwd(newest: Newest, transcripts: readonly TranscriptRef[]): Map<s
 }
 
 /**
+ * The one transcript per project dir that {@link listRecentProjects} judges: the newest non-archived one inside the lookback, else, for a pinned dir, the
+ * newest of all. {@link listPinRows} names an unlisted pin from the same one: two sessions of one dir can have different cwds (`my-app` and `my_app` encode
+ * alike), and a row that took its path from another session than the list did would give the reason of one folder beside the path of the other.
+ */
+function judgedPerDir(config: Partial<Config>, options: ProjectsOptions, transcripts: readonly TranscriptRef[]): Newest {
+  const now = nowOf(options);
+  const lookbackMs = lookbackMsOf(config);
+  const archived = options.archivedIds || null;
+  const pinned = options.pinnedDirs || null;
+  const newest = newestPerDir(transcripts, t => !(archived && archived.has(t.id)) && now - t.mtimeMs <= lookbackMs);
+  if (pinned && pinned.size > 0) {
+    const stale = newestPerDir(transcripts, t => pinned.has(t.dirName) && !newest.has(t.dirName));
+    for (const [dirName, t] of stale) newest.set(dirName, t);
+  }
+  return newest;
+}
+
+/**
  * Recently-active projects for the Claude Configs side-menu: per project dir the
  * newest transcript within the lookback window, resolved to the cwd that dir is
  * named for; deduped by cwd (newest wins), minus dead paths and linked worktrees
- * ({@link isListedProjectPath}), newest-first.
+ * ({@link unlistedReason}), newest-first.
  *
  * Plus every pinned dir (#161, `options.pinnedDirs`), at any age: one with
  * nothing inside the lookback contributes its newest transcript regardless, and
@@ -858,22 +876,14 @@ function refsByCwd(newest: Newest, transcripts: readonly TranscriptRef[]): Map<s
  * three intended; the servable-path widening is the security-relevant one.
  */
 export function listRecentProjects(config: Partial<Config>, options: ProjectsOptions = {}): ProjectRef[] {
-  const now = nowOf(options);
-  const lookbackMs = lookbackMsOf(config);
-  const archived = options.archivedIds || null;
   const pinned = options.pinnedDirs || null;
   const transcripts = transcriptsOf(options);
-
-  const newest = newestPerDir(transcripts, t => !(archived && archived.has(t.id)) && now - t.mtimeMs <= lookbackMs);
-  if (pinned && pinned.size > 0) {
-    const stale = newestPerDir(transcripts, t => pinned.has(t.dirName) && !newest.has(t.dirName));
-    for (const [dirName, t] of stale) newest.set(dirName, t);
-  }
+  const newest = judgedPerDir(config, options, transcripts);
 
   // bug-21: only now, once each dir has settled on its cwd, ask whether that cwd belongs on the rail at all.
   const claudeRoots = options.claudeRoots;
   return [...refsByCwd(newest, transcripts).values()]
-    .filter(r => isListedProjectPath(r.path) && !(claudeRoots && isClaudeOwned(r.path, claudeRoots)))
+    .filter(r => unlistedReason(r.path, claudeRoots) === null)
     .map(r => (pinned && pinned.has(r.dirName) ? { ...r, pinned: true as const } : r))
     .sort((a, b) => b.lastActiveMs - a.lastActiveMs);
 }
@@ -883,7 +893,7 @@ export function listRecentProjects(config: Partial<Config>, options: ProjectsOpt
  * the lookback but inside {@link OLDER_PROJECTS_DAYS}, resolved to cwds exactly
  * as {@link listRecentProjects} does, minus any already listed (recent or
  * pinned), any cwd {@link isClaudeOwned} — scratchpads, scratch workspaces,
- * `~/.claude` — and any failing {@link isListedProjectPath}. Newest-first. The horizon limits only
+ * `~/.claude` — and any other {@link unlistedReason} drops. Newest-first. The horizon limits only
  * what is offered; a pin already made stays listed at any age.
  */
 export function listOlderProjects(config: Partial<Config>, options: ProjectsOptions = {}): ProjectRef[] {
@@ -899,38 +909,43 @@ export function listOlderProjects(config: Partial<Config>, options: ProjectsOpti
   // sharing a cwd with a listed one — a project is offered once or not at all.
   const listed = new Set(listRecentProjects(config, options).map(r => r.path));
   return [...refsByCwd(newest, transcripts).values()]
-    .filter(r => !listed.has(r.path) && !isClaudeOwned(r.path, claudeRoots) && isListedProjectPath(r.path))
+    .filter(r => !listed.has(r.path) && unlistedReason(r.path, claudeRoots) === null)
     .sort((a, b) => b.lastActiveMs - a.lastActiveMs);
 }
 
 /**
  * One {@link PinRow} per stored pin, in pin order (#161). A pin is `listed` when
  * {@link listRecentProjects} lists its cwd — under its own dirName, or under
- * another dir that won the cwd dedupe. Otherwise it is a dead pin: its cwd still
- * resolved from its newest transcript when one is left, so Settings can name it.
+ * another dir that won the cwd dedupe. Otherwise `unlisted` says why not, its cwd
+ * still resolved from the transcript the list judged ({@link judgedPerDir}) when one is left, so Projects can name it.
  */
 export function listPinRows(config: Partial<Config>, dirNames: readonly string[], options: ProjectsOptions = {}): PinRow[] {
-  const recent = listRecentProjects(config, { ...options, pinnedDirs: new Set(dirNames) });
+  // One listing and one clock for both passes, so they judge the same transcripts.
+  const transcripts = transcriptsOf(options);
+  const opts: ProjectsOptions = { ...options, pinnedDirs: new Set(dirNames), transcripts, now: nowOf(options) };
+  const recent = listRecentProjects(config, opts);
   const byDir = new Map(recent.map(r => [r.dirName, r]));
   const listedPaths = new Set(recent.map(r => r.path));
-  const unlisted = new Set(dirNames.filter(d => !byDir.has(d)));
-  const transcripts = unlisted.size > 0 ? transcriptsOf(options) : [];
-  const stale = unlisted.size > 0
-    ? newestPerDir(transcripts, t => unlisted.has(t.dirName))
-    : new Map() as Newest;
+  const judged: Newest = dirNames.some(d => !byDir.has(d)) ? judgedPerDir(config, opts, transcripts) : new Map();
 
   return dirNames.map(dirName => {
     const hit = byDir.get(dirName);
     if (hit) return { dirName, name: hit.name, path: hit.path, lastActiveMs: hit.lastActiveMs, listed: true };
-    const t = stale.get(dirName);
+    const t = judged.get(dirName);
     const ref = t ? [...refsByCwd(new Map([[dirName, t]]), transcripts).values()][0] : undefined;
-    if (!ref) return { dirName, name: dirName, path: null, lastActiveMs: null, listed: false };
-    return { dirName, name: ref.name, path: ref.path, lastActiveMs: ref.lastActiveMs, listed: listedPaths.has(ref.path) };
+    if (!ref) return { dirName, name: dirName, path: null, lastActiveMs: null, listed: false, unlisted: 'no-transcript' };
+    const row = { dirName, name: ref.name, path: ref.path, lastActiveMs: ref.lastActiveMs };
+    if (listedPaths.has(ref.path)) return { ...row, listed: true };
+    // The list above judged this same path and dropped it, so a null here is a folder that came back between the two checks: it was gone then.
+    return { ...row, listed: false, unlisted: unlistedReason(ref.path, options.claudeRoots) ?? 'gone' };
   });
 }
 
 /**
- * Whether a recent project's cwd belongs in the published list (bug-21). Drops a path that is not an existing
+ * Why a project's cwd is on no list, or null when it belongs there: the one rule behind both `PinRow.listed` and `PinRow.unlisted`, so the flag and the reason
+ * cannot differ. Existence comes first, so a deleted worktree is `gone`. `claudeRoots` omitted skips the {@link isClaudeOwned} check.
+ *
+ * bug-21: drops a path that is not an existing
  * directory — an orchestrator run merges and prunes its worktrees, so most throwaway rows are dead paths, plus deleted
  * or moved repos — and a linked git worktree, whose `.git` is a file with a `gitdir:` pointing into a `worktrees/`
  * dir of some git dir, wherever the worktree itself sits. A worktree only duplicates the config of the branch it was
@@ -940,14 +955,20 @@ export function listPinRows(config: Partial<Config>, dirNames: readonly string[]
  * dir, no `.git` at all, a submodule's `.git` file (`gitdir: ../.git/modules/sub`), or one that cannot be read or
  * has no `gitdir:` line (`linkedWorktreeGitdir`, worktree-repo.ts). Pure `fs`, no `git` subprocess.
  */
-export function isListedProjectPath(dir: string): boolean {
-  if (path.resolve(dir).split(path.sep).slice(0, -1).some(seg => seg === 'worktrees' || seg === '.worktrees')) return false;
+function unlistedReason(dir: string, claudeRoots?: readonly string[]): 'gone' | 'worktree' | 'claude' | null {
   try {
-    if (!fs.statSync(dir).isDirectory()) return false;
+    if (!fs.statSync(dir).isDirectory()) return 'gone';
   } catch {
-    return false;
+    return 'gone';
   }
-  return linkedWorktreeGitdir(dir) === null;
+  if (path.resolve(dir).split(path.sep).slice(0, -1).some(seg => seg === 'worktrees' || seg === '.worktrees')) return 'worktree';
+  if (linkedWorktreeGitdir(dir) !== null) return 'worktree';
+  return claudeRoots && isClaudeOwned(dir, claudeRoots) ? 'claude' : null;
+}
+
+/** Whether a cwd passes {@link unlistedReason}'s path rules, the Claude roots left out. */
+export function isListedProjectPath(dir: string): boolean {
+  return unlistedReason(dir) === null;
 }
 
 /**

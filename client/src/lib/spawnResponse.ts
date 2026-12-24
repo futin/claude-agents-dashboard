@@ -28,6 +28,8 @@ export const UNREADABLE_LAUNCH_REPLY = 'The launch reply could not be read — c
 export interface SpawnOutcome {
   response: SpawnResponse | null;
   error: string | null;
+  /** The session may be running although no `response` came: the answer was lost or unreadable, or a status carried no text of the server's own (a proxy's). */
+  mayHaveRun?: true;
   needsToken?: boolean;
   readOnly?: boolean;
 }
@@ -39,14 +41,15 @@ export interface SpawnOutcome {
  * told it failed retries and starts a second one.
  */
 export function spawnOutcome(result: WriteResult): SpawnOutcome {
-  if (result.status === 0) return { response: null, error: NETWORK_TEXT };
+  if (result.status === 0) return { response: null, error: NETWORK_TEXT, mayHaveRun: true };
   if (result.refusal) {
     return { response: null, error: result.refusal === 'read-only' ? READ_ONLY_TEXT : null, ...refusalFlags(result.refusal) };
   }
   const flags = { needsToken: false, readOnly: false };
   if (result.ok) {
     const response = parseSpawnResponse(result.body);
-    return { response, error: response ? null : UNREADABLE_LAUNCH_REPLY, ...flags };
+    return response ? { response, error: null, ...flags } : { response, error: UNREADABLE_LAUNCH_REPLY, mayHaveRun: true, ...flags };
   }
-  return { response: null, error: replyError(result.body) ?? `Launch failed (${result.status}).`, ...flags };
+  const error = replyError(result.body);
+  return error !== undefined ? { response: null, error, ...flags } : { response: null, error: `Launch failed (${result.status}).`, mayHaveRun: true, ...flags };
 }

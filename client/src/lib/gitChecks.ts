@@ -2,6 +2,7 @@
  * gitChecks.ts — the Git Inspector pane's check tiles (Working tree, Your branch, Trunk, Origin data; State for a repo git cannot read), apart from React so a
  * node test can drive them (`test/git/git-checks.test.ts`). `GitInspector` draws them.
  */
+import { isTrunkUpstream } from '../../../shared/gitUpstream';
 import type { FetchClock, FetchError } from '../../../shared/types';
 import { formatAgo } from './format';
 import type { GitAssessed } from './gitLevels';
@@ -35,7 +36,7 @@ export function yourBranch(repo: OkRepo): GitCheck {
   if (repo.onTrunk) return { k, c: 'ok', v: repo.branch, h: 'On trunk, tracked beside.' };
   const u = repo.currentVsUpstream ?? null;
   if (u === null) return { k, c: 'ok', v: repo.branch, h: 'No upstream set.' };
-  if (repo.trunk !== null && u.upstream === `origin/${repo.trunk}`) return { k, c: 'ok', v: repo.branch, h: `Tracks ${u.upstream}.` };
+  if (isTrunkUpstream(u.upstream, repo.trunk)) return { k, c: 'ok', v: repo.branch, h: `Tracks ${u.upstream}.` };
   if (u.counts === null) return { k, c: 'meh', v: `${u.upstream} gone`, h: 'Its upstream is gone; push to set a new one.' };
   const { ahead, behind } = u.counts;
   const v = `↓${behind} ↑${ahead} vs ${u.upstream}`;
@@ -71,8 +72,11 @@ export function originData(repo: OkRepo, clock: FetchClock | undefined): GitChec
 }
 
 export function stateCheck(repo: Exclude<GitAssessed['repo'], OkRepo>): GitCheck {
+  const pane = { k: 'State', c: 'meh' as const, v: gitStateSentence(repo) };
+  // With no path nothing was looked for on disk, and the sentence already says what to do.
+  if (repo.state === 'missing' && repo.path === null) return pane;
   const h = repo.state === 'missing'
     ? 'The folder moved or was deleted. Unpin it, or pin it again at its new path under Projects.'
     : repo.state === 'not-git' ? 'No .git above this folder. Pin the repo root instead.' : 'Git failed reading it; the next poll tries again.';
-  return { k: 'State', c: 'meh', v: gitStateSentence(repo), h };
+  return { ...pane, h };
 }

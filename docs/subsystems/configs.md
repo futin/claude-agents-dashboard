@@ -95,7 +95,7 @@ control (the type is a column now, not a collapsible header) and the
   back to launch-then-newest when the name matches neither. One entry per dir, never two:
   `dirName` is the rail's React key, the spawn `<option>` value and `resolveProject`'s
   argument, so it has to stay unique.
-  Only then is each cwd checked on disk (`isListedProjectPath`, bug-21): a path that is no
+  Only then is each cwd checked on disk (`unlistedReason`, bug-21): a path that is no
   longer a directory is dropped (an orchestrator run merges and prunes its worktrees, so most
   throwaway rows are dead paths; deleted or moved repos go too), and so is a linked git
   worktree — `.git` is a file whose `gitdir:` points into some git dir's `worktrees/`,
@@ -120,7 +120,8 @@ control (the type is a column now, not a collapsible header) and the
   archiving for listing only:** a pinned dir whose every transcript is archived still resolves its cwd
   from them, and those sessions stay archived everywhere else. **A dead pin** — its cwd gone, or now a
   linked worktree — fails the bug-21 filter like any other row, so it stays stored but hidden;
-  `GET /api/pins` reports it `listed: false` and Management › Projects flags it with an Unpin.
+  `GET /api/pins` reports it `listed: false` with the reason in `unlisted` (`gone`, `worktree`, `claude`, `no-transcript`), and Management › Projects words that
+  reason in a chip beside its Unpin.
   `resolveProject`, `collectServablePaths` and the rail all build from this one list, so a pin makes a
   project spawnable, lists it on the rail, and **widens the servable-path set** to its config files —
   all three intended, and the last is why `POST /api/pins` only accepts a dirName the server itself
