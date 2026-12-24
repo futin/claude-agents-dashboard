@@ -175,8 +175,8 @@ the entries computed before the throw but pruning nothing until a read finishes.
   guess. For a pin that is itself a linked worktree the main worktree and the toplevel differ, so the pin's own branch gets the badge and the main
   worktree's branch does not. The main worktree itself is sent as `mainWorktree`, so the client can match an agent working there (`agentOn`).
 - For a submodule and a `--separate-git-dir` repo that first record is the **git dir**, not the checkout. The badge compares git's own spelling, so it keeps it;
-  the `mainWorktree` field does not (`mainCheckout`): from the main checkout it is the toplevel, from a linked worktree the common config's `core.worktree`,
-  which git sets for a submodule, else `null`.
+  the `mainWorktree` field does not (`mainCheckout`): from the main checkout it is the toplevel, from a linked worktree the common dir's `core.worktree`,
+  which git sets for a submodule (in `config`, or in `config.worktree` once sparse checkout is on), else `null`.
 - A pin whose cwd is a linked worktree is dropped from the Projects list (`unlistedReason`) but is still read here like any other.
 - `FETCH_HEAD` is **per worktree**: a fetch run inside a linked worktree writes `<common-dir>/worktrees/<name>/FETCH_HEAD` and leaves `<common-dir>/FETCH_HEAD`
   alone. `fetchedAtMs` is the newest of all of them, since orchestrator runs fetch from linked worktrees and the main file alone would read "stale".

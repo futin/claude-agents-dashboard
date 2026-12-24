@@ -138,8 +138,8 @@ and starts nothing until it lands. A refusal's amber line shows on that page too
 The run is stored before the POST goes out, with an empty `sessionId`, so a page reloaded before the answer, and another tab, read "Syncing…" instead of
 offering a second sync. The answer gives it its id; only a definite refusal (the server's own error text or a 403) forgets it at once. When the answer is
 lost or unreadable, or the page is reloaded before it, nothing names the session: the run matches no row and ends 10 min after launch
-(`SYNC_NEVER_SEEN_TTL_MS`). Two limits follow: Sync stays disabled for those 10 min when the launch never happened, and is offered again after them even if
-an unnamed sync still runs. The runs key is not a setting, so Settings › Reset leaves it alone.
+(`SYNC_NEVER_SEEN_TTL_MS`). Two limits follow: Sync and the quick Pull and Push stay disabled for those 10 min when the launch never happened, and are
+offered again after them even if an unnamed sync still runs. The runs key is not a setting, so Settings › Reset leaves it alone.
 
 <!-- docs-sync:
   sources:

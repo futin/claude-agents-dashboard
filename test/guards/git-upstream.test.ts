@@ -42,10 +42,11 @@ export function scanUpstreamRules(files: Record<string, string>): string[] {
 
 function sources(root: string, dir: string): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const e of fs.readdirSync(path.join(root, dir), { withFileTypes: true, recursive: true })) {
-    if (!e.isFile() || !/\.tsx?$/.test(e.name)) continue;
-    const abs = path.join(e.parentPath, e.name);
-    out[path.relative(root, abs).split(path.sep).join('/')] = fs.readFileSync(abs, 'utf8');
+  // Names, not `Dirent`s: `Dirent.parentPath` needs Node 20.12 and the repo supports 20.11.
+  for (const name of fs.readdirSync(path.join(root, dir), { recursive: true, encoding: 'utf8' })) {
+    if (!/\.tsx?$/.test(name)) continue;
+    const rel = path.join(dir, name);
+    out[rel.split(path.sep).join('/')] = fs.readFileSync(path.join(root, rel), 'utf8');
   }
   return out;
 }

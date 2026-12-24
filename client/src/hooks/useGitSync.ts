@@ -93,7 +93,8 @@ export function useGitSync(onEnded: () => void, sessions: SessionsResponse | nul
     if (missed !== null) setNote(missed);
     return watchSyncLaunch((toplevel, run, said) => {
       setStored((cur: unknown) => withSyncRun(parseSyncRuns(cur), toplevel, run));
-      setNote(said);
+      // A launch that started says nothing: the line may be another repo's failure, reported while this one was out. `start` does the clearing.
+      if (said !== null) setNote(said);
     });
   }, [setStored]);
 
@@ -104,6 +105,7 @@ export function useGitSync(onEnded: () => void, sessions: SessionsResponse | nul
 
   const start = useCallback((repo: OkRepo): void => {
     if (syncLaunching() !== null || posting || !available || !canSync(repo) || runFor(runs, repo)) return;
+    setNote(null);
     beginSyncLaunch(repo);
     void launchOutcome(syncRequest(repo, settings, { syncPermissionMode, remoteAnswer })).then(o => {
       // A sync request sends no `surface`, so only a headless answer can come back; it alone carries the id the run is tracked by.

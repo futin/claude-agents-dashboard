@@ -7,7 +7,10 @@ import type { SessionsResponse } from '../../../shared/types';
 import { SYNC_RUNS_KEY, parseSyncRuns, syncPhase, type OkRepo, type SyncRun, type SyncRuns } from './gitSync';
 import { readPersisted, writePersisted } from './persistedValue';
 
-/** What a mounted Git page is told when a launch starts or settles: the repo's run as it stands now (null: forget it) and the note to show (null: none). */
+/**
+ * What a mounted Git page is told when a launch starts or settles: the repo's run as it stands now (null: forget it) and the note to show (null: nothing to
+ * say, not a clear).
+ */
 export type SyncLaunchWatcher = (toplevel: string, run: SyncRun | null, note: string | null) => void;
 
 /** How a launch settled. No `sessionId` and not `mayHaveRun` is a definite refusal, the only end that forgets the run at once. */

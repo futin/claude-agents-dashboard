@@ -580,6 +580,42 @@ export async function run(): Promise<number> {
     await third.unmount();
   }));
 
+  tally(await test("useGitSync: another repo's failure reported while a launch is out stays when that launch starts; a refusal still replaces it, a new launch clears it", async () => {
+    const { open, reply } = await heldSync();
+    const failedNote = 'git-sync in ypsilon failed to start: exit 1';
+    const failed = sessions([], [{ sessionId: 'sync-y', state: 'failed', error: 'exit 1' }]);
+    const remember = () => localStorage.setItem('management.syncRuns',
+      JSON.stringify({ '/r/ypsilon': { sessionId: 'sync-y', dirName: '-r-ypsilon', name: 'ypsilon', launchedAtMs: Date.now(), seen: false } }));
+
+    remember();
+    const r = await open();
+    await act(async () => { r.result.current.start(okRepo('xi')); });
+    await r.rerender({ data: failed });
+    assert.strictEqual(r.result.current.note, failedNote);
+    await reply(launched('sync-x'));
+    assert.strictEqual(r.result.current.starting, null);
+    assert.strictEqual(runsStored()['/r/xi']?.sessionId, 'sync-x');
+    assert.strictEqual(r.result.current.note, failedNote, 'the launch that started says nothing, so the line stays');
+
+    await act(async () => { r.result.current.start(okRepo('pi')); });
+    assert.strictEqual(r.result.current.note, null, 'a new launch clears it as it starts');
+    await reply(json({ error: 'unknown project' }, 400));
+    assert.strictEqual(r.result.current.note, "Sync in pi couldn't start: unknown project");
+    await r.unmount();
+
+    // The other order: the launch has started before the failure is reported.
+    localStorage.removeItem('management.syncRuns');
+    remember();
+    const later = await open();
+    await act(async () => { later.result.current.start(okRepo('xi')); });
+    await reply(launched('sync-x'));
+    assert.strictEqual(later.result.current.note, null);
+    await later.rerender({ data: failed });
+    assert.strictEqual(later.result.current.note, failedNote);
+    await later.unmount();
+    localStorage.removeItem('management.syncRuns');
+  }));
+
   tally(await test('useGitSync: the launch is in storage before the POST answers, so a reloaded page or another tab offers no second sync', async () => {
     const { open, reply } = await heldSync();
     const repo = okRepo('mu');

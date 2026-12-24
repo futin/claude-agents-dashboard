@@ -13,8 +13,8 @@ export function isTrunkUpstream(upstream: string, trunk: string | null): boolean
 }
 
 /**
- * The branch's upstream, or null when it has none, the field is absent (an older server), or it is `origin/<trunk>` itself, whose numbers `trunkVsOrigin`
- * already carries. Unlike `gitUpstreamShown`, a level (0 / 0) upstream stays: Inspector's list figure reads it.
+ * The branch's upstream, or null when it has none, the field is absent (an older server), or it is `origin/<trunk>` itself: the branch's own row in
+ * `branches` already counts it against the trunk. Unlike `gitUpstreamShown`, a level (0 / 0) upstream stays: Inspector's list figure reads it.
  */
 export function gitTracked(r: OkRepo): NonNullable<OkRepo['currentVsUpstream']> | null {
   const u = r.currentVsUpstream ?? null;

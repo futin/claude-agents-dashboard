@@ -676,7 +676,7 @@ export async function run(): Promise<number> {
     });
   }));
 
-  check(await test('mainWorktree: a submodule gives its own checkout, from a pin on it and from one on its linked worktree; the badge is unchanged', async () => {
+  check(await test('mainWorktree: a submodule gives its own checkout, from a pin on it and from one on its linked worktree, sparse checkout or not; the badge is unchanged', async () => {
     await withGitFixture(async fx => {
       const sup = cleanClone(fx);
       fx.git(sup, ['-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', fx.bare('sub-origin.git'), 'sub']);
@@ -686,11 +686,19 @@ export async function run(): Promise<number> {
       const wt = fx.p('sub-wt');
       fx.git(sub, ['worktree', 'add', '-q', '-b', 'side', wt]);
       fx.commit(wt, 'in linked worktree');
-      for (const dir of [sub, wt]) {
-        const r = ok(await read(dir));
-        assert.strictEqual(r.mainWorktree, fs.realpathSync(sub), dir);
-        assert.deepStrictEqual(Object.fromEntries(r.branches.map(b => [b.name, b.worktreePath])), { side: fs.realpathSync(wt), feat: null }, dir);
-      }
+      const check = async (state: string) => {
+        for (const dir of [sub, wt]) {
+          const r = ok(await read(dir));
+          assert.strictEqual(r.mainWorktree, fs.realpathSync(sub), `${state}: ${dir}`);
+          assert.deepStrictEqual(Object.fromEntries(r.branches.map(b => [b.name, b.worktreePath])), { side: fs.realpathSync(wt), feat: null }, `${state}: ${dir}`);
+        }
+      };
+      await check('plain');
+      // Sparse checkout moves `core.worktree` from the common dir's `config` to its `config.worktree`.
+      fx.git(sub, ['sparse-checkout', 'set', 'd']);
+      const common = fx.git(sub, ['rev-parse', '--absolute-git-dir']).trim();
+      assert.doesNotMatch(fs.readFileSync(path.join(common, 'config'), 'utf8'), /worktree = /, 'the fixture has moved the setting');
+      await check('sparse');
     });
   }));
 

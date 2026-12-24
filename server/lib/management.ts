@@ -807,7 +807,7 @@ async function parseNewestCwds(root: string): Promise<void> {
 
 /**
  * Resolve each dir to the cwd it is named for ({@link cwdWalk} over `transcripts`), deduped
- * by cwd (newest wins). Not yet filtered by {@link isListedProjectPath}.
+ * by cwd (newest wins). Not yet filtered by {@link unlistedReason}.
  */
 function refsByCwd(newest: Newest, transcripts: readonly TranscriptRef[]): Map<string, ProjectRef> {
   const byCwd = new Map<string, ProjectRef>();
@@ -865,7 +865,7 @@ function judgedPerDir(config: Partial<Config>, options: ProjectsOptions, transcr
  * Recently-active projects for the Claude Configs side-menu: per project dir the
  * newest transcript within the lookback window, resolved to the cwd that dir is
  * named for; deduped by cwd (newest wins), minus dead paths and linked worktrees
- * ({@link isListedProjectPath}), newest-first.
+ * ({@link unlistedReason}), newest-first.
  *
  * Plus every pinned dir (#161, `options.pinnedDirs`), at any age: one with
  * nothing inside the lookback contributes its newest transcript regardless, and
