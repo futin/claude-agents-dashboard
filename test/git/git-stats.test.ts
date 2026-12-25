@@ -21,7 +21,8 @@ import {
   trunkOf,
 } from '../../server/lib/git-stats.js';
 import type { FactsCache, GitMemo, GitRunner } from '../../server/lib/git-stats.js';
-import { resolveGitBin } from '../../server/lib/git-bin.js';
+import { ChildTimeoutError } from '../../server/lib/child-run.js';
+import { memoGitBin, resolveGitBin } from '../../server/lib/git-bin.js';
 import type { SpawnPinRow } from '../../server/lib/pin-rows.js';
 import type { RepoGitStats } from '../../shared/types.js';
 import { GitFixture, withGitFixture } from '../git-fixture.js';
@@ -394,6 +395,20 @@ export async function run(): Promise<number> {
         makeGitRunner({ timeoutMs: 200 })(work, ['hash-object', '--stdin']),
         (e: unknown) => e instanceof GitTimeoutError && e.timeoutMs === 200,
       );
+    });
+  }));
+
+  check(await test('a git that ignores SIGTERM still ends in GitTimeoutError, after the grace', async () => {
+    await withGitFixture(async fx => {
+      const bin = fx.p('stubborn-git');
+      fs.writeFileSync(bin, '#!/bin/sh\ntrap "" TERM\nwhile :; do sleep 0.05; done\n', { mode: 0o755 });
+      const started = Date.now();
+      const call = makeGitRunner({ timeoutMs: 200, bin })(fx.root, ['status']);
+      await assert.rejects(
+        Promise.race([call, new Promise((_, reject) => setTimeout(reject, 4000, new Error('hung')))]),
+        (e: unknown) => e instanceof GitTimeoutError && e.timeoutMs === 200,
+      );
+      assert.ok(Date.now() - started >= 1100, 'git gets a second to remove its lock files before the SIGKILL');
     });
   }));
 
@@ -1243,6 +1258,24 @@ export async function run(): Promise<number> {
     assert.equal(await resolveGitBin(async () => '  \n', isExec), 'git', 'empty answer');
     assert.equal(await resolveGitBin(() => Promise.reject(new Error('ENOENT')), isExec), 'git', 'git not found');
     assert.deepStrictEqual(asked, [path.join('/x/libexec/git-core', 'git'), path.join('/y/libexec/git-core', 'git')]);
+  }));
+
+  check(await test('memoGitBin: asked once, except that a timed-out probe is not kept', async () => {
+    const isExec = (): boolean => true;
+    const timeout = (): Promise<string> => Promise.reject(new ChildTimeoutError('git', 5000));
+    let asked = 0;
+    const answers = [timeout, async () => '/x/libexec/git-core\n'];
+    const bin = memoGitBin(() => answers[Math.min(asked++, 1)](), isExec);
+    assert.deepStrictEqual(await Promise.all([bin(), bin()]), ['git', 'git'], 'callers share the probe in flight, and fall back to plain git');
+    assert.strictEqual(asked, 1);
+    assert.strictEqual(await bin(), path.join('/x/libexec/git-core', 'git'), 'the next call tries again');
+    assert.strictEqual(await bin(), path.join('/x/libexec/git-core', 'git'));
+    assert.strictEqual(asked, 2, 'an answer is kept');
+
+    let missing = 0;
+    const noGit = memoGitBin(() => { missing++; return Promise.reject(new Error('ENOENT')); }, isExec);
+    assert.deepStrictEqual([await noGit(), await noGit()], ['git', 'git']);
+    assert.strictEqual(missing, 1, 'only a timeout is asked again');
   }));
 
   console.log(`\ngit-stats: ${ok_}/${total} passed`);

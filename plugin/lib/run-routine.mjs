@@ -92,7 +92,7 @@ function bootId() {
 function readBootId() {
   try {
     if (process.platform === 'darwin') {
-      return execFileSync('sysctl', ['-n', 'kern.bootsessionuuid'], { encoding: 'utf8', timeout: 2000 }).trim() || null;
+      return execFileSync('sysctl', ['-n', 'kern.bootsessionuuid'], { encoding: 'utf8', timeout: 2000, killSignal: 'SIGKILL' }).trim() || null;
     }
     return fs.readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim();
   } catch {
@@ -110,7 +110,7 @@ function isWrapperFor(pid, job) {
   try { process.kill(pid, 0); } catch (e) { if (e.code !== 'EPERM') return false; }
   let cmd;
   // The timeout keeps a wedged `ps` from holding the lock step; it throws like any other failure, which reads as stale.
-  try { cmd = execFileSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8', timeout: 2000 }); } catch { return false; }
+  try { cmd = execFileSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8', timeout: 2000, killSignal: 'SIGKILL' }); } catch { return false; }
   return isWrapperCommand(cmd, job);
 }
 

@@ -84,6 +84,23 @@ export async function run(): Promise<number> {
       assert.strictEqual(dom.intervals(), 0, 'the elapsed tick is gone with the take');
       await h.unmount();
     }));
+    // #862: the server frees its one transcription slot when the client goes away, which an unmount inside the app did not do.
+    tally(await test('useDictation: an unmount during the upload aborts the request, and a reply that comes all the same goes nowhere', async () => {
+      let answer: (reply: unknown) => void = () => {};
+      dom.onFetch(() => new Promise(resolve => { answer = resolve; }));
+      const texts: string[] = [];
+      const h = await renderHook(() => useDictation(t => { texts.push(t); }), undefined);
+      await act(async () => { h.result.current.toggle(); });
+      await act(async () => { h.result.current.toggle(); });
+      assert.strictEqual(h.result.current.phase, 'transcribing');
+      const signal = dom.calls.at(-1)?.init?.signal;
+      assert.strictEqual(signal?.aborted, false);
+      await h.unmount();
+      assert.strictEqual(signal?.aborted, true, 'the upload still runs');
+      answer({ text: 'too late' });
+      await dom.tick();
+      assert.deepStrictEqual(texts, []);
+    }));
   } finally {
     Date.now = realNow;
     if (savedRecorder) Object.defineProperty(g, 'MediaRecorder', savedRecorder);

@@ -5,12 +5,12 @@
  * push, no `gh`, nothing that writes to a repo (D4). The one fetch the server makes lives in `git-fetch.ts`, which this file only reads the verdicts of. This is
  * the server's own reader, not git-sync's engine (§1): nothing under `plugin/` is imported here.
  */
-import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
 import type { GitBranch, GitStatsResponse, RepoGitStats } from '../../shared/types.js';
+import { runChild } from './child-run.js';
 import type { Config } from './config.js';
 import { GIT_ENV, gitBin } from './git-bin.js';
 import { gitFingerprint, type GitDirs } from './git-fingerprint.js';
@@ -86,35 +86,20 @@ export class GitTimeoutError extends Error {
   }
 }
 
-/**
- * The real runner, with knobs only tests turn: a short timeout, or a `bin` that is not git.
- * The timer is its own because `execFile`'s `timeout` destroys stdout on a stalled event loop and still reports success with empty output (#168).
- */
+/** How long git gets after SIGTERM to remove its lock files, before SIGKILL. */
+const GIT_GRACE_MS = 1000;
+
+/** The real runner, with knobs only tests turn: a short timeout, or a `bin` that is not git. */
 export function makeGitRunner(opts: { timeoutMs?: number; bin?: string } = {}): GitRunner {
   const timeoutMs = opts.timeoutMs ?? GIT_TIMEOUT_MS;
   const binOf = opts.bin !== undefined ? () => Promise.resolve(opts.bin as string) : gitBin;
   return async (cwd, args, env) => {
-    const bin = await binOf();
-    return new Promise((resolve, reject) => {
-      let timedOut = false;
-      const child = execFile(
-        bin,
-        args,
-        { cwd, env: { ...process.env, ...GIT_ENV, ...env }, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 },
-        (err, stdout, stderr) => {
-          clearTimeout(timer);
-          if (!err) return resolve({ code: 0, stdout, stderr });
-          const e = err as NodeJS.ErrnoException & { signal?: NodeJS.Signals | null };
-          if (typeof e.code === 'number') return resolve({ code: e.code, stdout, stderr });
-          if (timedOut && e.signal) return reject(new GitTimeoutError(timeoutMs));
-          reject(err);
-        },
-      );
-      const timer = setTimeout(() => {
-        timedOut = true;
-        child.kill();
-      }, timeoutMs);
+    const r = await runChild(await binOf(), args, {
+      cwd, env: { ...process.env, ...GIT_ENV, ...env }, timeoutMs, graceMs: GIT_GRACE_MS, signal: 'SIGTERM', maxBuffer: 16 * 1024 * 1024,
     });
+    if (r.code !== null) return { code: r.code, stdout: r.stdout, stderr: r.stderr };
+    if (r.timedOut) throw new GitTimeoutError(timeoutMs);
+    throw r.error ?? new Error(`git was ended by ${r.signal}`);
   };
 }
 

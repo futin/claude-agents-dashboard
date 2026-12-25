@@ -30,8 +30,8 @@ the readers that know only one account get the default one's; [the Usage pages](
   `rate_limits`. `mapUsage()` accepts both shapes defensively and is pure, unit-tested on
   its own (`test/usage/usage.test.ts`).
 - **Token:** read from the macOS keychain
-  (`security find-generic-password -s "Claude Code-credentials"`, an async `execFile` with a 5 s timeout, so a slow or prompting keychain no longer
-  blocks the event loop — spec `2026-11-14-poll-path-probes-design.md` A2), falling back to
+  (`security find-generic-password -s "Claude Code-credentials"`, an async `runChild` (`server/lib/child-run.ts`) with a hard 5 s limit, so a slow or prompting keychain
+  neither blocks the event loop nor holds the cycle), falling back to
   `~/.claude/.credentials.json` → `claudeAiOauth.accessToken`. `$CLAUDE_CONFIG_DIR/.credentials.json` (`claudeHome()`) takes its place only
   where that folder is the main login or no [account](accounts.md#login-folders) can be named. Expired tokens are
   skipped. ⚠️ The first keychain read by the dashboard process triggers a macOS GUI
@@ -47,7 +47,9 @@ the readers that know only one account get the default one's; [the Usage pages](
   (45s), and only the newest cycle may write the cache. Without that, a request that hangs
   without ever getting a socket — `https` can only time out a socket it *has* — latched the
   guard permanently and froze `usageStatus` (seen live: a stale `token-expired` served for
-  hours against a valid token, curable only by restarting the server).
+  hours against a valid token, curable only by restarting the server). Each await of a cycle now has a limit of its own as well (#862): the fetch goes through
+  `readReply` (`server/lib/http-reply.ts`), whose one deadline runs from the request to the last byte, so a request without a socket, a reply that trickles and a
+  reply cut in its body all end as a failed fetch. The stall rule stays as the backstop.
 - **Wiring:** `SessionsResponse.usage?: UsageLimits | null` and the identical pair on
   `AccountResponse` (both in `shared/types.ts`); attached in `api.ts` — on the sessions
   snapshot's success *and* error branches, and on `GET /api/account` — only when
@@ -57,7 +59,7 @@ the readers that know only one account get the default one's; [the Usage pages](
 - **Status:** `usageStatus`, on both bodies, says why bars are/aren't shown: `ok`,
   `token-expired` (stored token past expiresAt), `signed-out` (the credential is present
   but blank — `claude auth logout` leaves it that way), `unavailable` (any other fail-open
-  cause, incl. the endpoint's own 429 rate limit). A failed fetch — non-2xx, timeout, bad body — keeps serving the last good reading as `ok` while it is
+  cause, incl. the endpoint's own 429 rate limit). A failed fetch — non-2xx, timeout, a reply cut short, bad body — keeps serving the last good reading as `ok` while it is
   younger than `STALE_MAX_MS` (10 min), and only past that turns `unavailable`; the token states blank at once.
   The limit holds for every read, not only after a failed fetch (`youngEnough` in `lib/usage.ts`): after hours with no browser open and recording off, the
   first read answers `unavailable` and starts a refresh, which a read within the next 10 minutes shows; while a fetch hangs, reads answer `unavailable`
@@ -95,7 +97,7 @@ That rule also makes a hanging CLI harmless. Measured on macOS 2026-08-27: `clau
 MCP shutdown and no extra flag fixes it. Waiting on the **process** would therefore serve
 `token-expired` for a minute after the **token** was already good, so `spawnWatching` polls
 the credential store every `PROBE_POLL_MS` (2s) *while* the spawn runs and returns as soon
-as it turns over, leaving the spawn to its own timeout. It races the spawn too, so a
+as it turns over, leaving the spawn to its own timeout: SIGTERM, then SIGKILL 3 s later for a `claude` that ignores it (`runChild`, #862). It races the spawn too, so a
 fast, well-behaved CLI costs no extra wait.
 
 The argv stays deliberately minimal — `-p ok --model haiku`, nothing newer. Flags that

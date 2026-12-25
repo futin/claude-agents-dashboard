@@ -14,7 +14,6 @@
  * outside its intended path. Anthropic may change it between CLI versions.
  */
 
-import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -27,6 +26,8 @@ import { createRecorder, deriveProfile, plainRecorder, rehydrate, type ProfileSt
 import { resetLedgerRecorder } from './usage-ledger.js';
 import { onUsageReading } from './usage-alerts.js';
 import { getSettings } from './settings.js';
+import { runChild } from './child-run.js';
+import { readReply } from './http-reply.js';
 import { autoRenew, type AutoRenewOptions } from './token-refresh.js';
 import { keychainService, type LoginFolder } from './account-folders.js';
 import { claudeHome } from './paths.js';
@@ -55,9 +56,9 @@ export const STALE_MAX_MS = 10 * 60_000;
  * How long an in-flight refresh may run before the next call is allowed to
  * abandon it and start its own. A whole cycle is bounded well under this
  * (≤3 credential reads at 5s each + one 5s request), so crossing it means the
- * cycle is stuck — `https` only times out a socket it *has*, so a request that
- * never gets one (DNS stall, saturated agent queue) hangs forever, and before
- * this guard it pinned the single flight and froze `usageStatus` until restart.
+ * cycle is stuck. The read and the request each end by themselves now
+ * (`child-run.ts`, `http-reply.ts`); before they did, a cycle that never settled
+ * pinned the single flight and froze `usageStatus` until restart.
  */
 const REFRESH_STALL_MS = 45_000;
 const REQUEST_TIMEOUT_MS = 5_000;
@@ -123,21 +124,11 @@ export async function readToken(
 }
 
 /** The keychain item's text, or null when there is none to read — no item, not macOS, access denied, timed out. Never rejects. */
-function readKeychain(service: string): Promise<string | null> {
-  return new Promise(resolve => {
-    try {
-      const child = execFile(
-        'security',
-        ['find-generic-password', '-a', os.userInfo().username, '-w', '-s', service],
-        { encoding: 'utf8', timeout: REQUEST_TIMEOUT_MS },
-        (err, out) => resolve(err ? null : out.trim())
-      );
-      // `execFile` leaves stdin an open pipe; `security` never reads it, so close it as `token-refresh.ts` does for its spawn. Stderr is ignored.
-      child.stdin?.end();
-    } catch {
-      resolve(null);
-    }
-  });
+async function readKeychain(service: string): Promise<string | null> {
+  let user: string;
+  try { user = os.userInfo().username; } catch { return null; }
+  const r = await runChild('security', ['find-generic-password', '-a', user, '-w', '-s', service], { timeoutMs: REQUEST_TIMEOUT_MS, input: '' });
+  return r.code === 0 ? r.stdout.trim() : null;
 }
 
 /**
@@ -229,55 +220,22 @@ export function requestHeaders(token: string): Record<string, string> {
 }
 
 /**
- * GET the usage endpoint with the OAuth headers the CLI uses. Fails open to null. `timeoutMs` is injectable so a test of the
- * never-answering endpoint does not wait out the real 5s.
+ * GET the usage endpoint with the OAuth headers the CLI uses. Fails open to null, within `timeoutMs`. That is injectable so a test of the never-answering
+ * endpoint does not wait out the real 5s.
  */
-export function fetchUsage(token: string, timeoutMs = REQUEST_TIMEOUT_MS): Promise<UsageLimits | null> {
-  return new Promise((resolve) => {
-    let settled = false;
-    const done = (v: UsageLimits | null) => {
-      if (!settled) {
-        settled = true;
-        resolve(v);
-      }
-    };
-
-    const url = new URL(USAGE_PATH, baseUrl());
-    // Base URL may be http (e.g. a local proxy/gateway via ANTHROPIC_BASE_URL).
-    const client = url.protocol === 'http:' ? http : https;
-    const req = client.request(
-      url,
-      {
-        method: 'GET',
-        headers: requestHeaders(token),
-        timeout: timeoutMs
-      },
-      (res) => {
-        if (!res.statusCode || res.statusCode < 200 || res.statusCode >= 300) {
-          res.resume(); // drain
-          return done(null);
-        }
-        let body = '';
-        res.setEncoding('utf8');
-        res.on('data', (c) => {
-          body += c;
-        });
-        res.on('end', () => {
-          try {
-            done(mapUsage(JSON.parse(body)));
-          } catch {
-            done(null);
-          }
-        });
-      }
-    );
-    req.on('error', () => done(null));
-    req.on('timeout', () => {
-      req.destroy();
-      done(null);
-    });
-    req.end();
-  });
+export async function fetchUsage(token: string, timeoutMs = REQUEST_TIMEOUT_MS): Promise<UsageLimits | null> {
+  const url = new URL(USAGE_PATH, baseUrl());
+  // Base URL may be http (e.g. a local proxy/gateway via ANTHROPIC_BASE_URL).
+  const client = url.protocol === 'http:' ? http : https;
+  const req = client.request(url, { method: 'GET', headers: requestHeaders(token) });
+  req.end();
+  const reply = await readReply(req, timeoutMs);
+  if (reply.failed || reply.status < 200 || reply.status >= 300) return null;
+  try {
+    return mapUsage(JSON.parse(reply.body));
+  } catch {
+    return null;
+  }
 }
 
 // ── Cache: serve a synchronous snapshot; refresh in the background on TTL ──

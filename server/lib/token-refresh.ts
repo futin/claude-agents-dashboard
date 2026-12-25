@@ -23,11 +23,11 @@
  * Zero runtime deps — Node built-ins only.
  */
 
-import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
 import { folderEnv, type LoginFolder } from './account-folders.js';
+import { runChild } from './child-run.js';
 import { claudeHome } from './paths.js';
 import { isSafeSessionId } from './session-id.js';
 
@@ -97,31 +97,25 @@ export interface SpawnResult {
   notFound?: boolean;
 }
 
-/** Injectable for tests — the real one execFiles `claude`. */
+/** Injectable for tests — the real one is {@link defaultSpawner}. `graceMs` is how long `claude` may take to end after its SIGTERM. */
 export type Spawner = (
   cmd: string,
   args: string[],
-  opts: { cwd: string; timeout: number; env: NodeJS.ProcessEnv }
+  opts: { cwd: string; timeout: number; env: NodeJS.ProcessEnv; graceMs?: number }
 ) => Promise<SpawnResult>;
 
-const defaultSpawner: Spawner = (cmd, args, opts) =>
-  new Promise((resolve) => {
-    const child = execFile(cmd, args, { cwd: opts.cwd, timeout: opts.timeout, env: opts.env }, (err) => {
-      if (!err) return resolve({ code: 0 });
-      const e = err as NodeJS.ErrnoException & { killed?: boolean };
-      if (e.code === 'ENOENT') {
-        return resolve({ code: null, error: 'claude CLI not found on PATH', notFound: true });
-      }
-      if (e.killed) return resolve({ code: null, error: 'claude timed out' });
-      resolve({
-        code: typeof e.code === 'number' ? e.code : null,
-        error: typeof e.code === 'number' ? `claude exited with code ${e.code}` : e.message
-      });
-    });
-    // Close stdin so a prompt-less turn can never sit waiting on the pipe
-    // until the timeout.
-    child.stdin?.end();
-  });
+/** What a program that handles SIGTERM and then exits reports: 128 + 15. */
+const SIGTERM_EXIT = 143;
+
+/** Runs `claude`. SIGTERM first, so that a turn that is writing the renewed credential can finish the write. Stdin is closed: a prompt-less turn waits on it. */
+export const defaultSpawner: Spawner = async (cmd, args, opts) => {
+  const r = await runChild(cmd, args, { cwd: opts.cwd, env: opts.env, timeoutMs: opts.timeout, graceMs: opts.graceMs ?? 3000, signal: 'SIGTERM', input: '' });
+  if (r.code === 0) return { code: 0 };
+  if (r.timedOut || r.code === SIGTERM_EXIT) return { code: null, error: 'claude timed out' };
+  if ((r.error as NodeJS.ErrnoException | null)?.code === 'ENOENT') return { code: null, error: 'claude CLI not found on PATH', notFound: true };
+  if (r.code !== null) return { code: r.code, error: `claude exited with code ${r.code}` };
+  return { code: null, error: r.error?.message ?? `claude was ended by ${r.signal}` };
+};
 
 /** Which step renewed the token — reported so the log can say what it cost. */
 export type RefreshStep = 'already-ok' | 'auth-status' | 'spawn-turn';

@@ -36,6 +36,7 @@ export function useDictation(onText: (text: string) => void): DictationState {
   // `start` is a memoized callback that outlives any one effect run, so the
   // flag has to survive in something a later effect can still flip off.
   const liveRef = useRef(true);
+  const uploadRef = useRef<AbortController | null>(null);
 
   const stopTracks = useCallback(() => {
     streamRef.current?.getTracks().forEach(t => t.stop());
@@ -55,7 +56,9 @@ export function useDictation(onText: (text: string) => void): DictationState {
     return () => clearInterval(timer);
   }, [phase]);
 
-  // A drawer that closes mid-take must not leave the mic open. Also flips
+  // A drawer that closes mid-take must not leave the mic open, nor the upload
+  // running: the server transcribes one clip at a time, and frees that slot
+  // when the request goes away (#862). Also flips
   // `liveRef`: this covers a stream already captured in `streamRef`; the flag
   // covers one still resolving (see `start`'s check right after the await).
   useEffect(() => {
@@ -63,6 +66,7 @@ export function useDictation(onText: (text: string) => void): DictationState {
     return () => {
       liveRef.current = false;
       stopTracks();
+      uploadRef.current?.abort();
     };
   }, [stopTracks]);
 
@@ -75,9 +79,12 @@ export function useDictation(onText: (text: string) => void): DictationState {
     // single-flight slot on a transcript nobody is left to receive.
     if (!liveRef.current) return;
     setPhase('transcribing');
+    const gone = new AbortController();
+    uploadRef.current = gone;
+    // A network failure is status 0, which transcribeErrorText reads as 'transcription failed'.
+    const r = await postWrite('/api/transcribe', { token, raw: { body: blob, contentType: blob.type || 'audio/mp4' }, timeoutMs: LONG_WRITE_TIMEOUT_MS, signal: gone.signal });
+    if (gone.signal.aborted) return;
     try {
-      // A network failure is status 0, which transcribeErrorText reads as 'transcription failed'.
-      const r = await postWrite('/api/transcribe', { token, raw: { body: blob, contentType: blob.type || 'audio/mp4' }, timeoutMs: LONG_WRITE_TIMEOUT_MS });
       if (!r.ok) {
         setError(transcribeErrorText(r.status, r.body));
         return;

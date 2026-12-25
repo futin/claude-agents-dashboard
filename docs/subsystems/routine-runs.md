@@ -19,7 +19,7 @@ only process that runs a job. In order:
    wall clock, so that a live lock read as another boot's (#853). A lock still holding the old all-digits id counts as this boot's, and the pid and
    command-line test decides. The wrapper and the server (`bootId()` in `routine-store.ts`) both run
    `sysctl` with a 2 s timeout and memoise the first non-null id for the process, since the boot id cannot change under a running process (#721); a null
-   is not kept, so a failed read is retried. `test/guards/exec-timeout.test.ts` fails on an `execFileSync` in either file without a `timeout`,
+   is not kept, so a failed read is retried. `test/guards/exec-timeout.test.ts` fails on an `execFileSync` in either file without a `timeout` and `killSignal: 'SIGKILL'`,
    and on a boot id compared by hand in any file under `server/`, `shared/` or `plugin/lib/`.
 3. A scheduled fire's slot is the last one at or before the minute it starts in (`slotAt` in `shared/cron.ts`). More than 10 minutes after it, the run is
    marked `late` (never a manual one).

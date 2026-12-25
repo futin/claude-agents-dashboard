@@ -59,12 +59,12 @@ export function scanOutbound(files: Record<string, string>): Record<string, stri
   return out;
 }
 
-/** The files that import `node:child_process` (or bare `child_process`) at runtime, sorted — the launchers `.claude/CLAUDE.md` must name. */
+/** The files that import `node:child_process` (or bare `child_process`) or the runner over it, `child-run.js`, at runtime, sorted — the launchers `.claude/CLAUDE.md` must name. */
 export function scanLaunchers(files: Record<string, string>): string[] {
   const out: string[] = [];
   for (const [rel, text] of Object.entries(files)) {
     const src = stripComments(text);
-    const isCp = (spec: string) => spec.replace(/^node:/, '') === 'child_process';
+    const isCp = (spec: string) => spec.replace(/^node:/, '') === 'child_process' || /(^|\/)child-run\.js$/.test(spec);
     let hit = false;
     for (const m of src.matchAll(/\bimport\s+([^'";]*?)\s*\bfrom\s*['"]([^'"]+)['"]/g)) if (!typeOnly(m[1]) && isCp(m[2])) hit = true;
     for (const m of src.matchAll(/\b(?:import|require)\s*\(\s*['"]([^'"]+)['"]\s*\)/g)) if (isCp(m[1])) hit = true;
@@ -73,8 +73,20 @@ export function scanLaunchers(files: Record<string, string>): string[] {
   return out.sort();
 }
 
+/**
+ * The files that make a request (a `node:http` or `node:https` binding) and listen for the reply's `'end'` themselves, sorted. A reply that is cut never emits
+ * it, and one that trickles puts it off for ever; `lib/http-reply.ts` has the one deadline that covers both (#862).
+ */
+export function scanReplyReaders(files: Record<string, string>): string[] {
+  const makesRequests = scanOutbound(files);
+  return Object.keys(files)
+    .filter(rel => makesRequests[rel]?.some(mod => mod !== 'fetch') && /\.\s*(?:on|once|addListener)\s*\(\s*(['"`])end\1/.test(stripComments(files[rel])))
+    .sort();
+}
+
 /** The callees whose first argument is a program to launch: child_process's own, and the runner seams server/ wraps them in. */
-const LAUNCH_CALLEES = ['execFile', 'execFileSync', 'spawn', 'spawnSync', 'exec', 'execSync', 'fork', 'nodeSpawn', 'run', 'runner', 'spawner', 'runProbeChild', 'spawnProcess'];
+const LAUNCH_CALLEES = ['execFile', 'execFileSync', 'spawn', 'spawnSync', 'exec', 'execSync', 'fork', 'nodeSpawn', 'run', 'runner', 'spawner', 'runProbeChild', 'spawnProcess',
+  'runChild', 'runChildOk'];
 const LAUNCH_CALL = new RegExp(`(?<![\\w$.])(?:${LAUNCH_CALLEES.join('|')})\\s*\\(\\s*(['"\`])([\\w./-]+)\\1`, 'g');
 /** `bin: 'gh'`, `bin = 'codegraph'` (a default), `const bin = opts.bin ?? 'git'`: a runner told which program to launch. */
 const BIN_LITERAL = /\bbin\s*(?::|=(?!=))\s*(?:[\w$.]+\s*\?\?\s*)?(['"])([\w./-]+)\1/g;
@@ -196,6 +208,8 @@ export function run(): number {
     ['a commented import does not count', `// import { spawn } from 'node:child_process';`, []],
     ['a dynamic import counts', `const cp = await import('node:child_process');`, ['a.ts']],
     ['a namespace import counts', `import * as cp from 'node:child_process';`, ['a.ts']],
+    ['an import of the bounded runner counts', `import { runChild } from './child-run.js';`, ['a.ts']],
+    ['a type-only import of the bounded runner does not count', `import type { ChildRunResult } from './child-run.js';`, []],
   ];
   for (const [name, src, want] of launcherCases) {
     if (test(`launcher scanner: ${name}`, () => {
@@ -207,6 +221,7 @@ export function run(): number {
     ['a literal program in execFile counts', `execFile('ioreg', ['-c', 'IOHIDSystem'], cb);`, { 'a.ts': ['ioreg'] }],
     ['a literal on the next line counts', `const c = execFile(\n  'security',\n  ['-w'],\n);`, { 'a.ts': ['security'] }],
     ['a runner seam counts', `await runner('launchctl', ['print']); run('ps', ['-A']);`, { 'a.ts': ['launchctl', 'ps'] }],
+    ['a literal program in runChild and runChildOk counts', `await runChild('ioreg', []); runChildOk('git', ['--exec-path']);`, { 'a.ts': ['git', 'ioreg'] }],
     ['a bin property, default and ?? fallback count', `makeFetchRunner({ bin: 'gh' });\nfunction r(bin = 'codegraph') {}\nconst bin = opts.bin ?? 'git';`, { 'a.ts': ['codegraph', 'gh', 'git'] }],
     ['a program from a variable is not seen', `execFile(cmd, args); spawn(config.claudeBin, []);`, {}],
     ['a regex .exec( does not count', `const m = /x/.exec('ps');`, {}],
@@ -225,6 +240,26 @@ export function run(): number {
     })) p++; else f++;
   }
 
+  const readerCases: [string, string, string[]][] = [
+    ['a request whose reply is read by hand', `import https from 'node:https';\nhttps.request(u, res => { res.on('end', done); });`, ['a.ts']],
+    ['the same with once and a bare specifier', `import { get } from 'http';\nget(u, res => res.once("end", done));`, ['a.ts']],
+    ['an inbound body in a file that makes no request', `import type { IncomingMessage } from 'node:http';\nreq.on('end', done);`, []],
+    ['a request handed to readReply', `import https from 'node:https';\nawait readReply(https.request(u), 5000); // not res.on('end')`, []],
+  ];
+  for (const [name, src, want] of readerCases) {
+    if (test(`reply scanner: ${name}`, () => {
+      assert.deepStrictEqual(scanReplyReaders({ 'a.ts': src }), want);
+    })) p++; else f++;
+  }
+
+  if (test('server/**/*.ts reads a reply to its own request only through lib/http-reply.ts', () => {
+    const files: Record<string, string> = {};
+    for (const abs of tsFiles(path.join(root, 'server'))) {
+      files[path.relative(root, abs).split(path.sep).join('/')] = fs.readFileSync(abs, 'utf8');
+    }
+    assert.deepStrictEqual(scanReplyReaders(files), [], 'pass the request to readReply (server/lib/http-reply.ts) instead of listening for end');
+  })) p++; else f++;
+
   if (test('server/**/*.ts launches only the programs COMMANDS names, file by file', () => {
     const files: Record<string, string> = {};
     for (const abs of tsFiles(path.join(root, 'server'))) {
@@ -242,7 +277,7 @@ export function run(): number {
     assert.deepStrictEqual(missing, [], `programs missing from .claude/CLAUDE.md's zero-deps rule: ${missing.join(', ')}`);
   })) p++; else f++;
 
-  if (test('.claude/CLAUDE.md zero-deps rule names every server/ file that imports node:child_process', () => {
+  if (test('.claude/CLAUDE.md zero-deps rule names every server/ file that imports node:child_process or child-run.js', () => {
     const files: Record<string, string> = {};
     for (const abs of tsFiles(path.join(root, 'server'))) {
       files[path.relative(root, abs).split(path.sep).join('/')] = fs.readFileSync(abs, 'utf8');
