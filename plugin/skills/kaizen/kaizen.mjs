@@ -1119,7 +1119,7 @@ function sinkGroups(runs) {
   return [...sinks.values()].sort((a, b) => b.approxTokens - a.approxTokens || a.key.localeCompare(b.key)).slice(0, SKILL_TOP);
 }
 
-function skillSummary(runs, withOutcome, anywhere = false) {
+function skillSummary(runs, withOutcome, duplicates, anywhere = false) {
   const rows = runs.map(r => r.row);
   const starts = rows.map(r => r.startedAt).filter(Boolean).sort();
   const sumKinds = (pick) => {
@@ -1136,7 +1136,7 @@ function skillSummary(runs, withOutcome, anywhere = false) {
   const ctxKey = anywhere ? 'ctxAtInvocation' : 'firstTurnCtx';
 
   const summary = {
-    sessions: rows.length, firstStartedAt: starts[0] ?? null, lastStartedAt: starts.at(-1) ?? null,
+    sessions: rows.length, duplicates, firstStartedAt: starts[0] ?? null, lastStartedAt: starts.at(-1) ?? null,
     projects: tally(rows.map(r => r.project ?? '(unknown)')), models: tally(rows.flatMap(r => r.models)),
     humanContinued: rows.filter(r => r.humanContinued).length,
     tokens: {
@@ -1185,6 +1185,8 @@ function readText(file) { try { return fs.readFileSync(file, 'utf8'); } catch { 
  * The newest `limit` finished sessions under `root` whose first typed prompt invokes `skill`, by transcript mtime, newest first. A transcript written in
  * the last five minutes is left out as possibly live (`skippedActive`). `outcome` is a regex source: each row's `outcome` is its first capture group
  * (or the whole match) from the first tool result or assistant text that matches, and the summary tallies them.
+ * A session that entered a worktree midway can have its transcript in two project folders: the newest copy that invokes the skill stands for the
+ * session, live or not, and `duplicates` counts the older copies passed over.
  * `anywhere` widens the cohort to every session that invokes the skill at any point on the main chain, each costed from its first invocation on (the
  * slice) with the whole-session figure beside it. The whole file is read — there is no head cap — but only one that can hold an invocation is parsed
  * (`invocationPattern`). `progress`, when given, gets one line per ANYWHERE_PROGRESS_EVERY files read.
@@ -1192,21 +1194,23 @@ function readText(file) { try { return fs.readFileSync(file, 'utf8'); } catch { 
 export function reviewSkill({ root, skill, limit = SKILL_DEFAULT_LIMIT, outcome = null, now = Date.now(), anywhere = false, progress = null }) {
   const outcomeRe = outcome == null ? null : new RegExp(outcome);
   const cands = listTranscripts(root).sort((a, b) => b.mtimeMs - a.mtimeMs || a.id.localeCompare(b.id));
-  const picked = [];
+  const picked = [], seen = new Set();
   const bare = bareName(skill), pattern = invocationPattern(skill);
-  let scanned = 0, skippedActive = 0;
+  let scanned = 0, skippedActive = 0, duplicates = 0;
   for (const t of cands) {
     if (picked.length >= limit) break;
     if (anywhere && progress && scanned > 0 && scanned % ANYWHERE_PROGRESS_EVERY === 0) {
       progress(`read ${scanned} of ${cands.length} transcripts, ${picked.length} ${picked.length === 1 ? 'run' : 'runs'} found`);
     }
     scanned++;
+    if (seen.has(t.id)) { duplicates++; continue; }
     let inv;
     if (anywhere) {
       const text = textHolding(t.file, bare);
       inv = text != null && pattern.test(text) ? skillInvocationAnywhere(text, skill) : null;
     } else inv = skillInvocation(t.file, skill);
     if (!inv) continue;
+    seen.add(t.id);
     if (now - t.mtimeMs < SKILL_ACTIVE_MS) { skippedActive++; continue; }
     picked.push({ ...t, ...inv });
   }
@@ -1216,7 +1220,8 @@ export function reviewSkill({ root, skill, limit = SKILL_DEFAULT_LIMIT, outcome 
     'firstTurnCtx is measured (input + cache_creation + cache_read of the first assistant turn). preload[].approxTokens is estimated — the text-bearing fields of each record before that turn at chars ÷ 4 — so firstTurnCtx minus preloadApproxTokens is roughly the tool schemas and any system prompt the transcript did not record.',
     'via is how the run started: "prompt" (a typed /skill) or "skill-tool" (a request in plain words the reply answered by calling the Skill tool). A skill-tool run loads the skill body after the first turn, so its firstTurnCtx and preload carry no skill_body — compare preload within one via, not across.',
     'durationMs runs from the first to the last record, so a session a person continued (humanContinued) reads long; judge time on the others.',
-    'sinks and topSinks size each tool result at chars ÷ 4; errors fold digits and hex runs to N and key on the first 100 characters.'
+    'sinks and topSinks size each tool result at chars ÷ 4; errors fold digits and hex runs to N and key on the first 100 characters.',
+    'A session whose transcript is in two project folders is one row, read from its newest copy; duplicates counts the older copies passed over.'
   ];
   if (anywhere) {
     notes[0] = 'tokens cover the slice from the first invocation to the end of the transcript: main-chain usage once per message.id, plus the subagents whose .meta.json toolUseId names a tool_use inside the slice. A subagent with no sidecar cannot be placed and is left out (subagentsUnattributed counts it). billableApprox = input + output + cacheCreation; combined adds cacheRead.';
@@ -1225,8 +1230,8 @@ export function reviewSkill({ root, skill, limit = SKILL_DEFAULT_LIMIT, outcome 
     notes[3] = 'startedAt and at are the invocation record\'s timestamp; durationMs runs from it to the last record, so a session a person continued (humanContinued) reads long; judge time on the others.';
   }
   return {
-    skill, limit, outcome, ...(anywhere ? { anywhere: true } : {}), scanned, skippedActive,
-    summary: skillSummary(runs, outcomeRe != null, anywhere),
+    skill, limit, outcome, ...(anywhere ? { anywhere: true } : {}), scanned, skippedActive, duplicates,
+    summary: skillSummary(runs, outcomeRe != null, duplicates, anywhere),
     sessions: runs.map(r => r.row),
     notes
   };
