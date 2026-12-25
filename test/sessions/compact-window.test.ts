@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+import { recordLaunch } from '../../server/lib/account-launches.js';
 import * as cw from '../../server/lib/compact-window.js';
 import { readTranscript } from '../../server/lib/transcript.js';
 
@@ -202,6 +203,101 @@ export function run(): number {
     setWindow(m.home, 300000, 2);
     assert.strictEqual(cw.frozenCompactWindow('/a.jsonl', 10, m.project), 200000);
     cw.setCompactWindowHome(null);
+  })) p++; else f++;
+
+  const MAIN = 'aaaaaaaa-0000-4000-8000-000000000001';
+  const SECOND = 'bbbbbbbb-0000-4000-8000-000000000002';
+  const GONE = 'cccccccc-0000-4000-8000-000000000003';
+
+  /** Two logins on one home, the main folder at 400000 and `~/.claude-work` at 200000, each with its own settings file. */
+  function twoLogins(): { home: string; project: string; second: string; transcript: (id: string, owner: string | null) => string } {
+    const s = sandbox();
+    const second = path.join(s.home, '.claude-work');
+    fs.mkdirSync(second);
+    const identity = (uuid: string) => ({ oauthAccount: { accountUuid: uuid, emailAddress: 'x@example.com' } });
+    write(path.join(s.home, '.claude.json'), identity(MAIN));
+    write(path.join(second, '.claude.json'), identity(SECOND));
+    write(path.join(s.home, '.claude', 'settings.json'), { autoCompactWindow: 400000 });
+    write(path.join(second, 'settings.json'), { autoCompactWindow: 200000 });
+    const transcript = (id: string, owner: string | null): string => {
+      const file = path.join(s.project, `${id}.jsonl`);
+      const lines: unknown[] = [
+        ...(owner ? [{ type: 'session-owner', sessionId: id, accountUuid: owner }] : []),
+        { type: 'user', uuid: 'u1', cwd: s.project, timestamp: '2026-12-01T10:00:00Z', message: { role: 'user', content: 'hi' } },
+        { type: 'assistant', uuid: 'a1', cwd: s.project, timestamp: '2026-12-01T10:00:01Z', message: {
+          role: 'assistant', model: 'claude-opus-5-5', stop_reason: 'end_turn', content: [{ type: 'text', text: 'ok' }], usage: { input_tokens: 1000 } } },
+      ];
+      write(file, lines.map(l => JSON.stringify(l)).join('\n') + '\n');
+      return file;
+    };
+    return { home: s.home, project: s.project, second, transcript };
+  }
+
+  /** Run `fn` with the module reading `home`, and give the home back afterwards. */
+  const onHome = (home: string, fn: () => void): void => {
+    cw.setCompactWindowHome(home);
+    try { fn(); } finally { cw.setCompactWindowHome(null); }
+  };
+
+  if (test('a session owned by the second account gets the window of ~/.claude-work, not of ~/.claude (#890)', () => {
+    const s = twoLogins();
+    onHome(s.home, () => assert.strictEqual(readTranscript(s.transcript('s1', SECOND))?.contextWindow, 200000));
+  })) p++; else f++;
+
+  if (test('a session owned by the main account, or by nobody, gets the window of ~/.claude (#890 mirror)', () => {
+    const s = twoLogins();
+    onHome(s.home, () => {
+      assert.strictEqual(readTranscript(s.transcript('s1', MAIN))?.contextWindow, 400000);
+      assert.strictEqual(readTranscript(s.transcript('s2', null))?.contextWindow, 400000);
+    });
+  })) p++; else f++;
+
+  if (test('the newest dashboard launch beats the owner the transcript names (#890)', () => {
+    const s = twoLogins();
+    recordLaunch({ sessionId: 's1', accountUuid: MAIN, atMs: 1000 }, s.home);
+    recordLaunch({ sessionId: 's1', accountUuid: SECOND, atMs: 2000 }, s.home);
+    onHome(s.home, () => assert.strictEqual(readTranscript(s.transcript('s1', MAIN))?.contextWindow, 200000));
+  })) p++; else f++;
+
+  if (test('an owner that is not signed in here falls back to the folder the server reads (#890)', () => {
+    const s = twoLogins();
+    onHome(s.home, () => assert.strictEqual(readTranscript(s.transcript('s1', GONE))?.contextWindow, 400000));
+  })) p++; else f++;
+
+  if (test('a second read of the same session looks up no folder and reads no settings file again (#890)', () => {
+    const s = twoLogins();
+    onHome(s.home, () => {
+      const file = s.transcript('s1', SECOND);
+      readTranscript(file);
+      const { lookups, reads } = cw.compactWindowStats();
+      assert.deepStrictEqual([lookups, reads], [1, 1], 'one lookup, and only the owning folder’s file read');
+      assert.strictEqual(readTranscript(file)?.contextWindow, 200000);
+      const after = cw.compactWindowStats();
+      assert.deepStrictEqual([after.lookups, after.reads], [lookups, reads]);
+    });
+  })) p++; else f++;
+
+  if (test('a session with no known account looks up no folder at all (#890)', () => {
+    const s = twoLogins();
+    onHome(s.home, () => {
+      readTranscript(s.transcript('s1', null));
+      assert.strictEqual(cw.compactWindowStats().lookups, 0);
+    });
+  })) p++; else f++;
+
+  if (test('an account change inside one folder keeps the pin after an edit; a change to another folder reads that folder’s file (#890)', () => {
+    const s = twoLogins();
+    onHome(s.home, () => {
+      const file = s.transcript('s1', null);
+      assert.strictEqual(cw.frozenCompactWindow(file, 10, s.project, null, null), 400000);
+      setWindow(s.home, 300000, 5);
+      assert.strictEqual(cw.frozenCompactWindow(file, 20, s.project, null, MAIN), 400000, 'nobody to main: same folder, same pin');
+      assert.strictEqual(cw.compactWindowStats().lookups, 1);
+      assert.strictEqual(cw.frozenCompactWindow(file, 30, s.project, null, MAIN), 400000);
+      assert.strictEqual(cw.compactWindowStats().lookups, 1, 'the new account is remembered');
+      assert.strictEqual(cw.frozenCompactWindow(file, 40, s.project, null, SECOND), 200000);
+      assert.strictEqual(cw.frozenCompactWindow(file, 50, s.project, null, MAIN), 300000, 'moved back: a new start, so the file as it is now');
+    });
   })) p++; else f++;
 
   cw.setManagedSettingsPath(null);

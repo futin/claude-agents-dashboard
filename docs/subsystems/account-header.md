@@ -91,7 +91,7 @@ there instead of naming a terminal command.
 ## Where the identity comes from
 
 The chip shows the default [account](accounts.md#names-numbers-and-the-default), so the identity is that login folder's: for the main one
-`~/.claude.json` → `oauthAccount`, the profile Claude Code caches after a login. Local
+`~/.claude.json` → `oauthAccount` (`<folder>/.claude.json` for any other), the profile Claude Code caches after a login. Local
 disk, no network: the usage endpoint answers with percentages and reset times and nothing
 about the person. `server/lib/account.ts` reads it, memoised against the file's
 **mtime + size**, so a poll re-parses only after a write — a login or a logout moves both.

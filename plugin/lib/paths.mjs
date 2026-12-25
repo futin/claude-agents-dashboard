@@ -19,8 +19,8 @@ export function claudeHome(homeDir) {
     return configDir ? path.resolve(configDir) : path.join(os.homedir(), '.claude');
 }
 /**
- * `~/.claude.json` — a sibling of {@link claudeHome}, not inside it. Read for its `mcpServers` (`management.ts`) and its `oauthAccount` (`account.ts`);
- * never servable. `homeDir` is injectable so a test can point it at a fixture home.
+ * `~/.claude.json`, beside `~/.claude`: the identity file of that one login folder. Only `account-folders.ts` calls this; everything else asks its
+ * `identityFile`, which knows that any other folder keeps the file inside. Never servable. `homeDir` is injectable so a test can point it at a fixture home.
  */
 export function claudeJsonPath(homeDir) {
     return path.join(homeDir || os.homedir(), '.claude.json');

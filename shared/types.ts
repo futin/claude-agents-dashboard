@@ -826,7 +826,7 @@ export interface UsageLimits {
 export type UsageStatus = 'ok' | 'token-expired' | 'signed-out' | 'unavailable';
 
 /**
- * Who the CLI is signed in as — read from `~/.claude.json` → `oauthAccount`,
+ * Who the CLI is signed in as — read from the login folder's `.claude.json` → `oauthAccount`,
  * the profile Claude Code caches after an OAuth login. Local disk, no network:
  * the usage endpoint answers with numbers, not with a name, so this is the
  * only place the account has one.
@@ -1416,8 +1416,8 @@ export interface ServerSettings {
   /**
    * Set when an exported `CLAUDE_DASHBOARD_IDLE_SECS` will beat `idleSecs` in the
    * hooks, which would make this setting silently do nothing. Detected, not
-   * fixed — the app doesn't edit `~/.claude/settings.json` — so the UI can say
-   * which file to clear. `null` when nothing overrides it.
+   * fixed — the app doesn't edit any login folder's `settings.json` — so the UI
+   * can say which file to clear. `null` when nothing overrides it.
    */
   idleOverride: EnvOverride | null;
   /** Same trap, same detection, for `CLAUDE_DASHBOARD_ANSWER_TIMEOUT` vs `answerSecs`. */
@@ -1457,12 +1457,13 @@ export interface ServerSettings {
 export type ServerSettingsPatch =
   Partial<Pick<ServerSettings, 'idleSecs' | 'answerSecs' | 'recordUsageHistory' | 'gitFetchSecs' | 'trustTailnet' | 'launchSurfaceDefault' | 'suggestionSource'>> & { notify?: NotifyPatch };
 
-/** Where an overriding `CLAUDE_DASHBOARD_*` variable was found. */
-export interface EnvOverride {
-  value: string;
-  /** `settings.json` → the `env` block in ~/.claude; `environment` → the server's own shell. */
-  source: 'settings.json' | 'environment';
-}
+/**
+ * Where an overriding `CLAUDE_DASHBOARD_*` variable was found: the `env` block of a login folder's `settings.json`, `path` naming that file with the user's
+ * home written as `~`; or the server's own shell.
+ */
+export type EnvOverride =
+  | { value: string; source: 'settings.json'; path: string }
+  | { value: string; source: 'environment' };
 
 /** Body of `POST /api/remote-answer`: the switch's new position. */
 export interface RemoteAnswerRequest {
@@ -2038,7 +2039,7 @@ export interface PluginInfo {
 
 /**
  * One declared MCP server. `source` follows Claude Code's own scope names: 'user' (root `mcpServers` in
- * `~/.claude.json`), 'local' (that file's `projects[<path>].mcpServers`), 'project' (`<root>/.mcp.json`) or
+ * the login folder's `.claude.json`), 'local' (that file's `projects[<path>].mcpServers`), 'project' (`<root>/.mcp.json`) or
  * 'plugin:<name>'. Secret-bearing `env` and `headers` arrive as key names only — their values never leave the server.
  */
 export interface McpServerInfo {

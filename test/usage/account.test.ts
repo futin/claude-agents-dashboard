@@ -141,6 +141,27 @@ export function run(): number {
     assert.equal(readAccountProfile(home)?.name, 'Sam Rivers', 'the new profile must be read');
   })) p++; else f++;
 
+  if (test('without a folder and with CLAUDE_CONFIG_DIR set, the profile is read from inside that folder, else from beside ~/.claude', () => {
+    clearAccountCache();
+    const home = fixtureHome(JSON.stringify({ oauthAccount: { ...RECORD, fullName: 'Beside Home' } }));
+    const dir = path.join(home, '.claude-work');
+    fs.mkdirSync(dir);
+    fs.writeFileSync(path.join(dir, '.claude.json'), JSON.stringify({ oauthAccount: { ...RECORD, fullName: 'Inside Folder' } }));
+    const before = { HOME: process.env.HOME, CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR };
+    try {
+      process.env.HOME = home;
+      process.env.CLAUDE_CONFIG_DIR = dir;
+      assert.equal(readAccountProfile()?.name, 'Inside Folder');
+      delete process.env.CLAUDE_CONFIG_DIR;
+      assert.equal(readAccountProfile()?.name, 'Beside Home');
+    } finally {
+      for (const [name, value] of Object.entries(before)) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    }
+  })) p++; else f++;
+
   console.log(`\naccount profile: ${p} passed, ${f} failed`);
   return f;
 }

@@ -94,6 +94,19 @@ export async function run(): Promise<number> {
     });
   }));
 
+  check(await testAsync('GET /api/pins: home is the user’s home, wherever CLAUDE_CONFIG_DIR puts the Claude root (#890)', async () => {
+    await withPins(ENV, async h => {
+      const before = process.env.CLAUDE_CONFIG_DIR;
+      process.env.CLAUDE_CONFIG_DIR = path.join(h.home, 'data', 'claude');
+      try {
+        assert.strictEqual(((await h.req('/api/pins')).json as unknown as PinsResponse).home, h.home);
+      } finally {
+        if (before === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+        else process.env.CLAUDE_CONFIG_DIR = before;
+      }
+    });
+  }));
+
   check(await testAsync('pinning a dirName that is neither recent nor older is 404 and stores nothing', async () => {
     await withPins(ENV, async h => {
       plantProject(h, 'old', 5);
