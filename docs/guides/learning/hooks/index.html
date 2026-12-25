@@ -850,7 +850,7 @@ async function afkClausePasses(policy: NotifyPolicy, ctx: PredicateContext): Pro
 # raising it past ~615s means raising this number too.</code></pre>
 <p>If the CLI's <code>timeout</code> is smaller than the window, <strong>the CLI kills the hook mid-wait</strong> — which degrades to the terminal dialog. Even a misconfigured ladder fails safe.</p>
 <p>The UI guards it from the other end. The field takes the server's own bounds, mirrored in <code>client/src/lib/settingsBounds.ts</code>, so it offers every value the store keeps, up to 1800s:</p>
-<pre><code>// client/src/components/settings/SettingsView.tsx:377-383
+<pre><code>// client/src/components/settings/SettingsView.tsx:383-389
                     &lt;NumberField
                       value={server.state.answerSecs}
                       min={ANSWER_SECS_MIN}
@@ -859,7 +859,7 @@ async function afkClausePasses(policy: NotifyPolicy, ctx: PredicateContext): Pro
                       onCommit={answerSecs =&gt; void server.save({ answerSecs })}
                     /&gt;</code></pre>
 <p>Above 615 (the installed 630 less the hooks' 15s margin), it warns and names the exact number you would need. Both numbers come from <code>client/src/lib/answerWindow.ts</code>, whose <code>HOOK_TIMEOUT_SECS</code> a test pins to the installer's 630:</p>
-<pre><code>// client/src/components/settings/SettingsView.tsx:398-407
+<pre><code>// client/src/components/settings/SettingsView.tsx:404-413
                   {needsHookTimeoutRaise(server.state.answerSecs) &amp;&amp; (
                     &lt;div className="set-warn"&gt;
                       &lt;span&gt;⚠&lt;/span&gt;

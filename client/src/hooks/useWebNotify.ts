@@ -126,14 +126,29 @@ export async function unlockAudio(): Promise<'running' | 'blocked' | 'unsupporte
   return ctx.state === 'running' ? 'running' : 'blocked';
 }
 
-/** Two short tones from an oscillator. No audio file, no dependency. */
+/** How long a beep may wait for suspended audio to open. Past it the beep is dropped: its hold is old news. */
+const BEEP_WAIT_MS = 2_000;
+
+/** The number of the newest beep asked for; a waiting beep with a lower one is dropped. */
+let newestBeep = 0;
+
+/**
+ * Two short tones from an oscillator. No audio file, no dependency.
+ *
+ * While the audio is suspended every pending `resume()` settles at once when a click opens it, so a waiting beep plays only if it is the newest asked for
+ * and at most `BEEP_WAIT_MS` old. Otherwise a quiet tab would play an hour of beeps on top of each other.
+ */
 export function beep(): void {
   try {
     const ctx = audioContext();
     if (!ctx) return;
+    const mine = ++newestBeep;
     if (ctx.state === 'suspended') {
+      const asked = Date.now();
       // No activation yet — the resume may never settle, so don't await it.
-      void ctx.resume().then(() => schedule(ctx)).catch(() => {});
+      void ctx.resume().then(() => {
+        if (mine === newestBeep && Date.now() - asked <= BEEP_WAIT_MS) schedule(ctx);
+      }).catch(() => {});
       return;
     }
     schedule(ctx);

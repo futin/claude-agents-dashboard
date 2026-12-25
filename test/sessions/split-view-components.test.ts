@@ -90,6 +90,15 @@ export async function run(): Promise<number> {
       assert.strictEqual(stops().length, 0);
       await m.unmount();
     }));
+
+    tally(await test('a named worktree session shows its repo in the row pill and the inspector pill; its title stays its name', async () => {
+      const wt: Session = { ...A, sessionName: 'Rate limits', project: 'zen-joliot-19719c', repo: 'backlog-manager' };
+      const m = await render(h(SplitView, { sessions: [wt], launching: [], selectedId: wt.id, onSelect: noop, onOpenChat: noop }));
+      assert.strictEqual($(m.container, '.lrow .proj-pill').textContent, 'backlog-manager');
+      assert.strictEqual($(m.container, '.inspect .proj-pill').textContent, 'backlog-manager');
+      assert.strictEqual($(m.container, '.lrow .t').textContent, 'Rate limits');
+      await m.unmount();
+    }));
   } finally {
     await dom.restore();
   }
