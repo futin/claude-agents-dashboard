@@ -9,7 +9,7 @@ import { useServerSettings } from '../../hooks/useServerSettings';
 import { NOTIFY_EVENT_ROWS, afkStillGatesRemote, notifyRowState } from '../../lib/notifyRows';
 import { useSettings } from '../../hooks/useSettings';
 import {
-  fireTestNotification, requestWebNotifyPermission, unlockAudio,
+  fireTestNotification, openWebNotifyPrompt, requestWebNotifyPermission, unlockAudio,
   webNotifyPermission, webNotifySupported
 } from '../../hooks/useWebNotify';
 import {
@@ -87,8 +87,21 @@ export default function SettingsView() {
   const [webTestResult, setWebTestResult] = useState<string | null>(null);
   const [webPermission, setWebPermission] = useState(() => webNotifyPermission());
   /** The browser's permission prompt is open, so `default` is not an answer yet and its warning waits. */
-  const [askingWeb, setAskingWeb] = useState(false);
+  const [askingWeb, setAskingWeb] = useState(() => openWebNotifyPrompt() !== null);
   const webWarning = askingWeb ? null : webNotifyWarning(settings.notifyBrowser, webPermission);
+
+  async function followWebPrompt(prompt: Promise<NotificationPermission>): Promise<void> {
+    setAskingWeb(true);
+    setWebPermission(await prompt);
+    setAskingWeb(openWebNotifyPrompt() !== null);
+  }
+
+  // The prompt does not block the page, so Settings can be left and opened again before it is answered.
+  useEffect(() => {
+    const open = openWebNotifyPrompt();
+    if (open) void followWebPrompt(open);
+  }, []);
+
   const notify = server.state?.notify;
   const scope = settings.settingsTab;
   // The Remote answers switch writes through its own hook, so its refusal is its own too. One at a time, the newest reason first: a failure leaves the
@@ -138,9 +151,7 @@ export default function SettingsView() {
     update({ notifyBrowser: on });
     if (!on) return;
     void unlockAudio();
-    setAskingWeb(true);
-    setWebPermission(await requestWebNotifyPermission());
-    setAskingWeb(false);
+    await followWebPrompt(requestWebNotifyPermission());
   }
 
   async function sendTestNotification(): Promise<void> {

@@ -40,8 +40,24 @@ export function webNotifyPermission(): NotificationPermission | 'unsupported' {
 export async function requestWebNotifyPermission(): Promise<NotificationPermission> {
   if (!webNotifySupported()) return 'denied';
   if (Notification.permission !== 'default') return Notification.permission;
+  const prompt = askPermission();
+  openPrompt = prompt;
+  const answer = await prompt;
+  if (openPrompt === prompt) openPrompt = null;
+  return answer;
+}
+
+async function askPermission(): Promise<NotificationPermission> {
   try { return await Notification.requestPermission(); }
   catch { return 'denied'; }
+}
+
+/** The newest permission prompt still waiting for its answer. Kept here because the prompt outlives the Settings page that opened it. */
+let openPrompt: Promise<NotificationPermission> | null = null;
+
+/** The answer of the prompt the browser is showing now, or null when it is showing none. */
+export function openWebNotifyPrompt(): Promise<NotificationPermission> | null {
+  return openPrompt;
 }
 
 /**

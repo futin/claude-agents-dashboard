@@ -75,6 +75,21 @@ export async function run(): Promise<number> {
       }
     }));
 
+    tally(await test('Settings left and opened again while the prompt is open: still nothing, then the warning its answer calls for', async () => {
+      for (const [permission, want] of [['granted', null], ['default', NEVER], ['denied', BLOCKED]] as const) {
+        const first = await mount(false, 'default');
+        await click(seg(first.container, 'On'));
+        await first.unmount();
+        const again = await render(createElement(SettingsProvider, null, createElement(SettingsView)));
+        assert.ok(seg(again.container, 'On').classList.contains('on'), 'the switch was stored On');
+        assert.deepStrictEqual(warns(again.container), [], `the prompt is still open, ${permission} to come`);
+        await answer(permission);
+        const got = warns(again.container);
+        assert.ok(want === null ? got.length === 0 : got.length === 1 && got[0]!.includes(want), `${permission}: ${JSON.stringify(got)}`);
+        await again.unmount();
+      }
+    }));
+
     tally(await test('a page opened with the switch already on and the browser never allowed says so at once', async () => {
       const m = await mount(true, 'default');
       assert.strictEqual(warns(m.container).length, 1);
