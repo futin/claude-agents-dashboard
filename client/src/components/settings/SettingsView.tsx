@@ -9,7 +9,7 @@ import { useServerSettings } from '../../hooks/useServerSettings';
 import { NOTIFY_EVENT_ROWS, afkStillGatesRemote, notifyRowState } from '../../lib/notifyRows';
 import { useSettings } from '../../hooks/useSettings';
 import {
-  fireTestNotification, requestWebNotifyPermission, unlockAudio,
+  fireTestNotification, openWebNotifyPrompt, requestWebNotifyPermission, unlockAudio,
   webNotifyPermission, webNotifySupported
 } from '../../hooks/useWebNotify';
 import {
@@ -21,6 +21,7 @@ import {
 import { GIT_FETCH_OPTIONS } from '../../lib/gitClock';
 import { READ_ONLY_TEXT, TOKEN_SETTING } from '../../lib/writeRefusal';
 import { postWrite } from '../../lib/postWrite';
+import { webNotifyWarning } from '../../lib/webNotify';
 import { pushTestText } from '../../lib/pushTest';
 import { ANSWER_SECS_MAX, ANSWER_SECS_MIN, IDLE_SECS_MAX } from '../../lib/settingsBounds';
 import { MAX_COVERED_ANSWER_SECS, needsHookTimeoutRaise, requiredHookTimeout } from '../../lib/answerWindow';
@@ -85,6 +86,22 @@ export default function SettingsView() {
   const [pushTestResult, setPushTestResult] = useState<string | null>(null);
   const [webTestResult, setWebTestResult] = useState<string | null>(null);
   const [webPermission, setWebPermission] = useState(() => webNotifyPermission());
+  /** The browser's permission prompt is open, so `default` is not an answer yet and its warning waits. */
+  const [askingWeb, setAskingWeb] = useState(() => openWebNotifyPrompt() !== null);
+  const webWarning = askingWeb ? null : webNotifyWarning(settings.notifyBrowser, webPermission);
+
+  async function followWebPrompt(prompt: Promise<NotificationPermission>): Promise<void> {
+    setAskingWeb(true);
+    setWebPermission(await prompt);
+    setAskingWeb(openWebNotifyPrompt() !== null);
+  }
+
+  // The prompt does not block the page, so Settings can be left and opened again before it is answered.
+  useEffect(() => {
+    const open = openWebNotifyPrompt();
+    if (open) void followWebPrompt(open);
+  }, []);
+
   const notify = server.state?.notify;
   const scope = settings.settingsTab;
   // The Remote answers switch writes through its own hook, so its refusal is its own too. One at a time, the newest reason first: a failure leaves the
@@ -126,15 +143,15 @@ export default function SettingsView() {
    * Both the permission prompt and resuming the AudioContext are gesture-gated,
    * so they have to ride the click that flipped the switch — `unlockAudio` first
    * and un-awaited, because awaiting it would spend the activation before the
-   * prompt asks for it. The setting is stored on either way: a denied permission
-   * still leaves the beep, and the warning below says so rather than letting the
-   * switch read On while being silently impossible.
+   * prompt asks for it. The setting is stored on either way: a denied or
+   * dismissed prompt still leaves the beep, and `webNotifyWarning` says so
+   * rather than letting the switch read On while being silently impossible.
    */
   async function toggleWebNotify(on: boolean): Promise<void> {
     update({ notifyBrowser: on });
     if (!on) return;
     void unlockAudio();
-    setWebPermission(await requestWebNotifyPermission());
+    await followWebPrompt(requestWebNotifyPermission());
   }
 
   async function sendTestNotification(): Promise<void> {
@@ -732,14 +749,10 @@ export default function SettingsView() {
                 />
               </SettingsRow>
 
-              {settings.notifyBrowser && webPermission === 'denied' && (
+              {webWarning && (
                 <div className="set-warn">
                   <span>⚠</span>
-                  <span>
-                    Notifications are blocked for this site in your browser settings, so only the
-                    beep will fire. Allow them for this site to get the banner back — the browser
-                    won’t ask again while it is blocked.
-                  </span>
+                  <span>{webWarning}</span>
                 </div>
               )}
 

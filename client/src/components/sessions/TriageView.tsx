@@ -3,6 +3,7 @@ import { Fragment } from 'react';
 import type { LaunchingSession, Session } from '../../../../shared/types';
 import { formatAgo } from '../../lib/format';
 import { chatTab } from '../../lib/holds';
+import { projectName } from '../../lib/projectName';
 import { triageGroups } from '../../lib/triage';
 import { AccountTag } from '../AccountTag';
 import { ContinueRow } from '../ContinueOn';
@@ -97,7 +98,7 @@ function QRow({ s, onOpenChat }: { s: Session; onOpenChat: () => void }) {
     <div className={`qrow ${s.status}`}>
       <Dot status={s.status} />
       <span className="nm"><AccountTag s={s} />{s.sessionName || s.project}</span>
-      {s.sessionName ? <span className="proj-pill">{s.project}</span> : s.gitBranch && <span className="branch" title={s.gitBranch}>{s.gitBranch}</span>}
+      {s.sessionName ? <span className="proj-pill">{projectName(s)}</span> : s.gitBranch && <span className="branch" title={s.gitBranch}>{s.gitBranch}</span>}
       {/* Kept at every width, unlike the branch and gauge: progress is what a working row is scanned for, and `.nm` ellipsises to make room. */}
       <TaskPill s={s} />
       <ActLine s={s} ago={false} />

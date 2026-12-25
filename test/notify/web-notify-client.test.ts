@@ -23,7 +23,7 @@ async function withGlobals<T>(
   permission: NotificationPermission | undefined,
   calls: Call[],
   fn: () => T | Promise<T>,
-  opts: { throwOnConstruct?: boolean } = {}
+  opts: { throwOnConstruct?: boolean; answer?: NotificationPermission } = {}
 ): Promise<T> {
   const g = global as unknown as { window?: unknown; Notification?: unknown };
   const prevWindow = g.window;
@@ -37,7 +37,7 @@ async function withGlobals<T>(
       calls.push({ title, options });
     }
     StubNotification.permission = permission;
-    StubNotification.requestPermission = async () => 'granted' as NotificationPermission;
+    StubNotification.requestPermission = async () => opts.answer ?? 'granted';
     g.Notification = StubNotification;
   }
   try {
@@ -75,6 +75,11 @@ export async function run(): Promise<number> {
     withGlobals('default', [], async () => {
       assert.strictEqual(await requestWebNotifyPermission(), 'granted');
     }))) p++; else f++;
+
+  if (await test('requestWebNotifyPermission answers default when the prompt is closed without an answer', () =>
+    withGlobals('default', [], async () => {
+      assert.strictEqual(await requestWebNotifyPermission(), 'default');
+    }, { answer: 'default' }))) p++; else f++;
 
   if (await test('fireTestNotification explains a missing API, audio included', () =>
     withGlobals(undefined, [], async () => {

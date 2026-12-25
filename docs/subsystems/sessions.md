@@ -33,11 +33,10 @@ The aside carried an **Account** card above it until the rate windows moved into
 shell's header chip: they are true of the account wherever you are standing, not of this
 board, and reading them should not mean being on Sessions. See
 [account-header](account-header.md).
-- **Aside · Board** (`AsideBoard.tsx`) — everything true of the whole board rather than of
-  the list: the clock, the [origin badge](remote-access.md), the counts (active, need you,
-  rows shown, `claude` processes), the [remote-answers switch](remote-answer.md), and the
-  one write action, **New session** ([spawn](spawn.md)). Nothing here filters or orders
-  the list — that is the toolbar's job, which is the whole point of the split.
+- **Aside · Board** (`AsideBoard.tsx`) — the clock, the [origin badge](remote-access.md), the counts (active, need you, rows shown, `claude` processes), the
+  [remote-answers switch](remote-answer.md), and the one write action, **New session** ([spawn](spawn.md)). "Active" and "Need you" cover the polled rows: the
+  picked projects and the picked account, up to the row limit, which the card says under its title. The toolbar's Status and Active filters do not change them.
+  "Claude processes" alone is the whole machine. Nothing here filters or orders the list — that is the toolbar's job, which is the whole point of the split.
 - **Aside · the phone strip** (`sessions/AsideStrip.tsx`) — the same card below `md`
   (768px), collapsed into one bar. See §The phone strip.
 - **Toolbar** (`Toolbar.tsx`) — one row: the labelled view switcher on the left; on the
@@ -83,9 +82,12 @@ The atoms in `sessions/atoms.tsx`, in every view that has room for them:
   since wandered). Either way the row also carries its `gitBranch`. A session launched in a linked git worktree also carries `repo`, the main
   checkout's name (`server/lib/worktree-repo.ts`: the worktree's `.git` file, whose `gitdir:` must sit in a dir named `worktrees` — the same rule
   `unlistedReason` hides worktrees by — so a bare `proj.git` or a `--separate-git-dir` `/gitdirs/proj` names `proj` too; else the
-  `.claude/worktrees/<n>` / `.worktrees/<n>` path shape once the worktree is deleted). `project` stays the worktree folder — pins and the chat drawer key on it. The Project filter files the row under
+  `.claude/worktrees/<n>` / `.worktrees/<n>` path shape once the worktree is deleted). `project` stays the worktree folder — pins key on it, and it is the title of a session
+  without a name, which tells two worktree sessions of one repo apart. The Project filter files the row under
   `pickerProject` instead, the server's `pickerProjectOf` answer per row (the repo for a worktree, `null` for a dir Claude made for itself);
-  `filterProjectOf` reads it and falls back to `repo ?? project` only for an older server. The List view's Project column shows `repo`.
+  `filterProjectOf` reads it and falls back to `repo ?? project` only for an older server. Everywhere else a session's project is named — the pill in every view
+  and in the chat drawer, the drawer's Project fact (its tooltip is the full path), the List view's Project column and the sort by name — it is the repo, through
+  `projectName` (`client/src/lib/projectName.ts`); `test/guards/project-label.test.ts` fails on a bare `.project` there.
 - **Model + CLI version** — what the session is running. Every view shows the model through `lib/modelLabel.ts` (`Opus 5.5`); only the chat drawer's
   facts panel keeps the full id, the one place with room for it.
 - **Surface pill** — where the session lives, when that isn't the obvious answer. A headless
