@@ -136,11 +136,11 @@ export async function run(): Promise<number> {
     assert.strictEqual(fs.existsSync(marker), false);
   }));
 
-  // Small enough for the pipe: a child that prints more than it holds is still writing, not finished, while nobody reads.
-  const PRINTS = 'process.stdout.write("y".repeat(60000)); process.stderr.write("note")';
+  // Under the 8,192 bytes that macOS buffers for a child's stdout: a child that prints more is still writing, not finished, while nobody reads.
+  const PRINTS = 'process.stdout.write("y".repeat(4000)); process.stderr.write("note")';
   const whole = (r: ChildRunResult): void => {
     assert.deepStrictEqual({ code: r.code, bytes: r.stdout.length, stderr: r.stderr, timedOut: r.timedOut, error: r.error },
-      { code: 0, bytes: 60_000, stderr: 'note', timedOut: false, error: null });
+      { code: 0, bytes: 4000, stderr: 'note', timedOut: false, error: null });
   };
 
   // #168: the timer comes due before the exit of a child that finished long ago is read.
