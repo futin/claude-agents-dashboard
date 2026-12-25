@@ -161,6 +161,8 @@ interface Stopped {
   server: ChildProcess;
   /** The stand-in for git, and the process it started. */
   pids: number[];
+  /** The folder the stand-in runs in. */
+  dir: string;
   /** Everything the server has printed; it prints `settled` once the runner has answered. */
   out(): string;
   /** Resolves with the server's exit code. */
@@ -205,7 +207,7 @@ async function withServer(p: { git: string; opts?: string; after?: string }, fn:
       assert.ok(files.every(written), `the server ended before the stand-in started: ${err.slice(0, 600)}`);
       pids = files.map(f => Number(fs.readFileSync(f, 'utf8').trim()));
       assert.ok(pids.every(n => n > 1), `bad pids ${pids}`);
-      await fn({ server, pids, out: () => out, exited });
+      await fn({ server, pids, dir, out: () => out, exited });
     } finally {
       server.kill('SIGKILL');
       for (const pid of pids) try { process.kill(pid, 'SIGKILL'); } catch { /* gone, as it should be */ }
@@ -869,6 +871,16 @@ export async function run(): Promise<number> {
     });
   }));
 
+  check(await test('13f. #895: a git inside its limit gets SIGTERM when the server stops, so it can remove its lock files', async () => {
+    if (process.platform === 'win32') { console.log('    skipped: detached process groups are POSIX'); return; }
+    await withServer({ git: `trap 'echo term > cleaned; exit 1' TERM\n${HANGS}` }, async ({ server, pids, dir, exited }) => {
+      server.kill('SIGTERM');
+      assert.strictEqual(await exited, 143);
+      await bothGone(pids);
+      assert.strictEqual(fs.existsSync(path.join(dir, 'cleaned')), true, 'its SIGTERM handler ran');
+    });
+  }));
+
   check(await test('13c. #895: a git past its limit that ignores SIGTERM is SIGKILLed when the server stops within the grace', async () => {
     if (process.platform === 'win32') { console.log('    skipped: detached process groups are POSIX'); return; }
     await withServer({ git: `trap '' TERM\n${HANGS}`, opts: 'timeoutMs: 1500, graceMs: 60_000' }, async ({ server, pids, out, exited }) => {
@@ -899,6 +911,35 @@ export async function run(): Promise<number> {
       assert.strictEqual(await exited, 143);
       await sleep(500);
       assert.deepStrictEqual(pids.map(pidGone), [true, false]);
+    });
+  }));
+
+  check(await test('14. #895: a kept call answers like a piped one — exit, limit, failed spawn — and leaves no file, also where none can be made', async () => {
+    if (process.platform === 'win32') { console.log('    skipped: the stand-in is a shell script'); return; }
+    await withGitFixture(async fx => {
+      const dir = fx.plain('kept');
+      const tmp = fx.plain('kept-tmp');
+      const bin = path.join(dir, 'git.sh');
+      // Exits with what is in TMPDIR while it runs, so a file that a dying server would leave behind shows as well.
+      fs.writeFileSync(bin, `#!/bin/sh\nprintf 'out é €\\n'\nprintf 'fatal: ü\\nmore' >&2\n[ "$1" = hang ] && exec sleep 60\n[ -z "$(ls -A '${tmp}')" ] && exit 3\nexit 4\n`);
+      fs.chmodSync(bin, 0o755);
+      const prev = process.env.TMPDIR;
+      try {
+        for (const tmpdir of [tmp, fx.p('no-such-dir')]) {
+          process.env.TMPDIR = tmpdir;
+          for (const keepOnExit of [() => false, () => true]) {
+            const at = `TMPDIR ${path.basename(tmpdir)}, kept ${keepOnExit()}`;
+            const said = { stdout: 'out é €\n', stderr: 'fatal: ü\nmore' };
+            assert.deepStrictEqual(await makeFetchRunner({ bin, keepOnExit })(dir, [], {}), { code: 3, ...said, timedOut: false }, at);
+            const late = await makeFetchRunner({ bin, keepOnExit, timeoutMs: 1500 })(dir, ['hang'], {});
+            assert.deepStrictEqual(late, { code: -1, ...said, timedOut: true }, at);
+            await assert.rejects(makeFetchRunner({ bin: fx.p('no-such-bin'), keepOnExit })(dir, [], {}), /ENOENT/, at);
+          }
+        }
+      } finally {
+        if (prev === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = prev;
+      }
+      assert.deepStrictEqual(fs.readdirSync(tmp), []);
     });
   }));
 

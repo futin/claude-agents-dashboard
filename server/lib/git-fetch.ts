@@ -6,6 +6,9 @@
  */
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 
 import type { FetchClock, FetchError, RepoLastFetch } from '../../shared/types.js';
 import type { Config } from './config.js';
@@ -84,12 +87,46 @@ function stopGroup(child: ChildProcess, graceMs: number): void {
   child.once('exit', () => clearTimeout(escalate));
 }
 
+interface OutputFiles { fds: [number, number]; read(): { stdout: string; stderr: string }; close(): void }
+
+/**
+ * Two files for a kept child to write to instead of pipes: a pipe breaks when the server exits, and the next write ends the child with SIGPIPE (#895). Their
+ * names are removed as soon as they are open, so nothing is left behind however the server or the child ends. Null when they cannot be made.
+ */
+function openOutputFiles(): OutputFiles | null {
+  const fds: number[] = [];
+  const close = (): void => { for (const fd of fds.splice(0)) try { fs.closeSync(fd); } catch { /* closed */ } };
+  let dir: string | null = null;
+  try {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-git-out-'));
+    for (const name of ['stdout', 'stderr']) fds.push(fs.openSync(path.join(dir, name), 'ax+', 0o600));
+  } catch {
+    close();
+    return null;
+  } finally {
+    if (dir !== null) try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* an empty private folder at worst */ }
+  }
+  const text = (fd: number): string => {
+    try {
+      const buf = Buffer.alloc(fs.fstatSync(fd).size);
+      let at = 0;
+      // Reads by position: the child shares the descriptor's own offset.
+      for (let n = 1; n > 0 && at < buf.length; at += n) n = fs.readSync(fd, buf, at, buf.length - at, at);
+      return buf.toString('utf8', 0, at);
+    } catch { return ''; }
+  };
+  const [out, err] = fds;
+  return { fds: [out, err], read: () => ({ stdout: text(out), stderr: text(err) }), close };
+}
+
 /**
  * The real runner. `timeoutMs` and `bin` default to git's — the binary `gitBin()` resolves, the same one `git-stats.ts`'s runner launches; `pr-status.ts`
  * turns both to launch `gh`, tests turn them for a short timeout. An explicit `bin` is used as-is. Never a shell. `graceMs` is a test seam for
  * `KILL_GRACE_MS`; the timeout resolves at once and never waits for it.
  *
- * A child still running when the server exits is stopped with it, unless `keepOnExit` accepts its arguments. Accepted limit: after a SIGKILL of the server
+ * A child still running when the server exits is stopped with it, unless `keepOnExit` accepts its arguments. Such a child writes to files, so it can go on
+ * printing after the server is gone; only when no temp file can be made does it get pipes, and then its next write after a stop ends it. Its call answers on
+ * its own exit and does not wait for a process it left behind. Accepted limit for the others: after a SIGKILL of the server
  * none of its code runs, so a child that hangs then stays. A supervisor process, as git-sync has, would cover that at the cost of one more Node process for
  * every short `rev-parse` and `config` call.
  */
@@ -101,39 +138,50 @@ export function makeFetchRunner(
   return async (cwd, args, env) => {
     const bin = opts.bin ?? await gitBin();
     return new Promise((resolve, reject) => {
+      const kept = opts.keepOnExit?.(args) === true;
+      const files = kept ? openOutputFiles() : null;
+      const [out, err] = files?.fds ?? ['pipe', 'pipe'] as const;
       let child: ChildProcess;
       try {
         // Detached with stdin ignored: no controlling terminal for git or ssh to ask on, and a group of its own to kill on a timeout.
-        child = spawn(bin, args, { cwd, env: { ...process.env, ...env }, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+        child = spawn(bin, args, { cwd, env: { ...process.env, ...env }, detached: true, stdio: ['ignore', out, err] });
       } catch (e) {
+        files?.close();
         reject(e);
         return;
       }
-      if (!opts.keepOnExit?.(args)) endWithServer(child);
+      if (!kept) endWithServer(child);
       let stdout = '';
       let stderr = '';
       let settled = false;
-      child.stdout!.setEncoding('utf8').on('data', (d: string) => { stdout += d; });
-      child.stderr!.setEncoding('utf8').on('data', (d: string) => { stderr += d; });
+      child.stdout?.setEncoding('utf8').on('data', (d: string) => { stdout += d; });
+      child.stderr?.setEncoding('utf8').on('data', (d: string) => { stderr += d; });
+      /** What the child has printed so far, once: it lets go of the files. */
+      const output = (): { stdout: string; stderr: string } => {
+        const said = files?.read() ?? { stdout, stderr };
+        files?.close();
+        return said;
+      };
 
       const timer = setTimeout(() => {
         if (settled) return;
         settled = true;
         stopGroup(child, graceMs);
-        resolve({ code: -1, stdout, stderr, timedOut: true });
+        resolve({ code: -1, ...output(), timedOut: true });
       }, timeoutMs);
 
       child.on('error', e => {
         clearTimeout(timer);
         if (settled) return;
         settled = true;
+        files?.close();
         reject(e);
       });
       child.on('close', code => {
         clearTimeout(timer);
         if (settled) return;
         settled = true;
-        resolve({ code: code ?? -1, stdout, stderr, timedOut: false });
+        resolve({ code: code ?? -1, ...output(), timedOut: false });
       });
     });
   };
