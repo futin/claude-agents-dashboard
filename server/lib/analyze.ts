@@ -36,7 +36,8 @@
  *
  * A COMPACTION REPLAYS RECORDS. After a main-chain `compact_boundary` the CLI
  * can rewrite earlier records verbatim, ids included, so a tool call, its result
- * and an Agent launch are each counted once per id (#174), and the compact
+ * and an Agent launch are each counted once per id (#174), a typed correction once
+ * per uuid (`createCorrectionCounter`, transcript-text.ts, #869), and the compact
  * summary — which quotes the user's earlier messages — is skipped outright.
  */
 
@@ -47,20 +48,9 @@ import { foldLinesInSlices, type SliceFoldResult } from './jsonl-tail.js';
 import { readSubagentUsage, readSubagentUsageAsync } from './session-spend.js';
 import { settleSubagentSpend, type SubagentFileUsage } from './subagent-usage.js';
 import { isConversationRecord } from './transcript.js';
-import { approxTokens, isErrorResult, num, toolResultText, userText } from './transcript-text.js';
+import { approxTokens, createCorrectionCounter, isErrorResult, num, toolResultText } from './transcript-text.js';
 import { assistantUsage } from './usage-line.js';
 import type { ErrorSignals, SessionAnalysis, ToolStat } from '../../shared/types.js';
-
-/**
- * Looks like the human pushing back. A keyword match, so noisy in both directions — the skill, not this heuristic, judges accuracy. Run only on
- * human-typed turns (#505): an `isMeta` record (an injected skill body says "don't" and "instead" in nearly every paragraph) or a slash-command
- * wrapper counted as pushback outnumbered real turns 193 to 8 over this machine's 150 newest transcripts (measured 2026-11-23).
- */
-const CORRECTION_RE = /\b(no|nope|wrong|incorrect|not (?:what|right|correct)|actually|instead|revert|undo|don'?t|that'?s not)\b/i;
-/** Records the harness writes as user turns — a slash command's wrapper, a CI-monitor or side-session event, a PR command: not the human pushing back. */
-const HARNESS_TURN_RE = /<command-(?:name|message)>|<ci-monitor-event|<create-pr-command|<side-sessions-event/;
-/** An injected reminder riding in front of a human turn (the desktop app's project-folder notice): its prose is the harness's, so it is cut first. */
-const SYSTEM_REMINDER_RE = /<system-reminder>[\s\S]*?<\/system-reminder>/g;
 
 /**
  * Peak context that proves auto-compaction never fired. A 200k window compacts near 160k, so a turn above 250k can only come from a larger window
@@ -93,6 +83,7 @@ export function createSessionAccumulator(filePath: string, id?: string): Session
   // pendingTool forgets a call once its result lands, so these two catch the copies a compaction replays (#174).
   const seenToolUse = new Set<string>(), seenToolResult = new Set<string>();
   const errorOutstanding = new Set<string>();
+  const isNewCorrection = createCorrectionCounter();
   let serverWebSearch = 0, serverWebFetch = 0;
   let toolErrors = 0, retries = 0, userCorrections = 0;
   let turnCount = 0, sumCombined = 0, maxCombined = 0, maxTurnIndex = -1;
@@ -217,10 +208,7 @@ export function createSessionAccumulator(filePath: string, id?: string): Session
           }
         }
       }
-      // Correction heuristic — only on human-typed text: never an isMeta record, a harness-written turn, a task-notification, an <agent-message>
-      // hand-back (a subagent's report, not the user), or the <system-reminder> blocks in front of a typed turn.
-      const t = rec.isMeta === true ? '' : userText(msg).replace(SYSTEM_REMINDER_RE, '');
-      if (t && !t.includes('<task-notification>') && !t.includes('<agent-message') && !HARNESS_TURN_RE.test(t) && CORRECTION_RE.test(t)) userCorrections++;
+      if (isNewCorrection(rec)) userCorrections++;
     }
   };
 
@@ -248,7 +236,7 @@ export function createSessionAccumulator(filePath: string, id?: string): Session
       'combined includes cache_read (replayed cached prompt, billed ~10%); lead with billableApprox for real cost.',
       'byTool.approxOutputTokens splits each turn\'s output tokens evenly across its tool calls — approximate; the transcript has no per-tool token field.',
       'byTool.resultTokens is what each tool injected into context: its tool_result text sized at chars ÷ 4, summed per call (not split), error text included, images not counted. The firmer per-tool figure and byTool\'s sort key — but it is context growth, not assistant output; cite both and never add them.',
-      'errorSignals.userCorrections is a keyword heuristic over human-typed text (meta records, harness-written turns and system-reminder blocks skipped) — noisy both ways, not an accuracy score.',
+      'errorSignals.userCorrections is a keyword heuristic over human-typed text (meta records, harness-written turns and system-reminder blocks skipped; a prompt that a compaction writes again counts once) — noisy both ways, not an accuracy score.',
       'perTurn.neverCompacted: true when the peak turn tops 250k combined (a 200k window compacts near 160k — the transcript records no window, so that part is inferred) and the session never compacted. Compaction is read from main-chain compact_boundary records; for transcripts without them, a turn below half the running peak counts as one.'
     ];
     if (subagentTotals.count > 0) {

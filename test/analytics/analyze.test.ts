@@ -742,14 +742,15 @@ export async function run(): Promise<number> {
     return file;
   };
   const callUsage = { input_tokens: 0, output_tokens: 4, cache_creation_input_tokens: 10, cache_read_input_tokens: 0 };
-  /** Agent launch + ack + notification, a Bash call + result, then a boundary, its summary, that whole prefix replayed, and one more turn. */
+  /** Agent launch + ack + notification, a Bash call + result, a typed correction, then a boundary, its summary, that whole prefix replayed, and one more turn. */
   const replayWorld = (bashResult: (iso: string) => unknown) => {
     const pre = [
       toolUseRec([tu('toolu_A', 'Agent', { subagent_type: 'Explore', description: 'look' })], '2026-07-01T10:00:00Z', callUsage, 'msg_A'),
       resultRec('toolu_A', '2026-07-01T10:00:01Z', { content: 'Async agent launched successfully. agentId: abc123', toolUseResult: { isAsync: true, agentId: 'abc123' } }),
       humanRec('<task-notification><task-id>abc123</task-id><status>completed</status><subagent_tokens>500</subagent_tokens></task-notification>', '2026-07-01T10:00:02Z'),
       toolUseRec([tu('toolu_B', 'Bash', { command: 'ls' })], '2026-07-01T10:00:03Z', callUsage, 'msg_B'),
-      bashResult('2026-07-01T10:00:04Z')
+      bashResult('2026-07-01T10:00:04Z'),
+      { ...humanRec('no, wrong file', '2026-07-01T10:00:04Z'), uuid: 'u_fix' }
     ];
     return withSubagent([...pre, boundaryRec('2026-07-01T10:00:05Z'), summaryRec('2026-07-01T10:00:06Z'), ...pre,
       usageRec({ cache_read_input_tokens: 50 }, '2026-07-01T10:00:07Z', { id: 'msg_end' })]);
@@ -830,7 +831,20 @@ export async function run(): Promise<number> {
     { type: 'api-request-blob', sessionId: 's', hash: 'h3', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'b1', content: 'ok' }] } }
   ]);
 
-  if (test('plugin kaizen.mjs agrees with analyzeSession on a compacted, replayed session', () => {
+  if (test('userCorrections: a prompt a compaction writes again counts once, by uuid, else by text (#869)', () => {
+    const fix = { ...humanRec('no, wrong file', '2026-07-01T10:00:00Z'), uuid: 'u1' };
+    const cut = [boundaryRec('2026-07-01T10:00:05Z'), summaryRec('2026-07-01T10:00:06Z')];
+    const cut2 = [boundaryRec('2026-07-01T10:00:08Z'), summaryRec('2026-07-01T10:00:09Z')];
+    const corrections = (recs: unknown[]) => analyzeSession(fixture(recs))!.errorSignals.userCorrections;
+    assert.strictEqual(corrections([fix, ...cut, fix]), 1, 'one replay');
+    assert.strictEqual(corrections([fix, ...cut, fix, ...cut2, fix]), 1, 'two replays');
+    assert.strictEqual(corrections([fix, { ...fix, uuid: 'u2' }]), 2, 'the same words typed twice are two corrections');
+    const bare = humanRec('no, wrong file', '2026-07-01T10:00:00Z');
+    assert.strictEqual(corrections([bare, ...cut, bare]), 1, 'without a uuid the text is the key');
+  })) p++; else f++;
+
+  if (test('plugin kaizen.mjs agrees with analyzeSession on a compacted session with a replayed correction', () => {
+    assert.strictEqual(analyzeSession(replayWorld(okBash))!.errorSignals.userCorrections, 1);
     const kaizen = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../../plugin/skills/kaizen/kaizen.mjs');
     for (const file of [replayWorld(okBash), replayWorld(errBash), ctxWithBoundary(), ctxWithBoundary({ sidechain: true }), blobWorld()]) {
       const r = spawnSync(process.execPath, [kaizen, file], { encoding: 'utf8' });
