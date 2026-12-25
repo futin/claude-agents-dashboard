@@ -79,6 +79,23 @@ const LAUNCH_CALL = new RegExp(`(?<![\\w$.])(?:${LAUNCH_CALLEES.join('|')})\\s*\
 /** `bin: 'gh'`, `bin = 'codegraph'` (a default), `const bin = opts.bin ?? 'git'`: a runner told which program to launch. */
 const BIN_LITERAL = /\bbin\s*(?::|=(?!=))\s*(?:[\w$.]+\s*\?\?\s*)?(['"])([\w./-]+)\1/g;
 
+/**
+ * The top-level functions of one file that call `callee`, in source order, one entry per call; `(module)` for a call before the first of them. The
+ * declaration of `callee` itself is not a call.
+ */
+export function scanCallers(text: string, callee: string): string[] {
+  const src = stripComments(text);
+  const heads = [...src.matchAll(/^(?:export\s+)?(?:async\s+)?function\s+([\w$]+)/gm)];
+  const calls = [...src.matchAll(new RegExp(`(?<![\\w$.])(?<!function\\s+)${callee}\\s*\\(`, 'g'))];
+  return calls.map((call) => heads.filter((h) => h.index < call.index).at(-1)?.[1] ?? '(module)');
+}
+
+/** The files that name `https.request` or `https.get` without importing `node:http` beside it: a configured `http://` address throws there (#856). */
+export function scanHttpsOnly(files: Record<string, string>): string[] {
+  const outbound = scanOutbound(files);
+  return Object.keys(files).filter((rel) => /(?<![\w$.])https\s*\.\s*(?:request|get)\b/.test(stripComments(files[rel])) && !outbound[rel]?.includes('node:http')).sort();
+}
+
 /** child_process's own launch functions — the only callees the receiver pass below matches; the runner seams are bare calls, never members. */
 const CP_LAUNCH_CALLEES = ['execFile', 'execFileSync', 'spawn', 'spawnSync', 'exec', 'execSync', 'fork'];
 
@@ -150,7 +167,7 @@ const COMMANDS: Record<string, string[]> = {
  */
 const ALLOWED: Record<string, string[]> = {
   'server/index.ts': ['node:http'], // the inbound listener, not an outbound call
-  'server/lib/notify.ts': ['node:https'], // the ntfy push
+  'server/lib/notify.ts': ['node:http', 'node:https'], // the ntfy push, over the scheme NTFY_SERVER names
   'server/lib/usage.ts': ['node:http', 'node:https'], // account limits from api.anthropic.com; http only for the test-only CLAUDE_USAGE_BASE_URL
 };
 
@@ -224,6 +241,44 @@ export function run(): number {
       assert.deepStrictEqual(scanCommands({ 'a.ts': src }), want);
     })) p++; else f++;
   }
+
+  const callerCases: [string, string, string[]][] = [
+    ['a call is named by the function around it', `function a() {\n  go(1);\n}\nexport async function b() {\n  await go(2);\n}`, ['a', 'b']],
+    ['the declaration is not a call', `function go(x) {}`, []],
+    ['a call at the top of the file is (module)', `go(1);`, ['(module)']],
+    ['a commented call and a member call do not count', `function a() {\n  // go(1)\n  other.go(2);\n}`, []],
+  ];
+  for (const [name, src, want] of callerCases) {
+    if (test(`caller scanner: ${name}`, () => {
+      assert.deepStrictEqual(scanCallers(src, 'go'), want);
+    })) p++; else f++;
+  }
+
+  const httpsOnlyCases: [string, string, string[]][] = [
+    ['https.request without node:http is found', `import https from 'node:https';\nhttps.request(url);`, ['a.ts']],
+    ['https.get as a value is found', `import https from 'node:https';\nconst get = https.get;`, ['a.ts']],
+    ['a type-only import of node:http does not help', `import https from 'node:https';\nimport type { ClientRequest } from 'node:http';\nhttps.request(url);`, ['a.ts']],
+    ['beside a runtime import of node:http it is fine', `import http from 'node:http';\nimport https from 'node:https';\n(tls ? https.request : http.request)(url);`, []],
+    ['a comment or the RequestOptions type does not count', `import https from 'node:https';\n// https.request\nlet o: https.RequestOptions;`, []],
+  ];
+  for (const [name, src, want] of httpsOnlyCases) {
+    if (test(`https-only scanner: ${name}`, () => {
+      assert.deepStrictEqual(scanHttpsOnly({ 'a.ts': src }), want);
+    })) p++; else f++;
+  }
+
+  if (test('server/lib/notify.ts calls deliver( only from sendPush, which reports a failure, and sendTest, which returns it', () => {
+    const src = fs.readFileSync(path.join(root, 'server/lib/notify.ts'), 'utf8');
+    assert.deepStrictEqual(scanCallers(src, 'deliver'), ['sendPush', 'sendTest'], 'a send that skips sendPush loses a failed push without a line — go through sendPush');
+  })) p++; else f++;
+
+  if (test('no server/ file names https.request or https.get without importing node:http, so a configured http:// address can be followed', () => {
+    const files: Record<string, string> = {};
+    for (const abs of tsFiles(path.join(root, 'server'))) {
+      files[path.relative(root, abs).split(path.sep).join('/')] = fs.readFileSync(abs, 'utf8');
+    }
+    assert.deepStrictEqual(scanHttpsOnly(files), []);
+  })) p++; else f++;
 
   if (test('server/**/*.ts launches only the programs COMMANDS names, file by file', () => {
     const files: Record<string, string> = {};

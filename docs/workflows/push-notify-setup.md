@@ -38,7 +38,8 @@ tap-through link. It **cannot be inferred** — a push is not triggered by a bro
 so there is no `Host` header to read — and it has no default, because a guessed address is
 indistinguishable from one you chose. Leave it out and pushes still arrive, carrying no
 tap-through link. The tailnet hostname is what belongs there (see
-[remote-access](../subsystems/remote-access.md)). Self-hosting ntfy? Set `NTFY_SERVER` too.
+[remote-access](../subsystems/remote-access.md)). Self-hosting ntfy? Set `NTFY_SERVER` too, with its scheme: `https://…`, or `http://…` on a network you trust,
+because the topic and the text then travel unencrypted. When a push does not arrive, look in the server's output for `[dashboard] push not delivered to …`.
 
 **Restart the server** — these are read once at startup, unlike the Settings page.
 

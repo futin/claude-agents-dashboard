@@ -1,7 +1,7 @@
 /**
  * `server/lib/idle.ts` is a leaf: the idle reading and the `atDesk` rule live there so every held-wait store (`wait-store.ts` → `idle.ts`) loads without
- * the push path behind `notify.ts` — the scanner, remote state, config and `node:https`. `notify.ts` depends on idle, never the reverse. Pinned as the exact
- * set of specifiers the file imports, type-only ones included, so a new edge back into the push path fails here by name.
+ * the push path behind `notify.ts` — the scanner, remote state, config, `node:http` and `node:https`. `notify.ts` depends on idle, never the reverse.
+ * Pinned as the exact set of specifiers the file imports, type-only ones included, so a new edge back into the push path fails here by name.
  */
 import assert from 'node:assert';
 import fs from 'node:fs';

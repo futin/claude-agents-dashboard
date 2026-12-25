@@ -98,9 +98,8 @@ async function inTmpCwd(fn: (sent: NotifyPayload[]) => void | Promise<void>): Pr
 interface Received { method: string; url: string; headers: http.IncomingHttpHeaders; body: string }
 
 /**
- * Run `fn` against a plain-HTTP loopback server standing in for ntfy, with the real transport (`httpsSend`) left in place and only its request call
- * swapped to `http.request` — a loopback HTTPS server would need a certificate. `respond` answers each publish; one that never ends the response is the
- * no-answer case. `closeAllConnections` first, so a held request cannot keep `close` waiting.
+ * Run `fn` against a plain-HTTP loopback server standing in for ntfy — a loopback HTTPS server would need a certificate. `respond` answers each publish;
+ * one that never ends the response is the no-answer case. `closeAllConnections` first, so a held request cannot keep `close` waiting.
  */
 async function withNtfy(
   respond: (req: http.IncomingMessage, res: http.ServerResponse) => void,
@@ -122,13 +121,34 @@ async function withNtfy(
   }
 }
 
-/** `inTmpCwd`, but with the default transport live instead of the recorder. */
+/** `inTmpCwd`, but with the default transport live instead of the recorder, choosing `node:http` or `node:https` by the address as it does in production. */
 function withRealTransport(fn: () => Promise<void>): Promise<void> {
   return inTmpCwd(async () => {
     setSender(null);
-    setRequest(http.request);
     await fn();
   });
+}
+
+/** Run `fn` with `console.error` recorded instead of printed: the lines a push that was not delivered leaves in the server's output. */
+async function withErrorLines(fn: (lines: string[]) => Promise<void>): Promise<void> {
+  const lines: string[] = [];
+  const real = console.error;
+  console.error = (...args: unknown[]) => { lines.push(args.map(String).join(' ')); };
+  try { await fn(lines); } finally { console.error = real; }
+}
+
+/** Wait for a send on the synchronous fast path, which `notifySettled` does not track. Gives up after 3s, so the assertion that follows names what is missing. */
+async function until(done: () => boolean): Promise<void> {
+  for (const start = Date.now(); !done() && Date.now() - start < 3000;) await new Promise(r => setTimeout(r, 5));
+}
+
+/** A loopback address nothing listens on: a port the OS just handed out and took back. */
+async function closedPort(): Promise<string> {
+  const srv = http.createServer();
+  await new Promise<void>(resolve => srv.listen(0, '127.0.0.1', resolve));
+  const { port } = srv.address() as { port: number };
+  await new Promise<void>(resolve => srv.close(() => resolve()));
+  return `http://127.0.0.1:${port}`;
 }
 
 function schedRun(over: Partial<RoutineRun> = {}): RoutineRun {
@@ -397,8 +417,11 @@ export async function run(): Promise<number> {
     let calls = 0;
     setSettings({ notify: { enabled: true, events: { stop: true } } });
     setSender(() => { calls++; throw new Error('network down'); });
-    assert.doesNotThrow(() => maybeSend(conf(), 'stop', { sessionId: SID }));
-    await notifySettled();
+    await withErrorLines(async lines => {
+      assert.doesNotThrow(() => maybeSend(conf(), 'stop', { sessionId: SID }));
+      await notifySettled();
+      assert.deepStrictEqual(lines, ['[dashboard] push not delivered to https://ntfy.example: network down']);
+    });
     assert.strictEqual(calls, 1, 'the sender must actually run, or nothing here was tested');
   }))) p++; else f++;
 
@@ -450,8 +473,8 @@ export async function run(): Promise<number> {
       assert.match(outcome, /DASHBOARD_PUBLIC_URL/);
     }))) p++; else f++;
 
-  // The cases above swap the whole transport out, so none of them checks what the real one hands the Settings test button. These keep `httpsSend`
-  // itself — status mapping, body cap, timeout, URL parse — and swap only its request call.
+  // The cases above swap the whole transport out, so none of them checks what the real one hands the Settings test button. These run `ntfySend` itself —
+  // the choice of module, status mapping, body cap, timeout, URL parse — against a loopback server.
   if (await testAsync('the real transport: a 2xx from ntfy is reported as sent, with the publish it made', () => withRealTransport(() =>
     withNtfy((_req, res) => { res.writeHead(200); res.end('{"id":"x"}'); }, async (server, got) => {
       const { outcome } = await sendTest(conf({ ntfyServer: server }));
@@ -505,8 +528,11 @@ export async function run(): Promise<number> {
     let calls = 0;
     setSettings({ notify: { enabled: true, events: { stop: true } } });
     setSender(() => { calls++; return Promise.reject(new Error('socket hang up')); });
-    assert.doesNotThrow(() => maybeSend(conf(), 'stop', { sessionId: SID }));
-    await notifySettled();
+    await withErrorLines(async lines => {
+      assert.doesNotThrow(() => maybeSend(conf(), 'stop', { sessionId: SID }));
+      await notifySettled();
+      assert.deepStrictEqual(lines, ['[dashboard] push not delivered to https://ntfy.example: socket hang up']);
+    });
     assert.strictEqual(calls, 1, 'the sender must actually run, or nothing here was tested');
     // An un-awaited rejection surfaces a tick later, so give it one before the
     // process gets the chance to die on it.
@@ -880,7 +906,10 @@ export async function run(): Promise<number> {
   if (await testAsync('sendRoutineEvent never throws when the transport does', () => inTmpCwd(async () => {
     setSettings({ notify: { enabled: true, events: { 'routine-failed': true } } });
     setSender(() => { throw new Error('socket'); });
-    assert.strictEqual(sendRoutineEvent(SCHED, conf()), false);
+    await withErrorLines(async lines => {
+      assert.strictEqual(sendRoutineEvent(SCHED, conf()), false);
+      assert.deepStrictEqual(lines, ['[dashboard] push not delivered to https://ntfy.example: socket']);
+    });
   }))) p++; else f++;
 
   if (test('ntfyHeaders: an ASCII title goes out as is', () => {
@@ -898,6 +927,125 @@ export async function run(): Promise<number> {
     assert.strictEqual(Buffer.from(h.Title.slice(10, -2), 'base64').toString('utf8'), title);
     assert.strictEqual(h.Click, 'https://h/?r=1');
   })) p++; else f++;
+
+  /* ------------------------------------------------ http:// servers, and the line a lost push leaves (#856) */
+
+  const ALL_ON = { notify: { enabled: true, events: { question: true, plan: true, permission: true, stop: true, 'routine-failed': true, 'usage-limit': true, 'tick-capped': true } } };
+  const ok200 = (_req: http.IncomingMessage, res: http.ServerResponse): void => { res.writeHead(200); res.end('{"id":"x"}'); };
+
+  if (await testAsync('an http:// NTFY_SERVER gets every real session push, and a delivered push prints nothing', () => withRealTransport(() =>
+    withNtfy(ok200, (server, got) => withErrorLines(async lines => {
+      setSettings(ALL_ON);
+      for (const event of ['question', 'plan', 'permission', 'stop'] as const) {
+        maybeSend(conf({ ntfyServer: server }), event, { sessionId: SID });
+        await notifySettled();
+      }
+      assert.deepStrictEqual(got.map(r => `${r.method} ${r.url} ${r.body}`), [
+        'POST /test-topic Question waiting', 'POST /test-topic Plan waiting for review', 'POST /test-topic Permission dialog open', 'POST /test-topic Task finished'
+      ]);
+      assert.deepStrictEqual(lines, []);
+    }))))) p++; else f++;
+
+  if (await testAsync('the scheme of NTFY_SERVER is case-insensitive', () => withRealTransport(() =>
+    withNtfy(ok200, async (server, got) => {
+      const { ok } = await sendTest(conf({ ntfyServer: server.replace('http:', 'HTTP:') }));
+      assert.strictEqual(ok, true);
+      assert.strictEqual(got.length, 1);
+    })))) p++; else f++;
+
+  if (await testAsync('an https:// NTFY_SERVER is spoken to over TLS, never downgraded to plain HTTP', () => withRealTransport(() =>
+    withNtfy(ok200, async (server, got) => {
+      const { ok, outcome } = await sendTest(conf({ ntfyServer: server.replace('http:', 'https:') }));
+      assert.strictEqual(ok, false);
+      assert.match(outcome, /^couldn't reach /);
+      assert.strictEqual(got.length, 0);
+    })))) p++; else f++;
+
+  if (await testAsync('an NTFY_SERVER that is not http or https says which schemes work', () => withRealTransport(async () => {
+    for (const server of ['ftp://ntfy.lan', 'ntfy.lan:8080']) {
+      const { ok, outcome } = await sendTest(conf({ ntfyServer: server }));
+      assert.strictEqual(ok, false);
+      assert.strictEqual(outcome, `couldn't reach ${server}: NTFY_SERVER must start with http:// or https://`);
+    }
+  }))) p++; else f++;
+
+  if (await testAsync('setRequest replaces the call for both schemes, and null goes back to choosing by the address', () => withRealTransport(() =>
+    withNtfy(ok200, async (server, got) => {
+      const seen: string[] = [];
+      setRequest((url, options, callback) => { seen.push(url.protocol); return http.request(new URL(url.pathname, server), options, callback); });
+      assert.strictEqual((await sendTest(conf({ ntfyServer: 'http://ntfy.example' }))).ok, true);
+      assert.strictEqual((await sendTest(conf({ ntfyServer: 'https://ntfy.example' }))).ok, true);
+      assert.deepStrictEqual(seen, ['http:', 'https:']);
+      setRequest(null);
+      assert.strictEqual((await sendTest(conf({ ntfyServer: server }))).ok, true);
+      assert.strictEqual(seen.length, 2, 'the replaced call is gone');
+      assert.strictEqual(got.length, 3);
+    })))) p++; else f++;
+
+  if (await testAsync('a real push to a server that is down leaves one line with the reason', () => withRealTransport(() => withErrorLines(async lines => {
+    const server = await closedPort();
+    setSettings(ALL_ON);
+    maybeSend(conf({ ntfyServer: server }), 'stop', { sessionId: SID });
+    await notifySettled();
+    assert.strictEqual(lines.length, 1);
+    assert.ok(lines[0].startsWith(`[dashboard] push not delivered to ${server}: `), lines[0]);
+    assert.match(lines[0], /ECONNREFUSED/);
+  })))) p++; else f++;
+
+  if (await testAsync('sendTest reports a server that is down to the page and prints nothing', () => withRealTransport(() => withErrorLines(async lines => {
+    assert.strictEqual((await sendTest(conf({ ntfyServer: await closedPort() }))).ok, false);
+    assert.deepStrictEqual(lines, []);
+  })))) p++; else f++;
+
+  // The server repeats the topic in its answer, and the address carries a login and a path: exact equality is what keeps all of them out of the line.
+  // One case per send in notify.ts, because each used to drop the outcome by itself.
+  const refusedSends: Array<[string, Partial<Config>, Partial<NotifyPolicy>, (c: Config) => void]> = [
+    ['a session push', {}, {}, c => maybeSend(c, 'stop', { sessionId: SID })],
+    ['a session push with a desk topic', { ntfyTopicDesk: 'desk-topic', localUrl: 'http://localhost:4173' }, {}, c => maybeSend(c, 'stop', { sessionId: SID })],
+    ['a session push under requireAfk', {}, { requireAfk: true }, c => maybeSend(c, 'stop', { sessionId: SID })],
+    ['sendRoutineEvent', {}, {}, c => { assert.strictEqual(sendRoutineEvent(SCHED, c), true); }],
+    ['sendUsageEvent', {}, {}, c => { assert.strictEqual(sendUsageEvent(USAGE, c), true); }],
+    ['sendTickCappedEvent', {}, {}, c => { assert.strictEqual(sendTickCappedEvent(TICK, c), true); }]
+  ];
+  for (const [name, over, pol, send] of refusedSends) {
+    if (await testAsync(`a refused push leaves one line without topic, login, path or the server's answer: ${name}`, () => withRealTransport(() =>
+      withNtfy((req, res) => { res.writeHead(403); res.end(`forbidden: ${req.url}`); }, (server, got) => withErrorLines(async lines => {
+        setSettings({ idleSecs: 60, notify: { ...ALL_ON.notify, ...pol } });
+        setIdleSource(() => 300);
+        send(conf({ ntfyServer: `${server.replace('http://', 'http://user:pw@')}/base`, ...over }));
+        await until(() => lines.length > 0);
+        await notifySettled();
+        assert.deepStrictEqual(got.map(r => r.url), ['/base/test-topic']);
+        assert.deepStrictEqual(lines, [`[dashboard] push not delivered to ${server}: HTTP 403`]);
+      }))))) p++; else f++;
+  }
+
+  // `URL` gives such an address no usable origin (or none at all), so the line falls back to the setting — still without a login or a path in it.
+  if (await testAsync('the line names an NTFY_SERVER that has no origin, without its login or path', () => withRealTransport(() => withErrorLines(async lines => {
+    setSettings(ALL_ON);
+    const scheme = 'NTFY_SERVER must start with http:// or https://';
+    const want: Array<[string, string]> = [
+      ['ntfy.lan:8080', `ntfy.lan:8080: ${scheme}`],
+      ['user:pw@ntfy.lan/base', `ntfy.lan: ${scheme}`],
+      ['not a url', 'not a url: Invalid URL'],
+      ['http://user:pw@ntfy.lan:99999/base', 'ntfy.lan:99999: Invalid URL']
+    ];
+    for (const [server] of want) {
+      maybeSend(conf({ ntfyServer: server }), 'stop', { sessionId: SID });
+      await notifySettled();
+    }
+    assert.deepStrictEqual(lines, want.map(([, line]) => `[dashboard] push not delivered to ${line}`));
+  })))) p++; else f++;
+
+  // Node reports a name with several addresses, all refused (`localhost` as ::1 and 127.0.0.1), as an AggregateError whose message is empty.
+  if (await testAsync('a connection error without a message is reported by its code', () => withRealTransport(async () => {
+    setRequest((_url, options, callback) => {
+      const req = http.request('http://127.0.0.1:9', options, callback);
+      req.destroy(Object.assign(new AggregateError([]), { code: 'ECONNREFUSED' }));
+      return req;
+    });
+    assert.strictEqual((await sendTest(conf({ ntfyServer: 'http://localhost:9' }))).outcome, "couldn't reach http://localhost:9: ECONNREFUSED");
+  }))) p++; else f++;
 
   console.log(`\n  ${p} passed, ${f} failed`);
   return f;
