@@ -21,7 +21,13 @@ const LOCAL_ENV: Record<string, string> = { LC_ALL: 'C' };
 /** Any of these under the git dir means an operation the user started is unfinished; a fast-forward on top of it would be a surprise. */
 const IN_PROGRESS = ['MERGE_HEAD', 'rebase-merge', 'rebase-apply', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'BISECT_LOG'];
 
-const defaultRunner = (): FetchRunner => makeFetchRunner({ timeoutMs: QUICK_TIMEOUT_MS });
+/**
+ * The one call that may outlive the server: the fast-forward is local, so it does not hang on a network, and a merge stopped half way leaves the files it had
+ * already written behind as untracked ones, with HEAD not moved.
+ */
+export const keepOnExit = (args: string[]): boolean => args[0] === 'merge';
+
+const defaultRunner = (): FetchRunner => makeFetchRunner({ timeoutMs: QUICK_TIMEOUT_MS, keepOnExit });
 let runner: FetchRunner = defaultRunner();
 
 /** Test seam: replace the git runner; null restores the default. */

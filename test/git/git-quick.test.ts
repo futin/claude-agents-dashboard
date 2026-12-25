@@ -5,14 +5,16 @@
  * (a hooks path, an ssh command) cannot change a result.
  */
 import assert from 'node:assert';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { fetchAll, overrideFetchRunner, resetGitFetch } from '../../server/lib/git-fetch.js';
 import type { FetchRunner } from '../../server/lib/git-fetch.js';
 import { makeFetchRunner } from '../../server/lib/git-fetch.js';
 import { tryLockRepo } from '../../server/lib/git-locks.js';
-import { QUICK_TIMEOUT_MS, overrideQuickRunner, runQuickOp } from '../../server/lib/git-quick.js';
+import { QUICK_TIMEOUT_MS, keepOnExit, overrideQuickRunner, runQuickOp } from '../../server/lib/git-quick.js';
 import type { GitQuickPart, GitQuickResponse } from '../../shared/types.js';
 import { GitFixture, withGitFixture } from '../git-fixture.js';
 
@@ -462,6 +464,58 @@ export async function run(): Promise<number> {
         assert.deepStrictEqual(s.calls.filter(c => c.args[0] === 'push' || c.args[0] === 'fetch').map(c => c.args), []);
       } finally {
         overrideQuickRunner(null);
+      }
+    });
+  }));
+
+  check(await test('#895: only the merge may outlive the server; both fetches and the push end with it', async () => {
+    await withRepo(async ({ fx, work, other, calls }) => {
+      trackedBranch(fx, work, other, 'feat/x');
+      pushCommits(fx, other, 'feat/x', 1);
+      fx.git(other, ['checkout', '-q', 'main']);
+      pushCommits(fx, other, 'main', 1);
+      assert.strictEqual(parts(await runQuickOp(pin(work), 'pull')).length, 2);
+      fx.commit(work, 'mine');
+      assert.strictEqual(parts(await runQuickOp(pin(work), 'push')).length, 1);
+      const seen = calls.filter(c => ['fetch', 'merge', 'push'].includes(c.args[0])).map(c => [c.args[0], c.args.length, keepOnExit(c.args)]);
+      assert.deepStrictEqual(seen, [['fetch', 2, false], ['merge', 4, true], ['fetch', 3, false], ['push', 3, false]]);
+      assert.deepStrictEqual(calls.filter(c => keepOnExit(c.args)).map(c => c.args[0]), ['merge']);
+    });
+  }));
+
+  check(await test('#895: a pull whose merge is running when the server stops keeps that merge running', async () => {
+    if (process.platform === 'win32') { console.log('    skipped: detached process groups are POSIX'); return; }
+    await withRepo(async ({ fx, work, other }) => {
+      pushCommits(fx, other, 'main', 1);
+      // git runs this hook inside `git merge`, in its process group, so the hook lives exactly as long as the merge is left alone.
+      const pidFile = fx.p('hook.pid');
+      const hook = path.join(work, '.git', 'hooks', 'post-merge');
+      fs.mkdirSync(path.dirname(hook), { recursive: true });
+      fs.writeFileSync(hook, `#!/bin/sh\necho $$ > '${pidFile}'\nexec sleep 60\n`);
+      fs.chmodSync(hook, 0o755);
+      const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+      const url = (rel: string): string => pathToFileURL(path.join(repo, rel)).href;
+      const script = fx.p('server.mts');
+      fs.writeFileSync(script, [
+        `import { runQuickOp } from ${JSON.stringify(url('server/lib/git-quick.ts'))};`,
+        `import { hookStopSignals } from ${JSON.stringify(url('server/lib/stop-signals.ts'))};`,
+        `hookStopSignals(() => {});`,
+        `void runQuickOp(${JSON.stringify(pin(work))}, 'pull');`,
+      ].join('\n'));
+      const server = spawn(process.execPath, ['--import', url('node_modules/tsx/dist/loader.mjs'), script],
+        { cwd: fx.root, env: { ...process.env, ...HERMETIC }, stdio: 'ignore' });
+      const exited = new Promise<number | null>(res => server.once('exit', res));
+      const hookPid = (): number => (fs.existsSync(pidFile) ? Number(fs.readFileSync(pidFile, 'utf8').trim()) : 0);
+      try {
+        for (let i = 0; i < 400 && hookPid() === 0 && server.exitCode === null; i++) await new Promise(r => setTimeout(r, 50));
+        assert.ok(hookPid() > 1, 'the merge reached its hook');
+        server.kill('SIGTERM');
+        assert.strictEqual(await exited, 143);
+        await new Promise(r => setTimeout(r, 500));
+        assert.doesNotThrow(() => process.kill(hookPid(), 0), 'the merge was stopped with the server');
+      } finally {
+        server.kill('SIGKILL');
+        if (hookPid() > 1) try { process.kill(hookPid(), 'SIGKILL'); } catch { /* gone */ }
       }
     });
   }));

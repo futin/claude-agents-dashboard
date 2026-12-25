@@ -55,6 +55,23 @@ function signalGroup(child: ChildProcess, signal: NodeJS.Signals): void {
 }
 
 /**
+ * The children that end with the server, each with the signal its group gets then: SIGTERM, or SIGKILL once it is past its limit, because the timer that would
+ * escalate dies with the server. A child leaves on its `exit`: after that its pid may belong to something else.
+ */
+const running = new Map<ChildProcess, NodeJS.Signals>();
+let exitHooked = false;
+
+/** Without this a detached child outlives the server with no limit: the timeout is a timer in here, and a signal to the server's group misses it (#895). */
+function endWithServer(child: ChildProcess): void {
+  if (child.pid === undefined) return; // never started: no `exit` will come either
+  running.set(child, 'SIGTERM');
+  child.once('exit', () => running.delete(child));
+  if (exitHooked) return;
+  exitHooked = true;
+  process.once('exit', () => { for (const [c, signal] of running) signalGroup(c, signal); });
+}
+
+/**
  * Stops the group: SIGTERM, then SIGKILL only if the child is still running after `graceMs`. Git removes its `.lock` files in its SIGTERM handler; SIGKILL
  * cannot be caught, so a fetch killed outright while it writes refs leaves a lock that fails every later fetch in the user's repo (#824).
  */
@@ -62,6 +79,7 @@ function stopGroup(child: ChildProcess, graceMs: number): void {
   signalGroup(child, 'SIGTERM');
   // Already exited (a grandchild held its pipes open): its pid may be reused by the end of the grace, so there is nothing safe to escalate on.
   if (child.exitCode !== null || child.signalCode !== null) return;
+  if (running.has(child)) running.set(child, 'SIGKILL');
   const escalate = setTimeout(() => signalGroup(child, 'SIGKILL'), graceMs);
   child.once('exit', () => clearTimeout(escalate));
 }
@@ -70,8 +88,14 @@ function stopGroup(child: ChildProcess, graceMs: number): void {
  * The real runner. `timeoutMs` and `bin` default to git's — the binary `gitBin()` resolves, the same one `git-stats.ts`'s runner launches; `pr-status.ts`
  * turns both to launch `gh`, tests turn them for a short timeout. An explicit `bin` is used as-is. Never a shell. `graceMs` is a test seam for
  * `KILL_GRACE_MS`; the timeout resolves at once and never waits for it.
+ *
+ * A child still running when the server exits is stopped with it, unless `keepOnExit` accepts its arguments. Accepted limit: after a SIGKILL of the server
+ * none of its code runs, so a child that hangs then stays. A supervisor process, as git-sync has, would cover that at the cost of one more Node process for
+ * every short `rev-parse` and `config` call.
  */
-export function makeFetchRunner(opts: { timeoutMs?: number; bin?: string; graceMs?: number } = {}): FetchRunner {
+export function makeFetchRunner(
+  opts: { timeoutMs?: number; bin?: string; graceMs?: number; keepOnExit?: (args: string[]) => boolean } = {}
+): FetchRunner {
   const timeoutMs = opts.timeoutMs ?? FETCH_TIMEOUT_MS;
   const graceMs = opts.graceMs ?? KILL_GRACE_MS;
   return async (cwd, args, env) => {
@@ -85,6 +109,7 @@ export function makeFetchRunner(opts: { timeoutMs?: number; bin?: string; graceM
         reject(e);
         return;
       }
+      if (!opts.keepOnExit?.(args)) endWithServer(child);
       let stdout = '';
       let stderr = '';
       let settled = false;
