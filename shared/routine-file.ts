@@ -279,17 +279,37 @@ export function parseJob(name: string, text: string, machine: 'mac' | 'wsl'): Pa
 }
 
 /**
+ * The pin a `foreach` entry means. A pin is identified by its dirName; its name is a short form that works while exactly one listed pin has it. Listed pins
+ * go first, by dirName and then by name: a folder can be named like another pin's dirName, and that pin must stay reachable. An unlisted pin never makes a
+ * name ambiguous. Ambiguity counts listed pins whatever their path.
+ */
+export function matchPin(entry: string, pins: PinSnapshot[]): { pin: PinSnapshot } | { ambiguous: PinSnapshot[] } | { unlisted: PinSnapshot } | null {
+  const listed = pins.filter((p) => p.listed);
+  const exact = listed.find((p) => p.dirName === entry);
+  if (exact) return { pin: exact };
+  const byName = listed.filter((p) => p.name === entry);
+  if (byName.length > 1) return { ambiguous: byName };
+  if (byName[0]) return { pin: byName[0] };
+  const unlisted = pins.find((p) => p.name === entry || p.dirName === entry);
+  return unlisted ? { unlisted } : null;
+}
+
+/** What a routine file writes for `pin`: its name while no other listed pin has it as name or dirName, else its dirName, so `matchPin` finds `pin` again. */
+export function fileEntry(pin: PinSnapshot, pins: PinSnapshot[]): string {
+  return pins.some((p) => p.listed && p.dirName !== pin.dirName && (p.name === pin.name || p.dirName === pin.name)) ? pin.dirName : pin.name;
+}
+
+/**
  * Ambiguity check for `foreach: [names]`: a name shared by two listed pins cannot say which repo is meant, so the file must use a dirName. A name
  * matching no listed pin is not an error here — the wrapper skips it as `not pinned` on a machine that lacks it. Line 0: pins carry no file position.
  */
 export function checkPins(job: RoutineJob, pins: PinSnapshot[]): JobError[] {
   if (!Array.isArray(job.foreach)) return [];
   const errors: JobError[] = [];
-  const listed = pins.filter((p) => p.listed);
   for (const entry of job.foreach) {
-    const byName = listed.filter((p) => p.name === entry);
-    if (byName.length > 1) {
-      errors.push({ line: 0, message: `foreach: ${entry} is ambiguous here (${byName.map((p) => p.dirName).join(', ')}); use the dirName` });
+    const hit = matchPin(entry, pins);
+    if (hit && 'ambiguous' in hit) {
+      errors.push({ line: 0, message: `foreach: ${entry} is ambiguous here (${hit.ambiguous.map((p) => p.dirName).join(', ')}); use the dirName` });
     }
   }
   return errors;

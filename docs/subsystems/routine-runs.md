@@ -23,7 +23,11 @@ only process that runs a job. In order:
    and on a boot id compared by hand in any file under `server/`, `shared/` or `plugin/lib/`.
 3. A scheduled fire's slot is the last one at or before the minute it starts in (`slotAt` in `shared/cron.ts`). More than 10 minutes after it, the run is
    marked `late` (never a manual one).
-4. Compute the steps, append `start`, then per step: run the `when:` gate if the job has one (`bash -c` in the step's cwd and env, its own process
+4. Compute the steps — with `--only`, the job's repos it names. A value is a pin's dirName (one repo), or a name or file entry that means one listed pin
+   here. A name two listed pins of the job share, or one the file's own list leaves ambiguous, ends the run before its first step with
+   `error: "ambiguous pin api"`; a value that is no repo of the job, or any value on a job without `foreach`, ends it with
+   `error: "no pin ghost in this job"`. Both exit 1. Then append
+   `start`, then per step: run the `when:` gate if the job has one (`bash -c` in the step's cwd and env, its own process
    group, killed at 60 s), then `step-start` — with a `session` only when the step will launch — launch in its own process group, wait (kill at
    `timeout`), `step-end`; then `end`. A gated-out step never mints a session id, exactly like a pin-skipped one, and neither does a step whose cwd is
    missing: that check runs first for every step, gated or not, and fails it `no such cwd <path>` unlaunched. A stop that lands as the gate exits 0
@@ -125,8 +129,10 @@ Only records carrying the spawned child's pid count, because two overlapping req
 wrapper loses the lock answers `409 already-running` from that wrapper's `refused` record instead of the other's run id. Any other refusal still reads as
 `run: null`, and so does this one against an installed wrapper older than the `pid` on `refused`.
 A missing or empty body, or a body without `only`, is a whole run. An `only` that is not an array of non-empty strings, is `[]`, has more than 200 entries
-(`ONLY_MAX`), or has an element starting with `-` or containing a control character is `400 bad-only` and nothing spawns; a body that is not valid JSON is
-`400 bad body`. `POST /api/routines/:name/stop` sends SIGTERM to the pid in the lock file after the same command-line check the wrapper uses.
+(`ONLY_MAX`), or has an element starting with `--` or containing a control character is `400 bad-only` and nothing spawns (one leading `-` is a dirName);
+a body that is not valid JSON is `400 bad body`. The client sends dirNames, since two pins can share a name; a name that means two pins here passes this
+check and is refused by the wrapper.
+`POST /api/routines/:name/stop` sends SIGTERM to the pid in the lock file after the same command-line check the wrapper uses.
 
 <!-- docs-sync:
   sources:

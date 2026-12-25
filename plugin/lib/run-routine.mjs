@@ -28,7 +28,7 @@ import path from 'node:path';
 
 import { folderAccountUuid, folderEnv, listLoginFolders, readAccountStore, sharesProjects } from './account-folders.mjs';
 import { parseCron, slotAt } from './cron.mjs';
-import { clampPermission, isWrapperCommand, parseJob, sameBoot } from './routine-file.mjs';
+import { clampPermission, isWrapperCommand, matchPin, parseJob, sameBoot } from './routine-file.mjs';
 
 const NAME_RE = /^[a-z0-9-]+$/;
 const EXIT_USAGE = 64;
@@ -220,6 +220,7 @@ class Wrapper {
   plan(job) {
     if (job.run === 'claude' && !process.env.CLAUDE_BIN) return { error: 'claude cli not configured' };
     if (job.foreach === null) {
+      if (this.only !== null) return { error: `no pin ${this.only[0]} in this job` };
       const cwd = job.cwd ? expandHome(job.cwd) : home();
       return { steps: [{ repo: null, cwd }] };
     }
@@ -234,26 +235,39 @@ class Wrapper {
     const candidates = job.foreach === 'pinned'
       ? pins.map((pin) => ({ entry: pin.name, pin, skip: usable(pin) ? null : 'pin unlisted' }))
       : job.foreach.map((entry) => this.resolve(entry, pins, usable));
-    const wanted = this.only === null ? candidates : candidates.filter((c) => [c.entry, c.pin?.name, c.pin?.dirName].some((v) => v != null && this.only.includes(v)));
+    const { wanted, error } = this.only === null ? { wanted: candidates } : this.pickOnly(candidates);
+    if (error) return { error };
     const ambiguous = wanted.find((c) => c.ambiguous);
     if (ambiguous) return { error: `ambiguous pin ${ambiguous.entry}` };
     return { steps: wanted.map((c) => ({ repo: c.pin?.name ?? c.entry, cwd: c.pin?.path ?? null, skip: c.skip })) };
   }
 
-  /**
-   * One `foreach:` entry against the pins: listed by name, then by dirName; an unlisted match is skipped, no match is not pinned. Ambiguity counts
-   * listed pins whatever their path, as `checkPins` does, so the wrapper never runs a file the server's validation calls ambiguous.
-   */
+  /** One `foreach:` entry against the pins (`matchPin`, the lookup the server's validation uses): an unlisted match is skipped, no match is not pinned. */
   resolve(entry, pins, usable) {
-    const listed = pins.filter((p) => p.listed);
-    const byName = listed.filter((p) => p.name === entry);
-    const byDir = listed.filter((p) => p.dirName === entry);
-    const pick = byName.length === 1 ? byName[0] : byDir[0];
-    if (pick) return { entry, pin: pick, skip: usable(pick) ? null : 'pin unlisted' };
-    if (byName.length > 1) return { entry, ambiguous: true };
-    const hidden = pins.find((p) => p.name === entry || p.dirName === entry);
-    if (hidden) return { entry, pin: hidden, skip: 'pin unlisted' };
-    return { entry, pin: null, skip: 'not pinned' };
+    const hit = matchPin(entry, pins);
+    if (hit === null) return { entry, pin: null, skip: 'not pinned' };
+    if (hit.ambiguous) return { entry, ambiguous: true };
+    if (hit.unlisted) return { entry, pin: hit.unlisted, skip: 'pin unlisted' };
+    return { entry, pin: hit.pin, skip: usable(hit.pin) ? null : 'pin unlisted' };
+  }
+
+  /**
+   * The candidates `--only` names, in the job's order, or `{ error }`. A dirName is one candidate. A name (or the file's entry) must mean one listed pin:
+   * two pins can share it, and running either would launch the job in a repo nobody asked for. An entry the file leaves ambiguous has no pin, so it refuses
+   * the name by itself, also beside a twin listed by dirName. An unlisted pin does not make a name ambiguous.
+   */
+  pickOnly(candidates) {
+    const picked = new Set();
+    for (const value of this.only) {
+      const exact = candidates.find((c) => c.pin?.dirName === value);
+      if (exact) { picked.add(exact); continue; }
+      const named = candidates.filter((c) => c.entry === value || c.pin?.name === value);
+      if (named.length === 0) return { error: `no pin ${value} in this job` };
+      const listed = named.filter((c) => c.pin?.listed);
+      if (named.some((c) => c.ambiguous) || new Set(listed.map((c) => c.pin.dirName)).size > 1) return { error: `ambiguous pin ${value}` };
+      picked.add(listed[0] ?? named[0]);
+    }
+    return { wanted: candidates.filter((c) => picked.has(c)) };
   }
 
   async run() {

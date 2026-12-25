@@ -289,7 +289,16 @@ fails says so in the drawer's disk-change warning, with the edits kept and Reloa
   form or the textarea; the Permission row carries no copy of its own (#672). The mode is the runner's own pick (`routinePermission` in
   `client/src/lib/routines.ts`): the file's `permission-mode`, else the host's `SYNC_PERMISSION_MODE`, clamped to `SPAWN_MAX_PERMISSION`, both read
   off `/api/health`. `plan` shows nothing.
-- **Run now:** `RunNowPopover` lists the job's pins with each one's last outcome (a sheet on a phone); a step's `run again` is `/run` with `only: [repo]`.
+- **Run now:** `RunNowPopover` lists the job's pins with each one's last outcome (a sheet on a phone). A pin is identified by its dirName, never its name, which
+  two pins can share: the popover's Run and a step's `run again` (`runAgainOnly`, which finds the pin by the step's cwd) are `/run` with `only: [dirName]`, and
+  a last outcome is looked up by the pin's path. A name stands in for a folder only where it cannot start a run in another one: a step whose folder is no
+  pin's, or not known to be one because the pins are not read yet, offers no `run again`, and an outcome found by name (the repo may have moved) shows on the
+  row but is left out of "Run the N failed". Where two rows have the same name, each shows its path beside it, in the drawer's repo chips too, and the
+  drawer writes such a pick as its dirName (`fileEntry`). `matchPin` in `shared/routine-file.ts` is the one lookup of a file entry, for the validation, the
+  wrapper and the client. "Run now on one repo" and `run again` are offered while the job file has a `foreach`, whatever its last run looked like.
+  `test/guards/pin-identity.test.ts` reads the source line by line and fails on the usual spellings of a lookup by name outside the functions it lists, and on
+  a component's own `foreach` null test. Its cases show which spellings it catches; any other passes it, such as a destructured name or a lookup split over
+  lines.
 
 Write controls render only for the owner. They stay drawn but disabled when the network is read-only or the Answer token is missing, with the reason in
 `.git-sync-note`. `routineWindow` (7, 30 or 90, default 30) is a device setting ([settings](settings.md)), and so are `routinesTab` and the Runs filters

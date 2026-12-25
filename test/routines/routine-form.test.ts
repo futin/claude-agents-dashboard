@@ -581,9 +581,22 @@ export function run(): number {
 
   // --- Repos control (#581) ---
 
-  t('reposPickList: picks first in order, then every pin not among them; an unpinned pick stays first', () => {
-    assert.deepStrictEqual(reposPickList({ mode: 'pick', picks: ['b'], cwd: '' }, ['a', 'b', 'c']), ['b', 'a', 'c']);
-    assert.deepStrictEqual(reposPickList({ mode: 'pick', picks: ['z'], cwd: '' }, ['a', 'b']), ['z', 'a', 'b']);
+  const mkPin = (dirName: string, name: string, listed = true) => ({ dirName, name, path: `/p/${dirName}`, listed });
+
+  t('reposPickList: picks first in order, then every listed pin no pick means; an unpinned pick stays first', () => {
+    const pins = [mkPin('-a', 'a'), mkPin('-b', 'b'), mkPin('-c', 'c'), mkPin('-off', 'off', false)];
+    const values = (picks: string[]) => reposPickList({ mode: 'pick', picks, cwd: '' }, pins).map(c => c.value);
+    assert.deepStrictEqual(values(['b']), ['b', 'a', 'c']);
+    assert.deepStrictEqual(values(['z']), ['z', 'a', 'b', 'c']);
+    assert.deepStrictEqual(values(['-b']), ['-b', 'a', 'c'], 'a pick by dirName already means b');
+  });
+
+  t('reposPickList: two pins named api are two chips, valued by dirName and labelled with their paths (#852)', () => {
+    const pins = [mkPin('-w-api', 'api'), mkPin('-o-api', 'api'), mkPin('-web', 'web')];
+    assert.deepStrictEqual(reposPickList({ mode: 'pick', picks: ['-o-api'], cwd: '' }, pins), [
+      { value: '-o-api', name: 'api', where: '/p/-o-api' }, { value: '-w-api', name: 'api', where: '/p/-w-api' }, { value: 'web', name: 'web', where: null }
+    ]);
+    assert.deepStrictEqual(reposPickList({ mode: 'pick', picks: ['api'], cwd: '' }, pins).map(c => c.value), ['api', '-w-api', '-o-api', 'web'], 'an ambiguous pick means neither');
   });
 
   t('reposSwitch: Pick starts from every pin or keeps its picks; other modes clear them; cwd survives; same mode is null', () => {
