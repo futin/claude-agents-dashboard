@@ -7,14 +7,14 @@ no hooks — and shows project, git branch, model, context usage and current too
 ## Orientation
 
 Monolith, three domains plus the plugin. The **only** things crossing the FE/BE boundary live in `shared/`:
-the typed JSON in `shared/types.ts`, plus four zero-dep modules both sides run: `shared/frontmatter.ts`, `shared/gitUpstream.ts`, `shared/cron.ts` and
-`shared/routine-file.ts`.
+the typed JSON in `shared/types.ts`, plus five zero-dep modules both sides run: `shared/frontmatter.ts`, `shared/gitUpstream.ts`, `shared/cron.ts`,
+`shared/routine-file.ts` and `shared/markdown-fence.ts`.
 
 - `server/` — Node + TypeScript, run via `tsx`, **zero runtime deps** (Node built-ins only) but two: `lookout-widgets`, `release-kit`.
 - `client/` — Vite + React + TypeScript; side rail Sessions | Routines | Management | Usage |
   Claude Configs | Analytics | Settings, all lazy but Sessions.
 - `shared/` — `types.ts` is the API contract and the single source of truth for it;
-  `frontmatter.ts`, `gitUpstream.ts`, `cron.ts` and `routine-file.ts` are the only modules both sides run.
+  `frontmatter.ts`, `gitUpstream.ts`, `cron.ts`, `routine-file.ts` and `markdown-fence.ts` are the only modules both sides run.
 - `test/` — node-assert tests over backend + client domain logic, tmpdir JSONL fixtures. One level of feature folders (`test/usage/`, `test/routines/`, …)
   plus `test/guards/` for the source guards that read across the repo; helpers and the runners stay at `test/`. A new suite goes in its feature
   folder, and being a `*.test.ts` there is all it takes: `test/run-all.ts` finds every suite on disk (`listSuites`, `test/suites.ts`).
@@ -47,8 +47,8 @@ read it (plus the relevant `docs/subsystems/*.md`) *before* changing an area. `d
 - `pnpm plugin:sync` — reinstall the plugin once a `plugin/` change is pushed to `main`; the installed copy is a snapshot, not a link, so until this
   runs the edit reaches no session. Refuses an unpushed tree (`scripts/sync-plugin.ts`).
 - `pnpm plugin:gen` — regenerates `plugin/lib/*.mjs` from the sources `LIB_MODULES` lists in `scripts/gen-plugin-lib.ts`: `shared/{cron,frontmatter,
-  routine-file}.ts` and kaizen's `server/lib/{agents,subagent-usage,usage-line,spend-tally,transcript-record,paths,transcript-text}.ts`, and the routine
-  wrapper's `server/lib/account-folders.ts`. Run it after editing any of the eleven, or `test/guards/plugin-manifest.test.ts` fails.
+  markdown-fence,routine-file}.ts` and kaizen's `server/lib/{agents,subagent-usage,usage-line,spend-tally,transcript-record,paths,transcript-text}.ts`, and the
+  routine wrapper's `server/lib/account-folders.ts`. Run it after editing any of the twelve, or `test/guards/plugin-manifest.test.ts` fails.
 - `pnpm typecheck` — `tsc --noEmit`.
 - CI (`.github/workflows/ci.yml`) runs `pnpm typecheck`, `pnpm build`, `pnpm test` on every PR into `main`, plus `pnpm test:skills` when the PR touches
   `plugin/skills/git-sync/**` (`docs/workflows/ci.md`). A docs-only PR runs only the suites that read the changed docs (`scripts/ci-scope.ts`,
@@ -76,7 +76,7 @@ config; a public tunnel's hostname needs `ALLOWED_HOSTS` (the DNS-rebinding guar
 
 - **ESM everywhere** (`"type": "module"`). Server imports use the `.js` suffix (resolves to
   `.ts` under Bundler resolution + tsx). Cross-boundary imports use `import type` — no
-  runtime coupling, `shared/frontmatter.ts`, `shared/gitUpstream.ts`, `shared/cron.ts` and `shared/routine-file.ts` excepted.
+  runtime coupling, `shared/frontmatter.ts`, `shared/gitUpstream.ts`, `shared/cron.ts`, `shared/routine-file.ts` and `shared/markdown-fence.ts` excepted.
   `test/guards/boundary-imports.test.ts` pins it.
 - **Server is never compiled.** `tsx` in dev *and* prod. No `dist/` for the server.
 - **Dev vs prod page:** in dev Vite serves the HTML and Node answers API only; in prod Node

@@ -21,6 +21,7 @@ export interface LibModule { source: string; out: string }
 export const LIB_MODULES: readonly LibModule[] = [
   { source: 'shared/cron.ts', out: 'cron.mjs' },
   { source: 'shared/frontmatter.ts', out: 'frontmatter.mjs' },
+  { source: 'shared/markdown-fence.ts', out: 'markdown-fence.mjs' },
   { source: 'shared/routine-file.ts', out: 'routine-file.mjs' },
   { source: 'server/lib/agents.ts', out: 'agents.mjs' },
   { source: 'server/lib/subagent-usage.ts', out: 'subagent-usage.mjs' },

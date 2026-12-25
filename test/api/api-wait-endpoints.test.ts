@@ -246,6 +246,26 @@ export async function run(): Promise<number> {
     });
   }));
 
+  for (const [name, length, truncated] of [
+    ['a plan over the cap is served as cut', 25_000, true], ['a plan that fits is served with no truncated key', 500, false]
+  ] as const) {
+    check(await testAsync(name, async () => {
+      await withServer(ENV, async h => {
+        h.plant(ID);
+        const held = h.open('/api/plans/wait', {
+          body: JSON.stringify({ sessionId: ID, toolInput: { plan: 'x'.repeat(length) }, timeoutMs: 600_000 })
+        });
+        await until(() => planSessionIds().has(ID), 'the plan wait registers');
+        const pending = (await h.req(`/api/sessions/${ID}/plan`)).json?.pending as Record<string, unknown>;
+        assert.equal((pending.plan as string).length, Math.min(length, 20_000));
+        assert.equal('truncated' in pending, truncated);
+        if (truncated) assert.equal(pending.truncated, true);
+        held.abort();
+        await until(() => !planSessionIds().has(ID), "res.on('close') cancels the plan entry");
+      });
+    }));
+  }
+
   check(await testAsync("a message wait's entry is cancelled when the client disconnects", async () => {
     await withServer(ENV, async h => {
       const held = h.open('/api/messages/wait', {

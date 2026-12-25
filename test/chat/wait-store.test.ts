@@ -9,7 +9,7 @@ import path from 'node:path';
 
 import { backAtDesk, setIdleReader, type IdleReading } from '../../server/lib/idle.js';
 import { resetSettings, setSettings } from '../../server/lib/settings.js';
-import { createWaitStore, reapIdle, type WaitEntry } from '../../server/lib/wait-store.js';
+import { createWaitStore, cutText, reapIdle, type WaitEntry } from '../../server/lib/wait-store.js';
 
 function test(name: string, fn: () => void): boolean {
   try { fn(); console.log('  ✓ ' + name); return true; }
@@ -294,6 +294,17 @@ export async function run(): Promise<number> {
     ids.add('intruder');
     assert.deepStrictEqual([...qs.sessionIds()], ['s1']);
     reset();
+  })) p++; else f++;
+
+  if (test('cutText: text at the cap is unchanged; one over is cut to the cap and says so', () => {
+    assert.deepStrictEqual(cutText('x'.repeat(10), 10), { text: 'x'.repeat(10), cut: false });
+    assert.deepStrictEqual(cutText('', 10), { text: '', cut: false });
+    assert.deepStrictEqual(cutText('x'.repeat(11), 10), { text: 'x'.repeat(10), cut: true });
+  })) p++; else f++;
+
+  if (test('cutText: an emoji across the cap goes whole, never as half a surrogate pair; one that ends at the cap stays', () => {
+    assert.deepStrictEqual(cutText('abc😀d', 4), { text: 'abc', cut: true });
+    assert.deepStrictEqual(cutText('abc😀d', 5), { text: 'abc😀', cut: true });
   })) p++; else f++;
 
   console.log(`\n  ${p} passed, ${f} failed`);

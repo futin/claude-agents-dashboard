@@ -90,7 +90,7 @@ before writing to it.
 ## 3. `settle` is the entire state machine
 
 ```ts
-// server/lib/wait-store.ts:102-109
+// server/lib/wait-store.ts:113-120
   const settle = (entry: E, result: R): void => {
     if (settled.has(entry)) return;
     settled.add(entry);
@@ -145,7 +145,7 @@ again. The `res.destroyed` re-check catches exactly that window.
 **Why `cancel` takes a `questionId`:**
 
 ```ts
-// server/lib/pending.ts:249-251
+// server/lib/pending.ts:256-258
 export function cancel(sessionId: string, questionId: string): void {
   store.cancel(sessionId, entry => entry.questionId === questionId);
 }
@@ -154,7 +154,7 @@ export function cancel(sessionId: string, questionId: string): void {
 The shared store runs that predicate, and drops the entry only when it passes:
 
 ```ts
-// server/lib/wait-store.ts:127-133
+// server/lib/wait-store.ts:138-144
     cancel(sessionId, isCurrent) {
       const entry = entries.get(sessionId);
       if (!entry || !isCurrent(entry)) return;
@@ -172,7 +172,7 @@ which is what makes a stale phone tab 404 instead of answering the wrong questio
 ## 5. No locking, and the invariant that makes that safe
 
 ```ts
-// server/lib/pending.ts:218-222
+// server/lib/pending.ts:225-229
 /**
  * Answer (or dismiss) a session's pending question. Synchronous by design:
  * Node is single-threaded, so two tabs submitting at once means the first wins
@@ -216,7 +216,7 @@ module for what differs, and its call site passes only what the shared code cann
 *declines* to check:
 
 ```ts
-// server/lib/pending.ts:124-125
+// server/lib/pending.ts:131-132
  * Values are deliberately NOT checked against the option labels: the terminal
  * dialog always offers a free-text "Other", and the panel mirrors that.
 ```

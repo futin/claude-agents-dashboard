@@ -66,7 +66,8 @@ reply is on screen by the time the POST ends, `usePendingReply` drops all of it,
   the reader could reach. It is a titled block: an 11px `plan` kicker, the plan's **own first
   markdown heading** as the title (derived by `splitPlan()`, which also strips that heading
   from the body so it is not printed twice — never a second label typed here, which would
-  drift from it), and a `read all` fold on the right (a `Chevron` that flips up when open), over a `--strip-hi` box clipped at
+  drift from it), and a `read all` fold on the right (`read more` for a plan the server cut,
+  which also gets a line saying so — [remote-plan](remote-plan.md); a `Chevron` that flips up when open), over a `--strip-hi` box clipped at
   104px under a gradient fade. The whole clipped box is the control (a `div role="button"`,
   not a `<button>`: a plan's markdown carries links, and an `<a>` inside a `<button>` is both
   invalid and unreachable — a click on an anchor is let through). Expanded, the box takes

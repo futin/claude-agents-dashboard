@@ -1612,6 +1612,8 @@ export interface PendingPlan {
   askedAt: string;
   /** The plan markdown, straight from the `ExitPlanMode` tool input (capped). */
   plan: string;
+  /** Set when `plan` was cut at the server's cap. Absent for a whole plan, and from a server older than the field. */
+  truncated?: true;
 }
 
 /** Payload of `GET /api/sessions/:id/plan`. */

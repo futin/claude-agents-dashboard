@@ -48,6 +48,7 @@ import { readAgents } from '../../lib/agents.mjs';
 import { combinedOf, createTally, onMainRecord, onSubagentRecord, totalsOf } from '../../lib/spend-tally.mjs';
 import { addTotals, emptyTotals, settleSubagentSpend, SUBAGENT_DIR, subagentDirOf } from '../../lib/subagent-usage.mjs';
 import { isConversationRecord } from '../../lib/transcript-record.mjs';
+import { fenceScan } from '../../lib/markdown-fence.mjs';
 import { claudeHome, normCwd } from '../../lib/paths.mjs';
 import { approxTokens, contentText, createCorrectionCounter, isErrorResult, num, toolResultText, userText } from '../../lib/transcript-text.mjs';
 
@@ -672,27 +673,29 @@ const BUDGET_DEFAULTS = { heading: '## Learnings', bytes: 4000 };
 const HEADING_RE = /^(#{1,6})\s/;
 const bytesOf = (s) => Buffer.byteLength(s, 'utf8');
 
-/** The section is the heading line through the line before the next heading of the same or higher level (fewer or equal `#`), or EOF; a heading inside
- *  a fenced code block is not a heading. `rules` are its top-level bullets, each running to the next top-level bullet, heading or section end with
- *  trailing blank lines dropped, largest first — so a displacement candidate can be named without re-reading the file. */
+/** The section is the heading line through the line before the next heading of the same or higher level (fewer or equal `#`), or EOF; a line inside
+ *  a fenced code block is neither a heading nor a bullet. `rules` are its top-level bullets, each running to the next top-level bullet, heading or section
+ *  end with trailing blank lines dropped, largest first — so a displacement candidate can be named without re-reading the file. */
 function measureSection(text, heading, budget) {
   const lines = String(text).split(/(?<=\n)/);
   const want = heading.trim();
   const level = HEADING_RE.exec(want)[1].length;
-  const start = lines.findIndex(l => l.trimEnd() === want);
+  const scan = fenceScan();
+  const outside = lines.map(l => scan(l) === 'text');
+  const start = lines.findIndex((l, i) => outside[i] && l.trimEnd() === want);
   if (start < 0) return { section: false, bytes: 0, budget, remaining: budget, over: false, rules: [] };
-  let end = lines.length, fenced = false;
+  let end = lines.length;
   for (let i = start + 1; i < lines.length; i++) {
-    if (/^\s*(```|~~~)/.test(lines[i])) fenced = !fenced;
-    const h = !fenced && HEADING_RE.exec(lines[i]);
+    const h = outside[i] && HEADING_RE.exec(lines[i]);
     if (h && h[1].length <= level) { end = i; break; }
   }
   const body = lines.slice(start, end);
   const rules = [];
   let cur = null;
-  for (const l of body.slice(1)) {
-    if (/^[-*+]\s/.test(l)) { cur = [l]; rules.push(cur); }
-    else if (HEADING_RE.test(l)) cur = null;
+  for (let i = 1; i < body.length; i++) {
+    const l = body[i], sample = !outside[start + i];
+    if (!sample && /^[-*+]\s/.test(l)) { cur = [l]; rules.push(cur); }
+    else if (!sample && HEADING_RE.test(l)) cur = null;
     else if (cur) cur.push(l);
   }
   const sized = rules.map(r => {

@@ -210,7 +210,7 @@ This policy first lived only in `messages.ts`, which is why held questions and p
 it, and [`wait-store.ts`](../../../../../server/lib/wait-store.ts) runs it: each store's `sweepIdle()` is a one-line call into the shared sweep.
 
 ```ts
-// server/lib/wait-store.ts:138-143
+// server/lib/wait-store.ts:149-154
     async sweepIdle() {
       const release = releasableEntries();
       if (release.length === 0) return 0; // nothing to release — don't spawn ioreg
@@ -237,7 +237,7 @@ And the reaper self-terminates. There is one, shared by all three stores. Each t
 release:
 
 ```ts
-// server/lib/wait-store.ts:89-95
+// server/lib/wait-store.ts:100-106
 function ensureReaper(): void {
   if (reaper) return;
   reaper = setInterval(() => {

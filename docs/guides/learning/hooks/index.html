@@ -286,7 +286,7 @@ jq -cn --arg r "$REASON" '{
   }
 }'</code></pre>
 <p>The reason is written to be read as an answer, not as a refusal:</p>
-<pre><code>// server/lib/pending.ts:157-158
+<pre><code>// server/lib/pending.ts:166-167
 return `The user answered via the dashboard (not the terminal dialog) — ${lines[0]}. `
   + 'Treat this as the user\'s selection and continue; do not ask again.';</code></pre>
 <p><strong>What it does:</strong> the tool call fails, and the failure message tells the model what you picked. The model reads denial reasons and adapts — that behaviour already existed — so a denial whose reason names your choice is functionally an answer.</p>
@@ -316,7 +316,7 @@ jq -cn --arg r "$REASON" '{decision: "block", reason: $r}'</code></pre>
 #    swap it if a native "answer the tool call" path ever lands. The reason is
 #    composed server-side (pending.ts composeReason), never here.</code></pre>
 <p><strong>Why prose lives in TypeScript and not in the shell:</strong> it is testable there. <code>composeReason</code> is a pure function over questions and answers, and it has real logic — a single question gets one sentence, several get a bulleted list:</p>
-<pre><code>// server/lib/pending.ts:150-163
+<pre><code>// server/lib/pending.ts:159-172
 export function composeReason(questions: PendingQuestionItem[], answers: QuestionAnswer[]): string {
   const byIndex = new Map(answers.map(a =&gt; [a.index, a.selected]));
   const lines = questions.map((q, i) =&gt; {
@@ -414,7 +414,7 @@ if (res.destroyed) cancelPending(sessionId, questionId);</code></pre>
 <div class="tablewrap"><table><thead><tr><th></th><th>injected <code>resolve</code> (chosen)</th><th>store the <code>res</code></th></tr></thead><tbody><tr><td>Unit-testable</td><td><code>test/chat/pending.test.ts</code> passes a plain function and asserts on what it gets</td><td>Needs a fake socket, or a real server per test</td></tr><tr><td>Coupling</td><td>Store knows nothing about HTTP</td><td>Store owns transport <em>and</em> lifecycle</td></tr><tr><td>Reuse</td><td>One <code>createWaitStore</code> behind 3 stores</td><td>Re-derived 3×</td></tr><tr><td>Cost</td><td>An indirection, and the handler must guard <code>writableEnded</code> itself</td><td>Slightly less ceremony</td></tr></tbody></table></div>
 <p>That <code>writableEnded</code> guard is the price paid. The store promises to fire <code>resolve</code> at most once, but the <em>response</em> can die independently of the store, so the handler double-checks before writing to it.</p>
 <h3 id="held-socket--3-settle-is-the-entire-state-machine">3. <code>settle</code> is the entire state machine</h3>
-<pre><code>// server/lib/wait-store.ts:102-109
+<pre><code>// server/lib/wait-store.ts:113-120
   const settle = (entry: E, result: R): void =&gt; {
     if (settled.has(entry)) return;
     settled.add(entry);
@@ -453,12 +453,12 @@ if (res.destroyed) cancelPending(sessionId, questionId);</code></pre>
 // can't leave an entry parked until its deadline.</code></pre>
 <p><strong>Why both a listener and a re-check:</strong> <code>readJsonBody</code> is <code>await</code>ed, so the socket can die <em>during</em> the body read — before the listener is attached, after which <code>close</code> never fires again. The <code>res.destroyed</code> re-check catches exactly that window.</p>
 <p><strong>Why <code>cancel</code> takes a <code>questionId</code>:</strong></p>
-<pre><code>// server/lib/pending.ts:249-251
+<pre><code>// server/lib/pending.ts:256-258
 export function cancel(sessionId: string, questionId: string): void {
   store.cancel(sessionId, entry =&gt; entry.questionId === questionId);
 }</code></pre>
 <p>The shared store runs that predicate, and drops the entry only when it passes:</p>
-<pre><code>// server/lib/wait-store.ts:127-133
+<pre><code>// server/lib/wait-store.ts:138-144
     cancel(sessionId, isCurrent) {
       const entry = entries.get(sessionId);
       if (!entry || !isCurrent(entry)) return;
@@ -468,7 +468,7 @@ export function cancel(sessionId: string, questionId: string): void {
     },</code></pre>
 <p>The map is keyed by session, so a re-registration replaces the entry. Without the id check, a <em>late</em> socket-close from the dead first wait would delete the <em>live</em> second one. The id makes every terminal operation idempotent per entry. The browser echoes it back when answering too, which is what makes a stale phone tab 404 instead of answering the wrong question.</p>
 <h3 id="held-socket--5-no-locking-and-the-invariant-that-makes-that-safe">5. No locking, and the invariant that makes that safe</h3>
-<pre><code>// server/lib/pending.ts:218-222
+<pre><code>// server/lib/pending.ts:225-229
 /**
  * Answer (or dismiss) a session's pending question. Synchronous by design:
  * Node is single-threaded, so two tabs submitting at once means the first wins
@@ -484,7 +484,7 @@ export function cancel(sessionId: string, questionId: string): void {
  * the map, `settle`, supersede-on-register, the stale-id-safe `cancel`, the test reset, and the 5 s `backAtDesk()` sweep.</code></pre>
 <p>The <em>state machine</em> is one; the <em>types</em> share nothing. <code>pending.ts</code> validates a structured answer against the questions it claims to answer; <code>messages.ts</code> takes a string; <code>plans.ts</code> has one verdict. These used to be three copies. <code>createWaitStore&lt;E, R&gt;</code> is parameterized over the entry type, which carries the payload, and the result type, which is the verdict union. Validation never enters it: each store checks a submission before it settles the entry. Each store keeps its own module for what differs, and its call site passes only what the shared code cannot know.</p>
 <p><code>pending.ts</code> also carries validation the others don't need, and it is worth noting what it <em>declines</em> to check:</p>
-<pre><code>// server/lib/pending.ts:124-125
+<pre><code>// server/lib/pending.ts:131-132
  * Values are deliberately NOT checked against the option labels: the terminal
  * dialog always offers a free-text "Other", and the panel mirrors that.</code></pre>
 <p>Rejecting unknown values would be the obvious "safer" choice and would break the free-text path that the terminal dialog has always had. The caps (<code>SELECTED_CAP = 500</code>) do the memory-safety job instead.</p>
@@ -629,7 +629,7 @@ export async function backAtDesk(): Promise&lt;boolean&gt; {
 <p>It is async because the <code>ioreg</code> reading runs off the event loop: the server keeps answering while the spawn is in flight, which is also why every caller below <code>await</code>s it.</p>
 <p><strong>Why:</strong> when you walk back to your desk, the right behaviour is for the session to go back to the terminal immediately — not to make you find a phone panel and dismiss it. Each store settles such a hold as <code>released</code>.</p>
 <p>This policy first lived only in <code>messages.ts</code>, which is why held questions and plans used to sit parked until their deadlines. <code>idle.ts</code> now owns it, and <a href="../../../../server/lib/wait-store.ts"><code>wait-store.ts</code></a> runs it: each store's <code>sweepIdle()</code> is a one-line call into the shared sweep.</p>
-<pre><code>// server/lib/wait-store.ts:138-143
+<pre><code>// server/lib/wait-store.ts:149-154
     async sweepIdle() {
       const release = releasableEntries();
       if (release.length === 0) return 0; // nothing to release — don't spawn ioreg
@@ -643,7 +643,7 @@ export async function backAtDesk(): Promise&lt;boolean&gt; {
   releasable: entry =&gt; !entry.headless</code></pre>
 <p>A dashboard-spawned <code>claude -p</code> session has no terminal, so coming back to the desk gives you no other way to reply. Its hold stays open until you answer, dismiss it or it times out.</p>
 <p>And the reaper self-terminates. There is one, shared by all three stores. Each tick asks <code>backAtDesk()</code> once, not once per store, and only with something to release:</p>
-<pre><code>// server/lib/wait-store.ts:89-95
+<pre><code>// server/lib/wait-store.ts:100-106
 function ensureReaper(): void {
   if (reaper) return;
   reaper = setInterval(() =&gt; {
@@ -974,7 +974,7 @@ export function notifyGateOpen(
 <p><code>requireAutoMode</code> is the reason <code>permissionMode</code> is threaded through every hook POST — you will see <code>--arg pm "$PERM_MODE"</code> in all four POSTing scripts, with the note <em>"Absent on older CLIs, which simply never satisfy that layer."</em> A missing field disables one policy layer rather than erroring.</p>
 <p><strong>Stack 4 — the wait endpoint vs the answer endpoint.</strong> One asymmetry that reads as a slip until you follow it through. <code>serveQuestionWait</code> gates on <code>getState(config).remoteAnswer</code> (env <strong>and</strong> toggle); <code>serveSessionAnswer</code> gates on <code>config.remoteAnswer</code> (env only).</p>
 <p>So flipping the toggle off stops <em>new</em> waits from registering but does not strand one already held. And the toggle handler releases the held ones deliberately:</p>
-<pre><code>// server/lib/pending.ts:251-261
+<pre><code>// server/lib/pending.ts:260-270
 /**
  * Hand every waiting question back to its terminal dialog. Used when the toggle
  * is switched off: "stop accepting remote answers" should release the waits it
