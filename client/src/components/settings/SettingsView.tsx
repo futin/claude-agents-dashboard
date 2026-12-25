@@ -381,7 +381,7 @@ export default function SettingsView() {
                       <span>
                         This is being overridden. <code>CLAUDE_DASHBOARD_IDLE_SECS={server.state.idleOverride.value}</code>{' '}
                         {server.state.idleOverride.source === 'settings.json'
-                          ? <>is set in the <code>env</code> block of <code>~/.claude/settings.json</code>, and the hooks read that first.</>
+                          ? <>is set in the <code>env</code> block of <code>{server.state.idleOverride.path}</code>, and the hooks read that first.</>
                           : <>is exported in the shell, and the hooks read that first.</>}
                         {' '}Remove it for the value above to take effect. The dashboard won’t edit that file for you.
                       </span>
@@ -406,7 +406,7 @@ export default function SettingsView() {
                       <span>
                         This is being overridden. <code>CLAUDE_DASHBOARD_ANSWER_TIMEOUT={server.state.answerOverride.value}</code>{' '}
                         {server.state.answerOverride.source === 'settings.json'
-                          ? <>is set in the <code>env</code> block of <code>~/.claude/settings.json</code>, and the hooks read that first.</>
+                          ? <>is set in the <code>env</code> block of <code>{server.state.answerOverride.path}</code>, and the hooks read that first.</>
                           : <>is exported in the shell, and the hooks read that first.</>}
                         {' '}Remove it for the value above to take effect. The dashboard won’t edit that file for you.
                       </span>

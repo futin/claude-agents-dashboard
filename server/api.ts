@@ -1731,7 +1731,7 @@ async function pinsPayload(config: Config): Promise<PinsResponse> {
     pinned: listPinRows(config, getPinnedProjects(), options),
     recent: listRecentProjects(config, options).filter(r => !r.pinned),
     older: listOlderProjects(config, options),
-    home: nodePath.dirname(claudeHome())
+    home: os.homedir()
   };
 }
 

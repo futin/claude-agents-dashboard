@@ -1,8 +1,9 @@
 /**
  * account.ts — who the CLI is signed in as.
  *
- * Claude Code caches the OAuth profile it fetched at login in
- * `~/.claude.json` under `oauthAccount`: name, email, organisation, seat and
+ * Claude Code caches the OAuth profile it fetched at login in the login
+ * folder's `.claude.json` (`~/.claude.json` for `~/.claude`, inside any other
+ * folder) under `oauthAccount`: name, email, organisation, seat and
  * rate-limit tiers, and whether extra usage is enabled. That record is the
  * ONLY place the account has a name — `lib/usage.ts` talks to the usage
  * endpoint, which answers with percentages and reset times and nothing about
@@ -23,7 +24,7 @@ import fs from 'node:fs';
 
 import type { AccountProfile } from '../../shared/types.js';
 import { identityFile, type LoginFolder } from './account-folders.js';
-import { claudeJsonPath } from './paths.js';
+import { claudeHome } from './paths.js';
 
 /**
  * The plan labels worth printing, keyed by `userRateLimitTier`. A table and not
@@ -96,7 +97,7 @@ export function clearAccountCache(): void {
  * The profile of the login in `folder`, or without one of this process's own; `null` when there isn't one to read. Never throws.
  */
 export function readAccountProfile(homeDir?: string, folder: LoginFolder | null = null): AccountProfile | null {
-  const file = folder ? identityFile(folder.dir, homeDir) : claudeJsonPath(homeDir);
+  const file = identityFile(folder?.dir ?? claudeHome(homeDir), homeDir);
   let key: string;
   try {
     const st = fs.statSync(file);

@@ -80,7 +80,7 @@ without waiting for a real question.
   terminal** button is your way back.
 - **Changing "Away after" in Settings does nothing** — an exported
   `CLAUDE_DASHBOARD_IDLE_SECS` beats it, most often from the `env` block of
-  `~/.claude/settings.json`. The Settings page detects this and names the file; remove it
+  `~/.claude/settings.json`, or of a second account's own `settings.json`. The Settings page detects this and names the file; remove it
   there. (Or you copied the hook instead of symlinking it — see step 2.)
 - **Silent for one session only** — that session is an `autopilot` run whose `~/.claude/autopilot/<session_id>.json` says `status: "running"`: the hook
   exits before the health probe by design (see [remote-answer](../subsystems/remote-answer.md)). Any other status, or no file, routes as usual.

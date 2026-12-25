@@ -30,8 +30,10 @@
  */
 
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
+import { signedInFolders } from './account-folders.js';
 import { writeFileAtomic } from './atomic-write.js';
 import { claudeHome, dashboardStateDir } from './paths.js';
 import type {
@@ -241,30 +243,40 @@ function readStored(): Stored {
   }
 }
 
+function homeAsTilde(file: string, home: string): string {
+  return file.startsWith(home + path.sep) ? '~' + file.slice(home.length) : file;
+}
+
 /**
  * Is an exported `CLAUDE_DASHBOARD_*` var going to beat what we store?
  *
  * The hooks resolve `${VAR:-<from health>}`, so a var set anywhere in Claude
  * Code's environment wins — and the user would change the number here and see
  * nothing happen. We can't read that process's environment, but the two
- * realistic sources are visible from here: the `env` block of
- * `~/.claude/settings.json` (which the CLI injects into every hook), and this
- * server's own shell, which in practice comes from the same profile.
+ * realistic sources are visible from here: the `env` block of a login folder's
+ * `settings.json` (which the CLI injects into every hook), and this server's own
+ * shell, which in practice comes from the same profile. Every signed-in folder is
+ * asked, the main one first, because a second account's sessions read their own
+ * file (#890); then the folder this server reads, for a machine whose Claude has
+ * no login on disk. The first hit is the one named, so a file the other folders
+ * link to is reported once, under the main folder.
  *
  * Detection only. The app never edits `settings.json` — the UI just names the file
  * so the fix is one line away. Read fresh each call, not cached: the point is to
  * stop warning the moment the user removes it.
  */
 export function detectEnvOverride(name: string, homeDir?: string): EnvOverride | null {
-  try {
-    const raw = fs.readFileSync(path.join(claudeHome(homeDir), 'settings.json'), 'utf8');
-    const env = (JSON.parse(raw) as { env?: Record<string, unknown> } | null)?.env;
-    const value = env?.[name];
-    if (value !== undefined && value !== null && String(value) !== '') {
-      return { value: String(value), source: 'settings.json' };
+  for (const dir of new Set([...signedInFolders(homeDir).map(f => f.dir), claudeHome(homeDir)])) {
+    const file = path.join(dir, 'settings.json');
+    try {
+      const env = (JSON.parse(fs.readFileSync(file, 'utf8')) as { env?: Record<string, unknown> } | null)?.env;
+      const value = env?.[name];
+      if (value !== undefined && value !== null && String(value) !== '') {
+        return { value: String(value), source: 'settings.json', path: homeAsTilde(file, homeDir || os.homedir()) };
+      }
+    } catch {
+      /* absent / unreadable / malformed — nothing to warn about */
     }
-  } catch {
-    /* absent / unreadable / malformed — nothing to warn about */
   }
   const fromShell = process.env[name];
   if (fromShell) return { value: fromShell, source: 'environment' };
