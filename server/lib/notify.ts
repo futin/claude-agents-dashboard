@@ -31,12 +31,13 @@
  */
 
 import https from 'node:https';
-import type { ClientRequest, IncomingMessage } from 'node:http';
+import type { ClientRequest } from 'node:http';
 
 import { getState } from './remoteState.js';
 import { findTranscript, projectsRoot } from './scan.js';
 import { buildSessionRowAsync } from './session-row.js';
 import { atDesk, readIdleSecs, type IdleReading } from './idle.js';
+import { readReply } from './http-reply.js';
 import { getSettings } from './settings.js';
 import { staleEnvKeys } from './config.js';
 import type { Config } from './config.js';
@@ -199,8 +200,11 @@ export function failurePhrase(kind: string): string {
   return `Turn failed — ${Object.hasOwn(FAILURE_LABELS, kind) ? FAILURE_LABELS[kind] : 'API error'}`;
 }
 
+/** From the request to the end of ntfy's reply. */
+const SEND_TIMEOUT_MS = 2000;
+
 /** The request call `httpsSend` makes — `https.request`'s shape, narrowed to the one overload it uses. */
-type RequestFn = (url: URL, options: https.RequestOptions, callback: (res: IncomingMessage) => void) => ClientRequest;
+type RequestFn = (url: URL, options: https.RequestOptions) => ClientRequest;
 
 let sender: Sender | null = null;
 let request: RequestFn = https.request;
@@ -412,32 +416,23 @@ export function ntfyHeaders(payload: NotifyPayload): Record<string, string> {
  * rejects**, so fire-and-forget callers stay unable to fail while `sendTest` can
  * still tell a dropped packet from a delivered one.
  */
-function httpsSend(payload: NotifyPayload, config: Config): Promise<SendResult> {
-  return new Promise<SendResult>(resolve => {
-    try {
-      const url = new URL(`${config.ntfyServer}/${payload.topic || config.ntfyTopic}`);
-      const headers = ntfyHeaders(payload);
-
-      const req = request(url, { method: 'POST', timeout: 2000, headers }, res => {
-        const status = res.statusCode ?? 0;
-        const ok = status >= 200 && status < 300;
-        // The body is read only to explain a refusal — ntfy puts the reason
-        // there (unknown topic, rate limit, auth). Capped: a broken server could
-        // answer with anything, and this string ends up in the UI.
-        let body = '';
-        res.setEncoding('utf8');
-        res.on('data', chunk => { if (body.length < 500) body += chunk; });
-        res.on('end', () => resolve({ ok, status, detail: ok ? '' : (body.trim().split('\n')[0] || `HTTP ${status}`) }));
-        res.on('error', () => resolve({ ok, status, detail: ok ? '' : `HTTP ${status}` }));
-      });
-      req.on('error', err => resolve({ ok: false, status: 0, detail: err.message }));
-      req.on('timeout', () => { req.destroy(); resolve({ ok: false, status: 0, detail: 'timed out after 2s' }); });
-      req.end(payload.body);
-    } catch (err) {
-      /* malformed URL from a hand-edited .env */
-      resolve({ ok: false, status: 0, detail: err instanceof Error ? err.message : String(err) });
-    }
-  });
+async function httpsSend(payload: NotifyPayload, config: Config): Promise<SendResult> {
+  let req: ClientRequest;
+  try {
+    req = request(new URL(`${config.ntfyServer}/${payload.topic || config.ntfyTopic}`), { method: 'POST', headers: ntfyHeaders(payload) });
+    req.end(payload.body);
+  } catch (err) {
+    /* malformed URL from a hand-edited .env */
+    return { ok: false, status: 0, detail: err instanceof Error ? err.message : String(err) };
+  }
+  // The body is kept only to explain a refusal — ntfy puts the reason there (unknown topic, rate limit, auth). Capped: a broken server could answer with
+  // anything, and this string ends up in the UI.
+  const reply = await readReply(req, SEND_TIMEOUT_MS, 500);
+  // A reply that was cut has still said whether ntfy took the push, so only one without a status, or without an end, counts as not sent.
+  if (reply.failed === 'timeout' || reply.failed === 'error') return { ok: false, status: 0, detail: reply.detail };
+  const { status } = reply;
+  const ok = status >= 200 && status < 300;
+  return { ok, status, detail: ok ? '' : ((reply.failed ? '' : reply.body).trim().split('\n')[0] || `HTTP ${status}`) };
 }
 
 function deliver(payload: NotifyPayload, config: Config): void | Promise<SendResult> {

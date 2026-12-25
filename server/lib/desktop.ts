@@ -1,14 +1,14 @@
 /**
  * desktop.ts — launch work in the Claude desktop app through its `claude://` links (desktop-launch spec).
  *
- * The routes that call this are reachable over LAN and the tailnet, so a link goes to `open` as one argv entry via `execFile` and never through a shell.
+ * The routes that call this are reachable over LAN and the tailnet, so a link goes to `open` as one argv entry via `runChildOk` and never through a shell.
  * Two small gates sit here too, both in memory and both bounded by a few seconds: the rail caps how many launches the app is handed at once, and a
  * per-session mark stops a second hand-over of the same session while the first is still in flight.
  */
 
-import { execFile } from 'node:child_process';
 import { statSync } from 'node:fs';
 
+import { runChildOk } from './child-run.js';
 import type { OpenRunner } from './open-folder.js';
 
 /** At most this many launches inside one window; the desktop app opens a window per link, so an unbounded burst would flood the screen. */
@@ -18,10 +18,8 @@ export const DESKTOP_WINDOW_MS = 5000;
 
 const DEFAULT_APP_PATH = '/Applications/Claude.app';
 
-// The timeout keeps a hung `open` (a stalled LaunchServices) from holding the request open forever.
-const defaultRun: OpenRunner = (cmd, args) => new Promise((resolve, reject) => {
-  execFile(cmd, args, { timeout: 5000 }, err => (err ? reject(err) : resolve()));
-});
+// The limit keeps a hung `open` (a stalled LaunchServices) from holding the request open forever.
+const defaultRun: OpenRunner = async (cmd, args) => { await runChildOk(cmd, args, { timeoutMs: 5000 }); };
 
 let run: OpenRunner = defaultRun;
 let platform: string | null = null;

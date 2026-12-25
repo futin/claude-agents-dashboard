@@ -503,9 +503,9 @@ export async function run(): Promise<number> {
   t('drift guard: the wrapper source still holds the boot id, ps and lock-shape expressions this module mirrors', () => {
     const src = fs.readFileSync(WRAPPER, 'utf8');
     for (const needle of [
-      `execFileSync('sysctl', ['-n', 'kern.bootsessionuuid'], { encoding: 'utf8', timeout: 2000 }).trim() || null`,
+      `execFileSync('sysctl', ['-n', 'kern.bootsessionuuid'], { encoding: 'utf8', timeout: 2000, killSignal: 'SIGKILL' }).trim() || null`,
       `fs.readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim()`,
-      `execFileSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8', timeout: 2000 })`,
+      `execFileSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8', timeout: 2000, killSignal: 'SIGKILL' })`,
       `JSON.stringify({ pid: process.pid, bootId: this.bootId, job: this.job })`
     ]) assert.ok(src.includes(needle), `wrapper no longer contains: ${needle}`);
   });

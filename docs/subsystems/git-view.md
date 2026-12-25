@@ -81,7 +81,7 @@ placement and arrow-key focus are `client/src/lib/gitQuickMenu.ts`. **Unpin** is
 is a link on a Ready card in Branches, from `gitCompareUrl` (`client/src/lib/gitLinks.ts`) over `originUrl`, for `github.com` and `gitlab.com` only: any other
 host gets no key. **Open folder** is on the Inspector pane for an `ok` repo with a path: `useOpenFolder` posts `POST /api/open-folder` `{path}` with the Answer
 token, and the server runs macOS `open` on it only when the path string-equals a stored pin's, listed or not, the same set Pull
-and Push reach (`server/lib/open-folder.ts`, argv through `execFile`, no
+and Push reach (`server/lib/open-folder.ts`, argv through `runChildOk`, no
 shell). The order of its answers is `405` for a non-POST, `403 bad token` or
 `read-only from this network`, `400`, `501 open folder needs macOS`, `403 not a pinned project` for a path that is not absolute (a relative or `-`-prefixed
 one, refused before the pin list is read), `500 pins read failed` when the pin list cannot be read, `403 not a pinned project` for an absolute path no stored

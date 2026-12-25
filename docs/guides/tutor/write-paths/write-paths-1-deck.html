@@ -770,8 +770,8 @@ const store = createWaitStore&lt;Entry, MessageWaitResult&gt;({
     <details class="qa-item">
       <summary>If the idle threshold is set to 0, does that release every hold instantly, or never?</summary>
       <p>Never. <code>backAtDesk</code>, which the shared reaper in <code>wait-store.ts</code> asks for all three stores,
-      returns false before it even reads idle time when the threshold is zero (<code>idle.ts:83-88</code>), and the
-      fail-direction comment at <code>idle.ts:76-77</code> gives the reason: "Zero disables the idle gate everywhere
+      returns false before it even reads idle time when the threshold is zero (<code>idle.ts:90-95</code>), and the
+      fail-direction comment at <code>idle.ts:83-84</code> gives the reason: "Zero disables the idle gate everywhere
       else (the hooks skip the check entirely), so it disables auto-release too." Zero means "no idle gating",
       not "zero seconds of idleness required". Under that setting a hold ends the ordinary ways — you
       answer, you dismiss, a new hook supersedes it, or its own deadline timer fires.</p>

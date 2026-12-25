@@ -38,6 +38,8 @@ interface WriteBase {
   fetchImpl?: typeof fetch;
   /** Bounds the request and its body read; {@link WRITE_TIMEOUT_MS} when left out. A timeout resolves like a network failure. */
   timeoutMs?: number;
+  /** Ends the request early, for a caller that is going away. Resolves like a network failure too. */
+  signal?: AbortSignal;
 }
 
 /** A call sends the JSON `body` or the `raw` one, never both. */
@@ -60,7 +62,8 @@ const networkFailure = (): WriteResult => ({ status: 0, ok: false, refusal: null
 /** `work`, or a rejection once `signal` aborts — so a `fetchImpl` or body read that ignores the signal is bounded all the same. */
 function bounded<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    if (signal.aborted) { reject(signal.reason); return; }
+    // `work` rejects as well when it got the same signal, so it is always listened to.
+    if (signal.aborted) { work.catch(() => {}); reject(signal.reason); return; }
     const onAbort = (): void => reject(signal.reason);
     signal.addEventListener('abort', onAbort, { once: true });
     work.then(
@@ -70,12 +73,25 @@ function bounded<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 
+/** A signal that aborts with whichever of the two aborts first. By hand, because `AbortSignal.any` needs Safari 17.4 and older phones dictate over this path. */
+function eitherSignal(a: AbortSignal, b: AbortSignal): AbortSignal {
+  const joined = new AbortController();
+  for (const s of [a, b]) {
+    if (s.aborted) joined.abort(s.reason);
+    else s.addEventListener('abort', () => joined.abort(s.reason), { once: true, signal: joined.signal });
+  }
+  return joined.signal;
+}
+
 /**
- * Sends one write with the Answer token, bounded by `timeoutMs`. Never throws: a network failure or a timeout — in the request or in the body read — is
+ * Sends one write with the Answer token, bounded by `timeoutMs`. Never throws: a network failure, a timeout or an abort — in the request or in the body read — is
  * `{ status: 0, ok: false, refusal: null, body: undefined }`.
  */
-export async function postWrite(url: string, { token, body, raw, method = 'POST', fetchImpl = fetch, timeoutMs = WRITE_TIMEOUT_MS }: WriteOptions): Promise<WriteResult> {
-  const signal = AbortSignal.timeout(timeoutMs);
+export async function postWrite(
+  url: string, { token, body, raw, method = 'POST', fetchImpl = fetch, timeoutMs = WRITE_TIMEOUT_MS, signal: caller }: WriteOptions
+): Promise<WriteResult> {
+  const limit = AbortSignal.timeout(timeoutMs);
+  const signal = caller ? eitherSignal(limit, caller) : limit;
   const init: RequestInit = raw !== undefined
     ? { method, headers: authHeaders(token, { 'Content-Type': raw.contentType }), body: raw.body, signal }
     : body === undefined

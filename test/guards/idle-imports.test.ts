@@ -1,7 +1,8 @@
 /**
  * `server/lib/idle.ts` is a leaf: the idle reading and the `atDesk` rule live there so every held-wait store (`wait-store.ts` → `idle.ts`) loads without
  * the push path behind `notify.ts` — the scanner, remote state, config and `node:https`. `notify.ts` depends on idle, never the reverse. Pinned as the exact
- * set of specifiers the file imports, type-only ones included, so a new edge back into the push path fails here by name.
+ * set of specifiers the file imports, type-only ones included, so a new edge back into the push path fails here by name. `child-run.ts`, which it runs `ioreg`
+ * through, is pinned with it.
  */
 import assert from 'node:assert';
 import fs from 'node:fs';
@@ -34,9 +35,10 @@ export function run(): number {
     assert.deepStrictEqual(importSpecifiers(src), ['./b.js', './c.js', './d.js', 'x']);
   }));
 
-  r(test('server/lib/idle.ts imports exactly node:child_process and ./settings.js', () => {
-    const src = fs.readFileSync(path.join(ROOT, 'server', 'lib', 'idle.ts'), 'utf8');
-    assert.deepStrictEqual(importSpecifiers(src), ['./settings.js', 'node:child_process']);
+  r(test('server/lib/idle.ts imports exactly ./child-run.js and ./settings.js, and child-run.ts nothing but node:child_process', () => {
+    const imports = (file: string) => importSpecifiers(fs.readFileSync(path.join(ROOT, 'server', 'lib', file), 'utf8'));
+    assert.deepStrictEqual(imports('idle.ts'), ['./child-run.js', './settings.js']);
+    assert.deepStrictEqual(imports('child-run.ts'), ['node:child_process']);
   }));
 
   console.log(`\n  ${p}/${p + f} passed`);

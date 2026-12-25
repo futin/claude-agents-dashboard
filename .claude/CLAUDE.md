@@ -94,13 +94,15 @@ config; a public tunnel's hostname needs `ALLOWED_HOSTS` (the DNS-rebinding guar
   `lib/token-refresh.ts` and `lib/spawn.ts` launch `claude`; `lib/account-login.ts` launches `claude auth login` to sign in an account; `lib/plugin-trim.ts` launches `claude plugin list --json` for a trimmed spawn's inventory; `lib/git-fetch.ts` launches `git fetch`; `lib/pr-status.ts` launches `gh pr view` with `GH_NO_UPDATE_NOTIFIER=1` and
   `GH_PROMPT_DISABLED=1` set; `lib/git-quick.ts` launches `git fetch`,
   `git merge --ff-only` and `git push` for the Sync menu; `lib/routine-reconcile.ts` launches `launchctl`, `crontab` and
-  `pgrep`; `lib/git-bin.ts` launches `git --exec-path` once per process to name the binary `lib/git-stats.ts` and `lib/git-fetch.ts` both launch;
+  `pgrep`; `lib/git-bin.ts` launches `git --exec-path` once per process (again only after a timeout) to name the binary `lib/git-stats.ts` and `lib/git-fetch.ts` both launch;
   `lib/routine-store.ts` launches `ps` and `sysctl`; `lib/open-folder.ts` launches `open` and `open -R`; `lib/desktop.ts` launches `open` with a `claude://` URL; `lib/routine-run.ts` spawns the
   plugin's `run-routine.mjs` through `spawn.ts`'s `spawnProcess`; `lib/scan.ts` launches `ps` and `lsof` for session liveness; `lib/git-stats.ts`
   launches `git` for the Git view; `lib/usage.ts` launches `security` to read the keychain token; `lib/idle.ts` launches `ioreg` for the idle reading;
   `lib/transcribe.ts` launches the configured `ffmpeg` and whisper binaries; `server/index.ts` launches `open`, `xdg-open` or `cmd /c start` to open the
-  browser on `pnpm start`. `test/guards/outbound.test.ts` pins the list: every `server/` file that imports `node:child_process` must be named here, and
+  browser on `pnpm start`. `test/guards/outbound.test.ts` pins the list: every `server/` file that imports `node:child_process` or `lib/child-run.ts` must be named here, and
   every program a `server/` file launches by literal name is pinned per file there (`COMMANDS`) and must appear here in backticks.
+  A bounded child goes through `lib/child-run.ts`, the only place that may wait for one: it settles from its own timer when the child will not end.
+  `test/guards/exec-timeout.test.ts` lists the files that start one themselves, each with its reason (#862).
   Two npm packages are allowed, by name, each with zero runtime deps of its own and pinned to a git tag: `lookout-widgets`, the Lookout contract producer
   behind `/api/hub/widgets`, and `release-kit`, whose reader is the one reader of the tag-message contract its release workflow writes (spec
   `docs/superpowers/specs/2026-10-15-release-pipeline-design.md` D7) and, as `createReleasesReader`, backs `/api/releases`; it uses Node built-ins only and launches `git`, so it is no

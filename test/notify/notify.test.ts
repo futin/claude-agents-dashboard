@@ -496,6 +496,27 @@ export async function run(): Promise<number> {
       assert.ok(Date.now() - started >= 1900, 'the 2s timeout, not an early give-up');
     })))) p++; else f++;
 
+  // #862: `timeout` on a request is an idle limit, and every byte starts it again.
+  if (await testAsync('the real transport: a reply that trickles without end times out after 2s all the same', () => withRealTransport(() =>
+    withNtfy((_req, res) => {
+      res.writeHead(200);
+      const drip = setInterval(() => res.write('.'), 100);
+      res.on('close', () => clearInterval(drip));
+    }, async server => {
+      const sent = sendTest(conf({ ntfyServer: server })).then(r => r.outcome);
+      const outcome = await Promise.race([sent, new Promise<string>(resolve => setTimeout(resolve, 4000, 'hung'))]);
+      assert.strictEqual(outcome, `couldn't reach ${server}: timed out after 2s`);
+    })))) p++; else f++;
+
+  if (await testAsync('the real transport: a reply cut in its body keeps the status that ntfy gave', () => withRealTransport(async () => {
+    for (const [status, want] of [[200, 'sent to'], [429, 'refused it (HTTP 429): HTTP 429']] as const) {
+      await withNtfy((_req, res) => { res.writeHead(status); res.write('half a li'); setTimeout(() => res.destroy(), 20); }, async server => {
+        const { outcome } = await sendTest(conf({ ntfyServer: server }));
+        assert.ok(outcome.includes(want), outcome);
+      });
+    }
+  }))) p++; else f++;
+
   if (await testAsync('the real transport: a malformed NTFY_SERVER is reported, not thrown', () => withRealTransport(async () => {
     const { outcome } = await sendTest(conf({ ntfyServer: 'not a url' }));
     assert.strictEqual(outcome, "couldn't reach not a url: Invalid URL");

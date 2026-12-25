@@ -54,7 +54,8 @@ is never used as a name, and only the default account's address reaches the clie
 
 The file is per machine, not per checkout or login, so a production and a dev dashboard agree. It is never resolved through `CLAUDE_CONFIG_DIR`. The server only
 adds entries; everything else changes by the user's edit, and an account whose folder disappears stays listed. Several servers write it, so a write takes a lock
-file and starts from a fresh read. Neither of two faults is ever "repaired", and in both the accounts cannot be edited:
+file and starts from a fresh read. Only an edit waits for that lock, for up to 1 s, and it blocks the server meanwhile. Reading the accounts, which every poll
+does, tries it once and never waits: when another server holds it, the accounts are listed as they are and a new one is added by a later read (#862). Neither of two faults is ever "repaired", and in both the accounts cannot be edited:
 
 - **A file that does not parse**, or is not one the server would have written: the accounts list under default names, and nothing tells which one the user
   chose. With more than one login here a new session that names no account is therefore refused (409), as is every step of a routine, and the readers below

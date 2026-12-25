@@ -5,7 +5,6 @@
  * through the runner seam, and only labels and lines carrying this feature's prefix or markers are ever written or removed.
  */
 
-import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -15,6 +14,7 @@ import type { CalendarInterval } from '../../shared/cron.js';
 import type { ReconcileChange, ReconcileReport, ReconcileState, RoutineJob } from '../../shared/types.js';
 import type { Config } from './config.js';
 import { writeFileAtomic } from './atomic-write.js';
+import { runChild } from './child-run.js';
 import { claudeHome } from './paths.js';
 import { machineName, routineDirs, routineEnv } from './routine-config.js';
 import { createProbe, isOwner, readJobs, wrapperAlive } from './routine-store.js';
@@ -45,22 +45,11 @@ const RUN_TIMEOUT_MS = 15_000;
 
 /** The real runner: no shell, `input` on stdin, a spawn failure answered as exit 127 rather than thrown. Exported for its own test only. */
 export function realRunner(): RoutineRunner {
-  return (cmd, args, input) => new Promise((resolve) => {
-    let stdout = '';
-    let stderr = '';
-    let settled = false;
-    const done = (code: number): void => { if (!settled) { settled = true; clearTimeout(timer); resolve({ code, stdout, stderr }); } };
-    const child = spawn(cmd, args, { stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'] });
-    const timer = setTimeout(() => { child.kill('SIGKILL'); stderr += `${cmd} timed out`; }, RUN_TIMEOUT_MS);
-    child.stdout?.setEncoding('utf8').on('data', (d: string) => { stdout += d; });
-    child.stderr?.setEncoding('utf8').on('data', (d: string) => { stderr += d; });
-    child.on('error', (e) => { stderr += e.message; done(127); });
-    child.on('close', (code) => done(code ?? 1));
-    // stdin is a stream with its own 'error', which the child's listener above does not hear: a `crontab -` that exits before reading
-    // its input fails the write with an async EPIPE, and unheard that ends the server (spawn.ts guards the same case). 'close' settles.
-    child.stdin?.on('error', (e) => { stderr += e.message; });
-    if (input !== undefined) child.stdin?.end(input);
-  });
+  return async (cmd, args, input = '') => {
+    const r = await runChild(cmd, args, { timeoutMs: RUN_TIMEOUT_MS, input, maxBuffer: 16 * 1024 * 1024 });
+    const why = r.error?.message ?? (r.timedOut ? `${cmd} timed out` : '');
+    return { code: r.error ? 127 : r.code ?? 1, stdout: r.stdout, stderr: r.stderr + why };
+  };
 }
 
 let runner: RoutineRunner = realRunner();

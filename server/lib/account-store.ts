@@ -18,6 +18,7 @@ import { writeFileAtomic } from './atomic-write.js';
 
 export const ACCOUNT_COLORS: readonly AccountColor[] = ['a1', 'a2', 'a3', 'a4', 'a5', 'a6'];
 
+/** How long a user's edit waits for the lock. A read does not wait: the sessions poll reads the accounts, and a wait blocks the whole server (#862). */
 const LOCK_WAIT_MS = 1_000;
 /** A lock this old belongs to a process that died holding it: every hold is one read and one small write. */
 const LOCK_ABANDONED_MS = 10_000;
@@ -72,7 +73,7 @@ export function writableHere(p: string): boolean {
   }
 }
 
-/** Block this thread for `ms`. The lock is held for a millisecond or two, so a wait is rare and short; an async one would make every reader async. */
+/** Block this thread for `ms`. Only an edit waits, and the lock is held for a millisecond or two, so a wait is rare and short. */
 function pause(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
@@ -102,29 +103,43 @@ function clearAbandoned(lock: string): boolean {
   }
 }
 
+/** Make the lock file with our `token` in it. False when somebody has it; throws, leaving no file, when it cannot be written: a full disk makes one, then fails. */
+function takeLock(lock: string, token: string): boolean {
+  let fd: number;
+  try {
+    fd = fs.openSync(lock, 'wx');
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'EEXIST') return false;
+    throw e;
+  }
+  try {
+    fs.writeFileSync(fd, token);
+  } catch (e) {
+    fs.unlinkSync(lock);
+    throw e;
+  } finally {
+    fs.closeSync(fd);
+  }
+  return true;
+}
+
 /**
- * Run `fn` while holding `accounts.json.lock`. False when the lock could not be had: the folder is not writable, or another process kept it for a second.
- * The file holds a token of ours, so a holder whose lock was taken over as abandoned does not remove the new holder's.
+ * Run `fn` while holding `accounts.json.lock`. False when the lock could not be had: the folder is not writable, or another process kept it for `waitMs`, which
+ * is 0 for a caller that must not block. The file holds a token of ours, so a holder whose lock was taken over as abandoned does not remove the new holder's.
  */
-function withLock(homeDir: string | undefined, fn: () => void): boolean {
+function withLock(homeDir: string | undefined, waitMs: number, fn: () => void): boolean {
   const lock = `${accountStoreFile(homeDir)}.lock`;
   const token = `${process.pid}.${Date.now()}.${Math.random()}`;
-  const deadline = Date.now() + LOCK_WAIT_MS;
+  const deadline = Date.now() + waitMs;
   try {
     fs.mkdirSync(path.dirname(lock), { recursive: true });
+    while (!takeLock(lock, token)) {
+      if (clearAbandoned(lock)) continue;
+      if (Date.now() >= deadline) return false;
+      pause(10);
+    }
   } catch {
     return false;
-  }
-  for (;;) {
-    try {
-      fs.writeFileSync(lock, token, { flag: 'wx' });
-      break;
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') return false;
-    }
-    if (clearAbandoned(lock)) continue;
-    if (Date.now() >= deadline) return false;
-    pause(10);
   }
   try {
     fn();
@@ -154,7 +169,10 @@ function addMissing(store: StoredFile, uuids: readonly string[], folders: readon
 
 const defaultName = (number: number): string => `Account ${number}`;
 
-/** Every account this machine knows, by number, adding an entry for any it sees for the first time. Never throws. */
+/**
+ * Every account this machine knows, by number, adding an entry for any it sees for the first time. Never throws and never waits: while another process has the
+ * lock, a new account is listed unsaved, and a later call saves it.
+ */
 export function knownAccounts(opts: AccountStoreOptions = {}): KnownAccounts {
   const { homeDir, desktopUuids = [] } = opts;
   const folders = listLoginFolders(homeDir);
@@ -164,7 +182,7 @@ export function knownAccounts(opts: AccountStoreOptions = {}): KnownAccounts {
 
   if (editable && uuids.some(u => !store!.accounts.some(a => a.accountUuid === u))) {
     try {
-      withLock(homeDir, () => {
+      withLock(homeDir, 0, () => {
         const fresh = readAccountStore(homeDir);
         if (!fresh) return;
         if (addMissing(fresh, uuids, folders, opts.nowMs ?? Date.now())) write(fresh, homeDir);
@@ -232,14 +250,16 @@ function applyPatch(store: StoredFile, entry: StoredAccount, patch: AccountPatch
   return { ok: true };
 }
 
-/** One user edit: lock, fresh read, change, write. `edit` sees the store as it is on disk at that moment. */
+/** One user edit: lock, fresh read, change, write. `edit` sees the store as it is on disk at that moment, with every account that is listed but not saved yet. */
 function editStore(opts: AccountStoreOptions, edit: (store: StoredFile) => AccountEdit): AccountEdit {
-  if (!knownAccounts(opts).editable) return NOT_EDITABLE; // also writes the first entries, so there is something to edit
+  if (!knownAccounts(opts).editable) return NOT_EDITABLE;
   let result: AccountEdit = NOT_EDITABLE;
   try {
-    const held = withLock(opts.homeDir, () => {
+    const held = withLock(opts.homeDir, LOCK_WAIT_MS, () => {
       const store = readAccountStore(opts.homeDir);
       if (!store) return;
+      const folders = listLoginFolders(opts.homeDir);
+      addMissing(store, [...folders.map(f => f.accountUuid), ...opts.desktopUuids ?? []], folders, opts.nowMs ?? Date.now());
       result = edit(store);
       if (result.ok) write(store, opts.homeDir);
     });
