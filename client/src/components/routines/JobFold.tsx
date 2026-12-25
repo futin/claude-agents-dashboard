@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import type { RoutineJobRow, RoutineRun, RoutineStep } from '../../../../shared/types';
 import { useRoutineRuns } from '../../hooks/useRoutineRuns';
 import {
-  canRunAgain, chipClass, foldRuns, formatStat, jobErrorsText, medianMs, runErrLine, runKicker, splitSteps, stepNote, stepName, stepPill, stepTook, successRate
+  canRunAgain, chipClass, foldRuns, formatStat, jobErrorsText, medianMs, runAgainOnly, runErrLine, runKicker, splitSteps, stepNote, stepName, stepPill, stepTook, successRate
 } from '../../lib/routines';
 import type { RoutineCtl } from './ctl';
 import SessionLink from './SessionLink';
@@ -70,7 +70,7 @@ function FoldRun({ run, row, ctl, first }: { run: RoutineRun; row: RoutineJobRow
 function StepLine({ step, run, row, ctl }: { step: RoutineStep; run: RoutineRun; row: RoutineJobRow | null; ctl: RoutineCtl }) {
   const pill = stepPill(step, run.state);
   const note = stepNote(step);
-  const again = canRunAgain(step, row, ctl.owner);
+  const again = canRunAgain(step, row, ctl.owner, ctl.pins) ? runAgainOnly(step, ctl.pins) : null;
   const name = stepName(step, run);
   const took = stepTook(step, run, ctl.now);
 
@@ -86,7 +86,7 @@ function StepLine({ step, run, row, ctl }: { step: RoutineStep; run: RoutineRun;
       <span className="rtn-hide">{step.model ?? ''}</span>
       <span className="rtn-links">
         {again && (
-          <button type="button" className="git-link" disabled={ctl.locked || ctl.busy.has(`run:${run.job}`)} onClick={() => ctl.runNow(run.job, [step.repo!])}>run again</button>
+          <button type="button" className="git-link" disabled={ctl.locked || ctl.busy.has(`run:${run.job}`)} onClick={() => ctl.runNow(run.job, again)}>run again</button>
         )}
         {step.sessionId && <SessionLink id={step.sessionId} ctl={ctl} />}
       </span>

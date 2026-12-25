@@ -306,6 +306,25 @@ export function parseJob(name, text, machine) {
     });
 }
 /**
+ * The pin a `foreach` entry means. A pin is identified by its dirName; its name is a short form that works while exactly one listed pin has it. Listed pins
+ * go first, by name and then by dirName, so an unlisted pin never makes a name ambiguous. Ambiguity counts listed pins whatever their path.
+ */
+export function matchPin(entry, pins) {
+    const listed = pins.filter((p) => p.listed);
+    const byName = listed.filter((p) => p.name === entry);
+    if (byName.length > 1)
+        return { ambiguous: byName };
+    const pin = byName[0] ?? listed.find((p) => p.dirName === entry);
+    if (pin)
+        return { pin };
+    const unlisted = pins.find((p) => p.name === entry || p.dirName === entry);
+    return unlisted ? { unlisted } : null;
+}
+/** What a routine file writes for `pin`: its name while no other listed pin has it, else its dirName. */
+export function fileEntry(pin, pins) {
+    return pins.some((p) => p.listed && p.dirName !== pin.dirName && p.name === pin.name) ? pin.dirName : pin.name;
+}
+/**
  * Ambiguity check for `foreach: [names]`: a name shared by two listed pins cannot say which repo is meant, so the file must use a dirName. A name
  * matching no listed pin is not an error here — the wrapper skips it as `not pinned` on a machine that lacks it. Line 0: pins carry no file position.
  */
@@ -313,11 +332,10 @@ export function checkPins(job, pins) {
     if (!Array.isArray(job.foreach))
         return [];
     const errors = [];
-    const listed = pins.filter((p) => p.listed);
     for (const entry of job.foreach) {
-        const byName = listed.filter((p) => p.name === entry);
-        if (byName.length > 1) {
-            errors.push({ line: 0, message: `foreach: ${entry} is ambiguous here (${byName.map((p) => p.dirName).join(', ')}); use the dirName` });
+        const hit = matchPin(entry, pins);
+        if (hit && 'ambiguous' in hit) {
+            errors.push({ line: 0, message: `foreach: ${entry} is ambiguous here (${hit.ambiguous.map((p) => p.dirName).join(', ')}); use the dirName` });
         }
     }
     return errors;

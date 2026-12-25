@@ -7,7 +7,7 @@ import fs from 'node:fs';
 
 import {
   busyAdd, busyRemove, canRunAgain, chipClass, costDelta, createPollSeq, focusRunNote, foldRuns, foreachLine, formatStat, groupRunsByDay, isFanOut, jobErrorText, jobErrorsText, jobTemplate, jobsSubtitle, launchdLabel, medianMs, nameProblem,
-  readForeach, dayBars, failedCount, fanChip, nextFire, shellJobMs, nextText, reconcileChip, reconcilePreview, rowText, runClock, dotTone, topFailure, jobPins, pinOutcome, stepErrLine, runErrLine, runKicker, runPill, runRowErr, runRowNote, runsQueryString, setRepos,
+  readForeach, dayBars, failedCount, fanChip, nextFire, shellJobMs, nextText, reconcileChip, reconcilePreview, rowText, runClock, dotTone, topFailure, jobFansOut, jobPins, pinFailed, pinOutcome, runAgainOnly, stepErrLine, runErrLine, runKicker, runPill, runRowErr, runRowNote, runsQueryString, setRepos,
   pausedLook, permissionNote, routinePermission, splitNext, splitSteps, stepErrText, stepNote, stepOutLine, stepName, stepPill, stepTook, successRate, topTokenShare, withLate, writeFailureText
 } from '../../client/src/lib/routines.js';
 import { nextSessionRow } from '../../client/src/lib/chatRow.js';
@@ -609,19 +609,83 @@ export function run(): number {
     assert.strictEqual(topFailure([r('a', 'failed'), r('a', 'lost')]), 'all 2 from a');
   });
 
-  t('jobPins: pinned = listed pins only, a list is kept as written, cwd is none', () => {
-    const pins = [{ name: 'x', listed: true }, { name: 'dead', listed: false }, { name: 'y', listed: true }];
-    assert.deepStrictEqual(jobPins('pinned', pins), ['x', 'y']);
-    assert.deepStrictEqual(jobPins(['y', 'not-here'], pins), ['y', 'not-here']);
+  const mkPin = (dirName: string, name: string, path: string | null = `/r/${name}`, listed = true) => ({ dirName, name, path, listed });
+  const WORK = mkPin('-w-api', 'api', '/w/api');
+  const OSS = mkPin('-o-api', 'api', '/o/api');
+  const WEB = mkPin('-w-web', 'web', '/w/web');
+
+  t('jobPins: pinned = listed pins only, a list keeps its order and its unpinned entries, cwd is none', () => {
+    const pins = [mkPin('-x', 'x'), mkPin('-dead', 'dead', null, false), mkPin('-y', 'y')];
+    assert.deepStrictEqual(jobPins('pinned', pins).map(p => p.key), ['-x', '-y']);
+    assert.deepStrictEqual(jobPins(['y', 'not-here'], pins), [
+      { key: '-y', name: 'y', where: null, path: '/r/y' }, { key: 'not-here', name: 'not-here', where: null, path: null }
+    ]);
     assert.deepStrictEqual(jobPins(null, pins), []);
   });
 
-  t('pinOutcome and stepErrLine: the pin\'s step pill, and the last output line before why', () => {
-    const run = mkRun({ state: 'failed', steps: [step({ repo: 'a', outcome: 'failed', exit: 1 }), step({ repo: 'b', outcome: 'ok' })] });
-    assert.deepStrictEqual(pinOutcome(run, 'a'), { text: 'exit 1', tone: 'red' });
-    assert.deepStrictEqual(pinOutcome(run, 'b'), { text: 'ok', tone: 'green' });
-    assert.strictEqual(pinOutcome(run, 'c'), null);
-    assert.strictEqual(pinOutcome(null, 'a'), null);
+  t('jobPins: two pins named api have their own keys and show their paths; the pin beside them does not (#852)', () => {
+    const rows = [{ key: '-w-api', name: 'api', where: '/w/api', path: '/w/api' }, { key: '-o-api', name: 'api', where: '/o/api', path: '/o/api' }];
+    assert.deepStrictEqual(jobPins('pinned', [WORK, OSS, WEB]), [...rows, { key: '-w-web', name: 'web', where: null, path: '/w/web' }]);
+    assert.deepStrictEqual(jobPins(['-w-api', '-o-api'], [WORK, OSS, WEB]), rows);
+    assert.deepStrictEqual(jobPins(['-o-api', 'web'], [WORK, OSS, WEB]).map(p => p.where), [null, null], 'the twin is not in this job');
+  });
+
+  t('jobPins: an ambiguous entry stays as written; two entries for one pin are one row', () => {
+    assert.deepStrictEqual(jobPins(['api'], [WORK, OSS]), [{ key: 'api', name: 'api', where: null, path: null }]);
+    assert.deepStrictEqual(jobPins(['web', '-w-web'], [WEB]).map(p => p.key), ['-w-web']);
+  });
+
+  t('pinOutcome: the step that ran in the pin\'s path, so a dirName entry and each of two same-named pins find their own (#852)', () => {
+    const run = mkRun({ state: 'failed', steps: [
+      step({ repo: 'api', cwd: '/w/api', outcome: 'ok' }), step({ repo: 'api', cwd: '/o/api', outcome: 'failed', exit: 1 })
+    ] });
+    const [work, oss] = jobPins('pinned', [WORK, OSS]);
+    assert.deepStrictEqual(pinOutcome(run, work, [WORK, OSS]), { text: 'ok', tone: 'green' });
+    assert.deepStrictEqual(pinOutcome(run, oss, [WORK, OSS]), { text: 'exit 1', tone: 'red' });
+    assert.deepStrictEqual(pinOutcome(run, jobPins(['-o-api'], [WORK, OSS])[0], [WORK, OSS]), { text: 'exit 1', tone: 'red' });
+  });
+
+  t('pinOutcome: no step in the path falls back to the name, unless another row shares it; a null path never matches a null cwd', () => {
+    const run = mkRun({ state: 'failed', steps: [step({ repo: 'api', cwd: '/old/api', outcome: 'failed', exit: 1 }), step({ repo: 'gone', cwd: null, outcome: 'skipped' })] });
+    assert.deepStrictEqual(pinOutcome(run, jobPins('pinned', [WORK])[0], [WORK]), { text: 'exit 1', tone: 'red' });
+    for (const pin of jobPins('pinned', [WORK, OSS])) assert.strictEqual(pinOutcome(run, pin, [WORK, OSS]), null, pin.key);
+    assert.strictEqual(pinOutcome(run, jobPins(['other'], [])[0], []), null);
+    assert.strictEqual(pinOutcome(null, jobPins(['api'], [WORK])[0], [WORK]), null);
+  });
+
+  t('runAgainOnly: the dirName of the pin the step ran in; the repo name only for a step with no folder (#852)', () => {
+    const pins = [WORK, OSS];
+    assert.deepStrictEqual(runAgainOnly(step({ repo: 'api', cwd: '/w/api' }), pins), ['-w-api']);
+    assert.deepStrictEqual(runAgainOnly(step({ repo: 'api', cwd: '/o/api' }), pins), ['-o-api']);
+    assert.deepStrictEqual(runAgainOnly(step({ repo: 'api', cwd: null }), [mkPin('-n', '-n', null)]), ['api']);
+  });
+
+  t('runAgainOnly and canRunAgain: a step whose folder is no pin is not run again, whatever pins are listed or before the pins are read (#852)', () => {
+    const old = step({ repo: 'api', cwd: '/w/api', outcome: 'failed' });
+    for (const pins of [[OSS], [OSS, mkPin('-x-api', 'api', '/x/api')], [mkPin('-n-api', 'api', null)], [WEB], []]) {
+      assert.strictEqual(runAgainOnly(old, pins), null);
+      assert.strictEqual(canRunAgain(old, mkRow(), true, pins), false);
+    }
+    assert.strictEqual(canRunAgain(old, mkRow(), true, [WORK, OSS]), true);
+  });
+
+  t('pinOutcome: a step of a repo that is still pinned is not shown on another row by name (#852)', () => {
+    const run = mkRun({ state: 'failed', steps: [step({ repo: 'api', cwd: '/w/api', outcome: 'failed', exit: 1 })] });
+    const [oss] = jobPins(['-o-api'], [WORK, OSS]);
+    assert.strictEqual(pinOutcome(run, oss, [WORK, OSS]), null);
+    assert.deepStrictEqual(pinOutcome(run, oss, [OSS]), { text: 'exit 1', tone: 'red' }, 'no pin has /w/api: the repo may have moved');
+  });
+
+  t('pinFailed: a red step that ran in the pin\'s folder, not one found by name in another folder (#852)', () => {
+    const run = mkRun({ state: 'failed', steps: [step({ repo: 'api', cwd: '/w/api', outcome: 'failed', exit: 1 }), step({ repo: 'web', cwd: '/w/web' })] });
+    const failed = (pins: typeof WORK[]) => jobPins('pinned', pins).filter(p => pinFailed(run, p, pins)).map(p => p.key);
+    assert.deepStrictEqual(failed([WORK, WEB]), ['-w-api']);
+    assert.deepStrictEqual(failed([OSS, WEB]), []);
+    const noCwd = mkRun({ state: 'failed', steps: [step({ repo: 'api', cwd: null, outcome: 'failed', exit: 1 })] });
+    assert.strictEqual(pinFailed(noCwd, jobPins('pinned', [OSS])[0], [OSS]), true);
+  });
+
+  t('stepErrLine: the last output line before why', () => {
     assert.strictEqual(stepErrLine(step({ tail: 'one\nfatal: no auth\n\n', why: 'exit 1' })), 'fatal: no auth');
     assert.strictEqual(stepErrLine(step({ tail: null, why: 'timeout' })), 'timeout');
     assert.strictEqual(stepErrLine(step({ tail: null, why: null })), null);
@@ -701,14 +765,19 @@ export function run(): number {
   t('canRunAgain: a failed or timed-out repo step of an idle job, for the owner; each condition alone turns it off', () => {
     const failed = step({ repo: 'api', outcome: 'failed' });
     const row = mkRow();
-    assert.strictEqual(canRunAgain(failed, row, true), true);
-    assert.strictEqual(canRunAgain(step({ repo: 'api', outcome: 'timeout' }), row, true), true);
-    for (const outcome of ['ok', 'skipped', 'stopped'] as const) assert.strictEqual(canRunAgain(step({ repo: 'api', outcome }), row, true), false, outcome);
-    assert.strictEqual(canRunAgain(step({ repo: null, outcome: 'failed' }), row, true), false);
-    assert.strictEqual(canRunAgain(failed, null, true), false);
-    assert.strictEqual(canRunAgain(failed, mkRow({ job: null }), true), false);
-    assert.strictEqual(canRunAgain(failed, mkRow({ running: mkRun({ state: 'running' }) }), true), false);
-    assert.strictEqual(canRunAgain(failed, row, false), false);
+    assert.strictEqual(canRunAgain(failed, row, true, []), true);
+    assert.strictEqual(canRunAgain(step({ repo: 'api', outcome: 'timeout' }), row, true, []), true);
+    for (const outcome of ['ok', 'skipped', 'stopped'] as const) assert.strictEqual(canRunAgain(step({ repo: 'api', outcome }), row, true, []), false, outcome);
+    assert.strictEqual(canRunAgain(step({ repo: null, outcome: 'failed' }), row, true, []), false);
+    assert.strictEqual(canRunAgain(failed, null, true, []), false);
+    assert.strictEqual(canRunAgain(failed, mkRow({ job: null }), true, []), false);
+    assert.strictEqual(canRunAgain(failed, mkRow({ running: mkRun({ state: 'running' }) }), true, []), false);
+    assert.strictEqual(canRunAgain(failed, row, false, []), false);
+    assert.strictEqual(canRunAgain(failed, mkRow({ job: mkJob({ foreach: null }) }), true, []), false, 'the file has a single cwd now');
+  });
+
+  t('jobFansOut: pinned or a list, not a single-cwd job', () => {
+    assert.deepStrictEqual((['pinned', ['a'], null] as const).map(foreach => jobFansOut({ foreach: foreach as RoutineJob['foreach'] })), [true, true, false]);
   });
 
   t('the permission warning comes from permissionNote() in both drawer views; JobRows keeps no copy of it (#672)', () => {
@@ -836,7 +905,6 @@ export function run(): number {
 
   if (test('fanChip: a pinned job counts the listed pins; a list counts itself', () => {
     const pins = [{ name: 'a', listed: true }, { name: 'b', listed: false }, { name: 'c', listed: true }];
-    assert.strictEqual(jobPins('pinned', pins).length, 2);
     assert.deepStrictEqual(fanChip('pinned', null, pins), { long: '× 2 pinned', short: '× 2' });
     assert.deepStrictEqual(fanChip(['x', 'y', 'z'], null, pins), { long: '× 3', short: '× 3' });
   })) p++; else f++;

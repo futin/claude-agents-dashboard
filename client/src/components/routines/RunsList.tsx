@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type RefObject } from 'react';
 import type { RoutineJobRow, RoutineRun, RoutineRunsQuery, RoutineStep } from '../../../../shared/types';
 import { useRoutineRuns } from '../../hooks/useRoutineRuns';
 import {
-  canRunAgain, chipClass, dotTone, focusRunNote, formatStat, groupRunsByDay, isFanOut, runClock, runPill, runRowNote, splitSteps, stepNote, stepName,
+  canRunAgain, chipClass, dotTone, focusRunNote, formatStat, groupRunsByDay, isFanOut, runAgainOnly, runClock, runPill, runRowNote, splitSteps, stepNote, stepName,
   stepPill, stepTook
 } from '../../lib/routines';
 import Chevron from '../Chevron';
@@ -131,7 +131,7 @@ function RunRow({ run, row, ctl, open, manual, onFlip, focusRef }: {
 function StepRow({ step, run, row, ctl }: { step: RoutineStep; run: RoutineRun; row: RoutineJobRow | null; ctl: RoutineCtl }) {
   const pill = stepPill(step, run.state);
   const note = stepNote(step);
-  const again = canRunAgain(step, row, ctl.owner);
+  const again = canRunAgain(step, row, ctl.owner, ctl.pins) ? runAgainOnly(step, ctl.pins) : null;
   return (
     <div className="rtn-runrow">
       <span />
@@ -145,7 +145,7 @@ function StepRow({ step, run, row, ctl }: { step: RoutineStep; run: RoutineRun; 
       <span className="rtn-hide">{step.costUsd !== null ? formatStat(step.costUsd, 'usd') : ''}</span>
       <span className="rtn-hide" />
       <span className="rtn-links">
-        {again && <button type="button" className="git-link" disabled={ctl.locked || ctl.busy.has(`run:${run.job}`)} onClick={() => ctl.runNow(run.job, [step.repo!])}>run again</button>}
+        {again && <button type="button" className="git-link" disabled={ctl.locked || ctl.busy.has(`run:${run.job}`)} onClick={() => ctl.runNow(run.job, again)}>run again</button>}
         {step.sessionId && <SessionLink id={step.sessionId} ctl={ctl} />}
       </span>
     </div>

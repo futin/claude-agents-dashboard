@@ -5,8 +5,8 @@
  */
 import { describeCron, isManualCron, parseCron } from '../../../shared/cron';
 import { frontmatterFence, frontmatterKeyIndex, scalarEnd, writeFrontmatterLine, type FrontmatterFence } from '../../../shared/frontmatter';
-import { DEFAULT_TIMEOUT_MS, KEY_ORDER, PERMISSION_MODES, TIMEOUT_RE, unquote, type JobError } from '../../../shared/routine-file';
-import { readForeach, setRepos, type ForeachMode } from './routines';
+import { DEFAULT_TIMEOUT_MS, KEY_ORDER, PERMISSION_MODES, TIMEOUT_RE, fileEntry, matchPin, unquote, type JobError, type PinSnapshot } from '../../../shared/routine-file';
+import { entryPin, pinLabels, readForeach, setRepos, type ForeachMode, type PinLabel } from './routines';
 
 export type FormKind = 'shell' | 'claude' | null;
 
@@ -42,18 +42,32 @@ export type Schedule =
   | { preset: 'custom'; text: string };
 export type Repos = { mode: ForeachMode; picks: string[]; cwd: string };
 
-/** The Pick chips in the order they draw: the job's own picks first, then every pin not already among them. A pick no longer pinned keeps its place. */
-export function reposPickList(v: Repos, pinNames: string[]): string[] {
-  return [...v.picks, ...pinNames.filter(n => !v.picks.includes(n))];
+/** A Pick chip: `value` is what the file's `foreach` list holds for it. */
+export interface RepoChip extends PinLabel { value: string }
+
+/** Every listed pin as a `foreach` list writes it. */
+export function pinEntries(pins: PinSnapshot[]): string[] {
+  return pins.filter(p => p.listed).map(p => fileEntry(p, pins));
+}
+
+/**
+ * The Pick chips in the order they draw: the job's own picks first, as written, then every listed pin no pick means already, by name or dirName. A pick no
+ * longer pinned keeps its place.
+ */
+export function reposPickList(v: Repos, pins: PinSnapshot[]): RepoChip[] {
+  const meant = new Set(v.picks.map(entry => matchPin(entry, pins)).map(hit => (hit && 'pin' in hit ? hit.pin.dirName : null)));
+  const values = [...new Set([...v.picks, ...pins.filter(p => p.listed && !meant.has(p.dirName)).map(p => fileEntry(p, pins))])];
+  const labels = pinLabels(values.map(value => entryPin(value, pins)));
+  return values.map((value, i) => ({ value, ...labels[i] }));
 }
 
 /**
  * The Repos value after the segmented control picks `mode`, or `null` when it is already the mode. Pick starts from every pin, so switching from All pinned
  * changes nothing that runs until a chip is turned off; a job that already has picks keeps them. Any other mode clears the picks. `cwd` is carried over.
  */
-export function reposSwitch(v: Repos, mode: Repos['mode'], pinNames: string[]): Repos | null {
+export function reposSwitch(v: Repos, mode: Repos['mode'], entries: string[]): Repos | null {
   if (mode === v.mode) return null;
-  return mode === 'pick' ? { mode, picks: v.picks.length > 0 ? v.picks : pinNames, cwd: v.cwd } : { mode, picks: [], cwd: v.cwd };
+  return mode === 'pick' ? { mode, picks: v.picks.length > 0 ? v.picks : entries, cwd: v.cwd } : { mode, picks: [], cwd: v.cwd };
 }
 
 /** One Pick chip toggled: removed from the picks when it is in them, appended otherwise. */

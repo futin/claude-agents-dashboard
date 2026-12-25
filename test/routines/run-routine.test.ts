@@ -310,6 +310,79 @@ export async function run(): Promise<number> {
     assert.deepStrictEqual(ofKind(log(fx), 'step-start').map((r) => r.repo), ['a', 'c', 'b', 'c']);
   }));
 
+  /** Two listed pins named api, plus web, in a `foreach: pinned` shell job. Returns the two api paths. */
+  const twoApis = (fx: Fx, foreach = 'pinned'): { a: string; b: string } => {
+    const [a, b] = [repo(fx, 'work/api'), repo(fx, 'oss/api')];
+    writePins(fx, [
+      { dirName: '-w-api', name: 'api', path: a, listed: true }, { dirName: '-o-api', name: 'api', path: b, listed: true },
+      { dirName: '-w-web', name: 'web', path: repo(fx, 'work/web'), listed: true },
+    ]);
+    shellJob(fx, 'fan', 'true', [`foreach: ${foreach}`]);
+    return { a, b };
+  };
+  const refusedOnly = (fx: Fx, job: string, only: string[], error: string): void => {
+    assert.strictEqual(wrap(fx, [job, '--trigger', 'manual', '--only', ...only]).code, 1);
+    const recs = log(fx);
+    assert.deepStrictEqual(kinds(recs), ['start', 'end']);
+    assert.strictEqual(recs[0].steps, 0);
+    assert.strictEqual(recs[1].error, error);
+  };
+
+  tally(await test('--only <dirName> with two pins named api → one step, in that repo alone (#852)', () => {
+    const fx = setup();
+    const { b } = twoApis(fx);
+    assert.strictEqual(wrap(fx, ['fan', '--trigger', 'manual', '--only', '-o-api']).code, 0);
+    assert.deepStrictEqual(ofKind(log(fx), 'step-start').map((r) => [r.repo, r.cwd]), [['api', b]]);
+  }));
+
+  tally(await test('--only api with two pins named api → no step, end.error "ambiguous pin api", exit 1; also when the file lists both dirNames', () => {
+    for (const foreach of ['pinned', '[-w-api, -o-api]']) {
+      const fx = setup();
+      twoApis(fx, foreach);
+      refusedOnly(fx, 'fan', ['web', 'api'].slice(foreach === 'pinned' ? 0 : 1), 'ambiguous pin api');
+    }
+  }));
+
+  tally(await test('--only api where the file lists the shared name beside one dirName → "ambiguous pin api"; the dirName still runs its repo (#852)', () => {
+    for (const foreach of ['[api, -o-api]', '[-o-api, api]']) {
+      const fx = setup();
+      twoApis(fx, foreach);
+      refusedOnly(fx, 'fan', ['api'], 'ambiguous pin api');
+    }
+    const fx = setup();
+    const { b } = twoApis(fx, '[api, -o-api]');
+    assert.strictEqual(wrap(fx, ['fan', '--trigger', 'manual', '--only', '-o-api']).code, 0);
+    assert.deepStrictEqual(ofKind(log(fx), 'step-start').map((r) => r.cwd), [b]);
+  }));
+
+  tally(await test('--only api where one candidate is named api → runs it: the file lists one dirName, or the twin is unlisted', () => {
+    const fx = setup();
+    const { b } = twoApis(fx, '[-o-api, web]');
+    assert.strictEqual(wrap(fx, ['fan', '--trigger', 'manual', '--only', 'api']).code, 0);
+    assert.deepStrictEqual(ofKind(log(fx), 'step-start').map((r) => r.cwd), [b]);
+    const two = setup();
+    const on = repo(two, 'on/api');
+    writePins(two, [{ dirName: '-x-api', name: 'api', path: repo(two, 'off/api'), listed: false }, { dirName: '-y-api', name: 'api', path: on, listed: true }]);
+    shellJob(two, 'fan', 'true', ['foreach: pinned']);
+    assert.strictEqual(wrap(two, ['fan', '--trigger', 'manual', '--only', 'api']).code, 0);
+    assert.deepStrictEqual(ofKind(log(two), 'step-start').map((r) => r.cwd), [on]);
+  }));
+
+  tally(await test('--only ghost → no step, end.error "no pin ghost in this job", exit 1, also beside a pin that matches', () => {
+    for (const only of [['ghost'], ['web', 'ghost']]) {
+      const fx = setup();
+      twoApis(fx);
+      refusedOnly(fx, 'fan', only, 'no pin ghost in this job');
+    }
+  }));
+
+  tally(await test('--only api on a job without foreach → no step, end.error "no pin api in this job", exit 1', () => {
+    const fx = setup();
+    twoApis(fx);
+    shellJob(fx, 'single', 'true', ['cwd: ~']);
+    refusedOnly(fx, 'single', ['api'], 'no pin api in this job');
+  }));
+
   tally(await test('two listed pins named lookout, foreach: [lookout] → start then end.error "ambiguous pin lookout", no steps; exit 1', () => {
     const fx = setup();
     writePins(fx, [

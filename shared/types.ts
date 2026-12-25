@@ -2709,7 +2709,7 @@ export interface RoutineReconcileRequest {
   apply?: boolean;
 }
 
-/** Body of `POST /api/routines/:name/run`, optional: run only these pins (no key runs every pin). */
+/** Body of `POST /api/routines/:name/run`, optional: run only these pins, by dirName, or by a name that means one of the job's pins (no key runs every pin). */
 export interface RoutineRunRequest {
   only?: string[];
 }
