@@ -29,16 +29,16 @@ let seq = 0
 
 /**
  * Write one main-session transcript for `cwd` starting at `iso`, with `retries` Bash retries (each an errored call followed by another call of the
- * same tool). `bash: false` writes a session with no Bash call at all, so `byTool.Bash.count` resolves to nothing.
+ * same tool). `bash: false` writes a session with no Bash call at all, so `byTool.Bash.count` resolves to nothing; `first` is the first prompt's text.
  */
-function session(root, cwd, iso, retries, { bash = true } = {}) {
+function session(root, cwd, iso, retries, { bash = true, first = 'go' } = {}) {
   const dir = path.join(root, cwd.replace(/[^A-Za-z0-9]/g, '-'))
   fs.mkdirSync(dir, { recursive: true })
   const id = `s${String(seq++).padStart(4, '0')}`
   const t0 = Date.parse(iso)
   let n = 0
   const ts = () => new Date(t0 + 1000 * n++).toISOString()
-  const recs = [{ type: 'user', cwd, timestamp: ts(), message: { role: 'user', content: 'go' } }]
+  const recs = [{ type: 'user', cwd, timestamp: ts(), message: { role: 'user', content: first } }]
   const call = (name, err) => {
     const tid = `t${seq}_${n}`
     recs.push({ type: 'assistant', cwd, timestamp: ts(), message: { id: `msg_${tid}`, role: 'assistant', model: 'm', content: [{ type: 'tool_use', id: tid, name, input: {} }], usage: { input_tokens: 1, output_tokens: 1 } } })
@@ -103,6 +103,65 @@ test('a session starting on the since date itself counts as before, the next mid
   const c = compareSessions({ root, project: 'proj', since: '2026-10-01', fieldPath: 'errorSignals.retries' })
   assert.deepEqual(c.before.values.map(v => v.session), [onDay])
   assert.deepEqual(c.after.values.map(v => v.session), [midnight])
+})
+
+/** Three before-sessions with 2 retries each, then whatever `add(root)` writes; the comparison over `errorSignals.retries`. */
+function compared(add, project = 'proj') {
+  const { root } = world()
+  for (let i = 0; i < 3; i++) session(root, `/w/${project}`, day(`09-2${i + 1}`), 2)
+  const added = add(root)
+  return { added, c: compareSessions({ root, project, since: '2026-10-01', fieldPath: 'errorSignals.retries' }) }
+}
+
+for (const [size, chars] of [['100,000-character', 100_000], ['3 MB', 3 * 1024 * 1024]]) {
+  test(`a session with a ${size} first prompt is placed on its side of the date, not dropped (#869)`, () => {
+    const { added, c } = compared(root => session(root, '/w/proj', day('10-02'), 1, { first: 'x'.repeat(chars) }))
+    assert.deepEqual(c.after.values, [{ session: added, date: '2026-10-02', value: 1 }])
+    assert.equal(c.before.n, 3)
+    assert.equal(c.unplaced, 0)
+  })
+}
+
+test('a multi-byte character cut by the 64 KB read edge survives: the session is placed (#869)', () => {
+  const EDGE = 64 * 1024
+  const { c } = compared(root => {
+    const dir = path.join(root, '-w-proj-')
+    // The `é` that ends the cwd's basename starts on the chunk's last byte, so a chunk decoded on its own would misread the project.
+    const line = (pad) => JSON.stringify({ type: 'user', timestamp: day('10-02'), message: { role: 'user', content: 'é'.repeat(1000) + 'x'.repeat(pad) }, cwd: '/w/projé' })
+    const at = (s) => Buffer.from(s).lastIndexOf(Buffer.from('é'))
+    const text = line(EDGE - 1 - at(line(0)))
+    assert.equal(at(text), EDGE - 1)
+    const id = 's-edge'
+    fs.writeFileSync(path.join(dir, `${id}.jsonl`), text + '\n')
+    return id
+  }, 'projé')
+  assert.deepEqual(c.after.values.map(v => v.session), ['s-edge'])
+  assert.equal(c.unplaced, 0)
+})
+
+test('a transcript with no cwd or no usable timestamp is left out and counted in unplaced (#869)', () => {
+  const put = (root, id, rec) => fs.writeFileSync(path.join(root, '-w-proj', `${id}.jsonl`), JSON.stringify({ type: 'user', message: { role: 'user', content: 'go' }, ...rec }) + '\n')
+  const { c } = compared(root => { session(root, '/w/proj', day('10-02'), 1); put(root, 'nocwd', { timestamp: day('10-03') }) })
+  assert.equal(c.unplaced, 1)
+  assert.deepEqual([c.before.median, c.after.median], [2, 1])
+  assert.equal(c.after.n, 1)
+  assert.equal(compared(root => { put(root, 'nots', { cwd: '/w/proj' }); put(root, 'badts', { cwd: '/w/proj', timestamp: 'soon' }) }).c.unplaced, 2)
+})
+
+test('a transcript whose cwd names another project is not unplaced, with or without a timestamp (#869)', () => {
+  const { c } = compared(root => {
+    session(root, '/w/my-proj', day('10-02'), 9)
+    fs.writeFileSync(path.join(root, '-w-my-proj', 'nots.jsonl'), JSON.stringify({ type: 'user', cwd: '/w/my-proj', message: { role: 'user', content: 'go' } }) + '\n')
+  })
+  assert.equal(c.unplaced, 0)
+  assert.equal(c.after.n, 0)
+})
+
+test('when no session can be placed at all, the error says how many were left out (#869)', () => {
+  const { root } = world()
+  fs.mkdirSync(path.join(root, '-w-proj'))
+  fs.writeFileSync(path.join(root, '-w-proj', 'nocwd.jsonl'), JSON.stringify({ timestamp: day('10-03') }) + '\n')
+  assert.throws(() => compareSessions({ root, project: 'proj', since: '2026-10-01', fieldPath: 'errorSignals.retries' }), /no main-session transcripts found for project proj \(1 .*could not be placed: no cwd or no timestamp\)/)
 })
 
 // resolveField's three array arms: a numeric index, the byTool element whose `tool` matches, and the bySubagent element whose `type` matches.

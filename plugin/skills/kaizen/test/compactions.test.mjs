@@ -96,6 +96,15 @@ test('a compact summary quoting correction words is not counted as a user correc
   assert.equal(a.errorSignals.userCorrections, 1)
 })
 
+test('a replayed correction counts once: the prompt a compaction writes again under its own uuid is the same correction (#869)', () => {
+  const fix = { ...said(1, 'no, wrong file'), uuid: 'u1' }
+  const corrections = (recs) => analyze([turn(0, 0, 100), ...recs]).errorSignals.userCorrections
+  assert.equal(corrections([fix, boundary(2, 'auto', 1), summary(3, 's'), fix]), 1, 'one replay')
+  assert.equal(corrections([fix, boundary(2, 'auto', 1), summary(3, 's'), fix, boundary(4, 'auto', 1), summary(5, 's'), fix]), 1, 'two replays')
+  assert.equal(corrections([fix, { ...said(4, 'no, wrong file'), uuid: 'u2' }]), 2, 'the same words typed twice are two corrections')
+  assert.equal(corrections([said(1, 'no, wrong file'), boundary(2, 'auto', 1), summary(3, 's'), said(1, 'no, wrong file')]), 1, 'without a uuid the text is the key')
+})
+
 test('a subagent hand-back delivered as an <agent-message> user turn is not counted as a user correction', () => {
   const a = analyze([turn(0, 0, 100), said(1, 'Another Claude session sent a message: <agent-message from="a1">No findings, the claim is wrong</agent-message>'), said(2, 'no, wrong file')])
   assert.equal(a.errorSignals.userCorrections, 1)
