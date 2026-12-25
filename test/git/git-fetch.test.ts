@@ -11,9 +11,12 @@
  * tested (it is one line over the tick).
  */
 import assert from 'node:assert';
+import { spawn } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { loadConfig } from '../../server/lib/config.js';
 import type { Config } from '../../server/lib/config.js';
@@ -149,6 +152,72 @@ async function withGitFetch(fn: (ctx: Ctx) => Promise<void>): Promise<void> {
     fs.rmSync(home, { recursive: true, force: true });
   }
 }
+
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const moduleUrl = (rel: string): string => JSON.stringify(pathToFileURL(path.join(REPO, rel)).href);
+
+interface Stopped {
+  /** The stand-in for the server: a real process with the real runner and the real signal handlers. */
+  server: ChildProcess;
+  /** The stand-in for git, and the process it started. */
+  pids: number[];
+  /** The folder the stand-in runs in. */
+  dir: string;
+  /** Everything the server has printed; it prints `settled` once the runner has answered. */
+  out(): string;
+  /** Resolves with the server's exit code. */
+  exited: Promise<number | null>;
+}
+
+/**
+ * Runs `makeFetchRunner(<opts>)` in a process of its own on a stand-in for git that runs `git` (shell), and hands the case that process once the stand-in has
+ * written both pids. `opts` is source text, because `keepOnExit` is a function. `after` is source too: what the server does while the call runs. Whatever is
+ * left of the two is killed by pid at the end.
+ */
+async function withServer(p: { git: string; opts?: string; after?: string }, fn: (s: Stopped) => Promise<void>): Promise<void> {
+  await withGitFixture(async fx => {
+    const dir = fx.plain('server');
+    const files = ['self.pid', 'child.pid'].map(f => path.join(dir, f));
+    const bin = path.join(dir, 'git.sh');
+    fs.writeFileSync(bin, `#!/bin/sh\n${p.git}\n`);
+    fs.chmodSync(bin, 0o755);
+    // `.mts`: a `.ts` outside the repo would load the repo's modules under a second transform, which breaks the merged coverage.
+    const script = path.join(dir, 'server.mts');
+    fs.writeFileSync(script, [
+      `import fs from 'node:fs';`,
+      `import { makeFetchRunner } from ${moduleUrl('server/lib/git-fetch.ts')};`,
+      `import { hookStopSignals } from ${moduleUrl('server/lib/stop-signals.ts')};`,
+      `hookStopSignals(() => {});`,
+      `setInterval(() => {}, 1000);`,
+      `const started = () => fs.existsSync('child.pid') && fs.readFileSync('child.pid', 'utf8').endsWith('\\n');`,
+      `void makeFetchRunner({ bin: ${JSON.stringify(bin)}, ${p.opts ?? ''} })(${JSON.stringify(dir)}, ['fetch'], {}).then(() => console.log('settled'));`,
+      p.after ?? '',
+    ].join('\n'));
+    const loader = pathToFileURL(path.join(REPO, 'node_modules', 'tsx', 'dist', 'loader.mjs')).href;
+    const server = spawn(process.execPath, ['--import', loader, script], { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '';
+    let err = '';
+    server.stdout!.on('data', d => { out += d; });
+    server.stderr!.on('data', d => { err += d; });
+    const exited = new Promise<number | null>(res => server.once('exit', res));
+    const written = (f: string): boolean => fs.existsSync(f) && fs.readFileSync(f, 'utf8').endsWith('\n');
+    let pids: number[] = [];
+    try {
+      await until(() => files.every(written) || server.exitCode !== null, 'the stand-in to start', 20_000);
+      assert.ok(files.every(written), `the server ended before the stand-in started: ${err.slice(0, 600)}`);
+      pids = files.map(f => Number(fs.readFileSync(f, 'utf8').trim()));
+      assert.ok(pids.every(n => n > 1), `bad pids ${pids}`);
+      await fn({ server, pids, dir, out: () => out, exited });
+    } finally {
+      server.kill('SIGKILL');
+      for (const pid of pids) try { process.kill(pid, 'SIGKILL'); } catch { /* gone, as it should be */ }
+    }
+  });
+}
+
+/** A stand-in for git that hangs: a grandchild that sleeps for a minute, and a wait on it. The last file written is the one the case waits for. */
+const HANGS = `echo $$ > self.pid\nsleep 60 &\necho $! > child.pid\nwait`;
+const bothGone = (pids: number[]): Promise<void> => until(() => pids.every(pidGone), 'git and its child to be gone');
 
 /** A bare origin `o.git` and a clone of it at `rel`. */
 function cloneOf(fx: GitFixture, rel: string, bareRel = `${rel}-origin.git`): string {
@@ -780,6 +849,98 @@ export async function run(): Promise<number> {
       const next = await makeFetchRunner()(clone, [...FETCH_ARGS], {});
       assert.strictEqual(next.code, 0, next.stderr);
       assert.deepStrictEqual(tags(), ['v1']);
+    });
+  }));
+
+  for (const [signal, code] of [['SIGTERM', 143], ['SIGINT', 130], ['SIGHUP', 129]] as const) {
+    check(await test(`13. #895: a server stopped by ${signal} exits ${code} and takes a running git and its child with it`, async () => {
+      if (process.platform === 'win32') { console.log('    skipped: detached process groups are POSIX'); return; }
+      await withServer({ git: HANGS }, async ({ server, pids, exited }) => {
+        server.kill(signal);
+        assert.strictEqual(await exited, code);
+        await bothGone(pids);
+      });
+    }));
+  }
+
+  check(await test('13b. #895: a server that dies of an uncaught exception takes a running git and its child with it', async () => {
+    if (process.platform === 'win32') { console.log('    skipped: detached process groups are POSIX'); return; }
+    await withServer({ git: HANGS, after: `setInterval(() => { if (started()) throw new Error('boom'); }, 20);` }, async ({ pids, exited }) => {
+      assert.strictEqual(await exited, 1);
+      await bothGone(pids);
+    });
+  }));
+
+  check(await test('13f. #895: a git inside its limit gets SIGTERM when the server stops, so it can remove its lock files', async () => {
+    if (process.platform === 'win32') { console.log('    skipped: detached process groups are POSIX'); return; }
+    await withServer({ git: `trap 'echo term > cleaned; exit 1' TERM\n${HANGS}` }, async ({ server, pids, dir, exited }) => {
+      server.kill('SIGTERM');
+      assert.strictEqual(await exited, 143);
+      await bothGone(pids);
+      assert.strictEqual(fs.existsSync(path.join(dir, 'cleaned')), true, 'its SIGTERM handler ran');
+    });
+  }));
+
+  check(await test('13c. #895: a git past its limit that ignores SIGTERM is SIGKILLed when the server stops within the grace', async () => {
+    if (process.platform === 'win32') { console.log('    skipped: detached process groups are POSIX'); return; }
+    await withServer({ git: `trap '' TERM\n${HANGS}`, opts: 'timeoutMs: 1500, graceMs: 60_000' }, async ({ server, pids, out, exited }) => {
+      await until(() => out().includes('settled'), 'the limit');
+      assert.deepStrictEqual(pids.map(pidGone), [false, false], 'both ignore the SIGTERM of the limit');
+      server.kill('SIGTERM');
+      assert.strictEqual(await exited, 143);
+      await bothGone(pids);
+    });
+  }));
+
+  check(await test('13d. #895: a call keepOnExit accepts is still running after the server has stopped', async () => {
+    if (process.platform === 'win32') { console.log('    skipped: detached process groups are POSIX'); return; }
+    await withServer({ git: HANGS, opts: `keepOnExit: args => args[0] === 'fetch'` }, async ({ server, pids, exited }) => {
+      server.kill('SIGTERM');
+      assert.strictEqual(await exited, 143);
+      await sleep(500);
+      assert.deepStrictEqual(pids.map(pidGone), [false, false]);
+    });
+  }));
+
+  check(await test('13e. #895: a git that has exited by itself is not signalled when the server stops', async () => {
+    if (process.platform === 'win32') { console.log('    skipped: detached process groups are POSIX'); return; }
+    // The process git leaves behind is still in its group, so it shows whether the group was signalled.
+    await withServer({ git: 'echo $$ > self.pid\nsleep 60 >/dev/null 2>&1 &\necho $! > child.pid' }, async ({ server, pids, out, exited }) => {
+      await until(() => out().includes('settled'), 'git to exit');
+      server.kill('SIGTERM');
+      assert.strictEqual(await exited, 143);
+      await sleep(500);
+      assert.deepStrictEqual(pids.map(pidGone), [true, false]);
+    });
+  }));
+
+  check(await test('14. #895: a kept call that leaves no process behind answers like a piped one — exit, limit, failed spawn — and leaves no file', async () => {
+    if (process.platform === 'win32') { console.log('    skipped: the stand-in is a shell script'); return; }
+    await withGitFixture(async fx => {
+      // The second TMPDIR takes the fallback to pipes. The two differ once a process left behind holds the output: pipes wait for it, files do not.
+      const dir = fx.plain('kept');
+      const tmp = fx.plain('kept-tmp');
+      const bin = path.join(dir, 'git.sh');
+      // Exits with what is in TMPDIR while it runs, so a file that a dying server would leave behind shows as well.
+      fs.writeFileSync(bin, `#!/bin/sh\nprintf 'out é €\\n'\nprintf 'fatal: ü\\nmore' >&2\n[ "$1" = hang ] && exec sleep 60\n[ -z "$(ls -A '${tmp}')" ] && exit 3\nexit 4\n`);
+      fs.chmodSync(bin, 0o755);
+      const prev = process.env.TMPDIR;
+      try {
+        for (const tmpdir of [tmp, fx.p('no-such-dir')]) {
+          process.env.TMPDIR = tmpdir;
+          for (const keepOnExit of [() => false, () => true]) {
+            const at = `TMPDIR ${path.basename(tmpdir)}, kept ${keepOnExit()}`;
+            const said = { stdout: 'out é €\n', stderr: 'fatal: ü\nmore' };
+            assert.deepStrictEqual(await makeFetchRunner({ bin, keepOnExit })(dir, [], {}), { code: 3, ...said, timedOut: false }, at);
+            const late = await makeFetchRunner({ bin, keepOnExit, timeoutMs: 1500 })(dir, ['hang'], {});
+            assert.deepStrictEqual(late, { code: -1, ...said, timedOut: true }, at);
+            await assert.rejects(makeFetchRunner({ bin: fx.p('no-such-bin'), keepOnExit })(dir, [], {}), /ENOENT/, at);
+          }
+        }
+      } finally {
+        if (prev === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = prev;
+      }
+      assert.deepStrictEqual(fs.readdirSync(tmp), []);
     });
   }));
 

@@ -26,7 +26,7 @@ const ALLOWED: Record<string, string> = {
   'plugin/lib/run-routine.mjs': 'the wrapper stops the group itself, in its signal handler and at the job timeout',
   'server/lib/spawn.ts': 'a session must outlive a server restart',
   'server/lib/routine-run.ts': 'a routine run must outlive a server restart; the wrapper has its own timeout',
-  'server/lib/git-fetch.ts': 'known defect: its timeout ends with the server, open issue #895',
+  'server/lib/git-fetch.ts': 'its children are stopped when the server exits',
 };
 
 /** `src` with comments blanked; `://` inside a URL string is left alone. */

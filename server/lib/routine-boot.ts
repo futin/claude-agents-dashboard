@@ -174,7 +174,7 @@ export function startRoutines(config: Config, deps: RoutineDeps = defaultDeps): 
   });
 }
 
-/** On SIGINT / SIGTERM: watchers off and the owner file given back (`claimOwner` hooks only `exit`, which a signal skips). A no-op for a non-owner. */
+/** On SIGINT / SIGTERM / SIGHUP: watchers off and the owner file given back (`claimOwner` hooks only `exit`, which a signal skips). A no-op for a non-owner. */
 export function stopRoutines(): void {
   const s = started;
   started = null;
