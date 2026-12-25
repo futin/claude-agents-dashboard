@@ -3,7 +3,7 @@
  * GET /api/configs*. Enumerates skills/agents/commands/rules/hooks/memory/
  * settings for the global scope (~/.claude, including every installed
  * plugin's subtree) and for individual project scopes (<cwd>/.claude), plus
- * the MCP servers each scope declares (~/.claude.json, <cwd>/.mcp.json,
+ * the MCP servers each scope declares (the login folder's .claude.json, <cwd>/.mcp.json,
  * plugin .mcp.json) — env/header values redacted to key names here, commands,
  * args and urls scrubbed of secret-shaped values (#408) by `redact.ts`.
  *
@@ -25,8 +25,9 @@ import path from 'node:path';
 import { setImmediate as yieldToLoop } from 'node:timers/promises';
 
 import { parseFrontmatter } from '../../shared/frontmatter.js';
+import { identityFile } from './account-folders.js';
 import { archivedSessionIds, desktopStoreReady } from './archived.js';
-import { claudeHome, claudeJsonPath, defaultClaudeRoots, isClaudeOwned, isUnder } from './paths.js';
+import { claudeHome, defaultClaudeRoots, isClaudeOwned, isUnder } from './paths.js';
 import { cutOpenSecretQuote, redactArgs, redactSettings, redactUrl, scrubSecretText } from './redact.js';
 import { listTranscripts, projectsRoot } from './scan.js';
 import type { TranscriptRef } from './scan.js';
@@ -308,15 +309,20 @@ function isObject(v: unknown): v is JsonObject {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
+/** The `.claude.json` of the login folder this server reads: beside `~/.claude`, inside any other folder. */
+function ownIdentityFile(homeDir?: string): string {
+  return identityFile(claudeHome(homeDir), homeDir);
+}
+
 let claudeJsonMemo: { path: string; mtimeMs: number; size: number; json: JsonObject } | null = null;
 
 /**
- * Parse `~/.claude.json` at most once per (path, mtimeMs, size): the file is large and
+ * Parse {@link ownIdentityFile} at most once per (path, mtimeMs, size): the file is large and
  * `collectServablePaths` reads a scope per recent project on every build of the servable set. Missing,
  * unreadable or malformed → `{}`, never throws.
  */
 async function readClaudeJson(homeDir?: string): Promise<JsonObject> {
-  const p = claudeJsonPath(homeDir);
+  const p = ownIdentityFile(homeDir);
   try {
     const stat = await fsp.stat(p);
     if (!stat.isFile()) return {};
@@ -524,7 +530,7 @@ export async function readGlobalScope(homeDir?: string): Promise<ScopeConfig> {
     readClaudeJson(homeDir)
   ]);
   // User servers are never marked disabled: the per-project toggles belong to a project view.
-  const userMcp = normalizeMcpServers(claudeJson.mcpServers, 'user', claudeJsonPath(homeDir), new Set());
+  const userMcp = normalizeMcpServers(claudeJson.mcpServers, 'user', ownIdentityFile(homeDir), new Set());
 
   return {
     scope: 'global',
@@ -613,7 +619,7 @@ export async function readProjectScope(projectPath: string, dirName?: string, ho
   const projects = isObject(claudeJson.projects) ? claudeJson.projects : {};
   const entry = isObject(projects[projectPath]) ? projects[projectPath] as JsonObject : {};
   const disabledMcp = new Set([...stringList(entry.disabledMcpServers), ...stringList(entry.disabledMcpjsonServers)]);
-  const localMcp = normalizeMcpServers(entry.mcpServers, 'local', claudeJsonPath(homeDir), disabledMcp);
+  const localMcp = normalizeMcpServers(entry.mcpServers, 'local', ownIdentityFile(homeDir), disabledMcp);
   const mcpJson = path.join(projectPath, '.mcp.json');
   const projectMcp = await links.inside(mcpJson) ? await readMcpJson(mcpJson, 'project', disabledMcp) : [];
   return {
@@ -1066,7 +1072,7 @@ async function servablePathsOf(projects: ProjectRef[], homeDir: string | undefin
     for (const plugin of scope.plugins) {
       if (plugin.manifestPath) allowed.add(plugin.manifestPath);
     }
-    // scope.mcpServers adds nothing: every file that declares one (~/.claude.json, .mcp.json) holds the env values the payload redacts.
+    // scope.mcpServers adds nothing: every file that declares one (.claude.json, .mcp.json) holds the env values the payload redacts.
   }
   return allowed;
 }

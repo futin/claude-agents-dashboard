@@ -1532,6 +1532,43 @@ export async function run(): Promise<number> {
     assert.deepStrictEqual(global.mcpServers.map(m => m.name), ['rootOnly']);
   }));
 
+  tally(await test('mcp: with CLAUDE_CONFIG_DIR the user servers come from the .claude.json inside that folder, without it from ~/.claude.json', async () => {
+    const home = makeHome();
+    const dir = path.join(home, '.claude-work');
+    const inside = put(dir, '.claude.json', JSON.stringify({ mcpServers: { work: { command: 'w' } } }));
+    const beside = put(home, '.claude.json', JSON.stringify({ mcpServers: { home: { command: 'h' } } }));
+    const rows = async () => (await mgmt.readGlobalScope()).mcpServers.map(m => [m.name, m.source, m.declaredIn]);
+    await withClaudeEnv(home, dir, async () => assert.deepStrictEqual(await rows(), [['work', 'user', inside]]));
+    await withClaudeEnv(home, null, async () => assert.deepStrictEqual(await rows(), [['home', 'user', beside]]));
+  }));
+
+  tally(await test('mcp: with CLAUDE_CONFIG_DIR a project’s local servers and its disabled lists come from the .claude.json inside that folder', async () => {
+    const home = makeHome();
+    const proj = makeProject();
+    put(proj, '.mcp.json', JSON.stringify({ mcpServers: { b: { command: 'b' }, c: { command: 'c' } } }));
+    const dir = path.join(home, '.claude-work');
+    const identity = (local: string, off: string) => JSON.stringify({ projects: { [proj]: { mcpServers: { [local]: { command: 'x' } }, disabledMcpjsonServers: [off] } } });
+    const inside = put(dir, '.claude.json', identity('work', 'b'));
+    const beside = put(home, '.claude.json', identity('home', 'c'));
+    const rows = async () => (await mgmt.readProjectScope(proj)).mcpServers.map(m => [m.name, m.declaredIn, m.disabled]);
+    const own = path.join(proj, '.mcp.json');
+    await withClaudeEnv(home, dir, async () => assert.deepStrictEqual(await rows(), [['work', inside, false], ['b', own, true], ['c', own, false]]));
+    await withClaudeEnv(home, null, async () => assert.deepStrictEqual(await rows(), [['home', beside, false], ['b', own, false], ['c', own, true]]));
+  }));
+
+  tally(await test('mcp: the .claude.json inside a CLAUDE_CONFIG_DIR folder is never servable', async () => {
+    const home = makeHome();
+    const dir = path.join(home, '.claude-work');
+    const p = put(dir, '.claude.json', JSON.stringify({ mcpServers: { work: { command: 'w', env: { K: 'hunter2' } } } }));
+    const settings = put(dir, 'settings.json', '{}');
+    await withClaudeEnv(home, dir, async () => {
+      const allowed = await servableFor(makeProject(), null);
+      assert.ok(allowed.has(settings), 'the folder was scanned');
+      assert.ok(!allowed.has(p));
+      assert.strictEqual(await mgmt.readServableFile(p, allowed), null);
+    });
+  }));
+
   tally(await test('mcp: plugin .mcp.json → plugin:<name> row, disabled with its plugin; escaping manifest path ignored', async () => {
     const home = makeHome();
     const installPath = putPlugin(home, 'plug@mkt', {
