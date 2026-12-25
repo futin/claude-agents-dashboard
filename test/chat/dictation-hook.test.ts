@@ -101,6 +101,26 @@ export async function run(): Promise<number> {
       await dom.tick();
       assert.deepStrictEqual(texts, []);
     }));
+
+    tally(await test('useDictation: an upload that throws before it is sent gives the mic button back', async () => {
+      const timeout = Object.getOwnPropertyDescriptor(AbortSignal, 'timeout')!;
+      const unheard: unknown[] = [];
+      const hear = (e: unknown): void => { unheard.push(e); };
+      process.on('unhandledRejection', hear);
+      Object.defineProperty(AbortSignal, 'timeout', { configurable: true, value: undefined });
+      try {
+        const h = await renderHook(() => useDictation(() => {}), undefined);
+        await act(async () => { h.result.current.toggle(); });
+        await act(async () => { h.result.current.toggle(); });
+        await new Promise(resolve => setImmediate(resolve));
+        assert.strictEqual(unheard.length, 1, 'the upload did not throw');
+        assert.strictEqual(h.result.current.phase, 'idle');
+        await h.unmount();
+      } finally {
+        Object.defineProperty(AbortSignal, 'timeout', timeout);
+        process.off('unhandledRejection', hear);
+      }
+    }));
   } finally {
     Date.now = realNow;
     if (savedRecorder) Object.defineProperty(g, 'MediaRecorder', savedRecorder);

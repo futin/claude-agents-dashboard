@@ -73,6 +73,16 @@ function bounded<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 
+/** A signal that aborts with whichever of the two aborts first. By hand, because `AbortSignal.any` needs Safari 17.4 and older phones dictate over this path. */
+function eitherSignal(a: AbortSignal, b: AbortSignal): AbortSignal {
+  const joined = new AbortController();
+  for (const s of [a, b]) {
+    if (s.aborted) joined.abort(s.reason);
+    else s.addEventListener('abort', () => joined.abort(s.reason), { once: true, signal: joined.signal });
+  }
+  return joined.signal;
+}
+
 /**
  * Sends one write with the Answer token, bounded by `timeoutMs`. Never throws: a network failure, a timeout or an abort — in the request or in the body read — is
  * `{ status: 0, ok: false, refusal: null, body: undefined }`.
@@ -81,7 +91,7 @@ export async function postWrite(
   url: string, { token, body, raw, method = 'POST', fetchImpl = fetch, timeoutMs = WRITE_TIMEOUT_MS, signal: caller }: WriteOptions
 ): Promise<WriteResult> {
   const limit = AbortSignal.timeout(timeoutMs);
-  const signal = caller ? AbortSignal.any([limit, caller]) : limit;
+  const signal = caller ? eitherSignal(limit, caller) : limit;
   const init: RequestInit = raw !== undefined
     ? { method, headers: authHeaders(token, { 'Content-Type': raw.contentType }), body: raw.body, signal }
     : body === undefined

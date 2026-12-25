@@ -207,6 +207,27 @@ export async function run(): Promise<number> {
     assert.deepStrictEqual(await postWrite('/api/x', { token: '', fetchImpl: replying(200, { a: 1 }).fetchImpl, signal }), { status: 200, ok: true, refusal: null, body: { a: 1 } });
   }));
 
+  // `AbortSignal.any` needs Safari 17.4, Chrome 116 or Firefox 124; the phones that dictate over this path are not all that new.
+  tally(await test("a caller's signal works in a browser without AbortSignal.any: the call is sent, and either signal ends it", async () => {
+    const any = Object.getOwnPropertyDescriptor(AbortSignal, 'any')!;
+    Object.defineProperty(AbortSignal, 'any', { configurable: true, value: undefined });
+    try {
+      const dead = { status: 0, ok: false, refusal: null, body: undefined };
+      const never = (() => new Promise(() => {})) as unknown as typeof fetch;
+      const hung = () => new Promise(resolve => setTimeout(resolve, 1000, 'hung'));
+      const { signal } = new AbortController();
+      assert.deepStrictEqual(await postWrite('/api/x', { token: '', fetchImpl: replying(200, { a: 1 }).fetchImpl, signal }), { status: 200, ok: true, refusal: null, body: { a: 1 } });
+      assert.deepStrictEqual(await Promise.race([held(postWrite('/api/x', { token: '', fetchImpl: never, timeoutMs: 50, signal })), hung()]), dead);
+      const gone = new AbortController();
+      const call = postWrite('/api/x', { token: '', fetchImpl: never, signal: gone.signal });
+      gone.abort();
+      assert.deepStrictEqual(await Promise.race([held(call), hung()]), dead);
+      assert.deepStrictEqual(await Promise.race([held(postWrite('/api/x', { token: '', fetchImpl: never, signal: AbortSignal.abort() })), hung()]), dead);
+    } finally {
+      Object.defineProperty(AbortSignal, 'any', any);
+    }
+  }));
+
   tally(await test('a call without timeoutMs is bounded by WRITE_TIMEOUT_MS', async () => {
     const original = AbortSignal.timeout;
     const asked: number[] = [];

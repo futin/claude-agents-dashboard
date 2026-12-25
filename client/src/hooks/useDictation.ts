@@ -81,10 +81,10 @@ export function useDictation(onText: (text: string) => void): DictationState {
     setPhase('transcribing');
     const gone = new AbortController();
     uploadRef.current = gone;
-    // A network failure is status 0, which transcribeErrorText reads as 'transcription failed'.
-    const r = await postWrite('/api/transcribe', { token, raw: { body: blob, contentType: blob.type || 'audio/mp4' }, timeoutMs: LONG_WRITE_TIMEOUT_MS, signal: gone.signal });
-    if (gone.signal.aborted) return;
     try {
+      // A network failure is status 0, which transcribeErrorText reads as 'transcription failed'.
+      const r = await postWrite('/api/transcribe', { token, raw: { body: blob, contentType: blob.type || 'audio/mp4' }, timeoutMs: LONG_WRITE_TIMEOUT_MS, signal: gone.signal });
+      if (gone.signal.aborted) return;
       if (!r.ok) {
         setError(transcribeErrorText(r.status, r.body));
         return;
@@ -94,7 +94,7 @@ export function useDictation(onText: (text: string) => void): DictationState {
       else if (!text) setError('nothing heard');
       else onText(text);
     } finally {
-      setPhase('idle');
+      if (!gone.signal.aborted) setPhase('idle');
     }
   }, [token, onText]);
 
