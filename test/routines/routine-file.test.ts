@@ -336,6 +336,13 @@ export function run(): number {
     assert.strictEqual(fileEntry(a, [a, { ...b, listed: false }]), 'api');
   })) p++; else f++;
 
+  if (test('fileEntry and matchPin agree on every pin, also when a folder is named like another pin\'s dirName', () => {
+    const [a, b, c] = [pin('dir-a', 'api'), pin('dir-b', 'api'), pin('dir-c', 'dir-a')];
+    assert.deepStrictEqual([a, b, c].map(p => fileEntry(p, [a, b, c])), ['dir-a', 'dir-b', 'dir-c']);
+    for (const p of [a, b, c]) assert.deepStrictEqual(matchPin(fileEntry(p, [a, b, c]), [a, b, c]), { pin: p });
+    assert.deepStrictEqual(matchPin('dir-a', [c, a]), { pin: a });
+  })) p++; else f++;
+
   // --- when: (the claude-only pre-spawn gate) ---
 
   if (test('F1 when: on a claude job parses to the raw command line', () => {

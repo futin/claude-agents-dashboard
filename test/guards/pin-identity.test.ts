@@ -40,9 +40,12 @@ const BY_NAME: RegExp[] = [
 ];
 const FAN_OUT = /\bforeach\s*[!=]==?\s*null\b/;
 
-/** Blanks `/* … *\/` and `// …` comments, keeping line numbers; `://` inside a URL string is left alone. */
+/**
+ * Blanks `/* … *\/` and `// …` comments, keeping line numbers. One pass, so a `/*` inside a line comment opens nothing; a quoted string is stepped over, so a
+ * glob or a URL in it opens nothing either.
+ */
 function stripComments(src: string): string {
-  return src.replace(/\/\*[\s\S]*?\*\//g, c => c.replace(/[^\n]/g, '')).replace(/(^|[^:])\/\/.*$/gm, '$1');
+  return src.replace(/('(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*")|\/\*[\s\S]*?\*\/|(?<!:)\/\/.*$/gm, (c, quoted?: string) => quoted ?? c.replace(/[^\n]/g, ''));
 }
 
 /** The text of function or method `fn`: its first line to the line that closes it at the same indent, or null when the file has none. */
@@ -131,6 +134,10 @@ export function run(): number {
     ['a run by key', C, 'onClick={() => run([o.key])}', false],
     ['a repo compared with null', 'client/src/lib/routines.ts', 'return run.steps.some(s => s.repo !== null);', false],
     ['a comment', C, '// was ctl.runNow(run.job, [step.repo!])', false],
+    ['a lookup after a line comment that holds a `/*`', 'server/lib/x.ts',
+      '// reads .../memory/*.md\nconst pin = pins.find(p => p.name === name);\n/** Next. */', true],
+    ['a lookup after a string that holds a `/*`', 'server/lib/x.ts', 'const glob = \'memory/*.md\';\nconst pin = pins.find(p => p.name === name);\n/** Next. */', true],
+    ['a lookup in a block comment', 'server/lib/x.ts', '/*\n * const pin = pins.find(p => p.name === name);\n */', false],
     ['an allowed function', 'shared/routine-file.ts', 'export function matchPin(entry: string): X {\n  return pins.filter(p => p.name === entry);\n}', false],
     ['the same function in another file', 'server/lib/x.ts', 'export function matchPin(entry: string): X {\n  return pins.filter(p => p.name === entry);\n}', true],
   ];
