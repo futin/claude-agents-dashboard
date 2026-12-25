@@ -19,7 +19,7 @@ export interface PendingMessageState {
   needsToken: boolean;
   /** Set when the server says this network is read-only: no token can help, so the panel says so instead of prompting. */
   readOnly: boolean;
-  /** The request guard's refusal text from the last send or dismiss (a host not in ALLOWED_HOSTS, a cross-site request); null when none. */
+  /** Why the last send or dismiss failed when it was no token or read-only refusal; null when none. */
   refused: string | null;
   /** Continue the model with this follow-up. Text is required — see messages.ts. */
   send: (text: string) => Promise<void>;

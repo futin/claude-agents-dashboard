@@ -315,6 +315,16 @@ test('T13.13 I2/I3: ## Stashes shows a done branch with a rejected push, and a k
   assert.ok(markdown.includes(`- ${sha2.slice(0, 7)}: skipped (stash-conflict (the stash could not be applied cleanly; stash kept)):`), markdown)
 })
 
+test('T13.13b a stash refused by the scan prints its glossed reason and which file was hit', (t) => {
+  const w = world(t)
+  const base = w.git(w.a, 'rev-parse', 'HEAD')
+  const sha = stash(w, [['.env', 'X=1\n']], ['-u'])
+  appliedPlan(w, [branchAction(sha, base, true)])
+  const { markdown } = reportOf(w)
+  const line = `- ${sha.slice(0, 7)}: skipped (secret-or-junk (the stash holds a secret- or junk-shaped file; stash kept)): .env (secret-path)`
+  assert.ok(markdown.includes(line), markdown)
+})
+
 test('T13.14 I3: ## Worktrees lists a removed worktree and a pruned path together', (t) => {
   const w = world(t)
   w.rules([]) // not about the trunk's ruleset: an unreadable one reads as PR-only and moves every proof to origin/main

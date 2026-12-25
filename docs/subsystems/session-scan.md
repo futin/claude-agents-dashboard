@@ -13,6 +13,14 @@ and there's no on-disk link from the new session back to the cleared one to dedu
 `newestMessageSeen`, true once a `message.role` user/assistant record appears in the
 tail). Nothing to show → not shown. The old session ages to `idle` on its own once stale.
 
+**The tail window grows until it is enough** (#854). One record can be larger than the 256 KB tail (566 user records here, over 3,944 transcripts, 2026-12-24:
+screenshots, mostly), and a single look then holds no whole message: the row vanished while Claude worked on the picture. So every tail reader goes through
+`readTailUntil` (`server/lib/transcript.ts`): 256 KB, then 1 MB, then 4 MB (`TAIL_MAX_BYTES`), stopping at the first window that answers its question. For
+`readTranscript` that is the record that decides the turn (below), a usage record and a `cwd`; for a resume's effort and permission mode, the value itself;
+for a subagent's facts (from 64 KB), a tool call and a message; `readCwds`, the asynchronous twin, takes the same steps until it has a `cwd`. The last window's
+answer stands when none was enough, so a session behind a record over 4 MB still has no row. A file that keeps growing under such a record is read again on
+each poll, at most those three windows. `test/guards/transcript-windows.test.ts` pins that nothing calls `readTail` around it.
+
 **Slash-command-only filter:** a `/login` (or a `!ls` bang command) run in a fresh terminal
 writes a transcript of nothing but local plumbing — a `<local-command-caveat>`, the
 `<command-name>` echo, a `<local-command-stdout>` — and stops. No assistant ever answers,
@@ -27,11 +35,13 @@ It is decided from the newest conversational record (content text starts with
 command run at the *end* of a real session leaves usage on an older assistant record, so
 that session keeps its row; and a fresh session where you typed a real prompt the assistant
 hasn't answered yet also has zero tokens but real content, so it keeps its green row too.
+What such a command does to the status of a real session is in [session-status](session-status.md#the-echo-of-a-local-command-is-not-the-turn).
 
 The same "nothing to display" policy drops the dashboard's own token-renewal turns: a
 transcript whose `projectPath` is `token-refresh.ts`'s `refreshCwd()`
 (`~/.claude/dashboard-refresh`, the dedicated cwd those runs use) is skipped — see
-[usage-limits](usage-limits.md).
+[usage-limits](usage-limits.md). `scanCandidates` leaves them out by their launch cwd before it counts anything, so they take no slot in either candidate
+pool (#854); the check on the parsed row covers a renewal whose head holds no cwd.
 
 **Archived-session filter:** "delete" in the Claude Code desktop app's session list is an
 **archive** — it flips `isArchived` in the app's own record and never touches the
@@ -81,7 +91,7 @@ by a delete — but it no longer calls `listTranscripts` at all: it reads `scan.
 [usage limits](usage-limits.md)). That enumeration walks the tree itself and takes no
 `archivedIds` either.
 
-**Candidate pool vs. row cap:** both filters can only be decided *after* parsing, so
+**Candidate pool vs. row cap:** the empty and slash-command filters can only be decided *after* parsing, so
 `scan.ts` over-fetches — the recency sort takes `maxSessions * 2` candidates and the build
 loop breaks at `maxSessions`. Without that, a dropped transcript cost a display slot: two
 `/login` phantoms on a `maxSessions: 5` config rendered 3 rows. With no phantoms present the
@@ -126,8 +136,8 @@ the walk: on 2026-11-24 (macOS, 366 project dirs, 3,477 top-level transcripts) `
 dir and 8.7 ms the stats. A directory's mtime does move when an entry is added, removed or renamed, so `cachedEntries(dir)` stats the dir and serves the held
 entry list while its `mtimeMs` and `ino` are unchanged — and only when that list was read at least `RACY_MS` (2 s) after the mtime, git's "racily clean" rule,
 so a coarse-mtime filesystem (1 s on HFS+ and some WSL or network mounts) cannot hide an entry created in the same tick as the read. Re-reading a dir drops
-the held lists of child dirs it no longer names. A walk without tiers still stats every file, so there an append to an old file shows on the next walk.
-After, on the same machine (2026-11-24, macOS, 367 project dirs, 3,480 top-level transcripts): `listTranscripts` 52 → 16 ms warm median, and
+the held lists of every dir below a child it no longer names. A walk without tiers still stats every file, so there an append to an old file shows on the
+next walk. After, on the same machine (2026-11-24, macOS, 367 project dirs, 3,480 top-level transcripts): `listTranscripts` 52 → 16 ms warm median, and
 `findTranscript`'s no-refs name walk 35 → 1.2 ms. Two smaller per-poll costs went with it: `subagentRunning` keeps each subagent file's verdict against
 its `mtimeMs` and `size` and re-parses only a file that changed (each scan starts with `pruneSubagentVerdicts`, which drops every entry past `SUBAGENT_STALL_MS`, so a session that left the candidate pool does not
 keep its entries, #790), and launch adoption's
@@ -151,7 +161,7 @@ second tab and the hub's sessions tile polling inside the same second share one 
 default `LISTING_MAX_AGE_MS` (3 s, the default poll interval). Its readers: the `api.ts` id lookups through
 `resolveTranscript` (session detail, spend, chat, `sessionExists`, PR, the routine-run resolve, the row endpoint), and every pin and project list —
 `readyPinListOptions` (`management.ts`) carries the listing, so a pin toggle's membership check, `pins.json` snapshot and reply share one walk, and
-`git-stats.ts`, `git-fetch.ts` and `routine-store.ts` read their rows through it too (`readReadyPinRows`, `pin-rows.ts`) — one option set, Claude
+`git-stats.ts`, `git-fetch.ts` and `routine-store.ts` read their rows through it too (`readReadyPinRows`, which `git-stats.ts` calls through `readSpawnPinRows`, `pin-rows.ts`) — one option set, Claude
 roots included, so a pin reads the same `listed` in all of them (#580). One pin toggle went from 43–55 ms warm to 7.5–14 ms
 (2026-11-15, WSL2, 656 transcripts). `listTranscripts(root)` with no tier state stays the fresh walk (every file stat-ed, readdirs gated by `dir-cache.ts`); `test/guards/transcript-walks.test.ts` pins the few files that may walk the whole tree — a
 `listTranscripts(`, `listUsageTranscripts(` or `listUsageTranscriptsInSlices(` call, or a `findTranscript(` given no refs.

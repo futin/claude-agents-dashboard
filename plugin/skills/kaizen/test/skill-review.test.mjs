@@ -607,3 +607,64 @@ test('CLI: --anywhere once is accepted in any position after the name; twice is 
     assert.match(r.stderr, /usage: node kaizen\.mjs --skill .*\[--anywhere\]/)
   }
 })
+
+/** Runs `fn` and returns how many times it called JSON.parse. */
+function countParses(fn) {
+  const orig = JSON.parse
+  let n = 0
+  JSON.parse = (...a) => { n++; return orig(...a) }
+  try { fn() } finally { JSON.parse = orig }
+  return n
+}
+
+test('--anywhere: a session that only has the skill in its listing is not a run, is counted as scanned and is never parsed (#869)', () => {
+  const { root } = world()
+  tx(root).attach({ type: 'skill_listing', content: '- backlog-manager:doc-review: Independent review. Use for /doc-review.\n- x' }).prompt('go').turn().write()
+  let r
+  assert.equal(countParses(() => { r = anywhere(root, 'doc-review') }), 0)
+  assert.equal(r.scanned, 1)
+  assert.equal(r.summary.sessions, 0)
+})
+
+test('--anywhere: every shape an invocation has passes the raw-text prefilter (#869)', () => {
+  const shapes = {
+    'Skill call': b => b.turn({ tools: skillCall('doc-review') }),
+    'qualified Skill call': b => b.turn({ tools: skillCall('backlog-manager:doc-review') }),
+    'command tag': b => b.prompt('<command-name>/doc-review</command-name>'),
+    'command tag, no slash': b => b.prompt('<command-name>doc-review</command-name>'),
+    'qualified command tag': b => b.prompt(cmd('/backlog-manager:doc-review')),
+    'command tag, line breaks and a tab': b => b.prompt('<command-name>\n/doc-review\t\n</command-name>'),
+    'plain string': b => b.prompt('/doc-review args'),
+    'plain string, nothing after it': b => b.prompt('/doc-review'),
+    'plain string, white space around it': b => b.prompt('\n\t /backlog-manager:doc-review\nargs'),
+    'text block': b => b.prompt([{ type: 'text', text: '/doc-review args' }]),
+    'vertical tab, written as a \\u escape': b => b.prompt('/doc-review\vargs')
+  }
+  for (const [name, add] of Object.entries(shapes)) {
+    const { root } = world()
+    const id = add(tx(root).prompt('x').turn()).turn().write()
+    assert.deepEqual(anywhere(root, 'doc-review').sessions.map(s => s.id), [id], name)
+    assert.equal(anywhere(root, 'backlog-manager:doc-review').sessions.length, 1, `${name}, asked for by its qualified name`)
+  }
+})
+
+test('--anywhere: a longer name that starts with the skill\'s is another skill, and a dot in the name is literal (#869)', () => {
+  const { root } = world()
+  tx(root).prompt('x').turn({ tools: skillCall('doc-review-extra') }).prompt('/doc-review-extra').turn().prompt(cmd('/doc-review-extra')).turn().write()
+  let r
+  assert.equal(countParses(() => { r = anywhere(root, 'doc-review') }), 0)
+  assert.equal(r.summary.sessions, 0)
+  tx(root).attach({ type: 'skill_listing', content: 'a.b' }).prompt('x').turn({ tools: skillCall('axb') }).write()
+  assert.equal(countParses(() => { r = anywhere(root, 'a.b') }), 0)
+})
+
+test('CLI: --anywhere reports progress on stderr every 500 transcripts, and stdout stays pure JSON (#869)', () => {
+  const { home, root } = world()
+  tx(root).prompt('/x').turn().write(1 * HOUR)
+  for (let i = 0; i < 500; i++) tx(root).prompt('go').write(2 * HOUR)
+  const r = cli(home, ['x', '--anywhere'])
+  assert.equal(r.status, 0, r.stderr)
+  assert.deepEqual(r.stderr.trim().split('\n'), ['[kaizen] --anywhere: read 500 of 501 transcripts, 1 run found'])
+  assert.equal(JSON.parse(r.stdout).scanned, 501)
+  assert.equal(cli(home, ['x']).stderr, '', 'the default cohort reads heads only and stays silent')
+})

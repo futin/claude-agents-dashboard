@@ -19,7 +19,7 @@ const sessions = (over: Partial<SessionsResponse> = {}): SessionsResponse =>
   ({ generatedAt: GENERATED, activeWindowMin: 30, maxSessions: 12, runningClaudeProcs: null, totals: { shown: 3, active: 2 }, sessions: [], ...over }) as SessionsResponse;
 const health = (over: Partial<HealthResponse> = {}): HealthResponse =>
   ({ ok: true, available: true, enabled: false, remoteAnswer: false, persisted: true, origin: 'tailnet', ...over });
-const control = (state: HealthResponse | null): RemoteAnswerControl => ({ state, busy: false, needsToken: false, readOnly: false, toggle: async () => {} });
+const control = (state: HealthResponse | null): RemoteAnswerControl => ({ state, busy: false, needsToken: false, readOnly: false, error: null, toggle: async () => {} });
 
 export async function run(): Promise<number> {
   console.log('\n=== aside board component ===\n');

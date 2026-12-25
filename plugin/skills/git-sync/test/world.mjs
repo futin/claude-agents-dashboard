@@ -4,7 +4,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { context } from '../tools/git-sync.mjs'
 
@@ -23,6 +23,25 @@ function resolveBin(name) {
 }
 const REAL_GIT = resolveBin('git')
 const REAL_SH = resolveBin('sh')
+
+export function isAlive(pid) {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+// Polls `done` until it holds; false when it still does not after `ms`.
+export async function until(done, ms) {
+  const end = Date.now() + ms
+  while (!done()) {
+    if (Date.now() > end) return false
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  }
+  return true
+}
 
 function run(bin, args, opts) {
   const result = spawnSync(bin, args, { encoding: 'utf8', ...opts })
@@ -197,6 +216,23 @@ export function world(t, { host = 'github.com' } = {}) {
     return { status: result.status, stdout: result.stdout, stderr: result.stderr, json }
   }
 
+  // The engine left running, as the leader of its own process group — how a routine or the dashboard starts one — for a test that stops it part-way.
+  function start(dir, args, extraEnv = {}) {
+    return spawn(process.execPath, [CLI_PATH, ...args, '--cwd', dir], { env: { ...env, ...extraEnv }, detached: true, stdio: 'ignore' })
+  }
+
+  // Puts a `git` in front of the real one that logs each call whose arguments contain `fetch`, and hangs on it when `hang` is set. Returns a reader of
+  // the logged argument lines.
+  function logFetches({ hang = false } = {}) {
+    const log = path.join(root, 'fetches.log')
+    const file = path.join(stubsDir, 'git')
+    const onFetch = `echo "$*" >> '${log}'${hang ? '; exec /bin/sleep 60' : ''}`
+    fs.writeFileSync(file, `#!/bin/sh\ncase " $* " in *" fetch "*) ${onFetch};; esac\nexec '${path.join(binDir, 'git')}' "$@"\n`, { mode: 0o755 })
+    fs.chmodSync(file, 0o755)
+    spawnSync(file, ['--version'], { env }) // macOS can take long over a new script's first exec; a short timeout must not meet that
+    return () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n') : [])
+  }
+
   // Resolves a Ctx the way a subcommand would, but against this world's sandboxed env — so a
   // direct-import test can call `context()` itself without falling through to the test process's
   // own ambient HOME/PATH/global gitconfig (constraints.md: the suite never touches those).
@@ -204,5 +240,5 @@ export function world(t, { host = 'github.com' } = {}) {
     return context(dir, { env })
   }
 
-  return { root, origin: originPath, a: aPath, b: bPath, env, git, gitIn, commit, stub, calls, cli, ctx, rules }
+  return { root, origin: originPath, a: aPath, b: bPath, env, git, gitIn, commit, stub, calls, cli, start, logFetches, ctx, rules }
 }

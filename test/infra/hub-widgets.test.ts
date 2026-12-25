@@ -28,7 +28,7 @@ const okRepo = (name: string, over: Partial<Ok> = {}): Ok => ({
   dirName: `-p-${name}`, name, path: `/p/${name}`, state: 'ok', toplevel: `/p/${name}`,
   branch: 'main', detachedSha: null, onTrunk: true, uncommitted: 0,
   trunk: 'main', hasOrigin: true, originUrl: null,
-    trunkVsOrigin: { ahead: 0, behind: 0 }, trunkRefs: { local: true, origin: true }, trunkCheckedOutElsewhere: false, currentVsUpstream: null,
+    trunkVsOrigin: { ahead: 0, behind: 0 }, trunkRefs: { local: true, origin: true }, trunkCheckedOutElsewhere: false, mainWorktree: null, syncBlocked: null, currentVsUpstream: null,
   fetchedAtMs: null, lastFetch: null, branches: [], unmergedTotal: 0, mergedCount: 0,
   ...over,
 });
@@ -279,13 +279,14 @@ export async function run(): Promise<number> {
 
   check(await testAsync('an unreadable repo is an error row with a short reason', async () => {
     const rows = await gitRows([
-      { dirName: 'm', name: 'm', path: null, state: 'missing' },
+      { dirName: 'm', name: 'm', path: '/m', state: 'missing' },
+      { dirName: 'u', name: 'u', path: null, state: 'missing' },
       { dirName: 'n', name: 'n', path: '/n', state: 'not-git' },
       { dirName: 't', name: 't', path: '/t', state: 'error', message: 'git status timed out after 5s' },
       { dirName: 'g', name: 'g', path: '/g', state: 'error', message: 'git not found' },
     ]);
     assert.deepStrictEqual(subs(rows), [
-      ['m', 'folder missing', 'error'], ['n', 'not a git repo', 'error'], ['t', 'timed out', 'error'], ['g', 'git error', 'error'],
+      ['m', 'folder missing', 'error'], ['u', 'folder unknown', 'error'], ['n', 'not a git repo', 'error'], ['t', 'timed out', 'error'], ['g', 'git error', 'error'],
     ]);
   }));
 

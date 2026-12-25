@@ -2,13 +2,13 @@
  * record-cache.ts — find the newest record of one kind in a transcript, even
  * after it has sunk below the tail window, and remember the answer.
  *
- * `readTranscript` only reads the last `DEFAULT_TAIL_BYTES` (256 KB) of a file.
+ * `readTranscript` only reads the last `DEFAULT_TAIL_BYTES` (256 KB) of a file, up to 4 MB when no turn fits in that (`readTailUntil`).
  * Some records Claude Code writes once and then buries under normal work: the
  * `custom-title` record (see `title-cache.ts`), observed live at 764 KB below
  * EOF on a 1.2 MB transcript, and the model-identity attachment (see
  * `model-identity.ts`), written near the session's start.
  *
- * Widening the window is not the fix — transcripts here run to 5.8 MB and the
+ * Widening the window for these is not the fix — transcripts here run to 5.8 MB and the
  * scan re-reads every session every 3 s. Instead: search the tail (free, the
  * bytes are already decoded), and only when that misses fall back to a chunked
  * backward hunt through the rest of the file — once, then remembered.

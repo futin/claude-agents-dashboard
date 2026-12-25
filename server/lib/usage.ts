@@ -46,7 +46,8 @@ const USAGE_PATH = '/api/oauth/usage';
 const KEYCHAIN_SERVICE = 'Claude Code-credentials';
 const CACHE_TTL_MS = 60_000;
 /**
- * How long the last good reading outlives failed fetches (a 429, a timeout, a bad body) before the bars blank: ten missed polls, well inside the 5h
+ * How long the last good reading is served without a newer one — through failed fetches (a 429, a timeout, a bad body), a fetch that hangs, or no fetch at
+ * all — before the bars blank: ten missed polls, well inside the 5h
  * window's ~10 %/h step (#521). Token states are real states, not misses, and still blank at once.
  */
 export const STALE_MAX_MS = 10 * 60_000;
@@ -344,7 +345,10 @@ export interface UsageReading extends UsageState {
 export interface UsageCycle {
   /** One fetch, unless the cache is fresh or one is running; the promise is for tests, callers read {@link state}. */
   refreshNow(force?: boolean): Promise<void>;
-  /** The last fetched value, at once; starts a refresh in the background when it is stale. `unavailable` until the first fetch lands. */
+  /**
+   * The last fetched value, at once; starts a refresh in the background when it is stale. `unavailable` until the first fetch lands, and once the last good
+   * reading is past {@link STALE_MAX_MS}.
+   */
   state(): UsageReading;
   /** What this login's recorder has learned about its week. */
   profile(): ProfileState;
@@ -371,7 +375,7 @@ export function createUsageCycle({ folder, dir }: { folder: LoginFolder | null; 
   let cached: UsageLimits | null = null;
   let cachedStatus: UsageStatus = 'unavailable';
   let cachedAt = 0;
-  /** When a cycle last stored a fresh `ok` reading; bounds how long a failed fetch may keep serving it ({@link STALE_MAX_MS}). */
+  /** When a cycle last stored a fresh `ok` reading; bounds how long it may be served ({@link STALE_MAX_MS}). */
   let lastGoodAt = 0;
   let refreshing: Promise<void> | null = null;
   let refreshStartedAt = 0;
@@ -382,12 +386,17 @@ export function createUsageCycle({ folder, dir }: { folder: LoginFolder | null; 
     return { inFlight: refreshing !== null, startedAt: refreshStartedAt, cachedAt };
   }
 
+  /** Whether the last good reading may still be served: the one place its age is judged, for a failed fetch and for every read alike. */
+  function youngEnough(now: number): boolean {
+    return now - lastGoodAt <= STALE_MAX_MS;
+  }
+
   /**
-   * What a cycle stores when the fetch itself missed: the last good reading while it is younger than {@link STALE_MAX_MS}, else `unavailable`. The kept
+   * What a cycle stores when the fetch itself missed: the last good reading while it is {@link youngEnough}, else `unavailable`. The kept
    * reading already carries its pace, so it is not fed to the pace store again.
    */
   function missed(): UsageState {
-    return cachedStatus === 'ok' && Date.now() - lastGoodAt <= STALE_MAX_MS
+    return cachedStatus === 'ok' && youngEnough(Date.now())
       ? { usage: cached, status: 'ok' }
       : { usage: null, status: 'unavailable' };
   }
@@ -512,6 +521,8 @@ export function createUsageCycle({ folder, dir }: { folder: LoginFolder | null; 
     state() {
       const now = Date.now();
       if (shouldRefresh(gateState(), now)) void refreshNow();
+      // Asked here too, not only when a fetch fails: with no poll for hours, or a fetch that hangs, no cycle has settled to blank it (#861).
+      if (cachedStatus === 'ok' && !youngEnough(now)) return { usage: null, status: 'unavailable', readAtMs: null };
       const usage = cached && { fiveHour: sinceReset(cached.fiveHour, now), sevenDay: sinceReset(cached.sevenDay, now) };
       return { usage, status: cachedStatus, readAtMs: cached ? lastGoodAt : null };
     },

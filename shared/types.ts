@@ -383,30 +383,7 @@ export interface ModelSurfaceRate {
   utilSum: number;
 }
 
-/**
- * Whether the two-term (tokens + requests) split is reported for one model.
- *
- * Separate from {@link ModelRateVerdict} on purpose: that verdict is about
- * drift of the single separated rate and means the same thing it always has.
- * `thin` here is the only failure mode — no counts recorded yet, too little
- * evidence, regressors that cannot be told apart, or a fit that came back
- * physically impossible all reduce to "not enough evidence to separate them".
- */
-export type ModelSplitVerdict = 'fitted' | 'thin';
-
-/**
- * Whether the one-term joint fit — the rate measured across the windows the
- * pooled dominance rate discards — is reported for one model.
- *
- * Collapses that fit's **three** refusals the same way {@link ModelSplitVerdict}
- * collapses the split's four: too little evidence, a model this data cannot
- * single out from the ones it always runs beside, and a physically impossible
- * coefficient all reduce to "not enough evidence to say". Three and not four
- * because the split's `collinear` has no counterpart here — it compares a
- * model's own two regressors, and this fit gives a model one. Which gate refused
- * stays diagnostic-only (`scripts/probe-usage-split.ts`); the API carries the
- * verdict, not the reason.
- */
+/** Whether a model's pooled weekly rate is reported. `thin` covers every refusal of it: the API carries the verdict, not the reason. */
 export type ModelFitVerdict = 'fitted' | 'thin';
 
 /**
@@ -431,12 +408,10 @@ export interface ModelWeeklyRate {
   weightedPerPct: number | null;
   /** Raw tokens per 1%, the courtesy translation. Null under the same condition. */
   rawPerPct: number | null;
-  /** The same quantity from the one-term joint fit. Null whenever `fitVerdict` is `thin`. */
+  /** The same quantity from the one-term joint fit. Null when it has too little evidence, cannot single this model out, or gives a cost of zero or less. */
   fittedWeightedPerPct: number | null;
   /** Whether the pooled weekly rate above is reported. */
   verdict: ModelFitVerdict;
-  /** Whether the fitted weekly rate above is reported. */
-  fitVerdict: ModelFitVerdict;
   /** Weekly intervals this model owned in the current window — evidence, shown either way. */
   intervals: number;
   /** Cumulative weekly utilization points behind them. */
@@ -510,7 +485,6 @@ export interface ModelRateRow {
    * spend there is priced out at their own fitted rates.
    */
   weightedPerPct: number | null;
-  baselineRawPerPct: number | null;
   baselineWeightedPerPct: number | null;
   /** Signed percent change of the weighted rate against baseline. */
   deviationPct: number | null;
@@ -546,27 +520,10 @@ export interface ModelRateRow {
    */
   baselineDays: number;
   /**
-   * Utilization points per 1M weighted tokens, from the two-term fit over the
-   * same current window — the token half of the cost, with per-request spend
-   * held out of it. Null whenever `splitVerdict` is `thin`.
-   */
-  pctPerMWeighted: number | null;
-  /**
-   * Utilization points per request, from the same fit — the half a single ratio
-   * has nowhere to put, and hands to the token term instead. Null under the
-   * same condition.
-   */
-  pctPerRequest: number | null;
-  /**
-   * Whether the split above is reported. The fields beside it — every rate,
-   * the deviation and the verdict — are the single-ratio numbers either way,
-   * unchanged by this fit.
-   */
-  splitVerdict: ModelSplitVerdict;
-  /**
    * Weighted tokens per 1%, fitted **jointly** across every model over the
    * same current window by least squares, where `weightedPerPct` prices other
-   * models out one model at a time. Null whenever `fitVerdict` is `thin`.
+   * models out one model at a time. Null when the fit has too little evidence, cannot single the model out, or gives a cost of zero or less. A model can
+   * carry this and nothing else: one whose spend can never be separated has no `weightedPerPct`.
    *
    * Published beside the separated rate rather than instead of it, and no more
    * comparable across models than that rate is: a model that fires more
@@ -574,12 +531,6 @@ export interface ModelRateRow {
    * number too.
    */
   fittedWeightedPerPct: number | null;
-  /**
-   * Whether the fitted rate above is reported. A model can carry this and
-   * nothing else — a model whose spend can never be separated has no
-   * `weightedPerPct`, and this is the only figure the card can show for it.
-   */
-  fitVerdict: ModelFitVerdict;
   /**
    * Signed percent of the fitted rate against the separated one — the disclosure
    * that the two estimators disagree. Null when either rate is null.
@@ -594,7 +545,7 @@ export interface ModelRateRow {
    * What a point of the **weekly** limit costs this model — the number that
    * actually constrains a week of work.
    *
-   * **Always present.** A model with no weekly evidence carries `thin` verdicts,
+   * **Always present.** A model with no weekly evidence carries a `thin` verdict,
    * null rates and zeroed counters, the shape this file already uses for the
    * 5-hour fit — not an absent key the card has to null-check.
    */
@@ -772,7 +723,7 @@ export interface BoostWeekend {
 }
 
 /**
- * How much of the measured spend reached a rate, and what each refusal cost.
+ * How much of the measured movement fell in intervals one model owned, and where the rest went.
  *
  * Every field but `recorderBreakHours` and `startProvable` is in utilization
  * percentage **points** — not percentages — so a reader can check that the
@@ -2093,6 +2044,7 @@ export interface McpServerInfo {
   source: ItemSource;
   /** Declared `type` ('stdio' | 'http' | 'sse' | …), else 'stdio'. */
   transport: string;
+  /** Secret-shaped values are redacted server-side, as in `args` (#851). */
   command: string | null;
   /** String args only; anything else is dropped. Secret-shaped values are redacted server-side (#408): the value after a secret-named flag, `NAME=…`, `Bearer …`, raw credentials. */
   args: string[];
@@ -2148,6 +2100,12 @@ export interface ProjectRef {
   pinned?: true;
 }
 
+/**
+ * Why a stored pin is on no project list: `gone`, its folder does not exist or is not a folder (a deleted worktree included); `worktree`, a linked git worktree or
+ * a folder inside a `worktrees` / `.worktrees` one; `claude`, a folder Claude made for itself; `no-transcript`, no session is left to read a path from.
+ */
+export type PinUnlistedReason = 'gone' | 'worktree' | 'claude' | 'no-transcript';
+
 /** One stored pin, as `GET /api/pins` reports it (#161). */
 export interface PinRow {
   dirName: string;
@@ -2156,19 +2114,18 @@ export interface PinRow {
   /** The cwd the dir resolves to, or null when no transcript is left. */
   path: string | null;
   lastActiveMs: number | null;
-  /**
-   * False for a dead pin: its cwd is gone or is now a linked worktree, so every
-   * list hides it. It stays stored until unpinned.
-   */
+  /** False when every project list hides the pin, for the reason in `unlisted`; its folder may still exist. It stays stored until unpinned. */
   listed: boolean;
+  /** Present exactly when `listed` is false. */
+  unlisted?: PinUnlistedReason;
 }
 
-/** Body of `POST /api/open-folder`: the path of a pin listed now, compared as a string with nothing normalised. */
+/** Body of `POST /api/open-folder`: the path of a stored pin, listed or not, compared as a string with nothing normalised. */
 export interface OpenFolderRequest {
   path: string;
 }
 
-/** The `error` of a refused `POST /api/open-folder` or `POST /api/routines/reveal`: 403 for a path no listed pin has, 500 when `open` itself failed. */
+/** The `error` of a refused `POST /api/open-folder` or `POST /api/routines/reveal`: 403 for a path no stored pin has, 500 when `open` itself failed. */
 export type OpenFolderError = 'not a pinned project' | 'open failed';
 
 /** Payload of a successful `POST /api/open-folder`: macOS `open` launched on the server host. */
@@ -2228,12 +2185,12 @@ export interface GitBranch {
 interface RepoGitStatsPin {
   dirName: string;
   name: string;
-  /** The pin's cwd, which may be a subdirectory of the repo; null for a dead pin. */
+  /** The pin's cwd, which may be a subdirectory of the repo; null when no transcript is left to tell it. */
   path: string | null;
 }
 
 /**
- * Local git state of one pinned project, read-only. `missing` is a dead pin or a folder that is gone, `not-git` a folder outside any
+ * Local git state of one pinned project, read-only. `missing` is a pin with no path or a folder that is gone, `not-git` a folder outside any
  * repo, `error` a git call that failed or timed out.
  */
 export type RepoGitStats =
@@ -2265,6 +2222,17 @@ export type RepoGitStats =
        * is no local trunk or it is checked out nowhere else.
        */
       trunkCheckedOutElsewhere: boolean;
+      /**
+       * The main worktree's root, symlinks resolved: another folder than `toplevel` when the pin is a linked worktree. Null when the main record is bare, or
+       * when git does not say where it is (a linked worktree of a `--separate-git-dir` repo).
+       */
+      mainWorktree: string | null;
+      /**
+       * Why Sync with Claude cannot run on this pin, null when it can. `worktree`: the pin is in a linked worktree, which git-sync refuses. `unlisted`: the
+       * project list `POST /api/spawn` resolves names in has no entry under the pin's own `dirName`, so it refuses the pin. That includes a pin whose folder
+       * another project dir lists, though its `PinRow.listed` is true. `worktree` wins when both hold.
+       */
+      syncBlocked: 'worktree' | 'unlisted' | null;
       /**
        * The current branch against its configured upstream (`%(upstream)`), counted over local refs only. `upstream` is the short name (`origin/feat/x`);
        * `counts` is null when the upstream is configured but its ref does not resolve (gone, e.g. after `fetch --prune`). The whole field is null when

@@ -5,14 +5,17 @@
  * (a hooks path, an ssh command) cannot change a result.
  */
 import assert from 'node:assert';
+import { spawn } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { fetchAll, overrideFetchRunner, resetGitFetch } from '../../server/lib/git-fetch.js';
 import type { FetchRunner } from '../../server/lib/git-fetch.js';
 import { makeFetchRunner } from '../../server/lib/git-fetch.js';
 import { tryLockRepo } from '../../server/lib/git-locks.js';
-import { QUICK_TIMEOUT_MS, overrideQuickRunner, runQuickOp } from '../../server/lib/git-quick.js';
+import { QUICK_TIMEOUT_MS, keepOnExit, overrideQuickRunner, runQuickOp } from '../../server/lib/git-quick.js';
 import type { GitQuickPart, GitQuickResponse } from '../../shared/types.js';
 import { GitFixture, withGitFixture } from '../git-fixture.js';
 
@@ -72,6 +75,22 @@ function trackedBranch(fx: GitFixture, work: string, other: string, branch: stri
   fx.git(other, ['push', '-q', 'origin', `${branch}:${remoteName}`]);
   fx.git(work, ['fetch', '-q', 'origin']);
   fx.git(work, ['checkout', '-q', '-b', branch, '--track', `origin/${remoteName}`]);
+}
+
+/** A server of its own that starts a pull on `work` through the real runner, with the real stop signals. */
+function pullServer(fx: GitFixture, work: string): { server: ChildProcess; exited: Promise<number | null> } {
+  const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+  const url = (rel: string): string => pathToFileURL(path.join(repo, rel)).href;
+  const script = fx.p('server.mts');
+  fs.writeFileSync(script, [
+    `import { runQuickOp } from ${JSON.stringify(url('server/lib/git-quick.ts'))};`,
+    `import { hookStopSignals } from ${JSON.stringify(url('server/lib/stop-signals.ts'))};`,
+    `hookStopSignals(() => {});`,
+    `void runQuickOp(${JSON.stringify(pin(work))}, 'pull');`,
+  ].join('\n'));
+  const server = spawn(process.execPath, ['--import', url('node_modules/tsx/dist/loader.mjs'), script],
+    { cwd: fx.root, env: { ...process.env, ...HERMETIC }, stdio: 'ignore' });
+  return { server, exited: new Promise(res => server.once('exit', res)) };
 }
 
 const pin = (dir: string) => ({ name: 'repo', toplevel: dir });
@@ -446,6 +465,97 @@ export async function run(): Promise<number> {
       const [p, ...rest] = parts(r);
       assert.strictEqual(rest.length, 0);
       assert.ok(p.kind === 'push' && !p.ok && p.timedOut === false && p.detail.includes('EAGAIN'), JSON.stringify(p));
+    });
+  }));
+
+  check(await test('no trunk (develop only, origin/HEAD unset), 2 ahead of origin/develop → nothing for both ops, and no call to origin', async () => {
+    await withGitFixture(async fx => {
+      const work = fx.clone(fx.bare('dev.git', ['develop']), 'dev');
+      fx.git(work, ['remote', 'set-head', 'origin', '--delete']);
+      fx.commit(work, 'one');
+      fx.commit(work, 'two');
+      const s = spy();
+      overrideQuickRunner(s.run);
+      try {
+        for (const op of ['push', 'pull'] as const) assert.strictEqual((await runQuickOp(pin(work), op)).refusal, 'nothing', op);
+        assert.deepStrictEqual(s.calls.filter(c => c.args[0] === 'push' || c.args[0] === 'fetch').map(c => c.args), []);
+      } finally {
+        overrideQuickRunner(null);
+      }
+    });
+  }));
+
+  check(await test('#895: only the merge may outlive the server; both fetches and the push end with it', async () => {
+    await withRepo(async ({ fx, work, other, calls }) => {
+      trackedBranch(fx, work, other, 'feat/x');
+      pushCommits(fx, other, 'feat/x', 1);
+      fx.git(other, ['checkout', '-q', 'main']);
+      pushCommits(fx, other, 'main', 1);
+      assert.strictEqual(parts(await runQuickOp(pin(work), 'pull')).length, 2);
+      fx.commit(work, 'mine');
+      assert.strictEqual(parts(await runQuickOp(pin(work), 'push')).length, 1);
+      const seen = calls.filter(c => ['fetch', 'merge', 'push'].includes(c.args[0])).map(c => [c.args[0], c.args.length, keepOnExit(c.args)]);
+      assert.deepStrictEqual(seen, [['fetch', 2, false], ['merge', 4, true], ['fetch', 3, false], ['push', 3, false]]);
+      assert.deepStrictEqual(calls.filter(c => keepOnExit(c.args)).map(c => c.args[0]), ['merge']);
+    });
+  }));
+
+  check(await test('#895: a pull whose merge is running when the server stops keeps that merge running', async () => {
+    if (process.platform === 'win32') { console.log('    skipped: detached process groups are POSIX'); return; }
+    await withRepo(async ({ fx, work, other }) => {
+      pushCommits(fx, other, 'main', 1);
+      // git runs this hook inside `git merge`, in its process group, so the hook lives exactly as long as the merge is left alone.
+      const pidFile = fx.p('hook.pid');
+      const hook = path.join(work, '.git', 'hooks', 'post-merge');
+      fs.mkdirSync(path.dirname(hook), { recursive: true });
+      fs.writeFileSync(hook, `#!/bin/sh\necho $$ > '${pidFile}'\nexec sleep 60\n`);
+      fs.chmodSync(hook, 0o755);
+      const { server, exited } = pullServer(fx, work);
+      const hookPid = (): number => (fs.existsSync(pidFile) ? Number(fs.readFileSync(pidFile, 'utf8').trim()) : 0);
+      try {
+        for (let i = 0; i < 400 && hookPid() === 0 && server.exitCode === null; i++) await new Promise(r => setTimeout(r, 50));
+        assert.ok(hookPid() > 1, 'the merge reached its hook');
+        server.kill('SIGTERM');
+        assert.strictEqual(await exited, 143);
+        await new Promise(r => setTimeout(r, 500));
+        assert.doesNotThrow(() => process.kill(hookPid(), 0), 'the merge was stopped with the server');
+      } finally {
+        server.kill('SIGKILL');
+        if (hookPid() > 1) try { process.kill(hookPid(), 'SIGKILL'); } catch { /* gone */ }
+      }
+    });
+  }));
+
+  check(await test('#895: a merge that prints after the server has stopped still ends, with HEAD at the target and no file left behind', async () => {
+    if (process.platform === 'win32') { console.log('    skipped: detached process groups are POSIX'); return; }
+    await withRepo(async ({ fx, work, other }) => {
+      fx.commit(other, 'filtered', { '.gitattributes': '*.dat filter=slow\n', 'a.dat': 'a\n', 'b.dat': 'b\n' });
+      fx.git(other, ['push', '-q', 'origin', 'main:main']);
+      // git runs this filter while it writes the files, before HEAD moves. It holds the merge there until the case says the server is gone, then prints.
+      const started = fx.p('filter.started');
+      const gone = fx.p('server.gone');
+      const filter = fx.p('filter.sh');
+      fs.writeFileSync(filter,
+        `#!/bin/sh\n: > '${started}'\ni=0\nwhile [ ! -f '${gone}' ] && [ $i -lt 600 ]; do sleep 0.05; i=$((i+1)); done\necho noise >&2 || exit 1\nexec cat\n`);
+      fs.chmodSync(filter, 0o755);
+      fx.git(work, ['config', 'filter.slow.smudge', `'${filter}'`]);
+      fx.git(work, ['config', 'filter.slow.clean', 'cat']);
+      fx.git(work, ['config', 'filter.slow.required', 'true']);
+      const target = sha(fx, other, 'HEAD');
+      const { server, exited } = pullServer(fx, work);
+      try {
+        for (let i = 0; i < 400 && !fs.existsSync(started) && server.exitCode === null; i++) await new Promise(r => setTimeout(r, 50));
+        assert.ok(fs.existsSync(started), 'the merge reached its filter');
+        assert.notStrictEqual(sha(fx, work, 'HEAD'), target, 'HEAD has not moved yet');
+        server.kill('SIGTERM');
+        assert.strictEqual(await exited, 143);
+      } finally {
+        server.kill('SIGKILL');
+        fs.writeFileSync(gone, '');
+      }
+      for (let i = 0; i < 100 && sha(fx, work, 'HEAD') !== target; i++) await new Promise(r => setTimeout(r, 50));
+      assert.strictEqual(sha(fx, work, 'HEAD'), target, `HEAD did not move; status: ${fx.git(work, ['status', '--porcelain'])}`);
+      assert.strictEqual(fx.git(work, ['status', '--porcelain']), '');
     });
   }));
 

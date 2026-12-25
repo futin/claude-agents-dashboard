@@ -112,8 +112,8 @@ const COUNTED_END = T0 + DAY + COUNTED_PER_DAY[1] * MIN;
  * across the date boundary, so splitting the fixture over two dates leaves the
  * design matrix — and therefore the recovered coefficients — untouched. 25
  * intervals, ~16 cumulative points and 2 dates clear `SPLIT_FLOORS`
- * (20 / 10 / 1) as well as the pooled `CURRENT_FLOORS` (10 / 5 / 2), so one
- * fixture exercises both sets of numbers on the same row.
+ * (20 / 10 / 1) as well as the pooled `CURRENT_FLOORS` (10 / 5 / 2). The row
+ * carries the pooled numbers only; the split fit is not in the response.
  */
 function countedFixtureDir(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rates-counted-'));
@@ -408,7 +408,6 @@ export async function run(): Promise<number> {
       assert.strictEqual(sub.days, 3);
       assert.strictEqual(sub.deviationPct, null);
       // And the joint fit reads the same truth, so the two agree.
-      assert.strictEqual(sub.fitVerdict, 'fitted');
       near(sub.fittedWeightedPerPct, 625_000, 'the subagent\'s fitted rate');
       assert.ok(Math.abs(sub.fitDeviationPct!) < 1e-6, `the two agree: ${sub.fitDeviationPct}`);
     } finally {
@@ -500,7 +499,7 @@ export async function run(): Promise<number> {
     }
   }));
 
-  check(test('a ledger with counts fits the split, and both terms reach the body', () => {
+  check(test('a ledger with counts: no field without a reader reaches the body, and the counts leave the single ratio alone', () => {
     const dir = countedFixtureDir();
     try {
       const nowMs = COUNTED_END + MIN;
@@ -513,23 +512,20 @@ export async function run(): Promise<number> {
       });
       assert.strictEqual(body.models.length, 1, JSON.stringify(body.models));
       const row = body.models[0];
-      assert.strictEqual(row.splitVerdict, 'fitted');
-      const tokErr = Math.abs(row.pctPerMWeighted! - TRUE_PCT_PER_MTOK) / TRUE_PCT_PER_MTOK;
-      const reqErr = Math.abs(row.pctPerRequest! - TRUE_PCT_PER_REQUEST) / TRUE_PCT_PER_REQUEST;
-      assert.ok(tokErr < 0.01, `token term off by ${(tokErr * 100).toFixed(2)}%: ${row.pctPerMWeighted}`);
-      assert.ok(reqErr < 0.01, `request term off by ${(reqErr * 100).toFixed(2)}%: ${row.pctPerRequest}`);
-      assert.ok(row.pctPerMWeighted! >= 0 && row.pctPerRequest! >= 0, 'no negative rate ever reaches the client');
+      // This fixture fits the two-term split, so all but `baselineRawPerPct` (no baseline here, so null) had a value while on the contract (#861).
+      for (const name of ['pctPerMWeighted', 'pctPerRequest', 'splitVerdict', 'fitVerdict', 'baselineRawPerPct']) {
+        assert.ok(!(name in row), `the row still sends ${name}`);
+      }
+      assert.ok(!('fitVerdict' in row.weekly), 'the weekly part still sends fitVerdict');
 
-      // The pooled ratio is untouched by the split, and on this fixture it is
-      // exactly the number the split exists to correct: 50M weighted over
-      // ~16.25 points is ~3.1M per point, against the token-only 10M.
+      // The pooled ratio takes no notice of the counts: 50M weighted over ~16.25 points is ~3.1M per point, against the token-only 10M.
       assert.strictEqual(row.intervals, 25);
       assert.strictEqual(row.days, 2, 'two dates, or the pooled rate is refused for span');
       // Non-null first: `null < 4_000_000` is true, so the bound below would
       // pass on an unfitted rate and assert nothing at all.
       assert.ok(row.weightedPerPct !== null, 'the pooled rate has to be fitted to be bounded');
       assert.ok(row.weightedPerPct < 4_000_000, `pooled was ${row.weightedPerPct}`);
-      assert.strictEqual(row.verdict, 'thin', 'no baseline yet — the split does not change that');
+      assert.strictEqual(row.verdict, 'thin', 'no baseline yet');
       assert.strictEqual(row.baselineDays, 0, 'nothing in the baseline window at all');
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
@@ -693,11 +689,7 @@ export async function run(): Promise<number> {
       assert.strictEqual(row.baselineDays, 0);
       assert.strictEqual(row.deviationPct, null);
       // The back-compat guard: this fixture's ledger lines predate request
-      // counts, so every number above is the one the single ratio always gave,
-      // and the split reports nothing rather than a zero.
-      assert.strictEqual(row.splitVerdict, 'thin');
-      assert.strictEqual(row.pctPerMWeighted, null);
-      assert.strictEqual(row.pctPerRequest, null);
+      // counts, so every number above is the one the single ratio always gave.
       assert.strictEqual(body.externalSharePct, 0, 'every point of movement is accounted for');
       assert.strictEqual(new Date(body.generatedAt).toISOString(), body.generatedAt);
     } finally {
@@ -808,7 +800,6 @@ export async function run(): Promise<number> {
       assert.strictEqual(row.weightedPerPct, null);
       assert.strictEqual(row.rawPerPct, null);
       assert.strictEqual(row.verdict, 'thin');
-      assert.strictEqual(row.fitVerdict, 'thin');
       assert.strictEqual(row.fittedWeightedPerPct, null);
       assert.strictEqual(row.intervals, 14);
       assert.strictEqual(row.utilSum, 0);
@@ -839,7 +830,7 @@ export async function run(): Promise<number> {
         assert.ok('weekly' in row, `${row.model} has no weekly key at all`);
         assert.deepStrictEqual(row.weekly, {
           weightedPerPct: null, rawPerPct: null, fittedWeightedPerPct: null,
-          verdict: 'thin', fitVerdict: 'thin', intervals: 0, utilSum: 0, days: 0
+          verdict: 'thin', intervals: 0, utilSum: 0, days: 0
         }, 'a thin weekly reading is the shape, not an absent key');
       }
     } finally {

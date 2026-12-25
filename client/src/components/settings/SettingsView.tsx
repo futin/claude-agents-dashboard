@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 
 import { AccountsCard } from './AccountsCard';
 import { NumberField, Segmented, Select, SettingsBand, SettingsGroup, SettingsRow } from './SettingsRow';
@@ -47,6 +47,13 @@ const SWATCHES: Record<ThemeId, [string, string, string]> = {
 
 const ON_OFF = [{ value: 'off' as const, label: 'Off' }, { value: 'on' as const, label: 'On' }];
 
+/** A token refusal's line. The token itself is per browser, so it lives on the other page: say where. */
+const TOKEN_REFUSED = <>The server refused the request. Set the <b>Answer token</b> under <b>{TOKEN_SETTING}</b> and try again.</>;
+
+function RefusalWarning({ children }: { children: ReactNode }) {
+  return <div className="set-warn"><span>⚠</span><span>{children}</span></div>;
+}
+
 /** Two options, so a segmented pair rather than a select — both fit on the row. */
 const WIDTHS: { value: ContentWidth; label: string }[] = [
   { value: 'fixed', label: 'Fixed' },
@@ -80,6 +87,10 @@ export default function SettingsView() {
   const [webPermission, setWebPermission] = useState(() => webNotifyPermission());
   const notify = server.state?.notify;
   const scope = settings.settingsTab;
+  // The Remote answers switch writes through its own hook, so its refusal is its own too. One at a time, the newest reason first: a failure leaves the
+  // flags as they were. A refusal the server settings hold as well is drawn once, here.
+  const remoteReadOnly = remote.error === null && remote.readOnly;
+  const remoteNeedsToken = remote.error === null && !remote.readOnly && remote.needsToken;
   /**
    * The phone measure drops List and Split from the view picker, and rewrites
    * the setting when it is already one of them — a `<select>` whose value is
@@ -328,6 +339,9 @@ export default function SettingsView() {
                   />
                 )}
               </SettingsRow>
+              {remote.error !== null && <RefusalWarning>{remote.error}</RefusalWarning>}
+              {remoteReadOnly && <RefusalWarning>{READ_ONLY_TEXT}</RefusalWarning>}
+              {remoteNeedsToken && <RefusalWarning>{TOKEN_REFUSED}</RefusalWarning>}
 
               {server.state && (
                 <>
@@ -397,29 +411,9 @@ export default function SettingsView() {
                       <span>Couldn’t be written to disk — this value holds until the server restarts.</span>
                     </div>
                   )}
-                  {/* The token itself is per browser, so it lives on the other
-                      page — say where, since "below" is no longer true. */}
-                  {server.readOnly && (
-                    <div className="set-warn">
-                      <span>⚠</span>
-                      <span>{READ_ONLY_TEXT}</span>
-                    </div>
-                  )}
-                  {server.saveError !== null && (
-                    <div className="set-warn">
-                      <span>⚠</span>
-                      <span>{server.saveError}</span>
-                    </div>
-                  )}
-                  {server.needsToken && (
-                    <div className="set-warn">
-                      <span>⚠</span>
-                      <span>
-                        The server refused the request. Set the <b>Answer token</b> under{' '}
-                        <b>{TOKEN_SETTING}</b> and try again.
-                      </span>
-                    </div>
-                  )}
+                  {server.readOnly && !remoteReadOnly && <RefusalWarning>{READ_ONLY_TEXT}</RefusalWarning>}
+                  {server.saveError !== null && server.saveError !== remote.error && <RefusalWarning>{server.saveError}</RefusalWarning>}
+                  {server.needsToken && !remoteNeedsToken && <RefusalWarning>{TOKEN_REFUSED}</RefusalWarning>}
                 </>
               )}
             </SettingsGroup>

@@ -13,7 +13,7 @@ import type { Config } from '../../server/lib/config.js';
 import { routineEnv } from '../../server/lib/routine-config.js';
 import { PLUGIN_ID } from '../../server/lib/routine-reconcile.js';
 import { runJob, stopJob } from '../../server/lib/routine-run.js';
-import { bootId } from '../../server/lib/routine-store.js';
+import { bootId, resetBootId } from '../../server/lib/routine-store.js';
 import type { Probe } from '../../server/lib/routine-store.js';
 import { setSpawner } from '../../server/lib/spawn.js';
 
@@ -368,6 +368,25 @@ export async function run(): Promise<number> {
       assert.deepStrictEqual(stopJob(fx.config, 'git-sync', fakeProbe({ [HELD]: WRAPPER_CMD('git-sync') }), kill), { status: 204 });
       assert.deepStrictEqual(sent, [[HELD, 'SIGTERM']]);
     } finally { fx.done(); }
+  }));
+
+  check(await test('a live wrapper whose lock holds the old boot-id form is found by Stop and Run now; one with another boot UUID is not (#853)', async () => {
+    const fx = fixture();
+    resetBootId(() => 'A1E7F476-02A9-4069-970B-3FEC505ADAC7');
+    try {
+      fs.writeFileSync(path.join(fx.routines, 'git-sync.md'), JOB());
+      const calls = fakeSpawner();
+      const probe = fakeProbe({ [HELD]: WRAPPER_CMD('git-sync') });
+      const killed: number[] = [];
+      writeLock(fx, 'git-sync', HELD, '1733000000');
+      assert.deepStrictEqual(await runJob(fx.config, 'git-sync', undefined, probe), { status: 409, error: 'already-running' });
+      assert.strictEqual(calls.length, 0);
+      assert.deepStrictEqual(stopJob(fx.config, 'git-sync', probe, pid => { killed.push(pid); }), { status: 204 });
+      assert.deepStrictEqual(killed, [HELD]);
+      writeLock(fx, 'git-sync', HELD, 'B2E7F476-02A9-4069-970B-3FEC505ADAC7');
+      assert.deepStrictEqual(stopJob(fx.config, 'git-sync', probe, pid => { killed.push(pid); }), { status: 409, error: 'not-running' });
+      assert.deepStrictEqual(killed, [HELD]);
+    } finally { resetBootId(null); fx.done(); }
   }));
 
   check(await test('stopJob is 409 not-running and signals nothing for: no lock, dead pid, reused pid, another job\'s wrapper, unreadable command, other boot, torn lock, bad name', () => {

@@ -372,6 +372,16 @@ export function run(): number {
     assert.strictEqual(sameBoot(1, '1'), false, 'a non-string held id never equals the string one');
   })) p++; else f++;
 
+  if (test('sameBoot: boot UUIDs compare as strings; the old all-digits form against a UUID is left to the pid check (#853)', () => {
+    const a = 'A1E7F476-02A9-4069-970B-3FEC505ADAC7', b = 'B2E7F476-02A9-4069-970B-3FEC505ADAC7';
+    assert.strictEqual(sameBoot(a, a), true);
+    assert.strictEqual(sameBoot(a, b), false);
+    assert.strictEqual(sameBoot('1733000000', a), true, 'an old lock read by a new process');
+    assert.strictEqual(sameBoot(a, '1733000000'), true, 'a new lock read by an old-form id');
+    assert.strictEqual(sameBoot('1733000000', '1733000001'), false);
+    assert.strictEqual(sameBoot(1733000000, a), false, 'a non-string held id is not the old form');
+  })) p++; else f++;
+
   // #631: the one routine clamp the drawer and the runner both call.
   if (test('clampPermission: the lower rung wins, an unknown or missing value ranks as auto', () => {
     assert.strictEqual(clampPermission('plan', 'auto'), 'plan');

@@ -10,6 +10,7 @@ import path from 'node:path';
 import { readAgents } from '../../server/lib/agents.js';
 import { readAgentsCached, readAgentsCachedAsync, readSessionFold, _resetAgentsCache, _setFoldSliceBytes } from '../../server/lib/agents-cache.js';
 import { readSessionSpend, readSessionSpendAsync, readSubagentUsage, _resetSessionSpendCache } from '../../server/lib/session-spend.js';
+import { SESSION_CACHE_MAX } from '../../server/lib/jsonl-tail.js';
 import { bytesRead, bytesReadAsync, withReadFaultAsync, withReadFaultOnce } from '../fs-bytes.js';
 
 function test(name: string, fn: () => void): boolean {
@@ -125,10 +126,10 @@ export async function run(): Promise<number> {
     assert.equal(mainBytes(main, () => readAgentsCached(main)).bytes, 0);
   });
 
-  t('an Analytics sweep over 33 other sessions does not make the drawer re-read its main transcript', () => {
+  t('an Analytics sweep over more sessions than the cache holds does not make the drawer re-read its main transcript', () => {
     const main = fixture(RECS);
     const first = readSessionSpend(main);
-    for (let i = 0; i < 33; i++) readSubagentUsage(fixture([turn(`o${i}`, 1, 0, 0, 0)]));
+    for (let i = 0; i < SESSION_CACHE_MAX + 1; i++) readSubagentUsage(fixture([turn(`o${i}`, 1, 0, 0, 0)]));
     const again = mainBytes(main, () => readSessionSpend(main));
     assert.equal(again.bytes, 0);
     assert.deepStrictEqual(again.result, first);
@@ -137,7 +138,7 @@ export async function run(): Promise<number> {
   t('an agents-cache eviction re-reads the main transcript once and resets spend with it', () => {
     const main = fixture(RECS);
     readSessionSpend(main);
-    for (let i = 0; i < 33; i++) readAgentsCached(fixture([turn(`o${i}`, 1, 0, 0, 0)]));
+    for (let i = 0; i < SESSION_CACHE_MAX + 1; i++) readAgentsCached(fixture([turn(`o${i}`, 1, 0, 0, 0)]));
     const after = mainBytes(main, () => readSessionSpend(main));
     assert.equal(after.bytes, sizeOf(main));
     assert.deepStrictEqual(after.result, fresh(main));

@@ -19,7 +19,7 @@ import { readReadyPinRows } from './pin-rows.js';
 import { routineDirs, routineStateRoot } from './routine-config.js';
 
 export class RoutineStoreError extends Error {
-  constructor(readonly code: 'exists' | 'bad-name', message: string) {
+  constructor(readonly code: 'exists' | 'bad-name' | 'gone' | 'changed', message: string) {
     super(message);
   }
 }
@@ -55,10 +55,12 @@ export function readJobs(dir: string, machine: 'mac' | 'wsl'): StoredJob[] {
 }
 
 /**
- * Write `<dir>/<name>.md` through a temp file and a rename, so a reader — the wrapper firing mid-save, a git sync — sees the old file or the new one whole.
- * `create` refuses an existing file with `exists`; the temp file is hard-linked into place, which fails on an existing name atomically.
+ * Write `<dir>/<name>.md` through a temp file and a rename, so a reader — the wrapper firing mid-save, an editor — sees the old file or the new one whole.
+ * `expect` is what the caller believes is there. `'absent'` refuses an existing file with `exists`; the temp file is hard-linked into place, which fails on
+ * an existing name atomically. `'present'` and `{mtimeMs}` replace: a file that is gone throws `gone`, one with any other mtime throws `changed`. That check
+ * sits right before the rename with no await between, so nothing in this process can slip in; another process still can, for the microseconds between.
  */
-export function writeJob(dir: string, name: string, text: string, mode: 'create' | 'replace' = 'replace'): void {
+export function writeJob(dir: string, name: string, text: string, expect: 'absent' | 'present' | { mtimeMs: number }): void {
   assertSafeName(name);
   fs.mkdirSync(dir, { recursive: true });
   const target = path.join(dir, `${name}.md`);
@@ -66,12 +68,15 @@ export function writeJob(dir: string, name: string, text: string, mode: 'create'
   const tmp = path.join(dir, `.${name}.${process.pid}.tmp`);
   fs.writeFileSync(tmp, text);
   try {
-    if (mode === 'create') {
+    if (expect === 'absent') {
       try { fs.linkSync(tmp, target); } catch (e) {
         if ((e as NodeJS.ErrnoException).code === 'EEXIST') throw new RoutineStoreError('exists', `${name} already exists`);
         throw e;
       }
     } else {
+      const now = fs.statSync(target, { throwIfNoEntry: false });
+      if (!now) throw new RoutineStoreError('gone', `${name} is gone`);
+      if (expect !== 'present' && now.mtimeMs !== expect.mtimeMs) throw new RoutineStoreError('changed', `${name} changed on disk`);
       fs.renameSync(tmp, target);
     }
   } finally {
@@ -111,9 +116,7 @@ export async function writePinsSnapshotWhenReady(config: Config): Promise<void> 
 function readBootId(): string | null {
   try {
     if (process.platform === 'darwin') {
-      const out = execFileSync('sysctl', ['-n', 'kern.boottime'], { encoding: 'utf8', timeout: 2000 });
-      const m = out.match(/sec = (\d+)/);
-      return m ? m[1] : out.trim();
+      return execFileSync('sysctl', ['-n', 'kern.bootsessionuuid'], { encoding: 'utf8', timeout: 2000 }).trim() || null;
     }
     return fs.readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim();
   } catch {
@@ -131,8 +134,9 @@ export function resetBootId(reader?: (() => string | null) | null): void {
 }
 
 /**
- * The boot id exactly as the wrapper computes it (`bootId()` in `plugin/lib/run-routine.mjs`): the `sec` of `sysctl -n kern.boottime` on macOS, the trimmed
- * `/proc/sys/kernel/random/boot_id` elsewhere, null when neither reads. A lock or owner file from another boot is stale whatever pid it names.
+ * The boot id exactly as the wrapper computes it (`bootId()` in `plugin/lib/run-routine.mjs`): `sysctl -n kern.bootsessionuuid` on macOS, the trimmed
+ * `/proc/sys/kernel/random/boot_id` elsewhere, null when neither reads — never the boot time, which macOS moves with the wall clock, so a live lock read as
+ * another boot's (#853). A lock or owner file from another boot is stale whatever pid it names; `sameBoot` compares.
  * The first non-null answer is kept for the process lifetime — a boot id cannot change under a running process — so the lock sweep pays one `sysctl`
  * per server run, not one per call (#721); a null is not kept, so a transient failure is retried.
  */

@@ -323,7 +323,7 @@ takes the plain `wrap wide`, and each sub-view opens on a band titled `Managemen
 pages set). Projects is `ProjectsView` on the app ground, no card around it, its band carrying the green "every device" scope pill because the pins are
 server-stored. Under the band, a toolbar of a **Tiles | Columns | Lists** `.seg` switcher (per device in `management.projectsLayout`, default Tiles) and a
 filter box over name and path, then two groups, **Pinned** and **Not pinned**, each headed by its name and count. A pin is a paper tile, an offer a dashed
-outline, a pin whose folder is gone an amber edge and a `Folder gone` chip in place of its age. Columns sets Not pinned left of Pinned from lg so Pin carries a
+outline, an unlisted pin an amber edge and a chip in place of its age (`Folder gone` when its folder is, else `Not listed`). Columns sets Not pinned left of Pinned from lg so Pin carries a
 project straight across; Lists draws each
 group as a `.set-group` card of rows. Pin and Unpin are the tile's own key; the launch sheet's picker (§8.7) is no part of this page. Every Pinned tile or
 row, in all three layouts, leads with a 28px `⠿` grip column; dragging it, or ↑/←/↓/→ on it focused, reorders the pins and flashes `Saved` beside the count.

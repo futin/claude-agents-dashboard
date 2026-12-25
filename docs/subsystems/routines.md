@@ -152,7 +152,7 @@ command line cannot be read counts as live. A second opted-in server that finds 
 | uses `ROUTINES_STATE_ROOT` | `{ownedBy: 'seam'}` | `409 not-owner` | no |
 
 A non-owner serves jobs, runs and stats, the client hides every write control, and it never writes under the state root. The owner releases `owner.json`
-on clean exit and on SIGINT or SIGTERM (`stopRoutines`); a crash leaves a dead pid the next start takes over. `startRoutines` (`routine-boot.ts`) does,
+on clean exit and on SIGINT, SIGTERM or SIGHUP (`stopRoutines`); a crash leaves a dead pid the next start takes over. `startRoutines` (`routine-boot.ts`) does,
 in order and each step failing on its own without taking `listen` down: job import, lock sweep, pins snapshot, log rotation (rotate, then prune archives), first reconcile, reconcile watchers, then
 the runs watcher that seeds and folds the log for pushes. The pins snapshot is started, not awaited: `writePinsSnapshotWhenReady` reads the pin rows only
 once the startup warms `server/index.ts` kicks first have settled (#662), so the steps after it do not wait on them. The wrapper never rotates, so on every write to `runs/` the watcher runs log rotation again before it
@@ -220,7 +220,7 @@ CLI looks its claude.ai login up by in the macOS Keychain; without it every clau
 **Triggers.** Reconciles never overlap: one runs at a time and a trigger during one queues a single trailing re-run. They run on server start, on a
 change in the routines folder, on a change to `installed_plugins.json` (a `pnpm plugin:sync` moves the wrapper's versioned directory), on `runs/` writes
 while something is pending, after every save, toggle or delete, from the Reconcile button's Apply and from `pnpm plugin:sync`. `fs.watch` events are debounced
-500 ms, because a `sync.sh pull` lands several files at once.
+500 ms, because several files can land at once.
 
 The wrapper path baked in is the **installed** plugin's `lib/run-routine.mjs`, never the repo checkout's. It is `lib/`, not `bin/`, because Claude Code
 puts every plugin's `bin/` on the Bash PATH of every session.
@@ -236,9 +236,9 @@ Write routes are gate-only writes ([who may write](remote-access.md#who-may-writ
 | `GET /api/routines` | `{machine, dir, owner, reconcile: {state, drift, error, at}, jobs, timeZone}`, `timeZone` the host's IANA zone, on whose clock the client renders every routine time | |
 | `GET /api/routines/runs?days=&job=&outcome=&runner=` | folded runs, newest first, plus `stats` for the window and the one before; `days` outside 7/30/90 reads as 30, stats ignore `outcome` | `400 bad outcome` |
 | `GET /api/routines/:name` | the raw text and the parsed job | `404 no such job` |
-| `PUT /api/routines/:name` | `{text, mtimeMs?}`: validate, write atomically, reconcile; `200 {job, reconcile}`. `mtimeMs` is the file's mtime when the editor opened it; a different mtime on disk refuses the write | `400` on a non-number `mtimeMs`, `409 {error: 'changed'}`, `422 {errors}`, `404`, `500 validate failed` (pins unreadable), `500 write failed` |
+| `PUT /api/routines/:name` | `{text, mtimeMs?}`: validate, write atomically, reconcile; `200 {job, reconcile}`. `mtimeMs` is the file's mtime when the editor opened it; a different mtime on disk refuses the write, checked on arrival and again right before the rename | `400` on a non-number `mtimeMs`, `409 {error: 'changed'}`, `422 {errors}`, `404` (also for a file deleted while the save ran), `500 validate failed` (pins unreadable), `500 write failed` |
 | `POST /api/routines` | `{name, text}`, as PUT | `409 exists`, `422`, `500 validate failed`, `500 write failed` |
-| `PATCH /api/routines/:name` | `{enabled: boolean}`: rewrite only the `enabled:` line, reconcile; `200 {job, reconcile}` | `422` on an unparseable file, `404` |
+| `PATCH /api/routines/:name` | `{enabled: boolean}`: rewrite only the `enabled:` line, reconcile; `200 {job, reconcile}` | `422` on an unparseable file, `404`, `409 {error: 'changed'}` |
 | `DELETE /api/routines/:name` | remove the file, reconcile, `200 {reconcile}`; the log stays | `404`, `500 delete failed` |
 | `POST /api/routines/validate` | `{text, name?}` → `{errors, summary, nextAt}`, `nextAt` the schedule's next fire on the host's clock (null when invalid or manual), which the Schedule hint shows; read-only, outside the write gate | `500 validate failed` (pins unreadable) |
 | `POST /api/routines/reconcile` | `{apply?}` → the plan; applies when `apply` | |
@@ -255,11 +255,14 @@ The owner's pin routes rewrite `pins.json` after every pin change, so a fan-out 
 success) and the drawer; Jobs and Runs are the rail's sub-items (`routinesTab`).
 The drawer guards unsaved edits: while it is dirty, Escape, the backdrop and the browser's Back all leave it open, with no prompt, and only Save, Delete or
 Cancel leave. A New job drawer counts as dirty from the start. Back re-arms after a refusal (`useBackClose`'s `rearm`), since that press spent the history entry.
-A poll that lacks an open edit drawer's job (renamed or deleted on the other machine; a rename reads as a delete here) does not close it from
+A poll that lacks an open edit drawer's job (renamed or deleted elsewhere; a rename reads as a delete here) does not close it from
 `RoutinesView` (#434): the drawer stays mounted on the last row it saw with `gone` set, and decides by the same rule — clean, it closes on its own; dirty,
 it stays open with Save disabled and a note that the file is gone on disk, so the edits can be copied out before Cancel. A row that comes back clears
 `gone`, and the `diskChanged` mtime check covers any change. That check only sees a change a poll has already delivered, so Save also sends the `mtimeMs` it
-opened with and the server answers `409 changed` when the file moved since (#510); the drawer prints `the file changed on disk since it was opened`.
+opened with and the server answers `409 changed` when the file moved since (#510); the drawer prints `the file changed on disk since it was opened`. The
+server checks the mtime again at the write, since validation can wait seconds for the startup warms: a file edited meanwhile is `409 changed` too, and one
+deleted meanwhile answers `404` instead of coming back (#860). A Reload that
+fails says so in the drawer's disk-change warning, with the edits kept and Reload still there. Of two Reloads out at once only the newer one lands.
 
 - **Jobs:** the stats band and the ledger, one row per file, which folds open to the job's stats and last three runs; a lost run counts as failed.
 - **Reconcile** (owner only, Jobs page) applies nothing on its first click: it POSTs `/api/routines/reconcile` without `apply` and shows the dry plan

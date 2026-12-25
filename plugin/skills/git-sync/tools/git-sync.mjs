@@ -47,6 +47,41 @@ export const USAGE = `Usage: git-sync <command> [--cwd <dir>] [--answers <file>|
 // list or a check's log over 1 MB failed the run (#464). Every spawn that captures output passes this ceiling instead.
 export const SPAWN_MAX_BUFFER = 256 * 1024 * 1024
 
+const BOUNDED_RUN = fileURLToPath(new URL('./bounded-run.mjs', import.meta.url))
+
+// How much longer the supervisor's own limit is than the engine's, so the engine's always fires first and its result is the one reported.
+const BOUNDED_RUN_GRACE_MS = 5000
+
+const boundedArgs = (what, cmd, args, timeoutMs) => [BOUNDED_RUN, String(process.pid), String(timeoutMs + BOUNDED_RUN_GRACE_MS), what, cmd, ...args]
+
+// Runs `cmd` with a hard limit, under `bounded-run.mjs`: the one way this engine starts a detached child. Returns spawnSync's `result` and `timedOut`.
+//
+// `detached: true` makes the supervisor the leader of its own process group (POSIX), with the command and all it spawns inside. spawnSync's `timeout` kills
+// only the supervisor, so a synchronous `process.kill(-pid)` right after sweeps the rest of a real `pnpm → node → jest` chain. The supervisor stays while
+// anything still holds the command's output, so a backgrounded grandchild that keeps it open past the limit is a timeout too, never a green exit 0.
+//
+// The same group is why a signal to the engine's own group — a Ctrl-C, a routine's timeout, the dashboard's Stop — does not reach the command, and the
+// `timeout` here dies with the engine. The supervisor covers that: it kills the group once the engine is gone (R46).
+function runBounded(what, cmd, args, timeoutMs, opts) {
+  const result = spawnSync(process.execPath, boundedArgs(what, cmd, args, timeoutMs), {
+    ...opts,
+    encoding: 'utf8',
+    maxBuffer: SPAWN_MAX_BUFFER,
+    timeout: timeoutMs,
+    killSignal: 'SIGKILL',
+    detached: true,
+  })
+  const timedOut = result.error?.code === 'ETIMEDOUT' || (result.signal === 'SIGKILL' && result.status === null)
+  if (timedOut && result.pid) {
+    try {
+      process.kill(-result.pid, 'SIGKILL')
+    } catch {
+      // Nothing left in the group to clean up.
+    }
+  }
+  return { result, timedOut }
+}
+
 // Every git invocation goes through here so the whole engine shares one hardening pass:
 // `-C <root>` instead of relying on process.cwd, colour and quoting forced off so stdout stays
 // script-safe no matter the user's own config (a hostile `color.ui=always` must not leak escape
@@ -57,6 +92,7 @@ export const SPAWN_MAX_BUFFER = 256 * 1024 * 1024
 // deleted after the merge (never just omitted from `opts.env`) because omission alone would still
 // let it leak in from an inherited `process.env` — this is defense in depth for every diff any
 // current or future phase reads, on top of the `--no-ext-diff` the scan's own diff calls also pass.
+// `opts.input` is text for the child's stdin.
 export function git(root, args, opts = {}) {
   const env = {
     ...process.env,
@@ -67,24 +103,18 @@ export function git(root, args, opts = {}) {
     GIT_MERGE_AUTOEDIT: 'no',
   }
   delete env.GIT_EXTERNAL_DIFF
-  // `opts.timeoutMs` is for the calls that talk to the network (gitNetTimeoutMs): GIT_TERMINAL_PROMPT stops a prompt, not a stalled transport. It takes
-  // runCheck's shape — its own process group, SIGKILLed whole on a timeout, so an `ssh` or `git-remote-https` grandchild dies with git.
-  const timed = opts.timeoutMs > 0
-  const result = spawnSync('git', ['-C', root, '-c', 'color.ui=never', '-c', 'core.quotepath=off', ...args], {
-    env,
-    encoding: 'utf8',
-    maxBuffer: SPAWN_MAX_BUFFER,
-    ...(timed ? { timeout: opts.timeoutMs, killSignal: 'SIGKILL', detached: true } : {}),
-  })
-  if (timed && (result.error?.code === 'ETIMEDOUT' || (result.signal === 'SIGKILL' && result.status === null))) {
-    if (result.pid) {
-      try {
-        process.kill(-result.pid, 'SIGKILL')
-      } catch {
-        // Nothing left in the group to clean up.
-      }
+  const argv = ['-C', root, '-c', 'color.ui=never', '-c', 'core.quotepath=off', ...args]
+  // `opts.timeoutMs` is for the calls that talk to the network (gitNetTimeoutMs): GIT_TERMINAL_PROMPT stops a prompt, not a stalled transport. Under
+  // `runBounded` an `ssh` or `git-remote-https` grandchild dies with git. `timedOut` is set on that one failure only.
+  let result
+  if (opts.timeoutMs > 0) {
+    const bounded = runBounded('git', 'git', argv, opts.timeoutMs, { env, input: opts.input })
+    if (bounded.timedOut) {
+      return { status: 1, stdout: '', stderr: `git ${args.join(' ')}: timed out after ${opts.timeoutMs} ms`, timedOut: true }
     }
-    return { status: 1, stdout: '', stderr: `git ${args.join(' ')}: timed out after ${opts.timeoutMs} ms` }
+    result = bounded.result
+  } else {
+    result = spawnSync('git', argv, { env, encoding: 'utf8', maxBuffer: SPAWN_MAX_BUFFER, input: opts.input })
   }
   // spawnSync sets `.error` (and leaves `.status` null) when the binary itself can't be
   // launched at all. Folding that into a synthetic failure keeps this function's contract —
@@ -413,14 +443,18 @@ const CONTENT_RULES = [
 // One 10 MiB blob is the line design.md §8 draws between "large file" and "too large".
 const TOO_LARGE_BYTES = 10 * 1024 * 1024
 
-// The rule table scanStaged walks, one entry per reason, kept as data so the reasons a hit can
-// carry are all visible in one place rather than scattered across scanStaged's branches.
+// The rule table scanStaged walks, one entry per reason, kept as data so the reasons a hit can carry are all visible in one place rather than scattered
+// across scanStaged's branches. The order is the order of the work: a path an earlier kind refused is not looked at by a later one.
 export const SCAN_RULES = [
   { reason: 'secret-path', kind: 'path', test: isSecretPath },
   { reason: 'junk-path', kind: 'path', test: isJunkPath },
-  ...CONTENT_RULES.map((rule) => ({ ...rule, kind: 'content' })),
-  { reason: 'too-large', kind: 'size' },
+  { reason: 'too-large', kind: 'size', test: (bytes) => bytes > TOO_LARGE_BYTES },
+  ...CONTENT_RULES.map(({ reason, pattern }) => ({ reason, kind: 'content', test: (lines) => lines.some((line) => pattern.test(line)) })),
 ]
+
+function reasonsFor(kind, value) {
+  return SCAN_RULES.filter((rule) => rule.kind === kind && rule.test(value)).map((rule) => rule.reason)
+}
 
 // Every diff this guard reads goes through here, never through `git`/`gitOk` directly: a hostile
 // `diff.external` (or `GIT_EXTERNAL_DIFF`) replaces the whole diff body with an external tool's own
@@ -429,17 +463,31 @@ export const SCAN_RULES = [
 // regardless of whether the setting came from repo config or an inherited env var; `git()` also
 // strips `GIT_EXTERNAL_DIFF` itself for defense in depth, so this belt-and-braces here even if that
 // changes later. `--no-color` and explicit prefixes are cheap insurance against `color.ui=always`
-// and `diff.noprefix` leaking into anything this function's callers still read as text.
-function scanDiff(ctx, args, { raw = false } = {}) {
+// and `diff.noprefix` leaking into anything this function's callers still read as text. `global`
+// holds git's own options, the ones that go before the subcommand. `--ignore-submodules=none` and `--submodule=short` do the same for the submodule
+// settings: `diff.ignoreSubmodules=all` hides a staged submodule from every listing, and `diff.submodule=log` prints it without a `diff --git` header.
+function scanDiff(ctx, args, { raw = false, global = [] } = {}) {
   const env = { ...ctx.env }
   delete env.GIT_EXTERNAL_DIFF
   return (raw ? gitRaw : gitOk)(
     ctx.root,
-    ['diff', '--no-ext-diff', '--no-textconv', '--no-color', '--src-prefix=a/', '--dst-prefix=b/', ...args],
+    [
+      ...global,
+      'diff',
+      '--no-ext-diff',
+      '--no-textconv',
+      '--no-color',
+      '--ignore-submodules=none',
+      '--submodule=short',
+      '--src-prefix=a/',
+      '--dst-prefix=b/',
+      ...args,
+    ],
     { env },
   )
 }
 
+// Every staged path, deletions included: what the payload reports, not what is scanned (`stagedBlobs`).
 // `-z`-terminated so a path holding a literal newline (git would otherwise quote it) can never be
 // mis-split; empty stdout (nothing staged) must become `[]`, not `['']`, after the split.
 function stagedNames(ctx) {
@@ -447,126 +495,176 @@ function stagedNames(ctx) {
   return raw === '' ? [] : raw.split('\0').filter(Boolean)
 }
 
-// Every added line staged for one path. Scoped with `-- <path>` (the exact raw bytes `-z` already
-// gave us, never re-parsed from a header) rather than one global diff split by each hunk's own
-// `+++ b/<path>` line — so there is no path to attribute back to, and so no way for `diff.noprefix`
-// or a control character/quote in a filename to desync a match from the path it belongs to (both
-// were real gaps in that header-parsing approach). `-U0` (no context lines) means every remaining
-// `+` line is content, not context; binary files never emit content lines at all, so they fall out
-// for free. Matches the brief's literal rule ("lines starting `+` but not `+++`"): a content line
-// that itself begins `++` is skipped along with the real `+++ b/<path>` header line, a known,
-// accepted edge case.
-function addedLinesForPath(ctx, p) {
-  const diffText = scanDiff(ctx, ['--cached', '-U0', '--', p])
-  return diffText
-    .split('\n')
+// What the scan judges: every staged path that brings content, with the blob ids of its new and its committed version, null where that side has no blob (a
+// new file's old side, a submodule's commit). `d` leaves deletions out, since they add nothing to a commit; `--no-renames` lists a rename under its new
+// name as a plain new path. Each record is `:<old mode> <new mode> <old id> <new id> <status>` NUL `<path>` NUL. `headers` is how many `diff --git`
+// headers the path's diff has: git prints a change of type (a file that became a symlink) as a removal and an addition.
+function stagedBlobs(ctx) {
+  const raw = scanDiff(ctx, ['--cached', '--raw', '-z', '--no-abbrev', '--no-renames', '--diff-filter=d'], { raw: true })
+  const fields = raw.split('\0')
+  const blobs = []
+  for (let i = 0; i + 1 < fields.length; i += 2) {
+    const [oldMode, newMode, oldId, newId, status] = fields[i].slice(1).split(' ')
+    const blobId = (mode, id) => (mode === '000000' || mode === '160000' ? null : id)
+    blobs.push({ path: fields[i + 1], oldId: blobId(oldMode, oldId), newId: blobId(newMode, newId), headers: status === 'T' ? 2 : 1 })
+  }
+  return blobs
+}
+
+// The size of each blob id, from one `cat-file` call. Staged blobs, never the working-tree files (§8), so a filter or a working-tree-only edit can never
+// change the verdict. A null id is 0 bytes. A blob git cannot find throws: its size is unknown, and the content read would not fail on it, because git diff
+// reads an unchanged working-tree file in its place.
+function blobSizes(ctx, ids) {
+  const sizes = new Map([[null, 0]])
+  const wanted = [...new Set(ids)].filter((id) => id !== null)
+  if (wanted.length === 0) return sizes
+  const out = gitOk(ctx.root, ['cat-file', '--batch-check'], { env: ctx.env, input: wanted.join('\n') + '\n' })
+  for (const line of out.split('\n')) {
+    const [id, type, size] = line.split(' ')
+    if (type === 'blob') sizes.set(id, Number(size))
+  }
+  const missing = wanted.find((id) => !sizes.has(id))
+  if (missing) throw new Error(`blob ${missing} is staged or committed but cannot be read from the object store`)
+  return sizes
+}
+
+// Every added line staged for `files`, in one list: the caller knows which paths it asked for, and no path is ever parsed out of a diff header, where
+// `diff.noprefix` or a control character in a filename could desync a match from its file. `--literal-pathspecs` because these are paths, not patterns:
+// a leading `:` would otherwise be pathspec magic and the file would go unread. `--no-renames` because paths read together could be paired up, and a copy
+// (`diff.renames=copies`) prints only its differences. `-U0` means every remaining `+` line is content, not context. `--text` because git prints no
+// lines for a file it calls binary, by a NUL byte or by an attribute (`*.sql -diff`), and a token in one would pass unread (#850); it is not in
+// `scanDiff`'s own flags, since the `--stat` the commit message is written from must keep saying `Bin`. A content line that itself begins `++`
+// is skipped along with the real `+++ b/<path>` header line, a known, accepted edge case.
+//
+// A path that matches nothing would leave its file unread and look clean, so the headers are counted and a shortfall throws. A name that is not valid UTF-8
+// does that: it was decoded to U+FFFD and cannot be passed back. `core.precomposeunicode` would do it on macOS to a decomposed name, by recomposing the
+// argument, so it is off here. `--diff-filter=d` keeps the count exact: a file that replaced a directory also matches the deletions under that directory.
+function stagedAddedLines(ctx, files) {
+  const paths = files.map((file) => file.path)
+  const lines = scanDiff(ctx, ['--cached', '--text', '-U0', '--no-renames', '--diff-filter=d', '--', ...paths], {
+    global: ['-c', 'core.precomposeunicode=false', '--literal-pathspecs'],
+  }).split('\n')
+  const expected = files.reduce((sum, file) => sum + file.headers, 0)
+  const shown = lines.filter((line) => line.startsWith('diff --git ')).length
+  if (shown !== expected) {
+    const undecodable = paths.filter((p) => p.includes('\uFFFD'))
+    const why = undecodable.length > 0 ? `; not valid UTF-8: ${undecodable.join(', ')}` : ''
+    throw new Error(`the content read returned ${shown} of ${expected} staged diffs, so a file would go unscanned${why}`)
+  }
+  return lines
     .filter((line) => line.startsWith('+') && !line.startsWith('+++'))
     .map((line) => line.slice(1))
 }
 
-// The staged blob's own size, via the index's stage-0 object rather than the working-tree file
-// (§8: "measured on the staged blob", so a filter or a working-tree-only edit can never change the
-// verdict). A path that vanished from the index by the time this runs (e.g. staged as a deletion)
-// has no blob to size — 0 is the correct answer, not a crash.
-function blobSize(ctx, p) {
-  const result = git(ctx.root, ['cat-file', '-s', `:${p}`], { env: ctx.env })
-  return result.status === 0 ? Number(result.stdout.trim()) : 0
-}
+// The bounds of one content read: its paths fit an argv, and its diff fits SPAWN_MAX_BUFFER.
+const CONTENT_BATCH = { paths: 500, bytes: 32 * 1024 * 1024, pathBytes: 128 * 1024 }
 
-// §8's guard proper: every currently-staged path against every rule in SCAN_RULES, in that order,
-// so hits come back in "the order the paths come in from `diff --cached --name-only -z`" with one
-// entry per path+reason — guaranteed by construction (each path visited once, each rule visited
-// once per path) rather than by a separate dedup pass. Exported so a future phase (or a test) can
-// ask "would this staged set trip the guard" without going through the stage/restore dance. A
-// path's added lines are fetched at most once (cached in `addedLines`, reused across all four
-// content rules) rather than once per rule.
-export function scanStaged(ctx) {
-  const hits = []
-  for (const p of stagedNames(ctx)) {
-    let addedLines = null
-    for (const rule of SCAN_RULES) {
-      let hit
-      if (rule.kind === 'path') {
-        hit = rule.test(p)
-      } else if (rule.kind === 'content') {
-        addedLines ??= addedLinesForPath(ctx, p)
-        hit = addedLines.some((line) => rule.pattern.test(line))
-      } else {
-        hit = blobSize(ctx, p) > TOO_LARGE_BYTES
-      }
-      if (hit) hits.push({ path: p, reason: rule.reason })
+// Splits `[{ path, bytes, headers }]` into runs within CONTENT_BATCH, in order; a file over a bound on its own still gets a batch.
+function contentBatches(files) {
+  const batches = []
+  let room = null
+  for (const file of files) {
+    const pathBytes = Buffer.byteLength(file.path) + 1
+    if (!room || room.paths < 1 || room.bytes < file.bytes || room.pathBytes < pathBytes) {
+      batches.push([])
+      room = { ...CONTENT_BATCH }
     }
+    batches.at(-1).push(file)
+    room.paths -= 1
+    room.bytes -= file.bytes
+    room.pathBytes -= pathBytes
   }
-  return hits
+  return batches
 }
 
-// R35: the index file that `add -A` is about to rewrite. `--git-path index` already honours `GIT_INDEX_FILE` and a linked worktree's own index, and
+// §8's guard proper: every staged path that brings content against SCAN_RULES, one `{ path, reason }` per rule that matches, in the order of the staged
+// paths. Names and sizes take one git call each and contents one per batch, never one per path (#858): a large untracked directory took minutes. Only a
+// batch that matches a content rule is read again path by path, to name the file. Every commit the engine makes goes through here first:
+// `stageScan` for the user's tree, `stashBranch` for a stash (R45).
+export function scanStaged(ctx) {
+  const blobs = stagedBlobs(ctx)
+  const reasons = new Map(blobs.map((blob) => [blob.path, reasonsFor('path', blob.path)]))
+  const passed = (blob) => reasons.get(blob.path).length === 0
+
+  const measured = blobs.filter(passed)
+  const sizes = blobSizes(ctx, measured.flatMap((blob) => [blob.newId, blob.oldId]))
+  for (const blob of measured) reasons.set(blob.path, reasonsFor('size', sizes.get(blob.newId)))
+
+  // The committed version counts too: the diff prints the lines it loses.
+  const readable = measured.filter(passed).map((blob) => ({ ...blob, bytes: sizes.get(blob.newId) + sizes.get(blob.oldId) }))
+  for (const batch of contentBatches(readable)) {
+    const found = reasonsFor('content', stagedAddedLines(ctx, batch))
+    if (found.length === 0) continue
+    if (batch.length === 1) reasons.set(batch[0].path, found)
+    else for (const file of batch) reasons.set(file.path, reasonsFor('content', stagedAddedLines(ctx, [file])))
+  }
+
+  return [...reasons].flatMap(([p, list]) => list.map((reason) => ({ path: p, reason })))
+}
+
+// R44: the index file that a clean scan replaces. `--git-path index` already honours `GIT_INDEX_FILE` and a linked worktree's own index, and
 // prints relative to the cwd git ran in — `-C root` — so it is resolved against `root`, as `--git-common-dir` is in `context()`.
 function indexPath(ctx) {
   return path.resolve(ctx.root, gitOk(ctx.root, ['rev-parse', '--git-path', 'index'], { env: ctx.env }))
 }
 
-// R35: the snapshot is a byte copy of the index file, never a `write-tree`: a tree object carries no index flags, so a `read-tree` restore would drop
-// skip-worktree and assume-unchanged bits and lose intent-to-add entries outright — exactly the flags a user sets to keep a local credential out of
-// commits. The copy sits next to the index so the restore is a same-directory rename, atomic over the index `add -A` wrote. A repo with no index yet
-// (nothing ever staged) snapshots as `null` and restores by removing whatever `add -A` created.
-function snapshotIndex(ctx) {
-  const file = indexPath(ctx)
-  if (!fs.existsSync(file)) return { file, copy: null }
-  const copy = `${file}.git-sync-snapshot`
-  fs.copyFileSync(file, copy)
-  return { file, copy }
-}
-
-function restoreIndex(snapshot) {
-  if (snapshot.copy === null) fs.rmSync(snapshot.file, { force: true })
-  else fs.renameSync(snapshot.copy, snapshot.file)
-}
-
-function discardSnapshot(snapshot) {
-  if (snapshot.copy !== null) fs.rmSync(snapshot.copy, { force: true })
-}
-
-// Runs `fn`, restoring the index from `snapshot` and normalising any throw into a `Stop` first: a
-// deliberate `Stop` (there isn't one on this path today, but a future rule could throw one) passes
-// through as-is, and any other error — a `GitError` from a git call that failed mid-scan, most
-// likely — is wrapped as `Stop('scan-failed', …)` so main's Stop-only catch still has an envelope
-// to emit instead of the process crashing with the index left mutated by `add -A`.
-function withRestoreOnError(snapshot, fn) {
+// Puts the scanned copy in the index's place, or throws when the index is no longer the one that was copied (`taken`: its bytes, null when there was none).
+// A git command that ran during the scan, a merge or a branch switch, may have moved HEAD and the working tree with the index, and the copy would then
+// stage the reversal of its work. Git's own lock is held around the comparison and the rename, so no git process can write the index between the two.
+function replaceIndex(index, copy, taken) {
+  const lock = `${index}.lock`
   try {
-    return fn()
+    fs.closeSync(fs.openSync(lock, 'wx'))
   } catch (err) {
-    restoreIndex(snapshot)
-    throw err instanceof Stop ? err : new Stop('scan-failed', { message: err.message })
+    throw err.code === 'EEXIST' ? new Error(`${lock} exists: another git process is using the index`) : err
+  }
+  try {
+    const now = fs.existsSync(index) ? fs.readFileSync(index) : null
+    const same = taken === null || now === null ? taken === now : taken.equals(now)
+    if (!same) throw new Error(`${index} changed during the scan: another git process wrote it`)
+    if (fs.existsSync(copy)) fs.renameSync(copy, index)
+  } finally {
+    fs.rmSync(lock, { force: true })
   }
 }
 
 // Phase 1 (§4, §8). `repo()` is called for the same reason it backs preflight: no-origin/no-trunk
 // must refuse here too, not just when preflight happened to run first in this invocation — even
-// though this phase's own payload never touches the Repo fields. The index file is copied (R35)
-// *before* `add -A` so a hit — or any other failure once `add -A` has run, `add -A` itself included — can be undone exactly: putting the copy back
-// rewrites only the index, flags and all, leaving the working tree — and so every unstaged edit and untracked file the guard never touched — exactly
-// as the user left it. Everything after the copy runs under `withRestoreOnError` so that guarantee holds on every path out of this function, not just
-// the detected-hit one.
+// though this phase's own payload never touches the Repo fields.
+//
+// R44: `add -A` and the whole scan run on a copy of the index, and the real one is only ever replaced, by a rename, once the scan is clean. So a hit, a
+// failure and a kill at any point all leave it untouched. It is a byte copy, never a `write-tree`: a tree object carries no index flags, so skip-worktree
+// and assume-unchanged bits and intent-to-add entries would be lost — exactly what a user sets to keep a local credential out of commits. It sits next to
+// the index so the rename is atomic, and a repo with no index yet gets none: git starts an empty one at that path. Any error that is not a `Stop`
+// becomes `Stop('scan-failed', …)`, so main's Stop-only catch still has an envelope to emit.
 function stageScan(ctx) {
   repo(ctx.root, { env: ctx.env })
 
-  const snapshot = snapshotIndex(ctx)
-  withRestoreOnError(snapshot, () => gitOk(ctx.root, ['add', '-A'], { env: ctx.env }))
-
-  const hits = withRestoreOnError(snapshot, () => scanStaged(ctx))
-  if (hits.length > 0) {
-    restoreIndex(snapshot)
-    throw new Stop('secret-or-junk-staged', { hits })
+  const index = indexPath(ctx)
+  const copy = `${index}.git-sync-scan`
+  // Both can be a killed run's leftovers; git's own lock on the copy would fail `add -A`.
+  const discardCopy = () => {
+    for (const file of [copy, `${copy}.lock`]) fs.rmSync(file, { force: true })
   }
 
-  const payload = withRestoreOnError(snapshot, () => {
-    const staged = stagedNames(ctx)
-    const stat = scanDiff(ctx, ['--cached', '--stat'])
+  try {
+    discardCopy()
+    if (fs.existsSync(index)) fs.copyFileSync(index, copy)
+    const taken = fs.existsSync(copy) ? fs.readFileSync(copy) : null
+    const scan = { ...ctx, env: { ...ctx.env, GIT_INDEX_FILE: copy } }
+    gitOk(scan.root, ['add', '-A'], { env: scan.env })
+
+    const hits = scanStaged(scan)
+    if (hits.length > 0) throw new Stop('secret-or-junk-staged', { hits })
+
+    const staged = stagedNames(scan)
+    const stat = scanDiff(scan, ['--cached', '--stat'])
+    replaceIndex(index, copy, taken)
     return { staged, stat, clean: staged.length === 0 }
-  })
-  discardSnapshot(snapshot)
-  return payload
+  } catch (err) {
+    discardCopy()
+    throw err instanceof Stop ? err : new Stop('scan-failed', { message: err.message })
+  }
 }
 
 // Review Focus 4: a hostile `rebase.autoStash`/`rebase.updateRefs`/`rebase.autoSquash`/
@@ -673,9 +771,21 @@ function sync(ctx) {
   return { trunk, switchedFrom, before, after, pulled, lockfileChanged: lockfileChanged(ctx, fromSha, after) }
 }
 
-// §9: the lockfiles whose presence decides the package manager, and whose blob identity between
-// two commits decides whether a dependency install is needed before checks run.
-export const LOCKFILES = ['pnpm-lock.yaml', 'yarn.lock', 'package-lock.json', 'bun.lockb', 'uv.lock']
+// §9: each Node lockfile, its package manager and the install that never rewrites it. The first one present wins — only one ever is in practice, but a
+// fixed order keeps the pick deterministic if more than one survives a merge. With none, `npm ci` always refuses, and a plain `npm install` would write a
+// package-lock.json into the user's tree (#857).
+const NODE_LOCKFILES = [
+  { file: 'pnpm-lock.yaml', cmd: 'pnpm', args: ['install', '--frozen-lockfile'] },
+  { file: 'yarn.lock', cmd: 'yarn', args: ['install', '--frozen-lockfile'] },
+  { file: 'package-lock.json', cmd: 'npm', args: ['ci'] },
+  { file: 'npm-shrinkwrap.json', cmd: 'npm', args: ['ci'] },
+  { file: 'bun.lock', cmd: 'bun', args: ['install', '--frozen-lockfile'] },
+  { file: 'bun.lockb', cmd: 'bun', args: ['install', '--frozen-lockfile'] },
+]
+const NO_NODE_LOCKFILE = { cmd: 'npm', args: ['install', '--no-package-lock'] }
+
+// The lockfiles whose blob identity between two commits decides whether a dependency install is needed before checks run.
+export const LOCKFILES = [...NODE_LOCKFILES.map(({ file }) => file), 'uv.lock']
 
 // The blob id of `file` as of `sha`, or `null` when it doesn't exist there — `rev-parse --verify
 // -q` reports "no such path in that tree" the same way it reports "no such commit", both folded to
@@ -843,7 +953,13 @@ function aboveMergedHead(ctx, head, tip, ref) {
   return Number(gitOk(ctx.root, ['rev-list', '--count', `${head}..${tip}`], { env: ctx.env }))
 }
 
-const GH_TIMEOUT_MS = 20_000
+// The bound on every `gh` call. `GIT_SYNC_GH_TIMEOUT_MS` is a test hook, read like `GIT_SYNC_GIT_NET_TIMEOUT_MS`.
+const DEFAULT_GH_TIMEOUT_MS = 20_000
+
+function ghTimeoutMs(env) {
+  const n = Number(env?.GIT_SYNC_GH_TIMEOUT_MS ?? process.env.GIT_SYNC_GH_TIMEOUT_MS)
+  return Number.isFinite(n) && n > 0 ? n : DEFAULT_GH_TIMEOUT_MS
+}
 
 // `ghStatus` is per-root, not per-call: §9's survey reports the tool's situation once, and every `prLookup` for that root warms or reads the same
 // entry. Only `'absent'` (ENOENT) is trusted to hold for the rest of the run, since a missing binary doesn't reappear between branches; a failed
@@ -851,6 +967,11 @@ const GH_TIMEOUT_MS = 20_000
 // success anywhere marks the root `'ok'` whatever failed before or after it. Keyed by `root`, not a single module-level value, so two worlds open
 // in the same test process — or two repos in one run — never see each other's status.
 const ghStatusCache = new Map()
+
+// R47: how many `gh pr list` calls in a row have timed out, per root. At the limit a stalled connection is taken to stay stalled, and `prList` asks no more
+// in this run: without that, 30 branches cost 10 minutes. Any call that ends by itself, a failed one included, starts the count again.
+const GH_TIMEOUTS_IN_A_ROW = 3
+const ghTimeouts = new Map()
 
 // Runs `gh pr list`, classifying every way it can end up unusable onto the one axis both exported functions share: `'ok'` (ran, gave back a
 // JSON array), `'absent'` (`gh` isn't on PATH at all — spawnSync's `ENOENT`), or `'unavailable'` (found but unusable some other way: non-zero
@@ -862,8 +983,9 @@ function runGhPrList(repo, headArgs) {
   const result = spawnSync(
     'gh',
     ['pr', 'list', ...headArgs, '--state', 'all', '--json', 'number,state,headRefOid,baseRefName', '--limit', '20'],
-    { cwd: repo.root, env, encoding: 'utf8', timeout: GH_TIMEOUT_MS, maxBuffer: SPAWN_MAX_BUFFER },
+    { cwd: repo.root, env, encoding: 'utf8', timeout: ghTimeoutMs(repo.env), maxBuffer: SPAWN_MAX_BUFFER },
   )
+  ghTimeouts.set(repo.root, result.error?.code === 'ETIMEDOUT' ? (ghTimeouts.get(repo.root) ?? 0) + 1 : 0)
   // `.error` is spawnSync's own signal that the child never ran at all (ENOENT) or was killed (a timeout sets `ETIMEDOUT`) — either way there is
   // no exit status to read, so this is checked before `.status`.
   if (result.error) return { status: result.error.code === 'ENOENT' ? 'absent' : 'unavailable', prs: null }
@@ -888,22 +1010,33 @@ export function ghStatus(repo) {
   return status
 }
 
+// R47, per root: `numbers` holds the PRs whose head fetch failed in this run, `stalled` whether one of those fetches timed out.
+const failedHeadFetches = new Map()
+
 // R43, M5: is `tip` one of the commits inside merged PR `pr`, below its final head? The number of commits in `tip..head` when it is, `null` when
 // not. This is the branch whose PR got more commits after the local branch last moved — pushed from the other machine, or added on GitHub — and then
 // merged by squash or rebase, so no commit of the tip's is on the trunk and the head is not below the tip (R39 needs that). The head comes from `gh`'s
 // JSON, so it reaches git only as a full sha, and the PR number only as a positive integer inside the refspec. When the head object is not in this
 // repo yet, one `git fetch` of `refs/pull/<n>/head` brings it in, writing no ref and no FETCH_HEAD (a shared file another run may be reading); a fetch
-// that fails, or that brings in some other commit, leaves the head missing, which proves nothing.
+// that fails, or that brings in some other commit, leaves the head missing, which proves nothing. It is not tried again in this run, and after one that
+// timed out no other PR head is fetched either (R47): each may take the full network timeout.
 function belowPrHead(ctx, pr, tip) {
   const head = pr.headRefOid
   if (head === tip || !Number.isSafeInteger(pr.number) || pr.number <= 0) return null
   const hasHead = () => git(ctx.root, ['cat-file', '-e', `${head}^{commit}`], { env: ctx.env }).status === 0
   if (!hasHead()) {
-    git(ctx.root, [...SAFE_MUTATE_CONFIG, 'fetch', '--no-tags', '--no-write-fetch-head', 'origin', `refs/pull/${pr.number}/head`], {
+    const failed = failedHeadFetches.get(ctx.root) ?? { numbers: new Set(), stalled: false }
+    if (failed.stalled || failed.numbers.has(pr.number)) return null
+    const fetched = git(ctx.root, [...SAFE_MUTATE_CONFIG, 'fetch', '--no-tags', '--no-write-fetch-head', 'origin', `refs/pull/${pr.number}/head`], {
       env: ctx.env,
       timeoutMs: gitNetTimeoutMs(ctx.env),
     })
-    if (!hasHead()) return null
+    if (!hasHead()) {
+      failed.numbers.add(pr.number)
+      if (fetched.timedOut) failed.stalled = true
+      failedHeadFetches.set(ctx.root, failed)
+      return null
+    }
   }
   if (git(ctx.root, ['merge-base', '--is-ancestor', tip, head], { env: ctx.env }).status !== 0) return null
   return Number(gitOk(ctx.root, ['rev-list', '--count', `${tip}..${head}`], { env: ctx.env }))
@@ -915,7 +1048,8 @@ function belowPrHead(ctx, pr, tip) {
 //
 // A root whose `gh` is `absent` is not asked again: ENOENT is deterministic, so it costs one spawn attempt per survey rather than one per branch.
 // Any other failure is this branch's alone (R17): an `unavailable` answer poisoning the cache would silently drop every later branch's open-PR
-// protection, and `branchRecords` refuses to call a branch merged when its own lookup failed.
+// protection, and `branchRecords` refuses to call a branch merged, or to offer it for deletion at all (R48), when its own lookup failed. The one limit is
+// `GH_TIMEOUTS_IN_A_ROW` (R47): past it every branch gets that same `unavailable` without a call.
 //
 // GitHub only: a GitLab or self-hosted remote has no such lookup, so `remoteKind` is checked before ever touching a child process, not after a
 // failed one — the brief's "otherwise none without spawning".
@@ -923,6 +1057,7 @@ function prList(repo, branch) {
   const none = { state: 'none', number: null, merged: [] }
   if (repo.remoteKind !== 'github') return none
   if (ghStatusCache.get(repo.root) === 'absent') return { ...none, state: 'unavailable' }
+  if ((ghTimeouts.get(repo.root) ?? 0) >= GH_TIMEOUTS_IN_A_ROW) return { ...none, state: 'unavailable' }
 
   const { status, prs } = runGhPrList(repo, ['--head', branch])
   if (status !== 'unavailable' || !ghStatusCache.has(repo.root)) ghStatusCache.set(repo.root, status)
@@ -989,7 +1124,7 @@ export function trunkRules(repo) {
     cwd: repo.root,
     env,
     encoding: 'utf8',
-    timeout: GH_TIMEOUT_MS,
+    timeout: ghTimeoutMs(repo.env),
     maxBuffer: SPAWN_MAX_BUFFER,
   })
   if (result.error) return { prOnly: true, reason: result.error.code === 'ENOENT' ? 'gh-absent' : 'gh-failed' }
@@ -1161,6 +1296,9 @@ function refsUnder(repo, prefix) {
   return refs
 }
 
+// The buckets a user can delete a branch from without a merge proof (R48, below).
+const UNPROVEN_DELETABLE = new Set(['superseded', 'gone-unproven', 'abandoned'])
+
 // §5 classification, one record per branch name across `refs/heads/*` and `refs/remotes/origin/*`, minus the trunk and the name `HEAD` on both
 // sides (`origin/HEAD` is a symref, and a local `refs/heads/HEAD` is a pathological ref no user means as a branch).
 //
@@ -1173,10 +1311,13 @@ function refsUnder(repo, prefix) {
 // deleting both would lose that work. M4 and M5 (a merged PR whose head is at, below or above a tip) only fill in for the tips M1–M3 left unproven,
 // each judged on its own (R43). The same `prList` answers the open-PR check, so it runs for every record.
 // When that lookup failed on a GitHub remote (R17), nothing is proven at all: an open PR can't be ruled out, and §5 never offers an open-PR branch
-// for deletion, so the record takes its unproven bucket with `PR status unknown (gh failed)` appended to the reason. `gh` being absent is the
-// exception — that is the machine's standing situation, not a failed check, so M1–M3 stand and the survey's `gh: 'absent'` carries the caveat.
+// for deletion, so the record is unproven, with `PR status unknown (gh failed)` appended to the reason. `gh` being absent is the exception — that is the
+// machine's standing situation, not a failed check, so M1–M3 stand and the survey's `gh: 'absent'` carries the caveat.
 //
-// Buckets, first match wins (§5): protected (open PR, locked worktree, mid-rebase/bisect in a worktree, or checked out in this tree — including
+// R48: without a merge proof, only the PR lookup can say that nobody has the branch open for review. So when it gave no answer, `gh` absent included, a
+// record from a bucket the user could delete it from (`UNPROVEN_DELETABLE`) is `protected` instead: no question offers it, so no pick can name it.
+//
+// Buckets, first match wins (§5): protected (open PR, R48, locked worktree, mid-rebase/bisect in a worktree, or checked out in this tree — including
 // mid-rebase/bisect here, when HEAD reads detached but the branch is still git's to move back onto), merged, superseded (R38: no merge proof, but
 // every unproven tip's changed files are identical on `origin/<trunk>`), gone-unproven, abandoned, active.
 // `git worktree add -f` can put one branch in several worktrees, so they are grouped per branch: any locked one protects it. `worktree` names the
@@ -1259,7 +1400,8 @@ export function branchRecords(repo, worktrees = listWorktrees(repo), trunkPrOnly
     // there is no local).
     const verdicts = new Map(unproven.map((sha) => [sha, prVerdict(repo, pr, sha)]))
     const prProof = (sha) => PR_PROOF[verdicts.get(sha)?.state] ?? null
-    const prUnknown = pr.state === 'unavailable' && ghStatus(repo) !== 'absent'
+    const unread = pr.state !== 'unavailable' ? null : ghStatus(repo) === 'absent' ? 'gh absent' : 'gh failed'
+    const prUnknown = unread === 'gh failed'
     const proof = !prUnknown && unproven.every(prProof) ? (proofOf(tips[0]) ?? prProof(tips[0])) : null
     let reason = proof ? `merged: ${PROOF_LABELS[proof] ?? prLabel(verdicts.get(tips[0]), repo.trunk)} (${proof})` : null
     // #598: each tip also carries its own proof, so a deletion names the proof of the tip it deletes — `proof` above is the local tip's, and a
@@ -1286,7 +1428,9 @@ export function branchRecords(repo, worktrees = listWorktrees(repo), trunkPrOnly
     else if (local?.gone) [bucket, reason] = ['gone-unproven', 'remote deleted, not provably merged']
     else if (now - newest > staleSecs) [bucket, reason] = ['abandoned', `${Math.floor((now - newest) / 86400)}d without commits`]
     else [bucket, reason] = ['active', 'recent']
-    if (prUnknown) reason = `${reason}; PR status unknown (gh failed)`
+    const held = unread !== null && UNPROVEN_DELETABLE.has(bucket)
+    if (held) bucket = 'protected'
+    if (prUnknown || held) reason = `${reason}; PR status unknown (${unread})`
 
     let unpushed = null
     if (bucket === 'active' && !repo.downgraded && local) {
@@ -1717,19 +1861,9 @@ function plan(ctx, answersFile, unattended) {
   return { actions: buildPlan(surveyed, foldAuto(answers, surveyed.auto)) }
 }
 
-// §9 check discovery: package manager per lockfile, in priority order — only one is ever present
-// in practice, but a fixed order keeps the pick deterministic if more than one lockfile survives a
-// merge. No lockfile at all defaults to npm, per the brief.
-const NODE_PACKAGE_MANAGERS = [
-  ['pnpm-lock.yaml', 'pnpm'],
-  ['yarn.lock', 'yarn'],
-  ['package-lock.json', 'npm'],
-  ['bun.lockb', 'bun'],
-]
-
+// The package manager (`cmd`) and install arguments of the Node project at `root`, by its lockfile.
 function nodePackageManager(root) {
-  const found = NODE_PACKAGE_MANAGERS.find(([file]) => fs.existsSync(path.join(root, file)))
-  return found ? found[1] : 'npm'
+  return NODE_LOCKFILES.find(({ file }) => fs.existsSync(path.join(root, file))) ?? NO_NODE_LOCKFILE
 }
 
 // Root `package.json` scripts, in the fixed order the brief wants them run: typecheck (else
@@ -1751,8 +1885,8 @@ function nodeChecks(root) {
   if (typeof scripts.lint === 'string') names.push('lint')
   if (typeof scripts.test === 'string') names.push('test')
   if (names.length === 0) return null
-  const pm = nodePackageManager(root)
-  return names.map((name) => ({ name, cmd: pm, args: ['run', name], shell: false }))
+  const { cmd } = nodePackageManager(root)
+  return names.map((name) => ({ name, cmd, args: ['run', name], shell: false }))
 }
 
 // A root Makefile with a `lint:` and/or `test:` target line — checked by literal prefix, not
@@ -1794,15 +1928,6 @@ export function discoverChecks(root, config) {
   return nodeChecks(root) ?? makeChecks(root) ?? pytestChecks(root) ?? []
 }
 
-// The frozen-install command per Node package manager (§9) — never the mutating variant, since an
-// unattended check run must never rewrite a lockfile the survey/plan phases haven't seen.
-const NODE_INSTALL_COMMANDS = {
-  pnpm: ['pnpm', ['install', '--frozen-lockfile']],
-  npm: ['npm', ['ci']],
-  yarn: ['yarn', ['install', '--frozen-lockfile']],
-  bun: ['bun', ['install', '--frozen-lockfile']],
-}
-
 // §9: whether an install must run before checks, and why — `null` when none is needed. Node only:
 // a Makefile- or pytest-driven repo installs its own dependencies (or doesn't) outside this engine's
 // remit. `node_modules` missing wins over a lockfile change when both are true, since either reason
@@ -1810,7 +1935,7 @@ const NODE_INSTALL_COMMANDS = {
 // `verify` asks only when the Node source supplied the checks it chose, so a package.json alone never triggers it.
 export function installFor(root, startHead, head, ctx) {
   if (!fs.existsSync(path.join(root, 'package.json'))) return null
-  const [cmd, args] = NODE_INSTALL_COMMANDS[nodePackageManager(root)]
+  const { cmd, args } = nodePackageManager(root)
   if (!fs.existsSync(path.join(root, 'node_modules'))) return { cmd, args, reason: 'node_modules-missing' }
   if (lockfileChanged(ctx, startHead, head)) return { cmd, args, reason: 'lockfile-changed' }
   return null
@@ -1835,50 +1960,17 @@ function sanitizeCheckName(name) {
   return name.replace(/[^a-zA-Z0-9._-]/g, '-')
 }
 
-// Runs one check (or the install step, given the same shape) to completion: full stdout+stderr to
-// its own log file, `CI=1` so a watch-mode test runner behaves, and a hard timeout. A check that
-// could not be launched at all (ENOENT) has no output of its own, so spawnSync's error is logged
-// instead: SKILL.md reads the log's tail for every failed check, and an empty one explains nothing.
-//
-// Timeout kill: `detached: true` makes the child the leader of its own process group (POSIX), and
-// `timeout`/`killSignal` are spawnSync's own — built into the native synchronous wait, so they fire
-// even though this call blocks the whole event loop. spawnSync's internal kill only ever signals
-// that one pid, though, which is not enough for a real `pnpm → node → jest` chain: SIGKILL gives the
-// direct child no chance to forward anything to what it spawned, so those grandchildren would live
-// on as orphans. The fix needs no concurrency, because spawnSync has already returned by the time
-// it runs: a synchronous `process.kill(-pid, 'SIGKILL')` right after, targeting the negative (group)
-// pid, sweeps up anything the timeout left behind. (An async `spawn` + manual timer was the other
-// option; this one stays inside the "spawnSync only" rule and needs no separate wait loop.)
-//
-// A timeout has two shapes. The direct child still running is killed by spawnSync (`SIGKILL`, no status). But a child that exits while a
-// backgrounded grandchild still holds its stdout keeps spawnSync waiting on the pipe until the timeout, which then reports `error.code:
-// 'ETIMEDOUT'` with no signal and the child's own status — often 0. Both are timeouts, never green, and both get the group kill, which reaches the
-// grandchild because it inherited the group. The same group is why a Ctrl-C at the terminal does not reach a running check: it is no longer in the
-// terminal's foreground group, so it runs on until its own timeout, which bounds it.
+// Runs one check (or the install step, given the same shape) to completion under `runBounded`: full stdout+stderr to its own log file, `CI=1` so a
+// watch-mode test runner behaves, and a hard timeout. A check that could not be launched at all (ENOENT) exits 127 with the supervisor's reason in its log:
+// SKILL.md reads the log's tail for every failed check, and an empty one explains nothing. `git-sync.checks` is a shell command and gets its shell here.
 function runCheck(ctx, check, timeoutMs) {
   fs.mkdirSync(ctx.stateDir, { recursive: true })
   const logPath = path.join(ctx.stateDir, `check-${sanitizeCheckName(check.name)}.log`)
   const env = { ...process.env, ...ctx.env, CI: '1' }
   const start = Date.now()
-  const result = spawnSync(check.cmd, check.args, {
-    cwd: ctx.root,
-    env,
-    shell: check.shell,
-    encoding: 'utf8',
-    maxBuffer: SPAWN_MAX_BUFFER,
-    timeout: timeoutMs,
-    killSignal: 'SIGKILL',
-    detached: true,
-  })
+  const [cmd, args] = check.shell ? ['/bin/sh', ['-c', check.cmd]] : [check.cmd, check.args]
+  const { result, timedOut } = runBounded('the check', cmd, args, timeoutMs, { cwd: ctx.root, env })
   const durationMs = Date.now() - start
-  const timedOut = result.error?.code === 'ETIMEDOUT' || (result.signal === 'SIGKILL' && result.status === null)
-  if (timedOut && result.pid) {
-    try {
-      process.kill(-result.pid, 'SIGKILL')
-    } catch {
-      // Nothing left in the group to clean up.
-    }
-  }
   const launchError = result.error && !timedOut ? `git-sync: could not run the check: ${result.error.message}\n` : ''
   fs.writeFileSync(logPath, (result.stdout ?? '') + (result.stderr ?? '') + launchError)
   const command = check.shell ? check.cmd : [check.cmd, ...check.args].join(' ')
@@ -1937,7 +2029,7 @@ function verify(ctx) {
   if (installSpec) {
     const record = runCheck(ctx, { name: 'install', cmd: installSpec.cmd, args: installSpec.args, shell: false }, timeoutMs)
     install = { command: record.command, exit: record.exit, timedOut: record.timedOut, log: record.log, reason: installSpec.reason }
-    // A timeout is a failed install even at exit 0 — runCheck's held-pipe shape above — so the checks never run on a half-finished one.
+    // A timeout is a failed install, so the checks never run on a half-finished one.
     if (record.exit !== 0 || record.timedOut) return { sha: head, status: 'red', install, checks: [], warnings }
   }
 
@@ -2279,6 +2371,11 @@ function stashNotHeld(r, stash, commit) {
   return [...new Set(missing)]
 }
 
+// The first five of `items`, and how many more there are: a result's `detail` stays one readable line.
+function firstFive(items) {
+  return items.slice(0, 5).join(', ') + (items.length > 5 ? ` (+${items.length - 5} more)` : '')
+}
+
 // §10.5, invariant 5. The branch is built in a throwaway detached worktree at the plan's `baseSha` (the stash's own base unless a hand-written
 // plan says otherwise), so the user's tree, index and HEAD are never touched — and a conflicting apply leaves its mess there, not here. Stash
 // refs and objects are shared by every worktree, so `stash apply <sha>` restores the untracked part of a `-u` stash there as well. The temp
@@ -2287,7 +2384,8 @@ function stashNotHeld(r, stash, commit) {
 // hold the stash exactly (`stashNotHeld`, R26); any failure or miss keeps the stash, and a miss deletes the branch again, by the commit it was
 // made at. The stash is dropped only after that proof, by the index it has at that moment. The push is its own part: the branch is `done`
 // whether it was pushed (`push: 'done'`), withheld on a downgraded repo (`'downgraded'`), or refused (`'rejected'`, git's stderr in `detail`) —
-// never forced.
+// never forced. What the stash holds is scanned before the commit, whether the branch is to be pushed or not (R45): a stash is where a file that
+// stage-scan refused ends up, and a later run would offer a local branch for pushing with no scan of its own.
 function stashBranch(r, a) {
   const stash = listStashes(r).find((s) => s.sha === a.target)
   if (!stash) return ['skipped', 'stash-gone']
@@ -2312,6 +2410,8 @@ function stashBranch(r, a) {
       const res = git(tree, [...inTree, ...args], opts)
       if (res.status !== 0) return ['skipped', 'stash-conflict', res.stderr.trim() || res.stdout.trim()]
     }
+    const hits = scanStaged({ ...r, root: tree })
+    if (hits.length > 0) return ['skipped', 'secret-or-junk', firstFive(hits.map((hit) => `${hit.path} (${hit.reason})`))]
     // Final review Minor 6: a commit with nothing to commit means the branch could not hold the stash (only ignored files, say), a conflict of
     // the stash's own; any other commit failure — no identity, a signing hook — is git failing, reported as such, with the stash still kept.
     const committed = git(tree, [...inTree, 'commit', '--no-verify', '-q', '-m', msg], opts)
@@ -2333,8 +2433,7 @@ function stashBranch(r, a) {
     }
     if (missing.length > 0) {
       unmake()
-      const shown = missing.slice(0, 5).join(', ') + (missing.length > 5 ? ` (+${missing.length - 5} more)` : '')
-      return ['skipped', 'stash-conflict', `a branch commit would not hold the stash exactly: ${shown}`]
+      return ['skipped', 'stash-conflict', `a branch commit would not hold the stash exactly: ${firstFive(missing)}`]
     }
   } finally {
     // Non-throwing, so a cleanup failure never masks the outcome above; the prune drops the entry even if the removal itself failed, and a
@@ -2408,7 +2507,7 @@ function carryTrunk(r, a) {
     cwd: r.root,
     env: { ...process.env, ...r.env },
     encoding: 'utf8',
-    timeout: GH_TIMEOUT_MS,
+    timeout: ghTimeoutMs(r.env),
     maxBuffer: SPAWN_MAX_BUFFER,
   })
   const extra = { pr: null, tip: a.expectTip }
@@ -2490,10 +2589,11 @@ const REASON_TEXT = {
   'not-superseded-on-origin': 'its changes are no longer all identical on the trunk on origin',
   // R36: an error that is not git's own, caught per action so the rest of the plan still ran.
   internal: 'an unexpected engine error; see detail',
-  // R25/R26: these four skip reasons must say the stash itself was kept, except `stash-gone` —
+  // R25/R26/R45: these five reasons must say the stash itself was kept, except `stash-gone` —
   // there is no stash left to have kept.
   'io-failed': 'filesystem error while branching the stash; stash kept',
   'stash-conflict': 'the stash could not be applied cleanly; stash kept',
+  'secret-or-junk': 'the stash holds a secret- or junk-shaped file; stash kept',
   'name-conflict': 'the branch name is already in use; stash kept',
   'stash-gone': 'the stash no longer exists',
   // push-trunk's own refusal reasons (§10.6).

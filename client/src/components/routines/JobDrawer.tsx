@@ -7,7 +7,7 @@ import type {
 import { useAnswerToken } from '../../hooks/useAnswerToken';
 import { useBackClose } from '../../hooks/useBackClose';
 import type { RoutineWriteControl } from '../../hooks/useRoutineWrite';
-import { boundedFetch } from '../../lib/pollSeq';
+import { boundedFetch, createLatest } from '../../lib/pollSeq';
 import { postWrite } from '../../lib/postWrite';
 import { drawerGate } from '../../lib/routineDrawer';
 import { FIELDS, UNREADABLE } from '../../lib/routineForm';
@@ -68,13 +68,23 @@ export default function JobDrawer({ mode, row, confirmDelete, existing, ctl, sen
     return () => document.removeEventListener('keydown', onKey);
   }, [onClose]);
 
+  // Reload stays live while a read is out, so two can overlap: only the newest may land, its failure included.
+  const [reads] = useState(createLatest);
   const load = () => {
     if (!row) return;
+    const mine = reads.next();
     setLoadFailed(false);
     boundedFetch(`/api/routines/${encodeURIComponent(row.name)}`)
       .then(res => { if (!res.ok) throw new Error(`HTTP ${res.status}`); return res.json() as Promise<RoutineFile>; })
-      .then(file => { setText(file.text); setLoaded({ text: file.text, mtimeMs: file.mtimeMs }); setServerErrors(null); setFailure(null); })
-      .catch(() => setLoadFailed(true));
+      .then(file => {
+        if (!reads.isLatest(mine)) return;
+        setText(file.text);
+        setLoaded({ text: file.text, mtimeMs: file.mtimeMs });
+        setLoadFailed(false);
+        setServerErrors(null);
+        setFailure(null);
+      })
+      .catch(() => { if (reads.isLatest(mine)) setLoadFailed(true); });
   };
   useEffect(() => { if (mode === 'edit') load(); }, []);
 
@@ -168,8 +178,8 @@ export default function JobDrawer({ mode, row, confirmDelete, existing, ctl, sen
           <div className="rtn-confirm">
             <div className="rtn-strong">Delete {row.name}?</div>
             <div className="rtn-dsub">
-              Removes the file from <code>{ctl.dir}</code> and the {ctl.machine === 'mac' ? 'launchd' : 'cron'} job from this machine. Runs stay in the log. The
-              other machine drops it on its next pull.
+              Removes the file from <code>{ctl.dir}</code> and the {ctl.machine === 'mac' ? 'launchd' : 'cron'} job from this machine. Runs stay in the log. A
+              job with the same name on another machine is not touched.
             </div>
             {failure && <div className="rtn-vmsg err">{failure}</div>}
             <div className="rtn-dfoot">
@@ -228,7 +238,9 @@ export default function JobDrawer({ mode, row, confirmDelete, existing, ctl, sen
             )}
             {diskChanged && (
               <div className="rtn-vmsg warn">
-                The file changed on disk since it was opened. Reload it to save; your edits here are dropped.{' '}
+                {loadFailed
+                  ? 'Couldn’t read the file. Your edits are still here.'
+                  : 'The file changed on disk since it was opened. Reload it to save; your edits here are dropped.'}{' '}
                 <button type="button" className="git-link" onClick={load}>Reload</button>
               </div>
             )}

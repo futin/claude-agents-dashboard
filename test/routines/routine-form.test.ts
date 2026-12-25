@@ -9,7 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
-  FIELDS, UNREADABLE, cronFor, defaultTimeoutText, fmValue, formKind, frontmatterReadable, reposFlip, reposPickList, reposSwitch, routeErrors, scheduleEdit, schedulePick, setKey, switchPreset, timeoutUnitView, timeoutWithUnit, validMinute, validTime, visibleFields
+  FIELDS, UNREADABLE, cronFor, defaultTimeoutText, fmValue, formKind, frontmatterReadable, reposFlip, reposPickList, reposSwitch, routeErrors, scheduleEdit, schedulePick, setKey, switchPreset, timeoutAmountEdit, timeoutUnitView, timeoutWithUnit, validMinute, validTime, visibleFields
 } from '../../client/src/lib/routineForm.js';
 import { jobTemplate, setRepos } from '../../client/src/lib/routines.js';
 import { PERMISSION_MODES, TIMEOUT_RE, parseJob } from '../../shared/routine-file.js';
@@ -375,6 +375,20 @@ export function run(): number {
     assert.deepStrictEqual(timeoutUnitView('90', null), { amount: '90', shown: null, commit: 'm' });
     assert.deepStrictEqual(timeoutUnitView('90', 'h'), { amount: '90', shown: 'h', commit: 'h' });
     assert.deepStrictEqual(timeoutUnitView('1.5h', null), { amount: '1.5h', shown: null, commit: 'm' });
+  });
+
+  t('limits: a typed amount keeps the unit that was on screen, so clearing 2h and typing 3 writes 3h', () => {
+    const cases: Array<[Parameters<typeof timeoutAmountEdit>, ReturnType<typeof timeoutAmountEdit>]> = [
+      [['2h', null, ''], { timeout: null, pick: 'h' }],
+      [['2h', 's', ''], { timeout: null, pick: 'h' }],
+      [['30s', null, ' '], { timeout: null, pick: 's' }],
+      [[null, 'h', '3'], { timeout: '3h', pick: 'h' }],
+      [[null, null, ''], { timeout: null, pick: null }],
+      [[null, null, '3'], { timeout: '3m', pick: null }],
+      [['30m', null, '45'], { timeout: '45m', pick: null }],
+      [['90', null, ''], { timeout: null, pick: null }],
+    ];
+    for (const [args, want] of cases) assert.deepStrictEqual(timeoutAmountEdit(...args), want, JSON.stringify(args));
   });
 
   t('limits: a unit click rewrites a parsed timeout, repairs a bare whole number, and writes nothing otherwise', () => {

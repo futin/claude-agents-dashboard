@@ -154,6 +154,43 @@ export async function run(): Promise<number> {
     await r.unmount();
   }));
 
+  tally(await test('usePins: a 500, a body without pinned and a throw each give pins null and failed; reload clears failed at once and a good answer brings the list', async () => {
+    const bad: Array<[string, () => unknown]> = [
+      ['500', () => json({ error: 'pins read failed' }, 500)], ['a 500 carrying a list', () => json(list('-x'), 500)],
+      ['no pinned', () => json({})], ['throw', () => { throw new Error('offline'); }],
+    ];
+    for (const [what, read] of bad) {
+      const rt = routes(read);
+      const r = await renderHook(() => usePins(), undefined);
+      assert.deepStrictEqual([r.result.current.pins, r.result.current.failed], [null, true], what);
+      let release: (v: unknown) => void = () => {};
+      rt.read = () => new Promise(res => { release = res; });
+      await act(async () => { r.result.current.reload(); });
+      assert.strictEqual(r.result.current.failed, false, `${what}: loading again`);
+      await act(async () => { release(list('-a')); await new Promise(res => setImmediate(res)); });
+      assert.deepStrictEqual([order(r.result.current.pins), r.result.current.failed], [['-a'], false], what);
+      await r.unmount();
+    }
+  }));
+
+  tally(await test('usePins: a list that arrives from a write clears failed; a refused write does not', async () => {
+    const rt = routes(() => { throw new Error('offline'); }, () => json({ error: 'nope' }, 500));
+    const r = await renderHook(() => usePins(), undefined);
+    await act(async () => { await r.result.current.setPin('-a', true); });
+    await act(async () => { await r.result.current.reorder(['-a']); });
+    assert.strictEqual(r.result.current.failed, true);
+    rt.write = () => json(list('-a'));
+    await act(async () => { await r.result.current.setPin('-a', true); });
+    assert.deepStrictEqual([order(r.result.current.pins), r.result.current.failed], [['-a'], false]);
+    await r.unmount();
+
+    const q = await renderHook(() => usePins(), undefined);
+    assert.strictEqual(q.result.current.failed, true);
+    await act(async () => { await q.result.current.reorder(['-a']); });
+    assert.deepStrictEqual([order(q.result.current.pins), q.result.current.failed], [['-a'], false], 'a reorder answered with a list too');
+    await q.unmount();
+  }));
+
   await dom.restore();
   console.log(`\n  ${p} passed, ${f} failed`);
   return f;

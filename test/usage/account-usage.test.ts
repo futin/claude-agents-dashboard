@@ -10,7 +10,7 @@ import { accountStateDir, takeOverUsageFiles } from '../../server/lib/account-st
 import { knownAccounts, setDefaultAccount } from '../../server/lib/account-store.js';
 import { accountUsage, defaultAccount, defaultProfile, defaultUsage, defaultUsageDir, refreshAllAccounts } from '../../server/lib/account-usage.js';
 import { setSettings } from '../../server/lib/settings.js';
-import { readToken } from '../../server/lib/usage.js';
+import { readToken, STALE_MAX_MS } from '../../server/lib/usage.js';
 import { PROFILE_FILE } from '../../server/lib/usage-history.js';
 import { A, B, bed, read, settled, until, type Bed } from '../account-bed.js';
 import { testAsync } from '../api-harness.js';
@@ -129,6 +129,20 @@ export async function run(): Promise<number> {
       assert.deepEqual(read(B), [0, 40]);
       assert.equal(accountUsage(B).readAtMs, readAt);
       assert.equal(accountUsage(B).usage!.fiveHour.resetsAt, null, 'the next window has not started');
+    } finally {
+      Date.now = realNow;
+    }
+  })));
+
+  check(await testAsync('a named account whose last reading is past STALE_MAX_MS gives no figure', () => bed(async b => {
+    const realNow = Date.now;
+    void refreshAllAccounts();
+    await settled(B);
+    const readAt = accountUsage(B).readAtMs!;
+    b.answers['tok-b'] = 'hang'; // the look below also starts a new read; it must not be what blanks the figure
+    try {
+      Date.now = () => readAt + STALE_MAX_MS + 1;
+      assert.deepEqual(accountUsage(B), { usage: null, status: 'unavailable', readAtMs: null });
     } finally {
       Date.now = realNow;
     }

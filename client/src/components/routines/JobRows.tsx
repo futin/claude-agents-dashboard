@@ -3,7 +3,7 @@ import { useId, useState } from 'react';
 import { PERMISSION_MODES, type JobError } from '../../../../shared/routine-file';
 import { useDraft } from '../../hooks/useDraft';
 import {
-  FIELDS, UNREADABLE, defaultTimeoutText, formKind, frontmatterReadable, reposFlip, reposPickList, reposSwitch, routeErrors, scheduleEdit, schedulePick, timeoutUnitView, timeoutWithUnit, visibleFields,
+  FIELDS, UNREADABLE, defaultTimeoutText, formKind, frontmatterReadable, reposFlip, reposPickList, reposSwitch, routeErrors, scheduleEdit, schedulePick, timeoutAmountEdit, timeoutUnitView, timeoutWithUnit, visibleFields,
   type FieldDef, type FieldId, type FormKind, type Limits, type ModelEffort, type Permission, type Repos, type Schedule, type ScheduleStep,
   type Summary, type TimeoutUnit, type Tools
 } from '../../lib/routineForm';
@@ -131,8 +131,11 @@ function LimitsControl({ v, kind, disabled, put }: { v: Limits; kind: FormKind; 
   // not parse, where nothing is pressed until a unit is picked.
   const view = timeoutUnitView(v.timeout, unitPick);
   const turns = useDraft<HTMLInputElement>(v.maxTurns ?? '', s => put({ ...v, maxTurns: s.trim() || null }), s => WHOLE_COUNT.test(s));
-  const amount = useDraft<HTMLInputElement>(view.amount, s => put({ ...v, timeout: s.trim() ? `${s.trim()}${view.commit}` : null }),
-    s => WHOLE_COUNT.test(s));
+  const amount = useDraft<HTMLInputElement>(view.amount, s => {
+    const next = timeoutAmountEdit(v.timeout, unitPick, s);
+    setUnitPick(next.pick);
+    put({ ...v, timeout: next.timeout });
+  }, s => WHOLE_COUNT.test(s));
   const gate = useDraft<HTMLInputElement>(v.when ?? '', s => put({ ...v, when: s.trim() || null }));
   const pickUnit = (u: TimeoutUnit) => {
     setUnitPick(u);

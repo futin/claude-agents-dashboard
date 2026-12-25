@@ -4,10 +4,11 @@
  * the repo before it moves anything, so these rules only decide what the menu offers, never what git is allowed to do.
  */
 
+import { gitTracked } from '../../../shared/gitUpstream';
 import type { GitQuickPart, GitQuickResponse, WriteAccess } from '../../../shared/types';
 import { gitPlural } from './gitLevels';
 import { pullParts, pushParts } from './gitMatrixCells';
-import type { OkRepo, SyncPhase } from './gitSync';
+import { syncOffText, type OkRepo, type SyncPhase } from './gitSync';
 import { READ_ONLY_TEXT, TOKEN_SETTING, guardRefusalText, refusalKind } from './writeRefusal';
 
 export interface QuickItem {
@@ -31,6 +32,8 @@ export interface QuickCtx {
 
 export const QUICK_NOTE_TTL_MS = 30_000;
 
+/** With no known trunk nobody can say the branch is not the trunk, so the server refuses both ops (`server/lib/git-quick.ts`) and the menu offers neither. */
+const NO_TRUNK = 'No trunk found: no main, master or origin/HEAD';
 const SYNC_SUB = 'Commit, check, push, prune branches';
 
 const commits = (n: number): string => `${n} commit${n === 1 ? '' : 's'}`;
@@ -38,10 +41,9 @@ const on = (sub: string): QuickItem => ({ enabled: true, sub });
 const off = (sub: string): QuickItem => ({ enabled: false, sub });
 
 /** The current branch's upstream when a quick op may use it: on origin, and not `origin/<trunk>`, whose numbers are the trunk's. */
-function eligibleUpstream(repo: OkRepo): NonNullable<OkRepo['currentVsUpstream']> | null {
-  const u = repo.currentVsUpstream;
-  if (u === null || !u.upstream.startsWith('origin/') || (repo.trunk !== null && u.upstream === `origin/${repo.trunk}`)) return null;
-  return u;
+function eligibleUpstream(repo: OkRepo): ReturnType<typeof gitTracked> {
+  const u = gitTracked(repo);
+  return u !== null && u.upstream.startsWith('origin/') ? u : null;
 }
 
 /** A pull part that applies (its count) or the reason it does not. */
@@ -58,6 +60,7 @@ function trunkPart(repo: OkRepo, checkedOut: boolean): PartState {
 }
 
 function pullItem(repo: OkRepo, branch: string): QuickItem {
+  if (repo.trunk === null) return off(NO_TRUNK);
   if (branch === repo.trunk) {
     const t = trunkPart(repo, true);
     return 'n' in t ? on(`Fast-forward ${branch} by ${commits(t.n)}`) : off(t.reason);
@@ -79,6 +82,7 @@ function pullItem(repo: OkRepo, branch: string): QuickItem {
 }
 
 function pushItem(repo: OkRepo, branch: string): QuickItem {
+  if (repo.trunk === null) return off(NO_TRUNK);
   if (branch === repo.trunk) return off((repo.trunkVsOrigin?.ahead ?? 0) > 0 ? `${branch} is PR-only — use Sync` : 'Nothing to push');
   const u = eligibleUpstream(repo);
   if (u === null) return off('No upstream — use Sync');
@@ -120,8 +124,9 @@ export function quickSyncState(phase: SyncPhase | null, starting: boolean): Quic
 /** The menu's three items for one repo. A disabled item always says why: the first reason in the spec's precedence order. */
 export function quickMenu(repo: OkRepo, ctx: QuickCtx): { pull: QuickItem; push: QuickItem; sync: QuickItem } {
   const plan = syncPlanText(repo) ?? SYNC_SUB;
-  const sync = !ctx.syncAvailable
-    ? off("This host can't start sessions")
+  const syncOff = !ctx.syncAvailable ? "This host can't start sessions" : syncOffText(repo);
+  const sync = syncOff !== null
+    ? off(syncOff)
     : ctx.syncState === 'busy' || ctx.quickRunning || ctx.syncPending ? off(plan) : on(plan);
   const blocked = ctx.writeAccess === 'none' ? READ_ONLY_TEXT
     : ctx.tokenRequired && !ctx.tokenStored ? 'Needs the Answer token'

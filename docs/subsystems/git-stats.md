@@ -5,7 +5,7 @@ unmerged work and how far they are from the trunk, and when the remote-tracking 
 reader is `server/lib/git-stats.ts`; the payload types (`RepoGitStats`, `GitBranch`, `GitStatsResponse`) are in `shared/types.ts`. Design record:
 `docs/superpowers/specs/2026-10-01-git-stats-design.md`.
 
-Repo paths come from `readReadyPinRows` (`server/lib/pin-rows.ts`, the same rows `GET /api/pins` serves), never from the request: the route's only parameters
+Repo paths come from `readSpawnPinRows` (`server/lib/pin-rows.ts`: the rows `GET /api/pins` serves, plus `spawnable`), never from the request: the route's only parameters
 are `stale=ok` and `fresh=1` (below), and like the read routes beside it, it does not check the method. Git must be **2.31 or newer**
 (`rev-parse --path-format=absolute`).
 
@@ -51,7 +51,14 @@ imports nothing from the reader and has its own runner. It is a module of its ow
 - **Never prompts** (D5): spawned `detached: true` with stdin ignored, env overlay `LC_ALL=C`, `GIT_OPTIONAL_LOCKS=0`, `GIT_TERMINAL_PROMPT=0`,
   `GIT_ASKPASS=''`, `SSH_ASKPASS=''`. ssh gets `GIT_SSH_COMMAND=ssh -o BatchMode=yes` unless the repo sets `core.sshCommand` or the environment sets
   `GIT_SSH_COMMAND` / `GIT_SSH`, which are left alone. A timeout stops the whole process group: SIGTERM, so git removes its ref locks, then
-  SIGKILL if the child outlives a 3s grace (#824). An ssh-agent's own confirmation dialog is not git's and may still appear.
+  SIGKILL if the child outlives a 3s grace (#824). That timer ends with the server, so an `exit` listener signals the group of every child still running when
+  the server stops (`stop-signals.ts` turns SIGINT, SIGTERM and SIGHUP into an exit): SIGTERM, or SIGKILL for one already past its limit (#895). It covers
+  every user of the runner, `gh` and the Sync menu's fetches and push included; only the Sync menu's `merge` is left to finish (`keepOnExit`), because
+  stopping it half way leaves untracked files behind. It writes to unlinked temp files instead of pipes, so what it, a hook or a smudge filter prints after the
+  server is gone does not end it, and its call answers when the merge itself exits. When no temp file can be made it gets pipes, like every other call: that
+  protection is lost, and the call waits for a process a hook left in the background with the pipes open, so past the 60s limit a merge that succeeded is
+  reported as timed out. A SIGKILL of the server runs none of its code, so a fetch that hangs then stays. An ssh-agent's own
+  confirmation dialog is not git's and may still appear.
 - **One fetch in flight** (D6): a call while one runs, timer or button, joins the same promise. `fetchAll` always resolves, and it owns the clock: it sets
   `runningSinceMs`, then `lastEndedMs` and the next `nextAtMs` when it ends.
 - **Per-repo verdicts** (D10): `classifyFetchError` reads stderr into `auth`, `offline`, `timeout`, `lock` or `other`. All but `lock` show amber in the
@@ -80,7 +87,8 @@ the reader; unlike the fetch, it writes local refs and the working tree — but 
   folder was deleted — is `not-ok` too, never a rejected request, and so is one whose git stops spawning once the lock is taken, unless a fast-forward
   already landed, which is then reported as its part; a push, pull fetch, fast-forward or trunk move that cannot spawn is `fetch-failed` or a failed part
   carrying the spawn error, like any other git failure); no merge, rebase, cherry-pick, revert
-  or bisect in progress (`in-progress`); a checked-out branch (`detached`); something to do (`nothing`). The server re-reads all of it; the client's menu
+  or bisect in progress (`in-progress`); a checked-out branch (`detached`); something to do (`nothing`, which
+  a repo with no trunk answers too: nobody can then say the branch is not the trunk, and the menu turns both items off). The server re-reads all of it; the client's menu
   rules (`client/src/lib/gitQuick.ts`) only decide what is offered.
 - **Push** pushes the checked-out branch to its configured upstream, only when that upstream is on `origin` and is not `origin/<trunk>`, with an explicit
   `refs/heads/B:refs/heads/<upstream>` refspec so `push.default` cannot widen it. The trunk is never pushed: `main` is PR-only.
@@ -112,6 +120,8 @@ Every variant carries `dirName`, `name` and `path` (the pin's cwd). `state` is o
 | `hasOrigin`     | a remote named `origin` exists                                                                                                                   |
 | `originUrl`     | `git remote get-url origin`, local config only (no network). URL-form userinfo is cleared and an scp-like `user@` is dropped (`stripUserinfo`), so no credential reaches the client; `null` without an origin or when unreadable. The client's compare link (`gitCompareUrl`) is built from it |
 | `trunkVsOrigin` | local trunk ahead/behind `origin/<trunk>`; `null` with no origin, no trunk, no `origin/<trunk>` or no local trunk                                |
+| `mainWorktree`  | the main worktree's root, symlinks resolved; differs from `toplevel` when the pin is a linked worktree. `null` when the main record is bare or git does not say where it is |
+| `syncBlocked`   | why Sync with Claude cannot run on the pin: `worktree` (its git dir is not the common dir, git-sync's own refusal, true in a subfolder too), else `unlisted` (the pin row's `spawnable` is false: `POST /api/spawn` finds no project under the pin's own `dirName`), else `null`. `spawnable` is not the row's `listed`, which is also true when another project dir won the cwd dedupe and lists the same folder; spawn refuses that pin. Read off the pin row on every answer, never from the facts cache |
 | `trunkRefs`     | `{ local, origin }` — whether the local `<trunk>` and `origin/<trunk>` exist; `null` exactly when `trunk` is `null`. It lets the client tell "not on origin" from "only on origin", which `trunkVsOrigin: null` cannot |
 | `currentVsUpstream` | the current branch against its configured upstream (`%(upstream)`): `{ upstream, counts: { ahead, behind } }`, `upstream` the short name (`origin/feat/x`), same orientation as `GitBranch`. `counts: null` = the upstream is configured but its ref does not resolve (gone, e.g. after `fetch --prune`), never an `error`. The whole field is `null` when detached, on the trunk (`trunkVsOrigin` covers it), on an unborn branch, or with no upstream configured. An upstream on a remote other than `origin` is counted too, but is only as fresh as your own fetch of that remote: the timer fetches `origin` alone |
 | `fetchedAtMs`   | newest mtime of `FETCH_HEAD` (see below); `null` = never fetched                                                                                 |
@@ -171,8 +181,11 @@ the entries computed before the throw but pruning nothing until a read finishes.
   worktree**, compared by realpath; the main worktree is the first record of `git worktree list --porcelain` (`null` when that record is bare), not
   `--show-toplevel` and not the common dir's parent, which is wrong for a submodule or a `--separate-git-dir` repo; only a failed call falls back to that
   guess. For a pin that is itself a linked worktree the main worktree and the toplevel differ, so the pin's own branch gets the badge and the main
-  worktree's branch does not.
-- A pin whose cwd is a linked worktree is dropped from the Projects list (`isListedProjectPath`) but is still read here like any other.
+  worktree's branch does not. The main worktree itself is sent as `mainWorktree`, so the client can match an agent working there (`agentOn`).
+- For a submodule and a `--separate-git-dir` repo that first record is the **git dir**, not the checkout. The badge compares git's own spelling, so it keeps it;
+  the `mainWorktree` field does not (`mainCheckout`): from the main checkout it is the toplevel, from a linked worktree the common dir's `core.worktree`,
+  which git sets for a submodule (in `config`, or in `config.worktree` once sparse checkout is on), else `null`.
+- A pin whose cwd is a linked worktree is dropped from the Projects list (`unlistedReason`) but is still read here like any other.
 - `FETCH_HEAD` is **per worktree**: a fetch run inside a linked worktree writes `<common-dir>/worktrees/<name>/FETCH_HEAD` and leaves `<common-dir>/FETCH_HEAD`
   alone. `fetchedAtMs` is the newest of all of them, since orchestrator runs fetch from linked worktrees and the main file alone would read "stale".
 
@@ -213,7 +226,7 @@ the stamps. The refs walk is what sees a nested branch move: a loose ref is writ
 (`refs/heads/feat/` for `feat/x`). Working-tree edits touch none of it (the reader runs `status` with `GIT_OPTIONAL_LOCKS=0`), which is why `status` still
 runs every poll.
 
-**The facts cache** (`FactsCache`, keyed by pin path). A full read stores everything but `uncommitted`, `fetchedAtMs` and `lastFetch` beside the identity
+**The facts cache** (`FactsCache`, keyed by pin path). A full read stores everything but `uncommitted`, `fetchedAtMs`, `lastFetch` and `syncBlocked` beside the identity
 and the print it took right after `repoIdentity`. The next read of that pin re-takes the print; if it matches and the entry is younger than
 `FACTS_MAX_AGE_MS` (**15 min**, a safety net for anything the print cannot see; at 5 min the age-outs alone put 11 pins over the budget), the read is **one launch**, `status --porcelain=v1 -z
 --untracked-files=normal`, with `fetchedAtMs` and `lastFetch` re-read from disk and memory. Anything else is a full read, which replaces the entry. Taking the
@@ -222,7 +235,7 @@ read that errors, a pin that is gone or not a repo, and an unpinned path drop th
 cross-repo prune keeps its keys.
 
 **The shared window** (`readGitStats`, `GIT_SHARED_MS` = **25 s**, the client's 30 s poll minus 5 s). Within 25 s of the last finished read, over the same
-pin list and with no fetch ended since (the fetch clock's `lastEndedMs` is compared), every reader gets that read again with the fetch clock as it is now
+pin list (each pin's `spawnable` included, since `syncBlocked` reads it) and with no fetch ended since (the fetch clock's `lastEndedMs` is compared), every reader gets that read again with the fetch clock as it is now
 and no `stale` flag — a current read, shared. One tab still re-reads on every poll; a second tab, Lookout's tile (`hub-widgets.ts` calls `readGitStats`
 like any reader) and follow-up polls in between share it. `?fresh=1` skips the window (it still joins a read in flight); any other value is ignored, like
 `stale`. A `POST /api/git-quick` that got past the 409s closes the window (`invalidateGitStatsWindow`), since even a pull that found nothing ran a fetch.

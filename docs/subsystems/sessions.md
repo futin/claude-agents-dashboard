@@ -82,7 +82,7 @@ The atoms in `sessions/atoms.tsx`, in every view that has room for them:
   transcript's *first* `cwd` — where the session was launched, not where its shell has
   since wandered). Either way the row also carries its `gitBranch`. A session launched in a linked git worktree also carries `repo`, the main
   checkout's name (`server/lib/worktree-repo.ts`: the worktree's `.git` file, whose `gitdir:` must sit in a dir named `worktrees` — the same rule
-  `isListedProjectPath` hides worktrees by — so a bare `proj.git` or a `--separate-git-dir` `/gitdirs/proj` names `proj` too; else the
+  `unlistedReason` hides worktrees by — so a bare `proj.git` or a `--separate-git-dir` `/gitdirs/proj` names `proj` too; else the
   `.claude/worktrees/<n>` / `.worktrees/<n>` path shape once the worktree is deleted). `project` stays the worktree folder — pins and the chat drawer key on it. The Project filter files the row under
   `pickerProject` instead, the server's `pickerProjectOf` answer per row (the repo for a worktree, `null` for a dir Claude made for itself);
   `filterProjectOf` reads it and falls back to `repo ?? project` only for an older server. The List view's Project column shows `repo`.
@@ -102,7 +102,7 @@ The atoms in `sessions/atoms.tsx`, in every view that has room for them:
   `lib/surface.ts` supplies the label and tooltip, and the pill has
   no handler of its own — clicking it toggles the row like the rest of `.r1`. Which surface
   can continue what is mapped in [session surfaces](session-surfaces.md).
-- **Context bar + %** — current context tokens vs. the session's window. No record on disk names that window, so it is inferred (#159). The model
+- **Context bar + %** — current context tokens ([an estimate right after a compaction](session-status.md#the-context-figure-after-a-compaction-is-an-estimate)) vs. the session's window. No record on disk names that window, so it is inferred (#159). The model
   maximum is 1M once context has passed 200k — live, or at the session's newest compaction, whose `compact_boundary` `preTokens` `compact-history.ts`
   finds the same way the title is found below — or when the model id carries `[1m]`. Otherwise it is the model's native window: 1M for Opus, Sonnet,
   Fable and Mythos from 4.6 on, 200k for Haiku, anything older and any id that doesn't parse. The id is the session's own model attachment

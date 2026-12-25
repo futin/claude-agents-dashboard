@@ -26,7 +26,7 @@
  * between them, so a cold entry's full read (a 6.0 MB transcript took 78 ms in one turn, measured 2026-11-25) never holds the event loop for more than a
  * slice (#563). The 3s /api/sessions poll reads synchronously, through scan.ts `subagentRunning` (`readAgentsCached`) — gated there behind a subagent
  * file written in the last 15 minutes that is still mid-turn. So state exists only for sessions the UI watches or that are parked on a live subagent
- * (LRU-capped at MAX_ENTRIES; a client cycling more ids than that re-reads each one, in slices on the async path).
+ * (LRU-capped at `SESSION_CACHE_MAX`; clients cycling more ids than that re-read each one, in slices on the async path).
  *
  * The async path's rules:
  *  - Single-flight per entry: the drawer fires detail and spend together on first open, so a second async caller awaits the fold in flight, then re-stats
@@ -42,7 +42,7 @@ import fs from 'node:fs';
 
 import type { AgentJob } from '../../shared/types.js';
 import { createScanState, parseRecordEvents, applyEvent, toAgentJobs, readAgents, type ScanState } from './agents.js';
-import { createTail, followJsonl, FOLD_CHUNK_BYTES, type JsonlTail } from './jsonl-tail.js';
+import { createTail, followJsonl, FOLD_CHUNK_BYTES, SESSION_CACHE_MAX, type JsonlTail } from './jsonl-tail.js';
 import { createTally, onMainRecord, type SpendTally } from './spend-tally.js';
 
 interface CacheEntry {
@@ -62,7 +62,6 @@ interface CacheEntry {
 
 type SessionFold = { jobs: AgentJob[]; main: SpendTally };
 
-const MAX_ENTRIES = 32;
 const cache = new Map<string, CacheEntry>();
 
 // Stamped now, not 0: `evictIfNeeded` runs right after insertion, and a 0 would make the new entry the LRU pick, evicting itself.
@@ -71,7 +70,7 @@ function freshEntry(): CacheEntry {
 }
 
 function evictIfNeeded(): void {
-  if (cache.size <= MAX_ENTRIES) return;
+  if (cache.size <= SESSION_CACHE_MAX) return;
   let oldestKey: string | null = null;
   let oldest = Infinity;
   for (const [k, e] of cache) {

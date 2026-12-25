@@ -2,7 +2,7 @@ import { useCallback, useState } from 'react';
 
 import { useAnswerToken } from './useAnswerToken';
 import { postWrite } from '../lib/postWrite';
-import { spawnOutcome } from '../lib/spawnResponse';
+import { spawnOutcome, type SpawnOutcome } from '../lib/spawnResponse';
 import type { SpawnRequest, SpawnResponse } from '../../../shared/types';
 
 export interface SpawnControl {
@@ -11,6 +11,8 @@ export interface SpawnControl {
    * (no id: the app mints its own) for one handed to the desktop app — and `null` otherwise. Never throws. Callers branch on `surface`.
    */
   launch: (req: SpawnRequest) => Promise<SpawnResponse | null>;
+  /** `launch`, resolving the whole outcome: for a caller that must read a refusal after its component is gone, when the state below reaches nobody. */
+  launchOutcome: (req: SpawnRequest) => Promise<SpawnOutcome>;
   pending: boolean;
   /** A reason to show the user — a validation error from the server, a network failure, or a 200 whose reply cannot be read. Cleared on the next attempt. */
   error: string | null;
@@ -42,8 +44,8 @@ export function useSpawn(): SpawnControl {
   const [readOnly, setReadOnly] = useState(false);
   const [token, setToken] = useAnswerToken();
 
-  const launch = useCallback(async (req: SpawnRequest): Promise<SpawnResponse | null> => {
-    if (pending) return null;
+  const launchOutcome = useCallback(async (req: SpawnRequest): Promise<SpawnOutcome> => {
+    if (pending) return { response: null, error: null };
     setPending(true);
     setError(null);
     try {
@@ -51,13 +53,14 @@ export function useSpawn(): SpawnControl {
       setError(outcome.error);
       if (outcome.needsToken !== undefined) setNeedsToken(outcome.needsToken);
       if (outcome.readOnly !== undefined) setReadOnly(outcome.readOnly);
-      return outcome.response;
+      return outcome;
     } finally {
       setPending(false);
     }
   }, [pending, token]);
+  const launch = useCallback(async (req: SpawnRequest) => (await launchOutcome(req)).response, [launchOutcome]);
 
   const clearError = useCallback(() => setError(null), []);
 
-  return { launch, pending, error, needsToken, readOnly, setToken, clearError };
+  return { launch, launchOutcome, pending, error, needsToken, readOnly, setToken, clearError };
 }

@@ -29,22 +29,24 @@ while a payload says a fetch is running it polls every 3s until it clears; both 
 the server watched forever. The chip opens a popover (`.git-pop`, dismissed by `useDismiss`, anchored to the chip's right edge and capped at `100vw - 32px`)
 with two rows — **Local sync** (`now` = the old ↻) and **Fetch all** (`now` = `POST /api/git-fetch` through `useGitFetch`, then a poll) — and, under them, one
 amber line per repo whose last fetch failed with anything but `lock`. The Fetch all key is disabled with a reason when the server wants an Answer token this
-device has not stored, or after a `403`.
+device has not stored, or after a token `403`, until the token or the write access changes. A refusal that lands after such a change, made while the POST was
+out, is dropped, so it never blocks the new token.
 A read-only network (`writeAccess: 'none'` from `GET /api/health`) outranks both: the key is disabled with `READ_ONLY_TEXT`, since no token could make the press
 work (`fetchKeyState`). A press made before health answers can still meet that network: its `403 read-only from this network` reads as `failure: 'read-only'` (`fetchFailureOf`
-through `refusalKind`) and shows the same `READ_ONLY_TEXT`, never the bad-token line.
+through `refusalKind`) and shows the same `READ_ONLY_TEXT`, never the bad-token line, but leaves the key live: health is up to 15s old, so only another press
+can tell that the network has become writable (`useGitFetch`).
 
 **The layouts.** A `.seg` switcher offers `gitLayoutsFor(narrow)` and stores the pick per device in `management.gitLayout` (default `inbox`), read through
 `parseGitLayout`; what is drawn is `drawableGitLayout`, so a phone draws Inbox while a stored Matrix waits for the next wide window
 (`client/src/lib/gitLayouts.ts`). GitView hands every layout one `GitLayoutProps` (`gitLayoutProps.ts`: the repos in pin order, the sessions, the clock, the
 Sync / Fetch / Quick pull and push /
 Unpin / Open folder controls), so none fetches for itself, and they share `GitParts.tsx` (level dot, agent chip, `GitDv`, `GitDvBar`, `GitKeys`,
-`gitTracked` re-exported from `client/src/lib/gitMatrixCells.ts`, `GitInBranchRow`):
+`gitTracked` re-exported from `shared/gitUpstream.ts`, `GitInBranchRow`):
 
 | Layout    | Shape |
 | --------- | ----- |
 | Inbox     | the default. Four level tiles that filter on click (the pick kept per device in `management.gitInboxFilter`, swept by Settings › Reset; a stored value that is not a level reads as all, `gitInboxFilter`), then the loud repos (Needs you, Worth a look) as ranked panels with a verdict, the rest of the problems as steps and keys, and a closed-by-default branch list; All good and Can't read are one dashed box of lines |
-| Matrix    | wide-only, and drawn in Sessions › List's table (a dot column, name over branch, hairline rules, `.cbtn`-shaped keys). One ranked row per repo against six columns from `client/src/lib/gitMatrixCells.ts` — Working tree · Push · Pull · Prune · Open branches · Fetched. Push and Pull name each branch with commits to move (trunk first, then the checked-out one), Prune counts `mergedCount`, Open branches is a `plain` count of unmerged ones with stale as a note; only `bad` and `meh` are pills, and any in the first four columns turns the row's Sync key primary (`matrixRowHasWork`). A header's second line counts repos with work in that column (`matrixHeaderCount`); a click, Enter or Space on the row opens that repo's branches as one expanded row; a dead repo is one `na` cell and Unpin |
+| Matrix    | wide-only, and drawn in Sessions › List's table (a dot column, name over branch, hairline rules, `.cbtn`-shaped keys). One ranked row per repo against six columns from `client/src/lib/gitMatrixCells.ts` — Working tree · Push · Pull · Prune · Open branches · Fetched. Push and Pull name each branch with commits to move (trunk first, then the checked-out one), Prune counts `mergedCount`, Open branches is a `plain` count of unmerged ones with stale as a note; only `bad` and `meh` are pills, and any in the first four columns turns the row's Sync key primary (`matrixRowHasWork`), unless Sync is off for the repo. A header's second line counts repos with work in that column (`matrixHeaderCount`); a click, Enter or Space on the row opens that repo's branches as one expanded row; a dead repo is one `na` cell and Unpin |
 | Inspector | the ranked repo list beside a pane for the picked one: four check tiles, Active and Stale branches, a footer of merged and stale counts, Open folder and the keys. The pick is kept per device in `management.gitInspectorRepo` (swept by Settings › Reset) and defaults to, or falls back to, the top repo; on a phone the pane stacks under the list and scrolls into view |
 | Branches  | a board of every listed branch of every `ok` repo in four columns, first fit wins (`gitBranchColumn`): Agent on it, Stale, then a fifth No trunk column — drawn only when it holds a branch — for a repo with no trunk (`behind` null), Ready (0 behind), Drifting; non-`ok` pins fall into one note line with an Open Inbox link |
 
@@ -57,28 +59,32 @@ descending, then pin order, so a repo moves between levels but equal repos never
 `working` agent calms it: a waiting or idle one does not.
 
 **The session join** (`agentOn`). `GitView` reads `useSessions({limit: 50})`, the same cap Sync's run scan uses. A session sits on a branch when its
-`projectPath` equals or lies under the repo's `toplevel`, its pin `path`, or that branch's `worktreePath`, **and** its `gitBranch` is that branch. Status
+`projectPath` equals or lies under the repo's `toplevel`, its pin `path`, its `mainWorktree` (so a pin on a linked worktree finds the agent in the main
+checkout, whose branch carries no `worktreePath`), or that branch's `worktreePath`, **and** its `gitBranch` is that branch. Status
 `working` reads `working`, `question` reads `waiting` (`needs answer`), `idle` reads `idle <age>`, and `incomplete` is no agent; several sessions on one
 branch pick working over waiting over idle, then the most recent.
 
 **The keys** (`GitKeys`). **Sync** is labelled with its verbs (`Sync · commit + pull + push`, from `gitSyncVerbs`, calm problems excluded).
 In `GitKeys` and on a Branches card it is the left half of a split key (`.git-split`) whose caret (`.git-split-caret`) opens Pull · Push · Sync with Claude
-(`GitQuickMenu`, each item's state from `quickMenu` in `client/src/lib/gitQuick.ts`; the Sync with Claude item's sub is `syncPlanText`, what Sync would do — "Pushes main, prunes 2 merged branches" — or a generic line when it has nothing to do). The split draws even where the host cannot spawn, with the Sync half
+(`GitQuickMenu`, each item's state from `quickMenu` in `client/src/lib/gitQuick.ts`; the Sync with Claude item's sub is `syncPlanText`, what Sync would do — "Pushes main, prunes 2 merged branches" — or a generic line when it has nothing to do). The split draws even where the host cannot spawn or Sync is off for the repo (**Sync**, below), with the Sync half
 disabled, since Pull and Push need no session; while a quick op runs on the repo both halves are disabled. The Inspector pane's "Clean up via Sync" stays a
 plain key, disabled during a quick op through `GitSyncButton`'s `blocked`. The last quick op's result is one line under the toolbar (`.git-quick-note`, or
 `.git-sync-note` for a warning), cleared when a sync starts or by the first poll after it has stood 30s (`quickNoteExpired`). **Retry fetch**
 shows
 for a failed fetch and runs Fetch all, since no per-repo fetch route exists; it is disabled by the same `fetchKeyStateOf` gate as the chip's Fetch all key,
-and `useGitFetch.start` refuses after a refusal too (`fetchStartBlocked`), so a refused token is never re-sent (#436). Whether Retry shows and which key
+and `useGitFetch.start` refuses after a token refusal too (`fetchStartBlocked`), so these keys do not send a refused token again until the stored token
+changes, the `writeAccess` that health reports changes (its first answer after the refusal included), or the Git view is opened anew, which forgets the
+refusal (#436). Whether Retry shows and which key
 leads is `gitKeyRoles` (`client/src/lib/gitLevels.ts`); the Sync key's disabled rule is `syncKeyDisabled` (`client/src/lib/gitSync.ts`), which keeps a running
 repo's key live while another POST is out although the menu's Sync with Claude item is disabled then — a known difference, pinned by a test; the menu's
 placement and arrow-key focus are `client/src/lib/gitQuickMenu.ts`. **Unpin** is the only key on a dead repo and goes through `usePins`. **Open PR**
 is a link on a Ready card in Branches, from `gitCompareUrl` (`client/src/lib/gitLinks.ts`) over `originUrl`, for `github.com` and `gitlab.com` only: any other
 host gets no key. **Open folder** is on the Inspector pane for an `ok` repo with a path: `useOpenFolder` posts `POST /api/open-folder` `{path}` with the Answer
-token, and the server runs macOS `open` on it only when the path string-equals a listed pin's (`server/lib/open-folder.ts`, argv through `execFile`, no
+token, and the server runs macOS `open` on it only when the path string-equals a stored pin's, listed or not, the same set Pull
+and Push reach (`server/lib/open-folder.ts`, argv through `execFile`, no
 shell). The order of its answers is `405` for a non-POST, `403 bad token` or
 `read-only from this network`, `400`, `501 open folder needs macOS`, `403 not a pinned project` for a path that is not absolute (a relative or `-`-prefixed
-one, refused before the pin list is read), `500 pins read failed` when the pin list cannot be read, `403 not a pinned project` for an absolute path no listed
+one, refused before the pin list is read), `500 pins read failed` when the pin list cannot be read, `403 not a pinned project` for an absolute path no stored
 pin has, `500 open failed`,
 then `200 {ok: true}`; the hook turns each into a note under the toolbar. It is not a third kind of outbound call: `open` makes none.
 
@@ -112,6 +118,11 @@ remote control on exactly when Remote answers is (`remoteAnswer`, so the `REMOTE
 Every sync is one-shot (`oneShot: true`, [spawn](spawn-options.md#close-when-done-oneshot)): the run closes when its last turn finishes instead of holding for a
 reply, so its row ends and the button returns to Sync; a follow-up goes through Resume.
 
+Sync can be off on a repo that has an origin, for the reason the payload's `syncBlocked` gives ([git-stats](git-stats.md#what-each-number-means)): the
+pin is in a linked worktree, or the spawn route finds no project under the pin's own `dirName`. The split key still draws with its Sync half disabled and never primary, Pull and Push work
+as before, and the menu's Sync with Claude item shows the reason (`syncOffText` in `client/src/lib/gitSync.ts`, the field's only reader). The Inspector's
+"Clean up via Sync" does not draw, and `useGitSync.start` sends nothing.
+
 `useGitSync` (`client/src/hooks/useGitSync.ts`) remembers each launch per device in `localStorage['management.syncRuns']`, keyed by the repo's toplevel, so
 two pins on one repo share a run. `syncPhase` reads a run against the sessions payload: a `launching` entry, or a row not seen yet, is "Syncing…" and
 disabled; a `working` or `question` row is "Syncing" (no "open" suffix: the cyan tint and the turning glyph say it is live), which opens that session's
@@ -122,9 +133,18 @@ payload is not an end, since the scan caps rows by recency and a sync parked on 
 once its row has shown, or 10 min after launch if it never has: a launch that failed while no tab watched leaves no trace once the server drops it.
 Sync reads the sessions payload `GitView` already polls for the session join (`useSessions({limit: 50})`, the server's maximum), so the view makes one
 `/api/sessions` request per tick. A refused launch (no Answer
-token), a launch error, or a launch the server reports failed leaves one amber line under the band; a reply that cannot be read (`UNREADABLE_LAUNCH_REPLY`)
-drops that line's "couldn't start", since the sync may be running (`syncLaunchErrorText`). One launch at a time: every pill disables while one is
-in flight, and only the clicked one reads "Starting…". The runs key is not a setting, so Settings › Reset leaves it alone.
+token), a launch error, or a launch the server reports failed leaves one amber line under the band, until the next launch starts. An answer that leaves open
+whether the session runs drops that line's "couldn't start" and points at Sessions (`syncLaunchErrorText`): a reply that cannot be read
+(`UNREADABLE_LAUNCH_REPLY`), no reply, or an error status without the server's own text (`SpawnOutcome.mayHaveRun`). One launch at a time: every pill disables while one is
+in flight, and only the clicked one reads "Starting…". The launch belongs to `gitSyncRuns.ts`, not to the mounted page: when the answer comes the run is
+written to storage at once, so a page left in between still has it on return, and a page opened again before the answer reads "Starting…" for that repo
+and starts nothing until it lands. A refusal's amber line shows on that page too, or once on the next one opened when none was.
+
+The run is stored before the POST goes out, with an empty `sessionId`, so a page reloaded before the answer, and another tab, read "Syncing…" instead of
+offering a second sync. The answer gives it its id; only a definite refusal (the server's own error text or a 403) forgets it at once. When the answer is
+lost or unreadable, or the page is reloaded before it, nothing names the session: the run matches no row and ends 10 min after launch
+(`SYNC_NEVER_SEEN_TTL_MS`). Two limits follow: Sync and the quick Pull and Push stay disabled for those 10 min when the launch never happened, and are
+offered again after them even if an unnamed sync still runs. The runs key is not a setting, so Settings › Reset leaves it alone.
 
 <!-- docs-sync:
   sources:

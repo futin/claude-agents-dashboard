@@ -52,7 +52,8 @@ hold only what the user chose in the round. `survey.autoModes` says which flags 
    trunk and never touches a remote branch; say so in one line before going on.
 
 1. **Commit.** `node "${CLAUDE_PLUGIN_ROOT}/skills/git-sync/tools/git-sync.mjs" stage-scan`. It runs `git add -A` and scans what is staged; a secret- or
-   junk-shaped hit restores the index exactly and stops with `secret-or-junk-staged`, whose `detail.hits` name each path and reason (never the secret).
+   junk-shaped hit stops with `secret-or-junk-staged`, whose `detail.hits` name each path and reason (never the secret). The scan runs on a copy of the
+   index, so a hit leaves the index as it was, and so does a killed run. Deleting a secret or junk file is no hit.
    With `clean: true` there is nothing to commit; go to phase 2. Otherwise write one conventional-commit message (`type(scope): subject`, a short body
    only when the subject cannot carry the why) from its `staged` list and `stat` alone — never read the diff — ending with the session's attribution
    trailer, and commit on the current branch with `git -C <root> commit -F -`, `<root>` spelled out in full and the message on stdin through a
@@ -69,6 +70,8 @@ hold only what the user chose in the round. `survey.autoModes` says which flags 
    stashes and worktrees, and hands back the decision round ready to ask: `rounds` (a list of calls,
    each a list of at most 4 questions), `followups.merged`, and `unattended`, the answers to use when there is no AskUserQuestion. When
    `remoteKind` is `github` and `gh` is `absent`, open-PR protection was off for this run — a branch with an open PR can be offered as merged — so say that in one line right before the decision round, not only at the end.
+   A branch with no merge proof whose PR status could not be read (`PR status unknown` in its `reason`) is `protected` and in no question; never
+   delete one yourself.
    Likewise when `trunkPrOnlyReason` is `gh-absent` or `gh-failed`: the survey could not read the trunk's rules, so it treats the trunk as PR-only, and
    one line right before the decision round says that and why.
 
@@ -111,7 +114,8 @@ hold only what the user chose in the round. `survey.autoModes` says which flags 
 
 7. **Apply.** `node "${CLAUDE_PLUGIN_ROOT}/skills/git-sync/tools/git-sync.mjs" apply`. It prunes stale worktree metadata, then carries out `plan.json` in a
    fixed order, re-proving each action against the live repo first. Each result is `done`, `skipped` or `failed` with a reason; one refusal never
-   stops the rest. Retry nothing it skipped.
+   stops the rest. Retry nothing it skipped. A stash skipped as `secret-or-junk` holds a secret- or junk-shaped file, named in `detail`, and is kept:
+   the user cleans it by hand; never branch or push it another way.
 
 8. **Report.** `node "${CLAUDE_PLUGIN_ROOT}/skills/git-sync/tools/git-sync.mjs" report`. Relay its `markdown` as-is: it already words every reason code and
    prints a recovery line for every deleted branch, so never re-derive a reason, a count or a bucket in prose. Keep its `## Warnings` visible — above
@@ -135,7 +139,7 @@ Two stops are the exception: relay their envelope directly and never run `report
 | `no-origin` | preflight and later | Add an `origin` remote; this skill works only against `origin`. |
 | `no-trunk` | preflight and later | Set `origin/HEAD` (`git remote set-head origin -a`) or create `main`/`master`. |
 | `secret-or-junk-staged` | stage-scan | Remove, ignore or commit by hand each hit in `detail.hits`; the index is as it was. |
-| `scan-failed` | stage-scan | The scan itself failed; the index was restored. Report `detail.message`. |
+| `scan-failed` | stage-scan | The scan itself failed, or another git process wrote the index while it ran; stage-scan changed nothing. Report `detail.message`. |
 | `dirty-tree` | sync | Something is still uncommitted after phase 1; commit or stash it by hand. |
 | `fetch-failed` | sync | Fix network or auth for `origin`; classifying against a stale origin is unsafe. |
 | `no-upstream` | sync | Set the trunk's upstream to `origin/<trunk>`. |

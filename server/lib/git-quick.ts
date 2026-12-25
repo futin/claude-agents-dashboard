@@ -5,6 +5,7 @@
  */
 import fs from 'node:fs';
 
+import { isTrunkUpstream } from '../../shared/gitUpstream.js';
 import type { GitQuickOp, GitQuickPart, GitQuickPartKind, GitQuickRefusal, GitQuickResponse } from '../../shared/types.js';
 import { fetchInFlight, makeFetchRunner, promptlessEnv } from './git-fetch.js';
 import type { FetchRunner } from './git-fetch.js';
@@ -20,7 +21,14 @@ const LOCAL_ENV: Record<string, string> = { LC_ALL: 'C' };
 /** Any of these under the git dir means an operation the user started is unfinished; a fast-forward on top of it would be a surprise. */
 const IN_PROGRESS = ['MERGE_HEAD', 'rebase-merge', 'rebase-apply', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'BISECT_LOG'];
 
-const defaultRunner = (): FetchRunner => makeFetchRunner({ timeoutMs: QUICK_TIMEOUT_MS });
+/**
+ * The one call that may outlive the server: the fast-forward is local, so it does not hang on a network, and a merge stopped half way leaves the files it had
+ * already written behind as untracked ones, with HEAD not moved. The runner gives it files to print to, so the server's end does not break its output either;
+ * when it cannot make them, the merge has pipes and that does not hold (`makeFetchRunner`).
+ */
+export const keepOnExit = (args: string[]): boolean => args[0] === 'merge';
+
+const defaultRunner = (): FetchRunner => makeFetchRunner({ timeoutMs: QUICK_TIMEOUT_MS, keepOnExit });
 let runner: FetchRunner = defaultRunner();
 
 /** Test seam: replace the git runner; null restores the default. */
@@ -79,7 +87,7 @@ export async function runQuickOp(pin: { name: string; toplevel: string }, op: Gi
     const upstream = await (async (): Promise<string | null> => {
       const u = await local(['rev-parse', '--abbrev-ref', `${branch}@{u}`]);
       const name = u.stdout.trim();
-      return u.code === 0 && name.startsWith('origin/') && name !== `origin/${trunk}` ? name : null;
+      return u.code === 0 && name.startsWith('origin/') && !isTrunkUpstream(name, trunk) ? name : null;
     })();
 
     /** `[ahead, behind]` of `a` against `b`, or null when either ref is missing. */

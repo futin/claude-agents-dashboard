@@ -65,6 +65,7 @@ import { warmDesktopStore } from './lib/archived.js';
 import { warmProjectCwds } from './lib/management.js';
 import { warmDefaultSessionTasks } from './lib/scan-snapshot.js';
 import { probeSpawn } from './lib/spawn.js';
+import { hookStopSignals } from './lib/stop-signals.js';
 import { probeTranscribe } from './lib/transcribe.js';
 import { crossSiteWrite, FRAME_HEADERS, hostAllowed } from './lib/request-guard.js';
 import type { RequestGuardError } from '../shared/types.js';
@@ -605,13 +606,8 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     startRoutines(config);
   });
 
-  // `claimOwner` releases on `exit`, which a signal skips; and the reconcile watchers must stop before the process does.
-  const onSignal = (code: number) => (): void => {
-    stopRoutines();
-    process.exit(code);
-  };
-  process.once('SIGINT', onSignal(130));
-  process.once('SIGTERM', onSignal(143));
+  // The reconcile watchers must stop before the process does; everything else hooks `exit`.
+  hookStopSignals(stopRoutines);
 }
 
 export { server, config };

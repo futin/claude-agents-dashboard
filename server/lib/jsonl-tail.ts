@@ -35,6 +35,13 @@ export function createTail(): JsonlTail {
 /** Most bytes one `readSync` asks for. */
 export const FOLD_CHUNK_BYTES = 1024 * 1024;
 
+/**
+ * Sessions held by each per-session cache that a poll reads (agents-cache.ts, session-spend.ts, tasks.ts). It must exceed what all devices poll together —
+ * `SCAN_CAPS.limit` (50) rows per device, a few devices, plus notify and row lookups — or a cyclic working set misses on every access and each transcript
+ * re-folds from byte 0 every poll (#635, #855). One number for all of them, so a new poller has one place to check: `test/guards/session-cache-caps.test.ts`.
+ */
+export const SESSION_CACHE_MAX = 256;
+
 export interface FoldOptions {
   /** Most bytes per read; default {@link FOLD_CHUNK_BYTES}. */
   chunkBytes?: number;
@@ -44,17 +51,23 @@ export interface FoldOptions {
   onRead?: (bytes: number) => void;
 }
 
+/** The fragment of a span that ended on a newline: one shared buffer, so an empty tail holds nothing of its own. */
+const NO_REST = Buffer.alloc(0);
+
 /**
  * Hand every complete line of `[cursor.offset, size)` to `onLine`, as a raw Buffer without its 0x0A — never decoded, so a caller can prefilter the bytes
  * before paying for a parse. `cursor.offset` advances past each line only once `onLine` has returned, so if `onLine` or a read throws, `cursor.offset` is
  * the end of the last line delivered whole and a retry from it re-delivers the line that threw. Returns the newline-less fragment after the last newline
  * (empty when the span ended on one): it is not consumed, and `cursor.offset` stops before it.
+ *
+ * The fragment is a copy, because callers keep it: a view, even an empty one, would hold the whole chunk in memory for as long as the tail lives (#863).
+ * The lines are views of that chunk, so `onLine` uses them during the call and must not keep them.
  */
 export function foldLines(
   fd: number, cursor: { offset: number }, size: number, onLine: (line: Buffer) => void, opts: FoldOptions = {}
 ): Buffer {
   const chunkBytes = opts.chunkBytes ?? FOLD_CHUNK_BYTES;
-  let carry = opts.carry ?? Buffer.alloc(0);
+  let carry = opts.carry ?? NO_REST;
   let pos = cursor.offset + carry.length;
   while (pos < size) {
     const chunk = Buffer.allocUnsafe(Math.min(chunkBytes, size - pos));
@@ -72,7 +85,7 @@ export function foldLines(
     }
     carry = buf.subarray(start);
   }
-  return carry;
+  return carry.length > 0 ? Buffer.from(carry) : NO_REST;
 }
 
 let sliceBytes = FOLD_CHUNK_BYTES;

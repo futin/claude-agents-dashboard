@@ -96,11 +96,11 @@ same permission ladder and ceiling, prompt still stdin-only — with these diffe
 - **An unnamed `effort` falls back to the session's own, not the CLI's.** `claude -p --resume` with no `--effort` runs at the CLI default, medium on
   2.1.295 and 2.1.303 (read off this machine's transcripts 2026-10-25: six sessions launched at high dropped to medium at the first resume). The
   composer sends no effort, so the server reads the newest main-chain assistant record's `effort` (`lastSessionEffort`, `server/lib/transcript.ts`)
-  and passes it when it is one of `EFFORTS`. A request that names an effort wins; a transcript whose 256KB tail holds no such record gets no flag,
+  and passes it when it is one of `EFFORTS`. A request that names an effort wins; a transcript whose tail (256KB, grown to 4MB while it holds none) has no such record gets no flag,
   as before. `model` gets no such fallback; whether a bare `--resume` keeps the session's model is unmeasured.
 - **An unnamed `permissionMode` falls back to the session's own, under today's ceiling** (#674). Parse turns an absent mode into `auto`, so a session
   launched as `plan` or `acceptEdits` used to come back from a composer follow-up with more permissions, and a `bypassPermissions` one with fewer. The
-  server reads the CLI's `permissionMode` off the newest top-level main-chain `user` record in the 256KB tail, else the first in the 16KB head (a long
+  server reads the CLI's `permissionMode` off the newest top-level main-chain `user` record in that same growing tail, else the first in the 16KB head (a long
   `-p` turn can push the launch prompt out of the tail) — `lastSessionPermissionMode`, `server/lib/transcript.ts` — and, when it is one of
   `PERMISSION_MODES`, passes `clampPermission(recorded, spawnMaxPermission)`: a session launched under a higher ceiling resumes at today's. A recorded
   `default` or `dontAsk` resumes at `plan` (#764): those sessions ran with a person approving each tool, or with no tool past the read-only ones, so

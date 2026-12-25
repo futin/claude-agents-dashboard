@@ -1,6 +1,6 @@
 /**
  * `POST /api/open-folder`, driven through the real route table: the method, the token gate, the body shape, the macOS gate, and the membership rule — the
- * path must string-equal a listed pin's path, because this route launches `open` on the host and the dashboard is reachable over LAN and the tailnet.
+ * path must string-equal a stored pin's path, because this route launches `open` on the host and the dashboard is reachable over LAN and the tailnet.
  *
  * `open` itself never runs here: every case installs a recording runner through `overrideOpenFolder` and restores the default in `finally`.
  */
@@ -20,9 +20,8 @@ import { resetSettings, setPinned } from '../../server/lib/settings.js';
 const ENV = 'SHOW_USAGE=false\nSKIP_PROC_SCAN=true\n';
 const DAY = 24 * 3600_000;
 
-/** A project cwd under `$HOME/projs/<name>`, with one transcript `ageDays` old. */
-function plantProject(h: Harness, name: string, ageDays: number): { dirName: string; cwd: string } {
-  const cwd = path.join(h.home, 'projs', name);
+/** A project cwd, `$HOME/projs/<name>` unless given, with one transcript `ageDays` old. */
+function plantProject(h: Harness, name: string, ageDays: number, cwd = path.join(h.home, 'projs', name)): { dirName: string; cwd: string } {
   fs.mkdirSync(cwd, { recursive: true });
   const dirName = encodeProjectDir(cwd);
   const dir = path.join(h.home, '.claude', 'projects', dirName);
@@ -159,6 +158,55 @@ export async function run(): Promise<number> {
       assert.equal(reply.status, 200);
       assert.deepStrictEqual(reply.json, { ok: true });
       assert.deepStrictEqual(calls, [['open', [cwd]]]);
+    });
+  }));
+
+  check(await testAsync('a pinned linked worktree, and a pin inside a worktrees dir, are 200 and open once with that path, though neither is listed', async () => {
+    await withOpen(ENV, async (h, calls) => {
+      const linked = plantProject(h, 'linked', 5);
+      fs.writeFileSync(path.join(linked.cwd, '.git'), `gitdir: ${path.join(h.home, 'main', '.git', 'worktrees', 'linked')}\n`);
+      const inside = plantProject(h, 'inside', 5, path.join(h.home, 'projs', 'main', '.claude', 'worktrees', 'inside'));
+      for (const { dirName, cwd } of [linked, inside]) {
+        calls.length = 0;
+        setPinned(dirName, true);
+        const reply = await post(h, { path: cwd });
+        assert.equal(reply.status, 200, `${cwd}: ${reply.raw}`);
+        assert.deepStrictEqual(calls, [['open', [cwd]]]);
+      }
+    });
+  }));
+
+  check(await testAsync('an unpinned path inside a worktrees dir is 403 not a pinned project, and open never runs', async () => {
+    await withOpen(ENV, async (h, calls) => {
+      pinOne(h);
+      const { cwd } = plantProject(h, 'inside', 5, path.join(h.home, 'projs', 'main', '.claude', 'worktrees', 'inside'));
+      const reply = await post(h, { path: cwd });
+      assert.equal(reply.status, 403);
+      assert.equal(reply.json?.error, 'not a pinned project');
+      assert.deepStrictEqual(calls, []);
+    });
+  }));
+
+  check(await testAsync('a pin whose folder was deleted is 500 open failed, not a refusal', async () => {
+    await withOpen(ENV, async (h, calls) => {
+      const cwd = pinOne(h);
+      fs.rmSync(cwd, { recursive: true, force: true });
+      const reply = await post(h, { path: cwd });
+      assert.equal(reply.status, 500, reply.raw);
+      assert.equal(reply.json?.error, 'open failed');
+      assert.deepStrictEqual(calls, [['open', [cwd]]]);
+    }, 'darwin', true);
+  }));
+
+  check(await testAsync('a pinned path that is a file now is 500 open failed, and open never runs: it would launch the file', async () => {
+    await withOpen(ENV, async (h, calls) => {
+      const cwd = pinOne(h);
+      fs.rmSync(cwd, { recursive: true, force: true });
+      fs.writeFileSync(cwd, '');
+      const reply = await post(h, { path: cwd });
+      assert.equal(reply.status, 500, reply.raw);
+      assert.equal(reply.json?.error, 'open failed');
+      assert.deepStrictEqual(calls, []);
     });
   }));
 

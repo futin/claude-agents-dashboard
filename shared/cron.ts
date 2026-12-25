@@ -144,6 +144,11 @@ export function lastBefore(cron: Cron, from: Date): Date | null {
   return null;
 }
 
+/** The slot a fire at `now` belongs to: the last one at or before the minute that holds `now`, or null as {@link lastBefore}. */
+export function slotAt(cron: Cron, now: Date): Date | null {
+  return lastBefore(cron, new Date(floorToMinute(now) + MINUTE_MS));
+}
+
 /**
  * launchd's `StartCalendarInterval` dicts: one per combination of the restricted fields (an unrestricted field is omitted, which launchd reads as
  * "any"). Null when day-of-month and weekday are both restricted — cron ORs them, launchd ANDs every key in a dict, so no list reproduces it.

@@ -9,6 +9,7 @@ import { readAgentsCached, _resetAgentsCache } from '../../server/lib/agents-cac
 import {
   readSessionSpend, readSessionSpendAsync, readSubagentUsage, readSubagentUsageAsync, _resetSessionSpendCache, _setSpendSliceBytes
 } from '../../server/lib/session-spend.js';
+import { SESSION_CACHE_MAX } from '../../server/lib/jsonl-tail.js';
 import { bytesReadAsync, withReadFaultAsync } from '../fs-bytes.js';
 
 function test(name: string, fn: () => void): boolean {
@@ -561,6 +562,47 @@ export async function run(): Promise<number> {
     }
     const own = await readSessionSpendAsync(fx.main, cut);
     assert.deepStrictEqual([own?.subagents, own?.compactions], [9, 1], 'what the copy started itself counts');
+  });
+
+  // ── #855: the poll reads every listed session in the same order each tick, so the caches must hold them all ──
+  const isTranscript = (p: string): boolean => p.endsWith('.jsonl');
+  /** `n` sessions of one turn and one finished subagent each: 66 main and 6 subagent tokens. */
+  const sessions = (n: number): { main: string; size: number }[] => Array.from({ length: n }, () => {
+    const f = fixture([M1, M2, launch('t1'), done('t1', 'a1', 6)]);
+    const agent = f.agent('a1', turns('s', 2));
+    return { main: f.main, size: fs.statSync(f.main).size + fs.statSync(agent).size };
+  });
+  const pass = (mains: string[]) => bytesReadAsync(async () => {
+    const totals: (number | undefined)[] = [];
+    for (const main of mains) totals.push((await readSessionSpendAsync(main))?.total);
+    return totals;
+  }, isTranscript);
+
+  await ta('async: 50 sessions read in the same order: the second and third pass read 0 bytes, and a grown one costs its new record only', async () => {
+    const all = sessions(50);
+    const mains = all.map(s => s.main);
+    const want = mains.map(() => 72);
+    const cold = await pass(mains);
+    assert.deepEqual(cold.result, want);
+    assert.equal(cold.bytes, all.reduce((sum, s) => sum + s.size, 0));
+    for (const nth of ['second', 'third']) {
+      const again = await pass(mains);
+      assert.equal(again.bytes, 0, `the ${nth} pass read ${again.bytes} bytes`);
+      assert.deepEqual(again.result, want);
+    }
+    const appended = line(M3);
+    fs.appendFileSync(mains[20], appended);
+    const grown = await pass(mains);
+    assert.equal(grown.bytes, Buffer.byteLength(appended));
+    assert.deepEqual(grown.result, want.map((n, i) => (i === 20 ? n + 15 : n)));
+  });
+
+  await ta('async: past SESSION_CACHE_MAX sessions the oldest is read again from byte 0, the newest is not', async () => {
+    const all = sessions(SESSION_CACHE_MAX + 1);
+    await pass(all.map(s => s.main));
+    assert.equal((await pass([all[SESSION_CACHE_MAX].main])).bytes, 0);
+    assert.equal((await pass([all[1].main])).bytes, 0, 'only the oldest goes');
+    assert.equal((await pass([all[0].main])).bytes, all[0].size);
   });
 
   const ok = results.filter(Boolean).length;

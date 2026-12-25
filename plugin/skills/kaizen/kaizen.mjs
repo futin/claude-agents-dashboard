@@ -23,7 +23,7 @@
  * (`settleSubagentSpend`, subagent-usage.ts, #643), the spend reducers behind `--anywhere`'s slice and every subagent total (`onMainRecord` /
  * `onSubagentRecord`, spend-tally.ts, #834, over usage-line.ts's parse), the conversation-record filter (`isConversationRecord`, transcript-record.ts), the
  * Claude root (`claudeHome`, which honours `CLAUDE_CONFIG_DIR`) and `normCwd` (paths.ts), and the transcript text helpers `contentText` / `toolResultText` /
- * `num` / `approxTokens` / `isErrorResult` / `userText` (transcript-text.ts) (#617).
+ * `num` / `approxTokens` / `isErrorResult` / `userText` (transcript-text.ts) (#617) and its correction rule, `createCorrectionCounter` (#869).
  * Still hand-PORTED, and kept in sync by hand, because each TS twin's import closure reaches modules plain `node` cannot load (caches, tail followers,
  * title / model / compact-window): `analyzeSession`'s fold (analyze.ts — a superset of it here), `listTranscripts`' plain walk (scan.ts — the server's
  * runs through dir-cache.ts) and `readSubagentUsage` (session-spend.ts, which folds through agents-cache.ts and jsonl-tail.ts). Generating them needs
@@ -49,7 +49,7 @@ import { combinedOf, createTally, onMainRecord, onSubagentRecord, totalsOf } fro
 import { addTotals, emptyTotals, settleSubagentSpend, SUBAGENT_DIR, subagentDirOf } from '../../lib/subagent-usage.mjs';
 import { isConversationRecord } from '../../lib/transcript-record.mjs';
 import { claudeHome, normCwd } from '../../lib/paths.mjs';
-import { approxTokens, contentText, isErrorResult, num, toolResultText, userText } from '../../lib/transcript-text.mjs';
+import { approxTokens, contentText, createCorrectionCounter, isErrorResult, num, toolResultText, userText } from '../../lib/transcript-text.mjs';
 
 /* ------------------------------------------------ transcript enumeration */
 
@@ -117,12 +117,6 @@ function subagentSpend(filePath) {
 
 /* ------------------------------------------------ analysis (analyze.ts) */
 
-const CORRECTION_RE = /\b(no|nope|wrong|incorrect|not (?:what|right|correct)|actually|instead|revert|undo|don'?t|that'?s not)\b/i;
-// Records the harness writes as user turns — a slash command's wrapper, a CI-monitor or side-session event, a PR command — and an injected reminder
-// riding in front of a typed turn: harness text, not the human pushing back (#505).
-const HARNESS_TURN_RE = /<command-(?:name|message)>|<ci-monitor-event|<create-pr-command|<side-sessions-event/;
-const SYSTEM_REMINDER_RE = /<system-reminder>[\s\S]*?<\/system-reminder>/g;
-
 // Peak context that proves auto-compaction never fired: a 200k window compacts near 160k, so only a larger one (1M puts compaction out of reach)
 // gets a turn past 250k — and every turn replays the whole context, so total input grows with the square of it. Inferred: the transcript records
 // no window. Compaction itself is read from main-chain compact_boundary records (the COMPACTIONS block below); for transcripts that predate the
@@ -166,6 +160,7 @@ export function analyzeSession(filePath, id, { sidechain = false } = {}) {
   // pendingTool forgets a call once its result lands, so these two catch the copies a compaction replays (#174).
   const seenToolUse = new Set(), seenToolResult = new Set();
   const errorOutstanding = new Set();
+  const isNewCorrection = createCorrectionCounter();
   let serverWebSearch = 0, serverWebFetch = 0;
   let toolErrors = 0, retries = 0, userCorrections = 0;
   let turnCount = 0, sumCombined = 0, maxCombined = 0, maxTurnIndex = -1;
@@ -315,10 +310,7 @@ export function analyzeSession(filePath, id, { sidechain = false } = {}) {
           } else if (err) { toolErrors++; }
         }
       }
-      // Only human-typed text (#505): an isMeta record (an injected skill body), a harness-written turn and a <system-reminder> block are harness
-      // text, and an <agent-message> is a subagent's hand-back delivered as a user turn — none of them is the user correcting anything.
-      const t = rec.isMeta === true ? '' : userText(msg).replace(SYSTEM_REMINDER_RE, '');
-      if (t && !t.includes('<task-notification>') && !t.includes('<agent-message') && !HARNESS_TURN_RE.test(t) && CORRECTION_RE.test(t)) userCorrections++;
+      if (isNewCorrection(rec)) userCorrections++;
     }
   }
 
@@ -367,7 +359,7 @@ export function analyzeSession(filePath, id, { sidechain = false } = {}) {
     'combined includes cache_read (replayed cached prompt, billed ~10%); lead with billableApprox for real cost.',
     "byTool.approxOutputTokens splits each turn's output tokens evenly across its tool calls — approximate; the transcript has no per-tool token field.",
     "byTool.resultTokens is what each tool injected into context: its tool_result text sized at chars ÷ 4, summed per call (not split), error text included, images not counted. The firmer per-tool figure and byTool's sort key — but it is context growth, not assistant output; cite both and never add them.",
-    'errorSignals.userCorrections is a keyword heuristic over human-typed text (meta records, harness-written turns and system-reminder blocks skipped) — noisy both ways, not an accuracy score.',
+    'errorSignals.userCorrections is a keyword heuristic over human-typed text (meta records, harness-written turns and system-reminder blocks skipped; a prompt that a compaction writes again counts once) — noisy both ways, not an accuracy score.',
     'perTurn.neverCompacted: true when the peak turn tops 250k combined (a 200k window compacts near 160k — the transcript records no window, so that part is inferred) and the session never compacted. Compaction is read from main-chain compact_boundary records; for transcripts without them, a turn below half the running peak counts as one.'
   ];
   if (subagentTotals.count > 0) notes.push("Subagent tokens are summed from each subagent's own transcript and are separate from main-agent totals; whole-session total = totals.combined + subagentTotals.tokens. subagentTotals.usage splits them by class — lead with its billableApprox for cost.");
@@ -521,21 +513,49 @@ function readHeadText(file) {
   } catch { return null; } finally { if (fd !== undefined) fs.closeSync(fd); }
 }
 
-/** First timestamp and first cwd from the head of a transcript, without reading the rest; null when the head has neither. */
-function sessionHead(file) {
-  const text = readHeadText(file);
-  if (text == null) return null;
+/**
+ * The file's lines from its head on, read HEAD_BYTES at a time and never past `capBytes`, so a caller that stops early leaves the rest unread. The last
+ * line may have no newline, or be cut by the cap. Throws when the file cannot be read.
+ */
+function* headLines(file, capBytes = Infinity) {
+  const fd = fs.openSync(file, 'r');
   try {
-    let ts = null, cwd = null;
-    for (const line of text.split('\n')) {
+    const decoder = new StringDecoder('utf8');
+    const buf = Buffer.alloc(HEAD_BYTES);
+    // The pieces of a line still open, joined only once its newline is found: a multi-MB line stays linear.
+    let pos = 0, open = [];
+    while (pos < capBytes) {
+      const n = fs.readSync(fd, buf, 0, buf.length, pos);
+      if (n <= 0) break;
+      pos += n;
+      const lines = decoder.write(buf.subarray(0, n)).split('\n');
+      const rest = lines.pop();
+      for (const line of lines) {
+        yield open.length ? open.join('') + line : line;
+        open = [];
+      }
+      open.push(rest);
+    }
+    yield open.join('') + decoder.end();
+  } finally { fs.closeSync(fd); }
+}
+
+/**
+ * First timestamp and first cwd of a transcript, each null when it has none, reading no further than the line that gives the second. No cap: a first
+ * prompt with a big paste or a screenshot is one line of any length, and a session dropped for it would move the medians unseen (#869).
+ */
+function sessionHead(file) {
+  let ts = null, cwd = null;
+  try {
+    for (const line of headLines(file)) {
       let rec;
       try { rec = JSON.parse(line); } catch { continue; }
-      if (!ts && typeof rec.timestamp === 'string') ts = rec.timestamp;
-      if (!cwd && typeof rec.cwd === 'string') cwd = rec.cwd;
+      if (!ts && typeof rec?.timestamp === 'string') ts = rec.timestamp;
+      if (!cwd && typeof rec?.cwd === 'string') cwd = rec.cwd;
       if (ts && cwd) break;
     }
-    return ts && cwd ? { ts, cwd } : null;
-  } catch { return null; }
+  } catch { /* unreadable: whatever was found so far */ }
+  return { ts, cwd };
 }
 
 /* ------------------------------------------------ --latest */
@@ -588,7 +608,8 @@ export function resolveField(obj, fieldPath) {
 /**
  * The project's main-session transcripts on each side of `since` (YYYY-MM-DD, UTC), with `fieldPath` read from each. After = sessions starting
  * after the end of that day, oldest first, capped at COMPARE_CAP; before = as many sessions as after has (at least COMPARE_MIN_BEFORE, same cap)
- * immediately preceding it — a session starting on `since` itself is before. Throws when no session yields a number for the path.
+ * immediately preceding it — a session starting on `since` itself is before. `unplaced` counts the transcripts in the project's folders that neither side
+ * can hold: no `cwd`, or this project's `cwd` with no usable timestamp. Throws when no session yields a number for the path.
  *
  * Only `<root>/<dir>/*.jsonl` is listed, so subagent transcripts (under `<dir>/<session>/subagents/`) never count. The dir-name prefilter and
  * the head read keep it to one full analysis per selected session: for claude-agents-dashboard (353 of 2,291 transcripts on this machine) 0.7–2.5 s warm,
@@ -598,6 +619,7 @@ export function compareSessions({ root, project, since, fieldPath }) {
   const sinceEnd = Date.parse(`${since}T00:00:00Z`) + DAY_MS;
   const key = '-' + dirKey(project);
   const sessions = [];
+  let unplaced = 0;
   let dirs;
   try { dirs = fs.readdirSync(root, { withFileTypes: true }); } catch { dirs = []; }
   for (const d of dirs) {
@@ -609,8 +631,9 @@ export function compareSessions({ root, project, since, fieldPath }) {
       if (!name.endsWith('.jsonl')) continue;
       const file = path.join(dir, name);
       const head = sessionHead(file);
-      const start = head ? Date.parse(head.ts) : NaN;
-      if (!head || !Number.isFinite(start) || path.basename(normCwd(head.cwd)) !== project) continue;
+      if (head.cwd && path.basename(normCwd(head.cwd)) !== project) continue;
+      const start = Date.parse(head.ts);
+      if (!head.cwd || !Number.isFinite(start)) { unplaced++; continue; }
       sessions.push({ file, id: name.replace(/\.jsonl$/, ''), start, startedAt: head.ts });
     }
   }
@@ -631,11 +654,11 @@ export function compareSessions({ root, project, since, fieldPath }) {
     }
     return { n: values.length, median: values.length ? median(values.map(v => v.value)) : null, values, missing };
   };
-  const result = { project, since, field: fieldPath, cap: COMPARE_CAP, before: side(before), after: side(after) };
+  const result = { project, since, field: fieldPath, cap: COMPARE_CAP, unplaced, before: side(before), after: side(after) };
   if (!result.before.n && !result.after.n) {
     throw new Error(sessions.length
       ? `field path ${fieldPath} resolved to a number in none of the ${before.length + after.length} sessions compared`
-      : `no main-session transcripts found for project ${project}`);
+      : `no main-session transcripts found for project ${project}${unplaced ? ` (${unplaced} in its folders could not be placed: no cwd or no timestamp)` : ''}`);
   }
   return result;
 }
@@ -691,11 +714,11 @@ const SKILL_DEFAULT_LIMIT = 50;
 const SKILL_ACTIVE_MS = 5 * 60_000;
 // The first prompt sits a few records in, but a hook's output or an older transcript's preload can come first; past 1 MiB it is not a skill run.
 const SKILL_HEAD_CAP = 1024 * 1024;
-const SKILL_HEAD_CHUNK = 64 * 1024;
 // A request in plain words ("lets run a deep audit") is a run when the reply loads the skill early: in 9 of 10 real /audit runs the Skill call was in
 // the reply's first turn (2026-11-25). Three turns leaves room for a look-around first without counting a skill the session reached for later.
 const SKILL_REPLY_TURNS = 3;
 const SKILL_TOP = 20;
+const ANYWHERE_PROGRESS_EVERY = 500;
 const COMMAND_NAME_RE = /<command-name>\s*\/?([^<\s]+)\s*<\/command-name>/;
 const COMMAND_ARGS_RE = /<command-args>([\s\S]*?)<\/command-args>/;
 const SLASH_RE = /^\s*\/([A-Za-z0-9_.:-]+)(?:\s+([\s\S]*))?$/;
@@ -720,42 +743,32 @@ function typedPrompt(rec) {
  * or when an assistant turn or the cap comes before any prompt. A typed slash command for another skill is that skill's run, whatever it loads next.
  */
 function skillInvocation(file, skill) {
-  let fd;
-  try { fd = fs.openSync(file, 'r'); } catch { return null; }
+  let prompted = false;
+  const turns = new Set();
   try {
-    const decoder = new StringDecoder('utf8');
-    const buf = Buffer.alloc(SKILL_HEAD_CHUNK);
-    let pos = 0, carry = '', prompted = false;
-    const turns = new Set();
-    for (;;) {
-      const n = pos < SKILL_HEAD_CAP ? fs.readSync(fd, buf, 0, buf.length, pos) : 0;
-      pos += n;
-      const lines = (carry + (n > 0 ? decoder.write(buf.subarray(0, n)) : decoder.end())).split('\n');
-      carry = n > 0 ? lines.pop() : '';
-      for (const line of lines) {
-        let rec;
-        try { rec = JSON.parse(line); } catch { continue; }
-        const t = typedPrompt(rec);
-        if (t != null) {
-          if (prompted) return null;
-          const inv = parseInvocation(t);
-          if (inv) return invokesSkill(inv.command, skill) ? { via: 'prompt', args: inv.args } : null;
-          prompted = true;
-          continue;
-        }
-        if (!(rec && rec.message && rec.message.role === 'assistant' && rec.isSidechain !== true && isConversationRecord(rec))) continue;
-        if (!prompted) return null;
-        turns.add(rec.message.id ?? `#${turns.size}`);
-        if (turns.size > SKILL_REPLY_TURNS) return null;
-        for (const b of Array.isArray(rec.message.content) ? rec.message.content : []) {
-          if (b && b.type === 'tool_use' && b.name === 'Skill' && typeof b.input?.skill === 'string' && invokesSkill(b.input.skill, skill)) {
-            return { via: 'skill-tool', args: typeof b.input.args === 'string' ? b.input.args.trim() : '' };
-          }
+    for (const line of headLines(file, SKILL_HEAD_CAP)) {
+      let rec;
+      try { rec = JSON.parse(line); } catch { continue; }
+      const t = typedPrompt(rec);
+      if (t != null) {
+        if (prompted) return null;
+        const inv = parseInvocation(t);
+        if (inv) return invokesSkill(inv.command, skill) ? { via: 'prompt', args: inv.args } : null;
+        prompted = true;
+        continue;
+      }
+      if (!(rec && rec.message && rec.message.role === 'assistant' && rec.isSidechain !== true && isConversationRecord(rec))) continue;
+      if (!prompted) return null;
+      turns.add(rec.message.id ?? `#${turns.size}`);
+      if (turns.size > SKILL_REPLY_TURNS) return null;
+      for (const b of Array.isArray(rec.message.content) ? rec.message.content : []) {
+        if (b && b.type === 'tool_use' && b.name === 'Skill' && typeof b.input?.skill === 'string' && invokesSkill(b.input.skill, skill)) {
+          return { via: 'skill-tool', args: typeof b.input.args === 'string' ? b.input.args.trim() : '' };
         }
       }
-      if (n <= 0) return null;
     }
-  } catch { return null; } finally { fs.closeSync(fd); }
+    return null;
+  } catch { return null; }
 }
 
 /** `<command-name>/x</command-name>` (a slash command the harness expanded) or plain `/x args` text. */
@@ -770,6 +783,22 @@ const bareName = (s) => s.slice(s.lastIndexOf(':') + 1);
 /** `plugin:skill` matches itself and the bare `/skill`; a bare name matches it under any plugin. */
 function invokesSkill(command, skill) {
   return skill.includes(':') ? command === skill || command === bareName(skill) : bareName(command) === skill;
+}
+
+/**
+ * `--anywhere`'s raw-text prefilter: whether a transcript can hold an invocation of `skill`, without parsing it. The skill's name alone says nothing — it
+ * stands in the `skill_listing` of every session that has the skill installed — so this looks for the three shapes `skillInvocationAnywhere` accepts: a
+ * `"skill"` input, a `<command-name>` tag, a `content` or `text` string that starts with `/name`. It may let too much through (any plugin's prefix, a
+ * quoted tag), never too little; white space inside a JSON string may stand as an escape.
+ */
+function invocationPattern(skill) {
+  const name = bareName(skill).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const ws = String.raw`(?:\s|\\[nrtf]|\\u[0-9a-fA-F]{4})`;
+  return new RegExp([
+    String.raw`"skill"\s*:\s*"(?:[^"]*:)?${name}"`,
+    String.raw`<command-name>${ws}*/?(?:[^<\s]*:)?${name}${ws}*</command-name>`,
+    String.raw`"(?:content|text)"\s*:\s*"${ws}*/(?:[A-Za-z0-9_.:-]*:)?${name}(?="|${ws})`
+  ].join('|'));
 }
 
 /** A main-chain conversation record: not a subagent's, not a compaction summary, not an api-request-blob replay. */
@@ -1141,6 +1170,11 @@ function skillSummary(runs, withOutcome, anywhere = false) {
   return summary;
 }
 
+/** Whole-file text of a transcript that holds `needle`, else null (unreadable included). The bytes are searched first, so most files are never decoded. */
+function textHolding(file, needle) {
+  try { const buf = fs.readFileSync(file); return buf.includes(needle) ? buf.toString('utf8') : null; } catch { return null; }
+}
+
 /** Whole-file text of a transcript, or null when unreadable. */
 function readText(file) { try { return fs.readFileSync(file, 'utf8'); } catch { return null; } }
 
@@ -1149,20 +1183,25 @@ function readText(file) { try { return fs.readFileSync(file, 'utf8'); } catch { 
  * the last five minutes is left out as possibly live (`skippedActive`). `outcome` is a regex source: each row's `outcome` is its first capture group
  * (or the whole match) from the first tool result or assistant text that matches, and the summary tallies them.
  * `anywhere` widens the cohort to every session that invokes the skill at any point on the main chain, each costed from its first invocation on (the
- * slice) with the whole-session figure beside it. The whole file is read — there is no head cap — after a raw-text prefilter on the skill's bare name.
+ * slice) with the whole-session figure beside it. The whole file is read — there is no head cap — but only one that can hold an invocation is parsed
+ * (`invocationPattern`). `progress`, when given, gets one line per ANYWHERE_PROGRESS_EVERY files read.
  */
-export function reviewSkill({ root, skill, limit = SKILL_DEFAULT_LIMIT, outcome = null, now = Date.now(), anywhere = false }) {
+export function reviewSkill({ root, skill, limit = SKILL_DEFAULT_LIMIT, outcome = null, now = Date.now(), anywhere = false, progress = null }) {
   const outcomeRe = outcome == null ? null : new RegExp(outcome);
   const cands = listTranscripts(root).sort((a, b) => b.mtimeMs - a.mtimeMs || a.id.localeCompare(b.id));
   const picked = [];
+  const bare = bareName(skill), pattern = invocationPattern(skill);
   let scanned = 0, skippedActive = 0;
   for (const t of cands) {
     if (picked.length >= limit) break;
+    if (anywhere && progress && scanned > 0 && scanned % ANYWHERE_PROGRESS_EVERY === 0) {
+      progress(`read ${scanned} of ${cands.length} transcripts, ${picked.length} ${picked.length === 1 ? 'run' : 'runs'} found`);
+    }
     scanned++;
     let inv;
     if (anywhere) {
-      const text = readText(t.file);
-      inv = text != null && text.includes(bareName(skill)) ? skillInvocationAnywhere(text, skill) : null;
+      const text = textHolding(t.file, bare);
+      inv = text != null && pattern.test(text) ? skillInvocationAnywhere(text, skill) : null;
     } else inv = skillInvocation(t.file, skill);
     if (!inv) continue;
     if (now - t.mtimeMs < SKILL_ACTIVE_MS) { skippedActive++; continue; }
@@ -1404,7 +1443,10 @@ function main() {
     }
     if (!name || !SKILL_NAME_RE.test(name)) die(SKILL_USAGE);
     if (outcome != null) { try { new RegExp(outcome); } catch (e) { die(`invalid --outcome regex: ${e.message}`); } }
-    process.stdout.write(JSON.stringify(reviewSkill({ root: path.join(claudeHome(), 'projects'), skill: name, limit, outcome, anywhere }), null, 2) + '\n');
+    const review = reviewSkill({
+      root: path.join(claudeHome(), 'projects'), skill: name, limit, outcome, anywhere, progress: line => console.error(`[kaizen] --anywhere: ${line}`)
+    });
+    process.stdout.write(JSON.stringify(review, null, 2) + '\n');
     return;
   }
 

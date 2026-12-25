@@ -17,7 +17,7 @@ import { READ_ONLY_TEXT } from '../lib/writeRefusal';
  * can read the same `/api/health` snapshot instead of starting a second poll.
  */
 export function RemoteAnswerToggle({ control }: { control: RemoteAnswerControl }) {
-  const { state, busy, needsToken, readOnly, toggle } = control;
+  const { state, busy, needsToken, readOnly, error, toggle } = control;
   if (!state) return null;
 
   if (!state.available) {
@@ -28,13 +28,17 @@ export function RemoteAnswerToggle({ control }: { control: RemoteAnswerControl }
     );
   }
 
-  const title = readOnly
-    ? READ_ONLY_TEXT
-    : needsToken
-      ? 'The server wants its ANSWER_TOKEN — open a question panel to enter it'
-      : state.enabled
-        ? 'On: a question asked while you are away from the keyboard waits here. At your desk it still goes straight to the terminal.'
-        : 'Off: every question goes to the terminal dialog.';
+  // One at a time: a failure leaves the refusal flags as they were, so the newest reason outranks them.
+  const refusal = error !== null
+    ? { mark: 'failed', title: error }
+    : readOnly
+      ? { mark: 'read-only', title: READ_ONLY_TEXT }
+      : needsToken
+        ? { mark: 'token?', title: 'The server wants its ANSWER_TOKEN — open a question panel to enter it' }
+        : null;
+  const title = refusal?.title ?? (state.enabled
+    ? 'On: a question asked while you are away from the keyboard waits here. At your desk it still goes straight to the terminal.'
+    : 'Off: every question goes to the terminal dialog.');
 
   return (
     <button
@@ -48,8 +52,7 @@ export function RemoteAnswerToggle({ control }: { control: RemoteAnswerControl }
       <span>Remote answers</span>
       <span className="ra-track" aria-hidden="true"><i /></span>
       {state.enabled && !state.persisted && <span className="ra-warn" title="Couldn’t be saved — resets when the server restarts">*</span>}
-      {needsToken && <span className="ra-warn">token?</span>}
-      {readOnly && <span className="ra-warn">read-only</span>}
+      {refusal && <span className="ra-warn">{refusal.mark}</span>}
     </button>
   );
 }

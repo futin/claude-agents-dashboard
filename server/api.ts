@@ -97,7 +97,7 @@ import { runJob, stopJob } from './lib/routine-run.js';
 import { RoutineStoreError, deleteJob, isOwner, readJobs, writeJob, writePinsSnapshot } from './lib/routine-store.js';
 import type {
   AccountDefaultRequest, AccountInfo, AccountPatch, AccountSignInRequest, AccountsResponse, AccountTokensResponse,
-  AnalyticsResponse, GitQuickRequest, ManagementIndex, MessageWaitResult, OpenFolderResponse, PinsResponse, PinsSavedError, PlanWaitResult, ScopeConfig,
+  AnalyticsResponse, GitQuickRequest, ManagementIndex, MessageWaitResult, OpenFolderResponse, PinRow, PinsResponse, PinsSavedError, PlanWaitResult, ScopeConfig,
   SessionMessage, SessionPlan, SessionPrInfo, SessionPrResponse, SessionQuestion, SessionsResponse, SessionChat, SessionDetail, SessionSpend, SpawnRequest, SpendBatch,
   ProjectRef, ServerSettings, SpawnResponse,
   UsageHistoryResponse, WaitResult, ConnectionOrigin, WriteAccess,
@@ -1712,6 +1712,14 @@ async function readPinRows(config: Config): Promise<ReturnType<typeof listPinRow
 }
 
 /**
+ * The first stored pin with a path that `match` accepts. Not `listed`: git-stats draws every pin with a path, a linked worktree's included, so the Git page's
+ * writes (Pull, Push, Open folder) must accept the same set. `test/guards/pin-listed.test.ts` pins that.
+ */
+function pinWithPath(rows: readonly PinRow[], match: (pin: PinRow) => boolean): (PinRow & { path: string }) | undefined {
+  return rows.find((r): r is PinRow & { path: string } => r.path !== null && match(r));
+}
+
+/**
  * A project Claude made for itself (a scratch workspace, a dir under `~/.claude`) is on no list at all (`readyPinListOptions`). A pin stored there before that
  * rule still shows under `pinned`, unlisted — that is where it can be removed.
  */
@@ -1788,9 +1796,8 @@ export async function serveGitQuick(config: Config, req: IncomingMessage, res: S
     console.error('[dashboard] git quick failed:', (e as Error).message);
     return sendJson(res, 500, { error: 'pins read failed' });
   }
-  // Not `listed`: git-stats draws every pin with a path, a linked worktree's included, so the menu it feeds must reach git for the same set.
-  const pin = rows.find(r => r.dirName === dirName && r.path !== null);
-  if (!pin || pin.path === null) return sendJson(res, 404, { error: 'not a pinned project' });
+  const pin = pinWithPath(rows, r => r.dirName === dirName);
+  if (!pin) return sendJson(res, 404, { error: 'not a pinned project' });
   try {
     const answer = await runQuickOp({ name: pin.name, toplevel: pin.path }, op);
     // Anything past the 409s may have moved a ref — a pull's own fetch included, even one that then found `nothing` — so the poll this answer queues must
@@ -1880,8 +1887,8 @@ export async function servePinsOrder(config: Config, req: IncomingMessage, res: 
 /**
  * `POST /api/open-folder` `{path}` — open a pinned project's folder in Finder on the server host (management redesign spec §6.3). The method check is the
  * router's. This launches a process on the host from a request that may come over LAN or the tailnet, so beyond the write gate the path must string-equal the
- * path of a pin listed now: nothing is joined or normalised, so the request can name only a folder the pin list already shows. The platform gate sits before
- * the pin read so a non-macOS host answers 501 without listing anything.
+ * path of a stored pin ({@link pinWithPath}, so a pinned linked worktree counts): nothing is joined or normalised, so the request can name only a folder the
+ * user pinned. The platform gate sits before the pin read so a non-macOS host answers 501 without listing anything.
  */
 export async function serveOpenFolder(config: Config, req: IncomingMessage, res: ServerResponse): Promise<void> {
   if (refuseWrite(config, req, res)) return;
@@ -1900,7 +1907,7 @@ export async function serveOpenFolder(config: Config, req: IncomingMessage, res:
     console.error(`[dashboard] open folder failed: ${(e as Error).message}`);
     return sendJson(res, 500, { error: 'pins read failed' });
   }
-  if (!rows.some(r => r.listed === true && r.path === path)) return sendJson(res, 403, { error: 'not a pinned project' satisfies OpenFolderError });
+  if (!pinWithPath(rows, r => r.path === path)) return sendJson(res, 403, { error: 'not a pinned project' satisfies OpenFolderError });
   try {
     await openFolder(path);
   } catch (e) {
@@ -2053,10 +2060,19 @@ export function serveRoutineRead(config: Config, name: string, res: ServerRespon
   sendJson(res, 200, stored satisfies RoutineFile);
 }
 
+/** Answers a {@link writeJob} refused because the file is not the one the save was made from: `404` when it is gone, `409 changed` when it moved. */
+function refusedStale(res: ServerResponse, e: unknown): boolean {
+  if (!(e instanceof RoutineStoreError)) return false;
+  if (e.code === 'gone') { sendJson(res, 404, { error: 'no such job' }); return true; }
+  if (e.code === 'changed') { sendJson(res, 409, { error: 'changed' satisfies RoutineWriteError }); return true; }
+  return false;
+}
+
 /**
  * `PUT /api/routines/:name` `{text, mtimeMs?}` — replace an existing job's file. Validated first; `422 {errors}` writes nothing. `mtimeMs` is the
- * file's mtime when the editor loaded it: a file that has moved since (a git-sync pull, another device) is `409 {error: 'changed'}` and stays as it is.
- * Without it the replace is unconditional, as for an older client.
+ * file's mtime when the editor loaded it: a file that has moved since (another device, an editor) is `409 {error: 'changed'}` and stays as it is.
+ * Without it whatever version is there is replaced, as for an older client. Both are checked again at the write, because validation can wait seconds for the
+ * startup warms (#860); a file deleted meanwhile is `404` and stays deleted.
  */
 export async function serveRoutineWrite(config: Config, name: string, req: IncomingMessage, res: ServerResponse): Promise<void> {
   if (refuseWrite(config, req, res)) return;
@@ -2074,8 +2090,9 @@ export async function serveRoutineWrite(config: Config, name: string, req: Incom
   const { job, errors } = checked;
   if (!job) return sendJson(res, 422, { errors } satisfies RoutineErrorsResponse);
   try {
-    writeJob(dir, name, body.text, 'replace');
+    writeJob(dir, name, body.text, body.mtimeMs === undefined ? 'present' : { mtimeMs: body.mtimeMs });
   } catch (e) {
+    if (refusedStale(res, e)) return;
     console.error('[dashboard] routine write failed:', (e as Error).message);
     return sendJson(res, 500, { error: 'write failed' });
   }
@@ -2098,7 +2115,7 @@ export async function serveRoutineCreate(config: Config, req: IncomingMessage, r
   const { job, errors } = checked;
   if (!job) return sendJson(res, 422, { errors } satisfies RoutineErrorsResponse);
   try {
-    writeJob(dir, name, text, 'create');
+    writeJob(dir, name, text, 'absent');
   } catch (e) {
     if (e instanceof RoutineStoreError && e.code === 'exists') return sendJson(res, 409, { error: 'exists' satisfies RoutineWriteError });
     console.error('[dashboard] routine create failed:', (e as Error).message);
@@ -2135,8 +2152,9 @@ export async function serveRoutinePatch(config: Config, name: string, req: Incom
   if (!stored.job) return sendJson(res, 422, { errors: stored.errors } satisfies RoutineErrorsResponse);
   const text = serializeEnabled(stored.text, body.enabled);
   try {
-    writeJob(dir, name, text, 'replace');
+    writeJob(dir, name, text, { mtimeMs: stored.mtimeMs });
   } catch (e) {
+    if (refusedStale(res, e)) return;
     console.error('[dashboard] routine toggle failed:', (e as Error).message);
     return sendJson(res, 500, { error: 'write failed' });
   }

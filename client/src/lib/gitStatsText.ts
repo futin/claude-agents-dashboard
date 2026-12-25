@@ -23,7 +23,7 @@ export const GIT_NO_OPEN_BRANCHES = 'no open branches';
 export const GIT_NO_PINS = 'No pinned projects yet. Pin one under Projects.';
 export const GIT_LOAD_FAILED = "Couldn't load git stats. Retrying every 30s.";
 export const GIT_UPDATE_FAILED = "couldn't update";
-export const GIT_BAND_SUB = 'Local state of your pinned repos. Fetches from origin on the timer set in Settings; nothing here pulls or pushes.';
+export const GIT_BAND_SUB = 'Local state of your pinned repos. Fetches from origin on the timer set in Settings; pulls and pushes only when you pick them.';
 
 // The sync/fetch clock chip and its popover (spec §4). `gitClock.ts` and the components import these and build none.
 export const READ_SYNCING = 'syncing…';
@@ -184,7 +184,7 @@ export function gitMergedText(mergedCount: number): string {
 /** The one sentence that replaces a non-`ok` repo's body, so broken numbers are never drawn. */
 export function gitStateSentence(r: Exclude<RepoGitStats, { state: 'ok' }>): string {
   switch (r.state) {
-    case 'missing': return r.path === null ? 'Folder is gone. Unpin it under Projects.' : `Folder is gone — ${r.path}. Unpin it under Projects.`;
+    case 'missing': return r.path === null ? 'No session is left to tell where its folder is. Unpin it under Projects.' : `Folder is gone — ${r.path}. Unpin it under Projects.`;
     case 'not-git': return 'Not a git repository.';
     case 'error': return `Couldn't read: ${r.message}`;
   }

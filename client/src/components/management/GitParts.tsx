@@ -9,7 +9,7 @@ import type { GitQuickControl } from '../../hooks/useGitQuick';
 import type { GitSyncControl } from '../../hooks/useGitSync';
 import { quickMenu, quickSyncState } from '../../lib/gitQuick';
 import { GIT_LEVEL_DOT, agentOn, gitKeyRoles, isStaleBranch, type GitAgent, type GitAssessed, type GitLevel } from '../../lib/gitLevels';
-import { canSync, syncKeyDisabled, syncKeyLabel, type OkRepo } from '../../lib/gitSync';
+import { canSync, syncKeyDisabled, syncKeyLabel, syncOffText, type OkRepo } from '../../lib/gitSync';
 import type { GitLayoutProps } from './gitLayoutProps';
 import { GitQuickMenu, type GitQuickMenuItem } from './GitQuickMenu';
 
@@ -42,8 +42,9 @@ export function GitSyncGlyph() {
  * The repo's Sync button (spec §9): a raised key, square where the fact chips are round, so the two never read alike. Nothing while the host cannot spawn
  * or git-sync would refuse the repo. Idle it launches; running it opens the chat; launching, unseen or mid-POST it is disabled. Its click never bubbles, so
  * a clickable row it sits in does not toggle. Given `quick`, it is the left half of a split key whose caret opens Pull · Push · Sync with Claude (quick
- * pull/push spec §The UI); the split draws even where the host cannot spawn, since Pull and Push need no session. A plain key has no quick control to
- * read, so its caller passes `blocked` while a quick op runs on the repo; the split works that out itself and ignores it.
+ * pull/push spec §The UI); the split draws even where the host cannot spawn or Sync is off for the repo (`syncOffText`), since Pull and Push need no
+ * session and the menu says why; a plain key has no place for the reason, so it does not draw. Nor has it a quick control to read, so its caller passes
+ * `blocked` while a quick op runs on the repo; the split works that out itself and ignores it.
  */
 export function GitSyncButton({ repo, sync, verbs, primary, label, quick, blocked }: {
   repo: RepoGitStats;
@@ -56,7 +57,7 @@ export function GitSyncButton({ repo, sync, verbs, primary, label, quick, blocke
 }) {
   if (!canSync(repo)) return null;
   if (quick) return <GitSyncSplit repo={repo} sync={sync} verbs={verbs} primary={primary} label={label} quick={quick} />;
-  if (!sync.available) return null;
+  if (!sync.available || syncOffText(repo) !== null) return null;
   return <GitSyncKey repo={repo} sync={sync} verbs={verbs} primary={primary} label={label} blocked={blocked} />;
 }
 
@@ -66,7 +67,7 @@ function GitSyncKey({ repo, sync, verbs, primary, label, blocked = false }: {
   verbs?: readonly string[];
   primary?: boolean;
   label?: string;
-  /** Disabled for a reason the sync phase does not carry: a quick op running on this repo or, in the split, no spawn here. */
+  /** Disabled for a reason the sync phase does not carry: a quick op running on this repo or, in the split, no spawn here or Sync off for the repo. */
   blocked?: boolean;
 }) {
   const phase = sync.phaseFor(repo);
@@ -114,17 +115,19 @@ function GitSyncSplit({ repo, sync, verbs, primary, label, quick }: {
       run: () => (phase?.kind === 'running' ? sync.openChat(phase.session.id) : sync.start(repo)),
     },
   ];
+  const off = syncOffText(repo) !== null;
+  const lead = primary && !off;
   const close = (refocus: boolean) => {
     setOpen(false);
     if (refocus) caret.current?.focus();
   };
   return (
     <span className="git-split">
-      <GitSyncKey repo={repo} sync={sync} verbs={verbs} primary={primary} label={label} blocked={!sync.available || op !== null} />
+      <GitSyncKey repo={repo} sync={sync} verbs={verbs} primary={lead} label={label} blocked={!sync.available || off || op !== null} />
       <button
         ref={caret}
         type="button"
-        className={`git-split-caret${op !== null ? ' on' : syncState === 'running' ? ' on' : primary ? ' primary' : ''}`}
+        className={`git-split-caret${op !== null ? ' on' : syncState === 'running' ? ' on' : lead ? ' primary' : ''}`}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-disabled={op !== null}
@@ -245,8 +248,8 @@ export function GitKeys({ a, ctx, bare = false, compact = false, work = false }:
   );
 }
 
-// Moved to the pure lib so Matrix's cells and the Sync plan can read it under node; re-exported for Inspector.
-export { gitTracked } from '../../lib/gitMatrixCells';
+// The shared upstream rule, re-exported for Inspector.
+export { gitTracked } from '../../../../shared/gitUpstream';
 
 export function GitInBranchRow({ repo, b, max, nowMs, sessions }: { repo: OkRepo; b: GitBranch; max: number; nowMs: number; sessions: readonly Session[] }) {
   return (

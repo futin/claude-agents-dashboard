@@ -31,6 +31,7 @@ export const SYNC_NEEDS_TOKEN = needsTokenText('Sync');
 
 /** One launched sync, remembered per device under its repo's toplevel. */
 export interface SyncRun {
+  /** Empty while no answer has named the session: the POST is out, or its answer was lost. It matches no row, so the run ends after `SYNC_NEVER_SEEN_TTL_MS`. */
   sessionId: string;
   dirName: string;
   /** `repo.name`, for the notes — not the session name. */
@@ -56,6 +57,16 @@ export type SyncHost = Partial<Pick<HealthResponse, 'syncPermissionMode' | 'remo
 /** git-sync refuses a repo it cannot read or one with no origin to sync against. */
 export function canSync(repo: RepoGitStats): repo is OkRepo {
   return repo.state === 'ok' && repo.hasOrigin;
+}
+
+/**
+ * Why Sync is off on a repo `canSync` accepts, null when it is not: the server's reason in words. Apart from `canSync`, which also decides whether the
+ * split key with Pull and Push draws at all, and those two still work here. An older server sends no reason.
+ */
+export function syncOffText(repo: OkRepo): string | null {
+  if (repo.syncBlocked === 'worktree') return "This pin is a git worktree. Sync runs only in the repo's main checkout.";
+  if (repo.syncBlocked === 'unlisted') return "Sessions can't start from this pin, so Sync can't run here.";
+  return null;
 }
 
 /** `git-sync <repo>`, made to pass the server's `NAME_RE` and `NAME_CAP`, which drop a bad name silently. */
@@ -120,7 +131,7 @@ export function parseSyncRuns(raw: unknown): SyncRuns {
 
 /**
  * The Sync key's disabled rule: a running sync's key stays live (it opens the chat), an idle one waits out any launch POST in flight, and launching or
- * unseen is always disabled. `blocked` is the split's own reason: no spawn on this host, or a quick op running on this repo. Its twin is
+ * unseen is always disabled. `blocked` is the split's own reason: no spawn on this host, a repo Sync is off for (`syncOffText`), or a quick op running on this repo. Its twin is
  * `quickMenu(...).sync.enabled`, which also disables a running repo's menu item while a POST is out — the one known disagreement, pinned in
  * `test/git/git-sync-client.test.ts`.
  */
@@ -153,8 +164,9 @@ export function syncFailedText(name: string, error: string | null): string {
   return error ? `git-sync in ${name} failed to start: ${error}` : `git-sync in ${name} failed to start.`;
 }
 
-export function syncLaunchErrorText(name: string, error: string): string {
+export function syncLaunchErrorText(name: string, error: string, mayHaveRun = false): string {
   // The sync may be running: "couldn't start" would invite a second one.
   if (error === UNREADABLE_LAUNCH_REPLY) return `Sync in ${name}: ${error}`;
+  if (mayHaveRun) return `Sync in ${name}: ${error} It may be running — check Sessions before trying again.`;
   return `Sync in ${name} couldn't start: ${error}`;
 }

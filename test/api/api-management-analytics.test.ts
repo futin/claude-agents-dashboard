@@ -158,6 +158,21 @@ export async function run(): Promise<number> {
     });
   }));
 
+  check(await testAsync('GET /api/configs/file scrubs `API_TOKEN = "hunter2"` out of a hook script read without a token (#851)', async () => {
+    await withServer(ENV, async h => {
+      h.plant(ID);
+      const script = path.join(h.home, '.claude', 'hooks', 'notify.py');
+      fs.mkdirSync(path.dirname(script), { recursive: true });
+      fs.writeFileSync(script, '#!/usr/bin/env python3\nAPI_TOKEN = "hunter2"\n');
+      fs.writeFileSync(path.join(h.home, '.claude', 'settings.json'),
+        JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: script }] }] } }));
+      const reply = await h.req(`/api/configs/file?path=${encodeURIComponent(script)}`);
+      assert.equal(reply.status, 200);
+      assert.ok(!reply.raw.includes('hunter2'), reply.raw);
+      assert.ok(reply.raw.includes('API_TOKEN'), reply.raw);
+    });
+  }));
+
   check(await testAsync('GET /api/configs/file is 403 for a real file outside the servable set', async () => {
     await withServer(ENV, async h => {
       h.plant(ID);

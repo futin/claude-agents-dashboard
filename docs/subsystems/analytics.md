@@ -82,8 +82,8 @@ one of them at random — the same two-state rule the Sessions board follows.
   same through the server modules `pnpm plugin:gen` generates into `plugin/lib/*.mjs` (`LIB_MODULES`, `scripts/gen-plugin-lib.ts`, pairing rule
   `settleSubagentSpend` and the per-file sum `onSubagentRecord` included); its analysis is a hand port that `test/analytics/analyze.test.ts` runs against
   `analyzeSession` to keep the two in step. Each file is folded incrementally by byte offset through the cache the drawer's spend poll keeps ([chat](chat.md)
-  §Tokens spent; LRU over 32 sessions), so a repeat read with no new bytes reads nothing from `subagents/` and a grown file costs only its appended bytes. Like
-  that poll, it assumes the transcripts are append-only: a shrunk file is re-read from the start, a same-size rewrite is not seen.
+  §Tokens spent; LRU over `SESSION_CACHE_MAX` sessions), so a repeat read with no new bytes reads nothing from `subagents/` and a grown file costs only
+  its appended bytes. Like that poll, it assumes the transcripts are append-only: a shrunk file is re-read from the start, a same-size rewrite is not seen.
   A `resumed` row (a SendMessage resume, which `lib/agents.ts` lists as its own row) is left out of the sum: its runs write into the transcript the
   original launch already claims. `kaizen.mjs` runs the same generated fold, so it skips the same rows, closes a background launch on any terminal
   `<status>` (completed, failed, killed or stopped) and closes a run still open at its resume (#420, #506).
@@ -217,7 +217,9 @@ fall-through to the first row makes one unnecessary. It is all client-side over 
   (`<command-name>` / `<command-message>`, `<ci-monitor-event`, `<create-pr-command`, `<side-sessions-event`) and every `<system-reminder>` block in
   front of a typed turn, which is cut before the regex runs: an injected skill body says "don't" and "instead" in nearly every paragraph, and before
   #505 those records outnumbered real turns 193 to 8 over this machine's 150 newest transcripts (measured 2026-11-23). A drawer follow-up arrives as an
-  `isMeta` record too, so it is not counted — the figure is a keyword count over typed text, noisy both ways, never a lower bound.
+  `isMeta` record too, so it is not counted — the figure is a keyword count over typed text, noisy both ways, never a lower bound. A correction that a
+  compaction writes again counts once, by `uuid`, else by text; the same words typed twice count twice (#869). Both sides run one copy of the whole rule,
+  `createCorrectionCounter` in `server/lib/transcript-text.ts`, generated into the plugin; `test/guards/correction-counter.test.ts` fails on a second one.
 - **The lesson line's figures are data, not only prose.** `kaizen.mjs --trend [log]` reads the `<billable> billable (<ctx> ctx` prefix back out of
   every lesson line (`k` / `M` / `B` suffixes, decimals, thousands commas; trailing `, 231 turns` and the like ignored) and prints per-project and
   overall ctx series, which `/kaizen review` step 2 reports. Drift is the median ctx of a group's newest 3 sessions at ≥ 1.5× the median of all its
@@ -232,7 +234,11 @@ fall-through to the first row makes one unnecessary. It is all client-side over 
   first, and as many, at least 3, immediately before it; a session starting on `<since>` is before. Each side prints `n`, `median`, `values` and
   `missing`: a session where the dotted path resolves to no number is missing, never 0. `byTool.<tool>.<key>` (and `bySubagent.<type>.<key>`) address
   a keyed row. A path that resolves in no session is an error exit. It never reads or writes the log. Kaizen-only like `--trend`, tested in
-  `plugin/skills/kaizen/test/compare.test.mjs`; a dir-name prefilter and a 64 KB head read keep it to one full analysis per selected session.
+  `plugin/skills/kaizen/test/compare.test.mjs`; a dir-name prefilter and a head read keep it to one full analysis per selected session.
+  The head is read in 64 KB chunks until it gives the first timestamp and the first `cwd`, with no cap: a first prompt with a big paste or a screenshot is
+  one longer line, and a 64 KB cap dropped 256 of this machine's 3,945 transcripts from their cohort unseen (2026-12-24, #869). `unplaced` counts the
+  transcripts in the project's folders that no side can hold — no `cwd`, or no usable timestamp — and is 0 in the normal case; one whose `cwd` names
+  another project is not in it.
 - **`kaizen.mjs --skill <name> [N] [--outcome <regex>]` backs `/kaizen skill`.** It picks the newest N (default 50) transcripts by mtime whose first
   typed prompt invokes the skill — `<command-name>/x</command-name>` or plain `/x` text, `plugin:name` also matching the bare `/name` — or, when that
   prompt is plain words, whose reply calls the `Skill` tool for it within its first three turns (each row's `via` says which: `prompt` or
@@ -246,12 +252,15 @@ fall-through to the first row makes one unnecessary. It is all client-side over 
   `plugin/skills/kaizen/test/skill-review.test.mjs`; over the 2,219 transcripts on this machine it took 6.9 s for 100 runs (2026-11-14).
 - **`--skill <name> --anywhere` widens that cohort to a skill run mid-flow** (doc-review after writing-plans, ui-verify as a plan's last task), which
   the first-prompt rule never sees. It keeps every session whose main chain invokes the skill anywhere — a typed prompt or a `Skill` call, sidechain
-  records excluded — after a raw-text prefilter on the bare name, reading whole files. Each row is the slice from the first invocation on: main-chain
+  records excluded. It reads whole files but parses only those whose raw text holds an invocation of the skill (a `"skill"` input, a `<command-name>` tag,
+  a `content`/`text` string starting with `/name`; `invocationPattern`): the bare name alone stands in the `skill_listing` of every session that has the
+  skill installed. Every 500 files it prints a progress line to stderr. Each row is the slice from the first invocation on: main-chain
   usage by the dashboard's own reducer (`onMainRecord`, `spend-tally.ts`, generated: a turn is spent on its first record, even one with no usage), plus the
   subagents whose `.meta.json` `toolUseId` names a `tool_use` inside the slice (one with no sidecar is counted in `subagentsUnattributed` and left out), with
   `wholeSession` beside it, `invocations`, and `ctxAtInvocation` in place of `firstTurnCtx`; no `preload`. A lesson it leads to is tagged
-  `[skill-anywhere:<name>]`, so its slice figures never join the `[skill:<name>]` series. Over the 640 transcripts on the WSL machine,
-  `--skill doc-review 50 --anywhere` scanned all 640 and found 4 sessions in 5.2 s (2026-12-03).
+  `[skill-anywhere:<name>]`, so its slice figures never join the `[skill:<name>]` series. Over this machine's 4,045
+  main transcripts, a listed skill that no session ran (`superpowers-prune`) took 11.5 s to read them all; `ui-verify` had its 50 runs after 2,340 files in
+  35.9 s, against 52.1 s when the bare name decided what to parse (2026-12-25).
 - **`kaizen.mjs --subagent <agentType> [N] [--outcome <regex>]` is a per-run cohort of one named subagent type** (doc-review's `doc-reviewer`). It walks
   `<project>/<session>/subagents/agent-*.meta.json`, keeps the runs whose `agentType` matches exactly, newest first by transcript mtime, skips any
   written in the last five minutes, and keeps a run copied under two sessions (same `agentId` and first timestamp) once. Each row reads the run's own
