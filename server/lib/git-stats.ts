@@ -10,13 +10,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import type { GitBranch, GitStatsResponse, PinRow, RepoGitStats } from '../../shared/types.js';
+import type { GitBranch, GitStatsResponse, RepoGitStats } from '../../shared/types.js';
 import type { Config } from './config.js';
 import { GIT_ENV, gitBin } from './git-bin.js';
 import { gitFingerprint, type GitDirs } from './git-fingerprint.js';
 import { getFetchClock, lastFetchFor } from './git-fetch.js';
 import { hasOrigin, repoIdentity } from './git-identity.js';
-import { readReadyPinRows } from './pin-rows.js';
+import { readSpawnPinRows } from './pin-rows.js';
+import type { SpawnPinRow } from './pin-rows.js';
 
 /**
  * Exit code and output of one git call. Rejects only when git could not be spawned or outlived its timeout; a non-zero exit resolves. `env` is laid over
@@ -41,8 +42,11 @@ export type GitMemo = Map<string, MemoEntry>;
 
 type RepoGitStatsOk = Extract<RepoGitStats, { state: 'ok' }>;
 
-/** What a full read learns that only moves when `.git` moves: everything but the working-tree count and the two fetch readings (#747). */
-export type RepoFacts = Omit<RepoGitStatsOk, 'dirName' | 'name' | 'path' | 'uncommitted' | 'fetchedAtMs' | 'lastFetch'>;
+/**
+ * What a full read learns that only moves when `.git` moves: everything but the working-tree count, the two fetch readings (#747) and `syncBlocked`, which
+ * also reads the pin row.
+ */
+export type RepoFacts = Omit<RepoGitStatsOk, 'dirName' | 'name' | 'path' | 'uncommitted' | 'fetchedAtMs' | 'lastFetch' | 'syncBlocked'>;
 
 /** One pin's last full read, kept while its `.git` print holds. */
 export interface FactsEntry {
@@ -216,7 +220,7 @@ async function newestFetchHead(commonDir: string): Promise<number | null> {
  * One pin's git state. Never rejects: a git failure becomes that repo's `error` state so the other repos in the response are unaffected. The folder is
  * stat'd before any git runs, and calls run strictly one after another, so a pinned repo never has more than one git process alive on its behalf.
  */
-export async function readRepo(pin: PinRow, run: GitRunner, memo: GitMemo, opts: ReadRepoOptions = {}): Promise<RepoGitStats> {
+export async function readRepo(pin: SpawnPinRow, run: GitRunner, memo: GitMemo, opts: ReadRepoOptions = {}): Promise<RepoGitStats> {
   const base = { dirName: pin.dirName, name: pin.name, path: pin.path };
   const cache = opts.facts;
   const now = opts.now ?? Date.now;
@@ -232,15 +236,21 @@ export async function readRepo(pin: PinRow, run: GitRunner, memo: GitMemo, opts:
   }
 
   try {
-    const hit = cache ? await readFromFacts(base, pin.path, cache, run, now) : null;
+    const hit = cache ? await readFromFacts(base, pin.path, pin.spawnable, cache, run, now) : null;
     if (hit) return hit;
-    return await readGitFacts(base, pin.path, run, memo, cache, now);
+    return await readGitFacts(base, pin.path, pin.spawnable, run, memo, cache, now);
   } catch (err) {
     cache?.delete(pin.path);
     // A missing cwd fails the spawn with the same ENOENT as a missing git binary, so a folder deleted since the stat would read as "git not found".
     if ((err as { code?: unknown }).code === 'ENOENT' && !(await isDirectory(pin.path))) return { ...base, state: 'missing' };
     return { ...base, state: 'error', message: errorMessage(err) };
   }
+}
+
+/** The payload's `syncBlocked`. A git dir other than the common one is git-sync's own test for a linked worktree, and it holds in a subfolder of one too. */
+function syncBlockedOf(where: Pick<GitDirs, 'gitDir' | 'commonDir'>, spawnable: boolean): RepoGitStatsOk['syncBlocked'] {
+  if (where.gitDir !== where.commonDir) return 'worktree';
+  return spawnable ? null : 'unlisted';
 }
 
 async function isDirectory(p: string): Promise<boolean> {
@@ -351,7 +361,7 @@ const STATUS_ARGS = ['status', '--porcelain=v1', '-z', '--untracked-files=normal
  * `git status` run for the working-tree count. Null when a full read is due. The print is taken before `status` runs, so a ref that moves during it
  * shows next poll.
  */
-async function readFromFacts(base: { dirName: string; name: string; path: string | null }, pinPath: string, cache: FactsCache, run: GitRunner, now: () => number): Promise<RepoGitStats | null> {
+async function readFromFacts(base: { dirName: string; name: string; path: string | null }, pinPath: string, spawnable: boolean, cache: FactsCache, run: GitRunner, now: () => number): Promise<RepoGitStats | null> {
   const entry = cache.get(pinPath);
   if (!entry || now() - entry.takenAtMs >= FACTS_MAX_AGE_MS) return null;
   const print = await gitFingerprint(entry.identity);
@@ -361,13 +371,14 @@ async function readFromFacts(base: { dirName: string; name: string; path: string
   return {
     ...base,
     ...entry.facts,
+    syncBlocked: syncBlockedOf(entry.identity, spawnable),
     uncommitted,
     fetchedAtMs: await newestFetchHead(entry.identity.commonDir),
     lastFetch: lastFetchFor(entry.identity.toplevel),
   };
 }
 
-async function readGitFacts(base: { dirName: string; name: string; path: string | null }, cwd: string, run: GitRunner, memo: GitMemo, cache?: FactsCache, now: () => number = Date.now): Promise<RepoGitStats> {
+async function readGitFacts(base: { dirName: string; name: string; path: string | null }, cwd: string, spawnable: boolean, run: GitRunner, memo: GitMemo, cache?: FactsCache, now: () => number = Date.now): Promise<RepoGitStats> {
   const { git, expect0 } = gitCalls(run);
   const startedAtMs = now();
 
@@ -500,7 +511,7 @@ async function readGitFacts(base: { dirName: string; name: string; path: string 
     if (print !== null) cache.set(cwd, { identity: { toplevel, gitDir, commonDir }, fingerprint: print, takenAtMs: startedAtMs, facts });
     else cache.delete(cwd);
   }
-  return { ...base, ...facts, uncommitted, fetchedAtMs: await newestFetchHead(commonDir), lastFetch: lastFetchFor(toplevel) };
+  return { ...base, ...facts, syncBlocked: syncBlockedOf(where, spawnable), uncommitted, fetchedAtMs: await newestFetchHead(commonDir), lastFetch: lastFetchFor(toplevel) };
 }
 
 /** The sha `ref` points at, or null when it does not exist. */
@@ -628,8 +639,8 @@ export function invalidateGitStatsWindow(): void {
 let generation = 0;
 let inFlightGeneration = 0;
 
-function pinKeyOf(pins: readonly PinRow[]): string {
-  return JSON.stringify(pins.map(p => [p.dirName, p.path]));
+function pinKeyOf(pins: readonly SpawnPinRow[]): string {
+  return JSON.stringify(pins.map(p => [p.dirName, p.path, p.spawnable]));
 }
 
 /**
@@ -645,10 +656,10 @@ export async function readGitStats(config: Partial<Config>, opts: { fresh?: bool
     await inFlight.catch(() => undefined);
     return readGitStats(config, opts);
   }
-  let pins: PinRow[] | undefined;
+  let pins: SpawnPinRow[] | undefined;
   const win = shared;
   if (!opts.fresh && win && clock() - win.atMs < GIT_SHARED_MS && getFetchClock().lastEndedMs === win.fetchEndedMs) {
-    pins = await readReadyPinRows(config);
+    pins = await readSpawnPinRows(config);
     if (pinKeyOf(pins) === win.pinKey && shared === win) return { ...win.body, fetch: getFetchClock() };
   }
   if (inFlight) return readGitStats(config, opts);
@@ -684,8 +695,8 @@ export async function readGitStatsOrLast(config: Partial<Config>): Promise<GitSt
   return body;
 }
 
-async function readAll(config: Partial<Config>, known?: PinRow[]): Promise<{ body: GitStatsResponse; pinKey: string }> {
-  const pins = known ?? await readReadyPinRows(config);
+async function readAll(config: Partial<Config>, known?: SpawnPinRow[]): Promise<{ body: GitStatsResponse; pinKey: string }> {
+  const pins = known ?? await readSpawnPinRows(config);
   const run = runner;
   const repos = await Promise.all(pins.map(pin => readRepo(pin, run, memo, { facts: factsCache, now: clock })));
   const pinPaths = new Set(pins.map(pin => pin.path));

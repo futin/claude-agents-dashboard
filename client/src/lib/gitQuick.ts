@@ -8,7 +8,7 @@ import { gitTracked } from '../../../shared/gitUpstream';
 import type { GitQuickPart, GitQuickResponse, WriteAccess } from '../../../shared/types';
 import { gitPlural } from './gitLevels';
 import { pullParts, pushParts } from './gitMatrixCells';
-import type { OkRepo, SyncPhase } from './gitSync';
+import { syncOffText, type OkRepo, type SyncPhase } from './gitSync';
 import { READ_ONLY_TEXT, TOKEN_SETTING, guardRefusalText, refusalKind } from './writeRefusal';
 
 export interface QuickItem {
@@ -124,8 +124,9 @@ export function quickSyncState(phase: SyncPhase | null, starting: boolean): Quic
 /** The menu's three items for one repo. A disabled item always says why: the first reason in the spec's precedence order. */
 export function quickMenu(repo: OkRepo, ctx: QuickCtx): { pull: QuickItem; push: QuickItem; sync: QuickItem } {
   const plan = syncPlanText(repo) ?? SYNC_SUB;
-  const sync = !ctx.syncAvailable
-    ? off("This host can't start sessions")
+  const syncOff = !ctx.syncAvailable ? "This host can't start sessions" : syncOffText(repo);
+  const sync = syncOff !== null
+    ? off(syncOff)
     : ctx.syncState === 'busy' || ctx.quickRunning || ctx.syncPending ? off(plan) : on(plan);
   const blocked = ctx.writeAccess === 'none' ? READ_ONLY_TEXT
     : ctx.tokenRequired && !ctx.tokenStored ? 'Needs the Answer token'

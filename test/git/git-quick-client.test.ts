@@ -22,7 +22,7 @@ function ok(over: Partial<OkRepo> = {}): OkRepo {
   return {
     dirName: '-r', name: 'repo', path: '/r', state: 'ok', toplevel: '/r', branch, detachedSha: branch === null ? 'abc1234' : null,
     onTrunk: branch === 'main', uncommitted: 0, trunk: 'main', hasOrigin: true, originUrl: null, trunkVsOrigin: { ahead: 0, behind: 0 },
-    trunkRefs: { local: true, origin: true }, trunkCheckedOutElsewhere: false, mainWorktree: null, currentVsUpstream: null, fetchedAtMs: null, lastFetch: null,
+    trunkRefs: { local: true, origin: true }, trunkCheckedOutElsewhere: false, mainWorktree: null, syncBlocked: null, currentVsUpstream: null, fetchedAtMs: null, lastFetch: null,
     branches: [], unmergedTotal: 0, mergedCount: 0, ...over,
   };
 }
@@ -166,6 +166,22 @@ export async function run(): Promise<number> {
     assert.deepStrictEqual(quickMenu(ok(), ctx({ syncState: 'busy' })).sync, off(SYNC_SUB));
     assert.deepStrictEqual(quickMenu(ok(), ctx({ quickRunning: true })).sync, off(SYNC_SUB));
     assert.deepStrictEqual(quickMenu(ok(), ctx({ syncPending: true })).sync, off(SYNC_SUB));
+  }));
+
+  check(test('sync item: a blocked repo → Sync off with the reason, over the busy states too; Pull and Push unchanged; no host still wins', () => {
+    const WORKTREE = "This pin is a git worktree. Sync runs only in the repo's main checkout.";
+    const over = { branch: 'feat/x', ...tvo(0, 4), ...up('origin/feat/x', { ahead: 2, behind: 0 }) };
+    const free = quickMenu(ok(over), ctx());
+    const blocked = ok({ ...over, syncBlocked: 'worktree' });
+    const m = quickMenu(blocked, ctx());
+    assert.deepStrictEqual(m.sync, off(WORKTREE));
+    assert.deepStrictEqual([m.pull, m.push], [free.pull, free.push]);
+    assert.deepStrictEqual([m.pull.enabled, m.push.enabled], [true, true]);
+    for (const c of [ctx({ syncState: 'busy' }), ctx({ quickRunning: true }), ctx({ syncPending: true })]) {
+      assert.deepStrictEqual(quickMenu(blocked, c).sync, off(WORKTREE));
+    }
+    assert.deepStrictEqual(quickMenu(blocked, ctx({ syncAvailable: false })).sync, off("This host can't start sessions"));
+    assert.deepStrictEqual(quickMenu(ok({ syncBlocked: 'unlisted' }), ctx()).sync, off("Sessions can't start from this pin, so Sync can't run here."));
   }));
 
   // Sync plan: what Sync would do for this repo, said in the Sync item's sub

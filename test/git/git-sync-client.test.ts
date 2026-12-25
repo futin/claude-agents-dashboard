@@ -14,7 +14,7 @@ import { DEFAULT_SETTINGS } from '../../client/src/lib/settings.js';
 import { EFFORTS, MODELS, NAME_CAP, NAME_RE } from '../../client/src/lib/spawnOptions.js';
 import {
   GIT_SYNC_PROMPT, SYNC_NEEDS_TOKEN, SYNC_NEVER_SEEN_TTL_MS, SYNC_RUNS_KEY, SYNC_UNSEEN_TTL_MS,
-  canSync, parseSyncRuns, runFor, syncButtonText, syncFailedText, syncKeyDisabled, syncKeyLabel, syncLaunchErrorText, syncPhase, syncRequest, syncSessionName,
+  canSync, parseSyncRuns, runFor, syncButtonText, syncFailedText, syncKeyDisabled, syncKeyLabel, syncLaunchErrorText, syncOffText, syncPhase, syncRequest, syncSessionName,
   type SyncPhase, type SyncRun,
 } from '../../client/src/lib/gitSync.js';
 
@@ -32,7 +32,7 @@ function okRepo(name: string, over: Partial<Ok> = {}): Ok {
     dirName: name, name, path: `/p/${name}`, state: 'ok', toplevel: `/p/${name}`,
     branch: 'main', detachedSha: null, onTrunk: true, uncommitted: 0,
     trunk: 'main', hasOrigin: true, originUrl: null,
-    trunkVsOrigin: { ahead: 0, behind: 0 }, trunkRefs: { local: true, origin: true }, trunkCheckedOutElsewhere: false, mainWorktree: null, currentVsUpstream: null,
+    trunkVsOrigin: { ahead: 0, behind: 0 }, trunkRefs: { local: true, origin: true }, trunkCheckedOutElsewhere: false, mainWorktree: null, syncBlocked: null, currentVsUpstream: null,
     fetchedAtMs: null, lastFetch: null, branches: [], unmergedTotal: 0, mergedCount: 0,
     ...over,
   };
@@ -66,6 +66,19 @@ export function run(): number {
   console.log('\n=== client/lib/gitSync.ts ===\n');
   let p = 0;
   let f = 0;
+
+  if (test('syncOffText: worktree and unlisted say why; null, or a repo from an older server without the field, says nothing', () => {
+    assert.strictEqual(syncOffText(okRepo('a', { syncBlocked: 'worktree' })), "This pin is a git worktree. Sync runs only in the repo's main checkout.");
+    assert.strictEqual(syncOffText(okRepo('a', { syncBlocked: 'unlisted' })), "Sessions can't start from this pin, so Sync can't run here.");
+    assert.strictEqual(syncOffText(okRepo('a')), null);
+    const { syncBlocked: _, ...old } = okRepo('a');
+    assert.strictEqual(syncOffText(old as Ok), null);
+  })) p++; else f++;
+
+  if (test('a blocked repo still passes canSync, so Pull and Push keep their menu', () => {
+    assert.strictEqual(canSync(okRepo('a', { syncBlocked: 'worktree' })), true);
+    assert.strictEqual(canSync(okRepo('a', { syncBlocked: 'unlisted' })), true);
+  })) p++; else f++;
 
   if (test('only an ok repo with an origin can sync', () => {
     assert.strictEqual(canSync(okRepo('a')), true);

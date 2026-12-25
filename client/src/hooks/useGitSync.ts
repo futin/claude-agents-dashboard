@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExter
 
 import type { RepoGitStats, Session, SessionsResponse, SuggestionSource, WriteAccess } from '../../../shared/types';
 import {
-  SYNC_NEEDS_TOKEN, canSync, parseSyncRuns, runFor, syncFailedText, syncLaunchErrorText, syncPhase, syncRequest,
+  SYNC_NEEDS_TOKEN, canSync, parseSyncRuns, runFor, syncFailedText, syncLaunchErrorText, syncOffText, syncPhase, syncRequest,
   type OkRepo, type SyncPhase,
 } from '../lib/gitSync';
 import { beginSyncLaunch, endSyncLaunch, reconcileRuns, syncLaunching, takeSyncNote, watchSyncLaunch, withSyncRun } from '../lib/gitSyncRuns';
@@ -104,7 +104,7 @@ export function useGitSync(onEnded: () => void, sessions: SessionsResponse | nul
   const remoteAnswer = remote.state?.remoteAnswer;
 
   const start = useCallback((repo: OkRepo): void => {
-    if (syncLaunching() !== null || posting || !available || !canSync(repo) || runFor(runs, repo)) return;
+    if (syncLaunching() !== null || posting || !available || !canSync(repo) || syncOffText(repo) !== null || runFor(runs, repo)) return;
     setNote(null);
     beginSyncLaunch(repo);
     void launchOutcome(syncRequest(repo, settings, { syncPermissionMode, remoteAnswer })).then(o => {

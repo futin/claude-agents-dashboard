@@ -1020,6 +1020,11 @@ export function resolveProject(config: Partial<Config>, dirName: string, options
   return listRecentProjects(config, options).find(r => r.dirName === dirName) || null;
 }
 
+/** Every dirName {@link resolveProject} would resolve under the same `options`, from one listing: for a reader that asks about many. */
+export function resolvableDirNames(config: Partial<Config>, options: ProjectsOptions = {}): Set<string> {
+  return new Set(listRecentProjects(config, options).map(r => r.dirName));
+}
+
 /* --------------------------------------------------------------- security */
 
 /**

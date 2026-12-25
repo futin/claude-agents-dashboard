@@ -8,7 +8,8 @@ import path from 'node:path';
 
 import { FACTS_MAX_AGE_MS, defaultGitRunner, readRepo } from '../../server/lib/git-stats.js';
 import type { FactsCache, GitMemo, GitRunner } from '../../server/lib/git-stats.js';
-import type { PinRow, RepoGitStats } from '../../shared/types.js';
+import type { SpawnPinRow } from '../../server/lib/pin-rows.js';
+import type { RepoGitStats } from '../../shared/types.js';
 import { GitFixture } from '../git-fixture.js';
 
 function test(name: string, fn: () => Promise<void>): Promise<boolean> {
@@ -17,8 +18,8 @@ function test(name: string, fn: () => Promise<void>): Promise<boolean> {
     .catch(e => { console.log('  ✗ ' + name); console.log('    ' + (e as Error).message); return false; });
 }
 
-function pin(p: string, name = 'repo'): PinRow {
-  return { dirName: `-dir-${name}`, name, path: p, lastActiveMs: null, listed: true };
+function pin(p: string, name = 'repo'): SpawnPinRow {
+  return { dirName: `-dir-${name}`, name, path: p, lastActiveMs: null, listed: true, spawnable: true };
 }
 
 /** Records every argv; `hook` runs after each call with its index and args. */

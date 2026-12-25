@@ -4,9 +4,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+import { appSessionsRoot, resetArchivedCache } from '../../server/lib/archived.js';
 import { encodeProjectDir, listPinRows, readyPinListOptions } from '../../server/lib/management.js';
 import { overrideClaudeRoots } from '../../server/lib/paths.js';
-import { readReadyPinRows, readyStoredPinOptions } from '../../server/lib/pin-rows.js';
+import { readReadyPinRows, readSpawnPinRows, readyStoredPinOptions } from '../../server/lib/pin-rows.js';
 import { resetSettings, setPinned } from '../../server/lib/settings.js';
 import { resetListingCache } from '../../server/lib/transcript-listing.js';
 
@@ -83,6 +84,35 @@ export async function run(): Promise<number> {
       fs.writeFileSync(fresh, JSON.stringify({ type: 'queue-operation' }) + '\n');
       const [row] = await readReadyPinRows(CONFIG, [a]);
       assert.deepStrictEqual(row, { dirName: a, name: 'alpha', path: path.join(process.env.HOME!, 'alpha'), lastActiveMs: fs.statSync(fresh).mtimeMs, listed: true });
+    });
+  }));
+
+  check(await testAsync('spawnable is the spawn route\'s lookup by the pin\'s own dirName, not `listed` (#896)', async () => {
+    await withProjects(async (a, b) => {
+      const facts = async () => (await readSpawnPinRows(CONFIG, [a, b])).map(r => [r.dirName, r.listed, r.spawnable]);
+      assert.deepStrictEqual(await facts(), [[a, true, true], [b, true, true]]);
+
+      // A newer dir named for neither of its cwds resolves to alpha's folder and wins the dedupe.
+      const cwd = path.join(process.env.HOME!, 'alpha');
+      const dir = path.join(process.env.HOME!, '.claude', 'projects', encodeProjectDir(path.join(cwd, '.worktrees', 'x')));
+      fs.mkdirSync(dir, { recursive: true });
+      const file = path.join(dir, 'drifted.jsonl');
+      fs.writeFileSync(file, [cwd, path.join(cwd, '.worktrees', 'x', 'pkg')].map(c => JSON.stringify({ cwd: c, type: 'user' })).join('\n') + '\n');
+      const newer = Date.now() / 1000 + 5;
+      fs.utimesSync(file, newer, newer);
+      resetListingCache();
+      assert.deepStrictEqual(await facts(), [[a, true, false], [b, true, true]]);
+
+      // Archived, that session leaves the pin rows' list, so alpha is listed under its own name again. The spawn route has no archive filter and still refuses it.
+      const record = path.join(appSessionsRoot(), 'install-1', 'account-1', 'local_x.json');
+      fs.mkdirSync(path.dirname(record), { recursive: true });
+      fs.writeFileSync(record, JSON.stringify({ sessionId: 'local_x', cliSessionId: 'drifted', isArchived: true }));
+      resetArchivedCache();
+      try {
+        const options = await readyPinListOptions([a]);
+        assert.ok(options.archivedIds?.has('drifted'), 'the fixture archives the session');
+        assert.deepStrictEqual(await facts(), [[a, true, false], [b, true, true]]);
+      } finally { resetArchivedCache(); }
     });
   }));
 

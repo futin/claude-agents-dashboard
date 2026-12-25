@@ -22,7 +22,7 @@ function okRepo(name: string): Ok {
     dirName: name, name, path: `/p/${name}`, state: 'ok', toplevel: `/p/${name}`,
     branch: 'main', detachedSha: null, onTrunk: true, uncommitted: 0,
     trunk: 'main', hasOrigin: true, originUrl: null,
-    trunkVsOrigin: { ahead: 0, behind: 0 }, trunkRefs: { local: true, origin: true }, trunkCheckedOutElsewhere: false, mainWorktree: null, currentVsUpstream: null,
+    trunkVsOrigin: { ahead: 0, behind: 0 }, trunkRefs: { local: true, origin: true }, trunkCheckedOutElsewhere: false, mainWorktree: null, syncBlocked: null, currentVsUpstream: null,
     fetchedAtMs: null, lastFetch: null, branches: [], unmergedTotal: 0, mergedCount: 0,
   };
 }
@@ -135,6 +135,33 @@ export async function run(): Promise<number> {
     assert.deepStrictEqual(await cleanupWhile('push'), off);
     assert.deepStrictEqual(await cleanupWhile(null), { ...off, disabled: false });
     assert.deepStrictEqual(await cleanupWhile('pull', 'another-repo'), { ...off, disabled: false });
+  }));
+
+  tally(await test('a blocked repo with merged branches: the split key\'s main half is disabled and not primary, its caret opens the reason, and there is no "Clean up via Sync"', async () => {
+    localStorage.clear();
+    const base = props();
+    const look = async (syncBlocked: Ok['syncBlocked']) => {
+      const m = await render(createElement(GitInspector, {
+        ...base,
+        repos: [{ ...okRepo('delta'), trunkVsOrigin: { ahead: 1, behind: 0 }, mergedCount: 2, syncBlocked }],
+        sync: { ...base.sync, available: true },
+      }));
+      const split = $(m.container, '.ins-head .git-split');
+      const main = $<HTMLButtonElement>(split, '.git-sync');
+      const caret = $<HTMLButtonElement>(split, '.git-split-caret');
+      const foot = $(m.container, '.git-in-foot');
+      const seen = {
+        disabled: main.disabled, primary: [main, caret].map(k => k.classList.contains('primary')), title: split.querySelector('[title]') !== null,
+        caretOn: !caret.disabled && caret.getAttribute('aria-disabled') === 'false', cleanUp: foot.querySelector('.git-sync') !== null, foot: $(foot, 'span').textContent,
+      };
+      await click(caret);
+      const menu = document.querySelector('[role="menu"]')?.textContent ?? '';
+      await m.unmount();
+      return { ...seen, reason: menu.includes('This pin is a git worktree.') };
+    };
+    const same = { title: false, caretOn: true, foot: '2 merged branches can be deleted.' };
+    assert.deepStrictEqual(await look(null), { ...same, disabled: false, primary: [true, true], cleanUp: true, reason: false });
+    assert.deepStrictEqual(await look('worktree'), { ...same, disabled: true, primary: [false, false], cleanUp: false, reason: true });
   }));
 
   await dom.restore();
