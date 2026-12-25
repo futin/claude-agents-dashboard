@@ -18,12 +18,14 @@ import {
 import type { GitRunner } from '../../server/lib/git-stats.js';
 import { makeFetchRunner, overrideFetchClock, resetGitFetch } from '../../server/lib/git-fetch.js';
 import { QUICK_TIMEOUT_MS, overrideQuickRunner } from '../../server/lib/git-quick.js';
-import { encodeProjectDir } from '../../server/lib/management.js';
+import { encodeProjectDir, pinResolveOptions, resolveProject } from '../../server/lib/management.js';
 import { overrideClaudeRoots } from '../../server/lib/paths.js';
+import { readReadyPinRows } from '../../server/lib/pin-rows.js';
 import { resetSettings, setPinOrder, setPinned } from '../../server/lib/settings.js';
+import { resetListingCache } from '../../server/lib/transcript-listing.js';
 import type { GitStatsResponse } from '../../shared/types.js';
 
-const ENV = 'SHOW_USAGE=false\nSKIP_PROC_SCAN=true\nANSWER_TOKEN=secret\n';
+const ENV = 'SHOW_USAGE=false\nSKIP_PROC_SCAN=true\nANSWER_TOKEN=secret\nCLAUDE_BIN=/bin/echo\n';
 /** A LAN peer with the token, as `api-git-quick.test.ts` writes. */
 const WRITE = { 'X-Forwarded-For': '192.168.1.5', Authorization: 'Bearer secret', 'Content-Type': 'application/json' };
 
@@ -290,6 +292,37 @@ export async function run(): Promise<number> {
       const blocked = (body: GitStatsResponse) => body.repos.map(r => (r.state === 'ok' ? r.syncBlocked : r.state));
       assert.deepStrictEqual(blocked(await get(h)), [null]);
       overrideClaudeRoots([dirs[0]]);
+      t += 1000;
+      assert.deepStrictEqual(blocked(await get(h)), ['unlisted']);
+    });
+  }));
+
+  check(await testAsync('a pin whose folder another project dir lists: the row stays listed, POST /api/spawn refuses the pin, and the next plain GET says unlisted (#896)', async () => {
+    await withGitStats(async (h, fx) => {
+      let t = 1_800_000_000_000;
+      overrideGitStatsClock(() => t);
+      const { dirs: [repo] } = pinRepos(h, fx, 1);
+      const pinned = encodeProjectDir(repo);
+      const blocked = (body: GitStatsResponse) => body.repos.map(r => (r.state === 'ok' ? r.syncBlocked : r.state));
+      assert.deepStrictEqual(blocked(await get(h)), [null]);
+
+      // A session launched in the repo that moved into a worktree, then into a subfolder of it: its dir is named for neither cwd, so it resolves to the repo.
+      const worktree = path.join(repo, '.worktrees', 'x');
+      const other = path.join(h.home, '.claude', 'projects', encodeProjectDir(worktree));
+      fs.mkdirSync(other, { recursive: true });
+      const file = path.join(other, 'drifted.jsonl');
+      fs.writeFileSync(file, [userRecord('d1', 'hi', repo), userRecord('d2', 'hi', path.join(worktree, 'pkg'))].map(r => JSON.stringify(r)).join('\n') + '\n');
+      const newer = Date.now() / 1000 + 5;
+      fs.utimesSync(file, newer, newer);
+      resetListingCache();
+
+      const [row] = await readReadyPinRows(h.cfg);
+      assert.deepStrictEqual([row.dirName, row.path, row.listed], [pinned, repo, true]);
+      // Before the POST: a pin that did resolve would launch.
+      assert.strictEqual(resolveProject(h.cfg, pinned, await pinResolveOptions([pinned])), null);
+      const spawned = await h.req('/api/spawn', { method: 'POST', headers: WRITE, body: JSON.stringify({ project: pinned, prompt: 'hi' }) });
+      assert.deepStrictEqual([spawned.status, spawned.json?.error], [400, `unknown project: ${pinned.slice(0, 60)}`]);
+
       t += 1000;
       assert.deepStrictEqual(blocked(await get(h)), ['unlisted']);
     });

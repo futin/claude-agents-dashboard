@@ -65,7 +65,7 @@ export function canSync(repo: RepoGitStats): repo is OkRepo {
  */
 export function syncOffText(repo: OkRepo): string | null {
   if (repo.syncBlocked === 'worktree') return "This pin is a git worktree. Sync runs only in the repo's main checkout.";
-  if (repo.syncBlocked === 'unlisted') return "Sessions can't start in this folder, so Sync can't run here.";
+  if (repo.syncBlocked === 'unlisted') return "Sessions can't start from this pin, so Sync can't run here.";
   return null;
 }
 

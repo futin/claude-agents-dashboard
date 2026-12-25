@@ -69,7 +69,7 @@ export function run(): number {
 
   if (test('syncOffText: worktree and unlisted say why; null, or a repo from an older server without the field, says nothing', () => {
     assert.strictEqual(syncOffText(okRepo('a', { syncBlocked: 'worktree' })), "This pin is a git worktree. Sync runs only in the repo's main checkout.");
-    assert.strictEqual(syncOffText(okRepo('a', { syncBlocked: 'unlisted' })), "Sessions can't start in this folder, so Sync can't run here.");
+    assert.strictEqual(syncOffText(okRepo('a', { syncBlocked: 'unlisted' })), "Sessions can't start from this pin, so Sync can't run here.");
     assert.strictEqual(syncOffText(okRepo('a')), null);
     const { syncBlocked: _, ...old } = okRepo('a');
     assert.strictEqual(syncOffText(old as Ok), null);

@@ -181,7 +181,7 @@ export async function run(): Promise<number> {
       assert.deepStrictEqual(quickMenu(blocked, c).sync, off(WORKTREE));
     }
     assert.deepStrictEqual(quickMenu(blocked, ctx({ syncAvailable: false })).sync, off("This host can't start sessions"));
-    assert.deepStrictEqual(quickMenu(ok({ syncBlocked: 'unlisted' }), ctx()).sync, off("Sessions can't start in this folder, so Sync can't run here."));
+    assert.deepStrictEqual(quickMenu(ok({ syncBlocked: 'unlisted' }), ctx()).sync, off("Sessions can't start from this pin, so Sync can't run here."));
   }));
 
   // Sync plan: what Sync would do for this repo, said in the Sync item's sub

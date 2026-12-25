@@ -2228,8 +2228,9 @@ export type RepoGitStats =
        */
       mainWorktree: string | null;
       /**
-       * Why Sync with Claude cannot run on this pin, null when it can. `worktree`: the pin is in a linked worktree, which git-sync refuses. `unlisted`: no
-       * project list holds the pin, so `POST /api/spawn` refuses it. `worktree` wins when both hold.
+       * Why Sync with Claude cannot run on this pin, null when it can. `worktree`: the pin is in a linked worktree, which git-sync refuses. `unlisted`: the
+       * project list `POST /api/spawn` resolves names in has no entry under the pin's own `dirName`, so it refuses the pin. That includes a pin whose folder
+       * another project dir lists, though its `PinRow.listed` is true. `worktree` wins when both hold.
        */
       syncBlocked: 'worktree' | 'unlisted' | null;
       /**

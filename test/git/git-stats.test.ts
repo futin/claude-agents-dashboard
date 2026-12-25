@@ -22,7 +22,8 @@ import {
 } from '../../server/lib/git-stats.js';
 import type { FactsCache, GitMemo, GitRunner } from '../../server/lib/git-stats.js';
 import { resolveGitBin } from '../../server/lib/git-bin.js';
-import type { PinRow, RepoGitStats } from '../../shared/types.js';
+import type { SpawnPinRow } from '../../server/lib/pin-rows.js';
+import type { RepoGitStats } from '../../shared/types.js';
 import { GitFixture, withGitFixture } from '../git-fixture.js';
 
 function test(name: string, fn: () => Promise<void>): Promise<boolean> {
@@ -49,8 +50,8 @@ function spy(inner: GitRunner = defaultGitRunner): Spy {
   return s;
 }
 
-function pin(p: string | null, name = 'repo'): PinRow {
-  return { dirName: `-dir-${name}`, name, path: p, lastActiveMs: null, listed: true };
+function pin(p: string | null, name = 'repo'): SpawnPinRow {
+  return { dirName: `-dir-${name}`, name, path: p, lastActiveMs: null, listed: true, spawnable: true };
 }
 
 async function read(p: string | null, run: GitRunner = defaultGitRunner): Promise<RepoGitStats> {
@@ -726,18 +727,29 @@ export async function run(): Promise<number> {
     });
   }));
 
-  check(await test('syncBlocked: an unlisted full clone → unlisted; an unlisted linked worktree → worktree, which wins', async () => {
+  check(await test('syncBlocked: a submodule and a --separate-git-dir checkout, whose git dir is not `<toplevel>/.git`, → null', async () => {
+    await withGitFixture(async fx => {
+      const sup = fx.clone(fx.bare('super-origin.git'), 'super');
+      fx.git(sup, ['-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', fx.bare('sub-origin.git'), 'sub']);
+      const sep = fx.p('sep');
+      fx.git(fx.root, ['clone', '-q', '--separate-git-dir', fx.p('sep-gitdir'), fx.bare('origin.git'), sep]);
+      assert.strictEqual(ok(await read(path.join(sup, 'sub'))).syncBlocked, null);
+      assert.strictEqual(ok(await read(sep)).syncBlocked, null);
+    });
+  }));
+
+  check(await test('syncBlocked: a full clone spawn refuses → unlisted; a linked worktree it refuses → worktree, which wins', async () => {
     await withGitFixture(async fx => {
       const work = cleanClone(fx);
       const wt = fx.p('wt');
       fx.git(work, ['worktree', 'add', '-q', '-b', 'side', wt]);
-      const unlisted = async (p: string) => ok(await readRepo({ ...pin(p), listed: false }, defaultGitRunner, new Map())).syncBlocked;
+      const unlisted = async (p: string) => ok(await readRepo({ ...pin(p), spawnable: false }, defaultGitRunner, new Map())).syncBlocked;
       assert.strictEqual(await unlisted(work), 'unlisted');
       assert.strictEqual(await unlisted(wt), 'worktree');
     });
   }));
 
-  check(await test('syncBlocked: cached reads of an unchanged repo take `listed` from the pin row: null, then unlisted; a cached linked worktree stays worktree', async () => {
+  check(await test('syncBlocked: cached reads of an unchanged repo take `spawnable` from the pin row: null, then unlisted; a cached linked worktree stays worktree', async () => {
     await withGitFixture(async fx => {
       const work = cleanClone(fx);
       const wt = fx.p('wt');
@@ -745,7 +757,7 @@ export async function run(): Promise<number> {
       const facts: FactsCache = new Map();
       const memo: GitMemo = new Map();
       const s = spy();
-      const cached = async (p: string, listed: boolean) => ok(await readRepo({ ...pin(p), listed }, s.run, memo, { facts })).syncBlocked;
+      const cached = async (p: string, spawnable: boolean) => ok(await readRepo({ ...pin(p), spawnable }, s.run, memo, { facts })).syncBlocked;
       assert.strictEqual(await cached(work, true), null);
       s.calls.length = 0;
       assert.strictEqual(await cached(work, false), 'unlisted');
