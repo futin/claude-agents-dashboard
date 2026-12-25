@@ -185,8 +185,9 @@ the stored value — so a clamped `500`, a rounded `5.4` or a save the server re
 
 ⚠️ **The env var winning is a real trap**, because `~/.claude/settings.json` commonly sets these
 in its `env` block — and then changing the number here does nothing, silently. `detectEnvOverride`
-reads that file (and the server's own environment) on every `getSettings()` and reports what it
-finds as `idleOverride` / `answerOverride`; the page shows a warning naming the exact file.
+reads that file in every signed-in login folder, the main one first (and then the server's own environment), on every `getSettings()` and reports what it
+finds as `idleOverride` / `answerOverride`; the page shows a warning naming the exact file,
+which for a second account with a `settings.json` of its own is that account's (#890).
 Detection only — the app never edits `settings.json`.
 
 ⚠️ **A second trap is specific to the window:** the CLI kills a hook at the `timeout` on its

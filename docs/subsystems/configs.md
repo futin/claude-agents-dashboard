@@ -66,9 +66,9 @@ control (the type is a column now, not a collapsible header) and the
   **plus every installed plugin's subtree** (`plugins/installed_plugins.json` →
   installPath → skills/agents/commands/rules/hooks.json), items tagged `plugin:<name>`.
   Project = `<cwd>/.claude/*` + root CLAUDE.md, items tagged `project`. **MCP servers**, in Claude Code's own scope names:
-  global lists `user` (root `mcpServers` of `~/.claude.json`) then `plugin:<name>` (a plugin's `.mcp.json`, and its manifest's
+  global lists `user` (root `mcpServers` of the identity file, see below) then `plugin:<name>` (a plugin's `.mcp.json`, and its manifest's
   `mcpServers` — inline, or a path that stays inside installPath); a project lists `local` (`projects[<cwd>].mcpServers` of
-  `~/.claude.json`) then `project` (`<cwd>/.mcp.json`). `disabled` only says what disk says: the plugin is disabled, or the name is
+  the same file) then `project` (`<cwd>/.mcp.json`). `disabled` only says what disk says: the plugin is disabled, or the name is
   in that project entry's `disabledMcpServers`/`disabledMcpjsonServers`. No dedupe across scopes. The group sits right after
   Plugins (first in a project), and its detail card renders from the payload — no FileBlock, see Invariants. Recent projects
   come from transcript cwds (same lookback as sessions, except pinned ones — below), deduped by cwd, newest-first.
@@ -180,8 +180,8 @@ control (the type is a column now, not a collapsible header) and the
   roster) for 10 s and rebuilds it whenever the requested path is missing, so a newly enumerated file is never a stale 403 and a non-member still
   costs a fresh build; the memo changes when the set is built, never what it holds — membership is still exact (#540). `dirName` is resolved against the
   enumerated recent-or-pinned project list, never joined into a path (same philosophy as
-  `serveSessionDetail`). Content capped at 256 KB (`truncated` flag). `~/.claude.json`
-  (large, private) is read for its two `mcpServers` locations and nothing else, parsed at most once per (path, mtime, size),
+  `serveSessionDetail`). Content capped at 256 KB (`truncated` flag). The login folder's own identity file
+  (`~/.claude.json` beside `~/.claude`, `<folder>/.claude.json` inside any other `CLAUDE_CONFIG_DIR`, #890; large, private) is read for its two `mcpServers` locations and nothing else, parsed at most once per (path, mtime, size),
   and is **never servable** — nor is any `.mcp.json`, project or plugin: each can hold `env` values, and `normalizeMcpServers`
   reduces `env`/`headers` to key names so no value reaches the payload, and passes `command` through `scrubSecretText`, `args` through `redactArgs` and `url`
   through `redactUrl` (#408, #851); every row's description is scrubbed too, so a list row shows the same text as the file behind it. (A plugin

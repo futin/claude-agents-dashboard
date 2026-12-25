@@ -163,12 +163,12 @@ Docker, CI, a second dashboard on another port. But a silently-losing UI control
 experience, so the server *detects* the override and the UI says so:
 
 ```ts
-// server/lib/settings.ts:258
+// server/lib/settings.ts:268
 export function detectEnvOverride(name: string, homeDir?: string): EnvOverride | null {
 ```
 
-It checks both the shell environment and the `env` block of `~/.claude/settings.json`, and the
-Settings page renders which one, with an honest disclaimer: *"Remove it for the value above to
+It checks both the shell environment and the `env` block of every login folder's `settings.json`, and
+the Settings page renders which one, with an honest disclaimer: *"Remove it for the value above to
 take effect. The dashboard won't edit that file for you."*
 
 **Why not just edit that file:** it is the user's global Claude Code config, shared by every

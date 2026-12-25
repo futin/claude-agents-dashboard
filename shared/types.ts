@@ -826,7 +826,7 @@ export interface UsageLimits {
 export type UsageStatus = 'ok' | 'token-expired' | 'signed-out' | 'unavailable';
 
 /**
- * Who the CLI is signed in as — read from `~/.claude.json` → `oauthAccount`,
+ * Who the CLI is signed in as — read from the login folder's `.claude.json` → `oauthAccount`,
  * the profile Claude Code caches after an OAuth login. Local disk, no network:
  * the usage endpoint answers with numbers, not with a name, so this is the
  * only place the account has one.
@@ -2039,7 +2039,7 @@ export interface PluginInfo {
 
 /**
  * One declared MCP server. `source` follows Claude Code's own scope names: 'user' (root `mcpServers` in
- * `~/.claude.json`), 'local' (that file's `projects[<path>].mcpServers`), 'project' (`<root>/.mcp.json`) or
+ * the login folder's `.claude.json`), 'local' (that file's `projects[<path>].mcpServers`), 'project' (`<root>/.mcp.json`) or
  * 'plugin:<name>'. Secret-bearing `env` and `headers` arrive as key names only — their values never leave the server.
  */
 export interface McpServerInfo {
