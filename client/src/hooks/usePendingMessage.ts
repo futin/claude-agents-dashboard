@@ -21,8 +21,8 @@ export interface PendingMessageState {
   readOnly: boolean;
   /** Why the last send or dismiss failed when it was no token or read-only refusal; null when none. */
   refused: string | null;
-  /** Continue the model with this follow-up. Text is required — see messages.ts. */
-  send: (text: string) => Promise<void>;
+  /** Continue the model with this follow-up. Text is required — see messages.ts. `onAccepted` runs once the server took it. */
+  send: (text: string, onAccepted?: () => void) => Promise<void>;
   /** Release the hold: the session stops now instead of sitting out the window. */
   dismiss: () => Promise<void>;
   setToken: (t: string) => void;
@@ -40,8 +40,8 @@ export function usePendingMessage(id: string): PendingMessageState {
   });
   const { send: post, dismiss: drop } = reply;
 
-  const send = useCallback((text: string) => post(
-    (m): MessageAnswerRequest => ({ messageId: m.messageId, text }), { text }
+  const send = useCallback((text: string, onAccepted?: () => void) => post(
+    (m): MessageAnswerRequest => ({ messageId: m.messageId, text }), { text, onAccepted }
   ), [post]);
 
   const dismiss = useCallback(() => drop((m): MessageAnswerRequest => ({ messageId: m.messageId, dismiss: true })), [drop]);

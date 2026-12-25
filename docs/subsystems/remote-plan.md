@@ -205,6 +205,9 @@ uses (`PanelHead` / `MinimisedPanel`, text from `lib/panelCollapse.ts`) — see
 [remote-answer](remote-answer.md). Per-panel state, reset on a new `planId`, never
 persisted: a re-proposed plan always arrives expanded.
 
+Feedback typed for a plan that goes away unsent (decided on the card, expired, revised, or refused with 404 or 409) moves to a note above the panel with
+**copy** and **discard**, the question panel's `UnsentNote` ([remote-answer](remote-answer.md)). The revised plan's own box starts empty (#889).
+
 ## Install
 
 `pnpm hooks:install` covers this hook and the other six

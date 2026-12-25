@@ -1,5 +1,5 @@
 /** `ChatDrawer` mounted in a browser over a stubbed API: the head and sidecar facts, each transcript state, message rendering and folding under a held
- * panel, the filter, paging and scroll anchoring, every exit and the draft that holds it open, the hand-over control and the session-id copy button. */
+ * panel, the filter, paging and scroll anchoring, every exit and the draft that holds it open, the follow-up text that outlives its box, the hand-over control and the session-id copy button. */
 import assert from 'node:assert';
 
 import { act, createElement as h } from 'react';
@@ -35,12 +35,14 @@ interface Api {
   message: unknown;
   pr: unknown;
   spawn: () => unknown;
+  messageAnswer: () => unknown;
 }
 
 const blank = (): Api => ({
   chat: url => (url.includes('after=') ? page([]) : page([msg('u1', 'user', 'hello')])),
   spend: null, question: null, plan: null, message: null, pr: null,
-  spawn: () => json({ error: 'nope' }, 500)
+  spawn: () => json({ error: 'nope' }, 500),
+  messageAnswer: () => ({ ok: true })
 });
 
 export async function run(): Promise<number> {
@@ -62,6 +64,7 @@ export async function run(): Promise<number> {
     if (path === '/api/spend') return api.spend ? { spends: [api.spend] } : json({}, 404);
     if (path.endsWith('/question')) return { id: SID, pending: api.question };
     if (path.endsWith('/plan')) return { id: SID, pending: api.plan };
+    if (path.endsWith('/message-answer')) return api.messageAnswer();
     if (path.endsWith('/message')) return { id: SID, pending: api.message };
     if (path.endsWith('/pr')) return { id: SID, pr: api.pr };
     return json({}, 404);
@@ -335,6 +338,90 @@ export async function run(): Promise<number> {
       assert.strictEqual(closes.n, 0, 'the re-armed entry refuses the second Back too');
       await click($(m.container, '.chat-x'));
       assert.strictEqual(closes.n, 1);
+      await done(m);
+    }));
+
+    const replyWindow = (id: string) => ({ messageId: id, askedAt: '2026-12-01T10:00:00Z', expiresAt: '2099-01-01T00:00:00Z' });
+    const ended = (over: Partial<Session> = {}) => session({ surface: 'dashboard', status: 'idle', ...over });
+    const windowBox = (root: ParentNode) => $<HTMLTextAreaElement>(root, '.qpanel.msg textarea');
+    const resumeBox = (root: ParentNode) => $<HTMLTextAreaElement>(root, '.qpanel.resume textarea');
+
+    tally(await test('a reply window that ends mid-sentence: the resume box opens with the text', async () => {
+      api.message = replyWindow('m1');
+      const { m, closes } = await mount(ended(), { spawnAvailable: true });
+      await typeInto(windowBox(m.container), 'half a reply');
+      api.message = null;
+      await dom.tick();
+      assert.ok(m.container.querySelector('.qpanel.msg') === null, 'the window is gone');
+      assert.strictEqual(resumeBox(m.container).value, 'half a reply');
+      await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); });
+      assert.strictEqual(closes.n, 0, 'the resume box holds the drawer open');
+      await done(m);
+    }));
+
+    tally(await test('text in the resume box is still there after the session was busy for a while', async () => {
+      const { m } = await mount(ended(), { spawnAvailable: true });
+      await typeInto(resumeBox(m.container), 'half a reply');
+      const again = (s: Session) => m.rerender(h(ChatDrawer, { session: s, onClose: () => {}, spawnAvailable: true }));
+      await again(ended({ status: 'working' }));
+      assert.ok(m.container.querySelector('.qpanel') === null, 'no box while it works');
+      await again(ended());
+      assert.strictEqual(resumeBox(m.container).value, 'half a reply');
+      await done(m);
+    }));
+
+    tally(await test('text typed in one reply window is in the next one; once sent and accepted the next box is empty', async () => {
+      api.message = replyWindow('m1');
+      const { m } = await mount(ended(), { spawnAvailable: true });
+      await typeInto(windowBox(m.container), 'half a reply');
+      api.message = null;
+      await dom.tick();
+      api.message = replyWindow('m2');
+      await dom.tick();
+      assert.strictEqual(windowBox(m.container).value, 'half a reply');
+      await click($(m.container, '.qpanel.msg .qp-send'));
+      assert.ok(m.container.querySelector('.qpanel.sent'), 'accepted');
+      api.message = replyWindow('m3');
+      await dom.tick();
+      assert.strictEqual(windowBox(m.container).value, '');
+      await done(m);
+    }));
+
+    tally(await test('a reply the server no longer wants (409) stays: the resume box shows it', async () => {
+      api.message = replyWindow('m1');
+      api.messageAnswer = () => json({ error: 'gone' }, 409);
+      const { m } = await mount(ended(), { spawnAvailable: true });
+      await typeInto(windowBox(m.container), 'half a reply');
+      await click($(m.container, '.qpanel.msg .qp-send'));
+      assert.ok(m.container.querySelector('.qpanel.gone'));
+      api.message = null;
+      await dom.tick();
+      assert.strictEqual(resumeBox(m.container).value, 'half a reply');
+      await done(m);
+    }));
+
+    tally(await test('"let it stop" keeps the typed text for the resume box', async () => {
+      api.message = replyWindow('m1');
+      api.messageAnswer = () => { api.message = null; return { ok: true }; };
+      const { m } = await mount(ended(), { spawnAvailable: true });
+      await typeInto(windowBox(m.container), 'half a reply');
+      await click($(m.container, '.qpanel.msg .qp-term'));
+      assert.strictEqual(resumeBox(m.container).value, 'half a reply');
+      await done(m);
+    }));
+
+    tally(await test('a resume accepted after its box left the screen still empties the text', async () => {
+      let answer: (v: unknown) => void = () => {};
+      api.spawn = () => new Promise(r => { answer = r; });
+      const { m } = await mount(ended(), { spawnAvailable: true });
+      await typeInto(resumeBox(m.container), 'carry on');
+      await click($(m.container, '.qpanel.resume .qp-send'));
+      const again = (s: Session) => m.rerender(h(ChatDrawer, { session: s, onClose: () => {}, spawnAvailable: true }));
+      await again(ended({ status: 'working' }));
+      await act(async () => { answer({ surface: 'dashboard', sessionId: SID }); });
+      await settle();
+      await again(ended());
+      assert.strictEqual(resumeBox(m.container).value, '');
       await done(m);
     }));
 

@@ -2,9 +2,10 @@
  * and from Enter, the "resuming" note and its 15s reset, and the token prompt and error lines a refused resume draws. */
 import assert from 'node:assert';
 
-import { act, createElement as h } from 'react';
+import { act, createElement as h, useState } from 'react';
 
 import { $, click, installDom, json, keyDown, render, settle, test, typeInto, type Dom, type Mounted } from '../client-dom.js';
+import type { ContinueOffer } from '../../client/src/lib/continueOn.js';
 import type { Session, WrapUpNextStep } from '../../shared/types.js';
 
 /** The fake recorder the mic drives: `stop()` flushes one chunk and fires `onstop`, as a real one does. */
@@ -29,7 +30,15 @@ export async function run(): Promise<number> {
   const savedRecorder = Object.getOwnPropertyDescriptor(g, 'MediaRecorder');
   g.MediaRecorder = FakeRecorder;
   Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) } });
-  const { default: ResumePanel } = await import('../../client/src/components/ResumePanel.js');
+  const { default: Panel } = await import('../../client/src/components/ResumePanel.js');
+  /** What the box holds, readable also while the resuming note stands in for it. */
+  let held = '';
+  /** Holds the box's text, as `ChatDrawer` does. */
+  function ResumePanel(props: Omit<Parameters<typeof Panel>[0], 'text' | 'setText'>) {
+    const [text, setText] = useState('');
+    held = text;
+    return h(Panel, { ...props, text, setText });
+  }
   const { resetTranscribeCache } = await import('../../client/src/hooks/useTranscribeAvailable.js');
   const { OWN_REPLY_PLACEHOLDER } = await import('../../client/src/components/ComposerSuggestion.js');
   const { STILL_RUNNING_DETAIL } = await import('../../client/src/lib/resume.js');
@@ -172,6 +181,22 @@ export async function run(): Promise<number> {
       } finally {
         (globalThis as Record<string, unknown>).setTimeout = realSetTimeout;
       }
+    }));
+
+    tally(await test('continuing on another account sends the typed text and empties the box once accepted; a refused start leaves it', async () => {
+      let reply: unknown = json({ error: 'no room' }, 409);
+      serve(() => reply);
+      const other = { accountUuid: 'acc-2', name: 'Second' } as ContinueOffer['targets'][number];
+      const m = await mount({ continueOn: { copy: false, targets: [other] } });
+      await typeInto(box(m), 'carry on');
+      await click($(m.container, '.cont-go'));
+      assert.strictEqual(box(m).value, 'carry on');
+      reply = { surface: 'dashboard', sessionId: 'sess-1' };
+      await click($(m.container, '.cont-go'));
+      assert.deepStrictEqual(spawnBodies().at(-1), { prompt: 'carry on', resume: 'sess-1', account: 'acc-2' });
+      assert.ok(m.container.querySelector('.qpanel.sent'));
+      assert.strictEqual(held, '');
+      await m.unmount();
     }));
 
     tally(await test('a desktop answer is no resume: the composer stays with its text', async () => {

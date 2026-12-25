@@ -1,8 +1,8 @@
 /**
  * `PlanPanel` mounted in a browser: the gone / sent banners, nothing without a plan, the plan block titled by its own first heading and folded until
  * the fold button, a click or Enter / Space on the box opens it (a link or a text selection inside wins), the feedback composer's send-back and
- * hand-off, the line and labels of a plan the server cut, the busy lock, refusal notes, minimise, `onDraft`, and a revised plan resetting it all.
- * `splitPlan` is pinned directly for its edge cases.
+ * hand-off, the line and labels of a plan the server cut, the busy lock, refusal notes, minimise, `onDraft`, a revised plan resetting the panel, and the
+ * note that keeps feedback which was never sent. `splitPlan` is pinned directly for its edge cases.
  */
 import assert from 'node:assert';
 
@@ -38,6 +38,8 @@ export async function run(): Promise<number> {
     const box = $(root, '.qp-plan');
     return [box.className, box.getAttribute('aria-expanded'), $(root, '.qp-fold').getAttribute('aria-expanded')].join('|');
   };
+  /** The unsent text the note shows, null without one. */
+  const note = (root: ParentNode) => root.querySelector('.qpanel.gone .qp-unsent')?.textContent ?? null;
   const OPEN = 'qp-plan|true|true', SHUT = 'qp-plan clip|false|false';
   let p = 0, f = 0;
   const tally = (ok: boolean) => { if (ok) p++; else f++; };
@@ -218,7 +220,7 @@ export async function run(): Promise<number> {
       await m.unmount();
     }));
 
-    tally(await test('onDraft follows typed feedback; a revised plan clears it, folds and re-expands; unmount reports false', async () => {
+    tally(await test('onDraft follows typed feedback; a revised plan starts empty, folded and expanded, under a note with the old text', async () => {
       const drafts: boolean[] = [];
       const onDraft = (held: boolean) => { drafts.push(held); };
       const st = makeState({ pending: plan('p1') }).state;
@@ -232,9 +234,95 @@ export async function run(): Promise<number> {
       assert.strictEqual($<HTMLTextAreaElement>(m.container, 'textarea.qp-feedback').value, '');
       assert.strictEqual(isOpen(m.container), SHUT);
       assert.strictEqual($(m.container, '.qp-plantitle').textContent, 'Second take');
-      assert.strictEqual(drafts.at(-1), false);
+      assert.strictEqual(note(m.container), 'change it');
+      assert.ok(m.container.firstElementChild === $(m.container, '.qpanel.gone'), 'the note stands above the plan');
+      assert.strictEqual(drafts.at(-1), true, 'the note holds the drawer open');
       await m.unmount();
       assert.strictEqual(drafts.at(-1), false);
+    }));
+
+    /** Mounts a plan with `text` typed in its box. `to` swaps the state; `drafts` is all `onDraft` heard. */
+    const typed = async (text: string, over: Partial<PendingPlanState> = {}) => {
+      const drafts: boolean[] = [];
+      const onDraft = (held: boolean) => { drafts.push(held); };
+      const st = makeState({ pending: plan('p1'), ...over }).state;
+      const m = await render(h(PlanPanel, { state: st, onDraft }));
+      await typeInto($<HTMLTextAreaElement>(m.container, 'textarea.qp-feedback'), text);
+      return { m, drafts, to: (next: Partial<PendingPlanState>) => m.rerender(h(PlanPanel, { state: { ...st, ...next }, onDraft })) };
+    };
+
+    tally(await test('a plan that goes away with feedback typed leaves the text in a note that holds the drawer open', async () => {
+      const { m, drafts, to } = await typed('drop step two');
+      await to({ pending: null });
+      assert.strictEqual(note(m.container), 'drop step two');
+      assert.strictEqual($(m.container, '.qpanel.gone .qp-note').textContent, 'This text was not sent.');
+      assert.strictEqual(drafts.at(-1), true);
+      await m.unmount();
+    }));
+
+    tally(await test('a second text left unsent goes below the first in the same note', async () => {
+      const { m, to } = await typed('first');
+      await to({ pending: plan('p2') });
+      await typeInto($<HTMLTextAreaElement>(m.container, 'textarea.qp-feedback'), 'second');
+      await to({ pending: null });
+      assert.strictEqual(note(m.container), 'first\n\nsecond');
+      assert.strictEqual(m.container.querySelectorAll('.qpanel').length, 1);
+      await m.unmount();
+    }));
+
+    tally(await test('an accepted send leaves no note, also when the poll drops the plan before the answer is in', async () => {
+      let accept: () => void = () => {};
+      const reject = async (_t: string, onOk?: () => void) => { accept = onOk!; };
+      const { m, drafts, to } = await typed('drop step two', { reject });
+      await click($(m.container, '.qp-send'));
+      await act(async () => accept());
+      await to({ reject, phase: 'sent' });
+      await to({ reject, pending: null });
+      assert.strictEqual(m.container.innerHTML, '');
+      assert.strictEqual(drafts.at(-1), false);
+      await m.unmount();
+
+      const late = await typed('drop step two', { reject });
+      await click($(late.m.container, '.qp-send'));
+      await late.to({ reject, pending: null });
+      assert.strictEqual(note(late.m.container), 'drop step two', 'not known to be accepted yet');
+      await act(async () => accept());
+      assert.strictEqual(late.m.container.innerHTML, '');
+      await late.m.unmount();
+    }));
+
+    tally(await test('a refused send (404, 409) moves the text to a note at once, and it is still there when the plan clears', async () => {
+      const { m, drafts, to } = await typed('drop step two');
+      await to({ phase: 'gone' });
+      assert.strictEqual(note(m.container), 'drop step two');
+      assert.strictEqual(drafts.at(-1), true);
+      await to({ pending: null });
+      assert.strictEqual(note(m.container), 'drop step two');
+      await m.unmount();
+    }));
+
+    tally(await test('Discard drops the note and lets the drawer close; Copy puts the text on the clipboard and keeps it', async () => {
+      const copied: string[] = [];
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (t: string) => { copied.push(t); } } });
+      const { m, drafts, to } = await typed('drop step two');
+      await to({ pending: null });
+      const button = (name: string) => [...m.container.querySelectorAll<HTMLButtonElement>('.qpanel.gone .qp-term')].find(b => b.textContent === name)!;
+      await click(button('copy'));
+      assert.deepStrictEqual(copied, ['drop step two']);
+      assert.ok(button('copied'), 'the button says so');
+      assert.strictEqual(note(m.container), 'drop step two');
+      assert.strictEqual(drafts.at(-1), true);
+      await click(button('discard'));
+      assert.strictEqual(m.container.innerHTML, '');
+      assert.strictEqual(drafts.at(-1), false);
+      await m.unmount();
+    }));
+
+    tally(await test('only spaces typed: no note', async () => {
+      const { m, to } = await typed('  \n ');
+      await to({ pending: null });
+      assert.strictEqual(m.container.innerHTML, '');
+      await m.unmount();
     }));
 
     tally(await test('splitPlan: no heading falls back; fenced and markup-only headings are skipped; leading blank lines go; unrendered marks stay', () => {

@@ -46,7 +46,9 @@ the field to supply ([remote-access](remote-access.md)). Every other failure of 
 `ALLOWED_HOSTS` or a cross-site request included), else the status. The typed text and the picks stay. The next answer clears the note, and so do a new reply
 id and a session switch, so it never outlives the request it answers. A 404 or 409 is no failure: the panel turns to its gone note. An accepted send or
 dismiss clears the token and read-only rows too, and a refusal sets its own and clears the other. A result belongs to the reply it was sent for: when another
-reply is on screen by the time the POST ends, `usePendingReply` drops all of it, the phase and the rows included.
+reply is on screen by the time the POST ends, `usePendingReply` drops all of it, the phase and the rows included. One thing is kept: an accepted send still
+runs `onAccepted`, so the panel lets go of text that did arrive. Text that did not is never erased (#889): [remote-answer](remote-answer.md) for the question
+and plan panels' note, [remote-message](remote-message.md) for the follow-up the drawer holds.
 
 - **`QuestionPanel` is the terminal's AskUserQuestion dialog, not a chip wrap.** The question
   is the heading; each option is a full-width row — 15/500 label over a 13px description —
@@ -117,6 +119,7 @@ reply is on screen by the time the POST ends, `usePendingReply` drops all of it,
     - client/src/components/PanelChrome.tsx
     - client/src/components/QuestionPanel.tsx
     - client/src/components/PlanPanel.tsx
+    - client/src/components/UnsentNote.tsx
     - client/src/components/MessagePanel.tsx
     - client/src/components/ResumePanel.tsx
     - client/src/components/PermissionBanner.tsx

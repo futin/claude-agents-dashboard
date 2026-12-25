@@ -1,6 +1,6 @@
 import assert from 'node:assert';
 
-import { afterDismiss, afterPoll, afterSend, canSend, replyDraftHeld, replyOutcome } from '../../client/src/lib/pendingReply.js';
+import { afterDismiss, afterPoll, afterSend, canSend, dropSent, keepUnsent, replyDraftHeld, replyOutcome } from '../../client/src/lib/pendingReply.js';
 import type { WriteResult } from '../../client/src/lib/postWrite.js';
 
 function test(name: string, fn: () => void): boolean {
@@ -77,6 +77,21 @@ export function run(): number {
     assert.strictEqual(replyDraftHeld(pending, 'gone', 'hi'), false);
     assert.strictEqual(replyDraftHeld(pending, 'idle', ''), false);
     assert.strictEqual(replyDraftHeld(pending, 'idle', '  \n\t'), false);
+  }));
+
+  tally(test('keepUnsent: text left over goes below what is already kept, as typed; blank text changes nothing', () => {
+    assert.deepStrictEqual(keepUnsent([], ' use the cache '), [' use the cache ']);
+    assert.deepStrictEqual(keepUnsent(['old'], 'new'), ['old', 'new']);
+    const kept = ['old'];
+    assert.strictEqual(keepUnsent(kept, ''), kept);
+    assert.strictEqual(keepUnsent(kept, '  \n'), kept);
+  }));
+
+  tally(test('dropSent: an accepted text leaves the kept ones, the newest copy only; a text that is not there changes nothing', () => {
+    assert.deepStrictEqual(dropSent(['a', 'b'], 'b'), ['a']);
+    assert.deepStrictEqual(dropSent(['a', 'b', 'a'], 'a'), ['a', 'b']);
+    const kept = ['a'];
+    assert.strictEqual(dropSent(kept, 'z'), kept);
   }));
 
   console.log(`\n  ${p} passed, ${f} failed`);

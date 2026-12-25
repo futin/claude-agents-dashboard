@@ -5,12 +5,13 @@ import { Markdown } from './Markdown';
 import { parseInline, type Inline } from '../lib/markdown';
 import { MinimisedPanel, PanelHead } from './PanelChrome';
 import { collapsedSummary } from '../lib/panelCollapse';
-import { replyDraftHeld } from '../lib/pendingReply';
+import { dropSent, keepUnsent, replyDraftHeld } from '../lib/pendingReply';
 import { PLAN_FEEDBACK_CAP, PLAN_TEXT_CAP } from '../lib/textCaps';
 import { READ_ONLY_TEXT } from '../lib/writeRefusal';
 import type { PendingPlanState } from '../hooks/usePendingPlan';
 import { fenceScan } from '../../../shared/markdown-fence';
 import Chevron from './Chevron';
+import UnsentNote from './UnsentNote';
 
 /** Same shape `lib/markdown.ts` accepts for an ATX heading, so the two agree. */
 const HEADING_RE = /^(#{1,6})\s+(.*)$/;
@@ -94,9 +95,11 @@ export default function PlanPanel({ state, onDraft }: {
 }) {
   const { pending, phase, needsToken, readOnly, refused, reject, dismiss, setToken } = state;
   const [feedback, setFeedback] = useState('');
+  /** Feedback typed for a plan that went away before it was sent. */
+  const [unsent, setUnsent] = useState<readonly string[]>([]);
   const [open, setOpen] = useState(false);
   const [minimised, setMinimised] = useState(false);
-  const draft = replyDraftHeld(pending, phase, feedback);
+  const draft = replyDraftHeld(pending, phase, feedback) || unsent.length > 0;
   useEffect(() => { onDraft?.(draft); return () => onDraft?.(false); }, [draft, onDraft]);
   const planBoxId = useId();
   const { title, body } = useMemo(() => splitPlan(pending?.plan ?? ''), [pending?.plan]);
@@ -105,16 +108,31 @@ export default function PlanPanel({ state, onDraft }: {
   // included, so a re-proposed plan is never hidden behind an old stub.
   const planId = pending?.planId ?? null;
   useEffect(() => {
-    setFeedback('');
     setOpen(false);
     setMinimised(false);
   }, [planId]);
 
-  if (phase === 'gone') {
+  // Text left when its plan goes away moves to the note. An accepted send has already emptied the box.
+  const gone = phase === 'gone';
+  useEffect(() => {
+    setUnsent(cur => keepUnsent(cur, feedback));
+    setFeedback('');
+  }, [planId, gone]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const send = () => void reject(feedback, () => {
+    setFeedback(cur => (cur === feedback ? '' : cur));
+    setUnsent(cur => dropSent(cur, feedback));
+  });
+  const note = unsent.length > 0 && <UnsentNote texts={unsent} onDiscard={() => setUnsent([])} />;
+
+  if (gone) {
     return (
-      <div className="qpanel gone">
-        <span className="qp-note">That plan was decided in the terminal, or it expired.</span>
-      </div>
+      <>
+        {note}
+        <div className="qpanel gone">
+          <span className="qp-note">That plan was decided in the terminal, or it expired.</span>
+        </div>
+      </>
     );
   }
 
@@ -122,28 +140,34 @@ export default function PlanPanel({ state, onDraft }: {
   // over, and until then the form must not re-offer a send that would just 404.
   if (phase === 'sent') {
     return (
-      <div className="qpanel sent">
-        <span className="qp-note">✓ Sent back for revision · the session is re-planning</span>
-      </div>
+      <>
+        {note}
+        <div className="qpanel sent">
+          <span className="qp-note">✓ Sent back for revision · the session is re-planning</span>
+        </div>
+      </>
     );
   }
 
-  if (!pending) return null;
+  if (!pending) return <>{note}</>;
 
   if (minimised) {
     return (
-      <MinimisedPanel
-        badge="plan proposed"
-        summary={collapsedSummary({ kind: 'plan' })}
-        tone="plan"
-        onExpand={() => setMinimised(false)}
-      />
+      <>
+        {note}
+        <MinimisedPanel
+          badge="plan proposed"
+          summary={collapsedSummary({ kind: 'plan' })}
+          tone="plan"
+          onExpand={() => setMinimised(false)}
+        />
+      </>
     );
   }
 
   const busy = phase === 'submitting';
 
-  return (
+  const panel = (
     <div className="qpanel plan">
       <PanelHead
         badge="plan proposed"
@@ -224,7 +248,7 @@ export default function PlanPanel({ state, onDraft }: {
           type="button"
           className="qp-send"
           disabled={busy || !feedback.trim()}
-          onClick={() => void reject(feedback)}
+          onClick={send}
         >
           {busy ? 'sending…' : 'send back for revision'}
         </button>
@@ -234,4 +258,5 @@ export default function PlanPanel({ state, onDraft }: {
       </div>
     </div>
   );
+  return <>{note}{panel}</>;
 }

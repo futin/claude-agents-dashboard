@@ -46,9 +46,10 @@ export interface PendingReplyControl<P extends PendingPollPath, S extends string
   setToken: (t: string) => void;
   /**
    * Post `bodyOf(pending)` as the reply. A no-op unless `canSend(pending, phase, text)`; leave `text` out to skip the blank check. `onOk` runs on success,
-   * in the same update as the accepted phase. A result that ends once another reply is on screen is dropped whole, `onOk` included.
+   * in the same update as the accepted phase. A result that ends once another reply is on screen is dropped whole, `onOk` included. Only `onAccepted` still
+   * runs then: what was sent did arrive, so whoever holds the text can let it go.
    */
-  send: <B>(bodyOf: (pending: PendingOf<P>) => B, opts?: { text?: string; onOk?: () => void }) => Promise<void>;
+  send: <B>(bodyOf: (pending: PendingOf<P>) => B, opts?: { text?: string; onOk?: () => void; onAccepted?: () => void }) => Promise<void>;
   /** Post `bodyOf(pending)` as a dismissal; a late result is dropped as `send`'s is. */
   dismiss: <B>(bodyOf: (pending: PendingOf<P>) => B) => Promise<void>;
 }
@@ -143,21 +144,24 @@ export function usePendingReply<P extends PendingPollPath, S extends string>(
   }, []);
 
   /** Post `body` for the reply `current`. Null when that reply is not the one on screen, before the POST (nothing is sent) or by the time it ends. */
-  const post = useCallback(async (current: PendingOf<P>, body: unknown): Promise<{ outcome: ReplyOutcome; refused: string | null } | null> => {
+  const post = useCallback(async (
+    current: PendingOf<P>, body: unknown, onAccepted?: () => void
+  ): Promise<{ outcome: ReplyOutcome; refused: string | null } | null> => {
     const replyId = idOfRef.current(current);
     // A poll can swap the reply just before the render that shows it: 'submitting' would then stick on the new one, its result being dropped below.
     if (phaseFor.current !== replyId) return null;
     setPhase('submitting');
     const result = await postWrite(`/api/sessions/${encodeURIComponent(id)}/${answerPath}`, { token: tokenRef.current, body });
-    if (phaseFor.current !== replyId) return null;
     const outcome = replyOutcome(result);
+    if (outcome === 'ok') onAccepted?.();
+    if (phaseFor.current !== replyId) return null;
     return { outcome, refused: outcome === 'error' ? failedWriteText(result) : null };
   }, [id, answerPath]);
 
-  const send = useCallback(async <B>(bodyOf: (pending: PendingOf<P>) => B, opts: { text?: string; onOk?: () => void } = {}): Promise<void> => {
+  const send = useCallback(async <B>(bodyOf: (pending: PendingOf<P>) => B, opts: { text?: string; onOk?: () => void; onAccepted?: () => void } = {}): Promise<void> => {
     const current = pending;
     if (!current || !canSend(current, phase, opts.text)) return;
-    const result = await post(current, bodyOf(current));
+    const result = await post(current, bodyOf(current), opts.onAccepted);
     if (!result) return;
     if (result.outcome === 'ok') opts.onOk?.();
     apply(afterSend(result.outcome, sentPhase, result.refused));

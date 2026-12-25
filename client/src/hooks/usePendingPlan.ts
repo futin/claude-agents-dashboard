@@ -21,8 +21,8 @@ export interface PendingPlanState {
   readOnly: boolean;
   /** Why the last send or dismiss failed when it was no token or read-only refusal; null when none. */
   refused: string | null;
-  /** Send the plan back for revision. Feedback is required — see plans.ts. */
-  reject: (feedback: string) => Promise<void>;
+  /** Send the plan back for revision. Feedback is required — see plans.ts. `onAccepted` runs once the server took it. */
+  reject: (feedback: string, onAccepted?: () => void) => Promise<void>;
   /** Hand the plan back to its card in the terminal. */
   dismiss: () => Promise<void>;
   setToken: (t: string) => void;
@@ -40,8 +40,8 @@ export function usePendingPlan(id: string): PendingPlanState {
   const reply = usePendingReply({ id, pollPath: 'plan', answerPath: 'plan-answer', idOf: p => p.planId, sentPhase: 'sent' });
   const { send, dismiss: drop } = reply;
 
-  const reject = useCallback((feedback: string) => send(
-    (p): PlanAnswerRequest => ({ planId: p.planId, verdict: 'reject', feedback }), { text: feedback }
+  const reject = useCallback((feedback: string, onAccepted?: () => void) => send(
+    (p): PlanAnswerRequest => ({ planId: p.planId, verdict: 'reject', feedback }), { text: feedback, onAccepted }
   ), [send]);
 
   const dismiss = useCallback(() => drop((p): PlanAnswerRequest => ({ planId: p.planId, verdict: 'dismiss' })), [drop]);

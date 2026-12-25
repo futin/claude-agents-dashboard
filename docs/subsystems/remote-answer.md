@@ -298,10 +298,16 @@ then turn tailnet trust off and use the token; behind a *public* tunnel it is th
   `PanelHead` collapses the panel to a one-line `.qpanel.min` stub (badge +
   `collapsedSummary()` text + caret), which drops the `vh` cap and hands the height back to
   the chat.
-  State is **per panel and per ask**: it lives in the panel's own `useState` and is reset by
-  the same effect that clears the draft on a new `questionId`. Deliberately **not**
+  State is **per panel and per ask**: it lives in the panel's own `useState` and is reset on a
+  new `questionId`. Deliberately **not**
   persisted — a collapsed panel that survived a reload, or outlived the question it was
   hiding, is a wait you can miss. There is no auto-collapse heuristic for the same reason.
+- **A typed "Other" answer survives its question (#889).** Typed text goes away only when the server accepted it or the person removes it. A question that
+  is answered elsewhere, expires or gives way to a new one while Other is picked with text in it leaves that text in a note above the panel (`UnsentNote`):
+  `This text was not sent.`, the text (several answers a blank line apart), **copy** and **discard**. So does a send refused with 404 or 409. The next question
+  starts empty under the note, a second unsent text goes below the first, and the note holds the drawer open until **discard** ([chat](chat.md)). An accepted
+  answer never leaves one, also when the poll drops the question before the server's yes is in (`keepUnsent` and `dropSent` in `lib/pendingReply.ts`). The
+  note lives in the open drawer, so ✕ or a page reload ends it.
 
 <!-- docs-sync:
   sources:

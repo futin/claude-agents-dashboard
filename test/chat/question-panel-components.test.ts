@@ -1,11 +1,12 @@
 /**
  * `QuestionPanel` mounted in a browser: the gone / answered banners, nothing without a question, the minimised stub, pick-one and pick-any option rows
  * with their marks, the `Other` block and its field, send gated on every question answered and the answers it hands over, the busy lock, the refusal
- * notes, `onDraft` tracking a typed Other answer, and a new question resetting the draft. `questionDraftHeld` is pinned directly for its own guards.
+ * notes, `onDraft` tracking a typed Other answer, a new question resetting the draft, and the note that keeps an Other answer which was never sent.
+ * `questionDraftHeld` is pinned directly for its own guards.
  */
 import assert from 'node:assert';
 
-import { createElement as h } from 'react';
+import { act, createElement as h } from 'react';
 
 import { $, click, installDom, render, test, typeInto, type Dom } from '../client-dom.js';
 import type { PendingQuestion, PendingQuestionItem, QuestionAnswer } from '../../shared/types.js';
@@ -37,6 +38,8 @@ export async function run(): Promise<number> {
   const dom: Dom = installDom();
   const { default: QuestionPanel, questionDraftHeld, OTHER } = await import('../../client/src/components/QuestionPanel.js');
   const { READ_ONLY_TEXT } = await import('../../client/src/lib/writeRefusal.js');
+  /** The unsent text the note shows, null without one. */
+  const note = (root: ParentNode) => root.querySelector('.qpanel.gone .qp-unsent')?.textContent ?? null;
   const texts = (root: ParentNode, sel: string) => [...root.querySelectorAll(sel)].map(e => e.textContent ?? '');
   let p = 0, f = 0;
   const tally = (ok: boolean) => { if (ok) p++; else f++; };
@@ -180,7 +183,7 @@ export async function run(): Promise<number> {
       await m.unmount();
     }));
 
-    tally(await test('onDraft: true only while Other is picked with text in it; a new question clears the draft and re-expands; unmount reports false', async () => {
+    tally(await test('onDraft: true only while Other is picked with text in it; a new question starts unpicked and expanded under a note with the old text; unmount reports false', async () => {
       const drafts: boolean[] = [];
       const onDraft = (held: boolean) => { drafts.push(held); };
       const st = makeState({ pending: ask('q1', [pickOne]) }).state;
@@ -192,16 +195,99 @@ export async function run(): Promise<number> {
       assert.strictEqual(drafts.at(-1), true);
       await click($(m.container, '.qp-min'));
       await m.rerender(h(QuestionPanel, { state: { ...st, pending: ask('q2', [pickOne]) }, onDraft }));
-      assert.strictEqual(drafts.at(-1), false);
+      assert.strictEqual(note(m.container), 'mine');
+      assert.ok(m.container.firstElementChild === $(m.container, '.qpanel.gone'), 'the note stands above the question');
+      assert.strictEqual(drafts.at(-1), true, 'the note holds the drawer open');
       assert.ok(m.container.querySelector('.qpanel.min') === null, 'a fresh question is never hidden behind the stub');
       assert.ok(m.container.querySelectorAll('.qp-opt').length > 0, 'its options are drawn');
       assert.ok(m.container.querySelector('.qp-opt.on') === null, 'and none is picked');
       await click($(m.container, '.qp-opt.other'));
+      assert.strictEqual($<HTMLInputElement>(m.container, 'input.qp-other').value, '', 'the new box is empty');
       await typeInto($<HTMLInputElement>(m.container, 'input.qp-other'), 'again');
       assert.strictEqual(drafts.at(-1), true);
       const before = drafts.length;
       await m.unmount();
       assert.deepStrictEqual(drafts.slice(before), [false], 'unmounting while a draft is held reports false (#519)');
+    }));
+
+    /** Mounts a question per entry of `texts`, each with Other picked and that text typed. `to` swaps the state; `drafts` is all `onDraft` heard. */
+    const typed = async (texts: string[], over: Partial<PendingQuestionState> = {}) => {
+      const drafts: boolean[] = [];
+      const onDraft = (held: boolean) => { drafts.push(held); };
+      const st = makeState({ pending: ask('q1', texts.map(() => pickOne)), ...over }).state;
+      const m = await render(h(QuestionPanel, { state: st, onDraft }));
+      for (const [i, text] of texts.entries()) {
+        const q = m.container.querySelectorAll('.qp-q')[i];
+        await click($(q, '.qp-opt.other'));
+        await typeInto($<HTMLInputElement>(q, 'input.qp-other'), text);
+      }
+      return { m, drafts, to: (next: Partial<PendingQuestionState>) => m.rerender(h(QuestionPanel, { state: { ...st, ...next }, onDraft })) };
+    };
+
+    tally(await test('a question that goes away with Other answers typed leaves them in one note, a blank line between, that holds the drawer open', async () => {
+      const { m, drafts, to } = await typed(['feature/x', 'only lint']);
+      await to({ pending: null });
+      assert.strictEqual(note(m.container), 'feature/x\n\nonly lint');
+      assert.strictEqual(drafts.at(-1), true);
+      await m.unmount();
+    }));
+
+    tally(await test('an accepted answer leaves no note, also when the poll drops the question before the answer is in', async () => {
+      let accept: () => void = () => {};
+      const submit = async (_a: QuestionAnswer[], onOk?: () => void) => { accept = onOk!; };
+      const { m, drafts, to } = await typed(['feature/x'], { submit });
+      await click($(m.container, '.qp-send'));
+      await act(async () => accept());
+      await to({ submit, phase: 'submitted' });
+      await to({ submit, pending: null });
+      assert.strictEqual(m.container.innerHTML, '');
+      assert.strictEqual(drafts.at(-1), false);
+      await m.unmount();
+
+      const late = await typed(['feature/x'], { submit });
+      await click($(late.m.container, '.qp-send'));
+      await late.to({ submit, pending: null });
+      assert.strictEqual(note(late.m.container), 'feature/x', 'not known to be accepted yet');
+      await act(async () => accept());
+      assert.strictEqual(late.m.container.innerHTML, '');
+      await late.m.unmount();
+    }));
+
+    tally(await test('a refused answer (404, 409) moves the text to a note at once, and it is still there when the question clears', async () => {
+      const { m, drafts, to } = await typed(['feature/x']);
+      await to({ phase: 'gone' });
+      assert.strictEqual(note(m.container), 'feature/x');
+      assert.strictEqual(drafts.at(-1), true);
+      await to({ pending: null });
+      assert.strictEqual(note(m.container), 'feature/x');
+      await m.unmount();
+    }));
+
+    tally(await test('Discard drops the note and lets the drawer close; Copy puts the text on the clipboard and keeps it', async () => {
+      const copied: string[] = [];
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (t: string) => { copied.push(t); } } });
+      const { m, drafts, to } = await typed(['feature/x']);
+      await to({ pending: null });
+      const button = (name: string) => [...m.container.querySelectorAll<HTMLButtonElement>('.qpanel.gone .qp-term')].find(b => b.textContent === name)!;
+      await click(button('copy'));
+      assert.deepStrictEqual(copied, ['feature/x']);
+      assert.strictEqual(note(m.container), 'feature/x');
+      await click(button('discard'));
+      assert.strictEqual(m.container.innerHTML, '');
+      assert.strictEqual(drafts.at(-1), false);
+      await m.unmount();
+    }));
+
+    tally(await test('no note for only spaces, nor for text under an Other that is no longer picked', async () => {
+      const spaces = await typed(['  ']);
+      await spaces.to({ pending: null });
+      assert.strictEqual(spaces.m.container.innerHTML, '');
+      await spaces.m.unmount();
+      const unpicked = await typed(['feature/x']);
+      await click($(unpicked.m.container, '.qp-opt.other'));
+      await unpicked.to({ pending: null });
+      assert.strictEqual(unpicked.m.container.innerHTML, '');
+      await unpicked.m.unmount();
     }));
 
     tally(await test('a question added under the same id starts unanswered, and tapping it picks it', async () => {

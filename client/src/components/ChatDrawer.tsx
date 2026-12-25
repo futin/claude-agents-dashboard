@@ -208,7 +208,7 @@ export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAv
   const prevMode = useRef(mode);
 
   // Every exit but ✕ reads this, as JobDrawer's does: a half-typed reply, follow-up, plan revision or "Other" answer survives a stray key, tap or Back.
-  // The text lives in the leaf panels, so each reports its own draft and one panel clearing its flag never releases another's.
+  // Only a panel knows whether its box is on screen, so each reports its own draft and one panel clearing its flag never releases another's.
   const drafts = useRef({ resume: false, message: false, plan: false, question: false });
   const keepOpen = useRef(false);
   const onDraft = useMemo(() => {
@@ -218,6 +218,8 @@ export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAv
     };
     return { resume: report('resume'), message: report('message'), plan: report('plan'), question: report('question') };
   }, []);
+  // One follow-up for the reply window and the resume box: a window that ends takes its panel away, never the text (#889).
+  const [followUp, setFollowUp] = useState('');
   const [backGen, setBackGen] = useState(0);
 
   useEffect(() => {
@@ -449,14 +451,19 @@ export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAv
                 {/* And for a turn-end reply window. One-entry-per-session per store and
                     a session parks on one thing at a time, so at most one of the three
                     panels renders. */}
-                <MessagePanel state={message} suggestion={suggestion} nextStep={nextStep} onDraft={onDraft.message} />
+                <MessagePanel state={message} text={followUp} setText={setFollowUp} suggestion={suggestion} nextStep={nextStep} onDraft={onDraft.message} />
 
                 {/* The opposite case: a dashboard session whose turn is OVER — window
                     expired, released, or capped out. Sends `resume` through the spawn
                     path; the same transcript (same id) continues, so this drawer
                     live-tails the answer. Can render under MessagePanel's "gone" note,
                     which is the natural hand-off. */}
-                {canResume && <ResumePanel session={session} suggestion={suggestion} nextStep={nextStep} continueOn={offer} onDraft={onDraft.resume} />}
+                {canResume && (
+                  <ResumePanel
+                    session={session} text={followUp} setText={setFollowUp} suggestion={suggestion} nextStep={nextStep} continueOn={offer}
+                    onDraft={onDraft.resume}
+                  />
+                )}
 
                 {offer?.copy && (
                   <div className="qpanel resume">
