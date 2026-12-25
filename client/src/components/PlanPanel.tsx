@@ -123,7 +123,8 @@ export default function PlanPanel({ state, onDraft }: {
   }, [planId, gone]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const send = () => void reject(feedback, () => {
-    setFeedback(cur => (cur === feedback ? '' : cur));
+    // The answer can come in once the next plan is on screen, and that plan's box may hold the same words.
+    if (typedFor.current === planId) setFeedback(cur => (cur === feedback ? '' : cur));
     setUnsent(cur => dropSent(cur, planId, feedback));
   });
   const note = unsent.length > 0 && <UnsentNote texts={unsent.map(u => u.text)} onDiscard={() => setUnsent([])} />;
