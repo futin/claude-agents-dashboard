@@ -244,10 +244,10 @@ export function parseMarkdown(src: string): Block[] {
       const align = splitRow(lines[i + 1]).map(alignOf);
       const rows: Inline[][][] = [];
       i += 2;
-      for (; i < lines.length && lines[i].includes('|') && lines[i].trim(); i++) {
+      for (; i < lines.length && lines[i].includes('|') && !openFence(lines[i]); i++) {
         rows.push(splitRow(lines[i]).map(parseInline));
       }
-      i--; // the loop above stopped on a non-row line
+      i--; // the loop above stopped on a non-row line, a fence opener included
       blocks.push({ t: 'table', head, align, rows });
       continue;
     }
