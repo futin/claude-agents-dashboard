@@ -1032,7 +1032,7 @@ export async function servePlanWait(config: Config, req: IncomingMessage, res: S
   if (!sessionId || !ID_RE.test(sessionId)) return sendJson(res, 400, { error: 'bad sessionId' });
   if (!sessionExists(sessionId)) return sendJson(res, 404, { error: 'unknown session' });
 
-  const plan = sanitizePlan(body.toolInput);
+  const { plan, truncated } = sanitizePlan(body.toolInput);
   if (!plan) return sendJson(res, 400, { error: 'no usable plan' });
 
   let planId = '';
@@ -1040,7 +1040,7 @@ export async function servePlanWait(config: Config, req: IncomingMessage, res: S
   planId = registerPlan(sessionId, plan, clampTimeout(body.timeoutMs), (result: PlanWaitResult) => {
     if (res.writableEnded) return;
     sendJson(res, 200, result);
-  });
+  }, truncated);
   if (res.destroyed) cancelPlan(sessionId, planId);
 
   maybeSend(config, 'plan', {

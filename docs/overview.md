@@ -3,7 +3,8 @@
 A **monolith split into three domains**: a Node backend (`server/`), a Vite + React +
 TypeScript frontend (`client/`), and the shared API contract (`shared/`). One repo, one
 deploy. The **only** data crossing the frontend/backend boundary is the typed JSON
-payloads defined in `shared/types.ts` (the only code both sides run is `shared/frontmatter.ts`, `shared/gitUpstream.ts`, `shared/cron.ts` and `shared/routine-file.ts`) — when adding an API field, edit that file first,
+payloads defined in `shared/types.ts` (the only code both sides run is `shared/frontmatter.ts`, `shared/gitUpstream.ts`, `shared/cron.ts`, `shared/routine-file.ts`
+and `shared/markdown-fence.ts`) — when adding an API field, edit that file first,
 then the server producer, then the client consumer.
 
 Everything the dashboard shows is read straight off disk from
@@ -74,7 +75,7 @@ The routes and their write class, the guards every request passes first, and how
 
 - `server/` — the Node backend, run by `tsx` in dev and prod: `index.ts` dispatches, `api.ts` handles, `lib/` holds everything else.
 - `client/` — the Vite + React app: `src/components/` the views, `src/hooks/` the polls and writes, `src/lib/` their pure rules.
-- `shared/` — `types.ts`, the API contract, plus the four zero-dep modules both sides run (above).
+- `shared/` — `types.ts`, the API contract, plus the five zero-dep modules both sides run (above).
 - `test/` — node-assert suites in feature folders, `test/guards/` for the source guards, `test/visual/` for `pnpm test:visual`.
 - `plugin/` — the installable Claude Code plugin, with the generated `plugin/lib/*.mjs`; `.claude-plugin/marketplace.json` points at it.
 - `scripts/` — the hook scripts `pnpm hooks:install` links, and the sources of the other `pnpm` scripts in `package.json`.

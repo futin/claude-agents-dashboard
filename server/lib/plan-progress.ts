@@ -13,6 +13,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { fenceScan } from '../../shared/markdown-fence.js';
 import type { SessionTask } from '../../shared/types.js';
 
 export type PlanSignal =
@@ -163,11 +164,10 @@ export function compareTaskIds(a: string, b: string): number {
 export function parsePlanHeadings(text: string): PlanHeading[] {
   const out: PlanHeading[] = [];
   const seen = new Set<string>();
-  let fenced = false;
+  const scan = fenceScan();
   for (const raw of text.split('\n')) {
     const line = raw.replace(/\r$/, '');
-    if (line.trimStart().startsWith('```')) { fenced = !fenced; continue; }
-    if (fenced) continue;
+    if (scan(line) !== 'text') continue;
     const m = HEADING_RE.exec(line);
     if (!m || seen.has(m[1])) continue;
     seen.add(m[1]);

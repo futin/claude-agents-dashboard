@@ -28,7 +28,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { noteTerminalHandoff } from './permissions.js';
-import { createWaitStore, type WaitEntry } from './wait-store.js';
+import { createWaitStore, cutText, type WaitEntry } from './wait-store.js';
 import type { PendingPlan, PlanAnswerRequest, PlanWaitResult } from '../../shared/types.js';
 
 /** A plan is markdown and can be long; cap it so a runaway tool input can't pin memory. */
@@ -42,6 +42,7 @@ export type PlanOutcome = 'ok' | 'not-found' | 'mismatch' | 'malformed';
 interface Entry extends WaitEntry<PlanWaitResult> {
   planId: string;
   plan: string;
+  truncated: boolean;
   askedAt: string;
 }
 
@@ -56,14 +57,17 @@ const store = createWaitStore<Entry, PlanWaitResult>({
 
 /**
  * Pull the plan markdown out of an `ExitPlanMode` tool input. Tolerant like
- * `sanitizeQuestions`: anything unusable returns '', which tells the caller to
- * refuse the registration — and a refused registration means the hook falls
- * through to the plan card, which is always the safe direction.
+ * `sanitizeQuestions`: anything unusable returns an empty `plan`, which tells the
+ * caller to refuse the registration — and a refused registration means the hook
+ * falls through to the plan card, which is always the safe direction.
+ *
+ * `truncated` says the plan was longer than {@link PLAN_CAP}: the panel must tell the reader, who would otherwise judge a plan by its first part.
  */
-export function sanitizePlan(toolInput: unknown): string {
+export function sanitizePlan(toolInput: unknown): { plan: string; truncated: boolean } {
   const input = toolInput as { plan?: unknown } | null;
-  if (!input || typeof input !== 'object' || typeof input.plan !== 'string') return '';
-  return input.plan.trim().slice(0, PLAN_CAP);
+  if (!input || typeof input !== 'object' || typeof input.plan !== 'string') return { plan: '', truncated: false };
+  const { text, cut } = cutText(input.plan.trim(), PLAN_CAP);
+  return { plan: text, truncated: cut };
 }
 
 /**
@@ -92,13 +96,15 @@ export function register(
   sessionId: string,
   plan: string,
   timeoutMs: number,
-  resolve: (r: PlanWaitResult) => void
+  resolve: (r: PlanWaitResult) => void,
+  truncated = false
 ): string {
   const planId = randomUUID();
   const entry: Entry = {
     planId,
     sessionId,
     plan,
+    truncated,
     askedAt: new Date().toISOString(),
     timer: setTimeout(() => store.settle(entry, { status: 'timeout' }), timeoutMs),
     resolve
@@ -111,7 +117,7 @@ export function register(
 export function getPendingPlan(sessionId: string): PendingPlan | null {
   const entry = store.get(sessionId);
   if (!entry) return null;
-  return { planId: entry.planId, askedAt: entry.askedAt, plan: entry.plan };
+  return { planId: entry.planId, askedAt: entry.askedAt, plan: entry.plan, ...(entry.truncated ? { truncated: true as const } : {}) };
 }
 
 /**

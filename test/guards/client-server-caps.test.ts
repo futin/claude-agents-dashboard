@@ -14,7 +14,8 @@ import { SYNC_SCAN_LIMIT } from '../../client/src/lib/gitSync.js';
 import { GIT_BRANCH_CAP } from '../../client/src/lib/gitStatsText.js';
 import { LIMITS } from '../../client/src/lib/settings.js';
 import {
-  CHAT_MAX_WINDOW_MB, CHAT_MESSAGES_HINT, CHAT_TEXT_CAP, CHAT_TOOL_BODY_CAP, CHAT_WINDOW_KB, MESSAGE_TEXT_CAP, PLAN_FEEDBACK_CAP, QUESTION_OTHER_CAP
+  CHAT_MAX_WINDOW_MB, CHAT_MESSAGES_HINT, CHAT_TEXT_CAP, CHAT_TOOL_BODY_CAP, CHAT_WINDOW_KB, MESSAGE_TEXT_CAP, PLAN_FEEDBACK_CAP, PLAN_TEXT_CAP,
+  QUESTION_OTHER_CAP
 } from '../../client/src/lib/textCaps.js';
 import { QUICK_TIMEOUT_SECS } from '../../client/src/lib/gitQuick.js';
 import { OLDER_PROJECTS_DAYS } from '../../client/src/lib/projectsView.js';
@@ -28,7 +29,7 @@ import { MAX_BRANCHES } from '../../server/lib/git-stats.js';
 import { TEXT_CAP } from '../../server/lib/messages.js';
 import { SELECTED_CAP } from '../../server/lib/pending.js';
 import { MAX_ANSWER_SECS, MAX_IDLE_SECS, MIN_ANSWER_SECS } from '../../server/lib/settings.js';
-import { FEEDBACK_CAP } from '../../server/lib/plans.js';
+import { FEEDBACK_CAP, PLAN_CAP } from '../../server/lib/plans.js';
 import {
   HOURS_PER_WEEK as SERVER_HOURS_PER_WEEK, TRUSTED_OK as SERVER_TRUSTED_OK
 } from '../../server/lib/usage-forecast.js';
@@ -96,6 +97,7 @@ export function run(): number {
   pin(['SYNC_SCAN_LIMIT', 'client/src/lib/gitSync.ts', SYNC_SCAN_LIMIT], ['SCAN_CAPS.limit', API, SCAN_CAPS.limit]);
   pin(['MESSAGE_TEXT_CAP', 'client/src/lib/textCaps.ts', MESSAGE_TEXT_CAP], ['TEXT_CAP', 'server/lib/messages.ts', TEXT_CAP]);
   pin(['PLAN_FEEDBACK_CAP', 'client/src/lib/textCaps.ts', PLAN_FEEDBACK_CAP], ['FEEDBACK_CAP', 'server/lib/plans.ts', FEEDBACK_CAP]);
+  pin(['PLAN_TEXT_CAP', 'client/src/lib/textCaps.ts', PLAN_TEXT_CAP], ['PLAN_CAP', 'server/lib/plans.ts', PLAN_CAP]);
   pin(['QUESTION_OTHER_CAP', 'client/src/lib/textCaps.ts', QUESTION_OTHER_CAP], ['SELECTED_CAP', 'server/lib/pending.ts', SELECTED_CAP]);
   pin(['TRUST_FLOOR_MIN', PROFILE, TRUST_FLOOR_MIN], ['TRUST_FLOOR_MIN', 'server/lib/usage-history.ts', SERVER_TRUST_FLOOR_MIN]);
   pin(['TRUSTED_OK', PROFILE, TRUSTED_OK], ['TRUSTED_OK', FORECAST, SERVER_TRUSTED_OK]);

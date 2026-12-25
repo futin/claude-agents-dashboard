@@ -22,7 +22,7 @@ jq -cn --arg r "$REASON" '{
 The reason is written to be read as an answer, not as a refusal:
 
 ```ts
-// server/lib/pending.ts:157-158
+// server/lib/pending.ts:166-167
 return `The user answered via the dashboard (not the terminal dialog) — ${lines[0]}. `
   + 'Treat this as the user\'s selection and continue; do not ask again.';
 ```
@@ -101,7 +101,7 @@ is a pure function over questions and answers, and it has real logic — a singl
 one sentence, several get a bulleted list:
 
 ```ts
-// server/lib/pending.ts:150-163
+// server/lib/pending.ts:159-172
 export function composeReason(questions: PendingQuestionItem[], answers: QuestionAnswer[]): string {
   const byIndex = new Map(answers.map(a => [a.index, a.selected]));
   const lines = questions.map((q, i) => {

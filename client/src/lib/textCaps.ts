@@ -8,6 +8,8 @@
 export const MESSAGE_TEXT_CAP = 4000;
 /** `server/lib/plans.ts` `FEEDBACK_CAP`: the plan feedback the server slices to this length. */
 export const PLAN_FEEDBACK_CAP = 2000;
+/** `server/lib/plans.ts` `PLAN_CAP`: where a held plan is cut, stated by the plan panel under a plan that was. */
+export const PLAN_TEXT_CAP = 20_000;
 /** `server/lib/pending.ts` `SELECTED_CAP`: a question's free-text "Other" answer longer than this is refused as malformed. */
 export const QUESTION_OTHER_CAP = 500;
 
