@@ -11,7 +11,8 @@
  *   - a valid file installs, and with our nine entries taken back out it is the user's file again, key order included — install, re-install and
  *     `--uninstall` alike, foreign hooks sharing a matcher group with ours kept in that group;
  *   - a symlinked `settings.json` (a dotfiles setup) is written through, the link kept, and a link that resolves to no file is refused up front;
- *   - `--dry-run` writes nothing, `--force` is what replaces a real file on a link path, and the default `~/.claude` keeps the literal `$HOME` commands.
+ *   - `--dry-run` writes nothing, `--force` is what replaces a real file on a link path, and the default `~/.claude` keeps the literal `$HOME` commands;
+ *   - `--uninstall` decides once per hook whether it is this checkout's, and the link and its entries go or stay together (#868); a bare `--` is skipped.
  */
 
 import assert from 'node:assert';
@@ -68,6 +69,13 @@ function installAtHome(s: Scratch, home: string): Result {
   const env: Record<string, string | undefined> = { ...process.env, HOME: home };
   delete env.CLAUDE_CONFIG_DIR;
   return runScript(s, env, []);
+}
+
+/** A second checkout beside the scratch's own, sharing its Claude folder. */
+function secondCheckout(s: Scratch): Scratch {
+  const repo = path.join(s.repo, '..', 'repo-b');
+  fs.cpSync(path.join(REPO, 'scripts'), path.join(repo, 'scripts'), { recursive: true });
+  return { ...s, repo };
 }
 
 interface Hook { type?: string; command: string; timeout?: number }
@@ -136,6 +144,21 @@ const links = (s: Scratch): string[] => {
   const dir = path.join(s.claude, 'hooks');
   return fs.existsSync(dir) ? fs.readdirSync(dir).filter(n => fs.lstatSync(path.join(dir, n)).isSymbolicLink()) : [];
 };
+/** Install from `s` into a user's own file, and drop the backup that made, so that any backup found later is the uninstall's. */
+function installed(s: Scratch): void {
+  write(s, FOREIGN);
+  const r = install(s);
+  assert.strictEqual(r.status, 0, r.out);
+  assert.strictEqual(links(s).length, LINK_NAMES.length);
+  for (const b of backups(s)) fs.rmSync(path.join(s.claude, b));
+}
+/** Every entry and link of `names` is there, complete, and no other of ours is. */
+function assertOnlyHooks(s: Scratch, names: string[]): void {
+  assert.deepStrictEqual(ourRows(s, read(s)), expectedRows(s).filter(row => names.some(n => row.endsWith(`|${ourCmd(s, n)}`))));
+  assert.strictEqual(JSON.stringify(withoutOurs(s, read(s))), JSON.stringify(FOREIGN));
+  assert.deepStrictEqual(fs.readdirSync(path.join(s.claude, 'hooks')).filter(n => LINK_NAMES.includes(n)).sort(), [...names].sort());
+}
+const planLines = (out: string): string[] => out.match(/^ {2}(?:remove|kept|absent) .*$/gm) ?? [];
 const commands = (settings: unknown): string[] =>
   Object.values((settings as { hooks?: Record<string, { hooks: { command: string }[] }[]> }).hooks ?? {})
     .flatMap(groups => groups.flatMap(g => g.hooks.map(h => h.command)));
@@ -333,6 +356,111 @@ export function run(): number {
     assert.strictEqual(r.status, 0, r.out);
     assert.strictEqual(JSON.stringify(read(s)), JSON.stringify(FOREIGN), 'foreign hooks stay in their own groups, in their own order');
     assert.deepStrictEqual(links(s), []);
+  }))) p++; else f++;
+
+  if (test('a bare `--` is skipped: `-- --dry-run`, `-- --uninstall` and `-- --force` do what they do without it, and an unknown option still exits 2', fresh(s => {
+    const plain = install(s, '--dry-run');
+    const dashed = install(s, '--', '--dry-run');
+    assert.strictEqual(dashed.status, 0, dashed.out);
+    assert.strictEqual(dashed.out, plain.out);
+    assert.deepStrictEqual(fs.readdirSync(s.claude), [], 'nothing written');
+
+    installed(s);
+    const real = path.join(s.claude, 'hooks', 'stop-notify.sh');
+    fs.rmSync(real);
+    fs.writeFileSync(real, '# my copy\n');
+    const forced = install(s, '--', '--force');
+    assert.strictEqual(forced.status, 0, forced.out);
+    assert.strictEqual(fs.readlinkSync(real), path.join(s.repo, 'scripts', 'stop-notify-hook.sh'));
+
+    const un = install(s, '--', '--uninstall');
+    assert.strictEqual(un.status, 0, un.out);
+    assertOnlyHooks(s, []);
+
+    for (const flags of [['--nope'], ['--', '--nope']]) {
+      const bad = install(s, ...flags);
+      assert.strictEqual(bad.status, 2);
+      assert.match(bad.out, /unknown option: --nope/);
+    }
+  }))) p++; else f++;
+
+  // The command string is the same for every checkout, so the entries used to go while the links stayed: the other checkout's hooks went silent (#868).
+  if (test('--uninstall from a second checkout keeps the first one’s hooks: links and settings.json as they were, no backup, exit 0, --force or not', fresh(s => {
+    installed(s);
+    const b = secondCheckout(s);
+    const body = fs.readFileSync(s.settings, 'utf8');
+    for (const flags of [['--uninstall'], ['--uninstall', '--force']]) {
+      const r = install(b, ...flags);
+      assert.strictEqual(r.status, 0, r.out);
+      assert.strictEqual(fs.readFileSync(s.settings, 'utf8'), body);
+      assert.deepStrictEqual(backups(s), []);
+      assertOnlyHooks(s, LINK_NAMES);
+      for (const n of LINK_NAMES) assert.ok(fs.readlinkSync(path.join(s.claude, 'hooks', n)).startsWith(path.join(s.repo, 'scripts')), n);
+      const kept = planLines(r.out);
+      assert.strictEqual(kept.length, LINK_NAMES.length, `one line per hook:\n${r.out}`);
+      for (const line of kept) assert.match(line, /^ {2}kept .*--uninstall/);
+      assert.ok(kept.every(line => line.includes(path.join(s.repo, 'scripts'))), `each line names the first checkout's script:\n${r.out}`);
+    }
+  }))) p++; else f++;
+
+  if (test('--uninstall from a second checkout takes the one hook linked to it, both its entries included, and --dry-run prints the same plan', fresh(s => {
+    installed(s);
+    const b = secondCheckout(s);
+    const link = path.join(s.claude, 'hooks', 'permission-notify.sh');
+    fs.rmSync(link);
+    fs.symlinkSync(path.join(b.repo, 'scripts', 'permission-notify-hook.sh'), link);
+    const body = fs.readFileSync(s.settings, 'utf8');
+    const dry = install(b, '--dry-run', '--uninstall');
+    assert.strictEqual(dry.status, 0, dry.out);
+    assert.strictEqual(fs.readFileSync(s.settings, 'utf8'), body);
+    assert.strictEqual(links(s).length, LINK_NAMES.length);
+    assert.deepStrictEqual(backups(s), []);
+
+    const r = install(b, '--uninstall');
+    assert.strictEqual(r.status, 0, r.out);
+    assertOnlyHooks(s, LINK_NAMES.filter(n => n !== 'permission-notify.sh'));
+    assert.deepStrictEqual(planLines(dry.out), planLines(r.out));
+    assert.strictEqual(planLines(r.out).filter(l => l.startsWith('  remove ')).length, 3, `one link, two entries:\n${r.out}`);
+  }))) p++; else f++;
+
+  if (test('--uninstall removes the entries of a hook whose link was deleted by hand', fresh(s => {
+    installed(s);
+    fs.rmSync(path.join(s.claude, 'hooks', 'remote-decision.sh'));
+    const r = install(s, '--uninstall');
+    assert.strictEqual(r.status, 0, r.out);
+    assertOnlyHooks(s, []);
+  }))) p++; else f++;
+
+  if (test('--uninstall clears dangling links and their entries: the checkout they point at was deleted', fresh(s => {
+    installed(s);
+    const b = secondCheckout(s);
+    fs.rmSync(s.repo, { recursive: true });
+    const r = install(b, '--uninstall');
+    assert.strictEqual(r.status, 0, r.out);
+    assertOnlyHooks(s, []);
+  }))) p++; else f++;
+
+  if (test('--uninstall keeps a real file on a link path together with its entry, and removes the other six hooks', fresh(s => {
+    installed(s);
+    const real = path.join(s.claude, 'hooks', 'stop-notify.sh');
+    fs.rmSync(real);
+    fs.writeFileSync(real, '# my copy\n');
+    const r = install(s, '--uninstall');
+    assert.strictEqual(r.status, 0, r.out);
+    assertOnlyHooks(s, ['stop-notify.sh']);
+    assert.strictEqual(fs.readFileSync(real, 'utf8'), '# my copy\n');
+    assert.match(r.out, /kept +stop-notify\.sh.*real file/);
+  }))) p++; else f++;
+
+  if (test('--uninstall knows its own scripts under another spelling of the path: installed through a symlinked folder, removed through the real one, and back', fresh(s => {
+    const alias = path.join(s.repo, '..', 'alias');
+    fs.symlinkSync(s.repo, alias);
+    for (const [from, to] of [[alias, s.repo], [s.repo, alias]]) {
+      installed({ ...s, repo: from });
+      const r = install({ ...s, repo: to }, '--uninstall');
+      assert.strictEqual(r.status, 0, r.out);
+      assertOnlyHooks(s, []);
+    }
   }))) p++; else f++;
 
   if (test('--dry-run writes nothing — no settings change, no backup, no link — on install and on --uninstall', fresh(s => {
