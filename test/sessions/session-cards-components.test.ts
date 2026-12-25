@@ -5,7 +5,8 @@ import assert from 'node:assert';
 import { createElement as h } from 'react';
 
 import { $, click, installDom, json, render, test, type Dom } from '../client-dom.js';
-import type { AgentJob, ConnectionOrigin, SessionDetail as Detail, SessionPrInfo, SessionPrLive, SessionTask } from '../../shared/types.js';
+import { sessions } from '../visual/fixtures/sessions.js';
+import type { AgentJob, ConnectionOrigin, Session, SessionDetail as Detail, SessionPrInfo, SessionPrLive, SessionTask } from '../../shared/types.js';
 
 const task = (id: string, status: SessionTask['status'], activeForm: string | null = null): SessionTask => ({ id, subject: `do ${id}`, status, activeForm });
 
@@ -332,6 +333,36 @@ export async function run(): Promise<number> {
           assert.strictEqual([...m.container.querySelectorAll('.tl-axis span')].at(-1)?.textContent, '30s');
           await m.unmount();
         } finally { Date.now = realNow; _resetServerClock(); }
+      }));
+    }
+
+    const { BoardView } = await import('../../client/src/components/sessions/BoardView.js');
+    const { TilesView } = await import('../../client/src/components/sessions/TilesView.js');
+    const { TriageView } = await import('../../client/src/components/sessions/TriageView.js');
+    const worktree: Session = {
+      ...sessions.sessions[0]!, id: 'wt', status: 'working', sessionName: 'Rate limits', project: 'zen-joliot-19719c', repo: 'backlog-manager'
+    };
+    // Triage draws a session that needs you as a hero (`Tags`) and a working one as a compact row with a pill of its own, so both are mounted.
+    const views = [
+      ['Board', BoardView, worktree, '.sname'], ['Tiles', TilesView, worktree, '.nm'],
+      ['Triage hero', TriageView, { ...worktree, status: 'question' } as Session, 'b'], ['Triage row', TriageView, worktree, '.nm']
+    ] as const;
+    for (const [name, View, base, title] of views) {
+      const mount = (over: Partial<Session>) => render(h(View, {
+        sessions: [{ ...base, ...over }], launching: [], expanded: new Set<string>(), onToggle: () => {}, onOpenChat: () => {}
+      }));
+      tally(await test(`${name}: a named worktree session's pill shows its repo, the project without one; an unnamed one is titled by its folder, no pill`, async () => {
+        dom.onFetch(() => json({}, 404));
+        const named = await mount({});
+        assert.deepStrictEqual([...named.container.querySelectorAll('.proj-pill')].map(e => e.textContent), ['backlog-manager']);
+        await named.unmount();
+        const main = await mount({ project: 'mango', repo: null });
+        assert.deepStrictEqual([...main.container.querySelectorAll('.proj-pill')].map(e => e.textContent), ['mango']);
+        await main.unmount();
+        const bare = await mount({ sessionName: null });
+        assert.ok(bare.container.querySelector('.proj-pill') === null, 'no pill without a name');
+        assert.strictEqual($(bare.container, title).textContent, 'zen-joliot-19719c');
+        await bare.unmount();
       }));
     }
   } finally {

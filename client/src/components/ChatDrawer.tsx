@@ -24,6 +24,7 @@ import { usePersistedState } from '../hooks/usePersistedState';
 import { useSettings } from '../hooks/useSettings';
 import { CHAT_FILTERS, filterMessages, isChatFilter, type ChatFilter } from '../lib/chatFilter';
 import { fmtTok, fmtWindow } from '../lib/format';
+import { projectName } from '../lib/projectName';
 import { spendCard } from '../lib/sessionSpend';
 import { handOverNote, handOverState, resumeEligible, stillRunningNote, STILL_RUNNING_DETAIL, STILL_RUNNING_HINT } from '../lib/resume';
 import { heldBodyUuid } from '../lib/heldBody';
@@ -309,7 +310,7 @@ export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAv
             has room to be read rather than ellipsised. */}
         <div className="chat-head">
           <span className="chat-title">{session.sessionName || session.project}</span>
-          {session.sessionName && <span className="proj-pill">{session.project}</span>}
+          {session.sessionName && <span className="proj-pill">{projectName(session)}</span>}
           <span className="spacer" />
           {handOver !== 'hidden' && (
             <div className="chat-desktop-wrap">
@@ -368,7 +369,7 @@ export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAv
                 in the foot, the live tool in the transcript's last turn. They
                 stay in the DOM for the desktop column, which has the room. */}
             <div className="chat-facts">
-              <div className="f wide"><span>Project</span><b title={session.projectPath || session.project}>{session.project}</b></div>
+              <div className="f wide"><span>Project</span><b title={session.projectPath || projectName(session)}>{projectName(session)}</b></div>
               {/* the value ellipsises in a 290px column, so keep the full ref reachable */}
               {session.gitBranch && (
                 <div className="f"><span>Branch</span><b title={session.gitBranch}>{session.gitBranch}</b></div>
