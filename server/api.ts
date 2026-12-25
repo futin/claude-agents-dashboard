@@ -85,7 +85,7 @@ import {
   ownsLiveChild, probeSpawn, spawnEnv, stopSession, stoppedSessions, type ParseResult
 } from './lib/spawn.js';
 import { copyTrimFile, existingTrimFile, trimMap, writeTrimFile } from './lib/plugin-trim.js';
-import { staleEnvKeys, toPosInt, type Config } from './lib/config.js';
+import { claudeCommand, staleEnvKeys, toPosInt, type Config } from './lib/config.js';
 import { describeCron, isManualCron, nextAfter, parseCron } from '../shared/cron.js';
 import { NAME_RE, checkPins, parseJob, serializeEnabled } from '../shared/routine-file.js';
 import type { JobError, PinSnapshot } from '../shared/routine-file.js';
@@ -811,12 +811,12 @@ export async function serveAccountDefault(config: Config, req: IncomingMessage, 
   sendJson(res, 200, accountsBody(config));
 }
 
-/** `POST /api/accounts/sign-in` — open Claude's sign-in page on this machine. A gate-only write; the caller names an account, never a folder. */
+/** `POST /api/accounts/sign-in` — open Claude's sign-in page on this machine. A gate-only write; the caller names an account, never a folder or a program. */
 export async function serveAccountSignIn(config: Config, req: IncomingMessage, res: ServerResponse): Promise<void> {
   if (refuseWrite(config, req, res)) return;
   const body = objectBody(await readJsonBody(req)) as Unvalidated<AccountSignInRequest> | null;
   if (!body || (body.accountUuid !== undefined && typeof body.accountUuid !== 'string')) return sendBadBody(res, { error: 'expected {accountUuid?: string}' });
-  const started = startSignIn({ accountUuid: body.accountUuid }, async uuid => { if (config.showUsage) await refreshAccount(uuid); });
+  const started = await startSignIn({ command: claudeCommand(config), accountUuid: body.accountUuid }, async uuid => { if (config.showUsage) await refreshAccount(uuid); });
   if (!started.ok) return sendJson(res, 409, { error: started.error });
   sendJson(res, 200, accountsBody(config));
 }

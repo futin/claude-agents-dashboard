@@ -143,7 +143,6 @@ export function scanCommands(files: Record<string, string>): Record<string, stri
  */
 const COMMANDS: Record<string, string[]> = {
   'server/index.ts': ['cmd', 'open', 'xdg-open'], // opens the browser on `pnpm start`
-  'server/lib/account-login.ts': ['claude'], // `claude auth login`
   'server/lib/desktop.ts': ['open'], // a claude:// URL
   'server/lib/git-bin.ts': ['git'], // the `--exec-path` probe; git-stats.ts and git-fetch.ts (so git-quick.ts) launch its answer
   'server/lib/idle.ts': ['ioreg'],
@@ -152,7 +151,6 @@ const COMMANDS: Record<string, string[]> = {
   'server/lib/routine-reconcile.ts': ['crontab', 'launchctl', 'pgrep'],
   'server/lib/routine-store.ts': ['ps', 'sysctl'],
   'server/lib/scan.ts': ['lsof', 'ps'],
-  'server/lib/token-refresh.ts': ['claude'],
   'server/lib/usage.ts': ['security'],
 };
 
@@ -266,6 +264,11 @@ export function run(): number {
       files[path.relative(root, abs).split(path.sep).join('/')] = fs.readFileSync(abs, 'utf8');
     }
     assert.deepStrictEqual(scanCommands(files), COMMANDS, 'server/ launches a program COMMANDS does not name — add it there and to .claude/CLAUDE.md\'s zero-deps rule');
+  })) p++; else f++;
+
+  if (test('no server/ file is allowed the literal claude: CLAUDE_BIN says which one runs (#864)', () => {
+    const literal = Object.keys(COMMANDS).filter((rel) => COMMANDS[rel].includes('claude'));
+    assert.deepStrictEqual(literal, [], `take the program from claudeCommand (server/lib/config.ts) instead of naming claude in: ${literal.join(', ')}`);
   })) p++; else f++;
 
   if (test('.claude/CLAUDE.md zero-deps rule names every program COMMANDS lists', () => {

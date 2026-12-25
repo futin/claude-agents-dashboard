@@ -93,7 +93,7 @@ export interface SpawnResult {
   /** Exit code; null when the process never ran or was killed (ENOENT/timeout). */
   code: number | null;
   error?: string;
-  /** ENOENT — no `claude` on PATH. Distinct from "ran and failed": unfixable here. */
+  /** ENOENT — the `claude` to run is missing. Distinct from "ran and failed": unfixable here. */
   notFound?: boolean;
 }
 
@@ -112,7 +112,7 @@ export const defaultSpawner: Spawner = async (cmd, args, opts) => {
   const r = await runChild(cmd, args, { cwd: opts.cwd, env: opts.env, timeoutMs: opts.timeout, graceMs: opts.graceMs ?? 3000, signal: 'SIGTERM', input: '' });
   if (r.code === 0) return { code: 0 };
   if (r.timedOut || r.code === SIGTERM_EXIT) return { code: null, error: 'claude timed out' };
-  if ((r.error as NodeJS.ErrnoException | null)?.code === 'ENOENT') return { code: null, error: 'claude CLI not found on PATH', notFound: true };
+  if ((r.error as NodeJS.ErrnoException | null)?.code === 'ENOENT') return { code: null, error: 'claude CLI not found', notFound: true };
   if (r.code !== null) return { code: r.code, error: `claude exited with code ${r.code}` };
   return { code: null, error: r.error?.message ?? `claude was ended by ${r.signal}` };
 };
@@ -125,6 +125,8 @@ export type RefreshOutcome =
   | { ok: false; httpStatus: 409 | 502; error: string; cliMissing?: boolean };
 
 export interface RefreshOptions {
+  /** The `claude` both steps run (`claudeCommand`, config.ts). Required, so a caller that forgets it fails the typecheck. */
+  command: string;
   spawner?: Spawner;
   cwd?: string;
   /** The login to renew; absent on a machine with no account to name, where the child gets this process's own environment. */
@@ -147,7 +149,7 @@ export interface AutoRefreshGate {
   lastAttempt: number;
   /** Consecutive failures — resets on success. */
   failures: number;
-  /** No CLI on this host (Docker). Nothing here can ever work; stop trying. */
+  /** The CLI is missing on this host (Docker). Nothing here can ever work; stop trying. */
   disabled: boolean;
 }
 
@@ -256,7 +258,7 @@ export async function runTokenRefresh(opts: RefreshOptions): Promise<RefreshOutc
 
     // 1. Free path. A non-zero exit here is not fatal — step 2 still might work.
     const status = await spawnWatching(
-      () => spawner('claude', ['auth', 'status'], { cwd, timeout: STATUS_TIMEOUT_MS, env }),
+      () => spawner(opts.command, ['auth', 'status'], { cwd, timeout: STATUS_TIMEOUT_MS, env }),
       opts.probe,
       pollMs
     );
@@ -266,7 +268,7 @@ export async function runTokenRefresh(opts: RefreshOptions): Promise<RefreshOutc
 
     // 2. Cheapest real turn.
     const turn = await spawnWatching(
-      () => spawner('claude', ['-p', 'ok', '--model', 'haiku'], { cwd, timeout: TURN_TIMEOUT_MS, env }),
+      () => spawner(opts.command, ['-p', 'ok', '--model', 'haiku'], { cwd, timeout: TURN_TIMEOUT_MS, env }),
       opts.probe,
       pollMs
     );
@@ -279,7 +281,7 @@ export async function runTokenRefresh(opts: RefreshOptions): Promise<RefreshOutc
       httpStatus: 502,
       error: lastError || 'claude ran but the stored token is still expired',
       // Only when BOTH steps hit ENOENT: one missing binary and one working
-      // one would mean PATH is fine and something else failed.
+      // one would mean the CLI is there and something else failed.
       ...(notFound === 2 ? { cliMissing: true } : {})
     };
   } catch (e) {
@@ -303,6 +305,8 @@ export function resetAutoRenew(): void {
 }
 
 export interface AutoRenewOptions {
+  /** As {@link RefreshOptions.command}. */
+  command: string;
   /** Re-read the credential store: `true` once the stored token is usable. */
   probe: () => boolean | Promise<boolean>;
   /** Injectable clock (tests). */
@@ -330,7 +334,7 @@ export async function autoRenew(opts: AutoRenewOptions): Promise<void> {
   state.gate = { ...state.gate, inFlight: true, lastAttempt: now };
   try {
     const run = opts.run || runTokenRefresh;
-    const r = await run({ probe: opts.probe, spawner: opts.spawner, cwd: opts.cwd, folder: opts.folder });
+    const r = await run({ command: opts.command, probe: opts.probe, spawner: opts.spawner, cwd: opts.cwd, folder: opts.folder });
     if (r.ok) {
       state.gate = { ...state.gate, failures: 0 };
       opts.onRenewed?.();
