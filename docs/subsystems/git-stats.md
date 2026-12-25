@@ -121,6 +121,7 @@ Every variant carries `dirName`, `name` and `path` (the pin's cwd). `state` is o
 | `originUrl`     | `git remote get-url origin`, local config only (no network). URL-form userinfo is cleared and an scp-like `user@` is dropped (`stripUserinfo`), so no credential reaches the client; `null` without an origin or when unreadable. The client's compare link (`gitCompareUrl`) is built from it |
 | `trunkVsOrigin` | local trunk ahead/behind `origin/<trunk>`; `null` with no origin, no trunk, no `origin/<trunk>` or no local trunk                                |
 | `mainWorktree`  | the main worktree's root, symlinks resolved; differs from `toplevel` when the pin is a linked worktree. `null` when the main record is bare or git does not say where it is |
+| `syncBlocked`   | why Sync with Claude cannot run on the pin: `worktree` (its git dir is not the common dir, git-sync's own refusal, true in a subfolder too), else `unlisted` (the pin row's `listed` is false, so spawn refuses it), else `null`. Read off the pin row on every answer, never from the facts cache |
 | `trunkRefs`     | `{ local, origin }` — whether the local `<trunk>` and `origin/<trunk>` exist; `null` exactly when `trunk` is `null`. It lets the client tell "not on origin" from "only on origin", which `trunkVsOrigin: null` cannot |
 | `currentVsUpstream` | the current branch against its configured upstream (`%(upstream)`): `{ upstream, counts: { ahead, behind } }`, `upstream` the short name (`origin/feat/x`), same orientation as `GitBranch`. `counts: null` = the upstream is configured but its ref does not resolve (gone, e.g. after `fetch --prune`), never an `error`. The whole field is `null` when detached, on the trunk (`trunkVsOrigin` covers it), on an unborn branch, or with no upstream configured. An upstream on a remote other than `origin` is counted too, but is only as fresh as your own fetch of that remote: the timer fetches `origin` alone |
 | `fetchedAtMs`   | newest mtime of `FETCH_HEAD` (see below); `null` = never fetched                                                                                 |
@@ -225,7 +226,7 @@ the stamps. The refs walk is what sees a nested branch move: a loose ref is writ
 (`refs/heads/feat/` for `feat/x`). Working-tree edits touch none of it (the reader runs `status` with `GIT_OPTIONAL_LOCKS=0`), which is why `status` still
 runs every poll.
 
-**The facts cache** (`FactsCache`, keyed by pin path). A full read stores everything but `uncommitted`, `fetchedAtMs` and `lastFetch` beside the identity
+**The facts cache** (`FactsCache`, keyed by pin path). A full read stores everything but `uncommitted`, `fetchedAtMs`, `lastFetch` and `syncBlocked` beside the identity
 and the print it took right after `repoIdentity`. The next read of that pin re-takes the print; if it matches and the entry is younger than
 `FACTS_MAX_AGE_MS` (**15 min**, a safety net for anything the print cannot see; at 5 min the age-outs alone put 11 pins over the budget), the read is **one launch**, `status --porcelain=v1 -z
 --untracked-files=normal`, with `fetchedAtMs` and `lastFetch` re-read from disk and memory. Anything else is a full read, which replaces the entry. Taking the
@@ -234,7 +235,7 @@ read that errors, a pin that is gone or not a repo, and an unpinned path drop th
 cross-repo prune keeps its keys.
 
 **The shared window** (`readGitStats`, `GIT_SHARED_MS` = **25 s**, the client's 30 s poll minus 5 s). Within 25 s of the last finished read, over the same
-pin list and with no fetch ended since (the fetch clock's `lastEndedMs` is compared), every reader gets that read again with the fetch clock as it is now
+pin list (each pin's `listed` included, since `syncBlocked` reads it) and with no fetch ended since (the fetch clock's `lastEndedMs` is compared), every reader gets that read again with the fetch clock as it is now
 and no `stale` flag — a current read, shared. One tab still re-reads on every poll; a second tab, Lookout's tile (`hub-widgets.ts` calls `readGitStats`
 like any reader) and follow-up polls in between share it. `?fresh=1` skips the window (it still joins a read in flight); any other value is ignored, like
 `stale`. A `POST /api/git-quick` that got past the 409s closes the window (`invalidateGitStatsWindow`), since even a pull that found nothing ran a fetch.

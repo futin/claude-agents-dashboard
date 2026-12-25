@@ -282,6 +282,19 @@ export async function run(): Promise<number> {
     });
   }));
 
+  check(await testAsync('a pin that stops being listed closes the shared window: the next plain GET 1 s later says syncBlocked unlisted (#896)', async () => {
+    await withGitStats(async (h, fx) => {
+      let t = 1_800_000_000_000;
+      overrideGitStatsClock(() => t);
+      const { dirs } = pinRepos(h, fx, 1);
+      const blocked = (body: GitStatsResponse) => body.repos.map(r => (r.state === 'ok' ? r.syncBlocked : r.state));
+      assert.deepStrictEqual(blocked(await get(h)), [null]);
+      overrideClaudeRoots([dirs[0]]);
+      t += 1000;
+      assert.deepStrictEqual(blocked(await get(h)), ['unlisted']);
+    });
+  }));
+
   check(await testAsync('case 17: a GET at GIT_SHARED_MS + 1 s reads again — one launch per unchanged pin', async () => {
     await withGitStats(async (h, fx) => {
       let t = 5_000_000;

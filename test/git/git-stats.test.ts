@@ -20,7 +20,7 @@ import {
   stripUserinfo,
   trunkOf,
 } from '../../server/lib/git-stats.js';
-import type { GitMemo, GitRunner } from '../../server/lib/git-stats.js';
+import type { FactsCache, GitMemo, GitRunner } from '../../server/lib/git-stats.js';
 import { resolveGitBin } from '../../server/lib/git-bin.js';
 import type { PinRow, RepoGitStats } from '../../shared/types.js';
 import { GitFixture, withGitFixture } from '../git-fixture.js';
@@ -710,6 +710,50 @@ export async function run(): Promise<number> {
       fx.git(sep, ['worktree', 'add', '-q', '-b', 'side', wt]);
       assert.strictEqual(ok(await read(sep)).mainWorktree, fs.realpathSync(sep));
       assert.strictEqual(ok(await read(wt)).mainWorktree, null);
+    });
+  }));
+
+  check(await test('syncBlocked: main checkout → null; linked worktree outside any `worktrees` folder, and a subfolder of it → worktree', async () => {
+    await withGitFixture(async fx => {
+      const work = cleanClone(fx);
+      const wt = fx.p('wt');
+      fx.git(work, ['worktree', 'add', '-q', '-b', 'side', wt]);
+      const sub = path.join(wt, 'pkg');
+      fs.mkdirSync(sub);
+      assert.strictEqual(ok(await read(work)).syncBlocked, null);
+      assert.strictEqual(ok(await read(wt)).syncBlocked, 'worktree');
+      assert.strictEqual(ok(await read(sub)).syncBlocked, 'worktree');
+    });
+  }));
+
+  check(await test('syncBlocked: an unlisted full clone → unlisted; an unlisted linked worktree → worktree, which wins', async () => {
+    await withGitFixture(async fx => {
+      const work = cleanClone(fx);
+      const wt = fx.p('wt');
+      fx.git(work, ['worktree', 'add', '-q', '-b', 'side', wt]);
+      const unlisted = async (p: string) => ok(await readRepo({ ...pin(p), listed: false }, defaultGitRunner, new Map())).syncBlocked;
+      assert.strictEqual(await unlisted(work), 'unlisted');
+      assert.strictEqual(await unlisted(wt), 'worktree');
+    });
+  }));
+
+  check(await test('syncBlocked: cached reads of an unchanged repo take `listed` from the pin row: null, then unlisted; a cached linked worktree stays worktree', async () => {
+    await withGitFixture(async fx => {
+      const work = cleanClone(fx);
+      const wt = fx.p('wt');
+      fx.git(work, ['worktree', 'add', '-q', '-b', 'side', wt]);
+      const facts: FactsCache = new Map();
+      const memo: GitMemo = new Map();
+      const s = spy();
+      const cached = async (p: string, listed: boolean) => ok(await readRepo({ ...pin(p), listed }, s.run, memo, { facts })).syncBlocked;
+      assert.strictEqual(await cached(work, true), null);
+      s.calls.length = 0;
+      assert.strictEqual(await cached(work, false), 'unlisted');
+      assert.deepStrictEqual(s.calls.map(a => a[0]), ['status'], 'the second read came from the facts cache');
+      assert.strictEqual(await cached(wt, true), 'worktree');
+      s.calls.length = 0;
+      assert.strictEqual(await cached(wt, true), 'worktree');
+      assert.deepStrictEqual(s.calls.map(a => a[0]), ['status'], 'the second worktree read came from the facts cache');
     });
   }));
 

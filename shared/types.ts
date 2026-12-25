@@ -2228,6 +2228,11 @@ export type RepoGitStats =
        */
       mainWorktree: string | null;
       /**
+       * Why Sync with Claude cannot run on this pin, null when it can. `worktree`: the pin is in a linked worktree, which git-sync refuses. `unlisted`: no
+       * project list holds the pin, so `POST /api/spawn` refuses it. `worktree` wins when both hold.
+       */
+      syncBlocked: 'worktree' | 'unlisted' | null;
+      /**
        * The current branch against its configured upstream (`%(upstream)`), counted over local refs only. `upstream` is the short name (`origin/feat/x`);
        * `counts` is null when the upstream is configured but its ref does not resolve (gone, e.g. after `fetch --prune`). The whole field is null when
        * detached, on the trunk, on an unborn branch, or with no upstream configured. `ahead` = commits only on the branch, `behind` = commits only on the

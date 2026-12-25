@@ -428,6 +428,29 @@ export async function run(): Promise<number> {
     localStorage.removeItem('dashboard.settings');
   }));
 
+  tally(await test('useGitSync: start on a blocked repo sends no request and starts nothing, where the same repo unblocked launches', async () => {
+    localStorage.removeItem('management.syncRuns');
+    answerTokenStore.set('tok');
+    dom.onFetch(url => json(url === '/api/spawn' ? { surface: 'dashboard', sessionId: 'sync-b' } : { ok: true, available: true, enabled: false, remoteAnswer: false, spawnAvailable: true }));
+    const r = await renderHook((p: SyncProps) => useGitSync(() => {}, p.data as never), { data: null });
+    await flush();
+    assert.strictEqual(r.result.current.available, true);
+    const launches = () => dom.calls.filter(c => c.url === '/api/spawn').length;
+    const before = launches();
+    for (const syncBlocked of ['worktree', 'unlisted']) {
+      await act(async () => { r.result.current.start(okRepo('blocked', { syncBlocked })); });
+      assert.strictEqual(r.result.current.starting, null, syncBlocked);
+      await flush();
+      assert.strictEqual(launches(), before, syncBlocked);
+      assert.deepStrictEqual(runsStored(), {}, syncBlocked);
+    }
+    await act(async () => { r.result.current.start(okRepo('blocked', { syncBlocked: null })); });
+    await flush();
+    assert.strictEqual(launches(), before + 1);
+    await r.unmount();
+    localStorage.removeItem('management.syncRuns');
+  }));
+
   tally(await test('useGitSync: a failed launch notes its error and re-polls; a token 403, a read-only 403 and a 500 each leave their note', async () => {
     localStorage.setItem('management.syncRuns', JSON.stringify({ '/r/delta': { sessionId: 'sync-d', dirName: '-r-delta', name: 'delta', launchedAtMs: Date.now(), seen: false } }));
     let spawn: () => Response = () => json({});

@@ -66,7 +66,7 @@ branch pick working over waiting over idle, then the most recent.
 
 **The keys** (`GitKeys`). **Sync** is labelled with its verbs (`Sync · commit + pull + push`, from `gitSyncVerbs`, calm problems excluded).
 In `GitKeys` and on a Branches card it is the left half of a split key (`.git-split`) whose caret (`.git-split-caret`) opens Pull · Push · Sync with Claude
-(`GitQuickMenu`, each item's state from `quickMenu` in `client/src/lib/gitQuick.ts`; the Sync with Claude item's sub is `syncPlanText`, what Sync would do — "Pushes main, prunes 2 merged branches" — or a generic line when it has nothing to do). The split draws even where the host cannot spawn, with the Sync half
+(`GitQuickMenu`, each item's state from `quickMenu` in `client/src/lib/gitQuick.ts`; the Sync with Claude item's sub is `syncPlanText`, what Sync would do — "Pushes main, prunes 2 merged branches" — or a generic line when it has nothing to do). The split draws even where the host cannot spawn or Sync is off for the repo (**Sync**, below), with the Sync half
 disabled, since Pull and Push need no session; while a quick op runs on the repo both halves are disabled. The Inspector pane's "Clean up via Sync" stays a
 plain key, disabled during a quick op through `GitSyncButton`'s `blocked`. The last quick op's result is one line under the toolbar (`.git-quick-note`, or
 `.git-sync-note` for a warning), cleared when a sync starts or by the first poll after it has stood 30s (`quickNoteExpired`). **Retry fetch**
@@ -117,6 +117,11 @@ the host's `SYNC_PERMISSION_MODE` (default `auto`, published on `/api/health` as
 remote control on exactly when Remote answers is (`remoteAnswer`, so the `REMOTE_ANSWER` kill switch turns it off too) (`syncRequest`). The session runs in the pin's path, the cwd the server resolves for that `dirName`.
 Every sync is one-shot (`oneShot: true`, [spawn](spawn-options.md#close-when-done-oneshot)): the run closes when its last turn finishes instead of holding for a
 reply, so its row ends and the button returns to Sync; a follow-up goes through Resume.
+
+Sync can be off on a repo that has an origin, for the reason the payload's `syncBlocked` gives ([git-stats](git-stats.md#what-each-number-means)): the
+pin is in a linked worktree, or in a folder no project list holds. The split key still draws with its Sync half disabled and never primary, Pull and Push work
+as before, and the menu's Sync with Claude item shows the reason (`syncOffText` in `client/src/lib/gitSync.ts`, the field's only reader). The Inspector's
+"Clean up via Sync" does not draw, and `useGitSync.start` sends nothing.
 
 `useGitSync` (`client/src/hooks/useGitSync.ts`) remembers each launch per device in `localStorage['management.syncRuns']`, keyed by the repo's toplevel, so
 two pins on one repo share a run. `syncPhase` reads a run against the sessions payload: a `launching` entry, or a row not seen yet, is "Syncing…" and
