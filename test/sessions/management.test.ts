@@ -28,6 +28,22 @@ function makeHome(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'cad-home-'));
 }
 
+/** Run `fn` as a server started with this `$HOME` and `CLAUDE_CONFIG_DIR` (null: the variable is absent), then put both back. */
+async function withClaudeEnv(home: string, configDir: string | null, fn: () => Promise<void>): Promise<void> {
+  const before = { HOME: process.env.HOME, CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR };
+  const set = (name: string, value: string | null | undefined): void => {
+    if (value === null || value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  };
+  set('HOME', home);
+  set('CLAUDE_CONFIG_DIR', configDir);
+  try {
+    await fn();
+  } finally {
+    for (const [name, value] of Object.entries(before)) set(name, value);
+  }
+}
+
 /** Fresh tmpdir acting as one project working directory. */
 function makeProject(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'cad-proj-'));
@@ -925,10 +941,11 @@ export async function run(): Promise<number> {
   }));
 
   /** One recent project at `proj` plus a fresh home: what the file endpoint would serve. */
-  async function servableFor(proj: string, home = makeHome()): Promise<Set<string>> {
+  /** `home` null: the folder the environment gives, as the running server resolves it. */
+  async function servableFor(proj: string, home: string | null = makeHome()): Promise<Set<string>> {
     const NOW = Date.parse('2026-07-12T12:00:00Z');
     const root = makeProjectsRoot([{ dirName: '-p', id: 'p1', cwd: proj, mtimeMs: NOW - 1000 }]);
-    return mgmt.collectServablePaths({ lookbackHours: 24 }, { root, now: NOW, homeDir: home });
+    return mgmt.collectServablePaths({ lookbackHours: 24 }, { root, now: NOW, homeDir: home ?? undefined });
   }
 
   tally(await test('project scope: CLAUDE.md and settings symlinked outside the project are neither listed nor servable (#289)', async () => {
@@ -1402,6 +1419,41 @@ export async function run(): Promise<number> {
     assert.strictEqual((await mgmt.readServableFile(memory, allowed))!.content, 'the "env" key\n');
   }));
 
+
+  tally(await test('settings: CLAUDE_CONFIG_DIR on a folder named .claude-work, settings.json serves DB_PASSWORD and a plainly named variable as [redacted]', async () => {
+    const home = makeHome();
+    const dir = path.join(home, '.claude-work');
+    const p = put(dir, 'settings.json', '{"env": {"DB_PASSWORD": "hunter2", "PLAIN_NAME": "hunter3"}}');
+    await withClaudeEnv(home, dir, async () => {
+      const allowed = await servableFor(makeProject(), null);
+      assert.ok(allowed.has(p), 'the scanner enumerates the folder’s own settings.json');
+      const file = await mgmt.readServableFile(p, allowed);
+      assert.deepStrictEqual(JSON.parse(file!.content), { env: { DB_PASSWORD: '[redacted]', PLAIN_NAME: '[redacted]' } });
+      assert.ok(!/hunter[23]/.test(file!.content));
+    });
+  }));
+
+  tally(await test('settings: in a CLAUDE_CONFIG_DIR folder named .claude-work, settings.local.json is redacted by key and broken JSON answers null', async () => {
+    const home = makeHome();
+    const dir = path.join(home, '.claude-work');
+    const local = put(dir, 'settings.local.json', '{"env": {"PLAIN_NAME": "hunter2"}}');
+    const broken = put(dir, 'settings.json', '{"env": {"PLAIN_NAME": "hunter2"}');
+    await withClaudeEnv(home, dir, async () => {
+      const file = await mgmt.readServableFile(local, new Set([local]));
+      assert.deepStrictEqual(JSON.parse(file!.content), { env: { PLAIN_NAME: '[redacted]' } });
+      assert.strictEqual(await mgmt.readServableFile(broken, new Set([broken])), null);
+    });
+  }));
+
+  tally(await test('settings mirror: in a CLAUDE_CONFIG_DIR folder named .claude-work, a skill’s own settings.json is served byte for byte', async () => {
+    const home = makeHome();
+    const dir = path.join(home, '.claude-work');
+    const raw = `{ "env":   {"K": "visible"} }\n`;
+    const p = put(dir, 'skills/s/settings.json', raw);
+    await withClaudeEnv(home, dir, async () => {
+      assert.strictEqual((await mgmt.readServableFile(p, new Set([p])))!.content, raw);
+    });
+  }));
 
   /* ------------------------------------------------------------ MCP servers */
 

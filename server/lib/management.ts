@@ -1071,9 +1071,14 @@ async function servablePathsOf(projects: ProjectRef[], homeDir: string | undefin
   return allowed;
 }
 
-/** True for a settings file of either scope: a skill's own `settings.json` is not one. */
-function isSettingsPath(p: string): boolean {
-  return SETTINGS_FILES.includes(path.basename(p)) && path.basename(path.dirname(p)) === '.claude';
+/**
+ * True for a settings file of either scope: one directly in the login folder this server reads, whatever that folder is called (`CLAUDE_CONFIG_DIR`), or in
+ * a project's `.claude`. A skill's own `settings.json` is not one.
+ */
+function isSettingsPath(p: string, homeDir?: string): boolean {
+  if (!SETTINGS_FILES.includes(path.basename(p))) return false;
+  const dir = path.dirname(p);
+  return dir === claudeHome(homeDir) || path.basename(dir) === '.claude';
 }
 
 /** True for a plugin's `hooks/hooks.json`: its hook commands are scrubbed in the scope payload, so the served file must be too. */
@@ -1135,15 +1140,15 @@ export async function servablePathsFor(
  * Serve one enumerated file. Null on any rejection (relative path, `..`
  * survivor, non-member, unreadable, a settings file, plugin manifest or plugin hooks.json that does not parse) — the
  * API layer distinguishes 403 vs 404 by re-checking membership itself. Every body is scrubbed: settings-shaped JSON through {@link redactSettings},
- * everything else through {@link scrubSecretText} (#628).
+ * everything else through {@link scrubSecretText} (#628). `homeDir` is the one `allowed` was built with, a test seam.
  */
-export async function readServableFile(p: string, allowed: Set<string>, cap = FILE_CONTENT_CAP): Promise<FileContent | null> {
+export async function readServableFile(p: string, allowed: Set<string>, cap = FILE_CONTENT_CAP, homeDir?: string): Promise<FileContent | null> {
   if (!path.isAbsolute(p) || path.normalize(p) !== p) return null;
   if (!allowed.has(p)) return null;
   try {
     const stat = await fsp.stat(p);
     if (!stat.isFile()) return null;
-    if (isSettingsPath(p) || isPluginManifestPath(p) || isPluginHooksPath(p)) {
+    if (isSettingsPath(p, homeDir) || isPluginManifestPath(p) || isPluginHooksPath(p)) {
       // Parsed whole and never edited as text: a duplicate or escaped `env` key would slip past a text edit, and a cap applied first would cut the JSON.
       const text = Buffer.from(JSON.stringify(redactSettings(JSON.parse(await fsp.readFile(p, 'utf8'))), null, 2));
       return { path: p, content: text.subarray(0, cap).toString('utf8'), size: stat.size, truncated: text.length > cap };
