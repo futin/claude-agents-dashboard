@@ -125,10 +125,12 @@ function openOutputFiles(): OutputFiles | null {
  * `KILL_GRACE_MS`; the timeout resolves at once and never waits for it.
  *
  * A child still running when the server exits is stopped with it, unless `keepOnExit` accepts its arguments. Such a child writes to files, so it can go on
- * printing after the server is gone; only when no temp file can be made does it get pipes, and then its next write after a stop ends it. Its call answers on
- * its own exit and does not wait for a process it left behind. Accepted limit for the others: after a SIGKILL of the server
- * none of its code runs, so a child that hangs then stays. A supervisor process, as git-sync has, would cover that at the cost of one more Node process for
- * every short `rev-parse` and `config` call.
+ * printing after the server is gone, and its call answers on its own exit, without waiting for a process it left behind. When no temp file can be made it gets
+ * pipes: its next write after a stop ends it, and its call behaves like any other. That call waits, up to the limit, for every process that still holds the
+ * pipes, such as one a hook left in the background, and past the limit it answers `timedOut` even when the child itself exited with 0.
+ *
+ * Accepted limit for the others: after a SIGKILL of the server none of its code runs, so a child that hangs then stays. A supervisor process, as git-sync has,
+ * would cover that at the cost of one more Node process for every short `rev-parse` and `config` call.
  */
 export function makeFetchRunner(
   opts: { timeoutMs?: number; bin?: string; graceMs?: number; keepOnExit?: (args: string[]) => boolean } = {}

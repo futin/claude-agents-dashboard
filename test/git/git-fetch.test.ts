@@ -914,9 +914,10 @@ export async function run(): Promise<number> {
     });
   }));
 
-  check(await test('14. #895: a kept call answers like a piped one — exit, limit, failed spawn — and leaves no file, also where none can be made', async () => {
+  check(await test('14. #895: a kept call that leaves no process behind answers like a piped one — exit, limit, failed spawn — and leaves no file', async () => {
     if (process.platform === 'win32') { console.log('    skipped: the stand-in is a shell script'); return; }
     await withGitFixture(async fx => {
+      // The second TMPDIR takes the fallback to pipes. The two differ once a process left behind holds the output: pipes wait for it, files do not.
       const dir = fx.plain('kept');
       const tmp = fx.plain('kept-tmp');
       const bin = path.join(dir, 'git.sh');

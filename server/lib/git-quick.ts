@@ -23,7 +23,8 @@ const IN_PROGRESS = ['MERGE_HEAD', 'rebase-merge', 'rebase-apply', 'CHERRY_PICK_
 
 /**
  * The one call that may outlive the server: the fast-forward is local, so it does not hang on a network, and a merge stopped half way leaves the files it had
- * already written behind as untracked ones, with HEAD not moved. The runner gives it files to print to, so the server's end does not break its output either.
+ * already written behind as untracked ones, with HEAD not moved. The runner gives it files to print to, so the server's end does not break its output either;
+ * when it cannot make them, the merge has pipes and that does not hold (`makeFetchRunner`).
  */
 export const keepOnExit = (args: string[]): boolean => args[0] === 'merge';
 

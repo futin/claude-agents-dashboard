@@ -55,8 +55,10 @@ imports nothing from the reader and has its own runner. It is a module of its ow
   the server stops (`stop-signals.ts` turns SIGINT, SIGTERM and SIGHUP into an exit): SIGTERM, or SIGKILL for one already past its limit (#895). It covers
   every user of the runner, `gh` and the Sync menu's fetches and push included; only the Sync menu's `merge` is left to finish (`keepOnExit`), because
   stopping it half way leaves untracked files behind. It writes to unlinked temp files instead of pipes, so what it, a hook or a smudge filter prints after the
-  server is gone does not end it; when no temp file can be made it gets pipes and that protection is lost. A SIGKILL of the server runs none of its code, so a
-  fetch that hangs then stays. An ssh-agent's own confirmation dialog is not git's and may still appear.
+  server is gone does not end it, and its call answers when the merge itself exits. When no temp file can be made it gets pipes, like every other call: that
+  protection is lost, and the call waits for a process a hook left in the background with the pipes open, so past the 60s limit a merge that succeeded is
+  reported as timed out. A SIGKILL of the server runs none of its code, so a fetch that hangs then stays. An ssh-agent's own
+  confirmation dialog is not git's and may still appear.
 - **One fetch in flight** (D6): a call while one runs, timer or button, joins the same promise. `fetchAll` always resolves, and it owns the clock: it sets
   `runningSinceMs`, then `lastEndedMs` and the next `nextAtMs` when it ends.
 - **Per-repo verdicts** (D10): `classifyFetchError` reads stderr into `auth`, `offline`, `timeout`, `lock` or `other`. All but `lock` show amber in the
