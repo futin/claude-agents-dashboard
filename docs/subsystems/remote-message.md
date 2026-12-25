@@ -289,6 +289,10 @@ The typed follow-up is not the panel's: `ChatDrawer` holds one text for this com
 it in the resume box, or in the next window, and with neither on screen it waits in the drawer (#889). Only an accepted send or resume empties it, and only
 of what was sent; **let it stop** keeps it. ✕ or a page reload ends it.
 
+A tap on a next-step row puts that row's reply in the box. Text the user typed there moves to a note above the panel first, with **copy** and **discard**
+(`UnsentNote`, as for a [question](remote-answer.md)); another row's reply is not typed text and is just replaced. `ChatDrawer` holds the note too, so it
+outlives the send and the window, and it keeps the drawer open until **discard** (#889).
+
 <!-- docs-sync:
   sources:
     - server/lib/messages.ts

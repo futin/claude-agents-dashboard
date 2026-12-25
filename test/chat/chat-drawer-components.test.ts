@@ -387,6 +387,49 @@ export async function run(): Promise<number> {
       await done(m);
     }));
 
+    const nextStepPage = (url: string) => page(url.includes('after=') ? [] : [msg('a1', 'assistant', '', [{
+      name: 'mcp__ccd_turn__wrap_up', detail: '', body: 'next?',
+      nextStep: { ask: 'Next?', recommended: false, choices: [{ label: 'Go', reply: 'go' }, { label: 'Wait', reply: 'wait' }] }
+    }])]);
+    const setAside = (root: ParentNode) => root.querySelector('.chat-pinned .qp-unsent')?.textContent ?? null;
+
+    tally(await test('a next-step tap over a half-typed reply keeps the text in a note, through the send and the end of the window, until Discard', async () => {
+      api.message = replyWindow('m1');
+      api.chat = nextStepPage;
+      const { m, closes } = await mount(ended(), { spawnAvailable: true });
+      const rows = () => m.container.querySelectorAll('.qpanel.msg .qp-opt');
+      await typeInto(windowBox(m.container), 'half a reply');
+      await click(rows()[0]);
+      assert.deepStrictEqual([windowBox(m.container).value, setAside(m.container)], ['go', 'half a reply']);
+      await click(rows()[1]);
+      assert.deepStrictEqual([windowBox(m.container).value, setAside(m.container)], ['wait', 'half a reply'], 'a picked reply is not typed text');
+      await click($(m.container, '.qpanel.msg .qp-send'));
+      assert.ok(m.container.querySelector('.qpanel.sent'), 'accepted');
+      api.message = null;
+      await dom.tick();
+      assert.deepStrictEqual([resumeBox(m.container).value, setAside(m.container)], ['', 'half a reply']);
+      const escape = () => act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); });
+      await escape();
+      assert.strictEqual(closes.n, 0, 'the note holds the drawer open');
+      await click([...m.container.querySelectorAll<HTMLButtonElement>('.chat-pinned .qpanel.gone .qp-term')].find(b => b.textContent === 'discard')!);
+      assert.strictEqual(setAside(m.container), null);
+      await escape();
+      assert.strictEqual(closes.n, 1);
+      await done(m);
+    }));
+
+    tally(await test('a next-step tap in the resume box keeps typed text in the note too, a second one below the first', async () => {
+      api.chat = nextStepPage;
+      const { m } = await mount(ended(), { spawnAvailable: true });
+      const rows = () => m.container.querySelectorAll('.qpanel.resume .qp-opt');
+      await typeInto(resumeBox(m.container), 'first');
+      await click(rows()[0]);
+      await typeInto(resumeBox(m.container), 'second');
+      await click(rows()[1]);
+      assert.deepStrictEqual([resumeBox(m.container).value, setAside(m.container)], ['wait', 'first\n\nsecond']);
+      await done(m);
+    }));
+
     tally(await test('a reply the server no longer wants (409) stays: the resume box shows it', async () => {
       api.message = replyWindow('m1');
       api.messageAnswer = () => json({ error: 'gone' }, 409);

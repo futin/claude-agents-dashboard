@@ -44,13 +44,14 @@ export function run(): number {
     assert.match(drawer, /<button className="chat-x" onClick=\{onClose\} aria-label="Close">/);
   });
 
-  t('ChatDrawer: keepOpen is the OR of one draft flag per composer, each wired to its panel', () => {
-    assert.match(drawer, /const drafts = useRef\(\{ resume: false, message: false, plan: false, question: false \}\);/);
-    assert.match(drawer, /keepOpen\.current = drafts\.current\.resume \|\| drafts\.current\.message \|\| drafts\.current\.plan \|\| drafts\.current\.question;/);
+  t('ChatDrawer: keepOpen is the OR of one draft flag per composer and one for the set-aside note, each wired to its panel', () => {
+    assert.match(drawer, /const drafts = useRef\(\{ resume: false, message: false, plan: false, question: false, aside: false \}\);/);
+    assert.match(drawer, /keepOpen\.current = Object\.values\(drafts\.current\)\.some\(Boolean\);/);
     assert.match(drawer, /<QuestionPanel state=\{question\} onDraft=\{onDraft\.question\} \/>/);
     assert.match(drawer, /<PlanPanel state=\{plan\} onDraft=\{onDraft\.plan\} \/>/);
-    assert.match(drawer, /<MessagePanel state=\{message\} text=\{followUp\} setText=\{setFollowUp\} suggestion=\{suggestion\} nextStep=\{nextStep\} onDraft=\{onDraft\.message\} \/>/);
-    assert.match(drawer, /<ResumePanel\s+session=\{session\} text=\{followUp\} setText=\{setFollowUp\} suggestion=\{suggestion\} nextStep=\{nextStep\} continueOn=\{offer\}\s+onDraft=\{onDraft\.resume\}\s+\/>/);
+    assert.match(drawer, /<MessagePanel\s+state=\{message\} text=\{followUp\} setText=\{setFollowUp\} onAside=\{onAside\} [^>]*onDraft=\{onDraft\.message\}\s+\/>/);
+    assert.match(drawer, /<ResumePanel\s+session=\{session\} text=\{followUp\} setText=\{setFollowUp\} onAside=\{onAside\} [^>]*onDraft=\{onDraft\.resume\}\s+\/>/);
+    assert.match(drawer, /useEffect\(\(\) => \{ onDraft\.aside\(asides\.length > 0\); \}, \[asides, onDraft\]\);/);
   });
 
   t('ResumePanel reports a trimmed non-empty draft, and false on unmount', () => {

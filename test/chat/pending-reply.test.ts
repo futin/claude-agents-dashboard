@@ -80,18 +80,21 @@ export function run(): number {
   }));
 
   tally(test('keepUnsent: text left over goes below what is already kept, as typed; blank text changes nothing', () => {
-    assert.deepStrictEqual(keepUnsent([], ' use the cache '), [' use the cache ']);
-    assert.deepStrictEqual(keepUnsent(['old'], 'new'), ['old', 'new']);
-    const kept = ['old'];
-    assert.strictEqual(keepUnsent(kept, ''), kept);
-    assert.strictEqual(keepUnsent(kept, '  \n'), kept);
+    assert.deepStrictEqual(keepUnsent([], 'q1', ' use the cache '), [{ id: 'q1', text: ' use the cache ' }]);
+    const kept = [{ id: 'q1', text: 'old' }];
+    assert.deepStrictEqual(keepUnsent(kept, 'q2', 'new'), [{ id: 'q1', text: 'old' }, { id: 'q2', text: 'new' }]);
+    assert.strictEqual(keepUnsent(kept, 'q2', ''), kept);
+    assert.strictEqual(keepUnsent(kept, 'q2', '  \n'), kept);
   }));
 
-  tally(test('dropSent: an accepted text leaves the kept ones, the newest copy only; a text that is not there changes nothing', () => {
-    assert.deepStrictEqual(dropSent(['a', 'b'], 'b'), ['a']);
-    assert.deepStrictEqual(dropSent(['a', 'b', 'a'], 'a'), ['a', 'b']);
-    const kept = ['a'];
-    assert.strictEqual(dropSent(kept, 'z'), kept);
+  tally(test('dropSent: an accepted text leaves the kept ones, the newest copy only and only of its own reply', () => {
+    const [a, b] = [{ id: 'q1', text: 'yes' }, { id: 'q2', text: 'yes' }];
+    assert.deepStrictEqual(dropSent([a, b], 'q1', 'yes'), [b]);
+    assert.deepStrictEqual(dropSent([a, b], 'q2', 'yes'), [a]);
+    assert.deepStrictEqual(dropSent([a, b, { ...a }], 'q1', 'yes'), [a, b]);
+    const kept = [a];
+    assert.strictEqual(dropSent(kept, 'q2', 'yes'), kept, 'the same words, typed for another reply');
+    assert.strictEqual(dropSent(kept, 'q1', 'no'), kept);
   }));
 
   console.log(`\n  ${p} passed, ${f} failed`);

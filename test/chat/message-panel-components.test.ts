@@ -28,10 +28,12 @@ export async function run(): Promise<number> {
   console.log('\n=== message panel component ===\n');
   const dom: Dom = installDom();
   const { default: Panel } = await import('../../client/src/components/MessagePanel.js');
+  /** Typed texts a next-step tap set aside, which `ChatDrawer` shows in a note. */
+  const asides: string[] = [];
   /** Holds the box's text, as `ChatDrawer` does. */
-  function MessagePanel(props: Omit<Parameters<typeof Panel>[0], 'text' | 'setText'>) {
+  function MessagePanel(props: Omit<Parameters<typeof Panel>[0], 'text' | 'setText' | 'onAside'>) {
     const [text, setText] = useState('');
-    return h(Panel, { ...props, text, setText });
+    return h(Panel, { ...props, text, setText, onAside: t => asides.push(t) });
   }
   const { READ_ONLY_TEXT } = await import('../../client/src/lib/writeRefusal.js');
   const { OWN_REPLY_PLACEHOLDER } = await import('../../client/src/components/ComposerSuggestion.js');
@@ -138,6 +140,17 @@ export async function run(): Promise<number> {
       await click(opts[0]);
       assert.strictEqual(box.value, 'ship it');
       assert.strictEqual(opts[0].getAttribute('aria-pressed'), 'true');
+      await m.unmount();
+    }));
+
+    tally(await test('a next-step tap over typed text hands that text on before the reply replaces it', async () => {
+      const nextStep: WrapUpNextStep = { ask: 'What next?', recommended: false, choices: [{ label: 'Ship', reply: 'ship it' }] };
+      const m = await render(h(MessagePanel, { state: makeState({ pending: win('m1', 60) }).state, suggestion: null, nextStep }));
+      const box = $<HTMLTextAreaElement>(m.container, 'textarea.qp-feedback');
+      await typeInto(box, 'half a reply');
+      asides.length = 0;
+      await click($(m.container, '.qp-opt'));
+      assert.deepStrictEqual([asides, box.value], [['half a reply'], 'ship it']);
       await m.unmount();
     }));
 

@@ -33,11 +33,13 @@ export async function run(): Promise<number> {
   const { default: Panel } = await import('../../client/src/components/ResumePanel.js');
   /** What the box holds, readable also while the resuming note stands in for it. */
   let held = '';
+  /** Typed texts a next-step tap set aside, which `ChatDrawer` shows in a note. */
+  const asides: string[] = [];
   /** Holds the box's text, as `ChatDrawer` does. */
-  function ResumePanel(props: Omit<Parameters<typeof Panel>[0], 'text' | 'setText'>) {
+  function ResumePanel(props: Omit<Parameters<typeof Panel>[0], 'text' | 'setText' | 'onAside'>) {
     const [text, setText] = useState('');
     held = text;
-    return h(Panel, { ...props, text, setText });
+    return h(Panel, { ...props, text, setText, onAside: t => asides.push(t) });
   }
   const { resetTranscribeCache } = await import('../../client/src/hooks/useTranscribeAvailable.js');
   const { OWN_REPLY_PLACEHOLDER } = await import('../../client/src/components/ComposerSuggestion.js');
@@ -122,6 +124,16 @@ export async function run(): Promise<number> {
       const bare = await mount({ suggestion: 'ship it', nextStep: { ask: 'Anything?', recommended: false, choices: [] } });
       assert.ok(bare.container.querySelector('.qp-suggest'), 'a box with no choices leaves the chip');
       await bare.unmount();
+    }));
+
+    tally(await test('a next-step tap over typed text hands that text on before the reply replaces it', async () => {
+      serve();
+      const m = await mount({ nextStep: { ask: 'What next?', recommended: false, choices: [{ label: 'Merge', reply: 'merge it' }] } });
+      await typeInto(box(m), 'half a reply');
+      asides.length = 0;
+      await click($(m.container, '.qp-opt'));
+      assert.deepStrictEqual([asides, box(m).value], [['half a reply'], 'merge it']);
+      await m.unmount();
     }));
 
     tally(await test('Tab takes the recommended reply, but leaves the box empty when the choices recommend none', async () => {

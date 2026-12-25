@@ -306,8 +306,8 @@ then turn tailnet trust off and use the token; behind a *public* tunnel it is th
   is answered elsewhere, expires or gives way to a new one while Other is picked with text in it leaves that text in a note above the panel (`UnsentNote`):
   `This text was not sent.`, the text (several answers a blank line apart), **copy** and **discard**. So does a send refused with 404 or 409. The next question
   starts empty under the note, a second unsent text goes below the first, and the note holds the drawer open until **discard** ([chat](chat.md)). An accepted
-  answer never leaves one, also when the poll drops the question before the server's yes is in (`keepUnsent` and `dropSent` in `lib/pendingReply.ts`). The
-  note lives in the open drawer, so ✕ or a page reload ends it.
+  answer never leaves one, also when the poll drops the question before the server's yes is in, and it never takes away the text of an older question, even
+  the same words (`keepUnsent` and `dropSent` in `lib/pendingReply.ts`). The note lives in the open drawer, so ✕ or a page reload ends it.
 
 <!-- docs-sync:
   sources:

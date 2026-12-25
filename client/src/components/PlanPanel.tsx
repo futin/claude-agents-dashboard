@@ -1,11 +1,11 @@
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 
 import TokenPrompt from './TokenPrompt';
 import { Markdown } from './Markdown';
 import { parseInline, type Inline } from '../lib/markdown';
 import { MinimisedPanel, PanelHead } from './PanelChrome';
 import { collapsedSummary } from '../lib/panelCollapse';
-import { dropSent, keepUnsent, replyDraftHeld } from '../lib/pendingReply';
+import { dropSent, keepUnsent, replyDraftHeld, type UnsentText } from '../lib/pendingReply';
 import { PLAN_FEEDBACK_CAP, PLAN_TEXT_CAP } from '../lib/textCaps';
 import { READ_ONLY_TEXT } from '../lib/writeRefusal';
 import type { PendingPlanState } from '../hooks/usePendingPlan';
@@ -96,7 +96,7 @@ export default function PlanPanel({ state, onDraft }: {
   const { pending, phase, needsToken, readOnly, refused, reject, dismiss, setToken } = state;
   const [feedback, setFeedback] = useState('');
   /** Feedback typed for a plan that went away before it was sent. */
-  const [unsent, setUnsent] = useState<readonly string[]>([]);
+  const [unsent, setUnsent] = useState<readonly UnsentText[]>([]);
   const [open, setOpen] = useState(false);
   const [minimised, setMinimised] = useState(false);
   const draft = replyDraftHeld(pending, phase, feedback) || unsent.length > 0;
@@ -114,16 +114,19 @@ export default function PlanPanel({ state, onDraft }: {
 
   // Text left when its plan goes away moves to the note. An accepted send has already emptied the box.
   const gone = phase === 'gone';
+  const typedFor = useRef(planId);
   useEffect(() => {
-    setUnsent(cur => keepUnsent(cur, feedback));
+    const from = typedFor.current;
+    typedFor.current = planId;
+    setUnsent(cur => keepUnsent(cur, from, feedback));
     setFeedback('');
   }, [planId, gone]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const send = () => void reject(feedback, () => {
     setFeedback(cur => (cur === feedback ? '' : cur));
-    setUnsent(cur => dropSent(cur, feedback));
+    setUnsent(cur => dropSent(cur, planId, feedback));
   });
-  const note = unsent.length > 0 && <UnsentNote texts={unsent} onDiscard={() => setUnsent([])} />;
+  const note = unsent.length > 0 && <UnsentNote texts={unsent.map(u => u.text)} onDiscard={() => setUnsent([])} />;
 
   if (gone) {
     return (

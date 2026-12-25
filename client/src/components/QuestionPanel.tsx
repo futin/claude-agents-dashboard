@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import TokenPrompt from './TokenPrompt';
 import { MinimisedPanel, PanelHead } from './PanelChrome';
 import UnsentNote from './UnsentNote';
 import { collapsedSummary } from '../lib/panelCollapse';
-import { dropSent, keepUnsent } from '../lib/pendingReply';
+import { dropSent, keepUnsent, type UnsentText } from '../lib/pendingReply';
 import { QUESTION_OTHER_CAP } from '../lib/textCaps';
 import { READ_ONLY_TEXT } from '../lib/writeRefusal';
 import type { PendingQuestion, QuestionAnswer } from '../../../shared/types';
@@ -83,7 +83,7 @@ export default function QuestionPanel({ state, onDraft }: {
   const { pending, phase, sentLabels, needsToken, readOnly, refused, submit, dismiss, setToken } = state;
   const [draft, setDraft] = useState<Draft>({});
   /** Other answers typed for a question that went away before they were sent. */
-  const [unsent, setUnsent] = useState<readonly string[]>([]);
+  const [unsent, setUnsent] = useState<readonly UnsentText[]>([]);
   const [minimised, setMinimised] = useState(false);
 
   // A new question (or a fresh drawer) starts from a clean slate — expanded
@@ -93,8 +93,11 @@ export default function QuestionPanel({ state, onDraft }: {
 
   // Text left when its question goes away moves to the note. An accepted send has already emptied the boxes.
   const gone = phase === 'gone';
+  const typedFor = useRef(questionId);
   useEffect(() => {
-    setUnsent(cur => keepUnsent(cur, typedAnswers(draft)));
+    const from = typedFor.current;
+    typedFor.current = questionId;
+    setUnsent(cur => keepUnsent(cur, from, typedAnswers(draft)));
     setDraft(pending ? emptyDraft(pending) : {});
   }, [questionId, gone]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -112,9 +115,9 @@ export default function QuestionPanel({ state, onDraft }: {
 
   const send = () => void submit(answers, () => {
     setDraft(cur => (cur === draft ? {} : cur));
-    setUnsent(cur => dropSent(cur, typedAnswers(draft)));
+    setUnsent(cur => dropSent(cur, questionId, typedAnswers(draft)));
   });
-  const note = unsent.length > 0 && <UnsentNote texts={unsent} onDiscard={() => setUnsent([])} />;
+  const note = unsent.length > 0 && <UnsentNote texts={unsent.map(u => u.text)} onDiscard={() => setUnsent([])} />;
 
   if (gone) {
     return (

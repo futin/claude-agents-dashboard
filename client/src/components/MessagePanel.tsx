@@ -23,11 +23,13 @@ import type { PendingMessageState } from '../hooks/usePendingMessage';
  * a bug. The window carries no content: the turn's final message is already the
  * last message in the transcript above.
  */
-export default function MessagePanel({ state, text, setText, suggestion, nextStep = null, onDraft }: {
+export default function MessagePanel({ state, text, setText, onAside, suggestion, nextStep = null, onDraft }: {
   state: PendingMessageState;
   /** The follow-up typed so far. ChatDrawer holds it, so it outlives the window and is in the resume box, or the next window, afterwards. */
   text: string;
   setText: Dispatch<SetStateAction<string>>;
+  /** Takes the typed text a next-step tap is about to replace. */
+  onAside: (text: string) => void;
   /** The finished turn's suggested reply (`latestSuggestion`), offered on Tab only where `visibleSuggestion` says the panel shows it. */
   suggestion: string | null;
   /** The waiting turn's next-step box (`latestNextStep`): drawn above the composer as a choice list. */
@@ -113,7 +115,7 @@ export default function MessagePanel({ state, text, setText, suggestion, nextSte
       {refused && <div className="qp-token"><span className="qp-note qp-refused">{refused}</span></div>}
       {needsToken && <TokenPrompt onSave={setToken} />}
 
-      {nextStep && <NextStepChoices nextStep={nextStep} text={text} disabled={busy} onPick={accept} />}
+      {nextStep && <NextStepChoices nextStep={nextStep} text={text} disabled={busy} onPick={accept} onAside={onAside} />}
 
       <textarea
         ref={boxRef}

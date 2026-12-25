@@ -253,6 +253,20 @@ export async function run(): Promise<number> {
       await late.m.unmount();
     }));
 
+    tally(await test('an accepted answer leaves the note of an older question alone, also when both read the same', async () => {
+      let accept: () => void = () => {};
+      const submit = async (_a: QuestionAnswer[], onOk?: () => void) => { accept = onOk!; };
+      const { m, to } = await typed(['yes'], { submit });
+      await to({ submit, pending: ask('q2', [pickOne]) });
+      await click($(m.container, '.qp-opt.other'));
+      await typeInto($<HTMLInputElement>(m.container, 'input.qp-other'), 'yes');
+      await click($(m.container, '.qp-send'));
+      await act(async () => accept());
+      await to({ submit, pending: null });
+      assert.strictEqual(note(m.container), 'yes');
+      await m.unmount();
+    }));
+
     tally(await test('a refused answer (404, 409) moves the text to a note at once, and it is still there when the question clears', async () => {
       const { m, drafts, to } = await typed(['feature/x']);
       await to({ phase: 'gone' });

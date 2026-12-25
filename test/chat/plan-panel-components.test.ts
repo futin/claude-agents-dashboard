@@ -291,6 +291,19 @@ export async function run(): Promise<number> {
       await late.m.unmount();
     }));
 
+    tally(await test('an accepted send leaves the note of an older plan alone, also when both read the same', async () => {
+      let accept: () => void = () => {};
+      const reject = async (_t: string, onOk?: () => void) => { accept = onOk!; };
+      const { m, to } = await typed('smaller', { reject });
+      await to({ reject, pending: plan('p2') });
+      await typeInto($<HTMLTextAreaElement>(m.container, 'textarea.qp-feedback'), 'smaller');
+      await click($(m.container, '.qp-send'));
+      await act(async () => accept());
+      await to({ reject, pending: null });
+      assert.strictEqual(note(m.container), 'smaller');
+      await m.unmount();
+    }));
+
     tally(await test('a refused send (404, 409) moves the text to a note at once, and it is still there when the plan clears', async () => {
       const { m, drafts, to } = await typed('drop step two');
       await to({ phase: 'gone' });
