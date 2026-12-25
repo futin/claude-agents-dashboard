@@ -14,11 +14,11 @@
  */
 
 import assert from 'node:assert';
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { runTsx } from '../tsx-child.js';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SCRIPT = path.join(REPO, 'scripts', 'check-token-weights.ts');
@@ -66,7 +66,7 @@ function fixture(lines: string[]): string {
 }
 
 function runCheck(root: string): { status: number; out: string } {
-  const r = spawnSync('npx', ['tsx', SCRIPT, '--root', root, '--days', '7'], {
+  const r = runTsx([SCRIPT, '--root', root, '--days', '7'], {
     cwd: REPO, encoding: 'utf8'
   });
   return { status: r.status ?? -1, out: (r.stdout ?? '') + (r.stderr ?? '') };
@@ -172,7 +172,7 @@ export function run(): number {
   // used to scan the whole history under a "last NaN day(s)" header, exit 0.
   const withDays = (...days: string[]): { status: number; stdout: string; stderr: string } => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ctw-days-'));
-    const r = spawnSync('npx', ['tsx', SCRIPT, '--root', root, '--days', ...days], { cwd: REPO, encoding: 'utf8' });
+    const r = runTsx([SCRIPT, '--root', root, '--days', ...days], { cwd: REPO, encoding: 'utf8' });
     return { status: r.status ?? -1, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
   };
 
@@ -193,7 +193,7 @@ export function run(): number {
     assert.strictEqual(status, 2, stderr);
     assert.ok(stderr.includes('got nothing'), stderr);
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ctw-days-'));
-    const r = spawnSync('npx', ['tsx', SCRIPT, '--days', '--root', root], { cwd: REPO, encoding: 'utf8' });
+    const r = runTsx([SCRIPT, '--days', '--root', root], { cwd: REPO, encoding: 'utf8' });
     assert.strictEqual(r.status, 2, 'a flag where the value should be is no value: ' + r.stderr);
   })) p++; else f++;
 

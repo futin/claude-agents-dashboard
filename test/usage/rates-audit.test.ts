@@ -9,7 +9,6 @@
  */
 
 import assert from 'node:assert';
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -27,6 +26,7 @@ import { usageDirOf } from '../../scripts/lib/usage-dir.js';
 import { rateSurface } from '../../server/lib/usage-rate.js';
 import type { Acc, AuditFile, AuditRecord } from '../../scripts/lib/transcript-audit.js';
 import { writeUsageFixture } from '../usage-fixture.js';
+import { runTsx } from '../tsx-child.js';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SCRIPT = path.join(REPO, 'scripts', 'rates-audit.ts');
@@ -91,7 +91,7 @@ function twoAccountWorld({ noDefault = false, defaultUuid = null as string | nul
   const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, DASHBOARD_STATE_DIR: state };
   delete env.CLAUDE_CONFIG_DIR;
   const run = (script: string, args: string[]): { status: number; out: string } => {
-    const r = spawnSync('npx', ['tsx', script, ...args], { cwd: REPO, encoding: 'utf8', env });
+    const r = runTsx([script, ...args], { cwd: REPO, encoding: 'utf8', env });
     return { status: r.status ?? -1, out: (r.stdout ?? '') + (r.stderr ?? '') };
   };
   return { state, projects, run, audit: (...args: string[]) => run(SCRIPT, args) };
@@ -147,7 +147,7 @@ const wrec = (w: number, over: Partial<AuditRecord> = {}): AuditRecord => rec({ 
 const covBin = { fromT: 0, toT: 30 * 60_000, fromUtil: 50 };
 
 function runLedgerGate(root: string, dir: string): { status: number; out: string } {
-  const r = spawnSync('npx', ['tsx', SCRIPT, 'ledger', '--root', root, '--dir', dir, '--days', '7'], {
+  const r = runTsx([SCRIPT, 'ledger', '--root', root, '--dir', dir, '--days', '7'], {
     cwd: REPO, encoding: 'utf8'
   });
   return { status: r.status ?? -1, out: (r.stdout ?? '') + (r.stderr ?? '') };
@@ -491,7 +491,7 @@ export function run(): number {
       fs.writeFileSync(path.join(r, '-p', 's1.jsonl'), line('claude-opus-5', Date.now() - 60_000, tc(5, 0, 0, 0), 'g1') + '\n');
     }
     const gap = (...roots: string[]) => {
-      const res = spawnSync('npx', ['tsx', SCRIPT, 'gap', ...roots.flatMap(x => ['--root', x]), '--dir', dir], {
+      const res = runTsx([SCRIPT, 'gap', ...roots.flatMap(x => ['--root', x]), '--dir', dir], {
         cwd: REPO, encoding: 'utf8'
       });
       assert.strictEqual(res.status, 0, res.stdout + res.stderr);
@@ -511,7 +511,7 @@ export function run(): number {
   // days" header, exit 0 — the bug #488 fixed in check-token-weights.ts only.
   const ledgerDays = (...days: string[]): { status: number; stdout: string; stderr: string } => {
     const root = tmp('ra-days-root-'), dir = tmp('ra-days-dir-');
-    const r = spawnSync('npx', ['tsx', SCRIPT, 'ledger', '--root', root, '--dir', dir, '--days', ...days], {
+    const r = runTsx([SCRIPT, 'ledger', '--root', root, '--dir', dir, '--days', ...days], {
       cwd: REPO, encoding: 'utf8'
     });
     return { status: r.status ?? -1, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
@@ -530,7 +530,7 @@ export function run(): number {
 
   if (test('--days followed by another flag is refused with exit 2 as "got nothing"', () => {
     const root = tmp('ra-days-root-'), dir = tmp('ra-days-dir-');
-    const r = spawnSync('npx', ['tsx', SCRIPT, 'ledger', '--dir', dir, '--days', '--root', root], { cwd: REPO, encoding: 'utf8' });
+    const r = runTsx([SCRIPT, 'ledger', '--dir', dir, '--days', '--root', root], { cwd: REPO, encoding: 'utf8' });
     assert.strictEqual(r.status, 2, (r.stdout ?? '') + r.stderr);
     assert.ok(r.stderr.includes('got nothing'), r.stderr);
   })) p++; else f++;
@@ -555,7 +555,7 @@ export function run(): number {
       message: { role: 'user', content: 'summary' } }
   ].map(r => JSON.stringify(r)).join('\n') + '\n');
   const report = (...args: string[]): { status: number; out: string } => {
-    const r = spawnSync('npx', ['tsx', SCRIPT, ...args, '--root', fx.root, '--dir', fx.dir, '--tz', 'UTC'], { cwd: REPO, encoding: 'utf8' });
+    const r = runTsx([SCRIPT, ...args, '--root', fx.root, '--dir', fx.dir, '--tz', 'UTC'], { cwd: REPO, encoding: 'utf8' });
     return { status: r.status ?? -1, out: (r.stdout ?? '') + (r.stderr ?? '') };
   };
 
