@@ -38,6 +38,17 @@ test('a deeper heading stays inside the section; the next ## or # ends it', () =
   assert.equal(budget(`${section}# Top\n`).bytes, bytes(section))
 })
 
+test('a # line inside a four-backtick fence that also holds a three-backtick block does not end the section', () => {
+  const section = '## Learnings\n\n- a\n\n````md\n```sh\n# Install deps\n```\n````\n\n- b\n\n'
+  assert.equal(budget(`${section}## Next\n`).bytes, bytes(section))
+})
+
+test('a # or - line inside a rule\'s fenced sample belongs to that rule', () => {
+  const rule = '- a\n  ```sh\n# note\n- not a rule\n  ```\n  tail\n'
+  const r = budget(`## Learnings\n\n${rule}- b\n`)
+  assert.deepEqual(r.rules, [{ first: 'a', bytes: bytes(rule) }, { first: 'b', bytes: bytes('- b\n') }])
+})
+
 test('the last section runs to EOF', () => {
   const section = '## Learnings\n\n- a\n  continued\n\n- b'
   const r = budget(`# T\n\n${section}`)

@@ -74,19 +74,38 @@ export async function run(): Promise<number> {
   /* ------------------------------------------------------ sanitizePlan (pure) */
 
   if (test('takes the plan string and trims it', () => {
-    assert.strictEqual(sanitizePlan({ plan: `\n${PLAN}\n  ` }), PLAN);
+    assert.deepStrictEqual(sanitizePlan({ plan: `\n${PLAN}\n  ` }), { plan: PLAN, truncated: false });
   })) p++; else f++;
 
   if (test('returns empty for anything unusable — the hook then falls back to the card', () => {
-    assert.strictEqual(sanitizePlan(null), '');
-    assert.strictEqual(sanitizePlan({}), '');
-    assert.strictEqual(sanitizePlan({ plan: 42 }), '');
-    assert.strictEqual(sanitizePlan({ plan: '   ' }), '');
-    assert.strictEqual(sanitizePlan('a plan'), '');
+    for (const input of [null, {}, { plan: 42 }, { plan: '   ' }, 'a plan']) {
+      assert.deepStrictEqual(sanitizePlan(input), { plan: '', truncated: false }, JSON.stringify(input));
+    }
   })) p++; else f++;
 
-  if (test('caps a runaway plan', () => {
-    assert.strictEqual(sanitizePlan({ plan: 'x'.repeat(PLAN_CAP + 500) }).length, PLAN_CAP);
+  if (test('a plan of 20,000 characters is whole: not truncated, and the pending plan carries no such key', () => {
+    resetStore();
+    assert.strictEqual(PLAN_CAP, 20_000);
+    const { plan, truncated } = sanitizePlan({ plan: 'x'.repeat(20_000) });
+    assert.deepStrictEqual([plan.length, truncated], [20_000, false]);
+    register('s1', plan, 60_000, () => {}, truncated);
+    assert.ok(!('truncated' in getPendingPlan('s1')!));
+    register('s1', plan, 60_000, () => {});
+    assert.ok(!('truncated' in getPendingPlan('s1')!), 'left out, the plan reads as whole');
+    resetStore();
+  })) p++; else f++;
+
+  if (test('a plan of 20,001 characters is cut at the cap, and the pending plan says so', () => {
+    resetStore();
+    const { plan, truncated } = sanitizePlan({ plan: 'x'.repeat(20_001) });
+    assert.deepStrictEqual([plan.length, truncated], [20_000, true]);
+    register('s1', plan, 60_000, () => {}, truncated);
+    assert.strictEqual(getPendingPlan('s1')!.truncated, true);
+    resetStore();
+  })) p++; else f++;
+
+  if (test('spaces around a plan of exactly 20,000 characters do not count', () => {
+    assert.deepStrictEqual(sanitizePlan({ plan: `  \n${'x'.repeat(20_000)}\n  ` }), { plan: 'x'.repeat(20_000), truncated: false });
   })) p++; else f++;
 
   /* ----------------------------------------------------- composeReason (pure) */

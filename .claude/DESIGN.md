@@ -432,6 +432,7 @@ Two rules the losers are not around to argue with:
   an answer and, once the panel floats, hid the only copy of the plan the reader could
   reach. It is now a titled block: an 11 px `plan` kicker, the plan's **own first
   heading** as the title (never a second label to drift from it), and a `read all ▾` fold
+  (`read more ▾` when the server cut the plan, with a line under the box saying so)
   on the right, over a `--bg-subtle` box showing the opening lines clipped at 104 px
   under a gradient fade. The whole clipped box is the control. Expanded it takes **no
   `max-height` of its own** — the panel grows with it under the float rule, up to the top

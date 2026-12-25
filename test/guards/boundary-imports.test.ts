@@ -1,8 +1,9 @@
 /**
  * Pins the FE/BE boundary rule in `.claude/CLAUDE.md` (Code rules, "Cross-boundary imports use `import type`"): an import from one of `client/`,
- * `server/` and `shared/` into another is type-only, and the one exception is a runtime import of the four zero-dep modules both sides run —
- * `shared/frontmatter.ts`, `shared/gitUpstream.ts`, `shared/cron.ts` and `shared/routine-file.ts`. A runtime import of a fifth shared module, or of server
- * code from the client (or the reverse), would otherwise pass `pnpm typecheck` and `pnpm build` alike and quietly couple the two bundles.
+ * `server/` and `shared/` into another is type-only, and the one exception is a runtime import of the five zero-dep modules both sides run —
+ * `shared/frontmatter.ts`, `shared/gitUpstream.ts`, `shared/cron.ts`, `shared/routine-file.ts` and `shared/markdown-fence.ts`. A runtime import of a sixth
+ * shared module, or of server code from the client (or the reverse), would otherwise pass `pnpm typecheck` and `pnpm build` alike and quietly couple the two
+ * bundles.
  *
  * Type-only means `import type` / `export type`, or braces whose every specifier is `type X`: all three are erased at compile time. A side-effect
  * `import '…'`, a dynamic `import('…')` and `export … from` are runtime.
@@ -23,7 +24,7 @@ const DOMAINS = ['client', 'server', 'shared'] as const;
 type Domain = (typeof DOMAINS)[number];
 
 /** The shared modules either side may import at runtime, by repo-relative path without extension. */
-export const RUNTIME_SHARED = ['shared/cron', 'shared/frontmatter', 'shared/gitUpstream', 'shared/routine-file'];
+export const RUNTIME_SHARED = ['shared/cron', 'shared/frontmatter', 'shared/gitUpstream', 'shared/markdown-fence', 'shared/routine-file'];
 
 /** Blanks `/* … *\/` and `// …` comments; `://` inside a URL string is left alone. */
 function stripComments(src: string): string {
@@ -98,7 +99,7 @@ export function run(): number {
   const cases: [string, string, string, string[]][] = [
     ['client: import type from shared/types passes', 'client/src/a.ts', `import type { Session } from '../../shared/types';`, []],
     ['client: braces of type specifiers pass', 'client/src/a.ts', `import {\n  type Session,\n  type Job,\n} from '../../shared/types';`, []],
-    ['client: runtime import of a fifth shared module fails', 'client/src/a.ts', `import { Session } from '../../shared/types';`, ['client/src/a.ts → shared/types']],
+    ['client: runtime import of a sixth shared module fails', 'client/src/a.ts', `import { Session } from '../../shared/types';`, ['client/src/a.ts → shared/types']],
     ['client: one runtime specifier among type ones fails', 'client/src/a.ts', `import { type A, b } from '../../shared/types';`, ['client/src/a.ts → shared/types']],
     ['client: runtime import of a named shared module passes', 'client/src/a.ts', `import { parseCron } from '../../shared/cron';`, []],
     ['server: runtime import of a named shared module with .js passes', 'server/lib/a.ts', `import { parseJob, type JobError } from '../../shared/routine-file.js';`, []],
@@ -120,7 +121,7 @@ export function run(): number {
     })) p++; else f++;
   }
 
-  if (test('client/, server/ and shared/ cross the boundary only with import type or the four runtime-shared modules', () => {
+  if (test('client/, server/ and shared/ cross the boundary only with import type or the five runtime-shared modules', () => {
     const files: Record<string, string> = {};
     for (const dir of DOMAINS) sourceFiles(root, dir, files);
     assert.ok(Object.keys(files).length > 100, `only ${Object.keys(files).length} source files found`);

@@ -145,7 +145,7 @@
     <p>All three stores are built by <code>createWaitStore</code> in <code>wait-store.ts</code>, which keeps one
     <code>Map</code> of session id to an entry. Every entry extends one shape, and its most important field is not
     data at all — it is a function:</p>
-<pre>// wait-store.ts:14-19
+<pre>// wait-store.ts:25-30
 export interface WaitEntry&lt;R&gt; {
   sessionId: string;
   timer: NodeJS.Timeout;
@@ -170,7 +170,7 @@ export interface WaitEntry&lt;R&gt; {
     <h2>One entry per session, and a newer one wins</h2>
     <p>Every store keys by session id and holds at most one entry. A second registration for a
     session that already has one does not error and does not queue — it <em>supersedes</em>:</p>
-<pre>// wait-store.ts:121-126
+<pre>// wait-store.ts:132-137
     add(entry) {
       const prev = entries.get(entry.sessionId);
       if (prev) settle(prev, opts.superseded);
@@ -195,7 +195,7 @@ export interface WaitEntry&lt;R&gt; {
     <h2>Every exit runs through one funnel</h2>
     <p>Answered, dismissed, superseded, expired, released — every terminal transition that still has someone to answer
     goes through one function:</p>
-<pre>// wait-store.ts:102-109
+<pre>// wait-store.ts:113-120
   const settle = (entry: E, result: R): void =&gt; {
     if (settled.has(entry)) return;
     settled.add(entry);
@@ -281,16 +281,16 @@ export interface WaitEntry&lt;R&gt; {
       <code>plans.ts:20-23</code> says a plan and a question are "the same kind of wait with different payloads"
       whose "payloads and verdicts share nothing". So the generic part takes two type parameters, the entry and the
       result, and each store passes only what differs: its superseded and released results, an optional
-      <code>releasable</code> filter and an optional <code>onSettle</code> (<code>wait-store.ts:21-30</code>).</p>
+      <code>releasable</code> filter and an optional <code>onSettle</code> (<code>wait-store.ts:32-41</code>).</p>
     </details>
     <details class="qa-item">
       <summary>The card says every exit runs through <code>settle</code> — but <code>cancel</code> deletes the entry directly. Which is it?</summary>
       <p><code>cancel</code> is the one exit that must <em>not</em> resolve. It fires when the hook's
-      own socket closes — session interrupted, hook killed — and as <code>pending.ts:243-245</code>
+      own socket closes — session interrupted, hook killed — and as <code>pending.ts:250-252</code>
       puts it: "No <code>resolve</code>: there is nobody left to answer to." Firing one would push a
-      verdict into a dead response. So <code>cancel</code> (<code>wait-store.ts:109-115</code>) clears
+      verdict into a dead response. So <code>cancel</code> (<code>wait-store.ts:138-144</code>) clears
       the timer, marks the entry settled and deletes by hand, while guarding the same staleness the funnel does —
-      <code>pending.ts:247-249</code> passes a check on the <code>questionId</code>, and a mismatch returns early,
+      <code>pending.ts:254-256</code> passes a check on the <code>questionId</code>, and a mismatch returns early,
       "so a late close can't evict a newer entry". The funnel covers every exit that still has someone to answer to.</p>
     </details>
     <details class="qa-item">
@@ -347,7 +347,7 @@ export interface WaitEntry&lt;R&gt; {
     that may be on the open internet. Both are treated as hostile. <code>sanitizeQuestions</code>
     caps the number of questions, the number of options, and the length of every string, and
     drops anything malformed rather than throwing:</p>
-<pre>// pending.ts:87-97 (compacted here)
+<pre>// pending.ts:94-104 (compacted here)
 export function sanitizeQuestions(toolInput: unknown): PendingQuestionItem[] {
   …
   if (!input || typeof input !== 'object' || !Array.isArray(input.questions)) return [];
@@ -355,7 +355,7 @@ export function sanitizeQuestions(toolInput: unknown): PendingQuestionItem[] {
   for (const raw of input.questions) {
     if (out.length &gt;= MAX_QUESTIONS) break;
     …
-    const question = str(q.question, QUESTION_CAP);
+    const question = prose(q.question, QUESTION_CAP);
     if (!question) continue;</pre>
     <p>Returning an empty array is not a silent failure — it is a signal. The header explains
     that an empty result tells the caller to reject the registration, which makes the hook fall
@@ -419,21 +419,21 @@ export function sanitizeQuestions(toolInput: unknown): PendingQuestionItem[] {
     <details class="qa-item">
       <summary>Why doesn't <code>validateAnswer</code> check the submitted values against the option labels?</summary>
       <p>Because the terminal dialog it mirrors always offers a free-text "Other".
-      <code>pending.ts:122-123</code> says so directly: values are "deliberately NOT checked against
+      <code>pending.ts:129-130</code> says so directly: values are "deliberately NOT checked against
       the option labels". Validation is therefore structural only
-      (<code>pending.ts:125-143</code>) — one answer per question, no duplicate
+      (<code>pending.ts:132-150</code>) — one answer per question, no duplicate
       <code>index</code>, non-empty strings under <code>SELECTED_CAP</code>, and exactly one value
       unless the question is <code>multiSelect</code>. Label-matching would break the single case the
       panel exists to support: typing an answer the model never listed.</p>
     </details>
     <details class="qa-item">
       <summary>The hook <em>denies</em> the tool call — what stops the model from just asking again?</summary>
-      <p>The deny reason does. <code>composeReason</code> (<code>pending.ts:150-163</code>) writes the
+      <p>The deny reason does. <code>composeReason</code> (<code>pending.ts:157-170</code>) writes the
       prose the hook returns as <code>permissionDecisionReason</code>, and <code>:146-148</code> names
       its two jobs: state the choice, and stop the re-ask, "a denied AskUserQuestion is otherwise an
       invitation to try again". Both the one-question and many-question branches end on the same
       instruction:</p>
-<pre>// pending.ts:159-160
+<pre>// pending.ts:166-167
     return `The user answered via the dashboard (not the terminal dialog) — ${lines[0]}. `
       + 'Treat this as the user\'s selection and continue; do not ask again.';</pre>
     </details>
@@ -442,9 +442,9 @@ export function sanitizeQuestions(toolInput: unknown): PendingQuestionItem[] {
       <p>"Our own CLI" is not the same as trusted input: the tool input is whatever the <em>model</em>
       wrote, which runs long by accident as easily as by attack. The caps at
       <code>pending.ts:38-43</code> carry their own reason — "a hostile/runaway tool input must not
-      pin memory". Note the shape of the enforcement: <code>str()</code>
-      (<code>pending.ts:70-72</code>) <em>slices</em> rather than rejecting, so an over-long question
-      still yields a usable panel instead of collapsing to the terminal. The caps bound memory; the
+      pin memory". Note the shape of the enforcement: <code>prose()</code>
+      (<code>pending.ts:76-79</code>) <em>cuts</em> rather than rejecting, so an over-long question
+      still yields a usable panel, ending in <code>…</code>, instead of collapsing to the terminal. The caps bound memory; the
       empty-array return handles genuinely malformed input.</p>
     </details>
   </div>
@@ -470,7 +470,7 @@ export function sanitizeQuestions(toolInput: unknown): PendingQuestionItem[] {
     as requiring user interaction, and for such tools the CLI discards a hook's bare
     <code>allow</code>. Approval only counts when it happens on the plan card itself.</p>
     <p>So the store's verdict union has exactly two members, and anything else is malformed:</p>
-<pre>// plans.ts:139-143
+<pre>// plans.ts:145-149
   if (req.verdict === 'dismiss') {
     store.settle(entry, { status: 'dismissed' });
     return 'ok';
@@ -488,7 +488,7 @@ export function sanitizeQuestions(toolInput: unknown): PendingQuestionItem[] {
     <h2>Feedback is mandatory, and it is the payload</h2>
     <p>A reject with an empty feedback string is rejected as malformed — the store will not let
     you send a bare "no":</p>
-<pre>// plans.ts:145-148
+<pre>// plans.ts:151-154
   // Feedback is the whole point of a remote reject: without it the model has
   // nothing to revise against, and a bare "no" is better said on the card.
   const feedback = typeof req.feedback === 'string' ? req.feedback.slice(0, FEEDBACK_CAP) : '';
@@ -540,9 +540,9 @@ export function sanitizeQuestions(toolInput: unknown): PendingQuestionItem[] {
     <details class="qa-item">
       <summary>What does the model actually receive when I send a plan back?</summary>
       <p>Feedback wrapped in instructions. <code>composeReason</code>
-      (<code>plans.ts:75-81</code>) exists because a denied <code>ExitPlanMode</code> is otherwise a
-      dead end (<code>plans.ts:69-73</code>):</p>
-<pre>// plans.ts:77-80
+      (<code>plans.ts:79-85</code>) exists because a denied <code>ExitPlanMode</code> is otherwise a
+      dead end (<code>plans.ts:73-77</code>):</p>
+<pre>// plans.ts:81-84
   return 'The user reviewed this plan on the dashboard (not the plan card) and sent it back '
     + `for revision. Their feedback: ${trimmed}\n`
     + 'Revise the plan accordingly and call ExitPlanMode again. Stay in plan mode; '
@@ -553,8 +553,8 @@ export function sanitizeQuestions(toolInput: unknown): PendingQuestionItem[] {
     <details class="qa-item">
       <summary>If a rejected plan comes straight back as a new <code>ExitPlanMode</code>, doesn't the old wait leak?</summary>
       <p>No — the new registration evicts it. <code>register</code> hands the entry to the shared <code>add</code>
-      (<code>wait-store.ts:103-108</code>), which settles any existing entry for that session as <code>superseded</code>
-      before installing the new one, and the docstring names this exact loop at <code>plans.ts:87-89</code>: it "self-heals the
+      (<code>wait-store.ts:114-119</code>), which settles any existing entry for that session as <code>superseded</code>
+      before installing the new one, and the docstring names this exact loop at <code>plans.ts:91-93</code>: it "self-heals the
       revise loop: a rejected plan comes straight back as a new <code>ExitPlanMode</code> call". The
       superseded waiter is released rather than orphaned, so its hook falls through to the plan card
       instead of hanging to its deadline. One entry per session is what makes that safe — there is
@@ -617,7 +617,7 @@ export function sanitizeQuestions(toolInput: unknown): PendingQuestionItem[] {
     <p>The release condition is not about the session at all — it is about <em>you</em>. It is the same rule for all
     three stores, so it lives once, in <code>wait-store.ts</code>: every 5 seconds one reaper collects the releasable
     entries of every store and asks <code>backAtDesk()</code> once for all of them:</p>
-<pre>// wait-store.ts:75-86
+<pre>// wait-store.ts:86-97
 export async function reapIdle(): Promise&lt;number&gt; {
   if (reaping) return 0;
   const release = [...stores].flatMap(s =&gt; s.releasable());
@@ -643,7 +643,7 @@ export async function reapIdle(): Promise&lt;number&gt; {
     to use.</p>
     <details><summary>More detail: the reaper only exists while holds do</summary>
       <p>The 5-second interval is created on the first hold in any store and cleared once every store is empty
-      (<code>ensureReaper</code>, wait-store.ts:89-95, and <code>stopReaperIfEmpty</code>, 65-67), and it is <code>unref()</code>'d so it cannot keep the process alive. With
+      (<code>ensureReaper</code>, wait-store.ts:100-106, and <code>stopReaperIfEmpty</code>, 76-78), and it is <code>unref()</code>'d so it cannot keep the process alive. With
       nothing releasable the tick returns before asking <code>backAtDesk</code>, so an idle server never spawns the
       <code>ioreg</code> subprocess that reads idle time — the cost is paid only while someone is actually waiting, and
       once per tick however many stores hold entries.</p>

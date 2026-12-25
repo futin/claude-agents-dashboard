@@ -6,15 +6,14 @@ import { parseInline, type Inline } from '../lib/markdown';
 import { MinimisedPanel, PanelHead } from './PanelChrome';
 import { collapsedSummary } from '../lib/panelCollapse';
 import { replyDraftHeld } from '../lib/pendingReply';
-import { PLAN_FEEDBACK_CAP } from '../lib/textCaps';
+import { PLAN_FEEDBACK_CAP, PLAN_TEXT_CAP } from '../lib/textCaps';
 import { READ_ONLY_TEXT } from '../lib/writeRefusal';
 import type { PendingPlanState } from '../hooks/usePendingPlan';
+import { fenceScan } from '../../../shared/markdown-fence';
 import Chevron from './Chevron';
 
 /** Same shape `lib/markdown.ts` accepts for an ATX heading, so the two agree. */
 const HEADING_RE = /^(#{1,6})\s+(.*)$/;
-/** A fence opener/closer, so a `#` inside a code block is never mistaken for one. */
-const FENCE_RE = /^\s*(```+|~~~+)/;
 
 /** The words of an inline tree, with its markup spent rather than printed. */
 function inlineText(nodes: Inline[]): string {
@@ -51,10 +50,9 @@ function plainTitle(text: string): string {
  */
 export function splitPlan(md: string): { title: string; body: string } {
   const lines = md.split('\n');
-  let fenced = false;
+  const scan = fenceScan();
   for (let i = 0; i < lines.length; i++) {
-    if (FENCE_RE.test(lines[i])) { fenced = !fenced; continue; }
-    if (fenced) continue;
+    if (scan(lines[i]) !== 'text') continue;
     const h = HEADING_RE.exec(lines[i]);
     const title = h ? plainTitle(h[2]) : '';
     // A heading that is nothing but markup (`## ****`) has no words to show, so
@@ -165,7 +163,7 @@ export default function PlanPanel({ state, onDraft }: {
             aria-controls={planBoxId}
             onClick={() => setOpen(o => !o)}
           >
-            {open ? 'collapse' : 'read all'}
+            {open ? 'collapse' : pending.truncated ? 'read more' : 'read all'}
             <span className="cv" aria-hidden="true"><Chevron dir={open ? 'up' : 'down'} /></span>
           </button>
         </div>
@@ -180,7 +178,7 @@ export default function PlanPanel({ state, onDraft }: {
           role="button"
           tabIndex={0}
           aria-expanded={open}
-          aria-label={open ? 'Collapse the plan' : 'Read the whole plan'}
+          aria-label={open ? 'Collapse the plan' : pending.truncated ? 'Read the plan' : 'Read the whole plan'}
           onClick={e => {
             if ((e.target as HTMLElement).closest('a')) return;
             if (window.getSelection()?.toString()) return;
@@ -200,6 +198,11 @@ export default function PlanPanel({ state, onDraft }: {
             <Markdown text={body} />
           </div>
         </div>
+        {pending.truncated && (
+          <span className="qp-note">
+            {`This plan is cut at ${PLAN_TEXT_CAP.toLocaleString('en-US')} characters. The rest is on the plan card in the terminal.`}
+          </span>
+        )}
       </div>
 
       {readOnly && <div className="qp-token"><span className="qp-note">{READ_ONLY_TEXT}</span></div>}

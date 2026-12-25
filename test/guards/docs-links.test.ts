@@ -11,6 +11,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { fenceScan } from '../../shared/markdown-fence.js';
+
 function test(name: string, fn: () => void): boolean {
   try { fn(); console.log('  ✓ ' + name); return true; }
   catch (e) { console.log('  ✗ ' + name); console.log('    ' + (e as Error).message); return false; }
@@ -47,18 +49,9 @@ function markdownFiles(dir: string, out: string[] = []): string[] {
  * not a link, and a regex in a code fence can look like one.
  */
 export function stripCode(content: string): string {
-  const lines = content.split('\n');
-  let fence: string | null = null;
-  return lines
-    .map((line) => {
-      const open = line.match(/^\s*(```+|~~~+)/);
-      if (fence !== null) {
-        if (open && open[1].startsWith(fence[0]) && open[1].length >= fence.length) fence = null;
-        return '';
-      }
-      if (open) { fence = open[1]; return ''; }
-      return line.replace(/`[^`]*`/g, '');
-    })
+  const scan = fenceScan();
+  return content.split('\n')
+    .map(line => (scan(line) === 'text' ? line.replace(/`[^`]*`/g, '') : ''))
     .join('\n');
 }
 
@@ -103,6 +96,10 @@ export function run(): number {
       '[real](./real.md)',
     ].join('\n');
     assert.deepStrictEqual(extractLinks(src), [{ line: 5, target: './real.md' }]);
+  })) p++; else f++;
+
+  if (test('a line that starts with a code span opens no fence, so the links after it are still checked', () => {
+    assert.deepStrictEqual(extractLinks('```--force``` is the flag\n\n[real](real.md)'), [{ line: 3, target: 'real.md' }]);
   })) p++; else f++;
 
   if (test('URL, mailto and anchor-only links are skipped', () => {

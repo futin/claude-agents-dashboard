@@ -206,7 +206,9 @@ request for it and `/api/sessions/:id/chat` knows nothing of it. Three behaviour
   `__init__`), nested blockquotes, reference links, inline HTML. Emphasis honours
   CommonMark flanking, so `2 * 3 * 4` stays literal. A fence closes the CommonMark way — the
   opener's character, at least its length, nothing but whitespace after, at any indent (a list-nested fence) — so a four-backtick
-  fence can wrap an inner ```` ``` ```` block. A table row splits only on a `|` that is not
+  fence can wrap an inner ```` ``` ```` block. That rule is `shared/markdown-fence.ts`, and every other line-by-line reader (the plan panel's title, plan task
+  headings, `suggest` markers, kaizen's section size, the docs link guard) asks it too, so all of them agree with what is on screen;
+  `test/guards/fence-scan.test.ts` fails on a second fence pattern. A table row splits only on a `|` that is not
   escaped (`\|` is a literal pipe) and not inside a code span. Paragraphs keep hard line breaks via
   `white-space:pre-wrap` on `.md-p`; wide tables and code blocks scroll inside their own
   box so the drawer never scrolls sideways.

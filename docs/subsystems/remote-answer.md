@@ -184,7 +184,8 @@ already decide this?" versus "is the user back?".
 
 - **`sanitizeQuestions` / `validateAnswer` are tolerant like `parseChatRecord`:** ≤4
   questions × ≤4 options, length caps (question 2000 / label 200 / description 500 / one
-  answer 500), malformed parts dropped, empty result → 400 → terminal dialog. The "Other…" box's `maxLength` is `QUESTION_OTHER_CAP`
+  answer 500), malformed parts dropped, empty result → 400 → terminal dialog. A question or description that was cut ends in `…`; a label or header does not,
+  because a label goes back to the model as the answer. The "Other…" box's `maxLength` is `QUESTION_OTHER_CAP`
   (`client/src/lib/textCaps.ts`), pinned to `SELECTED_CAP` by `test/guards/client-server-caps.test.ts`, so it never takes an answer the server refuses. Selected
   values are deliberately **not** matched against option labels — that is what makes the
   free-text "Other…" work, mirroring the terminal dialog's always-present Other. So a question takes at most its own option count **+ 1** values (the `+ 1`
@@ -267,8 +268,9 @@ then turn tailnet trust off and use the token; behind a *public* tunnel it is th
   whose every transition is a pure function in `client/src/lib/pendingReply.ts` — polls the question endpoint at the configured refresh rate
   (`useSettings().settings.refreshMs`, same cadence as `useSessionChat`; the response is a
   ~50-byte in-memory lookup). A tick is skipped while a poll is out, an answer a newer one superseded is dropped (`createPollSeq`), and each request carries
-  `pollFetch`'s 30s bound. The reset-on-new-question effect is deliberately kept in its
-  own `useEffect` keyed on `id` alone, while the poll's effect also depends on `refreshMs` —
+  `pollFetch`'s 30s bound. An accepted dismiss forces a read at once, so a poll sent before it is superseded and cannot put the dismissed panel back; a
+  dismiss answered 404/409 forces none, since an immediate empty answer would take the `gone` note away. The reset-on-new-question effect is deliberately
+  kept in its own `useEffect` keyed on `id` alone, while the poll's effect also depends on `refreshMs` —
   retuning the rate restarts the interval, and that must not wipe the panel of a question
   already on screen. Phase is
   `idle → submitting → submitted | gone`, tracked against the current `questionId` so a
