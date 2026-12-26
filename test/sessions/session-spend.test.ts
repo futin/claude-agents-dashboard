@@ -12,6 +12,7 @@ import {
 import { SESSION_CACHE_MAX } from '../../server/lib/jsonl-tail.js';
 import { setWarmSliceMs } from '../../server/lib/transcript.js';
 import { bytesReadAsync, filesReadAsync, withReadFaultAsync } from '../fs-bytes.js';
+import { countTurns } from '../count-turns.js';
 
 function test(name: string, fn: () => void): boolean {
   _resetAgentsCache();
@@ -30,15 +31,6 @@ async function testAsync(name: string, fn: () => Promise<void>): Promise<boolean
 }
 
 const nextTurn = (): Promise<void> => new Promise(resolve => setImmediate(resolve));
-
-/** Counts event-loop turns from the call until `stop`. */
-function countTurns(): { turns: () => number; stop: () => void } {
-  let n = 0;
-  let on = true;
-  const tick = (): void => { if (!on) return; n++; setImmediate(tick); };
-  setImmediate(tick);
-  return { turns: () => n, stop: () => { on = false; } };
-}
 
 const line = (rec: unknown): string => JSON.stringify(rec) + '\n';
 

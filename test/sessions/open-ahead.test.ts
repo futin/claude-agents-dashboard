@@ -38,11 +38,33 @@ export async function run(): Promise<number> {
   let ok = 0, total = 0;
   const check = (r: boolean): void => { total++; if (r) ok++; };
 
+  /** Run `fn` and list what it opened under `root`, synchronously (on the event loop) and asynchronously; `handles` collects what the latter gave. */
+  const opensUnder = async (root: string, fn: () => Promise<void>, handles: fsp.FileHandle[] = []): Promise<{ sync: string[]; async: string[] }> => {
+    const seen = { sync: [] as string[], async: [] as string[] };
+    const real = { openSync: fs.openSync, readFileSync: fs.readFileSync, open: fsp.open };
+    const note = (list: string[], file: unknown): void => { if (String(file).startsWith(root)) list.push(path.basename(String(file))); };
+    fs.openSync = ((...a: Parameters<typeof fs.openSync>) => { note(seen.sync, a[0]); return real.openSync(...a); }) as typeof fs.openSync;
+    fs.readFileSync = ((...a: Parameters<typeof fs.readFileSync>) => { note(seen.sync, a[0]); return real.readFileSync(...a); }) as typeof fs.readFileSync;
+    fsp.open = (async (...a: Parameters<typeof fsp.open>) => {
+      note(seen.async, a[0]);
+      const handle = await real.open(...a);
+      if (String(a[0]).startsWith(root)) handles.push(handle);
+      return handle;
+    }) as typeof fsp.open;
+    try { await fn(); } finally { fs.openSync = real.openSync; fs.readFileSync = real.readFileSync; fsp.open = real.open; }
+    seen.sync.sort(); seen.async.sort();
+    return seen;
+  };
+
   check(await testAsync('openAhead opens and closes a file, and resolves without rejecting for a missing one', async () => {
     resetOpenAheadCount();
-    const f = transcript(tmp(), 'a.jsonl', '/o/a');
-    await openAhead(f);
-    await openAhead(path.join(os.tmpdir(), 'cad-oa-absent-' + process.pid));
+    const root = tmp();
+    const f = transcript(root, 'a.jsonl', '/o/a');
+    const handles: fsp.FileHandle[] = [];
+    const opens = await opensUnder(root, async () => { await openAhead(f); await openAhead(path.join(root, 'absent.jsonl')); }, handles);
+    assert.deepStrictEqual(opens, { sync: [], async: ['a.jsonl', 'absent.jsonl'] });
+    // Node sets a handle's fd to -1 when it closes.
+    assert.deepStrictEqual(handles.map(h => h.fd), [-1], 'the one file that opened was left open');
     assert.strictEqual(openAheadCount(), 2);
   }));
 
@@ -79,19 +101,6 @@ export async function run(): Promise<number> {
   }));
 
   /* ------------------------------------------------ the two startup passes: one asynchronous open per file, none on the event loop */
-
-  /** Run `fn` and list what it opened under `root`, synchronously (on the event loop) and asynchronously. */
-  const opensUnder = async (root: string, fn: () => Promise<void>): Promise<{ sync: string[]; async: string[] }> => {
-    const seen = { sync: [] as string[], async: [] as string[] };
-    const real = { openSync: fs.openSync, readFileSync: fs.readFileSync, open: fsp.open };
-    const note = (list: string[], file: unknown): void => { if (String(file).startsWith(root)) list.push(path.basename(String(file))); };
-    fs.openSync = ((...a: Parameters<typeof fs.openSync>) => { note(seen.sync, a[0]); return real.openSync(...a); }) as typeof fs.openSync;
-    fs.readFileSync = ((...a: Parameters<typeof fs.readFileSync>) => { note(seen.sync, a[0]); return real.readFileSync(...a); }) as typeof fs.readFileSync;
-    fsp.open = ((...a: Parameters<typeof fsp.open>) => { note(seen.async, a[0]); return real.open(...a); }) as typeof fsp.open;
-    try { await fn(); } finally { fs.openSync = real.openSync; fs.readFileSync = real.readFileSync; fsp.open = real.open; }
-    seen.sync.sort(); seen.async.sort();
-    return seen;
-  };
 
   check(await testAsync('warmDesktopStore opens each unclassified record once, off the event loop, and nothing on a pass that finds them classified', async () => {
     const root = tmp();

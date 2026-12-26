@@ -409,7 +409,10 @@ export async function run(): Promise<number> {
         await fetchAll(cfg);
         const [f] = s.fetches();
         assert.ok(f, 'no fetch call');
-        assert.deepStrictEqual(f.args, [...FETCH_ARGS]);
+        // Written out, not FETCH_ARGS: compared with the constant it comes from, a dropped flag would pass.
+        assert.deepStrictEqual(f.args, [
+          '-c', 'core.hooksPath=/dev/null', 'fetch', 'origin', '--quiet', '--no-prune', '--no-recurse-submodules', '--no-auto-maintenance',
+        ]);
         return f.env;
       };
       // The real runner spreads `process.env`, so the "no core.sshCommand" answer would otherwise depend on the machine's system or global git config.
@@ -444,6 +447,42 @@ export async function run(): Promise<number> {
         if (saved.nosys === undefined) delete process.env.GIT_CONFIG_NOSYSTEM; else process.env.GIT_CONFIG_NOSYSTEM = saved.nosys;
         if (saved.global === undefined) delete process.env.GIT_CONFIG_GLOBAL; else process.env.GIT_CONFIG_GLOBAL = saved.global;
       }
+    });
+  }));
+
+  check(await test('6b. a fetch moves the refs only: no prune though the repo asks for one, and no hook of the repo runs', async () => {
+    if (process.platform === 'win32') { console.log('    skipped: the hook is a POSIX shell script'); return; }
+    await withGitFetch(async ({ fx, cfg, pin }) => {
+      const up = fx.bare('up.git', ['main', 'gone']);
+      const clone = fx.clone(up, 'clone');
+      const other = fx.clone(up, 'other');
+      pin(clone);
+      const hooks = fx.plain('hooks');
+      const marker = path.join(hooks, 'ran');
+      const hook = path.join(hooks, 'reference-transaction');
+      fs.writeFileSync(hook, `#!/bin/sh\necho ran > '${marker}'\n`);
+      fs.chmodSync(hook, 0o755);
+      fx.git(clone, ['config', 'fetch.prune', 'true']);
+      fx.git(clone, ['config', 'core.hooksPath', hooks]);
+      fx.git(up, ['branch', '-D', 'gone']);
+      fx.commit(other, 'one ahead');
+      fx.git(other, ['push', '-q', 'origin', 'main']);
+      const tip = fx.git(other, ['rev-parse', 'HEAD']);
+      const refs = (): string[] => fx.git(clone, ['for-each-ref', '--format=%(refname)', 'refs/remotes/origin/gone']).split('\n').filter(Boolean);
+
+      overrideFetchRunner(spy().run);
+      await fetchAll(cfg);
+      const last = lastFetchFor(clone);
+      assert.ok(last && last.error === null, JSON.stringify(last));
+      assert.strictEqual(fx.git(clone, ['rev-parse', 'refs/remotes/origin/main']), tip, 'the fetch moved origin/main');
+      assert.deepStrictEqual(refs(), ['refs/remotes/origin/gone'], 'the deleted branch was pruned');
+      assert.strictEqual(fs.existsSync(marker), false, 'the repo\'s hook ran');
+
+      // The mirror: without the flags the same repo does both, so the two assertions above were not empty.
+      const plain = await makeFetchRunner()(clone, ['fetch', 'origin', '--quiet'], {});
+      assert.strictEqual(plain.code, 0, plain.stderr);
+      assert.deepStrictEqual(refs(), [], 'the fixture\'s fetch.prune does nothing');
+      assert.strictEqual(fs.existsSync(marker), true, 'the fixture\'s hook never runs');
     });
   }));
 

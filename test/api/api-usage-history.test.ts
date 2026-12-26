@@ -26,11 +26,17 @@ const NOW = Date.parse('2026-10-01T12:00:00.000Z');
 
 interface Reply { status: number; raw: string; body: UsageHistoryResponse }
 
-function call(query: string, dir: string): Reply {
+/** `failFirst`: the first `writeHead` throws. The readers catch their own errors, so a failing write is what reaches the route's own `catch`. */
+function call(query: string, dir: string, failFirst = false): Reply {
   let status = 0;
   let raw = '';
+  let failing = failFirst;
   const res = {
-    writeHead(code: number) { status = code; return res; },
+    writeHead(code: number) {
+      if (failing) { failing = false; throw new Error('the first writeHead fails'); }
+      status = code;
+      return res;
+    },
     end(chunk: string) { raw = chunk; }
   } as unknown as ServerResponse;
   serveUsageHistory(res, new URLSearchParams(query), dir, NOW);
@@ -97,6 +103,25 @@ export function run(): number {
       assert.strictEqual(reply.body.recording, false);
       assert.strictEqual(reply.body.fiveHour.length, 1);
       assert.strictEqual(reply.body.weekly.length, 1);
+    })) p++; else f++;
+
+    if (test('recording switched on: recording true with a log and without one, and no error key', () => {
+      assert.ok(setSettings({ recordUsageHistory: true }));
+      for (const dir of [logged, empty]) {
+        const { body } = call('', dir);
+        assert.strictEqual(body.recording, true);
+        assert.ok(!('error' in body));
+      }
+    })) p++; else f++;
+
+    if (test('a failure on the way out: 200 with the empty history, recording false and error true, whatever the setting', () => {
+      assert.ok(setSettings({ recordUsageHistory: true }));
+      const reply = call('', logged, true);
+      assert.strictEqual(reply.status, 200);
+      assert.deepStrictEqual(reply.body, {
+        recording: false, days: 7, sinceT: NOW - 7 * DAY, nowT: NOW, bucketMs: 60_000, fiveHour: [], weekly: [],
+        gaps: [{ fromT: NOW - 7 * DAY, toT: NOW }], error: true
+      });
     })) p++; else f++;
   } finally {
     process.chdir(prevCwd);
