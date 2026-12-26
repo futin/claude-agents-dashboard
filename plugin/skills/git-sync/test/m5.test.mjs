@@ -168,8 +168,10 @@ function surveyCli(w, flags = []) {
   return result.json
 }
 
-function planApply(w, answers) {
-  const result = w.cli(w.a, ['plan', '--answers', '-'], {}, { input: JSON.stringify(answers) })
+const planApply = (w, answers) => applyPlanned(w, w.cli(w.a, ['plan', '--answers', '-'], {}, { input: JSON.stringify(answers) }))
+
+// Applies the plan that the `plan` call behind `result` just wrote.
+function applyPlanned(w, result) {
   assert.equal(result.status, 0, result.stdout + result.stderr)
   const applied = w.cli(w.a, ['apply'])
   assert.equal(applied.status, 0, applied.stdout + applied.stderr)
@@ -196,12 +198,28 @@ test('M5.10 mirror: a PR no longer merged at apply time keeps the branch', (t) =
   assert.equal(localTip(w), tip)
 })
 
-test('M5.11 unattended and --auto-merged delete an M5 branch, and --auto-merged still asks about its dirty worktree', (t) => {
-  const { w, tip } = grownPr(t)
-  const clean = surveyCli(w, ['--auto-merged'])
-  assert.deepEqual(clean.auto, { merged: 'all' })
-  assert.deepEqual(clean.unattended, { merged: 'all' })
+test('M5.11 --auto-merged deletes an M5 branch with nothing answered', (t) => {
+  const { w } = grownPr(t)
+  assert.deepEqual(surveyCli(w, ['--auto-merged']).auto, { merged: 'all' })
+  const { actions, results } = planApply(w, {})
+  assert.deepEqual(actions.map((a) => [a.kind, a.basis, a.proof]), [['delete-local', 'merged', 'M5']])
+  assert.deepEqual(results, [['delete-local', 'done', null]])
+  assert.equal(localTip(w), '')
+})
 
+test('M5.11b plan --unattended deletes an M5 branch', (t) => {
+  const { w } = grownPr(t)
+  const surveyed = surveyCli(w)
+  assert.deepEqual(surveyed.unattended, { merged: 'all' })
+  assert.deepEqual(surveyed.auto, {})
+  const { actions, results } = applyPlanned(w, w.cli(w.a, ['plan', '--unattended']))
+  assert.deepEqual(actions.map((a) => [a.kind, a.basis, a.proof]), [['delete-local', 'merged', 'M5']])
+  assert.deepEqual(results, [['delete-local', 'done', null]])
+  assert.equal(localTip(w), '')
+})
+
+test('M5.11c --auto-merged still asks about the dirty worktree of an M5 branch, and touches neither', (t) => {
+  const { w, tip } = grownPr(t)
   const wt = path.join(w.root, 'wt m5')
   w.git(w.a, 'worktree', 'add', wt, NAME)
   fs.writeFileSync(path.join(wt, 'scratch.txt'), 'uncommitted\n')

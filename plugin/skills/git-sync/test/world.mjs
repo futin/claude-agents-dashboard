@@ -64,6 +64,9 @@ export function world(t, { host = 'github.com' } = {}) {
   // this fixture is what makes a space-in-path bug visible instead of accidentally untested.
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'git-sync '))
   t.after(() => fs.rmSync(root, { recursive: true, force: true }))
+  // Every node script a test writes into this world has no extension and calls `require`, and node reads the module type of such a file from the nearest
+  // package.json above it. Without one here that could be a stray `{"type":"module"}` in the machine's temp directory, which makes each script crash.
+  fs.writeFileSync(path.join(root, 'package.json'), '{"type":"commonjs"}\n')
 
   const home = path.join(root, 'home')
   const stubsDir = path.join(root, 'stubs')
@@ -149,8 +152,8 @@ export function world(t, { host = 'github.com' } = {}) {
     return git(dir, 'rev-parse', 'HEAD')
   }
 
-  // Writes a PATH stub for `name`: a node script (CommonJS, so an extensionless file needs no
-  // package.json to be parsed correctly) that records one call — argv, cwd, whether CI was set —
+  // Writes a PATH stub for `name`: a node script (extensionless, and CommonJS because the world
+  // root's package.json says so) that records one call — argv, cwd, whether CI was set —
   // to <root>/calls.jsonl, then prints/exits as configured. `byArgs` lets one stub answer
   // differently per invocation, keyed by a substring of the space-joined argv, first match wins;
   // everything else falls back to the stub's own top-level config. Calling `stub` again for the

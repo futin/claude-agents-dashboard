@@ -86,6 +86,13 @@ const realWt = (w, name) => path.join(fs.realpathSync(w.root), `wt ${name}`)
 const logFile = (w) => path.join(w.a, '.git', 'git-sync', 'deleted.log')
 const logLines = (w) => (fs.existsSync(logFile(w)) ? fs.readFileSync(logFile(w), 'utf8').split('\n').filter(Boolean).map((l) => l.split('\t')) : [])
 
+// A shell hook on origin, which runs while the engine's own push is still waiting for its answer.
+function originHook(w, name, lines) {
+  const hook = path.join(w.origin, 'hooks', name)
+  fs.writeFileSync(hook, `${['#!/bin/sh', ...lines].join('\n')}\n`, { mode: 0o755 })
+  fs.chmodSync(hook, 0o755)
+}
+
 test('T11.1 T8.4 plan: the worktree, the remote copy and the local branch all go, and deleted.log records both deletions', (t) => {
   const w = world(t)
   w.rules([]) // not about the trunk's ruleset: an unreadable one reads as PR-only and moves every proof to origin/main
@@ -165,6 +172,20 @@ test('T11.3 the other box pushing to the branch after the survey fails the lease
   assert.deepEqual(byTarget(json, 'delete-remote', 'm1'), { kind: 'delete-remote', target: 'm1', status: 'skipped', reason: 'lease-failed' })
   assert.equal(originTip(w, 'm1'), theirs)
   assert.equal(logLines(w).some((l) => l[3] === 'remote'), false)
+})
+
+test('T11.3b origin refusing the deletion is failed, keeps the remote branch and logs only the local deletion', (t) => {
+  const { w, tip } = mergedBranch(t, 'm1')
+  originHook(w, 'pre-receive', ['echo "refused by test hook" >&2', 'exit 1'])
+
+  const json = applied(w)
+  assert.deepEqual(outcomes(json), [
+    ['delete-remote', 'failed', 'rejected'],
+    ['delete-local', 'done', null],
+  ])
+  assert.match(byTarget(json, 'delete-remote', 'm1').detail, /refused by test hook/)
+  assert.equal(originTip(w, 'm1'), tip)
+  assert.deepEqual(logLines(w).map((l) => l.slice(2)), [['m1', 'local', tip]])
 })
 
 test('T11.4 a hand-written merged deletion of an unmerged branch is refused', (t) => {
@@ -822,9 +843,7 @@ test('B4.5 a trunk that no longer descends from origin/main skips the carry', (t
 
 test('B4.6 a refused push leaves no carry branch and the trunk untouched (Review Focus 4)', (t) => {
   const { w, tip, action } = carryWorld(t)
-  const hook = path.join(w.origin, 'hooks', 'pre-receive')
-  fs.writeFileSync(hook, '#!/bin/sh\necho "refused by test hook" >&2\nexit 1\n', { mode: 0o755 })
-  fs.chmodSync(hook, 0o755)
+  originHook(w, 'pre-receive', ['echo "refused by test hook" >&2', 'exit 1'])
   const json = applied(w, [action])
   assert.deepEqual(outcomes(json), [['carry-trunk', 'failed', 'push-failed']])
   assert.match(byTarget(json, 'carry-trunk', CARRY).detail, /refused by test hook/)
@@ -843,6 +862,36 @@ test('B4.7 a reset --keep that would lose an uncommitted edit fails after the pu
   assert.equal(originTip(w, CARRY), tip)
   assert.equal(localTip(w, 'main'), tip)
   assert.equal(fs.readFileSync(path.join(w.a, 'local-0.txt'), 'utf8'), 'edited, not committed\n')
+  assert.deepEqual(ghCalls(w), [])
+})
+
+// Runs `lines` in a's clone while the engine waits for its carry push. `post-receive`, since `pre-receive` runs in git's quarantine; the repository
+// variables git sets for a hook go first, or `git -C` would still act on origin.
+function duringCarryPush(w, lines) {
+  originHook(w, 'post-receive', ['unset $(git rev-parse --local-env-vars)', `cd '${w.a}' || exit 1`, ...lines])
+}
+
+test('B4.7b a commit that lands on the trunk during the carry push stops the reset, and is kept', (t) => {
+  const { w, tip, action } = carryWorld(t)
+  duringCarryPush(w, ['echo late > late.txt', 'git add late.txt', 'git commit -q -m late'])
+  const json = applied(w, [action])
+  assert.deepEqual(outcomes(json), [['carry-trunk', 'failed', 'reset-failed']])
+  assert.equal(byTarget(json, 'carry-trunk', CARRY).detail, 'tip-moved while the carry branch was pushed; the trunk was not reset')
+  assert.notEqual(localTip(w, 'main'), tip)
+  assert.equal(w.git(w.a, 'rev-parse', 'main^'), tip)
+  assert.ok(fs.existsSync(path.join(w.a, 'late.txt')))
+  assert.equal(originTip(w, CARRY), tip)
+  assert.deepEqual(ghCalls(w), [])
+})
+
+test('B4.7c HEAD leaving the trunk during the carry push stops the reset, and neither branch is rewound', (t) => {
+  const { w, tip, action } = carryWorld(t)
+  duringCarryPush(w, ['git checkout -q -b other'])
+  const json = applied(w, [action])
+  assert.deepEqual(outcomes(json), [['carry-trunk', 'failed', 'reset-failed']])
+  assert.equal(byTarget(json, 'carry-trunk', CARRY).detail, 'not-on-trunk while the carry branch was pushed; the trunk was not reset')
+  assert.equal(localTip(w, 'main'), tip)
+  assert.equal(localTip(w, 'other'), tip)
   assert.deepEqual(ghCalls(w), [])
 })
 
