@@ -103,7 +103,8 @@ remote as a held question.
   `lib/wait-store.ts` — over the same shared `lib/idle.ts` `backAtDesk()` policy, settling held
   plans as `released` so the plan card appears within ~5s of your first keystroke. Read
   [the idle sweep](remote-answer.md#the-idle-sweep-coming-back-to-the-desk) for the
-  reasoning, the fail directions, and why there is no headless exemption. Before this,
+  reasoning and the fail directions. Plans have no headless exemption: a session the dashboard started has no plan tools
+  ([spawn-options](spawn-options.md#the-question-tool)). Before this,
   a plan raised while you were away stayed parked for its whole `answerSecs` window and
   **decide on the card** was the only way out.
 - **The plan text is also on disk**, unlike a permission dialog. So even with no hook
