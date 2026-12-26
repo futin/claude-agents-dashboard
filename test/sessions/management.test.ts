@@ -7,6 +7,7 @@ import * as mgmt from '../../server/lib/management.js';
 import * as redact from '../../server/lib/redact.js';
 import * as paths from '../../server/lib/paths.js';
 import { resetListingCache } from '../../server/lib/transcript-listing.js';
+import { turnsDuring } from '../count-turns.js';
 
 function test(name: string, fn: () => void | Promise<void>): Promise<boolean> {
   return Promise.resolve()
@@ -2119,11 +2120,13 @@ export async function run(): Promise<number> {
 
   tally(await test('warmProjectCwds yields to the event loop between dirs', async () => {
     mgmt.resetProjectCwdsCache();
-    const { root } = warmFixture();
-    let ran = false;
-    setImmediate(() => { ran = true; });
+    resetListingCache();
+    const mtimeMs = Date.parse('2026-11-28T12:00:00Z');
+    const root = makeProjectsRoot(Array.from({ length: 12 }, (_, i) => ({ dirName: `-y${i}`, id: `y${i}`, cwd: makeProject(), mtimeMs: mtimeMs - i * 1000 })));
     await mgmt.warmProjectCwds({ root });
-    assert.ok(ran, 'a setImmediate scheduled before the warm ran before it resolved');
+    // Every cwd is cached now, so the second pass opens no transcript and its yields are its only waits.
+    const turns = await turnsDuring(() => mgmt.warmProjectCwds({ root }));
+    assert.ok(turns >= 12, `12 dirs took ${turns} turns`);
   }));
 
   tally(await test('two warmProjectCwds calls while one runs return the same promise', async () => {

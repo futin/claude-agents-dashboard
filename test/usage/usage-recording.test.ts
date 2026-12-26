@@ -36,23 +36,28 @@ type Tick = () => void;
 
 /**
  * Run `fn` in a fresh state dir with recording set to `recording`, a recording `setInterval` in place, and every module-level store the recorder and
- * the pace module hold put back afterwards. `fn` gets the dir and the ticks `startUsageRecording` scheduled.
+ * the pace module hold put back afterwards. `fn` gets the dir, the ticks `startUsageRecording` scheduled and the delay of each.
  */
-function withRecorder(recording: boolean, fn: (dir: string, ticks: Tick[]) => void): void {
+function withRecorder(recording: boolean, fn: (dir: string, ticks: Tick[], delays: Array<number | undefined>) => void): void {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'usage-recording-'));
   const prevStateDir = process.env.DASHBOARD_STATE_DIR;
   const realSetInterval = globalThis.setInterval;
   const realClearInterval = globalThis.clearInterval;
   const ticks: Tick[] = [];
+  const delays: Array<number | undefined> = [];
   try {
     process.env.DASHBOARD_STATE_DIR = dir;
     resetSettings();
     assert.ok(setSettings({ recordUsageHistory: recording }), 'the settings patch must apply');
     resetRecorder();
     resetPaceStore();
-    globalThis.setInterval = ((cb: Tick) => { ticks.push(cb); return { unref() { /* never holds the process */ } }; }) as unknown as typeof setInterval;
+    globalThis.setInterval = ((cb: Tick, delay?: number) => {
+      ticks.push(cb);
+      delays.push(delay);
+      return { unref() { /* never holds the process */ } };
+    }) as unknown as typeof setInterval;
     globalThis.clearInterval = (() => { /* the fake handle holds nothing */ }) as typeof clearInterval;
-    fn(dir, ticks);
+    fn(dir, ticks, delays);
   } finally {
     stopUsageRecording();
     globalThis.setInterval = realSetInterval;
@@ -130,12 +135,12 @@ export function run(): number {
     });
   })) p++; else f++;
 
-  if (test('the sampling tick calls refresh only while recording is on, and follows the toggle both ways', () => {
+  if (test('the sampling tick runs once a minute, calls refresh only while recording is on, and follows the toggle both ways', () => {
     for (const startOn of [true, false]) {
-      withRecorder(startOn, (dir, ticks) => {
+      withRecorder(startOn, (dir, ticks, delays) => {
         let refreshes = 0;
         startUsageRecording(() => { refreshes++; }, dir);
-        assert.equal(ticks.length, 1, 'one sampling interval, whatever the setting at boot — the toggle must work without a restart');
+        assert.deepEqual(delays, [60_000], 'one sampling interval of a minute, whatever the setting at boot — the toggle must work without a restart');
         ticks[0]();
         assert.equal(refreshes, startOn ? 1 : 0, `booted ${startOn ? 'on' : 'off'}: the first tick`);
         assert.ok(setSettings({ recordUsageHistory: !startOn }));

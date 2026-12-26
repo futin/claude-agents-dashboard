@@ -59,6 +59,13 @@ export function run(): number {
     assert.strictEqual(cw.sessionCompactWindow(s.project, s.home), 100000);
   })) p++; else f++;
 
+  if (test('env merges key by key across files: a project env without the window keeps the user file\'s one', () => {
+    const s = sandbox();
+    write(path.join(s.home, '.claude', 'settings.json'), { autoCompactWindow: 300000, env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '250000' } });
+    write(path.join(s.project, '.claude', 'settings.json'), { env: { SOMETHING_ELSE: '1' } });
+    assert.strictEqual(cw.sessionCompactWindow(s.project, s.home), 250000);
+  })) p++; else f++;
+
   if (test('autoCompactEnabled false means no cap at all', () => {
     const s = sandbox();
     write(path.join(s.home, '.claude', 'settings.json'), { autoCompactWindow: 200000, autoCompactEnabled: false });
@@ -148,6 +155,23 @@ export function run(): number {
     const at = new Date(Date.now() + bump * 1000);
     fs.utimesSync(user, at, at);
   };
+
+  if (test('a transcript under its last size drops its pin and takes the current settings; a growing one keeps it', () => {
+    const s = sandbox();
+    cw.setCompactWindowHome(s.home);
+    try {
+      const steps: [win: number, size: number, expected: number, why: string][] = [
+        [200000, 100, 200000, 'the first pin'],
+        [300000, 200, 200000, 'growing keeps the pin'],
+        [300000, 150, 300000, 'under the last size, though above the first'],
+        [400000, 160, 300000, 'pinned again'],
+      ];
+      steps.forEach(([win, size, expected, why], i) => {
+        setWindow(s.home, win, i + 1);
+        assert.strictEqual(cw.frozenCompactWindow('/shrunk.jsonl', size, s.project), expected, why);
+      });
+    } finally { cw.setCompactWindowHome(null); }
+  })) p++; else f++;
 
   if (test('readTranscript drops a gone transcript\'s pin: read A, delete it, read again → null, frozen count down by 1 (#662)', () => {
     const s = sandbox();

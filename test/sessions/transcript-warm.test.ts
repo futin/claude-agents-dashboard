@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import * as tr from '../../server/lib/transcript.js';
+import { turnsDuring } from '../count-turns.js';
 
 async function testAsync(name: string, fn: () => Promise<void>): Promise<boolean> {
   try { await fn(); console.log('  ✓ ' + name); return true; }
@@ -27,14 +28,7 @@ function transcript(cwd: string): string {
 }
 const refOf = (file: string): { file: string; size: number } => ({ file, size: fs.statSync(file).size });
 
-/** True when a setImmediate queued before `start()` ran before the promise it returns settled — the warm yielded at least once. */
-async function yieldsBeforeSettling(start: () => Promise<void>): Promise<boolean> {
-  const order: string[] = [];
-  setImmediate(() => order.push('immediate'));
-  await start().then(() => order.push('warm'));
-  await new Promise(r => setImmediate(r));
-  return order[0] === 'immediate';
-}
+const twelve = (prefix: string): string[] => Array.from({ length: 12 }, (_, i) => transcript(`/${prefix}/${i}`));
 
 export async function run(): Promise<number> {
   console.log('\n=== transcript.ts async warms ===\n');
@@ -51,12 +45,15 @@ export async function run(): Promise<number> {
     tr.resetOriginCache();
   }));
 
-  check(await testAsync('warmLaunchCwds yields between files: a setImmediate queued first runs before it settles', async () => {
+  check(await testAsync('warmLaunchCwds yields after every file: a pass over 12 cached heads takes 12 turns', async () => {
     tr.resetOriginCache();
     tr.setWarmSliceMs(0);
     try {
-      const refs = ['/y/a', '/y/b'].map(transcript).map(refOf);
-      assert.strictEqual(await yieldsBeforeSettling(() => tr.warmLaunchCwds(refs)), true);
+      const refs = twelve('y').map(refOf);
+      await tr.warmLaunchCwds(refs);
+      // The first pass waits in `openAhead` as well; this one opens nothing, so its yields are its only waits.
+      const turns = await turnsDuring(() => tr.warmLaunchCwds(refs));
+      assert.ok(turns >= 12, `12 files took ${turns} turns`);
     } finally { tr.setWarmSliceMs(null); tr.resetOriginCache(); }
   }));
 
@@ -71,12 +68,14 @@ export async function run(): Promise<number> {
     tr.resetTranscriptMemo();
   }));
 
-  check(await testAsync('warmTranscripts yields between files: a setImmediate queued first runs before it settles', async () => {
+  check(await testAsync('warmTranscripts yields after every file: a pass over 12 memoised tails takes 12 turns', async () => {
     tr.resetTranscriptMemo();
     tr.setWarmSliceMs(0);
     try {
-      const files = ['/z/a', '/z/b'].map(transcript);
-      assert.strictEqual(await yieldsBeforeSettling(() => tr.warmTranscripts(files)), true);
+      const files = twelve('z');
+      await tr.warmTranscripts(files);
+      const turns = await turnsDuring(() => tr.warmTranscripts(files));
+      assert.ok(turns >= 12, `12 files took ${turns} turns`);
     } finally { tr.setWarmSliceMs(null); tr.resetTranscriptMemo(); }
   }));
 
