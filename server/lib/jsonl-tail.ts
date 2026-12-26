@@ -13,7 +13,8 @@
  *    That EOF rule holds only at the file's real end: a follow told its span stops short (`eof: false`) only buffers the fragment.
  *
  * `foldLinesInSlices` is the async form for request paths: the same fold, one slice per event-loop turn (tasks.ts, pr-detect.ts and analyze.ts warm or
- * read through it; agents-cache.ts and session-spend.ts keep their own sliced follow over `followJsonl`).
+ * read through it; agents-cache.ts and session-spend.ts keep their own sliced follow over `followJsonl`). All of them take their turns from `foldTurn`, one
+ * queue for the process, so folds started together share the loop one slice at a time and never add up to one long turn (#891).
  *
  * Truncation is the caller's to detect (`size < tail.offset`), because whatever it
  * derived from the consumed bytes has to be reset along with the tail.
@@ -88,8 +89,29 @@ export function foldLines(
   return carry.length > 0 ? Buffer.from(carry) : NO_REST;
 }
 
+/** The folds waiting for {@link foldTurn}, longest wait first. An immediate is scheduled exactly while this holds one. */
+const waiting: (() => void)[] = [];
+
+/** Hand this event-loop turn to the first waiter. An immediate set from an immediate runs in the next turn, so the one after it waits that long. */
+function grantTurn(): void {
+  const next = waiting.shift()!;
+  if (waiting.length > 0) setImmediate(grantTurn);
+  next();
+}
+
+/**
+ * Resolves in an event-loop turn that belongs to the caller alone among all sliced folds: first come, first served, one waiter per turn, for the whole
+ * process. Await it before every slice, the first included, and read at most one slice before awaiting anything else. Nothing is held and nothing needs
+ * releasing, so a fold that throws or never asks again cannot stop the queue. Whatever the caller knew before the wait may be stale after it.
+ */
+export function foldTurn(): Promise<void> {
+  return new Promise(resolve => {
+    waiting.push(resolve);
+    if (waiting.length === 1) setImmediate(grantTurn);
+  });
+}
+
 let sliceBytes = FOLD_CHUNK_BYTES;
-const nextTurn = (): Promise<void> => new Promise(resolve => setImmediate(resolve));
 
 /** Test seam: the most bytes {@link foldLinesInSlices} reads per event-loop turn; `undefined` restores {@link FOLD_CHUNK_BYTES}. */
 export function _setFoldSliceBytes(n?: number): void { sliceBytes = n ?? FOLD_CHUNK_BYTES; }
@@ -105,20 +127,21 @@ export interface SliceFoldOptions {
 
 /**
  * What {@link foldLinesInSlices} found: `done` with the newline-less fragment after the last delivered line (as {@link foldLines} returns it), `shrunk`
- * when a slice read nothing although the span was not finished — the file was truncated or replaced under the fold, so whatever the caller derived is
- * stale and starts over — or `gone` when the file could not be opened because it no longer exists.
+ * when the file was found shorter than the span before a slice, or a slice read nothing — it was truncated under the fold, so whatever the caller derived
+ * is stale and starts over — or `gone` when the file could not be opened because it no longer exists.
  */
 export type SliceFoldResult = { status: 'done'; rest: Buffer } | { status: 'shrunk' } | { status: 'gone' };
 
 /**
- * {@link foldLines} over `[cursor.offset, size)` of `filePath`, at most one slice per event-loop turn with a `setImmediate` yield between slices, so a cold
- * read of a large transcript never holds the loop for more than a slice (#721, the shape #563 gave `agents-cache.ts`). Same contract: raw Buffer lines,
- * `cursor.offset` advances only past delivered lines, the trailing fragment is returned, not consumed.
+ * {@link foldLines} over `[cursor.offset, size)` of `filePath`, every slice in a turn of its own from {@link foldTurn}, so a cold read of a large
+ * transcript never holds the loop for more than a slice (#721, the shape #563 gave `agents-cache.ts`), and neither do many at once (#891). A span with
+ * nothing to read waits for no turn. Same contract: raw Buffer lines, `cursor.offset` advances only past delivered lines, the trailing fragment is
+ * returned, not consumed.
  *
- * Every slice resumes from `cursor.offset` as it stands after the yield, never a remembered offset: a synchronous fold that advanced the same cursor
- * between two slices is picked up where it stopped, and the fragment carried from the slice before it is dropped (it was read from an offset that is no
- * longer the cursor's). A line longer than a slice is carried and extended by the next slice, never re-read. Rejects on any I/O error but `ENOENT` at
- * open; `cursor.offset` then marks the last line delivered whole, as with {@link foldLines}.
+ * Every slice resumes from `cursor.offset` as it stands after the wait, never a remembered offset: a synchronous fold that advanced the same cursor
+ * during it is picked up where it stopped, and the fragment carried into the wait is dropped (it was read from an offset that is no longer the
+ * cursor's). A line longer than a slice is carried and extended by the next slice, never re-read. Rejects on any I/O error but `ENOENT` at open;
+ * `cursor.offset` then marks the last line delivered whole, as with {@link foldLines}.
  */
 export async function foldLinesInSlices(
   filePath: string, cursor: { offset: number }, size: number, onLine: (line: Buffer) => void, opts: SliceFoldOptions = {}
@@ -132,8 +155,12 @@ export async function foldLinesInSlices(
   }
   try {
     const slice = Math.max(1, opts.sliceBytes ?? sliceBytes);
-    let carry = opts.carry ?? Buffer.alloc(0);
-    for (;;) {
+    let carry = opts.carry ?? NO_REST;
+    while (cursor.offset + carry.length < size) {
+      const mark = cursor.offset;
+      await foldTurn();
+      if (fs.fstatSync(fd).size < size) return { status: 'shrunk' };
+      if (cursor.offset !== mark) carry = NO_REST;
       const from = cursor.offset + carry.length;
       if (from >= size) break;
       const end = Math.min(size, from + slice);
@@ -142,10 +169,6 @@ export async function foldLinesInSlices(
         carry, chunkBytes: slice, onRead: n => { read += n; opts.onRead?.(n); }
       });
       if (read === 0) return { status: 'shrunk' };
-      if (end >= size) break;
-      const mark = cursor.offset;
-      await nextTurn();
-      if (cursor.offset !== mark) carry = Buffer.alloc(0);
     }
     return { status: 'done', rest: carry };
   } finally {

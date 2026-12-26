@@ -42,6 +42,14 @@ test('A3 --auto-clean removes clean worktrees on non-active branches and deletes
   assert.deepEqual(q.options.map((o) => o.label).filter((l) => l !== 'Keep all'), ['sup-dirty'])
 })
 
+test('A3b --auto-clean removes the clean worktree of an abandoned branch and still asks about the branch', () => {
+  const sv = survey([branch('old', 'abandoned')], [tree('old')])
+  const r = rounds(sv, { clean: true })
+  assert.deepEqual(r.auto, { worktrees: { '/wt/old': 'remove' } })
+  assert.deepEqual(ids(r), ['asked:0'])
+  assert.deepEqual(buildPlan(sv, r.auto).map((a) => `${a.kind}:${a.target}`), ['remove-worktree:/wt/old'])
+})
+
 test('A4 --auto-clean never touches an active branch, a dirty worktree, a detached one, or an abandoned or gone-unproven branch itself', () => {
   const r = rounds(survey([branch('act', 'active'), branch('old', 'abandoned')], [tree('act'), tree('old', 1), tree('x', 0, { branch: null, path: '/wt/det' })]), { clean: true })
   assert.deepEqual(r.auto, {})

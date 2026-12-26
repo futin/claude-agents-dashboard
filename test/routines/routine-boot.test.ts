@@ -16,6 +16,7 @@ import { encodeProjectDir, holdCwdWarm } from '../../server/lib/management.js';
 import { overrideClaudeRoots } from '../../server/lib/paths.js';
 import { defaultDeps, foldForPush, ownerStatus, resetRoutineBoot, startRoutines, stopRoutines } from '../../server/lib/routine-boot.js';
 import type { RoutineDeps } from '../../server/lib/routine-boot.js';
+import { PLUGIN_ID } from '../../server/lib/routine-reconcile.js';
 import { claimOwner, releaseOwner, writePinsSnapshotWhenReady } from '../../server/lib/routine-store.js';
 import type { Probe } from '../../server/lib/routine-store.js';
 import { resetSettings, setPinned } from '../../server/lib/settings.js';
@@ -194,6 +195,60 @@ export async function run(): Promise<number> {
       assert.deepStrictEqual(ownerStatus(), { ownedBy: '' });
       stopRoutines();
       assert.deepStrictEqual(fake.calls, ['migrateLegacyState', 'claimOwner']);
+    });
+  }));
+
+  tally(await testAsync('a migrateLegacyState that throws is logged, and the owner still makes every call after it', async () => {
+    await withHome(true, config => {
+      const fake = fakeDeps();
+      fake.deps.migrateLegacyState = () => { fake.calls.push('migrateLegacyState'); throw new Error('EACCES'); };
+      const err = console.error;
+      const logged: string[] = [];
+      console.error = (...a: unknown[]) => { logged.push(a.join(' ')); };
+      try { startRoutines(config, fake.deps); } finally { console.error = err; }
+      assert.strictEqual(logged.filter(l => l.includes('routines state move failed') && l.includes('EACCES')).length, 1, logged.join('\n'));
+      assert.deepStrictEqual(fake.calls, [
+        'migrateLegacyState', 'claimOwner', 'importSharedJobs', 'sweepLocks', 'writePinsSnapshot', 'rotateIfLarge', 'pruneArchives', 'applyReconcile',
+        'startReconcileWatchers',
+        'createLogReader', 'seedRoutineNotify', 'notifyRoutineRuns', 'foldTickCaps', 'watch'
+      ]);
+      stopRoutines();
+    });
+  }));
+
+  tally(await testAsync('the default state move waits for an installed plugin that has the wrapper: no plugin and an old one leave schedules alone', async () => {
+    await withHome(true, config => {
+      const savedConfigDir = process.env.CLAUDE_CONFIG_DIR;
+      delete process.env.CLAUDE_CONFIG_DIR;
+      try {
+        const claude = path.join(process.env.HOME!, '.claude');
+        const oldLog = path.join(claude, 'schedules', 'runs', 'mac.jsonl');
+        const newLog = path.join(claude, 'routines', 'runs', 'mac.jsonl');
+        const installPath = path.join(process.env.HOME!, 'plugin-install');
+        fs.mkdirSync(path.dirname(oldLog), { recursive: true });
+        fs.writeFileSync(oldLog, '{}\n');
+        const assertNotMoved = (what: string): void => {
+          assert.strictEqual(defaultDeps.migrateLegacyState(config), false, what);
+          assert.strictEqual(fs.readFileSync(oldLog, 'utf8'), '{}\n', what);
+          assert.ok(!fs.existsSync(path.join(claude, 'routines')), what);
+        };
+
+        assertNotMoved('no installed_plugins.json');
+
+        fs.mkdirSync(installPath);
+        fs.mkdirSync(path.join(claude, 'plugins'));
+        fs.writeFileSync(path.join(claude, 'plugins', 'installed_plugins.json'),
+          JSON.stringify({ version: 2, plugins: { [PLUGIN_ID]: [{ scope: 'user', installPath }] } }));
+        assertNotMoved('a plugin without lib/run-routine.mjs');
+
+        fs.mkdirSync(path.join(installPath, 'lib'));
+        fs.writeFileSync(path.join(installPath, 'lib', 'run-routine.mjs'), '// fixture, never run\n');
+        assert.strictEqual(defaultDeps.migrateLegacyState(config), true);
+        assert.strictEqual(fs.readFileSync(newLog, 'utf8'), '{}\n');
+        assert.ok(!fs.existsSync(path.join(claude, 'schedules')), 'schedules gone');
+      } finally {
+        if (savedConfigDir !== undefined) process.env.CLAUDE_CONFIG_DIR = savedConfigDir;
+      }
     });
   }));
 

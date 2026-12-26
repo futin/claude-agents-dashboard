@@ -27,6 +27,15 @@ async function withFile(content: string | Buffer, fn: (file: string) => Promise<
   try { await fn(file); } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
 
+/** Counts event-loop turns from the call until `stop`: an immediate that re-queues itself runs once per turn. */
+function countTurns(): { turns: () => number; stop: () => void } {
+  let n = 0;
+  let on = true;
+  const tick = (): void => { if (!on) return; n++; setImmediate(tick); };
+  setImmediate(tick);
+  return { turns: () => n, stop: () => { on = false; } };
+}
+
 /** Write `content` to a fresh file, fold `[from, size)` with `chunkBytes`, and report what came out. */
 function fold(content: string | Buffer, opts: { from?: number; chunkBytes?: number; onLine?: (line: Buffer, i: number) => void } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-jsonl-tail-'));
@@ -237,12 +246,16 @@ export async function run(): Promise<number> {
     });
   }));
 
-  /** Node's shared pool for small buffers: the most a short copied fragment may keep alive. */
-  const POOL = 8192;
+  /**
+   * Node's shared pool for small buffers: the most a short copied fragment may keep alive. Read from Node, because the size is the version's choice: 8,192
+   * bytes on Node 22, 65,536 on Node 24. Every chunk the cases below read is larger than this, or a view of the chunk would pass for a copy.
+   */
+  const POOL = Buffer.poolSize;
   /** Complete records of 100 bytes, newline included, `bytes` in all. */
   const records = (bytes: number) => `{"p":"${'x'.repeat(91)}"}\n`.repeat(bytes / 100);
 
-  r(await testAsync('followJsonl: a 500 KB file that ends in a newline leaves at most 8,192 bytes held, not the chunk', async () => {
+  r(await testAsync('followJsonl: a 500 KB file that ends in a newline leaves at most one buffer pool held, not the chunk', async () => {
+    assert.ok(500_000 > POOL, `the pool is ${POOL} bytes: these files need to be larger`);
     await withFile(records(500_000), async file => {
       const tail = createTail();
       let n = 0;
@@ -269,28 +282,98 @@ export async function run(): Promise<number> {
     });
   }));
 
-  r(await testAsync('followJsonl: a 20,000-byte fragment is held in a buffer of exactly its own size', async () => {
-    const fragment = `{"p":"${'y'.repeat(19_994)}`;
+  r(await testAsync('followJsonl: a fragment too large for the pool is held in a buffer of exactly its own size', async () => {
+    const fragment = `{"p":"${'y'.repeat(POOL - 6)}`;
     await withFile(records(500_000) + fragment, async file => {
       const tail = createTail();
       followJsonl(file, fs.statSync(file).size, tail, () => {});
       assert.strictEqual(tail.partial.toString(), fragment);
-      assert.strictEqual(tail.partial.buffer.byteLength, 20_000);
+      assert.strictEqual(tail.partial.buffer.byteLength, POOL);
     });
   }));
 
-  r(await testAsync('sliced fold: a 1,000-byte line without a newline comes back whole, in a buffer of at most 8,192 bytes', async () => {
+  r(await testAsync('sliced fold: a 1,000-byte line without a newline comes back whole, in a buffer no larger than the pool', async () => {
     const line = 'z'.repeat(1000);
     await withFile(line, async file => {
       const got = await foldLinesInSlices(file, { offset: 0 }, 1000, () => {}, { sliceBytes: 64 });
       assert.strictEqual(got.status === 'done' && got.rest.toString(), line);
       assert.ok(got.status === 'done' && got.rest.buffer.byteLength <= POOL);
     });
-    // The same fragment at the end of a second slice of 15,500 bytes: a view would hold that whole slice.
-    await withFile(records(30_000) + line, async file => {
-      const got = await foldLinesInSlices(file, { offset: 0 }, 31_000, () => {}, { sliceBytes: 15_500 });
+    // The same fragment at the end of a second slice of twice the pool: a view would hold that whole slice.
+    const slice = Math.ceil(2 * POOL / 100) * 100;
+    await withFile(records(2 * slice - 1000) + line, async file => {
+      const got = await foldLinesInSlices(file, { offset: 0 }, 2 * slice, () => {}, { sliceBytes: slice });
       assert.strictEqual(got.status === 'done' && got.rest.toString(), line);
       assert.ok(got.status === 'done' && got.rest.buffer.byteLength <= POOL);
+    });
+  }));
+
+  /* ------------------------------------------------ one queue for every sliced fold (#891) */
+
+  /** Three slices of 64 bytes: six 32-byte lines. */
+  const threeSlices = '{"p":"xxxxxxxxxxxxxxxxxxxxxxx"}\n'.repeat(6);
+
+  r(await testAsync('sliced folds share one queue: three folds of three slices never share a turn, and start in call order', async () => {
+    await withFile(threeSlices, async file => {
+      assert.strictEqual(fs.statSync(file).size, 3 * 64);
+      const clock = countTurns();
+      const reads: { fold: number; turn: number }[] = [];
+      const lines = [0, 0, 0];
+      const got = await Promise.all([0, 1, 2].map(i => foldLinesInSlices(file, { offset: 0 }, 3 * 64, () => { lines[i]++; }, {
+        sliceBytes: 64, onRead: () => { reads.push({ fold: i, turn: clock.turns() }); }
+      })));
+      clock.stop();
+      assert.deepStrictEqual(got.map(g => g.status), ['done', 'done', 'done']);
+      assert.deepStrictEqual(lines, [6, 6, 6]);
+      assert.strictEqual(reads.length, 9);
+      assert.strictEqual(new Set(reads.map(x => x.turn)).size, 9, `turns: ${reads.map(x => x.turn).join(',')}`);
+      assert.deepStrictEqual(reads.map(x => x.fold), [0, 1, 2, 0, 1, 2, 0, 1, 2], 'first come, first served');
+    });
+  }));
+
+  r(await testAsync('sliced folds share one queue: one that fails on its first slice does not hold the other two', async () => {
+    await withFile(threeSlices, async file => {
+      const lines = [0, 0, 0];
+      const got = await Promise.allSettled([0, 1, 2].map(i => foldLinesInSlices(file, { offset: 0 }, 3 * 64, () => {
+        if (i === 0) throw new Error('boom');
+        lines[i]++;
+      }, { sliceBytes: 64 })));
+      assert.deepStrictEqual(got.map(g => g.status), ['rejected', 'fulfilled', 'fulfilled']);
+      assert.deepStrictEqual(lines, [0, 6, 6]);
+    });
+  }));
+
+  r(await testAsync('sliced fold: a span with nothing new to read answers without waiting for a turn', async () => {
+    await withFile(threeSlices, async file => {
+      const clock = countTurns();
+      const got = await foldLinesInSlices(file, { offset: 3 * 64 }, 3 * 64, () => { throw new Error('nothing to deliver'); });
+      const turns = clock.turns();
+      clock.stop();
+      assert.strictEqual(got.status, 'done');
+      assert.strictEqual(turns, 0);
+    });
+  }));
+
+  r(await testAsync('sliced fold: a file cut short while the fold waits for its first turn reports shrunk and delivers nothing', async () => {
+    await withFile(threeSlices, async file => {
+      let lines = 0;
+      const run = foldLinesInSlices(file, { offset: 0 }, 3 * 64, () => { lines++; });
+      fs.truncateSync(file, 64);
+      assert.strictEqual((await run).status, 'shrunk');
+      assert.strictEqual(lines, 0);
+    });
+  }));
+
+  r(await testAsync('sliced fold: a sync fold that reaches the end while the fold waits for its first turn leaves nothing to deliver', async () => {
+    await withFile(threeSlices, async file => {
+      let lines = 0;
+      const cursor = { offset: 0 };
+      const run = foldLinesInSlices(file, cursor, 3 * 64, () => { lines++; });
+      const fd = fs.openSync(file, 'r');
+      try { foldLines(fd, cursor, 3 * 64, () => { lines++; }); } finally { fs.closeSync(fd); }
+      const got = await run;
+      assert.strictEqual(got.status === 'done' && got.rest.length, 0);
+      assert.strictEqual(lines, 6);
     });
   }));
 

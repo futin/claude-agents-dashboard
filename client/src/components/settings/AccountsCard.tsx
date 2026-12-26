@@ -8,7 +8,9 @@ import { formatAgo } from '../../lib/format';
 import { NETWORK_TEXT, postWrite, replyError } from '../../lib/postWrite';
 import { documentVisibility, startVisiblePoll } from '../../lib/visiblePoll';
 import { READ_ONLY_TEXT, needsTokenText } from '../../lib/writeRefusal';
-import type { AccountColor, AccountInfo, AccountPatch, AccountSignIn, AccountsResponse } from '../../../../shared/types';
+import type {
+  AccountColor, AccountDefaultRequest, AccountInfo, AccountPatch, AccountSignIn, AccountSignInRequest, AccountsResponse
+} from '../../../../shared/types';
 
 /** While Claude's page is open in a browser the server learns the outcome on its own, and the card should show it soon after. */
 const SIGN_IN_POLL_MS = 2_000;
@@ -82,7 +84,7 @@ function Card({ data, send, reload }: { data: AccountsResponse; send: Send; relo
     if (sending.current) return;
     sending.current = true;
     setWatched(null);
-    setSignInError(await send('sign-in', accountUuid ? { accountUuid } : {}));
+    setSignInError(await send('sign-in', (accountUuid ? { accountUuid } : {}) satisfies AccountSignInRequest));
     sending.current = false;
   }
 
@@ -90,7 +92,7 @@ function Card({ data, send, reload }: { data: AccountsResponse; send: Send; relo
     <SettingsGroup className="accts" title="Accounts" sub={`Claude logins on this ${data.mac ? 'Mac' : 'machine'}`}>
       {several && (
         <SettingsRow name="New sessions run on" hint="Also used by routines, backlog-manager and audit-manager">
-          <DefaultSelect data={data} onPick={async uuid => setDefaultError(await send('default', { accountUuid: uuid }))} />
+          <DefaultSelect data={data} onPick={async uuid => setDefaultError(await send('default', { accountUuid: uuid } satisfies AccountDefaultRequest))} />
         </SettingsRow>
       )}
       {defaultError && <div className="sacc-err" role="alert">{defaultError}</div>}

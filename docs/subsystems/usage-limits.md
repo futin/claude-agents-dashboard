@@ -82,7 +82,8 @@ A cycle that reads an **expired** token kicks off a background renewal and still
 `cachedAt`, so the next poll refetches instead of serving a known-stale status for another
 minute).
 
-Two steps, cheapest first:
+Two steps, cheapest first. Both run the `claude` of `CLAUDE_BIN`, or the one on `PATH` when that is empty, the same program a
+[sign-in](accounts.md#signing-in) runs:
 
 1. `claude auth status` — a local read, ~0.5s, costs nothing.
 2. `claude -p ok --model haiku` — one cheap turn, only if step 1 did not renew.
@@ -111,9 +112,9 @@ expiry test: `claude auth logout` zeroes `expiresAt` too, so an expiry-first rea
 call a logout `expired` and spend a `claude -p` turn to learn otherwise.
 
 **Backoff** (`shouldAutoRefresh`, pure): 5 min after the first failure, doubling, capped at
-an hour. The common failure is *structural* — logged out, no `claude` on PATH under a
-launchd PATH, subscription lapsed — not transient, so a fixed retry would spawn a process
-a minute forever against it. `cliMissing` (ENOENT on **both** steps) disables renewal of
+an hour. The common failure is *structural* — logged out, `CLAUDE_BIN` naming a
+file that is gone, or empty with no `claude` on a launchd PATH, subscription lapsed — not transient, so a fixed retry would spawn a process
+a minute forever against it. `cliMissing` (that program is missing: ENOENT on **both** steps) disables renewal of
 that login folder for the process lifetime: that is the Docker case, and there is nothing to wait for.
 
 **The turn's transcript is filtered out.** It runs in `~/.claude/dashboard-refresh` (under `$CLAUDE_CONFIG_DIR` when that variable is set), and

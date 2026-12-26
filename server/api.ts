@@ -85,7 +85,7 @@ import {
   ownsLiveChild, probeSpawn, spawnEnv, stopSession, stoppedSessions, type ParseResult
 } from './lib/spawn.js';
 import { copyTrimFile, existingTrimFile, trimMap, writeTrimFile } from './lib/plugin-trim.js';
-import { staleEnvKeys, toPosInt, type Config } from './lib/config.js';
+import { claudeCommand, staleEnvKeys, toPosInt, type Config } from './lib/config.js';
 import { describeCron, isManualCron, nextAfter, parseCron } from '../shared/cron.js';
 import { NAME_RE, checkPins, parseJob, serializeEnabled } from '../shared/routine-file.js';
 import type { JobError, PinSnapshot } from '../shared/routine-file.js';
@@ -282,9 +282,11 @@ export async function serveSpendBatch(params: URLSearchParams, res: ServerRespon
     return;
   }
   const done = new Map<string, SessionSpend>();
-  const all = Promise.all(ids.map(id => spendOf(id).then(r => { done.set(id, r.body); })));
   let timer: NodeJS.Timeout | undefined;
-  await Promise.race([all, new Promise<void>(resolve => { timer = setTimeout(resolve, spendBatchDeadlineMs); })]);
+  // Armed before the reads: what they do in this turn counts against the deadline too.
+  const deadline = new Promise<void>(resolve => { timer = setTimeout(resolve, spendBatchDeadlineMs); });
+  const all = Promise.all(ids.map(id => spendOf(id).then(r => { done.set(id, r.body); })));
+  await Promise.race([all, deadline]);
   clearTimeout(timer);
   const spends = ids.map(id => done.get(id) ?? { id, main: 0, subagents: 0, total: 0, compactions: 0, uncountedSubagents: 0, pending: true });
   const body: SpendBatch = { spends };
@@ -811,12 +813,12 @@ export async function serveAccountDefault(config: Config, req: IncomingMessage, 
   sendJson(res, 200, accountsBody(config));
 }
 
-/** `POST /api/accounts/sign-in` — open Claude's sign-in page on this machine. A gate-only write; the caller names an account, never a folder. */
+/** `POST /api/accounts/sign-in` — open Claude's sign-in page on this machine. A gate-only write; the caller names an account, never a folder or a program. */
 export async function serveAccountSignIn(config: Config, req: IncomingMessage, res: ServerResponse): Promise<void> {
   if (refuseWrite(config, req, res)) return;
   const body = objectBody(await readJsonBody(req)) as Unvalidated<AccountSignInRequest> | null;
   if (!body || (body.accountUuid !== undefined && typeof body.accountUuid !== 'string')) return sendBadBody(res, { error: 'expected {accountUuid?: string}' });
-  const started = startSignIn({ accountUuid: body.accountUuid }, async uuid => { if (config.showUsage) await refreshAccount(uuid); });
+  const started = await startSignIn({ command: claudeCommand(config), accountUuid: body.accountUuid }, async uuid => { if (config.showUsage) await refreshAccount(uuid); });
   if (!started.ok) return sendJson(res, 409, { error: started.error });
   sendJson(res, 200, accountsBody(config));
 }

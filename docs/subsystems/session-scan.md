@@ -139,7 +139,8 @@ so a coarse-mtime filesystem (1 s on HFS+ and some WSL or network mounts) cannot
 the held lists of every dir below a child it no longer names. A walk without tiers still stats every file, so there an append to an old file shows on the
 next walk. After, on the same machine (2026-11-24, macOS, 367 project dirs, 3,480 top-level transcripts): `listTranscripts` 52 → 16 ms warm median, and
 `findTranscript`'s no-refs name walk 35 → 1.2 ms. Two smaller per-poll costs went with it: `subagentRunning` keeps each subagent file's verdict against
-its `mtimeMs` and `size` and re-parses only a file that changed (each scan starts with `pruneSubagentVerdicts`, which drops every entry past `SUBAGENT_STALL_MS`, so a session that left the candidate pool does not
+its `mtimeMs` and `size` and re-parses only a file that changed, which the poll does in slices before the scan (`warmSubagentVerdicts`, #891; each scan starts
+with `pruneSubagentVerdicts`, which drops every entry past `SUBAGENT_STALL_MS`, so a session that left the candidate pool does not
 keep its entries, #790), and launch adoption's
 `launchRowIds` takes the poll's own listing (`sharedListing`, required by its type) instead of walking the tree per launching id.
 

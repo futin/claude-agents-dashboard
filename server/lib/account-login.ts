@@ -21,6 +21,8 @@ import { withoutApiLogin } from './token-refresh.js';
 
 /** The part of a `ChildProcess` a sign-in uses. */
 export interface SignInChild {
+  /** Node sends this or `error` for every child, right after it was started; `error` may also come later, about a child that runs. */
+  on(event: 'spawn', fn: () => void): unknown;
   on(event: 'exit', fn: (code: number | null) => void): unknown;
   on(event: 'error', fn: (e: Error) => void): unknown;
   kill(signal: NodeJS.Signals): boolean;
@@ -175,11 +177,14 @@ function hookExit(): void {
 
 /**
  * Open a sign-in: on the account's own folder when it has one, else on `~/.claude` while there is no main login and it is free, else on a new folder. `onSignedIn` hears
- * which account a login came back for, so its limits need not wait for the next read.
+ * which account a login came back for, so its limits need not wait for the next read. `command` is the `claude` to run (`claudeCommand`, config.ts).
+ *
+ * Answers once it is known whether Claude started. Until then the sign-in is open but not shown: a failed start leaves the last result as it was, which may
+ * still be waiting for its limits.
  */
-export function startSignIn(
-  req: { accountUuid?: string }, onSignedIn: (uuid: string) => Promise<void> = async () => {}
-): { ok: true } | { ok: false; error: string } {
+export async function startSignIn(
+  req: { command: string; accountUuid?: string }, onSignedIn: (uuid: string) => Promise<void> = async () => {}
+): Promise<{ ok: true } | { ok: false; error: string }> {
   if (open) return { ok: false, error: 'a sign-in is already open' };
   const { accounts, mainUuid } = machineAccounts();
   const account = accounts.find(a => a.accountUuid === req.accountUuid);
@@ -197,7 +202,7 @@ export function startSignIn(
   let child: SignInChild;
   try {
     const { spawner } = deps;
-    child = spawner('claude', ['auth', 'login'], { cwd: os.homedir(), env: folderEnv(withoutApiLogin(process.env), dir) });
+    child = spawner(req.command, ['auth', 'login'], { cwd: os.homedir(), env: folderEnv(withoutApiLogin(process.env), dir) });
   } catch (e) {
     if (made) removeFolder(dir);
     console.error(`[dashboard] sign-in: ${(e as Error).message}`);
@@ -210,12 +215,21 @@ export function startSignIn(
   };
   const ended = (code: number | null): void => { job.exited = true; job.code = code; job.wake(); };
   child.on('exit', ended);
-  child.on('error', e => { console.error(`[dashboard] sign-in: ${e.message}`); ended(null); });
+  const started = new Promise<boolean>(resolve => {
+    child.on('spawn', () => resolve(true));
+    child.on('error', e => { console.error(`[dashboard] sign-in: ${e.message}`); ended(null); resolve(false); });
+  });
 
   hookExit();
   open = job;
-  shown = { accountUuid: account?.accountUuid ?? null, state: 'waiting', name: account?.name ?? null };
-  job.finished = follow(job).then(result => {
+  job.finished = started.then(async ok => {
+    if (!ok) {
+      if (made) removeFolder(dir);
+      if (open === job) open = null;
+      return;
+    }
+    shown = { accountUuid: account?.accountUuid ?? null, state: 'waiting', name: account?.name ?? null };
+    const result = await follow(job);
     if (open !== job) return;
     open = null;
     shown = { ...result, accountUuid: result.accountUuid ?? account?.accountUuid ?? null, name: result.name ?? account?.name ?? null };
@@ -224,7 +238,9 @@ export function startSignIn(
     const read = (): void => { if (shown === outcome) shown = { accountUuid: outcome.accountUuid, state: outcome.state, name: outcome.name }; };
     void onSignedIn(result.accountUuid).then(read, read);
   });
-  return { ok: true };
+  if (await started) return { ok: true };
+  await job.finished;
+  return { ok: false, error: 'claude could not be started' };
 }
 
 /** Stop the open sign-in and wait until it is over; false when none was open. */

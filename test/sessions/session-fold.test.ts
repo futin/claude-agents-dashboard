@@ -218,6 +218,80 @@ export async function run(): Promise<number> {
     assert.deepStrictEqual(await readSessionSpendAsync(main), want);
   });
 
+  await ta('async: a file truncated while the fold waits for its first turn answers as a fresh synchronous read of the new content (#891)', async () => {
+    for (const kept of [[RECS[0]], LONG.slice(0, 3)]) {
+      const main = fixture(LONG);
+      const { result: got, bytes } = await bytesReadAsync(async () => {
+        const run = readAgentsCachedAsync(main);
+        const spend = readSessionSpendAsync(main);
+        fs.writeFileSync(main, kept.map(rec => JSON.stringify(rec) + '\n').join(''));
+        return { agents: await run, spend: await spend };
+      }, p => p === main);
+      assert.equal(bytes, sizeOf(main), 'the shorter file is noticed before the read, not by it');
+      _resetAgentsCache();
+      _resetSessionSpendCache();
+      assert.deepStrictEqual(got, { agents: readAgentsCached(main), spend: readSessionSpend(main) });
+    }
+  });
+
+  await ta('async: a file deleted while the fold waits for its first turn answers null, as a missing one does (#891)', async () => {
+    const main = fixture(LONG);
+    const spend = readSessionSpendAsync(main);
+    fs.rmSync(main);
+    assert.equal(await spend, null);
+  });
+
+  await ta('async: a file cut short of a half-read fold starts over, although it is still longer than what was folded (#891)', async () => {
+    const main = fixture(LONG);
+    _setFoldSliceBytes(64);
+    const run = readAgentsCachedAsync(main);
+    await new Promise(resolve => setImmediate(resolve)); // the first slice of the old content is in
+    const other = [turn('z0', 9, 9, 9, 0), ...LONG.slice(3)];
+    const text = other.map(rec => JSON.stringify(rec) + '\n').join('');
+    assert.ok(Buffer.byteLength(text) < sizeOf(main) && Buffer.byteLength(text) > 64);
+    fs.writeFileSync(main, text);
+    await run;
+    const got = readSessionFold(main)!;
+    const spent = { input: got.main.input, output: got.main.output };
+    _resetAgentsCache();
+    const want = readSessionFold(main)!;
+    assert.deepStrictEqual(spent, { input: want.main.input, output: want.main.output });
+    assert.deepStrictEqual(got.jobs, want.jobs);
+  });
+
+  await ta('async: a sync read that finishes the file while the fold waits for its first turn leaves it nothing to read (#891)', async () => {
+    const main = fixture(LONG);
+    const { result: got, bytes } = await bytesReadAsync(() => {
+      const run = readSessionSpendAsync(main);
+      readSessionFold(main);
+      return run;
+    }, p => p === main);
+    assert.equal(bytes, sizeOf(main));
+    assert.deepStrictEqual(got, fresh(main));
+  });
+
+  await ta('async: cold folds of three sessions never share an event-loop turn (#891)', async () => {
+    const mains = [fixture(LONG), fixture(LONG), fixture(LONG)];
+    _setFoldSliceBytes(64);
+    const turns: number[] = [0];
+    let open = true;
+    const tick = (): void => { if (!open) return; turns.push(0); setImmediate(tick); };
+    setImmediate(tick);
+    await bytesReadAsync(() => Promise.all(mains.map(m => readAgentsCachedAsync(m))), p => mains.includes(p), n => { turns[turns.length - 1] += n; });
+    open = false;
+    assert.ok(Math.max(...turns) <= 64, `one turn read ${Math.max(...turns)} bytes, over the 64-byte slice`);
+  });
+
+  await ta('async: a torn last line with nothing new after it is answered without waiting for a turn (#891)', async () => {
+    const main = fixture(LONG);
+    fs.appendFileSync(main, '{"torn":');
+    await readAgentsCachedAsync(main);
+    let turned = false;
+    setImmediate(() => { turned = true; });
+    await readAgentsCachedAsync(main);
+    assert.equal(turned, false);
+  });
+
   const ok = results.filter(Boolean).length;
   console.log(`\n${ok}/${results.length} passed`);
   return results.length - ok;

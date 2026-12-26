@@ -19,6 +19,8 @@ import { testAsync, userRecord, withServer } from '../api-harness.js';
 import { bytesReadAsync, withReadFaultAsync } from '../fs-bytes.js';
 import { appSessionsRoot, resetArchivedCache } from '../../server/lib/archived.js';
 import { TEXT_CAP } from '../../server/lib/chat.js';
+import { _setFoldSliceBytes, _resetAgentsCache } from '../../server/lib/agents-cache.js';
+import { _setSpendSliceBytes } from '../../server/lib/session-spend.js';
 import { SCAN_CAPS, setSpendBatchDeadline, SPEND_BATCH_MAX } from '../../server/api.js';
 import type { SessionSpend } from '../../shared/types.js';
 
@@ -296,6 +298,71 @@ export async function run(): Promise<number> {
         assert.equal(answers.at(-1)!.pending, undefined, `still pending after ${answers.length} answers`);
         assert.equal(answers.at(-1)!.main, 6 * 6000);
         assert.equal(bytes, fs.statSync(file).size, 'read once, however many answers it took');
+      } finally {
+        setSpendBatchDeadline(250);
+      }
+    });
+  }));
+
+  check(await testAsync('GET /api/spend for 50 cold ids runs one slice per turn, answers pending what is not done, and later requests fill it in (#891)', async () => {
+    await withServer(ENV, async h => {
+      const SLICE = 256;
+      let bytes = 0;
+      for (const id of LISTED) {
+        const main = h.plant(id, Array.from({ length: 6 }, (_, i) => usage(`m${i}`)));
+        const sub = path.join(main.replace(/\.jsonl$/, ''), 'subagents', 'agent-a1.jsonl');
+        fs.mkdirSync(path.dirname(sub), { recursive: true });
+        fs.writeFileSync(sub, Array.from({ length: 6 }, (_, i) => JSON.stringify({ ...usage(`s${i}`), isSidechain: true }) + '\n').join(''));
+        fs.appendFileSync(main, JSON.stringify({
+          type: 'assistant', timestamp: '2026-12-26T10:00:00Z',
+          message: { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'Task', input: { subagent_type: 'Explore', description: 'd' } }] }
+        }) + '\n' + JSON.stringify({
+          type: 'user', timestamp: '2026-12-26T10:01:00Z', toolUseResult: { agentId: 'a1', totalTokens: 1, totalDurationMs: 1, totalToolUseCount: 1 },
+          message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'ok' }] }
+        }) + '\n');
+        bytes += fs.statSync(main).size + fs.statSync(sub).size;
+      }
+      _setFoldSliceBytes(SLICE);
+      _setSpendSliceBytes(SLICE);
+      setSpendBatchDeadline(0);
+      const turns = [0];
+      let counting = true;
+      const tick = (): void => { if (!counting) return; turns.push(0); setImmediate(tick); };
+      setImmediate(tick);
+      try {
+        const { result: answers, bytes: read } = await bytesReadAsync(async () => {
+          const seen: SessionSpend[][] = [];
+          do seen.push((await h.req(`/api/spend?ids=${LISTED.join(',')}`)).json?.spends as SessionSpend[]);
+          while (seen.at(-1)!.some(s => s.pending) && seen.length < 2000);
+          return seen;
+        }, p => p.endsWith('.jsonl') && p.startsWith(h.home), n => { turns[turns.length - 1] += n; });
+        assert.ok(Math.max(...turns) <= SLICE, `one turn read ${Math.max(...turns)} bytes, over the ${SLICE}-byte slice`);
+        assert.ok(answers[0].some(s => s.pending), 'the first answer does not wait for all 50');
+        for (const answer of answers) {
+          assert.deepEqual(answer.map(s => s.id), LISTED);
+          for (const s of answer) assert.deepEqual([s.main, s.subagents], s.pending ? [0, 0] : [36, 36]);
+        }
+        assert.ok(answers.at(-1)!.every(s => !s.pending), `still pending after ${answers.length} answers`);
+        assert.equal(read, bytes, 'every file is read once, however many answers it took');
+      } finally {
+        counting = false;
+        setSpendBatchDeadline(250);
+        _setSpendSliceBytes();
+        _resetAgentsCache();
+      }
+    });
+  }));
+
+  check(await testAsync('GET /api/spend with a very large cold transcript first still has the figure of a warm id after it in the first answer (#891)', async () => {
+    await withServer(ENV, async h => {
+      h.plant(ID2, [usage('m1')]);
+      await h.req(`/api/spend?ids=${ID2}`);
+      h.plant(ID, Array.from({ length: 6000 }, (_, i) => ({ ...usage(`m${i}`), pad: 'x'.repeat(1000) })));
+      setSpendBatchDeadline(0);
+      try {
+        const reply = await h.req(`/api/spend?ids=${ID},${ID2}`);
+        const spends = reply.json?.spends as SessionSpend[];
+        assert.deepEqual(spends.map(s => [s.id, s.pending, s.main]), [[ID, true, 0], [ID2, undefined, 6]]);
       } finally {
         setSpendBatchDeadline(250);
       }

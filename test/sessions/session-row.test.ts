@@ -1,16 +1,17 @@
-/** `buildSessionRowAsync` (server/lib/session-row.ts): the row is `sessionFromRef`'s, and the three readers behind it are warmed before it is built. */
+/** `buildSessionRowAsync` (server/lib/session-row.ts): the row is `sessionFromRef`'s, and the four readers behind it are warmed before it is built. */
 import assert from 'node:assert';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
 import { bytesRead } from '../fs-bytes.js';
+import { parkedParent, plantSubagents } from '../parked-parent.js';
 import { readAgentsCached } from '../../server/lib/agents-cache.js';
-import { sessionFromRef } from '../../server/lib/scan.js';
+import { sessionFromRef, subagentCheckStats } from '../../server/lib/scan.js';
 import type { RowOptions, TranscriptRef } from '../../server/lib/scan.js';
 import { buildSessionRowAsync } from '../../server/lib/session-row.js';
 import { readSessionTasks, taskCacheStats } from '../../server/lib/tasks.js';
-import { transcriptMemoStats } from '../../server/lib/transcript.js';
+import { setWarmSliceMs, transcriptMemoStats } from '../../server/lib/transcript.js';
 
 async function testAsync(name: string, fn: () => Promise<void>): Promise<boolean> {
   try { await fn(); console.log('  ✓ ' + name); return true; }
@@ -56,6 +57,27 @@ export async function run(): Promise<number> {
     assert.strictEqual(taskCacheStats().bytesRead - tasks.bytesRead, size, 'the row build folded tasks a second time');
     assert.strictEqual(transcriptMemoStats().warmScans - memo.warmScans, 1, 'the tail memo was not warmed');
     assert.strictEqual(bytesRead(() => { readAgentsCached(ref.file); readSessionTasks(ref.file, null); }, p => p === ref.file).bytes, 0, 'a fold was left cold');
+  }));
+
+  check(await testAsync('a parked parent with 10 fresh finished subagents: the row\'s warm parses all 10, one per turn, and the build after it parses 0 (#891)', async () => {
+    const ref = plant();
+    fs.writeFileSync(ref.file, parkedParent('2026-07-01T10:04:00Z').map(r => JSON.stringify(r)).join('\n') + '\n');
+    const { mtimeMs, size } = fs.statSync(ref.file);
+    plantSubagents(ref.file, 10, NOW - 60_000);
+    const before = subagentCheckStats();
+    let most = 0;
+    let seen = before.reads;
+    let on = true;
+    const tick = (): void => { if (!on) return; const { reads } = subagentCheckStats(); most = Math.max(most, reads - seen); seen = reads; setImmediate(tick); };
+    setImmediate(tick);
+    setWarmSliceMs(0);
+    try {
+      const row = await buildSessionRowAsync({ ...ref, mtimeMs, size }, OPTS);
+      const after = subagentCheckStats();
+      assert.deepStrictEqual([after.warmReads - before.warmReads, after.reads - before.reads], [10, 10]);
+      assert.strictEqual(most, 1, 'one subagent file per turn');
+      assert.strictEqual(row?.status, 'incomplete');
+    } finally { on = false; setWarmSliceMs(null); }
   }));
 
   check(await testAsync('an unreadable transcript answers null, not a rejection', async () => {

@@ -105,7 +105,8 @@ export interface Config {
    * The `claude` CLI to spawn for a new headless session. Empty (the default)
    * disables the whole spawn-a-session feature outright — the same "unset
    * means off" rule `NTFY_TOPIC` and `WHISPER_MODEL` already use, rather than
-   * a separate boolean.
+   * a separate boolean. Signing in and renewing a login read it through
+   * {@link claudeCommand}, where empty means the one on `PATH`.
    */
   claudeBin: string;
   /**
@@ -332,6 +333,14 @@ export function allowedHostsWarning(hosts: readonly string[]): string | null {
   if (!hosts.some(h => h.trim() === '*')) return null;
   return 'ALLOWED_HOSTS=* — every read route is open to any site in this browser (DNS rebinding); loopback writes under an unlisted name need '
     + 'ANSWER_TOKEN. Prefer a .suffix rule (e.g. .ngrok.app).';
+}
+
+/**
+ * The `claude` that signs an account in and renews a login: the configured one, else the one on `PATH`. An empty `CLAUDE_BIN` switches off launching
+ * sessions, and only that, so launches read `claudeBin` itself.
+ */
+export function claudeCommand(config: Pick<Config, 'claudeBin'>): string {
+  return config.claudeBin || 'claude';
 }
 
 /**

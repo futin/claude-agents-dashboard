@@ -5,10 +5,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { _resetAgentsCache } from '../../server/lib/agents-cache.js';
+import { readAgents } from '../../server/lib/agents.js';
+import { readAgentsCachedAsync, _resetAgentsCache } from '../../server/lib/agents-cache.js';
 import type { ProcProbe } from '../../server/lib/scan.js';
 import { buildSessionDetail } from '../../server/lib/session-detail.js';
-import { _resetSubagentFactsMemo } from '../../server/lib/subagent-facts.js';
+import { _resetSubagentFactsMemo, readSubagentFacts } from '../../server/lib/subagent-facts.js';
+import { setWarmSliceMs } from '../../server/lib/transcript.js';
+import { bytesReadAsync, filesReadAsync } from '../fs-bytes.js';
 
 async function testAsync(name: string, fn: () => Promise<void>): Promise<boolean> {
   _resetAgentsCache();
@@ -105,6 +108,63 @@ export async function run(): Promise<number> {
     assert.deepStrictEqual([d.running, d.finished], [1, 2]);
     const model = (id: string) => d.agents.find(a => a.agentId === id)?.model;
     assert.deepStrictEqual([model('a1'), model('a2'), model('a3')], ['launch-model', 'launch-model', null]);
+  })) p++; else f++;
+
+  /** A session with `n` background subagents still running, each with its two files. */
+  const crowd = (n: number): string => {
+    const ids = Array.from({ length: n }, (_, i) => i);
+    const file = session(ids.flatMap(i => {
+      const iso = new Date(Date.parse('2026-11-27T10:00:00Z') + i * 1000).toISOString();
+      return [launch(`t${i}`, iso), ack(`t${i}`, `a${i}`, iso)];
+    }), { agentId: 'a0', recs: [rateLimit], meta: { requestShape: 'background', model: 'm0' } });
+    for (const i of ids) {
+      const base = path.join(path.dirname(file), 'S1', 'subagents', `agent-a${i}`);
+      fs.writeFileSync(`${base}.jsonl`, jsonl([{ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'x', name: 'Read', input: { file_path: `/f${i}` } }] } }]));
+      fs.writeFileSync(`${base}.meta.json`, JSON.stringify({ requestShape: 'background', model: `m${i}` }));
+    }
+    return file;
+  };
+  const deps = { probe: null, registry: null };
+
+  if (await testAsync('a session with 600 subagents: the second poll reads no subagent transcript and no meta file (#891)', async () => {
+    const file = crowd(600);
+    const poll = async () => {
+      const { result, opens } = await bytesReadAsync(
+        () => filesReadAsync(() => buildSessionDetail('S1', file, deps), p => p.endsWith('.meta.json')), p => /agent-[^/]*\.jsonl$/.test(p));
+      return { detail: result.result!, tails: opens, metas: result.files.length };
+    };
+    const first = await poll();
+    assert.deepStrictEqual([first.tails, first.metas, first.detail.agents.length], [600, 600, 600]);
+    const second = await poll();
+    assert.deepStrictEqual([second.tails, second.metas], [0, 0]);
+    assert.deepStrictEqual(second.detail, first.detail);
+    fs.appendFileSync(path.join(path.dirname(file), 'S1', 'subagents', 'agent-a7.jsonl'), jsonl([rateLimit]));
+    const third = await poll();
+    assert.deepStrictEqual([third.tails, third.metas], [1, 1]);
+    assert.deepStrictEqual(third.detail.agents.filter(a => a.blockedReason).map(a => a.agentId), ['a7']);
+  })) p++; else f++;
+
+  if (await testAsync('the rows carry the facts the synchronous reader gives, in the reducer\'s order, also when the transcript grows meanwhile (#891)', async () => {
+    const file = crowd(8);
+    const order = readAgents(file)!.map(j => j.agentId);
+    setWarmSliceMs(0);
+    try {
+      const pending = buildSessionDetail('S1', file, deps);
+      // The facts take a turn each, so this lands between two of them.
+      const grow = (async () => {
+        for (let i = 0; i < 6; i++) await new Promise(resolve => setImmediate(resolve));
+        fs.appendFileSync(file, jsonl([launch('late', '2026-11-27T11:00:00Z')]));
+        await readAgentsCachedAsync(file);
+      })();
+      const d = (await pending)!;
+      await grow;
+      assert.deepStrictEqual(d.agents.map(a => a.agentId), order);
+      for (const a of d.agents) {
+        const want = readSubagentFacts(file, a.agentId!, true);
+        assert.deepStrictEqual([a.background, a.model, a.lastWriteAt, a.lastTool, a.blockedReason],
+          [want.background, want.model, want.lastWriteAt, want.lastTool, want.blockedReason]);
+      }
+    } finally { setWarmSliceMs(null); }
   })) p++; else f++;
 
   if (await testAsync('an unreadable transcript is null', async () => {

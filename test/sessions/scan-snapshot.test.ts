@@ -8,12 +8,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { testAsync, userRecord, withServer } from '../api-harness.js';
+import { endSubagent, parkedParent, plantSubagents } from '../parked-parent.js';
 import { appSessionsRoot, desktopSweeps, resetArchivedCache, warmDesktopStore } from '../../server/lib/archived.js';
 import { resetTaskCache, taskCacheStats } from '../../server/lib/tasks.js';
 import { POLL_LISTING_MAX_AGE_MS, resetProcProbeCache, scanSnapshot, warmDefaultSessionTasks } from '../../server/lib/scan-snapshot.js';
 import { _agentsCacheSize, _resetAgentsCache } from '../../server/lib/agents-cache.js';
 import { listingWalkStats, resetListingCache } from '../../server/lib/transcript-listing.js';
-import { setProbeExec, type ProbeExec } from '../../server/lib/scan.js';
+import { scanSessions, setProbeExec, subagentCheckStats, type ProbeExec } from '../../server/lib/scan.js';
 import { originCacheStats, resetOriginCache, resetTranscriptMemo, transcriptMemoStats } from '../../server/lib/transcript.js';
 import { markHandOverFailed, resetHandOvers } from '../../server/lib/handover.js';
 import { pendingSessionIds, register as registerQuestion } from '../../server/lib/pending.js';
@@ -302,6 +303,54 @@ export async function run(): Promise<number> {
         assert.equal(_agentsCacheSize(), 1, 'the warm folds the parked parent only');
         assert.equal((await scanSnapshot(h.cfg)).sessions.length, 2);
         assert.equal(_agentsCacheSize(), 1, 'the scan after the warm folds no other session');
+      } finally { _resetAgentsCache(); }
+    });
+  }));
+
+  /** Subagent files parsed while `fn` ran, by the warm and by the scan after it. */
+  const verdictReads = async <T>(fn: () => T | Promise<T>): Promise<{ result: T; warm: number; scan: number }> => {
+    const before = subagentCheckStats();
+    const result = await fn();
+    const after = subagentCheckStats();
+    const warm = after.warmReads - before.warmReads;
+    return { result, warm, scan: after.reads - before.reads - warm };
+  };
+
+  check(await testAsync('a parked parent with 10 fresh finished subagents: the warm parses all 10 and the scan after it parses 0, with the same status (#891)', async () => {
+    await withServer(ENV, async h => {
+      const parent = h.plant('v-parent', parkedParent(new Date().toISOString()));
+      const files = plantSubagents(parent, 10, Date.now() - 60_000);
+      _resetAgentsCache();
+      try {
+        const scans = transcriptMemoStats().entries;
+        const cold = await verdictReads(() => warmDefaultSessionTasks(h.cfg));
+        assert.deepStrictEqual([cold.warm, cold.scan], [10, 0]);
+        assert.ok(transcriptMemoStats().entries <= scans + 1, 'the subagents\' tails stay out of the memo the listed sessions share');
+        const polled = await verdictReads(() => scanSnapshot(h.cfg));
+        assert.deepStrictEqual([polled.warm, polled.scan], [0, 0]);
+        // A new mtime voids the held verdicts, so this scan, with no warm before it, reaches them by itself.
+        for (const file of files) fs.utimesSync(file, Date.now() / 1000 - 30, Date.now() / 1000 - 30);
+        const bare = await verdictReads(() => scanSessions(h.cfg));
+        assert.deepStrictEqual([bare.warm, bare.scan], [0, 10]);
+        const status = polled.result.sessions.find(s => s.id === 'v-parent')!.status;
+        assert.strictEqual(status, 'incomplete');
+        assert.strictEqual(bare.result.sessions.find(s => s.id === 'v-parent')!.status, status);
+      } finally { _resetAgentsCache(); }
+    });
+  }));
+
+  check(await testAsync('with the first of 10 subagent files unfinished, a poll parses that one only, in the warm, and the row reads working (#891)', async () => {
+    await withServer(ENV, async h => {
+      const files = plantSubagents(h.plant('v-first', parkedParent(new Date().toISOString())), 10, Date.now() - 60_000);
+      endSubagent(files[0]!, false);
+      // A second parent, all finished: the first one's stop is its own.
+      plantSubagents(h.plant('v-other', parkedParent(new Date().toISOString())), 3, Date.now() - 60_000);
+      _resetAgentsCache();
+      try {
+        const poll = await verdictReads(() => scanSnapshot(h.cfg));
+        assert.deepStrictEqual([poll.warm, poll.scan], [1 + 3, 0]);
+        const status = (id: string) => poll.result.sessions.find(s => s.id === id)!.status;
+        assert.deepStrictEqual([status('v-first'), status('v-other')], ['working', 'incomplete']);
       } finally { _resetAgentsCache(); }
     });
   }));

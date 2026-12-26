@@ -7,12 +7,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 
-import { launchCwd, readTranscript, sliceClock } from './transcript.js';
+import { inSlices, launchCwd, readTranscript, sliceClock } from './transcript.js';
 import type { ParsedTranscript } from './transcript.js';
 import { readAgentsCached } from './agents-cache.js';
 import { cachedEntries } from './dir-cache.js';
 import { runChild } from './child-run.js';
-import { SUBAGENT_DIR } from './subagent-usage.js';
+import { SUBAGENT_DIR, subagentDirOf } from './subagent-usage.js';
 import { refreshCwd } from './token-refresh.js';
 import { DASHBOARD_ENTRYPOINT, HEADLESS_ENTRYPOINT } from './entrypoint.js';
 import { readSessionTasks } from './tasks.js';
@@ -526,10 +526,65 @@ export const SUBAGENT_STALL_MS = 15 * 60 * 1000;
  */
 const subagentVerdicts = new Map<string, { mtimeMs: number; size: number; unfinished: boolean }>();
 let subagentReads = 0;
+/** The part of {@link subagentReads} {@link warmSubagentVerdicts} made. */
+let subagentWarmReads = 0;
 
-/** Test seam: how many subagent files {@link subagentRunning} actually parsed in this process, and how many verdicts it holds. Tests read deltas. */
-export function subagentCheckStats(): { reads: number; entries: number } {
-  return { reads: subagentReads, entries: subagentVerdicts.size };
+/** Test seam: how many subagent files were actually parsed for a verdict in this process, how many of them by the warm, and how many verdicts are held. */
+export function subagentCheckStats(): { reads: number; warmReads: number; entries: number } {
+  return { reads: subagentReads, warmReads: subagentWarmReads, entries: subagentVerdicts.size };
+}
+
+/** The `agent-*.jsonl` files in `dir`, in listing order. */
+function agentFilesIn(dir: string): string[] {
+  return cachedEntries(dir).filter(({ name }) => name.startsWith('agent-') && name.endsWith('.jsonl')).map(({ name }) => path.join(dir, name));
+}
+
+/** The `stat` of a subagent file written within {@link SUBAGENT_STALL_MS} of `nowMs`; null, and its verdict dropped, for a gone or older one. */
+function freshSubagentStat(file: string, nowMs: number): fs.Stats | null {
+  let stat: fs.Stats | null = null;
+  try { stat = fs.statSync(file); } catch { /* gone */ }
+  if (stat && nowMs - stat.mtimeMs <= SUBAGENT_STALL_MS) return stat;
+  subagentVerdicts.delete(file);
+  return null;
+}
+
+/** The held verdict on `file`, undefined when there is none or the file changed since. */
+function heldVerdict(file: string, stat: fs.Stats): boolean | undefined {
+  const seen = subagentVerdicts.get(file);
+  return seen && seen.mtimeMs === stat.mtimeMs && seen.size === stat.size ? seen.unfinished : undefined;
+}
+
+/** Was `file` written recently, with its newest message mid-turn? Parsed only when its size or mtime moved since the last call. */
+function subagentUnfinished(file: string, nowMs: number): boolean {
+  const stat = freshSubagentStat(file, nowMs);
+  if (!stat) return false;
+  const held = heldVerdict(file, stat);
+  if (held !== undefined) return held;
+  subagentReads++;
+  const sub = readTranscript(file, { memo: false });
+  const unfinished = !!sub && sub.hasMessages && !sub.turnComplete;
+  subagentVerdicts.set(file, { mtimeMs: stat.mtimeMs, size: stat.size, unfinished });
+  return unfinished;
+}
+
+/**
+ * Reach, a few files per event-loop turn, the verdicts {@link subagentRunning} would otherwise reach in the turn that asks (#891): for each of
+ * `parentFiles`, its subagent files up to and including the first unfinished one, which is where that check stops too. Not `warmTranscripts`: hundreds of
+ * finished subagents would push listed sessions out of the tail memo.
+ */
+export async function warmSubagentVerdicts(parentFiles: readonly string[], nowMs: number): Promise<void> {
+  const settled = new Set<string>();
+  const files = parentFiles.flatMap(parent => agentFilesIn(subagentDirOf(parent)).map(file => ({ parent, file })));
+  await inSlices(files, ({ parent, file }) => {
+    if (settled.has(parent)) return null;
+    const stat = freshSubagentStat(file, nowMs);
+    return stat && heldVerdict(file, stat) === undefined ? file : null;
+  }, ({ parent, file }) => {
+    if (settled.has(parent)) return;
+    const before = subagentReads;
+    if (subagentUnfinished(file, nowMs)) settled.add(parent);
+    subagentWarmReads += subagentReads - before;
+  });
 }
 
 /**
@@ -542,31 +597,14 @@ export function subagentCheckStats(): { reads: number; entries: number } {
  *  1. an `agent-*.jsonl` under `<dir>/<sessionId>/subagents/` was written within
  *     {@link SUBAGENT_STALL_MS} — no directory is the common case, one `stat` (the listing goes through `dir-cache.ts`);
  *  2. that file's newest message is mid-turn (a finished subagent ends `end_turn` or on an API-error record) — parsed only when its size or mtime moved
- *     since the last call;
+ *     since the last call, which the poll and the row route do ahead of this in slices ({@link warmSubagentVerdicts});
  *  3. the parent still has a launch `running` per `readAgentsCached` — the veto
  *     for an interrupted run, where Esc gives the parent a `tool_result` but
  *     leaves the subagent file fresh and mid-turn.
  */
 export function subagentRunning(parentFile: string, sessionId: string, nowMs: number): boolean {
   const dir = path.join(path.dirname(parentFile), sessionId, SUBAGENT_DIR);
-  const unfinished = cachedEntries(dir).some(({ name }) => {
-    if (!name.startsWith('agent-') || !name.endsWith('.jsonl')) return false;
-    const file = path.join(dir, name);
-    let stat: fs.Stats;
-    try { stat = fs.statSync(file); } catch { subagentVerdicts.delete(file); return false; }
-    if (nowMs - stat.mtimeMs > SUBAGENT_STALL_MS) {
-      subagentVerdicts.delete(file);
-      return false;
-    }
-    const seen = subagentVerdicts.get(file);
-    if (seen && seen.mtimeMs === stat.mtimeMs && seen.size === stat.size) return seen.unfinished;
-    subagentReads++;
-    const sub = readTranscript(file);
-    const verdict = !!sub && sub.hasMessages && !sub.turnComplete;
-    subagentVerdicts.set(file, { mtimeMs: stat.mtimeMs, size: stat.size, unfinished: verdict });
-    return verdict;
-  });
-  if (!unfinished) return false;
+  if (!agentFilesIn(dir).some(file => subagentUnfinished(file, nowMs))) return false;
   const jobs = readAgentsCached(parentFile);
   return !!jobs && jobs.some(j => j.status === 'running');
 }
@@ -581,18 +619,14 @@ export function pruneSubagentVerdicts(nowMs: number): void {
 
 /**
  * The parents among `refs` with an `agent-*.jsonl` written within {@link SUBAGENT_STALL_MS} of `nowMs` — exactly the parents step 3 of
- * {@link subagentRunning} may fold with the synchronous `readAgentsCached`. The poll's warm folds these first with the sliced reader, so the scan
- * after it finds them cached (#790). One listing per parent through `dir-cache.ts`, one `stat` per agent file; no file is parsed.
+ * {@link subagentRunning} may parse a subagent file of, or fold with the synchronous `readAgentsCached`. The poll's warm does both first in slices, so the
+ * scan after it finds them cached (#790, #891). One listing per parent through `dir-cache.ts`, one `stat` per agent file; no file is parsed.
  */
 export function parentsWithFreshSubagents(refs: readonly TranscriptRef[], nowMs: number): string[] {
   const out: string[] = [];
   for (const ref of refs) {
     const dir = path.join(path.dirname(ref.file), ref.id, SUBAGENT_DIR);
-    const fresh = cachedEntries(dir).some(({ name }) => {
-      if (!name.startsWith('agent-') || !name.endsWith('.jsonl')) return false;
-      try { return nowMs - fs.statSync(path.join(dir, name)).mtimeMs <= SUBAGENT_STALL_MS; } catch { return false; }
-    });
-    if (fresh) out.push(ref.file);
+    if (agentFilesIn(dir).some(file => freshSubagentStat(file, nowMs) !== null)) out.push(ref.file);
   }
   return out;
 }

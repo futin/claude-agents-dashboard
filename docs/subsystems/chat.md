@@ -290,6 +290,11 @@ in the same order every tick, so one session too many makes an LRU miss on every
 - **The batch never waits on a cold fold.** It answers after 250 ms at most: an id whose fold is still running comes back `pending: true` (zeros, not a
   reading), its fold carries on in the cache, and a later tick answers it. A pending entry leaves the figure as it was, `—` until the first answer.
   Each other entry is what `GET /api/sessions/:id/spend` would answer for that id, its failure as `error: true`; the single route stays for one-off reads.
+- **All sliced folds share one queue** (`foldTurn`, `jsonl-tail.ts`, #891): the agents, subagent-spend, task, PR and analysis folds each wait for a turn before
+  every 1 MB slice, the first included, and one event-loop turn goes to one waiter, longest wait first. So a batch over 50 cold ids holds the loop for one slice
+  at a time instead of 50, and a very long transcript delays the others by a slice per round, not by its whole length. A fold with nothing new to read waits
+  for no turn, so warm ids answer at once. `test/guards/sync-transcript-reads.test.ts` lists the `server/` files that may read a transcript synchronously, each
+  with its reason, and fails on any other: code that needs a set of transcripts reads it in slices.
 - **Figure:** `billableApprox` (input + output + cache writes; cache reads are out), by the same rules as the session analysis: main like `analyzeSession`,
   subagents once per `message.id`. Tests pin the two equal once every subagent has finished.
 - **The main figure rides the agents cache.** The main transcript is folded once, in the same pass as the drawer's agents list (`readSessionFoldAsync`,
@@ -300,7 +305,8 @@ in the same order every tick, so one session too many makes an LRU miss on every
   subagent tallies only, so an Analytics sweep that evicts it costs the drawer a re-read of its subagent files, never of the main transcript.
 - **Subagent files fold in yielding slices too** (#803). `readSessionSpendAsync` reads at most 1 MB of them per event-loop turn, counted across files, so a
   cold open of a session with many or large subagents never stalls the other requests. Overlapping reads share one follow per file. `readSessionSpend` is the
-  synchronous twin the tests hold it equal to.
+  synchronous twin the tests hold it equal to. The sidecars that pair a launch with its file are read in slices before the pairing (#891), and one that names no
+  `toolUseId` is not opened again until its mtime or size changes.
 - **`≥` means a minimum.** It shows when `compactions > 0`, because the compaction call itself is recorded nowhere (no usage near the boundary in 3 transcripts,
   0 `agent-*compact*` files in 74 subagent dirs, 2026-11-05), or when `uncountedSubagents > 0`: a finished launch with no readable transcript, or one summing below the
   harness figure.

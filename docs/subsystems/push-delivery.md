@@ -32,7 +32,8 @@ host. `StopFailure` is fire-and-forget (the CLI ignores the hook's output), so a
 
 `resolveSessionLabelAsync` reads both parts off one row — `findTranscript` for the id, then `buildSessionRowAsync` (`server/lib/session-row.ts`), the builder
 `GET /api/sessions/:id/row` uses too — with no liveness probe, no wait sets and none of the list's skips — resolved *after* the predicate passes so the read is
-never paid for a push that will not be sent. The builder warms that one transcript's task fold, tail memo and agents fold in slices (#790), so the
+never paid for a push that will not be sent. The builder warms that one transcript's task fold, tail memo, agents fold and subagent verdicts in slices
+(#790, #891), so the
 `sessionFromRef` it ends in reads only what was appended since instead of folding a whole transcript in one turn. The title is `repo ?? project`, so a worktree
 session reads as its main checkout. No scan runs, so a session outside the list's top rows or its lookback still gets its name. An id with no transcript falls
 back to its first 8 characters as the title and no name.

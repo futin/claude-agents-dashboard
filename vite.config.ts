@@ -3,8 +3,8 @@ import fs from 'node:fs';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
-import { loadConfig } from './server/lib/config';
-import { FRAME_HEADERS } from './server/lib/request-guard';
+import { loadConfig } from './server/lib/config.js';
+import { FRAME_HEADERS } from './server/lib/request-guard.js';
 import { findCli } from './scripts/tailnet.js';
 
 // Reuse the backend config loader so the dev proxy targets the same PORT the

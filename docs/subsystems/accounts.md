@@ -181,6 +181,10 @@ them. `fromT` is set where counting began less than 7 days ago, and the page the
 password goes to that page and never through the dashboard. One sign-in at a time (409 for a second), for 10 minutes or until *Cancel*
 (`POST /api/accounts/sign-in`, `…/cancel`).
 
+The program is the `claude` of `CLAUDE_BIN`, or the one on `PATH` when that is empty (`claudeCommand`, `server/lib/config.ts`). The answer waits until Node says
+whether it started: one that cannot be started is a 409 `claude could not be started` at once, the reason is in the server log, a folder made for it is gone,
+and the last outcome stands as it was.
+
 While no account is main and `~/.claude` has no login, *Add account* signs in there, so the first account is the main one. Otherwise, also when the server's own
 folder is the main login, it makes `~/.claude-account<N>`, N being the
 lowest free number from 2, and links the shared setup **before** Claude starts, because Claude makes its own `plugins/` and `skills/` on first run and a link

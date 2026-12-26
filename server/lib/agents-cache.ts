@@ -22,27 +22,30 @@
  * detail and spend reads fold the main transcript once between them, not once each (#552), and truncation or a failure resets both folds together.
  *
  * Two ways in, over the same entries. The drawer's two HTTP routes — GET /api/sessions/:id (`readAgentsCachedAsync`) and its spend read
- * (session-spend.ts `readSessionSpendAsync`, through `readSessionFoldAsync`) — fold in slices of at most `FOLD_CHUNK_BYTES` with a `setImmediate` yield
- * between them, so a cold entry's full read (a 6.0 MB transcript took 78 ms in one turn, measured 2026-11-25) never holds the event loop for more than a
- * slice (#563). The 3s /api/sessions poll reads synchronously, through scan.ts `subagentRunning` (`readAgentsCached`) — gated there behind a subagent
- * file written in the last 15 minutes that is still mid-turn. So state exists only for sessions the UI watches or that are parked on a live subagent
- * (LRU-capped at `SESSION_CACHE_MAX`; clients cycling more ids than that re-read each one, in slices on the async path).
+ * (session-spend.ts `readSessionSpendAsync`, through `readSessionFoldAsync`) — fold in slices of at most `FOLD_CHUNK_BYTES`, each in a turn of its own
+ * from jsonl-tail.ts `foldTurn`, so a cold entry's full read (a 6.0 MB transcript took 78 ms in one turn, measured 2026-11-25) never holds the event loop
+ * for more than a slice (#563), nor do many sessions folding at once (#891). The 3s /api/sessions poll reads synchronously, through scan.ts
+ * `subagentRunning` (`readAgentsCached`) — gated there behind a subagent file written in the last 15 minutes that is still mid-turn. So state
+ * exists only for sessions the UI watches or that are parked on a live subagent (LRU-capped at `SESSION_CACHE_MAX`; clients cycling more ids than that
+ * re-read each one, in slices on the async path).
  *
  * The async path's rules:
  *  - Single-flight per entry: the drawer fires detail and spend together on first open, so a second async caller awaits the fold in flight, then re-stats
  *    and folds only what was appended since (normally nothing) — never a second fold over the same `tail`.
- *  - A sync fold may land between two slices. It is never made to wait and never cancels the async one: every slice reads from the entry's current
- *    `tail`, so the sync call just advances it and the next slice starts where it stopped — no record is delivered twice. Keep it that way: a slice must
- *    never cache an offset across a yield.
- *  - An entry evicted mid-fold is finished as an orphan and answers its caller, never re-inserted; one reset by truncation mid-fold is restarted against
- *    the new entry. A failure drops the entry (if still cached) and rejects every waiter with the same error.
+ *  - A sync fold may land before any slice, the first included. It is never made to wait and never cancels the async one: every slice reads from the
+ *    entry's current `tail`, so the sync call just advances it and the next slice starts where it stopped — no record is delivered twice. Keep it that
+ *    way: a slice must never cache an offset across a wait.
+ *  - An entry evicted mid-fold is finished as an orphan and answers its caller, never re-inserted; one whose file shrank below the fold's target, or that a
+ *    sync read reset, is dropped and the fold restarts against a new one. A failure drops the entry (if still cached) and rejects every waiter with the
+ *    same error.
+ *  - An entry with no new bytes answers without waiting for a turn.
  */
 
 import fs from 'node:fs';
 
 import type { AgentJob } from '../../shared/types.js';
 import { createScanState, parseRecordEvents, applyEvent, toAgentJobs, readAgents, type ScanState } from './agents.js';
-import { createTail, followJsonl, FOLD_CHUNK_BYTES, SESSION_CACHE_MAX, type JsonlTail } from './jsonl-tail.js';
+import { createTail, foldTurn, followJsonl, FOLD_CHUNK_BYTES, SESSION_CACHE_MAX, type JsonlTail } from './jsonl-tail.js';
 import { createTally, onMainRecord, type SpendTally } from './spend-tally.js';
 
 interface CacheEntry {
@@ -143,29 +146,35 @@ export function readSessionFold(filePath: string): SessionFold | null {
 }
 
 let sliceBytes = FOLD_CHUNK_BYTES;
-const nextTurn = (): Promise<void> => new Promise(resolve => setImmediate(resolve));
 
-/** What {@link foldInSlices} returns when truncation replaced its entry mid-fold, so the caller starts over against the new one. */
+/** What {@link foldInSlices} returns when its file was truncated under it, so the caller starts over against a new entry. */
 const RESTART = Symbol('restart');
 
 /**
- * Fold `entry` up to `target` at most {@link sliceBytes} per event-loop turn. Every slice starts from the entry's current `tail`, never a remembered
- * offset, which is what makes a sync fold landing between slices safe. An eviction mid-fold leaves the orphan to finish here; a failure drops the entry
- * only while it is still the cached one.
+ * Fold `entry` up to `target`, at most {@link sliceBytes} in each turn {@link foldTurn} grants. Every slice starts from the entry's current `tail`, never
+ * a remembered offset, which is what makes a sync fold landing during a wait safe. An eviction mid-fold leaves the orphan to finish here; a failure drops
+ * the entry only while it is still the cached one.
  */
 async function foldInSlices(filePath: string, entry: CacheEntry, target: number): Promise<SessionFold | typeof RESTART> {
+  const drop = (): typeof RESTART => {
+    if (cache.get(filePath) === entry) cache.delete(filePath);
+    return RESTART;
+  };
   try {
-    for (;;) {
-      const from = entry.tail.offset;
-      const end = Math.min(target, from + sliceBytes);
-      const last = end >= target;
-      foldTo(filePath, entry, end, last);
-      if (last) break;
-      await nextTurn();
+    // Only an unterminated last line is left from an earlier fold: try it again. Nothing is read, so no turn is needed.
+    if (entry.tail.offset >= target) foldTo(filePath, entry, target);
+    while (entry.tail.offset < target) {
+      await foldTurn();
       if (entry.replaced) return RESTART;
-      // Read nothing: the file shrank under this fold. Start over; the re-stat sees the truncation.
-      if (entry.tail.offset <= from) return RESTART;
+      // Shorter than when this fold was asked for: what was folded may be of other content, even below the consumed offset.
+      const now = fs.statSync(filePath, { throwIfNoEntry: false });
+      if (!now || now.size < target) return drop();
       if (cache.get(filePath) === entry) entry.lastUsed = Date.now();
+      const from = entry.tail.offset;
+      if (from >= target) break; // a sync read finished it during the wait
+      const end = Math.min(target, from + sliceBytes);
+      foldTo(filePath, entry, end, end >= target);
+      if (entry.tail.offset <= from) return drop();
     }
     entry.jobs = toAgentJobs(entry.state);
     return { jobs: entry.jobs, main: entry.spend };
@@ -176,8 +185,8 @@ async function foldInSlices(filePath: string, entry: CacheEntry, target: number)
 }
 
 /**
- * {@link readSessionFold} for the HTTP routes: the same answer, folded in slices with a yield between them, so a cold full read never runs more than one
- * slice per event-loop turn. Rejects where the sync read throws.
+ * {@link readSessionFold} for the HTTP routes: the same answer, folded in slices that each wait for a turn of their own, so cold full reads, however many
+ * run at once, take one slice per event-loop turn. Rejects where the sync read throws.
  */
 export async function readSessionFoldAsync(filePath: string): Promise<SessionFold | null> {
   for (;;) {

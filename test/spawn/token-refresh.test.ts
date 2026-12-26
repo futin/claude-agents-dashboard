@@ -76,7 +76,7 @@ export async function run(): Promise<number> {
   if (await test('token already usable → no spawn at all', async () => {
     const calls: string[][] = [];
     const spawner: tr.Spawner = (_c, args) => { calls.push(args); return Promise.resolve({ code: 0 }); };
-    const out = await tr.runTokenRefresh({ spawner, cwd: tmpCwd(), probe: () => true });
+    const out = await tr.runTokenRefresh({ command: 'claude', spawner, cwd: tmpCwd(), probe: () => true });
     assert.deepStrictEqual(out, { ok: true, step: 'already-ok' });
     assert.strictEqual(calls.length, 0);
   })) p++; else f++;
@@ -88,7 +88,7 @@ export async function run(): Promise<number> {
       return Promise.resolve({ code: 0 });
     };
     const cwd = tmpCwd();
-    const out = await tr.runTokenRefresh({ spawner, cwd, probe: probeAfter(calls, 1) });
+    const out = await tr.runTokenRefresh({ command: 'claude', spawner, cwd, probe: probeAfter(calls, 1) });
     assert.deepStrictEqual(out, { ok: true, step: 'auth-status' });
     assert.strictEqual(calls.length, 1, 'must not burn a turn once the free path worked');
     assert.strictEqual(calls[0].cmd, 'claude');
@@ -105,12 +105,22 @@ export async function run(): Promise<number> {
       return Promise.resolve({ code: 0 });
     };
     const cwd = tmpCwd();
-    const out = await tr.runTokenRefresh({ spawner, cwd, probe: probeAfter(calls, 2) });
+    const out = await tr.runTokenRefresh({ command: 'claude', spawner, cwd, probe: probeAfter(calls, 2) });
     assert.deepStrictEqual(out, { ok: true, step: 'spawn-turn' });
     assert.strictEqual(calls.length, 2);
     assert.deepStrictEqual(calls[0].args, ['auth', 'status']);
     assert.deepStrictEqual(calls[1].args, ['-p', 'ok', '--model', 'haiku']);
     assert.strictEqual(calls[1].cwd, cwd, 'the turn runs in the filtered cwd');
+  })) p++; else f++;
+
+  if (await test('both steps start the command they were given, and autoRenew hands its own on', async () => {
+    const cmds: string[] = [];
+    const spawner: tr.Spawner = (cmd) => { cmds.push(cmd); return Promise.resolve({ code: 0 }); };
+    await tr.runTokenRefresh({ command: '/opt/claude', spawner, cwd: tmpCwd(), probe: () => false });
+    assert.deepStrictEqual(cmds, ['/opt/claude', '/opt/claude']);
+    tr.resetAutoRenew();
+    await tr.autoRenew({ command: '/opt/other', spawner, cwd: tmpCwd(), probe: () => false });
+    assert.deepStrictEqual(cmds.slice(2), ['/opt/other', '/opt/other']);
   })) p++; else f++;
 
   if (await test('auth status exits non-zero → still tries the turn', async () => {
@@ -119,7 +129,7 @@ export async function run(): Promise<number> {
       calls.push(args);
       return Promise.resolve(args[0] === 'auth' ? { code: 1, error: 'nope' } : { code: 0 });
     };
-    const out = await tr.runTokenRefresh({ spawner, cwd: tmpCwd(), probe: probeAfter(calls, 2) });
+    const out = await tr.runTokenRefresh({ command: 'claude', spawner, cwd: tmpCwd(), probe: probeAfter(calls, 2) });
     assert.deepStrictEqual(out, { ok: true, step: 'spawn-turn' });
     assert.strictEqual(calls.length, 2);
   })) p++; else f++;
@@ -138,6 +148,7 @@ export async function run(): Promise<number> {
     };
     const t0 = Date.now();
     const out = await tr.runTokenRefresh({
+      command: 'claude',
       spawner,
       cwd: tmpCwd(),
       probe: () => renewed,
@@ -154,7 +165,7 @@ export async function run(): Promise<number> {
   if (await test('async probe resolving true → already-ok, no spawn', async () => {
     const calls: string[][] = [];
     const spawner: tr.Spawner = (_c, args) => { calls.push(args); return Promise.resolve({ code: 0 }); };
-    const out = await tr.runTokenRefresh({ spawner, cwd: tmpCwd(), probe: async () => true });
+    const out = await tr.runTokenRefresh({ command: 'claude', spawner, cwd: tmpCwd(), probe: async () => true });
     assert.deepStrictEqual(out, { ok: true, step: 'already-ok' });
     assert.strictEqual(calls.length, 0);
   })) p++; else f++;
@@ -162,7 +173,7 @@ export async function run(): Promise<number> {
   if (await test('async probe turning true after the first spawn → auth-status', async () => {
     const calls: string[][] = [];
     const spawner: tr.Spawner = (_c, args) => { calls.push(args); return Promise.resolve({ code: 0 }); };
-    const out = await tr.runTokenRefresh({ spawner, cwd: tmpCwd(), probe: async () => calls.length >= 1 });
+    const out = await tr.runTokenRefresh({ command: 'claude', spawner, cwd: tmpCwd(), probe: async () => calls.length >= 1 });
     assert.deepStrictEqual(out, { ok: true, step: 'auth-status' });
     assert.strictEqual(calls.length, 1);
   })) p++; else f++;
@@ -170,7 +181,7 @@ export async function run(): Promise<number> {
   if (await test('async probe turning true only after the second spawn → spawn-turn', async () => {
     const calls: string[][] = [];
     const spawner: tr.Spawner = (_c, args) => { calls.push(args); return Promise.resolve({ code: 0 }); };
-    const out = await tr.runTokenRefresh({ spawner, cwd: tmpCwd(), probe: async () => calls.length >= 2 });
+    const out = await tr.runTokenRefresh({ command: 'claude', spawner, cwd: tmpCwd(), probe: async () => calls.length >= 2 });
     assert.deepStrictEqual(out, { ok: true, step: 'spawn-turn' });
     assert.strictEqual(calls.length, 2);
   })) p++; else f++;
@@ -179,13 +190,13 @@ export async function run(): Promise<number> {
   if (await test('async probe always resolving false → not ok, and both steps spawned', async () => {
     const calls: string[][] = [];
     const spawner: tr.Spawner = (_c, args) => { calls.push(args); return Promise.resolve({ code: 0 }); };
-    const out = await tr.runTokenRefresh({ spawner, cwd: tmpCwd(), probe: async () => false });
+    const out = await tr.runTokenRefresh({ command: 'claude', spawner, cwd: tmpCwd(), probe: async () => false });
     assert.strictEqual(out.ok, false);
     assert.deepStrictEqual(calls, [['auth', 'status'], ['-p', 'ok', '--model', 'haiku']]);
   })) p++; else f++;
 
   if (await test('exit 0 but the token is STILL expired → 502, not a false success', async () => {
-    const out = await tr.runTokenRefresh({ spawner: ok0, cwd: tmpCwd(), probe: () => false });
+    const out = await tr.runTokenRefresh({ command: 'claude', spawner: ok0, cwd: tmpCwd(), probe: () => false });
     assert.strictEqual(out.ok, false);
     if (!out.ok) {
       assert.strictEqual(out.httpStatus, 502);
@@ -195,8 +206,8 @@ export async function run(): Promise<number> {
   })) p++; else f++;
 
   if (await test('ENOENT on both steps → 502 and cliMissing (Docker / no CLI)', async () => {
-    const spawner: tr.Spawner = () => Promise.resolve({ code: null, error: 'claude CLI not found on PATH', notFound: true });
-    const out = await tr.runTokenRefresh({ spawner, cwd: tmpCwd(), probe: () => false });
+    const spawner: tr.Spawner = () => Promise.resolve({ code: null, error: 'claude CLI not found', notFound: true });
+    const out = await tr.runTokenRefresh({ command: 'claude', spawner, cwd: tmpCwd(), probe: () => false });
     assert.strictEqual(out.ok, false);
     if (!out.ok) {
       assert.strictEqual(out.httpStatus, 502);
@@ -207,10 +218,10 @@ export async function run(): Promise<number> {
 
   if (await test('spawner rejection → 502, in-flight flag released', async () => {
     const boom: tr.Spawner = () => Promise.reject(new Error('boom'));
-    const out = await tr.runTokenRefresh({ spawner: boom, cwd: tmpCwd(), probe: () => false });
+    const out = await tr.runTokenRefresh({ command: 'claude', spawner: boom, cwd: tmpCwd(), probe: () => false });
     assert.strictEqual(out.ok, false);
     if (!out.ok) assert.strictEqual(out.httpStatus, 502);
-    const again = await tr.runTokenRefresh({ spawner: ok0, cwd: tmpCwd(), probe: () => true });
+    const again = await tr.runTokenRefresh({ command: 'claude', spawner: ok0, cwd: tmpCwd(), probe: () => true });
     assert.deepStrictEqual(again, { ok: true, step: 'already-ok' });
   })) p++; else f++;
 
@@ -221,10 +232,10 @@ export async function run(): Promise<number> {
     // Must stay genuinely in flight: neither `already-ok` nor a probe that goes
     // true would hold the flight long enough for the second call to contend.
     const slow: tr.Spawner = () => gate;
-    const first = tr.runTokenRefresh({ spawner: slow, cwd: tmpCwd(), probe: () => renewed, probePollMs: 5 });
+    const first = tr.runTokenRefresh({ command: 'claude', spawner: slow, cwd: tmpCwd(), probe: () => renewed, probePollMs: 5 });
     // give the first call a tick to claim the flight
     await new Promise((r) => setImmediate(r));
-    const second = await tr.runTokenRefresh({ spawner: ok0, cwd: tmpCwd(), probe: () => false });
+    const second = await tr.runTokenRefresh({ command: 'claude', spawner: ok0, cwd: tmpCwd(), probe: () => false });
     assert.strictEqual(second.ok, false);
     if (!second.ok) assert.strictEqual(second.httpStatus, 409);
     renewed = true;
@@ -244,14 +255,14 @@ export async function run(): Promise<number> {
       runs++;
       return { ok: false, httpStatus: 502, error: 'nope' };
     };
-    await tr.autoRenew({ probe: () => false, run, now: 1_000_000 });
+    await tr.autoRenew({ command: 'claude', probe: () => false, run, now: 1_000_000 });
     assert.strictEqual(runs, 1);
     assert.strictEqual(tr.autoRenewGate().failures, 1);
     // 4 min later: still held.
-    await tr.autoRenew({ probe: () => false, run, now: 1_000_000 + 4 * 60_000 });
+    await tr.autoRenew({ command: 'claude', probe: () => false, run, now: 1_000_000 + 4 * 60_000 });
     assert.strictEqual(runs, 1, 'must not respawn inside the backoff');
     // 5 min later: released.
-    await tr.autoRenew({ probe: () => false, run, now: 1_000_000 + 5 * 60_000 });
+    await tr.autoRenew({ command: 'claude', probe: () => false, run, now: 1_000_000 + 5 * 60_000 });
     assert.strictEqual(runs, 2);
     assert.strictEqual(tr.autoRenewGate().failures, 2);
   })) p++; else f++;
@@ -260,12 +271,14 @@ export async function run(): Promise<number> {
     tr.resetAutoRenew();
     let renewed = 0;
     await tr.autoRenew({
+      command: 'claude',
       probe: () => false,
       run: async () => ({ ok: false, httpStatus: 502, error: 'nope' }),
       now: 1_000_000
     });
     assert.strictEqual(tr.autoRenewGate().failures, 1);
     await tr.autoRenew({
+      command: 'claude',
       probe: () => false,
       run: async () => ({ ok: true, step: 'auth-status' }),
       now: 1_000_000 + 10 * 60_000,
@@ -280,19 +293,20 @@ export async function run(): Promise<number> {
     let runs = 0;
     const run = async (): Promise<tr.RefreshOutcome> => {
       runs++;
-      return { ok: false, httpStatus: 502, error: 'claude CLI not found on PATH', cliMissing: true };
+      return { ok: false, httpStatus: 502, error: 'claude CLI not found', cliMissing: true };
     };
-    await tr.autoRenew({ probe: () => false, run, now: 1_000_000 });
+    await tr.autoRenew({ command: 'claude', probe: () => false, run, now: 1_000_000 });
     assert.strictEqual(runs, 1);
     assert.strictEqual(tr.autoRenewGate().disabled, true);
     // A day later it still refuses — retrying a missing binary is pure waste.
-    await tr.autoRenew({ probe: () => false, run, now: 1_000_000 + 24 * 3_600_000 });
+    await tr.autoRenew({ command: 'claude', probe: () => false, run, now: 1_000_000 + 24 * 3_600_000 });
     assert.strictEqual(runs, 1);
   })) p++; else f++;
 
   if (await test('autoRenew: a 409 is not counted as a failure', async () => {
     tr.resetAutoRenew();
     await tr.autoRenew({
+      command: 'claude',
       probe: () => false,
       run: async () => ({ ok: false, httpStatus: 409, error: 'refresh already running' }),
       now: 1_000_000
@@ -304,6 +318,7 @@ export async function run(): Promise<number> {
   if (await test('autoRenew: a throwing runner counts as a failure, never escapes', async () => {
     tr.resetAutoRenew();
     await tr.autoRenew({
+      command: 'claude',
       probe: () => false,
       run: async () => { throw new Error('boom'); },
       now: 1_000_000
@@ -324,8 +339,8 @@ export async function run(): Promise<number> {
     try {
       const envs: NodeJS.ProcessEnv[] = [];
       const spawner: tr.Spawner = async (_c, _a, o) => { envs.push(o.env); return { code: 1 }; };
-      await tr.runTokenRefresh({ spawner, cwd: tmpCwd(), probe: () => false, folder: folderB });
-      await tr.runTokenRefresh({ spawner, cwd: tmpCwd(), probe: () => false, folder: folderA });
+      await tr.runTokenRefresh({ command: 'claude', spawner, cwd: tmpCwd(), probe: () => false, folder: folderB });
+      await tr.runTokenRefresh({ command: 'claude', spawner, cwd: tmpCwd(), probe: () => false, folder: folderA });
       assert.deepStrictEqual(envs.map(e => e.CLAUDE_CONFIG_DIR), [folderB.dir, folderB.dir, undefined, undefined]);
       assert.ok(!('CLAUDE_CONFIG_DIR' in envs[2]!), 'a key set to undefined would still reach some readers');
       assert.ok(envs.every(e => e[tr.REFRESH_MARKER_ENV] === '1'));
@@ -338,9 +353,9 @@ export async function run(): Promise<number> {
     tr.resetAutoRenew();
     const ran: string[] = [];
     const run = async (o: tr.RefreshOptions): Promise<tr.RefreshOutcome> => { ran.push(o.folder!.accountUuid); return { ok: false, httpStatus: 502, error: 'nope' }; };
-    await tr.autoRenew({ probe: () => false, run, now: 1_000_000, folder: folderA });
-    await tr.autoRenew({ probe: () => false, run, now: 1_000_001, folder: folderA });
-    await tr.autoRenew({ probe: () => false, run, now: 1_000_001, folder: folderB });
+    await tr.autoRenew({ command: 'claude', probe: () => false, run, now: 1_000_000, folder: folderA });
+    await tr.autoRenew({ command: 'claude', probe: () => false, run, now: 1_000_001, folder: folderA });
+    await tr.autoRenew({ command: 'claude', probe: () => false, run, now: 1_000_001, folder: folderB });
     assert.deepStrictEqual(ran, ['a', 'b']);
     assert.strictEqual(tr.autoRenewGate(folderA).failures, 1);
     assert.strictEqual(tr.autoRenewGate().failures, 0, 'nor the source of a machine without accounts');
@@ -351,9 +366,9 @@ export async function run(): Promise<number> {
     let release: (r: tr.SpawnResult) => void = () => {};
     const slow: tr.Spawner = () => new Promise(r => { release = r; });
     let renewedA = false;
-    const first = tr.runTokenRefresh({ spawner: slow, cwd: tmpCwd(), probe: () => renewedA, probePollMs: 5, folder: folderA });
-    const second = await tr.runTokenRefresh({ spawner: async () => ({ code: 0 }), cwd: tmpCwd(), probe: () => true, folder: folderB });
-    const again = await tr.runTokenRefresh({ spawner: slow, cwd: tmpCwd(), probe: () => false, folder: folderA });
+    const first = tr.runTokenRefresh({ command: 'claude', spawner: slow, cwd: tmpCwd(), probe: () => renewedA, probePollMs: 5, folder: folderA });
+    const second = await tr.runTokenRefresh({ command: 'claude', spawner: async () => ({ code: 0 }), cwd: tmpCwd(), probe: () => true, folder: folderB });
+    const again = await tr.runTokenRefresh({ command: 'claude', spawner: slow, cwd: tmpCwd(), probe: () => false, folder: folderA });
     renewedA = true;
     release({ code: 0 });
     await first;
@@ -368,13 +383,13 @@ export async function run(): Promise<number> {
     let probes = 0;
     const stubborn: tr.Spawner = (_cmd, _args, o) =>
       tr.defaultSpawner('sh', ['-c', 'trap "" TERM; while :; do sleep 0.05; done'], { ...o, timeout: 100, graceMs: 100 });
-    const flight = tr.runTokenRefresh({ spawner: stubborn, cwd: tmpCwd(), folder, probe: () => { probes++; return false; }, probePollMs: 20 });
+    const flight = tr.runTokenRefresh({ command: 'claude', spawner: stubborn, cwd: tmpCwd(), folder, probe: () => { probes++; return false; }, probePollMs: 20 });
     const out = await Promise.race([flight, new Promise<'hung'>(resolve => setTimeout(resolve, 3000, 'hung'))]);
     assert.deepStrictEqual(out, { ok: false, httpStatus: 502, error: 'claude timed out' });
     const seen = probes;
     await new Promise(resolve => setTimeout(resolve, 100));
     assert.strictEqual(probes, seen, 'the credential store is still being probed');
-    assert.deepStrictEqual(await tr.runTokenRefresh({ spawner: ok0, cwd: tmpCwd(), folder, probe: () => true }), { ok: true, step: 'already-ok' },
+    assert.deepStrictEqual(await tr.runTokenRefresh({ command: 'claude', spawner: ok0, cwd: tmpCwd(), folder, probe: () => true }), { ok: true, step: 'already-ok' },
       'a 409 here means the flight was never released');
   })) p++; else f++;
 
@@ -384,7 +399,7 @@ export async function run(): Promise<number> {
     assert.deepStrictEqual(await tr.defaultSpawner('sh', ['-c', 'exit 3'], o), { code: 3, error: 'claude exited with code 3' });
     assert.deepStrictEqual(await tr.defaultSpawner('sh', ['-c', 'trap "exit 143" TERM; while :; do sleep 0.05; done'], { ...o, timeout: 100 }),
       { code: null, error: 'claude timed out' }, 'a claude that ends itself on SIGTERM timed out too');
-    assert.deepStrictEqual(await tr.defaultSpawner('/nonexistent/cad-claude', [], o), { code: null, error: 'claude CLI not found on PATH', notFound: true });
+    assert.deepStrictEqual(await tr.defaultSpawner('/nonexistent/cad-claude', [], o), { code: null, error: 'claude CLI not found', notFound: true });
   })) p++; else f++;
 
   if (await test('refreshCwd is a dedicated dir under the given home', () => {

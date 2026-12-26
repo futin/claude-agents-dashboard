@@ -496,6 +496,21 @@ export async function run(): Promise<number> {
     assert.ok(!fs.existsSync(path.join(fx.state, 'locks', 'stale.lock')));
   }));
 
+  tally(await test('a lock file whose text is empty, cut off or `null` is stale: each run takes it over and leaves the locks folder empty', () => {
+    const locks = (fx: Fx): string => path.join(fx.state, 'locks');
+    for (const text of ['', '{"pid": 5', 'null']) {
+      const what = `lock text ${JSON.stringify(text)}`;
+      const fx = setup();
+      shellJob(fx, 'torn', 'true');
+      fs.mkdirSync(locks(fx), { recursive: true });
+      fs.writeFileSync(path.join(locks(fx), 'torn.lock'), text);
+      const r = wrap(fx, ['torn', '--trigger', 'manual']);
+      assert.strictEqual(r.code, 0, `${what}: ${r.stderr}`);
+      assert.deepStrictEqual(kinds(log(fx)), ['start', 'step-start', 'step-end', 'end'], what);
+      assert.deepStrictEqual(fs.readdirSync(locks(fx)), [], what);
+    }
+  }));
+
   tally(await test('the lock holds { pid, bootId, job } while the step runs', async () => {
     const fx = setup();
     shellJob(fx, 'peek', 'cat "$HOME/.claude/routines/locks/peek.lock"');
@@ -847,6 +862,30 @@ export async function run(): Promise<number> {
     assert.strictEqual(await exited, 130);
     assert.strictEqual(ofKind(log(fx), 'end')[0].stopped, true);
     assert.ok(await gone(readPid(pidFile)));
+  }));
+
+  tally(await test('SIGHUP is handled like SIGTERM: step-end stopped, end.stopped true, exit 129, lock and child gone', async () => {
+    const fx = setup();
+    shellJob(fx, 'long', 'sleep 10 &\necho $! > "$FAKE_REC/sleep.pid"\nwait');
+    const kid = spawn(process.execPath, [WRAPPER, 'long', '--trigger', 'manual'], { env: envFor(fx), stdio: 'ignore' });
+    kids.push(kid);
+    const exited = new Promise<number | null>((r) => kid.on('exit', (code) => r(code)));
+    const pidFile = path.join(fx.rec, 'sleep.pid');
+    await waitFor(() => fs.existsSync(pidFile) && fs.readFileSync(pidFile, 'utf8').trim() !== '');
+    let sleepGone = false;
+    try {
+      kid.kill('SIGHUP');
+      assert.strictEqual(await exited, 129);
+      const recs = log(fx);
+      assert.deepStrictEqual(kinds(recs), ['start', 'step-start', 'step-end', 'end']);
+      assert.strictEqual(recs[2].outcome, 'stopped');
+      assert.strictEqual(recs[3].stopped, true);
+      assert.ok(!fs.existsSync(path.join(fx.state, 'locks', 'long.lock')), 'lock released');
+    } finally {
+      // Here, not after the asserts: a wrapper that dies from the signal leaves the sleep behind, and this kills it.
+      sleepGone = await gonePid(pidFile);
+    }
+    assert.ok(sleepGone, 'sleep still alive');
   }));
 
   tally(await test('timeout: 600h (past setTimeout\'s 2^31-1 ms) does not fire at once', () => {

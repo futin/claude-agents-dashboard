@@ -1,2 +1,8 @@
 allowBuilds:
   esbuild: true
+
+# c8 12.0.0 is the latest c8, and its test-exclude 8.0.0 (also the latest) asks for `glob ^13.0.6` and `minimatch ^10.2.2`, two ranges with no patched release.
+# Scoped to test-exclude, so a later dependency that needs another major of either is left alone. Delete the block once c8 pulls in patched versions by itself.
+overrides:
+  'test-exclude>glob': ^14.0.9
+  'test-exclude>minimatch': ^11.0.22

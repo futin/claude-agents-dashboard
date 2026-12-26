@@ -1,9 +1,12 @@
 /**
- * Every request body `shared/types.ts` declares is named by the server that parses it.
+ * Every request body `shared/types.ts` declares is named by the server that parses it and by the client that sends it.
  *
  * The defect this file exists to prevent: four handlers cast their body to an inline shape (`{ dirName?: unknown; kind?: unknown }`) while `shared` already
  * had a type for it, so renaming a field in `shared` compiled, passed the client's tests, and broke the route (#473). A `<Name>Request` or `<Name>Patch` that
- * no `server/` file names is a body the server reads by some other shape. Comments do not count: a JSDoc mention ties nothing.
+ * no `server/` file names is a body the server reads by some other shape. Comments and imports do not count: neither ties a body to the type.
+ *
+ * The sending side has the same hole: a body that goes through an untyped `body: object` compiles whatever its fields are called (#864). So `client/src` names
+ * every one of them too, but for the bodies only a hook script sends ({@link HOOK_ONLY}).
  */
 import assert from 'node:assert';
 import fs from 'node:fs';
@@ -35,22 +38,46 @@ export function inlineBodyCasts(src: string): string[] {
   return [...stripComments(src).matchAll(/\bas\s*\{[^}]*\?:\s*unknown[^}]*\}/g)].map(m => m[0].replace(/\s+/g, ' '));
 }
 
-/** The names no file's code (comments stripped) mentions as a whole word, in declaration order. */
+/** Drops the `import … from '…'` statements: an import nothing uses compiles here, so it proves no use. */
+function stripImports(src: string): string {
+  return src.replace(/^import\b[^;'"]*?\bfrom\s*['"][^'"]*['"];?/gm, '');
+}
+
+/** The names no file's code (comments and imports stripped) mentions as a whole word, in declaration order. */
 export function unreferenced(names: string[], files: Record<string, string>): string[] {
-  const code = Object.values(files).map(stripComments);
+  const code = Object.values(files).map(src => stripImports(stripComments(src)));
   return names.filter(n => !code.some(src => new RegExp(`\\b${n}\\b`).test(src)));
 }
 
-function serverFiles(root: string): Record<string, string> {
+/** The bodies no client code sends, and who does. */
+export const HOOK_ONLY: Record<string, string> = {
+  NotifyEventRequest: 'the notify hook posts it',
+  HookWaitRequest: 'the ask hook posts it',
+  MessageWaitRequest: 'the message hook posts it',
+  PermissionNotifyRequest: 'the permission hook posts it',
+};
+
+/** What is wrong with the client's side, one line per name: a body no client code names, or an exception that is no longer one. */
+export function clientFaults(names: string[], files: Record<string, string>, except: Record<string, string>): string[] {
+  const unnamed = unreferenced(names, files);
+  return [
+    ...unnamed.filter(n => !(n in except)).map(n => `${n}: no client code names it`),
+    ...Object.keys(except).filter(n => !names.includes(n)).map(n => `${n}: excepted, but shared/types.ts has no such type`),
+    ...Object.keys(except).filter(n => names.includes(n) && !unnamed.includes(n)).map(n => `${n}: excepted, but client code names it`),
+  ];
+}
+
+/** The `.ts` and `.tsx` sources under `dir`, by path from the repo root. */
+function sources(root: string, dir: string): Record<string, string> {
   const out: Record<string, string> = {};
   const walk = (dir: string): void => {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) walk(full);
-      else if (entry.name.endsWith('.ts')) out[path.relative(root, full)] = fs.readFileSync(full, 'utf8');
+      else if (/\.tsx?$/.test(entry.name)) out[path.relative(root, full)] = fs.readFileSync(full, 'utf8');
     }
   };
-  walk(path.join(root, 'server'));
+  walk(path.join(root, dir));
   return out;
 }
 
@@ -58,7 +85,8 @@ export function run(): number {
   console.log('\nrequest-types.test.ts');
   const root = findRepoRoot(path.dirname(fileURLToPath(import.meta.url)));
   const names = requestTypeNames(fs.readFileSync(path.join(root, 'shared/types.ts'), 'utf8'));
-  const files = serverFiles(root);
+  const files = sources(root, 'server');
+  const client = sources(root, 'client/src');
   let p = 0, f = 0;
 
   if (test('shared/types.ts declares the request bodies this guard is about', () => {
@@ -84,6 +112,30 @@ export function run(): number {
   if (test('a mention inside a comment is not a reference', () => {
     assert.deepStrictEqual(unreferenced(['FooRequest'], { 'a.ts': '/** reads a FooRequest */\n// FooRequest\nconst x = 1;' }), ['FooRequest']);
     assert.deepStrictEqual(unreferenced(['FooRequest'], { 'a.ts': 'const b = body as Unvalidated<FooRequest>;' }), []);
+  })) p++; else f++;
+
+  if (test('every request body is named by code under client/src/, but for the ones a hook sends', () => {
+    assert.deepStrictEqual(clientFaults(names, client, HOOK_ONLY), []);
+  })) p++; else f++;
+
+  if (test('AccountsCard.tsx no longer naming AccountSignInRequest is caught, by name', () => {
+    const card = path.join('client', 'src', 'components', 'settings', 'AccountsCard.tsx');
+    const without = { ...client, [card]: client[card].replace(/\bAccountSignInRequest\b/g, 'X') };
+    assert.deepStrictEqual(clientFaults(names, without, HOOK_ONLY), ['AccountSignInRequest: no client code names it']);
+  })) p++; else f++;
+
+  if (test('an import alone is not a reference: the body it was for may have lost its type', () => {
+    const imported = "import type {\n  BarPatch, FooRequest\n} from './types';\nimport './side.css';\n";
+    assert.deepStrictEqual(unreferenced(['FooRequest'], { 'a.ts': imported + 'send({});' }), ['FooRequest']);
+    assert.deepStrictEqual(unreferenced(['FooRequest'], { 'a.ts': imported + 'send({} satisfies FooRequest);' }), []);
+  })) p++; else f++;
+
+  if (test('client side: a comment is not a reference, and an exception that is none any more is a fault', () => {
+    const sent = { 'a.tsx': 'send({} satisfies FooRequest);' };
+    assert.deepStrictEqual(clientFaults(['FooRequest'], { 'a.tsx': '// a FooRequest\n{/* FooRequest */}' }, {}), ['FooRequest: no client code names it']);
+    assert.deepStrictEqual(clientFaults(['FooRequest'], { 'a.tsx': '' }, { FooRequest: 'a hook' }), []);
+    assert.deepStrictEqual(clientFaults(['FooRequest'], sent, { FooRequest: 'a hook' }), ['FooRequest: excepted, but client code names it']);
+    assert.deepStrictEqual(clientFaults(['FooRequest'], sent, { GoneRequest: 'a hook' }), ['GoneRequest: excepted, but shared/types.ts has no such type']);
   })) p++; else f++;
 
   if (test('server/api.ts casts no request body to an inline { x?: unknown } shape', () => {
