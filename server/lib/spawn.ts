@@ -349,6 +349,9 @@ export function buildSpawnArgs(input: SpawnInput): string[] {
   const args = input.resume
     ? ['-p', '--resume', input.sessionId, '--permission-mode', input.permissionMode]
     : ['-p', ...(input.copyFrom ? ['--resume', input.copyFrom, '--fork-session'] : []), '--session-id', input.sessionId, '--permission-mode', input.permissionMode];
+  // `claude -p` leaves AskUserQuestion out unless something can answer a prompt, and an answered question is the only way a push or a merge can be approved from
+  // the dashboard (docs/subsystems/spawn-options.md §The question tool). Not on a desktop kickoff, whose first turn must end quickly and asks in prose.
+  if (!input.kickoff) args.push('--permission-prompt-tool', 'stdio', '--disallowedTools', 'EnterPlanMode,ExitPlanMode');
   if (input.resume && input.allowAccountSwitch) args.push('--allow-account-switch');
   if (input.model) args.push('--model', input.model);
   if (input.effort) args.push('--effort', input.effort);

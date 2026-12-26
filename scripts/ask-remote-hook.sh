@@ -4,7 +4,8 @@
 # Offers the question to the dashboard and waits. If it is answered there, allow
 # the tool call with the picks filled in (`updatedInput.answers`, Claude Code
 # 2.1.85+), so the session records a normal answer from the user.
-# ANY other outcome exits 0, which lets the normal terminal dialog appear.
+# ANY other outcome exits 0, which lets the normal terminal dialog appear — except
+# in a session the dashboard started, which has none: see step 4.
 #
 # A question can't be live in the terminal AND answerable from the phone (the
 # dialog only renders once this hook exits), so three gates decide who gets it:
@@ -12,7 +13,8 @@
 #   2. the dashboard toggle        — am I accepting remote answers right now?
 #   3. keyboard idle, below        — am I actually away from the desk?
 # At the desk, gate 3 falls through instantly, so the terminal dialog behaves
-# exactly as it did before this hook existed.
+# exactly as it did before this hook existed. A session with no terminal at all is
+# offered anyway: the server holds it when it started that session itself.
 #
 # Install:
 #   ln -s "$PWD/scripts/ask-remote-hook.sh" ~/.claude/hooks/ask-remote.sh
@@ -72,10 +74,13 @@ TIMEOUT_S=$(hook_answer_secs "$HEALTH")
 # 2. Are you at the keyboard? If so the terminal dialog wins — remote answering
 #    only kicks in once you've stepped away. If the idle time can't be read
 #    (non-macOS, the reader missing) at_desk assumes you ARE at the desk: never
-#    hide the dialog on a guess.
-[ "$IDLE_MIN_S" != "0" ] && at_desk "$IDLE_MIN_S" && exit 0
-
+#    hide the dialog on a guess. With no dialog to hide, the server decides.
 [ -n "$SESSION_ID" ] || exit 0
+HEADLESS=false
+no_dialog "$SESSION_ID" && HEADLESS=true
+AT_DESK=false
+[ "$IDLE_MIN_S" != "0" ] && at_desk "$IDLE_MIN_S" && AT_DESK=true
+[ "$AT_DESK" = "true" ] && [ "$HEADLESS" != "true" ] && exit 0
 
 TOOL_INPUT=$(printf '%s' "$INPUT" | jq -c '.tool_input // empty')
 [ -n "$TOOL_INPUT" ] || exit 0
@@ -89,7 +94,19 @@ BODY=$(jq -cn \
   --arg pm "$PERM_MODE" \
   --argjson ti "$TOOL_INPUT" \
   --argjson t "$((TIMEOUT_S * 1000))" \
-  '{sessionId: $sid, toolInput: $ti, timeoutMs: $t, permissionMode: $pm}') || exit 0
+  --argjson hl "$HEADLESS" \
+  --argjson ad "$AT_DESK" \
+  '{sessionId: $sid, toolInput: $ti, timeoutMs: $t, permissionMode: $pm, headless: $hl, atDesk: $ad}') || exit 0
+
+deny_with() {
+  jq -cn --arg r "$1" '{
+    hookSpecificOutput: {
+      hookEventName: "PreToolUse",
+      permissionDecision: "deny",
+      permissionDecisionReason: $r
+    }
+  }'
+}
 
 # 3. Register and wait. The server resolves this itself at the deadline, so
 #    curl's own cap is only a backstop for a hung server. A non-2xx, a reset
@@ -98,11 +115,16 @@ RESP=$(dash_curl -sf -m "$((TIMEOUT_S + 15))" -X POST \
   -H 'Content-Type: application/json' \
   -d "$BODY" "$DASH/api/questions/wait" 2>/dev/null) || exit 0
 
-[ "$(printf '%s' "$RESP" | jq -r '.status // empty')" = "answered" ] || exit 0
+# 4. Nobody answered. The server sends words for the model only when no dialog can take over (pending.ts unansweredReason).
+if [ "$(printf '%s' "$RESP" | jq -r '.status // empty')" != "answered" ]; then
+  UNANSWERED=$(printf '%s' "$RESP" | jq -r '.unansweredReason // empty')
+  [ -n "$UNANSWERED" ] && deny_with "$UNANSWERED"
+  exit 0
+fi
 REASON=$(printf '%s' "$RESP" | jq -r '.reason // empty')
 [ -n "$REASON" ] || exit 0
 
-# 4. Answer the call natively: the original input plus `answers`, question text → pick (several picks comma-joined). Auto mode counts this as the user's
+# 5. Answer the call natively: the original input plus `answers`, question text → pick (several picks comma-joined). Auto mode counts this as the user's
 #    answer. A deny carrying the same words reads to it as a declined call, so the push or merge just approved was blocked (0 of 3 against 3 of 3,
 #    2026-12-26). The server numbers the questions after dropping malformed ones, so a pick is only paired by index when the counts match and every
 #    question text is its own key; anything else prints nothing here and takes the prose below, which names each question itself.
@@ -121,12 +143,6 @@ if [ -n "$NATIVE" ]; then
   exit 0
 fi
 
-# 5. Fallback: the prose, composed server-side (pending.ts composeReason), never here.
-jq -cn --arg r "$REASON" '{
-  hookSpecificOutput: {
-    hookEventName: "PreToolUse",
-    permissionDecision: "deny",
-    permissionDecisionReason: $r
-  }
-}'
+# 6. Fallback: the prose, composed server-side (pending.ts composeReason), never here.
+deny_with "$REASON"
 exit 0

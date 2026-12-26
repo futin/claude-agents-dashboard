@@ -419,10 +419,12 @@ export async function run(): Promise<number> {
 
   /* ------------------------------------------------------------ buildSpawnArgs */
 
-  if (test('minimal input builds exactly the five fixed elements', () => {
+  /** The question tool: `claude -p` leaves AskUserQuestion out unless something can answer a prompt. The flag also brings the plan tools, whose card no phone can approve. */
+  const ASK_TOOL = ['--permission-prompt-tool', 'stdio', '--disallowedTools', 'EnterPlanMode,ExitPlanMode'];
+
+  if (test('minimal input builds exactly the fixed elements', () => {
     const args = buildSpawnArgs({ sessionId: UUID, prompt: 'hi', permissionMode: 'auto' });
-    assert.deepStrictEqual(args, ['-p', '--session-id', UUID, '--permission-mode', 'auto']);
-    assert.strictEqual(args.length, 5);
+    assert.deepStrictEqual(args, ['-p', '--session-id', UUID, '--permission-mode', 'auto', ...ASK_TOOL]);
   })) p++; else f++;
 
   if (test('no argv element carries the prompt text (stdin regression guard)', () => {
@@ -432,40 +434,39 @@ export async function run(): Promise<number> {
 
   if (test('a model appends --model as its own pair', () => {
     const args = buildSpawnArgs({ sessionId: UUID, prompt: 'hi', permissionMode: 'auto', model: 'opus' });
-    assert.deepStrictEqual(args, ['-p', '--session-id', UUID, '--permission-mode', 'auto', '--model', 'opus']);
+    assert.deepStrictEqual(args, ['-p', '--session-id', UUID, '--permission-mode', 'auto', ...ASK_TOOL, '--model', 'opus']);
   })) p++; else f++;
 
   if (test('an effort appends --effort as its own pair', () => {
     const args = buildSpawnArgs({ sessionId: UUID, prompt: 'hi', permissionMode: 'auto', effort: 'high' });
-    assert.deepStrictEqual(args, ['-p', '--session-id', UUID, '--permission-mode', 'auto', '--effort', 'high']);
+    assert.deepStrictEqual(args, ['-p', '--session-id', UUID, '--permission-mode', 'auto', ...ASK_TOOL, '--effort', 'high']);
   })) p++; else f++;
 
   if (test('a name appends -n as one array element, not split on its space', () => {
     const args = buildSpawnArgs({ sessionId: UUID, prompt: 'hi', permissionMode: 'auto', name: 'nightly build' });
-    assert.deepStrictEqual(args, ['-p', '--session-id', UUID, '--permission-mode', 'auto', '-n', 'nightly build']);
+    assert.deepStrictEqual(args, ['-p', '--session-id', UUID, '--permission-mode', 'auto', ...ASK_TOOL, '-n', 'nightly build']);
     assert.strictEqual(args[args.length - 1], 'nightly build');
-    assert.strictEqual(args.length, 7);
   })) p++; else f++;
 
   if (test('remoteControl with a name passes the name as the flag value, so the account registration is not auto-named', () => {
     const args = buildSpawnArgs({ sessionId: UUID, prompt: 'hi', permissionMode: 'auto', name: 'nightly build', remoteControl: true });
-    assert.deepStrictEqual(args, ['-p', '--session-id', UUID, '--permission-mode', 'auto', '-n', 'nightly build', '--remote-control', 'nightly build']);
+    assert.deepStrictEqual(args, ['-p', '--session-id', UUID, '--permission-mode', 'auto', ...ASK_TOOL, '-n', 'nightly build', '--remote-control', 'nightly build']);
   })) p++; else f++;
 
   if (test('remoteControl without a name appends the bare flag last', () => {
     const args = buildSpawnArgs({ sessionId: UUID, prompt: 'hi', permissionMode: 'auto', remoteControl: true });
-    assert.deepStrictEqual(args, ['-p', '--session-id', UUID, '--permission-mode', 'auto', '--remote-control']);
+    assert.deepStrictEqual(args, ['-p', '--session-id', UUID, '--permission-mode', 'auto', ...ASK_TOOL, '--remote-control']);
   })) p++; else f++;
 
   if (test('remoteControl: false emits no flag — argv identical to the minimal build', () => {
     const args = buildSpawnArgs({ sessionId: UUID, prompt: 'hi', permissionMode: 'auto', remoteControl: false });
-    assert.deepStrictEqual(args, ['-p', '--session-id', UUID, '--permission-mode', 'auto']);
+    assert.deepStrictEqual(args, ['-p', '--session-id', UUID, '--permission-mode', 'auto', ...ASK_TOOL]);
   })) p++; else f++;
 
   if (test('kickoff appends the desktop system prompt and switches the snapshot off, last', () => {
     const base = { sessionId: UUID, prompt: 'hi', permissionMode: 'auto' as const, model: 'opus' };
     const args = buildSpawnArgs({ ...base, kickoff: true });
-    assert.deepStrictEqual(args, [...buildSpawnArgs(base), '--append-system-prompt', DESKTOP_KICKOFF_PROMPT, '--system-prompt-snapshot', 'off']);
+    assert.deepStrictEqual(args, ['-p', '--session-id', UUID, '--permission-mode', 'auto', '--model', 'opus', '--append-system-prompt', DESKTOP_KICKOFF_PROMPT, '--system-prompt-snapshot', 'off']);
   })) p++; else f++;
 
   if (test('no kickoff emits neither flag', () => {
@@ -512,6 +513,16 @@ export async function run(): Promise<number> {
     for (const extra of shapes) {
       assert.ok(!buildSpawnArgs({ sessionId: UUID, prompt: 'hi', permissionMode: 'auto', ...extra }).includes('--settings'), JSON.stringify(extra));
     }
+  })) p++; else f++;
+
+  if (test('the question tool: on a fresh launch, a resume, a copy and a one-shot; never on a desktop kickoff', () => {
+    const base = { sessionId: UUID, prompt: 'hi', permissionMode: 'auto' as const };
+    const has = (args: string[]) => ASK_TOOL.every((a, i) => args[args.indexOf(ASK_TOOL[0]) + i] === a);
+    for (const extra of [{}, { resume: true }, { copyFrom: '99999999-9999-4999-8999-999999999999' }, { oneShot: true }]) {
+      assert.ok(has(buildSpawnArgs({ ...base, ...extra })), JSON.stringify(extra));
+    }
+    const kick = buildSpawnArgs({ ...base, kickoff: true });
+    assert.ok(!kick.includes('--permission-prompt-tool') && !kick.includes('--disallowedTools'), kick.join(' '));
   })) p++; else f++;
 
   if (test('parseSpawnRequest carries trimPlugins: true and a valid keepPlugins as trim', () => {
@@ -561,7 +572,7 @@ export async function run(): Promise<number> {
     const O = '99999999-9999-4999-8999-999999999999';
     assert.deepStrictEqual(
       buildSpawnArgs({ sessionId: UUID, prompt: 'hi', permissionMode: 'plan', copyFrom: O, name: 'Copy of "Grün" x' }),
-      ['-p', '--resume', O, '--fork-session', '--session-id', UUID, '--permission-mode', 'plan', '-n', 'Copy of "Grün" x']);
+      ['-p', '--resume', O, '--fork-session', '--session-id', UUID, '--permission-mode', 'plan', ...ASK_TOOL, '-n', 'Copy of "Grün" x']);
   })) p++; else f++;
 
   if (test('copyName: the session name else the project, control characters as spaces, NAME_CAP in total', () => {
@@ -589,16 +600,16 @@ export async function run(): Promise<number> {
   // double-counting `--permission-mode`'s pair (once as part of the 5-element
   // base, again as one of "four knobs"). Asserting the internally-consistent
   // value (11) here — see the task report for the full disagreement.
-  if (test('all three optional knobs together: fixed order, 11 elements total', () => {
+  if (test('all three optional knobs together: fixed order, 15 elements total', () => {
     const args = buildSpawnArgs({
       sessionId: UUID, prompt: 'hi', permissionMode: 'auto',
       model: 'opus', effort: 'high', name: 'nightly build'
     });
     assert.deepStrictEqual(args, [
-      '-p', '--session-id', UUID, '--permission-mode', 'auto',
+      '-p', '--session-id', UUID, '--permission-mode', 'auto', ...ASK_TOOL,
       '--model', 'opus', '--effort', 'high', '-n', 'nightly build'
     ]);
-    assert.strictEqual(args.length, 11);
+    assert.strictEqual(args.length, 15);
 
     // flag order is stable across repeated calls with the same input
     const again = buildSpawnArgs({
@@ -612,8 +623,8 @@ export async function run(): Promise<number> {
     const args = buildSpawnArgs({
       sessionId: UUID, prompt: 'hi', permissionMode: 'auto', model: '', effort: '', name: ''
     });
-    assert.deepStrictEqual(args, ['-p', '--session-id', UUID, '--permission-mode', 'auto']);
-    assert.strictEqual(args.length, 5);
+    assert.deepStrictEqual(args, ['-p', '--session-id', UUID, '--permission-mode', 'auto', ...ASK_TOOL]);
+    assert.strictEqual(args.length, 9);
   })) p++; else f++;
 
   /* ---------------------------------------------------------------- probeSpawn */
@@ -1631,7 +1642,7 @@ export async function run(): Promise<number> {
       sessionId: UUID, prompt: 'p', permissionMode: 'auto', model: 'haiku', effort: 'low', resume: true
     });
     assert.deepStrictEqual(args, [
-      '-p', '--resume', UUID, '--permission-mode', 'auto', '--model', 'haiku', '--effort', 'low'
+      '-p', '--resume', UUID, '--permission-mode', 'auto', ...ASK_TOOL, '--model', 'haiku', '--effort', 'low'
     ]);
     assert.ok(!args.includes('--session-id'), 'CLI refuses --session-id with --resume sans --fork-session');
   })) p++; else f++;

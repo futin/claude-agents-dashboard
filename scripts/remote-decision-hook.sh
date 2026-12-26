@@ -36,7 +36,7 @@
 # Rule 1 is CONDITIONAL on the tool actually existing, and the condition is not
 # decoration. The two gates above test the permission mode and the dashboard —
 # neither of which implies AskUserQuestion is in the session's tool list. A
-# headless `claude -p` matches both gates and has no such tool, so the
+# headless `claude -p` started outside the dashboard matches both gates and has no such tool, so the
 # unconditional wording handed those sessions a contradiction: route every
 # decision through a tool you do not have, and never end a turn on a prose
 # question. They resolved it the only way left, by deciding silently and

@@ -103,7 +103,8 @@ remote as a held question.
   `lib/wait-store.ts` — over the same shared `lib/idle.ts` `backAtDesk()` policy, settling held
   plans as `released` so the plan card appears within ~5s of your first keystroke. Read
   [the idle sweep](remote-answer.md#the-idle-sweep-coming-back-to-the-desk) for the
-  reasoning, the fail directions, and why there is no headless exemption. Before this,
+  reasoning and the fail directions. Plans have no headless exemption: a session the dashboard started has no plan tools
+  ([spawn-options](spawn-options.md#the-question-tool)). Before this,
   a plan raised while you were away stayed parked for its whole `answerSecs` window and
   **decide on the card** was the only way out.
 - **The plan text is also on disk**, unlike a permission dialog. So even with no hook
@@ -166,7 +167,7 @@ block, and stops if the action is blocked again.
 
 That first rule is now explicitly conditional on the tool being available, **and** carries
 a named fallback. Neither gate implies `AskUserQuestion` is in the session's tool list — a
-headless `claude -p` matches both and has no such tool, so the old unconditional wording
+headless `claude -p` started outside the dashboard matches both and has no such tool, so the old unconditional wording
 handed those sessions a contradiction (route every decision through a tool you don't have,
 and never end a turn on a prose question) and they resolved it by deciding silently and
 saying so. The instruction now says: while the tool is unavailable the rule does not apply

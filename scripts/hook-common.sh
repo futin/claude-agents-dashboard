@@ -1,7 +1,7 @@
 # hook-common.sh — the preamble the six dashboard hooks share. Sourced, never executed, and never linked by install-hooks.sh: each hook finds it beside
 # its own real path. kill-guard-hook.sh does not source it on purpose — it is safety-critical and stays self-contained.
 #
-# Defines DASH, CLAUDE_DIR, TOKEN_FILE, dash_curl, autopilot_running and the at-desk gate (hook_idle_secs, hook_answer_secs, at_desk). The two exits
+# Defines DASH, CLAUDE_DIR, TOKEN_FILE, dash_curl, autopilot_running, no_dialog and the at-desk gate (hook_idle_secs, hook_answer_secs, at_desk). The two exits
 # every hook starts with (CLAUDECODE, the routine marker) stay literal lines in each hook, because a sourced file that exits is harder to follow than the
 # one line it would save.
 
@@ -75,4 +75,23 @@ at_desk() {
     ''|*[!0-9]*) return 0 ;;
     *) [ "$idle" -lt "$1" ] ;;
   esac
+}
+
+# no_dialog <session_id>
+#
+# Returns 0 when the session has no terminal or app to show a dialog in, 1 when it has one. A hook inherits the `claude` process's controlling terminal: a
+# dashboard-spawned `claude -p` runs detached with none, so `ps -o tty=` prints `??` (macOS; `?` on Linux), while a terminal session prints its tty name
+# (verified both ways). Unreadable output counts as a terminal: never exempt a session from the at-desk rule on a guess.
+#
+# A missing TTY is not the same thing as a missing place to type. The desktop app runs the CLI with no pty (measured: `??`,
+# CLAUDE_CODE_ENTRYPOINT=claude-desktop, CLI 2.1.237) and still puts a composer in front of you, so the entrypoint separates the two: `sdk-cli` is what a
+# dashboard-spawned `-p` child stamps (scan.ts; spawn.ts deletes the inherited value so it cannot stamp anything else but its own
+# `claude-agents-dashboard` under SPAWN_OWN_ENTRYPOINT), while an interactive front end names itself. Only values measured to be interactive are listed, so
+# an unfamiliar one leaves the TTY verdict standing; the server then holds only for a session it started itself.
+#
+# A desktop launch's first turn (CLAUDE_DASHBOARD_HANDOVER, its own session id) counts as having a dialog, since it moves to the app when it ends.
+no_dialog() {
+  [ -n "$CLAUDE_DASHBOARD_HANDOVER" ] && [ "$CLAUDE_DASHBOARD_HANDOVER" = "$1" ] && return 1
+  case "$CLAUDE_CODE_ENTRYPOINT" in claude-desktop) return 1 ;; esac
+  case "$(ps -o tty= -p $$ 2>/dev/null | tr -d '[:space:]')" in '??'|'?') return 0 ;; *) return 1 ;; esac
 }

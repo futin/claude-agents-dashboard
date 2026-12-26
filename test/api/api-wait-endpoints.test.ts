@@ -694,6 +694,47 @@ export async function run(): Promise<number> {
     });
   }));
 
+  /* ------------------------------------- a question at the desk is held only for a session this server spawned */
+
+  const HOLDS: { label: string; owned: boolean; headless: boolean; atDesk: boolean; held: boolean; flag: boolean }[] = [
+    { label: 'our child, at the desk', owned: true, headless: true, atDesk: true, held: true, flag: true },
+    { label: 'our child, away', owned: true, headless: true, atDesk: false, held: true, flag: true },
+    // An editor extension has no TTY either, and does draw a dialog: at the desk it keeps it, away the phone still gets the question.
+    { label: 'another program\'s session, at the desk', owned: false, headless: true, atDesk: true, held: false, flag: false },
+    { label: 'another program\'s session, away', owned: false, headless: true, atDesk: false, held: true, flag: false },
+    { label: 'our child, now in a front end with a dialog, away', owned: true, headless: false, atDesk: false, held: true, flag: false },
+  ];
+  for (const c of HOLDS) {
+    check(await testAsync(`question wait, ${c.label}: ${c.held ? `held${c.flag ? ', marked headless' : ''}` : 'dismissed at once'}`, async () => {
+      await withServer(ENV, async h => {
+        resetLaunches();
+        try {
+          if (c.owned) ownedLaunch(h);
+          const id = c.owned ? OWNED : ID;
+          h.plant(id);
+          await h.req('/api/health');
+          const body = JSON.stringify({ sessionId: id, toolInput: QUESTION_INPUT, timeoutMs: c.held ? 600_000 : 5_000, headless: c.headless, atDesk: c.atDesk });
+          if (!c.held) {
+            const r = await h.req('/api/questions/wait', { method: 'POST', body });
+            assert.equal(r.status, 200);
+            assert.deepEqual(r.json, { status: 'dismissed' });
+            assertNothingHeld(c.label);
+            return;
+          }
+          const held = h.open('/api/questions/wait', { body });
+          await until(() => pendingSessionIds().has(id), 'the question registers');
+          const pending = (await h.req(`/api/sessions/${id}/question`)).json?.pending as { headless?: boolean };
+          assert.equal(pending.headless === true, c.flag);
+          held.abort();
+          await until(() => !pendingSessionIds().has(id), 'released');
+        } finally {
+          setSpawner(null);
+          resetLaunches();
+        }
+      });
+    }));
+  }
+
   console.log(`\n  ${ok}/${total} passed`);
   return total - ok;
 }

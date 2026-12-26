@@ -125,7 +125,7 @@ parked on the dashboard for its full `answerSecs` window even once you were back
 keyboard. All three stores now share one reaper (`lib/wait-store.ts`); the shared half of the
 policy lives in `lib/idle.ts` as `backAtDesk()` and is documented once, in
 [the idle sweep](remote-answer.md#the-idle-sweep-coming-back-to-the-desk). What stays here
-is the headless exemption, which is this store's alone.
+is the headless exemption, which the question store shares and the plan store does not have.
 
 1. No entries → no-op; an idle server never spawns `ioreg`.
 2. `backAtDesk()` says you are not back — see
@@ -138,8 +138,8 @@ is the headless exemption, which is this store's alone.
 **Headless holds are exempt from the sweep.** "Back at the keyboard" ends a hold because
 you can type the follow-up in the terminal instead — but a [dashboard-spawned](spawn.md)
 `claude -p` session has no terminal, so the desk gives you no other channel and releasing
-its window would orphan the session mid-conversation. The hook detects the missing
-controlling TTY (`??` from `ps -o tty=`, verified both ways: a detached spawn reads `??`,
+its window would orphan the session mid-conversation. The hook (`no_dialog` in
+`scripts/hook-common.sh`, shared with the question hook) detects the missing controlling TTY (`??` from `ps -o tty=`, verified both ways: a detached spawn reads `??`,
 a pty session reads its tty name) and sends `headless: true`; unreadable TTY output fails
 to "terminal", so a session is never exempted on a guess. One headless case never reaches
 the sweep at all: an orchestrator-owned session (`BM_ORCH_RUN`) is turned away hook-side
@@ -170,7 +170,7 @@ design — then had no way to let go of it: the hold ran to `answerSecs` or unti
 replied from a phone. So the TTY verdict is now qualified by the entrypoint:
 
 ```bash
-case "$CLAUDE_CODE_ENTRYPOINT" in claude-desktop) HEADLESS=false ;; esac
+case "$CLAUDE_CODE_ENTRYPOINT" in claude-desktop) return 1 ;; esac   # no_dialog: this one has a dialog
 ```
 
 `sdk-cli` is what a dashboard-spawned `-p` child stamps ([spawn](spawn.md) deletes the

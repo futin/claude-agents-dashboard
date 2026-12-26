@@ -58,13 +58,14 @@ async function fakeDashboard(
   return { url: `http://127.0.0.1:${port}`, requests, close: () => new Promise(resolve => { server.closeAllConnections(); server.close(() => resolve()); }) };
 }
 
-/** Run one hook the way the CLI does. Idle gate off unless `extra` sets `CLAUDE_DASHBOARD_IDLE_SECS`; `binDir` goes first on PATH. */
+/** Run one hook the way the CLI does, as a desktop app session (a front end you can type in) unless `extra` says otherwise. Idle gate off unless `extra` sets `CLAUDE_DASHBOARD_IDLE_SECS`; `binDir` goes first on PATH. */
 async function runHook(
   script: string, payload: Record<string, unknown>, url: string, home: string, extra: NodeJS.ProcessEnv = {}, binDir?: string
 ): Promise<{ code: number | null; stdout: string }> {
-  const env: NodeJS.ProcessEnv = { ...process.env, CLAUDECODE: '1', CLAUDE_DASHBOARD_URL: url, CLAUDE_DASHBOARD_IDLE_SECS: '0', HOME: home };
+  const env: NodeJS.ProcessEnv = { ...process.env, CLAUDECODE: '1', CLAUDE_DASHBOARD_URL: url, CLAUDE_DASHBOARD_IDLE_SECS: '0', HOME: home,
+    CLAUDE_CODE_ENTRYPOINT: 'claude-desktop' };
   for (const k of ['BM_ORCH_RUN', 'CLAUDE_DASHBOARD_ONESHOT', 'CLAUDE_DASHBOARD_REFRESH', 'CLAUDE_DASHBOARD_ANSWER_TIMEOUT', 'CLAUDE_DASHBOARD_ROUTINE',
-    'CLAUDE_DASHBOARD_SCHEDULE', 'CLAUDE_DASHBOARD_HOOK_LOG', 'CLAUDE_CONFIG_DIR']) delete env[k];
+    'CLAUDE_DASHBOARD_SCHEDULE', 'CLAUDE_DASHBOARD_HANDOVER', 'CLAUDE_DASHBOARD_HOOK_LOG', 'CLAUDE_CONFIG_DIR']) delete env[k];
   Object.assign(env, extra);
   if (binDir) env.PATH = `${binDir}:${env.PATH ?? ''}`;
   const child = spawn('bash', [path.join(REPO, 'scripts', script)], { env, stdio: ['pipe', 'pipe', 'ignore'] });
@@ -154,7 +155,10 @@ export async function run(): Promise<number> {
           const waits = posts(dash.requests).filter(q => q.path === d.waitPath);
           assert.strictEqual(waits.length, 1, `expected one POST to ${d.waitPath}: ${JSON.stringify(dash.requests.map(q => q.path))}`);
           const { tool_input, permission_mode } = d.payload as typeof ASK | typeof PLAN;
-          assert.deepStrictEqual(waits[0].body, { sessionId: 's1', toolInput: tool_input, timeoutMs: 30_000, permissionMode: permission_mode });
+          assert.deepStrictEqual(waits[0].body, {
+            sessionId: 's1', toolInput: tool_input, timeoutMs: 30_000, permissionMode: permission_mode,
+            ...(d.script === 'ask-remote-hook.sh' ? { headless: false, atDesk: false } : {})
+          });
         } finally { await dash.close(); }
       }));
     }
@@ -264,9 +268,42 @@ export async function run(): Promise<number> {
           }));
         }
       }
+      // A dashboard-started `claude -p` has no terminal, so being at the desk gives its question nowhere else to go. The hook offers it either way and says
+      // both facts; the server knows which sessions are its own (test/api/api-wait-endpoints.test.ts).
+      const HEADLESS = [
+        { label: 'no terminal, at the desk', tty: '??', idle: '0', env: { CLAUDE_CODE_ENTRYPOINT: 'claude-agents-dashboard' }, body: { headless: true, atDesk: true } },
+        { label: 'no terminal, away', tty: '?', idle: '100000000000', env: { CLAUDE_CODE_ENTRYPOINT: 'sdk-cli' }, body: { headless: true, atDesk: false } },
+        { label: 'a terminal session, at the desk', tty: 'ttys003', idle: '0', env: { CLAUDE_CODE_ENTRYPOINT: 'cli' }, body: null },
+        { label: 'a desktop hand-over turn, at the desk', tty: '??', idle: '0',
+          env: { CLAUDE_CODE_ENTRYPOINT: 'claude-agents-dashboard', CLAUDE_DASHBOARD_HANDOVER: 's1' }, body: null },
+      ];
+      for (const [i, c] of HEADLESS.entries()) {
+        tally(await ok(`ask-remote-hook.sh: ${c.label} → ${c.body ? `offered with ${JSON.stringify(c.body)}` : 'left to its own dialog, no POST'}`, async () => {
+          const dir = fakeIoreg(bins, `headless-${i}`, c.idle);
+          fs.writeFileSync(path.join(dir, 'ps'), `#!/bin/sh\nprintf '%s\\n' '${c.tty}'\n`, { mode: 0o755 });
+          const dash = await fakeDashboard();
+          try {
+            const r = await runHook('ask-remote-hook.sh', ASK, dash.url, home, { CLAUDE_DASHBOARD_IDLE_SECS: '1', ...c.env }, dir);
+            assert.strictEqual(r.code, 0);
+            assert.strictEqual(r.stdout, '');
+            assert.deepStrictEqual(posts(dash.requests).map(q => ({ headless: q.body.headless, atDesk: q.body.atDesk })), c.body ? [c.body] : []);
+          } finally { await dash.close(); }
+        }));
+      }
     } finally {
       fs.rmSync(bins, { recursive: true, force: true });
     }
+
+    // With no terminal there is no dialog to fall back to: the CLI would answer the call with "Stream closed". The server sends the words instead.
+    tally(await ok('ask-remote-hook.sh: wait → timeout with an unansweredReason denies the call with it', async () => {
+      const dash = await fakeDashboard({ status: 'timeout', unansweredReason: 'NOBODY' });
+      try {
+        const r = await runHook('ask-remote-hook.sh', ASK, dash.url, home);
+        assert.strictEqual(r.code, 0);
+        assert.deepStrictEqual(JSON.parse(r.stdout),
+          { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: 'NOBODY' } });
+      } finally { await dash.close(); }
+    }));
 
     const NOTIFICATIONS: { label: string; payload: Record<string, unknown>; posts: boolean }[] = [
       { label: 'permission_prompt', posts: true,

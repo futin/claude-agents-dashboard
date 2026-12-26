@@ -12,20 +12,20 @@ The keystone. Everything else in this subsystem is scaffolding around one idea.
 ## 1. The trick
 
 ```bash
-# scripts/ask-remote-hook.sh:125-131
-jq -cn --arg r "$REASON" '{
-  hookSpecificOutput: {
-    hookEventName: "PreToolUse",
-    permissionDecision: "deny",
-    permissionDecisionReason: $r
-  }
-}'
+# scripts/ask-remote-hook.sh:102-108
+  jq -cn --arg r "$1" '{
+    hookSpecificOutput: {
+      hookEventName: "PreToolUse",
+      permissionDecision: "deny",
+      permissionDecisionReason: $r
+    }
+  }'
 ```
 
 The reason is written to be read as an answer, not as a refusal:
 
 ```ts
-// server/lib/pending.ts:166-167
+// server/lib/pending.ts:169-170
 return `The user answered via the dashboard (not the terminal dialog) — ${lines[0]}. `
   + 'Treat this as the user\'s selection and continue; do not ask again.';
 ```
@@ -57,7 +57,7 @@ triggers the same question again.
 Nothing unifies the output formats. Each event wants its own:
 
 ```bash
-# scripts/ask-remote-hook.sh:127-130  (PreToolUse — flat string)
+# scripts/ask-remote-hook.sh:104-107  (PreToolUse — flat string)
     hookEventName: "PreToolUse",
     permissionDecision: "deny",
     permissionDecisionReason: $r
@@ -72,7 +72,7 @@ Nothing unifies the output formats. Each event wants its own:
 ```
 
 ```bash
-# scripts/stop-notify-hook.sh:216  (Stop — top level, no hookSpecificOutput at all)
+# scripts/stop-notify-hook.sh:193  (Stop — top level, no hookSpecificOutput at all)
 jq -cn --arg r "$REASON" '{decision: "block", reason: $r}'
 ```
 
@@ -93,8 +93,8 @@ Every one of the three scripts pulls `.reason` out of the HTTP response and prin
 verbatim. None of them writes prose. From `ask-remote-hook.sh`:
 
 ```bash
-# scripts/ask-remote-hook.sh:124-124
-# 5. Fallback: the prose, composed server-side (pending.ts composeReason), never here.
+# scripts/ask-remote-hook.sh:146-146
+# 6. Fallback: the prose, composed server-side (pending.ts composeReason), never here.
 ```
 
 **Why prose lives in TypeScript and not in the shell:** it is testable there. `composeReason`
@@ -102,7 +102,7 @@ is a pure function over questions and answers, and it has real logic — a singl
 one sentence, several get a bulleted list:
 
 ```ts
-// server/lib/pending.ts:159-172
+// server/lib/pending.ts:162-175
 export function composeReason(questions: PendingQuestionItem[], answers: QuestionAnswer[]): string {
   const byIndex = new Map(answers.map(a => [a.index, a.selected]));
   const lines = questions.map((q, i) => {

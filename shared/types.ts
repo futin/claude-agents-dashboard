@@ -1313,6 +1313,9 @@ export interface HookWaitRequest {
   toolInput: unknown;
   timeoutMs?: number;
   permissionMode?: string;
+  /** Questions only, each counting only when `true`: the session has no terminal or app to show a dialog in, and the user is at the keyboard. */
+  headless?: boolean;
+  atDesk?: boolean;
 }
 
 /** Body of `POST /api/messages/wait`, sent by `scripts/stop-notify-hook.sh` (shell, not type-checked). `stopHookActive` and `headless` count only when `true`. */
@@ -1559,6 +1562,8 @@ export interface PendingQuestion {
   questionId: string;
   askedAt: string;
   questions: PendingQuestionItem[];
+  /** A session this dashboard started: it has no terminal, so `dismiss` skips the question instead of handing it to a dialog. */
+  headless?: true;
 }
 
 /** Payload of `GET /api/sessions/:id/question`. */
@@ -1585,8 +1590,8 @@ export interface AnswerRequest {
 
 /**
  * Body of the held `POST /api/questions/wait` response — how a wait ended.
- * Only `answered` makes the hook inject anything; every other status means the
- * terminal dialog takes over.
+ * Every status but `answered` means the terminal dialog takes over, unless
+ * `unansweredReason` says there is none.
  */
 export interface WaitResult {
   /**
@@ -1603,6 +1608,11 @@ export interface WaitResult {
   reason?: string;
   /** The structured picks: the hook fills them into the tool call, so the session records a normal answer. */
   answers?: QuestionAnswer[];
+  /**
+   * What the hook tells the model when nobody answered and no dialog can appear (a session this dashboard started). Without it the CLI fails the call
+   * with "Stream closed". Never set with `answered`.
+   */
+  unansweredReason?: string;
 }
 
 /** A proposed plan waiting on a verdict, as the browser sees it. */

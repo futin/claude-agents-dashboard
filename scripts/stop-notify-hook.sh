@@ -82,30 +82,6 @@ if autopilot_running "$SESSION_ID" --blocked-unasked; then
 fi
 PERM_MODE=$(printf '%s' "$INPUT" | jq -r '.permission_mode // empty')
 
-# Headless detection. This hook inherits the `claude` process's controlling
-# terminal: a dashboard-spawned `claude -p` runs detached with none, so
-# `ps -o tty=` prints `??` (macOS; `?` on Linux), while a terminal session
-# prints its tty name. Verified both ways against this host's `ps`. Unreadable
-# output fails to "terminal" — never exempt a session on a guess; the worst
-# case is today's behaviour (the desk gate closes the window).
-TTY_NAME=$(ps -o tty= -p $$ 2>/dev/null | tr -d '[:space:]')
-HEADLESS=false
-case "$TTY_NAME" in '??'|'?') HEADLESS=true ;; esac
-
-# ...but a missing TTY is not the same thing as a missing place to type. The
-# desktop app runs the CLI with no pty (measured: `ps -o tty=` prints `??`,
-# CLAUDE_CODE_ENTRYPOINT=claude-desktop, CLI 2.1.237) and still puts a composer
-# in front of you — so on the TTY test alone every desktop turn parks on the
-# dashboard, ignores your idle time, and is then skipped by the idle sweep,
-# which exempts headless holds by design. The entrypoint separates the two
-# cases: `sdk-cli` is what a dashboard-spawned `-p` child stamps (scan.ts:77;
-# spawn.ts deletes the inherited value so it cannot stamp anything else but its
-# own `claude-agents-dashboard` under SPAWN_OWN_ENTRYPOINT), while
-# an interactive front-end names itself. Only values measured to be interactive
-# are listed, so an unfamiliar entrypoint leaves the TTY verdict standing and a
-# new headless front-end still fails closed.
-case "$CLAUDE_CODE_ENTRYPOINT" in claude-desktop) HEADLESS=false ;; esac
-
 # A desktop launch's first turn runs as a dashboard `claude -p` child (no TTY), then moves to the desktop app once it ends. The dashboard stamps
 # CLAUDE_DASHBOARD_HANDOVER=<its session id> on it (spawn.ts spawnEnv). It is treated like a desktop turn, not a headless one: at the desk there is no
 # hold, so the hand-over fires within seconds; away, the turn holds for a phone reply, and the idle sweep releases it when you come back, which a headless
@@ -113,7 +89,8 @@ case "$CLAUDE_CODE_ENTRYPOINT" in claude-desktop) HEADLESS=false ;; esac
 # inherits the variable, and must not be held on it.
 HANDOVER=false
 [ -n "$CLAUDE_DASHBOARD_HANDOVER" ] && [ "$CLAUDE_DASHBOARD_HANDOVER" = "$SESSION_ID" ] && HANDOVER=true
-[ "$HANDOVER" = "true" ] && HEADLESS=false
+HEADLESS=false
+no_dialog "$SESSION_ID" && HEADLESS=true
 
 # The pre-feature behaviour: tell the dashboard a turn finished (it decides
 # whether that is worth a push) and end the turn. Mid-conversation stops

@@ -346,7 +346,7 @@ export interface WaitEntry&lt;R&gt; {
     that may be on the open internet. Both are treated as hostile. <code>sanitizeQuestions</code>
     caps the number of questions, the number of options, and the length of every string, and
     drops anything malformed rather than throwing:</p>
-<pre>// pending.ts:94-104 (compacted here)
+<pre>// pending.ts:97-107 (compacted here)
 export function sanitizeQuestions(toolInput: unknown): PendingQuestionItem[] {
   …
   if (!input || typeof input !== 'object' || !Array.isArray(input.questions)) return [];
@@ -432,7 +432,7 @@ export function sanitizeQuestions(toolInput: unknown): PendingQuestionItem[] {
       its two jobs: state the choice, and stop the re-ask, "a denied AskUserQuestion is otherwise an
       invitation to try again". Both the one-question and many-question branches end on the same
       instruction:</p>
-<pre>// pending.ts:166-167
+<pre>// pending.ts:169-170
     return `The user answered via the dashboard (not the terminal dialog) — ${lines[0]}. `
       + 'Treat this as the user\'s selection and continue; do not ask again.';</pre>
     </details>

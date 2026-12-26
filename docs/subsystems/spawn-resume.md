@@ -178,8 +178,8 @@ app, through its `claude://resume` link, and `SpawnResponse` is the union `{surf
     the marker, and one started with the snapshot off answered `NONE`. Without `off`, every turn in the app would carry the "stop early" instruction. A CLI
     older than the snapshot flag refuses the unknown option, and the launch then fails like any other bad launch.
   - **Away, the first turn holds for a phone reply** (`CLAUDE_DASHBOARD_HANDOVER=<session id>`, set by `spawnEnv` only on a `kickoff` launch; the hook honours it only for that id, so a `claude -p`
-    the session starts inherits nothing from it). A dashboard child has
-    no `AskUserQuestion` (0 calls across 757 dashboard-spawned transcripts, counted 2026-12-21), so the kickoff's question is prose, and the one channel
+    the session starts inherits nothing from it). The kickoff is
+    the one launch without [the question tool](spawn-options.md#the-question-tool), so its question is prose, and the one channel
     that reaches a phone is the Stop hook's [reply window](remote-message.md). One-shot alone turns that away; the marker overrides it and makes the hook
     treat the child as a desktop turn, not a headless one: at the desk it pushes "finished" and ends, so the hand-over fires as before; away it holds
     with `headless: false`, so coming back releases it through the idle sweep. While the hold is open `stepHandOver` waits (`getPendingMessage`) and
