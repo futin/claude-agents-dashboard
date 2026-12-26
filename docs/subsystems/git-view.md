@@ -92,9 +92,9 @@ then `200 {ok: true}`; the hook turns each into a note under the toolbar. It is 
 (`↓ behind ↑ ahead`, a zero muted), and the last-commit age. The bar grows behind to the left and ahead to the right on one scale per repo: the largest count
 among the repo's listed branches fills its 56px half, and a non-zero count never drops below 2px (`client/src/lib/gitBar.ts`). A branch whose
 `ahead`/`behind` are null draws neither bar nor numbers; that is keyed on the branch's own counts (`gitBranchCounts`), not on `repo.trunk`, because a named
-trunk with no base ref also yields null counts. Below `md` the bar drops and the numbers stay. The newest five rows show and "+N more" expands the rest
-inline (N = `branches.length − 5`); once expanded, a list the server capped adds "N more not shown (over 50)"; a non-zero `mergedCount` adds "N merged
-branches hidden". A non-`ok` repo shows its one sentence instead of a body.
+trunk with no base ref also yields null counts. Below `md` the bar drops and the numbers stay. Every listed branch shows. Inbox adds "N more not
+shown (over 50)" when `unmergedTotal` is over 50, the server's cap; Matrix adds "N merged branches hidden" for a non-zero `mergedCount`; Inspector splits the
+list into Active and Stale, and its foot line says how many merged ones can be deleted. A non-`ok` repo shows its one sentence instead of a body.
 
 **The fetched text.** Each layout's "fetched" fact is `gitFetchedText(repo, clock)`: cyan `fetching…` while the payload says a fetch runs and the repo has an
 origin; the verdict and the age in amber (`offline · fetched 2m ago`, `needs auth · never fetched`) when its last fetch failed; else the plain age. A line that

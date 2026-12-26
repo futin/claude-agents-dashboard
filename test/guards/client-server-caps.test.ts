@@ -142,7 +142,7 @@ export function run(): number {
       ['client/src/components/usage/UsageRates.tsx', ['ten recorded windows', '90%']],
       ['client/src/lib/gitQuick.ts', ['60s']],
       ['client/src/lib/projectsView.ts', ['30 days']],
-      ['client/src/lib/usageRatesFormat.ts', ['08:00–14:00', '1.5×', '14 days', 'three days running', 'Two weekend days', 'the 17 ']]
+      ['client/src/lib/usageRatesFormat.ts', ['08:00–14:00', '1.5×', '14 days', 'three days running', 'Two weekend days', 'the 17 ', '20%', '14-day']]
     ];
     const hits: string[] = [];
     for (const [rel, literals] of gone) for (const l of literals) if (src(rel).includes(l)) hits.push(`${rel}: ${l}`);

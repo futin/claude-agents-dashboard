@@ -5,8 +5,6 @@ import {
   DAY_ORDER,
   DAYS,
   earliestWeightMs,
-  forecastHeadline,
-  forecastTiming,
   hostZoneNote,
   nextOccurrenceMs,
   profileGlossary,
@@ -18,7 +16,7 @@ import {
   forecastStats,
   TRUST_FLOOR_MIN
 } from '../../client/src/lib/usageProfile.js';
-import type { ForecastStep, UsageProfileCell } from '../../shared/types.js';
+import type { UsageProfileCell } from '../../shared/types.js';
 
 function test(name: string, fn: () => void): boolean {
   try { fn(); console.log('  ✓ ' + name); return true; }
@@ -33,13 +31,6 @@ function grid(over: Record<number, Partial<UsageProfileCell>> = {}): UsageProfil
   return Array.from({ length: 168 }, (_, hourOfWeek) =>
     cell({ hourOfWeek, ...(over[hourOfWeek] ?? {}) }));
 }
-
-const step = (over: Partial<ForecastStep> = {}): ForecastStep =>
-  ({ t: new Date(2026, 8, 7, 9, 0, 0).toISOString(), gain: 1, cum: 10, weight: 0.5,
-    learned: true, hourOfWeek: 0, ...over });
-
-/** `n` steps — `forecastTiming` only reads the walk's length. */
-const walkOf = (n: number): ForecastStep[] => Array.from({ length: n }, () => step());
 
 export function run(): number {
   console.log('\n=== usageProfile.ts (inspector status line) ===\n');
@@ -306,40 +297,6 @@ export function run(): number {
     assert.strictEqual(earliestWeightMs(grid(), new Date(2026, 7, 31, 21, 40, 0).getTime()), null);
   })) p++; else f++;
 
-  if (test('forecastHeadline: one distinct verdict per confidence, none of them a sentence', () => {
-    const all = (['none', 'thin', 'ok'] as const).map(forecastHeadline);
-    assert.strictEqual(new Set(all).size, 3, 'two states share a verdict');
-    for (const h of all) {
-      assert.ok(h.length > 0, 'an empty verdict');
-      assert.ok(!h.endsWith('.'), `"${h}" ends in a period`);
-    }
-    // `none` has to name what the forecast actually is when nothing is learned.
-    assert.ok(forecastHeadline('none').includes('flat-rate'));
-  })) p++; else f++;
-
-  if (test('forecastTiming: a crossing time reads as the week hitting 100%', () => {
-    // Built from local components, like the fmtWalkHour cases: the label is
-    // local time, so a fixed UTC string would move with the runner's timezone.
-    const thu = new Date(2026, 8, 10, 14, 0, 0);   // Thu 10 Sep 2026, 14:00 local
-    assert.strictEqual(forecastTiming(walkOf(3), thu.toISOString()),
-      'the week hits 100% Thu 14:00');
-  })) p++; else f++;
-
-  if (test('forecastTiming: no crossing on a real walk coasts to the reset', () => {
-    assert.strictEqual(forecastTiming(walkOf(3), null), 'the week coasts to the reset');
-  })) p++; else f++;
-
-  if (test('forecastTiming: an empty walk has no timing sentence at all', () => {
-    // Nothing to project from — `absentText` in the walk panel says why.
-    assert.strictEqual(forecastTiming([], null), null);
-  })) p++; else f++;
-
-  if (test('forecastTiming: a crossing time with no walk is never printed', () => {
-    // The combination should not reach the client, and inventing a crossing for
-    // a walk that does not exist is the one wrong answer here.
-    assert.strictEqual(forecastTiming([], new Date(2026, 8, 10, 14, 0, 0).toISOString()), null);
-  })) p++; else f++;
-
   if (test('profileGlossary: the seven terms, in the order the tab reads them', () => {
     const g = profileGlossary(0.42);
     assert.deepStrictEqual(g.map(e => e.key),
@@ -379,7 +336,7 @@ export function run(): number {
     assert.ok(text.includes('120'), 'the ok gate is not stated');
   })) p++; else f++;
 
-  if (test('profileTip: an ⓘ prints the drawer\'s own string, not a second copy', () => {
+  if (test('profileTip: an ⓘ prints the Definitions sheet\'s own string, not a second copy', () => {
     const g = profileGlossary(0.42);
     assert.strictEqual(profileTip('ink', 0.42), g.find(e => e.key === 'ink')!.text);
     assert.strictEqual(profileTip('cell', 0.42), g[0].text);
@@ -514,8 +471,7 @@ export function run(): number {
     assert.strictEqual(earliestWeightMs(g, NOV23_1030Z, -300), Date.parse('2026-11-23T19:00:00Z'));
   })) p++; else f++;
 
-  if (test('forecastTiming and forecastStats with a host offset: the crossing and the reset read in host time', () => {
-    assert.strictEqual(forecastTiming(walkOf(3), '2026-11-23T10:00:00Z', -300), 'the week hits 100% Mon 05:00');
+  if (test('forecastStats with a host offset: the crossing and the reset read in host time', () => {
     const tiles = forecastStats({
       utilizationPct: 50, resetsAt: '2026-11-23T10:00:00Z', exhaustAt: '2026-11-23T08:00:00Z', dutyCycle: 0.5,
       hoursLeft: 10, activeHours: 5, hasWalk: true,

@@ -1,10 +1,8 @@
 /**
- * holds.ts — which hold a session is in, and how many rows are holding.
+ * holds.ts — which hold a session is in.
  *
- * The precedence below used to live only inside the session row's `chatTab`. Two
- * other readers want the same answer now — the header's "need you" count and
- * the browser-notification gate — so it lives here instead of being restated
- * where it could drift.
+ * The precedence has three readers: the chat button (`chatTab` below), the triage piles (`triage.ts`, whose `needs` pile is the Board's "Need you" figure)
+ * and the browser notifications (`webNotify.ts`). It lives here so none of them restates it.
  *
  * See `docs/subsystems/settings.md`.
  */
@@ -25,13 +23,6 @@ export function holdKind(s: Session): HoldKind | null {
   if (s.remoteReply) return 'reply';
   if (s.permissionWait) return 'permission';
   return null;
-}
-
-/** How many of these rows are waiting on you — every surface, every kind. */
-export function holdCount(sessions: readonly Session[]): number {
-  let n = 0;
-  for (const s of sessions) if (holdKind(s)) n++;
-  return n;
 }
 
 /** What the chat button says, and how it is tinted. */
@@ -56,7 +47,7 @@ const NO_HOLD_TAB: ChatTab = { label: 'Chat', tone: '', title: 'Open chat histor
  * drawer, and the place it names a hold when it has one. Every hold routes to
  * the same drawer, so they share one button rather than competing as pills;
  * `permission` keeps its own tone because it can only be answered in that
- * terminal. Precedence is `holdKind`'s, shared with the header count and the
+ * terminal. Precedence is `holdKind`'s, shared with the triage piles and the
  * browser notifications.
  */
 export function chatTab(s: Session): ChatTab {

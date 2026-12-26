@@ -7,8 +7,8 @@
  * `tz`), else in local time — the browser's, which is the host's in the single-machine case.
  */
 import { isManualCron, nextAfter, parseCron } from '../../../shared/cron';
-import { frontmatterFence, frontmatterKeyIndex, scalarEnd, writeFrontmatterLine, type FrontmatterFence } from '../../../shared/frontmatter';
-import { LABEL_PREFIX, NAME_RE, PERMISSION_MODES, RESERVED, clampPermission, inlineList, matchPin, unquote, type JobError, type PinSnapshot, type RoutineMode } from '../../../shared/routine-file';
+import { frontmatterFence, writeFrontmatterLine } from '../../../shared/frontmatter';
+import { LABEL_PREFIX, NAME_RE, PERMISSION_MODES, RESERVED, clampPermission, inlineList, matchPin, readKey, type JobError, type PinSnapshot, type RoutineMode } from '../../../shared/routine-file';
 import type {
   PermissionMode, ReconcileChange, RoutineJob, RoutineJobRow, RoutineRun, RoutineRunConflict, RoutineRunsQuery, RoutineStats, RoutineStep, RoutineWriteError,
   RoutinesResponse,
@@ -273,11 +273,8 @@ export function foreachLine(mode: ForeachMode, picks: string[]): string {
  */
 export function readForeach(text: string): { mode: ForeachMode; picks: string[] } {
   const fence = frontmatterFence(text);
-  const at = fence ? frontmatterKeyIndex(fence, 'foreach') : -1;
-  if (!fence || at === -1) return { mode: 'cwd', picks: [] };
-  // A trailing ` # comment` is not part of the value: the spec's example file carries one on this very line.
-  const raw = fence.lines[at].slice('foreach:'.length).trim();
-  const value = unquote(raw.slice(0, scalarEnd(raw)));
+  const value = fence && readKey(fence, 'foreach')?.value;
+  if (!value) return { mode: 'cwd', picks: [] };
   if (value === 'pinned') return { mode: 'all', picks: [] };
   const list = inlineList(value);
   if (!list) return { mode: 'cwd', picks: [] };
@@ -360,14 +357,6 @@ export function nameProblem(name: string, existing: readonly string[]): string |
 /** What the runner falls back to and clamps by, baked from config: `SYNC_PERMISSION_MODE` and `SPAWN_MAX_PERMISSION`, read off `/api/health`. */
 export interface PermissionDefaults { mode: PermissionMode; ceiling: PermissionMode }
 
-/** A top-level key's value, read the way the routine parser reads it (`key:` at column 0, the scalar up to a comment, one pair of quotes off); null when absent. */
-function fenceValue(fence: FrontmatterFence, key: string): string | null {
-  const at = frontmatterKeyIndex(fence, key);
-  if (at === -1) return null;
-  const rest = fence.lines[at].replace(/\r$/, '').slice(key.length + 1).trimStart();
-  return unquote(rest.slice(0, scalarEnd(rest)));
-}
-
 /**
  * The mode a claude job's file runs under, as `run-routine.mjs` picks it: the file's own `permission-mode`, else the host default, clamped to the ceiling.
  * Read off the frontmatter through the shared fence, so it follows the text mid-edit and a BOM reads as the parser reads it. Null for a shell job (it runs
@@ -375,8 +364,8 @@ function fenceValue(fence: FrontmatterFence, key: string): string | null {
  */
 export function routinePermission(text: string, defaults: PermissionDefaults): RoutineMode | null {
   const fence = frontmatterFence(text);
-  if (!fence || fence.close === -1 || fenceValue(fence, 'run') !== 'claude') return null;
-  const own = fenceValue(fence, 'permission-mode');
+  if (!fence || fence.close === -1 || readKey(fence, 'run')?.value !== 'claude') return null;
+  const own = readKey(fence, 'permission-mode')?.value;
   return clampPermission(PERMISSION_MODES.find(m => m === own) ?? defaults.mode, defaults.ceiling);
 }
 
@@ -389,7 +378,7 @@ export function permissionNote(text: string, defaults: PermissionDefaults): stri
   if (mode === 'acceptEdits') return `permission-mode acceptEdits: the run can edit files in each repo without asking. ${REFUSED}`;
   if (mode !== 'auto') return null;
   const fence = frontmatterFence(text)!;
-  const own = PERMISSION_MODES.some(m => m === fenceValue(fence, 'permission-mode'));
+  const own = PERMISSION_MODES.some(m => m === readKey(fence, 'permission-mode')?.value);
   return own
     ? `permission-mode auto: the run approves edits and commands on its own. ${LOWER} ${REFUSED}`
     : `No permission-mode here, so the run takes the host default, auto: it approves edits and commands on its own. ${LOWER} ${REFUSED}`;

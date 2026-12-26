@@ -7,8 +7,8 @@
  * anything malformed yields `{ data: {}, body: <whole text> }` — never throws.
  */
 const KEY_RE = /^([A-Za-z0-9_-]+):\s*(.*)$/;
-/** Strip one pair of matching single/double quotes. */
-function unquote(v) {
+/** Strip one pair of matching single/double quotes: the one body, which `routine-file.ts` re-exports. */
+export function unquote(v) {
     if (v.length >= 2 && ((v[0] === '"' && v[v.length - 1] === '"') || (v[0] === "'" && v[v.length - 1] === "'"))) {
         return v.slice(1, -1);
     }

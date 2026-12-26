@@ -12,8 +12,8 @@ import {
   FIELDS, UNREADABLE, cronFor, defaultTimeoutText, fmValue, formKind, frontmatterReadable, reposFlip, reposPickList, reposSwitch, routeErrors, scheduleEdit, schedulePick, setKey, switchPreset, timeoutAmountEdit, timeoutUnitView, timeoutWithUnit, validMinute, validTime, visibleFields
 } from '../../client/src/lib/routineForm.js';
 import { jobTemplate, setRepos } from '../../client/src/lib/routines.js';
-import { PERMISSION_MODES, TIMEOUT_RE, parseJob } from '../../shared/routine-file.js';
-import type { Schedule } from '../../client/src/lib/routineForm.js';
+import { KEY_ORDER, PERMISSION_MODES, TIMEOUT_RE, parseJob } from '../../shared/routine-file.js';
+import type { FieldId, Schedule } from '../../client/src/lib/routineForm.js';
 import { findRepoRoot } from '../guards/docs-links.test.js';
 
 function test(name: string, fn: () => void): boolean {
@@ -49,6 +49,27 @@ export function run(): number {
 
   t('fmValue: never reads past the closing fence', () => {
     assert.strictEqual(fmValue('---\nrun: claude\n---\nmodel: opus\n', 'model'), null);
+  });
+
+  t('fmValue reads what parseJob runs: comment and quotes off, a shell line raw — with LF, CRLF and a BOM', () => {
+    const file = (line: string): string => `---\ncron: 0 7 * * *\nrun: claude\n${line}\n---\nhi\n`;
+    const rows: Array<['model' | 'cwd' | 'when', string, string]> = [
+      ['model', 'model: opus', 'opus'],
+      ['model', 'model:   opus  ', 'opus'],
+      ['model', 'model: "opus"', 'opus'],
+      ['model', "model: 'opus'", 'opus'],
+      ['model', 'model: opus # note', 'opus'],
+      ['model', 'model: "opus" # note', 'opus'],
+      ['cwd', 'cwd: "/tmp/a # b" # note', '/tmp/a # b'],
+      ['when', 'when: test "a" = "a" # b', 'test "a" = "a" # b'],
+    ];
+    for (const [key, line, want] of rows) {
+      const lf = file(line);
+      for (const [how, text] of [['lf', lf], ['crlf', crlf(lf)], ['bom', '\uFEFF' + lf]]) {
+        assert.strictEqual(fmValue(text, key)?.value, want, `fmValue, ${how}: ${line}`);
+        assert.strictEqual(parseJob('x', text, 'mac').job?.[key], want, `parseJob, ${how}: ${line}`);
+      }
+    }
   });
 
   t('frontmatterReadable: needs the opening fence on line 1 and a closing one', () => {
@@ -441,6 +462,23 @@ export function run(): number {
     assert.deepStrictEqual(rs.rest, [shellModel]);
 
     assert.deepStrictEqual(routeErrors(SKILL, [prompt], 'shell'), { byField: {}, rest: [prompt] });
+  });
+
+  t('routeErrors: an error on each key\'s line lands in the row that shows the key; run and enabled have no row', () => {
+    const rows: Array<[string, FieldId | null]> = [
+      ['cron', 'schedule'], ['foreach', 'repos'], ['cwd', 'repos'], ['model', 'model'], ['effort', 'model'], ['permission-mode', 'permission'],
+      ['allowed-tools', 'tools'], ['max-turns', 'limits'], ['timeout', 'limits'], ['when', 'limits'], ['run', null], ['enabled', null],
+    ];
+    for (const [key, field] of rows) {
+      const err = { line: 2, message: 'x' };
+      const want = field === null ? { byField: {}, rest: [err] } : { byField: { [field]: [err] }, rest: [] };
+      assert.deepStrictEqual(routeErrors(`---\n${key}: v\n---\nhi\n`, [err], 'claude'), want, key);
+    }
+  });
+
+  t('every key a job file may carry, bar run and enabled, is owned by exactly one field, and no field owns another key', () => {
+    const owned = Object.values(FIELDS).flatMap(field => field.keys);
+    assert.deepStrictEqual([...owned].sort(), KEY_ORDER.filter(k => k !== 'run' && k !== 'enabled').sort());
   });
 
   // --- schedule presets ---

@@ -5,7 +5,7 @@
  *   tsx scripts/tool-output-replay.ts                         last 30 days, thresholds 4,8,16 KB, markdown
  *   tsx scripts/tool-output-replay.ts --days 7 --project backlog-manager --thresholds 8,16,32 --json
  *
- * --days filters by file mtime. --project matches a substring of the encoded project directory name. Files over --max-file-mb (default 512) are skipped
+ * --days filters by file mtime, in whole days. --project matches a substring of the encoded project directory name. Files over --max-file-mb (default 512) are skipped
  * and counted, since the whole file is read into memory.
  */
 
@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { projectsRoot } from '../server/lib/scan.js';
+import { flagValue, parseDays } from './lib/cli-args.js';
 import { extractResults, simulate, type ResultRow, type ReplaySummary } from '../server/lib/tool-output-replay.js';
 
 interface Args { days: number; project: string | null; thresholds: number[]; json: boolean; maxFileMb: number; root: string }
@@ -22,20 +23,24 @@ function die(msg: string): never {
   process.exit(1);
 }
 
+/** The flags that take the token after them as their value. */
+const VALUE_FLAGS = new Set(['--days', '--project', '--thresholds', '--max-file-mb', '--root']);
+
 function parseArgs(argv: string[]): Args {
-  const a: Args = { days: 30, project: null, thresholds: [4096, 8192, 16384], json: false, maxFileMb: 512, root: projectsRoot() };
+  const a: Args = {
+    days: parseDays(30, argv),
+    project: flagValue('project', argv) ?? null,
+    thresholds: (flagValue('thresholds', argv) ?? '4,8,16').split(',').map(s => Math.round(Number(s) * 1024)),
+    json: argv.includes('--json'),
+    maxFileMb: Number(flagValue('max-file-mb', argv) ?? 512),
+    root: flagValue('root', argv) ?? projectsRoot()
+  };
+  // Every value was read above, so a token is a known flag, the value after one, or a mistake.
   for (let i = 0; i < argv.length; i++) {
-    const k = argv[i], v = argv[i + 1];
-    const need = (): string => { if (v === undefined) die(`${k} needs a value`); i++; return v; };
-    if (k === '--days') a.days = Number(need());
-    else if (k === '--project') a.project = need();
-    else if (k === '--thresholds') a.thresholds = need().split(',').map(s => Math.round(Number(s) * 1024));
-    else if (k === '--max-file-mb') a.maxFileMb = Number(need());
-    else if (k === '--root') a.root = need();
-    else if (k === '--json') a.json = true;
-    else die(`unknown argument ${k}\nusage: tsx scripts/tool-output-replay.ts [--days N] [--project substr] [--thresholds 4,8,16] [--max-file-mb N] [--json]`);
+    const k = argv[i];
+    if (VALUE_FLAGS.has(k)) i++;
+    else if (k !== '--json') die(`unknown argument ${k}\nusage: tsx scripts/tool-output-replay.ts [--days N] [--project substr] [--thresholds 4,8,16] [--max-file-mb N] [--json]`);
   }
-  if (!Number.isFinite(a.days) || a.days <= 0) die('--days must be a positive number');
   if (!Number.isFinite(a.maxFileMb) || a.maxFileMb <= 0) die('--max-file-mb must be a positive number');
   if (a.thresholds.some(n => !Number.isFinite(n) || n <= 0)) die('--thresholds must be positive KB values, comma-separated');
   a.thresholds.sort((x, y) => x - y);
