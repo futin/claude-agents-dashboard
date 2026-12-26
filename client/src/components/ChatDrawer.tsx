@@ -8,6 +8,7 @@ import PlanPanel from './PlanPanel';
 import MessagePanel from './MessagePanel';
 import { ContinueOn } from './ContinueOn';
 import ResumePanel from './ResumePanel';
+import UnsentNote from './UnsentNote';
 import { TasksCard } from './TasksCard';
 import { PrCard } from './PrCard';
 import { SessionStopControl } from './sessions/SessionStopControl';
@@ -208,16 +209,22 @@ export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAv
   const prevMode = useRef(mode);
 
   // Every exit but ✕ reads this, as JobDrawer's does: a half-typed reply, follow-up, plan revision or "Other" answer survives a stray key, tap or Back.
-  // The text lives in the leaf panels, so each reports its own draft and one panel clearing its flag never releases another's.
-  const drafts = useRef({ resume: false, message: false, plan: false, question: false });
+  // Only a panel knows whether its box is on screen, so each reports its own draft and one panel clearing its flag never releases another's.
+  const drafts = useRef({ resume: false, message: false, plan: false, question: false, aside: false });
   const keepOpen = useRef(false);
   const onDraft = useMemo(() => {
     const report = (k: keyof typeof drafts.current) => (held: boolean) => {
       drafts.current[k] = held;
-      keepOpen.current = drafts.current.resume || drafts.current.message || drafts.current.plan || drafts.current.question;
+      keepOpen.current = Object.values(drafts.current).some(Boolean);
     };
-    return { resume: report('resume'), message: report('message'), plan: report('plan'), question: report('question') };
+    return { resume: report('resume'), message: report('message'), plan: report('plan'), question: report('question'), aside: report('aside') };
   }, []);
+  // One follow-up for the reply window and the resume box: a window that ends takes its panel away, never the text (#889).
+  const [followUp, setFollowUp] = useState('');
+  /** Follow-ups a next-step tap replaced in the box. Kept here for the same reason. */
+  const [asides, setAsides] = useState<readonly string[]>([]);
+  const onAside = (text: string) => setAsides(cur => [...cur, text]);
+  useEffect(() => { onDraft.aside(asides.length > 0); }, [asides, onDraft]);
   const [backGen, setBackGen] = useState(0);
 
   useEffect(() => {
@@ -446,17 +453,27 @@ export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAv
                     in practice only one of these ever renders. */}
                 <PlanPanel state={plan} onDraft={onDraft.plan} />
 
+                {asides.length > 0 && <UnsentNote texts={asides} onDiscard={() => setAsides([])} />}
+
                 {/* And for a turn-end reply window. One-entry-per-session per store and
                     a session parks on one thing at a time, so at most one of the three
                     panels renders. */}
-                <MessagePanel state={message} suggestion={suggestion} nextStep={nextStep} onDraft={onDraft.message} />
+                <MessagePanel
+                  state={message} text={followUp} setText={setFollowUp} onAside={onAside} suggestion={suggestion} nextStep={nextStep}
+                  onDraft={onDraft.message}
+                />
 
                 {/* The opposite case: a dashboard session whose turn is OVER — window
                     expired, released, or capped out. Sends `resume` through the spawn
                     path; the same transcript (same id) continues, so this drawer
                     live-tails the answer. Can render under MessagePanel's "gone" note,
                     which is the natural hand-off. */}
-                {canResume && <ResumePanel session={session} suggestion={suggestion} nextStep={nextStep} continueOn={offer} onDraft={onDraft.resume} />}
+                {canResume && (
+                  <ResumePanel
+                    session={session} text={followUp} setText={setFollowUp} onAside={onAside} suggestion={suggestion} nextStep={nextStep}
+                    continueOn={offer} onDraft={onDraft.resume}
+                  />
+                )}
 
                 {offer?.copy && (
                   <div className="qpanel resume">

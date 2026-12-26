@@ -46,7 +46,9 @@ the field to supply ([remote-access](remote-access.md)). Every other failure of 
 `ALLOWED_HOSTS` or a cross-site request included), else the status. The typed text and the picks stay. The next answer clears the note, and so do a new reply
 id and a session switch, so it never outlives the request it answers. A 404 or 409 is no failure: the panel turns to its gone note. An accepted send or
 dismiss clears the token and read-only rows too, and a refusal sets its own and clears the other. A result belongs to the reply it was sent for: when another
-reply is on screen by the time the POST ends, `usePendingReply` drops all of it, the phase and the rows included.
+reply is on screen by the time the POST ends, `usePendingReply` drops all of it, the phase and the rows included. One thing is kept: an accepted send still
+runs `onAccepted`, so the panel lets go of text that did arrive. Text that did not is never erased (#889): [remote-answer](remote-answer.md) for the question
+and plan panels' note, [remote-message](remote-message.md) for the follow-up the drawer holds.
 
 - **`QuestionPanel` is the terminal's AskUserQuestion dialog, not a chip wrap.** The question
   is the heading; each option is a full-width row — 15/500 label over a 13px description —
@@ -107,7 +109,7 @@ reply is on screen by the time the POST ends, `usePendingReply` drops all of it,
   one bullet per button, with `(Recommended)` on the first only when `recommended` is true. `recap` stays out, because the closing text says it.
   `latestNextStep` walks the page the way `latestSuggestion` does. `MessagePanel` and `ResumePanel` draw the result above the composer with
   `QuestionPanel`'s classes: the question in `.qp-qtext`, one `.qp-opt` row per choice, and a `.qp-chip` "Recommended" on the first when `recommended` is true. Tapping a row puts its
-  reply in the composer to send or edit. The composer, whose placeholder reads "Or write your own reply", is the custom answer, so there is no Other row.
+  reply in the composer to send or edit; typed text it replaces moves to a note ([remote-message](remote-message.md)). The composer, whose placeholder reads "Or write your own reply", is the custom answer, so there is no Other row.
   While the list has rows the `.qp-suggest` chip is not drawn, because the first row replaces it. Tab takes `suggestion` only when the list recommends its first
   row: with `recommended` false the suggestion is a text source's that nothing on screen names, so `visibleSuggestion` drops it and Tab moves focus as usual.
 
@@ -117,6 +119,7 @@ reply is on screen by the time the POST ends, `usePendingReply` drops all of it,
     - client/src/components/PanelChrome.tsx
     - client/src/components/QuestionPanel.tsx
     - client/src/components/PlanPanel.tsx
+    - client/src/components/UnsentNote.tsx
     - client/src/components/MessagePanel.tsx
     - client/src/components/ResumePanel.tsx
     - client/src/components/PermissionBanner.tsx

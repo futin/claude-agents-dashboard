@@ -426,6 +426,36 @@ export async function run(): Promise<number> {
     await r.unmount();
   }));
 
+  tally(await test('onAccepted runs once the server took the reply, on screen or not, and never for a refused one', async () => {
+    const hooks = [
+      { name: 'question', entry: question,
+        use: () => { const q = usePendingQuestion('s1'); return { phase: q.phase as string, send: (cb: () => void) => q.submit([{ index: 0, selected: ['x'] }], cb) }; } },
+      { name: 'plan', entry: plan, use: () => { const q = usePendingPlan('s1'); return { phase: q.phase as string, send: (cb: () => void) => q.reject('x', cb) }; } },
+      { name: 'message', entry: message, use: () => { const q = usePendingMessage('s1'); return { phase: q.phase as string, send: (cb: () => void) => q.send('x', cb) }; } },
+    ];
+    for (const { name, use, entry } of hooks) {
+      let accepted = 0;
+      const rt = routes(() => ({ id: 's1', pending: entry('a1') }), () => json({}, 500));
+      const r = await renderHook(use, undefined);
+      const go = () => act(async () => { await r.result.current.send(() => { accepted++; }); });
+      await go();
+      assert.strictEqual(accepted, 0, `${name}: a 500 took nothing`);
+      let answer: (v: unknown) => void = () => {};
+      rt.answer = () => new Promise(res => { answer = res; });
+      let done: Promise<void> = Promise.resolve();
+      await act(async () => { done = r.result.current.send(() => { accepted++; }); });
+      rt.poll = () => ({ id: 's1', pending: entry('a2') });
+      await dom.tick();
+      await act(async () => { answer(json({ ok: true })); await done; });
+      assert.strictEqual(accepted, 1, `${name}: the late answer still says the text arrived`);
+      assert.strictEqual(r.result.current.phase, 'idle', `${name}: and leaves the next reply alone`);
+      rt.answer = () => json({ ok: true });
+      await go();
+      assert.strictEqual(accepted, 2, name);
+      await r.unmount();
+    }
+  }));
+
   tally(await test('usePendingQuestion: a poll that finds the store empty before the POST answers does not cost the accepted banner', async () => {
     const rt = routes(() => ({ id: 's1', pending: question('q1') }));
     const r = await renderHook((id: string) => usePendingQuestion(id), 's1');
