@@ -60,6 +60,19 @@ they can break: a PR that touches only docs never needs `tsc` or `vite build` (n
 
 Local `pnpm test` is unchanged — it always runs everything.
 
+## Backlog runs
+
+A `/backlog-orchestrate` run checks each item in its own worktree before merging it. `backlog/verify.json` names the commands every item gets, `pnpm typecheck`
+and `pnpm build`, and the item adds the ones in its `## Done when` code block. The whole `pnpm test` is left to CI. Without the file, `verify` falls back to the
+`test`, `typecheck` and `build` scripts, so every item runs the full suite locally.
+
+- **Start the run with `--merge-mode pr`.** Its one PR into `main` is where the full suite runs. In `merge` or `branch` mode nothing runs it before the work
+  reaches a PR.
+- **A break outside an item's own tests shows only on that PR**, after every item has merged into the run branch, so finding the item that caused it is by hand.
+- **An item without test commands in `## Done when` is checked by typecheck and build alone.** Name its suites there: `pnpm exec tsx test/run-some.ts <files>`.
+- **One command per line in that block.** `verify` runs each line as a command of its own: a `\` continuation or a loop over several lines fails.
+- The file counts once it is on `main`: a run cuts its worktrees from the committed base.
+
 ## Why the names look like `ci / …`
 
 A reusable workflow's jobs report as `<caller job id> / <called job id>`. The caller job id here is `ci`, so the contexts are `ci / checks`,
