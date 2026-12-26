@@ -18,6 +18,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { collect } from '../../scripts/check-token-weights.js';
 import { runTsx } from '../tsx-child.js';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -107,6 +108,51 @@ export function run(): number {
     assert.strictEqual(status, 0, out);
     // Still reported — the floor suppresses the failure, not the measurement.
     assert.ok(out.includes('1.2500'), out);
+  })) p++; else f++;
+
+  // The configured value is 2 and the tolerance 0.05, so blends either side of 1.95 pin it: (1.25 × m5 + 2 × h1) ÷ (m5 + h1).
+  if (test('a machine half switched to 5-minute caches blends to 1.6250 and fails', () => {
+    const root = fixture([
+      line('claude-opus-5', 'm1', { cc: 1_000_000, ttl: { m5: 1_000_000 } }, now),
+      line('claude-opus-5', 'm2', { cc: 1_000_000, ttl: { h1: 1_000_000 } }, now)
+    ]);
+    const { status, out } = runCheck(root);
+    assert.strictEqual(status, 1, out);
+    assert.ok(out.includes('1.6250') && out.includes('50.00%'), out);
+  })) p++; else f++;
+
+  if (test('a blend 0.0450 from the configured value is inside the tolerance', () => {
+    const root = fixture([line('claude-opus-5', 'm1', { cc: 1_000_000, ttl: { m5: 60_000, h1: 940_000 } }, now)]);
+    const { status, out } = runCheck(root);
+    assert.strictEqual(status, 0, out);
+    assert.ok(out.includes('1.9550') && out.includes('94.00%'), out);
+  })) p++; else f++;
+
+  if (test('a blend 0.0525 away fails, on a volume of exactly the evidence floor', () => {
+    const root = fixture([line('claude-opus-5', 'm1', { cc: 1_000_000, ttl: { m5: 70_000, h1: 930_000 } }, now)]);
+    const { status, out } = runCheck(root);
+    assert.strictEqual(status, 1, out);
+    assert.ok(out.includes('1.9475') && out.includes('93.00%'), out);
+  })) p++; else f++;
+
+  if (test('a record older than the window is left out of a transcript touched today', () => {
+    const root = fixture([
+      line('claude-opus-5', 'old', { cc: 1_000_000, ttl: { m5: 1_000_000 } }, now - 8 * 86_400_000),
+      line('claude-opus-5', 'new', { cc: 1_000_000, ttl: { h1: 1_000_000 } }, now)
+    ]);
+    const { status, out } = runCheck(root);
+    assert.strictEqual(status, 0, out);
+    assert.match(out, /claude-opus-5 +1 +1,000,000 +100\.00% +2\.0000 +2\.0000\n/);
+  })) p++; else f++;
+
+  if (test('collect: a record at the window\'s first instant counts, one a millisecond earlier does not', () => {
+    const T = Date.parse('2026-11-20T10:00:00Z');
+    const root = fixture([
+      line('claude-opus-5', 'before', { cc: 1_000_000, ttl: { h1: 1_000_000 } }, T - 1),
+      line('claude-opus-5', 'at', { cc: 1_000_000, ttl: { h1: 1_000_000 } }, T)
+    ]);
+    assert.deepStrictEqual([...collect(root, T).stats],
+      [['claude-opus-5', { requests: 1, flatCC: 1_000_000, cc5m: 0, cc1h: 1_000_000, cr: 1000 }]]);
   })) p++; else f++;
 
   if (test('an unpriced model warns without failing', () => {

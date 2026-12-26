@@ -191,6 +191,29 @@ test('summary: medians, projects, models and summed reads; no outcomes without -
   assert.ok(!('outcomes' in summary))
 })
 
+test('summary.byOutcome: runs and the median duration, billable and combined tokens of each outcome on its own', () => {
+  const { root } = world()
+  const o = (out, cr) => ({ input_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: cr, output_tokens: out })
+  // Records are a second apart: the prompt, `extra` turns with no usage, the turn with the usage and the handback, its result — (extra + 2) seconds.
+  const handed = (message, extra, out, cr) => {
+    const b = run(root)
+    for (let i = 0; i < extra; i++) b.turn({ use: o(0, 0) })
+    b.turn({ use: o(out, cr), tools: [['SubagentHandback', { message }]] }).write()
+  }
+  handed('APPROVE', 0, 100, 1000)
+  handed('APPROVE', 1, 300, 5000)
+  handed('APPROVE', 4, 800, 2000)
+  handed('REVISE', 0, 40, 0)
+  handed('REVISE', 6, 60, 100)
+  run(root).turn({ use: o(7, 0) }).write()
+  const { summary } = review(root, 'doc-reviewer', { outcome: '^(APPROVE|REVISE)' })
+  assert.deepEqual(summary.byOutcome, {
+    APPROVE: { runs: 3, medianDurationMs: 3000, medianBillable: 300, medianCombined: 2800 },
+    REVISE: { runs: 2, medianDurationMs: 5000, medianBillable: 50, medianCombined: 100 },
+    '(none)': { runs: 1, medianDurationMs: 1000, medianBillable: 7, medianCombined: 7 }
+  })
+})
+
 test('the outcome is read from the handback only, never from tool results', () => {
   const { root } = world()
   run(root).turn({ tools: [['Read', { file_path: '/a' }, 'APPROVE']] }).turn({ text: 'APPROVE' }).write()
@@ -221,10 +244,10 @@ const cli = (home, args) => {
   return spawnSync(process.execPath, [KAIZEN, '--subagent', ...args], { encoding: 'utf8', env })
 }
 
-test('CLI: a missing or bad type or N is a usage error; a good call prints JSON', () => {
+test('CLI: a missing or bad type or N, or --outcome with no value, is a usage error; a good call prints JSON', () => {
   const { home, root } = world()
   run(root).turn().handback('APPROVE').write()
-  for (const args of [[], ['a b'], ['x', '0']]) {
+  for (const args of [[], ['a b'], ['x', '0'], ['doc-reviewer', '--outcome']]) {
     const r = cli(home, args)
     assert.equal(r.status, 1, args.join(' '))
     assert.equal(r.stdout, '')
@@ -235,4 +258,19 @@ test('CLI: a missing or bad type or N is a usage error; a good call prints JSON'
   const out = JSON.parse(ok.stdout)
   assert.equal(out.runs.length, 1)
   assert.equal(out.runs[0].handback, 'APPROVE')
+  assert.ok(!('outcomes' in out.summary))
+})
+
+test('CLI: --outcome reaches the review, and a pattern that does not compile is refused by name', () => {
+  const { home, root } = world()
+  run(root).turn().handback('APPROVE').write()
+  const ok = cli(home, ['doc-reviewer', '5', '--outcome', '^(APPROVE)'])
+  assert.equal(ok.status, 0, ok.stderr)
+  const out = JSON.parse(ok.stdout)
+  assert.deepEqual(out.summary.outcomes, { APPROVE: 1 })
+  assert.equal(out.runs[0].outcome, 'APPROVE')
+  const bad = cli(home, ['doc-reviewer', '--outcome', '('])
+  assert.equal(bad.status, 1)
+  assert.equal(bad.stdout, '')
+  assert.match(bad.stderr, /invalid --outcome regex/)
 })
