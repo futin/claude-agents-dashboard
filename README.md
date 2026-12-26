@@ -22,7 +22,9 @@ Answer their questions, send follow-ups and launch new sessions from the browser
 - **Get pinged** — push notifications via [ntfy](https://ntfy.sh) when a session needs you, a turn finishes, a routine fails or a usage window resets.
 
 Monitoring is **read-only and needs no setup in Claude Code**: it reads the transcripts Claude Code already writes to `~/.claude/projects/*/*.jsonl`.
-Beyond its own state files, and the links that give a second [account](docs/subsystems/accounts.md) your setup, it writes only what you turn on or press.
+On its own it writes its state files and the links that give a second [account](docs/subsystems/accounts.md) your setup, and it has `claude` renew an expired
+login, which can take one short turn with a transcript of its own (`USAGE_AUTO_REFRESH=false` turns the renewal off). Other writes come from features you
+turn on or press; the [overview](docs/overview.md#principles) lists them.
 
 ## Requirements
 
