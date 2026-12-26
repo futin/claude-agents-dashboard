@@ -9,28 +9,12 @@ collaborators can populate the tab against their own global log.
 
 ## The band
 
-Two rows, the shape `.mgmt-bar` set. The title row carries **state and one verb**:
-**Analytics**, a **`Review due`** chip beside it when the log has gone unswept, and a
-glyph-only ↻. The chip is the Claude Configs scope pill's shape (`.set-scope` — a filled 24px
-capsule with a dot) in the amber it has always worn; it was an outline chip, which read as
-a control you could press. The row is `align-items:center`, because a 19px title, a 24px
-capsule and a 32px button share no text baseline.
+Two rows, the shape `.mgmt-bar` set. The title row carries **state and one verb**: **Analytics**, a **`Review due`** chip beside it when `reviewDue` is set
+([Mechanism](#mechanism)), and ↻. The chip's tooltip says when the log was last swept, or that it never was. The ↻ is the shared **`.icon-refresh`** atom, the
+same control Claude Configs' band has, because both sections reload the same way.
 
-The facts are prose in the row below (`.an-sub`), held to **two lines at that measure** so
-it stays a caption rather than a paragraph nobody reads. It carries only what the page
-cannot show: where the list comes from (`The last n sessions /kaizen logged…`), that
-nothing here writes, and — when a review is due — the one move, `run /kaizen review`. Why
-it does not poll and when the log was last swept live in the chip's tooltip and in this
-doc. **One colour throughout**: the sentence that asks for something is not a different
-kind of sentence, and an inked half made the caption look like two captions.
-
-`/kaizen` is set as a chip in **ink** wherever it appears here (`.an-hint code`,
-`.an-sub code`, `.an-lesson-body code`) — the same treatment `.set-hint code` gives a
-command on Settings. It used to be the accent green, which made a third colour in a line
-that already carries two. The ↻ is the shared **`.icon-refresh`** atom, used by
-Claude Configs' band too: both sections reload the same way, so the control is the same
-control, and the word "refresh" beside it left the glyph two characters of room once the
-scope path shared that line.
+The facts are prose in the row below (`.an-sub`), held to **two lines** so it stays a caption. It carries only what the page cannot show: where the list comes
+from (`The last n sessions /kaizen logged…`), that nothing here writes, and, when a review is due, the one move: `run /kaizen review`.
 
 ## The shapes: two Sessions shapes, with a different subject
 
@@ -324,5 +308,5 @@ The live session meter (status line, `/compact` nudge, tool and subagent pane) u
     - client/src/hooks/useSettings.tsx
     - plugin/skills/kaizen/
   kind: subsystem
-  verified: 3b95f4277dd6662b83468f953517b96f9e78802a
+  verified: 38e605b3770208499442089fc8d5b93b3d28dc8a
 -->

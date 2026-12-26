@@ -81,7 +81,7 @@ Of the plain chip. Four `UsageStatus` values, folded to what the reader can do a
 |---|---|---|
 | `ok` | avatar, name, both meters | identity block, both gauges, **Usage detail** / **Settings** |
 | `signed-out` | dashed ring, *Signed out*, amber pip | the sentence, then where to sign in (Settings › Shared › Accounts), and the **Settings** button |
-| `token-expired` | dashed ring, *Token expired*, amber pip | says it renews itself on a later poll, and where to sign in if it does not |
+| `token-expired` | dashed ring, *Token expired*, amber pip | says it renews itself on a later poll, where to sign in if it does not, and the same **Settings** button |
 | `unavailable` | nothing, unless a profile still names someone | — |
 
 The remedy is **visible text, never a `title`**: this board is read on a phone, where
@@ -110,7 +110,8 @@ Every field crosses the boundary as a **display string the server already resolv
 
 A record with neither a name nor an email is `null`, not a profile of blanks: `signed-out`
 already draws that state and two drawings of it is one too many. A missing file, a torn
-write, or JSON that is not an object all fail open to `null` the same way.
+write, or JSON that is not an object all fail open to `null` the same way. A default account whose login is gone also answers `profile: null`: somebody else's
+name over its missing numbers would be wrong.
 
 ## The endpoint
 
@@ -183,5 +184,5 @@ both deliberate:
     - client/src/hooks/useNarrow.ts
     - client/src/styles.css
   kind: subsystem
-  verified: 3b95f4277dd6662b83468f953517b96f9e78802a
+  verified: 38e605b3770208499442089fc8d5b93b3d28dc8a
 -->

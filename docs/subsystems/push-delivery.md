@@ -62,8 +62,8 @@ through the same master switch, per-event checkbox, desk/phone routing and trans
   once-a-minute fetch, so without recording there is nothing to judge (and nothing calls Anthropic while no browser is open). Settings disables both rows and
   says which gate is shut; `/api/settings` carries `usageAvailable` (`SHOW_USAGE`) beside `notifyAvailable` for that.
 - **Copy.** *Reached*: `Resets at 14:30.` the same day, `Resets Tue at 09:10.` on another, `No reset time reported.` without one, in the server's local
-  time; with extra usage on (`hasExtraUsageEnabled` in `~/.claude.json`) it adds *Extra usage is on: you are now billed.* *Reset*: *Usage is available
-  again.*, or *Back on plan usage: extra-usage billing stops.* with extra usage on.
+  time; with extra usage on (`hasExtraUsageEnabled` in that account's own `.claude.json`) it adds *Extra usage is on: you are now billed.*
+  *Reset*: *Usage is available again.*, or *Back on plan usage: extra-usage billing stops.* with extra usage on.
 - **One push per window, machine-wide.** A window is identified by its `resetsAt` (120 s of jitter allowed, `sameWindow`), and the claim lives in
   `~/.claude/dashboard/usage-alerts-by-account.json` — under the home directory, not the checkout, so a prod and a dev dashboard recording side by side find each
   other's claim and a restart does not re-push. It is written (tmp + rename) before the push goes out, and only once a window has been hit. Two processes
@@ -113,8 +113,9 @@ as latin1, so the raw `·` would arrive on the phone as a replacement char.
 `client/src/lib/deepLink.ts` consumes that once on load: force the Sessions section, seed
 `chatId`, then `history.replaceState` the parameter away. You land in the chat drawer, where
 `QuestionPanel`, `PlanPanel`, `MessagePanel` and `PermissionBanner` already render — one tap
-from buzz to answerable. A session the saved project filter hides, or one older than the poll's lookback, opens too: the drawer fetches its row from
-`GET /api/sessions/:id/row` when the poll lacks it, and a link to a session that does not exist opens nothing and leaves nothing armed (`lib/chatRow.ts`, #421). That last one is why the reply-window `stop` push carries a link at
+from buzz to answerable. A session the saved project filter or the picked account hides, or one older than the poll's lookback, opens too: the
+drawer fetches its row from `GET /api/sessions/:id/row` when the poll lacks it, and a link to a session that does not exist opens nothing and leaves
+nothing armed (`lib/chatRow.ts`, #421). That last one is why the reply-window `stop` push carries a link at
 all: the panel it lands you in is the composer the hold is waiting on.
 
 The `routine-failed` push carries `/?view=routines&run=<id>` instead and lands on Routines › Runs with that run unfolded (see
@@ -158,9 +159,9 @@ describes, including the number of `ioreg` spawns per push.
 and a double-buzz on every alert is a worse default than the rare missed one: an alert raised
 while you are at the desk does not reach the phone if you walk away ten seconds later.
 
-The rule is `atDesk(idleSecs, thresholdSecs)` in `idle.ts` — one predicate, three callers:
-`backAtDesk()` releasing held waits, the `requireAfk` clause suppressing a push, and this
-routing. Three cases fall back to the **phone**, all meaning "cannot tell":
+The rule is `atDesk(idleSecs, thresholdSecs)` in `idle.ts` — one predicate, two callers:
+`backAtDesk()` releasing held waits, and this routing. The `requireAfk` clause makes the same
+comparison itself (`afkClausePasses` in `notify.ts`), so change both. Three cases fall back to the **phone**, all meaning "cannot tell":
 
 | Reading | Routes to | Why |
 |---|---|---|
@@ -215,5 +216,5 @@ trade ever looks different.
     - server/lib/config.ts
     - client/src/lib/deepLink.ts
   kind: subsystem
-  verified: e003ef84946e1e1c3e7332db5db094b7a05b4b12
+  verified: 38e605b3770208499442089fc8d5b93b3d28dc8a
 -->

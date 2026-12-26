@@ -87,7 +87,8 @@ server restart.
 | Transcription always fails (`500`, reason `transcode`) | The capability probe checks the model and `whisper-cli`, but never `ffmpeg` — so a missing `ffmpeg` still shows a working mic | `which ffmpeg`; install it if empty, or point `FFMPEG_BIN` at an absolute path |
 | Transcription always fails (`500`, reason `engine`) | `whisper-cli` exited non-zero — often a model file that doesn't match what the installed binary expects | Re-download the model; confirm `whisper-cli -m <model> -f <any.wav> -nt` runs cleanly by hand |
 | Every request times out (`504`) | A spawn ran past its 30s ceiling — a very slow machine, or an oversized model | Try a smaller model, or confirm nothing else is pinning the CPU |
-| `403` on every attempt | `ANSWER_TOKEN` is set and the browser's saved token doesn't match | Re-enter the token in the composer's token prompt, same as the other remote-answer surfaces |
+| "token needed — tap send to enter it" (`403`) | `ANSWER_TOKEN` is set and the browser's saved token is missing or doesn't match | Re-enter the token in the composer's token prompt, same as the other remote-answer surfaces |
+| "host not allowed — add it to ALLOWED_HOSTS …" (`403`) | The hostname in the address bar is not one the server accepts, and no token helps | Add it to `ALLOWED_HOSTS` in `.env` and restart the server ([remote-access](../subsystems/remote-access.md#browser-side-guards)) |
 | "Read-only from this network" (`403`) | No `ANSWER_TOKEN` is set and this browser is not a trusted peer — a LAN IP, or a tailnet device while Settings › Shared › Trust tailnet devices is off | Open the dashboard through Tailscale with tailnet trust on, or set `ANSWER_TOKEN` ([remote-access](../subsystems/remote-access.md#who-may-write)) |
 
 <!-- docs-sync:
@@ -96,5 +97,5 @@ server restart.
     - server/lib/transcribe.ts
     - server/api.ts
   kind: workflow
-  verified: 3b95f4277dd6662b83468f953517b96f9e78802a
+  verified: 38e605b3770208499442089fc8d5b93b3d28dc8a
 -->

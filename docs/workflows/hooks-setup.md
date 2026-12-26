@@ -51,7 +51,7 @@ Nine entries, seven scripts: `permission-notify.sh` is registered twice on purpo
 it; without it the banner still prints on the first prompt, but a compacted session loses it until the mode flips.
 
 `stop-failure.sh` answers `StopFailure`, which the CLI fires **instead of** `Stop` when an API error ends a turn: it posts the error kind so the phone gets
-`Turn failed — <kind>` rather than silence ([push-notify](../subsystems/push-delivery.md#what-a-push-contains)). The CLI ignores its output, so 10 s covers its
+`Turn failed — <kind>` rather than silence ([push-delivery](../subsystems/push-delivery.md#what-a-push-contains)). The CLI ignores its output, so 10 s covers its
 one capped POST. A CLI older than 2.1.308 has no `StopFailure` event and ignores the entry.
 
 ### The odd one out: `kill-guard.sh`
@@ -71,15 +71,9 @@ own. A `pgrep` in a command that also runs `kill` — `kill $(pgrep -f vite)`, `
 judged by `pkill`'s rules: refused unless anchored. The check is per command, not per pipe, so a `pgrep` beside a `kill` it does not feed is refused too. What still gets through by design — a command held in a variable, a script file, `find … -exec`, a wrapper option it does not list — is in that
 header's *Known limits*.
 
-It is in this installer because of 2026-09-06. An unattended session in a sibling repo
-tore down two preview servers it had started itself, by pattern rather than by pid. The
-pattern matched this repo's `pnpm dev` as well, taking Vite on 5174 and the API on 4173
-with it, and the dashboard stayed down for 6.5 hours. That was not survivable collateral:
-backlog-manager's orchestrator watchdog resumes a dead run through `POST /api/spawn`, so
-the run had destroyed the one process that could have restarted it, and both of its resume
-attempts failed with `dashboard unreachable`. One line later the same session killed its
-own API correctly, by the pid it held — so a rule in a `CLAUDE.md` was never the missing
-piece. A refusal is.
+It is in this installer because of 2026-09-06: an unattended session in a sibling repo ended its own preview servers by pattern, and the pattern took this
+dashboard down with them for 6.5 hours. backlog-manager's watchdog resumes a dead run through `POST /api/spawn`, so it needs the dashboard that was down.
+The same session killed its own API by pid one line later, so a written rule was not what was missing; a refusal was.
 
 `CLAUDE_KILL_GUARD=off` in a session's environment disables it — an env var rather than a
 flag file, so that switching it off stays something a human did on purpose rather than
@@ -211,5 +205,5 @@ you discover it as silence.
     - scripts/kill-guard-hook.sh
     - package.json
   kind: workflow
-  verified: 3b95f4277dd6662b83468f953517b96f9e78802a
+  verified: 38e605b3770208499442089fc8d5b93b3d28dc8a
 -->

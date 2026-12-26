@@ -278,7 +278,7 @@ session stops early, exactly as if the gates had failed, and a Send that lands a
 finds nothing (404 → the panel shows "gone"). Degrades, never wedges.
 
 `MessagePanel` minimises like the other two holds, through the shared `PanelHead` /
-`MinimisedPanel` chrome — see [remote-answer](remote-answer.md). Its stub carries the
+`MinimisedPanel` chrome — see [chat-panels](chat-panels.md#the-pinned-panels-own-shapes). Its stub carries the
 countdown (`closes in 42s`), formatted by `fmtLeft()`, which now lives in
 `lib/panelCollapse.ts` so the stub and the expanded hint cannot drift apart. Per-panel
 state (minimised or not), reset on a new `messageId`, never persisted. The countdown runs on the poll's `remainingMs` (the server's own time left), anchored to the browser's clock
@@ -288,7 +288,7 @@ on receipt by `replyDeadlineMs` and re-anchored each poll, never on `expiresAt` 
 The typed follow-up is not the panel's: `ChatDrawer` holds one text for this composer and for the resume composer, so a window that ends mid-sentence leaves
 it in the resume box, or in the next window, and with neither on screen it waits in the drawer (#889). Only an accepted send or resume empties it, and only
 of what was sent; **let it stop** keeps it. ✕ or a page reload ends it. So do Escape, the backdrop and Back while neither box is on screen: only text that
-shows holds the drawer open ([chat](chat.md)).
+shows holds the drawer open ([chat-panels](chat-panels.md#the-pinned-panels-own-shapes)).
 
 A tap on a next-step row puts that row's reply in the box. Text the user typed there moves to a note above the panel first, with **copy** and **discard**
 (`UnsentNote`, as for a [question](remote-answer.md)); another row's reply is not typed text and is just replaced. `ChatDrawer` holds the note too, so it
@@ -308,5 +308,5 @@ outlives the send and the window, and it keeps the drawer open until **discard**
     - client/src/hooks/usePendingMessage.ts
     - client/src/lib/holds.ts
   kind: subsystem
-  verified: 3b95f4277dd6662b83468f953517b96f9e78802a
+  verified: 38e605b3770208499442089fc8d5b93b3d28dc8a
 -->

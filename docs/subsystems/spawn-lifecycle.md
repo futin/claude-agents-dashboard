@@ -20,7 +20,7 @@ single source of truth, the same division that keeps `pending.ts`/`plans.ts`/
   it calls `listLaunching()`, so an id that just showed up on disk stops being reported as
   `launching` in the same response. A `launching` non-resume entry the filtered rows did not
   cover is checked against its own transcript (`launchRowIds`, `scan.ts`) and adopted when it
-  makes a row, so a `?project=` filter that hides the project cannot hold it to the TTL (#471).
+  makes a row, so a `?project=` or `?account=` filter that hides it cannot hold it to the TTL (#471).
 - **No reaper — unlike the other three stores.** `pending.ts`, `plans.ts`, and
   `messages.ts` each run their own timer, because something has to fire even when
   nobody is reading. This store has no timer at all: `listLaunching(now)`
@@ -99,7 +99,7 @@ names by then and delete it, taking a live, working session's handle with it. Tw
   `entry.child === child`. Defence in depth, and it makes every handler immune to id reuse
   rather than only the path the guard covers.
 
-What the CLI itself does with two writers on one transcript is measured above — it does
+What the CLI itself does with two writers on one transcript is measured — it does
 *not* refuse, so these guards are the only thing standing there
 ([two writers](spawn-resume.md#two-writers-on-one-transcript-21259)).
 
@@ -187,7 +187,8 @@ that — so there is **no shutdown reaper**, and killing spawned children on res
 regression, not a fix. Persisting pids instead was refused: pids are reused, a stale record
 is indistinguishable from a live one, and the failure mode is signalling an innocent process.
 After a restart the row simply carries no `stopState` and shows no button; ending that
-process is a terminal job (`kill <pid>`).
+process is a terminal job (`kill <pid>`). Until then it can still end by itself: at its next turn end it
+is no longer held for a reply, because a headless hold needs a child this server owns ([remote-message](remote-message.md), #781).
 
 ### `processLive`, the live process this server cannot signal
 
@@ -200,7 +201,8 @@ The poll's shared process probe (`probeProcesses`, [sessions](sessions.md)) ther
 never `false`, like `stopState`, and absent on a `null` probe: that fails open, so the server-side 409 stays the safety net. `resumeEligible` returns `false` for it, and
 `ChatDrawer` shows a `still running` note in the composer's place (`stillRunningNote`); the composer returns by itself on the first poll after the process exits. The
 409 itself reaches the user as the same plain sentence (`resumeErrorText`), for the up-to-3s gap between a poll and a click. There is no Stop control for these rows:
-signalling a pid read off `ps` is a new security surface (pid reuse, killing by pattern).
+signalling a pid read off `ps` is a new security surface (pid reuse, killing by pattern). A copy's argv also names its original (`--resume <original>
+--fork-session`); `parsePsSessionIds` does not count that id, so the original does not read as live.
 
 ### The two routes
 
@@ -231,5 +233,5 @@ token flag alone, a read-only 403 shows `READ_ONLY_TEXT` with no token prompt, a
     - client/src/hooks/useStopSession.ts
     - client/src/lib/stopControl.ts
   kind: subsystem
-  verified: e003ef84946e1e1c3e7332db5db094b7a05b4b12
+  verified: 38e605b3770208499442089fc8d5b93b3d28dc8a
 -->

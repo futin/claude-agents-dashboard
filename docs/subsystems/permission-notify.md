@@ -134,14 +134,15 @@ applies — `shouldNotify` stays a pure policy predicate with no per-session mem
 
 The second suppression is about *why* the dialog opened. Tapping "answer in the terminal" on
 the phone settles the question wait as `dismissed`; the idle sweep settles it `released`; an
-unanswered one settles `timeout`; a newer question settles the old one `superseded`. Every
-status but `answered` means the same thing, in the wait contract's own words: **the terminal
-dialog takes over**. That dialog then reports itself here ~10–15s later, and pushing it buzzes
+unanswered one settles `timeout`; a newer question settles the old one `superseded`. For a
+question, every status but `answered` means the same thing, in the wait contract's own words: **the
+terminal dialog takes over**; for a plan it is every status but `rejected`. That dialog then reports itself here ~10–15s later, and pushing it buzzes
 the phone about a prompt the user just chose to walk over and answer.
 
-So each wait store's `settle` calls `noteTerminalHandoff(sessionId)` on any non-acted status
-(`!== 'answered'` for questions and messages, `!== 'rejected'` for plans — that store's
-equivalent), and `notifyPermission` returns `false` for `TERMINAL_HANDOFF_MS` (30s) after one.
+So two of the three wait stores call `noteTerminalHandoff(sessionId)` when a wait settles without
+being acted on: questions on any status but `answered` (`server/lib/pending.ts`), plans on any
+status but `rejected` (`server/lib/plans.ts`). `notifyPermission` returns `false` for
+`TERMINAL_HANDOFF_MS` (30s) after one.
 The flag is still written, so the row pill is unaffected.
 
 **The idle gate cannot do this job.** `requireAfk` reads the Mac's HID idle, and the tap that
@@ -190,5 +191,5 @@ silencing an unrelated prompt.
     - client/src/components/sessions/atoms.tsx
     - client/src/lib/holds.ts
   kind: subsystem
-  verified: 3b95f4277dd6662b83468f953517b96f9e78802a
+  verified: 38e605b3770208499442089fc8d5b93b3d28dc8a
 -->

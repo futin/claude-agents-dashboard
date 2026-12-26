@@ -16,7 +16,8 @@ tail). Nothing to show → not shown. The old session ages to `idle` on its own 
 **The tail window grows until it is enough** (#854). One record can be larger than the 256 KB tail (566 user records here, over 3,944 transcripts, 2026-12-24:
 screenshots, mostly), and a single look then holds no whole message: the row vanished while Claude worked on the picture. So every tail reader goes through
 `readTailUntil` (`server/lib/transcript.ts`): 256 KB, then 1 MB, then 4 MB (`TAIL_MAX_BYTES`), stopping at the first window that answers its question. For
-`readTranscript` that is the record that decides the turn (below), a usage record and a `cwd`; for a resume's effort and permission mode, the value itself;
+`readTranscript` that is the record that decides the turn ([session-status](session-status.md#the-echo-of-a-local-command-is-not-the-turn)), a usage
+record and a `cwd`; for a resume's effort and permission mode, the value itself;
 for a subagent's facts (from 64 KB), a tool call and a message; `readCwds`, the asynchronous twin, takes the same steps until it has a `cwd`. The last window's
 answer stands when none was enough, so a session behind a record over 4 MB still has no row. A file that keeps growing under such a record is read again on
 each poll, at most those three windows. `test/guards/transcript-windows.test.ts` pins that nothing calls `readTail` around it.
@@ -47,9 +48,11 @@ pool (#854); the check on the parsed row covers a renewal whose head holds no cw
 **archive** — it flips `isArchived` in the app's own record and never touches the
 transcript, so the row used to survive every 3s poll and only vanish once it aged out of
 `lookbackHours`. `server/lib/archived.ts` reads the app's store
-(`~/Library/Application Support/Claude/claude-code-sessions/<accountUuid>/<organizationUuid>/local_*.json`,
+(`claude-code-sessions/<accountUuid>/<organizationUuid>/local_*.json` in each of the app's data folders: `~/Library/Application Support/Claude` and every
+other `Claude*` folder beside it, since a second copy of the app keeps its own, `desktopDataDirs` in `server/lib/paths.ts`;
 both segments wildcards — a second signed-in account adds a second first segment, and names the [account](accounts.md) of its sessions) and returns
-the `cliSessionId` of every archived record. That id, not the app's own `local_<uuid>`
+the `cliSessionId` of every archived record, except one that another data folder still holds open: hiding a session somebody works in is the harmful
+mistake. That id, not the app's own `local_<uuid>`
 `sessionId`, is what the `.jsonl` is named after; a record without one never started a CLI
 run. Un-archiving is free: reopening from the app's Archived list rewrites the record, so
 the session comes back on the next poll.
@@ -68,9 +71,11 @@ Two properties make it affordable and safe:
   not classify the whole store on the request path — measured 2026-11-25 at 1,646 records, 227 MB, a cold pass of both readers cost ~5.6 s.
   `scanSnapshot` awaits a warm still in flight (`desktopStoreReady`) before it reads the store, so a poll that lands during the warm answers late
   instead of sweeping the rest of the store inline; a second `warmDesktopStore` call while one runs shares it, and one after it settles starts a new pass.
-  A poll then sweeps the store **once** (`desktopStoreIds`, #721), taking both the archived and the live set from that one pass; before, each reader
-  re-stat-ed every record.
-  The two synchronous readers in `api.ts` (the resume refusal and the single-row read) are not gated: they run on a click, not on the poll.
+  A poll then sweeps the store **once** (`desktopStoreIds`, #721), taking the archived set, the live set and each session's account from that one pass; before,
+  each reader re-stat-ed every record.
+  The two readers that run on a click wait for the same warm: the single-row read (`serveSessionRow` in `api.ts`) awaits `desktopStoreReady` itself, and the
+  resume refusal (`resumeTarget` in `server/lib/resume-target.ts`) runs after `serveSpawn` has awaited `pinResolveOptions`, which waits for it through
+  `pinWarmsReady` (`management.ts`).
 - **Fail open.** Missing store (every non-macOS host), unreadable file, malformed JSON,
   absent flag → empty set, nothing hidden. Wrongly hiding a live session is the harmful
   direction. A transcript with **no** app record — a terminal `claude` run, a dashboard
@@ -88,7 +93,7 @@ behind the transcript and chat panels through `resolveTranscript` (a panel alrea
 by a delete — but it no longer calls `listTranscripts` at all: it reads `scan.ts`
 `listUsageTranscriptsInSlices` (the yielding form; the sync `listUsageTranscripts` is left to scripts), the top-level files *plus* each session's
 `<sessionId>/subagents/*.jsonl`, which is where subagent spend now lives (see
-[usage limits](usage-limits.md)). That enumeration walks the tree itself and takes no
+[usage ledger](usage-ledger.md#the-ledger-libusage-ledgerts)). That enumeration walks the tree itself and takes no
 `archivedIds` either.
 
 **Candidate pool vs. row cap:** the empty and slash-command filters can only be decided *after* parsing, so
@@ -101,7 +106,8 @@ Archived ids are dropped before the sort, so a deleted session doesn't eat a poo
 **Project filter before the cap.** `?project=` (repeatable; `projectParams` in `api.ts` → `ScanOptions.projects`) narrows the pool *before* the slice, so a
 project with no session among the newest `maxSessions` overall still fills its rows; without it the toolbar's Project facet could only hide rows the
 payload already had. The pre-filter cannot afford `readTranscript`'s 256 KB tail on every transcript in the lookback (226 at 7 days, 2026-10-21), so it
-names each one's project from `launchCwd` — the 16 KB head read, cached per file in `originCache` alongside `resolveOriginCwd` (an LRU of `ORIGIN_MAX`, 4096
+names each one's project from `launchCwd` — the 16 KB head read, cached per file in `originCache` alongside `resolveOrigin`'s launch cwd and owner
+(an LRU of `ORIGIN_MAX`, 4096
 files, that drops a transcript found gone, #721). A transcript whose head
 holds no cwd yet stays a candidate, and every parsed row is checked against the set again, so the cheap name only decides what gets parsed, never what is
 shown. Those still-unknown transcripts get a `maxSessions * 2` pool of their own beside the matching ones' (#481): sharing one pool, a run of recent
@@ -169,7 +175,7 @@ roots included, so a pin reads the same `listed` in all of them (#580). One pin 
 `analytics.ts` reads the held listing and stats again only the
 refs its reports use, so a report never keys its cache on a lagged size. The usage ledger is the one reader that must not take the held listing: its
 window sum drops any event at or before the previous tick, so bytes a lagged listing hides past a tick are lost, not counted late — it keeps its own
-untiered walk, once a tick ([usage limits](usage-limits.md)).
+untiered walk, once a tick ([usage ledger](usage-ledger.md#the-ledger-libusage-ledgerts)).
 
 **The held listing tiers its stats** (`StatTiers` in `scan.ts`, owned by `transcript-listing.ts`, #662). A file never seen, or last seen with an mtime
 within `HOT_AFTER_MS` (7 days) of the walk's clock, is stat-ed on every walk. The rest — the cold tier — is re-stat-ed round-robin: each walk stats
@@ -200,5 +206,5 @@ listing, and a project whose first transcript is newer than the listing is not y
     - server/lib/scan.ts
     - server/lib/archived.ts
   kind: subsystem
-  verified: e003ef84946e1e1c3e7332db5db094b7a05b4b12
+  verified: 38e605b3770208499442089fc8d5b93b3d28dc8a
 -->

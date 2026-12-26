@@ -22,7 +22,7 @@ instead, a fullscreen board would visibly snap out from the fixed measure on eve
 persisted `View`, which meant one click in the toolbar's switcher was the shape every
 future load opened in; it is a setting now, and the switcher's own choice is remembered
 under its own key (`dashboard.layout`) which only the `last` sentinel reads back. It is the
-exact pair **Opens on** makes with `dashboard.section` two rows above, down to the default:
+exact pair **Opens on** makes with `dashboard.section` in the row above, down to the default:
 two sibling rows that behaved differently would read as a bug.
 
 `resolveLayout(defaultLayout, stored)` in `client/src/lib/settings.ts` is the whole rule,
@@ -80,8 +80,10 @@ to run before the module graph loads, so it cannot be one.
 ## Density and text scale
 
 `[data-density="compact"]` retunes four spacing variables and nothing else — never a color,
-never a font size — so it composes with every theme. The text scale is `body { zoom: … }`:
-this stylesheet is px throughout, so a root font-size would do nothing, and `zoom` is the only
+never a font size — so it composes with every theme. The text scale is `.shell { zoom: … }`, not
+on `body`: how `zoom` meets `position:sticky` descendants depends on the engine, and on `.shell` the sticky rail is a direct child of the zoomed element.
+Everything the app renders is inside `.shell`, so the whole board still scales. This
+stylesheet is px throughout, so a root font-size would do nothing, and `zoom` is the only
 one-line option that scales the whole board. Verified against the fixed-position chat drawer at
 110%: the backdrop still covers the viewport and the drawer stays flush right.
 
@@ -92,5 +94,5 @@ one-line option that scales the whole board. Verified against the fixed-position
     - client/src/components/settings/
     - client/index.html
   kind: subsystem
-  verified: e003ef84946e1e1c3e7332db5db094b7a05b4b12
+  verified: 38e605b3770208499442089fc8d5b93b3d28dc8a
 -->
