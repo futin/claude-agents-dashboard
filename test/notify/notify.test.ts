@@ -1058,6 +1058,37 @@ export async function run(): Promise<number> {
     assert.deepStrictEqual(lines, want.map(([, line]) => `[dashboard] push not delivered to ${line}`));
   })))) p++; else f++;
 
+  // An `@` after the first `/`, `?` or `#` can sit in a path or close a password that holds that character. The two cannot be told apart, so the line names
+  // the setting and no part of the address.
+  const noScheme = 'NTFY_SERVER must start with http:// or https://';
+  const unnamed: Array<[string, string, string]> = [
+    ['an @ in the path, no scheme', 'ntfy.lan:8080/hooks/a@secretpart', noScheme],
+    ['an @ in the query, no scheme', 'ntfy.lan:8080?auth=a@secretpart', noScheme],
+    ['an @ in the path of an address URL cannot parse', 'http://ntfy.lan:99999/hooks/a@secretpart', 'Invalid URL'],
+    ['a login and an @ in the path', 'http://user:pw@ntfy.lan:99999/hooks/a@secretpart', 'Invalid URL'],
+    ['a password with a /', 'http://user:p/w@host:99999', 'Invalid URL'],
+    ['a password with a ?', 'http://user:p?w@host:99999', 'Invalid URL'],
+    ['a password with a #', 'http://user:p#w@host:99999', 'Invalid URL'],
+    ['a password with a backslash', 'http://user:p\\w@host:99999', 'Invalid URL'],
+    ['a password with an @ and then a /, no scheme', 'user:p@s/w@ntfy.lan', noScheme],
+    ['a password with a /, no scheme', 'user:p/w@ntfy.lan', noScheme],
+    ['nothing before the path', '/hooks/secretpart', 'Invalid URL']
+  ];
+  const named: Array<[string, string, string]> = [
+    ['a password with an @', 'http://user:p@w@ntfy.lan:99999/base', 'ntfy.lan:99999: Invalid URL'],
+    ['a path after a backslash', 'http://ntfy.lan:99999\\hooks', 'http://ntfy.lan:99999: Invalid URL'],
+    ['a path and no @', 'ntfy.lan:8080/hooks', `ntfy.lan:8080: ${noScheme}`]
+  ];
+  for (const [name, server, line] of [...unnamed.map(([n, s, why]): [string, string, string] => [n, s, `NTFY_SERVER: ${why}`]), ...named]) {
+    if (await testAsync(`the line keeps the login and the path of an NTFY_SERVER without an origin out: ${name}`, () => withRealTransport(() =>
+      withErrorLines(async lines => {
+        setSettings(ALL_ON);
+        maybeSend(conf({ ntfyServer: server }), 'stop', { sessionId: SID });
+        await notifySettled();
+        assert.deepStrictEqual(lines, [`[dashboard] push not delivered to ${line}`]);
+      })))) p++; else f++;
+  }
+
   // Node reports a name with several addresses, all refused (`localhost` as ::1 and 127.0.0.1), as an AggregateError whose message is empty.
   if (await testAsync('a connection error without a message is reported by its code', () => withRealTransport(async () => {
     setRequest((_url, options) => {

@@ -452,7 +452,8 @@ function deliver(payload: NotifyPayload, config: Config): void | Promise<SendRes
 
 /**
  * How a log line names `NTFY_SERVER`: its origin, so a login or a path in the address stays out. An address `URL` cannot parse, or gives no origin
- * (`ntfy.lan:8080`), is shown as set, minus the same two parts.
+ * (`ntfy.lan:8080`), is shown as set, minus the same two parts. An `@` after the first `/`, `?`, `#` or `\` leaves open where the host is: it can sit in a
+ * path (`ntfy.lan:8080/a@b`) or end a password that holds that character (`http://user:p/w@host:99999`). Such an address is named by its setting only.
  */
 function serverName(server: string): string {
   try {
@@ -461,8 +462,12 @@ function serverName(server: string): string {
   } catch {
     /* not a URL: named below */
   }
-  const bare = server.slice(server.lastIndexOf('@') + 1);
-  return /^(?:[a-z][a-z\d+.-]*:\/\/)?[^/?#]*/i.exec(bare)?.[0] ?? '';
+  const scheme = /^[a-z][a-z\d+.-]*:\/\//i.exec(server)?.[0] ?? '';
+  const rest = server.slice(scheme.length);
+  const authority = /^[^/?#\\]*/.exec(rest)?.[0] ?? '';
+  if (!authority || rest.includes('@', authority.length)) return 'NTFY_SERVER';
+  const at = authority.lastIndexOf('@');
+  return at < 0 ? scheme + authority : authority.slice(at + 1) || 'NTFY_SERVER';
 }
 
 /**
