@@ -26,6 +26,7 @@ import { memoGitBin, resolveGitBin } from '../../server/lib/git-bin.js';
 import type { SpawnPinRow } from '../../server/lib/pin-rows.js';
 import type { RepoGitStats } from '../../shared/types.js';
 import { GitFixture, withGitFixture } from '../git-fixture.js';
+import { holdTimeout, pidGone, pidIn } from '../hold-timeout.js';
 
 function test(name: string, fn: () => Promise<void>): Promise<boolean> {
   return fn()
@@ -398,17 +399,32 @@ export async function run(): Promise<number> {
     });
   }));
 
-  check(await test('a git that ignores SIGTERM still ends in GitTimeoutError, after the grace', async () => {
+  check(await test('a git that ignores SIGTERM still ends in GitTimeoutError, after the grace, and is killed', async () => {
     await withGitFixture(async fx => {
       const bin = fx.p('stubborn-git');
-      fs.writeFileSync(bin, '#!/bin/sh\ntrap "" TERM\nwhile :; do sleep 0.05; done\n', { mode: 0o755 });
-      const started = Date.now();
-      const call = makeGitRunner({ timeoutMs: 200, bin })(fx.root, ['status']);
-      await assert.rejects(
-        Promise.race([call, new Promise((_, reject) => setTimeout(reject, 4000, new Error('hung')))]),
-        (e: unknown) => e instanceof GitTimeoutError && e.timeoutMs === 200,
-      );
-      assert.ok(Date.now() - started >= 1100, 'git gets a second to remove its lock files before the SIGKILL');
+      const pidFile = fx.p('stubborn.pid');
+      fs.writeFileSync(bin, `#!/bin/sh\ntrap "" TERM\necho $$ > '${pidFile}'\nwhile :; do sleep 0.05; done\n`, { mode: 0o755 });
+      const limit = holdTimeout(200, () => pidIn(pidFile) > 0);
+      let hung: NodeJS.Timeout | undefined;
+      try {
+        const call = makeGitRunner({ timeoutMs: 200, bin })(fx.root, ['status']);
+        await assert.rejects(
+          Promise.race([call, new Promise((_, reject) => { hung = setTimeout(reject, 25_000, new Error('hung')); })]),
+          (e: unknown) => e instanceof GitTimeoutError && e.timeoutMs === 200,
+        );
+        const took = Date.now() - limit.firedAt();
+        assert.ok(took >= 900, `git gets a second to remove its lock files before the SIGKILL, not ${took} ms`);
+        assert.ok(took < 3800, `the call ends with the grace, not after ${took} ms`);
+        const pid = pidIn(pidFile);
+        for (let i = 0; i < 40 && !pidGone(pid); i++) await new Promise(r => setTimeout(r, 50));
+        assert.strictEqual(pidGone(pid), true, 'the SIGKILL ended it');
+      } finally {
+        limit.restore();
+        clearTimeout(hung);
+        // It ignores SIGTERM and loops for ever, so a case that failed must not leave it behind.
+        const pid = pidIn(pidFile);
+        if (pid > 0) try { process.kill(pid, 'SIGKILL'); } catch { /* gone, as it should be */ }
+      }
     });
   }));
 

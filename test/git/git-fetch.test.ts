@@ -34,6 +34,7 @@ import { overrideClaudeRoots } from '../../server/lib/paths.js';
 import { resetSettings, setPinned, setSettings } from '../../server/lib/settings.js';
 import type { FetchError, GitStatsResponse } from '../../shared/types.js';
 import { GitFixture, withGitFixture } from '../git-fixture.js';
+import { holdTimeout, pidGone, pidIn } from '../hold-timeout.js';
 
 function test(name: string, fn: () => Promise<void>): Promise<boolean> {
   return fn()
@@ -55,7 +56,6 @@ const isFetch = (c: Call): boolean => c.args.includes('fetch');
 const answer = (code: number, stderr = '', stdout = ''): Promise<Answer> => Promise.resolve({ code, stdout, stderr, timedOut: false });
 
 const sleep = (ms: number): Promise<void> => new Promise(res => setTimeout(res, ms));
-const pidGone = (pid: number): boolean => { try { process.kill(pid, 0); return false; } catch (e) { return (e as NodeJS.ErrnoException).code === 'ESRCH'; } };
 
 /** Records every signal sent to a process group (a negative pid) while `fn` runs; each one is still delivered. */
 async function withGroupSignals(fn: (sent: Array<[number, string | number | undefined]>) => Promise<void>): Promise<void> {
@@ -742,15 +742,16 @@ export async function run(): Promise<number> {
       fs.writeFileSync(script, `#!/bin/sh\necho $$ > '${selfPid}'\nsleep 30 &\necho $! > '${childPid}'\nwait\n`);
       fs.chmodSync(script, 0o755);
 
-      // A freshly written script can take over 200ms to start on macOS, and a group killed before the script wrote its pids proves nothing, so the
-      // timeout leaves room for the start and the bound below is on the kill, not on the start.
+      // A group killed before the script wrote its pids proves nothing, so the timeout waits for them, and the bound below is on the kill, not on the start.
       const timeoutMs = 600;
-      const t0 = Date.now();
-      const r = await makeFetchRunner({ timeoutMs, bin: script })(dir, [], {});
+      const limit = holdTimeout(timeoutMs, () => pidIn(childPid) > 0);
+      let r: Answer;
+      try { r = await makeFetchRunner({ timeoutMs, bin: script })(dir, [], {}); } finally { limit.restore(); }
       assert.strictEqual(r.timedOut, true);
-      assert.ok(Date.now() - t0 < timeoutMs + 1000, `took ${Date.now() - t0}ms`);
+      const took = Date.now() - limit.firedAt();
+      assert.ok(took < 1000, `took ${took}ms`);
 
-      const pids = [selfPid, childPid].map(f => Number(fs.readFileSync(f, 'utf8').trim()));
+      const pids = [selfPid, childPid].map(pidIn);
       assert.ok(pids.every(p => p > 0), `bad pids ${pids}`);
       for (let i = 0; i < 20 && !pids.every(pidGone); i++) await sleep(50);
       assert.deepStrictEqual(pids.map(pidGone), [true, true]);
@@ -794,15 +795,24 @@ export async function run(): Promise<number> {
       fs.chmodSync(script, 0o755);
       const graceMs = 1500;
       await withGroupSignals(async sent => {
-        const r = await makeFetchRunner({ timeoutMs: 600, graceMs, bin: script })(dir, [], {});
-        assert.strictEqual(r.timedOut, true);
-        const pid = Number(fs.readFileSync(pidFile, 'utf8').trim());
-        assert.ok(pid > 1, `bad pid ${pid}`);
-        assert.deepStrictEqual(sent, [[-pid, 'SIGTERM']], 'only SIGTERM by the time the timeout answers');
-        assert.strictEqual(pidGone(pid), false, 'the child ignores SIGTERM and is still alive when the timeout answers');
-        for (let i = 0; i < 100 && !pidGone(pid); i++) await sleep(50);
-        assert.strictEqual(pidGone(pid), true, 'SIGKILL ended it after the grace');
-        assert.deepStrictEqual(sent, [[-pid, 'SIGTERM'], [-pid, 'SIGKILL']]);
+        const limit = holdTimeout(600, () => pidIn(pidFile) > 0);
+        try {
+          const r = await makeFetchRunner({ timeoutMs: 600, graceMs, bin: script })(dir, [], {});
+          assert.strictEqual(r.timedOut, true);
+          const pid = pidIn(pidFile);
+          assert.ok(pid > 1, `bad pid ${pid}`);
+          assert.deepStrictEqual(sent, [[-pid, 'SIGTERM']], 'only SIGTERM by the time the timeout answers');
+          assert.strictEqual(pidGone(pid), false, 'the child ignores SIGTERM and is still alive when the timeout answers');
+          for (let i = 0; i < 100 && !pidGone(pid); i++) await sleep(50);
+          const took = Date.now() - limit.firedAt();
+          assert.strictEqual(pidGone(pid), true, 'SIGKILL ended it after the grace');
+          assert.ok(took >= graceMs - 100, `it had the whole grace, not ${took} ms`);
+          assert.deepStrictEqual(sent, [[-pid, 'SIGTERM'], [-pid, 'SIGKILL']]);
+        } finally {
+          limit.restore();
+          const pid = pidIn(pidFile);
+          if (pid > 0) try { process.kill(pid, 'SIGKILL'); } catch { /* gone, as it should be */ }
+        }
       });
     });
   }));
@@ -817,9 +827,12 @@ export async function run(): Promise<number> {
       fs.chmodSync(script, 0o755);
       const graceMs = 300;
       await withGroupSignals(async sent => {
-        const r = await makeFetchRunner({ timeoutMs: 600, graceMs, bin: script })(dir, [], {});
+        const limit = holdTimeout(600, () => pidIn(pidFile) > 0);
+        let r: Answer;
+        try { r = await makeFetchRunner({ timeoutMs: 600, graceMs, bin: script })(dir, [], {}); } finally { limit.restore(); }
         assert.strictEqual(r.timedOut, true);
-        const pid = Number(fs.readFileSync(pidFile, 'utf8').trim());
+        const pid = pidIn(pidFile);
+        assert.ok(pid > 1, `bad pid ${pid}`);
         await sleep(graceMs * 3);
         assert.strictEqual(pidGone(pid), true);
         assert.deepStrictEqual(sent, [[-pid, 'SIGTERM']]);

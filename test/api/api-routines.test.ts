@@ -293,6 +293,21 @@ export async function run(): Promise<number> {
     });
   }));
 
+  tally(await testAsync('a run whose wrapper cannot be judged ages out against its own job\'s timeout, longer or shorter than the default', async () => {
+    await withRoutines('', true, async c => {
+      setRoutineProbe({ alive: () => true, command: () => null });
+      writeJob(c, 'slow', job({ extra: ['timeout: 5h'] }));
+      writeJob(c, 'quick', job({ extra: ['timeout: 10m'] }));
+      logStart(c, 'slow-6h', 'slow', 6 * 3600_000, 5561);
+      logStart(c, 'slow-3h', 'slow', 3 * 3600_000, 5562);
+      logStart(c, 'quick-30m', 'quick', 30 * 60_000, 5563);
+      logStart(c, 'quick-60s', 'quick', 60_000, 5564);
+      const body = (await send(c.h, 'GET', '/api/routines/runs')).json as unknown as RoutineRunsResponse;
+      assert.deepStrictEqual(body.runs.map(r => [r.id, r.state]),
+        [['quick-60s', 'running'], ['quick-30m', 'lost'], ['slow-3h', 'running'], ['slow-6h', 'lost']]);
+    });
+  }));
+
   tally(await testAsync('GET /api/routines/runs is the runs list even with a runs.md on disk, never a job lookup', async () => {
     await withRoutines('', true, async c => {
       writeJob(c, 'runs', job());
