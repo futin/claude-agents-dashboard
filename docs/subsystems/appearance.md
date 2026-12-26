@@ -82,9 +82,10 @@ to run before the module graph loads, so it cannot be one.
 `[data-density="compact"]` retunes four spacing variables and nothing else — never a color,
 never a font size — so it composes with every theme. The text scale is `.shell { zoom: … }`, not
 on `body`: how `zoom` meets `position:sticky` descendants depends on the engine, and on `.shell` the sticky rail is a direct child of the zoomed element.
-Everything the app renders is inside `.shell`, so the whole board still scales. This
+Everything in the page flow is inside `.shell`, so it scales. Two components portal fixed boxes, placed in viewport pixels, to `body`, outside the
+zoom, so these do not scale: the Git Sync menu (`GitQuickMenu.tsx`) and the pin-drag ghost and drop mark (`ProjectsView.tsx`). This
 stylesheet is px throughout, so a root font-size would do nothing, and `zoom` is the only
-one-line option that scales the whole board. Verified against the fixed-position chat drawer at
+one-line option that scales the page. Verified against the fixed-position chat drawer at
 110%: the backdrop still covers the viewport and the drawer stays flush right.
 
 <!-- docs-sync:

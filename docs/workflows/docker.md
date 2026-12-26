@@ -56,9 +56,10 @@ Two things a container can't reach on its own:
   Mounting that file as well lets alerts send, but without their dedupe claim: the claim, `~/.claude/dashboard/usage-alerts-by-account.json`,
   sits under the Claude root (`claudeHome()`: `$CLAUDE_CONFIG_DIR` when set) on purpose so a prod and a dev dashboard
   on one machine find each other's claim. In these images
-  that path is inside the read-only `~/.claude` mount, so the claim write fails and the claim lives only in the server's memory. A
-  restart then forgets which window it already alerted on, and a dashboard on the host never sees the container's claim — so the same "limit reached" or
-  "limit reset" push can arrive twice. See [push notifications](../subsystems/push-notify.md).
+  that path is inside the read-only `~/.claude` mount, so the claim write always fails. When a dashboard on the host has already written the file, the
+  container reads that old copy again at every usage reading, so it sends the same "limit reached" or "limit reset" push at each one until the host updates
+  the file. When there is no file, the claim lives in the server's memory: a restart forgets it, and a dashboard on the host never sees it, so the push can
+  arrive twice. Do not mount `~/.claude.json` to get alerts; run the server on the host. See [push notifications](../subsystems/push-notify.md).
 - **The What's new drawer and the version chip are empty in these images.** `.dockerignore` drops `.git` and `node:20-alpine` ships no `git` binary,
   so the [releases](../subsystems/releases.md) reader has no checkout to read and answers its empty shape — designed behavior, not a broken state. Same fix
   as dictation and spawn below: run the server on the host.
