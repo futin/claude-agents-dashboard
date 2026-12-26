@@ -1361,8 +1361,9 @@ export async function serveSpawn(config: Config, req: IncomingMessage, res: Serv
   if (parsed.surface === 'desktop') return spawnDesktop(config, body, parsed, options, res);
 
   if (!(await probeSpawn(config))) return sendJson(res, 404, { error: 'spawn unavailable' });
-  // A trimmed fresh launch lists the project's plugins, the one await past parse. It runs here, before the cap is counted, so the count and `launch()`
-  // below stay one synchronous step: two concurrent POSTs can never both pass the rail while one waits on the inventory (§Plugin trim).
+  // A trimmed fresh launch lists the project's plugins. Like every await here — the warms and `probeSpawn` above, a copy's `sessionStatus` below — it runs
+  // before the cap is counted, so the count and `launch()` stay one synchronous step: two concurrent POSTs can never both pass the rail while one waits on
+  // the inventory (§Plugin trim).
   let fresh: ProjectRef | { refuse: string } | undefined;
   let trim: Record<string, false> | null = null;
   if (!parsed.resumeId && parsed.trim) {

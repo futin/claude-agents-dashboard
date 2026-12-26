@@ -206,6 +206,9 @@ function planWith(w, answers) {
   return cliOk(w, ['plan', '--answers', file]).actions
 }
 
+// The docs branch's tip in a and on origin, '' where it is gone.
+const guideTips = (w) => [w.a, w.origin].map((dir) => w.git(dir, 'for-each-ref', '--format=%(objectname)', 'refs/heads/docs/guide'))
+
 test('S11 the decision round asks superseded branches on their own, never unattended, never in the merged set', (t) => {
   const { w } = supersededWorld(t)
   const s = cliOk(w, ['survey'])
@@ -236,6 +239,7 @@ test('S12 a ticked superseded branch is deleted on both sides with basis superse
   cliOk(w, ['push-trunk'])
   const applied = cliOk(w, ['apply'])
   assert.deepEqual(applied.results.map((r) => [r.kind, r.status]), [['delete-remote', 'done'], ['delete-local', 'done']])
+  assert.deepEqual(guideTips(w), ['', ''])
   const { markdown } = cliOk(w, ['report'])
   assert.ok(markdown.includes('- docs/guide (superseded: its changes were already on main) — local'), markdown)
   assert.ok(markdown.includes(`git branch docs/guide ${tip}`), markdown)
@@ -253,6 +257,19 @@ test('S13 apply re-proves a superseded deletion on origin: a branch whose conten
   assert.equal(w.git(w.a, 'rev-parse', 'not-sup'), tip)
 })
 
+test('S13b a trunk that moved on between plan and apply keeps a superseded branch on both sides', (t) => {
+  const { w, tip } = supersededWorld(t)
+  cliOk(w, ['survey'])
+  assert.deepEqual(planWith(w, { superseded: ['docs/guide'] }).map((a) => a.kind), ['delete-remote', 'delete-local'])
+  landOnTrunk(w, [['docs/a.md', '# A, edited\n']])
+  const { results } = cliOk(w, ['apply'])
+  assert.deepEqual(results.map((r) => [r.kind, r.status, r.reason]), [
+    ['delete-remote', 'skipped', 'not-superseded-on-origin'],
+    ['delete-local', 'skipped', 'not-superseded-on-origin'],
+  ])
+  assert.deepEqual(guideTips(w), [tip, tip])
+})
+
 test('S14 bad-answers: superseded names only what its question offered', (t) => {
   const { w } = supersededWorld(t)
   w.git(w.a, 'checkout', '-b', 'other')
@@ -264,4 +281,19 @@ test('S14 bad-answers: superseded names only what its question offered', (t) => 
   const result = w.cli(w.a, ['plan', '--answers', file])
   assert.equal(result.status, 2)
   assert.equal(result.json.stop, 'bad-answers')
+})
+
+test('S15 survey --auto-clean takes a superseded branch and its clean worktree with nothing asked', (t) => {
+  const { w } = supersededWorld(t)
+  const wt = path.join(fs.realpathSync(w.root), 'wt sup')
+  w.git(w.a, 'worktree', 'add', wt, 'docs/guide')
+  const s = cliOk(w, ['survey', '--auto-clean'])
+  assert.deepEqual(s.autoModes, { merged: false, clean: true })
+  assert.deepEqual(s.auto, { worktrees: { [wt]: 'remove' }, superseded: ['docs/guide'] })
+  assert.deepEqual(s.rounds.flat(), [])
+  assert.deepEqual(planWith(w, {}).map((a) => a.kind), ['remove-worktree', 'delete-remote', 'delete-local'])
+  const { results } = cliOk(w, ['apply'])
+  assert.deepEqual(results.map((r) => [r.kind, r.status]), [['remove-worktree', 'done'], ['delete-remote', 'done'], ['delete-local', 'done']])
+  assert.equal(fs.existsSync(wt), false)
+  assert.deepEqual(guideTips(w), ['', ''])
 })

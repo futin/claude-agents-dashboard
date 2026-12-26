@@ -22,8 +22,8 @@
  *     kill and must pass, or every attempt to document this hook trips it.
  *
  * The hook is driven as the CLI drives it: one PreToolUse payload on stdin,
- * `CLAUDECODE=1` in the environment, decision read back off stdout. Nothing here
- * signals a process — the guard's whole job is to answer before anything does.
+ * `CLAUDECODE=1` in the environment, decision read back off stdout. `CLAUDE_KILL_GUARD` is absent, as in a real session, so every case also pins that the
+ * guard is on by default. Nothing here signals a process — the guard's whole job is to answer before anything does.
  */
 
 import assert from 'node:assert';
@@ -41,19 +41,18 @@ const CWD = '/Users/someone/projects/app';
 
 type Decision = 'deny' | 'allow';
 
-/** One PreToolUse/Bash call, answered the way the CLI would read it. */
-function decide(command: string): { decision: Decision; reason: string } {
+/** One PreToolUse/Bash call, answered the way the CLI would read it. `guard` sets `CLAUDE_KILL_GUARD`; left out, the hook's env does not hold it at all. */
+function decide(command: string, guard?: string): { decision: Decision; reason: string } {
   const payload = JSON.stringify({
     tool_name: 'Bash',
     tool_input: { command },
     cwd: CWD,
     permission_mode: 'auto'
   });
-  const r = spawnSync('bash', [HOOK], {
-    input: payload,
-    encoding: 'utf8',
-    env: { ...process.env, CLAUDECODE: '1', CLAUDE_KILL_GUARD: 'on' }
-  });
+  const env: NodeJS.ProcessEnv = { ...process.env, CLAUDECODE: '1' };
+  // Removed, not emptied: a shell that exports `off` must not decide these cases, and a real session has the variable unset, not empty.
+  if (guard === undefined) delete env.CLAUDE_KILL_GUARD; else env.CLAUDE_KILL_GUARD = guard;
+  const r = spawnSync('bash', [HOOK], { input: payload, encoding: 'utf8', env });
   assert.equal(r.status, 0, `hook exited ${r.status}: ${r.stderr}`);
   const out = (r.stdout || '').trim();
   if (!out) return { decision: 'allow', reason: '' };
@@ -278,6 +277,10 @@ export function run(): number {
   if (ok('the refusal after a cd says $PWD is not accepted after one', () => {
     const { reason } = decide('cd /Users && pkill -f "$PWD/"');
     assert.ok(/\$PWD is not accepted after a `cd`/.test(reason), `no cd note in reason:\n${reason}`);
+  })) p++; else f++;
+
+  if (ok('CLAUDE_KILL_GUARD=on refuses, as the unset default does', () => {
+    assert.equal(decide('pkill -f vite', 'on').decision, 'deny');
   })) p++; else f++;
 
   // The off switch is an env var so that turning it off is something a human

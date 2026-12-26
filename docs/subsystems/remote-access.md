@@ -53,7 +53,9 @@ always `local`, can turn it back on. Turn it off and use the token if you **shar
 shared with have tailnet addresses, and are trusted while it is on.
 
 **Two kinds of write.** Every route behind the write gate is one of these, and the docs use the two terms in exactly this sense (`test/guards/write-paths.test.ts`
-pins the split against `server/api.ts`, and fails on any non-GET route `server/index.ts` dispatches that is neither gated nor listed in its `UNGATED_WRITES`):
+pins the split against `server/api.ts`, and fails on any non-GET route `server/index.ts` dispatches that is neither gated nor listed in its `UNGATED_WRITES`,
+and on any route that checks no method yet hands its handler `req`, unless that handler is in its `METHOD_AGNOSTIC_GATED` or
+`METHOD_AGNOSTIC_READS` list):
 
 - **Session write path** — the remote-answer switch (`REMOTE_ANSWER`, or the runtime pill) is checked *before* the gate, and off means 404. There are **four**,
   counted by feature: [answer](remote-answer.md), [plan](remote-plan.md), [message](remote-message.md) and [spawn](spawn.md) (start and both stops).

@@ -7,6 +7,8 @@
  * 5-hour utilization rising by a fixed linear function of those tokens and request counts. That gives the fits real data to recover — owned windows for
  * each model, mixed windows for the joint fit, request counts that vary independently of tokens for the two-term fit — without depending on the clock
  * beyond "now".
+ *
+ * {@link writeUsageBlocks} is the other kind: a few blocks the test states tick by tick, for the figures a report prints.
  */
 
 import fs from 'node:fs';
@@ -152,5 +154,76 @@ export function writeUsageFixture(opts: UsageFixtureOptions): UsageFixture {
       fs.writeFileSync(path.join(proj, `${session}.jsonl`), lines.join('\n') + '\n');
     }
   }
+  return { dir, home, root };
+}
+
+/** One tick of a {@link UsageBlock}: what the 5-hour counter gained over it, and the tokens that were spent. */
+export interface BlockTick {
+  /** Minutes the tick covers; 10 by default. */
+  min?: number;
+  /** 5-hour points added. */
+  pts: number;
+  /** Input tokens per model on disk; none by default. Input weighs 1, so weighted tokens are the same number. */
+  disk?: Record<string, number>;
+  /** Input tokens per model in the ledger, when it disagrees with the disk; the disk's by default. */
+  ledger?: Record<string, number>;
+  /** Weekly points added, for a block with a `week`. */
+  weekPts?: number;
+}
+
+/** A run of ticks inside a 5-hour window of its own, so no interval ever joins two blocks. */
+export interface UsageBlock {
+  /** Epoch ms of the block's first sample; its window resets five hours later. */
+  start: number;
+  entrypoint: string;
+  ticks: BlockTick[];
+  /** The weekly reading at `start`, and the instant (epoch ms) its window resets. */
+  week?: { utilization: number; resetsAt: number };
+}
+
+/**
+ * The hand-made counterpart of {@link writeUsageFixture}: exactly the given blocks, for a report whose every figure the test works out itself. One sample
+ * at each block's start and one after each tick, one ledger line per tick (also for a tick that spent nothing), and one transcript line per model with
+ * tokens on disk, a minute before the tick ends. Blocks are written in time order, whatever order they come in.
+ */
+export function writeUsageBlocks(blocks: UsageBlock[]): UsageFixture {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'usage-bl-dir-'));
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'usage-bl-home-'));
+  const root = path.join(home, 'projects');
+  const proj = path.join(root, '-tmp-usage-blocks');
+  fs.mkdirSync(proj, { recursive: true });
+
+  const samples: UsageSample[] = [];
+  const ledger: LedgerLine[] = [];
+  [...blocks].sort((a, b) => a.start - b.start).forEach((block, n) => {
+    const session = `block-${n}`;
+    const lines: string[] = [];
+    let t = block.start, utilization = 0, week = block.week?.utilization ?? 0;
+    const sample = (): void => {
+      samples.push({
+        t, utilization, resetsAt: new Date(block.start + WINDOW).toISOString(),
+        ...(block.week ? { week: { utilization: week, resetsAt: new Date(block.week.resetsAt).toISOString() } } : {})
+      });
+    };
+    sample();
+    block.ticks.forEach((tick, i) => {
+      const prevT = t;
+      t += (tick.min ?? 10) * MIN;
+      utilization += tick.pts;
+      week += tick.weekPts ?? 0;
+      const disk = tick.disk ?? {}, recorded = Object.entries(tick.ledger ?? disk);
+      for (const [model, input] of Object.entries(disk)) {
+        lines.push(assistantLine(model, t - MIN, input, `msg_${session}_${i}_${model}`, block.entrypoint, session));
+      }
+      ledger.push({
+        t, prevT, tok: Object.fromEntries(recorded.map(([m, input]) => [m, { in: input, out: 0, cc: 0, cr: 0 }])),
+        req: Object.fromEntries(recorded.map(([m]) => [m, 1]))
+      });
+      sample();
+    });
+    if (lines.length > 0) fs.writeFileSync(path.join(proj, `${session}.jsonl`), lines.join('\n') + '\n');
+  });
+  fs.writeFileSync(path.join(dir, HISTORY_FILE), samples.map((s) => JSON.stringify(s)).join('\n') + '\n');
+  fs.writeFileSync(path.join(dir, LEDGER_FILE), ledger.map(serializeLedgerLine).join('\n') + '\n');
   return { dir, home, root };
 }

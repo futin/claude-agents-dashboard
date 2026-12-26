@@ -23,13 +23,15 @@
  * link — tapping it only dismisses (see {@link deskClickUrl}). Exclusive, and off
  * unless that topic is set.
  *
- * This is the one part of the backend that talks to the internet. It stays
- * zero-dependency (`node:https`), fire-and-forget, and can never fail or delay
- * the request that triggered it.
+ * It stays zero-dependency (`node:http` or `node:https`, by the scheme of
+ * `NTFY_SERVER`), fire-and-forget, and can never fail or delay the request that
+ * triggered it. A push that was not delivered leaves one line in the server's
+ * output ({@link sendPush}).
  *
  * See `docs/subsystems/push-notify.md`.
  */
 
+import http from 'node:http';
 import https from 'node:https';
 import type { ClientRequest } from 'node:http';
 
@@ -133,8 +135,9 @@ export interface NotifyPayload {
 /**
  * What a transport can report back about one delivery.
  *
- * Only `sendTest` reads it. `maybeSend` drops it: a notification must never
- * delay or fail the request that triggered it, and that stays true.
+ * `sendTest` answers the page with it; every real send only prints a failure
+ * ({@link sendPush}), because a notification must never delay or fail the request
+ * that triggered it.
  */
 export interface SendResult {
   ok: boolean;
@@ -203,17 +206,18 @@ export function failurePhrase(kind: string): string {
 /** From the request to the end of ntfy's reply. */
 const SEND_TIMEOUT_MS = 2000;
 
-/** The request call `httpsSend` makes — `https.request`'s shape, narrowed to the one overload it uses. */
+/** The request call `ntfySend` makes — the shape `http.request` and `https.request` share, narrowed to the one overload it uses. */
 type RequestFn = (url: URL, options: https.RequestOptions) => ClientRequest;
 
 let sender: Sender | null = null;
-let request: RequestFn = https.request;
+/** A test's replacement for both modules' `request`; `null` chooses by the address. */
+let request: RequestFn | null = null;
 let labelResolver: ((config: Config, sessionId: string) => SessionLabel | Promise<SessionLabel>) | null = null;
 let idleSource: (() => IdleReading) | null = null;
 /** Deferred sends — those awaiting an idle reading or a session label — that have not yet delivered or given up: what {@link notifySettled} waits on. */
 const deferred = new Set<Promise<void>>();
 
-/** Test seam: swap the transport so no test opens a socket. `null` restores https. */
+/** Test seam: swap the transport so no test opens a socket. `null` restores the real one. */
 export function setSender(fn: Sender | null): void {
   sender = fn;
 }
@@ -224,11 +228,11 @@ export function setSender(fn: Sender | null): void {
  * happens to have on disk.
  */
 /**
- * Test seam: swap the request call under the real transport. Unlike {@link setSender}, `httpsSend` itself still runs — its status mapping, body cap and
- * timeout — so a test can point it at a plain-HTTP loopback server, which needs no certificate. `null` restores `https.request`.
+ * Test seam: swap the request call under the real transport, for `http:` and `https:` alike. Unlike {@link setSender}, `ntfySend` itself still runs — its
+ * scheme check, status mapping, body cap and timeout. `null` goes back to choosing the module by the address.
  */
 export function setRequest(fn: RequestFn | null): void {
-  request = fn ?? https.request;
+  request = fn;
 }
 
 export function setLabelResolver(fn: ((config: Config, sessionId: string) => SessionLabel | Promise<SessionLabel>) | null): void {
@@ -255,7 +259,7 @@ export async function notifySettled(): Promise<void> {
 
 export function resetNotify(): void {
   sender = null;
-  request = https.request;
+  request = null;
   labelResolver = null;
   idleSource = null;
 }
@@ -414,12 +418,19 @@ export function ntfyHeaders(payload: NotifyPayload): Record<string, string> {
 /**
  * The default transport. Resolves with what ntfy actually said and **never
  * rejects**, so fire-and-forget callers stay unable to fail while `sendTest` can
- * still tell a dropped packet from a delivered one.
+ * still tell a dropped packet from a delivered one. The scheme of `NTFY_SERVER`
+ * picks the module: `https.request` throws on an `http:` address (#856).
  */
-async function httpsSend(payload: NotifyPayload, config: Config): Promise<SendResult> {
+async function ntfySend(payload: NotifyPayload, config: Config): Promise<SendResult> {
   let req: ClientRequest;
   try {
-    req = request(new URL(`${config.ntfyServer}/${payload.topic || config.ntfyTopic}`), { method: 'POST', headers: ntfyHeaders(payload) });
+    const url = new URL(`${config.ntfyServer}/${payload.topic || config.ntfyTopic}`);
+    // `ntfy.lan:8080` lands here too: without a scheme, `URL` reads the host as one.
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+      return { ok: false, status: 0, detail: 'NTFY_SERVER must start with http:// or https://' };
+    }
+    const send: RequestFn = request ?? (url.protocol === 'http:' ? http.request : https.request);
+    req = send(url, { method: 'POST', headers: ntfyHeaders(payload) });
     req.end(payload.body);
   } catch (err) {
     /* malformed URL from a hand-edited .env */
@@ -436,7 +447,49 @@ async function httpsSend(payload: NotifyPayload, config: Config): Promise<SendRe
 }
 
 function deliver(payload: NotifyPayload, config: Config): void | Promise<SendResult> {
-  return (sender ?? httpsSend)(payload, config);
+  return (sender ?? ntfySend)(payload, config);
+}
+
+/**
+ * How a log line names `NTFY_SERVER`: its origin, so a login or a path in the address stays out. An address `URL` cannot parse, or gives no origin
+ * (`ntfy.lan:8080`), is shown as set, minus the same two parts. An `@` after the first `/`, `?`, `#` or `\` leaves open where the host is: it can sit in a
+ * path (`ntfy.lan:8080/a@b`) or end a password that holds that character (`http://user:p/w@host:99999`). Such an address is named by its setting only.
+ */
+function serverName(server: string): string {
+  try {
+    const { origin } = new URL(server);
+    if (origin !== 'null') return origin;
+  } catch {
+    /* not a URL: named below */
+  }
+  const scheme = /^[a-z][a-z\d+.-]*:\/\//i.exec(server)?.[0] ?? '';
+  const rest = server.slice(scheme.length);
+  const authority = /^[^/?#\\]*/.exec(rest)?.[0] ?? '';
+  if (!authority || rest.includes('@', authority.length)) return 'NTFY_SERVER';
+  const at = authority.lastIndexOf('@');
+  return at < 0 ? scheme + authority : authority.slice(at + 1) || 'NTFY_SERVER';
+}
+
+/**
+ * Deliver one real push — every send but `sendTest` goes through here, and `test/guards/outbound.test.ts` holds that. A push that was not delivered
+ * prints one line, because nobody reads the outcome of a real push. The line carries the server's origin and the status or connection error only: the
+ * topic is a secret, and the server's own answer may repeat it. The promise never rejects; a sender that throws at once is printed and rethrown, so
+ * {@link sendRoutineEvent} can still answer `false`.
+ */
+function sendPush(payload: NotifyPayload, config: Config): Promise<void> {
+  const failed = (why: string): void => console.error(`[dashboard] push not delivered to ${serverName(config.ntfyServer)}: ${why}`);
+  const reason = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+  let result: void | Promise<SendResult>;
+  try {
+    result = deliver(payload, config);
+  } catch (err) {
+    failed(reason(err));
+    throw err;
+  }
+  return Promise.resolve(result).then(
+    sent => { if (sent && !sent.ok) failed(sent.status === 0 ? sent.detail : `HTTP ${sent.status}`); },
+    err => failed(reason(err))
+  );
 }
 
 /** Run a send that must await an idle reading off the caller's tick. Its rejection is caught: a notification never fails anything. */
@@ -464,18 +517,15 @@ function routeAndDeliver(
   if (!config.ntfyTopicDesk) {
     const body = payload();
     if (body instanceof Promise) {
-      defer(async () => { await deliver({ ...(await body), click: phoneClick, topic: config.ntfyTopic }, config); });
+      defer(async () => { await sendPush({ ...(await body), click: phoneClick, topic: config.ntfyTopic }, config); });
       return;
     }
-    const result = deliver({ ...body, click: phoneClick, topic: config.ntfyTopic }, config);
-    // The outcome interests only `sendTest`. Swallowed here rather than ignored:
-    // an un-awaited rejection escapes the try/catch and would crash the process.
-    void Promise.resolve(result).catch(() => { /* fire-and-forget stays that way */ });
+    void sendPush({ ...body, click: phoneClick, topic: config.ntfyTopic }, config);
     return;
   }
   defer(async () => {
     const route = await routeTo(config, phoneClick, thresholdSecs, readIdle);
-    await deliver({ ...(await payload()), click: route.click, topic: route.topic }, config);
+    await sendPush({ ...(await payload()), click: route.click, topic: route.topic }, config);
   });
 }
 
@@ -522,7 +572,7 @@ export function maybeSend(
     defer(async () => {
       if (!(await afkClausePasses(settings.notify, pctx))) return;
       const route = await routeTo(config, phoneClick, settings.idleSecs, readIdle);
-      await deliver({ ...(await payload()), click: route.click, topic: route.topic }, config);
+      await sendPush({ ...(await payload()), click: route.click, topic: route.topic }, config);
     });
   } catch {
     /* a notification must never break the request that triggered it */

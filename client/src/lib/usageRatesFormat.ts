@@ -5,12 +5,10 @@
  * here rounds a *decision* — the verdict arrives from the server.
  *
  * The card is a status board: it answers one question at the top
- * ({@link statusLine}), states each model's figures under their own labels, and
+ * ({@link ratesStats}), states each model's figures under their own labels, and
  * puts every definition in one place ({@link RATES_GLOSSARY}). So the functions
- * here return *parts* — a headline and its counts, a current clause and a
- * baseline clause — rather than pre-joined sentences. Where a word inside a
- * clause needs its own emphasis, the component finds it by prefix; the copy
- * still lives here.
+ * here return *parts* — a figure and its sub-line, a badge label and its hint —
+ * rather than pre-joined sentences; the copy still lives here.
  */
 
 import type {
@@ -19,8 +17,8 @@ import type {
 import type { StatTile } from './usageProfile';
 
 /**
- * The day floors a verdict needs, stated once and read by two strings — the
- * `thin` hint and {@link evidenceParts}' `of 7 days`.
+ * The day floors a verdict needs, stated once and read by every string that names
+ * them — the `thin` hint and {@link ledgerReading}'s `of 7 baseline days` among them.
  *
  * Deliberately **not** imported from `server/lib/usage-rate.ts`'s
  * `BASELINE_FLOORS`, which is where the number is actually decided: the only
@@ -126,32 +124,9 @@ export function formatDeviation(pct: number | null): string {
   return (pct < 0 ? '-' : '+') + Math.abs(pct).toFixed(1) + '%';
 }
 
-/** "10 windows · 2 days · 5.0 pts" — the evidence a rate rests on, always beside it. */
-export function evidenceText(intervals: number, days: number, utilSum: number): string {
-  const windows = `${intervals} window${intervals === 1 ? '' : 's'}`;
-  return `${windows} · ${dayCount(days)} · ${utilSum.toFixed(1)} pts`;
-}
-
-/** "1 day" / "9 days". Split out because three call sites read it. */
+/** "1 day" / "9 days". */
 function dayCount(days: number): string {
   return `${days} day${days === 1 ? '' : 's'}`;
-}
-
-/**
- * What the card says about the baseline, in the three states it has.
- *
- * `forming` is the state this function exists for: a baseline can hold days of
- * evidence and still be refused for not holding enough of them, and with every
- * baseline rate null there was nothing on screen telling that apart from a
- * baseline that does not exist yet. That gap is how a one-day baseline came to
- * be badged as drift without disclosing what it was measured against.
- */
-export function baselineText(weightedPerPct: number | null, days: number): string {
-  if (days <= 0) return 'no baseline yet';
-  if (weightedPerPct === null || !Number.isFinite(weightedPerPct)) {
-    return `baseline forming · ${dayCount(days)}`;
-  }
-  return `baseline ${formatTok(weightedPerPct)} · ${dayCount(days)}`;
 }
 
 const THIN_HINT: Record<Exclude<ModelThinReason, 'floor'>, string> = {
@@ -173,7 +148,7 @@ export function verdictText(verdict: ModelRateVerdict, thinReason?: ModelThinRea
     case 'drift':
       return {
         label: 'drift',
-        hint: 'the weighted rate has moved more than 20% against the 14-day baseline'
+        hint: `the weighted rate has moved more than ${DRIFT_BAND_PCT}% against the ${BASELINE_DAYS - CURRENT_DAYS}-day baseline`
           + ' — measured surface by surface once both surfaces have a baseline'
       };
     case 'mix-shift':
@@ -184,11 +159,11 @@ export function verdictText(verdict: ModelRateVerdict, thinReason?: ModelThinRea
     case 'surface-shift':
       return {
         label: 'surface shift',
-        hint: 'the pooled rate moved more than 20% but, headless and interactive each on its own, it did not'
+        hint: `the pooled rate moved more than ${DRIFT_BAND_PCT}% but, headless and interactive each on its own, it did not`
           + ' — the mix of sessions changed, not the price'
       };
     case 'stable':
-      return { label: 'stable', hint: 'the weighted rate is within 20% of its baseline' };
+      return { label: 'stable', hint: `the weighted rate is within ${DRIFT_BAND_PCT}% of its baseline` };
     default:
       return {
         label: 'collecting',
@@ -201,35 +176,6 @@ export function verdictText(verdict: ModelRateVerdict, thinReason?: ModelThinRea
 }
 
 /**
- * The question the card answers first, and its answer.
- *
- * **Mix shift is not drift** and never enters the headline: it says the token
- * mix moved while the price did not, which is the opposite of the thing the
- * headline is watching for. It still gets a count, because it is a state a
- * model is in.
- *
- * `null` for an empty list — the "Nothing measurable yet" note stands alone,
- * and "No model is drifting" over no models would be a claim about nothing.
- */
-export function statusLine(models: ModelRateRow[]): {
-  headline: string; counts: { label: string; n: number }[];
-} | null {
-  if (models.length === 0) return null;
-  const drifting = models.filter(m => m.verdict === 'drift').length;
-  const headline = drifting === 0
-    ? 'No model is drifting'
-    : `${drifting} model${drifting === 1 ? ' is' : 's are'} drifting`;
-  // A fixed order, not a frequency sort: the reader learns where to look, and
-  // the list is not a ranking. Zero counts are omitted — a row of zeroes reads
-  // as a fault, the same rule the coverage list follows.
-  const order: ModelRateVerdict[] = ['drift', 'surface-shift', 'mix-shift', 'stable', 'thin'];
-  const counts = order
-    .map(v => ({ label: verdictText(v).label, n: models.filter(m => m.verdict === v).length }))
-    .filter(c => c.n > 0);
-  return { headline, counts };
-}
-
-/**
  * The per-surface breakdown under a model's name — `interactive 455k ·
  * headless 249k` — or null when neither surface has a current rate.
  *
@@ -237,53 +183,13 @@ export function statusLine(models: ModelRateRow[]): {
  * the same rule across surfaces (bug-23). A headless point and an interactive
  * point are not the same goods, so a pooled rate that moved because the
  * proportion between them did is only readable with the two shown apart. A
- * surface too thin to rate is left out rather than dashed, the way a zero count
- * is left out of the status line.
+ * surface too thin to rate is left out rather than dashed.
  */
 export function surfaceText(row: ModelRateRow): string | null {
   const parts = row.surfaces
     .filter(s => s.weightedPerPct !== null && Number.isFinite(s.weightedPerPct))
     .map(s => `${s.surface} ${formatTok(s.weightedPerPct)}`);
   return parts.length === 0 ? null : parts.join(' · ');
-}
-
-/**
- * Has this model anything to show at all? The rows this refuses go to the fold
- * line rather than rendering three dashes each — a dash is honest for *one*
- * missing figure beside two present ones, and pure noise for a whole row.
- */
-export function hasFigures(row: ModelRateRow): boolean {
-  return [row.weightedPerPct, row.rawPerPct, row.fittedWeightedPerPct]
-    .some(n => n !== null && Number.isFinite(n));
-}
-
-/**
- * The evidence line, split in two — the fix for a line that read
- * `baseline forming · 4 days · 585 windows · 4 days · 663.0 pts`, where two
- * identical "4 days" meant two different windows and nothing said which.
- *
- * `forming · N of 7 days` names the floor while the baseline is under it, and
- * stops naming it once past: a baseline that holds 9 days and is still forming
- * is being refused for some *other* reason, and "9 of 7" would be nonsense.
- */
-export function evidenceParts(row: ModelRateRow): { current: string; baseline: string } {
-  const current = evidenceText(row.intervals, row.days, row.utilSum);
-  const rate = row.baselineWeightedPerPct;
-  if (row.baselineDays <= 0) return { current, baseline: 'none yet' };
-  if (rate === null || !Number.isFinite(rate)) {
-    return {
-      current,
-      baseline: row.baselineDays < BASELINE_DAY_FLOOR
-        ? `forming · ${row.baselineDays} of ${BASELINE_DAY_FLOOR} days`
-        : `forming · ${dayCount(row.baselineDays)}`
-    };
-  }
-  return { current, baseline: `${formatTok(rate)} · ${dayCount(row.baselineDays)}` };
-}
-
-/** One model on the fold line: what it is, and how far it has got. */
-export function waitingText(row: ModelRateRow): string {
-  return `${row.model} · ${row.intervals} window${row.intervals === 1 ? '' : 's'}`;
 }
 
 /**
@@ -482,7 +388,7 @@ export function dayTip(day: ModelDayRate, today: string): string {
  * The window starts `CURRENT_DAYS` before `generatedAt`, which is almost never
  * a midnight — so the rule cuts *through* a day cell, at its true position.
  * That is the honest geometry: the day it cuts belongs to both windows, and it
- * is why the evidence line can say "4 days" for a 3-day window. Null for an
+ * is why the ledger's span ({@link spanText}) can say "4 days" for a 3-day window. Null for an
  * empty strip. Clamped, so a clock oddity draws a rule at an edge rather than
  * off the strip.
  */
@@ -498,7 +404,7 @@ export function cutFraction(daily: ModelDayRate[], generatedAt: string): number 
  * Does this row draw its strip? Only with a baseline: without one every cell
  * would be the same unjudged grey, and a row of grey under a `collecting` badge
  * reads as a broken chart rather than as a chart with nothing to say yet. The
- * evidence line already says the baseline is forming.
+ * ledger's reading ({@link ledgerReading}) already says what it is waiting on.
  */
 export function showsDays(row: ModelRateRow): boolean {
   const base = row.baselineWeightedPerPct;
@@ -507,8 +413,8 @@ export function showsDays(row: ModelRateRow): boolean {
 
 /**
  * Every definition the card owns, in one place, read by two renderers: the
- * `How to read this` drawer prints every one, and the ⓘ beside a figure label
- * opens the matching one. One copy of each string, so the drawer and the panel
+ * Definitions sheet prints every one, and the ⓘ beside a figure label
+ * opens the matching one. One copy of each string, so the sheet and the panel
  * cannot drift apart.
  */
 export const RATES_GLOSSARY: readonly {
@@ -584,7 +490,7 @@ export const RATES_GLOSSARY: readonly {
   }
 ];
 
-/** The definition behind one figure's ⓘ — the same string the drawer prints. */
+/** The definition behind one figure's ⓘ — the same string the Definitions sheet prints. */
 export function figureTip(key: typeof RATES_GLOSSARY[number]['key']): string {
   return RATES_GLOSSARY.find(g => g.key === key)!.text;
 }

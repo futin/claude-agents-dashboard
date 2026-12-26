@@ -96,6 +96,26 @@ test('twelve after-sessions: after takes the oldest ten, before the ten immediat
   assert.equal(c.before.values[9].date, '2026-09-12')
 })
 
+test('under the cap, before takes as many sessions as after has, and never fewer than three', () => {
+  // The nearest three (1, 2, 3) read unlike the five older ones (9), so a before side that reaches back too far moves the median.
+  const beside = (afterCount) => {
+    const { root } = world()
+    ;[9, 9, 9, 9, 9, 1, 2, 3].forEach((r, i) => session(root, '/w/proj', day(`09-2${i + 1}`), r))
+    for (let i = 0; i < afterCount; i++) session(root, '/w/proj', day(`10-0${i + 2}`), 0)
+    return compareSessions({ root, project: 'proj', since: '2026-10-01', fieldPath: 'errorSignals.retries' })
+  }
+  const two = beside(2)
+  assert.equal(two.after.n, 2)
+  assert.equal(two.before.n, 3)
+  assert.deepEqual(two.before.values.map(v => [v.date, v.value]), [['2026-09-26', 1], ['2026-09-27', 2], ['2026-09-28', 3]])
+  assert.equal(two.before.median, 2)
+  const five = beside(5)
+  assert.equal(five.after.n, 5)
+  assert.equal(five.before.n, 5)
+  assert.deepEqual(five.before.values.map(v => v.value), [9, 9, 1, 2, 3])
+  assert.equal(five.before.median, 3)
+})
+
 test('a session starting on the since date itself counts as before, the next midnight as after', () => {
   const { root } = world()
   const onDay = session(root, '/w/proj', day('10-01', 23), 7)

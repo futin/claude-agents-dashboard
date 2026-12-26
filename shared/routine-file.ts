@@ -5,8 +5,10 @@
  * no types module to load.
  */
 import { isManualCron, parseCron, toCalendarIntervals } from './cron.js';
-import { frontmatterFence, scalarEnd, writeFrontmatterLine } from './frontmatter.js';
+import { frontmatterFence, frontmatterKeyIndex, scalarEnd, unquote, writeFrontmatterLine, type FrontmatterFence } from './frontmatter.js';
 import type { RoutineJob } from './types.js';
+
+export { unquote };
 
 /** `line` is 1-based in the whole file (the opening `---` is line 1); 0 means the file as a whole. */
 export interface JobError { line: number; message: string }
@@ -79,10 +81,21 @@ export const DEFAULT_TIMEOUT_MS = 3_600_000;
 export const TIMEOUT_RE = /^(\d+)([smh])$/;
 const UNIT_MS = { s: 1000, m: 60_000, h: 3_600_000 } as const;
 
-/** Strips one matching pair of outer quotes, as every frontmatter value is read. */
-export function unquote(v: string): string {
-  if (v.length >= 2 && ((v[0] === '"' && v[v.length - 1] === '"') || (v[0] === "'" && v[v.length - 1] === "'"))) return v.slice(1, -1);
-  return v;
+/**
+ * The value of `key`, given the text after its colon, without a line ending: a {@link RAW_KEYS} key keeps the whole text, trimmed; any other loses its
+ * trailing comment and one pair of quotes. The parser and {@link readKey} both read through this, so no reader can show a value the run does not use.
+ */
+function keyValue(key: string, afterColon: string): string {
+  const rest = afterColon.trimStart();
+  return RAW_KEYS.has(key) ? rest.trimEnd() : unquote(rest.slice(0, scalarEnd(rest)));
+}
+
+/** The first top-level `key:` line inside the fence: its value as {@link parseJob} reads it, and its 1-based line in the file; null when the key is absent. */
+export function readKey(fence: FrontmatterFence, key: string): { value: string; line: number } | null {
+  const at = frontmatterKeyIndex(fence, key);
+  if (at === -1) return null;
+  // The `\r` goes first: left on, it hides a closing quote from `scalarEnd`, which then cuts at a `#` inside the quotes.
+  return { value: keyValue(key, fence.lines[at].replace(/\r$/, '').slice(key.length + 1)), line: at + 1 };
 }
 
 /** `[a, b]` -> items, or null when the value is not the inline form. */
@@ -126,8 +139,7 @@ export function parseJob(name: string, text: string, machine: 'mac' | 'wsl'): Pa
       continue;
     }
     const key = m[1];
-    const rest = m[2].trimStart();
-    const value = RAW_KEYS.has(key) ? rest.trimEnd() : unquote(rest.slice(0, scalarEnd(rest)));
+    const value = keyValue(key, m[2]);
     i++;
 
     // A block under the key (nested list/map, or `>` / `|` scalar) is consumed whole so it is reported once, on the key's own line.

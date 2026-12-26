@@ -122,7 +122,8 @@ generated (`pnpm plugin:gen` writes `plugin/lib/*.mjs` from the list in `scripts
 kaizen's seven server modules, and `test/guards/plugin-manifest.test.ts` regenerates and compares, so an edit to the `.ts` without regenerating fails CI).
 Every reader of a job file's frontmatter — `parseJob`, the drawer's form (`client/src/lib/routineForm.ts`) and the Repos helper (`readForeach`, `setRepos`)
 — finds the fence and a key line through `frontmatterFence` and `frontmatterKeyIndex` in `shared/frontmatter.ts`, so a BOM, CRLF or `foreach : pinned`
-reads the same in the drawer as the server runs it.
+reads the same in the drawer as the server runs it. The form, `readForeach` and the drawer's permission note (`permissionNote`) take a key's value from
+`readKey` in `shared/routine-file.ts`, which cuts the comment, takes off the quotes and leaves a `when:` line raw by the same rule `parseJob` uses.
 
 A `foreach` name that is not pinned on the running machine is skipped there (`skipped: not pinned`). A pin that is unlisted or has no path is skipped with
 `pin unlisted`. No `pins.json` ends a fan-out run before its first step with `end.error` `no pins snapshot`.

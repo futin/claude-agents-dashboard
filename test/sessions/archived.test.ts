@@ -11,6 +11,7 @@ import { archivedSessionIds, appSessionsRoot, desktopAccountUuids, desktopClassi
 import * as scan from '../../server/lib/scan.js';
 import * as mgmt from '../../server/lib/management.js';
 import { listReports } from '../../server/lib/analytics.js';
+import { turnsDuring } from '../count-turns.js';
 
 function test(name: string, fn: () => void): boolean {
   try { fn(); console.log('  ✓ ' + name); return true; }
@@ -369,6 +370,23 @@ export async function run(): Promise<number> {
     assert.deepEqual([...archivedSessionIds({ root })], []);
   });
 
+  await at('a prefix that holds two cliSessionIds is read in full: the record\'s own id counts, not the nested one, for the sweep and the warm alike', async () => {
+    const bodies = [
+      '{"isArchived":false,"nested":{"cliSessionId":"inner"},"cliSessionId":"own"}',
+      '{"isArchived":false,"cliSessionId":"own","nested":{"cliSessionId":"inner"}}'
+    ];
+    for (const raw of bodies) {
+      for (const warm of [false, true]) {
+        resetArchivedCache();
+        const root = makeStore([{ local: 'u1', raw }]);
+        if (warm) await warmDesktopStore({ root });
+        const how = `${raw}, ${warm ? 'warmed' : 'swept'}`;
+        assert.deepEqual([...desktopLiveSessionIds({ root })], ['own'], how);
+        assert.deepEqual([...archivedSessionIds({ root })], [], how);
+      }
+    }
+  });
+
   /* ------------------------------------------------------- warmDesktopStore */
 
   await at('warmDesktopStore fills the shared cache: later reads answer from the warm verdicts', async () => {
@@ -387,15 +405,11 @@ export async function run(): Promise<number> {
 
   await at('warmDesktopStore yields to the event loop between records', async () => {
     resetArchivedCache();
-    const root = makeStore([
-      { local: 'u1', cliSessionId: 'a', isArchived: false },
-      { local: 'u2', cliSessionId: 'b', isArchived: true },
-      { local: 'u3', cliSessionId: 'c', isArchived: false }
-    ]);
-    let ran = false;
-    setImmediate(() => { ran = true; });
+    const root = makeStore(Array.from({ length: 12 }, (_, i) => ({ local: `u${i}`, cliSessionId: `c${i}`, isArchived: i % 2 === 1 })));
     await warmDesktopStore({ root });
-    assert.ok(ran, 'a setImmediate scheduled before the warm ran before it resolved');
+    // Every record is classified now, so the second pass opens none and its yields are its only waits.
+    const turns = await turnsDuring(() => warmDesktopStore({ root }));
+    assert.ok(turns >= 12, `12 records took ${turns} turns`);
   });
 
   await at('warmDesktopStore on an absent root resolves without throwing and leaves both readers empty', async () => {

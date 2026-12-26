@@ -292,6 +292,19 @@ test('T9.10 .nvmrc warns only when it names a numeric version whose components d
   ltsIron.stub('node', { stdout: 'v22.5.0\n' })
   const ltsIronResult = ltsIron.cli(ltsIron.a, ['verify'])
   assert.deepEqual(ltsIronResult.json.warnings, [])
+
+  // Part by part, not as text: 22.1 is no prefix of 22.10.0, a leading `v` means nothing, and every part `.nvmrc` names has to match.
+  for (const [wanted, active, warnings] of [
+    ['22.1', 'v22.10.0', ['.nvmrc wants 22.1, active node is v22.10.0']],
+    ['22.5', 'v22.5.0', []],
+    ['22.5.1', 'v22.5.0', ['.nvmrc wants 22.5.1, active node is v22.5.0']],
+    ['v22.5.0', 'v22.5.0', []],
+  ]) {
+    const w = world(t)
+    fs.writeFileSync(path.join(w.a, '.nvmrc'), `${wanted}\n`)
+    w.stub('node', { stdout: `${active}\n` })
+    assert.deepEqual(w.cli(w.a, ['verify']).json.warnings, warnings, `${wanted} against ${active}`)
+  }
 })
 
 test('T9.11 verify.json sha equals rev-parse HEAD', (t) => {
@@ -415,9 +428,14 @@ test('T9.17 the exit code and both output streams of a check come through unchan
 })
 
 // #857: the supervisor run on its own, as the leader of its own group, the way `runBounded` starts it.
+// A PATH of its own: a directory on the runner's PATH that this user may not search turns a missing command's ENOENT into EACCES (WSL's Windows directories).
 const SUPERVISOR = fileURLToPath(new URL('../tools/bounded-run.mjs', import.meta.url))
 const supervise = (cmd, ...args) =>
-  spawnSync(process.execPath, [SUPERVISOR, String(process.pid), '20000', 'the check', cmd, ...args], { encoding: 'utf8', detached: true })
+  spawnSync(process.execPath, [SUPERVISOR, String(process.pid), '20000', 'the check', cmd, ...args], {
+    encoding: 'utf8',
+    detached: true,
+    env: { ...process.env, PATH: '/usr/bin:/bin' },
+  })
 
 // A signal that ends a process and that Node has no name for: SIGEMT on macOS, a real-time signal on Linux. No such signal is known here for any other
 // platform, so the two cases that need one are skipped there.

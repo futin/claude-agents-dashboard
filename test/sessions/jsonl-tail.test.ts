@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { createTail, foldLines, foldLinesInSlices, followJsonl } from '../../server/lib/jsonl-tail.js';
+import { countTurns } from '../count-turns.js';
 
 function test(name: string, fn: () => void): boolean {
   try { fn(); console.log('  ✓ ' + name); return true; }
@@ -25,15 +26,6 @@ async function withFile(content: string | Buffer, fn: (file: string) => Promise<
   const file = path.join(dir, 'f.jsonl');
   fs.writeFileSync(file, content);
   try { await fn(file); } finally { fs.rmSync(dir, { recursive: true, force: true }); }
-}
-
-/** Counts event-loop turns from the call until `stop`: an immediate that re-queues itself runs once per turn. */
-function countTurns(): { turns: () => number; stop: () => void } {
-  let n = 0;
-  let on = true;
-  const tick = (): void => { if (!on) return; n++; setImmediate(tick); };
-  setImmediate(tick);
-  return { turns: () => n, stop: () => { on = false; } };
 }
 
 /** Write `content` to a fresh file, fold `[from, size)` with `chunkBytes`, and report what came out. */

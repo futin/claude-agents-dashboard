@@ -5,11 +5,14 @@ import './tmp-root.js';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { clearConfigEnv } from './config-env.js';
 import { listSuites, runSuites, type SuiteModule } from './suites.js';
 
 // The server and kaizen read the Claude root from CLAUDE_CONFIG_DIR (`claudeHome`, server/lib/paths.ts): a developer shell that exports it must not
 // change results, so it is gone before any suite loads. The hook suites already clear it per spawn.
 delete process.env.CLAUDE_CONFIG_DIR;
+// The same for every key loadConfig reads: process.env beats the .env file a suite writes (config-env.ts).
+clearConfigEnv();
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const files = listSuites(ROOT);

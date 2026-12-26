@@ -72,6 +72,11 @@ test('remaining and over against the budget', () => {
   const overB = budget(sized(4010), '## Learnings', '4000')
   assert.equal(overB.remaining, -10)
   assert.equal(overB.over, true)
+  // A section exactly at its budget is inside it; one byte more is not.
+  const at = budget(sized(4000), '## Learnings', '4000')
+  assert.deepEqual([at.bytes, at.remaining, at.over], [4000, 0, false])
+  const oneOver = budget(sized(4001), '## Learnings', '4000')
+  assert.deepEqual([oneOver.bytes, oneOver.remaining, oneOver.over], [4001, -1, true])
 })
 
 test('an absent file or an absent heading is zero bytes and exit 0', () => {

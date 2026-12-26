@@ -7,20 +7,16 @@ import {
   boostHoursText,
   boostLine,
   weekendBoostLine,
-  baselineText,
   coverageCaveat,
   coverageRows,
   cutFraction,
   dayLabel,
   dayStep,
   dayTip,
-  evidenceParts,
-  evidenceText,
   figureTip,
   formatDeviation,
   formatShareOf,
   formatTok,
-  hasFigures,
   measuredShare,
   movedLabel,
   movedTotal,
@@ -36,10 +32,8 @@ import {
   formatShare,
   verdictClass,
   showsDays,
-  statusLine,
   surfaceText,
   verdictText,
-  waitingText,
   weeklyAsideText,
   weeklyCoverageLine,
   weeklyPendingNote
@@ -82,28 +76,6 @@ export function run(): number {
     assert.strictEqual(formatDeviation(null), '—');
   })) p++; else f++;
 
-  if (test('evidenceText states windows, days and cumulative movement', () => {
-    assert.strictEqual(evidenceText(10, 2, 5), '10 windows · 2 days · 5.0 pts');
-    assert.strictEqual(evidenceText(1, 1, 0.25), '1 window · 1 day · 0.3 pts');
-    assert.strictEqual(evidenceText(428, 4, 455), '428 windows · 4 days · 455.0 pts');
-  })) p++; else f++;
-
-  if (test('baselineText tells a forming baseline apart from an absent one', () => {
-    // The disclosure half of bug-17: with every baseline rate null, "no
-    // baseline yet" and "one startup day, refused" read identically on screen.
-    assert.strictEqual(baselineText(null, 0), 'no baseline yet');
-    assert.strictEqual(baselineText(null, 1), 'baseline forming · 1 day');
-    assert.strictEqual(baselineText(null, 6), 'baseline forming · 6 days');
-    assert.strictEqual(baselineText(163_184, 9), 'baseline 163k · 9 days');
-  })) p++; else f++;
-
-  if (test('baselineText: a rate with no days behind it is still no baseline', () => {
-    // Unreachable from the server — a fitted rate always has days — but the
-    // day count is what the copy claims, so it is what decides the wording.
-    assert.strictEqual(baselineText(900_000, 0), 'no baseline yet');
-    assert.strictEqual(baselineText(Number.NaN, 3), 'baseline forming · 3 days');
-  })) p++; else f++;
-
   if (test('every verdict has copy, and thin reads as collecting', () => {
     assert.strictEqual(verdictText('drift').label, 'drift');
     assert.strictEqual(verdictText('stable').label, 'stable');
@@ -113,6 +85,12 @@ export function run(): number {
     for (const v of ['drift', 'stable', 'mix-shift', 'surface-shift', 'thin'] as const) {
       assert.ok(verdictText(v).hint.length > 0, `${v} needs a hint`);
     }
+    // The whole sentence, because its numbers are filled in from the pinned constants: 14 is the 17-day baseline less the current window's 3 days.
+    assert.strictEqual(verdictText('drift').hint, 'the weighted rate has moved more than 20% against the 14-day baseline'
+      + ' — measured surface by surface once both surfaces have a baseline');
+    assert.strictEqual(verdictText('surface-shift').hint, 'the pooled rate moved more than 20% but, headless and interactive each on its own, it did not'
+      + ' — the mix of sessions changed, not the price');
+    assert.strictEqual(verdictText('stable').hint, 'the weighted rate is within 20% of its baseline');
     // The thin hint names both day floors, so the card says what it is waiting
     // for rather than only that it is waiting.
     assert.match(verdictText('thin').hint, /7 separate days/);
@@ -152,7 +130,7 @@ export function run(): number {
     assert.ok(!line.includes('%,') && !line.includes('+') && !line.includes('×'), line);
   })) p++; else f++;
 
-  // ── the status strip, the rows and the fold line ──
+  // ── the rows ──
 
   /**
    * The live 2026-09-06 opus row, every other field zeroed. Each case moves
@@ -183,30 +161,6 @@ export function run(): number {
   const verdicts = (...vs: ModelRateVerdict[]): ModelRateRow[] =>
     vs.map((verdict, i) => rowOf({ verdict, model: `m${i}` }));
 
-  if (test('statusLine: no models is no claim at all, not "none drifting"', () => {
-    assert.strictEqual(statusLine([]), null);
-  })) p++; else f++;
-
-  if (test('statusLine: five collecting models are not drifting', () => {
-    const s = statusLine(verdicts('thin', 'thin', 'thin', 'thin', 'thin'))!;
-    assert.strictEqual(s.headline, 'No model is drifting');
-    assert.deepStrictEqual(s.counts, [{ label: 'collecting', n: 5 }]);
-  })) p++; else f++;
-
-  if (test('statusLine counts every verdict in a fixed order, zeroes omitted', () => {
-    const s = statusLine(verdicts('drift', 'stable', 'thin'))!;
-    assert.strictEqual(s.headline, '1 model is drifting');
-    assert.deepStrictEqual(s.counts, [
-      { label: 'drift', n: 1 }, { label: 'stable', n: 1 }, { label: 'collecting', n: 1 }
-    ]);
-  })) p++; else f++;
-
-  if (test('statusLine: a surface shift is not drift either, and is counted after drift', () => {
-    const s = statusLine(verdicts('surface-shift', 'mix-shift', 'drift'))!;
-    assert.strictEqual(s.headline, '1 model is drifting');
-    assert.deepStrictEqual(s.counts.map(c => c.label), ['drift', 'surface shift', 'mix shift']);
-  })) p++; else f++;
-
   if (test('surfaceText: both surfaces, in order; a thin one is left out; none is null', () => {
     const surf = (i: number | null, h: number | null): Partial<ModelRateRow> => ({ surfaces: [
       { surface: 'interactive', weightedPerPct: i, baselineWeightedPerPct: null, utilSum: 0 },
@@ -216,68 +170,6 @@ export function run(): number {
     assert.strictEqual(surfaceText(rowOf(surf(null, 249_000))), 'headless 249k');
     assert.strictEqual(surfaceText(rowOf(surf(null, Number.NaN))), null);
     assert.strictEqual(surfaceText(rowOf()), null, 'no surfaces at all');
-  })) p++; else f++;
-
-  if (test('statusLine agrees with itself in the plural', () => {
-    assert.strictEqual(statusLine(verdicts('drift', 'drift'))!.headline, '2 models are drifting');
-  })) p++; else f++;
-
-  if (test('statusLine: a mix shift is not drift and never enters the headline', () => {
-    // The opposite claim, in fact: the mix moved and the price did not.
-    const s = statusLine(verdicts('mix-shift', 'stable', 'stable'))!;
-    assert.strictEqual(s.headline, 'No model is drifting');
-    assert.deepStrictEqual(s.counts, [{ label: 'mix shift', n: 1 }, { label: 'stable', n: 2 }]);
-  })) p++; else f++;
-
-  if (test('hasFigures: any one rate keeps a row, all three missing folds it', () => {
-    assert.strictEqual(hasFigures(rowOf({
-      weightedPerPct: null, rawPerPct: null, fittedWeightedPerPct: null
-    })), false);
-    assert.strictEqual(hasFigures(rowOf({
-      weightedPerPct: null, rawPerPct: null
-    })), true, 'a fitted-only model has something to show');
-    assert.strictEqual(hasFigures(rowOf({
-      weightedPerPct: null, fittedWeightedPerPct: null
-    })), true);
-    assert.strictEqual(hasFigures(rowOf({
-      weightedPerPct: Number.NaN, rawPerPct: null, fittedWeightedPerPct: null
-    })), false, 'NaN is not a figure');
-  })) p++; else f++;
-
-  if (test('evidenceParts splits the line the two "4 days" collided on', () => {
-    const ev = evidenceParts(rowOf());
-    assert.strictEqual(ev.current, '585 windows · 4 days · 663.0 pts');
-    assert.strictEqual(ev.baseline, 'forming · 4 of 7 days');
-  })) p++; else f++;
-
-  if (test('evidenceParts: no baseline days at all is "none yet"', () => {
-    assert.strictEqual(evidenceParts(rowOf({ baselineDays: 0 })).baseline, 'none yet');
-  })) p++; else f++;
-
-  if (test('evidenceParts states a baseline that exists', () => {
-    assert.strictEqual(
-      evidenceParts(rowOf({ baselineWeightedPerPct: 163_000, baselineDays: 9 })).baseline,
-      '163k · 9 days'
-    );
-  })) p++; else f++;
-
-  if (test('evidenceParts stops naming the floor once the baseline is past it', () => {
-    // Still forming at 9 days means refused for some *other* reason, and
-    // "9 of 7 days" would be nonsense.
-    assert.strictEqual(evidenceParts(rowOf({ baselineDays: 9 })).baseline, 'forming · 9 days');
-  })) p++; else f++;
-
-  if (test('evidenceParts: the singulars', () => {
-    const ev = evidenceParts(rowOf({ intervals: 1, days: 1, utilSum: 2, baselineDays: 1 }));
-    assert.strictEqual(ev.current, '1 window · 1 day · 2.0 pts');
-    assert.strictEqual(ev.baseline, 'forming · 1 of 7 days');
-  })) p++; else f++;
-
-  if (test('waitingText names the model and how far it has got', () => {
-    const m = { model: 'claude-sonnet-5' };
-    assert.strictEqual(waitingText(rowOf({ ...m, intervals: 2 })), 'claude-sonnet-5 · 2 windows');
-    assert.strictEqual(waitingText(rowOf({ ...m, intervals: 1 })), 'claude-sonnet-5 · 1 window');
-    assert.strictEqual(waitingText(rowOf({ ...m, intervals: 0 })), 'claude-sonnet-5 · 0 windows');
   })) p++; else f++;
 
   // ── the coverage bar ──
@@ -377,7 +269,7 @@ export function run(): number {
     for (const g of RATES_GLOSSARY) {
       assert.ok(g.term.length > 0 && g.text.length > 0, `${g.key} needs a term and a definition`);
     }
-    // The ⓘ panel quotes the drawer verbatim, so there is one string to keep true.
+    // The ⓘ panel quotes the Definitions sheet verbatim, so there is one string to keep true.
     assert.strictEqual(figureTip('fitted'), RATES_GLOSSARY.find(g => g.key === 'fitted')!.text);
     assert.strictEqual(figureTip('weighted'), RATES_GLOSSARY[0].text);
   })) p++; else f++;
@@ -425,6 +317,9 @@ export function run(): number {
     const models = verdicts('stable', 'drift', 'mix-shift', 'thin', 'thin');
     const tiles = ratesStats(models, LIVE, 585);
     assert.strictEqual(ratesStats(verdicts('surface-shift', 'thin'), LIVE, 0)[0].value, '1', 'a surface shift is priced');
+    const shifted = ratesStats(verdicts('surface-shift', 'mix-shift', 'drift'), LIVE, 0);
+    assert.strictEqual(shifted[0].value, '3', 'all three are priced');
+    assert.strictEqual(shifted[1].value, '1', 'neither a surface shift nor a mix shift is a drift');
     assert.deepStrictEqual(tiles.map(t => t.key),
       ['priced', 'drifting', 'collecting', 'coverage', 'ledger']);
     assert.strictEqual(tiles[0].value, '3', 'stable + drift + mix-shift are priced');
@@ -470,6 +365,8 @@ export function run(): number {
     const text = ledgerReading(rowOf({ verdict: 'thin', days: 9, baselineDays: 12, intervals: 6 }));
     assert.ok(text.includes('6 windows'), text);
     assert.ok(text.includes('separate this model'), text);
+    assert.strictEqual(ledgerReading(rowOf({ verdict: 'thin', days: 9, baselineDays: 12, intervals: 1 })),
+      '1 window, not yet enough to separate this model from the ones it runs beside');
   })) p++; else f++;
 
   if (test('ledgerReading: a judged row keeps its own hint, and its weekly line when it has one', () => {

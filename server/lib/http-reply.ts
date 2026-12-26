@@ -45,6 +45,7 @@ export function readReply(req: ClientRequest, deadlineMs: number, keepChars = In
       res.on('close', cut);
     });
     // Stays on for the life of the request: destroying it can emit one more, and unheard that ends the server.
-    req.on('error', err => { if (status) cut(); else settle({ failed: 'error', detail: err.message, status }); });
+    // A name with several addresses, all refused, fails as an AggregateError with an empty message; its code is the reason.
+    req.on('error', (err: NodeJS.ErrnoException) => { if (status) cut(); else settle({ failed: 'error', detail: err.message || err.code || 'request failed', status }); });
   });
 }

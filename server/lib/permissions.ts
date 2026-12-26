@@ -77,7 +77,8 @@ const handoffs = new Map<string, number>();
  * Record that a wait for this session just fell back to the terminal dialog, so
  * the permission report that follows is that dialog and is not news.
  *
- * Called from every wait store's `settle` on any non-`answered` status. Plain
+ * Called from two wait stores' `settle`: questions (`pending.ts`) on any status but `answered`, plans (`plans.ts`) on any status but `rejected`. A held
+ * message (`messages.ts`) opens no dialog and never calls it. Plain
  * timestamps rather than timers: there is nothing to clean up if the dialog
  * never reports, and a stale entry is inert once its window passes.
  */

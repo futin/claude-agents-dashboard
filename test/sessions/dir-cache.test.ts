@@ -60,6 +60,34 @@ export function run(): number {
     assert.strictEqual(dirCacheStats().readdirs, 2);
   })) p++; else f++;
 
+  /** {@link fixture} with its mtime on a whole second, returned as `M`: a call's own clock then sits an exact distance from it. */
+  const stamped = (): { dir: string; M: number } => {
+    const dir = fixture();
+    const secs = Math.floor(Date.now() / 1000) - 60;
+    fs.utimesSync(dir, secs, secs);
+    return { dir, M: secs * 1000 };
+  };
+  /** The directory reads so far, after one call at each of `times`. */
+  const readsAfter = (dir: string, ...times: number[]): number => {
+    for (const t of times) cachedEntries(dir, t);
+    return dirCacheStats().readdirs;
+  };
+
+  if (test('a listing taken inside the racy window is not trusted later: what counts is when it was taken, not when it is asked for', () => {
+    resetDirCache();
+    const { dir, M } = stamped();
+    assert.strictEqual(readsAfter(dir, M + 1999, M + 10_000), 2);
+    assert.strictEqual(readsAfter(dir, M + 10_001), 2, 'the second listing was taken outside the window, so it is served');
+  })) p++; else f++;
+
+  if (test('the racy window ends at exactly 2000 ms: a listing taken then is served, one taken 1 ms earlier is not', () => {
+    resetDirCache();
+    const { dir, M } = stamped();
+    assert.strictEqual(readsAfter(dir, M + 2000, M + 2000), 1);
+    resetDirCache();
+    assert.strictEqual(readsAfter(dir, M + 1999, M + 1999), 2);
+  })) p++; else f++;
+
   if (test('an entry added to or removed from a warm dir shows on the next call', () => {
     resetDirCache();
     const dir = fixture();

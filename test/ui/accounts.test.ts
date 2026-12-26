@@ -5,7 +5,7 @@ import type { ReactNode } from 'react';
 import { account, accountsOf, limits } from '../accounts-fixture.js';
 import { installDom, renderHook, settle, test, type Dom } from '../client-dom.js';
 import {
-  accountLine, accountTagOf, currentUsage, filterAccount, fullestLimits, limitsOf, onAccount, pickedAccount, severalAccounts, signInNote, switchable
+  accountLine, accountTagOf, currentUsage, filterAccount, fullestLimits, limitsOf, limitsText, onAccount, pickedAccount, severalAccounts, signInNote, switchable
 } from '../../client/src/lib/accounts.js';
 
 export async function run(): Promise<number> {
@@ -64,7 +64,7 @@ export async function run(): Promise<number> {
 
   const now = Date.parse('2026-12-23T12:00:00Z');
   const HOUR = 3_600_000;
-  const reading = (five: number, week: number, fiveIn = HOUR, weekIn = 24 * HOUR) =>
+  const reading = (five: number | null, week: number | null, fiveIn = HOUR, weekIn = 24 * HOUR) =>
     limits(five, week, { fiveHourResetMs: now + fiveIn, weekResetMs: now + weekIn });
   tally(await test('rows on the picked account: all of them without a pick, never another account\'s or an unknown one, and always one that names none', () => {
     const rows = [{ id: 'a', accountUuid: 'acct-1' }, { id: 'b', accountUuid: 'acct-2' }, { id: 'c', accountUuid: null }, { id: 'd' }];
@@ -88,6 +88,31 @@ export async function run(): Promise<number> {
     assert.deepStrictEqual(of(null, reading(1, 2)), { fiveHour: 1, week: 2 });
     assert.strictEqual(of(null, null), null);
     assert.strictEqual(of(), null);
+  }));
+  const at = (...r: Parameters<typeof reading>) => account(1, { usage: reading(...r) });
+  tally(await test('the limits text names only the windows that were read, a 0% one included', () => {
+    assert.strictEqual(limitsText(at(42, null), now), '5h 42%');
+    assert.strictEqual(limitsText(at(null, 41), now), 'week 41%');
+    assert.strictEqual(limitsText(at(42, 41), now), '5h 42% · week 41%');
+    assert.strictEqual(limitsText(at(1, 0), now), '5h 1% · week 0%');
+  }));
+  tally(await test('the limits text says unknown when neither window was read, and when the account never was', () => {
+    assert.strictEqual(limitsText(at(null, null), now), 'limits unknown');
+    assert.strictEqual(limitsText(account(1, { usage: null }), now), 'limits unknown');
+  }));
+  tally(await test('one unread window stays null beside the other; two unread ones are no limits at all', () => {
+    assert.deepStrictEqual(limitsOf(at(42, null), now), { fiveHour: 42, week: null });
+    assert.deepStrictEqual(limitsOf(at(null, 41), now), { fiveHour: null, week: 41 });
+    assert.strictEqual(limitsOf(at(null, null), now), null);
+  }));
+  tally(await test('an unread window past its reset is still unread, not 0%', () => {
+    assert.deepStrictEqual(limitsOf(at(null, 41, -HOUR), now), { fiveHour: null, week: 41 });
+  }));
+  tally(await test('the fullest limits skip unread windows, and a window nobody read stays null', () => {
+    const of = (...pairs: [number | null, number | null][]) => fullestLimits(pairs.map(([five, week]) => at(five, week)), now);
+    assert.deepStrictEqual(of([42, null], [null, 41]), { fiveHour: 42, week: 41 });
+    assert.deepStrictEqual(of([42, null], [7, null]), { fiveHour: 42, week: null });
+    assert.strictEqual(of([null, null]), null);
   }));
   tally(await test('the line under an account\'s name: its sign-in when that is the news, else plan and reading', () => {
     const readAtMs = now - 240_000;

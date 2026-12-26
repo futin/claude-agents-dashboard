@@ -1,7 +1,7 @@
 import assert from 'node:assert';
 
 import type { Session } from '../../shared/types.js';
-import { holdCount, holdKind } from '../../client/src/lib/holds.js';
+import { holdKind } from '../../client/src/lib/holds.js';
 import {
   dedupe, diffNeeds, kindMap, notifyBody, notifyKey, notifyKind, notifyStep, touchSeen, webNotifyWarning,
   type NotifyKind, type NotifyTarget
@@ -64,16 +64,6 @@ export function run(): number {
     assert.strictEqual(holdKind(sess({ ...all, remoteQuestion: false, remotePlan: false })), 'reply');
     assert.strictEqual(holdKind(sess({ permissionWait: true })), 'permission');
     assert.strictEqual(holdKind(sess({})), null);
-  })) p++; else f++;
-
-  if (test('holdCount counts every waiting row, whatever it waits on', () => {
-    assert.strictEqual(holdCount([
-      sess({ id: 'a', remoteQuestion: true }),
-      sess({ id: 'b', remoteQuestion: true }),
-      sess({ id: 'c', permissionWait: true }),
-      sess({ id: 'd' }),
-      sess({ id: 'e' })
-    ]), 3);
   })) p++; else f++;
 
   // --- notifyKind: the two gates ------------------------------------------

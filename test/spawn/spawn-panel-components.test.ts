@@ -1,9 +1,9 @@
 /** `SpawnPanel` mounted in a browser: the project select fed by `/api/configs`, the request Launch sends from every control, the surface picker and the
  * toggles a desktop launch locks, the permission ceiling, the name check, the four exits and what holds them shut, the older-projects pin flow, and the
- * token prompt and error line a refused launch draws, and the account field a machine with two accounts gets. */
+ * token prompt and error line a refused launch draws, the account field a machine with two accounts gets, and the saved model and effort it starts on. */
 import assert from 'node:assert';
 
-import { act, createElement as h } from 'react';
+import { act, createElement as h, type ReactNode } from 'react';
 
 import { $, click, installDom, json, keyDown, render, settle, test, typeInto, type Dom, type Mounted } from '../client-dom.js';
 import { account, accountsOf, limits } from '../accounts-fixture.js';
@@ -40,6 +40,7 @@ export async function run(): Promise<number> {
   Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) } });
   const { default: SpawnPanel } = await import('../../client/src/components/SpawnPanel.js');
   const { AccountsProvider } = await import('../../client/src/hooks/useAccounts.js');
+  const { SettingsProvider } = await import('../../client/src/hooks/useSettings.js');
   const { resetTranscribeCache } = await import('../../client/src/hooks/useTranscribeAvailable.js');
   const { DESKTOP_HANDOVER_NOTE } = await import('../../client/src/lib/launchSurface.js');
   resetTranscribeCache();
@@ -64,12 +65,12 @@ export async function run(): Promise<number> {
 
   type Props = Partial<Parameters<typeof SpawnPanel>[0]>;
   interface Panel { m: Mounted; closes: number[]; launched: SpawnResponse[] }
-  async function mount(props: Props = {}): Promise<Panel> {
+  async function mount(props: Props = {}, wrap: (panel: ReactNode) => ReactNode = panel => panel): Promise<Panel> {
     const closes: number[] = [];
     const launched: SpawnResponse[] = [];
-    const m = await render(h(AccountsProvider, null, h(SpawnPanel, {
+    const m = await render(h(AccountsProvider, null, wrap(h(SpawnPanel, {
       onClose: () => closes.push(1), onLaunched: r => launched.push(r), spawnAvailable: true, ...props
-    })));
+    }))));
     return { m, closes, launched };
   }
   const prompt = (m: Mounted) => $<HTMLTextAreaElement>(m.container, 'textarea.qp-feedback');
@@ -117,6 +118,22 @@ export async function run(): Promise<number> {
       assert.strictEqual(toggle(m, 'Remote control', 'On').getAttribute('aria-pressed'), 'true', 'On turns it back on');
       assert.strictEqual(toggle(m, 'Close when done', 'Off').getAttribute('aria-pressed'), 'true', 'Off turns it back off');
       await m.unmount();
+    }));
+
+    tally(await test('the saved New sessions model and effort are preselected, and Launch sends them untouched', async () => {
+      localStorage.setItem('dashboard.settings', JSON.stringify({ spawnDefaultModel: 'opus', spawnDefaultEffort: 'high' }));
+      try {
+        serve();
+        const { m } = await mount({}, panel => h(SettingsProvider, null, panel));
+        const [, model, effort] = selects(m);
+        const shown = [model.value, effort.value];
+        await typeInto(prompt(m), 'go');
+        await click(send(m));
+        const sent = spawnBodies().map(b => [b.model, b.effort]);
+        await m.unmount();
+        assert.deepStrictEqual(shown, ['opus', 'high'], 'the selects');
+        assert.deepStrictEqual(sent, [['opus', 'high']], 'the one launch');
+      } finally { localStorage.clear(); }
     }));
 
     tally(await test('the empty select says loading while /api/configs is out, then no recent projects; Launch stays off without a project', async () => {

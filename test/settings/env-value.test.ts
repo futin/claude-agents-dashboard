@@ -167,6 +167,16 @@ export function run(): number {
       assert.strictEqual(r.status, 2, 'exit 2 separates "you called it wrong" from "the key is unset"');
       assert.strictEqual(r.stdout, '');
     })) p++; else f++;
+
+    // The token is set in the environment, so a `--env` that swallowed `--foo` as its path would print it and exit 0.
+    for (const args of [['--env', '--foo'], ['--env']]) {
+      if (test(`${args.join(' ')} is a usage error (exit 2), never a path`, () => {
+        const r = spawnSync(TSX, [SCRIPT, 'ANSWER_TOKEN', ...args], { encoding: 'utf8', env: { ...process.env, ANSWER_TOKEN: 'from-shell' } });
+        assert.strictEqual(r.status, 2, r.stdout + r.stderr);
+        assert.strictEqual(r.stdout, '');
+        assert.ok(r.stderr.includes('--env needs a path'), r.stderr);
+      })) p++; else f++;
+    }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

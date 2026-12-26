@@ -62,6 +62,13 @@ export async function run(): Promise<number> {
     assert.deepStrictEqual([d.running, d.finished], [1, 0]);
   })) p++; else f++;
 
+  if (await testAsync('a running subagent\'s row says which tool it called last', async () => {
+    const bash = { type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'b1', name: 'Bash', input: { command: 'pnpm test' } }] } };
+    const file = session([launch('t1', '2026-11-27T10:00:00Z'), ack('t1', 'a1', '2026-11-27T10:00:01Z')], { agentId: 'a1', recs: [bash] });
+    const d = (await buildSessionDetail('S1', file, { probe: null, registry: null }))!;
+    assert.deepStrictEqual([d.agents[0].status, d.agents[0].lastTool, d.agents[0].blockedReason], ['running', 'Bash(pnpm test)', null]);
+  })) p++; else f++;
+
   if (await testAsync('19: a row with no agentId gets null file facts and does not throw', async () => {
     const file = session([launch('t1', '2026-11-27T10:00:00Z'), ack('t1', null, '2026-11-27T10:00:01Z')]);
     const d = (await buildSessionDetail('S1', file, { probe: null, registry: null }))!;

@@ -64,13 +64,20 @@ test('T4.3 a conflicting rebase is aborted and the tree is left exactly as it wa
 
 test('T4.4 a dirty tree stops before anything is fetched or moved', (t) => {
   const w = world(t)
+  // Something to fetch, so a fetch that did run would show in the tracking ref too.
+  w.commit(w.b, { file: 'b.txt', content: 'from b\n', msg: 'b commit' })
+  w.git(w.b, 'push', 'origin', 'main')
+  const tracked = w.git(w.a, 'rev-parse', 'refs/remotes/origin/main')
   const head = w.git(w.a, 'rev-parse', 'HEAD')
   fs.writeFileSync(path.join(w.a, 'untracked.txt'), 'x\n')
+  const fetches = w.logFetches()
 
   const result = w.cli(w.a, ['sync'])
   assert.equal(result.json.ok, false)
   assert.equal(result.json.stop, 'dirty-tree')
   assert.equal(w.git(w.a, 'rev-parse', 'HEAD'), head)
+  assert.deepEqual(fetches(), [])
+  assert.equal(w.git(w.a, 'rev-parse', 'refs/remotes/origin/main'), tracked)
 })
 
 test('T4.5 an unreachable origin stops with fetch-failed', (t) => {
