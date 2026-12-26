@@ -282,9 +282,11 @@ export async function serveSpendBatch(params: URLSearchParams, res: ServerRespon
     return;
   }
   const done = new Map<string, SessionSpend>();
-  const all = Promise.all(ids.map(id => spendOf(id).then(r => { done.set(id, r.body); })));
   let timer: NodeJS.Timeout | undefined;
-  await Promise.race([all, new Promise<void>(resolve => { timer = setTimeout(resolve, spendBatchDeadlineMs); })]);
+  // Armed before the reads: what they do in this turn counts against the deadline too.
+  const deadline = new Promise<void>(resolve => { timer = setTimeout(resolve, spendBatchDeadlineMs); });
+  const all = Promise.all(ids.map(id => spendOf(id).then(r => { done.set(id, r.body); })));
+  await Promise.race([all, deadline]);
   clearTimeout(timer);
   const spends = ids.map(id => done.get(id) ?? { id, main: 0, subagents: 0, total: 0, compactions: 0, uncountedSubagents: 0, pending: true });
   const body: SpendBatch = { spends };
