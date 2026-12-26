@@ -241,8 +241,15 @@ export function run(): number {
     assert.deepStrictEqual(texts(tree), ['a', 'b']);
     const child = tree.items[0].children[0];
     assert.strictEqual(child.ordered, true);
-    assert.ok(child.start === 1 || child.start === null, `start ${child.start}`);
+    assert.strictEqual(child.start, 1);
     assert.deepStrictEqual(texts(child), ['x', 'y']);
+  })) p++; else f++;
+
+  if (test('a nested numbered list starts at its first written number', () => {
+    const tree = listTree(listOf('- a\n  3. x\n  4. y').items);
+    assert.strictEqual(tree.items[0].children.length, 1);
+    assert.strictEqual(tree.items[0].children[0].start, 3);
+    assert.deepStrictEqual(texts(tree.items[0].children[0]), ['x', 'y']);
   })) p++; else f++;
 
   if (test('nested numbered sub-items are not numbered as siblings of their parent', () => {
@@ -267,6 +274,42 @@ export function run(): number {
     assert.deepStrictEqual(texts(tree), ['a']);
     assert.strictEqual(tree.items[0].children.length, 1);
     assert.deepStrictEqual(texts(tree.items[0].children[0]), ['deep']);
+  })) p++; else f++;
+
+  // The whole tree in one comparable shape: each list's kind and start, each item's text and child lists.
+  type Shape = { ordered: boolean; start: number | null; items: { text: string; children: Shape[] }[] };
+  const shape = (n: ListNode): Shape =>
+    ({ ordered: n.ordered, start: n.start, items: n.items.map(i => ({ text: flat(i.spans), children: i.children.map(shape) })) });
+  const item = (text: string, ...children: Shape[]) => ({ text, children });
+  const ul = (...items: Shape['items']): Shape => ({ ordered: false, start: null, items });
+  const ol = (start: number, ...items: Shape['items']): Shape => ({ ordered: true, start, items });
+  const treeOf = (src: string) => {
+    assert.deepStrictEqual(parseMarkdown(src).map(b => b.t), ['list'], 'one list block');
+    return shape(listTree(listOf(src).items));
+  };
+
+  if (test('a nested item of the other kind starts a second child list, beside the first', () => {
+    assert.deepStrictEqual(treeOf('- a\n  - x\n  1. y'), ul(item('a', ul(item('x')), ol(1, item('y')))));
+  })) p++; else f++;
+
+  if (test('the items after a change of kind go to the new child list', () => {
+    assert.deepStrictEqual(treeOf('- a\n  1. x\n  - y\n  - z'), ul(item('a', ol(1, item('x')), ul(item('y'), item('z')))));
+  })) p++; else f++;
+
+  if (test('a second child list starts at its own first number', () => {
+    assert.deepStrictEqual(treeOf('- a\n  - x\n  3. y'), ul(item('a', ul(item('x')), ol(3, item('y')))));
+  })) p++; else f++;
+
+  if (test('a change of kind after a deeper list closes that list first, and the root goes on after it', () => {
+    assert.deepStrictEqual(treeOf('- a\n  - x\n    - p\n  1. y\n- b'), ul(item('a', ul(item('x', ul(item('p')))), ol(1, item('y'))), item('b')));
+  })) p++; else f++;
+
+  if (test('an item indented less than an over-indented child joins it, in one child list', () => {
+    assert.deepStrictEqual(treeOf('- a\n      - deep\n  - mid'), ul(item('a', ul(item('deep'), item('mid')))));
+  })) p++; else f++;
+
+  if (test('the root goes on after an over-indented child list', () => {
+    assert.deepStrictEqual(treeOf('- a\n      - deep\n  - mid\n- b'), ul(item('a', ul(item('deep'), item('mid'))), item('b')));
   })) p++; else f++;
 
   if (test('a bullet list and a numbered list are separate blocks', () => {
