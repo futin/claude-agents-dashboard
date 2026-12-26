@@ -237,12 +237,16 @@ export async function run(): Promise<number> {
     });
   }));
 
-  /** Node's shared pool for small buffers: the most a short copied fragment may keep alive. */
-  const POOL = 8192;
+  /**
+   * Node's shared pool for small buffers: the most a short copied fragment may keep alive. Read from Node, because the size is the version's choice: 8,192
+   * bytes on Node 22, 65,536 on Node 24. Every chunk the cases below read is larger than this, or a view of the chunk would pass for a copy.
+   */
+  const POOL = Buffer.poolSize;
   /** Complete records of 100 bytes, newline included, `bytes` in all. */
   const records = (bytes: number) => `{"p":"${'x'.repeat(91)}"}\n`.repeat(bytes / 100);
 
-  r(await testAsync('followJsonl: a 500 KB file that ends in a newline leaves at most 8,192 bytes held, not the chunk', async () => {
+  r(await testAsync('followJsonl: a 500 KB file that ends in a newline leaves at most one buffer pool held, not the chunk', async () => {
+    assert.ok(500_000 > POOL, `the pool is ${POOL} bytes: these files need to be larger`);
     await withFile(records(500_000), async file => {
       const tail = createTail();
       let n = 0;
@@ -269,26 +273,27 @@ export async function run(): Promise<number> {
     });
   }));
 
-  r(await testAsync('followJsonl: a 20,000-byte fragment is held in a buffer of exactly its own size', async () => {
-    const fragment = `{"p":"${'y'.repeat(19_994)}`;
+  r(await testAsync('followJsonl: a fragment too large for the pool is held in a buffer of exactly its own size', async () => {
+    const fragment = `{"p":"${'y'.repeat(POOL - 6)}`;
     await withFile(records(500_000) + fragment, async file => {
       const tail = createTail();
       followJsonl(file, fs.statSync(file).size, tail, () => {});
       assert.strictEqual(tail.partial.toString(), fragment);
-      assert.strictEqual(tail.partial.buffer.byteLength, 20_000);
+      assert.strictEqual(tail.partial.buffer.byteLength, POOL);
     });
   }));
 
-  r(await testAsync('sliced fold: a 1,000-byte line without a newline comes back whole, in a buffer of at most 8,192 bytes', async () => {
+  r(await testAsync('sliced fold: a 1,000-byte line without a newline comes back whole, in a buffer no larger than the pool', async () => {
     const line = 'z'.repeat(1000);
     await withFile(line, async file => {
       const got = await foldLinesInSlices(file, { offset: 0 }, 1000, () => {}, { sliceBytes: 64 });
       assert.strictEqual(got.status === 'done' && got.rest.toString(), line);
       assert.ok(got.status === 'done' && got.rest.buffer.byteLength <= POOL);
     });
-    // The same fragment at the end of a second slice of 15,500 bytes: a view would hold that whole slice.
-    await withFile(records(30_000) + line, async file => {
-      const got = await foldLinesInSlices(file, { offset: 0 }, 31_000, () => {}, { sliceBytes: 15_500 });
+    // The same fragment at the end of a second slice of twice the pool: a view would hold that whole slice.
+    const slice = Math.ceil(2 * POOL / 100) * 100;
+    await withFile(records(2 * slice - 1000) + line, async file => {
+      const got = await foldLinesInSlices(file, { offset: 0 }, 2 * slice, () => {}, { sliceBytes: slice });
       assert.strictEqual(got.status === 'done' && got.rest.toString(), line);
       assert.ok(got.status === 'done' && got.rest.buffer.byteLength <= POOL);
     });
