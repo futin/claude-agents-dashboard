@@ -266,6 +266,19 @@ export async function run(): Promise<number> {
       answer = () => ({ surface: 'dashboard', sessionId: 'sess-1' });
     }));
 
+    tally(await test('a copy answered after its chat was closed opens nothing: another chat may be open by then', async () => {
+      const got: string[] = [];
+      let land: (v: unknown) => void = () => {};
+      answer = () => new Promise(r => { land = r; });
+      const m = await mount(drawer(row({ surface: 'local' }), id => { got.push(id); }));
+      await click(go(m));
+      await m.unmount();
+      land({ surface: 'dashboard', sessionId: 'copy-3' });
+      for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r));
+      assert.deepStrictEqual(got, []);
+      answer = () => ({ surface: 'dashboard', sessionId: 'sess-1' });
+    }));
+
     tally(await test('a start answered after the control has gone sets no timer', async () => {
       let land: (v: unknown) => void = () => {};
       answer = () => new Promise(r => { land = r; });

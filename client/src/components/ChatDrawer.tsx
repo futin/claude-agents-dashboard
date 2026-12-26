@@ -229,8 +229,11 @@ export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAv
   // text typed meanwhile counts, and the follow-up on its own: it may be waiting with no box on screen.
   const followUpNow = useRef(followUp);
   followUpNow.current = followUp;
+  // A start can also be answered after this chat was closed: by then another one may be open, with its own text, and this drawer knows nothing of it.
+  const closed = useRef(false);
+  useEffect(() => { closed.current = false; return () => { closed.current = true; }; }, []);
   const openCopy = onOpenSession && ((id: string): boolean => {
-    if (keepOpen.current || followUpNow.current.trim() !== '') return false;
+    if (closed.current || keepOpen.current || followUpNow.current.trim() !== '') return false;
     onOpenSession(id);
     return true;
   });

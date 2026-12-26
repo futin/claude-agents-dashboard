@@ -191,6 +191,16 @@ export function SessionsView({ onLink }: {
 
   const chatSession = chatDrawerSession(chatId, data, fetchedChat);
 
+  // A copy started from a card can be answered after a chat was opened, and switching then would take that drawer down with the text typed in it (#889). So a
+  // card opens a chat only while none shows; `false` makes it say where the copy is. The drawer's own copy asks the drawer instead.
+  const chatShown = useRef(false);
+  chatShown.current = !!chatSession;
+  const openChat = (id: string): boolean => {
+    if (chatShown.current) return false;
+    setChatId(id);
+    return true;
+  };
+
   let body: React.ReactNode;
   // `shown === null` again only so TypeScript narrows the else branch; `sessionsEmpty` already counts loading as empty.
   if (shown === null || sessionsEmpty(shown, phantoms)) {
@@ -205,11 +215,11 @@ export function SessionsView({ onLink }: {
     );
   } else {
     const spawnAvailable = remoteAnswer.state?.spawnAvailable;
-    const common = { sessions: shown, launching: phantoms, expanded, onToggle: toggle, onOpenChat: setChatId, spawnAvailable };
+    const common = { sessions: shown, launching: phantoms, expanded, onToggle: toggle, onOpenChat: openChat, spawnAvailable };
     body = drawn === 'list' ? <ListView {...common} />
-      : drawn === 'split' ? <SplitView sessions={shown} launching={phantoms} selectedId={splitId} onSelect={setSplitId} onOpenChat={setChatId} spawnAvailable={spawnAvailable} />
+      : drawn === 'split' ? <SplitView sessions={shown} launching={phantoms} selectedId={splitId} onSelect={setSplitId} onOpenChat={openChat} spawnAvailable={spawnAvailable} />
       : drawn === 'tiles' ? <TilesView {...common} />
-      : drawn === 'triage' ? <TriageView sessions={shown} launching={phantoms} onOpenChat={setChatId} spawnAvailable={spawnAvailable} />
+      : drawn === 'triage' ? <TriageView sessions={shown} launching={phantoms} onOpenChat={openChat} spawnAvailable={spawnAvailable} />
       : <BoardView {...common} />;
   }
 

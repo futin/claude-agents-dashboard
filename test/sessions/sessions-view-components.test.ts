@@ -374,6 +374,31 @@ export async function run(): Promise<number> {
       await m.unmount();
     }));
 
+    tally(await test('a copy started from a card, answered while another chat is open, leaves that chat and its text; the card says where the copy is', async () => {
+      fresh();
+      const accounts = accountsOf([account(1, { usage: limits(100, 40) }), account(2)]);
+      const stopped: Session = { ...rowFor('term-1'), status: 'incomplete', surface: 'local', accountUuid: 'acct-1', stopState: undefined,
+        apiError: { kind: 'rate_limit', resetsAtMs: null, text: '' } };
+      const open: Session = { ...rowFor('mine-1'), sessionName: 'Open one', status: 'idle', surface: 'dashboard', stopState: undefined, processLive: undefined,
+        desktopOwned: undefined, apiError: undefined };
+      const copied: Session = { ...rowFor(LAUNCHED), sessionName: 'Second half', accountUuid: 'acct-2' };
+      let land: (v: unknown) => void = () => {};
+      serve({ payload: () => copy({ sessions: [stopped, open, copied], launching: [] }), accounts, spawn: () => new Promise(r => { land = r; }) });
+      const m = await render(h(AccountsProvider, null, h(View, {})));
+      await until(() => m.container.querySelector('.cont-go') !== null, 'the control on the board');
+      await click($(m.container, '.s-body .cont-go'));
+      await click($([...m.container.querySelectorAll('.board .bcard')].find(c => c.textContent!.includes('Open one'))!, '.bfoot > .cbtn'));
+      await until(() => m.container.querySelector('aside.chat .qpanel.resume textarea') !== null, 'the resume box');
+      const box = $<HTMLTextAreaElement>(m.container, 'aside.chat .qpanel.resume textarea');
+      await typeInto(box, 'half a reply');
+      await act(async () => { land({ surface: 'dashboard', sessionId: LAUNCHED }); });
+      await settle();
+      assert.ok(m.container.querySelector('aside.chat .qpanel.resume textarea') === box, 'the open chat was not replaced');
+      assert.strictEqual(box.value, 'half a reply');
+      assert.strictEqual($(m.container, '.s-body .cont-done').textContent, 'The copy is running. Find it under Sessions.');
+      await m.unmount();
+    }));
+
     const TWO = accountsOf([account(1), account(2, { name: 'Personal' })]);
     const mine: Session = { ...rowFor('mine-1'), sessionName: 'On one', status: 'working', accountUuid: 'acct-1' };
     const other: Session = { ...rowFor('other-1'), sessionName: 'On two', status: 'working', accountUuid: 'acct-2' };

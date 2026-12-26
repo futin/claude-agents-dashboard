@@ -106,7 +106,8 @@ unknown". A spend limit looks the same on disk and gets the same button, though 
 write one conversation, so the copy is a new session (`--resume <original> --fork-session`, with an id the dashboard makes) and the original stays as it is. The
 checks are `copyTarget`'s ([spawn-resume](spawn-resume.md#continuing-on-another-account-and-copies)). The copy's chat opens in
 place of this one, unless the drawer still holds typed text or an unsent note: a copy starts with a fixed line, so that text would be lost. The drawer then
-stays, and the control says that the copy is under Sessions (#889).
+stays, and the control says that the copy is under Sessions (#889). A drawer closed before the start is answered opens nothing: another chat may be open by then.
+A copy started from a card opens its chat only while no other chat shows, for the same reason.
 
 In a desktop launch the picked account runs the first turn. Later turns use the account of whichever Claude window opens the session, which the dashboard cannot
 choose.
