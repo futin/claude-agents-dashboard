@@ -4,8 +4,8 @@
  * owns, and says in plain words what it holds. React only renders these.
  */
 import { describeCron, isManualCron, parseCron } from '../../../shared/cron';
-import { frontmatterFence, frontmatterKeyIndex, scalarEnd, writeFrontmatterLine, type FrontmatterFence } from '../../../shared/frontmatter';
-import { DEFAULT_TIMEOUT_MS, KEY_ORDER, PERMISSION_MODES, TIMEOUT_RE, fileEntry, matchPin, unquote, type JobError, type PinSnapshot } from '../../../shared/routine-file';
+import { frontmatterFence, frontmatterKeyIndex, writeFrontmatterLine, type FrontmatterFence } from '../../../shared/frontmatter';
+import { DEFAULT_TIMEOUT_MS, KEY_ORDER, PERMISSION_MODES, TIMEOUT_RE, fileEntry, inlineList as inlineItems, matchPin, readKey, type JobError, type PinSnapshot } from '../../../shared/routine-file';
 import { entryPin, pinLabels, readForeach, setRepos, type ForeachMode, type PinLabel } from './routines';
 
 export type FormKind = 'shell' | 'claude' | null;
@@ -109,14 +109,10 @@ export function frontmatterReadable(text: string): boolean {
   return doc(text) !== null;
 }
 
-/** The first top-level `key:` line of the frontmatter: its value without a trailing comment or one pair of quotes, and its 1-based line in the file. */
+/** The first top-level `key:` line of the frontmatter: its value as the parser reads it ({@link readKey}), and its 1-based line in the file. */
 export function fmValue(text: string, key: string): { value: string; line: number } | null {
   const d = doc(text);
-  if (!d) return null;
-  const at = frontmatterKeyIndex(d, key);
-  if (at === -1) return null;
-  const rest = strip(d.lines[at]).slice(key.length + 1).trimStart();
-  return { value: unquote(rest.slice(0, scalarEnd(rest))), line: at + 1 };
+  return d && readKey(d, key);
 }
 
 /**
@@ -161,13 +157,8 @@ function scalar(text: string, key: string): Read<string | null> {
  * syntax there. Null when absent or empty, UNREADABLE for a block under it.
  */
 function rawScalar(text: string, key: string): Read<string | null> {
-  const d = doc(text);
-  if (!d) return UNREADABLE;
-  const at = frontmatterKeyIndex(d, key);
-  if (at === -1) return null;
-  const v = strip(d.lines[at]).slice(key.length + 1).trim();
-  if (/^[>|][+-]?$/.test(v) || (v === '' && blockFollows(d, at))) return UNREADABLE;
-  return v || null;
+  const v = scalar(text, key);
+  return v === '' ? null : v;
 }
 
 /** Set or remove a shell-line key: an existing line is replaced whole (nothing after a ` #` survives, it was part of the old command). */
@@ -186,9 +177,7 @@ function inlineList(text: string, key: string): Read<string[] | null> {
   const v = scalar(text, key);
   if (v === UNREADABLE) return UNREADABLE;
   if (v === null || v === '') return null;
-  const m = /^\[(.*)\]$/.exec(v);
-  if (!m) return UNREADABLE;
-  return m[1].trim() === '' ? [] : m[1].split(',').map(x => unquote(x.trim()));
+  return inlineItems(v) ?? UNREADABLE;
 }
 
 /** Write each key whose value changed; a null or blank value removes the line, and one holding a `#` comment start is quoted so it reads back whole. */
@@ -588,11 +577,8 @@ export const FIELDS: {
   tools: FieldDef<Tools>;
 } = { schedule, repos, script, prompt, model, permission, limits, tools };
 
-/** Which row owns a frontmatter key's line. */
-const OWNER: Record<string, FieldId> = {
-  cron: 'schedule', foreach: 'repos', cwd: 'repos', model: 'model', effort: 'model', 'permission-mode': 'permission',
-  'allowed-tools': 'tools', 'max-turns': 'limits', timeout: 'limits', when: 'limits',
-};
+/** Which row owns a frontmatter key's line, read off each field's `keys`. */
+const OWNER: Record<string, FieldId> = Object.fromEntries(Object.values(FIELDS).flatMap(f => f.keys.map(key => [key, f.id])));
 
 /**
  * Hand each validator error to the row that owns its line (§Validation in rows). Three errors are matched by message, since the validator pins them to

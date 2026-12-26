@@ -172,13 +172,13 @@ export function GitDv({ ahead, behind }: { ahead: number; behind: number }) {
   );
 }
 
-/** The bar half is 56px, matching `.git-dvbar`'s grid columns. */
+/** Each half is `GIT_BAR_HALF_PX` wide, the same as `.git-dvbar`'s side columns. */
 export function GitDvBar({ ahead, behind, max }: { ahead: number; behind: number; max: number }) {
   return (
     <span className="git-dvbar" aria-hidden="true">
-      <i className="bb" style={{ width: gitBarWidth(behind, max, 56) }} />
+      <i className="bb" style={{ width: gitBarWidth(behind, max) }} />
       <i className="bc" />
-      <i className="ba" style={{ width: gitBarWidth(ahead, max, 56) }} />
+      <i className="ba" style={{ width: gitBarWidth(ahead, max) }} />
     </span>
   );
 }

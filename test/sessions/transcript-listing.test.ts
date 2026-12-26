@@ -5,9 +5,8 @@ import path from 'node:path';
 
 import { findTranscript } from '../../server/lib/scan.js';
 import {
-  LISTING_MAX_AGE_MS, publishListing, resetListingCache, resolveTranscript, sharedListing
+  LISTING_MAX_AGE_MS, resetListingCache, resolveTranscript, sharedListing
 } from '../../server/lib/transcript-listing.js';
-import type { TranscriptRef } from '../../server/lib/scan.js';
 
 function test(name: string, fn: () => void): boolean {
   resetListingCache();
@@ -58,19 +57,21 @@ export function run(): number {
 
   if (test('maxAgeMs narrows the window: the default serves a 1.5 s-old listing, a 1 s max walks again', () => {
     withRoot((root, write) => {
-      const refs: TranscriptRef[] = [];
-      publishListing(root, refs, T);
+      write('-p', 'a');
+      const first = sharedListing(root, T);
       write('-p', 'late');
-      assert.strictEqual(sharedListing(root, T + 1500), refs, 'the default max age serves the held array');
-      assert.deepStrictEqual(sharedListing(root, T + 1500, 1000).map(r => r.id), ['late'], 'a 1 s max age walks and sees the new file');
+      assert.strictEqual(sharedListing(root, T + 1500), first, 'the default max age serves the held array');
+      assert.deepStrictEqual(sharedListing(root, T + 1500, 1000).map(r => r.id).sort(), ['a', 'late'], 'a 1 s max age walks and sees the new file');
     });
   })) p++; else f++;
 
-  if (test('a published listing is served as is, with no disk read', () => {
-    const root = path.join(os.tmpdir(), 'cad-listing-does-not-exist-' + process.pid);
-    const refs: TranscriptRef[] = [{ file: path.join(root, '-p', 'x.jsonl'), dirName: '-p', id: 'x', mtimeMs: T, size: 1 }];
-    publishListing(root, refs, T);
-    assert.strictEqual(sharedListing(root, T + 100), refs);
+  if (test('a held listing is served as is, with no disk read', () => {
+    withRoot((root, write) => {
+      write('-p', 'a');
+      const first = sharedListing(root, T);
+      fs.rmSync(root, { recursive: true, force: true });
+      assert.strictEqual(sharedListing(root, T + 100), first, 'the folder is gone, the held array is not');
+    });
   })) p++; else f++;
 
   if (test('a call for another root inside the age lists that root, never the held one', () => {

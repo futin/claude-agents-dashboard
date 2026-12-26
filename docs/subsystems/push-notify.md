@@ -72,10 +72,10 @@ per batch: one sound per batch whatever the OS would have done, and the beep sti
 the banner is blocked.
 
 The Board card's `Need you` count is a different thing wearing a similar name: **it counts every
-surface, not just headless ones.** It mirrors the chat buttons (`Answer` / `Plan?` / `Reply?` /
-`Allow?`) one for one, because a count labelled "need you" that omitted a row visibly saying it
-needs you would be worse than no count. Same precedence ladder, `holdKind` in
-`client/src/lib/holds.ts`, shared with the row tabs so the two cannot drift.
+surface, not just headless ones.** It is the size of the `needs` pile of `triageGroups` (`client/src/lib/triage.ts`): every hold a chat button names
+(`Answer` / `Plan?` / `Reply?` / `Allow?`), plus a terminal question the hook did not catch (status `question`). A count labelled "need you" that omitted a
+row visibly saying it needs you would be worse than no count. The holds come from `holdKind` in `client/src/lib/holds.ts`, shared with the chat buttons so
+the two cannot drift.
 
 ### Where it cannot reach
 

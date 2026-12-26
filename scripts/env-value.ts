@@ -70,7 +70,7 @@ for (let i = 0; i < argv.length; i++) {
   const arg = argv[i];
   if (arg === '--env') {
     const next = argv[++i];
-    if (next === undefined) usage('--env needs a path');
+    if (next === undefined || next.startsWith('--')) usage('--env needs a path');
     envPath = path.resolve(next);
   } else if (arg.startsWith('-')) {
     usage(`unknown option: ${arg}`);

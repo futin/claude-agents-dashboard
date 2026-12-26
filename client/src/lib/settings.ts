@@ -80,7 +80,7 @@ export type ContentWidth = 'fixed' | 'full';
 export interface Settings {
   theme: ThemeId;
   density: Density;
-  /** Percent. Applied as a `zoom` factor on <body>. */
+  /** Percent. Applied as a `zoom` factor on `.shell` (`styles.css`), never on <body>. */
   fontScale: number;
   /** Poll interval for the live views, in ms. */
   refreshMs: number;

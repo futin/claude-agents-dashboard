@@ -142,18 +142,10 @@ export function syncKeyDisabled(phase: SyncPhase | null, s: { pending: boolean; 
   return !idle || s.pending;
 }
 
-export function syncButtonText(phase: SyncPhase | null, pending: boolean): string {
-  if (pending) return 'Starting…';
-  if (!phase) return 'Sync';
-  // No "· open" suffix: the running key is already tinted and turning, which says it is live and clickable; the disabled states carry the ellipsis.
-  if (phase.kind === 'running') return 'Syncing';
-  if (phase.kind === 'launching' || phase.kind === 'unseen') return 'Syncing…';
-  return 'Sync';
-}
-
-/** The label on the redesigned Git keys: the verbs the repo needs when idle, a caller's own wording beating them; the live phases read as `syncButtonText` does. */
+/** The label on the Git keys. A POST that is out and the live phases speak first; an idle key says the caller's own wording, else the verbs the repo needs, else plain `Sync`. */
 export function syncKeyLabel(phase: SyncPhase | null, pending: boolean, opts: { verbs?: readonly string[]; label?: string } = {}): string {
   if (pending) return 'Starting…';
+  // No "· open" suffix: the running key is already tinted and turning, which says it is live and clickable; the disabled states carry the ellipsis.
   if (phase?.kind === 'running') return 'Syncing';
   if (phase?.kind === 'launching' || phase?.kind === 'unseen') return 'Syncing…';
   if (opts.label) return opts.label;

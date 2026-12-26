@@ -7,7 +7,7 @@ How the Token value card detects an off-peak limit boost, and why its weekend co
 
 Anthropic has run a time-of-day capacity promotion once: 2026-03-13 → 2026-03-27, limits raised outside weekday 08:00–14:00 ET and all weekend.
 `detectBoost` watches for the next one and the card says so in one line when it fires, and **says nothing at all** when it does not — the null
-case is the live case, and its only trace is the `Off-peak boost` entry in the `How to read this` drawer. Detection and display only: no
+case is the live case, and its only trace is the `Off-peak boost` entry in the Definitions sheet. Detection and display only: no
 "best hour to start" advice, no scheduling, no forecast integration.
 
 It is pure over the same 5-hour `Interval[]` `shapeUsageRates` already built — no second join, no second read — and every rate in it is

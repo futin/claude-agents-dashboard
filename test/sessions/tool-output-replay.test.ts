@@ -260,18 +260,60 @@ export function run(): number {
   })) p++; else f++;
 
   // The CLI's numeric flags: a value Number() cannot read is refused with exit 1, never carried on as NaN — `st.size > NaN * MB` is always false, so a
-  // NaN --max-file-mb would silently switch the size skip off. A valid value still runs (an empty --root, so it finishes at once).
+  // NaN --max-file-mb would silently switch the size skip off. A valid value still runs (an empty --root, so it finishes at once). --days, and a flag
+  // with no value, are refused by the shared reader (`scripts/lib/cli-args.ts`) with its exit 2.
   const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
   const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'tor-cli-'));
   const cli = (...args: string[]) =>
     spawnSync(process.execPath, ['--import', 'tsx', 'scripts/tool-output-replay.ts', '--root', empty, ...args], { cwd: ROOT, encoding: 'utf8' });
-  for (const [flag, value] of [['--max-file-mb', 'abc'], ['--max-file-mb', '0'], ['--max-file-mb', '-5'], ['--days', 'abc']] as const) {
+  for (const [flag, value] of [['--max-file-mb', 'abc'], ['--max-file-mb', '0'], ['--max-file-mb', '-5'], ['--thresholds', '4,abc']] as const) {
     if (test(`CLI: ${flag} ${value} exits 1 naming the flag`, () => {
       const r = cli(flag, value);
       assert.strictEqual(r.status, 1, r.stdout + r.stderr);
-      assert.match(r.stderr, new RegExp(`${flag} must be a positive number`));
+      assert.match(r.stderr, new RegExp(`${flag} must be (a positive number|positive KB values)`));
     })) p++; else f++;
   }
+  if (test('CLI: --days abc exits 2 with the shared reader\'s message', () => {
+    const r = cli('--days', 'abc');
+    assert.strictEqual(r.status, 2, r.stdout + r.stderr);
+    assert.strictEqual(r.stderr.trim(), '--days must be a positive whole number, got "abc"');
+    assert.strictEqual(r.stdout, '');
+  })) p++; else f++;
+  for (const [flag, ...rest] of [['--project', '--json'], ['--project'], ['--thresholds', '--json']]) {
+    if (test(`CLI: ${[flag, ...rest].join(' ')} exits 2, never taking the next flag as the value`, () => {
+      const r = cli(flag, ...rest);
+      assert.strictEqual(r.status, 2, r.stdout + r.stderr);
+      assert.strictEqual(r.stderr.trim(), `${flag} needs a value, got nothing`);
+      assert.strictEqual(r.stdout, '');
+    })) p++; else f++;
+  }
+  if (test('CLI: --project foo --json runs, and prints JSON', () => {
+    const r = cli('--project', 'foo', '--json');
+    assert.strictEqual(r.status, 0, r.stderr);
+    assert.strictEqual(typeof JSON.parse(r.stdout), 'object');
+  })) p++; else f++;
+  if (test('CLI: an unknown argument, a stray word included, exits 1 naming it', () => {
+    for (const bad of ['--bogus', 'stray']) {
+      const r = cli(bad);
+      assert.strictEqual(r.status, 1, r.stdout + r.stderr);
+      assert.ok(r.stderr.startsWith(`unknown argument ${bad}\nusage: `), r.stderr);
+    }
+  })) p++; else f++;
+  // The shared reader reads the first occurrence only, so a second one is refused: skipping it would let an unknown flag, a missing value or an
+  // unreadable value through unseen.
+  for (const args of [['--days', '5', '--days', '--bogus'], ['--project', 'a', '--project'], ['--days', '7', '--days', '30'], ['--root', empty]]) {
+    const flag = args[0];
+    if (test(`CLI: a repeated ${flag} (${flag === '--root' ? 'after the one every case passes' : args.join(' ')}) exits 1 naming it`, () => {
+      const r = cli(...args);
+      assert.strictEqual(r.status, 1, r.stdout + r.stderr);
+      assert.ok(r.stderr.startsWith(`${flag} given more than once\nusage: `), r.stderr);
+      assert.strictEqual(r.stdout, '');
+    })) p++; else f++;
+  }
+  if (test('CLI: each value flag given once runs', () => {
+    const r = cli('--days', '7', '--project', 'a', '--thresholds', '4,8', '--max-file-mb', '64', '--json');
+    assert.strictEqual(r.status, 0, r.stderr);
+  })) p++; else f++;
   if (test('CLI: a valid --max-file-mb runs to the end', () => {
     const r = cli('--max-file-mb', '64', '--json');
     assert.strictEqual(r.status, 0, r.stderr);

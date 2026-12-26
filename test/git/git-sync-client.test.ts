@@ -14,7 +14,7 @@ import { DEFAULT_SETTINGS } from '../../client/src/lib/settings.js';
 import { EFFORTS, MODELS, NAME_CAP, NAME_RE } from '../../client/src/lib/spawnOptions.js';
 import {
   GIT_SYNC_PROMPT, SYNC_NEEDS_TOKEN, SYNC_NEVER_SEEN_TTL_MS, SYNC_RUNS_KEY, SYNC_UNSEEN_TTL_MS,
-  canSync, parseSyncRuns, runFor, syncButtonText, syncFailedText, syncKeyDisabled, syncKeyLabel, syncLaunchErrorText, syncOffText, syncPhase, syncRequest, syncSessionName,
+  canSync, parseSyncRuns, runFor, syncFailedText, syncKeyDisabled, syncKeyLabel, syncLaunchErrorText, syncOffText, syncPhase, syncRequest, syncSessionName,
   type SyncPhase, type SyncRun,
 } from '../../client/src/lib/gitSync.js';
 
@@ -241,17 +241,6 @@ export function run(): number {
     assert.deepStrictEqual(parseSyncRuns({ '': RUN }), {});
   })) p++; else f++;
 
-  if (test('button text for every phase', () => {
-    const running: SyncPhase = { kind: 'running', session: session('s1', 'working') };
-    assert.strictEqual(syncButtonText(null, false), 'Sync');
-    assert.strictEqual(syncButtonText(null, true), 'Starting…');
-    assert.strictEqual(syncButtonText(running, false), 'Syncing');
-    assert.strictEqual(syncButtonText({ kind: 'launching' }, false), 'Syncing…');
-    assert.strictEqual(syncButtonText({ kind: 'unseen' }, false), 'Syncing…');
-    assert.strictEqual(syncButtonText({ kind: 'ended' }, false), 'Sync');
-    assert.strictEqual(syncButtonText({ kind: 'failed', error: null }, false), 'Sync');
-  })) p++; else f++;
-
   if (test('failed-launch note, with and without an error', () => {
     assert.strictEqual(syncFailedText('repo', 'boom'), 'git-sync in repo failed to start: boom');
     assert.strictEqual(syncFailedText('repo', null), 'git-sync in repo failed to start.');
@@ -364,6 +353,8 @@ export function run(): number {
   if (test('syncKeyLabel: idle reads the label, else the verbs, else Sync', () => {
     assert.strictEqual(syncKeyLabel(null, false), 'Sync');
     assert.strictEqual(syncKeyLabel(null, false, { verbs: ['commit', 'pull'] }), 'Sync · commit + pull');
+    assert.strictEqual(syncKeyLabel({ kind: 'ended' }, false), 'Sync');
+    assert.strictEqual(syncKeyLabel({ kind: 'failed', error: null }, false), 'Sync');
     assert.strictEqual(syncKeyLabel({ kind: 'ended' }, false, { verbs: [] }), 'Sync');
     assert.strictEqual(syncKeyLabel({ kind: 'failed', error: null }, false, { label: 'Clean up via Sync' }), 'Clean up via Sync');
     assert.strictEqual(syncKeyLabel(null, false, { verbs: ['push'], label: 'Clean up via Sync' }), 'Clean up via Sync');

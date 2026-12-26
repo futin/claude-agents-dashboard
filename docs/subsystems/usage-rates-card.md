@@ -152,7 +152,7 @@ the figure the phone reader came for.
    beside a fitted figure, which is the whole reason that column exists.
 
    `collecting` is a **first-class row**, not an omission. The old board folded those rows
-   onto a `hasFigures` fold line; in a table a dash is a legible cell, and a model that has
+   onto a fold line; in a table a dash is a legible cell, and a model that has
    vanished is indistinguishable from a model that was never seen. The collecting *hint*
    is still hoisted to one note under the table — it is a fact about the measurement, and
    five identical sentences read as five findings.
@@ -263,9 +263,9 @@ run lengths and `BOOST_DAYS` from `usage-boost.ts` — so no sentence types a nu
 Every string the page says is a pure function in
 `client/src/lib/usageRatesFormat.ts`, so the statements are testable without a
 browser (`test/usage/usage-rates-format.test.ts`; `pnpm test` prints the case count). The functions return
-*parts* — a headline and its counts, a current clause and a baseline clause —
-rather than pre-joined sentences, so a component can set one clause apart from
-another; the copy still lives in the lib. The 7-day floor is a
+*parts* — a figure and its sub-line, a badge label and its hint —
+rather than pre-joined sentences, so a component can set one apart from the
+other; the copy still lives in the lib. The 7-day floor is a
 named constant there and is deliberately **not** imported from
 `BASELINE_FLOORS`: the only thing crossing the FE/BE boundary in this repo is the
 typed JSON in `shared/types.ts`, and a client module importing server code would

@@ -12,16 +12,17 @@ import type { FetchClock, GitBranch, GitStatsResponse, RepoGitStats } from '../.
 import { OWNED_KEYS } from '../../client/src/hooks/useSettings.js';
 import { DEFAULT_GIT_LAYOUT, GIT_LAYOUTS, WIDE_ONLY_GIT_LAYOUTS, drawableGitLayout, gitLayoutsFor, isGitLayout, parseGitLayout } from '../../client/src/lib/gitLayouts.js';
 import {
-  FETCH_NEEDS_TOKEN, GIT_BAND_SUB, GIT_CLOCK_NAME, GIT_LOAD_FAILED, GIT_LOADING, GIT_NO_OPEN_BRANCHES, GIT_NO_PINS, GIT_POP_LABEL, GIT_UPDATE_FAILED,
+  FETCH_NEEDS_TOKEN, GIT_BAND_SUB, GIT_CLOCK_NAME, GIT_LOAD_FAILED, GIT_LOADING, GIT_NO_PINS, GIT_POP_LABEL,
   KEY_NOW, METER_FETCH, METER_NEXT, METER_SYNC, READ_FAILED, READ_FETCHING, READ_OFF, READ_OVERDUE, READ_PENDING, READ_SYNCING, ROW_FETCH_ALL, ROW_LOCAL_SYNC,
   GIT_CLEAN_LINE, SYNC_ROW_FAILED_SUB, SYNC_ROW_SUB,
   fetchPeriodText, fetchRowSub, fetchTroubleWord,
-  gitBranchChipText, gitFirstLoadText, gitBranchCounts, gitFetchedAgeText, gitFetchedText, gitMergedText, gitMoreText, gitNotShownText, gitStateSentence,
-  gitInspectorAgoText, gitTroubleLines, gitTrunkVsOriginText, gitWhyLine, gitUncommittedText, gitUpstreamText, gitVisibleBranches,
+  gitBranchChipText, gitFirstLoadText, gitBranchCounts, gitFetchedAgeText, gitFetchedText, gitMergedText, gitNotShownText, gitStateSentence,
+  gitInspectorAgoText, gitTroubleLines, gitTrunkVsOriginText, gitWhyLine,
 } from '../../client/src/lib/gitStatsText.js';
 import { formatAgo } from '../../client/src/lib/format.js';
 import type { GitAssessed, GitLevel, GitProblem } from '../../client/src/lib/gitLevels.js';
 import { GIT_BAR_HALF_PX, GIT_BAR_MIN_PX, gitBarMax, gitBarWidth } from '../../client/src/lib/gitBar.js';
+import { gitUpstreamShown } from '../../shared/gitUpstream.js';
 import { GIT_POLL_MS, gitStatsAnswer, gitStatsUrl, isGitStatsBody, startGitPoll } from '../../client/src/lib/gitPoll.js';
 import {
   FETCH_FOLLOW_MS, GIT_FETCH_OPTIONS, countdownText, createFollowTracker, createPollGate, fetchFailureOf, fetchKeyState, fetchKeyStateOf, fetchReading, fetchStartBlocked, followUp, skewOf,
@@ -29,6 +30,8 @@ import {
 } from '../../client/src/lib/gitClock.js';
 import { SYNC_NEEDS_TOKEN } from '../../client/src/lib/gitSync.js';
 import { READ_ONLY_TEXT } from '../../client/src/lib/writeRefusal.js';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 function test(name: string, fn: () => void): boolean {
   try { fn(); console.log('  ✓ ' + name); return true; }
@@ -124,19 +127,13 @@ export function run(): number {
     assert.strictEqual(gitBranchChipText(okRepo('a', { branch: null, detachedSha: 'a1b2c3d', onTrunk: false })), 'detached at a1b2c3d');
   })) p++; else f++;
 
-  if (test('uncommitted: 4 → "4 uncommitted", 0 → "clean"', () => {
-    assert.strictEqual(gitUncommittedText(4), '4 uncommitted');
-    assert.strictEqual(gitUncommittedText(0), 'clean');
-  })) p++; else f++;
-
   if (test('fetched: null → never fetched, 2h ago → "fetched 2h ago", a future mtime clamps to "fetched 0s ago"', () => {
     assert.strictEqual(gitFetchedAgeText(null), 'never fetched');
     assert.strictEqual(gitFetchedAgeText(Date.now() - 2 * 3_600_000), 'fetched 2h ago');
     assert.strictEqual(gitFetchedAgeText(Date.now() + 5 * 60_000), 'fetched 0s ago');
   })) p++; else f++;
 
-  if (test('more / not shown / merged counters', () => {
-    assert.strictEqual(gitMoreText(8), '+3 more');
+  if (test('not shown / merged counters', () => {
     assert.strictEqual(gitNotShownText(60), '10 more not shown (over 50)');
     assert.strictEqual(gitMergedText(7), '7 merged branches hidden');
     assert.strictEqual(gitMergedText(1), '1 merged branch hidden');
@@ -149,11 +146,9 @@ export function run(): number {
     assert.strictEqual(gitStateSentence({ dirName: 'a', name: 'a', path: '/x', state: 'error', message: 'timed out' }), "Couldn't read: timed out");
   })) p++; else f++;
 
-  if (test('page-level copy: no open branches, no pins, first fetch failed, later fetch failed', () => {
-    assert.strictEqual(GIT_NO_OPEN_BRANCHES, 'no open branches');
+  if (test('page-level copy: no pins, first fetch failed', () => {
     assert.strictEqual(GIT_NO_PINS, 'No pinned projects yet. Pin one under Projects.');
     assert.strictEqual(GIT_LOAD_FAILED, "Couldn't load git stats. Retrying every 30s.");
-    assert.strictEqual(GIT_UPDATE_FAILED, "couldn't update");
   })) p++; else f++;
 
   if (test('before the first payload: "Loading…" while waiting, the failure sentence once the first fetch failed', () => {
@@ -169,14 +164,6 @@ export function run(): number {
     assert.strictEqual(gitBranchCounts(branch('x', { ahead: null, behind: null })), null);
   })) p++; else f++;
 
-  if (test('gitVisibleBranches: newest 5 collapsed, all when expanded', () => {
-    const bs = Array.from({ length: 8 }, (_, i) => branch('b' + i));
-    assert.strictEqual(gitVisibleBranches(bs, false).length, 5);
-    assert.strictEqual(gitVisibleBranches(bs, true).length, 8);
-    assert.strictEqual(gitVisibleBranches(bs.slice(0, 5), false).length, 5);
-    assert.deepStrictEqual(gitVisibleBranches(bs, false).map(b => b.name), ['b0', 'b1', 'b2', 'b3', 'b4']);
-  })) p++; else f++;
-
   // ── divergence bar ─────────────────────────────────────────────────────────
   if (test('gitBarMax: the largest ahead or behind over every listed branch; count-less branches ignored; 0 when none carry counts', () => {
     assert.strictEqual(gitBarMax([branch('a', { ahead: 3, behind: 0 }), branch('b', { ahead: 1, behind: 12 }), branch('c', { ahead: 2, behind: 88 })]), 88);
@@ -186,14 +173,21 @@ export function run(): number {
   })) p++; else f++;
 
   if (test('gitBarWidth: the largest fills its half, the rest proportional, a non-zero count at least the minimum, zero draws nothing', () => {
-    assert.strictEqual(GIT_BAR_HALF_PX, 44);
-    assert.strictEqual(gitBarWidth(88, 88), 44);
-    assert.strictEqual(gitBarWidth(44, 88), 22);
-    assert.strictEqual(gitBarWidth(12, 88), 6);
+    assert.strictEqual(GIT_BAR_HALF_PX, 56);
+    assert.strictEqual(gitBarWidth(88, 88), 56);
+    assert.strictEqual(gitBarWidth(44, 88), 28);
+    assert.strictEqual(gitBarWidth(12, 88), 8);
     assert.strictEqual(gitBarWidth(1, 88), GIT_BAR_MIN_PX);
     assert.strictEqual(gitBarWidth(0, 88), 0);
     assert.strictEqual(gitBarWidth(0, 0), 0);
-    assert.strictEqual(gitBarWidth(500, 88), 44, 'never wider than its half');
+    assert.strictEqual(gitBarWidth(500, 88), 56, 'never wider than its half');
+  })) p++; else f++;
+
+  if (test('.git-dvbar in styles.css gives each side a column of GIT_BAR_HALF_PX', () => {
+    const css = fs.readFileSync(path.join(ROOT, 'client/src/styles.css'), 'utf8');
+    const cols = /\.git-dvbar\s*\{[^}]*grid-template-columns:\s*([^;}]+)/.exec(css)?.[1].trim().split(/\s+/);
+    assert.ok(cols, 'no .git-dvbar rule sets grid-template-columns');
+    assert.deepStrictEqual([cols[0], cols[2]], [`${GIT_BAR_HALF_PX}px`, `${GIT_BAR_HALF_PX}px`]);
   })) p++; else f++;
 
   // ── poll schedule ──────────────────────────────────────────────────────────
@@ -483,19 +477,18 @@ export function run(): number {
     okRepo('a', { branch: 'feat', onTrunk: false, currentVsUpstream: up, ...over });
   const featUp = (ahead: number, behind: number): Ok['currentVsUpstream'] => ({ upstream: 'origin/feat', counts: { ahead, behind } });
 
-  if (test('gitUpstreamText: behind, ahead, both, gone; level, absent and origin/<trunk> hide; origin/main shown when there is no trunk', () => {
-    assert.strictEqual(gitUpstreamText(onFeat(featUp(0, 2))), '2 behind origin/feat');
-    assert.strictEqual(gitUpstreamText(onFeat(featUp(1, 0))), '1 ahead of origin/feat');
-    assert.strictEqual(gitUpstreamText(onFeat(featUp(1, 2))), '1 ahead, 2 behind origin/feat');
-    assert.strictEqual(gitUpstreamText(onFeat({ upstream: 'origin/feat', counts: null })), 'origin/feat gone');
-    assert.strictEqual(gitUpstreamText(onFeat(featUp(0, 0))), null);
-    assert.strictEqual(gitUpstreamText(onFeat(null)), null);
+  if (test('gitUpstreamShown: behind, ahead, both and gone come back as they are; level, absent and origin/<trunk> hide; origin/main stays when there is no trunk', () => {
+    for (const up of [featUp(0, 2), featUp(1, 0), featUp(1, 2), { upstream: 'origin/feat', counts: null }]) {
+      assert.strictEqual(gitUpstreamShown(onFeat(up)), up, JSON.stringify(up));
+    }
+    assert.strictEqual(gitUpstreamShown(onFeat(featUp(0, 0))), null);
+    assert.strictEqual(gitUpstreamShown(onFeat(null)), null);
     const older = onFeat(null) as Partial<Ok>;
     delete older.currentVsUpstream; // a payload from a server that predates the field
-    assert.strictEqual(gitUpstreamText(older as Ok), null);
+    assert.strictEqual(gitUpstreamShown(older as Ok), null);
     const onMain = { upstream: 'origin/main', counts: { ahead: 0, behind: 3 } };
-    assert.strictEqual(gitUpstreamText(onFeat(onMain, { trunk: 'main' })), null);
-    assert.strictEqual(gitUpstreamText(onFeat(onMain, { trunk: null, trunkVsOrigin: null, trunkRefs: null })), '3 behind origin/main');
+    assert.strictEqual(gitUpstreamShown(onFeat(onMain, { trunk: 'main' })), null);
+    assert.strictEqual(gitUpstreamShown(onFeat(onMain, { trunk: null, trunkVsOrigin: null, trunkRefs: null })), onMain);
   })) p++; else f++;
 
   // ── Inspector row: why line and fetch age ────────────────────────────────

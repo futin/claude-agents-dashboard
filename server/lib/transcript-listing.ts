@@ -47,7 +47,6 @@ export function sharedListing(root: string, nowMs: number = Date.now(), maxAgeMs
   return refs;
 }
 
-/** Hold a listing the caller already took. */
 /**
  * The walk {@link sharedListing} would make, made ahead in slices when it is a root's first (#721): that one stats every file, so the sessions poll and
  * the startup warms await this before their synchronous `sharedListing`, which then finds the listing held. A held listing inside `maxAgeMs`, or tiers
@@ -76,10 +75,6 @@ export function warmListing(root: string, nowMs: number = Date.now(), maxAgeMs: 
 /** Test seam: walks since the last {@link resetListingCache} — synchronous ones in `sharedListing`, sliced ones in {@link warmListing}. */
 export function listingWalkStats(): { walks: number; slicedWalks: number } {
   return { walks, slicedWalks };
-}
-
-export function publishListing(root: string, refs: readonly TranscriptRef[], atMs: number = Date.now()): void {
-  held = { root, refs, atMs };
 }
 
 /** Test seam: forget the held listing and its tier state, so the next walk stats every file. */
