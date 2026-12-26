@@ -14,7 +14,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { usageEvents } from '../../scripts/probe-usage-split.js';
-import { writeUsageFixture } from '../usage-fixture.js';
+import { writeUsageBlocks, writeUsageFixture } from '../usage-fixture.js';
+import type { BlockTick, UsageBlock } from '../usage-fixture.js';
 import { runTsx } from '../tsx-child.js';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -97,7 +98,8 @@ export function run(): number {
     assert.ok(/two-term fit: +0\.40x/.test(stdout), 'opus:fable cost per weighted token is 2/5 under the two-term fit');
     assert.ok(stdout.includes('recording start: ') && stdout.includes('(provable)'), stdout);
     assert.ok(stdout.includes('weekly window boundaries observed: 2'), stdout);
-    assert.ok(/\+\d+\.\d h since the previous stamp/.test(stdout), stdout);
+    // The fixture moves the stamp by half its length: 2.9 days × 24 ÷ 2.
+    assert.ok(stdout.includes('+34.8 h since the previous stamp'), stdout);
   })) p++; else f++;
 
   if (test('report: without --reconstruct the uncounted half stays out of the two-term fit', () => {
@@ -117,6 +119,59 @@ export function run(): number {
     assert.ok(/samples carrying a week field: 0 \/ \d+/.test(stdout), stdout);
     assert.ok(stdout.includes('every line predates the widened record'), stdout);
     assert.ok(stdout.includes('fewer than two models in this window; nothing to compare.'), stdout);
+  })) p++; else f++;
+
+  // The weekly half's figures, over hand-made days that end before today. Twelve ticks of opus alone, then twelve of fable alone, a weekly point every
+  // second tick: opus costs 2.0M a weekly point and fable 0.8M.
+  const DAY = 86_400_000, HOUR = 3_600_000;
+  const mid = Math.floor(Date.now() / DAY) * DAY;
+  const alone = (model: string, tokens: number): BlockTick[] =>
+    Array.from({ length: 12 }, (_, i) => ({ pts: 1, disk: { [model]: tokens }, weekPts: i % 2 }));
+  const day = (ago: number, resetsAt: number, extra: BlockTick[] = []): UsageBlock => ({
+    start: mid - ago * DAY + 12 * HOUR, entrypoint: 'claude-desktop', week: { utilization: 10, resetsAt },
+    ticks: [...alone(OPUS, 1_000_000), ...alone(FABLE, 400_000), ...extra]
+  });
+  const weeklyPart = (blocks: UsageBlock[]): string => {
+    const fx = writeUsageBlocks(blocks);
+    const { status, stdout, stderr } = probeAt(fx.dir, fx.home, '--weekly');
+    assert.strictEqual(status, 0, stdout + stderr);
+    // The 5-hour half prints lines of the same shape, so only this part may answer.
+    const a = stdout.indexOf('the weekly window'), b = stdout.indexOf('Against the', a);
+    assert.ok(a !== -1 && b !== -1, stdout);
+    return stdout.slice(a, b);
+  };
+
+  if (test('report --weekly: boundaries, the interval tally, and the pooled and fitted rates of two days', () => {
+    const out = weeklyPart([
+      day(2, mid + 2 * DAY),
+      day(1, mid + 5 * DAY, [{ pts: 1, disk: { [OPUS]: 1_000_000, [FABLE]: 400_000 }, weekPts: 1 }, { pts: 1, weekPts: 3 }])
+    ]);
+    for (const text of [
+      'samples carrying a week field: 52 / 52',
+      'weekly window boundaries observed: 2',
+      '+72.0 h since the previous stamp',
+      'weekly intervals: 26 ',
+      `owned:${OPUS}: 12 intervals, 12.0 pts`,
+      `owned:${FABLE}: 12 intervals, 12.0 pts`,
+      'mixed: 1 intervals, 1.0 pts',
+      'external: 1 intervals, 3.0 pts',
+      `${OPUS}: pooled 2.000M weighted/pt  (12 owned, 12.0 pts, 2 days)`,
+      `${FABLE}: pooled 0.800M weighted/pt  (12 owned, 12.0 pts, 2 days)`
+    ]) assert.ok(out.includes(text), `no "${text}" in:\n${out}`);
+    // The mixed tick costs 1.0 ÷ 2.0 + 0.4 ÷ 0.8 = 1 point, so the joint fit is exact with it in.
+    assert.match(out, /claude-opus-5: fitted 2\.000M weighted\/pt {2}\(share=[\d.]+, 13 intervals, 13\.0 pts, 2 days\)/);
+    assert.match(out, /claude-fable-5: fitted 0\.800M weighted\/pt {2}\(share=[\d.]+, 13 intervals, 13\.0 pts, 2 days\)/);
+  })) p++; else f++;
+
+  if (test('report --weekly: one day is under the weekly floors, so the pooled rate is measured but refused and nothing is fitted', () => {
+    const out = weeklyPart([day(1, mid + 5 * DAY)]);
+    for (const text of [
+      'weekly intervals: 12 ',
+      `${OPUS}: pooled refused (thin) — measured 2.000M weighted/pt  (6 owned, 6.0 pts, 1 days)`,
+      `${FABLE}: pooled refused (thin) — measured 0.800M weighted/pt  (6 owned, 6.0 pts, 1 days)`,
+      `${OPUS}: fitted none — thin-evidence`,
+      `${FABLE}: fitted none — thin-evidence`
+    ]) assert.ok(out.includes(text), `no "${text}" in:\n${out}`);
   })) p++; else f++;
 
   if (test('report: an empty state dir exits 1 with nothing countable, and calls the recording start unprovable', () => {

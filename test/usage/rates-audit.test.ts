@@ -25,7 +25,8 @@ import {
 import { usageDirOf } from '../../scripts/lib/usage-dir.js';
 import { rateSurface } from '../../server/lib/usage-rate.js';
 import type { Acc, AuditFile, AuditRecord } from '../../scripts/lib/transcript-audit.js';
-import { writeUsageFixture } from '../usage-fixture.js';
+import { writeUsageBlocks, writeUsageFixture } from '../usage-fixture.js';
+import type { UsageBlock, UsageFixture } from '../usage-fixture.js';
 import { runTsx } from '../tsx-child.js';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -110,10 +111,10 @@ function tmp(prefix: string): string {
 
 const MIN = 60_000;
 
-function iv(fromMin: number, toMin: number): Interval {
+function iv(fromMin: number, toMin: number, over: Partial<Pick<Interval, 'kind' | 'dUtil' | 'tok'>> = {}): Interval {
   return {
     fromT: fromMin * MIN, toT: toMin * MIN, dUtil: 1, tok: { 'claude-opus-5': tc(1000, 0, 0, 0) },
-    req: {}, reqUsable: false, kind: { model: 'claude-opus-5' }
+    req: {}, reqUsable: false, kind: { model: 'claude-opus-5' }, ...over
   };
 }
 
@@ -359,6 +360,33 @@ export function run(): number {
     assert.strictEqual(mergeBins([iv(0, 10), iv(10, 20), iv(21, 25)]).length, 2);
   })) p++; else f++;
 
+  if (test('bins: an external or unpriced interval is left out, and splits the priced ones either side of it', () => {
+    for (const kind of ['external', 'gap', 'partial', 'pre-ledger'] as const) {
+      const bins = mergeBins([iv(0, 10), iv(10, 20, { kind, dUtil: 5 }), iv(20, 30)]);
+      const own = { dUtil: 1, tok: { 'claude-opus-5': tc(1000, 0, 0, 0) }, intervals: 1, fromUtil: null };
+      assert.deepStrictEqual(bins, [{ fromT: 0, toT: 10 * MIN, ...own }, { fromT: 20 * MIN, toT: 30 * MIN, ...own }], kind);
+    }
+  })) p++; else f++;
+
+  if (test('bins: an idle or mixed interval merges with the priced one it touches', () => {
+    const bins = mergeBins([iv(0, 10), iv(10, 20, { kind: 'idle', dUtil: 0, tok: {} }), iv(20, 30, { kind: 'mixed' })]);
+    assert.deepStrictEqual(bins.map(b => [b.fromT / MIN, b.toT / MIN, b.intervals]), [[0, 30, 3]]);
+  })) p++; else f++;
+
+  if (test('bins: a merged bin sums utilization and every token type per model, and leaves the intervals as they were', () => {
+    const first = iv(0, 10, { tok: { 'claude-opus-5': tc(1000, 10, 20, 30) } });
+    const bins = mergeBins([
+      first,
+      iv(10, 20, { dUtil: 2, tok: { 'claude-opus-5': tc(2000, 1, 2, 3), 'claude-fable-5': tc(500, 5, 6, 7) } }),
+      iv(20, 30, { dUtil: 4, tok: { 'claude-opus-5': tc(3000, 100, 200, 300) } })
+    ]);
+    assert.strictEqual(bins.length, 1);
+    assert.strictEqual(bins[0].dUtil, 7);
+    assert.deepStrictEqual(bins[0].tok, { 'claude-opus-5': tc(6000, 111, 222, 333), 'claude-fable-5': tc(500, 5, 6, 7) });
+    // `surfaces` fits its drift row on the same intervals after merging them.
+    assert.deepStrictEqual(first.tok, { 'claude-opus-5': tc(1000, 10, 20, 30) });
+  })) p++; else f++;
+
   // ── surface label ──
 
   if (test('surface label: 85% claude-desktop → claude-desktop; 70/30 → mixed-surface', () => {
@@ -435,6 +463,19 @@ export function run(): number {
     const conc = (...rs: AuditRecord[]) => binCovariates(rs, covBin)!.concurrency;
     assert.strictEqual(conc(wrec(1, { session: 'A' }), wrec(1, { session: 'A', nested: true }), wrec(1, { session: 'B' })), '2');
     assert.strictEqual(conc(wrec(1, { session: 'A' }), wrec(1, { session: 'B' }), wrec(1, { session: 'C' })), '3+');
+  })) p++; else f++;
+
+  if (test('gap nestedShare: the nested part of the bin\'s weight, banded at a quarter and a half with each edge in the upper band', () => {
+    const share = (...rs: AuditRecord[]) => binCovariates(rs, covBin)!.nestedShare;
+    const nested = { nested: true };
+    assert.strictEqual(share(wrec(1000)), '<25%');
+    assert.strictEqual(share(wrec(249, nested), wrec(751)), '<25%');
+    assert.strictEqual(share(wrec(250, nested), wrec(750)), '25-50%');
+    assert.strictEqual(share(wrec(499, nested), wrec(501)), '25-50%');
+    assert.strictEqual(share(wrec(500, nested), wrec(500)), '>=50%');
+    // 100 output tokens weigh 500: half the weight, though 17% of the raw tokens.
+    assert.strictEqual(share(rec({ tok: tc(0, 100, 0, 0), nested: true }), wrec(500)), '>=50%');
+    assert.strictEqual(share(wrec(600, nested), wrec(200), wrec(200)), '>=50%', 'weight, not one record of three');
   })) p++; else f++;
 
   if (test('gap utilBand: from the first merged interval\'s sample — 96 then 97 → >=95; 94 then 96 → 80-94; 79 → <80', () => {
@@ -613,6 +654,85 @@ export function run(): number {
     assert.strictEqual(status, 0, out);
     assert.ok(out.includes('ratio       1.00x'), out);
     assert.ok(out.includes('3.1 mode') && /\n {2}verdict: /.test(out), out);
+  })) p++; else f++;
+
+  // ── the reports' figures, over hand-made blocks (writeUsageBlocks) that end before today ──
+
+  const OPUS = 'claude-opus-5', DESK = 'claude-desktop';
+  const mid = Math.floor(Date.now() / DAY_MS) * DAY_MS;
+  const HOUR = 60 * MIN;
+  /** `hh:mm` UTC on the latest `weekday` (0 = Sunday) strictly before today. */
+  const on = (weekday: number, hhmm: string): number => {
+    let day = mid - DAY_MS;
+    while (new Date(day).getUTCDay() !== weekday) day -= DAY_MS;
+    const [h, m] = hhmm.split(':').map(Number);
+    return day + h * HOUR + m * MIN;
+  };
+  const SUN = 0, WED = 3, SAT = 6;
+  /** One tick at 100,000 tokens a point, so every row it lands in reads 100k/1%. */
+  const priced = (start: number, min: number, pts: number, entrypoint = DESK): UsageBlock =>
+    ({ start, entrypoint, ticks: [{ min, pts, disk: { [OPUS]: pts * 100_000 } }] });
+  const foreign = (start: number, pts: number): UsageBlock => ({ start, entrypoint: DESK, ticks: [{ pts }] });
+  const reportOn = (sub: string, blocks: UsageFixture, tz: string): string => {
+    const r = runTsx([SCRIPT, sub, '--root', blocks.root, '--dir', blocks.dir, '--tz', tz], { cwd: REPO, encoding: 'utf8' });
+    assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+    return r.stdout;
+  };
+  /** The part of `out` from `from` up to the next `to`; both must be there. */
+  const between = (out: string, from: string, to: string): string => {
+    const a = out.indexOf(from), b = out.indexOf(to, a);
+    assert.ok(a !== -1 && b !== -1, `no "${from}" … "${to}" in:\n${out}`);
+    return out.slice(a, b);
+  };
+  /** The section's rows whose label starts with `label`, cut at runs of two or more spaces, first `n` cells. */
+  const cells = (section: string, label: RegExp, n: number): string[][] =>
+    section.split('\n').map(l => l.trim()).filter(l => label.test(l)).map(l => l.split(/ {2,}/).slice(0, n));
+
+  if (test('report surfaces: real reads the ledger and rebuilt the disk, each current window against its own baseline', () => {
+    const day = (ago: number, disk: number, ledger: number): UsageBlock => ({
+      start: mid - ago * DAY_MS + 12 * HOUR, entrypoint: DESK,
+      ticks: Array.from({ length: 6 }, () => ({ pts: 1, disk: { [OPUS]: disk }, ledger: { [OPUS]: ledger } }))
+    });
+    const out = reportOn('surfaces', writeUsageBlocks([
+      ...[4, 5, 6, 7, 8, 9, 10, 11].map(ago => day(ago, 100_000, 100_000)),
+      ...[1, 2].map(ago => day(ago, 150_000, 110_000))
+    ]), 'UTC');
+    assert.match(out, /\n {2}real +baseline 100k\/1% {2}current 110k\/1% {2}pooled \+10\.0% {2}mix-adjusted - {2}verdict stable\n/);
+    assert.match(out, /\n {2}rebuilt +baseline 100k\/1% {2}current 150k\/1% {2}pooled \+50\.0% {2}mix-adjusted \+50\.0% {2}verdict drift\n/);
+    assert.deepStrictEqual(cells(between(out, '  baseline window', '  current window'), /^claude-/, 4), [[DESK, '16', '48.0', '100k']]);
+    assert.deepStrictEqual(cells(between(out, '  current window', '  driftRow'), /^claude-/, 4), [[DESK, '4', '12.0', '150k']]);
+  })) p++; else f++;
+
+  if (test('report surfaces: a bin\'s period is the --tz wall clock at its end, 08:00 in the day and 20:00 in the night', () => {
+    const blocks = writeUsageBlocks([
+      priced(on(WED, '07:30'), 20, 3), priced(on(WED, '07:55'), 5, 5), priced(on(WED, '19:30'), 20, 7), priced(on(WED, '19:55'), 5, 10),
+      priced(on(SAT, '12:00'), 10, 9), priced(on(SUN, '12:00'), 10, 11)
+    ]);
+    const periods = (tz: string): string[][] =>
+      cells(between(reportOn('surfaces', blocks, tz), 'surface × period', `(${MIXED_SURFACE}`), /^claude-/, 5);
+    assert.deepStrictEqual(periods('UTC'), [
+      [DESK, 'weekday 08-20', '2', '12.0', '100k'], [DESK, 'weekday night', '2', '13.0', '100k'], [DESK, 'weekend', '2', '20.0', '100k']
+    ]);
+    // Nine hours on, both morning blocks end in the day and both evening ones before 08:00 on Thursday.
+    assert.deepStrictEqual(periods('Asia/Tokyo'), [
+      [DESK, 'weekday 08-20', '2', '8.0', '100k'], [DESK, 'weekday night', '2', '17.0', '100k'], [DESK, 'weekend', '2', '20.0', '100k']
+    ]);
+  })) p++; else f++;
+
+  if (test('report gap: foreign spend by period in points, and the bins within 30 minutes of it by surface', () => {
+    const out = reportOn('gap', writeUsageBlocks([
+      foreign(on(WED, '03:00'), 1),
+      priced(on(WED, '12:00'), 10, 6), // ends exactly 30 minutes before the next one
+      foreign(on(WED, '12:40'), 4),
+      priced(on(WED, '13:20'), 10, 5, 'sdk-cli'), // starts exactly 30 minutes after it
+      priced(on(WED, '15:00'), 10, 3, 'sdk-cli'), priced(on(WED, '22:00'), 10, 2), priced(on(SAT, '12:00'), 10, 7)
+    ]), 'UTC');
+    const section = between(out, 'hypothesis 0, foreign spend', '3.1 mode');
+    assert.deepStrictEqual(cells(section, /^week/, 4), [
+      ['weekday 08-20', '18.0', '4.0', '22.2%'], ['weekday night', '3.0', '1.0', '33.3%'], ['weekend', '7.0', '0.0', '0.0%']
+    ]);
+    assert.deepStrictEqual(cells(section, /^(claude-|sdk-)/, 4), [[DESK, '3', '1', '33.3%'], ['sdk-cli', '2', '1', '50.0%']]);
+    assert.ok(out.includes('ratio       1.00x') && out.includes('\n  verdict: artefact'), out);
   })) p++; else f++;
 
   if (test('report: no subcommand, or an unknown one, prints the usage line and exits 2', () => {

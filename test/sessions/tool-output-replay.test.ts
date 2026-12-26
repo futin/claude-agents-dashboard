@@ -266,11 +266,19 @@ export function run(): number {
   const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'tor-cli-'));
   const cli = (...args: string[]) =>
     spawnSync(process.execPath, ['--import', 'tsx', 'scripts/tool-output-replay.ts', '--root', empty, ...args], { cwd: ROOT, encoding: 'utf8' });
-  for (const [flag, value] of [['--max-file-mb', 'abc'], ['--max-file-mb', '0'], ['--max-file-mb', '-5'], ['--thresholds', '4,abc']] as const) {
+  for (const [flag, value] of [['--max-file-mb', 'abc'], ['--max-file-mb', '0'], ['--max-file-mb', '-5']] as const) {
     if (test(`CLI: ${flag} ${value} exits 1 naming the flag`, () => {
       const r = cli(flag, value);
       assert.strictEqual(r.status, 1, r.stdout + r.stderr);
-      assert.match(r.stderr, new RegExp(`${flag} must be (a positive number|positive KB values)`));
+      assert.match(r.stderr, new RegExp(`${flag} must be a positive number`));
+    })) p++; else f++;
+  }
+  for (const value of ['4,abc', '4,0', '-4', '']) {
+    if (test(`CLI: --thresholds "${value}" exits 1 with nothing printed`, () => {
+      const r = cli('--thresholds', value);
+      assert.strictEqual(r.status, 1, r.stdout + r.stderr);
+      assert.strictEqual(r.stdout, '');
+      assert.ok(r.stderr.includes('--thresholds must be positive KB values, comma-separated'), r.stderr);
     })) p++; else f++;
   }
   if (test('CLI: --days abc exits 2 with the shared reader\'s message', () => {
@@ -319,6 +327,84 @@ export function run(): number {
     assert.strictEqual(r.status, 0, r.stderr);
   })) p++; else f++;
   fs.rmSync(empty, { recursive: true, force: true });
+
+  // The walk, the filters and both outputs over a filled root. Two main sessions and one subagent count; one main is 40 days old; one file is over the size
+  // cap. The Read is 2 MB replayed over 3 turns, the subagent's Bash 1 MB over 2, the Grep 100 bytes over 1.
+  const filled = fs.mkdtempSync(path.join(os.tmpdir(), 'tor-filled-'));
+  const put = (rel: string, records: unknown[]): string => {
+    const file = path.join(filled, rel);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, jsonl(records) + '\n');
+    return file;
+  };
+  const x = (bytes: number): string => 'x'.repeat(bytes);
+  const side = { isSidechain: true };
+  put('-w-alpha/s1.jsonl', [
+    use('a1', [{ id: 't1', name: 'Read', input: { file_path: '/big.ts' } }]), result('t1', x(2_097_152)), say('a2'), say('a3'), say('a4')
+  ]);
+  put('-w-alpha/s1/subagents/agent-a.jsonl', [
+    use('b1', [{ id: 't2', name: 'Bash', input: { command: 'cat notes.md' } }], side), result('t2', x(1_048_576), side), say('b2', side), say('b3', side)
+  ]);
+  put('-w-beta/s2.jsonl', [use('c1', [{ id: 't3', name: 'Grep', input: { pattern: 'x' } }]), result('t3', x(100)), say('c2')]);
+  const old = put('-w-beta/old.jsonl', [use('d1', [{ id: 't4', name: 'Grep', input: { pattern: 'x' } }]), result('t4', x(50))]);
+  const past = new Date(Date.now() - 40 * 86_400_000);
+  fs.utimesSync(old, past, past);
+  fs.truncateSync(put('-w-beta/big.jsonl', []), 4 * 1024 * 1024);
+  const replay = (...args: string[]): string => {
+    const r = spawnSync(process.execPath,
+      ['--import', 'tsx', 'scripts/tool-output-replay.ts', '--root', filled, '--max-file-mb', '3', '--thresholds', '1024,512', ...args],
+      { cwd: ROOT, encoding: 'utf8' });
+    assert.strictEqual(r.status, 0, r.stderr);
+    return r.stdout;
+  };
+
+  if (test('CLI --json: the corpus counts, the sorted byte thresholds, and what each hook would have saved, subagents apart', () => {
+    const out = JSON.parse(replay('--json'));
+    assert.deepStrictEqual(out.meta, { files: 3, mainFiles: 2, subFiles: 1, skipped: 1, days: 30, project: '' });
+    assert.deepStrictEqual(out.thresholds, [524_288, 1_048_576]);
+    assert.deepStrictEqual(out.summary.totals, { calls: 3, bytes: 3_145_828, byteTurns: 8_388_708 });
+    // A denied Read costs a 200-byte message, and net of a ranged re-read of up to the threshold.
+    assert.deepStrictEqual(out.summary.readGuard, [
+      { threshold: 524_288, calls: 1, savedBytes: 2_096_952, savedBytesNet: 1_572_664, savedByteTurns: 4_717_992 },
+      { threshold: 1_048_576, calls: 1, savedBytes: 2_096_952, savedBytesNet: 1_048_376, savedByteTurns: 3_145_128 }
+    ]);
+    // The Bash result is exactly the larger threshold, so only the smaller one trims it.
+    const trim = [
+      { threshold: 524_288, calls: 1, savedBytes: 1_044_320, savedByteTurns: 2_088_640 },
+      { threshold: 1_048_576, calls: 0, savedBytes: 0, savedByteTurns: 0 }
+    ];
+    assert.deepStrictEqual(out.summary.bashTrim, trim);
+    assert.deepStrictEqual(out.subagentOnly.totals, { calls: 1, bytes: 1_048_576, byteTurns: 2_097_152 });
+    assert.deepStrictEqual(out.subagentOnly.readGuard.map((g: { calls: number }) => g.calls), [0, 0]);
+    assert.deepStrictEqual(out.subagentOnly.bashTrim, trim);
+  })) p++; else f++;
+
+  if (test('CLI --project keeps the matching project directories only', () => {
+    const out = JSON.parse(replay('--json', '--project', 'alpha'));
+    assert.deepStrictEqual(out.meta, { files: 2, mainFiles: 1, subFiles: 1, skipped: 0, days: 30, project: 'alpha' });
+    assert.deepStrictEqual(out.summary.totals, { calls: 2, bytes: 3_145_728, byteTurns: 8_388_608 });
+  })) p++; else f++;
+
+  if (test('CLI --days 60 reaches a transcript last written 40 days ago', () => {
+    const out = JSON.parse(replay('--json', '--days', '60'));
+    assert.deepStrictEqual(out.meta, { files: 4, mainFiles: 3, subFiles: 1, skipped: 1, days: 60, project: '' });
+    assert.strictEqual(out.summary.totals.calls, 4);
+    assert.strictEqual(out.summary.totals.bytes, 3_145_878);
+  })) p++; else f++;
+
+  if (test('CLI markdown: the corpus line and a row of each table, figures in their own columns', () => {
+    const lines = replay().split('\n');
+    for (const want of [
+      'Corpus: 3 transcripts (2 main, 1 subagent) modified in the last 30 days; 1 skipped as too large.',
+      '| Tool | Calls | MB | Replay Mtok | Share | > 512 KB | > 1024 KB |',
+      '| Read | 1 | 2.0 | 1.6 | 75.0 % | 1 (2.0 MB) | 1 (2.0 MB) |',
+      '| Bash | 1 | 1.0 | 0.5 | 25.0 % | 1 (1.0 MB) | 0 (0.0 MB) |',
+      '| 512 KB | 1 | 2.0 | 1.5 | 1.2 | 56.2 % |',
+      '| 512 KB | 1 | 1.0 | 0.5 | 24.9 % |',
+      '| read: cat | 1 | 1.0 | 100.0 % | 100.0 % | 0.0 % |'
+    ]) assert.ok(lines.includes(want), `no line "${want}" in:\n${lines.join('\n')}`);
+  })) p++; else f++;
+  fs.rmSync(filled, { recursive: true, force: true });
 
   console.log('\nPassed: ' + p + '  Failed: ' + f + '\n');
   return f;

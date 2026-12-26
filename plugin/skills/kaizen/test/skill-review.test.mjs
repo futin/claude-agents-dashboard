@@ -336,6 +336,23 @@ test('summary: counts, date range, projects, token sums and medians', () => {
   assert.equal(summary.median.turns, 1)
 })
 
+test('summary.preload: each kind over the sessions that carried it, by median, largest first and a tie by name', () => {
+  const { root } = world()
+  const listing = (chars) => ({ type: 'skill_listing', content: 's'.repeat(chars) })
+  const hook = (chars) => ({ type: 'hook_additional_context', hookName: 'SessionStart', content: 'h'.repeat(chars) })
+  tx(root).attach(listing(400)).attach(hook(4000)).prompt('/tick').turn().write(1 * HOUR)
+  tx(root).attach(listing(1200)).attach(hook(80)).prompt('/tick').turn().write(2 * HOUR)
+  tx(root).attach(listing(8000)).attach({ type: 'instructions', files: [{ path: '/p/CLAUDE.md', type: 'Project', content: 'c'.repeat(1200) }] })
+    .prompt('/tick').turn().write(3 * HOUR)
+  const { summary } = review(root, 'tick')
+  assert.deepEqual(summary.preload, [
+    { kind: 'hook_additional_context:SessionStart', sessions: 2, medianApproxTokens: 510 },
+    { kind: 'instructions', sessions: 1, medianApproxTokens: 300 },
+    { kind: 'skill_listing', sessions: 3, medianApproxTokens: 300 }
+  ])
+  assert.equal(summary.median.preloadApproxTokens, 1100)
+})
+
 test('no matching session is an empty result, not an error', () => {
   const { root } = world()
   tx(root).prompt('/other').turn().write()
