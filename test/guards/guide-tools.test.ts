@@ -6,9 +6,12 @@
  * The checkers are tested too: a checker that always exits 0 would turn every case above green. Each guide's `citations.mjs` runs on a copy of its guide
  * with a moved label, a gone citation and a rewritten excerpt, and `--fix` on the moved one; `verify-deck.mjs` runs on a copy of a deck with a wrong
  * excerpt line, a gone citation and a moved range. Every mutation must exit non-zero, and every unmutated copy must exit 0 (#772). Each guide's `check.mjs`
- * runs on a copy of its guide whose README gained a line the page was not rebuilt with, or whose page gained a dead anchor, leaked bold or an `<img>`, and
- * must exit 1 naming that exact problem: dictation's notes print `leaked markdown: none` and `fidelity: 0 words missing` on a clean page, so a loose match
- * would prove nothing.
+ * runs on a copy of its guide whose README gained a line the page was not rebuilt with, or whose page gained one of the things that checker looks for (a dead
+ * anchor, leaked markdown, an asset from outside the page), and must exit 1 naming that exact problem: dictation's notes print `leaked markdown: none` and
+ * `fidelity: 0 words missing` on a clean page, so a loose match would prove nothing.
+ *
+ * `check.mjs` compares words, so a changed number, or a word that is elsewhere on the page, passes it on a page nobody rebuilt. So each guide's
+ * `build.mjs` also runs on a copy, and the page it writes must equal the committed one byte for byte (#918).
  *
  * The working tree is checked, not each doc's stamped commit: the labels track HEAD (#612, #647 re-pointed them while the stamps stayed), so a stamp-checked
  * gate would be red for good. The fix for a red case never moves a stamp — only a full `/study` or `/tutor` refresh may re-certify a doc at HEAD.
@@ -158,6 +161,22 @@ function proveCitations(root: string, guide: string): void {
   }
 }
 
+interface Planted { name: string; html: string; says: RegExp }
+
+/** What only one guide's `check.mjs` looks for, by guide folder: planted in the page, and the failure it must print. */
+const PLANTED_BY_GUIDE: Record<string, Planted[]> = {
+  dictation: [
+    { name: 'leaked backtick', html: '<p>a `word` here</p>', says: /leaked markdown \(backtick\)/ },
+    { name: 'remote link', html: '<a href="https://example.com/">x</a>', says: /offline guarantee broken: remote url/ },
+  ],
+  hooks: [
+    { name: 'leaked table row', html: '\n| a | b |', says: /leaked markdown \(table pipe\)/ },
+    { name: 'remote url() in CSS', html: '<style>a{background:url(https://e.com/x)}</style>', says: /external asset: remote url\(\) in CSS/ },
+    { name: 'CSS @import', html: '<style>@import "x.css";</style>', says: /external asset: CSS @import/ },
+    { name: 'NUL placeholder', html: '<p>\u0000</p>', says: /NUL placeholder leaked into the page/ },
+  ],
+};
+
 /**
  * Each mutation of one guide's check.mjs, run on a fresh mirror; throws on the first that exits wrong. The two checkers word a failure differently, so
  * each pattern names both wordings — and names the failure itself, since the clean-page notes also say "leaked markdown" and "fidelity".
@@ -180,6 +199,17 @@ function proveCheck(root: string, guide: string): void {
     { name: 'dead anchor', says: /dead in-page anchor|anchors with no target/, mutate: beforeBody('<a href="#no-such-anchor">x</a>') },
     { name: 'leaked bold', says: /leaked markdown \(bold/, mutate: beforeBody('<p>**leaked**</p>') },
     { name: 'external image', says: /external asset: <img> element|offline guarantee broken: image file/, mutate: beforeBody('<img src="x.png">') },
+    { name: 'link to a guide document', says: /in-guide \.md links survived|\.md link\(s\) survived/, mutate: beforeBody('<a href="README.md">x</a>') },
+    { name: 'leaked link', says: /leaked markdown \(link/, mutate: beforeBody('<p>[text](x)</p>') },
+    {
+      name: 'external script', says: /offline guarantee broken: external script|external asset: external <script src>/,
+      mutate: beforeBody('<script src="x.js"></script>'),
+    },
+    {
+      name: 'external stylesheet', says: /offline guarantee broken: external stylesheet|external asset: external stylesheet/,
+      mutate: beforeBody('<link rel="stylesheet" href="x.css">'),
+    },
+    ...(PLANTED_BY_GUIDE[path.basename(guide)] ?? []).map(({ name, html, says }) => ({ name, says, mutate: beforeBody(html) })),
   ];
   for (const c of cases) {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'guide-tools-check-'));
@@ -192,6 +222,60 @@ function proveCheck(root: string, guide: string): void {
       if (c.says && !c.says.test(r.out)) throw new Error(`${c.name}: failed, but not with ${c.says}\n${problemLines(r.out)}`);
     } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
   }
+}
+
+/** The first line where two texts differ, as `line N`, then both versions. */
+function firstDifference(committed: string, built: string): string {
+  const a = committed.split('\n'), b = built.split('\n');
+  const at = a.findIndex((line, i) => line !== b[i]);
+  const i = at < 0 ? a.length : at;
+  const show = (line: string | undefined): string => (line === undefined ? '(no such line)' : line.trim().slice(0, 200));
+  return `line ${i + 1}\n  committed: ${show(a[i])}\n  built:     ${show(b[i])}`;
+}
+
+/**
+ * Builds a mirror of `guide` with the mirror's own `build.mjs`, which writes beside itself and so never into the real tree, and throws unless the page equals
+ * the committed `index.html`. `edit` changes the mirror's markdown first.
+ */
+function assertPageIsFresh(root: string, guide: string, edit: (copy: string, tmp: string) => void = () => {}): void {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'guide-tools-build-'));
+  try {
+    const copy = mirrorGuide(root, guide, tmp);
+    edit(copy, tmp);
+    const r = node([path.join(copy, 'tools', 'build.mjs')], tmp);
+    if (r.status !== 0) throw new Error(`build.mjs: exit ${r.status}\n${problemLines(r.out)}`);
+    const committed = fs.readFileSync(path.join(guide, 'index.html'));
+    const built = fs.readFileSync(path.join(copy, 'index.html'));
+    if (!built.equals(committed)) {
+      throw new Error(`index.html is not what its markdown builds, first at ${firstDifference(committed.toString('utf8'), built.toString('utf8'))}\n`
+        + `fix: node ${path.relative(root, guide)}/tools/build.mjs`);
+    }
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+}
+
+/** Per guide folder, a changed number `check.mjs` cannot see on a page that was not rebuilt. */
+const UNSEEN_EDITS: Record<string, { doc: string; from: string; to: string }> = {
+  dictation: { doc: 'guide/recorder-lifecycle.md', from: 'number hit 120.', to: 'number hit 240.' },
+  hooks: { doc: 'guide/config.md', from: 'Above 615 (the', to: 'Above 915 (the' },
+};
+
+/** The build comparison catches the stale page that `check.mjs` passes. */
+function proveFreshness(root: string, guide: string): void {
+  const { doc, from, to } = UNSEEN_EDITS[path.basename(guide)];
+  const failure = (() => {
+    try {
+      assertPageIsFresh(root, guide, (copy, tmp) => {
+        const file = path.join(copy, doc);
+        const md = fs.readFileSync(file, 'utf8');
+        if (!md.includes(from)) throw new Error(`${doc} no longer says "${from}": pick another number in it for UNSEEN_EDITS`);
+        fs.writeFileSync(file, md.replace(from, to));
+        const check = node([path.join(copy, 'tools', 'check.mjs')], tmp);
+        if (check.status !== 0) throw new Error(`check.mjs sees this edit (exit ${check.status}), so it proves nothing here\n${problemLines(check.out)}`);
+      });
+      return 'the edited markdown built the committed page';
+    } catch (e) { return (e as Error).message; }
+  })();
+  if (!failure.startsWith('index.html is not what its markdown builds')) throw new Error(failure);
 }
 
 /** The first `<pre>` labelled with a full range and no "(compacted here)", as its label's offsets in `html`. */
@@ -259,9 +343,25 @@ export function run(): number {
   }
 
   for (const g of guides.filter((d) => fs.existsSync(path.join(d, 'tools', 'check.mjs')))) {
-    tally(test(`check.mjs fails on README drift, a dead anchor, leaked bold and an <img>: ${path.relative(root, g)}`, () => {
+    tally(test(`check.mjs fails on README drift, a dead anchor, leaked markdown and an outside asset: ${path.relative(root, g)}`, () => {
       proveCheck(root, g);
     }));
+  }
+
+  const built = guides.filter((d) => fs.existsSync(path.join(d, 'tools', 'build.mjs')));
+  tally(test(`at least ${MIN_GUIDES} guides have a build.mjs, and every per-guide table names a guide that is there`, () => {
+    if (built.length < MIN_GUIDES) throw new Error(`found ${built.length}`);
+    const names = guides.map((g) => path.basename(g));
+    const gone = [...Object.keys(UNSEEN_EDITS), ...Object.keys(PLANTED_BY_GUIDE)].filter((k) => !names.includes(k));
+    if (gone.length > 0) throw new Error(`no such guide: ${gone.join(', ')}`);
+  }));
+
+  for (const g of built) {
+    tally(test(`the committed page is what build.mjs writes: ${path.relative(root, g)}`, () => assertPageIsFresh(root, g)));
+  }
+
+  for (const g of built.filter((d) => path.basename(d) in UNSEEN_EDITS)) {
+    tally(test(`a changed number passes check.mjs and fails the build comparison: ${path.relative(root, g)}`, () => proveFreshness(root, g)));
   }
 
   const verify = path.join(root, 'docs', 'guides', 'tutor', 'tools', 'verify-deck.mjs');

@@ -2,10 +2,12 @@
  * `scripts/sync-plugin.ts` — reinstalls the dashboard plugin so the installed copy matches the pushed repo.
  *
  * A plugin install is a copy keyed by the version in plugin.json, so an edit under plugin/ changes nothing for a running session, and `claude plugin update`
- * stops at "already at the latest version" while the version stays put. The script's whole value is in noticing drift and refusing to install a tree GitHub
- * does not have, so those halves are what is tested here: the digests, the refusal ladder, bringing a checkout level with origin/main (against throwaway git
- * repos in tmpdir), and reading the install record. The `claude plugin` calls are not run — a test that reinstalled this machine's plugin to prove a string
- * would be worse than none.
+ * stops at "already at the latest version" while the version stays put. The script's whole value is in noticing drift, refusing to install a tree GitHub
+ * does not have, and never calling a stale or missing install a success. Tested here: the digests, the refusal ladder, bringing a checkout level with
+ * origin/main (against throwaway git repos in tmpdir), reading the install record, and the whole reinstall flow (`syncPlugin`) on such a checkout.
+ *
+ * No case may reach the real `claude`, which would reinstall this machine's plugin, or a running dashboard, which the reconcile POST would act on. So the
+ * flow runs with a stub `claude` first on `PATH`, checked before each run, and with `PORT` in the checkout's own `.env` set to a listener of the case.
  */
 import assert from 'node:assert';
 import { execFileSync } from 'node:child_process';
@@ -17,8 +19,12 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
-  bringCheckoutCurrent, checkoutGate, driftedPaths, hashTree, PLUGIN_ID, PUBLISHED_PATHS, postReconcile, publishedDigests, readInstall, trackedFiles,
+  bringCheckoutCurrent, checkoutGate, driftedPaths, hashTree, MARKETPLACE, PLUGIN_ID, PUBLISHED_PATHS, postReconcile, publishedDigests, readInstall,
+  syncPlugin, trackedFiles,
 } from '../../scripts/sync-plugin.js';
+import { resetEnvBaseline } from '../../server/lib/config.js';
+import { captured, type Captured } from '../captured-output.js';
+import { clearConfigEnv } from '../config-env.js';
 import { findRepoRoot } from '../guards/docs-links.test.js';
 
 function test(name: string, fn: () => void): boolean {
@@ -70,6 +76,93 @@ function staleCheckout(merged = 1): { stale: string; tip: string } {
   for (let i = 0; i < merged; i++) tip = commitFile(peer, 'plugin/skills/git-sync/SKILL.md', `v${i + 2} carry-trunk`);
   git(peer, 'push', '-q', 'origin', 'HEAD:main');
   return { stale, tip };
+}
+
+const SKILL = 'plugin/skills/git-sync/SKILL.md';
+const VERSION = '9.9.9';
+const SHA = 'abcdef1234567890';
+
+/** What the stub's `plugin install` does: copy the checkout's plugin/ in and record it, fail, record nothing, or record the install but leave its old bytes. */
+type InstallStep = 'copy' | 'fail' | 'no-record' | 'old-bytes';
+
+interface SyncBed {
+  checkout: string;
+  /** Each `claude` call's arguments, in order. */
+  calls(): string[];
+  /** POSTs the case's own listener got. */
+  posts(): number;
+  run(): Promise<Captured>;
+}
+
+/**
+ * A throwaway install of `installed` (skill file → text; null for no install record) beside `checkout`, a stub `claude`, and a listener on the port the
+ * checkout's `.env` names. `update` is the shell line the stub runs for `plugin marketplace update`.
+ */
+async function withSyncBed(
+  opts: { checkout: string; installed: string | null; install?: InstallStep; update?: string }, fn: (bed: SyncBed) => Promise<void>
+): Promise<void> {
+  const { checkout, installed, install = 'copy', update = 'exit 0' } = opts;
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'sync-plugin-bed-'));
+  const at = (rel: string): string => path.join(base, rel);
+  const record = JSON.stringify({ plugins: { [PLUGIN_ID]: [{ scope: 'user', installPath: at('install'), version: VERSION, gitCommitSha: SHA }] } });
+  const none = JSON.stringify({ plugins: {} });
+  fs.writeFileSync(at('record.json'), record);
+  fs.writeFileSync(at('none.json'), none);
+  fs.writeFileSync(at('installed_plugins.json'), installed === null ? none : record);
+  fs.mkdirSync(at('install/skills/git-sync'), { recursive: true });
+  if (installed !== null) fs.writeFileSync(at('install/skills/git-sync/SKILL.md'), installed);
+
+  const recordIt = `cp '${at('record.json')}' '${at('installed_plugins.json')}'`;
+  const step: Record<InstallStep, string> = {
+    copy: `rm -rf '${at('install')}' && cp -R '${checkout}/plugin' '${at('install')}' && ${recordIt}`,
+    fail: 'exit 1',
+    'no-record': 'exit 0',
+    'old-bytes': recordIt,
+  };
+  fs.mkdirSync(at('bin'));
+  fs.writeFileSync(at('bin/claude'), `#!/bin/sh
+echo "$*" >> '${at('calls.log')}'
+case "$*" in
+  'plugin marketplace update '*) ${update} ;;
+  'plugin uninstall '*) cp '${at('none.json')}' '${at('installed_plugins.json')}' ;;
+  'plugin install '*) ${step[install]} ;;
+esac
+`, { mode: 0o755 });
+
+  let posts = 0;
+  const server = http.createServer((req, res) => { if (req.method === 'POST') posts++; req.resume(); res.end('{}'); });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  fs.writeFileSync(path.join(checkout, '.env'), `PORT=${(server.address() as net.AddressInfo).port}\n`);
+
+  const sh = (line: string): string => execFileSync('/bin/sh', ['-c', line], { encoding: 'utf8', env: process.env }).trim();
+  const savedPath = process.env.PATH;
+  // PORT in the shell would beat the checkout's .env, and the POST would go to a real dashboard.
+  const restoreConfigEnv = clearConfigEnv();
+  try {
+    process.env.PATH = [at('bin'), path.dirname(sh('command -v git')), '/usr/bin', '/bin'].join(path.delimiter);
+    assert.strictEqual(sh('command -v claude'), at('bin/claude'), 'the stub is the claude on PATH');
+    await fn({
+      checkout,
+      calls: () => (fs.existsSync(at('calls.log')) ? fs.readFileSync(at('calls.log'), 'utf8').trim().split('\n') : []),
+      posts: () => posts,
+      run: () => captured(() => syncPlugin(checkout, at('installed_plugins.json'))),
+    });
+  } finally {
+    process.env.PATH = savedPath;
+    restoreConfigEnv();
+    resetEnvBaseline();
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+}
+
+const REINSTALL = [`plugin marketplace update ${MARKETPLACE}`, `plugin uninstall ${PLUGIN_ID}`, `plugin install ${PLUGIN_ID}`];
+
+/** `staleCheckout`, already pulled: level with origin/main, its skill file holding `v2 carry-trunk`. */
+function levelCheckout(): string {
+  const { stale } = staleCheckout();
+  git(stale, 'pull', '-q', '--ff-only');
+  return stale;
 }
 
 const PLUGIN = {
@@ -274,15 +367,44 @@ export async function run(): Promise<number> {
     assert.match(result.refused!, /could not fetch origin\/main/);
   })) p++; else f++;
 
-  if (test('main brings the checkout current before it compares digests — the order the 2026-10-15 "in sync" bug got wrong', () => {
-    const root = findRepoRoot(path.dirname(fileURLToPath(import.meta.url)));
-    const source = fs.readFileSync(path.join(root, 'scripts', 'sync-plugin.ts'), 'utf8');
-    const body = source.slice(source.indexOf('function main('));
-    const current = body.indexOf('bringCheckoutCurrent(REPO_ROOT)');
-    const digests = body.indexOf('publishedDigests(PLUGIN_ROOT');
-    assert.ok(current > 0 && digests > 0, 'both calls are in main');
-    assert.ok(current < digests, 'bringCheckoutCurrent runs first');
-  })) p++; else f++;
+  // Each is one commit behind (the last but one aside), so a refusal that did not happen would fast-forward and move HEAD.
+  const refusals: { name: string; make: () => string; says: string[] }[] = [
+    {
+      name: 'an edited tracked file under plugin/', says: [` M ${SKILL}`],
+      make: () => { const { stale } = staleCheckout(); fs.writeFileSync(path.join(stale, SKILL), 'local edit'); return stale; },
+    },
+    {
+      name: 'a new file under plugin/', says: ['?? plugin/skills/git-sync/new.md'],
+      make: () => { const { stale } = staleCheckout(); fs.writeFileSync(path.join(stale, 'plugin/skills/git-sync/new.md'), 'new'); return stale; },
+    },
+    {
+      // git names the untracked folder, not the file in it.
+      name: 'a new marketplace.json at the root', says: ['?? .claude-plugin/'],
+      make: () => {
+        const { stale } = staleCheckout();
+        fs.mkdirSync(path.join(stale, '.claude-plugin'));
+        fs.writeFileSync(path.join(stale, '.claude-plugin/marketplace.json'), '{}');
+        return stale;
+      },
+    },
+    {
+      name: 'an unpushed commit on a level checkout', says: ['1 commit(s) ahead', 'git push'],
+      make: () => { const level = levelCheckout(); commitFile(level, 'notes.md', 'local'); return level; },
+    },
+    {
+      name: 'an unpushed commit on a checkout that is behind', says: ['1 commit(s) ahead', 'git push'],
+      make: () => { const { stale } = staleCheckout(); commitFile(stale, 'notes.md', 'local'); return stale; },
+    },
+  ];
+  for (const { name, make, says } of refusals) {
+    if (test(`bringCheckoutCurrent: ${name} refuses, and HEAD does not move`, () => {
+      const checkout = make();
+      const before = git(checkout, 'rev-parse', 'HEAD');
+      const { refused } = bringCheckoutCurrent(checkout);
+      for (const text of says) assert.ok(refused?.includes(text), `want ${JSON.stringify(text)} in: ${refused}`);
+      assert.strictEqual(git(checkout, 'rev-parse', 'HEAD'), before);
+    })) p++; else f++;
+  }
 
   if (test('readInstall: no file, or no entry for this plugin, reads as not installed', () => {
     assert.strictEqual(readInstall(path.join(os.tmpdir(), 'sync-plugin-no-installed.json')), undefined);
@@ -342,13 +464,80 @@ export async function run(): Promise<number> {
     }
   })) p++; else f++;
 
-  if (test('main POSTs the reconcile with the API port from loadConfig after a successful reinstall, and ignores the result', () => {
-    const root = findRepoRoot(path.dirname(fileURLToPath(import.meta.url)));
-    const source = fs.readFileSync(path.join(root, 'scripts', 'sync-plugin.ts'), 'utf8');
-    const body = source.slice(source.indexOf('function main('));
-    assert.match(body, /postReconcile\(loadConfig\(.*\)\.port\)/);
-    assert.ok(body.indexOf('postReconcile(') > body.indexOf("installed v${after.version}"), 'after the success line');
+  // --- the whole flow, against a stub claude ---------------------------------
+
+  if (await testAsync('syncPlugin: with no install record it says how to install, and runs nothing', () =>
+    withSyncBed({ checkout: levelCheckout(), installed: null }, async ({ run: sync, calls, posts }) => {
+      const { code, stderr } = await sync();
+      assert.strictEqual(code, 1);
+      assert.ok(stderr.includes('is not installed'), stderr);
+      assert.ok(stderr.includes('claude plugin marketplace add '), stderr);
+      assert.deepStrictEqual([calls(), posts()], [[], 0]);
+    }))) p++; else f++;
+
+  if (await testAsync('syncPlugin: a checkout that refuses is not installed from', async () => {
+    const checkout = levelCheckout();
+    fs.writeFileSync(path.join(checkout, 'plugin/skills/git-sync/new.md'), 'new');
+    await withSyncBed({ checkout, installed: 'old' }, async ({ run: sync, calls, posts }) => {
+      const { code, stderr } = await sync();
+      assert.strictEqual(code, 1);
+      assert.ok(stderr.includes('uncommitted changes'), stderr);
+      assert.deepStrictEqual([calls(), posts()], [[], 0]);
+    });
   })) p++; else f++;
+
+  if (await testAsync('syncPlugin: the same bytes on both sides are in sync, and nothing is reinstalled', () =>
+    withSyncBed({ checkout: levelCheckout(), installed: 'v2 carry-trunk' }, async ({ run: sync, calls, posts }) => {
+      const { code, stdout } = await sync();
+      assert.strictEqual(code, 0);
+      assert.ok(stdout.startsWith('in sync'), stdout);
+      assert.deepStrictEqual([calls(), posts()], [[], 0]);
+    }))) p++; else f++;
+
+  // The 2026-10-15 bug: the install matches the checkout that never pulled the merged PR, so digests compared before the fetch read "in sync".
+  if (await testAsync('syncPlugin: an install that equals a stale checkout is reinstalled from the fast-forwarded one', () => {
+    const { stale, tip } = staleCheckout();
+    return withSyncBed({ checkout: stale, installed: 'v1' }, async ({ run: sync, calls }) => {
+      const { code, stdout } = await sync();
+      assert.strictEqual(code, 0, stdout);
+      assert.strictEqual(git(stale, 'rev-parse', 'HEAD'), tip);
+      assert.ok(stdout.includes('fast-forwarded main 1 commit(s)'), stdout);
+      assert.deepStrictEqual(calls(), REINSTALL);
+    });
+  })) p++; else f++;
+
+  if (await testAsync('syncPlugin: a reinstall runs update, uninstall, install in that order, then tells the dashboard once', () =>
+    withSyncBed({ checkout: levelCheckout(), installed: 'old' }, async ({ run: sync, calls, posts }) => {
+      const { code, stdout } = await sync();
+      assert.strictEqual(code, 0);
+      assert.deepStrictEqual(calls(), REINSTALL);
+      assert.ok(stdout.includes(`installed v${VERSION} @ ${SHA.slice(0, 7)}`), stdout);
+      assert.strictEqual(posts(), 1);
+    }))) p++; else f++;
+
+  if (await testAsync('syncPlugin: a failed marketplace update stops before the uninstall', () =>
+    withSyncBed({ checkout: levelCheckout(), installed: 'old', update: 'exit 1' }, async ({ run: sync, calls, posts }) => {
+      const { code, stderr } = await sync();
+      assert.strictEqual(code, 1);
+      assert.ok(stderr.includes('claude plugin marketplace update'), `names the step that failed: ${stderr}`);
+      assert.deepStrictEqual([calls(), posts()], [REINSTALL.slice(0, 1), 0]);
+    }))) p++; else f++;
+
+  // After the uninstall every failure leaves a missing or stale plugin, and each must say so and exit 1.
+  const afterUninstall: { name: string; install: InstallStep; says: string[] }[] = [
+    { name: 'an install that fails', install: 'fail', says: ['is NOT installed right now', `claude plugin install ${PLUGIN_ID}`] },
+    { name: 'an install that leaves no record', install: 'no-record', says: ['is not installed after the reinstall'] },
+    { name: 'an install that leaves the old bytes', install: 'old-bytes', says: ['still differ(s) from plugin/'] },
+  ];
+  for (const { name, install, says } of afterUninstall) {
+    if (await testAsync(`syncPlugin: ${name} is a failure, and the dashboard is not told`, () =>
+      withSyncBed({ checkout: levelCheckout(), installed: 'old', install }, async ({ run: sync, calls, posts }) => {
+        const { code, stderr } = await sync();
+        assert.strictEqual(code, 1);
+        for (const text of says) assert.ok(stderr.includes(text), `want ${JSON.stringify(text)} in: ${stderr}`);
+        assert.deepStrictEqual([calls(), posts()], [REINSTALL, 0]);
+      }))) p++; else f++;
+  }
 
   console.log(`\n  ${p} passed, ${f} failed`);
   return f;

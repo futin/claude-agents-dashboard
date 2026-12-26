@@ -21,6 +21,8 @@
  *     (`CLAUDE_CONFIG_DIR` would override it, so the runners delete it). A
  *     developer's real `~/.claude` would otherwise make these tests pass or
  *     fail depending on whose machine ran them.
+ *   - **the config keys** (`config-env.ts`) are out of `process.env` from before `loadConfig` until the server is closed, because `loadConfig` lets a value
+ *     the shell exports beat the throwaway `.env`, and `staleEnvKeys` reads `process.env` again on each request.
  *   - **the four RAM stores** are reset either side, since they outlive any one
  *     server and `pending`/`plans`/`messages` hold live timers.
  *
@@ -34,6 +36,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 
+import { clearConfigEnv } from './config-env.js';
 import { createRequestListener } from '../server/index.js';
 import { loadConfig } from '../server/lib/config.js';
 import { resetStore as resetMessages } from '../server/lib/messages.js';
@@ -138,6 +141,7 @@ export async function withServer(
   process.env.DASHBOARD_STATE_DIR = opts.stateDir ?? home;
   process.env.HOME = home;
   resetStores();
+  const restoreConfigEnv = clearConfigEnv();
 
   const cfg = loadConfig({ envPath });
   const server = http.createServer(wrap(createRequestListener(cfg)));
@@ -165,6 +169,7 @@ export async function withServer(
     process.chdir(prevCwd);
     if (prevStateDir === undefined) delete process.env.DASHBOARD_STATE_DIR; else process.env.DASHBOARD_STATE_DIR = prevStateDir;
     if (prevHome === undefined) delete process.env.HOME; else process.env.HOME = prevHome;
+    restoreConfigEnv();
     resetStores();
     fs.rmSync(home, { recursive: true, force: true });
   }

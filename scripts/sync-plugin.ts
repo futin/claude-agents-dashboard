@@ -30,7 +30,6 @@ export const MARKETPLACE_SOURCE = 'futin/claude-agents-dashboard';
 export const PUBLISHED_PATHS = ['.claude-plugin', 'hooks', 'lib', 'skills'];
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const PLUGIN_ROOT = path.join(REPO_ROOT, 'plugin');
 const INSTALLED = path.join(claudeHome(), 'plugins', 'installed_plugins.json');
 
 export interface InstallRecord {
@@ -203,65 +202,76 @@ export function postReconcile(port: number, timeoutMs = 2000): Promise<boolean> 
 
 const short = (sha?: string): string => sha?.slice(0, 7) ?? '?';
 
-async function main(): Promise<void> {
-  const install = readInstall();
+/**
+ * The whole sync: bring the checkout at `repoRoot` level with origin/main, reinstall the plugin when its bytes differ from the install recorded in
+ * `installedPath`, and check that they landed. Resolves to the exit code: 1 for a refusal, a failed `claude` step, or an install that is missing or still
+ * different afterwards. `claude` is the one on `PATH`.
+ */
+export async function syncPlugin(repoRoot = REPO_ROOT, installedPath = INSTALLED): Promise<number> {
+  const install = readInstall(installedPath);
   if (!install) {
     console.error(`${PLUGIN_ID} is not installed. Install it once, then this script keeps it current:`);
     console.error(`  claude plugin marketplace add ${MARKETPLACE_SOURCE} --sparse .claude-plugin plugin`);
     console.error(`  claude plugin install ${PLUGIN_ID}`);
-    process.exit(1);
+    return 1;
   }
 
-  const checkout = bringCheckoutCurrent(REPO_ROOT);
+  const checkout = bringCheckoutCurrent(repoRoot);
   if (checkout.refused !== undefined) {
     console.error(checkout.refused);
-    process.exit(1);
+    return 1;
   }
   if (checkout.fastForwarded > 0) console.log(`fast-forwarded main ${checkout.fastForwarded} commit(s) to origin/main @ ${short(checkout.head)}`);
 
   // Tracked files only on the repo side: the install is a clone and has no gitignored file to compare against.
-  const repo = publishedDigests(PLUGIN_ROOT, (dir) => trackedFiles(REPO_ROOT, dir));
+  const repo = publishedDigests(path.join(repoRoot, 'plugin'), (dir) => trackedFiles(repoRoot, dir));
   const drifted = driftedPaths(repo, publishedDigests(install.installPath));
   // Digests only, not the install's commit: most commits never touch plugin/, and reinstalling identical bytes after each would be noise. So the install's
   // sha is the last commit a reinstall ran at, routinely older than HEAD — name both, or the mismatch reads as a stale install.
   if (drifted.length === 0) {
     console.log(`in sync — installed v${install.version} @ ${short(install.gitCommitSha)} carries the same ${PUBLISHED_PATHS.join(', ')}`
       + ` as plugin/ at origin/main @ ${short(checkout.head)}`);
-    return;
+    return 0;
   }
   console.log(`reinstalling — ${drifted.join(', ')} differ(s) from plugin/`);
 
   const claude = (args: string[]): void => { execFileSync('claude', args, { stdio: 'inherit' }); };
-  claude(['plugin', 'marketplace', 'update', MARKETPLACE]);
-  claude(['plugin', 'uninstall', PLUGIN_ID]);
   try {
-    claude(['plugin', 'install', PLUGIN_ID]);
+    claude(['plugin', 'marketplace', 'update', MARKETPLACE]);
+    claude(['plugin', 'uninstall', PLUGIN_ID]);
+    try {
+      claude(['plugin', 'install', PLUGIN_ID]);
+    } catch (error) {
+      // The uninstall already ran, so this machine now has no plugin at all — say so rather than let the bare error imply a smaller mess.
+      console.error(`install failed after the uninstall — ${PLUGIN_ID} is NOT installed right now. Fix with:`);
+      console.error(`  claude plugin install ${PLUGIN_ID}`);
+      throw error;
+    }
   } catch (error) {
-    // The uninstall already ran, so this machine now has no plugin at all — say so rather than let a stack trace imply a smaller mess.
-    console.error(`install failed after the uninstall — ${PLUGIN_ID} is NOT installed right now. Fix with:`);
-    console.error(`  claude plugin install ${PLUGIN_ID}`);
-    throw error;
+    console.error((error as Error).message);
+    return 1;
   }
 
-  const after = readInstall();
+  const after = readInstall(installedPath);
   if (!after) {
     console.error(`${PLUGIN_ID} is not installed after the reinstall`);
-    process.exit(1);
+    return 1;
   }
   const still = driftedPaths(repo, publishedDigests(after.installPath));
   if (still.length > 0) {
     console.error(`installed ${still.join(', ')} still differ(s) from plugin/ at ${after.installPath} (installed commit ${short(after.gitCommitSha)})`);
     console.error('The cache is keyed by the version in plugin/.claude-plugin/plugin.json — if the bytes did not move, a version bump is the lever.');
-    process.exit(1);
+    return 1;
   }
   console.log(`installed v${after.version} @ ${short(after.gitCommitSha)} → ${after.installPath}`);
   console.log('restart Claude Code for the new skills to load');
-  await postReconcile(loadConfig({ envPath: path.join(REPO_ROOT, '.env') }).port);
+  await postReconcile(loadConfig({ envPath: path.join(repoRoot, '.env') }).port);
+  return 0;
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) {
-  main().catch((error: unknown) => {
+  process.exitCode = await syncPlugin().catch((error: unknown) => {
     console.error((error as Error).message);
-    process.exit(1);
+    return 1;
   });
 }
