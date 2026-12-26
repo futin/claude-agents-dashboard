@@ -91,6 +91,16 @@ test('T14.6 every fixed label the decision round emits is mapped in SKILL.md, an
   for (const prefix of prefixes) assert.ok(text.includes(`\`${prefix}`), `question id not named in SKILL.md: ${prefix}`)
 })
 
+// R49: a dashboard question nobody answered takes the preset, one the user skipped keeps everything. Swapped, a skip would delete branches.
+test('T14.10 nobody there plans the preset, a skip never does (R49)', () => {
+  const text = skill().replace(/\s+/g, ' ')
+  const nobody = text.slice(text.indexOf('**Nobody was there**'), text.indexOf('**The user skipped it**'))
+  const skipped = text.slice(text.indexOf('**The user skipped it**'), text.indexOf('Any other failure or refusal'))
+  for (const words of ['`Nobody answered this question on the dashboard`', '`Stream closed`', 'run `plan --unattended`']) assert.ok(nobody.includes(words), words)
+  for (const words of ['`The user skipped this question on the dashboard`', 'is kept', 'never use `plan --unattended`']) assert.ok(skipped.includes(words), words)
+  assert.ok(text.includes('Any other failure or refusal of a call is a skip, never the preset.'))
+})
+
 test('T14.7 the state dir comes from preflight (R31) and exit 1 is split into usage vs engine failure (R33)', () => {
   const text = skill()
   assert.ok(!text.includes('gitdir:'), 'SKILL.md must not derive the state dir itself')

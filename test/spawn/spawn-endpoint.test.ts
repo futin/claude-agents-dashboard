@@ -25,7 +25,7 @@ import path from 'node:path';
 import { serveSessionRow, serveSessionStop, serveSpawn, serveSpawnStop } from '../../server/api.js';
 import { loadConfig } from '../../server/lib/config.js';
 import { register as registerMessage, resetStore as resetMessages } from '../../server/lib/messages.js';
-import { register as registerQuestion, resetStore as resetQuestions } from '../../server/lib/pending.js';
+import { cancel as cancelQuestion, register as registerQuestion, resetStore as resetQuestions, unheldResult } from '../../server/lib/pending.js';
 import { register as registerPlan, resetStore as resetPlans } from '../../server/lib/plans.js';
 import { resetState } from '../../server/lib/remoteState.js';
 import {
@@ -392,6 +392,18 @@ export async function run(): Promise<number> {
       assert.equal(reply.status, 409);
       assert.equal(reply.json?.error, 'session is still running');
       assert.equal(listLaunching().length, 0);
+    });
+  }));
+
+  check(await testAsync('a resume lifts the one-wait cap: someone is there again, so the session\'s next question is held', async () => {
+    await withResumeHome('CLAUDE_BIN=/bin/echo\n', async cfg => {
+      setSpawner(fakeSpawner());
+      resetQuestions();
+      cancelQuestion(RES_ID, registerQuestion(RES_ID, [], 60_000, () => undefined, true));
+      assert.equal(unheldResult(RES_ID)?.status, 'timeout', 'capped before the resume');
+      const reply = await post((req, res) => void serveSpawn(cfg, req, res), JSON.stringify({ prompt: 'continue', resume: RES_ID }));
+      assert.equal(reply.status, 200);
+      assert.equal(unheldResult(RES_ID), null);
     });
   }));
 

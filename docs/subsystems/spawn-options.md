@@ -97,7 +97,8 @@ Probed on claude 2.1.354 (2026-12-26, haiku):
 
 Every launch and resume gets the pair, except a desktop kickoff: its first turn has to end quickly for the hand-over, so it asks in prose
 ([spawn-resume](spawn-resume.md#launching-in-the-desktop-app)). A routine run does not go through `buildSpawnArgs` and still has no such tool. A launch nobody is
-watching can now ask and wait for the answer window; it is then told that nobody answered and goes on, so a question costs it one window at most.
+watching can now ask and wait for the answer window; it is then told that nobody answered and goes on, so a session costs one window at most: its later
+questions are not held ([remote-answer](remote-answer.md#sessions-with-no-dialog)).
 
 ## The suggestion marker (`suggestMarker`)
 

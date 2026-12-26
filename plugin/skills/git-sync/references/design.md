@@ -140,7 +140,8 @@ questions spread over consecutive calls, still asked back to back before anythin
 Choosing to delete a branch whose worktree the user keeps is skipped at apply time by invariant 1 and reported as such. An unanswered question means
 keep — no destructive or outward action happens without an answer. A session with no AskUserQuestion answers with `survey.unattended` instead (R37): the
 merged set goes (`"merged": "all"`), and so does every offered worktree on a merged branch, dirty or not. Nothing else is answered, so superseded,
-abandoned, gone-unproven and unpushed branches, stashes and unmerged or detached worktrees are kept and asked in prose after the report.
+abandoned, gone-unproven and unpushed branches, stashes and unmerged or detached worktrees are kept and asked in prose after the report. A session
+whose questions nobody was there to answer does the same (R49); a question the user skipped keeps what it offered.
 
 The `plan` subcommand turns the answers into `plan.json` (the model never writes it): a list of actions — `stash-branch`, `stash-drop`,
 `remove-worktree`, `push-branch`, `delete-remote`, `delete-local`, `carry-trunk` — each carrying the tip or stash SHA the survey saw (`expectTip`).
@@ -444,6 +445,11 @@ Rulings made while the tasks were implemented that change behaviour this spec de
   that would be superseded, gone-unproven or abandoned is now `protected` when its lookup gave no answer: a timeout, the R47 limit, a failed call, bad
   output, or no `gh`. The reason ends in `PR status unknown (gh failed)` or `(gh absent)`. M1–M3 still delete with `gh` absent (R17): they need no PR.
   The cost, accepted: without `gh`, a GitHub repo's old unmerged branches have to be deleted by hand.
+- R49 — nobody there is not a skip (2026-12-26, the user's call, widens R37). Since #965 a dashboard session has AskUserQuestion, so a Sync click nobody
+  watched got a refusal instead of the preset and cleaned up nothing. A question the dashboard reports as unanswered, or a call that fails with
+  `Stream closed` because nothing could show it, now takes `plan --unattended`, unless an earlier call of the round was answered or skipped. A skip is
+  the user's own choice and keeps everything. The two are told apart by the opening words of the result, which come from the dashboard's
+  `server/lib/pending.ts`; `test/guards/unanswered-prose.test.ts` there holds both sides together. Any other failure keeps everything.
 - Phase B (2026-10-15): PR-only trunks — `main` of the dashboard repo accepts changes only through a pull request, so git-sync reads the trunk's rules
   (§6), never pushes a PR-only trunk, and offers to carry its local commits to a PR branch (`carry-trunk`, invariant 11). The design and the rest of the
   release pipeline are in `docs/superpowers/specs/2026-10-15-release-pipeline-design.md`.

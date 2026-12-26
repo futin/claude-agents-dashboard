@@ -188,6 +188,11 @@ the question's only channel.
   terminal card won", and here there is no card.
 - **No answer needs words.** A silent hook makes the CLI fail the call with "Stream closed". So any end but an answer carries `unansweredReason`, which the
   hook returns as a deny: nobody picked an option, nothing was approved, do not ask again now, do the rest and say what still needs a decision.
+- **One wait per session.** Once a question ended with nobody there (the deadline, or the hook killed at its own timeout), the next one is not held: it comes
+  back at once with the same `timeout` and words saying so, and pushes nothing (`unheldResult`). Otherwise a launch nobody watches would pay the window for
+  each question. An answer or a skip never sets it; a reply through the reply window or a resume clears it (`noteUserActive`), and so does a dashboard restart,
+  because it lives in RAM. The opening words are a contract with git-sync, which runs its preset when nobody answered and keeps everything on a skip
+  (`test/guards/unanswered-prose.test.ts`).
 - **The panel says so.** `PendingQuestion.headless` turns the hint into "answer here" and the button into **skip question**.
 
 After a dashboard restart the child handles are gone, so a session still running from before is treated as any other front end: away it is held, at the desk its

@@ -25,7 +25,7 @@ The keystone. Everything else in this subsystem is scaffolding around one idea.
 The reason is written to be read as an answer, not as a refusal:
 
 ```ts
-// server/lib/pending.ts:169-170
+// server/lib/pending.ts:178-179
 return `The user answered via the dashboard (not the terminal dialog) — ${lines[0]}. `
   + 'Treat this as the user\'s selection and continue; do not ask again.';
 ```
@@ -102,7 +102,7 @@ is a pure function over questions and answers, and it has real logic — a singl
 one sentence, several get a bulleted list:
 
 ```ts
-// server/lib/pending.ts:162-175
+// server/lib/pending.ts:171-184
 export function composeReason(questions: PendingQuestionItem[], answers: QuestionAnswer[]): string {
   const byIndex = new Map(answers.map(a => [a.index, a.selected]));
   const lines = questions.map((q, i) => {

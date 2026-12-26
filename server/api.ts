@@ -50,7 +50,7 @@ import {
 } from './lib/chat.js';
 import {
   answer as answerPending, cancel as cancelPending, clampTimeout,
-  dismissAll, getPending, register, sanitizeQuestions
+  dismissAll, getPending, noteUserActive, register, sanitizeQuestions, unheldResult
 } from './lib/pending.js';
 import {
   answer as answerPlan, cancel as cancelPlan, dismissAll as dismissAllPlans,
@@ -970,6 +970,9 @@ export async function serveQuestionWait(config: Config, req: IncomingMessage, re
   // the at-desk rule: `dismissed` hands the question back to whatever they show.
   const headless = body.headless === true && ownsLiveChild(sessionId);
   if (body.atDesk === true && !headless) return sendJson(res, 200, { status: 'dismissed' } satisfies WaitResult);
+  // One wait per session with nobody there: no hold, no push.
+  const unheld = headless ? unheldResult(sessionId) : null;
+  if (unheld) return sendJson(res, 200, unheld);
 
   // The hook's socket closing IS the signal that nobody is waiting any more
   // (session interrupted, hook killed, CLI hook timeout). Listen before
@@ -1193,7 +1196,9 @@ export async function serveSessionMessageAnswer(
   if (!body) return sendBadBody(res, { error: 'bad body' });
 
   switch (answerMessage(id, body)) {
-    case 'ok': return sendJson(res, 200, { ok: true } satisfies OkResponse);
+    case 'ok':
+      noteUserActive(id);
+      return sendJson(res, 200, { ok: true } satisfies OkResponse);
     case 'not-found': return sendJson(res, 404, { error: 'no reply window is open' });
     case 'mismatch': return sendJson(res, 409, { error: 'that window is no longer the one open' });
     default: return sendJson(res, 400, { error: 'bad message' });
@@ -1431,6 +1436,7 @@ export async function serveSpawn(config: Config, req: IncomingMessage, res: Serv
         const settingsFile = existingTrimFile(rid) ?? undefined;
         sessionId = launch(config, ref, { ...input, allowAccountSwitch: on.switched, ...(settingsFile ? { settingsFile } : {}) }, rid);
         clearHandOverFailed(rid);
+        noteUserActive(rid);
       }
     } else {
       const ref = fresh ?? resolveSpawnProject(config, body, options);
