@@ -244,9 +244,9 @@ export async function fetchUsage(token: string, timeoutMs = REQUEST_TIMEOUT_MS):
  * `USAGE_AUTO_REFRESH`; a kill switch rather than a feature flag, because the
  * renewal spawns a process and can spend one (haiku) turn.
  */
-let autoRefreshEnabled = true;
-/** The `claude` a renewal runs; {@link setUsageAutoRefresh} sets it together with the switch. */
-let renewCommand = 'claude';
+let autoRefreshEnabled = false;
+/** The `claude` a renewal runs. {@link setUsageAutoRefresh} sets it together with the switch; until then nothing is renewed, so no program is named here. */
+let renewCommand = '';
 
 /**
  * Where a fetch cycle reads its token, renews an expired one, and hands each reading to the recorder. Production never changes it; a test swaps any of

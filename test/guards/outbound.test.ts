@@ -154,6 +154,24 @@ const COMMANDS: Record<string, string[]> = {
   'server/lib/usage.ts': ['security'],
 };
 
+/** Per file, how many string literals are exactly `claude`, whatever they are for: a launch may take its program from a variable, a default or a helper of any name. */
+export function scanClaudeLiterals(files: Record<string, string>): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const [rel, text] of Object.entries(files)) {
+    const n = [...stripComments(text).matchAll(/(['"`])claude\1/g)].length;
+    if (n > 0) out[rel] = n;
+  }
+  return out;
+}
+
+/** The `claude` literals of `server/`, none of which a caller launches past `CLAUDE_BIN`. */
+const CLAUDE_LITERALS: Record<string, number> = {
+  'server/lib/config.ts': 1, // claudeCommand's answer to an empty CLAUDE_BIN, the one place that names the program
+  'server/lib/management.ts': 2, // a reason a folder is not listed: the type and the value
+  'server/lib/routine-reconcile.ts': 1, // a job's `run: claude`, compared
+  'server/lib/scan.ts': 1, // looked for in a line of `ps`
+};
+
 /**
  * Every entry here is a network surface the docs must name. Adding one means updating README.md (intro + Dictation bullet), `.claude/CLAUDE.md` (the
  * zero-deps rule), the module's own header comment, `docs/subsystems/dictation.md` and `docs/subsystems/session-surfaces.md` in the same change.
@@ -269,6 +287,25 @@ export function run(): number {
   if (test('no server/ file is allowed the literal claude: CLAUDE_BIN says which one runs (#864)', () => {
     const literal = Object.keys(COMMANDS).filter((rel) => COMMANDS[rel].includes('claude'));
     assert.deepStrictEqual(literal, [], `take the program from claudeCommand (server/lib/config.ts) instead of naming claude in: ${literal.join(', ')}`);
+  })) p++; else f++;
+
+  const literalCases: [string, string, Record<string, number>][] = [
+    ['a launch through a helper of any name counts', `child = doSpawn('claude', args);`, { 'a.ts': 1 }],
+    ['a default in a variable and one after || count, in any quotes', 'let cmd = "claude";\nrun(bin || `claude`);', { 'a.ts': 2 }],
+    ['a comment, a longer string and the config do not count', `// spawn('claude')\nlog('claude timed out'); doSpawn(config.claudeBin, args);`, {}],
+  ];
+  for (const [name, src, want] of literalCases) {
+    if (test(`claude literals: ${name}`, () => {
+      assert.deepStrictEqual(scanClaudeLiterals({ 'a.ts': src }), want);
+    })) p++; else f++;
+  }
+
+  if (test('server/**/*.ts holds only the claude literals CLAUDE_LITERALS explains, however a launch gets its program (#864)', () => {
+    const files: Record<string, string> = {};
+    for (const abs of tsFiles(path.join(root, 'server'))) {
+      files[path.relative(root, abs).split(path.sep).join('/')] = fs.readFileSync(abs, 'utf8');
+    }
+    assert.deepStrictEqual(scanClaudeLiterals(files), CLAUDE_LITERALS, 'to launch claude, take the program from claudeCommand or config.claudeBin (server/lib/config.ts)');
   })) p++; else f++;
 
   if (test('.claude/CLAUDE.md zero-deps rule names every program COMMANDS lists', () => {
