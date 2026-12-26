@@ -40,7 +40,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 
 import { linkLoginFolders } from './lib/account-links.js';
-import { allowedHostsWarning, loadConfig } from './lib/config.js';
+import { allowedHostsWarning, claudeCommand, loadConfig } from './lib/config.js';
 import type { Config } from './lib/config.js';
 import {
   serveSessions, serveSessionDetail, serveSessionChat, serveSessionSpend, serveSpendBatch,
@@ -76,7 +76,7 @@ import { setUsageAutoRefresh } from './lib/usage.js';
 const config = loadConfig();
 // Arm automatic OAuth-token renewal. Gated on showUsage too: with usage off
 // nothing ever reads the token, so there is nothing to renew.
-setUsageAutoRefresh(config.showUsage && config.usageAutoRefresh);
+setUsageAutoRefresh(config.showUsage && config.usageAutoRefresh, claudeCommand(config));
 const isProd = process.env.NODE_ENV === 'production';
 const clientDist = path.join(process.cwd(), 'client', 'dist');
 

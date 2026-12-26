@@ -23,20 +23,23 @@ function assertPrivate(b: Bed, r: Reply): void {
   assert.ok(!r.raw.includes('@'), `an address left: ${r.raw}`);
 }
 
-/** A `claude auth login` that waits until it is stopped. */
-function fakeLogin(): { dirs: (string | undefined)[] } {
+/** A `claude auth login` that waits until it is stopped, or one that cannot be started. */
+function fakeLogin(starts = true): { dirs: (string | undefined)[]; cmds: string[] } {
   const dirs: (string | undefined)[] = [];
+  const cmds: string[] = [];
   resetSignIn();
   setSignInDeps({
-    spawner: (_cmd, _args, o) => {
+    spawner: (cmd, _args, o) => {
+      cmds.push(cmd);
       dirs.push(o.env.CLAUDE_CONFIG_DIR);
       const child = new EventEmitter() as EventEmitter & SignInChild;
       child.kill = () => { setImmediate(() => child.emit('exit', null)); return true; };
+      process.nextTick(() => { if (starts) child.emit('spawn'); else child.emit('error', new Error('spawn claude ENOENT')); });
       return child;
     },
     pollMs: 5, settleMs: 20, stopMs: 20
   });
-  return { dirs };
+  return { dirs, cmds };
 }
 
 export async function run(): Promise<number> {
@@ -186,6 +189,44 @@ export async function run(): Promise<number> {
         resetSignIn();
       }
     }, { env: `SHOW_USAGE=${shown}\nSKIP_PROC_SCAN=true\n` }))) p++; else f++;
+  }
+
+  if (await testAsync('POST /sign-in when Claude cannot be started: a 409 at once, and no sign-in in the list', () => bed(async b => {
+    fakeLogin(false);
+    try {
+      const r = await post(b, '/api/accounts/sign-in', {});
+      assert.deepEqual([r.status, r.json], [409, { error: 'claude could not be started' }]);
+      assert.equal((await list(b)).signIn, null);
+    } finally {
+      await cancelSignIn();
+      setSignInDeps(null);
+      resetSignIn();
+    }
+  }))) p++; else f++;
+
+  for (const [bin, want] of [['/opt/claude', '/opt/claude'], ['', 'claude']] as const) {
+    if (await testAsync(`POST /sign-in starts ${want} with CLAUDE_BIN=${bin}, whatever the body says`, async () => {
+      const saved = process.env.CLAUDE_BIN; // it beats the bed's file
+      delete process.env.CLAUDE_BIN;
+      try {
+        await bed(async b => {
+          const { cmds } = fakeLogin();
+          try {
+            for (const body of [{}, { command: '/bin/other' }]) {
+              assert.equal((await post(b, '/api/accounts/sign-in', body)).status, 200);
+              await cancelSignIn();
+            }
+            assert.deepEqual(cmds, [want, want]);
+          } finally {
+            await cancelSignIn();
+            setSignInDeps(null);
+            resetSignIn();
+          }
+        }, { env: `SHOW_USAGE=false\nSKIP_PROC_SCAN=true\nCLAUDE_BIN=${bin}\n` });
+      } finally {
+        if (saved !== undefined) process.env.CLAUDE_BIN = saved;
+      }
+    })) p++; else f++;
   }
 
   if (await testAsync('only POST writes, and an undecodable id is a 400', () => bed(async b => {
