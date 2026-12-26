@@ -632,19 +632,21 @@ function forgetTranscript(filePath: string): void {
 
 /**
  * Read a transcript and return usage, metadata, and current activity. An unchanged file (same size and mtime as the last default-tail read) is served
- * from the memo without reading a byte; the window and percent are still computed on every call.
+ * from the memo without reading a byte; the window and percent are still computed on every call. `memo: false` reads past the memo and leaves it as it
+ * was, for a caller that keeps its own answer per file and would only push listed sessions out.
  */
 export function readTranscript(
   filePath: string,
-  options: { tailBytes?: number } = {}
+  options: { tailBytes?: number; memo?: boolean } = {}
 ): ParsedTranscript | null {
   const custom = Number.isInteger(options.tailBytes) && (options.tailBytes as number) > 0 && options.tailBytes !== DEFAULT_TAIL_BYTES;
+  const memoised = !custom && options.memo !== false;
   let st: fs.Stats;
   try { st = fs.statSync(filePath); } catch { forgetTranscript(filePath); return null; }
   if (!st.isFile()) { forgetTranscript(filePath); return null; }
 
   let scan: TailScan | null;
-  const prev = custom ? undefined : memo.get(filePath);
+  const prev = memoised ? memo.get(filePath) : undefined;
   if (prev && prev.size === st.size && prev.mtimeMs === st.mtimeMs) {
     memoHits++;
     memo.delete(filePath);
@@ -652,7 +654,7 @@ export function readTranscript(
     scan = prev.scan;
   } else {
     scan = scanTail(filePath, custom ? options.tailBytes as number : DEFAULT_TAIL_BYTES);
-    if (!custom) {
+    if (memoised) {
       memo.delete(filePath);
       // Keyed by the stat taken before the read: an append in between stores a scan newer than its key, so the next call misses and reads once more.
       if (scan) {
@@ -695,7 +697,7 @@ export function sliceClock(): () => Promise<void> {
 }
 
 /** Run `step` over `items` in {@link sliceClock} slices, opening ahead (`open-ahead.ts`) each file `coldFile` names — the ones the step will read. */
-async function inSlices<T>(items: readonly T[], coldFile: (item: T) => string | null, step: (item: T) => void): Promise<void> {
+export async function inSlices<T>(items: readonly T[], coldFile: (item: T) => string | null, step: (item: T) => void): Promise<void> {
   const tick = sliceClock();
   for (const item of items) {
     const file = coldFile(item);

@@ -5,12 +5,13 @@ import path from 'node:path';
 
 import { analyzeSession } from '../../server/lib/analyze.js';
 import { readAgents } from '../../server/lib/agents.js';
-import { readAgentsCached, _resetAgentsCache } from '../../server/lib/agents-cache.js';
+import { readAgentsCached, readAgentsCachedAsync, _resetAgentsCache } from '../../server/lib/agents-cache.js';
 import {
   readSessionSpend, readSessionSpendAsync, readSubagentUsage, readSubagentUsageAsync, _resetSessionSpendCache, _setSpendSliceBytes
 } from '../../server/lib/session-spend.js';
 import { SESSION_CACHE_MAX } from '../../server/lib/jsonl-tail.js';
-import { bytesReadAsync, withReadFaultAsync } from '../fs-bytes.js';
+import { setWarmSliceMs } from '../../server/lib/transcript.js';
+import { bytesReadAsync, filesReadAsync, withReadFaultAsync } from '../fs-bytes.js';
 
 function test(name: string, fn: () => void): boolean {
   _resetAgentsCache();
@@ -460,6 +461,124 @@ export async function run(): Promise<number> {
       assert.equal(readSessionSpend(f.main)!.subagents, syncToo ? 97 : 7);
     });
   }
+
+  // ── #891: a follow waits for its first turn too, so the file can change before anything of it is read ──
+  await ta('async: a subagent file truncated while its follow waits for its first turn answers as a fresh synchronous read (#891)', async () => {
+    const f = fixture([launch('t1'), done('t1', 'a1', 1)]); // names its agentId, so no meta file is read before the follow
+    const file = f.agent('a1', turns('s', 20), 't1');
+    await readAgentsCachedAsync(f.main); // the main fold is done, so the read below waits for the subagent file only
+    const { result, bytes } = await bytesReadAsync(async () => {
+      const pending = readSessionSpendAsync(f.main);
+      for (let i = 0; i < 20; i++) await Promise.resolve();
+      fs.writeFileSync(file, line(turn('n1', 2, 2, 3, 0, SIDE)));
+      return pending;
+    }, isAgentFile);
+    assert.equal(bytes, fs.statSync(file).size, 'the shorter file is noticed before the read, not by it');
+    assert.deepEqual(result, oracle(f.main, 64));
+    assert.equal(result!.subagents, 7);
+  });
+
+  await ta('async: a file cut short of a half-read follow starts over, although it is still longer than what was read (#891)', async () => {
+    const f = fixture([launch('t1')]);
+    // No message.id: the id dedup would hide what the old content left behind.
+    const nameless = (n: number, tokens: number): string => Array.from({ length: n }, () => line(turn(null, tokens, 0, 0, 0, SIDE))).join('');
+    const file = f.agent('a1', [], 't1');
+    fs.writeFileSync(file, nameless(20, 1));
+    _setSpendSliceBytes(400);
+    let read = 0;
+    const { result } = await bytesReadAsync(async () => {
+      const pending = readSessionSpendAsync(f.main);
+      while (read === 0) await nextTurn();
+      fs.writeFileSync(file, nameless(10, 7));
+      assert.ok(fs.statSync(file).size > read, 'still longer than what the follow consumed');
+      return pending;
+    }, isAgentFile, n => { read += n; });
+    assert.equal(result!.subagents, 70);
+  });
+
+  await ta('async: a sync read that finishes a file while its follow waits for its first turn leaves it nothing to read (#891)', async () => {
+    const f = fixture([launch('t1'), done('t1', 'a1', 1)]);
+    const file = f.agent('a1', Array.from({ length: 20 }, () => turn(null, 1, 1, 1, 0, SIDE)), 't1');
+    await readAgentsCachedAsync(f.main);
+    const { result, bytes } = await bytesReadAsync(async () => {
+      const pending = readSessionSpendAsync(f.main);
+      for (let i = 0; i < 20; i++) await Promise.resolve();
+      return [readSessionSpend(f.main), await pending];
+    }, isAgentFile);
+    assert.equal(bytes, fs.statSync(file).size);
+    assert.equal(result[1]!.subagents, 60);
+    assert.deepEqual(result[1], result[0]);
+  });
+
+  await ta('async: cold reads of three sessions never share an event-loop turn (#891)', async () => {
+    const mains = [1, 2, 3].map(() => {
+      const f = fixture([launch('t1'), launch('t2')]);
+      f.agent('a1', turns('s', 10), 't1');
+      f.agent('a2', turns('u', 10), 't2');
+      return f.main;
+    });
+    const want = mains.map(m => oracle(m, 64));
+    const clock = countTurns();
+    const perTurn = new Map<number, number>();
+    const { result } = await bytesReadAsync(() => Promise.all(mains.map(m => readSessionSpendAsync(m))), isAgentFile, n => {
+      perTurn.set(clock.turns(), (perTurn.get(clock.turns()) ?? 0) + n);
+    });
+    clock.stop();
+    assert.deepEqual(result, want);
+    assert.ok(Math.max(...perTurn.values()) <= 64, `one turn read ${Math.max(...perTurn.values())} bytes`);
+  });
+
+  // ── #891: the meta files that pair a launch with its transcript ──
+  const isMeta = (p: string): boolean => p.endsWith('.meta.json');
+  const readers: [string, (main: string) => Promise<unknown>, (main: string) => unknown][] = [
+    ['readSessionSpendAsync', m => readSessionSpendAsync(m), m => readSessionSpend(m)],
+    ['readSubagentUsageAsync', m => readSubagentUsageAsync(m), m => readSubagentUsage(m)]
+  ];
+  for (const [name, read, sync] of readers) {
+    await ta(`${name}: 20 subagents paired by meta file open at most one per turn, and none on the second read (#891)`, async () => {
+      const ids = Array.from({ length: 20 }, (_, i) => `a${i}`);
+      const f = fixture([...ids.map((_, i) => launch(`t${i}`)), launch('lost')]);
+      ids.forEach((id, i) => f.agent(id, turns(id, 1), `t${i}`));
+      const file = f.agent('nameless', turns('n', 1));
+      fs.writeFileSync(file.replace(/\.jsonl$/, '.meta.json'), '{"agentType":"Explore"}');
+      setWarmSliceMs(0);
+      try {
+        const clock = countTurns();
+        const perTurn = new Map<number, number>();
+        const first = await filesReadAsync(() => read(f.main), isMeta, () => { perTurn.set(clock.turns(), (perTurn.get(clock.turns()) ?? 0) + 1); });
+        clock.stop();
+        assert.equal(first.files.length, 21, 'each meta file once, the one without an id too');
+        assert.equal(Math.max(...perTurn.values()), 1);
+        const second = await filesReadAsync(() => read(f.main), isMeta);
+        assert.deepEqual(second.files, []);
+        assert.deepEqual(second.result, first.result);
+        _resetSessionSpendCache();
+        assert.deepEqual(first.result, sync(f.main));
+      } finally {
+        setWarmSliceMs(null);
+      }
+    });
+  }
+
+  await ta('a meta file remembered as naming no launch is read again once it is written anew, and a missing one is picked up when it appears (#891)', async () => {
+    const f = fixture([launch('t1'), launch('t2')]);
+    const [m1, m2] = ['a1', 'a2'].map(id => f.agent(id, turns(id, 1)).replace(/\.jsonl$/, '.meta.json'));
+    const writeM1 = (text: string): void => { fs.writeFileSync(m1!, text); fs.utimesSync(m1!, 1_700_000_000, 1_700_000_000); };
+    writeM1('{"toolUse');
+    assert.equal((await readSessionSpendAsync(f.main))!.subagents, 0);
+    writeM1('{"toolUseId":"t1"}'); // finished within the same mtime
+    assert.equal((await readSessionSpendAsync(f.main))!.subagents, 3);
+    fs.writeFileSync(m2, '{"toolUseId":"t2"}');
+    assert.equal((await readSessionSpendAsync(f.main))!.subagents, 6);
+  });
+
+  await ta('async: launches that all name their agentId open no meta file (#891)', async () => {
+    const f = fixture([launch('t1'), done('t1', 'a1', 1)]);
+    f.agent('a1', turns('s', 1), 't1');
+    const { files, result } = await filesReadAsync(() => readSessionSpendAsync(f.main), isMeta);
+    assert.deepEqual(files, []);
+    assert.equal(result!.subagents, 3);
+  });
 
   await ta('async: two overlapping reads of a cold session share one follow per file: each byte read once, still one slice per turn', async () => {
     const f = fixture([launch('t1'), launch('t2')]);

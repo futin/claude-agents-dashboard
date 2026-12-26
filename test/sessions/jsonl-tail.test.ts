@@ -27,6 +27,15 @@ async function withFile(content: string | Buffer, fn: (file: string) => Promise<
   try { await fn(file); } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
 
+/** Counts event-loop turns from the call until `stop`: an immediate that re-queues itself runs once per turn. */
+function countTurns(): { turns: () => number; stop: () => void } {
+  let n = 0;
+  let on = true;
+  const tick = (): void => { if (!on) return; n++; setImmediate(tick); };
+  setImmediate(tick);
+  return { turns: () => n, stop: () => { on = false; } };
+}
+
 /** Write `content` to a fresh file, fold `[from, size)` with `chunkBytes`, and report what came out. */
 function fold(content: string | Buffer, opts: { from?: number; chunkBytes?: number; onLine?: (line: Buffer, i: number) => void } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-jsonl-tail-'));
@@ -296,6 +305,75 @@ export async function run(): Promise<number> {
       const got = await foldLinesInSlices(file, { offset: 0 }, 2 * slice, () => {}, { sliceBytes: slice });
       assert.strictEqual(got.status === 'done' && got.rest.toString(), line);
       assert.ok(got.status === 'done' && got.rest.buffer.byteLength <= POOL);
+    });
+  }));
+
+  /* ------------------------------------------------ one queue for every sliced fold (#891) */
+
+  /** Three slices of 64 bytes: six 32-byte lines. */
+  const threeSlices = '{"p":"xxxxxxxxxxxxxxxxxxxxxxx"}\n'.repeat(6);
+
+  r(await testAsync('sliced folds share one queue: three folds of three slices never share a turn, and start in call order', async () => {
+    await withFile(threeSlices, async file => {
+      assert.strictEqual(fs.statSync(file).size, 3 * 64);
+      const clock = countTurns();
+      const reads: { fold: number; turn: number }[] = [];
+      const lines = [0, 0, 0];
+      const got = await Promise.all([0, 1, 2].map(i => foldLinesInSlices(file, { offset: 0 }, 3 * 64, () => { lines[i]++; }, {
+        sliceBytes: 64, onRead: () => { reads.push({ fold: i, turn: clock.turns() }); }
+      })));
+      clock.stop();
+      assert.deepStrictEqual(got.map(g => g.status), ['done', 'done', 'done']);
+      assert.deepStrictEqual(lines, [6, 6, 6]);
+      assert.strictEqual(reads.length, 9);
+      assert.strictEqual(new Set(reads.map(x => x.turn)).size, 9, `turns: ${reads.map(x => x.turn).join(',')}`);
+      assert.deepStrictEqual(reads.map(x => x.fold), [0, 1, 2, 0, 1, 2, 0, 1, 2], 'first come, first served');
+    });
+  }));
+
+  r(await testAsync('sliced folds share one queue: one that fails on its first slice does not hold the other two', async () => {
+    await withFile(threeSlices, async file => {
+      const lines = [0, 0, 0];
+      const got = await Promise.allSettled([0, 1, 2].map(i => foldLinesInSlices(file, { offset: 0 }, 3 * 64, () => {
+        if (i === 0) throw new Error('boom');
+        lines[i]++;
+      }, { sliceBytes: 64 })));
+      assert.deepStrictEqual(got.map(g => g.status), ['rejected', 'fulfilled', 'fulfilled']);
+      assert.deepStrictEqual(lines, [0, 6, 6]);
+    });
+  }));
+
+  r(await testAsync('sliced fold: a span with nothing new to read answers without waiting for a turn', async () => {
+    await withFile(threeSlices, async file => {
+      const clock = countTurns();
+      const got = await foldLinesInSlices(file, { offset: 3 * 64 }, 3 * 64, () => { throw new Error('nothing to deliver'); });
+      const turns = clock.turns();
+      clock.stop();
+      assert.strictEqual(got.status, 'done');
+      assert.strictEqual(turns, 0);
+    });
+  }));
+
+  r(await testAsync('sliced fold: a file cut short while the fold waits for its first turn reports shrunk and delivers nothing', async () => {
+    await withFile(threeSlices, async file => {
+      let lines = 0;
+      const run = foldLinesInSlices(file, { offset: 0 }, 3 * 64, () => { lines++; });
+      fs.truncateSync(file, 64);
+      assert.strictEqual((await run).status, 'shrunk');
+      assert.strictEqual(lines, 0);
+    });
+  }));
+
+  r(await testAsync('sliced fold: a sync fold that reaches the end while the fold waits for its first turn leaves nothing to deliver', async () => {
+    await withFile(threeSlices, async file => {
+      let lines = 0;
+      const cursor = { offset: 0 };
+      const run = foldLinesInSlices(file, cursor, 3 * 64, () => { lines++; });
+      const fd = fs.openSync(file, 'r');
+      try { foldLines(fd, cursor, 3 * 64, () => { lines++; }); } finally { fs.closeSync(fd); }
+      const got = await run;
+      assert.strictEqual(got.status === 'done' && got.rest.length, 0);
+      assert.strictEqual(lines, 6);
     });
   }));
 

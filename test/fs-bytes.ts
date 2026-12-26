@@ -71,3 +71,21 @@ export function bytesReadAsync<T>(
 export async function withReadFaultAsync<T>(fn: () => Promise<T>, watch: (p: string) => boolean, failAt: number): Promise<T> {
   return (await withWatchedReadsAsync(fn, watch, { failAt })).result;
 }
+
+/**
+ * The paths `watch` accepts that `fn` handed to `fs.readFileSync` until its promise settled, in order; `onFile` sees each as it happens. Whole-file reads
+ * do not go through `fs.openSync`, so {@link bytesReadAsync} cannot see them.
+ */
+export async function filesReadAsync<T>(
+  fn: () => Promise<T>, watch: (p: string) => boolean, onFile?: (p: string) => void
+): Promise<{ result: T; files: string[] }> {
+  const orig = fs.readFileSync;
+  const files: string[] = [];
+  (fs as any).readFileSync = (...args: any[]) => {
+    const p = String(args[0]);
+    if (watch(p)) { files.push(p); onFile?.(p); }
+    return (orig as any)(...args);
+  };
+  try { return { result: await fn(), files }; }
+  finally { (fs as any).readFileSync = orig; }
+}
