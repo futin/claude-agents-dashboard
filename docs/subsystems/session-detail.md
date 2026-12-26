@@ -54,7 +54,8 @@ sessions no device shows, and one that comes back re-folds in full.
 **A cold fold never runs on the poll's synchronous path** (#721). `scanSessions` calls `readSessionTasks` row by row, synchronously, so a cold fold of a
 multi-megabyte transcript there held the event loop for the whole file. `scanSnapshot` therefore awaits `warmSessionTasks` over exactly the scan's
 candidate pool (`scanCandidates` in `scan.ts`, the same selection the scan itself makes) before it scans: the warm folds each file through
-`foldLinesInSlices` (`jsonl-tail.ts`, 1 MB slices with a yield between them) into the same cache entry, and two warms of one file share one fold. The scan's
+`foldLinesInSlices` (`jsonl-tail.ts`, 1 MB slices, each in an event-loop turn of its own) into the same cache entry, and two warms of one file share one fold.
+The scan's
 own calls then read only what was appended since. The server also kicks `warmDefaultSessionTasks` at startup beside the desktop-store warm, for the
 unfiltered default rows, so the first poll after a restart usually finds the folds done.
 
@@ -63,7 +64,10 @@ below), then one 16 KB head per transcript in the lookback (`warmLaunchCwds` in 
 `scanCandidates`' project pre-filter reads `launchCwd` from), then the folds, then each candidate's 256 KB tail (`warmTranscripts`, into the tail memo the
 rows read through `readTranscript`), then the agent fold of each candidate with an `agent-*.jsonl` written within `SUBAGENT_STALL_MS`
 (`parentsWithFreshSubagents` in `scan.ts`, folded by `readAgentsCachedAsync`, #790) — the parents whose fold `subagentRunning` would otherwise run
-synchronously. Each warm does the same reads into the same cache the scan would, a few files per event-loop turn: it yields once 8 ms
+synchronously — and last those parents' subagent verdicts (`warmSubagentVerdicts` in `scan.ts`, #891): each fresh subagent file is parsed into the verdict
+cache [`subagentRunning` reads](session-scan.md), up to a parent's first unfinished one, where that check stops too. They bypass the tail memo, since one large
+fan-out would push the listed sessions out of it. Each warm does the same reads into the same cache the scan would, a few files per event-loop turn: it yields
+once 8 ms
 of work is spent (`sliceClock`). Each warm also opens a file its cache misses asynchronously first (`openAhead`, `server/lib/open-ahead.ts`): on this machine an
 on-access scanner held single `openSync` calls 45–102 ms (2026-12-03), and the async open moves that wait to the threadpool, so the read's own open finds the
 verdict cached (sync opens then peaked at 23–38 ms). On 2026-12-03 (macOS, 3,700 transcripts, load averages 10–26 on 10 cores) a cold first poll's longest
@@ -92,7 +96,8 @@ synchronous opens to ~130, and its first `/api/sessions` answer from 5.0–8.3 s
   renders like `null`.
 
 Off the poll, a single-row read — the row endpoint, and notify's `resolveSessionLabelAsync` — goes through `buildSessionRowAsync`
-(`server/lib/session-row.ts`), which warms that one transcript in slices first (#790, #834), so its `sessionFromRef` finds the fold up to date. Measured
+(`server/lib/session-row.ts`), which warms that one transcript and its subagent verdicts in slices first (#790, #834, #891), so its `sessionFromRef` finds the
+fold up to date. Measured
 2026-10-07 on this machine: the largest transcript, 23,023,739 B with no task records, took 37.6 ms on the first call and 0.1 ms on the second; a 5,883,377 B
 transcript holding 4 tasks took 9.9 ms, then 0.0 ms. Design and the record shapes it was measured over:
 [the spec](../superpowers/specs/2026-10-07-task-progress-design.md). With the plan markers added the same 23.0 MB transcript's first call took 132–148 ms and the
@@ -163,10 +168,11 @@ inspector sums the real spend from the subagent transcripts), tool-use count —
 Served by an incremental byte-offset cache (`agents.ts` / `agents-cache.ts`) so repeat
 opens stay cheap. That one pass also feeds the main transcript's spend tally (`spend-tally.ts`) to the drawer's spend card, so a first open reads the main
 transcript once for both, not once each (#552). Both drawer routes fold through `readSessionFoldAsync`: a cold or evicted entry is read in slices of at most
-`FOLD_CHUNK_BYTES` (1 MiB) with a `setImmediate` yield between them, so a multi-megabyte first open no longer holds the event loop — and every other request
+`FOLD_CHUNK_BYTES` (1 MiB), each in a turn from [the queue all sliced folds share](chat.md) (`foldTurn`, #891), so a multi-megabyte first open no longer holds
+the event loop — and every other request
 behind it — for the whole parse (#563). The detail and spend requests a first open fires together share one fold: the second waits on the one in flight
 (single-flight per entry) and then folds only what was appended since. The sync `readSessionFold` stays for scan.ts `subagentRunning`, which runs inside the
-synchronous scan; it may land between two async slices, and is safe there because every slice resumes from the entry's current byte offset, so no record is
+synchronous scan; it may land before any async slice, and is safe there because every slice resumes from the entry's current byte offset, so no record is
 delivered twice. An entry evicted mid-fold finishes as an orphan and answers its own request without being re-inserted. A compaction can replay earlier records verbatim, tool_use ids included, so `applyEvent` drops a launch or `SendMessage` whose id
 `ScanState.seen` already holds (#174); without that a replayed launch reads as a second row.
 
@@ -187,7 +193,10 @@ Without it the launch row reads `done`, so a parent parked on round 2 fell throu
 body carries `parentLive`; the drawer draws none of them yet — backlog-manager's subagent list is the consumer, since it cannot mount `~/.claude`. The reducer
 derives `background` (async ack, or any resumed row), `endStatus` and `model` (`toolUseResult.resolvedModel`) from the parent transcript; `session-detail.ts`
 overlays the rest from the subagent's own files (`subagent-facts.ts`: the meta file's `requestShape` and `model`/`pickedEffortModel` win, then the
-transcript's mtime and its last 64 KiB, memoized on size and mtime). `blockedReason: 'rate-limit'` needs an API-error record (`isApiErrorMessage`) whose
+transcript's mtime and its last 64 KiB, memoized on size and mtime). The route reads them a few subagents per event-loop turn (`readSubagentFactsAsync`,
+#891), and the memo is held per session (the 32 most recently used, `FACTS_SESSIONS_MAX`), all its subagents together: a poll goes through them in the same
+order every time, so a cap over subagents would miss on every one once a session has more than the cap. `blockedReason: 'rate-limit'` needs an API-error record
+(`isApiErrorMessage`) whose
 `error` is `rate_limit` or whose text names 429 / rate limit / usage limit — an ordinary reply that mentions a rate limit never matches. The "didn't finish
 before the previous session ended" notification already closes its row, as `stopped`; only its `endStatus` reads `killed`. `parentLive` is `true` when a live
 `claude` argv names the session, or when Claude Code's registry (`sessions/<pid>.json` in `~/.claude` and every other [login folder](accounts.md#login-folders))

@@ -5,7 +5,11 @@
  * `shared/types.ts`.
  *
  * Polled every 3s while a session is selected, so each answer is memoized on the two files' (`size`, `mtimeMs`): a finished subagent's files never change,
- * and a repeat poll then costs two `stat`s and no read.
+ * and a repeat poll then costs two `stat`s and no read. The memo is held per session, every subagent of a session as long as the session itself: a cap over
+ * subagents would, for a session with more of them than the cap, miss on each one at each poll (#891).
+ *
+ * The detail route reads through {@link readSubagentFactsAsync}, a few subagents per event-loop turn; {@link readSubagentFacts} is the same answer for one
+ * subagent, and the oracle the tests hold the async one to.
  */
 
 import fs from 'node:fs';
@@ -13,7 +17,7 @@ import path from 'node:path';
 
 import type { AgentJob } from '../../shared/types.js';
 import { subagentDirOf } from './subagent-usage.js';
-import { describeTool, readTailUntil } from './transcript.js';
+import { describeTool, inSlices, readTailUntil } from './transcript.js';
 import { contentText } from './transcript-text.js';
 
 export interface SubagentFacts {
@@ -28,17 +32,30 @@ export interface SubagentFacts {
 /** The first window; it grows while it holds no tool call or no message (`readTailUntil`). */
 const TAIL_BYTES = 64 * 1024;
 const LABEL_MAX = 80;
-const MEMO_MAX = 512;
+/** Sessions the memo holds. Only a selected session is polled, one per open page, so this is far above the pages open at once. */
+export const FACTS_SESSIONS_MAX = 32;
 
-interface Memo {
-  size: number;
-  mtimeMs: number;
-  metaMtimeMs: number;
+/** The subagent's two files at one moment; -1 for a missing one. */
+interface Stamp { size: number; mtimeMs: number; metaMtimeMs: number }
+
+interface Memo extends Stamp {
   /** blockedReason as classified, before the `running` mask is applied. */
   facts: SubagentFacts;
 }
 
-const memo = new Map<string, Memo>();
+const NO_FACTS: SubagentFacts = { background: null, model: null, lastWriteAt: null, lastTool: null, blockedReason: null };
+
+/** Session transcript path to its subagents' memos by agentId; a `Map` in least-recently-used order. */
+const memo = new Map<string, Map<string, Memo>>();
+
+/** The memos held for the session at `mainPath`, marked used; made, and the least recently used session dropped past the cap, when there are none. */
+function memosOf(mainPath: string): Map<string, Memo> {
+  const held = memo.get(mainPath) ?? new Map<string, Memo>();
+  memo.delete(mainPath);
+  memo.set(mainPath, held);
+  if (memo.size > FACTS_SESSIONS_MAX) memo.delete(memo.keys().next().value as string);
+  return held;
+}
 
 /** Test hook. */
 export function _resetSubagentFactsMemo(): void { memo.clear(); }
@@ -128,35 +145,61 @@ function factsIn(lines: string[], first: number): TailFacts & { classified: bool
   return { lastTool, blockedReason, classified };
 }
 
+const transcriptOf = (mainPath: string, agentId: string): string => path.join(subagentDirOf(mainPath), `agent-${agentId}.jsonl`);
+const metaOf = (mainPath: string, agentId: string): string => path.join(subagentDirOf(mainPath), `agent-${agentId}.meta.json`);
+
+function stampOf(mainPath: string, agentId: string): Stamp {
+  const st = statOrNull(transcriptOf(mainPath, agentId));
+  const metaSt = statOrNull(metaOf(mainPath, agentId));
+  return { size: st ? st.size : -1, mtimeMs: st ? st.mtimeMs : -1, metaMtimeMs: metaSt ? metaSt.mtimeMs : -1 };
+}
+
+function holds(hit: Memo | undefined, now: Stamp): hit is Memo {
+  return !!hit && hit.size === now.size && hit.mtimeMs === now.mtimeMs && hit.metaMtimeMs === now.metaMtimeMs;
+}
+
+/** The facts of `agentId` as its files were at `now`: from `held`, else read and kept there. All null when a read fails, and nothing is kept then. */
+function factsAt(held: Map<string, Memo>, mainPath: string, agentId: string, now: Stamp): SubagentFacts {
+  const hit = held.get(agentId);
+  if (holds(hit, now)) return hit.facts;
+  try {
+    const meta = now.metaMtimeMs >= 0 ? readMeta(metaOf(mainPath, agentId)) : { background: null, model: null };
+    const tail = now.size >= 0 ? readTailFacts(transcriptOf(mainPath, agentId)) : { lastTool: null, blockedReason: null };
+    const facts = { ...meta, lastWriteAt: now.size >= 0 ? new Date(now.mtimeMs).toISOString() : null, ...tail };
+    held.set(agentId, { ...now, facts });
+    return facts;
+  } catch {
+    return NO_FACTS;
+  }
+}
+
+/** A subagent is blocked only while it runs: whatever its last record says, a finished one is not waiting for anything. */
+function masked(facts: SubagentFacts, running: boolean): SubagentFacts {
+  return { ...facts, blockedReason: running ? facts.blockedReason : null };
+}
+
 /**
  * The facts for subagent `agentId` of the session whose transcript is `mainPath`. `blockedReason` is null unless `running`. Never throws: whatever cannot
  * be read reads as that field's null.
  */
 export function readSubagentFacts(mainPath: string, agentId: string, running: boolean): SubagentFacts {
-  try {
-    const dir = subagentDirOf(mainPath);
-    const transcript = path.join(dir, `agent-${agentId}.jsonl`);
-    const metaPath = path.join(dir, `agent-${agentId}.meta.json`);
-    const st = statOrNull(transcript);
-    const metaSt = statOrNull(metaPath);
-    const size = st ? st.size : -1;
-    const mtimeMs = st ? st.mtimeMs : -1;
-    const metaMtimeMs = metaSt ? metaSt.mtimeMs : -1;
+  return masked(factsAt(memosOf(mainPath), mainPath, agentId, stampOf(mainPath, agentId)), running);
+}
 
-    let hit = memo.get(transcript);
-    if (!hit || hit.size !== size || hit.mtimeMs !== mtimeMs || hit.metaMtimeMs !== metaMtimeMs) {
-      const meta = metaSt ? readMeta(metaPath) : { background: null, model: null };
-      const tail = st ? readTailFacts(transcript) : { lastTool: null, blockedReason: null };
-      hit = {
-        size, mtimeMs, metaMtimeMs,
-        facts: { ...meta, lastWriteAt: st ? new Date(st.mtimeMs).toISOString() : null, ...tail }
-      };
-      memo.delete(transcript);
-      memo.set(transcript, hit);
-      if (memo.size > MEMO_MAX) memo.delete(memo.keys().next().value as string);
-    }
-    return { ...hit.facts, blockedReason: running ? hit.facts.blockedReason : null };
-  } catch {
-    return { background: null, model: null, lastWriteAt: null, lastTool: null, blockedReason: null };
-  }
+/**
+ * {@link readSubagentFacts} for every row of the session at `mainPath`, in the rows' order, a few files per event-loop turn (#891). `rows` are all the
+ * subagents the session lists: the memo of one that is not among them is dropped.
+ */
+export async function readSubagentFactsAsync(mainPath: string, rows: readonly { agentId: string; running: boolean }[]): Promise<SubagentFacts[]> {
+  const held = memosOf(mainPath);
+  const out: SubagentFacts[] = [];
+  let now: Stamp;
+  await inSlices(rows, ({ agentId }) => {
+    now = stampOf(mainPath, agentId);
+    if (holds(held.get(agentId), now)) return null;
+    return now.size >= 0 ? transcriptOf(mainPath, agentId) : now.metaMtimeMs >= 0 ? metaOf(mainPath, agentId) : null;
+  }, ({ agentId, running }) => { out.push(masked(factsAt(held, mainPath, agentId, now), running)); });
+  const listed = new Set(rows.map(r => r.agentId));
+  for (const agentId of held.keys()) if (!listed.has(agentId)) held.delete(agentId);
+  return out;
 }
