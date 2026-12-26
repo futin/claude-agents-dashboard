@@ -29,7 +29,7 @@ Monitoring is **read-only and needs no setup in Claude Code**: everything comes 
 **Required:**
 
 - [Claude Code](https://docs.claude.com/en/docs/claude-code) — the dashboard shows the sessions it finds under `~/.claude/projects/`.
-- **Node.js >= 20.11** (the server reads `import.meta.dirname`).
+- **Node.js >= 20.19** (Vite 8 and its React plugin, which build the client, require it; on Node 22 that means 22.12 or later).
 - **pnpm** — the repo pins its version in `package.json`; `corepack enable` installs the right one.
 - **macOS, or Linux / WSL.** The session-liveness check uses `ps` and `lsof`.
 
