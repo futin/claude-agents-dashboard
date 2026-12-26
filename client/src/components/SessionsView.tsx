@@ -99,7 +99,7 @@ export function SessionsView({ onLink }: {
   const [splitId, setSplitId] = useState<string | null>(null);
   // Seeded from a `?session=` deep link, which is consumed once and stripped.
   const [chatId, setChatId] = useState<string | null>(() => deepLinkSession());
-  // The poll is project-filtered, so a deep-linked or launched session outside the filter needs its row fetched for the drawer (`lib/chatRow.ts`).
+  // The poll is project-filtered and capped, so the open chat's session may be missing from it: the drawer then shows this row (`lib/chatRow.ts`).
   const [fetchedChat, setFetchedChat] = useState<Session | null>(null);
   const chatIdRef = useRef(chatId);
   chatIdRef.current = chatId;
@@ -180,6 +180,11 @@ export function SessionsView({ onLink }: {
       else if (chatRowAction({ chatId: id, data, fetchedId: null, fresh, status }) === 'clear') setChatId(null);
     })();
   }, [chatId, data, fetchedChat]);
+
+  // The last live row stands by as the fallback: a session that drops out of the poll (the row cap, the lookback) must not take the drawer down until a
+  // fetch answers, because the text typed in it would go too (#889).
+  const liveChat = chatId ? data?.sessions.find(s => s.id === chatId) : undefined;
+  useEffect(() => { if (liveChat) setFetchedChat(liveChat); }, [liveChat]);
 
   // The fallback row is re-fetched while the drawer shows it, as Routines' drawer row is (#583), so its status and banner do not freeze.
   useLiveSessionRow(liveFallbackId(chatId, data, fetchedChat), setFetchedChat);

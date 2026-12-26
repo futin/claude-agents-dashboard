@@ -4,7 +4,8 @@ import type { Session, SessionsResponse } from '../../../shared/types';
  * What the Sessions chat drawer does about a `chatId` the poll may not carry (#421).
  *
  * The poll is project-filtered server-side, so a deep-linked or just-launched session in a filtered-out project never shows up in `data.sessions`;
- * the drawer then falls back to a row fetched from `GET /api/sessions/:id/row`, the way Routines opens its drawer.
+ * the drawer then falls back to a row fetched from `GET /api/sessions/:id/row`, the way Routines opens its drawer. A session the poll did carry and then
+ * dropped (the row cap, the lookback) needs no first fetch: SessionsView keeps its last live row as the fetched one, so the drawer never unmounts between.
  *
  * Without `status` this asks whether to fetch: `fetch` when a payload has arrived since `chatId` was armed (`fresh`), it lacks `chatId`, and no fetched
  * row for `chatId` is held; otherwise `none`. `fresh` is what keeps a launch armed: `onLaunched` sets `chatId` while the last payload still predates the
@@ -33,7 +34,7 @@ export function chatRowAction(input: {
 }
 
 /**
- * The drawer's session: the live poll row when the poll carries `chatId`, so status and context keep updating, else the fetched row when it is for
+ * The drawer's session: the live poll row when the poll carries `chatId`, so status and context keep updating, else the fetched (or last live) row when it is for
  * `chatId` — kept live by its own re-fetch (`liveFallbackId`, `useLiveSessionRow`) — else none. A fetched row is never shown under another id.
  */
 export function chatDrawerSession(

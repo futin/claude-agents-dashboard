@@ -187,6 +187,37 @@ export async function run(): Promise<number> {
       await m.unmount();
     }));
 
+    tally(await test('a poll that no longer carries the open chat keeps the drawer up with the text typed in it, and the row stays live', async () => {
+      fresh();
+      const open: Session = { ...rowFor('mine-1'), status: 'idle', surface: 'dashboard', stopState: undefined, processLive: undefined, desktopOwned: undefined, apiError: undefined };
+      let carried = true;
+      let rowName = 'Launched one';
+      serve({
+        payload: () => copy({ sessions: carried ? [open] : [rowFor(SECOND)], launching: [] }),
+        row: url => (url.includes('mine-1') ? { ...open, sessionName: rowName } : json({}, 404))
+      });
+      const m = await mount();
+      await click($(m.container, '.board .bfoot > .cbtn'));
+      await until(() => m.container.querySelector('aside.chat .qpanel.resume textarea') !== null, 'the resume box');
+      const box = $<HTMLTextAreaElement>(m.container, 'aside.chat .qpanel.resume textarea');
+      await typeInto(box, 'half a reply');
+      carried = false;
+      await dom.tick();
+      const same = () => m.container.querySelector('aside.chat .qpanel.resume textarea') === box;
+      assert.ok(same(), 'the drawer was not taken down between the poll and the row fetch');
+      assert.strictEqual(box.value, 'half a reply');
+      rowName = 'Renamed since';
+      await dom.tick();
+      assert.strictEqual($(m.container, '.chat-title').textContent, 'Renamed since', 'the row is re-fetched while the poll lacks it');
+      carried = true;
+      await dom.tick();
+      assert.ok(same(), 'nor when the poll carries it again');
+      assert.strictEqual(box.value, 'half a reply');
+      await click($(m.container, 'aside.chat .chat-x'));
+      assert.ok(m.container.querySelector('aside.chat') === null, '✕ still closes');
+      await m.unmount();
+    }));
+
     tally(await test('spawn panel: opens from the aside, its close button shuts it', async () => {
       fresh();
       serve();

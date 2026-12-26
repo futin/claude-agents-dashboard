@@ -31,6 +31,7 @@ export async function run(): Promise<number> {
     remoteQuestion: false, remotePlan: false, remoteReply: false, permissionWait: false, stopState: undefined, processLive: undefined, desktopOwned: undefined,
     apiError: { kind: 'rate_limit', resetsAtMs: null, text: '' }, ...over
   });
+  const pending: { plan: unknown } = { plan: null };
   let answer: () => unknown = () => ({ surface: 'dashboard', sessionId: 'sess-1' });
   const mount = (view: ReactElement, accounts: AccountsResponse = accountsOf([A, B])) => {
     dom.onFetch(url => {
@@ -38,7 +39,8 @@ export async function run(): Promise<number> {
       if (path === '/api/accounts') return accounts;
       if (path === '/api/spawn') return answer();
       if (path.endsWith('/chat')) return { id: 'sess-1', messages: [], cursor: 0, headOffset: 0, hasMore: false };
-      if (/\/(question|plan|message)$/.test(path)) return { id: 'sess-1', pending: null };
+      if (path.endsWith('/plan')) return { id: 'sess-1', pending: pending.plan };
+      if (/\/(question|message)$/.test(path)) return { id: 'sess-1', pending: null };
       return json({}, 404);
     });
     dom.calls.length = 0;
@@ -214,6 +216,71 @@ export async function run(): Promise<number> {
       await click(go(m));
       assert.deepStrictEqual(got, ['copy-1']);
       await m.unmount();
+    }));
+
+    tally(await test('a copy started while the drawer holds unsent text does not switch chats: the text stays, and the control says where the copy is', async () => {
+      const DONE = 'The copy is running. Find it under Sessions.';
+      const got: string[] = [];
+      const onOpen = (id: string) => { got.push(id); };
+      const terminal = row({ surface: 'local' });
+
+      // A follow-up typed in the resume box, which then went away: no box shows it, the drawer still has it.
+      let m = await mount(drawer(row(), onOpen));
+      const again = (s: Session) => m.rerender(h(AccountsProvider, null, drawer(s, onOpen)));
+      await typeInto($<HTMLTextAreaElement>(m.container, '.qpanel.resume textarea'), 'half a reply');
+      answer = () => ({ surface: 'dashboard', sessionId: 'copy-1' });
+      await again(terminal);
+      assert.ok(m.container.querySelector('.qpanel textarea') === null, 'no follow-up box');
+      await click(go(m));
+      assert.deepStrictEqual(got, []);
+      assert.strictEqual($(m.container, '.cont .cont-done').textContent, DONE);
+      await again(row());
+      assert.strictEqual($<HTMLTextAreaElement>(m.container, '.qpanel.resume textarea').value, 'half a reply');
+      await m.unmount();
+
+      // Plan feedback that ended up in a note.
+      pending.plan = { planId: 'p1', plan: '# Plan', askedAt: '2026-12-01T10:00:00Z' };
+      m = await mount(drawer(terminal, onOpen));
+      await typeInto($<HTMLTextAreaElement>(m.container, '.qpanel.plan textarea'), 'split step 2');
+      pending.plan = null;
+      await dom.tick();
+      assert.strictEqual($(m.container, '.qp-unsent').textContent, 'split step 2');
+      await click(go(m));
+      assert.deepStrictEqual(got, []);
+      assert.strictEqual($(m.container, '.cont .cont-done').textContent, DONE);
+      assert.strictEqual($(m.container, '.qp-unsent').textContent, 'split step 2');
+      await m.unmount();
+
+      // Spaces alone are not text.
+      answer = () => ({ surface: 'dashboard', sessionId: 'copy-2' });
+      pending.plan = { planId: 'p2', plan: '# Plan', askedAt: '2026-12-01T10:00:00Z' };
+      m = await mount(drawer(terminal, onOpen));
+      const feedback = $<HTMLTextAreaElement>(m.container, '.qpanel.plan textarea');
+      pending.plan = null;
+      assert.ok(m.container.querySelector('.cont') === null, 'a held plan offers no copy');
+      await typeInto(feedback, '   ');
+      await dom.tick();
+      await click(go(m));
+      assert.deepStrictEqual(got, ['copy-2'], 'the copy opens');
+      await m.unmount();
+      answer = () => ({ surface: 'dashboard', sessionId: 'sess-1' });
+    }));
+
+    tally(await test('a start answered after the control has gone sets no timer', async () => {
+      let land: (v: unknown) => void = () => {};
+      answer = () => new Promise(r => { land = r; });
+      const m = await mount(board(row()));
+      await click(go(m));
+      await m.unmount();
+      const real = globalThis.setTimeout;
+      const waits: unknown[] = [];
+      globalThis.setTimeout = ((fn: () => void, ms?: number) => { waits.push(ms); return real(fn, ms); }) as typeof setTimeout;
+      try {
+        land({ surface: 'dashboard', sessionId: 'sess-1' });
+        for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r));
+      } finally { globalThis.setTimeout = real; }
+      assert.ok(!waits.includes(15_000), `timers set: ${waits.join(', ')}`);
+      answer = () => ({ surface: 'dashboard', sessionId: 'sess-1' });
     }));
 
     tally(await test('a chat that cannot open another session says where the copy is', async () => {

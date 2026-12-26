@@ -225,6 +225,15 @@ export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAv
   const [asides, setAsides] = useState<readonly string[]>([]);
   const onAside = (text: string) => setAsides(cur => [...cur, text]);
   useEffect(() => { onDraft.aside(asides.length > 0); }, [asides, onDraft]);
+  // Another session's chat unmounts this one, and a copy is started with a fixed line, not with what waits here (#889). Read when the start is answered, so
+  // text typed meanwhile counts, and the follow-up on its own: it may be waiting with no box on screen.
+  const followUpNow = useRef(followUp);
+  followUpNow.current = followUp;
+  const openCopy = onOpenSession && ((id: string): boolean => {
+    if (keepOpen.current || followUpNow.current.trim() !== '') return false;
+    onOpenSession(id);
+    return true;
+  });
   const [backGen, setBackGen] = useState(0);
 
   useEffect(() => {
@@ -481,7 +490,7 @@ export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAv
                       <span className="qp-badge">session ended</span>
                       <span className="qp-hint">a copy takes the conversation with it, this session stays as it is</span>
                     </div>
-                    <ContinueOn s={session} offer={offer} onOpenChat={onOpenSession} />
+                    <ContinueOn s={session} offer={offer} onOpenChat={openCopy} />
                   </div>
                 )}
 

@@ -104,7 +104,9 @@ unknown". A spend limit looks the same on disk and gets the same button, though 
 
 **Continue a copy on …** takes its place on a session the dashboard does not run itself: one the desktop app holds, or a terminal one. Two programs must never
 write one conversation, so the copy is a new session (`--resume <original> --fork-session`, with an id the dashboard makes) and the original stays as it is. The
-checks are `copyTarget`'s ([spawn-resume](spawn-resume.md#continuing-on-another-account-and-copies)).
+checks are `copyTarget`'s ([spawn-resume](spawn-resume.md#continuing-on-another-account-and-copies)). The copy's chat opens in
+place of this one, unless the drawer still holds typed text or an unsent note: a copy starts with a fixed line, so that text would be lost. The drawer then
+stays, and the control says that the copy is under Sessions (#889).
 
 In a desktop launch the picked account runs the first turn. Later turns use the account of whichever Claude window opens the session, which the dashboard cannot
 choose.

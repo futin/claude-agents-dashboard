@@ -23,8 +23,8 @@ export function ContinueOn({ s, offer, prompt, disabled = false, onStart, onOpen
   disabled?: boolean;
   /** Told how a start goes, for that panel: it offers the same session a second way. */
   onStart?: (step: 'sent' | 'started' | 'refused') => void;
-  /** Opens the copy's chat. Left out where the page cannot show another session; the control then says where the copy is. */
-  onOpenChat?: (id: string) => void;
+  /** Opens the copy's chat. Left out where the page cannot show another session, and answers `false` where it will not now: the control then says where the copy is. */
+  onOpenChat?: (id: string) => boolean | void;
 }) {
   const { launch, error, needsToken, setToken } = useSpawn();
   const [open, setOpen] = useState(false);
@@ -34,7 +34,9 @@ export function ContinueOn({ s, offer, prompt, disabled = false, onStart, onOpen
   // State alone lets a second click through before the first one has rendered.
   const busy = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout>>();
-  useEffect(() => () => clearTimeout(timer.current), []);
+  // A start can be answered after the control has gone (the session woke), and a timer set then would have nobody to clear it.
+  const gone = useRef(false);
+  useEffect(() => { gone.current = false; return () => { gone.current = true; clearTimeout(timer.current); }; }, []);
 
   async function onPick(a: AccountInfo) {
     if (busy.current || disabled) return;
@@ -45,11 +47,10 @@ export function ContinueOn({ s, offer, prompt, disabled = false, onStart, onOpen
     const free = () => { busy.current = false; setGoing(null); };
     const result = await launch({ prompt: prompt?.trim() || CONTINUE_PROMPT, resume: s.id, account: a.accountUuid, ...(offer.copy && { copy: true }) });
     if (result?.surface !== 'dashboard') { onStart?.('refused'); return free(); }
-    timer.current = setTimeout(free, SENT_RESET_MS);
+    if (!gone.current) timer.current = setTimeout(free, SENT_RESET_MS);
     onStart?.('started');
     if (!offer.copy) return;
-    if (onOpenChat) onOpenChat(result.sessionId);
-    else setCopied(true);
+    if (!onOpenChat || onOpenChat(result.sessionId) === false) setCopied(true);
   }
 
   const nowMs = serverNow();
