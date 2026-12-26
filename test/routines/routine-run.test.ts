@@ -290,12 +290,24 @@ export async function run(): Promise<number> {
     } finally { fx.done(); }
   }));
 
+  check(await test('a dirName in `only` starts with one dash and is passed on as it is (#852)', async () => {
+    const fx = fixture();
+    try {
+      fs.writeFileSync(path.join(fx.routines, 'git-sync.md'), JOB(['foreach: pinned']));
+      const calls = fakeSpawner();
+      for (const only of [['-x'], ['-Users-me-oss-api', 'web']]) {
+        assert.strictEqual((await runJob(fx.config, 'git-sync', only, NO_PROBE)).status, 202, JSON.stringify(only));
+        assert.deepStrictEqual(calls.pop()!.args.slice(-only.length - 1), ['--only', ...only]);
+      }
+    } finally { fx.done(); }
+  }));
+
   check(await test('a bad `only` is 400 bad-only and nothing spawns: flag-shaped, empty, non-string, control character, not an array', async () => {
     const fx = fixture();
     try {
       fs.writeFileSync(path.join(fx.routines, 'git-sync.md'), JOB(['foreach: pinned']));
       const calls = fakeSpawner();
-      const bad: unknown[] = [['--trigger', 'schedule'], ['--x'], ['a', '--only'], ['-x'], [''], [42], ['a', null], ['a\nb'], ['a\u0000'], 'a', { 0: 'a' }, null];
+      const bad: unknown[] = [['--trigger', 'schedule'], ['--x'], ['a', '--only'], ['-x', '--x'], [''], [42], ['a', null], ['a\nb'], ['a\u0000'], 'a', { 0: 'a' }, null];
       for (const only of bad) assert.deepStrictEqual(await runJob(fx.config, 'git-sync', only, NO_PROBE), { status: 400, error: 'bad-only' }, JSON.stringify(only));
       assert.strictEqual(calls.length, 0);
     } finally { fx.done(); }

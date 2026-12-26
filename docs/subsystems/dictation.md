@@ -228,8 +228,11 @@ every other dictation read 429 until both spawns ran out their 30s timeouts. The
 off `res`, not `req`: a request's own `close` fires once its body has been read, so it would
 abort every transcription.
 
+Closing the composer counts as going away too (#862): `useDictation` aborts its upload when it unmounts, which closes the connection. Before that the request
+ran on for a transcript nobody would see, and the next recording got a 429 until it ended.
+
 The guard is cheap, and the app is single-user, so this is all it needs; see [accepted
-limits](#accepted-limits) for where it can wedge.
+limits](#accepted-limits) for what it does not bound.
 
 ## Security posture
 
@@ -266,10 +269,10 @@ token as the minimum. The mitigations above are what stand behind the gate.
   diagnosable from the 500, but not caught up front.
 - **No rate limit beyond one-at-a-time.** The in-flight guard bounds concurrency, not
   frequency; accepted for a single-user app.
-- **A wrapper-script binary could wedge the guard.** If `WHISPER_BIN` pointed at a wrapper
-  that doesn't forward signals cleanly, a clip near the 120s recording cap could leave a
-  30s-timeout promise unsettled and the single-flight flag stuck `true` — a permanent 429
-  until restart. Not reachable with the plain `whisper-cli` binary this doc assumes.
+- **A wrapper-script binary can outlive its timeout.** If `WHISPER_BIN` points at a wrapper that starts the engine as a child of its own, the SIGKILL at 30 s
+  ends the wrapper and not the engine, which runs on until it is done. The guard is released all the same: `transcribe()` runs both programs through `runChild`
+  (`server/lib/child-run.ts`), which settles from its own timer and does not wait for whoever still holds the pipes (#862). Not reachable with the plain
+  `whisper-cli` binary this doc assumes.
 - **Empty transcript is a success.** A clip that produces `''` still returns 200; the
   client shows "nothing heard" inline. Making silence an error would force the UI to guess
   "you didn't speak" from a status code that also means "whisper broke."

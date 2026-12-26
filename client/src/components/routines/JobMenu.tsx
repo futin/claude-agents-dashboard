@@ -1,6 +1,6 @@
 import type { RoutineJobRow } from '../../../../shared/types';
 import { isManualCron } from '../../../../shared/cron';
-import { isFanOut } from '../../lib/routines';
+import { jobFansOut } from '../../lib/routines';
 import type { RoutineCtl } from './ctl';
 
 /**
@@ -10,7 +10,7 @@ import type { RoutineCtl } from './ctl';
 export default function JobMenu({ row, ctl, onClose, onRunOne }: { row: RoutineJobRow; ctl: RoutineCtl; onClose(): void; onRunOne(): void }) {
   const job = row.job;
   const runnable = ctl.owner && job !== null;
-  const fanOut = job !== null && (job.foreach !== null || (row.last !== null && isFanOut(row.last)));
+  const fanOut = job !== null && jobFansOut(job);
   const busy = ctl.busy.has(`run:${row.name}`);
   const pick = (fn: () => void) => () => { onClose(); fn(); };
   const mac = ctl.machine === 'mac';

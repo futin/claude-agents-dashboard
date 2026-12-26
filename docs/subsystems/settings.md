@@ -185,8 +185,9 @@ the stored value — so a clamped `500`, a rounded `5.4` or a save the server re
 
 ⚠️ **The env var winning is a real trap**, because `~/.claude/settings.json` commonly sets these
 in its `env` block — and then changing the number here does nothing, silently. `detectEnvOverride`
-reads that file (and the server's own environment) on every `getSettings()` and reports what it
-finds as `idleOverride` / `answerOverride`; the page shows a warning naming the exact file.
+reads that file in every signed-in login folder, the main one first (and then the server's own environment), on every `getSettings()` and reports what it
+finds as `idleOverride` / `answerOverride`; the page shows a warning naming the exact file,
+which for a second account with a `settings.json` of its own is that account's (#890).
 Detection only — the app never edits `settings.json`.
 
 ⚠️ **A second trap is specific to the window:** the CLI kills a hook at the `timeout` on its
@@ -240,9 +241,13 @@ Two things this page is responsible for getting right:
 - **Turning it on asks for permission from that same click**, along with `unlockAudio()` —
   both are gesture-gated, and `unlockAudio` goes first and un-awaited, because awaiting it
   would spend the activation before the permission prompt asks for it.
-- **A denied permission still stores the switch On**, under a `set-warn` block saying only the
-  beep will fire. The beep does not need permission; hiding the refusal would leave the group
-  reading On while being silently half-impossible.
+- **A denied or dismissed prompt still stores the switch On**, under a `set-warn` block saying only the beep will fire. The beep does not need permission;
+  hiding the refusal would leave the group reading On while being silently half-impossible. `webNotifyWarning` (`client/src/lib/webNotify.ts`) has one text for
+  each: `denied` says to allow the site in the browser's settings, `default` (the prompt was closed without an answer) says to turn the switch off and on to be
+  asked again. The second is held back while the prompt is open, also when Settings is left and opened again before it is answered (`openWebNotifyPrompt`).
+
+A beep asked for while the browser still holds the audio suspended plays only if it is the newest one and the audio opens within 2 seconds of it; any other is
+dropped, so the first click in a quiet tab never plays a stack of old beeps.
 
 What it covers — headless sessions only, three of the four holds, and the four places it
 cannot reach — is [push-notify](push-notify.md). The Board card's `Need you` count is deliberately

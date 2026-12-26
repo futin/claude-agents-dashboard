@@ -3,7 +3,7 @@ import assert from 'node:assert';
 import type { Session } from '../../shared/types.js';
 import { holdCount, holdKind } from '../../client/src/lib/holds.js';
 import {
-  dedupe, diffNeeds, kindMap, notifyBody, notifyKey, notifyKind, notifyStep, touchSeen,
+  dedupe, diffNeeds, kindMap, notifyBody, notifyKey, notifyKind, notifyStep, touchSeen, webNotifyWarning,
   type NotifyKind, type NotifyTarget
 } from '../../client/src/lib/webNotify.js';
 
@@ -260,6 +260,17 @@ export function run(): number {
   if (test('notifyStep: switched on with a baseline announces the new hold', () => {
     const step = notifyStep(new Map(), waiting, true);
     assert.deepStrictEqual(step.targets.map(t => [t.id, t.kind]), [['q', 'question']]);
+  })) p++; else f++;
+
+  if (test('webNotifyWarning: blocked and never-allowed each say why while the switch is on; granted, unsupported and off say nothing', () => {
+    const blocked = 'Notifications are blocked for this site in your browser settings, so only the beep will fire. Allow them for this site to get the ' +
+      'banner back — the browser won’t ask again while it is blocked.';
+    const never = 'This browser has not been allowed to show notifications, so only the beep will fire. Turn the switch off and on to be asked again.';
+    const cases: [boolean, NotificationPermission | 'unsupported', string | null][] = [
+      [true, 'denied', blocked], [true, 'default', never], [true, 'granted', null], [true, 'unsupported', null],
+      [false, 'denied', null], [false, 'default', null], [false, 'granted', null], [false, 'unsupported', null]
+    ];
+    for (const [on, permission, want] of cases) assert.strictEqual(webNotifyWarning(on, permission), want, `${on} ${permission}`);
   })) p++; else f++;
 
   console.log(`\n  ${p} passed, ${f} failed`);

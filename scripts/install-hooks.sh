@@ -19,7 +19,9 @@
 # Usage:
 #   scripts/install-hooks.sh              install (idempotent — safe to re-run)
 #   scripts/install-hooks.sh --dry-run    print what would change, touch nothing
-#   scripts/install-hooks.sh --uninstall  remove this repo's links + entries
+#   scripts/install-hooks.sh --uninstall  remove this checkout's links + entries; a
+#                                         hook linked to another checkout, or a real
+#                                         file, keeps both
 #   scripts/install-hooks.sh --force      replace a real file sitting on a link
 #                                         path, and a token file that disagrees
 #                                         with .env (both are left alone without it)
@@ -43,7 +45,8 @@ for arg in "$@"; do
     --dry-run) DRY=true ;;
     --uninstall) UNINSTALL=true ;;
     --force) FORCE=true ;;
-    -h|--help) sed -n '2,28p' "$0"; exit 0 ;;   # the header block above, through Requires
+    --) ;;   # pnpm forwards the separator of `pnpm hooks:install -- --dry-run` as an argument of its own
+    -h|--help) sed -n '2,30p' "$0"; exit 0 ;;   # the header block above, through Requires
     *) echo "unknown option: $arg (try --help)" >&2; exit 2 ;;
   esac
 done
@@ -131,13 +134,35 @@ link_one() {
   ln -sfn "$src" "$dest"
 }
 
+# What --uninstall leaves alone, decided once per hook and before anything is removed, because the settings command is the same string for every checkout:
+# judged by the command alone, an uninstall here dropped the entries of hooks another checkout had linked, and those went silent (#868). A link is ours when it
+# reaches the same file as this checkout's script, however the path is spelled. No link, or one whose target is gone, belongs to nobody and is cleared.
+KEPT=" "
+decide_kept() {
+  while IFS='|' read -r src name; do
+    [ -n "${src:-}" ] || continue
+    dest="$HOOK_DIR/$name"
+    if [ -e "$dest" ] && ! { [ -L "$dest" ] && [ "$dest" -ef "$REPO/scripts/$src" ]; }; then KEPT="$KEPT$name "; fi
+  done <<EOF
+$LINKS
+EOF
+}
+
+is_kept() { case "$KEPT" in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
+
 unlink_one() {
   dest="$HOOK_DIR/$2"
-  if [ -L "$dest" ] && [ "$(readlink "$dest")" = "$REPO/scripts/$1" ]; then
+  if is_kept "$2"; then
+    if [ -L "$dest" ]; then
+      step "kept     $2 and its settings entries  (-> $(readlink "$dest")) — run --uninstall from that checkout to remove them"
+    else
+      step "kept     $2 and its settings entries — a real file is there, not a symlink"
+    fi
+  elif [ -L "$dest" ]; then
     step "remove   $2"
     [ "$DRY" = "true" ] || rm -f "$dest"
   else
-    step "left     $2 (not ours)"
+    step "absent   $2"
   fi
 }
 
@@ -272,8 +297,9 @@ entry_present() {
   ' > /dev/null 2>&1
 }
 
-# Uninstall is command-scoped on purpose: it strips our command from wherever it
-# was registered, including a hand-added extra event we never wrote.
+# Uninstall is command-scoped on purpose: for a hook that is not kept it strips our
+# command from wherever it was registered, including a hand-added extra event we
+# never wrote.
 has_entry() {
   settings_json | jq -e --arg cmd "$1" '
     [.hooks // {} | .[]? | .[]? | .hooks[]? | .command] | index($cmd) != null
@@ -308,7 +334,7 @@ write_settings() {
 
 say ""
 if [ "$UNINSTALL" = "true" ]; then
-  say "Removing this repo's hooks from $CLAUDE_DIR"
+  say "Removing this checkout's hooks from $CLAUDE_DIR"
 else
   say "Installing this repo's hooks into $CLAUDE_DIR"
 fi
@@ -322,6 +348,7 @@ resolve_settings
 check_settings
 current="$(settings_json)"
 changed=false
+[ "$UNINSTALL" = "true" ] && decide_kept
 plan=""
 plan_step() { plan="$plan  $*
 "; }
@@ -333,7 +360,9 @@ while IFS= read -r row; do
   cmd="$(entry_cmd "$name")"
   if [ "$UNINSTALL" = "true" ]; then
     has_entry "$cmd"; rc=$?
-    if [ "$rc" -eq 0 ]; then
+    if [ "$rc" -eq 0 ] && is_kept "$name"; then
+      :   # reported once, with its link under hooks/
+    elif [ "$rc" -eq 0 ]; then
       plan_step "remove   $ev${matcher:+ ($matcher)} -> $name"
       current="$(printf '%s' "$current" | drop_entry "$cmd")" || merge_failed "$name"
       changed=true

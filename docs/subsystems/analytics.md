@@ -243,7 +243,9 @@ fall-through to the first row makes one unnecessary. It is all client-side over 
   typed prompt invokes the skill — `<command-name>/x</command-name>` or plain `/x` text, `plugin:name` also matching the bare `/name` — or, when that
   prompt is plain words, whose reply calls the `Skill` tool for it within its first three turns (each row's `via` says which: `prompt` or
   `skill-tool`; most `/audit` runs start the second way), skipping any
-  written in the last five minutes as possibly live, and runs `analyzeSession` on each plus one more walk: the records before the first assistant turn
+  written in the last five minutes as possibly live. A session whose transcript is in two project folders (it entered a worktree midway) is one run, read
+  from the newest copy that invokes the skill; `duplicates` counts the older copies passed over (#910). It runs `analyzeSession` on each plus one more
+  walk: the records before the first assistant turn
   sized by kind (the preload), typed prompts (keyed by uuid, else text, so one a compaction replays counts once, #751; more than one marks a
   session a person continued), `is_error` results grouped by tool and digit-folded
   message, tool output per sink (`Read` by basename, `Skill` by skill name), and the optional outcome regex's first capture. Subagent tokens sum every

@@ -4,7 +4,8 @@
  * And since #679 no hook or component calls a bare `fetch(` at all: a one-shot GET goes through `boundedFetch`, so a stalled server cannot leave a page
  * loading for good. Every poll — a file that calls `pollFetch(` and runs a timer — schedules through `startVisiblePoll` (`client/src/lib/visiblePoll.ts`),
  * never a bare `setInterval(`, so a hidden tab stops it, unless `HIDDEN_POLL_ALLOWED` names the other route it takes to the same
- * rule. Both rules are derived from the source, over `client/src/hooks/` and `client/src/components/` recursively, not from a hand list (#769).
+ * rule. A hook that both polls through `createPollSeq` and writes must also force a read, or a poll sent before the write can undo it on screen (#865). All
+ * three rules are derived from the source, over `client/src/hooks/` and `client/src/components/` recursively, not from a hand list (#769).
  */
 import assert from 'node:assert';
 import fs from 'node:fs';
@@ -79,6 +80,15 @@ const BARE_FETCH_ALLOWED: Record<string, string> = {};
 export function bareFetch(src: string): boolean {
   const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
   return /(?<![\w$])fetch\s*\(/.test(code);
+}
+
+/**
+ * True when the source polls through `createPollSeq(` and writes through `postWrite(` but never forces a read (`next(true)` or `next(force)`): an answer the
+ * server sent before the write can then land after it and put the old state back. Comments are stripped first.
+ */
+export function writeWithoutForcedRead(src: string): boolean {
+  const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
+  return /\bcreatePollSeq\s*\(/.test(code) && /\bpostWrite\s*\(/.test(code) && !/\bnext\(\s*(true|force)\s*\)/.test(code);
 }
 
 export function run(): number {
@@ -185,6 +195,24 @@ export function run(): number {
       assert.ok(files.includes(n), `${n} is allowlisted but no longer exists`);
       assert.ok(bareFetch(read(n)), `${n} is allowlisted but no longer needs it`);
     }
+  }));
+
+  r(test('the forced-read scanner flags a poll that writes and never forces, and passes a forced read, a poll alone and a write alone', () => {
+    assert.strictEqual(writeWithoutForcedRead(`const seq = createPollSeq();\nseq.next(false);\nawait postWrite('/x', { token, body });`), true);
+    assert.strictEqual(writeWithoutForcedRead(`const seq = createPollSeq();\nseq.next(false); // not next(true)\nawait postWrite('/x', { token, body });`), true);
+    assert.strictEqual(writeWithoutForcedRead(`const seq = createPollSeq();\nseq.next(force);\nawait postWrite('/x', { token, body });`), false);
+    assert.strictEqual(writeWithoutForcedRead(`const seq = createPollSeq();\nseq.next(true);\nawait postWrite('/x', { token, body });`), false);
+    assert.strictEqual(writeWithoutForcedRead(`const seq = createPollSeq();\nseq.next(false);`), false);
+    assert.strictEqual(writeWithoutForcedRead(`await postWrite('/x', { token, body });`), false);
+  }));
+
+  r(test('every hook that polls through createPollSeq and writes through postWrite forces a read, so an old poll cannot undo the write', () => {
+    const both = files.filter(n => /\bcreatePollSeq\s*\(/.test(read(n)) && /\bpostWrite\s*\(/.test(read(n)));
+    assert.ok(both.includes('hooks/usePendingReply.ts'), 'usePendingReply.ts no longer polls and writes — the scan is broken, or the file moved');
+    const bad = files.filter(n => writeWithoutForcedRead(read(n)));
+    assert.deepStrictEqual(bad, [],
+      `${bad.join(', ')}: a poll sent before the write can answer after it and put the old state back — call next(true) once the write is accepted, as ` +
+      'client/src/hooks/useRemoteAnswer.ts does');
   }));
 
   console.log(`\n  ${p} passed, ${f} failed`);

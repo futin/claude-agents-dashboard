@@ -177,6 +177,13 @@ export function run(): number {
     assert.strictEqual(out[0].project, 'apple');
   })) p++; else f++;
 
+  if (test('sort name reads a worktree session by its repo, not its folder', () => {
+    const out = applyView([
+      sess({ project: 'mango' }), sess({ project: 'zen', repo: 'apple' })
+    ], view({ sortKey: 'name', sortDir: 'asc' }), NOW);
+    assert.deepStrictEqual(out.map(s => s.project), ['zen', 'mango']);
+  })) p++; else f++;
+
   if (test('sort status: urgency order question→working→incomplete→idle', () => {
     const out = applyView([
       sess({ project: 'i', status: 'idle' }),

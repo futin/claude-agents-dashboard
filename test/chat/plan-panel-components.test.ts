@@ -1,7 +1,8 @@
 /**
  * `PlanPanel` mounted in a browser: the gone / sent banners, nothing without a plan, the plan block titled by its own first heading and folded until
  * the fold button, a click or Enter / Space on the box opens it (a link or a text selection inside wins), the feedback composer's send-back and
- * hand-off, the busy lock, refusal notes, minimise, `onDraft`, and a revised plan resetting it all. `splitPlan` is pinned directly for its edge cases.
+ * hand-off, the line and labels of a plan the server cut, the busy lock, refusal notes, minimise, `onDraft`, and a revised plan resetting it all.
+ * `splitPlan` is pinned directly for its edge cases.
  */
 import assert from 'node:assert';
 
@@ -84,6 +85,30 @@ export async function run(): Promise<number> {
       assert.strictEqual(isOpen(m.container), SHUT);
       await click($(m.container, '.qp-plan'));
       assert.strictEqual(isOpen(m.container), OPEN);
+      await m.unmount();
+    }));
+
+    tally(await test('a cut plan says so under the box, folded and open, and offers to read more, not all', async () => {
+      const CUT = 'This plan is cut at 20,000 characters. The rest is on the plan card in the terminal.';
+      const m = await render(h(PlanPanel, { state: makeState({ pending: { ...plan('p1'), truncated: true } }).state }));
+      const note = () => $(m.container, '.qp-planblock > .qp-plan + .qp-note').textContent;
+      assert.strictEqual(isOpen(m.container), SHUT);
+      assert.strictEqual(note(), CUT);
+      assert.strictEqual($(m.container, '.qp-fold').textContent, 'read more');
+      assert.strictEqual($(m.container, '.qp-plan').getAttribute('aria-label'), 'Read the plan');
+      await click($(m.container, '.qp-fold'));
+      assert.strictEqual(isOpen(m.container), OPEN);
+      assert.strictEqual(note(), CUT);
+      assert.strictEqual($(m.container, '.qp-fold').textContent, 'collapse');
+      await m.unmount();
+    }));
+
+    tally(await test('a whole plan has no such line, folded or open, and reads all', async () => {
+      const m = await render(h(PlanPanel, { state: makeState({ pending: plan('p1') }).state }));
+      assert.strictEqual(m.container.querySelector('.qp-planblock .qp-note'), null);
+      assert.strictEqual($(m.container, '.qp-fold').textContent, 'read all');
+      await click($(m.container, '.qp-fold'));
+      assert.strictEqual(m.container.querySelector('.qp-planblock .qp-note'), null);
       await m.unmount();
     }));
 

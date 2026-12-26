@@ -26,7 +26,7 @@ const BROWSER_CLOCK: Record<string, { reads: number; why: string }> = {
   'hooks/useGitQuick.ts': { reads: 1, why: 'stamps its own note, which expires against the arrival of a stats answer on this clock' },
   'hooks/useGitStats.ts': { reads: 1, why: 'the arrival time skewMs is measured from' },
   'hooks/useGitSync.ts': { reads: 2, why: 'times the launches gitSyncRuns.ts stamped' },
-  'hooks/useWebNotify.ts': { reads: 1, why: 'times its own announcements' },
+  'hooks/useWebNotify.ts': { reads: 3, why: 'times its own announcements, and how long a beep waited for the audio to open' },
   'lib/gitSyncRuns.ts': { reads: 2, why: 'stamps the launches, which only this clock times' },
 };
 

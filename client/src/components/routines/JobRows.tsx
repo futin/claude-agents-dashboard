@@ -3,7 +3,7 @@ import { useId, useState } from 'react';
 import { PERMISSION_MODES, type JobError } from '../../../../shared/routine-file';
 import { useDraft } from '../../hooks/useDraft';
 import {
-  FIELDS, UNREADABLE, defaultTimeoutText, formKind, frontmatterReadable, reposFlip, reposPickList, reposSwitch, routeErrors, scheduleEdit, schedulePick, timeoutAmountEdit, timeoutUnitView, timeoutWithUnit, visibleFields,
+  FIELDS, UNREADABLE, defaultTimeoutText, formKind, frontmatterReadable, pinEntries, reposFlip, reposPickList, reposSwitch, routeErrors, scheduleEdit, schedulePick, timeoutAmountEdit, timeoutUnitView, timeoutWithUnit, visibleFields,
   type FieldDef, type FieldId, type FormKind, type Limits, type ModelEffort, type Permission, type Repos, type Schedule, type ScheduleStep,
   type Summary, type TimeoutUnit, type Tools
 } from '../../lib/routineForm';
@@ -11,6 +11,7 @@ import { jobErrorsText, jobPins } from '../../lib/routines';
 import { EFFORTS, MODELS } from '../../lib/spawnOptions';
 import Chevron from '../Chevron';
 import type { RoutineCtl } from './ctl';
+import PinName from './PinName';
 import ScheduleControl from './ScheduleControl';
 
 type Val<K extends FieldId> = (typeof FIELDS)[K] extends FieldDef<infer V> ? V : never;
@@ -31,12 +32,11 @@ function Seg<T extends string | null>({ label, options, value, disabled, pick }:
 
 function ReposControl({ v, ctl, disabled, put }: { v: Repos; ctl: RoutineCtl; disabled: boolean; put(v: Repos): void }) {
   const listId = useId();
-  const pinNames = jobPins('pinned', ctl.pins);
   const paths = ctl.pins.filter(p => p.listed && p.path !== null).map(p => p.path as string);
   const cwd = useDraft<HTMLInputElement>(v.cwd, s => put({ ...v, cwd: s }));
-  const picks = reposPickList(v, pinNames);
+  const picks = reposPickList(v, ctl.pins);
   const setMode = (mode: Repos['mode']) => {
-    const next = reposSwitch(v, mode, pinNames);
+    const next = reposSwitch(v, mode, pinEntries(ctl.pins));
     if (next) put(next);
   };
   const flip = (n: string) => put(reposFlip(v, n));
@@ -47,16 +47,16 @@ function ReposControl({ v, ctl, disabled, put }: { v: Repos; ctl: RoutineCtl; di
         options={[['all', labels[0]], ['pick', labels[1]], ['cwd', labels[2]]]} />
       {v.mode === 'all' && (
         <>
-          <div className="rtn-picks">{pinNames.map(n => <span key={n} className="rtn-pick rtn-f-ro">{n}</span>)}</div>
+          <div className="rtn-picks">{jobPins('pinned', ctl.pins).map(p => <span key={p.key} className="rtn-pick rtn-f-ro"><PinName pin={p} /></span>)}</div>
           <div className="rtn-f-hint">One run in each repo pinned on the dashboard, today and later. Writes <code>foreach: pinned</code></div>
         </>
       )}
       {v.mode === 'pick' && (
         <>
           <div className="rtn-picks">
-            {picks.map(n => (
-              <button key={n} type="button" aria-pressed={v.picks.includes(n)} className={`rtn-pick${v.picks.includes(n) ? ' on' : ''}`} disabled={disabled}
-                onClick={() => flip(n)}>{n}</button>
+            {picks.map(c => (
+              <button key={c.value} type="button" aria-pressed={v.picks.includes(c.value)} className={`rtn-pick${v.picks.includes(c.value) ? ' on' : ''}`}
+                disabled={disabled} onClick={() => flip(c.value)}><PinName pin={c} /></button>
             ))}
           </div>
           <div className="rtn-f-hint">A repo that isn't pinned on a machine is skipped there, and the run notes it.</div>

@@ -143,6 +143,19 @@ export function notifyBody(t: NotifyTarget): string {
   return `${t.label} — finished — reply window open`;
 }
 
+/** Settings' line under "Notify this browser" when the switch is on and no banner can fire, or null when nothing needs saying. */
+export function webNotifyWarning(on: boolean, permission: NotificationPermission | 'unsupported'): string | null {
+  if (!on) return null;
+  if (permission === 'denied') {
+    return 'Notifications are blocked for this site in your browser settings, so only the beep will fire. Allow them for this site to get the banner back — ' +
+      'the browser won’t ask again while it is blocked.';
+  }
+  if (permission === 'default') {
+    return 'This browser has not been allowed to show notifications, so only the beep will fire. Turn the switch off and on to be asked again.';
+  }
+  return null;
+}
+
 /**
  * The *name* of the theme token this kind's icon is painted in. Resolving and
  * painting it needs a live document, so that stays in the hook and this module

@@ -11,10 +11,13 @@
  * `autoCompactEnabled` is `false`, because then nothing compacts at all.
  *
  * Settings merge lowest precedence first, later wins key by key (`env` key
- * by key, `modelSettings` model by model): `~/.claude/settings.json` →
+ * by key, `modelSettings` model by model): the login folder's `settings.json` →
  * `<project>/.claude/settings.json` → `<project>/.claude/settings.local.json`
  * → the managed file. `<project>` is the session's launch directory, since
- * Claude Code loads project settings once, from where it started.
+ * Claude Code loads project settings once, from where it started. The login
+ * folder is the one signed in to the session's account (#890): the account of
+ * its newest dashboard launch, else the owner its transcript names, and with
+ * neither, or an account signed in nowhere here, the folder the server reads.
  *
  * Not recoverable from disk, so not read: `--settings` flag settings, a
  * `CLAUDE_CODE_AUTO_COMPACT_WINDOW` exported in the shell that launched the
@@ -38,6 +41,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { listLoginFolders } from './account-folders.js';
+import { launchesOf } from './account-launches.js';
 import { claudeHome } from './paths.js';
 
 /** Claude Code clamps an env-supplied window up to this floor. */
@@ -55,9 +60,10 @@ const cache = new Map<string, Entry>();
 /** 4 × `TRANSCRIPT_MEMO_MAX` (`transcript.ts`): far above the sessions any poll shows, so eviction only ever reaches long-idle transcripts. */
 export const FROZEN_MAX = 4096;
 /** Insertion-ordered oldest first; a hit moves its entry to the newest end, so the first key is always the least recently read. */
-const frozen = new Map<string, { size: number; value: Snapshot }>();
+const frozen = new Map<string, { size: number; value: Snapshot; account: string | null; dir: string }>();
 let frozenMax = FROZEN_MAX;
 let reads = 0;
+let lookups = 0;
 let homeOverride: string | null = null;
 let managedOverride: string | null = null;
 
@@ -85,8 +91,20 @@ function positiveInt(v: unknown): number | null {
 /** What a session's settings files say about compaction, before a model is known. */
 interface Snapshot { disabled: boolean; env: number | null; top: number | null; perModel: Record<string, number> }
 
-function snapshot(projectDir: string | null, homeDir?: string): Snapshot {
-  const files = [path.join(claudeHome(homeDir || homeOverride || undefined), 'settings.json')];
+/** The folder the server itself reads. */
+function ownFolder(homeDir?: string): string {
+  return claudeHome(homeDir || homeOverride || undefined);
+}
+
+/** The login folder a session on `account` runs in; without an account there is nothing to look up. */
+function folderOf(account: string | null): string {
+  if (account === null) return ownFolder();
+  lookups++;
+  return listLoginFolders(homeOverride ?? undefined).find(f => f.accountUuid === account)?.dir ?? ownFolder();
+}
+
+function snapshot(projectDir: string | null, folder: string): Snapshot {
+  const files = [path.join(folder, 'settings.json')];
   if (projectDir) {
     files.push(path.join(projectDir, '.claude', 'settings.json'), path.join(projectDir, '.claude', 'settings.local.json'));
   }
@@ -135,7 +153,7 @@ function windowFor(snap: Snapshot, modelId: string | null | undefined): number |
  * @param modelId    the session's model id; picks its `modelSettings` entry, tried as given and then without `[1m]`
  */
 export function sessionCompactWindow(projectDir: string | null, homeDir?: string, modelId?: string | null): number | null {
-  return windowFor(snapshot(projectDir, homeDir), modelId);
+  return windowFor(snapshot(projectDir, ownFolder(homeDir)), modelId);
 }
 
 /**
@@ -143,21 +161,30 @@ export function sessionCompactWindow(projectDir: string | null, homeDir?: string
  * settings are pinned at the first answer, the model is not: a `/model` switch
  * moves the session onto the new model's `modelSettings` entry. A transcript
  * that shrank was rotated or truncated, so it is re-resolved, the same rule as
- * `record-cache.ts`.
+ * `record-cache.ts`. So is one that moved to an account in another login
+ * folder, because that took a new start there; an account change within the
+ * folder keeps the pin.
  *
- * @param size the transcript's current size
+ * @param size  the transcript's current size
+ * @param owner the account the transcript names itself
  */
-export function frozenCompactWindow(filePath: string, size: number, projectDir: string | null, modelId?: string | null): number | null {
+export function frozenCompactWindow(
+  filePath: string, size: number, projectDir: string | null, modelId?: string | null, owner?: string | null
+): number | null {
+  const account = launchesOf(path.basename(filePath, '.jsonl'), homeOverride ?? undefined).at(-1)?.accountUuid ?? owner ?? null;
   const hit = frozen.get(filePath);
-  if (hit && size >= hit.size) {
-    hit.size = size;
+  const kept = hit && size >= hit.size ? hit : null;
+  const dir = kept && kept.account === account ? kept.dir : folderOf(account);
+  if (kept && kept.dir === dir) {
+    kept.size = size;
+    kept.account = account;
     frozen.delete(filePath);
-    frozen.set(filePath, hit);
-    return windowFor(hit.value, modelId);
+    frozen.set(filePath, kept);
+    return windowFor(kept.value, modelId);
   }
-  const value = snapshot(projectDir);
+  const value = snapshot(projectDir, dir);
   frozen.delete(filePath);
-  frozen.set(filePath, { size, value });
+  frozen.set(filePath, { size, value, account, dir });
   while (frozen.size > frozenMax) frozen.delete(frozen.keys().next().value as string);
   return windowFor(value, modelId);
 }
@@ -187,9 +214,10 @@ export function resetCompactWindowCache(): void {
   cache.clear();
   frozen.clear();
   reads = 0;
+  lookups = 0;
 }
 
-/** Test seam: cached settings files, reads off disk, and pinned transcripts. */
-export function compactWindowStats(): { entries: number; reads: number; frozen: number } {
-  return { entries: cache.size, reads, frozen: frozen.size };
+/** Test seam: cached settings files, reads off disk, pinned transcripts, and login-folder lookups. */
+export function compactWindowStats(): { entries: number; reads: number; frozen: number; lookups: number } {
+  return { entries: cache.size, reads, frozen: frozen.size, lookups };
 }

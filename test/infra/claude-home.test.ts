@@ -2,6 +2,9 @@
  * #617 Part A — the server's Claude root honours `CLAUDE_CONFIG_DIR` the way the hooks do (`${CLAUDE_CONFIG_DIR:-$HOME/.claude}`, `scripts/hook-common.sh`).
  * Two halves: `claudeHome()`'s resolution order, and a source guard that keeps every Claude-owned path going through it — a hand-built
  * `path.join(os.homedir(), '.claude', …)` reads `~/.claude` whatever the variable says, which is how the server and the hooks came to disagree.
+ *
+ * And the other way round (#890): `claudeHome()` is the folder this server reads, not the one a session or an account lives in, so its callers are listed, and
+ * the identity file is found by `identityFile` (`account-folders.ts`) alone.
  */
 
 import assert from 'node:assert';
@@ -62,6 +65,50 @@ export function claudeLiteralLines(src: string): number[] {
   });
   return hits;
 }
+
+/** The lines of `src` (1-based) that `pattern` matches, comment lines skipped. */
+export function codeLines(src: string, pattern: RegExp): number[] {
+  return src.split('\n').flatMap((line, i) => {
+    const t = line.trim();
+    return t.startsWith('*') || t.startsWith('//') || t.startsWith('/*') || !pattern.test(line) ? [] : [i + 1];
+  });
+}
+
+const CALLS_CLAUDE_HOME = /\bclaudeHome\(/;
+const CALLS_CLAUDE_JSON_PATH = /\bclaudeJsonPath\(/;
+const SPELLS_IDENTITY_FILE = /['"`/]\.claude\.json['"`]/;
+/** Reads something off where the Claude root sits or what it is called: `CLAUDE_CONFIG_DIR` may put it anywhere, under any name. */
+const READS_ROOT_NAME = /dirname\(\s*claudeHome\(|[!=]==?\s*['"`]\.claude['"`]|['"`]\.claude['"`]\s*[!=]==?/;
+
+/** Who may build the identity file's path. */
+const IDENTITY_FILES = new Set(['server/lib/paths.ts', 'server/lib/account-folders.ts']);
+
+/**
+ * Every `server/` file that calls `claudeHome()`, and why the folder this server reads is the right one there. A file about one session or one account takes
+ * that account's login folder instead (`listLoginFolders`, `account-folders.ts`).
+ */
+const CLAUDE_HOME_CALLERS: Record<string, string> = {
+  'server/api.ts': 'the root an empty global scope names, the one management.ts would have read',
+  'server/lib/account-folders.ts': 'plainFolder, with the home always given, so never the variable',
+  'server/lib/account.ts': "the profile when no folder is given: this process's own login",
+  'server/lib/analytics.ts': 'session-analytics-log.md, an item every login folder shares',
+  'server/lib/compact-window.ts': 'the fallback for a session whose account is unknown or signed in nowhere here',
+  'server/lib/management.ts': "the global scope is this process's own folder; also the transcripts root",
+  'server/lib/paths.ts': 'the definition, and the roots no project is offered from',
+  'server/lib/routine-reconcile.ts': 'plugins/, an item every login folder shares',
+  'server/lib/scan.ts': 'the transcripts root',
+  'server/lib/session-registry.ts': 'the first folder to list when no login is the main one; every other login folder is listed beside it',
+  'server/lib/sessionAnalyticsLog.ts': 'session-analytics-log.md, an item every login folder shares',
+  'server/lib/settings.ts': 'the last folder asked for an env override, for a machine with no login on disk',
+  'server/lib/token-refresh.ts': "the refresh turn's own working dir and its transcript, under the transcripts root",
+  'server/lib/usage-alerts.ts': 'the alert claim, per machine and keyed by account inside',
+  'server/lib/usage.ts': "the credential when no folder is given: this process's own login",
+};
+
+/** Where code may read the Claude root's name or place: the line must hold `has`. */
+const ROOT_NAME_ALLOWED: { file: string; has: string; why: string }[] = [
+  { file: 'server/lib/management.ts', has: "path.basename(dir) === '.claude'", why: "a PROJECT's settings folder, which is always called .claude" },
+];
 
 /**
  * The `.sh` half (#643 Part B): hook lines that write under the Claude root take it from `CLAUDE_DIR` (`scripts/hook-common.sh`), the same
@@ -134,6 +181,44 @@ export function run(): number {
       for (const n of claudeLiteralLines(fs.readFileSync(path.join(root, file), 'utf8'))) offenders.push(`${file}:${n}`);
     }
     assert.deepStrictEqual(offenders, [], `build the Claude root with claudeHome() (server/lib/paths.ts), not by hand: ${offenders.join(', ')}`);
+  })) p++; else f++;
+
+  const server = tsFiles(root, 'server').map(file => ({ file, src: fs.readFileSync(path.join(root, file), 'utf8') }));
+  const matching = (pattern: RegExp): string[] => server.filter(s => codeLines(s.src, pattern).length > 0).map(s => s.file);
+
+  if (test('codeLines: each #890 pattern flags its spellings and skips comments and other files', () => {
+    assert.deepStrictEqual(codeLines("// claudeHome()\n * claudeHome()\nconst a = claudeHome(homeDir);", CALLS_CLAUDE_HOME), [3]);
+    assert.deepStrictEqual(codeLines("import { claudeJsonPath } from './paths.js';\nconst p = claudeJsonPath(homeDir);", CALLS_CLAUDE_JSON_PATH), [2]);
+    assert.deepStrictEqual(codeLines("path.join(h, '.claude.json')\n`${h}/.claude.json`\npath.join(h, '.claude', 'x.json')", SPELLS_IDENTITY_FILE), [1, 2]);
+    assert.deepStrictEqual(codeLines(
+      "path.dirname(claudeHome())\npath.basename(d) === '.claude'\nif ('.claude' !== n)\npath.join(h, '.claude')\nn === '.claude-x'", READS_ROOT_NAME), [1, 2, 3]);
+  })) p++; else f++;
+
+  if (test('source guard: only account-folders.ts and paths.ts build the path of .claude.json (#890)', () => {
+    const offenders = [...new Set([...matching(CALLS_CLAUDE_JSON_PATH), ...matching(SPELLS_IDENTITY_FILE)])].filter(file => !IDENTITY_FILES.has(file));
+    assert.deepStrictEqual(offenders, [],
+      `only ~/.claude keeps its identity file beside it; ask identityFile(folder) (server/lib/account-folders.ts) for the login folder's own: ${offenders.join(', ')}`);
+  })) p++; else f++;
+
+  if (test('source guard: every claudeHome() caller is listed with its reason, and no listed one is gone (#890)', () => {
+    const callers = matching(CALLS_CLAUDE_HOME);
+    const unlisted = callers.filter(file => !(file in CLAUDE_HOME_CALLERS));
+    assert.deepStrictEqual(unlisted, [], 'claudeHome() is the folder this server reads. For a file of one session or account use its login folder '
+      + `(listLoginFolders, server/lib/account-folders.ts); for a shared item, the transcripts root or a per-machine file, list the caller here with that reason: ${unlisted.join(', ')}`);
+    const stale = Object.keys(CLAUDE_HOME_CALLERS).filter(file => !callers.includes(file));
+    assert.deepStrictEqual(stale, [], `listed, but no longer calls claudeHome(): ${stale.join(', ')}`);
+  })) p++; else f++;
+
+  if (test("source guard: nothing under server/ takes the parent of claudeHome() or compares a folder's name with '.claude' (#890)", () => {
+    const offenders = server.flatMap(({ file, src }) => {
+      const lines = src.split('\n');
+      return codeLines(src, READS_ROOT_NAME).filter(n => !ROOT_NAME_ALLOWED.some(a => a.file === file && lines[n - 1]!.includes(a.has))).map(n => `${file}:${n}`);
+    });
+    assert.deepStrictEqual(offenders, [],
+      `CLAUDE_CONFIG_DIR may put the Claude root anywhere, under any name: compare whole paths with claudeHome(), and take the user's home from os.homedir(): ${offenders.join(', ')}`);
+    for (const a of ROOT_NAME_ALLOWED) {
+      assert.ok(server.some(s => s.file === a.file && s.src.includes(a.has)), `${a.file}: no line holds ${a.has} (${a.why})`);
+    }
   })) p++; else f++;
 
   if (test('shClaudeLines: flags a hardcoded root, skips comments and the CLAUDE_CONFIG_DIR default', () => {

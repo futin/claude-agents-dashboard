@@ -7,7 +7,7 @@ import assert from 'node:assert';
 
 import { act, createElement as h, type ReactNode } from 'react';
 
-import { installDom, renderHook, test, type Dom } from '../client-dom.js';
+import { installDom, renderHook, settle, test, type Dom } from '../client-dom.js';
 import type { Session } from '../../shared/types.js';
 
 /** Minimal Session; only the id, the label, the surface and the hold flags carry meaning here. */
@@ -40,6 +40,8 @@ class FakeAudioContext {
   static starts = 0;
   state: AudioContextState = 'running';
   resumeRejects = false;
+  /** Held: `resume()` stays pending, as it does without user activation, until `release()` opens the audio and settles every one of them. */
+  held: (() => void)[] | null = null;
   currentTime = 0;
   destination = {};
   constructor() { FakeAudioContext.instance = this; }
@@ -51,7 +53,14 @@ class FakeAudioContext {
   }
   async resume(): Promise<void> {
     if (this.resumeRejects) throw new Error('no activation');
+    if (this.held) { await new Promise<void>(r => { this.held!.push(r); }); return; }
     this.state = 'running';
+  }
+  release(): void {
+    const waiting = this.held ?? [];
+    this.held = null;
+    this.state = 'running';
+    for (const settleOne of waiting) settleOne();
   }
 }
 
@@ -262,6 +271,86 @@ export async function run(): Promise<number> {
       } finally {
         audio.state = 'running';
         audio.resumeRejects = false;
+      }
+    }));
+
+    /** Run `fn` with the module's one audio context suspended and `Date.now` in the test's hands; both are put back after. */
+    const suspended = async (fn: (audio: FakeAudioContext, at: (ms: number) => void) => Promise<void>) => {
+      await unlockAudio();
+      const audio = FakeAudioContext.instance;
+      assert.ok(audio, 'the module built its one context through the stub');
+      const realNow = Date.now;
+      let now = 1_000_000_000_000;
+      Date.now = () => now;
+      audio.state = 'suspended';
+      audio.held = [];
+      try { await fn(audio, ms => { now = 1_000_000_000_000 + ms; }); }
+      finally { Date.now = realNow; audio.held = null; audio.state = 'running'; audio.resumeRejects = false; }
+    };
+
+    tally(await test('8 holds while the audio is suspended, the last 10 s before it opens: no tone plays for them, and the next hold beeps once', async () => {
+      await suspended(async (audio, at) => {
+        const ids = Array.from({ length: 9 }, (_, i) => `s1-${i}`);
+        const r = await mount(ids.map(id => sess(id)));
+        for (let n = 1; n <= 8; n++) {
+          at(n * 60_000);
+          await r.rerender(ids.map((id, i) => (i < n ? asked(id) : sess(id))));
+        }
+        assert.deepStrictEqual(counts(), [8, 0], 'eight banners, nothing audible yet');
+        assert.strictEqual(audio.held?.length, 8, 'eight resumes are waiting');
+        at(8 * 60_000 + 10_000);
+        audio.release();
+        await settle();
+        assert.strictEqual(beeps(), 0, 'opening the audio plays none of them');
+        await r.rerender(ids.map(id => asked(id)));
+        assert.strictEqual(beeps(), 1);
+        await r.unmount();
+      });
+    }));
+
+    tally(await test('two holds 500 ms apart while the audio is suspended, opened right after the second: exactly one beep', async () => {
+      await suspended(async (audio, at) => {
+        const r = await mount([sess('s2-a'), sess('s2-b')]);
+        await r.rerender([asked('s2-a'), sess('s2-b')]);
+        at(500);
+        await r.rerender([asked('s2-a'), asked('s2-b')]);
+        audio.release();
+        await settle();
+        assert.strictEqual(beeps(), 1);
+        await r.unmount();
+      });
+    }));
+
+    tally(await test('a waiting beep plays when the audio opens 2 s after it and not a moment later', async () => {
+      for (const [ms, want] of [[2_000, 1], [2_001, 0]] as const) {
+        await suspended(async (audio, at) => {
+          const r = await mount([sess(`s3-${ms}`)]);
+          await r.rerender([asked(`s3-${ms}`)]);
+          at(ms);
+          audio.release();
+          await settle();
+          assert.strictEqual(beeps(), want, `${ms} ms`);
+          await r.unmount();
+        });
+      }
+    }));
+
+    tally(await test('resume() rejecting on a hold plays no beep and nothing is thrown', async () => {
+      const unhandled: unknown[] = [];
+      const onUnhandled = (e: unknown) => { unhandled.push(e); };
+      process.on('unhandledRejection', onUnhandled);
+      try {
+        await suspended(async audio => {
+          audio.resumeRejects = true;
+          const r = await mount([sess('s4-a')]);
+          await r.rerender([asked('s4-a')]);
+          await settle();
+          assert.deepStrictEqual(counts(), [1, 0]);
+          await r.unmount();
+        });
+        assert.deepStrictEqual(unhandled, []);
+      } finally {
+        process.off('unhandledRejection', onUnhandled);
       }
     }));
   } finally {

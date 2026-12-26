@@ -98,6 +98,18 @@ export async function run(): Promise<number> {
       await done(bare.m);
     }));
 
+    tally(await test('a named worktree session shows its repo in the head pill and the Project fact, whose tooltip keeps the full path', async () => {
+      const wt = { project: 'zen-joliot-19719c', repo: 'backlog-manager', projectPath: '/code/backlog-manager/.claude/worktrees/zen-joliot-19719c' };
+      const named = await mount(session({ ...wt, sessionName: 'Rate limits' }));
+      assert.strictEqual($(named.m.container, '.chat-head .proj-pill').textContent, 'backlog-manager');
+      assert.strictEqual($(named.m.container, '.chat-facts .f b').textContent, 'backlog-manager');
+      assert.strictEqual($(named.m.container, '.chat-facts .f b').getAttribute('title'), wt.projectPath);
+      await done(named.m);
+      const bare = await mount(session(wt));
+      assert.strictEqual($(bare.m.container, '.chat-title').textContent, 'zen-joliot-19719c');
+      await done(bare.m);
+    }));
+
     tally(await test('sidecar: context gauge (amber from 70%, capped at 100% wide), facts with branch, effort, surface, count and the live tool', async () => {
       const { m } = await mount(session({
         projectPath: '/code/aurora-api', contextPct: 140, tokens: 280_000, gitBranch: 'feat/x', effort: 'high', surface: 'dashboard',

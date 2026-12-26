@@ -74,7 +74,8 @@ function ReportTile({ r, open, onToggle }: { r: AnalyticsReport; open: boolean; 
           <p className="an-tile-lesson">{r.lesson}</p>
         </>
       )}
-      {open && <ReportBody r={r} />}
+      {/* Selecting text in the open report ends in a click, which must not close it: clicks stop here, as in the Sessions tile's `Expanded`. */}
+      {open && <div onClick={e => e.stopPropagation()}><ReportBody r={r} /></div>}
     </div>
   );
 }

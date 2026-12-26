@@ -83,10 +83,11 @@ function createStartWatcher(file: string, job: string, since: number): (pid: num
 
 /**
  * The wrapper's `--only` parser ends its list at the first element starting with `--` and reads it as a flag, so `['--trigger', 'schedule']` would flip the
- * run's trigger. A pin name never starts with `-`, so any such element, an empty one, a non-string or a control character refuses the whole call.
+ * run's trigger: any such element, an empty one, a non-string or a control character refuses the whole call. One leading `-` is a dirName, which every
+ * wrapper version takes as a pin.
  */
 function validOnly(only: unknown): only is string[] {
-  return Array.isArray(only) && only.every(p => typeof p === 'string' && p !== '' && !p.startsWith('-') && !/[\u0000-\u001f\u007f]/.test(p));
+  return Array.isArray(only) && only.every(p => typeof p === 'string' && p !== '' && !p.startsWith('--') && !/[\u0000-\u001f\u007f]/.test(p));
 }
 
 /**

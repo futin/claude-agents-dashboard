@@ -59,6 +59,19 @@ export async function run(): Promise<number> {
     await m.unmount();
   }));
 
+  tally(await test('an override warning names the settings file it was found in, and says shell when it came from there (#890)', async () => {
+    dom.onFetch(url => (url.startsWith('/api/settings') ? json({
+      ...snapshot,
+      idleOverride: { value: '90', source: 'settings.json', path: '~/.claude-work/settings.json' },
+      answerOverride: { value: '300', source: 'environment' }
+    }) : json({}, 404)));
+    const m = await mount();
+    const text = (part: string) => [...m.container.querySelectorAll('.set-warn')].find(w => w.textContent?.includes(part))?.textContent ?? '';
+    assert.ok(text('CLAUDE_DASHBOARD_IDLE_SECS=90').includes('block of ~/.claude-work/settings.json'), text('CLAUDE_DASHBOARD_IDLE_SECS=90'));
+    assert.ok(text('CLAUDE_DASHBOARD_ANSWER_TIMEOUT=300').includes('is exported in the shell'), text('CLAUDE_DASHBOARD_ANSWER_TIMEOUT=300'));
+    await m.unmount();
+  }));
+
   const segOn = (root: ParentNode, name: string) => {
     const on = [...row(root, name).querySelectorAll<HTMLButtonElement>('.set-seg button')].find(b => b.textContent === 'On');
     if (!on) throw new Error(`no On button in ${name}`);

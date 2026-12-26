@@ -1,13 +1,15 @@
 /**
  * `RunNowPopover` mounted in a browser: what each button sends to `runNow`, and in which order against `onClose`. Run all sends no `only` at all, a pick
- * sends names and never an empty list (the server reads `only: []` as a caller bug), and only a red pill (failed or timeout) counts as failed.
+ * sends dirNames and never an empty list (the server reads `only: []` as a caller bug), and only a red pill (failed or timeout) counts as failed.
  */
 import assert from 'node:assert';
 
-import { createElement as h } from 'react';
+import { act, createElement as h } from 'react';
 
 import { $, click, installDom, render, test, type Dom, type Mounted } from '../client-dom.js';
 import type { RoutineCtl } from '../../client/src/components/routines/ctl.js';
+import { jobPins, type JobPin } from '../../client/src/lib/routines.js';
+import { routineRuns } from '../visual/fixtures/routines.js';
 import type { RoutineJob, RoutineJobRow, RoutineRun, RoutineStep } from '../../shared/types.js';
 
 const at = (month: number, day: number, hour = 0, minute = 0): string => new Date(2026, month - 1, day, hour, minute).toISOString();
@@ -33,7 +35,7 @@ function mkJob(over: Partial<RoutineJob> = {}): RoutineJob {
   };
 }
 
-const PINS = ['one', 'two', 'three', 'four', 'five'];
+const PINS: JobPin[] = ['one', 'two', 'three', 'four', 'five'].map(name => ({ key: `-r-${name}`, name, where: null, path: `/r/${name}` }));
 
 /** One pin per outcome the failed filter has to sort: ok, failed, timeout, skipped, and `five` with no step at all. */
 const ROW: RoutineJobRow = {
@@ -80,6 +82,10 @@ export async function run(): Promise<number> {
   console.log('\n=== run-now popover component ===\n');
   const dom: Dom = installDom();
   const { default: RunNowPopover } = await import('../../client/src/components/routines/RunNowPopover.js');
+  const { default: JobMenu } = await import('../../client/src/components/routines/JobMenu.js');
+  const { default: JobFold } = await import('../../client/src/components/routines/JobFold.js');
+  const { default: JobRows } = await import('../../client/src/components/routines/JobRows.js');
+  const { default: RunsList } = await import('../../client/src/components/routines/RunsList.js');
   let p = 0, f = 0;
   const tally = (ok: boolean) => { if (ok) p++; else f++; };
 
@@ -99,17 +105,17 @@ export async function run(): Promise<number> {
       await m.unmount();
     }));
 
-    tally(await test('desktop: Run the 2 failed sends two and three — a timeout is failed, skipped and never-run are not', async () => {
+    tally(await test('desktop: Run the 2 failed sends their dirNames — a timeout is failed, skipped and never-run are not', async () => {
       const { m, calls } = await mount();
       await click(byText(m.container, 'Run the 2 failed'));
-      assert.deepStrictEqual(calls, [['close'], ['runNow', 'j', ['two', 'three']]]);
+      assert.deepStrictEqual(calls, [['close'], ['runNow', 'j', ['-r-two', '-r-three']]]);
       await m.unmount();
     }));
 
     tally(await test('desktop: the Run button on five\'s row sends five alone', async () => {
       const { m, calls } = await mount();
       await click(byText(pinRow(m.container, 'five'), 'Run'));
-      assert.deepStrictEqual(calls, [['close'], ['runNow', 'j', ['five']]]);
+      assert.deepStrictEqual(calls, [['close'], ['runNow', 'j', ['-r-five']]]);
       await m.unmount();
     }));
 
@@ -130,7 +136,7 @@ export async function run(): Promise<number> {
       assert.strictEqual($(m.container, '.rtn-primary').textContent, 'Run 2 selected');
       await click(box('five'));
       await click(byText(m.container, 'Run 1 selected'));
-      assert.deepStrictEqual(calls, [['close'], ['runNow', 'j', ['one']]]);
+      assert.deepStrictEqual(calls, [['close'], ['runNow', 'j', ['-r-one']]]);
       await m.unmount();
     }));
 
@@ -144,6 +150,104 @@ export async function run(): Promise<number> {
       }
       const { m } = await mount({ busy: new Set(['run:k']) });
       assert.strictEqual(byText(m.container, 'Run all').disabled, false);
+      await m.unmount();
+    }));
+
+    const APIS = [
+      { dirName: '-w-api', name: 'api', path: '/w/api', listed: true, lastActiveMs: null }, { dirName: '-o-api', name: 'api', path: '/o/api', listed: true, lastActiveMs: null }
+    ];
+    const apiRow: RoutineJobRow = { ...ROW, last: mkRun({ state: 'failed', failed: 1, total: 2, steps: [
+      step({ index: 0, repo: 'api', cwd: '/w/api' }), step({ index: 1, repo: 'api', cwd: '/o/api', outcome: 'failed', exit: 1 })
+    ] }) };
+    const mountApis = async (phone: boolean): Promise<{ m: Mounted; calls: Call[] }> => {
+      const calls: Call[] = [];
+      const ctl = mkCtl(calls, { phone, pins: APIS });
+      return { m: await render(h(RunNowPopover, { row: apiRow, pins: jobPins('pinned', APIS), ctl, onClose: () => { calls.push(['close']); } })), calls };
+    };
+
+    tally(await test('desktop: two pins named api show their paths, and Run on the second sends its dirName alone (#852)', async () => {
+      const { m, calls } = await mountApis(false);
+      const rows = [...m.container.querySelectorAll<HTMLElement>('.rtn-prow')];
+      assert.deepStrictEqual(rows.map(r => $(r, '.rtn-pwhere').textContent), ['/w/api', '/o/api']);
+      await click(byText(rows[1], 'Run'));
+      assert.deepStrictEqual(calls, [['close'], ['runNow', 'j', ['-o-api']]]);
+      await m.unmount();
+    }));
+
+    tally(await test('phone: ticking one of two pins named api leaves the other alone (#852)', async () => {
+      const { m, calls } = await mountApis(true);
+      const boxes = [...m.container.querySelectorAll<HTMLInputElement>('input[type=checkbox]')];
+      await click(boxes[0]);
+      assert.deepStrictEqual(boxes.map(b => b.checked), [true, false]);
+      await click(byText(m.container, 'Run 1 selected'));
+      assert.deepStrictEqual(calls, [['close'], ['runNow', 'j', ['-w-api']]]);
+      await m.unmount();
+    }));
+
+    tally(await test('menu: "on one repo" follows the job file, not the last run (#852)', async () => {
+      const offered = async (foreach: RoutineJob['foreach']): Promise<boolean> => {
+        const m = await render(h(JobMenu, { row: { ...ROW, job: mkJob({ foreach }) }, ctl: mkCtl([]), onClose: () => {}, onRunOne: () => {} }));
+        const hit = buttons(m.container).some(b => b.textContent === 'Run now on one repo…');
+        await m.unmount();
+        return hit;
+      };
+      assert.strictEqual(await offered(null), false, 'a single cwd, though the last run fanned out');
+      assert.strictEqual(await offered(['one']), true);
+    }));
+
+    tally(await test('Runs list and job fold: run again on the second of two steps named api sends its dirName (#852)', async () => {
+      dom.onFetch(url => (url.startsWith('/api/routines/runs') ? { ...routineRuns, runs: [apiRow.last] } : new Response('{}', { status: 404 })));
+      const calls: Call[] = [];
+      const ctl = mkCtl(calls, { pins: APIS });
+      const query = { days: 7 as const, job: '', outcome: '' as const, runner: '' as const };
+      for (const el of [h(RunsList, { query, rows: [apiRow], ctl, focusRun: null, onClearFilters: () => {} }), h(JobFold, { row: apiRow, ctl, runBtn: null })]) {
+        const m = await render(el);
+        await act(async () => { await new Promise(r => setTimeout(r, 20)); });
+        await click(byText(m.container, 'run again'));
+        await m.unmount();
+      }
+      assert.deepStrictEqual(calls, [['runNow', 'j', ['-o-api']], ['runNow', 'j', ['-o-api']]]);
+    }));
+
+    tally(await test('the failed pin is gone and its twin stays: no run again in either list, and no Run the 1 failed (#852)', async () => {
+      const calls: Call[] = [];
+      const [, oss] = APIS;
+      const row: RoutineJobRow = { ...ROW, last: mkRun({ state: 'failed', failed: 1, steps: [step({ repo: 'api', cwd: '/w/api', outcome: 'failed', exit: 1 })] }) };
+      dom.onFetch(url => (url.startsWith('/api/routines/runs') ? { ...routineRuns, runs: [row.last] } : new Response('{}', { status: 404 })));
+      const query = { days: 7 as const, job: '', outcome: '' as const, runner: '' as const };
+      const ctl = mkCtl(calls, { pins: [oss] });
+      for (const el of [h(RunsList, { query, rows: [row], ctl, focusRun: null, onClearFilters: () => {} }), h(JobFold, { row, ctl, runBtn: null })]) {
+        const m = await render(el);
+        await act(async () => { await new Promise(r => setTimeout(r, 20)); });
+        assert.match(m.container.textContent ?? '', /exit 1/, 'the step is drawn');
+        assert.strictEqual(buttons(m.container).some(b => b.textContent === 'run again'), false);
+        await m.unmount();
+      }
+      for (const phone of [false, true]) {
+        const m = await render(h(RunNowPopover, { row, pins: jobPins('pinned', [oss]), ctl: mkCtl(calls, { pins: [oss], phone }), onClose: () => {} }));
+        assert.match(m.container.textContent ?? '', /exit 1/);
+        assert.doesNotMatch(m.container.textContent ?? '', /Run the/);
+        await m.unmount();
+      }
+    }));
+
+    tally(await test('no pins: the popover and the phone sheet both say so (#852)', async () => {
+      for (const phone of [false, true]) {
+        const m = await render(h(RunNowPopover, { row: ROW, pins: [], ctl: mkCtl([], { phone }), onClose: () => {} }));
+        assert.match(m.container.textContent ?? '', /No pinned repos on this machine\./, phone ? 'phone' : 'desktop');
+        await m.unmount();
+      }
+    }));
+
+    tally(await test('editor: two pins named api are two chips that switch alone and are written as dirNames (#852)', async () => {
+      const texts: string[] = [];
+      const props = (text: string) => ({ text, onText: (s: string) => { texts.push(s); }, errors: [], readOnly: false, ctl: mkCtl([], { pins: APIS }), onFile: () => {} });
+      const m = await render(h(JobRows, props('---\ncron: manual\nrun: shell\nforeach: [-w-api]\n---\n```bash\ntrue\n```\n')));
+      await click(buttons(m.container).find(b => b.textContent?.startsWith('Repos'))!);
+      const chips = () => [...m.container.querySelectorAll<HTMLButtonElement>('.rtn-pick')];
+      assert.deepStrictEqual(chips().map(c => [c.textContent, c.getAttribute('aria-pressed')]), [['api /w/api', 'true'], ['api /o/api', 'false']]);
+      await click(chips()[1]);
+      assert.match(texts[0], /^foreach: \[-w-api, -o-api\]$/m);
       await m.unmount();
     }));
   } finally {

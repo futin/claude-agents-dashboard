@@ -104,9 +104,9 @@ matched nothing), so a probe forks one `ps -Ao pid=,comm=`, not a second one for
 `scanSnapshot` likewise takes one listing of the transcript tree per request (`sharedListing`, at most 1 s old — below) and
 hands it to both the held-wait sweep and the scan (`ScanOptions.transcripts`).
 
-**The probe is async and shared, and `scanSessions` spawns nothing** (#481). The children run through async `execFile` — both `ps` reads in parallel, `lsof`
+**The probe is async and shared, and `scanSessions` spawns nothing** (#481). The children run through async `runChild` — both `ps` reads in parallel, `lsof`
 after them only when `ps` named a claude pid — each under its own 2 s kill timer (`runProbeChild`; `execFile`'s own `timeout` can report success with empty
-stdout on a stalled loop, #168), so a hung `lsof` costs the requests waiting on that probe its timer, never the whole server's event loop. `scanSnapshot`
+stdout on a stalled loop, #168, and never settles while a child ignores the signal, #862), so a hung `lsof` costs the requests waiting on that probe its timer, never the whole server's event loop. `scanSnapshot`
 awaits `sharedProcProbe` (`scan-snapshot.ts`): a call while a probe runs joins it, and one within `PROBE_TTL_MS` (1 s) of its completion reuses its answer,
 so two tabs and the hub tile polling in the same second fork one set of children. The detail route awaits it too, for `parentLive`. The TTL sits under the 3 s client poll, so a single tab still gets a fresh
 probe on every poll; serving the last probe while refreshing behind it was rejected, because a just-launched session would read `idle` for a whole poll. The

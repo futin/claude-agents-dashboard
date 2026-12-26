@@ -103,6 +103,16 @@ export function run(): number {
     }
   })) p++; else f++;
 
+  if (test('marker: a line that starts with a code span opens no fence, so the real marker after it counts and its line goes', () => {
+    const t = '```--force``` is the flag\n\nShall I?';
+    assert.deepStrictEqual(extractMarker(`${t}\n<!-- suggest: Yes -->`), { text: t, marker: 'Yes' });
+  })) p++; else f++;
+
+  if (test('marker: in a fence indented four or more, as in a nested list, is left as text', () => {
+    const t = '- a\n    - b\n\n        ```\n<!-- suggest: Yes -->\n        ```';
+    assert.deepStrictEqual(extractMarker(t), { text: t, marker: null });
+  })) p++; else f++;
+
   if (test('marker: a real one after a fenced quote wins; the quote stays, the real line goes', () => {
     const quote = 'Syntax:\n```\n<!-- suggest: Yes -->\n```';
     assert.deepStrictEqual(extractMarker(`${quote}\n<!-- suggest: Ship it -->`), { text: quote, marker: 'Ship it' });

@@ -1,4 +1,5 @@
 import type { LaunchingSession, Session, SessionsResponse } from '../../../shared/types';
+import { projectName } from './projectName';
 
 /** Human labels for each status. Shared by the session views and the Toolbar. */
 export const STATUS_LABEL: Record<Session['status'], string> = {
@@ -141,10 +142,10 @@ export const DEFAULT_VIEW: View = {
 
 /**
  * The project-picker name a session files under, or null when it has no chip (a dir Claude made for itself): the server's `pickerProject`, the same
- * answer that built the `projects` list the chips come from. A row from an older server lacks the field and files under `repo ?? project`.
+ * answer that built the `projects` list the chips come from. A row from an older server lacks the field and files under `projectName`.
  */
 export function filterProjectOf(s: Pick<Session, 'project' | 'repo' | 'pickerProject'>): string | null {
-  return s.pickerProject !== undefined ? s.pickerProject : s.repo ?? s.project;
+  return s.pickerProject !== undefined ? s.pickerProject : projectName(s);
 }
 
 /** Sorted unique picker names ({@link filterProjectOf}) present in the session list; a row with no chip adds none. */
@@ -188,7 +189,7 @@ export function pruneProjects(selected: string[], available: string[]): string[]
 function compare(a: Session, b: Session, key: SortKey): number {
   switch (key) {
     case 'tokens': return a.tokens - b.tokens;
-    case 'name': return a.project.localeCompare(b.project);
+    case 'name': return projectName(a).localeCompare(projectName(b));
     case 'status': return STATUS_ORDER[a.status] - STATUS_ORDER[b.status];
     case 'recency':
     default: return a.updatedMs - b.updatedMs;

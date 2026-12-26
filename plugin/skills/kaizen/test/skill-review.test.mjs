@@ -31,10 +31,9 @@ let seq = 0
 
 /**
  * A transcript builder. Records get consecutive timestamps one second apart from `start`; `write()` puts the file under the cwd's project dir and sets
- * its mtime `ageMs` before NOW, so selection order is under the test's control.
+ * its mtime `ageMs` before NOW, so selection order is under the test's control. Pass `id` to write a second copy of a session under another cwd.
  */
-function tx(root, { cwd = '/w/proj', start = '2026-11-10T10:00:00Z' } = {}) {
-  const id = `s${String(seq++).padStart(4, '0')}`
+function tx(root, { cwd = '/w/proj', start = '2026-11-10T10:00:00Z', id = `s${String(seq++).padStart(4, '0')}` } = {}) {
   const recs = []
   let n = 0
   const t0 = Date.parse(start)
@@ -145,6 +144,50 @@ test('newest N by mtime; a transcript written in the last five minutes is still 
   assert.equal(r.skippedActive, 1)
   assert.equal(r.limit, 2)
 })
+
+for (const anywhere of [false, true]) {
+  const flag = anywhere ? ' (--anywhere)' : ''
+
+  test(`a session whose transcript is in two project folders is one row, its newest copy, and takes one slot${flag} (#910)`, () => {
+    const { root } = world()
+    // The worktree copy is the shorter one, so the row's turns say which copy was read.
+    const id = tx(root).prompt(cmd('/tick')).turn().turn().turn().write(1 * HOUR)
+    tx(root, { id, cwd: '/w/proj/.worktrees/x' }).prompt(cmd('/tick')).turn().write(2 * HOUR)
+    const second = tx(root).prompt(cmd('/tick')).turn().write(3 * HOUR)
+    const third = tx(root).prompt(cmd('/tick')).turn().write(4 * HOUR)
+
+    const r = review(root, 'tick', { limit: 2, anywhere })
+    assert.deepEqual(r.sessions.map(s => s.id), [id, second])
+    assert.equal(r.sessions[0].turns, 3)
+    assert.equal(r.duplicates, 1)
+    assert.equal(r.summary.duplicates, 1)
+    assert.equal(r.summary.sessions, 2)
+    // The mirror: sessions under different ids are never duplicates of each other.
+    assert.deepEqual(review(root, 'tick', { limit: 3, anywhere }).sessions.map(s => s.id), [id, second, third])
+  })
+
+  test(`the older copy of a session that is still live is not a finished run${flag} (#910)`, () => {
+    const { root } = world()
+    const id = tx(root).prompt(cmd('/tick')).turn().turn().write(60_000)
+    tx(root, { id, cwd: '/w/proj/.worktrees/x' }).prompt(cmd('/tick')).turn().write(2 * HOUR)
+    const done = tx(root).prompt(cmd('/tick')).turn().write(3 * HOUR)
+
+    const r = review(root, 'tick', { anywhere })
+    assert.deepEqual(r.sessions.map(s => s.id), [done])
+    assert.equal(r.skippedActive, 1)
+    assert.equal(r.duplicates, 1)
+  })
+
+  test(`a copy without the invocation does not hide the copy that has it${flag} (#910)`, () => {
+    const { root } = world()
+    const id = tx(root, { cwd: '/w/proj/.worktrees/x' }).prompt('carry on').turn().write(1 * HOUR)
+    tx(root, { id }).prompt(cmd('/tick')).turn().write(2 * HOUR)
+
+    const r = review(root, 'tick', { anywhere })
+    assert.deepEqual(r.sessions.map(s => s.id), [id])
+    assert.equal(r.duplicates, 0)
+  })
+}
 
 test('tokens split main vs subagents by kind; a turn written as several records is counted once', () => {
   const { root } = world()

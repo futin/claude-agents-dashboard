@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import type { AddressInfo } from 'node:net';
+import type { AddressInfo, Socket } from 'node:net';
 
 import * as usage from '../../server/lib/usage.js';
 import type { TokenState } from '../../server/lib/usage.js';
@@ -120,6 +120,38 @@ export async function run(): Promise<number> {
       setup(() => ({ state: 'missing' }));
       // Held and never answered: only the request timeout can settle the promise.
       assert.strictEqual(await within(usage.fetchUsage('tok', 100), 2000, 'fetchUsage'), null);
+    })) p++; else f++;
+
+    // #862: the reply starts and never ends. The limit is the real 5 s in the cut cases, so a null within a second came from the cut, not from the limit.
+    const cuts: [string, (res: http.ServerResponse) => void][] = [
+      ['cut short of its content length', res => { res.writeHead(200, { 'Content-Length': 5000 }); res.write(body(5)); setTimeout(() => res.destroy(), 20); }],
+      ['chunked and cut before the last chunk', res => { res.writeHead(200); res.write(body(5)); setTimeout(() => res.destroy(), 20); }],
+      ['reset', res => { res.writeHead(200); res.write(body(5)); setTimeout(() => (res.socket as Socket).resetAndDestroy(), 20); }],
+    ];
+    for (const [what, answer] of cuts) {
+      if (await test(`fetchUsage: a body that is ${what} → null at once, though what came is valid JSON`, async () => {
+        setup(() => ({ state: 'missing' }));
+        onRequest = (h) => answer(h.res);
+        assert.strictEqual(await within(usage.fetchUsage('tok'), 1000, 'fetchUsage'), null);
+      })) p++; else f++;
+    }
+
+    if (await test('fetchUsage: a body that trickles without end → null at the limit, which counts from the request', async () => {
+      setup(() => ({ state: 'missing' }));
+      onRequest = ({ res }) => {
+        res.writeHead(200);
+        const drip = setInterval(() => res.write(' '), 20);
+        res.on('close', () => clearInterval(drip));
+      };
+      const started = realNow();
+      assert.strictEqual(await within(usage.fetchUsage('tok', 200), 1500, 'fetchUsage'), null);
+      assert.ok(realNow() - started >= 190, 'not before the limit');
+    })) p++; else f++;
+
+    if (await test('fetchUsage: a whole body in several pieces parses', async () => {
+      setup(() => ({ state: 'missing' }));
+      onRequest = ({ res }) => { const text = body(23); res.writeHead(200); res.write(text.slice(0, 10)); setTimeout(() => res.end(text.slice(10)), 30); };
+      assert.strictEqual((await within(usage.fetchUsage('tok'), 2000, 'fetchUsage'))?.fiveHour.utilization, 23);
     })) p++; else f++;
 
     if (await test('refreshNow: overlapping cycles — the older settling last does not overwrite the newer', async () => {

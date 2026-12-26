@@ -766,8 +766,7 @@ export async function run(): Promise<number> {
   }
 
   // Answers the availability probe's `-h` at once — a stub that hung there too would make the route 404 before it ever transcribed. Otherwise `exec`, so
-  // the process the timer SIGKILLs is the sleep itself: a bash parent killed over a running child would leave the child holding stdout open, and
-  // `close` — which the timeout path waits on — would not fire until the sleep ended anyway.
+  // the process the timer SIGKILLs is the sleep itself, and nothing outlives the case.
   const HANGING_WHISPER = '#!/bin/bash\n[ "$1" = "-h" ] && exit 0\nexec sleep 30\n';
 
   check(await testAsync('an engine that hangs past the spawn timeout answers 504 timeout', async () => {
@@ -778,6 +777,16 @@ export async function run(): Promise<number> {
       assert.equal(r.status, 504);
       assert.deepEqual(r.json, { error: 'timeout' });
       assert.ok(Date.now() - started < 10_000, 'the short ceiling, not the 30s default');
+    } finally { setSpawnTimeoutMs(null); }
+  }));
+
+  check(await testAsync('an engine whose own child keeps stdout open past the kill answers 504 all the same', async () => {
+    setSpawnTimeoutMs(200);
+    try {
+      const started = Date.now();
+      const r = await postWithEngine('#!/bin/bash\n[ "$1" = "-h" ] && exit 0\nsleep 6\necho late\n', Buffer.from('fake-audio'));
+      assert.equal(r.status, 504);
+      assert.ok(Date.now() - started < 4000, `took ${Date.now() - started} ms`);
     } finally { setSpawnTimeoutMs(null); }
   }));
 

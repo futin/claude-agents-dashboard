@@ -16,8 +16,7 @@
  * See `docs/subsystems/remote-answer.md`.
  */
 
-import { execFile } from 'node:child_process';
-
+import { runChild } from './child-run.js';
 import { getSettings } from './settings.js';
 
 /**
@@ -29,16 +28,9 @@ import { getSettings } from './settings.js';
  *
  * Async so the ~30–40 ms `ioreg` run never blocks the loop (spec `2026-11-14-poll-path-probes-design.md` A1). Never rejects.
  */
-export function readIdleSecs(): Promise<number | null> {
-  return new Promise(resolve => {
-    try {
-      execFile('ioreg', ['-c', 'IOHIDSystem'], { encoding: 'utf8', timeout: 1000 }, (err, out) => {
-        resolve(err ? null : parseIdleSecs(out));
-      });
-    } catch {
-      resolve(null);
-    }
-  });
+export async function readIdleSecs(): Promise<number | null> {
+  const r = await runChild('ioreg', ['-c', 'IOHIDSystem'], { timeoutMs: 1000 });
+  return r.code === 0 ? parseIdleSecs(r.stdout) : null;
 }
 
 /**

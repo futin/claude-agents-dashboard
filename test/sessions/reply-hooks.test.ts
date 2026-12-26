@@ -1,7 +1,8 @@
 /** The chat drawer's three reply panels mounted in a browser, with the API answered by a stub: `usePendingQuestion`, `usePendingPlan` and
  * `usePendingMessage`, all three over `usePendingReply`. The URL each polls and posts to, the body each reply and dismissal sends, every answer and refusal
  * a POST can get back, the guards that refuse a send, what a later poll does to an accepted banner, a session switch, and the poll stopping on unmount.
- * The poll's ordering too: a tick is skipped while its request is out, and a switched-from session's late answer never reaches the new one's panel. */
+ * The poll's ordering too: a tick is skipped while its request is out, a switched-from session's late answer never reaches the new one's panel, and an
+ * accepted dismiss forces a read that supersedes the poll in flight. */
 import assert from 'node:assert';
 
 import { act } from 'react';
@@ -222,6 +223,7 @@ export async function run(): Promise<number> {
     rt.poll = () => ({ id: 's1', pending: question('q2') });
     await dom.tick();
     rt.answer = () => json({ ok: true });
+    rt.poll = () => new Promise<Response>(() => {}); // the read a dismiss forces never answers, so only the dismiss itself can drop the panel
     await act(async () => { await r.result.current.dismiss(); });
     assert.deepStrictEqual([r.result.current.phase, r.result.current.pending], ['idle', null], 'a dismissed panel goes without waiting for the poll');
     assert.deepStrictEqual([r.result.current.readOnly, r.result.current.needsToken], [false, false], 'an accepted dismiss clears both flags');
@@ -509,11 +511,90 @@ export async function run(): Promise<number> {
     rt.poll = () => ({ id: 's1', pending: message('m2') });
     await dom.tick();
     rt.answer = () => json({ ok: true });
+    rt.poll = () => ({ id: 's1', pending: null });
     await act(async () => { await r.result.current.dismiss(); });
-    assert.deepStrictEqual(bodyOf(), { messageId: 'm2', dismiss: true });
+    assert.deepStrictEqual(JSON.parse(String(posts().at(-1)!.init!.body)), { messageId: 'm2', dismiss: true });
     assert.deepStrictEqual([r.result.current.phase, r.result.current.pending], ['idle', null]);
     await r.unmount();
   }));
+
+  // ── a dismiss against the poll, all three hooks (#865) ──────────────────
+
+  const DISMISSABLE = [
+    { hook: 'usePendingQuestion', use: usePendingQuestion, entry: question, idOf: (e: unknown) => (e as { questionId: string }).questionId },
+    { hook: 'usePendingPlan', use: usePendingPlan, entry: plan, idOf: (e: unknown) => (e as { planId: string }).planId },
+    { hook: 'usePendingMessage', use: usePendingMessage, entry: message, idOf: (e: unknown) => (e as { messageId: string }).messageId }
+  ];
+  const gets = () => dom.calls.filter(c => c.init?.method !== 'POST').length;
+
+  for (const { hook, use, entry, idOf } of DISMISSABLE) {
+    const mount = () => renderHook((id: string) => use(id) as { pending: unknown; phase: string; dismiss: () => Promise<void> }, 's1');
+
+    tally(await test(`${hook}: an old poll that answers after an accepted dismiss does not bring the dismissed panel back`, async () => {
+      const rt = routes(() => ({ id: 's1', pending: entry('x1') }));
+      const r = await mount();
+      let release: (res: Response) => void = () => {};
+      rt.poll = () => new Promise<Response>(res => { release = res; });
+      await dom.tick();
+      const late = release;
+      rt.poll = () => ({ id: 's1', pending: null });
+      await act(async () => { await r.result.current.dismiss(); });
+      assert.strictEqual(r.result.current.pending, null);
+      late(json({ id: 's1', pending: entry('x1') }));
+      await flush();
+      assert.strictEqual(r.result.current.pending, null, 'the answer sent before the dismiss is dropped');
+      await r.unmount();
+    }));
+
+    tally(await test(`${hook}: the read after a dismiss fails: the panel stays away, and the next tick asks again`, async () => {
+      const rt = routes(() => ({ id: 's1', pending: entry('x1') }));
+      const r = await mount();
+      rt.poll = () => { throw new Error('offline'); };
+      const before = gets();
+      await act(async () => { await r.result.current.dismiss(); });
+      await flush();
+      assert.strictEqual(gets(), before + 1, 'an accepted dismiss reads at once');
+      assert.strictEqual(r.result.current.pending, null);
+      await dom.tick();
+      assert.strictEqual(gets(), before + 2, 'the failed read does not block the next tick');
+      await r.unmount();
+    }));
+
+    tally(await test(`${hook}: the read after a dismiss brings a new id: it shows, idle`, async () => {
+      const rt = routes(() => ({ id: 's1', pending: entry('x1') }));
+      const r = await mount();
+      rt.poll = () => ({ id: 's1', pending: entry('x2') });
+      await act(async () => { await r.result.current.dismiss(); });
+      await flush();
+      assert.deepStrictEqual([idOf(r.result.current.pending), r.result.current.phase], ['x2', 'idle']);
+      await r.unmount();
+    }));
+
+    tally(await test(`${hook}: a dismiss that ends 404 is gone and reads nothing extra, so the note stays`, async () => {
+      const rt = routes(() => ({ id: 's1', pending: entry('x1') }), () => json({}, 404));
+      const r = await mount();
+      rt.poll = () => ({ id: 's1', pending: null });
+      const before = gets();
+      await act(async () => { await r.result.current.dismiss(); });
+      await flush();
+      assert.deepStrictEqual([r.result.current.phase, gets()], ['gone', before]);
+      await r.unmount();
+    }));
+
+    tally(await test(`${hook}: a dismiss that ends after the unmount reads nothing`, async () => {
+      let accept: (res: Response) => void = () => {};
+      routes(() => ({ id: 's1', pending: entry('x1') }), () => new Promise<Response>(res => { accept = res; }));
+      const r = await mount();
+      let done: Promise<void> = Promise.resolve();
+      await act(async () => { done = r.result.current.dismiss(); });
+      await r.unmount();
+      const before = gets();
+      accept(json({ ok: true }));
+      await done;
+      await flush();
+      assert.strictEqual(gets(), before);
+    }));
+  }
 
   await dom.restore();
   console.log(`\n  ${p} passed, ${f} failed`);

@@ -8,7 +8,7 @@
  */
 import { isManualCron, nextAfter, parseCron } from '../../../shared/cron';
 import { frontmatterFence, frontmatterKeyIndex, scalarEnd, writeFrontmatterLine, type FrontmatterFence } from '../../../shared/frontmatter';
-import { LABEL_PREFIX, NAME_RE, PERMISSION_MODES, RESERVED, clampPermission, inlineList, unquote, type JobError, type RoutineMode } from '../../../shared/routine-file';
+import { LABEL_PREFIX, NAME_RE, PERMISSION_MODES, RESERVED, clampPermission, inlineList, matchPin, unquote, type JobError, type PinSnapshot, type RoutineMode } from '../../../shared/routine-file';
 import type {
   PermissionMode, ReconcileChange, RoutineJob, RoutineJobRow, RoutineRun, RoutineRunConflict, RoutineRunsQuery, RoutineStats, RoutineStep, RoutineWriteError,
   RoutinesResponse,
@@ -668,13 +668,37 @@ export function topFailure(runs: RoutineRun[]): string | null {
   return top[1] === total ? `all ${total} from ${top[0]}` : `${top[1]} of ${total} failures: ${top[0]}`;
 }
 
+/** A pin as a list draws it: `where` is shown beside the name, and set only when another row of the list has the same name. */
+export interface PinLabel { name: string; where: string | null }
+/** One repo of a job. `key` is what identifies it, here and in a run's `only`: the pin's dirName, or the file's entry when it means no one pin. */
+export interface JobPin extends PinLabel { key: string; path: string | null }
+
+/** The {@link PinLabel} of each of `rows`: the path (the dirName or entry when there is none) beside every name two rows share. */
+export function pinLabels(rows: readonly { key: string; name: string; path: string | null }[]): PinLabel[] {
+  return rows.map(r => ({ name: r.name, where: rows.filter(o => o.name === r.name).length > 1 ? r.path ?? r.key : null }));
+}
+
+/** What a `foreach` entry means on this machine: its pin, listed or not, or the entry itself when it matches no pin or is ambiguous. */
+export function entryPin(entry: string, pinned: PinSnapshot[]): { key: string; name: string; path: string | null } {
+  const hit = matchPin(entry, pinned);
+  const pin = hit === null || 'ambiguous' in hit ? null : 'pin' in hit ? hit.pin : hit.unlisted;
+  return pin ? { key: pin.dirName, name: pin.name, path: pin.path } : { key: entry, name: entry, path: null };
+}
+
 /**
- * The pins a fan-out job runs over, for the Run-now popover and the fan-out chip: every listed pin for `foreach: pinned`, the file's own list otherwise (a
- * name not pinned here still shows; the wrapper skips it). Empty for a single-cwd job.
+ * The pins a fan-out job runs over, for the Run-now popover and the editor: every listed pin for `foreach: pinned`, the file's own list otherwise (an entry
+ * not pinned here still shows; the wrapper skips it), one row per pin. Empty for a single-cwd job.
  */
-export function jobPins(foreach: 'pinned' | string[] | null, pinned: readonly { name: string; listed: boolean }[]): string[] {
-  if (foreach === 'pinned') return pinned.filter(p => p.listed).map(p => p.name);
-  return Array.isArray(foreach) ? [...foreach] : [];
+export function jobPins(foreach: 'pinned' | string[] | null, pinned: PinSnapshot[]): JobPin[] {
+  const all = foreach === 'pinned' ? pinned.filter(p => p.listed).map(p => ({ key: p.dirName, name: p.name, path: p.path }))
+    : (foreach ?? []).map(entry => entryPin(entry, pinned));
+  const rows = all.filter((r, i) => all.findIndex(o => o.key === r.key) === i);
+  return pinLabels(rows).map((label, i) => ({ ...label, key: rows[i].key, path: rows[i].path }));
+}
+
+/** Whether `job` runs once per repo as its file stands now; {@link isFanOut} answers it for a past run. */
+export function jobFansOut(job: Pick<RoutineJob, 'foreach'>): boolean {
+  return job.foreach !== null;
 }
 
 /**
@@ -685,7 +709,7 @@ export function fanChip(
   foreach: 'pinned' | string[] | null, cwd: string | null, pinned: readonly { name: string; listed: boolean }[],
 ): { long: string; short: string } | null {
   if (foreach === 'pinned') {
-    const n = jobPins('pinned', pinned).length;
+    const n = pinned.filter(p => p.listed).length;
     return { long: `× ${n} pinned`, short: `× ${n}` };
   }
   if (Array.isArray(foreach)) return { long: `× ${foreach.length}`, short: `× ${foreach.length}` };
@@ -720,10 +744,42 @@ export function failedCount(s: Pick<RoutineStats, 'failed' | 'lost'>): number {
   return s.failed + s.lost;
 }
 
+/**
+ * The step of `last` that a pin's row shows: the one that ran in the pin's path. A repo that moved, or an entry with no pin, is found by name while no other
+ * row has that name; a step whose folder is still a pin's own belongs to that pin and never matches by name.
+ */
+function pinStep(last: RoutineRun | null, pin: JobPin, pinned: PinSnapshot[]): RoutineStep | undefined {
+  const steps = last?.steps ?? [];
+  const own = steps.find(s => s.cwd !== null && s.cwd === pin.path);
+  if (own || pin.where !== null) return own;
+  return steps.find(s => s.repo === pin.name && !pinned.some(p => p.path !== null && p.path === s.cwd));
+}
+
 /** Each pin's last outcome in the job's newest finished run, for the popover's middle column; null for a pin that run never reached. */
-export function pinOutcome(last: RoutineRun | null, pin: string): Pill | null {
-  const step = last?.steps.find(s => s.repo === pin);
+export function pinOutcome(last: RoutineRun | null, pin: JobPin, pinned: PinSnapshot[]): Pill | null {
+  const step = pinStep(last, pin, pinned);
   return step ? stepPill(step, last!.state) : null;
+}
+
+/**
+ * Whether `Run the N failed` includes this pin. Narrower than a red {@link pinOutcome}: a step found by name in another folder may be a moved repo or a
+ * different one of the same name, so it is shown, but it does not start a run.
+ */
+export function pinFailed(last: RoutineRun | null, pin: JobPin, pinned: PinSnapshot[]): boolean {
+  const step = pinStep(last, pin, pinned);
+  return step !== undefined && (step.cwd === null || step.cwd === pin.path) && stepPill(step, last!.state).tone === 'red';
+}
+
+/**
+ * The `only` of a step's `run again`: the dirName of the pin the step ran in, since its repo name can belong to two pins. Null when the step's folder is no
+ * pin's: the name could then only mean another folder, also while `pinned` is empty because the pins are not read yet. A step with no folder sends the name.
+ */
+export function runAgainOnly(step: RoutineStep, pinned: PinSnapshot[]): string[] | null {
+  if (step.repo === null) return null;
+  const here = pinned.filter(p => p.path !== null && p.path === step.cwd);
+  const pin = here.find(p => p.listed) ?? here[0];
+  if (pin) return [pin.dirName];
+  return step.cwd === null ? [step.repo] : null;
 }
 
 /**
@@ -792,10 +848,13 @@ export function runRowNote(run: RoutineRun): { text: string; err: boolean } | nu
   return out !== null ? { text: out, err: false } : null;
 }
 
-/** Whether a step offers `run again` on its repo alone: a failed or timed-out repo step of a job this owner can run, not running now. */
-export function canRunAgain(step: RoutineStep, row: RoutineJobRow | null, owner: boolean): boolean {
+/**
+ * Whether a step offers `run again` on its repo alone: a failed or timed-out repo step of a job this owner can run, still a fan-out, not running now, whose
+ * repo {@link runAgainOnly} can name.
+ */
+export function canRunAgain(step: RoutineStep, row: RoutineJobRow | null, owner: boolean, pinned: PinSnapshot[]): boolean {
   const failed = step.outcome === 'failed' || step.outcome === 'timeout';
-  return failed && step.repo !== null && row !== null && owner && row.job !== null && !row.running;
+  return failed && runAgainOnly(step, pinned) !== null && row !== null && owner && row.job !== null && jobFansOut(row.job) && !row.running;
 }
 
 /** A pill as its chip's classes: the Git tab's four `.git-chip` tones, plus the red and running ones Routines adds. */

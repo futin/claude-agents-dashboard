@@ -20,7 +20,7 @@ import { ownItems } from './lib/account-links.js';
 import { cancelSignIn, signInState, startSignIn } from './lib/account-login.js';
 import { machineAccounts, rowAccounts } from './lib/account-of.js';
 import { patchAccount, setDefaultAccount } from './lib/account-store.js';
-import { desktopStoreIds, desktopStoreReady } from './lib/archived.js';
+import { desktopAccountUuids, desktopStoreIds, desktopStoreReady } from './lib/archived.js';
 import { lastSessionPermissionMode } from './lib/transcript.js';
 import { SAFE_SESSION_ID_RE as ID_RE } from './lib/session-id.js';
 import { buildSessionRowAsync } from './lib/session-row.js';
@@ -796,7 +796,7 @@ export async function serveAccountPatch(config: Config, uuid: string, req: Incom
   if (refuseWrite(config, req, res)) return;
   const patch = objectBody(await readJsonBody(req)) as AccountPatch | null;
   if (!patch) return sendBadBody(res, { error: 'expected {name?, badge?, color?}' });
-  const done = patchAccount(uuid, patch);
+  const done = patchAccount(uuid, patch, { desktopUuids: desktopAccountUuids() });
   if (!done.ok) return sendJson(res, 400, { error: done.error });
   sendJson(res, 200, accountsBody(config));
 }
@@ -806,7 +806,7 @@ export async function serveAccountDefault(config: Config, req: IncomingMessage, 
   if (refuseWrite(config, req, res)) return;
   const body = objectBody(await readJsonBody(req)) as Unvalidated<AccountDefaultRequest> | null;
   if (typeof body?.accountUuid !== 'string') return sendBadBody(res, { error: 'expected {accountUuid: string}' });
-  const done = setDefaultAccount(body.accountUuid);
+  const done = setDefaultAccount(body.accountUuid, { desktopUuids: desktopAccountUuids() });
   if (!done.ok) return sendJson(res, 409, { error: done.error });
   sendJson(res, 200, accountsBody(config));
 }
@@ -1032,7 +1032,7 @@ export async function servePlanWait(config: Config, req: IncomingMessage, res: S
   if (!sessionId || !ID_RE.test(sessionId)) return sendJson(res, 400, { error: 'bad sessionId' });
   if (!sessionExists(sessionId)) return sendJson(res, 404, { error: 'unknown session' });
 
-  const plan = sanitizePlan(body.toolInput);
+  const { plan, truncated } = sanitizePlan(body.toolInput);
   if (!plan) return sendJson(res, 400, { error: 'no usable plan' });
 
   let planId = '';
@@ -1040,7 +1040,7 @@ export async function servePlanWait(config: Config, req: IncomingMessage, res: S
   planId = registerPlan(sessionId, plan, clampTimeout(body.timeoutMs), (result: PlanWaitResult) => {
     if (res.writableEnded) return;
     sendJson(res, 200, result);
-  });
+  }, truncated);
   if (res.destroyed) cancelPlan(sessionId, planId);
 
   maybeSend(config, 'plan', {
@@ -1731,7 +1731,7 @@ async function pinsPayload(config: Config): Promise<PinsResponse> {
     pinned: listPinRows(config, getPinnedProjects(), options),
     recent: listRecentProjects(config, options).filter(r => !r.pinned),
     older: listOlderProjects(config, options),
-    home: nodePath.dirname(claudeHome())
+    home: os.homedir()
   };
 }
 

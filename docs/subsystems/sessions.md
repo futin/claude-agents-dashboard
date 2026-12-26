@@ -33,11 +33,10 @@ The aside carried an **Account** card above it until the rate windows moved into
 shell's header chip: they are true of the account wherever you are standing, not of this
 board, and reading them should not mean being on Sessions. See
 [account-header](account-header.md).
-- **Aside · Board** (`AsideBoard.tsx`) — everything true of the whole board rather than of
-  the list: the clock, the [origin badge](remote-access.md), the counts (active, need you,
-  rows shown, `claude` processes), the [remote-answers switch](remote-answer.md), and the
-  one write action, **New session** ([spawn](spawn.md)). Nothing here filters or orders
-  the list — that is the toolbar's job, which is the whole point of the split.
+- **Aside · Board** (`AsideBoard.tsx`) — the clock, the [origin badge](remote-access.md), the counts (active, need you, rows shown, `claude` processes), the
+  [remote-answers switch](remote-answer.md), and the one write action, **New session** ([spawn](spawn.md)). "Active" and "Need you" cover the polled rows: the
+  picked projects and the picked account, up to the row limit, which the card says under its title. The toolbar's Status and Active filters do not change them.
+  "Claude processes" alone is the whole machine. Nothing here filters or orders the list — that is the toolbar's job, which is the whole point of the split.
 - **Aside · the phone strip** (`sessions/AsideStrip.tsx`) — the same card below `md`
   (768px), collapsed into one bar. See §The phone strip.
 - **Toolbar** (`Toolbar.tsx`) — one row: the labelled view switcher on the left; on the
@@ -83,9 +82,12 @@ The atoms in `sessions/atoms.tsx`, in every view that has room for them:
   since wandered). Either way the row also carries its `gitBranch`. A session launched in a linked git worktree also carries `repo`, the main
   checkout's name (`server/lib/worktree-repo.ts`: the worktree's `.git` file, whose `gitdir:` must sit in a dir named `worktrees` — the same rule
   `unlistedReason` hides worktrees by — so a bare `proj.git` or a `--separate-git-dir` `/gitdirs/proj` names `proj` too; else the
-  `.claude/worktrees/<n>` / `.worktrees/<n>` path shape once the worktree is deleted). `project` stays the worktree folder — pins and the chat drawer key on it. The Project filter files the row under
+  `.claude/worktrees/<n>` / `.worktrees/<n>` path shape once the worktree is deleted). `project` stays the worktree folder — pins key on it, and it is the title of a session
+  without a name, which tells two worktree sessions of one repo apart. The Project filter files the row under
   `pickerProject` instead, the server's `pickerProjectOf` answer per row (the repo for a worktree, `null` for a dir Claude made for itself);
-  `filterProjectOf` reads it and falls back to `repo ?? project` only for an older server. The List view's Project column shows `repo`.
+  `filterProjectOf` reads it and falls back to `repo ?? project` only for an older server. Everywhere else a session's project is named — the pill in every view
+  and in the chat drawer, the drawer's Project fact (its tooltip is the full path), the List view's Project column and the sort by name — it is the repo, through
+  `projectName` (`client/src/lib/projectName.ts`); `test/guards/project-label.test.ts` fails on a bare `.project` there.
 - **Model + CLI version** — what the session is running. Every view shows the model through `lib/modelLabel.ts` (`Opus 5.5`); only the chat drawer's
   facts panel keeps the full id, the one place with room for it.
 - **Surface pill** — where the session lives, when that isn't the obvious answer. A headless
@@ -109,10 +111,12 @@ The atoms in `sessions/atoms.tsx`, in every view that has room for them:
   (`{"type":"attachment","attachment":{"type":"model","identity":{"modelId":"claude-opus-5-5"}}}`, newest wins, found by `model-identity.ts`), else
   `message.model`. That maximum is then capped at the session's own `autoCompactWindow` — an `env` `CLAUDE_CODE_AUTO_COMPACT_WINDOW` first, then
   `modelSettings[<model id>].autoCompactWindow` (tried as given, then without `[1m]`), then the top-level setting — read by `compact-window.ts` from its
-  user, project, local and managed settings files, as Claude Code caps it — unless context has already passed the cap, which proves it is not in force.
+  user, project, local and managed settings files, as Claude Code caps it (the user file is the `settings.json` of the session's own
+  [login folder](accounts.md#login-folders): the account of its newest dashboard launch, else the owner its transcript names, else the folder the
+  server reads, #890) — unless context has already passed the cap, which proves it is not in force.
   Missing the per-model entry is what put an Opus 5.5 session at 201k on a 1M gauge: the top-level 200k was the only cap read, and 201k "proved" it gone.
   The settings are pinned per transcript the first time they are resolved, because a session loads its settings once, at start: a later edit moves only
-  sessions first seen after it. The pins are bounded: a transcript `readTranscript` finds gone drops its pin, and past `FROZEN_MAX` (4096) the least
+  sessions first seen after it. A session that moves to an account in another login folder is pinned again, because that took a new start there. The pins are bounded: a transcript `readTranscript` finds gone drops its pin, and past `FROZEN_MAX` (4096) the least
   recently read pin is evicted, so that transcript re-resolves on its next read as one first seen after a restart does. The model is not pinned, so a `/model` switch moves the cap with it. `CLAUDE_CODE_AUTO_COMPACT_WINDOW` in the dashboard's own env overrides all of it. Turns orange/red as it
   fills.
 - **Activity line** — the most recent tool call (e.g. `Edit server.ts`,

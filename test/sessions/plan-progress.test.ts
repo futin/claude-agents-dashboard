@@ -194,6 +194,12 @@ export function run(): number {
     assert.deepStrictEqual(parsePlanHeadings(text).map((h) => h.id), ['1', '2']);
   });
 
+  t('U12b2 an example heading in a four-backtick fence that holds a three-backtick block, or in a ~~~ fence, is not a task; the real one after it is', () => {
+    for (const sample of ['````md\n```sh\nls\n```\n### Task 9: example\n````', '~~~md\n### Task 9: example\n~~~', '~~~\n```\n### Task 9: example\n~~~']) {
+      assert.deepStrictEqual(parsePlanHeadings(`${sample}\n### Task 1: real\n`), [{ id: '1', title: 'real' }], sample);
+    }
+  });
+
   t('U12c CRLF line endings leave no \\r in titles', () => {
     assert.deepStrictEqual(parsePlanHeadings('### Task 1: One\r\n### Task 2: Two\r\n'), [{ id: '1', title: 'One' }, { id: '2', title: 'Two' }]);
   });

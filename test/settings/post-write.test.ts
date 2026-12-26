@@ -182,6 +182,52 @@ export async function run(): Promise<number> {
       { status: 0, ok: false, refusal: null, body: undefined });
   }));
 
+  tally(await test("a caller's signal ends the call at once → status 0, in the request, in the body read, and before either", async () => {
+    const dead = { status: 0, ok: false, refusal: null, body: undefined };
+    const never = (() => new Promise(() => {})) as unknown as typeof fetch;
+    for (const fetchImpl of [never, stub(200, () => new Promise(() => {})).fetchImpl]) {
+      const gone = new AbortController();
+      const started = Date.now();
+      const call = postWrite('/api/x', { token: '', body: {}, fetchImpl, signal: gone.signal });
+      setTimeout(() => gone.abort(), 20);
+      assert.deepStrictEqual(await Promise.race([held(call), new Promise(resolve => setTimeout(resolve, 1000, 'hung'))]), dead);
+      assert.ok(Date.now() - started < 900, `took ${Date.now() - started} ms`);
+    }
+    // As the real fetch has it: an aborted signal rejects, and nobody else hears that rejection.
+    const refusing = ((_url: string, init: RequestInit) => init.signal?.aborted ? Promise.reject(init.signal.reason) : new Promise(() => {})) as unknown as typeof fetch;
+    assert.deepStrictEqual(await postWrite('/api/x', { token: '', fetchImpl: refusing, signal: AbortSignal.abort() }), dead);
+    await new Promise(resolve => setImmediate(resolve));
+  }));
+
+  tally(await test("the timeout still ends a call that also has a caller's signal, and an unused signal changes nothing", async () => {
+    const never = (() => new Promise(() => {})) as unknown as typeof fetch;
+    const { signal } = new AbortController();
+    assert.deepStrictEqual(await Promise.race([held(postWrite('/api/x', { token: '', fetchImpl: never, timeoutMs: 50, signal })), new Promise(resolve => setTimeout(resolve, 1000, 'hung'))]),
+      { status: 0, ok: false, refusal: null, body: undefined });
+    assert.deepStrictEqual(await postWrite('/api/x', { token: '', fetchImpl: replying(200, { a: 1 }).fetchImpl, signal }), { status: 200, ok: true, refusal: null, body: { a: 1 } });
+  }));
+
+  // `AbortSignal.any` needs Safari 17.4, Chrome 116 or Firefox 124; the phones that dictate over this path are not all that new.
+  tally(await test("a caller's signal works in a browser without AbortSignal.any: the call is sent, and either signal ends it", async () => {
+    const any = Object.getOwnPropertyDescriptor(AbortSignal, 'any')!;
+    Object.defineProperty(AbortSignal, 'any', { configurable: true, value: undefined });
+    try {
+      const dead = { status: 0, ok: false, refusal: null, body: undefined };
+      const never = (() => new Promise(() => {})) as unknown as typeof fetch;
+      const hung = () => new Promise(resolve => setTimeout(resolve, 1000, 'hung'));
+      const { signal } = new AbortController();
+      assert.deepStrictEqual(await postWrite('/api/x', { token: '', fetchImpl: replying(200, { a: 1 }).fetchImpl, signal }), { status: 200, ok: true, refusal: null, body: { a: 1 } });
+      assert.deepStrictEqual(await Promise.race([held(postWrite('/api/x', { token: '', fetchImpl: never, timeoutMs: 50, signal })), hung()]), dead);
+      const gone = new AbortController();
+      const call = postWrite('/api/x', { token: '', fetchImpl: never, signal: gone.signal });
+      gone.abort();
+      assert.deepStrictEqual(await Promise.race([held(call), hung()]), dead);
+      assert.deepStrictEqual(await Promise.race([held(postWrite('/api/x', { token: '', fetchImpl: never, signal: AbortSignal.abort() })), hung()]), dead);
+    } finally {
+      Object.defineProperty(AbortSignal, 'any', any);
+    }
+  }));
+
   tally(await test('a call without timeoutMs is bounded by WRITE_TIMEOUT_MS', async () => {
     const original = AbortSignal.timeout;
     const asked: number[] = [];
@@ -218,7 +264,7 @@ export async function run(): Promise<number> {
 
   tally(await test('the three writes whose routes chain subprocess timeouts pass LONG_WRITE_TIMEOUT_MS; useGitQuick hands the reply to the failure line', async () => {
     const src = (hook: string) => fs.readFileSync(new URL(`../../client/src/hooks/${hook}.ts`, import.meta.url), 'utf8');
-    assert.match(src('useDictation'), /postWrite\('\/api\/transcribe', \{[^}]*\}, timeoutMs: LONG_WRITE_TIMEOUT_MS \}\)/);
+    assert.match(src('useDictation'), /postWrite\('\/api\/transcribe', \{[^}]*\}, timeoutMs: LONG_WRITE_TIMEOUT_MS, signal: \w+\.signal \}\)/);
     assert.match(src('useGitFetch'), /postWrite\('\/api\/git-fetch', \{ token, timeoutMs: LONG_WRITE_TIMEOUT_MS \}\)/);
     assert.match(src('useGitQuick'), /postWrite\('\/api\/git-quick', \{ token, body, timeoutMs: LONG_WRITE_TIMEOUT_MS \}\)/);
     assert.match(src('useGitQuick'), /quickFailureLine\(repo\.name, quickFailureKind\(status, json\), json\)/);

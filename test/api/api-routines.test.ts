@@ -687,6 +687,9 @@ export async function run(): Promise<number> {
         assert.strictEqual(calls.length, 3);
         assert.ok(!calls[0].includes('--only') && !calls[1].includes('--only'), calls[0].join(' '));
         assert.deepStrictEqual(calls[2].slice(-2), ['--only', 'repo-a']);
+        const byDir = await send(c.h, 'POST', '/api/routines/x/run', { only: ['-Users-me-oss-api'] });
+        assert.strictEqual(byDir.status, 202, byDir.raw);
+        assert.deepStrictEqual(calls[3].slice(-2), ['--only', '-Users-me-oss-api']);
       } finally {
         setSpawner(null);
       }

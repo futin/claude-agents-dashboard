@@ -174,6 +174,20 @@ export function run(): number {
     assert.strictEqual(bs[1].t, 'p'); // the table ended cleanly
   })) p++; else f++;
 
+  // Taken for a row, the opener would leave this parser and every `fenceScan` reader disagreeing on which later lines are code (#865).
+  if (test('a table ends at a fence opener, even one whose info string holds a pipe', () => {
+    const bs = parseMarkdown('| a | b |\n|---|---|\n| 1 | 2 |\n~~~ | x\n# sample\n~~~\n## Real');
+    assert.deepStrictEqual(bs.map(b => b.t), ['table', 'code', 'h']);
+    assert.strictEqual((bs[0] as Extract<Block, { t: 'table' }>).rows.length, 1);
+    assert.strictEqual((bs[1] as Extract<Block, { t: 'code' }>).text, '# sample');
+  })) p++; else f++;
+
+  if (test('a table row that starts with a code span is still a row', () => {
+    const bs = parseMarkdown('a | b\n---|---\n```x``` | 2');
+    assert.deepStrictEqual(bs.map(b => b.t), ['table']);
+    assert.strictEqual((bs[0] as Extract<Block, { t: 'table' }>).rows.length, 1);
+  })) p++; else f++;
+
   if (test('pipe line without a delimiter row stays a paragraph', () => {
     const bs = parseMarkdown('a | b | c');
     assert.deepStrictEqual(bs.map(b => b.t), ['p']);

@@ -361,6 +361,32 @@ export async function run(): Promise<number> {
     assert.deepStrictEqual(again, { ok: false, httpStatus: 409, error: 'refresh already running' });
   })) p++; else f++;
 
+  // #862: real children through the real spawner. `spawnWatching` probes for as long as the spawn runs, so one that never settled re-read the keychain every two
+  // seconds for ever, and its folder's flight was never released.
+  if (await test('a claude that ignores SIGTERM: both steps time out, probing stops and the flight is released', async () => {
+    const folder = { dir: plainFolder('/tmp/cad-stubborn'), main: true, accountUuid: 'stubborn' };
+    let probes = 0;
+    const stubborn: tr.Spawner = (_cmd, _args, o) =>
+      tr.defaultSpawner('sh', ['-c', 'trap "" TERM; while :; do sleep 0.05; done'], { ...o, timeout: 100, graceMs: 100 });
+    const flight = tr.runTokenRefresh({ spawner: stubborn, cwd: tmpCwd(), folder, probe: () => { probes++; return false; }, probePollMs: 20 });
+    const out = await Promise.race([flight, new Promise<'hung'>(resolve => setTimeout(resolve, 3000, 'hung'))]);
+    assert.deepStrictEqual(out, { ok: false, httpStatus: 502, error: 'claude timed out' });
+    const seen = probes;
+    await new Promise(resolve => setTimeout(resolve, 100));
+    assert.strictEqual(probes, seen, 'the credential store is still being probed');
+    assert.deepStrictEqual(await tr.runTokenRefresh({ spawner: ok0, cwd: tmpCwd(), folder, probe: () => true }), { ok: true, step: 'already-ok' },
+      'a 409 here means the flight was never released');
+  })) p++; else f++;
+
+  if (await test('the real spawner: exit 0, a non-zero exit, a missing binary, and stdin closed so nothing waits on it', async () => {
+    const o = { cwd: os.tmpdir(), timeout: 5000, env: process.env };
+    assert.deepStrictEqual(await tr.defaultSpawner('sh', ['-c', 'cat'], o), { code: 0 });
+    assert.deepStrictEqual(await tr.defaultSpawner('sh', ['-c', 'exit 3'], o), { code: 3, error: 'claude exited with code 3' });
+    assert.deepStrictEqual(await tr.defaultSpawner('sh', ['-c', 'trap "exit 143" TERM; while :; do sleep 0.05; done'], { ...o, timeout: 100 }),
+      { code: null, error: 'claude timed out' }, 'a claude that ends itself on SIGTERM timed out too');
+    assert.deepStrictEqual(await tr.defaultSpawner('/nonexistent/cad-claude', [], o), { code: null, error: 'claude CLI not found on PATH', notFound: true });
+  })) p++; else f++;
+
   if (await test('refreshCwd is a dedicated dir under the given home', () => {
     assert.strictEqual(tr.refreshCwd('/h'), path.join('/h', '.claude', 'dashboard-refresh'));
   })) p++; else f++;

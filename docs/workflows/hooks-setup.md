@@ -13,13 +13,12 @@ what state you are in. It prints one line per link and per settings entry, sayin
 everything already correct.
 
 ```bash
-pnpm hooks:install -- --dry-run     # print the plan, write nothing
-pnpm hooks:install -- --uninstall   # remove this repo's links and entries
-pnpm hooks:install -- --force       # replace a real file sitting on a link path
+pnpm hooks:install --dry-run     # print the plan, write nothing
+pnpm hooks:install --uninstall   # remove this checkout's links and entries
+pnpm hooks:install --force       # replace a real file sitting on a link path
 ```
 
-(Or call `scripts/install-hooks.sh` directly and skip the `--` that `pnpm` needs to stop
-eating the flags.)
+pnpm passes the flags through to `scripts/install-hooks.sh`, and a `--` before them is accepted too.
 
 ## What it does
 
@@ -103,6 +102,10 @@ Stop event*; that belongs behind a command someone chose to run, not behind `git
 
 - **A real file where a symlink should go.** Someone who copied and edited a hook keeps
   their copy; the installer says `SKIPPED` and tells you about `--force`.
+- **A hook that is not this checkout's, on `--uninstall`.** The settings command is the same string for every checkout, so what sits in `~/.claude/hooks/`
+  decides, once per hook, and the link and its entries go or stay together. Both go when the link reaches this checkout's script (however the path is
+  spelled) or when its target no longer exists, as after a deleted worktree; with nothing there at all, the entries go. Both stay when the link reaches
+  another existing file — the run names it and tells you to run `--uninstall` from that checkout — and when a real file is there. `--force` changes none of this.
 - **An entry that already exists.** Including a timeout you have tuned by hand — presence
   is keyed on the command string, and a match is left exactly as it is.
 - **Anything else in `settings.json`.** Other people's hooks, your `permissions`, your

@@ -665,7 +665,8 @@ export function readTranscript(
 
   const { identityModel, compactedAt, size, ...fields } = scan;
   const win = resolveWindow(
-    fields.tokens, fields.model, undefined, identityModel, frozenCompactWindow(filePath, size, fields.originCwd, identityModel || fields.model), compactedAt
+    fields.tokens, fields.model, undefined, identityModel,
+    frozenCompactWindow(filePath, size, fields.originCwd, identityModel || fields.model, fields.owner), compactedAt
   );
   const contextPct = win > 0 ? Math.min(100, Math.round((fields.tokens / win) * 1000) / 10) : 0;
   return { ...fields, contextWindow: win, contextPct };

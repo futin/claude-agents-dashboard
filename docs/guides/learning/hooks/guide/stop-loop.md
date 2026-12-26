@@ -188,7 +188,7 @@ the module's header names it: every transcript already on disk carries the old w
 ask the same question to decide it:
 
 ```ts
-// server/lib/idle.ts:97-105
+// server/lib/idle.ts:89-97
 export async function backAtDesk(): Promise<boolean> {
   const thresholdSecs = getSettings().idleSecs;
   // Checked before the read, not inside `atDesk`: the reading costs an `ioreg`
@@ -210,7 +210,7 @@ This policy first lived only in `messages.ts`, which is why held questions and p
 it, and [`wait-store.ts`](../../../../../server/lib/wait-store.ts) runs it: each store's `sweepIdle()` is a one-line call into the shared sweep.
 
 ```ts
-// server/lib/wait-store.ts:138-143
+// server/lib/wait-store.ts:149-154
     async sweepIdle() {
       const release = releasableEntries();
       if (release.length === 0) return 0; // nothing to release — don't spawn ioreg
@@ -237,7 +237,7 @@ And the reaper self-terminates. There is one, shared by all three stores. Each t
 release:
 
 ```ts
-// server/lib/wait-store.ts:89-95
+// server/lib/wait-store.ts:100-106
 function ensureReaper(): void {
   if (reaper) return;
   reaper = setInterval(() => {
@@ -265,7 +265,7 @@ Note the fail direction. It is the *same* as the hook's, never act on a guess. H
 the terminal:
 
 ```ts
-// server/lib/idle.ts:87-92
+// server/lib/idle.ts:79-84
  * Fail directions, both deliberately "stay held":
  *  - unreadable idle (Docker, non-macOS) → false. Never end a wait on a guess;
  *    the deadline timer is the reaper of last resort. Same direction

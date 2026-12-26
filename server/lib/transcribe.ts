@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+import { runChild, type ChildRunResult } from './child-run.js';
 import type { Config } from './config.js';
 
 /** Recorder mime → temp-file extension. The allowlist bounds what we accept. */
@@ -163,27 +164,9 @@ export type TranscribeOutcome =
   | { ok: true; text: string }
   | { ok: false; reason: TranscribeFail };
 
-interface SpawnOutcome { code: number | null; stdout: string; timedOut: boolean }
-
-/** Run a binary to completion, capturing stdout; `signal` SIGKILLs it, like the timeout does. Never rejects. */
-function run(bin: string, args: string[], signal?: AbortSignal): Promise<SpawnOutcome> {
-  return new Promise(resolve => {
-    let stdout = '';
-    let timedOut = false;
-    let child;
-    try {
-      child = spawn(bin, args, { stdio: ['ignore', 'pipe', 'ignore'] });
-    } catch {
-      return resolve({ code: null, stdout: '', timedOut: false });
-    }
-    const kill = (): void => { child.kill('SIGKILL'); };
-    const timer = setTimeout(() => { timedOut = true; kill(); }, spawnTimeoutMs);
-    signal?.addEventListener('abort', kill, { once: true });
-    const done = (out: SpawnOutcome): void => { clearTimeout(timer); signal?.removeEventListener('abort', kill); resolve(out); };
-    child.stdout.on('data', (c: Buffer) => { stdout += c.toString('utf8'); });
-    child.on('error', () => { done({ code: null, stdout: '', timedOut }); });
-    child.on('close', code => { done({ code, stdout, timedOut }); });
-  });
+/** Run an engine to completion, capturing stdout; `signal` ends it at once. Never rejects. */
+function run(bin: string, args: string[], signal?: AbortSignal): Promise<ChildRunResult> {
+  return runChild(bin, args, { timeoutMs: spawnTimeoutMs, input: '', discardStderr: true, maxBuffer: 16 * 1024 * 1024, abort: signal });
 }
 
 /**

@@ -202,6 +202,68 @@ export async function run(): Promise<number> {
     assert.deepEqual(fs.readdirSync(path.dirname(lock)), ['accounts.json'], 'nor is anything left of the old one');
   })) p++; else f++;
 
+  // #862: the sessions poll reads the accounts, so a wait here stops every request of the server.
+  if (await test("a read never waits for another process's lock: the new account lists unsaved, and is saved once the lock is gone", () => {
+    const home = twoAccounts();
+    knownAccounts({ homeDir: home });
+    plant(home, '.claude-c', C);
+    const saved = (): boolean => fs.readFileSync(fileOf(home), 'utf8').includes(C);
+    const lock = `${fileOf(home)}.lock`;
+    fs.writeFileSync(lock, 'someone');
+    const started = Date.now();
+    const listed = knownAccounts({ homeDir: home, nowMs: 5000 });
+    assert.ok(Date.now() - started < 100, `took ${Date.now() - started} ms`);
+    assert.deepEqual(listed.accounts.map(a => [a.accountUuid, a.number, a.addedAtMs]).at(-1), [C, 3, 0]);
+    assert.equal(listed.editable, true);
+    assert.equal(fs.readFileSync(lock, 'utf8'), 'someone');
+    assert.equal(saved(), false);
+    fs.unlinkSync(lock);
+    assert.deepEqual(knownAccounts({ homeDir: home, nowMs: 6000 }).accounts.map(a => [a.number, a.addedAtMs]).at(-1), [3, 6000]);
+    assert.equal(saved(), true);
+  })) p++; else f++;
+
+  if (await test('an account that is listed but not saved yet can be edited and made the default, a desktop one included', async () => {
+    const home = twoAccounts();
+    knownAccounts({ homeDir: home });
+    plant(home, '.claude-c', C);
+    const D = uuid('d');
+    const lock = `${fileOf(home)}.lock`;
+    // The holder is another process, so it can let go while the edit blocks this one: the edit's own read finds the lock taken, and its wait gets it.
+    const holder = async (): Promise<void> => {
+      fs.writeFileSync(lock, 'someone');
+      const free = spawn('sh', ['-c', 'echo up; sleep 0.3; rm -f "$1"', 'sh', lock], { stdio: ['ignore', 'pipe', 'ignore'] });
+      await new Promise(resolve => free.stdout.once('data', resolve));
+    };
+    await holder();
+    assert.deepEqual(patchAccount(C, { name: 'Third' }, { homeDir: home }), { ok: true });
+    assert.equal(nameOf(home, C), 'Third');
+    await holder();
+    assert.deepEqual(patchAccount(D, { name: 'Desk' }, { homeDir: home, desktopUuids: [D] }), { ok: true });
+    assert.equal(nameOf(home, D), 'Desk');
+    fs.writeFileSync(fileOf(home), '{"version":1,"defaultAccountUuid":null,"accounts":[]}');
+    await holder();
+    assert.deepEqual(setDefaultAccount(C, { homeDir: home }), { ok: true });
+    assert.equal(knownAccounts({ homeDir: home }).defaultUuid, C);
+  })) p++; else f++;
+
+  if (await test('a lock whose token cannot be written, as on a full disk, is not left behind', () => {
+    const home = twoAccounts();
+    knownAccounts({ homeDir: home });
+    const lock = `${fileOf(home)}.lock`;
+    const real = fs.writeFileSync;
+    // A full disk makes the file and then refuses its bytes. The write may name the lock by its path or by a descriptor.
+    fs.writeFileSync = ((file: fs.PathOrFileDescriptor, ...rest: [string, fs.WriteFileOptions?]) => {
+      if (file !== lock && typeof file !== 'number') return real(file, ...rest);
+      if (file === lock) fs.closeSync(fs.openSync(lock, 'wx'));
+      throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' });
+    }) as typeof fs.writeFileSync;
+    let r;
+    try { r = patchAccount(A, { name: 'No' }, { homeDir: home }); } finally { fs.writeFileSync = real; }
+    assert.equal(r.ok, false);
+    assert.equal(fs.existsSync(lock), false, 'the lock is still there');
+    assert.deepEqual(patchAccount(A, { name: 'Yes' }, { homeDir: home }), { ok: true });
+  })) p++; else f++;
+
   if (await test('something else in the place of the lock ends in a refusal or a takeover, never in a wait without end', async () => {
     const home = twoAccounts();
     knownAccounts({ homeDir: home });

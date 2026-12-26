@@ -103,7 +103,7 @@ impossible, because that is the difference between "the model is missing a term"
 and "this data cannot see the term".
 
 ⚠️ **On this machine's data, the per-request hypothesis is refuted.** Run
-`pnpm probe:usage-split -- --reconstruct --days 3` (it reads the default account's folder; `--dir` names another, as [`check:ledger`'s](usage-ledger.md) does) —
+`pnpm probe:usage-split --reconstruct --days 3` (it reads the default account's folder; `--dir` names another, as [`check:ledger`'s](usage-ledger.md) does) —
 it replays the
 transcripts to synthesize counts for ledger lines written before counts existed,
 so the fit can be exercised before a day of live recording exists. Measured

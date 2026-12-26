@@ -97,6 +97,20 @@ export function run(): number {
     assert.strictEqual(splitPlan('## Fix `__init__` lookup\nbody').title, 'Fix __init__ lookup');
   })) p++; else f++;
 
+  if (test('a # inside a four-backtick fence that also holds a three-backtick block is not the title', () => {
+    const sample = '````md\n```sh\n# Install deps\n```\n````';
+    assert.deepStrictEqual(splitPlan(`${sample}\n\n## Real title\n\nbody`), { title: 'Real title', body: `${sample}\n\n\nbody` });
+  })) p++; else f++;
+
+  if (test('a line that starts with a code span opens no fence, so the heading after it is the title', () => {
+    assert.deepStrictEqual(splitPlan('```--force``` is the flag\n\n## Real title\nbody'), { title: 'Real title', body: '```--force``` is the flag\n\nbody' });
+  })) p++; else f++;
+
+  if (test('a tilde fence holding a lone ``` line closes on its own ~~~, and its # is not the title', () => {
+    const sample = '~~~\n```\n# in code\n~~~';
+    assert.deepStrictEqual(splitPlan(`${sample}\n## Real title\nbody`), { title: 'Real title', body: `${sample}\nbody` });
+  })) p++; else f++;
+
   // A heading that is only markup has no words to show, so it is not a title —
   // the same rule as a bare `#`, and the reason the strip runs before the
   // emptiness check rather than after it.

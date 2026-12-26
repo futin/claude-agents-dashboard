@@ -4,6 +4,7 @@ import type { LaunchingSession, Session } from '../../../../shared/types';
 import { useContinueOffer } from '../../hooks/useContinueOffer';
 import { formatAgo } from '../../lib/format';
 import { modelLabel } from '../../lib/modelLabel';
+import { projectName } from '../../lib/projectName';
 import { AccountTag } from '../AccountTag';
 import { ContinueOn } from '../ContinueOn';
 import { ApiErrBadge, Bar, ChatButton, Dot, LaunchPill, Pct, StatusPill, TaskPill, Tok, ToolChip, keyActivate, launchState } from './atoms';
@@ -60,7 +61,7 @@ function ContinueLine({ s, open, spawnAvailable, onOpenChat }: { s: Session; ope
 function Row({ s, open, onToggle, onOpenChat }: { s: Session; open: boolean; onToggle: () => void; onOpenChat: () => void }) {
   const surface = surfacePill(s);
   const ctl = stopControl(s.stopState, false);
-  const repo = s.repo ?? s.project;
+  const repo = projectName(s);
   // Shown only while the table is too narrow for the Project column. An unnamed main-checkout row is already titled with its repo.
   const sub = [s.sessionName || s.repo ? repo : null, s.gitBranch].filter(Boolean).join(' · ');
   return (

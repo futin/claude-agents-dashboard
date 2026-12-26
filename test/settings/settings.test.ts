@@ -188,7 +188,7 @@ export function run(): number {
       assert.strictEqual(detectIdleOverride(home), null, 'no file, nothing to warn about');
 
       write(JSON.stringify({ env: { CLAUDE_DASHBOARD_IDLE_SECS: '90' } }));
-      assert.deepStrictEqual(detectIdleOverride(home), { value: '90', source: 'settings.json' });
+      assert.deepStrictEqual(detectIdleOverride(home), { value: '90', source: 'settings.json', path: '~/.claude/settings.json' });
 
       // The hook resolves `${VAR:-…}`, so an empty string is NOT an override.
       write(JSON.stringify({ env: { CLAUDE_DASHBOARD_IDLE_SECS: '' } }));
@@ -210,8 +210,48 @@ export function run(): number {
         path.join(home, '.claude', 'settings.json'),
         JSON.stringify({ env: { CLAUDE_DASHBOARD_ANSWER_TIMEOUT: '300' } })
       );
-      assert.deepStrictEqual(detectAnswerOverride(home), { value: '300', source: 'settings.json' });
+      assert.deepStrictEqual(detectAnswerOverride(home), { value: '300', source: 'settings.json', path: '~/.claude/settings.json' });
       assert.strictEqual(detectIdleOverride(home), null, 'the two vars must not cross-warn');
+    });
+  })) p++; else f++;
+
+  /** A home with a login in `~/.claude` and a second one in `~/.claude-work`. */
+  const twoLogins = (dir: string): { home: string; main: string; second: string } => {
+    const home = path.join(dir, 'home');
+    const main = path.join(home, '.claude');
+    const second = path.join(home, '.claude-work');
+    for (const d of [main, second]) fs.mkdirSync(d, { recursive: true });
+    fs.writeFileSync(path.join(home, '.claude.json'), JSON.stringify({ oauthAccount: { accountUuid: 'uuid-main' } }));
+    fs.writeFileSync(path.join(second, '.claude.json'), JSON.stringify({ oauthAccount: { accountUuid: 'uuid-second' } }));
+    return { home, main, second };
+  };
+  const IDLE_90 = JSON.stringify({ env: { CLAUDE_DASHBOARD_IDLE_SECS: '90' } });
+
+  if (test('an env override set only in a second login folder’s own settings.json is detected, and names that file (#890)', () => {
+    inTmpCwd(dir => {
+      const { home, main, second } = twoLogins(dir);
+      fs.writeFileSync(path.join(main, 'settings.json'), JSON.stringify({ env: { SOMETHING_ELSE: '1' } }));
+      fs.writeFileSync(path.join(second, 'settings.json'), IDLE_90);
+      assert.deepStrictEqual(detectIdleOverride(home), { value: '90', source: 'settings.json', path: '~/.claude-work/settings.json' });
+      assert.strictEqual(detectAnswerOverride(home), null);
+    });
+  })) p++; else f++;
+
+  if (test('a second login folder whose settings.json links to the first gives one hit, naming the first (#890)', () => {
+    inTmpCwd(dir => {
+      const { home, main, second } = twoLogins(dir);
+      fs.writeFileSync(path.join(main, 'settings.json'), IDLE_90);
+      fs.symlinkSync(path.join(main, 'settings.json'), path.join(second, 'settings.json'));
+      assert.deepStrictEqual(detectIdleOverride(home), { value: '90', source: 'settings.json', path: '~/.claude/settings.json' });
+    });
+  })) p++; else f++;
+
+  if (test('a broken settings.json in the first login folder does not hide an override in the second (#890)', () => {
+    inTmpCwd(dir => {
+      const { home, main, second } = twoLogins(dir);
+      fs.writeFileSync(path.join(main, 'settings.json'), '{ not json');
+      fs.writeFileSync(path.join(second, 'settings.json'), IDLE_90);
+      assert.deepStrictEqual(detectIdleOverride(home), { value: '90', source: 'settings.json', path: '~/.claude-work/settings.json' });
     });
   })) p++; else f++;
 

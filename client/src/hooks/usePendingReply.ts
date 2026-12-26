@@ -80,6 +80,8 @@ export function usePendingReply<P extends PendingPollPath, S extends string>(
   idOfRef.current = idOf;
   const onFreshRef = useRef(onFresh);
   onFreshRef.current = onFresh;
+  /** The current poll loop's read; a no-op once the panel unmounts. */
+  const readRef = useRef<(force: boolean) => void>(() => {});
 
   // Kept separate from the poll below: retuning the refresh rate restarts the
   // interval, and it must not wipe the panel of a reply already on screen.
@@ -93,11 +95,12 @@ export function usePendingReply<P extends PendingPollPath, S extends string>(
 
   useEffect(() => {
     let live = true;
-    // A tick is skipped while a request is out, and an answer a newer one superseded is dropped, so a slow poll can never put a resolved panel back.
+    // A tick is skipped while a request is out, and an answer a newer one superseded is dropped. A dismiss forces a read (`dismiss` below), so a poll sent
+    // before it can never put the dismissed panel back.
     const seq = createPollSeq();
 
-    async function poll(): Promise<void> {
-      const mine = seq.next(false);
+    async function poll(force: boolean): Promise<void> {
+      const mine = seq.next(force);
       if (mine === null) return;
       let body: PendingReplyPolls[P] | null = null;
       try {
@@ -122,9 +125,11 @@ export function usePendingReply<P extends PendingPollPath, S extends string>(
       }
     }
 
-    const stop = startVisiblePoll({ ...documentVisibility(), poll: () => void poll(), intervalMs: refreshMs });
+    readRef.current = force => void poll(force);
+    const stop = startVisiblePoll({ ...documentVisibility(), poll: () => void poll(false), intervalMs: refreshMs });
     return () => {
       live = false;
+      readRef.current = () => {};
       stop();
     };
   }, [id, pollPath, sentPhase, refreshMs]);
@@ -162,7 +167,10 @@ export function usePendingReply<P extends PendingPollPath, S extends string>(
     const current = pending;
     if (!current || !canSend(current, phase)) return;
     const result = await post(current, bodyOf(current));
-    if (result) apply(afterDismiss(result.outcome, result.refused));
+    if (!result) return;
+    apply(afterDismiss(result.outcome, result.refused));
+    // Only when accepted: after a 'gone' an immediate null answer would take the "answered elsewhere" note away at once.
+    if (result.outcome === 'ok') readRef.current(true);
   }, [pending, phase, post, apply]);
 
   return { pending, phase, needsToken, readOnly, refused, setToken, send, dismiss };

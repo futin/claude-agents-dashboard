@@ -519,6 +519,27 @@ export async function run(): Promise<number> {
       assert.ok(Date.now() - started >= 1900, 'the 2s timeout, not an early give-up');
     })))) p++; else f++;
 
+  // #862: `timeout` on a request is an idle limit, and every byte starts it again.
+  if (await testAsync('the real transport: a reply that trickles without end times out after 2s all the same', () => withRealTransport(() =>
+    withNtfy((_req, res) => {
+      res.writeHead(200);
+      const drip = setInterval(() => res.write('.'), 100);
+      res.on('close', () => clearInterval(drip));
+    }, async server => {
+      const sent = sendTest(conf({ ntfyServer: server })).then(r => r.outcome);
+      const outcome = await Promise.race([sent, new Promise<string>(resolve => setTimeout(resolve, 4000, 'hung'))]);
+      assert.strictEqual(outcome, `couldn't reach ${server}: timed out after 2s`);
+    })))) p++; else f++;
+
+  if (await testAsync('the real transport: a reply cut in its body keeps the status that ntfy gave', () => withRealTransport(async () => {
+    for (const [status, want] of [[200, 'sent to'], [429, 'refused it (HTTP 429): HTTP 429']] as const) {
+      await withNtfy((_req, res) => { res.writeHead(status); res.write('half a li'); setTimeout(() => res.destroy(), 20); }, async server => {
+        const { outcome } = await sendTest(conf({ ntfyServer: server }));
+        assert.ok(outcome.includes(want), outcome);
+      });
+    }
+  }))) p++; else f++;
+
   if (await testAsync('the real transport: a malformed NTFY_SERVER is reported, not thrown', () => withRealTransport(async () => {
     const { outcome } = await sendTest(conf({ ntfyServer: 'not a url' }));
     assert.strictEqual(outcome, "couldn't reach not a url: Invalid URL");
@@ -972,7 +993,7 @@ export async function run(): Promise<number> {
   if (await testAsync('setRequest replaces the call for both schemes, and null goes back to choosing by the address', () => withRealTransport(() =>
     withNtfy(ok200, async (server, got) => {
       const seen: string[] = [];
-      setRequest((url, options, callback) => { seen.push(url.protocol); return http.request(new URL(url.pathname, server), options, callback); });
+      setRequest((url, options) => { seen.push(url.protocol); return http.request(new URL(url.pathname, server), options); });
       assert.strictEqual((await sendTest(conf({ ntfyServer: 'http://ntfy.example' }))).ok, true);
       assert.strictEqual((await sendTest(conf({ ntfyServer: 'https://ntfy.example' }))).ok, true);
       assert.deepStrictEqual(seen, ['http:', 'https:']);
@@ -1039,8 +1060,8 @@ export async function run(): Promise<number> {
 
   // Node reports a name with several addresses, all refused (`localhost` as ::1 and 127.0.0.1), as an AggregateError whose message is empty.
   if (await testAsync('a connection error without a message is reported by its code', () => withRealTransport(async () => {
-    setRequest((_url, options, callback) => {
-      const req = http.request('http://127.0.0.1:9', options, callback);
+    setRequest((_url, options) => {
+      const req = http.request('http://127.0.0.1:9', options);
       req.destroy(Object.assign(new AggregateError([]), { code: 'ECONNREFUSED' }));
       return req;
     });

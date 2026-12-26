@@ -1,6 +1,6 @@
 import assert from 'node:assert';
 
-import { KEY_ORDER, checkPins, clampPermission, isWrapperCommand, parseJob, sameBoot, serializeEnabled } from '../../shared/routine-file.js';
+import { KEY_ORDER, checkPins, clampPermission, fileEntry, isWrapperCommand, matchPin, parseJob, sameBoot, serializeEnabled } from '../../shared/routine-file.js';
 import type { PinSnapshot } from '../../shared/routine-file.js';
 import type { RoutineJob } from '../../shared/types.js';
 
@@ -305,6 +305,42 @@ export function run(): number {
 
   if (test('checkPins: an unpinned name is not an error here (the wrapper logs skipped: not pinned)', () => {
     assert.deepStrictEqual(checkPins(withForeach(['ghost']), [pin('dir-a', 'lookout')]), []);
+  })) p++; else f++;
+
+  // --- one lookup of a file entry (#852) ---
+
+  if (test('matchPin: a name one listed pin has is that pin; a name two listed pins share is ambiguous with both; no match is null', () => {
+    const [a, b, c] = [pin('dir-a', 'api'), pin('dir-b', 'api'), pin('dir-c', 'web')];
+    assert.deepStrictEqual(matchPin('web', [a, b, c]), { pin: c });
+    assert.deepStrictEqual(matchPin('api', [a, b, c]), { ambiguous: [a, b] });
+    assert.strictEqual(matchPin('ghost', [a, b, c]), null);
+  })) p++; else f++;
+
+  if (test('matchPin: a dirName names its own pin, also when the name is shared', () => {
+    const [a, b] = [pin('dir-a', 'api'), pin('dir-b', 'api')];
+    assert.deepStrictEqual(matchPin('dir-b', [a, b]), { pin: b });
+  })) p++; else f++;
+
+  if (test('matchPin: an unlisted pin matches by name or dirName, after every listed one, and never makes a name ambiguous', () => {
+    const [on, off] = [pin('dir-a', 'api'), pin('dir-b', 'api', { listed: false })];
+    assert.deepStrictEqual(matchPin('api', [off, on]), { pin: on });
+    assert.deepStrictEqual(matchPin('api', [off]), { unlisted: off });
+    assert.deepStrictEqual(matchPin('dir-b', [off, on]), { unlisted: off });
+  })) p++; else f++;
+
+  if (test('fileEntry: the name while no other listed pin has it, else the dirName; an unlisted twin leaves the name', () => {
+    const [a, b, c] = [pin('dir-a', 'api'), pin('dir-b', 'api'), pin('dir-c', 'web')];
+    assert.strictEqual(fileEntry(c, [a, b, c]), 'web');
+    assert.strictEqual(fileEntry(a, [a, b, c]), 'dir-a');
+    assert.strictEqual(fileEntry(b, [a, b, c]), 'dir-b');
+    assert.strictEqual(fileEntry(a, [a, { ...b, listed: false }]), 'api');
+  })) p++; else f++;
+
+  if (test('fileEntry and matchPin agree on every pin, also when a folder is named like another pin\'s dirName', () => {
+    const [a, b, c] = [pin('dir-a', 'api'), pin('dir-b', 'api'), pin('dir-c', 'dir-a')];
+    assert.deepStrictEqual([a, b, c].map(p => fileEntry(p, [a, b, c])), ['dir-a', 'dir-b', 'dir-c']);
+    for (const p of [a, b, c]) assert.deepStrictEqual(matchPin(fileEntry(p, [a, b, c]), [a, b, c]), { pin: p });
+    assert.deepStrictEqual(matchPin('dir-a', [c, a]), { pin: a });
   })) p++; else f++;
 
   // --- when: (the claude-only pre-spawn gate) ---

@@ -137,6 +137,23 @@ export async function run(): Promise<number> {
     assert.strictEqual(out[0].options[0].description!.length, 500);
   })) p++; else f++;
 
+  const capped = (question: string, label = 'l', description = 'd') =>
+    sanitizeQuestions({ questions: [{ question, options: [{ label, description }] }] })[0];
+
+  if (test('a question of 2,001 characters is cut to 2,000 and ends with …; one of 2,000 is unchanged', () => {
+    assert.strictEqual(capped('q'.repeat(2001)).question, `${'q'.repeat(1999)}…`);
+    assert.strictEqual(capped('q'.repeat(2000)).question, 'q'.repeat(2000));
+  })) p++; else f++;
+
+  if (test('a description of 501 characters is cut to 500 and ends with …; one of 500 is unchanged', () => {
+    assert.strictEqual(capped('q', 'l', 'd'.repeat(501)).options[0].description, `${'d'.repeat(499)}…`);
+    assert.strictEqual(capped('q', 'l', 'd'.repeat(500)).options[0].description, 'd'.repeat(500));
+  })) p++; else f++;
+
+  if (test('a label of 201 characters is cut to 200 with no …: it goes back to the model as the answer', () => {
+    assert.strictEqual(capped('q', 'l'.repeat(201)).options[0].label, 'l'.repeat(200));
+  })) p++; else f++;
+
   /* ---------------------------------------------- clampTimeout (pure) */
 
   if (test('clamps the wait window into range', () => {

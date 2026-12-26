@@ -1,5 +1,6 @@
 import type { LaunchingSession, Session } from '../../../../shared/types';
 import { formatAgo } from '../../lib/format';
+import { projectName } from '../../lib/projectName';
 import { AccountTag } from '../AccountTag';
 import { ContinueRow } from '../ContinueOn';
 import { ActLine, Bar, ChatButton, Dot, LaunchPill, Pct, StatusPill, Tags, Tok, ToolChip, keyActivate, launchState } from './atoms';
@@ -42,7 +43,7 @@ export function SplitView({ sessions, launching, selectedId, onSelect, onOpenCha
             <Dot status={s.status} />
             <span className="nm">
               <span className="t"><AccountTag s={s} />{s.sessionName || s.project}</span>
-              {s.sessionName && <span className="proj-pill">{s.project}</span>}
+              {s.sessionName && <span className="proj-pill">{projectName(s)}</span>}
             </span>
             <Pct s={s} />
             <ActLine s={s} />

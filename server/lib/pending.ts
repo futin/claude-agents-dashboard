@@ -26,7 +26,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { noteTerminalHandoff } from './permissions.js';
-import { createWaitStore, type WaitEntry } from './wait-store.js';
+import { createWaitStore, cutText, type WaitEntry } from './wait-store.js';
 import type {
   AnswerRequest, PendingOption, PendingQuestion, PendingQuestionItem,
   QuestionAnswer, WaitResult
@@ -67,8 +67,15 @@ const store = createWaitStore<Entry, WaitResult>({
   onSettle: (entry, result) => { if (result.status !== 'answered') noteTerminalHandoff(entry.sessionId); }
 });
 
+/** A label or header at its cap, with no mark when it was cut: a label goes back to the model as the answer, so it must not gain a character. */
 function str(v: unknown, cap: number): string {
-  return typeof v === 'string' ? v.slice(0, cap) : '';
+  return typeof v === 'string' ? cutText(v, cap).text : '';
+}
+
+/** Text that is only read — a question, an option's description — at its cap, the last character `…` when it was cut. */
+function prose(v: unknown, cap: number): string {
+  if (typeof v !== 'string') return '';
+  return cutText(v, cap).cut ? `${cutText(v, cap - 1).text}…` : v;
 }
 
 /** Clamp a hook-supplied wait window into the supported range. */
@@ -93,7 +100,7 @@ export function sanitizeQuestions(toolInput: unknown): PendingQuestionItem[] {
     if (out.length >= MAX_QUESTIONS) break;
     if (!raw || typeof raw !== 'object') continue;
     const q = raw as Record<string, unknown>;
-    const question = str(q.question, QUESTION_CAP);
+    const question = prose(q.question, QUESTION_CAP);
     if (!question) continue;
 
     const options: PendingOption[] = [];
@@ -104,7 +111,7 @@ export function sanitizeQuestions(toolInput: unknown): PendingQuestionItem[] {
         const o = rawOpt as Record<string, unknown>;
         const label = str(o.label, LABEL_CAP);
         if (!label) continue;
-        const description = str(o.description, DESCRIPTION_CAP);
+        const description = prose(o.description, DESCRIPTION_CAP);
         options.push(description ? { label, description } : { label });
       }
     }

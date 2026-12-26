@@ -1,9 +1,12 @@
 /**
- * Every synchronous `execFileSync` in the routine lock path passes a `timeout` (#721): `bootId()` and the wrapper-alive check run inside the lock step of
- * both `server/lib/routine-store.ts` and the plugin wrapper `plugin/lib/run-routine.mjs`, and a wedged `sysctl` or `ps` without one would hold that step —
- * and, on the server, the event loop — for as long as the child hangs.
+ * No child process of the server or of the routine wrapper can hold its caller for ever (#721, #862).
  *
- * The same path compares boot ids only through `sameBoot` (shared/routine-file.ts) and never reads the boot time (#853): macOS moves that value with the
+ * Synchronous: every call passes a `timeout` and `killSignal: 'SIGKILL'`. A wedged `sysctl` or `ps` without the first holds the event loop, or the wrapper's
+ * lock step, for as long as it hangs; without the second Node sends SIGTERM and goes on waiting for a child that ignores it.
+ *
+ * Asynchronous: only `server/lib/child-run.ts` starts a child, because it settles from its own timer. `OWN_LAUNCHES` lists the files that start one themselves.
+ *
+ * The routine lock path also compares boot ids only through `sameBoot` (shared/routine-file.ts) and never reads the boot time (#853): macOS moves that value with the
  * wall clock, and a hand-written `===` beside it read a live wrapper's lock as another boot's.
  */
 import assert from 'node:assert';
@@ -22,27 +25,80 @@ function test(name: string, fn: () => void): boolean {
   catch (e) { console.log('  ✗ ' + name); console.log('    ' + (e as Error).message); return false; }
 }
 
-const FILES = ['server/lib/routine-store.ts', 'plugin/lib/run-routine.mjs'];
+/**
+ * The files that use `spawn` or `execFile` themselves: how often, and why each use is right as it is. Counted, so that a new launch in a listed file is found
+ * too. A child that something waits for belongs in `runChild`; an entry here is for one that nothing waits for, or that has a hard end of its own.
+ */
+const OWN_LAUNCHES: Record<string, { uses: number; why: string }> = {
+  'server/lib/child-run.ts': { uses: 1, why: 'the runner itself' },
+  'server/index.ts': { uses: 3, why: 'open the browser on `pnpm start`; nothing waits for them' },
+  'server/lib/account-login.ts': { uses: 1, why: 'a sign-in waits for a person; its own timer ends it with SIGTERM, then SIGKILL' },
+  'server/lib/git-fetch.ts': { uses: 1, why: 'settles from its own timer and ends the whole process group, which git and ssh need' },
+  'server/lib/spawn.ts': { uses: 3, why: 'the `--version` probe settles from its own timer; the other two are the session launcher, whose child is meant to run on' },
+  'server/lib/transcribe.ts': { uses: 1, why: 'the `-h` probe settles from its own timer, where a timeout means the binary is present' },
+  'plugin/lib/run-routine.mjs': { uses: 1, why: 'a routine step: its own timer ends the whole process group; the wrapper cannot import from server/' },
+};
+
+const ASYNC_LAUNCHERS = new Set(['execFile', 'spawn', 'exec', 'fork']);
+const SYNC_LAUNCHERS = new Set(['execFileSync', 'spawnSync', 'execSync']);
+
+/** Whether `call` passes a literal options object with a `timeout` and `killSignal: 'SIGKILL'`. */
+function hardLimit(call: ts.CallExpression): boolean {
+  return call.arguments.some(arg => {
+    if (!ts.isObjectLiteralExpression(arg)) return false;
+    const props = new Map(arg.properties.map(prop => [prop.name && ts.isIdentifier(prop.name) ? prop.name.text : '', prop]));
+    const kill = props.get('killSignal');
+    return props.has('timeout') && kill !== undefined && ts.isPropertyAssignment(kill) && ts.isStringLiteralLike(kill.initializer) && kill.initializer.text === 'SIGKILL';
+  });
+}
 
 /**
- * The text of every `execFileSync(...)` call in `src` that passes no `timeout`, each as written up to its balanced closing paren. Comments are blanked
- * first, so a call named in prose is not a call.
+ * How `src` uses `node:child_process`, under whatever name it is bound: `async` is every use of an async launch function, called or only handed on, and
+ * `unbounded` every use of a synchronous one that is not a call with a {@link hardLimit}. Parsed, so a name in a comment or a string is not a use.
  */
-export function untimedExecCalls(src: string): string[] {
-  const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
-  const out: string[] = [];
-  for (let at = code.indexOf('execFileSync('); at !== -1; at = code.indexOf('execFileSync(', at + 1)) {
-    // An import or a type reference names it without calling it.
-    if (/import\s*\{[^}]*$/.test(code.slice(Math.max(0, at - 200), at))) continue;
-    let depth = 0, end = at + 'execFileSync'.length;
-    for (; end < code.length; end++) {
-      if (code[end] === '(') depth++;
-      else if (code[end] === ')' && --depth === 0) break;
+export function launchScan(src: string): { async: string[]; unbounded: string[] } {
+  const found = { async: [] as string[], unbounded: [] as string[] };
+  if (!src.includes('child_process')) return found;
+  const file = ts.createSourceFile('scanned.ts', src, ts.ScriptTarget.Latest, true);
+  const isCp = (node: ts.Node | undefined): boolean => node !== undefined && ts.isStringLiteralLike(node) && /^(node:)?child_process$/.test(node.text);
+  /** Local name → the name child_process exports it under; `*` for the module itself. */
+  const bound = new Map<string, string>();
+  const bindings = new Set<ts.Node>();
+  const collect = (node: ts.Node): void => {
+    if (ts.isImportDeclaration(node) && isCp(node.moduleSpecifier) && node.importClause && !node.importClause.isTypeOnly) {
+      const { name, namedBindings } = node.importClause;
+      if (name) bound.set(name.text, '*');
+      if (namedBindings && ts.isNamespaceImport(namedBindings)) bound.set(namedBindings.name.text, '*');
+      if (namedBindings && ts.isNamedImports(namedBindings)) for (const el of namedBindings.elements) bound.set(el.name.text, (el.propertyName ?? el.name).text);
+      bindings.add(node);
     }
-    const call = code.slice(at, end + 1);
-    if (!/\btimeout\s*:/.test(call)) out.push(call);
-  }
-  return out;
+    if (ts.isVariableDeclaration(node) && node.initializer) {
+      const init = ts.isAwaitExpression(node.initializer) ? node.initializer.expression : node.initializer;
+      if (ts.isCallExpression(init) && isCp(init.arguments[0])) {
+        if (ts.isIdentifier(node.name)) bound.set(node.name.text, '*');
+        else if (ts.isObjectBindingPattern(node.name)) for (const el of node.name.elements) if (ts.isIdentifier(el.name)) bound.set(el.name.text, (el.propertyName ?? el.name).getText(file));
+        bindings.add(node);
+      }
+    }
+    ts.forEachChild(node, collect);
+  };
+  collect(file);
+  const visit = (node: ts.Node): void => {
+    if (bindings.has(node) || ts.isTypeNode(node)) return;
+    let launcher: string | undefined;
+    if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression) && bound.get(node.expression.text) === '*') launcher = node.name.text;
+    else if (ts.isIdentifier(node) && !(ts.isPropertyAccessExpression(node.parent) && node.parent.name === node)
+      && !(ts.isPropertyAssignment(node.parent) && node.parent.name === node)) launcher = bound.get(node.text);
+    if (launcher) {
+      const call = ts.isCallExpression(node.parent) && node.parent.expression === node ? node.parent : null;
+      const text = (call ?? node).getText(file).replace(/\s+/g, ' ');
+      if (ASYNC_LAUNCHERS.has(launcher)) found.async.push(text);
+      if (SYNC_LAUNCHERS.has(launcher) && !(call && hardLimit(call))) found.unbounded.push(text);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return found;
 }
 
 /** The boot-time sysctl key, split so this file does not name it: a search for the key finds only real uses. */
@@ -103,23 +159,47 @@ export function bootIdReport(root: string): { users: string[]; faults: string[] 
 }
 
 export function run(): number {
-  console.log('\n=== exec timeouts (routine lock path) ===\n');
+  console.log('\n=== exec timeouts ===\n');
   let p = 0, f = 0;
   const root = findRepoRoot(path.dirname(fileURLToPath(import.meta.url)));
 
-  for (const rel of FILES) {
-    if (test(`${rel}: every execFileSync call passes a timeout`, () => {
-      const src = fs.readFileSync(path.join(root, rel), 'utf8');
-      assert.ok(src.includes('execFileSync('), `${rel} no longer calls execFileSync — retarget this guard`);
-      assert.deepStrictEqual(untimedExecCalls(src), []);
-    })) p++; else f++;
-  }
+  const scans = ['server', 'plugin/lib'].flatMap(dir => sourceFiles(path.join(root, dir)))
+    .map(abs => ({ rel: path.relative(root, abs).split(path.sep).join('/'), ...launchScan(fs.readFileSync(abs, 'utf8')) }));
 
-  if (test('mirror: a sysctl call without a timeout is caught; one with it, and one only in a comment, are not', () => {
-    const bare = "const out = execFileSync('sysctl', ['-n', 'kern.bootsessionuuid'], { encoding: 'utf8' });";
-    assert.deepStrictEqual(untimedExecCalls(bare), ["execFileSync('sysctl', ['-n', 'kern.bootsessionuuid'], { encoding: 'utf8' })"]);
-    assert.deepStrictEqual(untimedExecCalls("execFileSync('sysctl', ['-n', String(x)], { encoding: 'utf8', timeout: 2000 });"), []);
-    assert.deepStrictEqual(untimedExecCalls("// execFileSync('sysctl', [])\nimport { execFileSync, spawn } from 'node:child_process';"), []);
+  if (test('server/ and plugin/lib/: every synchronous child has a timeout and killSignal SIGKILL', () => {
+    assert.deepStrictEqual(scans.flatMap(s => s.unbounded.map(call => `${s.rel}: ${call}`)), []);
+  })) p++; else f++;
+
+  if (test('server/ and plugin/lib/: an async child is started by runChild, or by a file OWN_LAUNCHES lists', () => {
+    const faults = scans.filter(s => s.async.length !== (OWN_LAUNCHES[s.rel]?.uses ?? 0))
+      .map(s => `${s.rel}: ${s.async.length} uses, ${OWN_LAUNCHES[s.rel]?.uses ?? 0} listed: ${s.async.join(' | ')}`);
+    assert.deepStrictEqual(faults, [], 'start the child with runChild (server/lib/child-run.ts), or give OWN_LAUNCHES the reason it does not need to');
+    assert.deepStrictEqual(Object.keys(OWN_LAUNCHES).filter(rel => !scans.some(s => s.rel === rel)), [], 'OWN_LAUNCHES lists a file that is gone');
+  })) p++; else f++;
+
+  if (test('mirror: a synchronous call short of either half of its limit is caught; one with both, and one in a comment, are not', () => {
+    const imported = "import { execFileSync, spawnSync as run } from 'node:child_process';\n";
+    for (const bad of ["execFileSync('ps', ['-A'], { encoding: 'utf8' })", "execFileSync('ps', ['-A'], { timeout: 2000 })", "execFileSync('ps', ['-A'], { killSignal: 'SIGKILL' })",
+      "execFileSync('ps', ['-A'], { timeout: 2000, killSignal: 'SIGTERM' })", "execFileSync('ps')", "run('ps', [], { timeout: 2000 })"]) {
+      assert.deepStrictEqual(launchScan(`${imported}const out = ${bad};`), { async: [], unbounded: [bad] }, bad);
+    }
+    assert.deepStrictEqual(launchScan("import * as cp from 'child_process';\ncp.execSync('ps');").unbounded, ["cp.execSync('ps')"]);
+    assert.deepStrictEqual(launchScan(`${imported}execFileSync('ps', ['-A'], { encoding: 'utf8', timeout: 2000, killSignal: 'SIGKILL' });\n// execFileSync('ps')`),
+      { async: [], unbounded: [] });
+  })) p++; else f++;
+
+  if (test('mirror: an async launch is caught under any name it is bound to, called or handed on; a type, a comment and another object\'s method are not', () => {
+    const cases: [string, string[]][] = [
+      ["import { execFile } from 'node:child_process';\nexecFile('ls', [], cb);", ["execFile('ls', [], cb)"]],
+      ["import { spawn as nodeSpawn } from 'child_process';\nconst start = seam ?? nodeSpawn;", ['nodeSpawn']],
+      ["import cp from 'node:child_process';\ncp.spawn('ls');", ["cp.spawn('ls')"]],
+      ["const { fork } = await import('node:child_process');\nfork('x.js');", ["fork('x.js')"]],
+      ["const cp = require('child_process');\ncp.exec('ls');", ["cp.exec('ls')"]],
+      ["import type { spawn } from 'node:child_process';\nlet s: typeof spawn;\n// spawn('ls')", []],
+      ["import { type ChildProcess } from 'node:child_process';\n/x/.exec('ls'); pool.spawn('ls'); const o = { spawn: 1 };", []],
+      ["import { spawn } from './spawn.js';\nspawn('ls'); // not child_process", []],
+    ];
+    for (const [src, want] of cases) assert.deepStrictEqual(launchScan(src).async, want, src);
   })) p++; else f++;
 
   if (test('server/, shared/ and plugin/lib/ never read the boot time and compare a bootId only through sameBoot (#853)', () => {

@@ -116,7 +116,7 @@ export async function writePinsSnapshotWhenReady(config: Config): Promise<void> 
 function readBootId(): string | null {
   try {
     if (process.platform === 'darwin') {
-      return execFileSync('sysctl', ['-n', 'kern.bootsessionuuid'], { encoding: 'utf8', timeout: 2000 }).trim() || null;
+      return execFileSync('sysctl', ['-n', 'kern.bootsessionuuid'], { encoding: 'utf8', timeout: 2000, killSignal: 'SIGKILL' }).trim() || null;
     }
     return fs.readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim();
   } catch {
@@ -161,7 +161,7 @@ export function createProbe(): Probe {
     },
     command(pid) {
       // The timeout keeps a wedged `ps` from holding the event loop; it throws like any other failure, which reads as "cannot tell".
-      try { return execFileSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8', timeout: 2000 }); } catch { return null; }
+      try { return execFileSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8', timeout: 2000, killSignal: 'SIGKILL' }); } catch { return null; }
     }
   };
 }

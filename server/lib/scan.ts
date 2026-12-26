@@ -5,12 +5,13 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFile, execFileSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 
 import { launchCwd, readTranscript, sliceClock } from './transcript.js';
 import type { ParsedTranscript } from './transcript.js';
 import { readAgentsCached } from './agents-cache.js';
 import { cachedEntries } from './dir-cache.js';
+import { runChild } from './child-run.js';
 import { SUBAGENT_DIR } from './subagent-usage.js';
 import { refreshCwd } from './token-refresh.js';
 import { DASHBOARD_ENTRYPOINT, HEADLESS_ENTRYPOINT } from './entrypoint.js';
@@ -693,27 +694,12 @@ export interface ProcProbe {
 export const PROBE_CHILD_TIMEOUT_MS = 2000;
 
 /**
- * Run one probe child without blocking the event loop. The kill timer is its own because `execFile`'s `timeout` destroys stdout on a stalled event loop
- * and still reports success with empty output (#168), the same reason `makeGitRunner` in `git-stats.ts` keeps one. A child our timer killed reads
+ * Run one probe child without blocking the event loop, for at most `timeoutMs` and `runChild`'s grace. A child that was killed or given up on reads
  * `code: null`, so its truncated stdout is never taken for a complete answer.
  */
-export function runProbeChild(bin: string, args: string[], opts: { timeoutMs: number; maxBuffer?: number }): Promise<ProbeResult> {
-  return new Promise(resolve => {
-    let timedOut = false;
-    let timer: NodeJS.Timeout | undefined;
-    try {
-      const child = execFile(bin, args, { encoding: 'utf8', maxBuffer: opts.maxBuffer ?? 1024 * 1024 }, (err, stdout) => {
-        clearTimeout(timer);
-        if (!err) return resolve({ code: 0, signal: null, stdout });
-        const e = err as NodeJS.ErrnoException & { code?: number | string; signal?: NodeJS.Signals | null };
-        const code = !timedOut && typeof e.code === 'number' ? e.code : null;
-        resolve({ code, signal: e.signal ?? (timedOut ? 'SIGTERM' : null), stdout: typeof stdout === 'string' ? stdout : '' });
-      });
-      timer = setTimeout(() => { timedOut = true; child.kill(); }, opts.timeoutMs);
-    } catch {
-      resolve({ code: null, signal: null, stdout: '' });
-    }
-  });
+export async function runProbeChild(bin: string, args: string[], opts: { timeoutMs: number; maxBuffer?: number }): Promise<ProbeResult> {
+  const r = await runChild(bin, args, opts);
+  return { code: r.code, signal: r.signal ?? (r.timedOut ? 'SIGKILL' : null), stdout: r.stdout };
 }
 
 let probeExec: ProbeExec | null = null;
@@ -834,7 +820,7 @@ export function liveSessionIds(): Set<string> | null {
   try {
     const out = psRunner
       ? psRunner()
-      : execFileSync('ps', ['-Ao', 'pid=,args='], { encoding: 'utf8', timeout: 2000, maxBuffer: 8 * 1024 * 1024 });
+      : execFileSync('ps', ['-Ao', 'pid=,args='], { encoding: 'utf8', timeout: 2000, killSignal: 'SIGKILL', maxBuffer: 8 * 1024 * 1024 });
     return parsePsSessionIds(out);
   } catch {
     return null;

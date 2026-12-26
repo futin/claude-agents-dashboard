@@ -3,12 +3,23 @@
  * One entry per session, a held HTTP response behind each, every terminal transition settling it at most once, and one idle reaper across all three.
  *
  * The payloads, the validation and the prose stay in each store — they share nothing. What lives here is only what they used to hold three copies of:
- * the map, `settle`, supersede-on-register, the stale-id-safe `cancel`, the test reset, and the 5 s `backAtDesk()` sweep.
+ * the map, `settle`, supersede-on-register, the stale-id-safe `cancel`, the test reset, the 5 s `backAtDesk()` sweep, and {@link cutText}, the one way a
+ * store shortens text it holds for the browser.
  *
  * See `docs/subsystems/remote-answer.md`.
  */
 
 import { backAtDesk } from './idle.js';
+
+/**
+ * `text` at no more than `cap` characters, and whether anything was lost, so the caller cannot shorten it without the news. Never ends in half a surrogate
+ * pair: the browser would draw that as `\ufffd`.
+ */
+export function cutText(text: string, cap: number): { text: string; cut: boolean } {
+  if (text.length <= cap) return { text, cut: false };
+  const last = text.charCodeAt(cap - 1);
+  return { text: text.slice(0, last >= 0xd800 && last <= 0xdbff ? cap - 1 : cap), cut: true };
+}
 
 /** What every held wait carries, whatever its payload. */
 export interface WaitEntry<R> {

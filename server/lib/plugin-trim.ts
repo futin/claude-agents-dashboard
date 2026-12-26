@@ -4,12 +4,12 @@
  * is "no trim" plus at most one `console.warn`, because a trim missing a needed plugin breaks the session while a skipped trim only costs tokens.
  * The four decisions behind it, and the measurement, are in docs/subsystems/spawn-options.md §Plugin trim.
  */
-import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
 import { writeFileAtomic } from './atomic-write.js';
+import { runChildOk } from './child-run.js';
 import { dashboardStateDir } from './paths.js';
 import { isSafeSessionId } from './session-id.js';
 import type { Config } from './config.js';
@@ -96,11 +96,8 @@ export function denyMap(inventory: readonly PluginEntry[], allow: readonly strin
 /** Runs `claude plugin list --json` and resolves its stdout; rejects on a non-zero exit or a timeout. */
 export type PluginLister = (bin: string, cwd: string, env: NodeJS.ProcessEnv) => Promise<string>;
 
-const execLister: PluginLister = (bin, cwd, env) => new Promise((resolve, reject) => {
-  execFile(bin, ['plugin', 'list', '--json'], { cwd, env, encoding: 'utf8', timeout: LIST_TIMEOUT_MS }, (err, stdout) => {
-    if (err) reject(err); else resolve(stdout);
-  });
-});
+const execLister: PluginLister = (bin, cwd, env) =>
+  runChildOk(bin, ['plugin', 'list', '--json'], { cwd, env, timeoutMs: LIST_TIMEOUT_MS, graceMs: 3000, signal: 'SIGTERM' });
 
 let lister: PluginLister | null = null;
 /** Test seam: replace the `claude plugin list` call, null to restore. Also empties the inventory cache. */

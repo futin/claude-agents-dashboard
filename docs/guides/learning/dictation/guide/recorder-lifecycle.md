@@ -47,7 +47,7 @@ obtain an object nobody displays; and worse, an unmount cleanup that closes over
 ## One interval drives two features
 
 ```ts
-// client/src/hooks/useDictation.ts:46-56
+// client/src/hooks/useDictation.ts:47-57
   useEffect(() => {
     if (phase !== 'recording') return;
     setElapsed(0);
@@ -87,7 +87,7 @@ the mic, iOS puts up "Allow microphone?", you hesitate, and the panel dies under
 dialog.
 
 ```ts
-// client/src/hooks/useDictation.ts:97-109  (comment elided)
+// client/src/hooks/useDictation.ts:104-116  (comment elided)
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       if (!liveRef.current) {
@@ -129,7 +129,7 @@ effect; a ref when the async work is started by something that outlives the effe
 This one is genuinely surprising the first time.
 
 ```ts
-// client/src/hooks/useDictation.ts:61-67
+// client/src/hooks/useDictation.ts:64-70
   useEffect(() => {
     liveRef.current = true;
     return () => {
@@ -146,7 +146,7 @@ does not merely release the mic — it triggers the recorder's own stop handler 
 out:
 
 ```ts
-// client/src/hooks/useDictation.ts:112-115
+// client/src/hooks/useDictation.ts:119-122
       rec.onstop = () => {
         stopTracks();
         void upload(new Blob(chunks, { type: rec.mimeType || mimeType || 'audio/mp4' }));
@@ -156,7 +156,7 @@ out:
 Which calls `upload`. Which is why `upload` opens with the second liveness check:
 
 ```ts
-// client/src/hooks/useDictation.ts:76-77
+// client/src/hooks/useDictation.ts:80-81
     if (!liveRef.current) return;
     setPhase('transcribing');
 ```

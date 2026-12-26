@@ -77,6 +77,11 @@ remote as a held question.
 - **Supersede is the revise loop.** A rejected plan comes straight back as a new
   `ExitPlanMode` call; `register` supersedes the old entry and the panel resets on the new
   `planId`.
+- **A cut plan says so.** `sanitizePlan` keeps the first 20,000 characters (`PLAN_CAP`) of the trimmed plan and reports the cut; `GET /plan` then carries
+  `truncated: true` (absent for a whole plan), and `PlanPanel` shows, under the plan box, folded or open, "This plan is cut at 20,000 characters. The rest
+  is on the plan card in the terminal." — with `read more` on the fold in place of `read all`. The text a store holds for the panel is cut only by
+  `wait-store.ts`'s `cutText`, which says whether anything was lost; `test/guards/held-text-cuts.test.ts` fails on any other cut it does not list with a
+  reason.
 - **Route matching:** `/plan` and `/plan-answer` are `$`-anchored on the pathname in `index.ts`, like the `:id` detail route and the chat and
   question routes.
 - **A verdict on the terminal card releases the hold.** The approval card renders

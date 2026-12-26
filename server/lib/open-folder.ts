@@ -1,20 +1,19 @@
 /**
  * open-folder.ts — reveal a pinned project's folder in Finder via macOS `open` (management redesign spec §6.3).
  *
- * The route that calls this is reachable over LAN and the tailnet, so the path goes to `execFile` as one argv entry and never through a shell: a path with
+ * The route that calls this is reachable over LAN and the tailnet, so the path goes to `runChildOk` as one argv entry and never through a shell: a path with
  * spaces, quotes or `;` is a file name, not a command line. The membership gate lives in `api.ts`; this module only runs the command.
  */
 
-import { execFile } from 'node:child_process';
 import fs from 'node:fs';
+
+import { runChildOk } from './child-run.js';
 
 /** Runs `cmd` with `args`, resolving when it exits 0 and rejecting with the error otherwise. */
 export type OpenRunner = (cmd: string, args: string[]) => Promise<void>;
 
-// The timeout keeps a hung `open` (a stalled LaunchServices) from holding the request open forever.
-const defaultRun: OpenRunner = (cmd, args) => new Promise((resolve, reject) => {
-  execFile(cmd, args, { timeout: 5000 }, err => (err ? reject(err) : resolve()));
-});
+// The limit keeps a hung `open` (a stalled LaunchServices) from holding the request open forever.
+const defaultRun: OpenRunner = async (cmd, args) => { await runChildOk(cmd, args, { timeoutMs: 5000 }); };
 
 let run: OpenRunner = defaultRun;
 let platform: string | null = null;

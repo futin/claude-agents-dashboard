@@ -11,19 +11,21 @@ are `stale=ok` and `fresh=1` (below), and like the read routes beside it, it doe
 
 ## The reader stays read-only
 
-Every git call the reader makes runs against local refs and is an array-form `execFile` (never a shell) with a 5s timeout and `GIT_OPTIONAL_LOCKS=0` (so
+Every git call the reader makes runs against local refs and is an array-form `runChild` (never a shell) with a 5s timeout and `GIT_OPTIONAL_LOCKS=0` (so
 `git status` never takes `index.lock` while you run git yourself), `GIT_TERMINAL_PROMPT=0` and `LC_ALL=C`. The reader never fetches, pulls, pushes, calls `gh`
 or writes to a repo; `commit-tree` is out for the same reason. Pull and Push live in the writer below, not here; the reader only adds
 `trunkCheckedOutElsewhere` (the trunk's `%(worktreepath)` against this checkout, both through realpath) so the Sync menu can say why the trunk will not move. The numbers are as fresh as the last fetch anybody ran, the server's own included, which is why
 the payload carries `fetchedAtMs` and the client shows its age. Branches are **local only**: one pushed from another machine appears once it is checked out
 here.
 
-The 5s timeout is `makeGitRunner`'s own timer, not `execFile`'s `timeout` option. When the event loop stalls past the timeout, Node's option fires before the
+The 5s timeout is a timer of the runner's own, not `execFile`'s `timeout` option. When the event loop stalls past the timeout, Node's option fires before the
 already-exited child's exit is read, destroys stdout, and still reports success with empty output — an empty `for-each-ref` that reads as "no branches" (#168).
-The runner's timer only kills the child; the child's real exit decides the result, so a finished call keeps its output and only a child that died by the kill
-rejects `GitTimeoutError`.
+The runner (`runChild`, `server/lib/child-run.ts`) sends SIGTERM at 5s and lets the child's real exit decide the result, so a finished call keeps its output. Only
+a child that died by the kill, or that is still there 1s later, rejects `GitTimeoutError`: that one gets SIGKILL and the call stops waiting for it, so a git that
+ignores SIGTERM costs one read 6s and no more (#862).
 
-The default runner launches the binary `git --exec-path` names (`gitBin()` in `lib/git-bin.ts`, asked once per process), falling back to plain `git`.
+The default runner launches the binary `git --exec-path` names (`gitBin()` in `lib/git-bin.ts`, asked once per process), falling back to plain `git`. A question that timed out is not remembered: that call uses plain `git` and
+the next one asks again (#862).
 The fetch runner (`makeFetchRunner`, and so every Sync-menu call through it) launches the same answer when no `bin` is given. On macOS
 `/usr/bin/git` is an xcrun shim that looks the real binary up on every call, roughly tripling what starting one costs; one full read of 11 pins is ~90 calls, and
 the shim took it from ~0.5s to ~1.2s (2026-11-10). Elsewhere `<exec-path>/git` is the binary `git` already resolves to.

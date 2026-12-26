@@ -194,7 +194,7 @@ app, through its `claude://resume` link, and `SpawnResponse` is the union `{surf
     three mark nothing: a failed launch already shows on its row, no turn ended for a stopped or crashed session (the two cannot be told apart here), and a
     held mark means the drawer got there first. The mark goes on a 200 from the hand-over or on a headless resume, and a failed retry keeps it.
   - **In memory only.** A server restart drops every watch; the session then stays a dashboard one.
-- **The link goes through `open` as one argv entry** (`execFile('open', [url])`, 5s timeout, no shell): these routes are reachable from LAN and the
+- **The link goes through `open` as one argv entry** (`runChildOk('open', [url])`, a hard 5s limit, no shell): these routes are reachable from LAN and the
   tailnet. This is a launched local program, not a new outbound kind (`.claude/CLAUDE.md` Code rules).
 - **Check order** is `desktopAvailable` (501) first for both shapes. A hand-over then runs `resumeTarget` (`server/lib/resume-target.ts`) → rail; the slot is taken only after the request is
   known to be launchable, so a refused request never holds a place the next one needs. `resumeTarget` is the headless resume's check chain extracted and

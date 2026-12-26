@@ -5,6 +5,7 @@ import { ctxWarn } from '../../lib/contextWarn';
 import { fmtTok, fmtWindow, formatAgo } from '../../lib/format';
 import { STATUS_LABEL } from '../../lib/filterSort';
 import { modelLabel } from '../../lib/modelLabel';
+import { projectName } from '../../lib/projectName';
 import { chatTab } from '../../lib/holds';
 import { serverNow } from '../../lib/serverClock';
 import { stopControl } from '../../lib/stopControl';
@@ -54,7 +55,7 @@ export function Tags({ s, withTitle = true }: { s: Session; withTitle?: boolean 
   return (
     <>
       {withTitle && <Title s={s} />}
-      {s.sessionName && <span className="proj-pill">{s.project}</span>}
+      {s.sessionName && <span className="proj-pill">{projectName(s)}</span>}
       {s.gitBranch && <span className="branch" title={s.gitBranch}>{s.gitBranch}</span>}
       <span className="model">{modelLabel(s.model)}</span>
       {surface && <span className={`ag-pill surface ${s.surface}`} title={surface.title}>{surface.label}</span>}

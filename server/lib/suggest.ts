@@ -3,6 +3,8 @@
  * end its turn with, and an echo of the closing yes/no offer. Zero deps; `chat.ts` runs both on every assistant record.
  */
 
+import { fenceScan } from '../../shared/markdown-fence.js';
+
 /** A suggestion is a short reply; this only bounds a malformed or hostile one. */
 export const SUGGESTION_CAP = 1000;
 
@@ -11,21 +13,14 @@ const MARKER_RE = new RegExp(MARKER, 'gi');
 /** A marker alone on its line goes with the line, so it leaves no blank behind and no other blank run in the text is touched. */
 const MARKER_LINE_RE = new RegExp(`^[ \\t]*${MARKER}[ \\t]*(?:\\n|$)`, 'gim');
 
-const FENCE_RE = /^ {0,3}(`{3,}|~{3,})/;
 const SPAN_RE = /(`+)(?!`)[^\n]*?(?<!`)\1(?!`)/g;
 
 /** Same-length copy of `text` with fenced blocks (an unclosed one runs to the end) and inline code spans filled with `_`, newlines kept, so no marker inside them matches. */
 function maskCode(text: string): string {
-  let fence: { ch: string; len: number } | null = null;
-  return text.split('\n').map(line => {
-    const m = FENCE_RE.exec(line);
-    if (fence) {
-      if (m && m[1][0] === fence.ch && m[1].length >= fence.len && !line.slice(m[0].length).trim()) fence = null;
-      return '_'.repeat(line.length);
-    }
-    if (m) { fence = { ch: m[1][0], len: m[1].length }; return '_'.repeat(line.length); }
-    return line.replace(SPAN_RE, x => '_'.repeat(x.length));
-  }).join('\n');
+  const scan = fenceScan();
+  return text.split('\n')
+    .map(line => (scan(line) === 'text' ? line.replace(SPAN_RE, x => '_'.repeat(x.length)) : '_'.repeat(line.length)))
+    .join('\n');
 }
 
 /** `text` with the given index ranges cut out. */

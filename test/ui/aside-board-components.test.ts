@@ -49,6 +49,14 @@ export async function run(): Promise<number> {
       await m.unmount();
     }));
 
+    tally(await test('the line under the title says what the counts cover, and nothing on the card claims the whole board', async () => {
+      const m = await render(h(AsideBoard, { data: sessions(), remoteAnswer: control(health()), onOpenSpawn: () => {} }));
+      assert.strictEqual($(m.container, '.cs').textContent,
+        'Counts for the picked projects and account, within the row limit, and how this browser reached the server');
+      assert.ok(!/board-wide/i.test(m.container.textContent ?? ''));
+      await m.unmount();
+    }));
+
     tally(await test('Need you counts every hold plus a terminal question, tinted hot, and the process count shows when known', async () => {
       const data = sessions({
         runningClaudeProcs: 4,

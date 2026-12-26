@@ -28,7 +28,7 @@ type Open = 'filter' | 'sort' | null;
  * state means "something is hidden", not "this is a button".
  *
  * Nothing here does anything but change which rows you see, in what order, and
- * in what shape. What is true of the whole board lives in the aside cards.
+ * in what shape. The counts and the write action live in the aside's Board card.
  */
 export function Toolbar({ projects, view, onChange, layout, onLayout, narrow }: {
   /** The picker's projects: `availableProjects`, lookback-wide, not just the loaded rows'. */

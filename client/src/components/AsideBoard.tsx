@@ -6,11 +6,17 @@ import { OriginBadge } from './OriginBadge';
 import { RemoteAnswerToggle } from './RemoteAnswerToggle';
 
 /**
- * The Board card in the sessions aside: everything true of the whole board
- * rather than of the list — the clock, how this browser reached the server,
- * the counts, whether remote answers are allowed, and the one write action
- * (New session). Everything that filters or orders the list stays in the
- * Toolbar, which is the whole point of the split.
+ * What the counts cover: the polled rows, which the server has already narrowed to the picked projects and account and cut at the row limit. "Claude
+ * processes" alone is the whole machine.
+ */
+const COUNTS_SCOPE = 'Counts for the picked projects and account, within the row limit, and how this browser reached the server';
+
+/**
+ * The Board card in the sessions aside: the clock, how this browser reached
+ * the server, the counts over the polled rows (`COUNTS_SCOPE`), whether remote
+ * answers are allowed, and the one write action (New session). Everything that
+ * filters or orders the list stays in the Toolbar, which is the whole point of
+ * the split.
  */
 export function AsideBoard({ data, remoteAnswer, onOpenSpawn }: {
   data: SessionsResponse | null;
@@ -76,7 +82,7 @@ export function BoardBody({ data, remoteAnswer, onOpenSpawn, launch = true }: {
   const holds = boardHolds(data);
   return (
     <>
-      <div className="cs">Board-wide counts, and how this browser reached the server</div>
+      <div className="cs">{COUNTS_SCOPE}</div>
       <div className="cs board-sub">
         <OriginBadge origin={remoteAnswer.state?.origin} />
       </div>

@@ -17,6 +17,8 @@
  * blockquotes, reference links, inline HTML, footnotes.
  */
 
+import { closesFence, openFence } from '../../../shared/markdown-fence';
+
 export type Align = 'l' | 'c' | 'r';
 
 export type Inline =
@@ -106,8 +108,6 @@ export function parseInline(src: string): Inline[] {
 
 /* ------------------------------------------------------------ blocks */
 
-// A backtick fence's info string may hold no backtick (CommonMark §4.5), so "```--force``` is the flag" is a code span, not an opener. A tilde fence's may.
-const FENCE_RE = /^\s*(```+(?![^`]*`)|~~~+)\s*([^\s`]*)/;
 const HEADING_RE = /^(#{1,6})\s+(.*)$/;
 const HR_RE = /^\s*([-*_])(\s*\1){2,}\s*$/;
 const ITEM_RE = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
@@ -213,19 +213,16 @@ export function parseMarkdown(src: string): Block[] {
     const line = lines[i];
 
     // fenced code — takes precedence over everything, including blank lines
-    const fence = FENCE_RE.exec(line);
+    const fence = openFence(line);
     if (fence) {
       flushPara();
-      // Closer: the opener's character, at least its length, nothing after it but whitespace. Any indent, as FENCE_RE allows any on the opener — a fence
-      // nested in a list sits 4+ spaces in, and CommonMark's 0–3 would leave it open to the end of the message.
-      const closer = new RegExp(`^\\s*${fence[1][0]}{${fence[1].length},}\\s*$`);
       const body: string[] = [];
       i++;
       for (; i < lines.length; i++) {
-        if (closer.test(lines[i])) break;
+        if (closesFence(lines[i], fence)) break;
         body.push(lines[i]);
       }
-      blocks.push({ t: 'code', lang: fence[2] || '', text: body.join('\n') });
+      blocks.push({ t: 'code', lang: fence.lang, text: body.join('\n') });
       continue;
     }
 
@@ -247,10 +244,10 @@ export function parseMarkdown(src: string): Block[] {
       const align = splitRow(lines[i + 1]).map(alignOf);
       const rows: Inline[][][] = [];
       i += 2;
-      for (; i < lines.length && lines[i].includes('|') && lines[i].trim(); i++) {
+      for (; i < lines.length && lines[i].includes('|') && !openFence(lines[i]); i++) {
         rows.push(splitRow(lines[i]).map(parseInline));
       }
-      i--; // the loop above stopped on a non-row line
+      i--; // the loop above stopped on a non-row line, a fence opener included
       blocks.push({ t: 'table', head, align, rows });
       continue;
     }

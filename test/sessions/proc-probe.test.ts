@@ -92,6 +92,30 @@ export async function run(): Promise<number> {
     assert.strictEqual(r.code, null);
   }));
 
+  // #862: the shared probe hands every caller the one in flight, so a child that never settled it was the last probe of the process.
+  check(await testAsync('a child that ignores SIGTERM ends its probe, and the next sharedProcProbe starts a new one (real child)', async () => {
+    const s = stub({ comm: () => ok(COMM), args: () => ok(ARGS) });
+    let stuck = 0;
+    let clock = 50_000;
+    resetProcProbeCache(() => clock);
+    setProbeExec((bin, args, opts) => {
+      if (bin !== 'lsof') return s.exec(bin, args, opts);
+      stuck++;
+      return runProbeChild('sh', ['-c', 'trap "" TERM; echo p12; while :; do sleep 0.05; done'], { ...opts, timeoutMs: 100 });
+    });
+    const soon = <T>(p: Promise<T>): Promise<T | 'hung'> => Promise.race([p, new Promise<'hung'>(resolve => setTimeout(resolve, 2000, 'hung'))]);
+    try {
+      const first = await soon(sharedProcProbe(cfg()));
+      assert.notStrictEqual(first, 'hung', 'the first probe never settled');
+      assert.strictEqual((first as { liveCwds: unknown }).liveCwds, null, 'a killed lsof is no answer');
+      clock += 60_000;
+      const second = await soon(sharedProcProbe(cfg()));
+      assert.notStrictEqual(second, 'hung', 'the second probe never settled');
+      assert.notStrictEqual(second, first);
+      assert.strictEqual(stuck, 2);
+    } finally { setProbeExec(null); resetProcProbeCache(); }
+  }));
+
   check(await testAsync('sharedProcProbe: two calls in one tick share one probe and one result', async () => {
     const s = stub({ comm: () => ok(COMM), lsof: () => ok('p12\nn/a/lv\n'), args: () => ok(ARGS) });
     resetProcProbeCache();
