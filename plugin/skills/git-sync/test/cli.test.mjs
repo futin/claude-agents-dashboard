@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
@@ -93,4 +94,27 @@ test('T1.7 --cwd without a directory exits 1 with Usage', () => {
     assert.match(result.stderr, /--cwd <dir> needs a directory/)
     assert.equal(result.stdout, '')
   }
+})
+
+// A stray `{"type":"module"}` package.json in the temp directory turned every stub, an extensionless script that calls `require`, into a crash (#915).
+test('T1.8 world stubs run whatever package.json lies in the temp directory', (t) => {
+  const hostile = fs.mkdtempSync(path.join(os.tmpdir(), 'git-sync-hostile-'))
+  t.after(() => fs.rmSync(hostile, { recursive: true, force: true }))
+  fs.writeFileSync(path.join(hostile, 'package.json'), '{"type":"module"}\n')
+
+  const before = process.env.TMPDIR
+  let w
+  try {
+    process.env.TMPDIR = hostile
+    w = world(t)
+  } finally {
+    if (before === undefined) delete process.env.TMPDIR
+    else process.env.TMPDIR = before
+  }
+  assert.equal(path.dirname(w.root), hostile, 'setup: the world must live under the hostile directory')
+
+  w.stub('gh', { stdout: 'hi' })
+  const result = spawnSync(path.join(w.root, 'stubs', 'gh'), [], { env: w.env, encoding: 'utf8' })
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(result.stdout, 'hi')
 })

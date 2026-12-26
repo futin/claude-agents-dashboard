@@ -39,6 +39,26 @@ function conflictingCherryPick(w) {
   assert.notEqual(result.status, 0, 'setup: cherry-pick should conflict')
 }
 
+// Reverts the middle one of three commits to the same line, which conflicts and leaves REVERT_HEAD.
+function conflictingRevert(w) {
+  w.commit(w.a, { file: 'rv.txt', content: '1\n', msg: 'one' })
+  const second = w.commit(w.a, { file: 'rv.txt', content: '2\n', msg: 'two' })
+  w.commit(w.a, { file: 'rv.txt', content: '3\n', msg: 'three' })
+  const result = git(w.a, ['revert', '--no-edit', second], { env: w.env })
+  assert.notEqual(result.status, 0, 'setup: revert should conflict')
+}
+
+// A patch that adds p.txt, applied where p.txt already exists. `am` rather than `rebase --apply`, which leaves the same rebase-apply/ dir: `am` keeps HEAD
+// on its branch, so no later refusal (detached-head) can stand in for the marker.
+function failingAm(w) {
+  w.commit(w.a, { file: 'p.txt', content: '1\n', msg: 'patch' })
+  const patch = w.git(w.a, 'format-patch', '-1', '-o', path.join(w.root, 'patches'))
+  w.git(w.a, 'reset', '--hard', 'HEAD~1')
+  w.commit(w.a, { file: 'p.txt', content: '2\n', msg: 'already there' })
+  const result = git(w.a, ['am', patch], { env: w.env })
+  assert.notEqual(result.status, 0, 'setup: am should fail')
+}
+
 test('T2.1 fresh clone: ok envelope, and preflight.json mirrors it', (t) => {
   const w = world(t)
   const result = w.cli(w.a, ['preflight'])
@@ -105,30 +125,49 @@ test('T2.2 trunk resolution: origin/HEAD, fallback to main, fallback to master, 
   assert.equal(result3.json.stop, 'no-trunk')
 })
 
-test('T2.3 in-progress-operation (rebase/merge/cherry-pick/bisect), detached-head, no-origin', (t) => {
+test('T2.3 in-progress-operation (rebase/merge/cherry-pick/bisect/revert/am) naming its marker, detached-head, no-origin', (t) => {
   const rebaseWorld = world(t)
   conflictingRebase(rebaseWorld)
   const rebaseResult = rebaseWorld.cli(rebaseWorld.a, ['preflight'])
   assert.equal(rebaseResult.json.ok, false)
   assert.equal(rebaseResult.json.stop, 'in-progress-operation')
+  assert.equal(rebaseResult.json.detail.marker, 'rebase-merge')
 
   const mergeWorld = world(t)
   conflictingMerge(mergeWorld)
   const mergeResult = mergeWorld.cli(mergeWorld.a, ['preflight'])
   assert.equal(mergeResult.json.ok, false)
   assert.equal(mergeResult.json.stop, 'in-progress-operation')
+  assert.equal(mergeResult.json.detail.marker, 'MERGE_HEAD')
 
   const cherryWorld = world(t)
   conflictingCherryPick(cherryWorld)
   const cherryResult = cherryWorld.cli(cherryWorld.a, ['preflight'])
   assert.equal(cherryResult.json.ok, false)
   assert.equal(cherryResult.json.stop, 'in-progress-operation')
+  assert.equal(cherryResult.json.detail.marker, 'CHERRY_PICK_HEAD')
 
   const bisectWorld = world(t)
   bisectWorld.git(bisectWorld.a, 'bisect', 'start')
   const bisectResult = bisectWorld.cli(bisectWorld.a, ['preflight'])
   assert.equal(bisectResult.json.ok, false)
   assert.equal(bisectResult.json.stop, 'in-progress-operation')
+  // Which of the two a bare `bisect start` leaves depends on the git version.
+  assert.ok(['BISECT_LOG', 'BISECT_START'].includes(bisectResult.json.detail.marker), bisectResult.json.detail.marker)
+
+  const revertWorld = world(t)
+  conflictingRevert(revertWorld)
+  const revertResult = revertWorld.cli(revertWorld.a, ['preflight'])
+  assert.equal(revertResult.json.ok, false)
+  assert.equal(revertResult.json.stop, 'in-progress-operation')
+  assert.equal(revertResult.json.detail.marker, 'REVERT_HEAD')
+
+  const amWorld = world(t)
+  failingAm(amWorld)
+  const amResult = amWorld.cli(amWorld.a, ['preflight'])
+  assert.equal(amResult.json.ok, false)
+  assert.equal(amResult.json.stop, 'in-progress-operation')
+  assert.equal(amResult.json.detail.marker, 'rebase-apply')
 
   const detachedWorld = world(t)
   detachedWorld.git(detachedWorld.a, 'checkout', '--detach')
@@ -167,6 +206,24 @@ test('T2.4 remote kind and push gating', (t) => {
   assert.equal(badPushResult.json.config.push, null)
   assert.equal(badPushResult.json.pushAllowed, true)
   assert.deepEqual(badPushResult.json.warnings, ['git-sync.push is not a boolean'])
+})
+
+// Preflight makes no network call, so none of these URLs has to answer.
+test('T2.4b remote kind of URL-style remotes: only the host github.com is GitHub', (t) => {
+  const w = world(t)
+  for (const [url, remoteKind] of [
+    ['https://github.com/example/demo.git', 'github'],
+    ['ssh://git@github.com/example/demo.git', 'github'],
+    ['ssh://git@github.com:22/example/demo.git', 'github'],
+    ['https://gitlab.com/example/demo.git', 'other'],
+    ['https://github.com.example.org/example/demo.git', 'other'],
+    ['/srv/git/demo.git', 'other'],
+  ]) {
+    w.git(w.a, 'config', 'remote.origin.url', url)
+    const { json } = w.cli(w.a, ['preflight'])
+    const github = remoteKind === 'github'
+    assert.deepEqual([json.remoteKind, json.pushAllowed, json.downgraded], [remoteKind, github, !github], url)
+  }
 })
 
 test('T2.5 staleDays parsing and warnings', (t) => {

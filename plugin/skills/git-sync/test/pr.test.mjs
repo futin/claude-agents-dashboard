@@ -20,13 +20,24 @@ test('T6.1 a MERGED PR whose head still equals the tip proves merged-at-tip', (t
   assert.deepEqual(prLookup(r, BRANCH, tip), { state: 'merged-at-tip', number: 7 })
 })
 
-test('T6.2 a MERGED PR whose head has since moved on is not proof', (t) => {
+test('T6.2 a MERGED PR whose head is some other commit is not proof', (t) => {
+  const w = world(t)
+  const r = repo(w.a, { env: w.env })
+  const tip = w.git(w.a, 'rev-parse', 'HEAD')
+  w.stub('gh', { stdout: `${JSON.stringify([{ number: 7, state: 'MERGED', headRefOid: 'd'.repeat(40), baseRefName: 'main' }])}\n` })
+
+  assert.deepEqual(prLookup(r, BRANCH, tip), { state: 'none', number: null })
+})
+
+test('T6.2b a MERGED PR whose head is not a full sha is not proof, and that head never reaches git', (t) => {
   const w = world(t)
   const r = repo(w.a, { env: w.env })
   const tip = w.git(w.a, 'rev-parse', 'HEAD')
   w.stub('gh', { stdout: `${JSON.stringify([{ number: 7, state: 'MERGED', headRefOid: 'deadbeefcafe', baseRefName: 'main' }])}\n` })
+  const fetches = w.logFetches()
 
   assert.deepEqual(prLookup(r, BRANCH, tip), { state: 'none', number: null })
+  assert.deepEqual(fetches(), [])
 })
 
 test('T6.3 an OPEN PR wins over a MERGED one on the same branch', (t) => {

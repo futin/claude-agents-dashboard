@@ -469,6 +469,22 @@ test('B5.5 an unreadable ruleset warns that the trunk was treated as PR-only', (
   assert.ok(!reportOf(ok).markdown.includes('could not read'), 'ruleset')
 })
 
+test('B5.5b a GitHub survey with gh absent warns that open-PR protection was off; any other survey does not', (t) => {
+  const reportFor = (remoteKind, gh) => {
+    const w = world(t)
+    writeStates(w, { survey: { ...surveyPrOnly(0, null, 'no-rule'), trunkPrOnly: false, remoteKind, gh } })
+    return reportOf(w).markdown
+  }
+  const absent = reportFor('github', 'absent')
+  const warnings = absent.split('## Warnings\n')[1]?.split('\n## ')[0].trim()
+  assert.equal(warnings, 'gh absent: open-PR protection was off; merged branches were judged by git proofs only', absent)
+
+  for (const [remoteKind, gh] of [['github', 'ok'], ['github', 'unavailable'], ['other', 'absent']]) {
+    const markdown = reportFor(remoteKind, gh)
+    assert.ok(!markdown.includes('open-PR protection was off'), `${remoteKind}, ${gh}: ${markdown}`)
+  }
+})
+
 test('B5.6 a run on a trunk that takes pushes reports exactly what it did before PR-only existed', (t) => {
   const w = world(t)
   writeStates(w, {
