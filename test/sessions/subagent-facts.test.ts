@@ -1,6 +1,6 @@
 /**
- * `readSubagentFacts` (#588): the facts a subagent row gets from the subagent's own meta file and transcript tail. Records are shaped like the real
- * ones quoted in the plan's D1 (rate-limit API errors, measured 2026-11-27).
+ * `readSubagentFacts` and its sliced form for a whole session (#588, #891): the facts a subagent row gets from the subagent's own meta file and
+ * transcript tail. Records are shaped like the real ones quoted in the plan's D1 (rate-limit API errors, measured 2026-11-27).
  */
 
 import assert from 'node:assert';
@@ -8,12 +8,27 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { _resetSubagentFactsMemo, readSubagentFacts } from '../../server/lib/subagent-facts.js';
+import { _resetSubagentFactsMemo, FACTS_SESSIONS_MAX, readSubagentFacts, readSubagentFactsAsync } from '../../server/lib/subagent-facts.js';
+import { setWarmSliceMs } from '../../server/lib/transcript.js';
+import { bytesReadAsync, filesReadAsync } from '../fs-bytes.js';
 
 function test(name: string, fn: () => void): boolean {
   _resetSubagentFactsMemo();
   try { fn(); console.log('  ✓ ' + name); return true; }
   catch (e) { console.log('  ✗ ' + name); console.log('    ' + (e as Error).message); return false; }
+}
+
+async function testAsync(name: string, fn: () => Promise<void>): Promise<boolean> {
+  _resetSubagentFactsMemo();
+  try { await fn(); console.log('  ✓ ' + name); return true; }
+  catch (e) { console.log('  ✗ ' + name); console.log('    ' + (e as Error).message); return false; }
+}
+
+/** How often `fn` opened a subagent transcript and a meta file. */
+async function reads<T>(fn: () => Promise<T>): Promise<{ result: T; tails: number; metas: number }> {
+  const { result: { result, files }, opens } = await bytesReadAsync(
+    () => filesReadAsync(fn, p => p.endsWith('.meta.json')), p => /agent-[^/]*\.jsonl$/.test(p));
+  return { result, tails: opens, metas: files.length };
 }
 
 /** A main transcript path and its `subagents/` dir (created). */
@@ -39,7 +54,7 @@ const rejected = {
 };
 const rateLimit = assistantText("You've hit your session limit · resets 5:30pm", { isApiErrorMessage: true, error: 'rate_limit' });
 
-export function run(): number {
+export async function run(): Promise<number> {
   console.log('\n=== subagent-facts.ts ===\n');
   let p = 0, f = 0;
 
@@ -162,8 +177,80 @@ export function run(): number {
     assert.strictEqual(readSubagentFacts(main, 'a1', true).blockedReason, 'rejected');
   })) p++; else f++;
 
+  /** `n` subagents in `dir`, each with a transcript and a meta file. */
+  const plant = (dir: string, n: number): { agentId: string; running: boolean }[] => Array.from({ length: n }, (_, i) => {
+    fs.writeFileSync(path.join(dir, `agent-a${i}.jsonl`), jsonl([assistantTool('Read', { file_path: `/f${i}` }), ...(i % 3 === 0 ? [rateLimit] : [])]));
+    fs.writeFileSync(path.join(dir, `agent-a${i}.meta.json`), JSON.stringify({ requestShape: i % 2 ? 'background' : 'foreground', model: `m${i}` }));
+    return { agentId: `a${i}`, running: i % 4 !== 0 };
+  });
+
+  if (await testAsync('16: 600 subagents of one session — the second read opens no transcript and no meta file; one that grew is the only one read (#891)', async () => {
+    const { main, dir } = session();
+    const rows = plant(dir, 600);
+    const first = await reads(() => readSubagentFactsAsync(main, rows));
+    assert.deepStrictEqual([first.tails, first.metas], [600, 600], 'the watch sees the cold reads');
+    const second = await reads(() => readSubagentFactsAsync(main, rows));
+    assert.deepStrictEqual([second.tails, second.metas], [0, 0]);
+    assert.deepStrictEqual(second.result, first.result);
+    fs.appendFileSync(path.join(dir, 'agent-a5.jsonl'), jsonl([assistantTool('Grep', { pattern: 'needle' })]));
+    const third = await reads(() => readSubagentFactsAsync(main, rows));
+    assert.deepStrictEqual([third.tails, third.metas], [1, 1]);
+    assert.strictEqual(third.result[5]!.lastTool, 'Grep(needle)');
+    assert.deepStrictEqual(third.result.filter((_, i) => i !== 5), first.result.filter((_, i) => i !== 5));
+  })) p++; else f++;
+
+  if (await testAsync('17: the sliced read equals the synchronous one, in the rows\' order, one subagent per turn, missing files included (#891)', async () => {
+    const { main, dir } = session();
+    const planted = plant(dir, 12);
+    fs.rmSync(path.join(dir, 'agent-a3.jsonl'));
+    fs.rmSync(path.join(dir, 'agent-a4.meta.json'));
+    // A resumed run is a second row of the same subagent, so an id can come twice, with another `running`.
+    const rows = [...planted.reverse(), { agentId: 'gone', running: true }, { agentId: 'a7', running: false }];
+    const want = rows.map(r => readSubagentFacts(main, r.agentId, r.running));
+    _resetSubagentFactsMemo();
+    setWarmSliceMs(0);
+    let turn = 0;
+    let on = true;
+    const tick = (): void => { if (!on) return; turn++; setImmediate(tick); };
+    setImmediate(tick);
+    const perTurn = new Map<number, Set<string>>();
+    const saw = (p: string): void => {
+      perTurn.set(turn, (perTurn.get(turn) ?? new Set()).add(path.basename(p).replace(/\.meta\.json$|\.jsonl$/, '')));
+    };
+    try {
+      const { result } = await filesReadAsync(() => readSubagentFactsAsync(main, rows), p => p.endsWith('.meta.json'), saw);
+      assert.deepStrictEqual(result, want);
+      assert.ok(perTurn.size > 1);
+      for (const ids of perTurn.values()) assert.strictEqual(ids.size, 1, `one turn read ${[...ids].join(', ')}`);
+    } finally {
+      on = false;
+      setWarmSliceMs(null);
+    }
+  })) p++; else f++;
+
+  if (await testAsync('18: one session past the cap drops the longest-unused session only, with all its subagents (#891)', async () => {
+    const all = Array.from({ length: FACTS_SESSIONS_MAX + 1 }, () => { const s = session(); return { main: s.main, rows: plant(s.dir, 2) }; });
+    assert.strictEqual(all.length, 33);
+    for (const s of all.slice(0, -1)) await readSubagentFactsAsync(s.main, s.rows);
+    // The first one is used again, so the second is now the longest unused.
+    assert.strictEqual((await reads(() => readSubagentFactsAsync(all[0]!.main, all[0]!.rows))).tails, 0);
+    await readSubagentFactsAsync(all.at(-1)!.main, all.at(-1)!.rows);
+    for (const i of [0, 2, 32]) {
+      assert.strictEqual((await reads(() => readSubagentFactsAsync(all[i]!.main, all[i]!.rows))).tails, 0, `session ${i} is still held`);
+    }
+    assert.strictEqual((await reads(() => readSubagentFactsAsync(all[1]!.main, all[1]!.rows))).tails, 2);
+  })) p++; else f++;
+
+  if (await testAsync('19: a subagent the session no longer lists is forgotten, the others are not (#891)', async () => {
+    const { main, dir } = session();
+    const rows = plant(dir, 3);
+    await readSubagentFactsAsync(main, rows);
+    assert.strictEqual((await reads(() => readSubagentFactsAsync(main, rows.slice(1)))).tails, 0);
+    assert.strictEqual((await reads(() => readSubagentFactsAsync(main, rows))).tails, 1);
+  })) p++; else f++;
+
   console.log('\nPassed: ' + p + '  Failed: ' + f + '\n');
   return f;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) process.exit(run() > 0 ? 1 : 0);
+if (import.meta.url === `file://${process.argv[1]}`) process.exit((await run()) > 0 ? 1 : 0);

@@ -13,7 +13,9 @@ import { messageSessionIds } from './messages.js';
 import { pendingSessionIds, sweepDecided as sweepDecidedPending } from './pending.js';
 import { permissionWaits } from './permissions.js';
 import { planSessionIds, sweepDecided as sweepDecidedPlans } from './plans.js';
-import { lastMessageMs, lookbackRefs, parentsWithFreshSubagents, probeProcesses, projectsRoot, scanCandidates, scanSessions } from './scan.js';
+import {
+  lastMessageMs, lookbackRefs, parentsWithFreshSubagents, probeProcesses, projectsRoot, scanCandidates, scanSessions, warmSubagentVerdicts
+} from './scan.js';
 import type { ProcProbe, ScanOptions, TranscriptRef } from './scan.js';
 import { buildSessionRowAsync } from './session-row.js';
 import { stopStates, stoppedSessions } from './spawn.js';
@@ -99,9 +101,9 @@ export async function warmDefaultSessionTasks(config: Config): Promise<void> {
 
 /**
  * Everything the synchronous scan would otherwise read cold, read first in slices (#721): the lookback's heads (`scanCandidates`' project pre-filter),
- * then the candidate pool's task folds and tails (`scanSessions`' rows), then the agent fold of each candidate with a fresh subagent file — the parents
- * `subagentRunning` may fold synchronously (#790). The scan after it then reads only what was appended since. An account filter picks its pool by the tails
- * themselves, so under one the whole lookback's tails go first.
+ * then the candidate pool's task folds and tails (`scanSessions`' rows), then the agent fold of each candidate with a fresh subagent file (#790) and those
+ * parents' subagent verdicts (#891) — what `subagentRunning` would otherwise fold and parse synchronously. The scan after it then reads only what was
+ * appended since. An account filter picks its pool by the tails themselves, so under one the whole lookback's tails go first.
  */
 async function warmPoll(config: Config, options: ScanOptions): Promise<void> {
   const lookback = lookbackRefs(config, options);
@@ -111,7 +113,9 @@ async function warmPoll(config: Config, options: ScanOptions): Promise<void> {
   const files = candidates.map(t => t.file);
   await warmSessionTasks(files);
   await warmTranscripts(files);
-  for (const file of parentsWithFreshSubagents(candidates, Date.now())) await readAgentsCachedAsync(file);
+  const parents = parentsWithFreshSubagents(candidates, Date.now());
+  for (const file of parents) await readAgentsCachedAsync(file);
+  await warmSubagentVerdicts(parents, Date.now());
 }
 
 /** Which sessions a caller wants, applied before the row limit. An `account` this machine does not list is ignored: it is another machine's. */

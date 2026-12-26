@@ -60,7 +60,6 @@ export function scanGoneWords(files: Record<string, string>): string[] {
 
 function sources(root: string, dir: string): Record<string, string> {
   const out: Record<string, string> = {};
-  // Names, not `Dirent`s: `Dirent.parentPath` needs Node 20.12 and the repo supports 20.11.
   for (const name of fs.readdirSync(path.join(root, dir), { recursive: true, encoding: 'utf8' })) {
     if (!/\.tsx?$/.test(name)) continue;
     const rel = path.join(dir, name);
