@@ -1851,6 +1851,8 @@ code,kbd,samp,pre{font-family:inherit}
 .qp-hint{font-size:12px;color:var(--ink2)}
 .qp-note{font-size:13px;color:var(--ink2)}
 .qpanel.sent .qp-note{color:var(--green)}
+/* Typed text whose question or plan went away (UnsentNote): scrolls on its own, so a long one never pushes the live panel under it off the screen. */
+.qp-unsent{font-size:13px;line-height:1.5;color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere;max-height:120px;overflow-y:auto}
 .qp-min{width:28px;height:28px;flex:none;display:grid;place-items:center;font-family:var(--font);font-size:11px;line-height:1;color:var(--ink2);background:var(--strip);border:1px solid var(--hairline2);border-radius:8px;cursor:pointer;transition:color .15s,border-color .15s}
 button.qp-min:hover,.qp-minrow:hover .qp-min,.qp-minrow:hover .qp-hint{color:var(--ink)}
 

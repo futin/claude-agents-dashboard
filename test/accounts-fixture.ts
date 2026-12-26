@@ -1,8 +1,11 @@
 /** Accounts as `/api/accounts` answers them, for the client suites: two signed-in ones with limits, each case overriding what it is about. */
 import type { AccountInfo, AccountsResponse, UsageLimits } from '../shared/types.js';
 
-/** A reading at these percentages, its 5-hour window resetting in two hours and its week in two days unless told otherwise. */
-export function limits(fiveHour: number, week: number, over: { fiveHourResetMs?: number; weekResetMs?: number } = {}): UsageLimits {
+/**
+ * A reading at these percentages (null = the server could not read that window), its 5-hour window resetting in two hours and its week in two days
+ * unless told otherwise.
+ */
+export function limits(fiveHour: number | null, week: number | null, over: { fiveHourResetMs?: number; weekResetMs?: number } = {}): UsageLimits {
   const at = (ms: number) => new Date(ms).toISOString();
   return {
     fiveHour: { utilization: fiveHour, resetsAt: at(over.fiveHourResetMs ?? Date.now() + 2 * 3_600_000) },

@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import TokenPrompt from './TokenPrompt';
 import { MinimisedPanel, PanelHead } from './PanelChrome';
+import UnsentNote from './UnsentNote';
 import { collapsedSummary } from '../lib/panelCollapse';
+import { dropSent, keepUnsent, type UnsentText } from '../lib/pendingReply';
 import { QUESTION_OTHER_CAP } from '../lib/textCaps';
 import { READ_ONLY_TEXT } from '../lib/writeRefusal';
 import type { PendingQuestion, QuestionAnswer } from '../../../shared/types';
@@ -25,6 +27,11 @@ function selectedFor(entry: { picked: string[]; other: string }): string[] {
   return entry.picked.flatMap(p => (p === OTHER ? (other ? [other] : []) : [p]));
 }
 
+/** The typed answers `draft` would send: each picked "Other" with text in it, a blank line between two; '' when there is none. */
+function typedAnswers(draft: Draft): string {
+  return Object.values(draft).filter(entry => entry.picked.includes(OTHER) && entry.other.trim() !== '').map(entry => entry.other).join('\n\n');
+}
+
 /**
  * Whether the panel holds typed text that closing the drawer would lose: some question's "Other" box is non-blank, while Other is picked, while the
  * composer still shows. Picked options alone do not count — the Plan and Message panels count typed text too, and a pick is one tap to redo. Text kept
@@ -33,7 +40,7 @@ function selectedFor(entry: { picked: string[]; other: string }): string[] {
  */
 export function questionDraftHeld(pending: PendingQuestion | null, phase: QuestionPhase, draft: Draft): boolean {
   if (!pending || phase === 'gone' || phase === 'submitted') return false;
-  return Object.values(draft).some(entry => entry.picked.includes(OTHER) && entry.other.trim() !== '');
+  return typedAnswers(draft) !== '';
 }
 
 /**
@@ -75,15 +82,24 @@ export default function QuestionPanel({ state, onDraft }: {
 }) {
   const { pending, phase, sentLabels, needsToken, readOnly, refused, submit, dismiss, setToken } = state;
   const [draft, setDraft] = useState<Draft>({});
+  /** Other answers typed for a question that went away before they were sent. */
+  const [unsent, setUnsent] = useState<readonly UnsentText[]>([]);
   const [minimised, setMinimised] = useState(false);
 
   // A new question (or a fresh drawer) starts from a clean slate — expanded
   // included, so a fresh ask is never hidden behind a stub you left collapsed.
   const questionId = pending?.questionId ?? null;
+  useEffect(() => { setMinimised(false); }, [questionId]);
+
+  // Text left when its question goes away moves to the note. An accepted send has already emptied the boxes.
+  const gone = phase === 'gone';
+  const typedFor = useRef(questionId);
   useEffect(() => {
+    const from = typedFor.current;
+    typedFor.current = questionId;
+    setUnsent(cur => keepUnsent(cur, from, typedAnswers(draft)));
     setDraft(pending ? emptyDraft(pending) : {});
-    setMinimised(false);
-  }, [questionId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [questionId, gone]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const answers = useMemo<QuestionAnswer[]>(() => {
     if (!pending) return [];
@@ -94,14 +110,23 @@ export default function QuestionPanel({ state, onDraft }: {
   }, [pending, draft]);
 
   // Above the early returns below, or the hook order changes between renders.
-  const held = questionDraftHeld(pending, phase, draft);
+  const held = questionDraftHeld(pending, phase, draft) || unsent.length > 0;
   useEffect(() => { onDraft?.(held); return () => onDraft?.(false); }, [held, onDraft]);
 
-  if (phase === 'gone') {
+  const send = () => void submit(answers, () => {
+    setDraft(cur => (cur === draft ? {} : cur));
+    setUnsent(cur => dropSent(cur, questionId, typedAnswers(draft)));
+  });
+  const note = unsent.length > 0 && <UnsentNote texts={unsent.map(u => u.text)} onDiscard={() => setUnsent([])} />;
+
+  if (gone) {
     return (
-      <div className="qpanel gone">
-        <span className="qp-note">That question was answered in the terminal, or it expired.</span>
-      </div>
+      <>
+        {note}
+        <div className="qpanel gone">
+          <span className="qp-note">That question was answered in the terminal, or it expired.</span>
+        </div>
+      </>
     );
   }
 
@@ -110,23 +135,29 @@ export default function QuestionPanel({ state, onDraft }: {
   // would just 404).
   if (phase === 'submitted') {
     return (
-      <div className="qpanel sent">
-        <span className="qp-note">
-          ✓ Answered{sentLabels.length ? ` — ${sentLabels.join(' · ')}` : ''} · sent to the session
-        </span>
-      </div>
+      <>
+        {note}
+        <div className="qpanel sent">
+          <span className="qp-note">
+            ✓ Answered{sentLabels.length ? ` — ${sentLabels.join(' · ')}` : ''} · sent to the session
+          </span>
+        </div>
+      </>
     );
   }
 
-  if (!pending) return null;
+  if (!pending) return <>{note}</>;
 
   if (minimised) {
     return (
-      <MinimisedPanel
-        badge="waiting on you"
-        summary={collapsedSummary({ kind: 'question', questions: pending.questions.length })}
-        onExpand={() => setMinimised(false)}
-      />
+      <>
+        {note}
+        <MinimisedPanel
+          badge="waiting on you"
+          summary={collapsedSummary({ kind: 'question', questions: pending.questions.length })}
+          onExpand={() => setMinimised(false)}
+        />
+      </>
     );
   }
 
@@ -148,7 +179,7 @@ export default function QuestionPanel({ state, onDraft }: {
     setDraft(cur => ({ ...cur, [index]: { ...(cur[index] ?? { picked: [], other: '' }), other } }));
   }
 
-  return (
+  const panel = (
     <div className="qpanel">
       <PanelHead
         badge="waiting on you"
@@ -228,10 +259,11 @@ export default function QuestionPanel({ state, onDraft }: {
         <button type="button" className="qp-term" disabled={busy} onClick={() => void dismiss()}>
           answer in the terminal
         </button>
-        <button type="button" className="qp-send" disabled={busy || !complete} onClick={() => void submit(answers)}>
+        <button type="button" className="qp-send" disabled={busy || !complete} onClick={send}>
           {busy ? 'sending…' : 'send answer'}
         </button>
       </div>
     </div>
   );
+  return <>{note}{panel}</>;
 }

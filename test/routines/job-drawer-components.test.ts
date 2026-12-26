@@ -2,7 +2,7 @@
  * `JobDrawer` mounted in a browser: Escape, the backdrop and Back close a clean drawer and leave a dirty one open with its edits, a refused Back re-arms
  * the history entry so the next one is still caught, and a job gone from the poll closes a clean drawer but keeps a dirty one with Save off (#434) —
  * on its own and inside `RoutinesView`, whose poll is what drops the job. After a disk change, a Reload that fails says so and keeps the edits (#859).
- * Clearing the Timeout amount keeps its unit, and the delete question promises nothing about another machine (#860).
+ * In New job each kind keeps its own text while the drawer is open. Clearing the Timeout amount keeps its unit, and the delete question promises nothing about another machine (#860).
  */
 import assert from 'node:assert';
 
@@ -12,6 +12,7 @@ import { $, click, installDom, json, keyDown, render, test, typeInto, type Dom, 
 import { health } from '../visual/fixtures/health.js';
 import { pins } from '../visual/fixtures/pins.js';
 import { routineRuns, routines } from '../visual/fixtures/routines.js';
+import { jobTemplate } from '../../client/src/lib/routines.js';
 import type { RoutineCtl } from '../../client/src/components/routines/ctl.js';
 import type { RoutineWriteResult } from '../../client/src/hooks/useRoutineWrite.js';
 import type { RoutineJobRow, RoutinesResponse } from '../../shared/types.js';
@@ -310,6 +311,60 @@ export async function run(): Promise<number> {
       const said = $(m.container, '.rtn-confirm').textContent ?? '';
       assert.ok(said.includes('A job with the same name on another machine is not touched.'), said);
       assert.ok(!said.includes('next pull'), said);
+      await drop(m);
+    }));
+
+    /** Mounts New job in its File view; `posts` is every body Save sent. */
+    const newJob = async () => {
+      const posts: unknown[] = [];
+      const record: typeof send = async (...a: unknown[]) => { posts.push(a[4]); return { ok: false, status: 0, body: undefined, failure: 'recorded' }; };
+      const m = await render(h(JobDrawer, { mode: 'new', row: null, confirmDelete: false, existing: [], ctl: mkCtl(), send: record, onClose: () => {} }));
+      await wait();
+      await fileView(m.container);
+      const card = (title: string) => [...m.container.querySelectorAll<HTMLButtonElement>('.rtn-kind')].find(b => b.textContent!.startsWith(title))!;
+      return { m, posts, card };
+    };
+    const SHELL_TEXT = jobTemplate('shell') + 'my own line\n';
+
+    tally(await test('New job: a tap on the selected Kind card leaves the edited text as it is', async () => {
+      const { m, card } = await newJob();
+      await typeInto(ta(m.container), SHELL_TEXT);
+      await click(card('Shell script'));
+      assert.strictEqual(ta(m.container).value, SHELL_TEXT);
+      await drop(m);
+    }));
+
+    tally(await test('New job: another Kind card shows its template, and going back shows the edited text; Save sends the selected kind only', async () => {
+      const { m, posts, card } = await newJob();
+      await typeInto($<HTMLInputElement>(m.container, '.rtn-in input'), 'my-job');
+      await typeInto(ta(m.container), SHELL_TEXT);
+      await click(card('Claude prompt'));
+      assert.strictEqual(ta(m.container).value, jobTemplate('prompt'));
+      await wait(350); // Save opens once the typed-text check has answered
+      await click(primary(m.container));
+      await click(card('Shell script'));
+      assert.strictEqual(ta(m.container).value, SHELL_TEXT);
+      await wait(350);
+      await click(primary(m.container));
+      assert.deepStrictEqual(posts, [{ name: 'my-job', text: jobTemplate('prompt') }, { name: 'my-job', text: SHELL_TEXT }]);
+      await drop(m);
+    }));
+
+    tally(await test('New job: text typed in the form is kept per Kind card too', async () => {
+      const { m, card } = await newJob();
+      await click([...m.container.querySelectorAll<HTMLButtonElement>('.seg button')].find(b => b.textContent === 'Form')!);
+      // The body's row opens on a tap, as every setting's does.
+      const openBody = async (label: string) => {
+        if (!m.container.querySelector(`textarea[aria-label="${label}"]`)) {
+          await click([...m.container.querySelectorAll<HTMLButtonElement>('.rtn-drawer button')].find(b => b.textContent!.includes(label) && !b.closest('.rtn-kinds'))!);
+        }
+        return $<HTMLTextAreaElement>(m.container, `textarea[aria-label="${label}"]`);
+      };
+      await typeInto(await openBody('Script'), 'echo mine');
+      await click(card('Claude prompt'));
+      assert.notStrictEqual((await openBody('Prompt')).value, 'echo mine');
+      await click(card('Shell script'));
+      assert.strictEqual((await openBody('Script')).value, 'echo mine');
       await drop(m);
     }));
 

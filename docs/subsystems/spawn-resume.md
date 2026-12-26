@@ -36,7 +36,7 @@ dashboard session whose turn is over — the [reply window](remote-message.md) e
 released, or hit the CLI's 8-block cap — is not a dead end anymore. The chat drawer of an
 ended `dashboard`-surface session offers a **resume composer** (`ResumePanel`): type a
 follow-up, tap *resume session*, and `POST /api/spawn` relaunches the same session with
-`SpawnRequest.resume: <sessionId>`.
+`SpawnRequest.resume: <sessionId>`. Text begun in the reply window is already in the box ([remote-message](remote-message.md)).
 
 Measured against the CLI (2.1.233), same method as the mechanics above:
 

@@ -25,7 +25,7 @@ const KINDS: Array<{ kind: JobKind; title: string; line: string; small: string }
 
 /**
  * New job and Edit job (spec §UI, screens 4–5): one drawer over one text, shown as Form (`JobRows`, a summary row per setting, each control rewriting
- * only its own lines) or File (the raw textarea). The kind picker only fills a template. The text is checked against `/validate` as it is typed. An edit
+ * only its own lines) or File (the raw textarea). A Kind card opens that kind's own text, its template the first time. The text is checked against `/validate` as it is typed. An edit
  * whose file changed on disk since it was loaded (the row's `mtimeMs` moved) cannot be saved until it is reloaded; the save also sends the loaded
  * `mtimeMs`, so a change the last poll missed is the server's 409 `changed` rather than an overwrite. A non-owner sees the file read-only.
  */
@@ -44,6 +44,8 @@ export default function JobDrawer({ mode, row, confirmDelete, existing, ctl, sen
   const [kind, setKind] = useState<JobKind>('shell');
   const [name, setName] = useState(mode === 'edit' && row ? row.name : '');
   const [text, setText] = useState(mode === 'new' ? jobTemplate('shell') : '');
+  /** The text of every kind picked before, so going back to one shows it as it was left. Save sends `text`, the selected kind's, alone. */
+  const kindTexts = useRef<Partial<Record<JobKind, string>>>({});
   const [loaded, setLoaded] = useState<{ text: string; mtimeMs: number } | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const [check, setCheck] = useState<RoutineValidateResponse | null>(null);
@@ -104,6 +106,12 @@ export default function JobDrawer({ mode, row, confirmDelete, existing, ctl, sen
   }, [text, fileName, loaded === null]);
 
   const edit = (next: string) => { setText(next); setServerErrors(null); };
+  const pickKind = (next: JobKind) => {
+    if (next === kind) return;
+    kindTexts.current[kind] = text;
+    setKind(next);
+    edit(kindTexts.current[next] ?? jobTemplate(next));
+  };
   const sched = FIELDS.schedule.read(text);
   // A manual job installs nowhere, so New job's install-or-keep-paused choice means nothing for it: one Save, written enabled.
   const manual = sched !== UNREADABLE && sched.preset === 'manual';
@@ -196,7 +204,7 @@ export default function JobDrawer({ mode, row, confirmDelete, existing, ctl, sen
                 <div className="rtn-kinds">
                   {KINDS.map(k => (
                     <button key={k.kind} type="button" aria-pressed={kind === k.kind} className={`rtn-kind${kind === k.kind ? ' on' : ''}`}
-                      onClick={() => { setKind(k.kind); setText(jobTemplate(k.kind)); setServerErrors(null); }}>
+                      onClick={() => pickKind(k.kind)}>
                       <b>{k.title}</b>
                       <span className="rtn-hide">{k.line}<small>{k.small}</small></span>
                     </button>
