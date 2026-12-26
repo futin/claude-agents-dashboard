@@ -462,6 +462,23 @@ export function run(): number {
     assert.strictEqual(clampSettings({ spawnDefaultModel: MODELS[0] }).syncModel, '');
   })) p++; else f++;
 
+  if (test('the Git Sync model and effort do not leak into New sessions', () => {
+    const s = clampSettings({ syncModel: 'opus', syncEffort: 'high' });
+    assert.deepStrictEqual([s.spawnDefaultModel, s.spawnDefaultEffort], ['', '']);
+  })) p++; else f++;
+
+  if (test('saved New sessions defaults come back unchanged, beside different Git Sync ones', () => {
+    const blob = { spawnDefaultModel: 'opus', spawnDefaultEffort: 'high', syncModel: 'sonnet', syncEffort: 'low' };
+    const { spawnDefaultModel, spawnDefaultEffort, syncModel, syncEffort } = clampSettings(blob);
+    assert.deepStrictEqual({ spawnDefaultModel, spawnDefaultEffort, syncModel, syncEffort }, blob);
+  })) p++; else f++;
+
+  if (test('each junk New sessions field falls back alone, the other one survives', () => {
+    const pair = (raw: unknown) => { const s = clampSettings(raw); return [s.spawnDefaultModel, s.spawnDefaultEffort]; };
+    assert.deepStrictEqual(pair({ spawnDefaultModel: 'gpt-4', spawnDefaultEffort: 'high' }), ['', 'high']);
+    assert.deepStrictEqual(pair({ spawnDefaultModel: 'opus', spawnDefaultEffort: 7 }), ['opus', '']);
+  })) p++; else f++;
+
   if (test('Reset clears every persisted view-state key the client writes', () => {
     // Scanned off the source rather than listed here, so a key added in a new
     // component fails this test instead of quietly surviving Reset — which is

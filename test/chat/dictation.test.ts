@@ -35,6 +35,18 @@ export function run(): number {
     assert.equal(appendTranscript('abcdef', 'ghi', 6), 'abcdef');
   }));
 
+  check(test('a first dictation into an empty box is cut to the cap too', () => {
+    assert.equal(appendTranscript('', 'abcdefgh', 6), 'abcdef');
+  }));
+
+  check(test('a box of only spaces counts as empty, and the cap applies to the trimmed transcript', () => {
+    assert.equal(appendTranscript('   ', '  abcdefgh ', 6), 'abcdef');
+  }));
+
+  check(test('a first dictation of exactly the cap keeps every character', () => {
+    assert.equal(appendTranscript('', 'abcdef', 6), 'abcdef');
+  }));
+
   check(test('fmtElapsed reads as a stopwatch', () => {
     assert.equal(fmtElapsed(0), '0:00');
     assert.equal(fmtElapsed(7), '0:07');
@@ -46,6 +58,22 @@ export function run(): number {
     assert.equal(pickMimeType(t => t === 'audio/mp4'), 'audio/mp4');
     assert.equal(pickMimeType(t => t === 'audio/webm;codecs=opus'), 'audio/webm;codecs=opus');
     assert.equal(pickMimeType(() => false), '');
+  }));
+
+  // Each row offers two neighbours of the order, so the first three fix all of it.
+  for (const [supported, expected] of [
+    [['audio/mp4', 'audio/webm;codecs=opus'], 'audio/mp4'],
+    [['audio/webm;codecs=opus', 'audio/webm'], 'audio/webm;codecs=opus'],
+    [['audio/webm', 'audio/ogg'], 'audio/webm'],
+    [['audio/ogg'], 'audio/ogg']
+  ] as [string[], string][]) {
+    check(test(`pickMimeType picks ${expected} when the browser records ${supported.join(' and ')}`, () => {
+      assert.equal(pickMimeType(t => supported.includes(t)), expected);
+    }));
+  }
+
+  check(test('pickMimeType picks audio/mp4 when the browser records everything', () => {
+    assert.equal(pickMimeType(() => true), 'audio/mp4');
   }));
 
   check(test('a denied permission names the settings fix, not a missing device', () => {

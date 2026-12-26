@@ -12,11 +12,13 @@ type FakeTextarea = { value: string; style: Record<string, string>; attrs: Recor
 
 /**
  * Stubs `navigator` and `document` on globalThis for one case. `clipboard` is the `navigator.clipboard` value (undefined = non-secure context);
- * `exec` is what `document.execCommand` does. Returns the recorded calls and the body's live children.
+ * `exec` is what `document.execCommand` does. Returns the recorded calls and the body's live children. `calls.copied` holds what a browser would put on the
+ * clipboard at each `execCommand`: the selected element's value, '' with no selection. As in a browser, an element outside the body cannot be selected.
  */
-function stub(clipboard: { writeText(t: string): Promise<void> } | undefined, exec: (cmd: string, body: FakeTextarea[]) => boolean) {
-  const calls = { writeText: [] as string[], execCommand: [] as string[] };
+function stub(clipboard: { writeText(t: string): Promise<void> } | undefined, exec: () => boolean) {
+  const calls = { writeText: [] as string[], execCommand: [] as string[], copied: [] as string[] };
   const body: FakeTextarea[] = [];
+  let selected: FakeTextarea | null = null;
   const nav = clipboard
     ? { clipboard: { writeText: (t: string) => { calls.writeText.push(t); return clipboard.writeText(t); } } }
     : {};
@@ -26,9 +28,9 @@ function stub(clipboard: { writeText(t: string): Promise<void> } | undefined, ex
       removeChild(el: FakeTextarea) { body.splice(body.indexOf(el), 1); return el; }
     },
     createElement(): FakeTextarea {
-      return { value: '', style: {}, attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, select() {} };
+      return { value: '', style: {}, attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, select() { if (body.includes(this)) selected = this; } };
     },
-    execCommand(cmd: string) { calls.execCommand.push(cmd); return exec(cmd, body); }
+    execCommand(cmd: string) { calls.execCommand.push(cmd); calls.copied.push(selected?.value ?? ''); return exec(); }
   };
   Object.defineProperty(globalThis, 'navigator', { value: nav, configurable: true, writable: true });
   Object.defineProperty(globalThis, 'document', { value: doc, configurable: true, writable: true });
@@ -48,18 +50,18 @@ export async function run(): Promise<number> {
     assert.deepStrictEqual(calls.execCommand, []);
   }));
 
-  results.push(await test('clipboard API rejecting → falls back to execCommand(copy) and returns its result', async () => {
+  results.push(await test('clipboard API rejecting → falls back to execCommand(copy) on the selected text and returns its result', async () => {
     const { calls, body } = stub({ writeText: async () => { throw new Error('NotAllowedError'); } }, () => true);
     assert.strictEqual(await copyText('abc-123'), true);
     assert.deepStrictEqual(calls.execCommand, ['copy']);
+    assert.deepStrictEqual(calls.copied, ['abc-123']);
     assert.strictEqual(body.length, 0);
   }));
 
-  results.push(await test('navigator.clipboard undefined → fallback copies the text, true when execCommand is true', async () => {
-    let copied = '';
-    const { calls, body } = stub(undefined, (_cmd, live) => { copied = live[live.length - 1]?.value ?? ''; return true; });
+  results.push(await test('navigator.clipboard undefined → fallback copies the selected text, true when execCommand is true', async () => {
+    const { calls, body } = stub(undefined, () => true);
     assert.strictEqual(await copyText('full-session-id'), true);
-    assert.strictEqual(copied, 'full-session-id');
+    assert.deepStrictEqual(calls.copied, ['full-session-id']);
     assert.deepStrictEqual(calls.execCommand, ['copy']);
     assert.strictEqual(body.length, 0);
   }));
@@ -87,6 +89,7 @@ export async function run(): Promise<number> {
     const notes: unknown[] = [];
     await copyLabel('com.x.routine.j', n => notes.push(n));
     assert.deepStrictEqual(calls.execCommand, ['copy']);
+    assert.deepStrictEqual(calls.copied, ['com.x.routine.j']);
     assert.deepStrictEqual(notes, [{ text: 'Copied com.x.routine.j', tone: 'ok' }]);
   }));
 
