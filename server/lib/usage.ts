@@ -245,6 +245,8 @@ export async function fetchUsage(token: string, timeoutMs = REQUEST_TIMEOUT_MS):
  * renewal spawns a process and can spend one (haiku) turn.
  */
 let autoRefreshEnabled = true;
+/** The `claude` a renewal runs; {@link setUsageAutoRefresh} sets it together with the switch. */
+let renewCommand = 'claude';
 
 /**
  * Where a fetch cycle reads its token, renews an expired one, and hands each reading to the recorder. Production never changes it; a test swaps any of
@@ -385,6 +387,7 @@ export function createUsageCycle({ folder, dir }: { folder: LoginFolder | null; 
           // login. Widening this gate spends a `claude -p` turn to learn that.
           if (t.state === 'expired' && autoRefreshEnabled) {
             void cycleDeps.autoRenew({
+              command: renewCommand,
               folder,
               probe: async () => (await cycleDeps.readToken(folder)).state === 'ok',
               // Drop the TTL so the very next poll refetches, instead of serving
@@ -501,10 +504,11 @@ export function createUsageCycle({ folder, dir }: { folder: LoginFolder | null; 
  * Server-side rather than a per-device UI toggle for the same reason the usage
  * recorder is: the renewal runs inside the server's fetch cycle, and a browser
  * preference cannot gate a process spawn that happens whether or not anyone
- * has the page open.
+ * has the page open. `command` is the `claude` that renews (`claudeCommand`, config.ts).
  */
-export function setUsageAutoRefresh(on: boolean): void {
+export function setUsageAutoRefresh(on: boolean, command: string): void {
   autoRefreshEnabled = on;
+  renewCommand = command;
 }
 
 /** The cycle of a machine where no account can be named; `account-usage.ts` has the others and says which one a reader gets. */

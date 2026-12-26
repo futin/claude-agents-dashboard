@@ -90,7 +90,7 @@ export async function run(): Promise<number> {
       readToken: () => { reads++; return tokens(); },
       autoRenew: async (o) => { renewals.push(o); }
     });
-    usage.setUsageAutoRefresh(true);
+    usage.setUsageAutoRefresh(true, 'claude');
   };
 
   try {
@@ -213,6 +213,13 @@ export async function run(): Promise<number> {
       assert.strictEqual(await renewals[0].probe(), false, 'the renewal probe awaits the async source');
     })) p++; else f++;
 
+    if (await test('refreshNow: the renewal gets the command the server was set up with', async () => {
+      setup(() => ({ state: 'expired' }));
+      usage.setUsageAutoRefresh(true, '/opt/claude');
+      await within(usage.refreshNow(true), 2000, 'expired cycle');
+      assert.deepStrictEqual(renewals.map(r => r.command), ['/opt/claude']);
+    })) p++; else f++;
+
     if (await test('refreshNow: no renewal for a valid, missing or signed-out token, nor with auto-refresh off', async () => {
       setup(() => ({ state: 'ok', token: 'tok' }));
       onRequest = (h) => reply(h.res, 200, body(5));
@@ -227,7 +234,7 @@ export async function run(): Promise<number> {
       }
 
       setup(() => ({ state: 'expired' }));
-      usage.setUsageAutoRefresh(false);
+      usage.setUsageAutoRefresh(false, 'claude');
       await within(usage.refreshNow(true), 2000, 'expired cycle, auto-refresh off');
       assert.strictEqual(renewals.length, 0, 'auto-refresh off');
     })) p++; else f++;
@@ -410,7 +417,7 @@ export async function run(): Promise<number> {
     Date.now = realNow;
     resetRecorder();
     usage.setUsageCycleDeps(null);
-    usage.setUsageAutoRefresh(true);
+    usage.setUsageAutoRefresh(true, 'claude');
     usage.resetUsageCache();
     resetPaceStore();
     resetSettings();
