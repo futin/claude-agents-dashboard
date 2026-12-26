@@ -4,8 +4,8 @@
  * A session's `AskUserQuestion` PreToolUse hook POSTs to `/api/questions/wait`,
  * which registers the question here and holds the HTTP response open. The
  * browser reads the entry, the user picks, and the answer resolves the held
- * response — the hook then denies the tool call with a reason naming the choice,
- * which is the only supported way to get an answer into a live session.
+ * response — the hook then allows the tool call with the picks filled in, which
+ * the session records as the user's own answer.
  *
  * Everything is in memory: nothing here ever touches disk, so a restart just
  * drops every wait (the hooks fall back to the terminal dialog).
@@ -15,7 +15,7 @@
  *    state machine unit-testable (see test/chat/pending.test.ts).
  *  - One entry per session — the CLI only ever has one question open at a time.
  *    A second `register` supersedes the first rather than erroring, which
- *    self-heals a re-asked question after a deny.
+ *    self-heals a re-asked question.
  *  - Every terminal transition deletes the entry and fires `resolve` at most
  *    once. The expiry timer is the guaranteed reaper: an answer arriving after
  *    it finds nothing and 404s, which is the stale-answer guard.
@@ -152,7 +152,7 @@ export function validateAnswer(questions: PendingQuestionItem[], answers: unknow
 }
 
 /**
- * The prose the hook hands the model as `permissionDecisionReason`. It has to do
+ * The hook's fallback, for picks it cannot pair with the tool input's questions: prose handed to the model as `permissionDecisionReason`. It has to do
  * two jobs: state the choice, and stop the model from re-asking (a denied
  * AskUserQuestion is otherwise an invitation to try again).
  */

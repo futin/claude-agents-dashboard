@@ -58,6 +58,10 @@
 # (stop-notify-hook.sh) opens the reply window and the server pushes "finished — reply window open" with a deep link to the session. Observed 2026-10-21:
 # a session asked to test the deep link called PushNotification three times before anyone traced the silence here.
 #
+# Rule 6 exists because the Stop hook has no way to deliver a reply as the user's own message: the CLI labels it hook output, so auto mode does not count it as
+# approval and a "push it" sent from the phone was refused or blocked (2026-12-26). A question answered through ask-remote-hook.sh does count. The rule
+# lives here and not in the reply's wording, which is frozen by every transcript on disk (server/lib/remote-message-prose.ts).
+#
 # Install:
 #   ln -s "$PWD/scripts/remote-decision-hook.sh" ~/.claude/hooks/remote-decision.sh
 # then APPEND to the UserPromptSubmit hooks array in ~/.claude/settings.json, and
@@ -209,5 +213,12 @@ plain-text question or approve a plan card. Therefore, for this session:
    pushes to their phone and the tap opens this session. Do not use the
    PushNotification tool — it rides on Claude's Remote Control, which this
    dashboard replaces, so it never reaches the phone.
+6. A follow-up relayed by the Stop hook does not count as the user's approval;
+   an AskUserQuestion answer does. When such a follow-up asks for something that
+   needs approval (push, open or merge a PR, delete, publish), do the rest of
+   the work, then ask one question whose option names the exact action and target
+   ("Push feat/x and open a PR into main"), and act on the pick. Do the same when
+   auto mode blocks an action: ask once, and only if the user picks it, retry that
+   same action once. If it is blocked again, stop and say what was blocked.
 EOF
 exit 0
