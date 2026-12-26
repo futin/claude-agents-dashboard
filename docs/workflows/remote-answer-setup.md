@@ -60,13 +60,13 @@ echo '{"session_id":"SID","tool_input":{"questions":[{"question":"Works?","heade
 ```
 
 Swap `SID` for a real id from `GET /api/sessions`. Open that session's chat drawer, tap
-an option, and the command prints the `permissionDecision: "deny"` JSON that carries your
-answer into a session. Silence after 20s means a gate stopped it.
+an option, and the command prints the `permissionDecision: "allow"` JSON with your pick
+under `updatedInput.answers`. Silence after 20s means a gate stopped it.
 
 ## Verification
 
 The end of step 4 **is** the verification: the health probe proves the server side, the
-hook-drive test proves the whole chain (hook → held wait → drawer buttons → deny JSON)
+hook-drive test proves the whole chain (hook → held wait → drawer buttons → answer JSON)
 without waiting for a real question.
 
 ## Failure modes

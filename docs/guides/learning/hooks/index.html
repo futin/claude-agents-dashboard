@@ -274,10 +274,11 @@ TOOL=$(printf '%s' "$INPUT" | jq -r '.tool_name // empty' 2&gt;/dev/null)
 <p><a href="#README">↑ back to contents</a></p>
 <p class="backtop"><a href="#top">↑ back to contents</a></p></section>
 <section><h2 id="answer-channel">The answer channel: deny + reason</h2>
+<blockquote><p><strong>Changed 2026-12-26.</strong> <code>ask-remote-hook.sh</code> now answers natively, with <code>permissionDecision: "allow"</code> and <code>updatedInput.answers</code> (Claude Code 2.1.85+), because auto mode read the deny as a declined call and blocked what the user had approved. The deny below is its fallback, and still how a plan is sent back. See remote-answer.</p></blockquote>
 <p>The keystone. Everything else in this subsystem is scaffolding around one idea.</p>
-<blockquote><p>Mental model: <strong>there is no Claude Code API for "here is the answer to that tool call."</strong> A <code>PreToolUse</code> hook can allow, deny, or stay silent — nothing more. So the project sends the answer through the only channel that exists: a denial whose <em>reason</em> states the choice.</p></blockquote>
+<blockquote><p>Mental model: a hook that has no native way to answer can still get words to the model: a denial whose <em>reason</em> states the choice.</p></blockquote>
 <h3 id="answer-channel--1-the-trick">1. The trick</h3>
-<pre><code># scripts/ask-remote-hook.sh:108-114
+<pre><code># scripts/ask-remote-hook.sh:125-131
 jq -cn --arg r "$REASON" '{
   hookSpecificOutput: {
     hookEventName: "PreToolUse",
@@ -296,7 +297,7 @@ return `The user answered via the dashboard (not the terminal dialog) — ${line
 <p>The cost is visible in the code rather than hidden: <code>composeReason</code> <strong>has</strong> to end with <em>"do not ask again"</em>, because a denied <code>AskUserQuestion</code> is otherwise an open invitation to retry. That sentence is load-bearing. Deleting it would produce a loop where every remote answer triggers the same question again.</p>
 <h3 id="answer-channel--2-three-events-three-json-shapes">2. Three events, three JSON shapes</h3>
 <p>Nothing unifies the output formats. Each event wants its own:</p>
-<pre><code># scripts/ask-remote-hook.sh:110-113  (PreToolUse — flat string)
+<pre><code># scripts/ask-remote-hook.sh:127-130  (PreToolUse — flat string)
     hookEventName: "PreToolUse",
     permissionDecision: "deny",
     permissionDecisionReason: $r
@@ -311,10 +312,8 @@ jq -cn --arg r "$REASON" '{decision: "block", reason: $r}'</code></pre>
 <p><strong>Why the scripts hard-code these rather than sharing a helper:</strong> they were each verified against a specific CLI build, and the comments say so — <a href="../../../../scripts/stop-notify-hook.sh"><code>stop-notify-hook.sh:13-14</code></a> records <em>"the ONLY output shape the CLI accepts for a Stop block (verified against 2.1.233)"</em>. A shared emitter would hide which shape was confirmed where, and the shapes have no common structure to factor out anyway. Three call sites, three literals, three provenance notes.</p>
 <h3 id="answer-channel--3-the-reason-is-always-composed-server-side">3. The reason is always composed server-side</h3>
 <p>Every one of the three scripts pulls <code>.reason</code> out of the HTTP response and prints it verbatim. None of them writes prose. From <code>ask-remote-hook.sh</code>:</p>
-<pre><code># scripts/ask-remote-hook.sh:105-107
-# 4. Inject. This block is the only mechanism-specific part of the feature —
-#    swap it if a native "answer the tool call" path ever lands. The reason is
-#    composed server-side (pending.ts composeReason), never here.</code></pre>
+<pre><code># scripts/ask-remote-hook.sh:124-124
+# 5. Fallback: the prose, composed server-side (pending.ts composeReason), never here.</code></pre>
 <p><strong>Why prose lives in TypeScript and not in the shell:</strong> it is testable there. <code>composeReason</code> is a pure function over questions and answers, and it has real logic — a single question gets one sentence, several get a bulleted list:</p>
 <pre><code>// server/lib/pending.ts:159-172
 export function composeReason(questions: PendingQuestionItem[], answers: QuestionAnswer[]): string {
@@ -343,7 +342,7 @@ export function composeReason(questions: PendingQuestionItem[], answers: Questio
 # from your phone but never approved from it.</code></pre>
 <p>The comment continues: <em>"Do not try to route around that by returning <code>updatedInput</code> — the guard is deliberate."</em> Someone tried, found the workaround, and documented why not to take it. That note is worth more than the code around it.</p>
 <p>And this single constraint is <strong>why a fifth hook exists at all.</strong> If plans cannot be approved remotely, the fix is not to keep trying — it is to stop the model from proposing plans that way:</p>
-<pre><code># scripts/remote-decision-hook.sh:197-200  (heredoc body — no comment prefixes here)
+<pre><code># scripts/remote-decision-hook.sh:202-205  (heredoc body — no comment prefixes here)
 2. Do not enter plan mode and do not call ExitPlanMode — its approval card can
    only be answered at the terminal. Present a plan as a concise summary (or a
    file) and then ask via AskUserQuestion: proceed, or revise (with an option to

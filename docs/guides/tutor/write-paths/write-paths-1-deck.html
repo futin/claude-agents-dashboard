@@ -321,18 +321,17 @@ export interface WaitEntry&lt;R&gt; {
   <div class="card card-concept">
     <p class="eyebrow">Section 2 · pending.ts</p>
     <h2>Answering a question you are not allowed to answer</h2>
-    <p>Here is the constraint everything in this file bends around: <strong>no hook can supply an
-    answer to <code>AskUserQuestion</code>.</strong> The hook API has no "here is the user's
-    choice" channel. What it has is the ability to <em>deny</em> a tool call with a reason
-    string.</p>
-    <p>So the answer travels as a rejection. The module header states it plainly:</p>
+    <p>Here is the constraint everything in this file bends around: <strong>the question belongs to the
+    CLI, and only a hook on that one tool call can answer it.</strong> The hook allows the call and returns
+    the original input with an <code>answers</code> object filled in.</p>
+    <p>So the answer travels as an ordinary tool result. The module header states it plainly:</p>
 <pre>// pending.ts:6-8
  * browser reads the entry, the user picks, and the answer resolves the held
- * response — the hook then denies the tool call with a reason naming the choice,
- * which is the only supported way to get an answer into a live session.</pre>
-    <p>The model asked a question, the tool call was denied, and the denial reason says "the
-    user picked <em>Rewrite the parser</em>." The model reads that and proceeds as though it had
-    been told — because it has been.</p>
+ * response — the hook then allows the tool call with the picks filled in, which
+ * the session records as the user's own answer.</pre>
+    <p>The model asked a question, and the tool result says the user picked <em>Rewrite the
+    parser</em>, exactly as it would after the terminal dialog. An earlier version denied the call and put
+    the pick in the reason; auto mode read that as a declined call and blocked what the user had just approved.</p>
     <p>The alternative a beginner would reach for is to write the answer into the transcript
     file directly, or to fake a tool result. Both desynchronise the CLI from its own state: the
     transcript is a record, not an inbox, and the CLI's in-memory turn would still be waiting
@@ -427,7 +426,7 @@ export function sanitizeQuestions(toolInput: unknown): PendingQuestionItem[] {
       panel exists to support: typing an answer the model never listed.</p>
     </details>
     <details class="qa-item">
-      <summary>The hook <em>denies</em> the tool call — what stops the model from just asking again?</summary>
+      <summary>When the hook falls back to a <em>deny</em>, what stops the model from just asking again?</summary>
       <p>The deny reason does. <code>composeReason</code> (<code>pending.ts:157-170</code>) writes the
       prose the hook returns as <code>permissionDecisionReason</code>, and <code>:146-148</code> names
       its two jobs: state the choice, and stop the re-ask, "a denied AskUserQuestion is otherwise an

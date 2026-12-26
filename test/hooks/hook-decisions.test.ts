@@ -173,6 +173,38 @@ export async function run(): Promise<number> {
       }));
     }
 
+    // The native answer: auto mode counts it as the user's, and does not count the deny above, which it reads as a declined call.
+    const Q = (question: string, ...labels: string[]) => ({ question, header: 'H', multiSelect: false, options: labels.map(label => ({ label, description: 'd' })) });
+    const TWO = [Q('Land "it"?', 'Push feat', 'Leave it'), Q('Which\nchecks?', 'unit', 'e2e')];
+    const native = (questions: unknown[], answers: Record<string, string>) => ({
+      hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow', updatedInput: { questions, metadata: { source: 'x' }, answers } }
+    });
+    const denied = { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: 'R' } };
+    const NATIVE: { label: string; questions: unknown[]; answers: unknown; expected: unknown }[] = [
+      { label: 'answers go in by question text, out of order, several picks comma-joined', questions: TWO,
+        answers: [{ index: 1, selected: ['unit', 'e2e'] }, { index: 0, selected: ['Push feat'] }],
+        expected: native(TWO, { 'Land "it"?': 'Push feat', 'Which\nchecks?': 'unit, e2e' }) },
+      { label: 'free text is carried verbatim', questions: [TWO[0]], answers: [{ index: 0, selected: ['only $(after) `CI` \\ "green"'] }],
+        expected: native([TWO[0]], { 'Land "it"?': 'only $(after) `CI` \\ "green"' }) },
+      // The server drops a malformed question before it numbers them, so its indexes no longer match the tool input: a wrong pairing would approve
+      // something nobody picked. These fall back to the prose, which names each question.
+      { label: 'fewer answers than questions falls back to the deny', questions: [{ question: '' }, TWO[0]], answers: [{ index: 0, selected: ['Push feat'] }], expected: denied },
+      { label: 'two questions with one text fall back to the deny', questions: [TWO[0], TWO[0]],
+        answers: [{ index: 0, selected: ['Push feat'] }, { index: 1, selected: ['Leave it'] }], expected: denied },
+      { label: 'an index outside the questions falls back to the deny', questions: [TWO[0]], answers: [{ index: 4, selected: ['Push feat'] }], expected: denied },
+      { label: 'answers of the wrong shape fall back to the deny', questions: [TWO[0]], answers: 'Push feat', expected: denied },
+    ];
+    for (const c of NATIVE) {
+      tally(await ok(`ask-remote-hook.sh: ${c.label}`, async () => {
+        const dash = await fakeDashboard({ status: 'answered', reason: 'R', answers: c.answers });
+        try {
+          const r = await runHook('ask-remote-hook.sh', { ...ASK, tool_input: { questions: c.questions, metadata: { source: 'x' } } }, dash.url, home);
+          assert.strictEqual(r.code, 0);
+          assert.deepStrictEqual(JSON.parse(r.stdout), c.expected);
+        } finally { await dash.close(); }
+      }));
+    }
+
     tally(await ok('ask-remote-hook.sh: wait → answered with an empty reason prints nothing', async () => {
       const dash = await fakeDashboard({ status: 'answered', reason: '' });
       try {
@@ -200,9 +232,9 @@ export async function run(): Promise<number> {
         assert.strictEqual(answer.status, 200, answer.raw);
         const r = await hook;
         assert.strictEqual(r.code, 0);
-        const out = JSON.parse(r.stdout) as { hookSpecificOutput: { permissionDecision: string; permissionDecisionReason: string } };
-        assert.strictEqual(out.hookSpecificOutput.permissionDecision, 'deny');
-        assert.ok(out.hookSpecificOutput.permissionDecisionReason.includes('left'), out.hookSpecificOutput.permissionDecisionReason);
+        assert.deepStrictEqual(JSON.parse(r.stdout), {
+          hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow', updatedInput: { ...toolInput, answers: { 'Which way?': 'left' } } }
+        });
       });
     }));
 
