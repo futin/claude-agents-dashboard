@@ -189,19 +189,6 @@ function tailnetHost(cli: string): string | undefined {
 }
 
 /**
- * Exported for the suite alone: the remedies are the whole value of the failure
- * path, and the wrong one costs a real debugging detour — a fresh node answers
- * `tailscale serve` with the single word `Logged out.` and the operator flag is
- * then not the fix.
- */
-export const serveFailureRemedies = (): string[] => [
-  'tailscale status',
-  'sudo tailscale set --operator=$USER',
-  'tailscale up',
-  'https://login.tailscale.com/admin/dns'
-];
-
-/**
  * `serve` is an operator-only operation: it edits the node's configuration, so
  * tailscaled refuses it from a user who is neither root nor the declared
  * operator. The remedy is one command, but this script will not run it — a
@@ -316,7 +303,8 @@ async function status({ port, cli, dryRun }: Ctx): Promise<number> {
   return 0;
 }
 
-const COMMANDS = { up, down, status };
+/** Exported for the suite, which runs each one live against a stub CLI: the path comes in with the context, so `findCli` and the real one are never reached. */
+export const COMMANDS = { up, down, status };
 type Command = keyof typeof COMMANDS;
 
 const isCommand = (value: string): value is Command => Object.hasOwn(COMMANDS, value);
@@ -368,7 +356,8 @@ function loadRepoConfig(): Config {
   return loadConfig({ envPath: path.join(REPO_ROOT, '.env') });
 }
 
-export async function main(argv: string[]): Promise<number> {
+/** `candidates` is where to look for the CLI. */
+export async function main(argv: string[], candidates: string[] = CLI_CANDIDATES): Promise<number> {
   const parsed = parseArgs(argv);
   if ('error' in parsed) {
     process.stderr.write(`${parsed.error}\n`);
@@ -388,10 +377,10 @@ export async function main(argv: string[]): Promise<number> {
   // Resolved after the port so that --dry-run works on a machine without
   // Tailscale at all: the command it would run is a fact about this repo's
   // configuration, not about what happens to be installed.
-  const cli = findCli();
+  const cli = findCli(candidates);
   if (!cli && !dryRun) {
     process.stderr.write(
-      `tailscale CLI not found. Looked in:\n${CLI_CANDIDATES.map(p => `  ${p}`).join('\n')}\n`
+      `tailscale CLI not found. Looked in:\n${candidates.map(p => `  ${p}`).join('\n')}\n`
     );
     return 2;
   }

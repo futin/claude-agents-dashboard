@@ -12,7 +12,10 @@
  *
  * Both lists above come from the gate calls themselves, so a new write handler that never calls `refuseWrite` would be in neither and nothing would
  * notice. The router (`server/index.ts`) is read too: every handler it dispatches on a non-GET method must be in one of the two lists or in
- * `UNGATED_WRITES`, the routes left outside the gate on purpose (#772).
+ * `UNGATED_WRITES`, the routes left outside the gate on purpose (#772). A route that checks no method answers a POST as well, so a handler it hands the bare
+ * `req` — what reading a body, or calling the gate, takes — must be in `METHOD_AGNOSTIC_GATED` or `METHOD_AGNOSTIC_READS` (#918).
+ *
+ * Known limit: a method-less handler that writes from query parameters alone is handed no `req`, and is not seen.
  */
 
 import assert from 'node:assert';
@@ -56,24 +59,37 @@ export const UNGATED_WRITES: Record<string, string> = {
 };
 
 /**
- * Gated handlers the router dispatches on any method: `serveHub` takes every `/api/hub/` path and gates its own POST, so method discovery cannot see it.
+ * Gated handlers the router dispatches on any method: `serveHub` takes every `/api/hub/` path and gates its own POST, so `routerWrites` cannot see it;
+ * `methodlessReqHandlers` does.
  */
 const METHOD_AGNOSTIC_GATED = ['serveHub'];
 
-/**
- * The `serve*` handlers the request listener in `server/index.ts` dispatches on a method other than GET/HEAD. A route block starts at any 4-space `if (` or
- * `const` line — `if (u.pathname === …)`, `const x = u.pathname.match(…)`, `const x = req.url && req.url.match(…)`; a handler call counts as a write when its own line tests `req.method === '<non-GET>'`, or,
- * with no method on its line, when its block refuses everything but POST (`if (req.method !== 'POST') return methodNotAllowed`). A block that refuses
- * everything but GET/HEAD, or names no method at all, is a read.
- */
-export function routerWrites(indexSrc: string): string[] {
+/** Handlers the router hands `req` on any method that write nothing, each with why. A handler here must still be routed that way and must not call the gate. */
+export const METHOD_AGNOSTIC_READS: Record<string, string> = {
+  serveHealth: 'GET /api/health reads the peer address and headers for `origin` and `writeAccess`, and writes nothing',
+};
+
+/** The lines of `server/index.ts` from the request listener on. */
+function listenerLines(indexSrc: string): string[] {
   const start = indexSrc.indexOf('export function createRequestListener');
   if (start < 0) throw new Error('createRequestListener not found in server/index.ts');
-  const lines = indexSrc.slice(start).split('\n');
+  return indexSrc.slice(start).split('\n');
+}
+
+/** A route block starts at any 4-space `if (` or `const` line: `if (u.pathname === …)`, `const x = u.pathname.match(…)`, `const x = req.url && req.url.match(…)`. */
+const BLOCK_START = /^ {4}(?:if \(|const )/;
+
+/**
+ * The `serve*` handlers the request listener in `server/index.ts` dispatches on a method other than GET/HEAD. A handler call counts as a write when its own
+ * line tests `req.method === '<non-GET>'`, or, with no method on its line, when its block refuses everything but POST
+ * (`if (req.method !== 'POST') return methodNotAllowed`). A block that refuses everything but GET/HEAD is a read. A block that names no method takes a POST
+ * too, but nothing on the router says so: it is left out here, and `methodlessReqHandlers` reports it when its handler gets `req`.
+ */
+export function routerWrites(indexSrc: string): string[] {
   const out = new Set<string>();
   let postOnly = false;
-  for (const line of lines) {
-    if (/^ {4}(?:if \(|const )/.test(line)) postOnly = false;
+  for (const line of listenerLines(indexSrc)) {
+    if (BLOCK_START.test(line)) postOnly = false;
     if (/req\.method !== 'POST'\) return methodNotAllowed/.test(line)) postOnly = true;
     const calls = [...line.matchAll(/\b(serve\w+)\(/g)].map((m) => m[1]);
     if (calls.length === 0) continue;
@@ -81,6 +97,42 @@ export function routerWrites(indexSrc: string): string[] {
     const write = methods.length > 0 ? methods.some((m) => m !== 'GET' && m !== 'HEAD') : postOnly;
     if (write) for (const c of calls) out.add(c);
   }
+  return [...out].sort();
+}
+
+/** The top-level arguments of the call whose `(` is at `open`, trimmed. Quotes are not read: no router call holds a bracket or a comma inside a string. */
+function callArgs(text: string, open: number): string[] {
+  const args: string[] = [];
+  let depth = 0;
+  let from = open + 1;
+  for (let i = open; i < text.length; i++) {
+    if ('([{'.includes(text[i])) depth++;
+    else if (')]}'.includes(text[i])) depth--;
+    if (depth === 0 || (depth === 1 && text[i] === ',')) { args.push(text.slice(from, i).trim()); from = i + 1; }
+    if (depth === 0) break;
+  }
+  return args;
+}
+
+/**
+ * The `serve*` handlers the listener calls with a bare `req` argument where no method is checked: the call's own line tests no `req.method`, and no earlier
+ * line of its route block refuses a method (`methodNotAllowed`). The line after `if (req.method === 'POST') …` still takes every other method, so it counts.
+ * `req.url` is not a bare `req`: a handler given only that can neither read a body nor call the gate.
+ */
+export function methodlessReqHandlers(indexSrc: string): string[] {
+  const lines = listenerLines(indexSrc);
+  const out = new Set<string>();
+  let refused = false;
+  lines.forEach((line, i) => {
+    if (BLOCK_START.test(line)) refused = false;
+    if (line.includes('methodNotAllowed')) refused = true;
+    if (refused || line.includes('req.method')) return;
+    for (const m of line.matchAll(/\bserve\w+\(/g)) {
+      // The rest of the listener, not of the line: a call may wrap its arguments.
+      const args = callArgs([line.slice(m.index), ...lines.slice(i + 1)].join('\n'), m[0].length - 1);
+      if (args.includes('req')) out.add(m[0].slice(0, -1));
+    }
+  });
   return [...out].sort();
 }
 
@@ -165,6 +217,83 @@ export function run(): number {
       assert.ok(bodies.has(h), `${h} is not an exported serve* handler in server/api.ts`);
       assert.ok(!bodies.get(h)!.includes(GATE), `${h} calls the gate now — move it to one of the gated lists`);
     }
+  })) p++; else f++;
+
+  const methodless = methodlessReqHandlers(indexSrc);
+
+  if (test('every handler the router hands `req` without checking a method is gated, or listed in METHOD_AGNOSTIC_READS', () => {
+    const loose = methodless.filter((h) => !METHOD_AGNOSTIC_GATED.includes(h) && !(h in METHOD_AGNOSTIC_READS));
+    assert.ok(loose.length === 0, `${loose.join(', ')}: gets req on any method — check the method on the router, or list it with why`);
+  })) p++; else f++;
+
+  if (test('METHOD_AGNOSTIC_GATED and METHOD_AGNOSTIC_READS name only handlers routed that way; the first are gated, the second are not', () => {
+    const bodies = serveBodies(src);
+    const stale = [...METHOD_AGNOSTIC_GATED, ...Object.keys(METHOD_AGNOSTIC_READS)].filter((h) => !methodless.includes(h));
+    assert.ok(stale.length === 0, `${stale.join(', ')}: no longer handed req on any method — drop it from its list`);
+    const ungated = METHOD_AGNOSTIC_GATED.filter((h) => !gated.has(h));
+    assert.ok(ungated.length === 0, `${ungated.join(', ')}: in METHOD_AGNOSTIC_GATED but never calls refuseWrite — gate it, or list it in METHOD_AGNOSTIC_READS with why`);
+    for (const h of Object.keys(METHOD_AGNOSTIC_READS)) {
+      assert.ok(bodies.has(h), `${h} is not an exported serve* handler in server/api.ts`);
+      assert.ok(!bodies.get(h)!.includes(GATE), `${h} calls the gate now — move it to METHOD_AGNOSTIC_GATED and one of the gated lists`);
+    }
+  })) p++; else f++;
+
+  // --- the scanners themselves, on made-up sources ---------------------------
+
+  const router = (...body: string[]): string => ['export function createRequestListener(config) {', '  return (req, res) => {', ...body, '  };', '}'].join('\n');
+  const block = (route: string, ...body: string[]): string[] => [`    if (u.pathname === '${route}') {`, ...body.map((l) => `      ${l}`), '    }'];
+
+  if (test('methodlessReqHandlers: a one-line route that hands on req is reported; one that hands on the query or req.url is not', () => {
+    assert.deepStrictEqual(methodlessReqHandlers(router("    if (u.pathname === '/api/x') return void serveX(config, req, res);")), ['serveX']);
+    assert.deepStrictEqual(methodlessReqHandlers(router("    if (u.pathname === '/api/x') return void serveX(config, u.searchParams, res);")), []);
+    assert.deepStrictEqual(methodlessReqHandlers(router("    return serveStatic(req.url || '/', res);")), []);
+  })) p++; else f++;
+
+  if (test('methodlessReqHandlers: a call that wraps its arguments over several lines is still read whole', () => {
+    assert.deepStrictEqual(methodlessReqHandlers(router(...block('/api/x', 'return void serveX(', '  config, pick(a, b),', '  req, res', ');'))), ['serveX']);
+  })) p++; else f++;
+
+  if (test('methodlessReqHandlers: a block that refuses a method first is not reported, and its refusal does not reach the next block', () => {
+    const readOnly = block('/api/x', "if (req.method !== 'GET' && req.method !== 'HEAD') return methodNotAllowed(res, 'GET');", 'return void serveX(config, req, res);');
+    assert.deepStrictEqual(methodlessReqHandlers(router(...readOnly)), []);
+    assert.deepStrictEqual(methodlessReqHandlers(router(...readOnly, ...block('/api/y', 'return void serveY(config, req, res);'))), ['serveY']);
+  })) p++; else f++;
+
+  if (test('methodlessReqHandlers: the line after a POST check still takes every other method', () => {
+    const split = block('/api/x', "if (req.method === 'POST') return void serveW(config, req, res);", 'return void serveR(config, req, res);');
+    assert.deepStrictEqual(methodlessReqHandlers(router(...split)), ['serveR']);
+  })) p++; else f++;
+
+  if (test('routerWrites: a POST-only block is a write, and the method-less block after it is not', () => {
+    const twoBlocks = router(
+      ...block('/api/x', "if (req.method !== 'POST') return methodNotAllowed(res);", 'return void serveX(config, req, res);'),
+      ...block('/api/y', 'return void serveY(config, res);'),
+    );
+    assert.deepStrictEqual(routerWrites(twoBlocks), ['serveX']);
+  })) p++; else f++;
+
+  if (test('routerWrites: a call is judged by the method its own line tests', () => {
+    const perLine = block('/api/x', "if (req.method === 'GET') return void serveG(config, res);", "if (req.method === 'DELETE') return void serveD(config, req, res);");
+    assert.deepStrictEqual(routerWrites(router(...perLine)), ['serveD']);
+  })) p++; else f++;
+
+  if (test('both router scanners throw on a source without createRequestListener', () => {
+    assert.throws(() => routerWrites('export function other() {}'), /createRequestListener not found/);
+    assert.throws(() => methodlessReqHandlers('export function other() {}'), /createRequestListener not found/);
+  })) p++; else f++;
+
+  const EARLY = `  if (${GATE}) return;`;
+  const SWITCH = '  if (!enabled(config.remoteAnswer)) return notFound(res);';
+  const handler = (name: string, ...body: string[]): string => [`export async function ${name}(config, req, res) {`, ...body, '}', ''].join('\n');
+
+  if (test('classify: the switch check counts only before the gate, and an ungated handler is in neither list', () => {
+    const api = handler('serveA', SWITCH, EARLY) + handler('serveB', EARLY, SWITCH) + handler('serveC', '  res.end();');
+    assert.deepStrictEqual(classify(api), { session: ['serveA'], gateOnly: ['serveB'] });
+  })) p++; else f++;
+
+  if (test('bareGates: a gate call that does not return is reported, also beside one that does', () => {
+    const api = handler('serveA', EARLY) + handler('serveB', `  ${GATE};`) + handler('serveC', EARLY, `  ${GATE};`);
+    assert.deepStrictEqual(bareGates(api), ['serveB', 'serveC']);
   })) p++; else f++;
 
   console.log(`\n  ${p} passed, ${f} failed`);
