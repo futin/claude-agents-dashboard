@@ -38,7 +38,7 @@ than assumed from its docs:
 > the desktop app shows it nowhere — is mapped in
 > [session-surfaces](session-surfaces.md).
 
-The form's **remote control** checkbox (default on) adds `--remote-control` to the
+The form's **Remote control** switch (default on) adds `--remote-control` to the
 argv. Verified against the same CLI build as the mechanics above: the flag combines
 with `-p` cleanly, and the session then *registers with the account* while still
 running on this machine — the Claude phone app can see and drive it, other local
@@ -49,9 +49,9 @@ stay exactly as for a plain launch.
 
 Parsing follows the fail-soft rule every optional field here obeys, with one
 tightening: only a literal `true` turns it on (`b.remoteControl === true` in
-`parseSpawnRequest`), so `"yes"`, `1`, or an absent field all mean off. The flag is
-appended last in `buildSpawnArgs`, after `-n`, per that function's append-only
-ordering contract. Nothing else changes: the ceiling still clamps the permission mode
+`parseSpawnRequest`), so `"yes"`, `1`, or an absent field all mean off. The flag
+follows `-n` in `buildSpawnArgs`, per that function's append-only ordering contract; only the `--append-system-prompt` and `--settings` pairs come after it.
+Nothing else changes: the ceiling still clamps the permission mode
 (registration adds a remote *driving* surface, not a wider *permission* surface), the
 launch store watches the child the same way, and an account or org that refuses the
 registration surfaces it as the CLI's own startup error through the ordinary
@@ -101,8 +101,8 @@ watching can now ask and wait for the answer window; it is then told that nobody
 
 ## The suggestion marker (`suggestMarker`)
 
-With the Shared `suggestionSource` setting on `marker` ([settings](settings.md)), `serveSpawn` sets `SpawnInput.suggestMarker` on the three `launch()` calls it
-makes for the dashboard's own form: the resume call and both arms of the fresh one (trimmed and untrimmed). It reads the setting at launch time. The child
+With the Shared `suggestionSource` setting on `marker` ([settings](settings.md)), `serveSpawn` sets `SpawnInput.suggestMarker` on the four headless
+`launch()` calls it makes: the copy, the resume and both arms of the fresh one (trimmed and untrimmed). It reads the setting at launch time. The child
 gets `--append-system-prompt SUGGEST_MARKER_PROMPT --system-prompt-snapshot off`, placed after every other flag and before the `--settings` pair, which stays
 last. The prompt asks the session, when it ends a turn waiting on the user's decision or offering a next step, to make the last line its recommended reply
 in the user's voice, 80 characters at most, as `<!-- suggest: … -->`, and never to mention it. `lib/suggest.ts` lifts it into the chat composer's Tab
@@ -143,7 +143,8 @@ The allowlist is `headless.json`'s `plugins` plus the request's `keepPlugins`. A
 
 **The inventory** is `claude plugin list --json` (`id`, `scope`, `enabled` per entry; 9 entries on this machine 2026-11-27, ~1 s). It is launched with
 `config.claudeBin`, the project's path as cwd and `spawnEnv` — the env the child itself gets, whose `CLAUDE_CODE_PLUGIN_DIRS` decides the `@inline` entries.
-The timeout is 5 s. The result is cached per project path for 10 minutes. The cache holds the promise, so two launches racing on a cold entry share one
+The timeout is 5 s. The result is cached for 10 minutes per login folder and project path, because each account has its own plugins. The cache holds the
+promise, so two launches racing on a cold entry share one
 child. A failure is not cached. A non-zero exit, a timeout, or output that is not a JSON array means no trim and one `console.warn`. The test seam is
 `setPluginLister`.
 
@@ -163,14 +164,16 @@ Four decisions, settled at groom time and kept by the implementation:
    own plugin set.
 3. **A resume never changes a session's plugin set.** A resume whose session has a trim file passes it again, whatever the request says, and refreshes its
    mtime (`existingTrimFile`). A resume without one is not trimmed, even if the request asks. Changing the plugin set mid-session changes the system
-   prompt: the cached prefix is lost, and skills earlier turns used vanish. Each write prunes trim files older than 30 days. A resume that late runs on a
+   prompt: the cached prefix is lost, and skills earlier turns used vanish. A copy gets the original's trim in a file of its own (`copyTrimFile`), or none when
+   the original has none. Each write prunes trim files older than 30 days. A resume that late runs on a
    cold cache anyway, and simply goes untrimmed.
 4. **No shared generator with backlog-manager.** backlog-manager's generator is a plain-JS `orchestrate.mjs` verb, and this server is zero-dep TypeScript
    that imports nothing from it. If #625's file shape changes, the validator rejects it and the dashboard stops trimming with a warn. That is the safe
    failure.
 
-**Ordering in `serveSpawn`.** The inventory is the one await past parse. It runs after `probeSpawn` and **before the `MAX_LAUNCHING` check**, so the
-check and `launch()` stay one synchronous step. Two concurrent trimmed POSTs therefore cannot both pass the rail while one waits on the inventory. The
+**Ordering in `serveSpawn`.** The inventory is the await only a trimmed fresh launch has. Every headless launch also awaits the pin warms and `probeSpawn`, and
+a copy awaits the original's `sessionStatus`. All of them run **before the `MAX_LAUNCHING` check**, so the check and `launch()` stay one synchronous step. Two
+concurrent trimmed POSTs therefore cannot both pass the rail while one waits on the inventory. The
 trim file is named by the session id, so a trimmed fresh launch mints the id in `serveSpawn` and hands it to `launch()` as `freshId`. A resume's id is
 untouched. The file is written after the cap passes, so a refused launch leaves none behind.
 
@@ -189,7 +192,7 @@ choice of the person running the server, not a default. What it will not do:
 - **Strand sessions.** `sessionSurface` reads `claude-agents-dashboard` as `dashboard` whatever the switch says now, so a session launched with it on keeps
   its pill and stays resumable after it is turned off.
 - **Blend the window rates.** `rateSurface` keys on the billing label, not ownership, so these sessions count as interactive in the Usage rate split
-  ([usage-limits](usage-limits.md)).
+  ([usage-ledger](usage-ledger.md#the-ledger-libusage-ledgerts)).
 
 Measured 2026-10-27 on CLI 2.1.303: a `claude -p` run with the variable set stamps `claude-agents-dashboard` on every transcript record. Takes effect for
 new launches after a server restart (`Config` is read at boot); installed routine jobs pick it up at the next reconcile.
@@ -252,5 +255,5 @@ alone; `test/spawn/spawn-options.test.ts` keeps them honest by asserting byte-fo
     - client/src/components/SessionsView.tsx
     - client/src/lib/spawnOptions.ts
   kind: subsystem
-  verified: e003ef84946e1e1c3e7332db5db094b7a05b4b12
+  verified: 38e605b3770208499442089fc8d5b93b3d28dc8a
 -->

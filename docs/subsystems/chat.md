@@ -15,7 +15,7 @@ list — project, branch, model, effort (`Session.effort`: the newest main-chain
 becomes a band over the transcript and drops project, messages and current tool: the head pill,
 the foot count and the transcript's last turn already carry them. The context reading
 is off the same 3s poll rather than a second read, and it is there because a modal opened
-straight from a tapped push ([deep link](push-notify.md)) never showed the list, so this is
+straight from a tapped push ([deep link](push-delivery.md#tapping-the-notification)) never showed the list, so this is
 the only place that reader sees how full the session is.
 
 **The Session fact is a copy button** (`.chat-facts .f .sid`, shown at every width): it reads the id's first 8 characters and `…`, and a tap puts the
@@ -28,8 +28,9 @@ context) or rejects.
 behave identically in both places. It renders only for a session carrying `Session.stopState` and leaves no gap otherwise. It is in the sidecar and not the
 head on purpose: on a phone the thumb goes to ✕, and a stop beside it gets hit by accident even behind the confirm step (#211). Below `md` it is one line in
 the band. A drawer opened from Routines never shows it: that drawer's session comes from `GET /api/sessions/:id/row`, re-fetched every `refreshMs` while it is
-open (`hooks/useSessionRow.ts`) so its status, Resume composer and permission banner stay live, and `serveSessionRow` builds the row without `stopStates`, so
-it carries no `stopState`. Only the newest `session →` click may set that row, and closing the drawer supersedes a fetch still in flight, so two quick
+open (`hooks/useSessionRow.ts`) so its status and Resume composer stay live, and `serveSessionRow` builds the row without `stopStates` or the permission waits,
+so it carries no `stopState` and shows no permission banner. Only the newest `session →` click may set that row,
+and closing the drawer supersedes a fetch still in flight, so two quick
 clicks end on the second session and a close is never undone by a late answer. The same holds for a Sessions drawer whose session the project-filtered poll
 does not carry — a deep link or a launch outside the saved filter — which falls back to that fetched row (`lib/chatRow.ts`) until the poll carries the live
 one (#421). A session the poll carried and then dropped, over the row cap or past the lookback, falls back to its last live row at once, so the drawer and
@@ -64,36 +65,11 @@ switch (`.seg`), sized down to foot scale; on a phone the foot wraps and the swi
 second row full width. Head / a rail over the transcript / a popover button / a floating pill
 were the other four placements drawn in the mock.
 
-This modal is also where [remote answers](remote-answer.md) surface: a pending question
-renders as a panel pinned over the transcript's bottom edge, a proposed plan does the same
-through `PlanPanel` (see [remote-plan](remote-plan.md)), and a turn-end reply window through
-`MessagePanel` (see [remote-message](remote-message.md)). All three stores hold one entry
-per session and a session can only be parked on one thing at a time, so in practice at most
-one of the three ever renders. A fourth pinned panel is not a hold at all: an ended
-`dashboard`-surface session gets the resume composer (`ResumePanel`, see
-[spawn](spawn-resume.md#resuming-an-ended-session-resume)), which renders precisely when none of
-the three do — nothing pending and the turn over — so it can appear under `MessagePanel`'s
-"gone" note as the hand-off. When the process is still alive but this server holds no handle
-for it (`Session.processLive`; a restart, an orchestrator run, a pending background Monitor),
-the composer is replaced by a `still running` note on the same `qpanel` classes — see
-[spawn](spawn-lifecycle.md#processlive-the-live-process-this-server-cannot-signal).
+**"Open in desktop app" is a head button, not a panel**: when it shows and what it says is in
+[spawn-resume](spawn-resume.md#launching-in-the-desktop-app).
 
-**"Open in desktop app" is a head button, not a panel.** On a headless `dashboard` session the drawer head carries `.chat-desktop` (inside
-`.chat-desktop-wrap`, before the close button) when the health poll reports `desktopAvailable`; it POSTs `{resume: <id>, surface: 'desktop', prompt: ''}` to
-`/api/spawn`, the [hand-over](spawn-resume.md#launching-in-the-desktop-app) to the app. `handOverState` (`client/src/lib/resume.ts`) decides what the button says:
-`hidden` (host cannot open the app, or the session is not `dashboard`), `offer` (turn over, nothing held, not `desktopOwned`), `stop-first` (a held
-question/plan/reply, `stopState`, `processLive`, or any status but `idle`/`incomplete`) and `owned` (`Session.desktopOwned`). Only `offer` enables it. A
-`role="status"` line (`.chat-desktop-note`, worded by `handOverNote` in the same file) sits beside it: `Stop it first` or `Already open in the desktop app` for the two disabled states,
-`Opened in the desktop app.` after a 200, `Couldn't open the desktop app.` for the 500 `open failed` (`handOverErrorText`), and any other refusal as the
-server worded it (the 409s). On a `Session.handOverFailed` row it also carries `Couldn't move this session to the desktop app, so it stayed here.`
-(`handOverFailedText`): on an `offer` row after those results, so a retry's own outcome is never hidden, and on a `stop-first` row ahead of `Stop it first`.
-It is UX, not the boundary: the server re-checks and 409s. The button is separate from the resume composer on purpose. For an
-idle, unowned `dashboard` row both show, so the user picks the surface; once the session is `desktopOwned` neither is offered (`resumeEligible` is false, and
-`handOverState` says `owned`). The composer is also withdrawn the moment a hand-over succeeds, before the row turns `desktopOwned` (the app writes its
-registry record seconds later), so a second writer is never one tap away. The Sessions, Git and Routines drawers all pass `desktopAvailable` from the health
-poll.
-
-How a pinned panel floats over the transcript, and each panel's own shape, are in [chat-panels.md](chat-panels.md).
+What pins over the transcript (a held question, plan or reply, the resume composer, the permission banner), which one shows, how it floats, and each panel's
+own shape are in [chat-panels.md](chat-panels.md).
 
 ## What's shown
 
@@ -108,7 +84,7 @@ renders closed, because the pinned panel already shows it (`lib/heldBody.ts`, [r
 `MessagePanel` or `ResumePanel` draws its next-step box above the composer (`heldWrap` in `ChatDrawer.tsx`).
 
 Dropped: records with no user/assistant `message.role` (`last-prompt`, `custom-title`,
-`queue-operation`, `attachment`, `system`), `api-request-blob` records (`isConversationRecord` in `transcript.ts`: they replay each API request's
+`queue-operation`, `attachment`, `system`), `api-request-blob` records (`isConversationRecord` in `transcript-record.ts`: they replay each API request's
 turns with the same role and content and no uuid, so a role-keyed reader would show every turn twice), `isSidechain` records (subagent traffic —
 `SessionDetail`'s agent timeline already covers it), `isMeta` records, `thinking` blocks,
 `tool_result` bodies (they're most of a transcript's bytes and all noise here),
@@ -247,26 +223,11 @@ request for it and `/api/sessions/:id/chat` knows nothing of it. Three behaviour
   the modal floats with air on every side rather than filling one edge. Below `md` the modal
   is full-screen, so there is no scrim left to tap and ✕ (40px there, a thumb rather than a
   pointer) and back are the exits. The fourth is the browser's **back** button/swipe — the
-  one a phone actually has. `useBackClose`
-  (over the pure `lib/backClose.ts`) pushes one synthetic history entry when the drawer
-  mounts and closes on the popstate that pops it. The entry carries **no URL change**, so
-  the drawer stays unbookmarkable (see [view-persistence](view-persistence.md)); the push
-  is deferred to a macrotask so StrictMode's arm→teardown→arm cannot let an in-flight
-  `back()` pop the second entry; an arm that comes due while another overlay's `back()` is still in flight — the phone menu's version chip opening
-  What's new — waits for that popstate and pushes on a fresh macrotask, which is why `browserHost()` returns one object per page (the in-flight count is kept
-  per host); and every close by another route spends the entry with
-  `back()` first, because an entry left on the stack is a back press that visibly does
-  nothing. If `pushState` throws (Safari's throttle, `file://`) the arm goes inert and the
-  drawer behaves exactly as it did before — teardown must never `back()` in that state.
-- **An unsent draft holds the drawer open (#434).** While any composer it renders holds non-whitespace text — `ResumePanel`'s follow-up,
-  `MessagePanel`'s reply, `PlanPanel`'s revision feedback or `QuestionPanel`'s typed "Other" answer (#519; a picked option alone is no draft,
-  and neither is text left behind a deselected Other, whose box is gone, #596; `questionDraftHeld`) — Escape, the scrim and Back leave it open, silently, and only ✕ closes it: the job drawer's
-  rule (#376, [routines](routines.md)). Each panel reports its own draft through an `onDraft` prop, `false` again once no composer shows the text (sent,
-  dismissed, window gone; `replyDraftHeld` in `pendingReply.ts` for `MessagePanel` and `PlanPanel`) or the panel unmounts; the note for text
-  that was never sent, left by a plan, a question or a next-step tap, counts too, until its **discard** (#889, [remote-answer](remote-answer.md)); `ChatDrawer` ORs one flag per panel into a `keepOpen` ref, so one panel clearing never releases another's.
-  A refused Back re-arms through `useBackClose`'s `rearm`, since that press spent the history entry. No `window.confirm`: a dialog on a phone is worse
-  than a drawer that stays open.
-
+  one a phone actually has. `useBackClose` pushes one synthetic history entry when the drawer mounts and closes on the popstate that pops it; the timing rules
+  are in `lib/backClose.ts`'s own comments. The entry carries **no URL change**, so the drawer stays unbookmarkable (see
+  [view-persistence](view-persistence.md)), and every close by another route spends it with `back()`, because an entry left on the stack is a back press that
+  visibly does nothing.
+- **An unsent draft holds the drawer open (#434)**, and then only ✕ closes it: [chat-panels](chat-panels.md#the-pinned-panels-own-shapes).
 - The `Chat` button (`ChatButton` in `sessions/atoms.tsx`, `.cbtn`) sits inside the clickable
   card and stops its click from propagating — so opening the drawer never also toggles the row.
   It also carries the row's held states: `Answer` / `Plan?` / `Reply?` / `Allow?` are the
@@ -303,8 +264,10 @@ in the same order every tick, so one session too many makes an LRU miss on every
   `agents-cache.ts`, in yielding slices; the reducers are `spend-tally.ts`), so a first open reads it once for both cards and an Analytics sweep cannot evict that fold.
 - **The subagent cache is shared with Analytics.** `readSubagentUsage` in `session-spend.ts` folds every subagent transcript for `analyzeSession` through the
   same per-session entry (LRU over `SESSION_CACHE_MAX`, 256 sessions; the server uses its sliced twin `readSubagentUsageAsync`), so a file this
-  poll has followed is not read again when Analytics opens, and the reverse. That entry holds
-  subagent tallies only, so an Analytics sweep that evicts it costs the drawer a re-read of its subagent files, never of the main transcript.
+  poll has followed is not read again when Analytics opens, and the reverse. For an ordinary session that entry holds
+  subagent tallies only, so an Analytics sweep that evicts it costs the drawer a re-read of its subagent files and nothing else. A
+  [copy](spawn-resume.md#continuing-on-another-account-and-copies) is the exception: `spendOf` (`server/api.ts`) passes the time it was made, and
+  `readSessionSpendAsync` then follows the main transcript once more in the same entry, to leave out what the original spent, so an evicted copy re-reads both.
 - **Subagent files fold in yielding slices too** (#803). `readSessionSpendAsync` reads at most 1 MB of them per event-loop turn, counted across files, so a
   cold open of a session with many or large subagents never stalls the other requests. Overlapping reads share one follow per file. `readSessionSpend` is the
   synchronous twin the tests hold it equal to. The sidecars that pair a launch with its file are read in slices before the pairing (#891), and one that names no
@@ -366,5 +329,5 @@ in the same order every tick, so one session too many makes an LRU miss on every
     - client/src/lib/composer.ts
     - client/src/lib/markdown.ts
   kind: subsystem
-  verified: 3b95f4277dd6662b83468f953517b96f9e78802a
+  verified: 38e605b3770208499442089fc8d5b93b3d28dc8a
 -->

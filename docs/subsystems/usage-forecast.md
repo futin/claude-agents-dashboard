@@ -5,7 +5,7 @@ samples are stored. Part of [usage-limits](usage-limits.md); the profile it lear
 
 ## Duty-cycle forecasting (the weekly window)
 
-The strip above extrapolates one burn rate across every remaining hour. That is wrong
+The time strip ([usage-limits](usage-limits.md#pace--the-time-strip)) extrapolates one burn rate across every remaining hour. That is wrong
 for the *weekly* window in a specific direction: a Friday-evening rate carried across the
 weekend makes the week look like it blows up on Sunday morning. So the weekly projection
 is a **forward walk** over a learned duty cycle instead of one division.
@@ -25,7 +25,7 @@ Two modules, split at a pure seam:
   **5h** window, plus its own I/O shell.
 
 **Learn from the 5h window, predict the weekly one.** Only the 5h window is verified
-monotonic (see the ⚠️ below), and it sweeps 0 → ~50% in five hours where the weekly crawls
+monotonic (see the ⚠️ in [usage-limits](usage-limits.md#pace--the-time-strip)), and it sweeps 0 → ~50% in five hours where the weekly crawls
 in ~1% steps, so it is by far the better sensor. The 5h window's *own* projection is left
 untouched: duty cycle inside five hours is ~1 by construction, and its 30-minute lookback
 bounds any idle dilution to the first half hour after you resume work.
@@ -153,7 +153,8 @@ Both files are per [account](accounts.md#limits-and-recording), in its folder un
 - Both are gitignored, and both resolve from the **repo root, found by walking up for
   `package.json`** (`dashboardStateDir()`, `server/lib/paths.ts`), never the cwd: a history file that resets when you start the server elsewhere is
   weeks of learning silently replaced by an empty one, with no error. Every other state file resolves the same way since #643. `DASHBOARD_STATE_DIR`,
-  when set, replaces the repo root for both and for the ledger below (the Docker image sets it — `/app` there is thrown away on a recreate); an explicit `dir` argument, the test seam, still wins.
+  when set, replaces the repo root for both and for the [ledger](usage-ledger.md) (the Docker image sets it — `/app` there is thrown away on a recreate);
+  an explicit `dir` argument, the test seam, still wins.
 - Recording is **opt-in, default off** (`recordUsageHistory`, see
   [settings](./settings.md)). Switching it on makes the server call Anthropic about once a
   minute for as long as the process lives, with nobody necessarily watching — that should
@@ -165,7 +166,7 @@ Both files are per [account](accounts.md#limits-and-recording), in its folder un
   same 60s the two alternate, and the recorder measured out at ~120s).
 - Each recorder fetch, of every login and failed ones included, also goes to the 5-hour limit alert detector (`onUsageReading`, `lib/usage-alerts.ts`), whose
   claims, one window per account, live in `~/.claude/dashboard/usage-alerts-by-account.json` — machine-wide, unlike the two files above. Recording off means no alerts. See
-  [push-notify](push-delivery.md#the-usage-events-usage-limit-and-usage-reset).
+  [push-delivery](push-delivery.md#the-usage-events-usage-limit-and-usage-reset).
 
 <!-- docs-sync:
   sources:
@@ -173,5 +174,5 @@ Both files are per [account](accounts.md#limits-and-recording), in its folder un
     - server/lib/usage-history.ts
     - client/src/lib/pace.ts
   kind: subsystem
-  verified: e003ef84946e1e1c3e7332db5db094b7a05b4b12
+  verified: 38e605b3770208499442089fc8d5b93b3d28dc8a
 -->

@@ -7,10 +7,10 @@ params, so a changed row count or window takes effect on the next tick. A tick t
 skipped (`createPollSeq`, `client/src/lib/pollSeq.ts`), so a slow scan can never land after a newer one and step the board backwards. Only a request settling frees
 that skip, so each one carries a 30s bound (`pollFetch`, the same file): a hung scan fails there, the rail's foot turns to `disconnected — server stopped?`, and the next
 tick's success turns it back. The Routines polls, the PR card and the chat drawer use it as well.
-The Sessions-side polls — `useSessions` and the drawer's chat, detail, spend, PR, pending-reply and fallback-row (`useLiveSessionRow`) polls — pause while the tab is hidden and poll at once on
+The Sessions-side polls — `useSessions`, spend, and the drawer's chat, detail, PR, pending-reply and fallback-row (`useLiveSessionRow`) polls — pause while the tab is hidden and poll at once on
 return (`startVisiblePoll`, `client/src/lib/visiblePoll.ts`), so a forgotten or backgrounded tab stops costing the server a scan every 3s. `useSessions` keeps
 polling hidden only while Settings → Local › Notify this browser is on (`SessionsView` passes `whileHidden`): the browser banners ride that poll, and their
-whole point is a tab you are not looking at (`docs/subsystems/push-notify.md`). GitView's `useSessions` and every drawer poll pause unconditionally.
+whole point is a tab you are not looking at (`docs/subsystems/push-notify.md`). GitView's `useSessions` and all the others pause unconditionally.
 
 A time the server sent is compared with `serverNow()` (`client/src/lib/serverClock.ts`), never with `Date.now()`, so a phone whose clock is a minute off shows
 the same ages, durations and resets as a laptop whose clock is right. The difference comes from the `Date` header every answer carries: `boundedFetch`, which every
@@ -52,10 +52,10 @@ board, and reading them should not mean being on Sessions. See
     *Needs you*. A card per session; the open one shows the expanded body inline.
   - **List** — one table; the open row expands underneath itself across every column. Columns: Session (title and pills) · **Project** (`repo ??
     project`, branch under it) · **Model** (`modelLabel`: `claude-opus-5-5` → `Opus 5.5`, date stamp and `[1m]` dropped, an unparsed id shown as is) ·
-    Context · State · Activity · Last · Chat. Widths key on the table, not the viewport (container queries on `.s-card.ledger` — the aside and the Width
+    Context · Spent · State · Activity · Last · Chat. Widths key on the table, not the viewport (container queries on `.s-card.ledger` — the aside and the Width
     setting decide the table's width). Under 950px the Project column collapses to 0px (not `display:none` — an open row's
-    `colSpan={9}` would revive it as an unsized phantom) and the Session cell's `.repo-sub` line carries repo and branch, since
-    the fixed columns alone sum to ~750px. From 1200px the text columns take percentage widths and
+    `colSpan={10}` would revive it as an unsized phantom) and the Session cell's `.repo-sub` line carries repo and branch, since
+    the fixed columns alone sum to ~715px. From 1200px the text columns take percentage widths and
     Session, the one unsized column, takes what is left; before that it took every spare pixel and a wide table drew the rest as a clump on the right.
   - **Split** — a compact list and one inspector (title, meta, Context and Now tiles, then
     the expanded body). The first row is inspected until one is clicked.
@@ -75,7 +75,7 @@ board, and reading them should not mean being on Sessions. See
 
 The atoms in `sessions/atoms.tsx`, in every view that has room for them:
 
-- **Status dot** — one of four states (below).
+- **Status dot** — one of four states ([session-status](session-status.md#the-status-machine-the-left-dot)).
 - **Name + git branch** — a named session leads with its custom title and demotes the
   project to a pill; an unnamed one leads with the project itself (basename of the
   transcript's *first* `cwd` — where the session was launched, not where its shell has
@@ -106,8 +106,8 @@ The atoms in `sessions/atoms.tsx`, in every view that has room for them:
   can continue what is mapped in [session surfaces](session-surfaces.md).
 - **Context bar + %** — current context tokens ([an estimate right after a compaction](session-status.md#the-context-figure-after-a-compaction-is-an-estimate)) vs. the session's window. No record on disk names that window, so it is inferred (#159). The model
   maximum is 1M once context has passed 200k — live, or at the session's newest compaction, whose `compact_boundary` `preTokens` `compact-history.ts`
-  finds the same way the title is found below — or when the model id carries `[1m]`. Otherwise it is the model's native window: 1M for Opus, Sonnet,
-  Fable and Mythos from 4.6 on, 200k for Haiku, anything older and any id that doesn't parse. The id is the session's own model attachment
+  finds as it finds [the title](session-detail.md#custom-session-titles) — or when the model id carries `[1m]`. Otherwise it is the model's native window: 1M
+  for Opus, Sonnet, Fable and Mythos from 4.6 on, 200k for Haiku, anything older and any id that doesn't parse. The id is the session's own model attachment
   (`{"type":"attachment","attachment":{"type":"model","identity":{"modelId":"claude-opus-5-5"}}}`, newest wins, found by `model-identity.ts`), else
   `message.model`. That maximum is then capped at the session's own `autoCompactWindow` — an `env` `CLAUDE_CODE_AUTO_COMPACT_WINDOW` first, then
   `modelSettings[<model id>].autoCompactWindow` (tried as given, then without `[1m]`), then the top-level setting — read by `compact-window.ts` from its
@@ -119,17 +119,19 @@ The atoms in `sessions/atoms.tsx`, in every view that has room for them:
   sessions first seen after it. A session that moves to an account in another login folder is pinned again, because that took a new start there. The pins are bounded: a transcript `readTranscript` finds gone drops its pin, and past `FROZEN_MAX` (4096) the least
   recently read pin is evicted, so that transcript re-resolves on its next read as one first seen after a restart does. The model is not pinned, so a `/model` switch moves the cap with it. `CLAUDE_CODE_AUTO_COMPACT_WINDOW` in the dashboard's own env overrides all of it. Turns orange/red as it
   fills.
+- **Spent** — the tokens the session has used, the same figure as the drawer's [Tokens spent](chat.md#tokens-spent) card; `—` until the first answer.
 - **Activity line** — the most recent tool call (e.g. `Edit server.ts`,
   `Task Explore: map the codebase`).
 - **Task pill** — `7/13` with a mini bar, when the session has built a task list (`TaskCreate` / `TaskUpdate`); a finished list reads `13/13 ✓`, dimmed.
   `TaskPill` renders at **three** sites: last inside `Tags` (Board, Split, Tiles, and Triage's *Needs you* cards), last in `ListView`'s `.name` cell, and
   after the name/branch in Triage's Working and Idle rows (`QRow`) — the last two draw their pieces themselves and never use `Tags`. `QRow` keeps the pill at
-  every width, while it drops the branch, gauge and age on a phone, because progress is what a working row is scanned for. It carries no handler, like the other pills, and nothing at all for a session without tasks. The list behind it is
-  [below](session-detail.md#the-task-list-and-why-it-folds-the-whole-file).
+  every width, while it drops the branch, gauge and age on a phone, because progress is what a working row is scanned for. It carries no handler, like the other pills, and nothing at all for a session without tasks. The list is in
+  [session-detail](session-detail.md#the-task-list-and-why-it-folds-the-whole-file).
 - **Relative time** — since the last conversational message.
 - **Chat button** — the one way into this session's [chat drawer](chat.md), and the place
   it names a hold. It stops the click from reaching the card it sits in, so opening the
   drawer never also toggles the row.
+- **Continue on …** — on a session its account cannot carry on: [another account takes over](accounts.md#starting-and-continuing), or gets a copy.
 - **Stop control** — a `stopping…` badge beside the activity line, plus a two-stage
   `Stop session` → `Really stop?` pair (and `Force stop` once stopping) in the expanded
   body (`sessions/Expanded.tsx`, shared by every view that opens a session) and in the
@@ -141,15 +143,13 @@ The atoms in `sessions/atoms.tsx`, in every view that has room for them:
   server holds no handle for (a restart, another launcher) carries `Session.processLive`
   instead and gets no Stop control — see [spawn](spawn-lifecycle.md#processlive-the-live-process-this-server-cannot-signal).
 
-The task list, and why it folds the whole file, is in [session-detail.md](session-detail.md#the-task-list-and-why-it-folds-the-whole-file).
-
 ### The chat button is also where a session says it needs a human
 
 Every hold routes to the same place — the drawer — so they share the one control rather
 than competing as separate pills among the printed fields. `chatTab()` in `lib/holds.ts`
 maps `holdKind` to a label, so the nearest thing to a blocked session wins — and that
-precedence lives in one place, shared with the Board card's hold count, the triage
-grouping and the browser notifications instead of being restated per reader:
+precedence lives in one place, shared with the triage piles (*Needs you* is
+the Board card's "Need you" count) and the browser notifications instead of being restated per reader:
 
 | `Session` flag | Label | Tone |
 | --- | --- | --- |
@@ -177,7 +177,7 @@ for a session that does not exist yet.
 Three properties keep them from complicating the rest of this document:
 
 - **Never interactive.** No chat tab, no expand, no hover lift — there is nothing to open.
-  A row you cannot click needs none of the status machine below.
+  A row you cannot click needs none of the [status machine](session-status.md).
 - **They disappear by themselves, with no client-side reconciliation.** `serveSessions`
   calls `adoptLaunched(ids)` with the freshly-scanned session ids *before* it calls
   `listLaunching()`, so the poll that first sees the real transcript is the same poll that
@@ -206,15 +206,15 @@ caches, are in [session-scan.md](session-scan.md).
 ## One account
 
 With several [accounts](accounts.md), every row carries its account's badge, and an account [picked in the
-header](account-header.md#several-accounts-the-switcher) leaves only its sessions. The poll asks for them (`?account=`, see *Account filter before the cap,
-too*), so the Board card's counts are that account's as well, and `onAccount` in `client/src/lib/accounts.ts` drops the others from the answer still on screen,
+header](account-header.md#several-accounts-the-switcher) leaves only its sessions. The poll asks for them (`?account=`, see
+[session-scan](session-scan.md)), so the Board card's counts are that account's as well, and `onAccount` in `client/src/lib/accounts.ts` drops the others from the answer still on screen,
 so they go at the click. While that answer holds only other accounts' rows the list reads *Loading…*, as it cannot say yet whether the picked account has any.
 An account with none is named in the empty state, with a **Show all accounts** button. Launches still starting show under every pick, as they do under every
 project filter, and an open chat stays open.
 
 ## Filter + sort toolbar
 
-Controls above the list. All client-side but the Project facet, which also rides the poll as `?project=` (see *Project filter before the cap*). The filter and sort halves write the one persisted
+Controls above the list. All client-side but the Project facet, which also rides the poll as `?project=` (see [session-scan](session-scan.md)). The filter and sort halves write the one persisted
 `View` (`dashboard.view` — see [view-persistence](view-persistence.md)); the switcher does
 not, and is the one control here that survives nothing:
 
@@ -322,5 +322,5 @@ Measured at the same scroll position in all three configurations: default `24 / 
     - client/src/hooks/useSessions.ts
     - client/src/lib/filterSort.ts
   kind: subsystem
-  verified: 3b95f4277dd6662b83468f953517b96f9e78802a
+  verified: 38e605b3770208499442089fc8d5b93b3d28dc8a
 -->

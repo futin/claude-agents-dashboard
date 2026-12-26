@@ -26,8 +26,8 @@ only has to decide *when* to publish.
 
 What ntfy did **not** solve was which device rings. Everything above is about reaching the
 phone; at the desk that is the wrong device. That gap is what [desk routing](push-delivery.md#desk-routing-which-device-rings) closes — by
-adding a second ntfy topic rather than a second transport, so the desktop path inherits the
-`Click` deep link that already worked on mobile.
+adding a second ntfy topic rather than a second transport. A desk push is an alert, not a deep
+link: its `Click` opens `<DASHBOARD_LOCAL_URL>/api/dismiss`, a page that closes itself.
 
 Once it landed, the browser layer was **deleted rather than kept as a fallback** — about 530
 lines and 21 tests, including the SSE stream that existed only to feed it. On iOS it did
@@ -59,8 +59,7 @@ Three events, not four:
 
 The three bodies are asserted against literals in `test/notify/web-notify.test.ts` precisely because
 they mirror `PHRASE` ([push-delivery](push-delivery.md#what-a-push-contains)): the desk channel and the away channel should read alike, and a
-drift apart should fail a test rather than be discovered by someone holding a phone in one
-hand and a laptop in the other.
+drift apart should fail a test.
 
 **The banner's only styling is its icon.** Title, body, `tag`, `silent` and `icon` are the
 entire surface a Web Notification exposes; the banner itself is drawn by the OS and no CSS
@@ -111,7 +110,7 @@ with exactly the granularity the user picks events at:
 | `stop` | `POST /api/notify/event` **or** `POST /api/messages/wait` | `scripts/stop-notify-hook.sh` — the plain fallback route at the desk / feature off, the [reply-window](remote-message.md) hold route away with remote answers on (headless sessions take the hold route at the desk too, unless an orchestrator run owns them or it is a one-shot launch); `scripts/stop-failure-hook.sh` — a turn an API error ended, `POST /api/notify/event` with `failure` ([push-delivery](push-delivery.md#what-a-push-contains)) |
 
 `POST /api/notify/event` accepts exactly these four (`HookNotifyEvent` in `shared/types.ts`); the server-side events — `routine-failed`, `tick-capped`,
-`usage-limit`, `usage-reset` — are refused there with 400 `bad event`. All four session routes sit behind the write gate (`refuseWrite`), so a hook off loopback that cannot read the token file reaches
+`usage-limit`, `usage-reset` — are refused there with 400 `bad event`. All the session routes sit behind the write gate (`refuseWrite`), so a hook off loopback that cannot read the token file reaches
 none of them — see the last row of [Fail directions](#fail-directions).
 An optional `failure` string, only with `stop` and at most 64 characters (else 400 `bad failure`), makes it a failed-turn push.
 
@@ -208,7 +207,7 @@ Silence is the bug this feature exists to fix, so every failure gets an explicit
 | ntfy request fails or times out | **never fails the caller — but leaves one line** | 2s cap from the request to the last byte of the reply (`readReply`), never awaited by the caller, never fails it. Every real send goes through `sendPush`, whose promise never rejects (an un-awaited rejection would take the process down) and which prints `[dashboard] push not delivered to <origin>: <reason>` in the server's output: `HTTP 403` when ntfy answered, the connection error (`connect ECONNREFUSED 10.0.0.5:80`) when nothing did. An `NTFY_SERVER` without a usable origin is named by its host, or as `NTFY_SERVER` when an `@` after the first `/`, `?`, `#` or `\` leaves open which part the host is. The line leaves out the topic, the path, any login in `NTFY_SERVER`, the title, the body and ntfy's own answer, because the topic is a secret and the answer may repeat it. No retry, and a delivered push prints nothing. `sendTest` prints nothing either: it is the one send that *does* await the answer and reports it to the page, distinguishing a refusal (`<server> refused it (HTTP 404): …  — check NTFY_TOPIC`, the first line of ntfy's own body) from an unreachable server (`couldn't reach <server>: …`), because a button whose job is proving delivery must be able to fail |
 | label lookup fails | **push with a short id** | A poor label beats no push |
 | settings file unreadable | **all switches off** | Same fail-open read as the rest of `settings.ts` |
-| hook POST rejected `403 bad token` | **swallowed by the hook — but the server says so** | The four entry routes sit behind `refuseWrite` like every other route behind the write gate — gate-only writes, so they keep working with remote answering off. A hook on loopback always passes; one pointed at a non-loopback `CLAUDE_DASHBOARD_URL` (or running in a container) reads the token from `~/.claude/hooks/dashboard-token` (`$CLAUDE_CONFIG_DIR/hooks/` when that variable is set). Missing or wrong there while the gate wants one, and every POST is refused before `maybeSend` runs; the hooks use `curl -sf`, so the 403 is still swallowed and the CLI itself never mentions it. What changed after this cost twelve silent hours: the gate now prints `[dashboard] rejected write: POST <path> from <peer> (bad or missing token)` (or `(read-only, no token set)`) once per path per minute, and `/api/health` carries `tokenRequired`, which `remote-decision-hook.sh` uses to refuse to claim remote answering is armed when the token file is absent. Neither carries the token. The Settings switches still read On and `notifyAvailable` still reports `true` — both describe the topic, not the token — so if nothing arrives and the test button works, read the server's output, then check the token file ([remote-answer-setup](../workflows/remote-answer-setup.md#failure-modes)) |
+| hook POST rejected `403 bad token` | **swallowed by the hook — but the server says so** | The entry routes sit behind `refuseWrite` like every other route behind the write gate. `/api/permissions/notify` and `/api/notify/event` are gate-only writes, so they keep working with remote answering off; the three `wait` routes answer 404 then. A hook on loopback always passes; one pointed at a non-loopback `CLAUDE_DASHBOARD_URL` (or running in a container) reads the token from `~/.claude/hooks/dashboard-token` (`$CLAUDE_CONFIG_DIR/hooks/` when that variable is set). Missing or wrong there while the gate wants one, and every POST is refused before `maybeSend` runs; the hooks use `curl -sf`, so the 403 is still swallowed and the CLI itself never mentions it. What changed after this cost twelve silent hours: the gate now prints `[dashboard] rejected write: POST <path> from <peer> (bad or missing token)` (or `(read-only, no token set)`) once per path per minute, and `/api/health` carries `tokenRequired`, which `remote-decision-hook.sh` uses to refuse to claim remote answering is armed when the token file is absent. Neither carries the token. The Settings switches still read On and `notifyAvailable` still reports `true` — both describe the topic, not the token — so if nothing arrives and the test button works, read the server's output, then check the token file ([remote-answer-setup](../workflows/remote-answer-setup.md#failure-modes)) |
 
 ## The topic is a secret
 
@@ -267,13 +266,9 @@ topic; there is no registration), `ntfySend` reports 2xx, and `sendTest` truthfu
 "sent". Your browser is subscribed to the new topic and shows nothing. Every visible signal
 says success.
 
-This happened on **2026-09-04**. The desk push had been verified end to end earlier that day;
-by evening the topic in `.env` had been replaced by hand without a restart. A test push
-reported `sent to https://ntfy.sh (desk topic)`, a banner appeared at the same moment — Claude
-Code's own notification, identical in shape — and the feature was recorded as proven. It was
-diagnosed only by polling ntfy's message cache from outside the app
-(`curl 'https://ntfy.sh/<topic>/json?poll=1&since=all'`), which showed no message at that
-minute on either topic.
+This happened on **2026-09-04**: the desk topic in `.env` was replaced without a restart, the test push still reported `sent to https://ntfy.sh (desk topic)`,
+and nothing arrived. Claude Code's own banner, identical in shape, appeared at the same moment and hid it. Only ntfy's message cache, polled from outside the
+app (`curl 'https://ntfy.sh/<topic>/json?poll=1&since=all'`), showed the truth.
 
 `staleEnvKeys()` (`server/lib/config.ts`) closes it. `loadConfig` keeps the parsed `.env` it
 read; the function re-reads the file on demand and returns the **names** of keys whose value
@@ -290,8 +285,7 @@ It surfaces in two places: every `/api/settings` reply — GET and the POST a sa
 and `sendTest` appends the push-relevant subset to its own answer — because the string
 someone reads while asking "why did nothing arrive?" is that one.
 
-Detected, not fixed: the server does not reload itself, exactly like `idleOverride`. The
-advice is always "restart".
+Detected, not fixed: the server does not reload itself, exactly like `idleOverride`. The advice is always "restart".
 
 ## Deferred
 
@@ -299,9 +293,7 @@ advice is always "restart".
 chatty. Not built; the predicate has an obvious place for it (a final clause over a
 `Map<sessionId, lastSentAt>` ledger).
 
-**iOS PWA / Web Push.** Still the only way to notify from the dashboard itself rather than
-via ntfy. Manifest, icons, service worker, VAPID signing, subscription storage, and a second
-server write path. ntfy makes it unnecessary for now.
+**iOS PWA / Web Push.** Still the only way to reach an iPhone without ntfy (*Why this exists* lists what it needs); ntfy makes it unnecessary for now.
 
 <!-- docs-sync:
   sources:
@@ -313,5 +305,5 @@ server write path. ntfy makes it unnecessary for now.
     - scripts/stop-notify-hook.sh
     - client/src/components/settings/SettingsView.tsx
   kind: subsystem
-  verified: 3b95f4277dd6662b83468f953517b96f9e78802a
+  verified: 38e605b3770208499442089fc8d5b93b3d28dc8a
 -->

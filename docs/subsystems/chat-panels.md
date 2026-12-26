@@ -3,6 +3,22 @@
 How the panels pinned over the chat drawer's transcript are laid out, and each one's own shape: the question, plan, reply and resume composers and
 the permission banner. The drawer itself is in [chat.md](chat.md).
 
+The drawer is where [remote answers](remote-answer.md) surface: a pending question
+renders as a panel pinned over the transcript's bottom edge, a proposed plan does the same
+through `PlanPanel` (see [remote-plan](remote-plan.md)), and a turn-end reply window through
+`MessagePanel` (see [remote-message](remote-message.md)). All three stores hold one entry
+per session and a session can only be parked on one thing at a time, so in practice at most
+one of the three ever renders. A fourth pinned panel is not a hold at all: an ended
+`dashboard`-surface session gets the resume composer (`ResumePanel`, see
+[spawn-resume](spawn-resume.md#resuming-an-ended-session-resume)), which renders precisely when none of
+the three do — nothing pending and the turn over — so it can appear under `MessagePanel`'s
+"gone" note as the hand-off. When the process is still alive but this server holds no handle
+for it (`Session.processLive`; a restart, an orchestrator run, a pending background Monitor),
+the composer is replaced by a `still running` note on the same `qpanel` classes — see
+[spawn-lifecycle](spawn-lifecycle.md#processlive-the-live-process-this-server-cannot-signal).
+A session that can go on only as a copy on another account gets one more
+`qpanel`, with the [Continue a copy on …](accounts.md#starting-and-continuing) control; where the session itself can go on, `ResumePanel` carries that control.
+
 **A pinned panel floats over the transcript; it does not push it.** The transcript body and a
 single `.chat-pinned` layer are siblings in `.chat-stack`, a relative box that fills the
 column, and the layer is absolutely positioned against its bottom edge. Consequences, all of
@@ -32,8 +48,9 @@ them load-bearing:
 
 ## The pinned panels' own shapes
 
-All five share `PanelChrome`'s head (badge · hint · minimise caret) and the `.qpanel`
-paper-plus-hairline body; the badge's tint names the kind of wait, in the tone the row's own
+`QuestionPanel`, `PlanPanel` and `MessagePanel` share `PanelChrome`'s head (badge · hint · minimise caret) and the `.qpanel`
+paper-plus-hairline body, and only those three minimise. `ResumePanel` draws its own `.qp-head` in a `.qpanel`, with no caret, and `PermissionBanner` is a
+`.pbanner` strip with a `.pb-badge`. The badge's tint names the kind of wait, in the tone the row's own
 chat button already uses for it — amber "you can act from here" (question), the Task/plan
 magenta (plan), green for a turn that finished cleanly (reply window), neutral for a session
 that has ended (resume), and mustard for the permission banner, which is a sign rather than a
@@ -50,6 +67,20 @@ reply is on screen by the time the POST ends, `usePendingReply` drops all of it,
 runs `onAccepted`, so the panel lets go of text that did arrive. Text that did not is never erased (#889): [remote-answer](remote-answer.md) for the question
 and plan panels' note, [remote-message](remote-message.md) for the follow-up the drawer holds.
 
+- **The three wait panels minimise.** A two- or three-question ask can cover the transcript behind it to the full height of the column — exactly when the
+  reader needs to scroll the transcript back to *decide* what to answer. The caret in `PanelHead` collapses `QuestionPanel`, `PlanPanel` or `MessagePanel` to a
+  one-line `.qpanel.min` stub (badge + `collapsedSummary()` text + caret, `client/src/lib/panelCollapse.ts`), which uncovers the chat.
+  State is **per panel and per ask**: it lives in the panel's own `useState` and is reset on a new pending id. Deliberately **not**
+  persisted — a collapsed panel that survived a reload, or outlived the question it was
+  hiding, is a wait you can miss. There is no auto-collapse heuristic for the same reason.
+- **An unsent draft holds the drawer open (#434).** While any composer it renders holds non-whitespace text — `ResumePanel`'s follow-up,
+  `MessagePanel`'s reply, `PlanPanel`'s revision feedback or `QuestionPanel`'s typed "Other" answer (#519; a picked option alone is no draft,
+  and neither is text left behind a deselected Other, whose box is gone, #596; `questionDraftHeld`) — Escape, the scrim and Back leave it open, silently, and only ✕ closes it: the job drawer's
+  rule (#376, [routines](routines.md)). Each panel reports its own draft through an `onDraft` prop, `false` again once no composer shows the text (sent,
+  dismissed, window gone; `replyDraftHeld` in `pendingReply.ts` for `MessagePanel` and `PlanPanel`) or the panel unmounts; the note for text
+  that was never sent, left by a plan, a question or a next-step tap, counts too, until its **discard** (#889, [remote-answer](remote-answer.md)); `ChatDrawer` ORs one flag per panel into a `keepOpen` ref, so one panel clearing never releases another's.
+  A refused Back re-arms through `useBackClose`'s `rearm`, since that press spent the history entry. No `window.confirm`: a dialog on a phone is worse
+  than a drawer that stays open.
 - **`QuestionPanel` is the terminal's AskUserQuestion dialog, not a chip wrap.** The question
   is the heading; each option is a full-width row — 15/500 label over a 13px description —
   and the picked row takes an ink border plus ring and a paper fill. Each row carries
@@ -125,6 +156,9 @@ and plan panels' note, [remote-message](remote-message.md) for the follow-up the
     - client/src/components/PermissionBanner.tsx
     - client/src/lib/composer.ts
     - client/src/components/ComposerSuggestion.tsx
+    - client/src/lib/panelCollapse.ts
+    - client/src/lib/pendingReply.ts
+    - client/src/hooks/useBackClose.ts
   kind: subsystem
-  verified: e003ef84946e1e1c3e7332db5db094b7a05b4b12
+  verified: 38e605b3770208499442089fc8d5b93b3d28dc8a
 -->

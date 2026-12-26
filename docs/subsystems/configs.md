@@ -109,7 +109,7 @@ control (the type is a column now, not a collapsible header) and the
   `400 unknown project`, and nothing can hold a hidden worktree's file open in a panel.
   Sessions the desktop app archived are skipped — `api.ts` passes `archivedIds` into
   `listRecentProjects`, so a project whose only recent session was deleted in the app stops
-  reading as recently active (see [sessions](sessions.md) §Archived-session filter). The
+  reading as recently active (see [session-scan](session-scan.md) §Archived-session filter). The
   servable-path set (`collectServablePaths`) is deliberately *not* narrowed that way: a file
   already listed in an open panel must keep serving.
 - **Pinned projects (#161):** the list is recent ∪ pinned. `api.ts` passes the stored pins
@@ -131,8 +131,9 @@ control (the type is a column now, not a collapsible header) and the
   reload. `listOlderProjects` is what is offered for pinning: dirs whose newest transcript is
   outside the lookback but inside `OLDER_PROJECTS_DAYS` (30), minus anything already listed, any cwd
   under a Claude root (`defaultClaudeRoots`: `os.tmpdir()` and its realpath, `/tmp`, `/private/tmp` —
-  session scratchpads — plus `~/.claude` and `~/Library/Application Support/Claude`, the desktop app's
-  scratch workspaces) and anything failing bug-21. Every API caller of `listRecentProjects` passes those roots too
+  session scratchpads — plus `~/.claude`, the login folder the server reads, every other login folder (a `~/.claude-*` holding a `.claude.json`), and
+  `Claude` and every other `Claude*` folder in `~/Library/Application Support`, the desktop app's scratch workspaces) and anything
+  failing bug-21. Every API caller of `listRecentProjects` passes those roots too
   (`readyPinListOptions` in `management.ts`, which every pin-row reader builds its options with), so a Claude-root cwd is on no list at all — not the
   launch select, not the index, not
   `GET /api/pins` — and is neither spawnable nor pinnable; a pin stored under one before that rule reads `listed: false`
@@ -142,6 +143,25 @@ control (the type is a column now, not a collapsible header) and the
   `POST /api/pins/order`, which `setPinOrder` accepts only as an exact permutation of the stored pins — anything else is a 409, so a tab that missed a pin
   or an unpin elsewhere can neither drop nor resurrect one by reordering. A dead pin must be in the order like any other. There is no membership check
   against the enumerated projects, unlike pinning: a permutation of the stored list cannot add a dir, which is the property that check protects.
+- **The Management › Projects page** (`management/ProjectsView.tsx`) draws on the app ground under its own band, "Management · Projects", which carries the
+  "every device" scope pill (the pins are server-stored) and says a pin keeps a project in the launch sheet however long ago its last session was. Under the
+  band a toolbar holds a Tiles | Columns | Lists `.seg` switcher and one filter box (Enter pins the first offered match and clears the box), then two groups:
+  **Pinned**, the stored pins each with an Unpin, and **Not pinned**, every other project of the last 30 days each with a Pin. Tiles stacks the two groups full
+  width, a pin a paper tile and an offer a dashed one; Columns sets Not pinned left and Pinned right, one tile a row, so Pin carries a project straight across;
+  Lists is the same two columns as `.set-group` cards of `.set-row`s. Columns and Lists go two-up from `lg` (1024px) and stack below it, all three shapes are
+  offered at every width, and the Pin / Unpin key is 44px high on the phone and 32px from `md`. The pick is per device, `management.projectsLayout`
+  ([view-persistence](view-persistence.md)). Grouping, the filter match, the `~`-shortened dir line and every string are pure functions in
+  `client/src/lib/projectsView.ts` (`test/sessions/projects-view.test.ts`); the launch sheet's own `PinPicker` is a separate component and stays what the sheet
+  uses. Every Pinned project, in all three layouts, leads with a `⠿` drag grip (`hooks/usePinReorder.ts`, its key, label and error-place rules in `lib/pins.ts`,
+  #193): drag it, or press ↑/← (one place earlier) or ↓/→ (one place later) on it focused, and the whole order saves at once through `usePins.reorder`, flashing
+  `Saved` beside the Pinned count — beside the card's title in Lists. The drag is a drop line: nothing moves until release, the source dims, a ghost follows the
+  pointer, a bar from `dropMark` (`lib/pins.ts`) marks the gap it would land in, and the head reads `Moving <name> · n of N`. An unlisted pin shows a chip in
+  place of its age, `Folder gone` only when the folder is (`PinRow.unlisted`, `unlistedChip`) and `Not listed` for a worktree, a folder of Claude's own or a pin
+  with no session left; its tooltip holds the sentence, so every tile keeps one height. While the filter is non-blank the grips are hidden behind an empty cell
+  of the same width, since a filtered list has gaps. A failed `GET /api/pins` (`usePins`' `failed`) shows "Couldn’t load the projects." with a Retry in place of
+  the toolbar and the groups. Where a drop lands is `dropIndex` in `lib/pins.ts`: in one column (Columns, Lists, Tiles on the phone) the pointer passes an item
+  at its vertical midpoint, as #191 had it; on a multi-column Tiles grid it goes by reading order — every row wholly above the pointer, plus the items in the
+  pointer's row whose horizontal midpoint it has passed.
 - **Skill directories:** `readSkillsDir` walks each skill dir at scan time and sets
   `ConfigItem.files` (`{rel, size}[]`, SKILL.md first then rel-sorted) — only when there
   is more than SKILL.md, so a single-file skill's payload is byte-identical to before. No
@@ -181,8 +201,10 @@ control (the type is a column now, not a collapsible header) and the
   costs a fresh build; the memo changes when the set is built, never what it holds — membership is still exact (#540). `dirName` is resolved against the
   enumerated recent-or-pinned project list, never joined into a path (same philosophy as
   `serveSessionDetail`). Content capped at 256 KB (`truncated` flag). The login folder's own identity file
-  (`~/.claude.json` beside `~/.claude`, `<folder>/.claude.json` inside any other `CLAUDE_CONFIG_DIR`, #890; large, private) is read for its two `mcpServers` locations and nothing else, parsed at most once per (path, mtime, size),
-  and is **never servable** — nor is any `.mcp.json`, project or plugin: each can hold `env` values, and `normalizeMcpServers`
+  (`~/.claude.json` beside `~/.claude`, `<folder>/.claude.json` inside any other `CLAUDE_CONFIG_DIR`, #890; large, private) is
+  read by `management.ts` for its two `mcpServers` locations and the project entry's `disabledMcpServers`/`disabledMcpjsonServers` and nothing else, parsed at
+  most once per (path, mtime, size). `account.ts` and `account-folders.ts` read its `oauthAccount`, for who is signed in. It is **never servable** —
+  nor is any `.mcp.json`, project or plugin: each can hold `env` values, and `normalizeMcpServers`
   reduces `env`/`headers` to key names so no value reaches the payload, and passes `command` through `scrubSecretText`, `args` through `redactArgs` and `url`
   through `redactUrl` (#408, #851); every row's description is scrubbed too, so a list row shows the same text as the file behind it. (A plugin
   manifest with inline `mcpServers` stays servable as the Plugins row's file, through the same JSON redactor as a settings file, below.)
@@ -258,6 +280,11 @@ control (the type is a column now, not a collapsible header) and the
     - client/src/hooks/useConfigs.ts
     - client/src/hooks/useConfigsScope.tsx
     - client/src/lib/configsEntries.ts
+    - client/src/components/management/ProjectsView.tsx
+    - client/src/lib/projectsView.ts
+    - client/src/lib/pins.ts
+    - client/src/hooks/usePins.ts
+    - client/src/hooks/usePinReorder.ts
   kind: subsystem
-  verified: 3b95f4277dd6662b83468f953517b96f9e78802a
+  verified: 38e605b3770208499442089fc8d5b93b3d28dc8a
 -->

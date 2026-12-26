@@ -50,8 +50,8 @@ keyboard gives you no terminal to continue this session in (see
 this host is what a spawned session gets — see the `Stop` `timeout` warning at the top.
 
 The cost: a headless run has no TTY, so a permission prompt has nowhere to go. That's
-what forces a permission-mode *decision* on every launch (below), rather than leaving it
-at whatever the CLI defaults to.
+what forces a permission-mode *decision* on every launch
+([the ladder](spawn-options.md#the-permission-ladder-and-where-the-ceiling-lives)), rather than leaving it at whatever the CLI defaults to.
 
 The CLI mechanics, Remote Control, Close when done, the suggestion marker, the plugin trim, the own entrypoint label and the permission ladder are in
 [spawn-options.md](spawn-options.md). Resuming an ended session, the two-writers measurement behind its guard, and launching in the desktop app are in
@@ -93,23 +93,15 @@ routes — are in [spawn-lifecycle.md](spawn-lifecycle.md).
 
 ## The launch form is a modal
 
-It used to be a `.qpanel` pinned into the Sessions column, in the wait panels' chrome —
-the same family as `QuestionPanel`/`MessagePanel`, tinted cyan instead of amber. That
-family is for *holds*: things a session is waiting on you for. A launch is the opposite,
-a compose surface opened on purpose, so it now floats like the chat modal
-(`.claude/DESIGN.md` §8.7, mock `#spawn`): `.spawn-back` scrim, a 620 px `.spawn` sheet
-with the shell's lift, full-screen below `md` (768 px — see [breakpoints](breakpoints.md)) where the sheet with
-margins would not fit.
+It used to be a `.qpanel` in the wait panels' chrome, but that family is for *holds*, and a launch is a compose surface opened on purpose. So it floats like the
+chat modal (`.claude/DESIGN.md` §8.7, mock `#spawn`): `.spawn-back` scrim, a 620 px `.spawn` sheet, full-screen below `md` (768 px — see
+[breakpoints](breakpoints.md)).
 
-Inside it is one column read top to bottom — project, prompt (with its 4 000 counter),
-name, then model / effort / permission as a triplet, then remote control — which is the
-one shape that needed no second layout for a phone. Four others were drawn and dropped
-in the mock: a sidecar with the project list in its own column, a composer with every
-flag as a chip under the prompt, a Settings-row ledger, and a launchpad of pickable
-tiles.
-
-Nothing about *what* it does changed: same request, same defaults, same ceiling-aware
-permission list. Two rules are worth stating because they are easy to break:
+Inside it is one column read top to bottom, the one shape that needs no second layout for a phone: **open in** (Dashboard or Desktop, only when both are
+offered), the account (only when there is [a choice](accounts.md#starting-and-continuing)), project with its `Show older projects` picker, prompt (with its
+4 000 counter), name, model / effort / permission as a triplet, **Remote control**, then **Close when done**. The mic is in the foot, beside Cancel and Launch.
+Picking Desktop locks the last two at Off and On, because [a desktop launch forces them](spawn-resume.md#launching-in-the-desktop-app). The request names
+`surface` only for Desktop and `account` only when that select shows. Two rules are worth stating because they are easy to break:
 
 - **No exit unmounts a launch in flight, and no stray exit drops a typed prompt.** ✕ goes
   through `close()`, which refuses while `pending` — the same guard `Cancel` has always
@@ -130,9 +122,11 @@ permission triplet carries a line under it naming that ceiling
 a `title` attribute.
 Model and effort start at the per-device Settings defaults (`spawnDefaultModel`/`spawnDefaultEffort`, `client/src/lib/settings.ts`), where `''` means send no
 flag and let the CLI decide. A reply goes through `spawnOutcome` (`client/src/lib/spawnResponse.ts`, applied by `useSpawn`): a 403 `read-only from this network`
-sets `readOnly` and shows `READ_ONLY_TEXT` instead of a token prompt, and a 200 whose body does not parse shows `The launch reply could not be read — check
+sets `readOnly` and shows `READ_ONLY_TEXT` instead of a token prompt, a [request-guard](remote-access.md#browser-side-guards) 403 shows the server's own text,
+also with no prompt, and a 200 whose body does not parse shows `The launch reply could not be read — check
 Sessions before trying again.`, never `Launch failed`, because the server answers 200 only after the launch returned, so the session may be running. Git Sync
-drops its `couldn't start` wording for that reply for the same reason.
+drops its `couldn't start` wording for that reply for the same reason, and also when no answer came or a failure carried no text of the server's own
+(`mayHaveRun`).
 
 ## Routine runs: the other detached launch
 
@@ -142,7 +136,8 @@ is what launches `claude -p` for each step. It goes through `spawn.ts`'s exporte
 one seam for it, and nothing about `launch`'s own contract changes. Three differences from a session launch matter here:
 
 - **The environment is `routineEnv(config)` and nothing else** — `PATH`, `HOME`, `USER`, `LOGNAME`, `CLAUDE_BIN`, `SPAWN_MAX_PERMISSION`, `SYNC_PERMISSION_MODE`, `ROUTINE_MACHINE`,
-  `ROUTINES_DIR`, `CLAUDE_CODE_ENTRYPOINT` under `SPAWN_OWN_ENTRYPOINT` (below), and `CLAUDE_CONFIG_DIR` where the wrapper would not settle on the server's
+  `ROUTINES_DIR`, `CLAUDE_CODE_ENTRYPOINT` under [`SPAWN_OWN_ENTRYPOINT`](spawn-options.md#own-entrypoint-label), and `CLAUDE_CONFIG_DIR` where the wrapper
+  would not settle on the server's
   main login by itself — the same list an installed launchd/cron job bakes, so a manual run and a 22:00 run see one environment. The server's own env, which carries
   `CLAUDE_CODE_ENTRYPOINT` and the markers `launch` strips, never reaches the child.
 - **The permission ceiling is the wrapper's, from the baked `SPAWN_MAX_PERMISSION`**, applied with the same clamp as `clampPermission` — except `bypassPermissions`
@@ -155,7 +150,7 @@ one seam for it, and nothing about `launch`'s own contract changes. Three differ
 
 | Method | Path | Codes |
 |---|---|---|
-| `POST` | `/api/spawn` | Body is `SpawnRequest` (`project`, `prompt`, optional `name`/`model`/`effort`/`permissionMode`/`remoteControl`/`oneShot`/`resume`/`surface`/`trimPlugins`/`keepPlugins`/`account`/`copy`; a malformed `trimPlugins` or `keepPlugins` turns the trim off, never a 400). 200 `{surface:'dashboard', sessionId}`, `{surface:'desktop', sessionId}` (fresh) or `{surface:'desktop'}` (hand-over) (`SpawnResponse`); 400 malformed body / `bad surface` / `bad account` / `copy` without `resume` and `account` / `account` on a hand-over / unknown project / empty or oversized prompt / bad or unknown `resume` id / non-dashboard resume target / resume target with no recorded cwd, or whose recorded cwd is gone from disk (headless resume only); 403 refused by the write gate (`bad token`, or `read-only from this network`); 404 remote answers off *or* (headless, or a fresh desktop launch) feature off; 409 resume of a still-running, already-resuming or desktop-held session (`session is still running`, `already resuming`, `session is open in the desktop app`), or an account that cannot be used ([accounts](accounts.md#starting-and-continuing)); 429 `MAX_LAUNCHING` launches already in flight (headless, or a fresh desktop launch) or the desktop rail full (hand-over); 500 spawn threw, or (desktop) `open failed`; 501 `desktop app unavailable` |
+| `POST` | `/api/spawn` | Body is `SpawnRequest` (`project`, `prompt`, optional `name`/`model`/`effort`/`permissionMode`/`remoteControl`/`oneShot`/`resume`/`surface`/`trimPlugins`/`keepPlugins`/`account`/`copy`; a malformed `trimPlugins` or `keepPlugins` turns the trim off, never a 400). 200 `{surface:'dashboard', sessionId}`, `{surface:'desktop', sessionId}` (fresh) or `{surface:'desktop'}` (hand-over) (`SpawnResponse`); 400 malformed body / `bad surface` / `bad account` / `bad copy` / `copy` without `resume` and `account` / `account` on a hand-over / unknown project / empty or oversized prompt / bad or unknown `resume` id / non-dashboard resume target / resume target with no recorded cwd, or whose recorded cwd is gone from disk (headless resume only); 403 refused by the write gate (`bad token`, or `read-only from this network`); 404 remote answers off *or* (headless, or a fresh desktop launch) feature off; 409 resume of a still-running, already-resuming or desktop-held session (`session is still running`, `already resuming`, `session is open in the desktop app`), or an account that cannot be used ([accounts](accounts.md#starting-and-continuing)); 429 `MAX_LAUNCHING` launches already in flight (headless, or a fresh desktop launch) or the desktop rail full (hand-over); 500 spawn threw, or (desktop) `open failed`; 501 `desktop app unavailable` |
 | `POST` | `/api/spawn/:id/stop` | 200 `{stopped: true}` for a still-`launching` entry, or `{stopping: true}` if that id has since become a running session (it delegates to `stopSession`); 400 bad id shape; 403 refused by the write gate (`bad token`, or `read-only from this network`); 404 remote answers off *or* no live launch for that id |
 | `POST` | `/api/sessions/:id/stop` | 200 `{stopping: true}` (graceful) or `{stopped: true}` (`{"force": true}`); 400 bad id shape, bad path encoding, *or* a present-but-unparseable body — an absent/empty body is normal; 403 refused by the write gate (`bad token`, or `read-only from this network`); 404 remote answers off *or* no live session for that id; 405 + `Allow: POST` for any other method |
 
@@ -168,7 +163,7 @@ caps, read through `launchRailFull()` there) is the headless rail, checked once 
 exceptions, both awaits that have to come before the count: a trimmed fresh launch resolves its project, its account and the plugin inventory ([§Plugin
 trim](spawn-options.md#plugin-trim-trimplugins)), and a copy reads the original's status — (it used to run before the body was read; the
 `surface` in the body now decides which rail applies, so the body comes first). The desktop surface has its own rail,
-[below](spawn-resume.md#launching-in-the-desktop-app). It is **not** a security boundary — a
+in [spawn-resume](spawn-resume.md#launching-in-the-desktop-app). It is **not** a security boundary — a
 caller with launch rights can simply prompt one session into spawning more — it is the
 only rail against an *accident*: a retry loop, a flaky phone connection, a double-tap
 that beats React's re-render. Each launch is a real `claude` process on the account's real
@@ -205,7 +200,7 @@ unauthenticated from the same memoised probes, and the 64KB body cap bounds the 
 reordering either. Parse still runs before any filesystem work (cheapest first), so a fresh request with both a bad prompt and an unknown project reports
 the prompt.
 
-Only the prompt can fail the request outright — non-blank after trimming, and at most
+Only the prompt, `surface`, `resume`, `account` and `copy` can fail the parse outright. The prompt must be non-blank after trimming, and at most
 `PROMPT_CAP` (4000 characters, the same cap `messages.ts`'s `TEXT_CAP` sets for a reply).
 An unrecognized `model`, `effort`, `name`, or `permissionMode` is dropped or clamped
 rather than rejected, so a client sending a field this server version doesn't recognize —
@@ -267,7 +262,8 @@ rest of the app already takes, aimed at a bigger target:
   `claude --version` at boot no longer answers 404 `spawn unavailable` until restart. Callers that arrive mid-probe share one run.
 - **Off by default.** `CLAUDE_BIN` is empty out of the box — the same "unset means off"
   rule `NTFY_TOPIC` and `WHISPER_MODEL` already follow. A fresh clone cannot spawn
-  anything until an operator deliberately names a binary.
+  anything until an operator deliberately names a binary. Empty switches off launching only: account sign-in and login renewal still run the `claude` on
+  `PATH` (`claudeCommand`, `server/lib/config.ts`).
 - **The ceiling, not the request, decides how much damage a launch can do.**
   `SPAWN_MAX_PERMISSION` defaults to `auto` — real tool use, but not
   `bypassPermissions`. Reaching fully unsandboxed execution needs the host owner to
@@ -293,12 +289,11 @@ new reason:
 - **No streamed output.** The transcript is the output, and the chat drawer already
   renders it — `--output-format stream-json` would be a second rendering path for the
   same bytes.
-- **No *fresh* spawn from an existing session row.** The toolbar is still the only way to
-  start a *new* session, and rows themselves stay read-only. Continuing an *ended*
-  dashboard session from its chat drawer is a different thing, and it now exists — see
-  [resume](spawn-resume.md#resuming-an-ended-session-resume).
+- **No launch form on an existing session row.** A row starts something only through **Continue on …** and **Continue a copy on …**, which send a fixed line on
+  another account ([accounts](accounts.md#starting-and-continuing)); the copy is a new session. A free-typed follow-up to an *ended* dashboard session goes
+  through its chat drawer ([resume](spawn-resume.md#resuming-an-ended-session-resume)).
 - **A stopped launch and an orphaned one are not symmetric.** See [the stop endpoint's
-  restart hole](spawn-lifecycle.md#stopping-a-spawned-session) above — a detached child
+  restart hole](spawn-lifecycle.md#stopping-a-spawned-session) — a detached child
   outlives a server restart by design, but the store that could `stop` it does not.
 
 <!-- docs-sync:
@@ -313,5 +308,5 @@ new reason:
     - client/src/lib/spawnOptions.ts
     - client/src/lib/surface.ts
   kind: subsystem
-  verified: 3b95f4277dd6662b83468f953517b96f9e78802a
+  verified: 38e605b3770208499442089fc8d5b93b3d28dc8a
 -->

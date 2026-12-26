@@ -5,8 +5,8 @@ The two joint fits beside the pooled ratio: tokens and requests separated, and o
 
 ## The two-term fit: tokens and requests, separated
 
-The pooled ratio above is only a *price* if the 5-hour counter is charged purely
-per token. It is not. Anything charged per request lands in the `dUtil`
+The pooled ratio ([usage-rate-fit](usage-rate-fit.md#the-separated-rate--every-other-model-priced-out)) is only a *price* if the 5-hour counter is charged
+purely per token. It is not. Anything charged per request lands in the `dUtil`
 denominator with no tokens beside it, so a single ratio has nowhere to put it
 and hands all of it to the token term. Measured on live logs (2026-09-01), the
 opus:fable cost per weighted token came out at 4.2-4.4x from two estimators with
@@ -14,7 +14,7 @@ different selection biases, where the API list-price ratio is 2.00x — `bug-13`
 eliminated weighting, sample size and the `DOMINANCE` filter as explanations,
 which left a missing term. The list price is a *reference point* for that gap,
 not a target the fit is failing to hit: the limit's own weighting is unpublished
-(below).
+([usage-ledger](usage-ledger.md#what-the-weights-are-and-are-not)).
 
 Correcting `cc` from 1.25 to 2.0 did not close the gap either. Recomputed over
 the same 7 days, weighted totals rise 10.7% (opus-5) to 14.9% (fable-5) and the
@@ -30,7 +30,8 @@ behind. Five decisions carry it:
 - **Which intervals.** `gap` is out (minutes are missing, so the tokens are
   not all there) and `external` is out (utilization moved on almost no local
   spend, which is another device — fitting it would price our models for
-  someone else's turns). `mixed` is in, per above. **`idle` is in**, and that is
+  someone else's turns). `mixed` is in, as [usage-rate-fit](usage-rate-fit.md#the-separated-rate--every-other-model-priced-out) explains.
+  **`idle` is in**, and that is
   the load-bearing one: utilization is read coarsely, so spend often lands in
   one interval and its visible rise in the next, and keeping only the intervals
   where utilization moved is selection on the dependent variable. It inflates
@@ -219,5 +220,5 @@ would make the fitted number partly an echo of the rate it exists to check indep
   sources:
     - server/lib/usage-rate.ts
   kind: subsystem
-  verified: e003ef84946e1e1c3e7332db5db094b7a05b4b12
+  verified: 38e605b3770208499442089fc8d5b93b3d28dc8a
 -->

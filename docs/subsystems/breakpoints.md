@@ -79,7 +79,8 @@ The comment block is the single source of truth; every `@media` `min-width` in t
 copy of one of its numbers, and `test/guards/breakpoints.test.ts` guards that no other literal
 width sneaks in beside them.
 The Sessions ledger's two `@container` queries (950px, 1200px) are not tiers and the guard does not read them: they key on the table's own width, which the
-aside and the Width setting decide, not on the viewport.
+aside and the Width setting decide, not on the viewport. The same holds for the one on Settings' Accounts card (`.set-group.accts`, 420px), where an account
+row and the sign-in steps go to one line: two of those cards stand side by side from `xl`, each as narrow as on a phone.
 
 ## Tier blocks are section-local
 
@@ -137,5 +138,5 @@ migration:
     - client/src/components/configs/ConfigsView.tsx
     - test/guards/breakpoints.test.ts
   kind: subsystem
-  verified: e003ef84946e1e1c3e7332db5db094b7a05b4b12
+  verified: 38e605b3770208499442089fc8d5b93b3d28dc8a
 -->

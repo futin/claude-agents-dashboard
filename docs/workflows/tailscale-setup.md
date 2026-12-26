@@ -7,7 +7,8 @@ recommended route, and how the write gate treats a tailnet peer, is in [remote-a
 
 1. Install Tailscale on the host (menu-bar app, `brew install --cask tailscale` or
    [tailscale.com/download](https://tailscale.com/download)) and on the phone (App
-   Store / Play Store).
+   Store / Play Store). On WSL the Windows app is enough: `pnpm tailnet` uses its CLI, from the default `C:\Program Files\Tailscale` folder, when no native
+   one is found.
 2. Sign both into the **same account** (free personal plan covers 3 users / 100 devices).
 3. MagicDNS is on by default; find the host's stable hostname with `tailscale status` or
    in the admin console — it looks like `<host-name>.<tailnet>.ts.net`.
@@ -141,5 +142,5 @@ what is registered.
     - vite.config.ts
     - scripts/tailnet.ts
   kind: workflow
-  verified: e003ef84946e1e1c3e7332db5db094b7a05b4b12
+  verified: 38e605b3770208499442089fc8d5b93b3d28dc8a
 -->

@@ -151,7 +151,9 @@ each hour — is wrong, and the strip exists to make the real shape visible.
 
 - **Sampling:** `lib/usage-pace.ts` keeps a RAM-only ring of `{t, utilization}` per window
   (cap 720 ≈ half a day at one sample/min), appended by `refreshNow()` on each successful
-  fetch. No persistence — after a restart the pace fields are null for a few minutes.
+  fetch. It is never written to disk. After a restart the pace fields are null until the new samples cover the min span below, except the 5h ones while
+  usage recording is on: `rehydrate` (`lib/usage-history.ts`) seeds that ring from the recorded history. Once a window's `resetsAt` has passed, `state()` serves
+  it as 0% with no reset time and no pace, whatever the last fetch said (`sinceReset`, `lib/usage.ts`).
 - **Slope:** `computePace` is pure: least-recent → most-recent over a lookback window
   (5h: 30 min lookback / 5 min min-span; weekly: 6h / 30 min, since the weekly number
   moves in ~1% integer steps). Under the min span → `null`, and the header renders
@@ -166,8 +168,8 @@ each hour — is wrong, and the strip exists to make the real shape visible.
   the token bar whose axis is the window's *clock* — elapsed fill, a cyan `now` tick, and
   a red tick where the current pace projects 100%. Verdict on the right: `wall 1:37am ▮
   reset 1:50am` (red) when the projection lands before the reset, `capped ▮ reset 1:50am` (red) once the window is already at 100% — checked first,
-  because a pinned window reads a flat 0%/h slope that carries no projection — and `lasts → 1:50am` (green) otherwise. The title attribute states the mechanics in words: window start, "fully
-  resets to 0%", current burn.
+  because a pinned window reads a flat 0%/h slope that carries no projection — and `lasts → 1:50am` (green) otherwise.
+  The window's start stands under the strip and the current burn beside the reset time over the bar, both as visible text: a phone never shows a `title`.
 - **`User-Agent`:** `requestHeaders()` sends `claude-code/…`. Without a claude-code UA the
   endpoint routes to an aggressively rate-limited bucket and answers persistent 429s
   ([anthropics/claude-code#30930](https://github.com/anthropics/claude-code/issues/30930)).
@@ -192,8 +194,7 @@ boundary the record saw and the gap between them, which is how to settle this fr
 recorded data rather than by report.
 
 A third dependency on the assumption was **considered and deliberately not added**: the
-weekly token rate below reads only the *stamp*, never a length. See *The weekly window:
-what a point of the week costs*.
+weekly token rate ([usage-weekly-rate](usage-weekly-rate.md)) reads only the *stamp*, never a length.
 
 A **second** thing now depends on that assumption: the duty-cycle walk's horizon. It steps
 from now to `resetsAt`, so if the weekly window is not 7 days the walk covers the wrong
@@ -243,5 +244,5 @@ entries, and why nothing may assume 168.
     - server/api.ts
     - client/src/components/HeaderAccount.tsx
   kind: subsystem
-  verified: 3b95f4277dd6662b83468f953517b96f9e78802a
+  verified: 38e605b3770208499442089fc8d5b93b3d28dc8a
 -->

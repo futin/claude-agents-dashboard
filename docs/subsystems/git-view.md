@@ -12,7 +12,8 @@ the Projects sub-view and every other section run no poll.
 the 30s, and going hidden drops the timer, so a backgrounded tab makes no requests. The schedule is `startGitPoll` in `client/src/lib/gitPoll.ts`, written
 against injected timer and visibility functions so `test/git/git-stats-client.test.ts` drives it with fakes; the hook only hands it `document` and `window`.
 `startGitPoll` also reports when it next fires, which the hook exposes as `nextPollAtMs` beside `polling` and `skewMs` (client receipt minus the payload's
-`generatedAt`; every server clock is read shifted by it). A `refresh()` asked while a poll is out queues one more poll after it, so a poll that predates a
+`generatedAt`; the clock chip reads the fetch schedule shifted by it, while the ages in the layouts are taken against `serverNow()`,
+`client/src/lib/serverClock.ts`). A `refresh()` asked while a poll is out queues one more poll after it, so a poll that predates a
 fetch is never the last word. A `refresh()` poll — Local sync `now`, the poll after a Fetch all or a quick pull/push, and the one it queues — asks for
 `?fresh=1`, so it never gets the server's shared copy of a read that predates what the user just did; the timer's, the visibility and the follow-up polls
 do not. The mount's poll asks for `?stale=ok`, and on a `stale` answer the hook shows it, leaves `updatedAt` and `skewMs` alone (an
@@ -85,7 +86,7 @@ and Push reach (`server/lib/open-folder.ts`, argv through `runChildOk`, no
 shell). The order of its answers is `405` for a non-POST, `403 bad token` or
 `read-only from this network`, `400`, `501 open folder needs macOS`, `403 not a pinned project` for a path that is not absolute (a relative or `-`-prefixed
 one, refused before the pin list is read), `500 pins read failed` when the pin list cannot be read, `403 not a pinned project` for an absolute path no stored
-pin has, `500 open failed`,
+pin has, `500 open failed` (also for a path that is a file now, which `open` would launch in its default app),
 then `200 {ok: true}`; the hook turns each into a note under the toolbar. It is not a third kind of outbound call: `open` makes none.
 
 **A branch row** is the name (plus a "worktree" badge when `worktreePath` is set and the agent chip when a session sits on it), the divergence bar, `.git-dv`
@@ -174,5 +175,5 @@ offered again after them even if an unnamed sync still runs. The runs key is not
     - client/src/hooks/useOpenFolder.ts
     - server/lib/open-folder.ts
   kind: subsystem
-  verified: e003ef84946e1e1c3e7332db5db094b7a05b4b12
+  verified: 38e605b3770208499442089fc8d5b93b3d28dc8a
 -->
