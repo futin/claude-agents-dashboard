@@ -166,7 +166,7 @@ block, and stops if the action is blocked again.
 
 That first rule is now explicitly conditional on the tool being available, **and** carries
 a named fallback. Neither gate implies `AskUserQuestion` is in the session's tool list — a
-headless `claude -p` matches both and has no such tool, so the old unconditional wording
+headless `claude -p` started outside the dashboard matches both and has no such tool, so the old unconditional wording
 handed those sessions a contradiction (route every decision through a tool you don't have,
 and never end a turn on a prose question) and they resolved it by deciding silently and
 saying so. The instruction now says: while the tool is unavailable the rule does not apply

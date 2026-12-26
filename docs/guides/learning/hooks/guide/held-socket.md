@@ -35,7 +35,7 @@ sequenceDiagram
 The whole mechanism is six lines:
 
 ```ts
-// server/api.ts:970-976
+// server/api.ts:978-984
 let questionId = '';
 res.on('close', () => { if (questionId) cancelPending(sessionId, questionId); });
 questionId = register(sessionId, questions, clampTimeout(body.timeoutMs), (result: WaitResult) => {
@@ -48,7 +48,7 @@ if (res.destroyed) cancelPending(sessionId, questionId);
 **Why the push comes last:**
 
 ```ts
-// server/api.ts:978-979
+// server/api.ts:986-987
 // Last, so a refused registration never pushes. Returns immediately — the
 // response above stays held either way.
 ```
@@ -131,7 +131,7 @@ stateDiagram-v2
 interrupted — shows up only as a closed socket:
 
 ```ts
-// server/api.ts:966-969
+// server/api.ts:974-977
 // The hook's socket closing IS the signal that nobody is waiting any more
 // (session interrupted, hook killed, CLI hook timeout). Listen before
 // registering, and re-check after, so a socket that dies during the body read
@@ -145,7 +145,7 @@ again. The `res.destroyed` re-check catches exactly that window.
 **Why `cancel` takes a `questionId`:**
 
 ```ts
-// server/lib/pending.ts:256-258
+// server/lib/pending.ts:271-273
 export function cancel(sessionId: string, questionId: string): void {
   store.cancel(sessionId, entry => entry.questionId === questionId);
 }
@@ -172,7 +172,7 @@ which is what makes a stale phone tab 404 instead of answering the wrong questio
 ## 5. No locking, and the invariant that makes that safe
 
 ```ts
-// server/lib/pending.ts:225-229
+// server/lib/pending.ts:240-244
 /**
  * Answer (or dismiss) a session's pending question. Synchronous by design:
  * Node is single-threaded, so two tabs submitting at once means the first wins
@@ -216,7 +216,7 @@ module for what differs, and its call site passes only what the shared code cann
 *declines* to check:
 
 ```ts
-// server/lib/pending.ts:131-132
+// server/lib/pending.ts:134-135
  * Values are deliberately NOT checked against the option labels: the terminal
  * dialog always offers a free-text "Other", and the panel mirrors that.
 ```

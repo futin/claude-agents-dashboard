@@ -28,7 +28,7 @@ flowchart LR
 **Why the server owns the deadline rather than curl:**
 
 ```bash
-# scripts/ask-remote-hook.sh:94-96
+# scripts/ask-remote-hook.sh:111-113
 # 3. Register and wait. The server resolves this itself at the deadline, so
 #    curl's own cap is only a backstop for a hung server. A non-2xx, a reset
 #    (server restarted), or a timeout all mean: use the terminal dialog.
@@ -262,7 +262,7 @@ So flipping the toggle off stops *new* waits from registering but does not stran
 held. And the toggle handler releases the held ones deliberately:
 
 ```ts
-// server/lib/pending.ts:260-270
+// server/lib/pending.ts:275-285
 /**
  * Hand every waiting question back to its terminal dialog. Used when the toggle
  * is switched off: "stop accepting remote answers" should release the waits it

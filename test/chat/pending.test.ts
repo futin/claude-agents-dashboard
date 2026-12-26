@@ -449,6 +449,82 @@ export async function run(): Promise<number> {
     resetStore();
   })) p++; else f++;
 
+  /* ------------------------------------------- a session with no terminal (headless) */
+
+  if (test('headless: an unanswered end carries words for the model, by who ended it; an answer does not', () => {
+    const end = (finish: (id: string) => void): WaitResult => {
+      resetStore();
+      const w = waiter();
+      finish(register('s1', [AUTH], 60_000, w.resolve, true));
+      assert.strictEqual(w.results.length, 1);
+      return w.results[0];
+    };
+    const skipped = end(questionId => { answer('s1', { questionId, dismiss: true }); });
+    assert.strictEqual(skipped.status, 'dismissed');
+    assert.match(skipped.unansweredReason ?? '', /skipped/);
+    assert.match(skipped.unansweredReason ?? '', /nothing was approved/);
+    const answered = end(questionId => { answer('s1', { questionId, answers: [{ index: 0, selected: ['OAuth'] }] }); });
+    assert.strictEqual(answered.status, 'answered');
+    assert.ok(!('unansweredReason' in answered));
+  })) p++; else f++;
+
+  if (await testAsync('headless: a deadline says nobody answered', async () => {
+    resetStore();
+    const w = waiter();
+    register('s1', [AUTH], 5, w.resolve, true);
+    await new Promise(r => setTimeout(r, 40));
+    assert.strictEqual(w.results[0]?.status, 'timeout');
+    assert.match(w.results[0]?.unansweredReason ?? '', /Nobody answered/);
+    assert.match(w.results[0]?.unansweredReason ?? '', /nothing was approved/);
+  })) p++; else f++;
+
+  if (test('headless: the browser is told, a terminal-backed question carries no flag', () => {
+    resetStore();
+    register('s1', [AUTH], 60_000, waiter().resolve, true);
+    register('s2', [AUTH], 60_000, waiter().resolve);
+    assert.strictEqual(getPending('s1')?.headless, true);
+    assert.ok(!('headless' in getPending('s2')!));
+    resetStore();
+  })) p++; else f++;
+
+  if (test('headless: sweepDecided leaves it, there is no card in a terminal that could have won', () => {
+    resetStore();
+    const w = waiter(), t = waiter();
+    register('s1', [AUTH], 60_000, w.resolve, true);
+    register('s2', [AUTH], 60_000, t.resolve);
+    assert.strictEqual(sweepDecided(() => true), 1);
+    assert.strictEqual(w.results.length, 0);
+    assert.strictEqual(t.results.length, 1);
+    resetStore();
+  })) p++; else f++;
+
+  if (test('headless: an unanswered end is no hand-off to a terminal dialog', () => {
+    resetStore();
+    resetPermissions();
+    for (const [id, headless] of [['s1', true], ['s2', false]] as const) {
+      answer(id, { questionId: register(id, [AUTH], 60_000, waiter().resolve, headless), dismiss: true });
+    }
+    assert.strictEqual(handedToTerminal('s1'), false);
+    assert.strictEqual(handedToTerminal('s2'), true);
+    resetPermissions();
+  })) p++; else f++;
+
+  if (await testAsync('headless: sweepIdle keeps it when you are back at the keyboard, and releases the terminal-backed one', async () => {
+    await inTmpCwdAsync(async () => {
+      resetStore();
+      setSettings({ idleSecs: 60 });
+      const w = waiter(), t = waiter();
+      register('s1', [AUTH], 60_000, w.resolve, true);
+      register('s2', [AUTH], 60_000, t.resolve);
+      setIdleReader(() => 3);
+      try {
+        assert.strictEqual(await sweepIdle(), 1);
+        assert.strictEqual(w.results.length, 0);
+        assert.deepStrictEqual(t.results, [{ status: 'released' }]);
+      } finally { setIdleReader(null); resetStore(); }
+    });
+  })) p++; else f++;
+
   /* ----------------------------------------------------- idle auto-release */
 
   if (await testAsync('sweepIdle releases a held question when you are back at the keyboard', async () => {

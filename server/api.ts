@@ -965,6 +965,12 @@ export async function serveQuestionWait(config: Config, req: IncomingMessage, re
   const questions = sanitizeQuestions(body.toolInput);
   if (questions.length === 0) return sendJson(res, 400, { error: 'no usable questions' });
 
+  // A session this server started has no dialog anywhere, so its question is held at the desk too. The hook cannot tell it from another front end without a
+  // TTY (an editor extension, some program's `claude -p`), so it offers both and the store decides, as for the Stop hook's hold (#781). Those others keep
+  // the at-desk rule: `dismissed` hands the question back to whatever they show.
+  const headless = body.headless === true && ownsLiveChild(sessionId);
+  if (body.atDesk === true && !headless) return sendJson(res, 200, { status: 'dismissed' } satisfies WaitResult);
+
   // The hook's socket closing IS the signal that nobody is waiting any more
   // (session interrupted, hook killed, CLI hook timeout). Listen before
   // registering, and re-check after, so a socket that dies during the body read
@@ -974,7 +980,7 @@ export async function serveQuestionWait(config: Config, req: IncomingMessage, re
   questionId = register(sessionId, questions, clampTimeout(body.timeoutMs), (result: WaitResult) => {
     if (res.writableEnded) return;
     sendJson(res, 200, result);
-  });
+  }, headless);
   if (res.destroyed) cancelPending(sessionId, questionId);
 
   // Last, so a refused registration never pushes. Returns immediately — the

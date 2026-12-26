@@ -158,7 +158,7 @@
     that starts with dashes and treats it as the next option, not as the previous one's value.</p>
     <p>So the prompt goes somewhere the flag parser never looks. <code>launch</code> writes it to
     the child's stdin and closes the stream:</p>
-<pre>// spawn.ts:931-932
+<pre>// spawn.ts:934-935
   child.stdin?.write(input.prompt);
   child.stdin?.end();</pre>
     <p>The obvious alternative — append the prompt to argv, quote it carefully — fails because
@@ -176,7 +176,7 @@
  *    which re-tokenizes it — the exact step that turns a value into code if
  *    it contains a quote, `;`, `$(...)`, or a stray space. Array-form `spawn`</pre>
     <p>The actual call keeps that promise, and the option that would break it is simply absent:</p>
-<pre>// spawn.ts:909
+<pre>// spawn.ts:912
     child = doSpawn(config.claudeBin, args, { cwd: ref.path, env, detached: true, stdio: ['pipe', 'ignore', 'pipe'] });</pre>
     <p><code>shell: true</code> is genuinely tempting: it is what lets you write
     <code>cd dir &amp;&amp; claude …</code>, expand a <code>~</code>, or glob a path. Every one of
@@ -272,7 +272,7 @@ const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9 ._-]*$/;</pre>
       <p>No — the two appearances are different flags' values. <code>-n</code> takes the name as the
       session's display name (<code>spawn.ts:270</code>), and <code>--remote-control</code> takes its
       own optional name argument (<code>spawn.ts:274-277</code>):</p>
-<pre>// spawn.ts:359-362
+<pre>// spawn.ts:362-365
   if (input.remoteControl) {
     args.push('--remote-control');
     if (input.name) args.push(input.name);
@@ -467,7 +467,7 @@ export function clampPermission(requested: unknown, ceiling: unknown): Permissio
     <h2>Register first, spawn second</h2>
     <p>The store entry is created <em>before</em> the process is, which looks backwards until you
     ask where a synchronous failure would otherwise be recorded:</p>
-<pre>// spawn.ts:898-913 (compacted here)
+<pre>// spawn.ts:901-916 (compacted here)
   entries.set(sessionId, entry);
   …
   let child: ChildProcess;
@@ -493,7 +493,7 @@ export function clampPermission(requested: unknown, ceiling: unknown): Permissio
     <h2>Two environment variables, deleted on purpose</h2>
     <p>The child inherits this server's environment with two keys removed, and each set back only to a value
     this server chose (<code>folderEnv</code> does the same for the account's config folder):</p>
-<pre>// spawn.ts:838-842
+<pre>// spawn.ts:841-845
   const env = folder ? folderEnv(process.env, folder.dir) : { ...process.env };
   delete env.CLAUDE_CODE_ENTRYPOINT;
   if (config.spawnOwnEntrypoint) env.CLAUDE_CODE_ENTRYPOINT = DASHBOARD_ENTRYPOINT;
@@ -525,7 +525,7 @@ export function clampPermission(requested: unknown, ceiling: unknown): Permissio
     stdin/stderr streams, and a nonzero <code>'exit'</code> — and all four route through one
     function, safe to call twice or after the entry is gone (spawn.ts:669-682).</p>
     <p>The third of those is the one worth slowing down for:</p>
-<pre>// spawn.ts:928-930
+<pre>// spawn.ts:931-933
   child.stdin?.on('error', err =&gt; {
     fail(sessionId, undefined, errMessage(err), child);
   });</pre>
@@ -661,7 +661,7 @@ export function clampPermission(requested: unknown, ceiling: unknown): Permissio
     <p class="eyebrow">Section 4 · The store</p>
     <h2>A store defined by what it refuses to be</h2>
     <p>The store's doc comment opens with a charter, and what it refuses is the part worth reading:</p>
-<pre>// spawn.ts:546-556
+<pre>// spawn.ts:549-559
  * RAM-only store of launches still being watched. Charter: explain the first
  * ~3 seconds of a launch, report ones that never became a real session — and,
  * since the Stop control, **hold the live `ChildProcess` handle for as long as
@@ -693,14 +693,14 @@ export function clampPermission(requested: unknown, ceiling: unknown): Permissio
   <div class="card card-concept">
     <h2>No reaper, because someone is already looking</h2>
     <p>Here is the direct contrast with the other three paths, in the code's own words:</p>
-<pre>// spawn.ts:989-992
+<pre>// spawn.ts:992-995
  * Expiry is evaluated lazily here rather than on a timer: `pending.ts`/
  * `plans.ts`/`messages.ts` each need a reaper because nothing else would ever
  * read their entries, but the dashboard already polls every 3s, so the next
  * `listLaunching` call is strictly simpler and cannot hold the process open.</pre>
     <p>Expiry is a side effect of being read. Both TTLs are checked inside the loop that builds
     the response, and an expired entry is dealt with on the way past:</p>
-<pre>// spawn.ts:999-1016 (compacted here)
+<pre>// spawn.ts:1002-1019 (compacted here)
   for (const [id, entry] of entries) {
     …
     if (entry.state === 'running') continue;
@@ -727,7 +727,7 @@ export function clampPermission(requested: unknown, ceiling: unknown): Permissio
     <h2>A rail against accidents, not attackers</h2>
     <p><code>MAX_LAUNCHING</code> caps in-flight launches at four, and the comment is unusually
     careful to say what kind of limit it is <em>not</em>:</p>
-<pre>// spawn.ts:671-678
+<pre>// spawn.ts:674-681
  *  - **`'launching'` only.** A `failed` entry lingers for `FAIL_TTL_MS`
  *    (5 minutes) purely so the UI can explain itself, and it holds no process
  *    at all — letting it hold a slot would lock a user out of launching for
@@ -879,7 +879,7 @@ export function clampPermission(requested: unknown, ceiling: unknown): Permissio
   <div class="card card-concept">
     <h2>The witness that proves nothing</h2>
     <p>Adoption has one exception, and it is the case where the evidence is worthless:</p>
-<pre>// spawn.ts:1040-1046
+<pre>// spawn.ts:1043-1049
     // A resume entry's id names a transcript that already exists, so seeing it
     // in a scan proves nothing — adopting it here would swallow a failure
     // before the user's next poll could ever render it. Resume entries reach
@@ -906,7 +906,7 @@ export function clampPermission(requested: unknown, ceiling: unknown): Permissio
     <h2>Stopping a launch is a deletion, not a state</h2>
     <p>Stopping goes through <code>stopSession</code>, and for an entry still launching it signals the child
     and removes the entry in the same breath:</p>
-<pre>// spawn.ts:1089-1099
+<pre>// spawn.ts:1092-1102
 export function stopSession(id: string, now: number = Date.now()): StopResult {
   const entry = entries.get(id);
   if (!entry || !entry.child || entry.state === 'failed') return 'not-found';

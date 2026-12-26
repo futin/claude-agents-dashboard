@@ -81,6 +81,18 @@ export async function run(): Promise<number> {
       await m.unmount();
     }));
 
+    tally(await test('a session with no terminal is not told to answer there: the hint drops it and the button skips; otherwise both name the terminal', async () => {
+      const labels = async (headless: boolean) => {
+        const pending = { ...ask('q1', [pickOne]), ...(headless ? { headless: true as const } : {}) };
+        const m = await render(h(QuestionPanel, { state: makeState({ pending }).state }));
+        const out = [$(m.container, '.qp-head').textContent?.includes('or in the terminal'), $(m.container, '.qp-term').textContent];
+        await m.unmount();
+        return out;
+      };
+      assert.deepStrictEqual(await labels(true), [false, 'skip question']);
+      assert.deepStrictEqual(await labels(false), [true, 'answer in the terminal']);
+    }));
+
     tally(await test('pick-one: a tap picks, another row replaces it, a second tap on the picked row clears it', async () => {
       const m = await render(h(QuestionPanel, { state: makeState({ pending: ask('q1', [pickOne]) }).state }));
       const [main, dev] = [...m.container.querySelectorAll<HTMLButtonElement>('.qp-opt')];

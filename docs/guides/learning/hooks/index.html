@@ -278,16 +278,16 @@ TOOL=$(printf '%s' "$INPUT" | jq -r '.tool_name // empty' 2&gt;/dev/null)
 <p>The keystone. Everything else in this subsystem is scaffolding around one idea.</p>
 <blockquote><p>Mental model: a hook that has no native way to answer can still get words to the model: a denial whose <em>reason</em> states the choice.</p></blockquote>
 <h3 id="answer-channel--1-the-trick">1. The trick</h3>
-<pre><code># scripts/ask-remote-hook.sh:125-131
-jq -cn --arg r "$REASON" '{
-  hookSpecificOutput: {
-    hookEventName: "PreToolUse",
-    permissionDecision: "deny",
-    permissionDecisionReason: $r
-  }
-}'</code></pre>
+<pre><code># scripts/ask-remote-hook.sh:102-108
+  jq -cn --arg r "$1" '{
+    hookSpecificOutput: {
+      hookEventName: "PreToolUse",
+      permissionDecision: "deny",
+      permissionDecisionReason: $r
+    }
+  }'</code></pre>
 <p>The reason is written to be read as an answer, not as a refusal:</p>
-<pre><code>// server/lib/pending.ts:166-167
+<pre><code>// server/lib/pending.ts:169-170
 return `The user answered via the dashboard (not the terminal dialog) — ${lines[0]}. `
   + 'Treat this as the user\'s selection and continue; do not ask again.';</code></pre>
 <p><strong>What it does:</strong> the tool call fails, and the failure message tells the model what you picked. The model reads denial reasons and adapts — that behaviour already existed — so a denial whose reason names your choice is functionally an answer.</p>
@@ -297,7 +297,7 @@ return `The user answered via the dashboard (not the terminal dialog) — ${line
 <p>The cost is visible in the code rather than hidden: <code>composeReason</code> <strong>has</strong> to end with <em>"do not ask again"</em>, because a denied <code>AskUserQuestion</code> is otherwise an open invitation to retry. That sentence is load-bearing. Deleting it would produce a loop where every remote answer triggers the same question again.</p>
 <h3 id="answer-channel--2-three-events-three-json-shapes">2. Three events, three JSON shapes</h3>
 <p>Nothing unifies the output formats. Each event wants its own:</p>
-<pre><code># scripts/ask-remote-hook.sh:127-130  (PreToolUse — flat string)
+<pre><code># scripts/ask-remote-hook.sh:104-107  (PreToolUse — flat string)
     hookEventName: "PreToolUse",
     permissionDecision: "deny",
     permissionDecisionReason: $r
@@ -306,16 +306,16 @@ return `The user answered via the dashboard (not the terminal dialog) — ${line
     hookEventName: "PermissionRequest",
     decision: { behavior: "deny", message: $r }
   }</code></pre>
-<pre><code># scripts/stop-notify-hook.sh:216  (Stop — top level, no hookSpecificOutput at all)
+<pre><code># scripts/stop-notify-hook.sh:193  (Stop — top level, no hookSpecificOutput at all)
 jq -cn --arg r "$REASON" '{decision: "block", reason: $r}'</code></pre>
 <p><code>PreToolUse</code> takes a flat <code>permissionDecision</code> string plus a sibling reason field. <code>PermissionRequest</code> takes a nested <code>decision</code> object with <code>behavior</code> and <code>message</code>. <code>Stop</code> takes neither wrapper — <code>decision</code> and <code>reason</code> at the top level.</p>
 <p><strong>Why the scripts hard-code these rather than sharing a helper:</strong> they were each verified against a specific CLI build, and the comments say so — <a href="../../../../scripts/stop-notify-hook.sh"><code>stop-notify-hook.sh:13-14</code></a> records <em>"the ONLY output shape the CLI accepts for a Stop block (verified against 2.1.233)"</em>. A shared emitter would hide which shape was confirmed where, and the shapes have no common structure to factor out anyway. Three call sites, three literals, three provenance notes.</p>
 <h3 id="answer-channel--3-the-reason-is-always-composed-server-side">3. The reason is always composed server-side</h3>
 <p>Every one of the three scripts pulls <code>.reason</code> out of the HTTP response and prints it verbatim. None of them writes prose. From <code>ask-remote-hook.sh</code>:</p>
-<pre><code># scripts/ask-remote-hook.sh:124-124
-# 5. Fallback: the prose, composed server-side (pending.ts composeReason), never here.</code></pre>
+<pre><code># scripts/ask-remote-hook.sh:146-146
+# 6. Fallback: the prose, composed server-side (pending.ts composeReason), never here.</code></pre>
 <p><strong>Why prose lives in TypeScript and not in the shell:</strong> it is testable there. <code>composeReason</code> is a pure function over questions and answers, and it has real logic — a single question gets one sentence, several get a bulleted list:</p>
-<pre><code>// server/lib/pending.ts:159-172
+<pre><code>// server/lib/pending.ts:162-175
 export function composeReason(questions: PendingQuestionItem[], answers: QuestionAnswer[]): string {
   const byIndex = new Map(answers.map(a =&gt; [a.index, a.selected]));
   const lines = questions.map((q, i) =&gt; {
@@ -389,7 +389,7 @@ export function composeReason(questions: PendingQuestionItem[], answers: Questio
         stroke="var(--line)" stroke-width="1.5" marker-end="url(#ar-held)"/><text x="484" y="378" fill="var(--muted)" font-size="11" text-anchor="start">settle → clear, delete, resolve</text><line x1="440" y1="409" x2="88" y2="409" stroke="var(--accent)"
     stroke-width="1.5" marker-end="url(#ar-held)"/><text x="264" y="403" fill="var(--muted)" font-size="11" text-anchor="middle">resolve fires → curl returns</text></svg></div><p class="caption">The handler’s job is to NOT answer. The socket stays open until the store settles the entry.</p>
 <p>The whole mechanism is six lines:</p>
-<pre><code>// server/api.ts:970-976
+<pre><code>// server/api.ts:978-984
 let questionId = '';
 res.on('close', () =&gt; { if (questionId) cancelPending(sessionId, questionId); });
 questionId = register(sessionId, questions, clampTimeout(body.timeoutMs), (result: WaitResult) =&gt; {
@@ -398,7 +398,7 @@ questionId = register(sessionId, questions, clampTimeout(body.timeoutMs), (resul
 });
 if (res.destroyed) cancelPending(sessionId, questionId);</code></pre>
 <p><strong>Why the push comes last:</strong></p>
-<pre><code>// server/api.ts:978-979
+<pre><code>// server/api.ts:986-987
 // Last, so a refused registration never pushes. Returns immediately — the
 // response above stays held either way.</code></pre>
 <p>Every gate that can reject the registration runs before <code>maybeSend</code>, so you never get a "question waiting" buzz for a question that was rejected as malformed.</p>
@@ -445,14 +445,14 @@ if (res.destroyed) cancelPending(sessionId, questionId);</code></pre>
        font-family="ui-monospace, SFMono-Regular, Menlo, monospace"><text x="310" y="306">Cancelled</text></g><text x="414" y="306" fill="var(--muted)" font-size="11" text-anchor="start">no resolve — nobody left</text><line x1="358" y1="54" x2="300" y2="280" stroke="var(--line)"
     stroke-width="1.5" marker-end="url(#ar-race)"/><text x="208" y="306" fill="var(--muted)" font-size="11" text-anchor="end">socket closes</text></svg></div><p class="caption">Only Cancelled skips resolve — a closed socket means there is nobody left to answer to.</p>
 <p><code>Cancelled</code> is the one that needed care. The hook dying — Ctrl-C, CLI hook timeout, session interrupted — shows up only as a closed socket:</p>
-<pre><code>// server/api.ts:966-969
+<pre><code>// server/api.ts:974-977
 // The hook's socket closing IS the signal that nobody is waiting any more
 // (session interrupted, hook killed, CLI hook timeout). Listen before
 // registering, and re-check after, so a socket that dies during the body read
 // can't leave an entry parked until its deadline.</code></pre>
 <p><strong>Why both a listener and a re-check:</strong> <code>readJsonBody</code> is <code>await</code>ed, so the socket can die <em>during</em> the body read — before the listener is attached, after which <code>close</code> never fires again. The <code>res.destroyed</code> re-check catches exactly that window.</p>
 <p><strong>Why <code>cancel</code> takes a <code>questionId</code>:</strong></p>
-<pre><code>// server/lib/pending.ts:256-258
+<pre><code>// server/lib/pending.ts:271-273
 export function cancel(sessionId: string, questionId: string): void {
   store.cancel(sessionId, entry =&gt; entry.questionId === questionId);
 }</code></pre>
@@ -467,7 +467,7 @@ export function cancel(sessionId: string, questionId: string): void {
     },</code></pre>
 <p>The map is keyed by session, so a re-registration replaces the entry. Without the id check, a <em>late</em> socket-close from the dead first wait would delete the <em>live</em> second one. The id makes every terminal operation idempotent per entry. The browser echoes it back when answering too, which is what makes a stale phone tab 404 instead of answering the wrong question.</p>
 <h3 id="held-socket--5-no-locking-and-the-invariant-that-makes-that-safe">5. No locking, and the invariant that makes that safe</h3>
-<pre><code>// server/lib/pending.ts:225-229
+<pre><code>// server/lib/pending.ts:240-244
 /**
  * Answer (or dismiss) a session's pending question. Synchronous by design:
  * Node is single-threaded, so two tabs submitting at once means the first wins
@@ -483,7 +483,7 @@ export function cancel(sessionId: string, questionId: string): void {
  * the map, `settle`, supersede-on-register, the stale-id-safe `cancel`, the test reset, and the 5 s `backAtDesk()` sweep.</code></pre>
 <p>The <em>state machine</em> is one; the <em>types</em> share nothing. <code>pending.ts</code> validates a structured answer against the questions it claims to answer; <code>messages.ts</code> takes a string; <code>plans.ts</code> has one verdict. These used to be three copies. <code>createWaitStore&lt;E, R&gt;</code> is parameterized over the entry type, which carries the payload, and the result type, which is the verdict union. Validation never enters it: each store checks a submission before it settles the entry. Each store keeps its own module for what differs, and its call site passes only what the shared code cannot know.</p>
 <p><code>pending.ts</code> also carries validation the others don't need, and it is worth noting what it <em>declines</em> to check:</p>
-<pre><code>// server/lib/pending.ts:131-132
+<pre><code>// server/lib/pending.ts:134-135
  * Values are deliberately NOT checked against the option labels: the terminal
  * dialog always offers a free-text "Other", and the panel mirrors that.</code></pre>
 <p>Rejecting unknown values would be the obvious "safer" choice and would break the free-text path that the terminal dialog has always had. The caps (<code>SELECTED_CAP = 500</code>) do the memory-safety job instead.</p>
@@ -552,7 +552,7 @@ export function cancel(sessionId: string, questionId: string): void {
 # server skips the push you would not want mid-chat.</code></pre>
 <p>Bailing on that flag would cap the conversation at exactly <strong>one</strong> reply, because the second turn-end is by definition a mid-hook-conversation stop.</p>
 <p>So the flag changed jobs. It is no longer control flow; it is data:</p>
-<pre><code># scripts/stop-notify-hook.sh:194-200
+<pre><code># scripts/stop-notify-hook.sh:171-177
 BODY=$(jq -cn \
   --arg sid "$SESSION_ID" \
   --arg pm "$PERM_MODE" \
@@ -566,7 +566,7 @@ BODY=$(jq -cn \
 <p>The script is invoked fresh per stop, with no memory. Any counter would have to live on disk or on the server, and a bug in it means a session that never stops. Delegating to the platform is strictly better here.</p>
 <h3 id="stop-loop--3-two-exits-and-the-old-behaviour-preserved-byte-for-byte">3. Two exits, and the old behaviour preserved byte-for-byte</h3>
 <p><code>notify_fallback</code> is a shell function used as a jump target:</p>
-<pre><code># scripts/stop-notify-hook.sh:121-128
+<pre><code># scripts/stop-notify-hook.sh:98-105
 notify_fallback() {
   [ "$SHA" = "true" ] &amp;&amp; exit 0
   BODY=$(jq -cn --arg sid "$SESSION_ID" --arg pm "$PERM_MODE" \
@@ -833,7 +833,7 @@ async function afkClausePasses(policy: NotifyPolicy, ctx: PredicateContext): Pro
        font-family="ui-monospace, SFMono-Regular, Menlo, monospace"><text x="95" y="291">5s … 1800s</text></g><g fill="var(--fg)" font-size="12"><text x="188" y="286">clampTimeout bound</text></g><text x="188" y="302" fill="var(--muted)" font-size="11" text-anchor="start">owner: pending.ts</text><text x="520" y="60" fill="var(--muted)" font-size="11" text-anchor="middle">each layer is</text><text x="520" y="76" fill="var(--muted)" font-size="11" text-anchor="middle">strictly larger</text><text x="520" y="92" fill="var(--muted)" font-size="11" text-anchor="middle">than the one</text><text x="520" y="108" fill="var(--muted)" font-size="11" text-anchor="middle">it guards</text></svg></div><p class="caption">Getting the ladder wrong degrades to the terminal dialog — never to a broken session.</p>
 <div class="tablewrap"><table><thead><tr><th>Layer</th><th>Value</th><th>Owner</th><th>What it guards against</th></tr></thead><tbody><tr><td>Health probe</td><td><code>curl -m 1</code></td><td>the hook</td><td>A hung or absent dashboard adding latency to every prompt</td></tr><tr><td>The window</td><td><code>TIMEOUT_S</code>, default 600s</td><td>the server's <code>setTimeout</code></td><td>Waiting forever for an answer that isn't coming</td></tr><tr><td>curl cap</td><td><code>TIMEOUT_S + 15</code></td><td>the hook</td><td>A server that accepted the POST and then hung</td></tr><tr><td>CLI hook timeout</td><td><code>timeout: 630</code> in settings.json</td><td>Claude Code</td><td>A hook that never returns</td></tr><tr><td>Store clamp</td><td>5s … 1800s</td><td><code>clampTimeout</code></td><td>A hostile or absurd hook-supplied value</td></tr></tbody></table></div>
 <p><strong>Why the server owns the deadline rather than curl:</strong></p>
-<pre><code># scripts/ask-remote-hook.sh:94-96
+<pre><code># scripts/ask-remote-hook.sh:111-113
 # 3. Register and wait. The server resolves this itself at the deadline, so
 #    curl's own cap is only a backstop for a hung server. A non-2xx, a reset
 #    (server restarted), or a timeout all mean: use the terminal dialog.</code></pre>
@@ -973,7 +973,7 @@ export function notifyGateOpen(
 <p><code>requireAutoMode</code> is the reason <code>permissionMode</code> is threaded through every hook POST — you will see <code>--arg pm "$PERM_MODE"</code> in all four POSTing scripts, with the note <em>"Absent on older CLIs, which simply never satisfy that layer."</em> A missing field disables one policy layer rather than erroring.</p>
 <p><strong>Stack 4 — the wait endpoint vs the answer endpoint.</strong> One asymmetry that reads as a slip until you follow it through. <code>serveQuestionWait</code> gates on <code>getState(config).remoteAnswer</code> (env <strong>and</strong> toggle); <code>serveSessionAnswer</code> gates on <code>config.remoteAnswer</code> (env only).</p>
 <p>So flipping the toggle off stops <em>new</em> waits from registering but does not strand one already held. And the toggle handler releases the held ones deliberately:</p>
-<pre><code>// server/lib/pending.ts:260-270
+<pre><code>// server/lib/pending.ts:275-285
 /**
  * Hand every waiting question back to its terminal dialog. Used when the toggle
  * is switched off: "stop accepting remote answers" should release the waits it

@@ -183,7 +183,7 @@ export default function QuestionPanel({ state, onDraft }: {
     <div className="qpanel">
       <PanelHead
         badge="waiting on you"
-        hint="answer here, or in the terminal"
+        hint={pending.headless ? 'answer here' : 'answer here, or in the terminal'}
         onMinimise={() => setMinimised(true)}
       />
 
@@ -257,7 +257,7 @@ export default function QuestionPanel({ state, onDraft }: {
           button, hard right — and disabled until every question is answered */}
       <div className="qp-actions right">
         <button type="button" className="qp-term" disabled={busy} onClick={() => void dismiss()}>
-          answer in the terminal
+          {pending.headless ? 'skip question' : 'answer in the terminal'}
         </button>
         <button type="button" className="qp-send" disabled={busy || !complete} onClick={send}>
           {busy ? 'sending…' : 'send answer'}

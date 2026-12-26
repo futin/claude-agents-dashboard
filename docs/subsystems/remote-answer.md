@@ -20,6 +20,7 @@ tool call with your picks filled in, which the session records as your answer. E
 else — dashboard down, nobody answers in time, you hit **answer in the terminal** — falls
 through to the normal terminal dialog, so the feature can only ever add an option, never
 take one away. If the dashboard isn't running, the probe gives up in under a second.
+A session the dashboard started has no such dialog, and works differently at three points: [§Sessions with no dialog](#sessions-with-no-dialog).
 
 - **Three gates, because a question can't be in both places.** The terminal dialog
   renders only once the hook exits, so "visible in the terminal" and "answerable from the
@@ -34,7 +35,7 @@ take one away. If the dashboard isn't running, the probe gives up in under a sec
      dismissAllMessages()` — so waits already held are handed back instead of parked until
      their deadlines (~25ms measured).
   3. **Keyboard idle** — actually away? macOS `ioreg -c IOHIDSystem` `HIDIdleTime`,
-     ~40ms. Below the threshold the hook exits 0 immediately, so at-the-desk behaviour is
+     ~40ms. Below the threshold the hook exits 0 immediately when the session has a dialog, so at-the-desk behaviour is
      byte-for-byte the pre-hook behaviour. **Unreadable idle counts as at-desk** — never
      hide the dialog on a guess, which also means non-macOS effectively opts out unless the
      threshold is `0` (skip the check, always wait). Unreadable and non-numeric idle are both pinned by `test/hooks/hook-decisions.test.ts`.
@@ -119,7 +120,7 @@ guaranteed reaper, which is also the stale-answer guard: a late submit finds not
 404. A `cancel` with a stale `questionId` is a no-op, so a late socket close can't evict
 a newer wait. Node is single-threaded and `answer` validates-deletes-resolves
 synchronously, so two tabs racing means the first wins and the second gets a clean 404 —
-no locking. Every settle that is **not** `answered` also calls `noteTerminalHandoff`
+no locking. Every settle that is **not** `answered`, in a session that has a dialog, also calls `noteTerminalHandoff`
 (`lib/permissions.ts`): the terminal dialog is about to take over and will report itself as
 a permission event seconds later, and that record suppresses the push for it — a prompt you
 chose to walk over and answer is not news (see [push-notify](push-notify.md)).
@@ -172,11 +173,25 @@ already decide this?" versus "is the user back?".
   `ioreg` takes. A tick that fires while the previous one is still reading does nothing, so reads never overlap. The release decision is made after the
   read lands, against each store's state *then*: an entry answered while the read was pending is not released, and one added meanwhile waits for the
   next tick.
-- **No headless exemption here**, unlike [remote-message](remote-message.md). A reply window
-  is the only channel a [dashboard-spawned](spawn.md) `claude -p` session has, so releasing
-  one orphans it — a question is not: `ask-remote-hook.sh` does no TTY detection at all, so
-  a headless session's question already falls through to the CLI's own handling whenever
-  you are at the desk. Releasing it lands in the same place.
+- **Headless holds are exempt**, as in [remote-message](remote-message.md): coming back to
+  the desk gives you no dialog to answer in (next section).
+
+## Sessions with no dialog
+
+A [dashboard-spawned](spawn.md) `claude -p` session has the tool ([spawn-options](spawn-options.md#the-question-tool)) but no terminal or app, so the panel is
+the question's only channel.
+
+- **Who counts.** The hook sends `headless` (`no_dialog` in `scripts/hook-common.sh`, the Stop hook's test too) and `atDesk`. The server believes `headless` only
+  for a session it holds a live child for (`ownsLiveChild`), because another front end without a TTY looks the same to the hook. For anything else an `atDesk`
+  question is answered `dismissed` at once, with no push, and that front end shows its own dialog.
+- **It is held at the desk too**, and neither sweep ends it: only an answer, a skip or the deadline does. `sweepDecided` reads a grown transcript as "the
+  terminal card won", and here there is no card.
+- **No answer needs words.** A silent hook makes the CLI fail the call with "Stream closed". So any end but an answer carries `unansweredReason`, which the
+  hook returns as a deny: nobody picked an option, nothing was approved, do not ask again now, do the rest and say what still needs a decision.
+- **The panel says so.** `PendingQuestion.headless` turns the hint into "answer here" and the button into **skip question**.
+
+After a dashboard restart the child handles are gone, so a session still running from before is treated as any other front end: away it is held, at the desk its
+question fails with "Stream closed" and it goes on. A resume from the drawer brings it back.
 
 ## Invariants
 

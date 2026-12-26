@@ -1,7 +1,7 @@
 # Spawn options
 
 The flags and environment a launch can carry — the CLI mechanics they rest on, Remote Control, Close when done, the suggestion marker, the plugin trim and the
-own entrypoint label — and the permission ladder that bounds them all. Part of [spawn.md](spawn.md).
+own entrypoint label, the question tool — and the permission ladder that bounds them all. Part of [spawn.md](spawn.md).
 
 ## Verified against the CLI (2.1.233)
 
@@ -71,8 +71,33 @@ environment flag, not a CLI flag: `launch()` sets `CLAUDE_DASHBOARD_ONESHOT=1` i
   channel for anything asked after it closes.
 
 The Git Sync button sends it on every launch (`syncRequest`); the launch form's **Close when done** row defaults off, because a free-typed prompt is the launch
-most likely to want a follow-up. Only the Stop hold is skipped — `AskUserQuestion` and permission prompts still reach the phone, which git-sync's own decision
+most likely to want a follow-up. Only the Stop hold is skipped — `AskUserQuestion` ([§The question tool](#the-question-tool)) still reaches the dashboard, which git-sync's own decision
 round relies on.
+
+## The question tool
+
+`claude -p` leaves `AskUserQuestion` out of the tool list unless something can answer a permission prompt. Without it a dashboard session could ask only in
+prose, and the reply came back through the Stop hook, which auto mode does not count as the user's word: a push or a merge could not be approved from the
+dashboard at all. So `buildSpawnArgs` adds, right after the permission mode:
+
+```
+--permission-prompt-tool stdio --disallowedTools EnterPlanMode,ExitPlanMode
+```
+
+Probed on claude 2.1.354 (2026-12-26, haiku):
+
+- `--permission-prompt-tool stdio` puts the tool back. `--tools default`, `--allowedTools AskUserQuestion`, `--permission-prompts host` and stream-json input
+  each do not, and `--permission-prompts none` takes it away again.
+- The same flag brings the two plan tools back. Their card has nobody to approve it in this session, so `--disallowedTools` removes them.
+- **Nothing answers on stdin.** The dashboard closes it once the prompt is written. The question is answered inside its `PreToolUse` hook
+  ([remote-answer](remote-answer.md)), before the CLI would ask anyone. When the hook stays silent (remote answers off, dashboard down, an autopilot run) the CLI
+  fails that one call with `Tool permission request failed: AbortError: Stream closed` and the session goes on; it does not hang.
+- **Other permission prompts fail with the same text.** In a mode that would prompt, the refusal used to say that the command needs approval; now it is the
+  "Stream closed" error. The action is still not performed.
+
+Every launch and resume gets the pair, except a desktop kickoff: its first turn has to end quickly for the hand-over, so it asks in prose
+([spawn-resume](spawn-resume.md#launching-in-the-desktop-app)). A routine run does not go through `buildSpawnArgs` and still has no such tool. A launch nobody is
+watching can now ask and wait for the answer window; it is then told that nobody answered and goes on, so a question costs it one window at most.
 
 ## The suggestion marker (`suggestMarker`)
 

@@ -39,11 +39,11 @@ into. It also needs the Mac awake with a live GUI session — and away from the 
 which is the only case this feature exists for, you cannot see or drive a TUI at all.
 Headless `-p` runs anywhere the server itself runs, writes an ordinary transcript like
 any other session, and — because it fires the same global hooks a terminal session
-does — inherits remote `AskUserQuestion` and the `Stop` reply window for free. Neither
-of those features had to be taught about spawned sessions; they just work, because a
-headless run looks like any other run to the hooks that matter. One deliberate exception
-since: the reply window's *at-desk* gates do not apply to headless runs — the hook skips
-its idle check and the server's idle sweep skips their holds, because sitting down at the
+does — inherits the `Stop` reply window for free. `AskUserQuestion` is not free: `-p` leaves
+the tool out, and two flags put it back (see
+[spawn-options](spawn-options.md#the-question-tool)). One deliberate exception for both:
+the *at-desk* gates do not apply to headless runs — the hooks still offer the turn or the
+question and the server's idle sweep skips their holds, because sitting down at the
 keyboard gives you no terminal to continue this session in (see
 [remote-message](remote-message.md#the-released-status-and-the-idle-sweep)). "For free" means
 *inherited*, not *guaranteed*: whatever those hooks are (or aren't) configured to do on

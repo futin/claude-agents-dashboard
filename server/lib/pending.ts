@@ -54,17 +54,20 @@ interface Entry extends WaitEntry<WaitResult> {
   questionId: string;
   questions: PendingQuestionItem[];
   askedAt: string;
+  /** A `claude -p` this server started. No dialog exists, so this panel is the question's only channel, at the desk too. */
+  headless: boolean;
 }
 
 const store = createWaitStore<Entry, WaitResult>({
   superseded: { status: 'superseded' },
   // Released rather than dismissed purely to record who triggered it — see {@link sweepIdle}.
   released: { status: 'released' },
+  releasable: entry => !entry.headless,
   // Anything but `answered` means the terminal dialog takes over, and that
   // dialog reports itself as a permission event a few seconds later. Record the
   // handoff so it does not buzz a phone about a prompt the user chose to walk
   // over and answer — see `noteTerminalHandoff`.
-  onSettle: (entry, result) => { if (result.status !== 'answered') noteTerminalHandoff(entry.sessionId); }
+  onSettle: (entry, result) => { if (result.status !== 'answered' && !entry.headless) noteTerminalHandoff(entry.sessionId); }
 });
 
 /** A label or header at its cap, with no mark when it was cut: a label goes back to the model as the answer, so it must not gain a character. */
@@ -171,6 +174,13 @@ export function composeReason(questions: PendingQuestionItem[], answers: Questio
     + '\nTreat these as the user\'s answers and continue; do not ask again.';
 }
 
+/** What a session with no dialog hears when its question ends without a pick. It must not read as a refusal of the work, nor as consent to it. */
+function unansweredReason(status: WaitResult['status']): string {
+  const how = status === 'dismissed' ? 'The user skipped this question on the dashboard without picking an option.' : 'Nobody answered this question on the dashboard in time.';
+  return `${how} No option was chosen and nothing was approved. Do not ask it again now: do the work that does not depend on it, then end your turn and say `
+    + 'what still needs a decision.';
+}
+
 /**
  * Register a question and take ownership of the caller's held response.
  * Returns the `questionId` the browser must echo when answering.
@@ -181,12 +191,16 @@ export function composeReason(questions: PendingQuestionItem[], answers: Questio
  *
  * An existing entry for the session is superseded — its waiter is released with
  * `superseded` and falls back to the terminal dialog.
+ *
+ * `headless` marks a session this server started, which has no such dialog: the wait then ends only by an answer, a skip or the deadline, and any end but
+ * an answer carries {@link WaitResult.unansweredReason}.
  */
 export function register(
   sessionId: string,
   questions: PendingQuestionItem[],
   timeoutMs: number,
-  resolve: (r: WaitResult) => void
+  resolve: (r: WaitResult) => void,
+  headless = false
 ): string {
   const questionId = randomUUID();
   const entry: Entry = {
@@ -198,7 +212,8 @@ export function register(
       () => store.settle(entry, { status: 'timeout' }),
       Number.isFinite(timeoutMs) ? timeoutMs : DEFAULT_TIMEOUT_MS
     ),
-    resolve
+    headless,
+    resolve: headless ? r => resolve(r.status === 'answered' ? r : { ...r, unansweredReason: unansweredReason(r.status) }) : resolve
   };
   store.add(entry);
   return questionId;
@@ -208,7 +223,7 @@ export function register(
 export function getPending(sessionId: string): PendingQuestion | null {
   const entry = store.get(sessionId);
   if (!entry) return null;
-  return { questionId: entry.questionId, askedAt: entry.askedAt, questions: entry.questions };
+  return { questionId: entry.questionId, askedAt: entry.askedAt, questions: entry.questions, ...(entry.headless ? { headless: true as const } : {}) };
 }
 
 /**
@@ -295,6 +310,8 @@ export function sweepDecided(
 ): number {
   let released = 0;
   for (const entry of store.values()) {
+    // No terminal, so no card that could have won: a transcript that grew is the session's other work.
+    if (entry.headless) continue;
     if (!movedOn(entry.sessionId, Date.parse(entry.askedAt))) continue;
     store.settle(entry, { status: 'dismissed' });
     released++;
@@ -325,11 +342,8 @@ export function resetStore(): void {
  * The fail directions (unreadable idle, `idleSecs === 0`) live in
  * {@link backAtDesk}, shared with `plans.ts` and `messages.ts`.
  *
- * ⚠️ No headless exemption, unlike `messages.ts`. A reply window is the only
- * channel a `claude -p` session has, so releasing one orphans it; a question is
- * not — `ask-remote-hook.sh` does no TTY detection at all, so a headless
- * session's question already goes to the CLI's own handling whenever the user
- * is at the desk. Releasing it here lands in the same place.
+ * A headless entry is exempt, as in `messages.ts`: the session has no dialog to
+ * hand the question to, so being back at the keyboard changes nothing for it.
  *
  * The same release runs every 5 s from the one reaper `wait-store.ts` keeps for all three stores, which asks {@link backAtDesk} once per tick, not once per store.
  */

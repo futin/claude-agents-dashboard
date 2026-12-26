@@ -509,8 +509,9 @@ export async function run(): Promise<number> {
       assert.deepEqual([onB.status, onA.status], [200, 200], JSON.stringify([onB.json, onA.json]));
       const id = onB.json?.sessionId as string;
       assert.notEqual(id, TERM);
-      assert.deepEqual(b.calls[0]!.args.slice(0, 9), ['-p', '--resume', TERM, '--fork-session', '--session-id', id, '--permission-mode', 'plan', '-n']);
-      assert.equal(b.calls[0]!.args[9], 'Copy of Fix it');
+      const { args } = b.calls[0]!;
+      assert.deepEqual(args.slice(0, 8), ['-p', '--resume', TERM, '--fork-session', '--session-id', id, '--permission-mode', 'plan']);
+      assert.equal(args[args.indexOf('-n') + 1], 'Copy of Fix it');
       assert.equal(b.calls[0]!.env.CLAUDE_CONFIG_DIR, b.folderB);
       assert.ok(!('CLAUDE_CONFIG_DIR' in b.calls[1]!.env));
       const entry = listLaunching().find(l => l.sessionId === id);
