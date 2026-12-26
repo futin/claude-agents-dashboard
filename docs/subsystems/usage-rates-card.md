@@ -12,7 +12,7 @@ one first ([usage-tab](usage-tab.md#several-accounts)), since one percent of two
 model that either owns an attributable interval **or** is identified by the
 one-term joint fit, richest evidence first, plus `externalSharePct`, a
 `coverage` object and an always-present `boost` object (see the off-peak boost
-detector below). Read-only, unpolled — it reads two files and does
+detector, [usage-boost](usage-boost.md)). Read-only, unpolled — it reads two files and does
 arithmetic, and the numbers move on a scale of days — and it fails open to an
 honest empty body exactly like `serveUsageProfile` — both mark that fail-open body `error: true` (`blankUsageProfile(offset, true)`,
 `emptyRates(now, false, true)`), and the client gates on it first (`client/src/lib/usageBody.ts`), so a failed read shows "could not be read" rather than
@@ -283,7 +283,7 @@ should not. What *is* verified is that ledger lines accumulate once a minute,
 that real intervals classify to a real model, and that every empty and thin
 state is honest.
 
-It has misfired once, and the day floors above are the fix. On 2026-09-03, three
+It has misfired once, and the day floors ([usage-rate-fit](usage-rate-fit.md)) are the fix. On 2026-09-03, three
 days into recording, `claude-opus-5` was badged `drift` at +27.8% against a
 "14-day baseline" that was in fact the recorder's first 10.8 hours: 60 intervals
 and 65 points cleared the 30 / 15 floors easily, because those floors counted
@@ -292,8 +292,8 @@ per day, this machine's own weighted rate varies 173k → 281k (cv ≈ 24%), so 
 one-day pool on **either** side of the comparison clears the 20% band by itself.
 Two residuals are stated rather than fixed: at 7 / 2 the 1σ deviation error is
 19.2% against a 20% band (on the pooled ratio; the separated rate measured 17.7% (cv 22.1%, 14 rated Opus 5.5 days, 2026-11-09 ~14:25 UTC) —
-*The separated rate* above has the numbers), so a crossing by chance alone is still not rare; and
-the current window is 3 days wide by construction, which makes it the dominant
+*The separated rate* in [usage-rate-fit](usage-rate-fit.md#the-separated-rate--every-other-model-priced-out) has the numbers),
+so a crossing by chance alone is still not rare; and the current window is 3 days wide by construction, which makes it the dominant
 noise term whatever the baseline does. Widening the band is a question for more
 than four days of data.
 
@@ -305,5 +305,5 @@ than four days of data.
     - client/src/lib/usageRatesFormat.ts
     - client/src/components/usage/UsageRates.tsx
   kind: subsystem
-  verified: e003ef84946e1e1c3e7332db5db094b7a05b4b12
+  verified: 38e605b3770208499442089fc8d5b93b3d28dc8a
 -->

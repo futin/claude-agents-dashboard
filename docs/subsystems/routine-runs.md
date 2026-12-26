@@ -29,8 +29,9 @@ only process that runs a job. In order:
    `error: "no pin ghost in this job"`. Both exit 1. Then append
    `start`, then per step: run the `when:` gate if the job has one (`bash -c` in the step's cwd and env, its own process
    group, killed at 60 s), then `step-start` — with a `session` only when the step will launch — launch in its own process group, wait (kill at
-   `timeout`), `step-end`; then `end`. A gated-out step never mints a session id, exactly like a pin-skipped one, and neither does a step whose cwd is
-   missing: that check runs first for every step, gated or not, and fails it `no such cwd <path>` unlaunched. A stop that lands as the gate exits 0
+   `timeout`), `step-end`; then `end`. A gated-out step never mints a session id, exactly like a pin-skipped one, and neither does a step whose
+   [account](#the-account) cannot run it or whose cwd is missing: those two checks run in that order before the gate, for every step, gated or not, and fail
+   it unlaunched, the second as `no such cwd <path>`. A stop that lands as the gate exits 0
    still ends the step `stopped`, unlaunched.
 
    **A step ends with everything it started.** When the shell script, the `when:` line or `claude` exits by itself and leaves a process in its group, the
@@ -60,10 +61,10 @@ account is signed out, holds another login or does not share `projects` fails wi
 main login unchecked, as before there were accounts. Where the file cannot be read and there are several logins, every step fails with
 `the default account cannot be read from accounts.json`. The wrapper is part of the installed plugin, so a change here reaches routines after `pnpm plugin:sync`.
 
-**The hook marker.** The child gets `CLAUDE_DASHBOARD_ROUTINE=<job>` and `--disallowed-tools AskUserQuestion`. The five user-global hooks
-(`ask-remote`, `plan-remote`, `permission-notify`, `stop-notify`, `remote-decision`) exit at once on the marker, so a step is never held for the answer
-window and never pushes "finished"; the routine's own failure push is the only one. With the question tool disallowed a step cannot stop to ask, so a
-prompt that needs an answer must say what to do instead. The marker is covered in [remote-message](remote-message.md) and
+**The hook marker.** The child gets `CLAUDE_DASHBOARD_ROUTINE=<job>` and `--disallowed-tools AskUserQuestion`. Six user-global hooks
+(`ask-remote`, `plan-remote`, `permission-notify`, `stop-notify`, `stop-failure`, `remote-decision`) exit at once on the marker, so a step is never held
+for the answer window and never pushes "finished"; the routine's own failure push is the only one. With the question tool disallowed a step cannot stop to ask,
+so a prompt that needs an answer must say what to do instead. The marker is covered in [remote-message](remote-message.md) and
 [hooks-setup](../workflows/hooks-setup.md).
 
 ## The run log
@@ -97,7 +98,7 @@ calendar arithmetic so a DST change cannot shift a run across a day, with the pr
 
 ## Notifications
 
-`routine-failed` is the fifth push event, next to the four session ones in [push-notify](push-delivery.md#the-fifth-event-routine-failed). It sits under the
+`routine-failed` is the fifth push event, next to the four session ones in [push-delivery](push-delivery.md#the-fifth-event-routine-failed). It sits under the
 master switch and the desk or phone routing, has its own Settings checkbox, and is exempt from `requireAfk`, `requireRemoteAnswer` and `requireAutoMode`,
 which gate interactive sessions that a 22:00 job does not have. `sendRoutineEvent` in `notify.ts` takes the run instead of a session id.
 
@@ -134,6 +135,24 @@ a body that is not valid JSON is `400 bad body`. The client sends dirNames, sinc
 check and is refused by the wrapper.
 `POST /api/routines/:name/stop` sends SIGTERM to the pid in the lock file after the same command-line check the wrapper uses.
 
+**Run now:** `RunNowPopover` lists the job's pins with each one's last outcome (a sheet on a phone). A pin is identified by its dirName, never its name, which
+two pins can share: the popover's Run and a step's `run again` (`runAgainOnly`, which finds the pin by the step's cwd) are `/run` with `only: [dirName]`, and
+a last outcome is looked up by the pin's path. A name stands in for a folder only where it cannot start a run in another one: a step whose folder is no
+pin's, or not known to be one because the pins are not read yet, offers no `run again`, and an outcome found by name (the repo may have moved) shows on the
+row but is left out of "Run the N failed". Where two rows have the same name, each shows its path beside it, in the
+[job drawer](routines.md#the-routines-page)'s repo chips too, and the drawer writes such a pick as its dirName (`fileEntry`). `matchPin` in
+`shared/routine-file.ts` is the one lookup of a file entry, for the validation, the wrapper and the client. "Run now on one repo" and `run again` are offered
+while the job file has a `foreach`, whatever its last run looked like. `test/guards/pin-identity.test.ts` reads the source line by line and fails on the usual
+spellings of a lookup by name outside the functions it lists, and on a component's own `foreach` null test. Its cases show which spellings it catches; any other
+passes it, such as a destructured name or a lookup split over lines.
+
+**Runs:** `RunsList`, grouped by day, filtered by outcome, runner and job; a fan-out run is one row with its steps folded, failed steps open. `SessionLink`
+fetches the row and opens the ChatDrawer, and its failure shows beside the link that was clicked. A run's error line, and a step's error line, duration,
+name and `run again` offer, read the same in Runs and in a job fold: both call `runErrLine`, `stepErrText`, `stepTook`, `stepName` and `canRunAgain` in
+`client/src/lib/routines.ts` (Runs adds `runRowErr`, a one-step run's fallback to its step's error). An ok step with output shows its last line
+instead, muted (`.rtn-out`, `stepOutLine`), so a shell routine's printed outcome reads without opening the log; `stepNote` and `runRowNote` pick
+between the two, and a one-step run's row (a fan-out of one included) carries its step's line.
+
 <!-- docs-sync:
   sources:
     - plugin/lib/run-routine.mjs
@@ -142,6 +161,10 @@ check and is refused by the wrapper.
     - server/lib/routine-notify.ts
     - server/lib/routine-store.ts
     - server/lib/notify.ts
+    - client/src/components/routines/RunNowPopover.tsx
+    - client/src/components/routines/RunsList.tsx
+    - client/src/lib/routines.ts
+    - shared/routine-file.ts
   kind: subsystem
-  verified: e003ef84946e1e1c3e7332db5db094b7a05b4b12
+  verified: 38e605b3770208499442089fc8d5b93b3d28dc8a
 -->

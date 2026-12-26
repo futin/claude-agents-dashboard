@@ -29,10 +29,7 @@ spelling, so a machine set up before the rename keeps working untouched — the 
 | `schedule-failed` notify key, `?view=schedules`, `schedulesTab` / `scheduleWindow` / landing `schedules` | the `routine*` spellings | read and mapped to the new name |
 
 The run log's `trigger: 'schedule'` value is not a name of the section — it means "fired by its cron" — and did not change.
-
-The state move waits for two things: the new wrapper must be installed (`run-routine.mjs` found), or an old wrapper would go on appending to the old run
-log; and no `.lock` may be held, or a running job would. So the order on each machine was: merge, `pnpm plugin:sync`, restart the owner server. Renaming
-the `.env` keys is optional and can come any time after.
+The state move waits until the new wrapper is installed and no `.lock` is held, so no wrapper still writes to the old folder.
 
 ### Per machine since 2026-11-09
 
@@ -42,22 +39,10 @@ They are now per machine: the job folder is `jobs/` inside the state root (`~/.c
 job runs where its file lives, so there is no `machines:` key (a leftover line is a parse error) and no `not-this-machine` refusal. A set `ROUTINES_DIR`
 (or the old `SCHEDULES_DIR`) is honoured verbatim: no fallback and no import.
 
-**The one-time import** (`server/lib/routine-import.ts`, boot step `job import` in `routine-boot.ts`, owner only, after the owner claim and before the
-lock sweep) copies the old shared folder in once. The source is the first of `~/claude-global/routines`, `~/claude-global/schedules` (`OLD_SHARED_DIRS`)
-that is a folder. Every copied file has its `machines:` key removed, `enabled: false` set, and `cwd: ~/claude-global` added when it had neither `cwd:` nor
-`foreach:` (the old default was the folder's parent, the new one is home); everything else, comments included, is kept, and a file that does not parse is
-still copied so it can be fixed in the drawer. The copy goes into `<state root>/.jobs-import.tmp` and is renamed to `jobs/`, so a crash leaves no
-half-filled folder. `<state root>/jobs-imported.json` (`{at, from, count}`) records that it ran, and it never runs again, so a job deleted later stays
-deleted. It is skipped (the result names why: `explicit-dir`, `explicit-old`, `done`, `overlap`, `jobs-exist`, `no-old`) when `ROUTINES_DIR` is set, when
-the marker exists, when `jobs/` would overlap an old folder, when `jobs/` already exists (the marker is written with `count: 0`), or when there is no old
-folder. A set `ROUTINES_DIR` (or `SCHEDULES_DIR`) that names one of the old shared folders is `explicit-old`: still honoured, still no import, but boot
-prints a warning on stderr, since those files carry `machines:` and none of them loads. `overlap` logs a line too; the other skips are silent. The old
-folder is left untouched; deleting `schedules/` from `~/claude-global` is the user's own follow-up.
-
-**Rollout order on each machine:** merge; remove any `ROUTINES_DIR=` / `SCHEDULES_DIR=` line naming `~/claude-global/…` from the owner checkout's `.env`
-(otherwise the import is skipped and every job fails to parse); restart the owner server (it imports, everything is disabled, and its reconcile removes
-every installed OS job); then `pnpm plugin:sync`; then re-enable what should run here. With `plugin:sync` first, the old installed jobs would fire the new
-wrapper against the old folder.
+**The one-time import** (`server/lib/routine-import.ts`, owner only, at boot) copies the job files of the old shared folder into `jobs/`, every copy with
+`enabled: false`, and leaves the old folder as it is. It runs once, so a job deleted later stays deleted. A set `ROUTINES_DIR` (or `SCHEDULES_DIR`) skips it;
+one that still names the old folder also warns at boot, because files that carry `machines:` do not load.
+Restart the owner before `pnpm plugin:sync`: the other way round, the old installed jobs fire the new wrapper against the old folder.
 
 | Path | Holds | Written by |
 |---|---|---|
@@ -118,8 +103,9 @@ the session would have worked. The wrapper does not parse the prompt to enforce 
 An unknown key is a validation error naming the key. A cron that launchd cannot express (day-of-month and weekday both restricted: cron ORs them, launchd
 ANDs them) is an error when the validating machine is `mac` (`parseJob(name, text, machine)`). Step values and ranges are expanded into a list of `StartCalendarInterval` dicts. The parser, the
 writer and the validator are `shared/routine-file.ts` and `shared/cron.ts`, which the server, the client and the wrapper all run; the wrapper's copies are
-generated (`pnpm plugin:gen` writes `plugin/lib/*.mjs` from the list in `scripts/gen-plugin-lib.ts`, which also carries `shared/markdown-fence.ts` and
-kaizen's seven server modules, and `test/guards/plugin-manifest.test.ts` regenerates and compares, so an edit to the `.ts` without regenerating fails CI).
+generated (`pnpm plugin:gen` writes `plugin/lib/*.mjs` from the list in `scripts/gen-plugin-lib.ts`, which also carries `shared/markdown-fence.ts`,
+kaizen's seven server modules and the wrapper's `server/lib/account-folders.ts`, and `test/guards/plugin-manifest.test.ts` regenerates and compares, so an
+edit to the `.ts` without regenerating fails CI).
 Every reader of a job file's frontmatter — `parseJob`, the drawer's form (`client/src/lib/routineForm.ts`) and the Repos helper (`readForeach`, `setRepos`)
 — finds the fence and a key line through `frontmatterFence` and `frontmatterKeyIndex` in `shared/frontmatter.ts`, so a BOM, CRLF or `foreach : pinned`
 reads the same in the drawer as the server runs it. The form, `readForeach` and the drawer's permission note (`permissionNote`) take a key's value from
@@ -212,8 +198,8 @@ the env file's content counts as an `update`.
 **The baked environment.** `routineEnv(config)` builds one list for both an installed job and a `/run` spawn: `PATH`, `HOME`, `USER` and `LOGNAME` as the server sees them,
 `CLAUDE_BIN`, `SPAWN_MAX_PERMISSION`, `SYNC_PERMISSION_MODE`, `ROUTINE_MACHINE` and `ROUTINES_DIR`, plus `CLAUDE_CODE_ENTRYPOINT=claude-agents-dashboard`
 only under `SPAWN_OWN_ENTRYPOINT` ([spawn](spawn-options.md#own-entrypoint-label)); toggling it reaches installed jobs at the next reconcile.
-`CLAUDE_CONFIG_DIR` is added only when the server's own folder is neither `~/.claude` nor a `~/.claude-*`: the wrapper finds those itself, and any other login
-it could not know of. `.env` values live in `Config`, never in
+`CLAUDE_CONFIG_DIR` is added only where the wrapper would not settle on the server's main login by itself: the server's own folder is neither `~/.claude` nor
+a `~/.claude-*`, which the wrapper does not list, or it is the main one only because this server was given it. `.env` values live in `Config`, never in
 `process.env`, so nothing reaches a child unless it is baked; without this `git`, `gh`, `pnpm` and the CLI's own plugin launches exit 127 under launchd
 and cron, which hand a job no shell rc. `USER` (with `LOGNAME`, falling back to the OS account name when the server has neither) is what the `claude`
 CLI looks its claude.ai login up by in the macOS Keychain; without it every claude step fails `Not logged in · Please run /login`. `RUN_ROUTINE_GRACE_MS` is a wrapper test seam and is not baked.
@@ -270,37 +256,14 @@ fails says so in the drawer's disk-change warning, with the edits kept and Reloa
 - **Reconcile** (owner only, Jobs page) applies nothing on its first click: it POSTs `/api/routines/reconcile` without `apply` and shows the dry plan
   under the toolbar (`.rtn-plan`, built by `reconcilePreview`: each change's action, name and why, or `Nothing to do`). **Apply** POSTs `{apply: true}`,
   which re-plans on the server, and closes the plan; **Cancel** closes it. Apply is disabled when only `pending` changes are planned.
-- **Runs:** `RunsList`, grouped by day, filtered by outcome, runner and job; a fan-out run is one row with its steps folded, failed steps open. `SessionLink`
-  fetches the row and opens the ChatDrawer, and its failure shows beside the link that was clicked. A run's error line, and a step's error line, duration,
-  name and `run again` offer, read the same in Runs and in a job fold: both call `runErrLine`, `stepErrText`, `stepTook`, `stepName` and `canRunAgain` in
-  `client/src/lib/routines.ts` (Runs adds `runRowErr`, a one-step run's fallback to its step's error). An ok step with output shows its last line
-  instead, muted (`.rtn-out`, `stepOutLine`), so a shell routine's printed outcome reads without opening the log; `stepNote` and `runRowNote` pick
-  between the two, and a one-step run's row (a fan-out of one included) carries its step's line.
-- **Drawer:** `JobDrawer` shows one text two ways, switched by a `Form | File` seg in its header (Form by default). Form is `JobRows`: one summary row per
-  setting the job's `run:` kind shows (Schedule, Repos, Script or Prompt, Model, Permission, Limits, Tools), one opened at a time, each control
-  writing only the lines its field owns through the registry in `client/src/lib/routineForm.ts` (Schedule's six presets live in `ScheduleControl`; what a preset click or an edit shows and writes is `routineForm.ts`'s `schedulePick` / `scheduleEdit`).
-  The Schedule hint's next fire is `nextFire` in `client/src/lib/routines.ts`: the host's `nextAt` wins, and the browser-zone reading only fills in until
-  it arrives. Every routine time on the page — the hint, the ledger's Next and last-run lines, the Runs list's day groups and clocks, a fold's kicker —
-  renders on the host's clock (`/api/routines`' `timeZone`), so it agrees with the cron text beside it when the browser sits in another zone.
-  Limits owns `max-turns`, `timeout` and, on a claude job, `when:` as a plain Gate input that reads and writes the line raw (a summary of `gated` when
-  set). A `/validate` error shows inside the row that owns its line and turns that row's summary red; the rest show under the rows. A value the form cannot show
-  reads `edit in File`. File is the raw textarea. The text is validated on each keystroke (debounced) in both views; a New job's **Save and install**
-  writes `enabled: true` and **Save, keep paused** writes `false`, a New job whose schedule is Manual has a single **Save** (`enabled: true`; nothing
-  installs either way), and an edit has one **Save and reconcile**, which writes the text as it stands.
-  In both views, a claude job that runs at `acceptEdits` or `auto` shows one amber note, `permissionNote` (`client/src/lib/routines.ts`), under the
-  form or the textarea; the Permission row carries no copy of its own (#672). The mode is the runner's own pick (`routinePermission` in
-  `client/src/lib/routines.ts`): the file's `permission-mode`, else the host's `SYNC_PERMISSION_MODE`, clamped to `SPAWN_MAX_PERMISSION`, both read
-  off `/api/health`. `plan` shows nothing.
-- **Run now:** `RunNowPopover` lists the job's pins with each one's last outcome (a sheet on a phone). A pin is identified by its dirName, never its name, which
-  two pins can share: the popover's Run and a step's `run again` (`runAgainOnly`, which finds the pin by the step's cwd) are `/run` with `only: [dirName]`, and
-  a last outcome is looked up by the pin's path. A name stands in for a folder only where it cannot start a run in another one: a step whose folder is no
-  pin's, or not known to be one because the pins are not read yet, offers no `run again`, and an outcome found by name (the repo may have moved) shows on the
-  row but is left out of "Run the N failed". Where two rows have the same name, each shows its path beside it, in the drawer's repo chips too, and the
-  drawer writes such a pick as its dirName (`fileEntry`). `matchPin` in `shared/routine-file.ts` is the one lookup of a file entry, for the validation, the
-  wrapper and the client. "Run now on one repo" and `run again` are offered while the job file has a `foreach`, whatever its last run looked like.
-  `test/guards/pin-identity.test.ts` reads the source line by line and fails on the usual spellings of a lookup by name outside the functions it lists, and on
-  a component's own `foreach` null test. Its cases show which spellings it catches; any other passes it, such as a destructured name or a lookup split over
-  lines.
+- **Runs** and **Run now:** the runs list and the per-repo popover are in [routine-runs](routine-runs.md#launching-on-demand).
+- **Drawer:** one text shown two ways, switched by a `Form | File` seg in its header (Form by default). Form is one summary row per setting the job's `run:`
+  kind shows, one opened at a time, each control writing only the lines its field owns; a value it cannot show reads `edit in File`. File is the raw text.
+  Both are validated as you type, and in Form an error shows in the row that owns its line. A New job's **Save and install** writes `enabled: true` and
+  **Save, keep paused** writes `false`; a Manual one has a single **Save** (`enabled: true`; nothing installs either way). An edit's **Save and reconcile**
+  writes the text as it stands. Every routine time on the page renders on the host's clock (`timeZone`), so it agrees with the cron text beside it when the
+  browser sits in another zone. A claude job that runs at `acceptEdits` or `auto` shows one amber note, in both views and not again on the Permission row
+  (#672): the mode is the file's `permission-mode`, else the host's `SYNC_PERMISSION_MODE`, clamped to `SPAWN_MAX_PERMISSION`. `plan` shows nothing.
 
 Write controls render only for the owner. They stay drawn but disabled when the network is read-only or the Answer token is missing, with the reason in
 `.git-sync-note`. `routineWindow` (7, 30 or 90, default 30) is a device setting ([settings](settings.md)), and so are `routinesTab` and the Runs filters
@@ -321,9 +284,8 @@ All class names are `.rtn-` prefixed and colours are theme tokens.
 - `bypassPermissions` is rejected by the validator and again by the wrapper.
 - A plist's `ProgramArguments` are absolute paths and the job name, and a crontab line quotes every value; nothing from a file body reaches a shell line.
   A shell body runs as a file through `bash -e <tmpfile>`, never `sh -c` interpolation.
-- Names are checked against `[a-z0-9-]+` (`NAME_RE` in `shared/routine-file.ts`, the one copy: `test/guards/routine-name.test.ts`) before they
-  touch a path, and the routines folder and the wrapper's path come from config and the installed
-  plugin, never from a request.
+- Names are checked against `[a-z0-9-]+` (`NAME_RE` in `shared/routine-file.ts`; no file under `server/` keeps a copy: `test/guards/routine-name.test.ts`)
+  before they touch a path, and the routines folder and the wrapper's path come from config and the installed plugin, never from a request.
 
 ## Test seams
 
@@ -361,5 +323,5 @@ All class names are `.rtn-` prefixed and colours are theme tokens.
     - client/src/lib/routines.ts
     - client/src/lib/deepLink.ts
   kind: subsystem
-  verified: 3b95f4277dd6662b83468f953517b96f9e78802a
+  verified: 38e605b3770208499442089fc8d5b93b3d28dc8a
 -->

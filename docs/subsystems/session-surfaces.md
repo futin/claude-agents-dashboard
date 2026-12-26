@@ -26,7 +26,7 @@ reason D exists at all.
 | Desktop app sidebar | A + E — it merges the account's **cloud** sessions into the list (verified: a phone-created cloud session appears; its id is absent from the app's local registry, so this is a rendered merge, not an import). **Not D** — a live, phone-visible RC session shows nowhere in the app | A full UI; E as a cloud thread | ✅ |
 | Phone Claude app | D (while alive), E | D and E, full chat UI | ✅ |
 | claude.ai web | E; D *untested* | E | ✅ |
-| This dashboard | A, B, C, D (any transcript on disk the list doesn't skip — archived-in-the-app and slash-command-only ones are dropped, [sessions](sessions.md#phantom-rows-a-session-that-doesnt-exist-yet)) | any of them via the turn-end reply window (away-only), 8 replies per stretch; **C/D also via [resume](spawn-resume.md#resuming-an-ended-session-resume)** once the turn is over — no away gate, no reply cap | ⚠️ composer, not a thread UI |
+| This dashboard | A, B, C, D (any transcript on disk the list doesn't skip — archived-in-the-app and slash-command-only ones are dropped, [session-scan](session-scan.md)) | any of them via the turn-end reply window (away-only), 8 replies per stretch; **C/D also via [resume](spawn-resume.md#resuming-an-ended-session-resume)** once the turn is over — no away gate, no reply cap; with another account signed in, a session that hit its limit or lost its login [continues there](accounts.md#starting-and-continuing), A/B as a copy | ⚠️ composer, not a thread UI |
 | Terminal `claude --resume <id>` | any local transcript (A–D) | full TUI with complete history | ✅ |
 | Another local session (`ListAgents`/`SendMessage`) | any *live* local session, incl. one held in its reply window | enqueue a message; the reply comes back cross-session | n/a (agent-to-agent) |
 
@@ -118,7 +118,7 @@ The probe turned up the desktop app's session store, which is not documented
 elsewhere and looks more useful than it is:
 
 ```
-~/Library/Application Support/Claude/claude-code-sessions/<a>/<b>/local_<uuid>.json
+~/Library/Application Support/Claude*/claude-code-sessions/<accountUuid>/<organizationUuid>/local_<uuid>.json
   sessionId, cliSessionId, cwd, originCwd, title, titleSource, model, effort,
   permissionMode, isArchived, createdAt, lastActivityAt, enabledMcpTools, …
 ```
@@ -168,7 +168,7 @@ hand-over of a `dashboard` session, and for a fresh desktop launch once its firs
 
 **`Session.desktopOwned`** marks a session the app now holds, so the dashboard offers neither a headless resume nor a second hand-over for it. It is set
 from `desktopLiveSessionIds()` (`server/lib/archived.ts`): the `cliSessionId` of every registry record that is not archived, a second verdict from the
-same pass over the same files as `archivedSessionIds` — one mtime-keyed cache, read once per poll for both sets (`desktopStoreIds`, #721), and the server
+same pass over the same files as `archivedSessionIds` — one mtime-keyed cache, read once per poll for both (`desktopStoreIds`, #721), and the server
 warms it at startup (`warmDesktopStore`). Its failure direction is the **inverse** of the archive verdict's: a wrong "archived" hides a
 row, so that verdict fails open to "not archived"; a wrong "not owned" admits a second writer on one transcript, so this reader treats a record as live
 unless `isArchived` is exactly `true` and only ever adds an id. What it cannot read (no root, an unreadable or malformed record, no string `cliSessionId`)
@@ -308,5 +308,5 @@ desk they die in seconds by design — you'd continue them in a terminal instead
     - client/src/lib/holds.ts
     - client/src/components/ChatDrawer.tsx
   kind: subsystem
-  verified: 3b95f4277dd6662b83468f953517b96f9e78802a
+  verified: 38e605b3770208499442089fc8d5b93b3d28dc8a
 -->

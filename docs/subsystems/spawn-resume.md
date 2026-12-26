@@ -5,7 +5,7 @@ Continuing an ended dashboard session (`resume`), the two-writers measurement it
 
 ## Two writers on one transcript (2.1.259)
 
-Everything the resume guard above does rests on one measured fact: **the CLI has no lock of
+Everything the resume guard ([§Resuming an ended session](#resuming-an-ended-session-resume)) does rests on one measured fact: **the CLI has no lock of
 its own.** Measured 2026-09-05 against 2.1.259, two probe sessions, same method as the
 2.1.233 mechanics.
 
@@ -38,7 +38,7 @@ ended `dashboard`-surface session offers a **resume composer** (`ResumePanel`): 
 follow-up, tap *resume session*, and `POST /api/spawn` relaunches the same session with
 `SpawnRequest.resume: <sessionId>`. Text begun in the reply window is already in the box ([remote-message](remote-message.md)).
 
-Measured against the CLI (2.1.233), same method as the mechanics above:
+Measured against the CLI (2.1.233), same method as [spawn-options §Verified against the CLI](spawn-options.md#verified-against-the-cli-21233):
 
 - **Plain `--resume <id>` keeps the session id and appends to the same transcript.** The
   resumed run's JSON result reports the *original* `session_id`, the same `.jsonl` grows,
@@ -48,7 +48,7 @@ Measured against the CLI (2.1.233), same method as the mechanics above:
 - **`--session-id` must NOT accompany `--resume`** — the CLI refuses the pair outright
   unless `--fork-session` is added, and a fork (new id, new row) is exactly what resume
   must not do. `buildSpawnArgs` therefore swaps `--session-id <id>` for `--resume <id>`
-  and changes nothing else.
+  and changes nothing else, but for the [account switch](#continuing-on-another-account-and-copies).
 
 The request reuses the launch machinery wholesale — same toggle/probe/token/cap gates,
 same permission ladder and ceiling, prompt still stdin-only — with these differences:
@@ -80,12 +80,14 @@ same permission ladder and ceiling, prompt still stdin-only — with these diffe
      session started from a terminal, from a second dashboard, or before the last restart,
      none of which the store can see. It returns `null` when `ps` cannot run, and a `null`
      never refuses — the opposite direction from the live-cwd gate's fail-open, which only costs a
-     badge colour. Neither check can see a session whose argv carries no id at all. It forks its own synchronous `ps` on each resume POST rather
+     badge colour. Neither check can see a session whose argv carries no id at all. A fork's `--resume` id does not count (`parsePsSessionIds`): a
+     fork only reads that session. It forks its own synchronous `ps` on each resume POST rather
      than read the poll's shared probe, which can be up to 1 s old and miss a session launched inside that second.
 
   The client-side gate (`resumeEligible`, `client/src/lib/resume.ts`) hides the composer
   while anything is held, while `working`, whenever `Session.stopState` is present
-  (i.e. this server holds a live child), and whenever `Session.processLive` is (below) —
+  (i.e. this server holds a live child), and whenever `Session.processLive` is
+  ([spawn-lifecycle](spawn-lifecycle.md#processlive-the-live-process-this-server-cannot-signal)) —
   but the server checks are the boundary, the gate is UX. `incomplete` stays eligible on purpose: it is the ordinary "your turn" state and
   the reason the feature exists.
 - **`name` and `--remote-control` are forced off** on a resume: renaming or
@@ -148,7 +150,7 @@ a file of its own.
 
 ## Launching in the desktop app
 
-`SpawnRequest.surface` is `'dashboard'` (headless `claude -p`, everything above) or `'desktop'`: the same route ends with the work in the Claude desktop
+`SpawnRequest.surface` is `'dashboard'` (headless `claude -p`, [spawn](spawn.md)) or `'desktop'`: the same route ends with the work in the Claude desktop
 app, through its `claude://resume` link, and `SpawnResponse` is the union `{surface:'dashboard'; sessionId} | {surface:'desktop'; sessionId?}`. Spec:
 `docs/superpowers/specs/2026-10-29-desktop-launch-design.md`; the links themselves are mapped in
 [session-surfaces](session-surfaces.md#the-desktop-apps-claude-links--the-way-in-that-does-exist).
@@ -219,7 +221,22 @@ app, through its `claude://resume` link, and `SpawnResponse` is the union `{surf
   Any other throw before it (project resolution, transcript read) is 500 `spawn failed`, as headless.
 - **The row is the headless one until the hand-over.** A fresh desktop launch is a launch-store entry and a `dashboard` row like any other; once the app
   imports it, the scan marks it `desktopOwned`. The `.spawn-done` line says where it is going. If the hand-over gives up on a failure, the row's pill reads
-  `hand-over failed` and the drawer says so ([chat](chat.md)): the form has closed by then, so the row is the only place left to report it.
+  `hand-over failed` and the drawer says so (beside the head button, next): the form has closed by then, so the row is the only place left to report it.
+- **"Open in desktop app" is a head button, not a panel.** On a headless `dashboard` session the drawer head carries `.chat-desktop` (inside
+  `.chat-desktop-wrap`, before the close button) when the health poll reports `desktopAvailable`; it POSTs `{resume: <id>, surface: 'desktop', prompt: ''}` to
+  `/api/spawn`, the hand-over to the app. `handOverState` (`client/src/lib/resume.ts`) decides what the button says:
+  `hidden` (host cannot open the app, or the session is not `dashboard`), `offer` (turn over, nothing held, not `desktopOwned`), `stop-first` (a held
+  question/plan/reply, `stopState`, `processLive`, or any status but `idle`/`incomplete`) and `owned` (`Session.desktopOwned`). Only `offer` enables it. A
+  `role="status"` line (`.chat-desktop-note`, worded by `handOverNote` in the same file) sits beside it: `Stop it first` or `Already open in the desktop app` for the two disabled states,
+  `Opened in the desktop app.` after a 200, `Couldn't open the desktop app.` for the 500 `open failed` (`handOverErrorText`),
+  `This dashboard needs its answer token.` when it refused the browser's answer token (`needsToken`), and any other refusal as the
+  server worded it (the 409s). On a `Session.handOverFailed` row it also carries `Couldn't move this session to the desktop app, so it stayed here.`
+  (`handOverFailedText`): on an `offer` row after those results, so a retry's own outcome is never hidden, and on a `stop-first` row ahead of `Stop it first`.
+  It is UX, not the boundary: the server re-checks and 409s. The button is separate from the resume composer on purpose. For an
+  idle, unowned `dashboard` row both show, so the user picks the surface; once the session is `desktopOwned` neither is offered (`resumeEligible` is false, and
+  `handOverState` says `owned`). The composer is also withdrawn the moment a hand-over succeeds, before the row turns `desktopOwned` (the app writes its
+  registry record seconds later), so a second writer is never one tap away. The Sessions, Git and Routines drawers all pass `desktopAvailable` from the health
+  poll.
 - **What the client offers.** `offeredSurfaces` (`client/src/lib/launchSurface.ts`) offers a surface only on a literal `true` from `/api/health`, and desktop
   only with `spawnAvailable` too, since its first turn runs headless; with nothing offered, both `New session` entry points hide (`canOpenLaunchForm`).
   Picking Desktop in the form fixes the two toggles a desktop launch forces: remote control Off, Close when done On.
@@ -234,8 +251,9 @@ app, through its `claude://resume` link, and `SpawnResponse` is the union `{surf
     - server/lib/transcript.ts
     - shared/types.ts
     - client/src/components/ResumePanel.tsx
+    - client/src/components/ChatDrawer.tsx
     - client/src/components/SessionsView.tsx
     - client/src/lib/resume.ts
   kind: subsystem
-  verified: e003ef84946e1e1c3e7332db5db094b7a05b4b12
+  verified: 38e605b3770208499442089fc8d5b93b3d28dc8a
 -->

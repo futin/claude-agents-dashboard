@@ -5,7 +5,7 @@ steps in [push-notify-setup](push-notify-setup.md) first.
 
 ## Optional: ring this Mac instead when you are at the desk
 
-The steps above reach your phone. At the desk that is the wrong device — so set a second
+The steps in [push-notify-setup](push-notify-setup.md) reach your phone. At the desk that is the wrong device — so set a second
 topic and subscribe a desktop browser to it. A push raised while you are at the keyboard
 rings here; walk away past Settings → "Away after" and it goes back to the phone. Exclusive,
 never both. The mechanism is in
@@ -30,8 +30,7 @@ Two limits worth knowing before you rely on it:
   desktop browser that delivers with the browser closed, so it is the better receiver for an
   always-on desk channel.
 - **The desk channel needs no `DASHBOARD_PUBLIC_URL` and no tunnel at all**, unlike the phone
-  link — so desktop notifications with a working deep link are available even if you never set
-  up Tailscale.
+  link — so desk notifications work even if you never set up Tailscale.
 
 **Tapping a desk banner does nothing on purpose.** It is an alert, not a deep link: the tab
 ntfy opens closes itself immediately and you navigate to the session yourself. ntfy offers no
@@ -49,7 +48,7 @@ The cause is which of two delivery paths the notification took:
 
 | Path | When | Click behaviour |
 |---|---|---|
-| **Web push → service worker** | background notifications on, ntfy tab closed | honours the `Click` header — opens the dashboard link |
+| **Web push → service worker** | background notifications on, ntfy tab closed | honours the `Click` header — opens the dashboard's self-closing dismiss page |
 | **The open ntfy web-app tab** | background notifications off (the default) | focuses an ntfy tab and navigates it to `https://ntfy.sh` |
 
 Verified against `https://ntfy.sh/sw.js` on 2026-09-04. Its `notificationclick` handler
@@ -106,5 +105,5 @@ has `presented=1`, one that was recorded and swallowed has `presented=0`.
     - server/lib/config.ts
     - .env.example
   kind: workflow
-  verified: e003ef84946e1e1c3e7332db5db094b7a05b4b12
+  verified: 38e605b3770208499442089fc8d5b93b3d28dc8a
 -->

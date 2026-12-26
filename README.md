@@ -21,8 +21,8 @@ Answer their questions, send follow-ups and launch new sessions from the browser
 - **Learn from finished sessions** — token post-mortems and lessons from the bundled `/kaizen` skill, and a read-only browser for all your Claude config.
 - **Get pinged** — push notifications via [ntfy](https://ntfy.sh) when a session needs you, a turn finishes, a routine fails or a usage window resets.
 
-Monitoring is **read-only and needs no setup in Claude Code**: everything comes from the transcripts Claude Code already writes to
-`~/.claude/projects/*/*.jsonl`. Every feature that writes anything is opt-in.
+Monitoring is **read-only and needs no setup in Claude Code**: it reads the transcripts in `~/.claude/projects/*/*.jsonl`. By default it also has `claude` renew
+an expired login (`USAGE_AUTO_REFRESH`), which can take a short turn. The [overview](docs/overview.md#principles) lists what it writes.
 
 ## Requirements
 
@@ -31,6 +31,7 @@ Monitoring is **read-only and needs no setup in Claude Code**: everything comes 
 - [Claude Code](https://docs.claude.com/en/docs/claude-code) — the dashboard shows the sessions it finds under `~/.claude/projects/`.
 - **Node.js >= 20.19** (Vite 8 and its React plugin, which build the client, require it; on Node 22 that means 22.12 or later).
 - **pnpm** — the repo pins its version in `package.json`; `corepack enable` installs the right one.
+- **A current browser** — Chrome or Edge 111, Firefox 114, Safari 16.4, or later.
 - **macOS, or Linux / WSL.** The session-liveness check uses `ps` and `lsof`.
 
 **Optional — only for the feature named:**
@@ -141,6 +142,9 @@ Answers, plan verdicts, messages and dictation are session write paths. All of t
   - **[Token value](docs/subsystems/usage-ledger.md#token-value-per-model-the-exchange-rate-and-its-drift):** tokens per 1% of the 5-hour window per model,
     measured on this machine because the budget is never published, with a drift verdict. Ratios between token types only — no currency anywhere.
   - **History:** the recorded 5h and weekly utilization over the last N days.
+- **[Several accounts](docs/subsystems/accounts.md)** — with more than one Claude login on the machine, pick the account a session starts on, and continue one
+  that stopped at a usage limit on another. The header chip becomes a switcher with every account's limits that also filters Sessions, each row carries its
+  account's badge, and the Usage tab compares them. Sign in and name accounts under Settings › Shared; nothing switches by itself.
 
 <details>
 <summary>Usage › Forecast screenshot</summary>
@@ -154,15 +158,13 @@ Answers, plan verdicts, messages and dictation are session write paths. All of t
 - **[Analytics tab](docs/subsystems/analytics.md)** — per-session post-mortem cards (tokens, priciest tools/subagents) paired with the lesson the `/kaizen`
   skill logged, and a verdict badge (`helped` / `hurt` / `no-effect` / `confounded`) once `/kaizen review` has measured whether that lesson's rule worked.
 - **[Claude Configs tab](docs/subsystems/configs.md)** — read-only browser for all Claude config on the machine: skills, agents, commands, rules, hooks,
-  settings, plugins, MCP servers (secrets redacted), per scope. A skill that ships more than `SKILL.md` opens its whole directory in a file rail beside the
-  viewer.
+  settings, plugins, MCP servers (secrets redacted), per scope. A skill that ships more than `SKILL.md` opens its whole directory in a file rail.
 
 ### Notifications
 
-- **[Push notifications](docs/subsystems/push-notify.md)** — the server publishes to an [ntfy](https://ntfy.sh) topic when a session needs you (question,
-  plan, permission dialog, finished turn, a turn that an API error ended), when a routine fails, when a backlog-tick job stops grooming at its review cap,
-  and when the 5-hour usage limit is reached and resets; tapping a session push opens that session's chat. Off by default, and the only channel that
-  reaches you with the browser closed.
+- **[Push notifications](docs/subsystems/push-notify.md)** — the server publishes to an ntfy topic when a session needs you (question, plan, permission dialog,
+  finished turn, a turn that an API error ended), when a routine fails, when a backlog-tick job stops grooming at its review cap, and when the 5-hour limit is
+  reached and resets; tapping a session push opens its chat. Off by default, and the only channel that reaches you with the browser closed.
   - **Desk topic:** set a second `NTFY_TOPIC_DESK` and the pushes that fire while you're actually at the keyboard go to that topic instead, so this machine
     rings and the phone stays quiet; that one carries no deep link — tapping it only dismisses.
   - **Browser banners:** in a browser that has the `Notification` API, Settings' **Notify this browser** adds an OS banner and one beep for the sessions
@@ -178,8 +180,7 @@ Answers, plan verdicts, messages and dictation are session write paths. All of t
   the checkout's own release tags. Releases are cut once a night: one version per day, its notes grouped by area with a link to each PR.
 - **[Phone access & origin badge](docs/subsystems/remote-access.md)** — reach the dashboard over LAN, Tailscale, or a tunnel; a pill on the Board card shows
   which route you're on. The layout works down to phone width.
-- **[Lookout tiles](docs/subsystems/hub-widgets.md)** — `GET /api/hub/widgets` serves three tiles to Lookout, the sibling hub app, through the
-  `lookout-widgets` package.
+- **[Lookout tiles](docs/subsystems/hub-widgets.md)** — `GET /api/hub/widgets` serves three tiles to Lookout, the sibling hub app.
 
 <details>
 <summary>More screenshots</summary>
@@ -200,8 +201,7 @@ Answers, plan verdicts, messages and dictation are session write paths. All of t
   `kill-guard.sh`, is not a dashboard feature: it refuses a broad `pkill`/`killall`, or a `pgrep` feeding `kill`, from a Bash tool call — what once
   took this repo's own dev server down from a session running somewhere else.
 - **Phone / away-from-home access** — nothing to configure in the app for LAN or Tailscale; a public tunnel's hostname goes in `ALLOWED_HOSTS`. `pnpm
-  tailnet` publishes the dashboard to your tailnet over HTTPS. See [remote access](docs/subsystems/remote-access.md) for LAN, Tailscale, and tunnel
-  options.
+  tailnet` publishes the dashboard to your tailnet over HTTPS. LAN, Tailscale and tunnel: [remote access](docs/subsystems/remote-access.md).
 - **Remote answers hook** — 4 steps, ~2 minutes: [setup](docs/workflows/remote-answer-setup.md).
 - **Push notifications to your phone** — 6 steps, ~5 minutes: pick a secret ntfy topic, subscribe the phone, set two `.env` values, enable it in Settings:
   [setup](docs/workflows/push-notify-setup.md).
@@ -240,7 +240,7 @@ committed and pushed and `pnpm plugin:sync` has run. The script compares `plugin
 ## How it works
 
 The browser polls the server every 3 seconds; the server tail-reads the newest transcripts and keeps its state in memory, plus a few gitignored files
-for settings and opt-in usage recording. No database and no daemon. The data flow and the principles are in [`docs/overview.md`](docs/overview.md).
+for settings and opt-in usage recording, and the accounts list in `~/.claude/dashboard/`. No database, no daemon. More: [`docs/overview.md`](docs/overview.md).
 
 ## Footprint and security
 
@@ -252,8 +252,8 @@ for settings and opt-in usage recording. No database and no daemon. The data flo
     `claude` for a token refresh while the usage bar is on; `git` behind the Git view; `gh pr view` behind the PR card; the
     browser auto-open on `pnpm start`; `launchctl` or `crontab`, `pgrep`, `ps` and `sysctl` to install routines on start and check their runs;
   - only on a setting or a press: `git fetch` on the pinned repos when you turn the Git fetch timer on, the fetch and push behind Pull and Push, `claude`
-    for spawns and routines, `ffmpeg` plus whisper for dictation, `ioreg` for the at-desk check behind pushes and held answers (macOS), and `open` for
-    Open folder and the desktop-app hand-over.
+    for spawns, routines and account sign-ins, `ffmpeg` plus whisper for dictation, `ioreg` for the at-desk check behind pushes and held answers (macOS), and
+    `open` for Open folder and the desktop-app hand-over.
 - **Writes:** the app never writes to transcripts. Every write endpoint — answers, messages, launches, git actions — is refused unless the request comes
   from this machine, from a tailnet device while **Settings › Shared › Trust tailnet devices** is on (the default), or carries `ANSWER_TOKEN`. A LAN client
   without the token is read-only. Both servers bind all interfaces, and a DNS-rebinding guard answers only known host names (`ALLOWED_HOSTS` adds more).
@@ -270,7 +270,7 @@ for settings and opt-in usage recording. No database and no daemon. The data flo
   asking the CLI (`USAGE_AUTO_REFRESH`).
 - **Buttons do nothing from the phone (403).** The request isn't from a trusted origin: use Tailscale with tailnet trust on, or set `ANSWER_TOKEN`.
 - **An `.env` change has no effect.** `.env` is read once at startup — restart the server. Settings lists the keys edited since it started.
-- **Port already in use.** Set `PORT` (prod / API, default 4173) or `WEB_PORT` (dev UI, default 5174) in `.env`.
+- **Port already in use.** Set `PORT` (prod / API, default 4173) or `WEB_PORT` (dev UI, default 5174) in `.env`. A checkout runs one `pnpm dev` at a time.
 
 ## Development
 
@@ -296,7 +296,7 @@ remote-answers hook, push-notification and dictation setup, CI and releases) in 
 
 ## Not included (yet)
 
-- Estimated USD cost per session. (The chat drawer already shows a session's token total, main agent plus subagents.)
+- Estimated USD cost per session. (Every Sessions view and the chat drawer already show a session's token total, main agent plus subagents.)
 
 <!-- docs-sync:
   sources:
@@ -305,5 +305,5 @@ remote-answers hook, push-notification and dictation setup, CI and releases) in 
     - scripts/
     - package.json
   kind: readme
-  verified: 3b95f4277dd6662b83468f953517b96f9e78802a
+  verified: 38e605b3770208499442089fc8d5b93b3d28dc8a
 -->

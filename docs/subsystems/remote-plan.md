@@ -205,7 +205,7 @@ they did.
 
 `PlanPanel` minimises to a one-line stub through the same shared chrome the question panel
 uses (`PanelHead` / `MinimisedPanel`, text from `lib/panelCollapse.ts`) — see
-[remote-answer](remote-answer.md). Per-panel state, reset on a new `planId`, never
+[chat-panels](chat-panels.md#the-pinned-panels-own-shapes). Per-panel state, reset on a new `planId`, never
 persisted: a re-proposed plan always arrives expanded.
 
 Feedback typed for a plan that goes away unsent (decided on the card, expired, revised, or refused with 404 or 409) moves to a note above the panel with
@@ -244,5 +244,5 @@ same failure mode, and the same one setting as
     - client/src/hooks/usePendingPlan.ts
     - client/src/lib/holds.ts
   kind: subsystem
-  verified: 3b95f4277dd6662b83468f953517b96f9e78802a
+  verified: 38e605b3770208499442089fc8d5b93b3d28dc8a
 -->

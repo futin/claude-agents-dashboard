@@ -60,7 +60,8 @@ own calls then read only what was appended since. The server also kicks `warmDef
 unfiltered default rows, so the first poll after a restart usually finds the folds done.
 
 The scan's other cold reads are warmed the same way, in this order (`warmPoll` in `scan-snapshot.ts`): the root's first listing walk (`warmListing`,
-below), then one 16 KB head per transcript in the lookback (`warmLaunchCwds` in `transcript.ts` over `lookbackRefs` in `scan.ts`, the list
+[session-scan](session-scan.md), *A root's first walk is made in slices*), then one 16 KB head per transcript in the lookback
+(`warmLaunchCwds` in `transcript.ts` over `lookbackRefs` in `scan.ts`, the list
 `scanCandidates`' project pre-filter reads `launchCwd` from), then the folds, then each candidate's 256 KB tail (`warmTranscripts`, into the tail memo the
 rows read through `readTranscript`), then the agent fold of each candidate with an `agent-*.jsonl` written within `SUBAGENT_STALL_MS`
 (`parentsWithFreshSubagents` in `scan.ts`, folded by `readAgentsCachedAsync`, #790) — the parents whose fold `subagentRunning` would otherwise run
@@ -235,5 +236,5 @@ start timestamp still gets a row, just no bar.
     - client/src/components/SessionDetail.tsx
     - client/src/hooks/useSessionDetail.ts
   kind: subsystem
-  verified: e003ef84946e1e1c3e7332db5db094b7a05b4b12
+  verified: 38e605b3770208499442089fc8d5b93b3d28dc8a
 -->

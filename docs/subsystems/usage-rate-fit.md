@@ -124,7 +124,8 @@ under-determined exactly when it matters (two models always used together), and 
 pooled ratio now serves only the weekly figures (`ModelWeeklyRate`, over `joinWeeklyIntervals`), the off-peak boost detector (`lib/usage-boost.ts`) and
 `scripts/probe-usage-split.ts`. **No 5-hour figure on the card reads it.**
 
-**`mixed` is discarded by no 5-hour figure.** Both joint fits below and the separated rate read it; that is where the information about telling two models
+**`mixed` is discarded by no 5-hour figure.** Both joint fits ([usage-rate-splits](usage-rate-splits.md)) and the separated rate read it;
+that is where the information about telling two models
 apart actually lives (on live logs, 50 of 58 `mixed` intervals contained fable, against its 16 owned ones). `DOMINANCE` is therefore load-bearing for the
 pooled ratio and for a model's surface in an interval, and irrelevant to either joint fit and to the separated rate's span totals.
 
@@ -263,5 +264,5 @@ maintainer approves.
     - server/lib/usage-ledger.ts
     - scripts/probe-usage-split.ts
   kind: subsystem
-  verified: e003ef84946e1e1c3e7332db5db094b7a05b4b12
+  verified: 38e605b3770208499442089fc8d5b93b3d28dc8a
 -->

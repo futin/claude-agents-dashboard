@@ -168,6 +168,8 @@ render on regardless of what this flag says. Folding `remoteAnswer` in here woul
 create a second, worse copy of state `useRemoteAnswer` already owns. The mic in `SpawnPanel` and `ResumePanel` *can* be on screen with the pill off,
 so `transcribeErrorText` (`client/src/lib/dictation.ts`) names the cause for that 404: `remote answers are off — turn them on to dictate`. Any other
 refusal carrying the server's `{ error }` shows it after `transcription failed: ` (`clip too large`, `no transcription engine`, …).
+A 403 is worded by its cause: `bad token` reads `token needed — tap send to enter it`, a read-only one shows `READ_ONLY_TEXT`, and one from the
+[request guard](remote-access.md#browser-side-guards) shows the server's own text, since no token would help.
 
 **Why `/api/health` publishes this to callers with no token at all.** `serveHealth` needs
 no `Authorization` header — it never did, since `origin`, `idleSecs`, and `answerSecs`
@@ -291,5 +293,5 @@ token as the minimum. The mitigations above are what stand behind the gate.
     - client/src/lib/dictation.ts
     - client/src/components/MessagePanel.tsx
   kind: subsystem
-  verified: 3b95f4277dd6662b83468f953517b96f9e78802a
+  verified: 38e605b3770208499442089fc8d5b93b3d28dc8a
 -->

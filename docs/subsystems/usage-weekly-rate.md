@@ -118,7 +118,7 @@ The rate is weighted tokens per Δutil *inside* one window; the only thing it
 needs from `resetsAt` is whether two samples sit in the same window, which
 `sameWindow` answers by comparing stamps. `grep` for `SEVEN_DAY_MS` in
 `usage-rate.ts` finds nothing, and nothing here may import or define a weekly
-window length — the ⚠️ above already tracks two dependencies on that assumption.
+window length — the ⚠️ in [usage-limits](usage-limits.md#pace--the-time-strip) already tracks two dependencies on that assumption.
 The worry that a *sliding* window would advance `resetsAt` continuously and
 classify every weekly interval as a reset is settled: at 2026-09-06T09:03Z the
 published stamp was `2026-09-07T07:59:59`, not `now + 7 d`. It steps — just not
@@ -138,5 +138,5 @@ request:token variation away, so the design would be rank-deficient and
     - server/lib/usage.ts
     - server/lib/usage-history.ts
   kind: subsystem
-  verified: e003ef84946e1e1c3e7332db5db094b7a05b4b12
+  verified: 38e605b3770208499442089fc8d5b93b3d28dc8a
 -->

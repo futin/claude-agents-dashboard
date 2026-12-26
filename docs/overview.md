@@ -7,7 +7,7 @@ payloads defined in `shared/types.ts` (the only code both sides run is `shared/f
 and `shared/markdown-fence.ts`) — when adding an API field, edit that file first,
 then the server producer, then the client consumer.
 
-Everything the dashboard shows is read straight off disk from
+The sessions the dashboard shows are read straight off disk from
 `~/.claude/projects/*/*.jsonl` (the transcripts Claude Code already writes). Monitoring
 needs no daemon, no hooks, and no config in Claude Code — hooks are installed only by the
 opt-in features that need one ([remote answers](subsystems/remote-answer.md),
@@ -33,15 +33,21 @@ via `tsx`, dev and prod alike).
 
 ## Principles
 
-- **Read-only charter.** The app never writes to the transcripts. Outside them and its own state it reads one file per login folder, `~/.claude.json` for the main one: `oauthAccount` for
-  the account chip ([account-header](subsystems/account-header.md)) and the `mcpServers` the config browser lists (`lib/management.ts`), nothing else.
-  The exceptions:
+- **Read-only charter.** The app never writes to the transcripts. Outside them and its own state it also reads these, and itself writes none of them:
+  - for the [config browser](subsystems/configs.md), the settings, skills, agents, commands, rules, hooks, plugins, memory and `CLAUDE.md` of the Claude home,
+    and each project's `.claude/`, `CLAUDE.md` and `.mcp.json`; for [Analytics](subsystems/analytics.md), `~/.claude/session-analytics-log.md`;
+  - of each [login folder](subsystems/accounts.md#login-folders), its `.claude.json` (`~/.claude.json` for the main one: `oauthAccount`, MCP servers), its
+    token in the keychain or `.credentials.json` ([usage limits](subsystems/usage-limits.md)), and `sessions/<pid>.json`, Claude Code's running sessions;
+  - the desktop app's [session store](subsystems/session-surfaces.md#the-desktop-registry-and-why-it-is-not-a-shortcut), and from `~/.backlog-manager/`
+    `tick/*/last-decide.json` ([`tick-capped` push](subsystems/push-delivery.md#the-backlog-tick-event-tick-capped)) and `settings/headless.json` (plugin trim).
+
+  The exceptions, where it does write:
   - the answer POST endpoints, into RAM-only stores ([remote answers](subsystems/remote-answer.md));
   - six gitignored state files at the repo root, found by walking up for `package.json` (`dashboardStateDir()`; under `DASHBOARD_STATE_DIR` when set,
     [docker](workflows/docker.md)): `.remote-answer.json`, `.dashboard-settings.json` ([settings](subsystems/settings.md)), the three usage-recording files, in
     `accounts/<accountUuid>/` there once an [account](subsystems/accounts.md#limits-and-recording) is known (beside `accounts/taken-over.json`, the
-    note that the older files moved), written only while recording is on (off by default, [usage limits](subsystems/usage-limits.md)), and `.plugin-trim/`
-    ([spawn options](subsystems/spawn-options.md#plugin-trim-trimplugins));
+    note that the older files moved), written only while recording is on (off by default,
+    [usage forecast](subsystems/usage-forecast.md#storage-and-the-opt-in)), and `.plugin-trim/` ([spawn options](subsystems/spawn-options.md#plugin-trim-trimplugins));
   - [spawning a `claude -p` process](subsystems/spawn.md), off by default (empty `CLAUDE_BIN`): the first exception outside the dashboard's own state, since
     it writes a whole new session's transcript ([session surfaces](subsystems/session-surfaces.md) maps where that session can be continued);
   - the empty `~/.claude/dashboard-refresh` working directory the [token refresh](subsystems/usage-limits.md#automatic-renewal-libtoken-refreshts) turn runs in;
@@ -53,9 +59,7 @@ via `tsx`, dev and prod alike).
     launchd jobs or crontab lines that install them;
   - the 5-hour [usage alerts](subsystems/push-delivery.md#the-usage-events-usage-limit-and-usage-reset)' claim in `~/.claude/dashboard/usage-alerts-by-account.json`;
   - [accounts](subsystems/accounts.md): `accounts.json` and `account-launches.jsonl` in `~/.claude/dashboard/`, and in other login folders the links to the main
-    setup; a sign-in the user starts makes a new `~/.claude-account<N>`;
-  - one read: the [`tick-capped` push](subsystems/push-delivery.md#the-backlog-tick-event-tick-capped) reads `~/.backlog-manager/tick/*/last-decide.json`
-    and never writes there.
+    setup; a sign-in the user starts makes a new `~/.claude-account<N>`.
 - **Zero runtime dependencies on the backend.** `server/` uses Node built-ins only, with two pinned exceptions, neither with deps of its own:
   `lookout-widgets` ([hub-widgets](subsystems/hub-widgets.md#the-dependency-exception)) and `release-kit`, whose memoised `createReleasesReader` backs
   [`GET /api/releases`](subsystems/releases.md); `test/guards/server-deps.test.ts` pins both. Keep new npm deps out of it.
@@ -111,7 +115,7 @@ that area:
 - [analytics](subsystems/analytics.md) — kaizen-fed session post-mortems
 - [accounts](subsystems/accounts.md) — several Claude logins: their folders, the shared setup, starting and continuing on one, and whose a session is
 - [account-header](subsystems/account-header.md) — the shell's account chip: its two homes, the switcher that replaces it with several accounts, the `oauthAccount` profile reader, and `GET /api/account`
-- [usage-limits](subsystems/usage-limits.md) — the rate-limit gauges the account chip draws, and the Usage tab behind them: pace, the duty-cycle forecast, and token value per model
+- [usage-limits](subsystems/usage-limits.md) — the rate-limit gauges the account chip draws, where their numbers come from, token renewal, pace and the time strip
 - [usage-forecast](subsystems/usage-forecast.md) — the duty-cycle forecast: interval classification, the provably-idle sub-span, storage and the opt-in
 - [usage-tab](subsystems/usage-tab.md) — the Usage tab: all accounts side by side, the forecast inspector and the history view
 - [usage-ledger](subsystems/usage-ledger.md) — token value per model: the per-minute ledger and the measurements behind it
@@ -129,7 +133,7 @@ that area:
 - [push-notify](subsystems/push-notify.md) — server-sent ntfy pushes: the layered policy, and the one narrow browser layer that came back for headless sessions
 - [push-delivery](subsystems/push-delivery.md) — what a push says, the server-side events, tapping one, and which desk device rings
 - [breakpoints](subsystems/breakpoints.md) — the seven-tier mobile-first ladder in `styles.css`, the rail+measure lock, and the capped/full content-width matrix
-- [routines](subsystems/routines.md) — the Routines section: per-machine job files, installed as launchd / cron jobs by reconcile, run by `plugin/lib/run-routine.mjs`, the run log, the owning server and `routine-failed` pushes
+- [routines](subsystems/routines.md) — the Routines section: per-machine job files, installed as launchd / cron jobs by reconcile, run by `plugin/lib/run-routine.mjs`, and the owning server
 - [routine-runs](subsystems/routine-runs.md) — the routine wrapper, the run log, the `routine-failed` push and launching a job on demand
 - [visual-tests](subsystems/visual-tests.md) — `pnpm test:visual`: Playwright screenshots of every view against fixture data, overflow and daylight contrast, macOS only
 - [configuration](workflows/configuration.md) — the `.env` / hook-side variable reference
@@ -151,5 +155,5 @@ that area:
     - package.json
     - scripts/hook-common.sh
   kind: overview
-  verified: 3b95f4277dd6662b83468f953517b96f9e78802a
+  verified: 38e605b3770208499442089fc8d5b93b3d28dc8a
 -->

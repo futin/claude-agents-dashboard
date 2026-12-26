@@ -78,19 +78,19 @@ override it (see `dashboard.section` below).
   fall back rather than stranding the page; a stale `configs.item` opens nothing);
   `management.gitLayout` (which of Inbox | Matrix | Inspector | Branches the Git switcher was left on, a bare string read through `parseGitLayout`; a stored
   legacy `cards` / `table` / `triage` reads as `inbox` (the default) and the next pick overwrites it; a phone draws Inbox without overwriting a stored
-  `matrix` — see [git-stats](git-stats.md));
+  `matrix` — see [git-view](git-view.md));
   `management.projectsLayout` (which of Management › Projects' three shapes, Tiles | Columns | Lists, the switcher was left on, a bare `ProjectsLayout` string
   guarded by `isProjectsLayout` on read, default `tiles`; per device, an `OWNED_KEYS` entry so Reset sweeps it, no Settings picker; unlike Git's, it is never
-  coerced on a narrow window — see [settings](settings.md));
+  coerced on a narrow window — see [configs](configs.md));
   `management.gitInboxFilter` (which level tile the Git Inbox was left filtering on, read through `gitInboxFilter`, so anything but `all` or a level
-  falls back to `all`; in `OWNED_KEYS` — see [git-stats](git-stats.md));
+  falls back to `all`; in `OWNED_KEYS` — see [git-view](git-view.md));
   `management.gitInspectorRepo` (which repo the Git Inspector was left on, its `dirName` string or `null`; one no longer listed falls back to the top-ranked
-  repo during render without being overwritten, and the next pick replaces it; in `OWNED_KEYS` — see [git-stats](git-stats.md));
+  repo during render without being overwritten, and the next pick replaces it; in `OWNED_KEYS` — see [git-view](git-view.md));
   `management.codegraphLayout` and `management.codegraphInboxFilter` (retired with the CodeGraph sub-view: nothing reads or writes them, but they stay in
   `OWNED_KEYS` so Reset clears what a device that used it kept);
   `usage.historyDays` (Usage › History's 7d / 30d / 90d range, read through `historyDays`, so any other value falls back to 7; in `OWNED_KEYS` — see
-  [usage-limits](usage-limits.md));
-  `management.syncRuns` (the Git Sync runs this device launched, keyed by repo — see [git-stats](git-stats.md); live state, so Reset leaves it);
+  [usage-tab](usage-tab.md#the-history-view));
+  `management.syncRuns` (the Git Sync runs this device launched, keyed by repo — see [git-view](git-view.md); live state, so Reset leaves it);
   `dashboard.releases.lastSeen` (the newest release this browser has seen, a raw version string, not JSON, that ui-kit's `useWhatsNew` reads and writes
   under `LAST_SEEN_KEY` from `lib/releases.ts` rather than through `usePersistedState` — see [releases](releases.md); in `OWNED_KEYS`, so Reset clears it, and the next load reseeds the newest without a dot).
 - **Client-only, zero deps** — no backend, and nothing here is shareable/bookmarkable by
@@ -183,5 +183,5 @@ override it (see `dashboard.section` below).
     - client/src/components/analytics/AnalyticsView.tsx
     - client/src/hooks/useSettings.tsx
   kind: subsystem
-  verified: 3b95f4277dd6662b83468f953517b96f9e78802a
+  verified: 38e605b3770208499442089fc8d5b93b3d28dc8a
 -->

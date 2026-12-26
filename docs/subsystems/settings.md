@@ -8,7 +8,8 @@ shell export for is editable here and takes effect on the next tick.
 There are two backends, and the section is two pages — **Local** and **Shared** — one per
 backend, so the page *is* the scope and no card mixes the two. The pinned projects, server-stored
 like Shared but a list that grows with use rather than a policy, used to be a third page here; they
-now live under the Management section's **Projects** sub-view (`management/ProjectsView.tsx`).
+now live under the Management section's **Projects** sub-view (`management/ProjectsView.tsx`), described in
+[configs](configs.md) §The Management › Projects page.
 Which page is showing is
 picked from the tree under Settings in the nav — the rail on desktop, the menu on the
 phone, where every tree stands open (`.rail-sub`). The page band used to carry a
@@ -18,26 +19,6 @@ at any width, as Usage's Forecast / Token value / History does. Each page is a b
 New sessions, Git Sync, Notify this browser, Connection and Reset; Shared has Accounts
 (names, badges, colours, the default and sign-in; stored per machine in `accounts.json`, not in the settings file — [accounts](accounts.md)), Push notifications,
 Remote answers, Write access, Usage forecast, Git fetch and New sessions.
-
-The Management › Projects page (`management/ProjectsView.tsx`) is no Settings card at all: it draws on the app ground under its own band, "Management ·
-Projects", which carries the "every device" scope pill (the pins are server-stored) and says a pin keeps a project in the launch sheet however long ago its
-last session was. Under the band a toolbar holds a Tiles | Columns | Lists `.seg` switcher and one filter box (Enter pins the first offered match and
-clears the box), then two groups: **Pinned**, the stored pins each with an Unpin, and **Not pinned**, every other project of the last 30 days each with a
-Pin. Tiles stacks the two groups full width, a pin a paper tile and an offer a dashed one; Columns sets Not pinned left and Pinned right, one tile a row,
-so Pin carries a project straight across; Lists is the same two columns as `.set-group` cards of `.set-row`s. Columns and Lists go two-up from `lg`
-(1024px) and stack below it, all three shapes are offered at every width, and the Pin / Unpin key is 44px high on the phone and 32px from `md`. The pick is
-per device, `management.projectsLayout` ([view-persistence](view-persistence.md)). Grouping, the filter match, the `~`-shortened dir line and every string
-are pure functions in `client/src/lib/projectsView.ts` (`test/sessions/projects-view.test.ts`); the launch sheet's own `PinPicker` is a separate component and stays
-what the sheet uses. Every Pinned project, in all three layouts, leads with a `⠿` drag grip (`hooks/usePinReorder.ts`, its key, label and error-place rules in `lib/pins.ts`, #193): drag it, or press ↑/← (one
-place earlier) or ↓/→ (one place later) on it focused, and the whole order saves at once through `usePins.reorder`, flashing `Saved` beside the Pinned count —
-beside the card's title in Lists. The drag is a drop line: nothing moves until release, the source dims, a ghost follows the pointer, a bar from `dropMark`
-(`lib/pins.ts`) marks the gap it would land in, and the head reads `Moving <name> · n of N`. An unlisted pin shows a chip in place of its age, `Folder gone`
-only when the folder is (`PinRow.unlisted`, `unlistedChip`) and `Not listed` for a worktree, a folder of Claude's own or a pin with no session left; its
-tooltip holds the sentence, so every tile keeps one height. While the filter is non-blank the grips are hidden behind an empty cell of the same width, since a filtered list has
-gaps. A failed `GET /api/pins` (`usePins`' `failed`) shows "Couldn’t load the projects." with a Retry in place of the toolbar and the groups.
-Where a drop lands is `dropIndex` in `lib/pins.ts`: in one column (Columns, Lists, Tiles on the phone) the pointer passes an item at its vertical midpoint, as
-#191 had it; on a multi-column Tiles grid it goes by reading order — every row wholly above the pointer, plus the items in the pointer's row whose horizontal
-midpoint it has passed.
 
 **Per-device — `localStorage['dashboard.settings']`.** Theme, density, text scale, content
 width, the default session view, landing tab
@@ -76,7 +57,7 @@ the usage-recording files.
 `recordUsageHistory` (default **false**) is the fourth, and it is the clearest case of all:
 it starts a **server-side timer** that samples account usage once a minute so the weekly
 forecast can learn which hours you actually work (see
-[usage-limits](usage-limits.md)). A per-device toggle could not start a server-side timer at
+[usage-forecast](usage-forecast.md#storage-and-the-opt-in)). A per-device toggle could not start a server-side timer at
 all, so it cannot live in localStorage even in principle. It defaults off because switching
 it on makes the server call Anthropic for as long as the process lives, with nobody
 necessarily watching — the honest place for that is a switch the user throws, and the help
@@ -138,7 +119,7 @@ they are still per-device, so they travel as query params on the poll the client
 `GET /api/sessions?limit=20&lookback=48&active=5`. Request input, not stored state. Nothing new
 is persisted and no device can change what another device sees. `scanQuery` builds that string, and also appends one `project=` per name the Sessions
 toolbar's Project facet holds: view state from `dashboard.view` rather than a setting, sent so the server can fill the row limit from those projects alone
-([sessions](sessions.md)). The account picked in the header rides along the same way, as `account=`.
+([session-scan](session-scan.md) §Project filter before the cap). The account picked in the header rides along the same way, as `account=`.
 
 **Chat messages** (`chatFullText`, default off = truncated) is the same shape, one endpoint over:
 `?full=1` on `GET /api/sessions/:id/chat`. It has to reach the server because the caps are
@@ -311,12 +292,10 @@ a value the rows never reflect.
     - client/src/hooks/useSettings.tsx
     - client/src/hooks/useServerSettings.ts
     - client/src/components/settings/
-    - client/src/components/management/ProjectsView.tsx
-    - client/src/lib/projectsView.ts
     - server/lib/settings.ts
     - client/src/lib/answerWindow.ts
     - scripts/hook-common.sh
     - scripts/stop-notify-hook.sh
   kind: subsystem
-  verified: 3b95f4277dd6662b83468f953517b96f9e78802a
+  verified: 38e605b3770208499442089fc8d5b93b3d28dc8a
 -->

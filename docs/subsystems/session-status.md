@@ -101,7 +101,8 @@ that set is forced to `idle`, no matter the transcript. That one `ps` stdout als
 `runningClaudeProcs` (the count of matching pids; `null` when `ps` failed, `0` when it ran and
 matched nothing), so a probe forks one `ps -Ao pid=,comm=`, not a second one for the count
 (`countClaudeProcs`). The same probe runs `ps -Ao pid=,args=` for `processLive` ([spawn](spawn-lifecycle.md#processlive-the-live-process-this-server-cannot-signal)).
-`scanSnapshot` likewise takes one listing of the transcript tree per request (`sharedListing`, at most 1 s old — below) and
+`scanSnapshot` likewise takes one listing of the transcript tree per request (`sharedListing`, at most 1 s old —
+[session-scan](session-scan.md), *Every request path reads one held listing*) and
 hands it to both the held-wait sweep and the scan (`ScanOptions.transcripts`).
 
 **The probe is async and shared, and `scanSessions` spawns nothing** (#481). The children run through async `runChild` — both `ps` reads in parallel, `lsof`
@@ -127,7 +128,8 @@ record. Only a truncated tail triggers `readHead(file, HEAD_BYTES)` (16 KB — a
 the worst first-`cwd` offset measured across every transcript on this machine on 2026-09-02, 7,837 B), and
 that answer is memoized per path and invalidated only when the file **shrinks** (rotation or
 truncation) — the same invalidation rule, for the same reason, as `title-cache.ts`. The entry itself goes when `readTranscript` finds the transcript gone,
-or past `ORIGIN_MAX` least-recently-used (#721, the project pre-filter below). A head
+or past `ORIGIN_MAX` least-recently-used (#721; the project pre-filter fills the same cache, [session-scan](session-scan.md), *Project filter before
+the cap*). A head
 window holding no `cwd` yields `originCwd: null` and falls open to the newest cwd alone, which
 is exactly the pre-bug-7 behaviour. `projectPath` (and so the row's project pill and the
 Settings project filter) is `originCwd ?? cwd` — the launch directory, which is the session's
@@ -193,5 +195,5 @@ it. The first turn is read once per file, from its first 2 MiB. A boundary witho
     - server/lib/config.ts
     - server/lib/title-cache.ts
   kind: subsystem
-  verified: e003ef84946e1e1c3e7332db5db094b7a05b4b12
+  verified: 38e605b3770208499442089fc8d5b93b3d28dc8a
 -->

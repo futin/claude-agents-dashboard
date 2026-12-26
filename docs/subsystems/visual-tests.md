@@ -29,14 +29,14 @@ zero tolerance start with the two 1280 projects shots
 Every Routines shot takes the same `0.01`, for the same noise on the stats band's rounded corners, and the 375 Runs shot also masks the native job
 `<select>` (`ShotCase.mask`), whose label Chromium draws a whole pixel lower in about half the runs — a shift no colour tolerance absorbs; the 1280 Runs shot
 still pins it.
-The Git Matrix shot at 1280 and the Configs daylight 1921 shot take a wider `0.03` (`AA_NOISE_WIDE`): their noise on rounded corners, status dots and the `↻` fallback-face glyph reaches a channel difference of 8, which `0.01` does not absorb (#282).
+The Git Matrix shot at 1280, the Configs daylight 1921 shot and the start panel's at 1280 (`accounts-spawn`) take a wider `0.03` (`AA_NOISE_WIDE`): their noise on rounded corners, status dots and the `↻` fallback-face glyph reaches a channel difference of 8, which `0.01` does not absorb (#282).
 
 The Sessions fixture's working session runs a 13-task plan (7 done, Task 8 running) under a basename long enough to ellipsise, and the idle one holds a
 finished `TaskCreate` list, so the shots carry both task-pill states, the drawer card's `Plan · …` head and its phone fold. `StageOpts.layout` seeds the
 Sessions layout (`board` when omitted); the two Triage shots use it, because Triage's Working and Idle rows render the pill outside `Tags`.
 `StageOpts.managementTab` picks Management's sub-view (`git` when omitted), `StageOpts.routinesTab` Routines' (`jobs` when omitted), `StageOpts.settingsTab`
 Settings', `StageOpts.usageTab` Usage's (`forecast` when omitted), `storage` seeds further localStorage keys as JSON, and `fixtures` overrides
-entries of the fixture map for one test — `scroll-hit.spec.ts` uses all three to stage a long Projects list without touching the shared fixtures. The Git-only
+entries of the fixture map for one test — `scroll-hit.spec.ts` uses `managementTab`, `storage` and `fixtures` to stage a long Projects list without touching the shared fixtures. The Git-only
 `gitSessions` override (`fixtures/git-sessions.ts`, the sessions payload plus an idle session on `lumen-cli`, so the session join draws all three agent chips)
 and `pinsWithGone` (`fixtures/pins.ts`, a pin whose folder is gone, for the `Folder gone` chip) ride in the same way, on the Git and Projects shots only.
 `twoAccounts` (`fixtures/two-accounts.ts`) does so for the several-accounts cases: four accounts, one of them without a login, their token totals, and sessions that carry an account,
@@ -64,7 +64,7 @@ under load usually means the view measured something before a late answer moved 
 
 `stage.ts` puts a page into a known state: fixed clock at `EPOCH` (2026-09-30T14:00:00Z, `fixtures/epoch.ts`), UTC, `en-US`, DPR 1, sRGB, the viewport at
 the case's width × 900, and the full `Settings` object seeded into `localStorage` (theme, landing section, content width, Sessions layout, Management
-sub-view, Routines sub-view and Settings page; everything else at its default).
+sub-view, Routines sub-view, Usage sub-view and Settings page; everything else at its default).
 It then waits until the page is ready: `document.fonts.ready`, a Hanken Grotesk face with `status === 'loaded'`, no `/api` request in flight, and no text node
 starting with "loading". Specs poll that predicate rather than reading it once, because a poll can be in flight right after staging.
 
@@ -136,5 +136,5 @@ Dark-theme contrast is off: those themes are due for a redesign, and recording t
     - test/visual/tiers.ts
     - test/visual/fixtures/index.ts
   kind: subsystem
-  verified: e003ef84946e1e1c3e7332db5db094b7a05b4b12
+  verified: 38e605b3770208499442089fc8d5b93b3d28dc8a
 -->

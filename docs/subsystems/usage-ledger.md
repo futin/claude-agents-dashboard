@@ -89,7 +89,8 @@ two surfaces' current rates under the model name (`interactive 455k · headless
 249k`) and the adjusted figure under the headline chip, because a rate
 over two goods priced ~1.8× apart is only readable with the two shown apart.
 
-**Both strata are on the separated basis** (*The separated rate* under the fitter, below), with no owned-basis fallback. A model's surface in an interval is the
+**Both strata are on the separated basis** (*The separated rate* in [usage-rate-fit](usage-rate-fit.md#the-separated-rate--every-other-model-priced-out)),
+with no owned-basis fallback. A model's surface in an interval is the
 one holding ≥ 90% (`DOMINANCE`) of **that model's own** weighted tokens there — the ledger's per-model surface counts, `sur[model]`, which `joinIntervals`
 reads into `modelSurfaces` — so a model has a surface in a `mixed` interval too, not only where it owns the tick. Each stratum is `separatedRate` with
 `surface` set: M's tokens in that stratum against that stratum's residual points. An interval where M spent nothing still carries points that cancel carry-over,
@@ -108,7 +109,8 @@ surface strata and the day strip are all the **separated rate**: this model's we
 same span is priced out at that model's own joint-fit rate. Until 2026-11-09 they were the pooled ratio over the intervals one model owned, and on that day
 the card read Opus 5.5 at 268k per 1% (later 326k) against its ordinary ~470–650k: Fable 5.1 ran beside it as a reviewer, and Fable's points — mostly
 carried across the whole-percent tick into intervals Opus happened to own — were booked to Opus. Opus had not got pricier; Fable had been used more. The
-estimator, its four guards and why a span can read `thin` are under *The separated rate* in the fitter section below. Design record:
+estimator, its four guards and why a span can read `thin` are under *The separated rate* in
+[usage-rate-fit](usage-rate-fit.md#the-separated-rate--every-other-model-priced-out). Design record:
 `docs/superpowers/specs/2026-11-09-usage-rate-model-separation-design.md`.
 
 **No rate here is comparable across models.** Each is fitted from this machine's
@@ -233,7 +235,7 @@ Fifteen things are deliberate:
   listed every project dir twice and every agent dir on every tick.
 - **Every transcript is still stat-ed once a minute, and that stays.** The tick runs from the usage timer (`startUsageRecording`), never from a request,
   and its stat walk over every top-level and subagent transcript is its one corpus-sized cost: 39.1 ms warm for 8,198 files (2026-11-27, macOS). The stats
-  cannot be skipped for the directory-mtime reason in [sessions.md](sessions.md) ("Directory mtime cannot replace the per-file stat": an append never
+  cannot be skipped for the directory-mtime reason in [session-scan](session-scan.md) ("Directory mtime cannot replace the per-file stat": an append never
   moves a dir's mtime, and any old transcript can be resumed). Spreading them does not cut the work (#587), but it does stop the walk holding the loop:
   since #790 the tick walks through `listUsageTranscriptsInSlices`, which yields between project dirs and between stats, and `collectEvents` yields after
   each file it reads (~9,600 files on 2026-12-07). Every file is still stat-ed every tick — no tiers.
@@ -276,7 +278,7 @@ ran in subagents (measured at 22–35% per day across 09-05..09-08, and up to 66
 of opus tokens on the noisiest day). Ticks written from the fix onward include
 nested subagent transcripts.
 
-So the figures quoted here — the ~4.2x opus:fable weighted ratio, the
+So the figures quoted here and in the docs split from this one — the ~4.2x opus:fable weighted ratio, the
 `EXTERNAL_WEIGHTED_MAX` derivation, the 09-06 boost probe, and every published
 rate level — are **biased low, not re-measured**. They stand as the record of
 what was measurable when they were taken. Re-derive each one from ledger data
@@ -289,5 +291,5 @@ puts the size of the miss at roughly +38% on the pooled opus-5 rate.
     - server/lib/usage-ledger.ts
     - scripts/check-token-weights.ts
   kind: subsystem
-  verified: e003ef84946e1e1c3e7332db5db094b7a05b4b12
+  verified: 38e605b3770208499442089fc8d5b93b3d28dc8a
 -->

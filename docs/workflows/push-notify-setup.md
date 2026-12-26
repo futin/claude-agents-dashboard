@@ -78,8 +78,9 @@ exits in under a second — this cost is paid only by the *away* path. A session
 orchestrator run spawned (`BM_ORCH_RUN` set in its environment) never holds either: it sends
 the *task finished* push and exits, because nobody is going to answer a session that was
 dispatched to work one item unattended. A one-shot launch (`CLAUDE_DASHBOARD_ONESHOT`: every Git Sync run, and the spawn form's
-*Close when done*) takes the same exit. A headless session the dashboard did not spawn (another program's `claude -p`) never holds either, but there the
-server decides: it declines the hold at once and sends the plain "finished" push itself (#781, [remote-message](../subsystems/remote-message.md)).
+*Close when done*) takes the same exit; a desktop launch's first turn is one too, but it holds while you are away (`CLAUDE_DASHBOARD_HANDOVER`).
+A headless session the dashboard did not spawn (another program's `claude -p`) never holds either, but there the server decides: it
+declines the hold at once and sends the plain "finished" push itself (#781, [remote-message](../subsystems/remote-message.md)).
 The dashboard's own token-renewal turn (`CLAUDE_DASHBOARD_REFRESH`) gets neither the hold nor the push.
 Neither does a [routine](../subsystems/routines.md) step (`CLAUDE_DASHBOARD_ROUTINE`, or `CLAUDE_DASHBOARD_SCHEDULE` from a wrapper installed before
 Schedules became Routines): the routine's own failure push is the only one it raises.
@@ -107,10 +108,10 @@ hook installed produces silence, not an error.
 | *A permission dialog opened* | `permission-notify-hook.sh` | [permission-notify](../subsystems/permission-notify.md#install-manual-user-consented) |
 | *A task finished* | `stop-notify-hook.sh` | step 5 above |
 | *A turn failed* (an API error ended it; rides the *task finished* switch) | `stop-failure-hook.sh` (`StopFailure`, timeout 10) | [hooks-setup](hooks-setup.md) |
-| *Routine failed* | no hook — the server folds the routine run log | [push-notify](../subsystems/push-delivery.md#the-fifth-event-routine-failed) |
-| *Backlog tick blocked* | no hook — the same fold reads each tick's `last-decide.json`; this dashboard owns routines (`ROUTINES_OWNER`) | [push-notify](../subsystems/push-delivery.md#the-backlog-tick-event-tick-capped) |
-| *5-hour limit reached* | no hook — `SHOW_USAGE` and **Record usage history** on | [push-notify](../subsystems/push-delivery.md#the-usage-events-usage-limit-and-usage-reset) |
-| *5-hour limit reset* | no hook — same as above | [push-notify](../subsystems/push-delivery.md#the-usage-events-usage-limit-and-usage-reset) |
+| *Routine failed* | no hook — the server folds the routine run log | [push-delivery](../subsystems/push-delivery.md#the-fifth-event-routine-failed) |
+| *Backlog tick blocked* | no hook — the same fold reads each tick's `last-decide.json`; this dashboard owns routines (`ROUTINES_OWNER`) | [push-delivery](../subsystems/push-delivery.md#the-backlog-tick-event-tick-capped) |
+| *5-hour limit reached* | no hook — `SHOW_USAGE` and **Record usage history** on | [push-delivery](../subsystems/push-delivery.md#the-usage-events-usage-limit-and-usage-reset) |
+| *5-hour limit reset* | no hook — same as above | [push-delivery](../subsystems/push-delivery.md#the-usage-events-usage-limit-and-usage-reset) |
 
 ⚠️ **The question and plan events carry their own away-check**, independent of the
 *Only when I'm away* switch. Both hooks run an idle check before the POST that would reach
@@ -161,12 +162,10 @@ Read the Test push result first; it distinguishes most of these.
   names the keys and never their values.
 - **Reports sent, phone shows nothing** — the phone is subscribed to a *different* string
   (retype it), notifications are muted for the ntfy app at the OS level, or the device is
-  in a battery-saver mode that defers them. If the topic was recently changed, check the
-  Settings page for the stale-`.env` warning first: a server on the old topic and a device
-  on the new one produce exactly this symptom, and a 2xx from ntfy either way.
+  in a battery-saver mode that defers them. If the topic was recently changed, rule out the
+  previous case first: the Settings page shows the same stale-`.env` warning.
 - **Push arrives, tapping opens nothing** — `DASHBOARD_PUBLIC_URL` is unset or wrong. The
-  Test push result names the URL taps will use, or says outright that there isn't one, so
-  read it rather than guessing.
+  Test push result names the URL taps will use, or says outright that there isn't one.
 - **Works on home wifi, not on cellular** — `DASHBOARD_PUBLIC_URL` is a LAN address. Use
   the tailnet hostname, which is reachable from anywhere on the tailnet.
 - **Nothing for questions or plans, but *task finished* works** — either the matching hook
@@ -179,23 +178,19 @@ Read the Test push result first; it distinguishes most of these.
   says "phone topic" while you are sitting at the keyboard, the idle reading disagrees with
   you. `idleSecs` of 0 disables desk routing outright, and a machine where `ioreg` is
   unreadable (Docker, non-macOS) always routes to the phone.
-- **The desk push arrives but nothing is displayed** — the macOS alerts-helper trap above.
-- **The desk push opens a blank tab that stays open** — the tab could not close itself. It
-  says "You can close this tab."; nothing else was going to happen anyway.
-- **Tapping the desk push opens ntfy's own page instead of the dashboard** — background
-  notifications are off, or an ntfy tab is still open. See the section above; this is the
-  most likely failure on a fresh setup and it looks like a dashboard bug.
+- **The desk push arrives but nothing is displayed** — Chrome's alerts helper is off in macOS: see *macOS shows two identical "Google Chrome" rows* in
+  [push-desk-setup](push-desk-setup.md).
+- **The desk push opens a blank tab that stays open** — the tab could not close itself. Nothing else was going to happen anyway.
+- **Tapping the desk push opens ntfy's own page and leaves it open** — background notifications are off, or an ntfy tab is still open: the most likely failure
+  on a fresh setup. See *Without background notifications, the tap opens ntfy* in [push-desk-setup](push-desk-setup.md).
 
 ## Rotating the topic
 
 There is no revocation: a topic is public the moment it is known. To rotate, generate a new
 one, change `NTFY_TOPIC` (or `NTFY_TOPIC_DESK`), **restart the server**, and re-subscribe the
-device. Skipping the restart is the one mistake this whole feature cannot survive silently —
-the process keeps publishing to the old topic and everything still reports success — so the
-Settings page and the Test push result both call it out when the file and the process
-disagree. The two rotate independently, which is the point of not deriving one from the other. The old topic
-keeps existing on the ntfy server and anyone holding it keeps being able to publish to it —
-so the only thing that matters is that you stop listening to it.
+device. Without the restart the process keeps publishing to the old topic and still reports success; only the stale-`.env` warning on the Settings page and in
+the Test push result says so. The two rotate independently, which is the point of not deriving one from the other. The old topic
+stays open on the ntfy server to anyone who holds it, so what matters is that you stop listening to it.
 
 Pushes carry no transcript content by design — the title is the session's repo and the body a short phrase, plus the session's name when it has one
 (see [what a push contains](../subsystems/push-delivery.md#what-a-push-contains)) — but those name your repo and session, and the tap-through link is your
@@ -210,5 +205,5 @@ dashboard's address. Assume a leaked topic reveals both.
     - .env.example
     - docker-compose.yml
   kind: workflow
-  verified: 3b95f4277dd6662b83468f953517b96f9e78802a
+  verified: 38e605b3770208499442089fc8d5b93b3d28dc8a
 -->
