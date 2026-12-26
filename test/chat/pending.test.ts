@@ -6,8 +6,8 @@ import path from 'node:path';
 import { setIdleReader } from '../../server/lib/idle.js';
 import {
   DEFAULT_TIMEOUT_MS, MAX_TIMEOUT_MS, MIN_TIMEOUT_MS, SELECTED_CAP,
-  answer, cancel, clampTimeout, composeReason, getPending, pendingSessionIds,
-  register, resetStore, sanitizeQuestions, sweepDecided, sweepIdle, validateAnswer
+  answer, cancel, clampTimeout, composeReason, getPending, noteUserActive, pendingSessionIds,
+  register, resetStore, unheldResult, sanitizeQuestions, sweepDecided, sweepIdle, validateAnswer
 } from '../../server/lib/pending.js';
 import { handedToTerminal, resetPermissions } from '../../server/lib/permissions.js';
 import { setSettings, resetSettings } from '../../server/lib/settings.js';
@@ -523,6 +523,57 @@ export async function run(): Promise<number> {
         assert.deepStrictEqual(t.results, [{ status: 'released' }]);
       } finally { setIdleReader(null); resetStore(); }
     });
+  })) p++; else f++;
+
+  /* one wait per session: nobody answered once, so nothing more is held until the user shows up */
+
+  if (await testAsync('cap: after a deadline the session is not held again, and other sessions are', async () => {
+    resetStore();
+    assert.strictEqual(unheldResult('s1'), null, 'the first question is held');
+    register('s1', [AUTH], 5, waiter().resolve, true);
+    await new Promise(r => setTimeout(r, 40));
+    const r = unheldResult('s1');
+    assert.strictEqual(r?.status, 'timeout');
+    assert.match(r?.unansweredReason ?? '', /^Nobody answered/);
+    assert.match(r?.unansweredReason ?? '', /earlier question/);
+    assert.match(r?.unansweredReason ?? '', /nothing was approved/);
+    assert.strictEqual(unheldResult('s2'), null);
+    resetStore();
+  })) p++; else f++;
+
+  if (test('cap: a hook that went away unanswered counts too; a stale cancel does not', () => {
+    resetStore();
+    const id = register('s1', [AUTH], 60_000, waiter().resolve, true);
+    cancel('s1', 'some-older-question');
+    assert.strictEqual(unheldResult('s1'), null);
+    cancel('s1', id);
+    assert.strictEqual(unheldResult('s1')?.status, 'timeout');
+    resetStore();
+  })) p++; else f++;
+
+  if (test('cap: an answer or a skip shows someone is there, so the next question is held', () => {
+    for (const body of [{ dismiss: true }, { answers: [{ index: 0, selected: ['OAuth'] }] }]) {
+      resetStore();
+      answer('s1', { questionId: register('s1', [AUTH], 60_000, waiter().resolve, true), ...body });
+      assert.strictEqual(unheldResult('s1'), null, JSON.stringify(body));
+    }
+  })) p++; else f++;
+
+  if (test('cap: the user turning up lifts it', () => {
+    resetStore();
+    cancel('s1', register('s1', [AUTH], 60_000, waiter().resolve, true));
+    assert.ok(unheldResult('s1'));
+    noteUserActive('s1');
+    assert.strictEqual(unheldResult('s1'), null);
+  })) p++; else f++;
+
+  if (await testAsync('cap: a question with a terminal behind it never sets it', async () => {
+    resetStore();
+    register('s1', [AUTH], 5, waiter().resolve);
+    await new Promise(r => setTimeout(r, 40));
+    assert.strictEqual(unheldResult('s1'), null);
+    cancel('s1', register('s1', [AUTH], 60_000, waiter().resolve));
+    assert.strictEqual(unheldResult('s1'), null);
   })) p++; else f++;
 
   /* ----------------------------------------------------- idle auto-release */

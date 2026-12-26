@@ -67,8 +67,17 @@ const store = createWaitStore<Entry, WaitResult>({
   // dialog reports itself as a permission event a few seconds later. Record the
   // handoff so it does not buzz a phone about a prompt the user chose to walk
   // over and answer — see `noteTerminalHandoff`.
-  onSettle: (entry, result) => { if (result.status !== 'answered' && !entry.headless) noteTerminalHandoff(entry.sessionId); }
+  onSettle: (entry, result) => {
+    if (result.status !== 'answered' && !entry.headless) noteTerminalHandoff(entry.sessionId);
+    if (result.status === 'timeout' && entry.headless) unanswered.add(entry.sessionId);
+  }
 });
+
+/**
+ * Headless sessions whose last question ended with nobody there. Their next one is not held ({@link unheldResult}): a launch nobody watches would
+ * otherwise pay the whole answer window for every question it asks, not once. {@link noteUserActive} takes a session out again.
+ */
+const unanswered = new Set<string>();
 
 /** A label or header at its cap, with no mark when it was cut: a label goes back to the model as the answer, so it must not gain a character. */
 function str(v: unknown, cap: number): string {
@@ -175,8 +184,11 @@ export function composeReason(questions: PendingQuestionItem[], answers: Questio
 }
 
 /** What a session with no dialog hears when its question ends without a pick. It must not read as a refusal of the work, nor as consent to it. */
-function unansweredReason(status: WaitResult['status']): string {
-  const how = status === 'dismissed' ? 'The user skipped this question on the dashboard without picking an option.' : 'Nobody answered this question on the dashboard in time.';
+function unansweredReason(status: WaitResult['status'], held = true): string {
+  // git-sync's SKILL.md matches the opening words of both ends; test/guards/unanswered-prose.test.ts pins them.
+  const how = status === 'dismissed' ? 'The user skipped this question on the dashboard without picking an option.'
+    : held ? 'Nobody answered this question on the dashboard in time.'
+      : 'Nobody answered this question on the dashboard: it was not held, because an earlier question of this session already waited in vain.';
   return `${how} No option was chosen and nothing was approved. Do not ask it again now: do the work that does not depend on it, then end your turn and say `
     + 'what still needs a decision.';
 }
@@ -217,6 +229,19 @@ export function register(
   };
   store.add(entry);
   return questionId;
+}
+
+/**
+ * What to answer a headless session's new question with instead of holding it, or null to hold it. Only for a session whose earlier question found nobody,
+ * until {@link noteUserActive}.
+ */
+export function unheldResult(sessionId: string): WaitResult | null {
+  return unanswered.has(sessionId) ? { status: 'timeout', unansweredReason: unansweredReason('timeout', false) } : null;
+}
+
+/** The user replied to the session or resumed it: someone is there, so its next question is held again. */
+export function noteUserActive(sessionId: string): void {
+  unanswered.delete(sessionId);
 }
 
 /** The question a session is waiting on, or null. */
@@ -267,8 +292,11 @@ export function answer(sessionId: string, body: unknown): AnswerOutcome {
  * Drop a wait whose peer is gone (the hook's socket closed — session
  * interrupted, hook killed). No `resolve`: there is nobody left to answer to.
  * A stale `questionId` is a no-op, so a late close can't evict a newer entry.
+ * A headless one counts as unanswered: an answer window set above the hook's own timeout ends this way every time, never by the deadline.
  */
 export function cancel(sessionId: string, questionId: string): void {
+  const entry = store.get(sessionId);
+  if (entry?.headless && entry.questionId === questionId) unanswered.add(sessionId);
   store.cancel(sessionId, entry => entry.questionId === questionId);
 }
 
@@ -322,6 +350,7 @@ export function sweepDecided(
 /** Test seam: drop every entry without resolving. */
 export function resetStore(): void {
   store.reset();
+  unanswered.clear();
 }
 
 /* ------------------------------------------------- idle auto-release */

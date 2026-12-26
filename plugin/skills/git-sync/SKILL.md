@@ -5,7 +5,7 @@ description: >
   secret/junk scan, syncs the trunk with origin, runs the repo's checks, pushes the trunk when they are green, and prunes branches proven merged
   (squash and rebase merges included), stale branches, leftover worktrees and stashes. Use on /git-sync, "sync the repo", "clean up the repo", "tidy branches",
   "do the git chores", or "prune merged branches". Every deletion, push of a branch and stash change is asked first, in one decision round,
-  and re-proven right before it runs; anything the user did not choose is kept.
+  and re-proven right before it runs; anything the user did not choose is kept. With nobody there to answer, only merged work is cleaned up.
 trigger: /git-sync
 ---
 
@@ -68,7 +68,7 @@ hold only what the user chose in the round. `survey.autoModes` says which flags 
    `/git-sync` with them (see Options below). Read-only. It classifies every branch into `protected`, `merged`,
    `superseded` (every changed file already identical on `origin/<trunk>`, but no merge proof), `gone-unproven`, `abandoned` or `active`, lists
    stashes and worktrees, and hands back the decision round ready to ask: `rounds` (a list of calls,
-   each a list of at most 4 questions), `followups.merged`, and `unattended`, the answers to use when there is no AskUserQuestion. When
+   each a list of at most 4 questions), `followups.merged`, and `unattended`, the answers to use when there is no AskUserQuestion or nobody answers it. When
    `remoteKind` is `github` and `gh` is `absent`, open-PR protection was off for this run — a branch with an open PR can be offered as merged — so say that in one line right before the decision round, not only at the end.
    A branch with no merge proof whose PR status could not be read (`PR status unknown` in its `reason`) is `protected` and in no question; never
    delete one yourself.
@@ -80,7 +80,18 @@ hold only what the user chose in the round. `survey.autoModes` says which flags 
    answer back. Ask `followups.merged` only when the user chose `Let me pick` on the `merged` question, right after the call that held it. Without
    AskUserQuestion, follow the hard rule instead: run `node "${CLAUDE_PLUGIN_ROOT}/skills/git-sync/tools/git-sync.mjs" plan --unattended`, which
    plans `survey.unattended` as it stands, and run every phase after it. Those answers remove merged branches and every worktree on a merged branch,
-   dirty ones included, and keep everything else; list the questions they left unanswered in prose after the report. Otherwise build the answers
+   dirty ones included, and keep everything else; list the questions they left unanswered in prose after the report.
+
+   A call can also come back with no choice in it. Which words it comes back with decides what happens:
+
+   - **Nobody was there**: the result says `Nobody answered this question on the dashboard`, or the call fails with `Stream closed`. Ask no
+     further call of this round. When the user answered or skipped no call before it, this is the same as having no AskUserQuestion: run
+     `plan --unattended` as above. The result says that nothing was approved, and that holds for every other question; this preset the user approved
+     in advance, for exactly this case. When an earlier call was answered or skipped, the user was there: build the answers from what they chose.
+   - **The user skipped it**: the result says `The user skipped this question on the dashboard`. They saw it and chose nothing, so everything that
+     call offered is kept. Go on with the next call, and never use `plan --unattended` in this run.
+
+   Any other failure or refusal of a call is a skip, never the preset. Say in the report which of the two happened. Otherwise build the answers
    JSON from the chosen labels — branch labels are exact branch names, copied character for character:
 
    | Question id | Chosen label(s) | Answers JSON |
@@ -161,6 +172,7 @@ add a choice they did not make — and run `plan` again, once. Correcting your o
 - Never kill a process by pattern.
 - **Destructive operations happen only in `apply`, and only for what the user chose.** Deleting a branch, removing a worktree, dropping a stash,
   pushing a branch and moving the trunk's local commits onto a PR branch all go through the plan built from the user's answers — or, with no
-  AskUserQuestion, from `survey.unattended`, the merged-work cleanup the user approved in advance; nothing is removed on inference.
+  AskUserQuestion or nobody there to answer it (phase 4), from `survey.unattended`, the merged-work cleanup the user approved in advance; nothing is
+  removed on inference.
 - **Ask the survey's questions, not your own.** Never add, merge, reword or reorder questions or options: `buildPlan` accepts only what `rounds`
   offered, and the counts in the `merged` question are exactly what `Delete all` does.

@@ -24,8 +24,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { testAsync, until, userRecord, withServer } from '../api-harness.js';
-import { messageSessionIds } from '../../server/lib/messages.js';
-import { pendingSessionIds } from '../../server/lib/pending.js';
+import { getPendingMessage, messageSessionIds } from '../../server/lib/messages.js';
+import { pendingSessionIds, resetStore as resetQuestions } from '../../server/lib/pending.js';
 import { permissionWaits, resetPermissions } from '../../server/lib/permissions.js';
 import { planSessionIds } from '../../server/lib/plans.js';
 import { resetNotify, setIdleSource, setLabelResolver, setSender } from '../../server/lib/notify.js';
@@ -734,6 +734,54 @@ export async function run(): Promise<number> {
       });
     }));
   }
+
+  check(await testAsync('question wait, our child: once nobody answered, the next one comes back at once with no push, until the user replies', async () => {
+    await withServer(`${ENV}NTFY_TOPIC=tcap\n`, async h => {
+      const sent: NotifyPayload[] = [];
+      setSender(payload => { sent.push(payload); });
+      setLabelResolver(() => ({ repo: 'proj', name: null }));
+      setIdleSource(() => null);
+      resetLaunches();
+      try {
+        setSettings({ notify: { enabled: true, events: { question: true }, requireRemoteAnswer: false, requireAfk: false, requireAutoMode: false } });
+        ownedLaunch(h);
+        h.plant(OWNED);
+        await h.req('/api/health');
+        const body = JSON.stringify({ sessionId: OWNED, toolInput: QUESTION_INPUT, timeoutMs: 600_000, headless: true, atDesk: false });
+        const first = h.open('/api/questions/wait', { body });
+        await until(() => pendingSessionIds().has(OWNED), 'the first question registers');
+        await until(() => sent.length === 1, 'the first question pushes');
+        first.abort();
+        await until(() => !pendingSessionIds().has(OWNED), 'the first wait ends unanswered');
+
+        // The shortest window the server grants, so a hold that should not happen fails here in seconds; the words tell the two ends apart.
+        const second = await h.req('/api/questions/wait', { method: 'POST', body: JSON.stringify({ ...JSON.parse(body), timeoutMs: 5_000 }) });
+        assert.equal(second.status, 200);
+        assert.equal(second.json?.status, 'timeout');
+        assert.match(String(second.json?.unansweredReason), /earlier question/);
+        assertNothingHeld('second question');
+        assert.equal(sent.length, 1, 'a question nobody can answer pushes nothing');
+
+        const reply = h.open('/api/messages/wait', { body: JSON.stringify({ sessionId: OWNED, timeoutMs: 600_000, headless: true }) });
+        await until(() => messageSessionIds().has(OWNED), 'the reply window opens');
+        const { messageId } = getPendingMessage(OWNED)!;
+        const said = await h.req(`/api/sessions/${OWNED}/message-answer`, { method: 'POST', body: JSON.stringify({ messageId, text: 'go on' }) });
+        assert.equal(said.status, 200);
+        reply.abort();
+
+        const third = h.open('/api/questions/wait', { body });
+        await until(() => pendingSessionIds().has(OWNED), 'held again after the reply');
+        third.abort();
+        await until(() => !pendingSessionIds().has(OWNED), 'released');
+      } finally {
+        setSpawner(null);
+        resetLaunches();
+        resetNotify();
+        resetSettings();
+        resetQuestions();
+      }
+    });
+  }));
 
   console.log(`\n  ${ok}/${total} passed`);
   return total - ok;

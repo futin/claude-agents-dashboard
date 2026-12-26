@@ -262,7 +262,7 @@ So flipping the toggle off stops *new* waits from registering but does not stran
 held. And the toggle handler releases the held ones deliberately:
 
 ```ts
-// server/lib/pending.ts:275-285
+// server/lib/pending.ts:303-313
 /**
  * Hand every waiting question back to its terminal dialog. Used when the toggle
  * is switched off: "stop accepting remote answers" should release the waits it
