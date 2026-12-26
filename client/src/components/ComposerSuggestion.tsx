@@ -52,14 +52,21 @@ export const OWN_REPLY_PLACEHOLDER = 'Or write your own reply';
 /**
  * A Desktop session's next-step box above the composer (#794), drawn with `QuestionPanel`'s classes: its question, then one row per reply button, the
  * first marked Recommended when the box recommends it. A tap puts that reply in the composer to send or edit — the composer is the custom-reply route, so there is no Other row. A row
- * reads picked while the composer holds exactly its reply.
+ * reads picked while the composer holds exactly its reply. A tap over text that is no row's reply hands it to `onAside` first: the pick replaces it, and
+ * typed text is never erased (#889).
  */
-export function NextStepChoices({ nextStep, text, disabled, onPick }: {
+export function NextStepChoices({ nextStep, text, disabled, onPick, onAside }: {
   nextStep: WrapUpNextStep;
   text: string;
   disabled?: boolean;
   onPick(reply: string): void;
+  onAside(text: string): void;
 }) {
+  const typed = text.trim() !== '' && !nextStep.choices.some(c => c.reply === text);
+  const pick = (reply: string) => {
+    if (typed) onAside(text);
+    onPick(reply);
+  };
   return (
     <div className="qp-q">
       {nextStep.ask && <div className="qp-qtext">{nextStep.ask}</div>}
@@ -74,7 +81,7 @@ export function NextStepChoices({ nextStep, text, disabled, onPick }: {
                 className={`qp-opt${on ? ' on' : ''}`}
                 aria-pressed={on}
                 disabled={disabled}
-                onClick={() => onPick(c.reply)}
+                onClick={() => pick(c.reply)}
               >
                 <span className="qp-t">
                   <span className="qp-label">

@@ -23,7 +23,8 @@ export interface PendingQuestionState {
   readOnly: boolean;
   /** Why the last send or dismiss failed when it was no token or read-only refusal; null when none. */
   refused: string | null;
-  submit: (answers: QuestionAnswer[]) => Promise<void>;
+  /** Send the answers. `onAccepted` runs once the server took them. */
+  submit: (answers: QuestionAnswer[], onAccepted?: () => void) => Promise<void>;
   /** Hand the question back to the terminal dialog. */
   dismiss: () => Promise<void>;
   setToken: (t: string) => void;
@@ -45,9 +46,9 @@ export function usePendingQuestion(id: string): PendingQuestionState {
   });
   const { send, dismiss: drop } = reply;
 
-  const submit = useCallback((answers: QuestionAnswer[]) => send(
+  const submit = useCallback((answers: QuestionAnswer[], onAccepted?: () => void) => send(
     (q): AnswerRequest => ({ questionId: q.questionId, answers }),
-    { onOk: () => setSentLabels(answers.map(a => a.selected.join(', '))) }
+    { onOk: () => setSentLabels(answers.map(a => a.selected.join(', '))), onAccepted }
   ), [send]);
 
   const dismiss = useCallback(() => drop((q): AnswerRequest => ({ questionId: q.questionId, dismiss: true })), [drop]);

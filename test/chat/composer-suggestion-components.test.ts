@@ -1,10 +1,11 @@
 /** `ComposerSuggestion` mounted in a browser: the shared composer keydown (Enter sends under the send guard, Tab takes the suggestion), the suggestion
- * chip, and the next-step box's rows, Recommended chip and picked state. */
+ * chip, and the next-step box's rows, Recommended chip, picked state, and the typed text a tap sets aside. */
 import assert from 'node:assert';
 
 import { act, createElement as h } from 'react';
 
 import { $, click, installDom, render, test, type Dom } from '../client-dom.js';
+import type { WrapUpNextStep } from '../../shared/types.js';
 
 export async function run(): Promise<number> {
   console.log('\n=== composer suggestion components ===\n');
@@ -100,7 +101,7 @@ export async function run(): Promise<number> {
         ask: 'What next?', recommended: true,
         choices: [{ label: 'Ship it', reply: 'Open the PR' }, { label: 'Stop', reply: 'Stop' }]
       };
-      const m = await render(h(NextStepChoices, { nextStep, text: '', onPick: () => {} }));
+      const m = await render(h(NextStepChoices, { nextStep, text: '', onPick: () => {}, onAside: () => {} }));
       assert.strictEqual($(m.container, '.qp-q .qp-qtext').textContent, 'What next?');
       const rows = [...m.container.querySelectorAll('button.qp-opt')];
       assert.strictEqual(rows.length, 2);
@@ -113,7 +114,7 @@ export async function run(): Promise<number> {
     tally(await test('NextStepChoices: a tap picks that reply; the row whose reply the composer holds reads picked; disabled rows', async () => {
       const picked: string[] = [];
       const nextStep = { ask: null, recommended: false, choices: [{ label: 'A', reply: 'reply a' }, { label: 'B', reply: 'reply b' }] };
-      const m = await render(h(NextStepChoices, { nextStep, text: 'reply b', onPick: r => picked.push(r) }));
+      const m = await render(h(NextStepChoices, { nextStep, text: 'reply b', onPick: r => picked.push(r), onAside: () => {} }));
       assert.ok(m.container.querySelector('.qp-qtext') === null, 'unexpected .qp-qtext');
       assert.ok(m.container.querySelector('.qp-chip') === null, 'unexpected .qp-chip');
       const rows = [...m.container.querySelectorAll<HTMLButtonElement>('button.qp-opt')];
@@ -121,13 +122,27 @@ export async function run(): Promise<number> {
       assert.deepStrictEqual(rows.map(r => r.getAttribute('aria-pressed')), ['false', 'true']);
       await click(rows[0]);
       assert.deepStrictEqual(picked, ['reply a']);
-      await m.rerender(h(NextStepChoices, { nextStep, text: '', disabled: true, onPick: r => picked.push(r) }));
+      await m.rerender(h(NextStepChoices, { nextStep, text: '', disabled: true, onPick: r => picked.push(r), onAside: () => {} }));
       assert.ok([...m.container.querySelectorAll<HTMLButtonElement>('button.qp-opt')].every(b => b.disabled));
       await m.unmount();
     }));
 
+    tally(await test('NextStepChoices: a tap over typed text sets that text aside first; blank text and another row\'s reply are not typed text', async () => {
+      const nextStep: WrapUpNextStep = { ask: 'Next?', recommended: false, choices: [{ label: 'A', reply: 'reply a' }, { label: 'B', reply: 'reply b' }] };
+      const tapped = async (text: string) => {
+        const calls: string[] = [];
+        const m = await render(h(NextStepChoices, { nextStep, text, onPick: r => calls.push(`pick ${r}`), onAside: t => calls.push(`aside ${t}`) }));
+        await click(m.container.querySelectorAll('.qp-opt')[0]);
+        await m.unmount();
+        return calls;
+      };
+      assert.deepStrictEqual(await tapped('half a reply'), ['aside half a reply', 'pick reply a']);
+      assert.deepStrictEqual(await tapped('reply b, but later'), ['aside reply b, but later', 'pick reply a']);
+      for (const text of ['', ' \n', 'reply a', 'reply b']) assert.deepStrictEqual(await tapped(text), ['pick reply a'], JSON.stringify(text));
+    }));
+
     tally(await test('NextStepChoices: no choices draws no row list, only the question', async () => {
-      const m = await render(h(NextStepChoices, { nextStep: { ask: 'Anything else?', recommended: true, choices: [] }, text: '', onPick: () => {} }));
+      const m = await render(h(NextStepChoices, { nextStep: { ask: 'Anything else?', recommended: true, choices: [] }, text: '', onPick: () => {}, onAside: () => {} }));
       assert.ok(m.container.querySelector('.qp-opts') === null, 'unexpected .qp-opts');
       assert.strictEqual($(m.container, '.qp-qtext').textContent, 'Anything else?');
       assert.strictEqual(OWN_REPLY_PLACEHOLDER, 'Or write your own reply');

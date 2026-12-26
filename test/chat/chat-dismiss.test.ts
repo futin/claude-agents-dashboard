@@ -44,13 +44,14 @@ export function run(): number {
     assert.match(drawer, /<button className="chat-x" onClick=\{onClose\} aria-label="Close">/);
   });
 
-  t('ChatDrawer: keepOpen is the OR of one draft flag per composer, each wired to its panel', () => {
-    assert.match(drawer, /const drafts = useRef\(\{ resume: false, message: false, plan: false, question: false \}\);/);
-    assert.match(drawer, /keepOpen\.current = drafts\.current\.resume \|\| drafts\.current\.message \|\| drafts\.current\.plan \|\| drafts\.current\.question;/);
+  t('ChatDrawer: keepOpen is the OR of one draft flag per composer and one for the set-aside note, each wired to its panel', () => {
+    assert.match(drawer, /const drafts = useRef\(\{ resume: false, message: false, plan: false, question: false, aside: false \}\);/);
+    assert.match(drawer, /keepOpen\.current = Object\.values\(drafts\.current\)\.some\(Boolean\);/);
     assert.match(drawer, /<QuestionPanel state=\{question\} onDraft=\{onDraft\.question\} \/>/);
     assert.match(drawer, /<PlanPanel state=\{plan\} onDraft=\{onDraft\.plan\} \/>/);
-    assert.match(drawer, /<MessagePanel state=\{message\} suggestion=\{suggestion\} nextStep=\{nextStep\} onDraft=\{onDraft\.message\} \/>/);
-    assert.match(drawer, /<ResumePanel session=\{session\} suggestion=\{suggestion\} nextStep=\{nextStep\} continueOn=\{offer\} onDraft=\{onDraft\.resume\} \/>/);
+    assert.match(drawer, /<MessagePanel\s+state=\{message\} text=\{followUp\} setText=\{setFollowUp\} onAside=\{onAside\} [^>]*onDraft=\{onDraft\.message\}\s+\/>/);
+    assert.match(drawer, /<ResumePanel\s+session=\{session\} text=\{followUp\} setText=\{setFollowUp\} onAside=\{onAside\} [^>]*onDraft=\{onDraft\.resume\}\s+\/>/);
+    assert.match(drawer, /useEffect\(\(\) => \{ onDraft\.aside\(asides\.length > 0\); \}, \[asides, onDraft\]\);/);
   });
 
   t('ResumePanel reports a trimmed non-empty draft, and false on unmount', () => {
@@ -59,27 +60,27 @@ export function run(): number {
     assert.match(src, /useEffect\(\(\) => \{ onDraft\?\.\(draft\); return \(\) => onDraft\?\.\(false\); \}, \[draft, onDraft\]\);/);
   });
 
-  // MessagePanel and PlanPanel stay mounted after a send, a dismiss or an expiry (they render a note, or nothing), so the text they still hold must stop
-  // counting the moment no composer shows it — `replyDraftHeld`, whose cases are in test/chat/pending-reply.test.ts.
+  // MessagePanel and PlanPanel stay mounted after a send, a dismiss or an expiry (they render a note, or nothing), so text no composer shows must stop
+  // counting — `replyDraftHeld`, whose cases are in test/chat/pending-reply.test.ts. A plan's or a question's note of unsent text counts until Discard.
   t('MessagePanel reports a draft only while its composer shows, and false on unmount', () => {
     const src = read('MessagePanel.tsx');
     assert.match(src, /const draft = replyDraftHeld\(pending, phase, text\);/);
     assert.match(src, /useEffect\(\(\) => \{ onDraft\?\.\(draft\); return \(\) => onDraft\?\.\(false\); \}, \[draft, onDraft\]\);/);
   });
 
-  t('PlanPanel reports a feedback draft only while its composer shows, and false on unmount', () => {
+  t('PlanPanel reports a feedback draft while its composer or its unsent note shows, and false on unmount', () => {
     const src = read('PlanPanel.tsx');
-    assert.match(src, /const draft = replyDraftHeld\(pending, phase, feedback\);/);
+    assert.match(src, /const draft = replyDraftHeld\(pending, phase, feedback\) \|\| unsent\.length > 0;/);
     assert.match(src, /useEffect\(\(\) => \{ onDraft\?\.\(draft\); return \(\) => onDraft\?\.\(false\); \}, \[draft, onDraft\]\);/);
   });
 
   // QuestionPanel renders a note or nothing once answered or gone, and returns early before its composer — so the report sits above those returns.
-  t('QuestionPanel reports its typed Other text through questionDraftHeld, above its early returns, and false on unmount', () => {
+  t('QuestionPanel reports its typed Other text through questionDraftHeld, or its unsent note, above its early returns, and false on unmount', () => {
     const src = read('QuestionPanel.tsx');
     const effect = /useEffect\(\(\) => \{ onDraft\?\.\(held\); return \(\) => onDraft\?\.\(false\); \}, \[held, onDraft\]\);/;
-    assert.match(src, /const held = questionDraftHeld\(pending, phase, draft\);/);
+    assert.match(src, /const held = questionDraftHeld\(pending, phase, draft\) \|\| unsent\.length > 0;/);
     assert.match(src, effect);
-    assert.ok(src.search(effect) < src.indexOf("if (phase === 'gone')"), 'the onDraft effect must run before the early returns');
+    assert.ok(src.search(effect) < src.indexOf('if (gone)'), 'the onDraft effect must run before the early returns');
   });
 
   console.log(`\n${p} passed, ${f} failed`);
