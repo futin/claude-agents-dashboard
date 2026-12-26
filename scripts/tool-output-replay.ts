@@ -23,6 +23,8 @@ function die(msg: string): never {
   process.exit(1);
 }
 
+const USAGE = 'usage: tsx scripts/tool-output-replay.ts [--days N] [--project substr] [--thresholds 4,8,16] [--max-file-mb N] [--json]';
+
 /** The flags that take the token after them as their value. */
 const VALUE_FLAGS = new Set(['--days', '--project', '--thresholds', '--max-file-mb', '--root']);
 
@@ -35,11 +37,15 @@ function parseArgs(argv: string[]): Args {
     maxFileMb: Number(flagValue('max-file-mb', argv) ?? 512),
     root: flagValue('root', argv) ?? projectsRoot()
   };
-  // Every value was read above, so a token is a known flag, the value after one, or a mistake.
+  // The reads above checked the first occurrence of each value flag. A second one is refused here, so a skipped token is always a value they checked.
+  const seen = new Set<string>();
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i];
-    if (VALUE_FLAGS.has(k)) i++;
-    else if (k !== '--json') die(`unknown argument ${k}\nusage: tsx scripts/tool-output-replay.ts [--days N] [--project substr] [--thresholds 4,8,16] [--max-file-mb N] [--json]`);
+    if (VALUE_FLAGS.has(k)) {
+      if (seen.has(k)) die(`${k} given more than once\n${USAGE}`);
+      seen.add(k);
+      i++;
+    } else if (k !== '--json') die(`unknown argument ${k}\n${USAGE}`);
   }
   if (!Number.isFinite(a.maxFileMb) || a.maxFileMb <= 0) die('--max-file-mb must be a positive number');
   if (a.thresholds.some(n => !Number.isFinite(n) || n <= 0)) die('--thresholds must be positive KB values, comma-separated');

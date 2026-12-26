@@ -299,6 +299,21 @@ export function run(): number {
       assert.ok(r.stderr.startsWith(`unknown argument ${bad}\nusage: `), r.stderr);
     }
   })) p++; else f++;
+  // The shared reader reads the first occurrence only, so a second one is refused: skipping it would let an unknown flag, a missing value or an
+  // unreadable value through unseen.
+  for (const args of [['--days', '5', '--days', '--bogus'], ['--project', 'a', '--project'], ['--days', '7', '--days', '30'], ['--root', empty]]) {
+    const flag = args[0];
+    if (test(`CLI: a repeated ${flag} (${flag === '--root' ? 'after the one every case passes' : args.join(' ')}) exits 1 naming it`, () => {
+      const r = cli(...args);
+      assert.strictEqual(r.status, 1, r.stdout + r.stderr);
+      assert.ok(r.stderr.startsWith(`${flag} given more than once\nusage: `), r.stderr);
+      assert.strictEqual(r.stdout, '');
+    })) p++; else f++;
+  }
+  if (test('CLI: each value flag given once runs', () => {
+    const r = cli('--days', '7', '--project', 'a', '--thresholds', '4,8', '--max-file-mb', '64', '--json');
+    assert.strictEqual(r.status, 0, r.stderr);
+  })) p++; else f++;
   if (test('CLI: a valid --max-file-mb runs to the end', () => {
     const r = cli('--max-file-mb', '64', '--json');
     assert.strictEqual(r.status, 0, r.stderr);
