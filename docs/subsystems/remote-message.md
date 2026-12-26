@@ -9,11 +9,16 @@ Mechanically this is [remote-answer](remote-answer.md) with a different hook eve
 different resolution shape: a hook holds something open, the browser resolves it, the hook
 feeds your answer back into the model. Here the "something" is the whole turn rather than
 one tool call, and the hook *blocks the stop with your text as the reason* instead of
-denying a call. Read that doc first; only the differences are below.
+filling in a call's answer. Read that doc first; only the differences are below.
+
+**A reply is an instruction, not an approval.** The CLI hands `reason` to the model as hook output, and there is no native way in for it as there is for a
+question, so auto mode does not count "push it" sent this way as the user's own words (0 pushes in 3 runs, 2026-12-26). Rule 6 of the
+[remote-decision banner](remote-plan.md#the-away-mode-alternative-skip-plan-mode-entirely) has the session confirm such an action with one
+`AskUserQuestion`, whose [answer does count](remote-answer.md#how-it-works).
 
 ## ⚠️ The block is top-level JSON, not `hookSpecificOutput`
 
-`AskUserQuestion`'s deny and `ExitPlanMode`'s deny both nest under `hookSpecificOutput` (see
+`AskUserQuestion`'s answer and `ExitPlanMode`'s deny both nest under `hookSpecificOutput` (see
 [remote-answer](remote-answer.md) and [remote-plan](remote-plan.md)). A `Stop` hook's block
 does not:
 

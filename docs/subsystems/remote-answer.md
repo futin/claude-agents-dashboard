@@ -15,8 +15,8 @@ path — see [remote-message](remote-message.md). Per-machine hook installation 
 ## How it works
 
 A `PreToolUse` hook fires on `AskUserQuestion` and offers the question to the dashboard,
-holding the tool call while it waits. You answer in the drawer; the hook then denies the
-tool call with a reason naming your choice, which the model reads and acts on. Everything
+holding the tool call while it waits. You answer in the drawer; the hook then allows the
+tool call with your picks filled in, which the session records as your answer. Everything
 else — dashboard down, nobody answers in time, you hit **answer in the terminal** — falls
 through to the normal terminal dialog, so the feature can only ever add an option, never
 take one away. If the dashboard isn't running, the probe gives up in under a second.
@@ -63,23 +63,21 @@ take one away. If the dashboard isn't running, the probe gives up in under a sec
 - **⚠️ The gates are evaluated when the question is asked, not continuously — but coming
   back to the desk does end the wait.** Walking away after a question landed does not move
   it to the phone: that direction would mean re-deciding mid-wait, which the
-  deny-with-reason mechanism can't express. The reverse direction is a plain release, and
+  hook can't express. The reverse direction is a plain release, and
   is handled — see [the idle sweep](#the-idle-sweep-coming-back-to-the-desk) below. Before
   that existed, a question raised while you were away stayed parked on the dashboard for
   its whole `answerSecs` window (10 minutes by default) even once you were typing at the
   keyboard, and the only way out was tapping **answer in the terminal** on the panel.
-- **Why deny-with-reason.** No hook (and nothing else outside the CLI) can *supply* an
-  answer to `AskUserQuestion` — `updatedInput` is documented for Bash/Edit/Write only.
-  The one supported injection is a `PreToolUse` hook returning
-  `{hookSpecificOutput:{hookEventName:"PreToolUse", permissionDecision:"deny",
-  permissionDecisionReason:"<prose>"}}`: the tool call is cancelled and the reason is fed
-  to the model, which then continues with the stated choice. `composeReason` therefore
-  always ends with "do not ask again" — a denied question is otherwise an invitation to
-  re-ask. `test/hooks/hook-decisions.test.ts` pins that shape and the `answered` status it is printed for.
-- **The mechanism is isolated on purpose.** The server returns structured `answers`
-  *plus* a ready-made `reason`; the hook only echoes `reason`. Swapping in a native
-  answer path later means editing step 3 of `scripts/ask-remote-hook.sh` and nothing
-  else.
+- **The answer is native, because auto mode has to count it.** The hook returns
+  `{hookSpecificOutput:{hookEventName:"PreToolUse", permissionDecision:"allow", updatedInput:{…the original input, answers:{"<question text>":"<pick>"}}}}`
+  (Claude Code 2.1.85+; several picks are comma-joined), and the session records "Your questions have been answered", as it does for the terminal dialog.
+  Until 2026-12-26 it denied the call with a reason naming the choice. The model followed that, but the auto-mode classifier read it as a call the user had
+  declined: approving a force-push that way was blocked 3 times out of 3, and natively it ran 3 out of 3 (2026-12-26, headless, throwaway repos). A block is
+  still possible after a native answer: the approval covers what the picked option names, so an option should name the action and its target.
+- **The deny is the fallback, for picks that cannot be paired safely.** `answers` is keyed by question text, while the server's picks carry an index into the
+  questions left after `sanitizeQuestions` dropped malformed ones. The hook pairs them only when the picks' indexes are exactly the tool input's questions and
+  every question text is non-empty and unique; otherwise a pick could approve a question nobody answered, so the hook denies with `composeReason`'s prose, which
+  names each question and ends with "do not ask again". `test/hooks/hook-decisions.test.ts` pins both shapes and each fallback case.
 - **The push rides on the same POST.** `serveQuestionWait` ends with
   `maybeSend(config, 'question', …)` — placed *after* registration on purpose, so a request
   that was refused (bad token, unknown session, no usable questions) never sends a push. It
@@ -219,7 +217,8 @@ already decide this?" versus "is the user back?".
 ## Security posture
 
 These POSTs let a caller steer a live agent, and "Other…" free text reaches the model
-verbatim. The write gate covers **both** POSTs: this machine always passes, a tailnet peer
+verbatim. **An answer is also an approval:** auto mode counts it as the user's own, so whoever passes the write gate can approve a push, a merge or a deletion
+that a session asks about. The write gate covers **both** POSTs: this machine always passes, a tailnet peer
 passes while tailnet trust is on, and anyone else needs `Authorization: Bearer <ANSWER_TOKEN>`
 (read-only when no token is set — see [remote-access](remote-access.md)); the `GET question` route stays open
 since it reveals no more than the transcript already does. The hook reads the token from
@@ -282,7 +281,7 @@ then turn tailnet trust off and use the token; behind a *public* tunnel it is th
   lands in the transcript about 1s into the hold (probe, Claude Code 2.1.302, 2026-10-19); the drawer folds that copy until the hold ends, and a held
   `ExitPlanMode`'s the same way (`client/src/lib/heldBody.ts`). The panel is fed **only** by the pending store's
   structured options, never by re-parsing that markdown. Submit is gated until every
-  question has a pick (no tap-to-send: no fat-finger sends from a phone). The deny reason
+  question has a pick (no tap-to-send: no fat-finger sends from a phone). The answer
   will **not** appear as a chat message — `parseChatRecord` drops `tool_result` blocks by
   design — so the banner bridges the gap until the model's follow-up arrives on the
   normal 3s tail.

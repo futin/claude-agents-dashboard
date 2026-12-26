@@ -160,6 +160,9 @@ Two more rules follow. Starting a new session (`start_session`) needs the user's
 `AskUserQuestion` answer does not count, so when the user picks "start it" there the model asks once for the request to be typed and does not retry. And
 to get the user's attention it ends the turn, so the Stop hook pushes, rather than calling `PushNotification`, which rides on Claude's Remote Control
 and never reaches the phone (see [push-notify](push-notify.md#answering-is-it-working)).
+The sixth is about approval: a [reply sent after the turn ended](remote-message.md) reaches the session as hook output, which auto mode does not count as the
+user's word, so for a push, a PR, a merge or a deletion the session confirms with one question naming the exact action. It does the same once after an auto-mode
+block, and stops if the action is blocked again.
 
 That first rule is now explicitly conditional on the tool being available, **and** carries
 a named fallback. Neither gate implies `AskUserQuestion` is in the session's tool list — a

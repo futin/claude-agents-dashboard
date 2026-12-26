@@ -1597,12 +1597,11 @@ export interface WaitResult {
    */
   status: 'answered' | 'timeout' | 'superseded' | 'dismissed' | 'released';
   /**
-   * Prose the hook hands to the model verbatim (`permissionDecisionReason`).
-   * Composed server-side so the injection mechanism can change without touching
-   * the hook script. Set only when `status === 'answered'`.
+   * The picks as prose, which the hook hands to the model (`permissionDecisionReason`) only when it cannot pair `answers` with the questions.
+   * Set only when `status === 'answered'`.
    */
   reason?: string;
-  /** The structured picks behind `reason` — for a future native answer path. */
+  /** The structured picks: the hook fills them into the tool call, so the session records a normal answer. */
   answers?: QuestionAnswer[];
 }
 

@@ -1,15 +1,18 @@
 # The answer channel: `deny` + reason
 
+> **Changed 2026-12-26.** `ask-remote-hook.sh` now answers natively, with `permissionDecision: "allow"` and `updatedInput.answers` (Claude Code 2.1.85+), because
+> auto mode read the deny as a declined call and blocked what the user had approved. The deny below is its fallback, and still how a plan is sent back. See
+> [remote-answer](../../../../subsystems/remote-answer.md#how-it-works).
+
 The keystone. Everything else in this subsystem is scaffolding around one idea.
 
-> Mental model: **there is no Claude Code API for "here is the answer to that tool call."**
-> A `PreToolUse` hook can allow, deny, or stay silent — nothing more. So the project sends
-> the answer through the only channel that exists: a denial whose *reason* states the choice.
+> Mental model: a hook that has no native way to answer can still get words to the model: a denial
+> whose *reason* states the choice.
 
 ## 1. The trick
 
 ```bash
-# scripts/ask-remote-hook.sh:108-114
+# scripts/ask-remote-hook.sh:125-131
 jq -cn --arg r "$REASON" '{
   hookSpecificOutput: {
     hookEventName: "PreToolUse",
@@ -54,7 +57,7 @@ triggers the same question again.
 Nothing unifies the output formats. Each event wants its own:
 
 ```bash
-# scripts/ask-remote-hook.sh:110-113  (PreToolUse — flat string)
+# scripts/ask-remote-hook.sh:127-130  (PreToolUse — flat string)
     hookEventName: "PreToolUse",
     permissionDecision: "deny",
     permissionDecisionReason: $r
@@ -90,10 +93,8 @@ Every one of the three scripts pulls `.reason` out of the HTTP response and prin
 verbatim. None of them writes prose. From `ask-remote-hook.sh`:
 
 ```bash
-# scripts/ask-remote-hook.sh:105-107
-# 4. Inject. This block is the only mechanism-specific part of the feature —
-#    swap it if a native "answer the tool call" path ever lands. The reason is
-#    composed server-side (pending.ts composeReason), never here.
+# scripts/ask-remote-hook.sh:124-124
+# 5. Fallback: the prose, composed server-side (pending.ts composeReason), never here.
 ```
 
 **Why prose lives in TypeScript and not in the shell:** it is testable there. `composeReason`
@@ -152,7 +153,7 @@ remotely, the fix is not to keep trying — it is to stop the model from proposi
 way:
 
 ```bash
-# scripts/remote-decision-hook.sh:197-200  (heredoc body — no comment prefixes here)
+# scripts/remote-decision-hook.sh:202-205  (heredoc body — no comment prefixes here)
 2. Do not enter plan mode and do not call ExitPlanMode — its approval card can
    only be answered at the terminal. Present a plan as a concise summary (or a
    file) and then ask via AskUserQuestion: proceed, or revise (with an option to

@@ -1,9 +1,9 @@
 #!/bin/bash
 # ask-remote-hook.sh — PreToolUse[AskUserQuestion] hook for remote answers.
 #
-# Offers the question to the dashboard and waits. If it is answered there, deny
-# the tool call with a reason naming the choice (the only supported way to get an
-# answer into a live session — the model reads the reason and carries on).
+# Offers the question to the dashboard and waits. If it is answered there, allow
+# the tool call with the picks filled in (`updatedInput.answers`, Claude Code
+# 2.1.85+), so the session records a normal answer from the user.
 # ANY other outcome exits 0, which lets the normal terminal dialog appear.
 #
 # A question can't be live in the terminal AND answerable from the phone (the
@@ -102,9 +102,26 @@ RESP=$(dash_curl -sf -m "$((TIMEOUT_S + 15))" -X POST \
 REASON=$(printf '%s' "$RESP" | jq -r '.reason // empty')
 [ -n "$REASON" ] || exit 0
 
-# 4. Inject. This block is the only mechanism-specific part of the feature —
-#    swap it if a native "answer the tool call" path ever lands. The reason is
-#    composed server-side (pending.ts composeReason), never here.
+# 4. Answer the call natively: the original input plus `answers`, question text → pick (several picks comma-joined). Auto mode counts this as the user's
+#    answer. A deny carrying the same words reads to it as a declined call, so the push or merge just approved was blocked (0 of 3 against 3 of 3,
+#    2026-12-26). The server numbers the questions after dropping malformed ones, so a pick is only paired by index when the counts match and every
+#    question text is its own key; anything else prints nothing here and takes the prose below, which names each question itself.
+NATIVE=$(printf '%s' "$RESP" | jq -c --argjson ti "$TOOL_INPUT" '
+  .answers as $a | $ti.questions as $q
+  | select(($a | type) == "array" and ($q | type) == "array" and ($q | length) > 0)
+  | select(($a | map(.index) | sort) == [range($q | length)])
+  | select(($q | map(.question | strings | select(. != "")) | unique | length) == ($q | length))
+  | { hookSpecificOutput: {
+        hookEventName: "PreToolUse",
+        permissionDecision: "allow",
+        updatedInput: ($ti + { answers: ($a | map({ key: $q[.index].question, value: (.selected | join(", ")) }) | from_entries) })
+      } }' 2>/dev/null)
+if [ -n "$NATIVE" ]; then
+  printf '%s\n' "$NATIVE"
+  exit 0
+fi
+
+# 5. Fallback: the prose, composed server-side (pending.ts composeReason), never here.
 jq -cn --arg r "$REASON" '{
   hookSpecificOutput: {
     hookEventName: "PreToolUse",
