@@ -226,10 +226,12 @@ export function run(): number {
     assert.ok(loose.length === 0, `${loose.join(', ')}: gets req on any method — check the method on the router, or list it with why`);
   })) p++; else f++;
 
-  if (test('METHOD_AGNOSTIC_GATED and METHOD_AGNOSTIC_READS name only handlers routed that way, and no read calls the gate', () => {
+  if (test('METHOD_AGNOSTIC_GATED and METHOD_AGNOSTIC_READS name only handlers routed that way; the first are gated, the second are not', () => {
     const bodies = serveBodies(src);
     const stale = [...METHOD_AGNOSTIC_GATED, ...Object.keys(METHOD_AGNOSTIC_READS)].filter((h) => !methodless.includes(h));
     assert.ok(stale.length === 0, `${stale.join(', ')}: no longer handed req on any method — drop it from its list`);
+    const ungated = METHOD_AGNOSTIC_GATED.filter((h) => !gated.has(h));
+    assert.ok(ungated.length === 0, `${ungated.join(', ')}: in METHOD_AGNOSTIC_GATED but never calls refuseWrite — gate it, or list it in METHOD_AGNOSTIC_READS with why`);
     for (const h of Object.keys(METHOD_AGNOSTIC_READS)) {
       assert.ok(bodies.has(h), `${h} is not an exported serve* handler in server/api.ts`);
       assert.ok(!bodies.get(h)!.includes(GATE), `${h} calls the gate now — move it to METHOD_AGNOSTIC_GATED and one of the gated lists`);
