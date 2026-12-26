@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 
 import TokenPrompt from './TokenPrompt';
 import type { WrapUpNextStep } from '../../../shared/types';
@@ -23,8 +23,13 @@ import type { PendingMessageState } from '../hooks/usePendingMessage';
  * a bug. The window carries no content: the turn's final message is already the
  * last message in the transcript above.
  */
-export default function MessagePanel({ state, suggestion, nextStep = null, onDraft }: {
+export default function MessagePanel({ state, text, setText, onAside, suggestion, nextStep = null, onDraft }: {
   state: PendingMessageState;
+  /** The follow-up typed so far. ChatDrawer holds it, so it outlives the window and is in the resume box, or the next window, afterwards. */
+  text: string;
+  setText: Dispatch<SetStateAction<string>>;
+  /** Takes the typed text a next-step tap is about to replace. */
+  onAside: (text: string) => void;
   /** The finished turn's suggested reply (`latestSuggestion`), offered on Tab only where `visibleSuggestion` says the panel shows it. */
   suggestion: string | null;
   /** The waiting turn's next-step box (`latestNextStep`): drawn above the composer as a choice list. */
@@ -33,20 +38,16 @@ export default function MessagePanel({ state, suggestion, nextStep = null, onDra
   onDraft?: (held: boolean) => void;
 }) {
   const { pending, phase, needsToken, readOnly, refused, send, dismiss, setToken } = state;
-  const [text, setText] = useState('');
   const boxRef = useRef<HTMLTextAreaElement>(null);
   const [left, setLeft] = useState(0);
   const [minimised, setMinimised] = useState(false);
   const draft = replyDraftHeld(pending, phase, text);
   useEffect(() => { onDraft?.(draft); return () => onDraft?.(false); }, [draft, onDraft]);
 
-  // A new window (or a fresh drawer) starts from a clean slate — expanded
-  // included, so a fresh window is never hidden behind an old stub.
+  // A new window (or a fresh drawer) starts expanded, so it is never hidden
+  // behind an old stub.
   const messageId = pending?.messageId ?? null;
-  useEffect(() => {
-    setText('');
-    setMinimised(false);
-  }, [messageId]);
+  useEffect(() => { setMinimised(false); }, [messageId]);
 
   // 1s countdown while a window is open — typing against an invisible
   // deadline is worse than watching it tick. Each poll's `remainingMs` re-anchors
@@ -95,6 +96,7 @@ export default function MessagePanel({ state, suggestion, nextStep = null, onDra
   }
 
   const busy = phase === 'submitting';
+  const onSend = () => void send(text, () => setText(cur => (cur === text ? '' : cur)));
   const accept = (s: string) => {
     setText(s);
     boxRef.current?.focus();
@@ -113,7 +115,7 @@ export default function MessagePanel({ state, suggestion, nextStep = null, onDra
       {refused && <div className="qp-token"><span className="qp-note qp-refused">{refused}</span></div>}
       {needsToken && <TokenPrompt onSave={setToken} />}
 
-      {nextStep && <NextStepChoices nextStep={nextStep} text={text} disabled={busy} onPick={accept} />}
+      {nextStep && <NextStepChoices nextStep={nextStep} text={text} disabled={busy} onPick={accept} onAside={onAside} />}
 
       <textarea
         ref={boxRef}
@@ -125,7 +127,7 @@ export default function MessagePanel({ state, suggestion, nextStep = null, onDra
         disabled={busy}
         onChange={e => setText(e.target.value)}
         onKeyDown={composerKeyDown({
-          text, suggestion: offered, canSend: !busy && !!text.trim(), onSend: () => void send(text), onAccept: accept
+          text, suggestion: offered, canSend: !busy && !!text.trim(), onSend, onAccept: accept
         })}
       />
 
@@ -137,7 +139,7 @@ export default function MessagePanel({ state, suggestion, nextStep = null, onDra
           type="button"
           className="qp-send"
           disabled={busy || !text.trim()}
-          onClick={() => void send(text)}
+          onClick={onSend}
         >
           {busy ? 'sending…' : 'send'}
         </button>

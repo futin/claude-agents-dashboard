@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert';
 
-import { createElement as h } from 'react';
+import { act, createElement as h, useState } from 'react';
 
 import { $, click, installDom, json, keyDown, render, test, typeInto, type Dom } from '../client-dom.js';
 import type { PendingMessage, WrapUpNextStep } from '../../shared/types.js';
@@ -27,7 +27,14 @@ function makeState(over: Partial<PendingMessageState> = {}): { state: PendingMes
 export async function run(): Promise<number> {
   console.log('\n=== message panel component ===\n');
   const dom: Dom = installDom();
-  const { default: MessagePanel } = await import('../../client/src/components/MessagePanel.js');
+  const { default: Panel } = await import('../../client/src/components/MessagePanel.js');
+  /** Typed texts a next-step tap set aside, which `ChatDrawer` shows in a note. */
+  const asides: string[] = [];
+  /** Holds the box's text, as `ChatDrawer` does. */
+  function MessagePanel(props: Omit<Parameters<typeof Panel>[0], 'text' | 'setText' | 'onAside'>) {
+    const [text, setText] = useState('');
+    return h(Panel, { ...props, text, setText, onAside: t => asides.push(t) });
+  }
   const { READ_ONLY_TEXT } = await import('../../client/src/lib/writeRefusal.js');
   const { OWN_REPLY_PLACEHOLDER } = await import('../../client/src/components/ComposerSuggestion.js');
   // A frozen clock: the countdown is Date.now-based, and the harness's intervals fire only on dom.tick().
@@ -136,6 +143,17 @@ export async function run(): Promise<number> {
       await m.unmount();
     }));
 
+    tally(await test('a next-step tap over typed text hands that text on before the reply replaces it', async () => {
+      const nextStep: WrapUpNextStep = { ask: 'What next?', recommended: false, choices: [{ label: 'Ship', reply: 'ship it' }] };
+      const m = await render(h(MessagePanel, { state: makeState({ pending: win('m1', 60) }).state, suggestion: null, nextStep }));
+      const box = $<HTMLTextAreaElement>(m.container, 'textarea.qp-feedback');
+      await typeInto(box, 'half a reply');
+      asides.length = 0;
+      await click($(m.container, '.qp-opt'));
+      assert.deepStrictEqual([asides, box.value], [['half a reply'], 'ship it']);
+      await m.unmount();
+    }));
+
     tally(await test('Tab takes the recommended reply, but leaves the box empty when the choices recommend none: no text on screen names the suggestion', async () => {
       const choices = [{ label: 'Not now', reply: 'Not now' }];
       const tabbed = async (recommended: boolean, suggestion: string) => {
@@ -197,7 +215,7 @@ export async function run(): Promise<number> {
       await m.unmount();
     }));
 
-    tally(await test('onDraft follows unsent text, a new window clears the box and re-expands, and unmount reports false', async () => {
+    tally(await test('onDraft follows unsent text, a new window keeps the box and re-expands, and unmount reports false', async () => {
       const drafts: boolean[] = [];
       const onDraft = (held: boolean) => { drafts.push(held); };
       const st = makeState({ pending: win('m1', 60) }).state;
@@ -206,14 +224,33 @@ export async function run(): Promise<number> {
       await typeInto($<HTMLTextAreaElement>(m.container, 'textarea.qp-feedback'), 'half a thought');
       assert.strictEqual(drafts.at(-1), true);
       await click($(m.container, '.qp-min'));
+      await m.rerender(h(MessagePanel, { state: { ...st, pending: null }, suggestion: null, onDraft }));
+      assert.strictEqual(drafts.at(-1), false, 'no box on screen holds the drawer open');
       await m.rerender(h(MessagePanel, { state: { ...st, pending: win('m2', 60) }, suggestion: null, onDraft }));
-      assert.strictEqual($<HTMLTextAreaElement>(m.container, 'textarea.qp-feedback').value, '', 'fresh window starts empty and expanded');
-      assert.strictEqual(drafts.at(-1), false);
-      await typeInto($<HTMLTextAreaElement>(m.container, 'textarea.qp-feedback'), 'again');
+      assert.strictEqual($<HTMLTextAreaElement>(m.container, 'textarea.qp-feedback').value, 'half a thought', 'expanded, with the text');
       assert.strictEqual(drafts.at(-1), true);
       await m.unmount();
       assert.strictEqual(drafts.at(-1), false);
     }));
+
+    tally(await test('an accepted send empties the box, but not of words typed since; a send that is not accepted leaves it', async () => {
+      let accept: () => void = () => {};
+      const st = makeState({ pending: win('m1', 60), send: async (_t, onOk) => { accept = onOk!; } }).state;
+      const m = await render(h(MessagePanel, { state: st, suggestion: null }));
+      const box = $<HTMLTextAreaElement>(m.container, 'textarea.qp-feedback');
+      await typeInto(box, 'carry on');
+      await click($(m.container, '.qp-send'));
+      assert.strictEqual(box.value, 'carry on', 'not accepted yet');
+      await act(async () => accept());
+      assert.strictEqual(box.value, '');
+      await typeInto(box, 'one');
+      await click($(m.container, '.qp-send'));
+      await typeInto(box, 'one and more');
+      await act(async () => accept());
+      assert.strictEqual(box.value, 'one and more');
+      await m.unmount();
+    }));
+
     tally(await test('a dictated take is appended to what the box already holds', async () => {
       // A stub microphone and recorder, as dictation-hook.test.ts uses, plus the secure context and the health answer the mic needs to draw.
       class FakeRecorder {

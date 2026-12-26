@@ -254,7 +254,8 @@ The owner's pin routes rewrite `pins.json` after every pin change, so a fan-out 
 `RoutinesView` (`client/src/components/routines/`) owns the poll (`useRoutines`), the one write helper (`useRoutineWrite`, which re-polls after every
 success) and the drawer; Jobs and Runs are the rail's sub-items (`routinesTab`).
 The drawer guards unsaved edits: while it is dirty, Escape, the backdrop and the browser's Back all leave it open, with no prompt, and only Save, Delete or
-Cancel leave. A New job drawer counts as dirty from the start. Back re-arms after a refusal (`useBackClose`'s `rearm`), since that press spent the history entry.
+Cancel leave. A New job drawer counts as dirty from the start. Its Kind cards never erase text: each kind keeps its own while the drawer is
+open (its template the first time), a tap on the selected card does nothing, and Save writes the selected kind's alone (#889). Back re-arms after a refusal (`useBackClose`'s `rearm`), since that press spent the history entry.
 A poll that lacks an open edit drawer's job (renamed or deleted elsewhere; a rename reads as a delete here) does not close it from
 `RoutinesView` (#434): the drawer stays mounted on the last row it saw with `gone` set, and decides by the same rule — clean, it closes on its own; dirty,
 it stays open with Save disabled and a note that the file is gone on disk, so the edits can be copied out before Cancel. A row that comes back clears

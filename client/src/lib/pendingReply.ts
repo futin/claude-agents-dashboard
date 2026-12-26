@@ -89,3 +89,23 @@ export function canSend(pending: unknown, phase: string, text?: string): boolean
 export function replyDraftHeld(pending: unknown, phase: string, text: string): boolean {
   return !!pending && phase !== 'gone' && phase !== 'sent' && text.trim() !== '';
 }
+
+/** A text a plan or question panel keeps after the reply it was typed for, `id`, went away unsent. */
+export interface UnsentText { id: string | null; text: string }
+
+/**
+ * The texts a panel keeps, oldest first: `kept` with `text`, typed for the reply `id`, below it. Nothing but spaces is not kept. The same array comes back
+ * when nothing changed, so a state update with it does not render again.
+ */
+export function keepUnsent(kept: readonly UnsentText[], id: string | null, text: string): readonly UnsentText[] {
+  return text.trim() === '' ? kept : [...kept, { id, text }];
+}
+
+/**
+ * `kept` without the `text` that the server has now accepted for the reply `id`: a poll can take a reply off the screen, and so put its text in the note,
+ * before the server's yes is in. The same words typed for another reply were still never sent, so they stay.
+ */
+export function dropSent(kept: readonly UnsentText[], id: string | null, text: string): readonly UnsentText[] {
+  const at = kept.map(k => k.id === id && k.text === text).lastIndexOf(true);
+  return at === -1 ? kept : kept.filter((_, i) => i !== at);
+}

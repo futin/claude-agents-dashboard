@@ -32,7 +32,8 @@ open (`hooks/useSessionRow.ts`) so its status, Resume composer and permission ba
 it carries no `stopState`. Only the newest `session →` click may set that row, and closing the drawer supersedes a fetch still in flight, so two quick
 clicks end on the second session and a close is never undone by a late answer. The same holds for a Sessions drawer whose session the project-filtered poll
 does not carry — a deep link or a launch outside the saved filter — which falls back to that fetched row (`lib/chatRow.ts`) until the poll carries the live
-one (#421); the fallback row is re-fetched on the same interval through the same hook (`useLiveSessionRow`, `liveFallbackId`), so it does not freeze;
+one (#421). A session the poll carried and then dropped, over the row cap or past the lookback, falls back to its last live row at once, so the drawer and
+the text typed in it stay (#889). The fallback row is re-fetched on the same interval through the same hook (`useLiveSessionRow`, `liveFallbackId`), so it does not freeze;
 like every drawer poll it pauses while the tab is hidden and re-fetches at once on return (`startVisiblePoll`).
 
 **A Tasks card sits between the Context card and the facts**; what it reads and its three deliberate behaviours are under [What's shown](#whats-shown).
@@ -261,7 +262,8 @@ request for it and `/api/sessions/:id/chat` knows nothing of it. Three behaviour
   `MessagePanel`'s reply, `PlanPanel`'s revision feedback or `QuestionPanel`'s typed "Other" answer (#519; a picked option alone is no draft,
   and neither is text left behind a deselected Other, whose box is gone, #596; `questionDraftHeld`) — Escape, the scrim and Back leave it open, silently, and only ✕ closes it: the job drawer's
   rule (#376, [routines](routines.md)). Each panel reports its own draft through an `onDraft` prop, `false` again once no composer shows the text (sent,
-  dismissed, window gone; `replyDraftHeld` in `pendingReply.ts` for `MessagePanel` and `PlanPanel`) or the panel unmounts; `ChatDrawer` ORs one flag per panel into a `keepOpen` ref, so one panel clearing never releases another's.
+  dismissed, window gone; `replyDraftHeld` in `pendingReply.ts` for `MessagePanel` and `PlanPanel`) or the panel unmounts; the note for text
+  that was never sent, left by a plan, a question or a next-step tap, counts too, until its **discard** (#889, [remote-answer](remote-answer.md)); `ChatDrawer` ORs one flag per panel into a `keepOpen` ref, so one panel clearing never releases another's.
   A refused Back re-arms through `useBackClose`'s `rearm`, since that press spent the history entry. No `window.confirm`: a dialog on a phone is worse
   than a drawer that stays open.
 

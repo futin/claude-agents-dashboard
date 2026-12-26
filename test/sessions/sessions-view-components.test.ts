@@ -187,6 +187,37 @@ export async function run(): Promise<number> {
       await m.unmount();
     }));
 
+    tally(await test('a poll that no longer carries the open chat keeps the drawer up with the text typed in it, and the row stays live', async () => {
+      fresh();
+      const open: Session = { ...rowFor('mine-1'), status: 'idle', surface: 'dashboard', stopState: undefined, processLive: undefined, desktopOwned: undefined, apiError: undefined };
+      let carried = true;
+      let rowName = 'Launched one';
+      serve({
+        payload: () => copy({ sessions: carried ? [open] : [rowFor(SECOND)], launching: [] }),
+        row: url => (url.includes('mine-1') ? { ...open, sessionName: rowName } : json({}, 404))
+      });
+      const m = await mount();
+      await click($(m.container, '.board .bfoot > .cbtn'));
+      await until(() => m.container.querySelector('aside.chat .qpanel.resume textarea') !== null, 'the resume box');
+      const box = $<HTMLTextAreaElement>(m.container, 'aside.chat .qpanel.resume textarea');
+      await typeInto(box, 'half a reply');
+      carried = false;
+      await dom.tick();
+      const same = () => m.container.querySelector('aside.chat .qpanel.resume textarea') === box;
+      assert.ok(same(), 'the drawer was not taken down between the poll and the row fetch');
+      assert.strictEqual(box.value, 'half a reply');
+      rowName = 'Renamed since';
+      await dom.tick();
+      assert.strictEqual($(m.container, '.chat-title').textContent, 'Renamed since', 'the row is re-fetched while the poll lacks it');
+      carried = true;
+      await dom.tick();
+      assert.ok(same(), 'nor when the poll carries it again');
+      assert.strictEqual(box.value, 'half a reply');
+      await click($(m.container, 'aside.chat .chat-x'));
+      assert.ok(m.container.querySelector('aside.chat') === null, '✕ still closes');
+      await m.unmount();
+    }));
+
     tally(await test('spawn panel: opens from the aside, its close button shuts it', async () => {
       fresh();
       serve();
@@ -340,6 +371,31 @@ export async function run(): Promise<number> {
       await until(() => title().includes('Launched one'), 'the stopped session\'s chat');
       await click($(m.container, 'aside.chat .cont-go'));
       await until(() => title().includes('Second half'), 'the copy\'s chat, opened from the drawer');
+      await m.unmount();
+    }));
+
+    tally(await test('a copy started from a card, answered while another chat is open, leaves that chat and its text; the card says where the copy is', async () => {
+      fresh();
+      const accounts = accountsOf([account(1, { usage: limits(100, 40) }), account(2)]);
+      const stopped: Session = { ...rowFor('term-1'), status: 'incomplete', surface: 'local', accountUuid: 'acct-1', stopState: undefined,
+        apiError: { kind: 'rate_limit', resetsAtMs: null, text: '' } };
+      const open: Session = { ...rowFor('mine-1'), sessionName: 'Open one', status: 'idle', surface: 'dashboard', stopState: undefined, processLive: undefined,
+        desktopOwned: undefined, apiError: undefined };
+      const copied: Session = { ...rowFor(LAUNCHED), sessionName: 'Second half', accountUuid: 'acct-2' };
+      let land: (v: unknown) => void = () => {};
+      serve({ payload: () => copy({ sessions: [stopped, open, copied], launching: [] }), accounts, spawn: () => new Promise(r => { land = r; }) });
+      const m = await render(h(AccountsProvider, null, h(View, {})));
+      await until(() => m.container.querySelector('.cont-go') !== null, 'the control on the board');
+      await click($(m.container, '.s-body .cont-go'));
+      await click($([...m.container.querySelectorAll('.board .bcard')].find(c => c.textContent!.includes('Open one'))!, '.bfoot > .cbtn'));
+      await until(() => m.container.querySelector('aside.chat .qpanel.resume textarea') !== null, 'the resume box');
+      const box = $<HTMLTextAreaElement>(m.container, 'aside.chat .qpanel.resume textarea');
+      await typeInto(box, 'half a reply');
+      await act(async () => { land({ surface: 'dashboard', sessionId: LAUNCHED }); });
+      await settle();
+      assert.ok(m.container.querySelector('aside.chat .qpanel.resume textarea') === box, 'the open chat was not replaced');
+      assert.strictEqual(box.value, 'half a reply');
+      assert.strictEqual($(m.container, '.s-body .cont-done').textContent, 'The copy is running. Find it under Sessions.');
       await m.unmount();
     }));
 

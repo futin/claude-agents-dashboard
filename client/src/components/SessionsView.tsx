@@ -99,7 +99,7 @@ export function SessionsView({ onLink }: {
   const [splitId, setSplitId] = useState<string | null>(null);
   // Seeded from a `?session=` deep link, which is consumed once and stripped.
   const [chatId, setChatId] = useState<string | null>(() => deepLinkSession());
-  // The poll is project-filtered, so a deep-linked or launched session outside the filter needs its row fetched for the drawer (`lib/chatRow.ts`).
+  // The poll is project-filtered and capped, so the open chat's session may be missing from it: the drawer then shows this row (`lib/chatRow.ts`).
   const [fetchedChat, setFetchedChat] = useState<Session | null>(null);
   const chatIdRef = useRef(chatId);
   chatIdRef.current = chatId;
@@ -181,10 +181,25 @@ export function SessionsView({ onLink }: {
     })();
   }, [chatId, data, fetchedChat]);
 
+  // The last live row stands by as the fallback: a session that drops out of the poll (the row cap, the lookback) must not take the drawer down until a
+  // fetch answers, because the text typed in it would go too (#889).
+  const liveChat = chatId ? data?.sessions.find(s => s.id === chatId) : undefined;
+  useEffect(() => { if (liveChat) setFetchedChat(liveChat); }, [liveChat]);
+
   // The fallback row is re-fetched while the drawer shows it, as Routines' drawer row is (#583), so its status and banner do not freeze.
   useLiveSessionRow(liveFallbackId(chatId, data, fetchedChat), setFetchedChat);
 
   const chatSession = chatDrawerSession(chatId, data, fetchedChat);
+
+  // A copy started from a card can be answered after a chat was opened, and switching then would take that drawer down with the text typed in it (#889). So a
+  // card opens a chat only while none shows; `false` makes it say where the copy is. The drawer's own copy asks the drawer instead.
+  const chatShown = useRef(false);
+  chatShown.current = !!chatSession;
+  const openChat = (id: string): boolean => {
+    if (chatShown.current) return false;
+    setChatId(id);
+    return true;
+  };
 
   let body: React.ReactNode;
   // `shown === null` again only so TypeScript narrows the else branch; `sessionsEmpty` already counts loading as empty.
@@ -200,11 +215,11 @@ export function SessionsView({ onLink }: {
     );
   } else {
     const spawnAvailable = remoteAnswer.state?.spawnAvailable;
-    const common = { sessions: shown, launching: phantoms, expanded, onToggle: toggle, onOpenChat: setChatId, spawnAvailable };
+    const common = { sessions: shown, launching: phantoms, expanded, onToggle: toggle, onOpenChat: openChat, spawnAvailable };
     body = drawn === 'list' ? <ListView {...common} />
-      : drawn === 'split' ? <SplitView sessions={shown} launching={phantoms} selectedId={splitId} onSelect={setSplitId} onOpenChat={setChatId} spawnAvailable={spawnAvailable} />
+      : drawn === 'split' ? <SplitView sessions={shown} launching={phantoms} selectedId={splitId} onSelect={setSplitId} onOpenChat={openChat} spawnAvailable={spawnAvailable} />
       : drawn === 'tiles' ? <TilesView {...common} />
-      : drawn === 'triage' ? <TriageView sessions={shown} launching={phantoms} onOpenChat={setChatId} spawnAvailable={spawnAvailable} />
+      : drawn === 'triage' ? <TriageView sessions={shown} launching={phantoms} onOpenChat={openChat} spawnAvailable={spawnAvailable} />
       : <BoardView {...common} />;
   }
 

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 
 import { ContinueOn } from './ContinueOn';
 import TokenPrompt from './TokenPrompt';
@@ -28,8 +28,13 @@ const SENT_RESET_MS = 15_000;
  * which relaunches `claude -p --resume <id>` in the session's own cwd; the
  * transcript keeps its id, so this very drawer live-tails the continuation.
  */
-export default function ResumePanel({ session, suggestion, nextStep = null, continueOn = null, onDraft }: {
+export default function ResumePanel({ session, text, setText, onAside, suggestion, nextStep = null, continueOn = null, onDraft }: {
   session: Session;
+  /** The follow-up typed so far. ChatDrawer holds it, so it outlives this panel: text begun in a reply window is here once the window ends. */
+  text: string;
+  setText: Dispatch<SetStateAction<string>>;
+  /** Takes the typed text a next-step tap is about to replace. */
+  onAside: (text: string) => void;
   /** The last turn's suggested reply (`latestSuggestion`), offered on Tab only where `visibleSuggestion` says the panel shows it. */
   suggestion: string | null;
   /** The waiting turn's next-step box (`latestNextStep`): drawn above the composer as a choice list. */
@@ -43,7 +48,6 @@ export default function ResumePanel({ session, suggestion, nextStep = null, cont
   // Two starts of one session: the second is refused, and its reason would read as the first one's.
   const [continuing, setContinuing] = useState(false);
   const busy = pending || continuing;
-  const [text, setText] = useState('');
   const boxRef = useRef<HTMLTextAreaElement>(null);
   const accept = (s: string) => {
     setText(s);
@@ -62,7 +66,7 @@ export default function ResumePanel({ session, suggestion, nextStep = null, cont
 
   function onStarted() {
     setSent(true);
-    setText('');
+    setText(cur => (cur === text ? '' : cur));
   }
 
   async function onSend() {
@@ -96,7 +100,7 @@ export default function ResumePanel({ session, suggestion, nextStep = null, cont
 
       {error && <div className="qp-note">{resumeErrorText(error)}</div>}
 
-      {nextStep && <NextStepChoices nextStep={nextStep} text={text} disabled={busy} onPick={accept} />}
+      {nextStep && <NextStepChoices nextStep={nextStep} text={text} disabled={busy} onPick={accept} onAside={onAside} />}
 
       <textarea
         ref={boxRef}
