@@ -307,3 +307,44 @@ test('T5.18 the gate accepts a contained change, leaves the real index and tree 
   assert.deepEqual(fs.readFileSync(`${ctx.gitDir}/index`), indexBefore)
   assert.equal(w.git(w.a, 'status', '--porcelain'), '')
 })
+
+// #936: a file with one block twice, where a change to the second copy leaves it identical to the first. `git apply` takes a hunk at any line where
+// its context fits, so after a revert the first copy still answers for the second.
+const block = (line) => `a\nb\nc\n${line}d\ne\nf\n`
+const twoBlocks = (second) => `top\n${block('new\n')}middle\n${block(second)}end\n`
+
+function pickedIntoSecondBlock(t) {
+  const w = world(t)
+  w.commit(w.a, { file: 'f.txt', content: twoBlocks(''), msg: 'f.txt' })
+  w.git(w.a, 'push', 'origin', 'main')
+  w.git(w.a, 'checkout', '-b', 'feat')
+  const tip = w.commit(w.a, { file: 'f.txt', content: twoBlocks('new\n'), msg: 'new in the second block' })
+  w.git(w.a, 'checkout', 'main')
+  w.commit(w.a, { file: 'other.txt', content: 'other\n', msg: 'unrelated main work' })
+  w.git(w.a, 'cherry-pick', tip)
+  return { w, tip }
+}
+
+test('T5.19 a change picked and then reverted on the trunk is not contained, though an identical block elsewhere in the file still holds it', (t) => {
+  const { w, tip } = pickedIntoSecondBlock(t)
+  w.git(w.a, 'revert', '--no-edit', 'HEAD')
+  pushAndFetch(w)
+
+  assert.equal(w.git(w.a, 'show', `${REF}:f.txt`), twoBlocks('').trim(), 'precondition: the trunk does not hold the change')
+  assert.equal(w.git(w.a, 'cherry', REF, tip).slice(0, 1), '-', 'precondition: cherry calls it picked')
+  const ctx = w.ctx(w.a)
+  assert.equal(netDiffContained(ctx, `${tip}^`, tip, REF), false)
+  assert.equal(mergeProof(ctx, tip, REF), null)
+})
+
+test('T5.20 a picked change stays contained when the trunk then edits other lines of the file and moves it, bytes that are not UTF-8 included', (t) => {
+  const { w, tip } = pickedIntoSecondBlock(t)
+  // 0xe9 and 0xff are no valid UTF-8, so this file only survives the gate's own read and write as bytes.
+  fs.writeFileSync(`${w.a}/f.txt`, Buffer.concat([Buffer.from([0xe9, 0x0a, 0xff, 0x0a]), Buffer.from(twoBlocks('new\n')), Buffer.from('more\n')]))
+  w.git(w.a, 'commit', '-am', 'lines above and below')
+  pushAndFetch(w)
+
+  const ctx = w.ctx(w.a)
+  assert.equal(netDiffContained(ctx, `${tip}^`, tip, REF), true)
+  assert.equal(mergeProof(ctx, tip, REF), 'M2')
+})

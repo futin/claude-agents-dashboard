@@ -436,3 +436,21 @@ test('T4.22 committed: a dropped root commit, which has no parent to compare wit
   assert.equal(result.status, 0, result.stdout + result.stderr)
   assert.deepEqual(result.json.committed, [{ sha: root, subject: 'root', onOrigin: false, dropped: true }])
 })
+
+test('T4.23 committed: a reverted change is not marked as on origin when an identical block elsewhere in the file still holds it', (t) => {
+  const w = world(t)
+  const block = (line) => `a\nb\nc\n${line}d\ne\nf\n`
+  const file = (second) => `top\n${block('new\n')}middle\n${block(second)}end\n`
+  w.commit(w.b, { file: 'f.txt', content: file(''), msg: 'f.txt' })
+  w.git(w.b, 'push', 'origin', 'main')
+  w.git(w.a, 'pull', '--rebase', 'origin', 'main')
+  w.commit(w.b, { file: 'f.txt', content: file('new\n'), msg: 'picked on b' })
+  w.git(w.b, 'revert', '--no-edit', 'HEAD')
+  w.git(w.b, 'push', 'origin', 'main')
+  assert.equal(w.cli(w.a, ['preflight']).status, 0)
+  const own = w.commit(w.a, { file: 'f.txt', content: file('new\n'), msg: 'picked' })
+
+  const { json } = w.cli(w.a, ['sync'])
+  assert.equal(fs.readFileSync(path.join(w.a, 'f.txt'), 'utf8'), file(''), 'precondition: the rebase dropped the commit and its change is gone')
+  assert.deepEqual(json.committed, [{ sha: own, subject: 'picked', onOrigin: false, dropped: true }])
+})

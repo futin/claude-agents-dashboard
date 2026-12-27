@@ -92,7 +92,7 @@ function runBounded(what, cmd, args, timeoutMs, opts) {
 // deleted after the merge (never just omitted from `opts.env`) because omission alone would still
 // let it leak in from an inherited `process.env` — this is defense in depth for every diff any
 // current or future phase reads, on top of the `--no-ext-diff` the scan's own diff calls also pass.
-// `opts.input` is text for the child's stdin.
+// `opts.input` is text for the child's stdin. `opts.encoding: 'latin1'` reads stdout one character per byte, for file content that may not be UTF-8.
 export function git(root, args, opts = {}) {
   const env = {
     ...process.env,
@@ -114,7 +114,7 @@ export function git(root, args, opts = {}) {
     }
     result = bounded.result
   } else {
-    result = spawnSync('git', argv, { env, encoding: 'utf8', maxBuffer: SPAWN_MAX_BUFFER, input: opts.input })
+    result = spawnSync('git', argv, { env, encoding: opts.encoding ?? 'utf8', maxBuffer: SPAWN_MAX_BUFFER, input: opts.input })
   }
   // spawnSync sets `.error` (and leaves `.status` null) when the binary itself can't be
   // launched at all. Folding that into a synthetic failure keeps this function's contract —
@@ -962,7 +962,8 @@ function cherrySigns(ctx, upstream, head) {
 // Ruling R11's containment gate: does `ref` already hold the branch's net change, exactly? Patch ids — all cherry compares — hash every diff line
 // with its whitespace stripped, and before git 2.39 without file modes, so M2 and M3 can call two patches equivalent while the trees differ in a
 // reindented Python block or a lost exec bit (T5.15–T5.17). This asks the exact question instead: the net `base..tip` diff must reverse-apply
-// cleanly to `ref`'s tree, i.e. every post-image line of the branch, whitespace included, is sitting in `ref` where the branch put it.
+// cleanly to `ref`'s tree, i.e. every post-image line of the branch, whitespace included, is sitting in `ref`. `git apply` takes a hunk at any line where
+// its context fits, so that alone would also accept another copy of the same block; `mergeAddsNothing` rules that out (T5.19).
 // (`patch-id --verbatim` would fix the hashing itself, but it needs 2.39 and the floor is 2.34.)
 //
 // All of it happens in a scratch directory: a throwaway index (`GIT_INDEX_FILE`) loaded with `ref`'s tree, and the patch written by git straight to
@@ -995,10 +996,37 @@ export function netDiffContained(ctx, base, tip, ref) {
       ['-c', 'apply.ignoreWhitespace=no', 'apply', '--cached', '--check', '-R', '-p1', '--whitespace=nowarn', patchFile],
       { env },
     )
-    return check.status === 0 && !/ has type \d+, expected \d+/.test(check.stderr)
+    if (check.status !== 0 || / has type \d+, expected \d+/.test(check.stderr)) return false
+    return mergeAddsNothing(ctx, base, tip, ref, scratch)
   } finally {
     fs.rmSync(scratch, { recursive: true, force: true })
   }
+}
+
+// The place check of `netDiffContained`: a three-way merge of `base..tip` into `ref` leaves every file of `ref` as it is. A merge lines the files up as a
+// whole, so a change missing from its own place is added there, whatever another part of the file holds. Modes are the caller's to check.
+// `merge-file` and not `apply --3way`: it reads no merge driver from the repo's attributes, and it writes nothing to the object store.
+function mergeAddsNothing(ctx, base, tip, ref, scratch) {
+  const tipSide = treeChanges(ctx, base, tip)
+  const baseSide = treeChanges(ctx, tip, base)
+  const refSide = treeChanges(ctx, tip, ref)
+  for (const [p, tipEntry] of tipSide) {
+    if (!refSide.has(p)) continue // `ref` has the very file of `tip`
+    const files = []
+    for (const [name, entry] of [['ref', refSide.get(p)], ['base', baseSide.get(p)], ['tip', tipEntry]]) {
+      if (entry === null) return false
+      // No blob (a submodule) or one too big to read is no proof.
+      const blob = git(ctx.root, ['cat-file', 'blob', entry.split(' ')[1]], { env: ctx.env, encoding: 'latin1' })
+      if (blob.status !== 0) return false
+      const file = path.join(scratch, name)
+      fs.writeFileSync(file, blob.stdout, 'latin1')
+      files.push({ file, content: blob.stdout })
+    }
+    // A conflict is a positive exit status, a file git takes for binary an error.
+    const merged = git(ctx.root, ['merge-file', '-p', '-q', ...files.map((f) => f.file)], { env: ctx.env, encoding: 'latin1' })
+    if (merged.status !== 0 || merged.stdout !== files[0].content) return false
+  }
+  return true
 }
 
 // §5's merge proofs, cheapest first: which one shows `tip` is already in `ref` (`origin/<trunk>` after sync), or `null` when none does. `null` is

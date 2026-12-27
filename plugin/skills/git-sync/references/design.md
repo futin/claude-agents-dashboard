@@ -307,7 +307,7 @@ stub returning canned JSON. Commit dates are fixed with `GIT_COMMITTER_DATE`. Ca
   offered. An unfetchable PR head is fetched once for two tips, and after a fetch that timed out no other head is fetched.
 - Committed (R53), on a start on the trunk with commits to pull: the pulled ones and an older unpushed one are not listed; the run's own is, by a sha that
   is on the trunk, also after a carry reset the trunk, after `rebase-conflict`, and when its change was already on origin.
-  One dropped for a change that origin has reverted since is not marked as on origin.
+  One dropped for a change that origin has reverted since is not marked as on origin, also when an identical block elsewhere in the file still holds it.
 - Idempotence: a second full run on the result of the first yields an empty plan and no writes.
 
 ## 14. Decisions log
@@ -358,7 +358,9 @@ Rulings made while the tasks were implemented that change behaviour this spec de
 
 - R3 — `not-a-repo` is checked before any subcommand is dispatched, so a wrong cwd is reported as that whatever the subcommand.
 - R11 — M2 and M3 also require a whitespace- and mode-exact containment gate (the net `merge-base..tip` diff reverse-applies to the ref's tree); M2 is
-  refused when `ref..tip` holds a merge commit.
+  refused when `ref..tip` holds a merge commit. Since 2026-12-27 (#936) the gate also requires that a three-way merge of that diff into the ref changes no
+  file: `git apply` takes a hunk at any line where its context fits, so a change that was picked and then reverted passed when the file held an identical
+  block elsewhere, and its branch counted as merged.
 - R14 — a worktree's `dirty` count includes ignored paths outside a fixed junk list (`node_modules`, `.venv`, `dist`, `build`, `target`, caches …), so
   a worktree holding ignored work is not clean and not in the merged set.
 - R15 — M4 counts a merged PR only when its base is the trunk; a PR merged into another branch is not proof the work reached the trunk.
