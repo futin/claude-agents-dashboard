@@ -92,7 +92,7 @@ function runBounded(what, cmd, args, timeoutMs, opts) {
 // deleted after the merge (never just omitted from `opts.env`) because omission alone would still
 // let it leak in from an inherited `process.env` — this is defense in depth for every diff any
 // current or future phase reads, on top of the `--no-ext-diff` the scan's own diff calls also pass.
-// `opts.input` is text for the child's stdin.
+// `opts.input` is text for the child's stdin. `opts.encoding: 'latin1'` reads stdout one character per byte, for file content that may not be UTF-8.
 export function git(root, args, opts = {}) {
   const env = {
     ...process.env,
@@ -114,7 +114,7 @@ export function git(root, args, opts = {}) {
     }
     result = bounded.result
   } else {
-    result = spawnSync('git', argv, { env, encoding: 'utf8', maxBuffer: SPAWN_MAX_BUFFER, input: opts.input })
+    result = spawnSync('git', argv, { env, encoding: opts.encoding ?? 'utf8', maxBuffer: SPAWN_MAX_BUFFER, input: opts.input })
   }
   // spawnSync sets `.error` (and leaves `.status` null) when the binary itself can't be
   // launched at all. Folding that into a synthetic failure keeps this function's contract —
@@ -756,6 +756,55 @@ const SAFE_MUTATE_CONFIG = [
   '-c', 'core.hooksPath=/dev/null',
 ]
 
+// The commits `revs` selects, newest first. `key` is what a rebase keeps of a commit: its author, author date and subject.
+function commitList(ctx, revs) {
+  const out = gitOk(ctx.root, ['-c', 'log.showSignature=false', 'log', '--format=%H%x00%P%x00%s%x00%an%x00%ae%x00%aI', ...revs, '--'], { env: ctx.env })
+  if (out === '') return []
+  return out.split('\n').map((line) => {
+    const [sha, parents, subject, ...author] = line.split('\0')
+    return { sha, subject, merge: parents.includes(' '), key: [subject, ...author].join('\0') }
+  })
+}
+
+// R54: the commits this run made on the branch it started on, read before the rebase, the last moment `startHead` can tell them from the pulled ones.
+// What origin already has is left out, so a second `sync` in one run does not count the first one's pull. `null` without a preflight to start from.
+function runCommits(ctx, trunk) {
+  const { startBranch, startHead } = readState(ctx, 'preflight') ?? {}
+  if (!startBranch || !startHead || !refExists(ctx, `refs/heads/${startBranch}`)) return null
+  // `rebase-refused` is the stop for a missing `origin/<trunk>` (#931), so this must not fail on it first.
+  const onOrigin = refExists(ctx, `refs/remotes/origin/${trunk}`) ? [`^refs/remotes/origin/${trunk}`] : []
+  return { startBranch, commits: commitList(ctx, [`${startHead}..refs/heads/${startBranch}`, ...onOrigin]) }
+}
+
+// R54: the same commits as they are after the rebase. Only the trunk was rewritten, so on any other branch the shas still hold. On the trunk, commits with
+// one key are paired newest first: the run's own sit on top of any older unpushed one. One with no match was dropped as already applied. That alone does not
+// put its change on origin now: git matches patch ids over origin's history, and a later commit there may have reverted it. So `onOrigin` is asked of the
+// files. A merge commit with no match was flattened by the rebase, and the commits it brought in are in the list themselves.
+function committedAfterRebase(ctx, trunk, { startBranch, commits }) {
+  const rewritten = new Map()
+  if (startBranch === trunk && commits.length > 0) {
+    for (const { key, sha } of commitList(ctx, [`refs/remotes/origin/${trunk}..HEAD`])) rewritten.set(key, [...(rewritten.get(key) ?? []), sha])
+  }
+  return commits.flatMap(({ sha, subject, merge, key }) => {
+    if (startBranch !== trunk) return [{ sha, subject, onOrigin: false }]
+    const now = rewritten.get(key)?.shift()
+    if (now) return [{ sha: now, subject, onOrigin: false }]
+    if (merge) return []
+    return [changeOnOrigin(ctx, sha, trunk) ? { sha, subject, onOrigin: true } : { sha, subject, onOrigin: false, dropped: true }]
+  })
+}
+
+// Whether the files of `origin/<trunk>` hold what `sha` changed. A git error is a "not found": a root commit has no parent to compare with, and the rebase
+// is done by now, so one line of the report must not fail the phase.
+function changeOnOrigin(ctx, sha, trunk) {
+  try {
+    return netDiffContained(ctx, `${sha}^`, sha, `refs/remotes/origin/${trunk}`)
+  } catch (err) {
+    if (err instanceof GitError) return false
+    throw err
+  }
+}
+
 // Phase 2 (§4): fetch with prune, get the trunk checked out and tracking `origin/<trunk>`, then
 // rebase it onto the fetched tip so the two-machine flow this skill exists for — commit here, sync
 // there — replays cleanly instead of merging. `git pull` is deliberately never used: it would let
@@ -785,6 +834,8 @@ function sync(ctx) {
   if (fetchResult.status !== 0) {
     throw new Stop('fetch-failed', { root: ctx.root, stderr: fetchResult.stderr.trim() })
   }
+
+  const own = runCommits(ctx, trunk)
 
   // A local trunk branch is reused as-is; when only the remote-tracking one survived (a fresh
   // clone, or a local branch deleted between runs), a tracking branch is created from it instead,
@@ -850,7 +901,15 @@ function sync(ctx) {
   const changed = lockfileChanged(ctx, fromSha, after)
   if (changed) markInstallPending(ctx, after, 'lockfile-changed')
 
-  return { trunk, switchedFrom, before, after, pulled, lockfileChanged: changed }
+  return {
+    trunk,
+    switchedFrom,
+    before,
+    after,
+    pulled,
+    lockfileChanged: changed,
+    ...(own ? { committed: committedAfterRebase(ctx, trunk, own) } : {}),
+  }
 }
 
 // §9: each Node lockfile, its package manager and the install that never rewrites it. The first one present wins — only one ever is in practice, but a
@@ -903,7 +962,8 @@ function cherrySigns(ctx, upstream, head) {
 // Ruling R11's containment gate: does `ref` already hold the branch's net change, exactly? Patch ids — all cherry compares — hash every diff line
 // with its whitespace stripped, and before git 2.39 without file modes, so M2 and M3 can call two patches equivalent while the trees differ in a
 // reindented Python block or a lost exec bit (T5.15–T5.17). This asks the exact question instead: the net `base..tip` diff must reverse-apply
-// cleanly to `ref`'s tree, i.e. every post-image line of the branch, whitespace included, is sitting in `ref` where the branch put it.
+// cleanly to `ref`'s tree, i.e. every post-image line of the branch, whitespace included, is sitting in `ref`. `git apply` takes a hunk at any line where
+// its context fits, so that alone would also accept another copy of the same block; `mergeAddsNothing` rules that out (T5.19).
 // (`patch-id --verbatim` would fix the hashing itself, but it needs 2.39 and the floor is 2.34.)
 //
 // All of it happens in a scratch directory: a throwaway index (`GIT_INDEX_FILE`) loaded with `ref`'s tree, and the patch written by git straight to
@@ -936,10 +996,37 @@ export function netDiffContained(ctx, base, tip, ref) {
       ['-c', 'apply.ignoreWhitespace=no', 'apply', '--cached', '--check', '-R', '-p1', '--whitespace=nowarn', patchFile],
       { env },
     )
-    return check.status === 0 && !/ has type \d+, expected \d+/.test(check.stderr)
+    if (check.status !== 0 || / has type \d+, expected \d+/.test(check.stderr)) return false
+    return mergeAddsNothing(ctx, base, tip, ref, scratch)
   } finally {
     fs.rmSync(scratch, { recursive: true, force: true })
   }
+}
+
+// The place check of `netDiffContained`: a three-way merge of `base..tip` into `ref` leaves every file of `ref` as it is. A merge lines the files up as a
+// whole, so a change missing from its own place is added there, whatever another part of the file holds. Modes are the caller's to check.
+// `merge-file` and not `apply --3way`: it reads no merge driver from the repo's attributes, and it writes nothing to the object store.
+function mergeAddsNothing(ctx, base, tip, ref, scratch) {
+  const tipSide = treeChanges(ctx, base, tip)
+  const baseSide = treeChanges(ctx, tip, base)
+  const refSide = treeChanges(ctx, tip, ref)
+  for (const [p, tipEntry] of tipSide) {
+    if (!refSide.has(p)) continue // `ref` has the very file of `tip`
+    const files = []
+    for (const [name, entry] of [['ref', refSide.get(p)], ['base', baseSide.get(p)], ['tip', tipEntry]]) {
+      if (entry === null) return false
+      // No blob (a submodule) or one too big to read is no proof.
+      const blob = git(ctx.root, ['cat-file', 'blob', entry.split(' ')[1]], { env: ctx.env, encoding: 'latin1' })
+      if (blob.status !== 0) return false
+      const file = path.join(scratch, name)
+      fs.writeFileSync(file, blob.stdout, 'latin1')
+      files.push({ file, content: blob.stdout })
+    }
+    // A conflict is a positive exit status, a file git takes for binary an error.
+    const merged = git(ctx.root, ['merge-file', '-p', '-q', ...files.map((f) => f.file)], { env: ctx.env, encoding: 'latin1' })
+    if (merged.status !== 0 || merged.stdout !== files[0].content) return false
+  }
+  return true
 }
 
 // §5's merge proofs, cheapest first: which one shows `tip` is already in `ref` (`origin/<trunk>` after sync), or `null` when none does. `null` is
@@ -2831,8 +2918,21 @@ function shQuote(s) {
   return SAFE_SH_TOKEN.test(s) ? s : `'${s.replace(/'/g, "'\\''")}'`
 }
 
-// §12 "Committed": every commit made on the branch preflight started this run on, since the SHA it
+// §12 "Committed": the list `sync` recorded (R54). Without one, sync stopped or never ran, so the trunk has not moved and the log below is right.
+function committedLines(ctx, preflightState, syncState) {
+  if (!Array.isArray(syncState?.committed)) return commitsSince(ctx, preflightState)
+  return syncState.committed.map(({ sha, subject, onOrigin, dropped }) => {
+    const short = git(ctx.root, ['rev-parse', '--short', sha], { env: ctx.env })
+    let note = ''
+    if (onOrigin) note = ` (already on origin/${syncState.trunk})`
+    else if (dropped) note = ` (dropped by the rebase as already applied, but its change was not found on origin/${syncState.trunk})`
+    return `- ${short.status === 0 ? short.stdout.trim() : sha.slice(0, 7)} ${subject}${note}`
+  })
+}
+
+// Every commit made on the branch preflight started this run on, since the SHA it
 // started at — the model's own commit (stage-scan → commit) plus anything the user added by hand.
+// Right only while the trunk has not been rebased since preflight: `committedLines` decides that.
 // `startBranch` may since have been deleted (rare: a user branch that was itself merged and
 // cleaned up mid-run) or never existed as a ref name at all outside a test fixture, so a missing
 // ref quietly yields no commits rather than a crash.
@@ -3056,7 +3156,7 @@ function report(ctx) {
   ]
 
   const sections = [
-    ['Committed', commitsSince(ctx, preflightState)],
+    ['Committed', committedLines(ctx, preflightState, syncState)],
     ['Trunk', trunkLines(syncState, verifyState, pushTrunkState, surveyState, applyState)],
     ['Deleted', deleted],
     ['Kept', kept],

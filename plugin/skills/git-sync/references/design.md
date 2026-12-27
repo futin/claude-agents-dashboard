@@ -253,7 +253,8 @@ Printed in chat and written to `last-report.md`: committed (SHA, message, branch
 deleted (branch, bucket, local/remote, recovery line) · kept (branch, bucket, reason) · pushed branches · stashes · worktrees · warnings (node version,
 unverified, downgraded repo, a PR-only trunk read by the safe default, local trunk commits left unpushed). A PR-only trunk shows in the trunk line as
 not pushed; a carry adds the branch and PR URL (or the exact `gh pr create` line to open it by hand) and the `git reset --keep <tip>` that undoes the
-trunk move.
+trunk move. The committed list is the one `sync` recorded before and after its rebase, never the pulled commits (R54); a commit of the run whose change
+was already on the trunk is marked `already on origin/<trunk>`, and one the rebase dropped whose change is not found there is marked as that.
 
 ## 13. Testing
 
@@ -304,6 +305,9 @@ stub returning canned JSON. Commit dates are fixed with `GIT_COMMITTER_DATE`. Ca
   are 6 calls. Unread PR status (R48): after three timeouts, with a failing `gh`, with output that is not JSON and with no `gh`, no stale, gone or
   superseded branch is offered, an answer naming one is `bad-answers`, and every ref stays; with an answering `gh` or a GitLab remote it is
   offered. An unfetchable PR head is fetched once for two tips, and after a fetch that timed out no other head is fetched.
+- Committed (R54), on a start on the trunk with commits to pull: the pulled ones and an older unpushed one are not listed; the run's own is, by a sha that
+  is on the trunk, also after a carry reset the trunk, after `rebase-conflict`, and when its change was already on origin.
+  One dropped for a change that origin has reverted since is not marked as on origin, also when an identical block elsewhere in the file still holds it.
 - Idempotence: a second full run on the result of the first yields an empty plan and no writes.
 
 ## 14. Decisions log
@@ -354,7 +358,9 @@ Rulings made while the tasks were implemented that change behaviour this spec de
 
 - R3 — `not-a-repo` is checked before any subcommand is dispatched, so a wrong cwd is reported as that whatever the subcommand.
 - R11 — M2 and M3 also require a whitespace- and mode-exact containment gate (the net `merge-base..tip` diff reverse-applies to the ref's tree); M2 is
-  refused when `ref..tip` holds a merge commit.
+  refused when `ref..tip` holds a merge commit. Since 2026-12-27 (#936) the gate also requires that a three-way merge of that diff into the ref changes no
+  file: `git apply` takes a hunk at any line where its context fits, so a change that was picked and then reverted passed when the file held an identical
+  block elsewhere, and its branch counted as merged.
 - R14 — a worktree's `dirty` count includes ignored paths outside a fixed junk list (`node_modules`, `.venv`, `dist`, `build`, `target`, caches …), so
   a worktree holding ignored work is not clean and not in the merged set.
 - R15 — M4 counts a merged PR only when its base is the trunk; a PR merged into another branch is not proof the work reached the trunk.
@@ -507,6 +513,18 @@ Rulings made while the tasks were implemented that change behaviour this spec de
   accepted: a repo whose checks are not Node's can keep the file for good, where nothing reads it, and a user who installed by hand in between gets one
   redundant install. One limit: only a `sync` that finishes writes it. One that stops after the checkout (a conflict) does not, and a
   lockfile the user's own pull or rebase brings in between is not seen either.
+- R54 — `sync` records which commits the run made (2026-12-27, #936). The report used to log `<startHead>..<startBranch>` at the end of the run. On a start
+  on the trunk, `sync` has rebased the trunk under that range by then: every pulled commit was listed as committed by the run, and so was an older unpushed
+  commit, whose sha is new. After a carry the opposite: the trunk is back at `origin/<trunk>` and the run's own commit was gone. `sync` now reads the range
+  after its fetch and before its checkout, without what `origin/<trunk>` has, and after the rebase finds each commit again by author name, email, date and
+  subject, which a rebase keeps. Its payload's `committed` is a list of `{sha, subject, onOrigin}`, newest first; `onOrigin: true` is a commit the rebase
+  dropped and whose change the files of `origin/<trunk>` hold (`netDiffContained`, R11a), with its old sha. The drop alone does not prove that: git compares
+  patch ids with origin's history, where a later commit may have reverted the change. A dropped commit without that proof is `onOrigin: false, dropped: true`,
+  and the report says its change was not found on origin. A merge commit the rebase flattened is left out. When `sync` stopped or
+  never ran, the report logs the range as before, which is right then because the trunk has not moved. Limits: of two commits with the
+  same four values where the rebase dropped one, the list can mark the wrong one; a dropped commit whose lines, or the lines around them, were edited again
+  on origin is reported as not found, since the proof is exact; and a second `sync` in one run, which the procedure never does, also lists
+  a commit that was unpushed before the run, since the first one gave it a new sha.
 - Phase B (2026-10-15): PR-only trunks — `main` of the dashboard repo accepts changes only through a pull request, so git-sync reads the trunk's rules
   (§6), never pushes a PR-only trunk, and offers to carry its local commits to a PR branch (`carry-trunk`, invariant 11). The design and the rest of the
   release pipeline are in `docs/superpowers/specs/2026-10-15-release-pipeline-design.md`.

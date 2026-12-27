@@ -74,6 +74,9 @@ export interface ReadRepoOptions {
 /** The most branches one repo serves; `unmergedTotal` counts the rest. */
 export const MAX_BRANCHES = 50;
 
+/** The most files the merged proof checks one by one, four git calls each (about 8 ms a file). A branch with more is "not proven". */
+export const MAX_PLACE_FILES = 100;
+
 export const GIT_TIMEOUT_MS = 5000;
 
 export { GIT_ENV } from './git-bin.js';
@@ -517,8 +520,8 @@ type GitCall = (dir: string, args: string[], env?: Record<string, string>) => Pr
  * first: an unmerged branch almost always fails it, and that saves the merges walk and the gate.
  *
  * A timeout anywhere means "not proven", so the branch is shown rather than the repo failed: cherry's cost grows with how far the branch is behind,
- * and that verdict is memoised like any other, so a stale branch far behind the trunk costs one timeout per sha move, not one per poll. Any other error
- * still propagates.
+ * and that verdict is memoised like any other, so a stale branch far behind the trunk costs one timeout per sha move, not one per poll. Output over the
+ * runner's limit, such as a very large file in the gate, means the same. Any other error still propagates.
  */
 async function patchEquivalent(git: GitCall, expect0: (dir: string, args: string[]) => Promise<string>, cwd: string, base: string, ref: string): Promise<boolean> {
   try {
@@ -527,7 +530,8 @@ async function patchEquivalent(git: GitCall, expect0: (dir: string, args: string
     if ((await expect0(cwd, ['rev-list', '--merges', `${base}..${ref}`])).trim() !== '') return false;
     return await netDiffContained(git, cwd, base, ref);
   } catch (err) {
-    if ((err as { code?: unknown }).code === 'ETIMEDOUT') return false;
+    const code = (err as { code?: unknown }).code;
+    if (code === 'ETIMEDOUT' || code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return false;
     throw err;
   }
 }
@@ -535,7 +539,8 @@ async function patchEquivalent(git: GitCall, expect0: (dir: string, args: string
 /**
  * git-sync's containment gate (`netDiffContained`, R11a), re-implemented: patch ids ignore whitespace (and, before git 2.39, file modes), so cherry alone
  * would call a whitespace-only behavioural edit merged when the trunk picked it with different whitespace. The gate reverse-applies the branch's net patch
- * against `base`'s tree in a scratch index; it applies cleanly only when every hunk is already in `base`, byte for byte. Any non-zero exit means "not
+ * against `base`'s tree in a scratch index; it applies cleanly only when every hunk is already in `base`, byte for byte. `apply` takes a hunk at any line where
+ * its context fits, so another copy of the same block would do as well; {@link mergeAddsNothing} rules that out. Any non-zero exit means "not
  * proven". The repo is never written: the index is a scratch file under `os.tmpdir()`, and the gate refuses outright when the runner does not hand git
  * that index, since a `read-tree` without it would overwrite the repo's own.
  */
@@ -559,10 +564,64 @@ async function netDiffContained(git: GitCall, cwd: string, base: string, ref: st
     if (where.code !== 0 || path.resolve(cwd, where.stdout.trim()) !== index) return false;
     if ((await git(cwd, ['read-tree', base], env)).code !== 0) return false;
     const check = await git(cwd, ['-c', 'apply.ignoreWhitespace=no', 'apply', '--cached', '--check', '-R', '-p1', '--whitespace=nowarn', patch], env);
-    return check.code === 0 && !/ has type \d+, expected \d+/.test(check.stderr);
+    if (check.code !== 0 || / has type \d+, expected \d+/.test(check.stderr)) return false;
+    return await mergeAddsNothing(git, cwd, mb.stdout.trim(), ref, base, scratch);
   } finally {
     fs.rmSync(scratch, { recursive: true, force: true });
   }
+}
+
+/**
+ * The gate's place check, git-sync's `mergeAddsNothing` re-implemented (#936): a three-way merge of `from..tip` into `base` leaves every file of `base` as it
+ * is. A merge lines the files up as a whole, so a change missing from its own place is added there, whatever another part of the file holds. Modes are the
+ * caller's to check. `merge-file` reads no merge driver from the repo's attributes and writes nothing to the object store.
+ *
+ * One difference from git-sync, toward showing the branch: the runner decodes output as UTF-8, so a file of the branch with other bytes in it or in its name
+ * is "not proven". Such a name elsewhere in `base` does not matter: it cannot equal a path that decoded whole.
+ */
+async function mergeAddsNothing(git: GitCall, cwd: string, from: string, tip: string, base: string, scratch: string): Promise<boolean> {
+  const tipSide = await treeChanges(git, cwd, from, tip);
+  const fromSide = await treeChanges(git, cwd, tip, from);
+  const baseSide = await treeChanges(git, cwd, tip, base);
+  if (!tipSide || !fromSide || !baseSide) return false;
+  if ([...tipSide.keys()].some(p => !decodedWhole(p))) return false;
+  const moved = [...tipSide].filter(([p]) => baseSide.has(p)); // in any other file `base` has the very file of `tip`
+  if (moved.length > MAX_PLACE_FILES) return false;
+  for (const [p, tipBlob] of moved) {
+    const files: { file: string; content: string }[] = [];
+    for (const [name, oid] of [['base', baseSide.get(p)], ['from', fromSide.get(p)], ['tip', tipBlob]] as const) {
+      if (!oid) return false;
+      const blob = await git(cwd, ['cat-file', 'blob', oid]);
+      if (blob.code !== 0 || !decodedWhole(blob.stdout)) return false;
+      const file = path.join(scratch, name);
+      fs.writeFileSync(file, blob.stdout);
+      files.push({ file, content: blob.stdout });
+    }
+    // A conflict is a positive exit code, a file git takes for binary an error.
+    const merged = await git(cwd, ['merge-file', '-p', '-q', ...files.map(f => f.file)]);
+    if (merged.code !== 0 || merged.stdout !== files[0].content) return false;
+  }
+  return true;
+}
+
+/** The paths that differ between two trees, each with its blob in `to`, or null when `to` has no such path. Null as a whole when that cannot be read. */
+async function treeChanges(git: GitCall, cwd: string, from: string, to: string): Promise<Map<string, string | null> | null> {
+  const r = await git(cwd, [
+    'diff-tree', '-r', '-z', '--raw', '--no-abbrev', '--no-renames', '--no-ext-diff', '--no-textconv', '--ignore-submodules=none', from, to,
+  ]);
+  if (r.code !== 0) return null;
+  const tokens = r.stdout.split('\0');
+  const changes = new Map<string, string | null>();
+  for (let i = 0; i + 1 < tokens.length; i += 2) {
+    const [, , , oid, status] = tokens[i].split(' ');
+    changes.set(tokens[i + 1], status === 'D' ? null : oid);
+  }
+  return changes;
+}
+
+/** False when decoding may have replaced bytes: two different files could then read as equal. */
+function decodedWhole(text: string): boolean {
+  return !text.includes('\uFFFD');
 }
 
 /** The runner every API read uses. Process-wide, like `overrideClaudeRoots`: the API suites build their server from `createRequestListener(cfg)` alone. */
