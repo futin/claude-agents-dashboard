@@ -162,25 +162,47 @@ test('T14.6 an unattended run leaves a dirty worktree whose branch has no commit
   assert.match(out.report.markdown, /fresh.*no commits of its own yet \(M1\)/)
 })
 
-// The same worktree cut from a trunk commit that was not pushed yet: `sync` rebases that commit, so the branch's tip is proven M2 and is no longer on the trunk.
-test('T14.7 a worktree cut from an unpushed trunk commit that sync rebased is kept too (R50)', (t) => {
+// The same worktree cut from a trunk commit not pushed yet: `sync` rebases that commit, so the branch's tip is proven M2 and is no longer on the trunk.
+for (const trunkLog of ['with', 'without']) {
+  test(`T14.7 a worktree cut from an unpushed trunk commit that sync rebased is kept too, ${trunkLog} the trunk's reflog (R50)`, (t) => {
+    const w = world(t)
+    w.rules([])
+    w.commit(w.a, { file: 'local.txt', content: 'local\n', msg: 'local trunk work' })
+    const wt = path.join(w.root, 'wt fresh')
+    w.git(w.a, 'worktree', 'add', '-b', 'fresh', wt)
+    fs.writeFileSync(path.join(wt, 'new.txt'), 'the only copy\n')
+    w.commit(w.b, { file: 'remote.txt', content: 'remote\n', msg: 'work from the other machine' })
+    w.git(w.b, 'push', 'origin', 'main')
+    if (trunkLog === 'without') fs.rmSync(path.join(w.a, '.git', 'logs', 'refs', 'heads', 'main'))
+
+    const out = run(w, 'unattended')
+    const fresh = out.survey.branches.find((b) => b.name === 'fresh')
+    assert.equal(fresh.proof, 'M2')
+    assert.equal(fresh.unstarted, true)
+    assert.equal(fresh.reason, 'no commits of its own yet (M2)')
+    assert.deepEqual(out.survey.unattended, {})
+    assert.deepEqual(out.apply.results, [])
+    assert.equal(fs.readFileSync(path.join(wt, 'new.txt'), 'utf8'), 'the only copy\n')
+  })
+}
+
+test('T14.8 a dirty worktree cut from a feature branch that was then squash-merged is kept, and the feature branch goes (R50)', (t) => {
   const w = world(t)
   w.rules([])
-  w.commit(w.a, { file: 'local.txt', content: 'local\n', msg: 'local trunk work' })
-  const wt = path.join(w.root, 'wt fresh')
-  w.git(w.a, 'worktree', 'add', '-b', 'fresh', wt)
+  w.git(w.a, 'checkout', '-b', 'feature')
+  for (const n of ['one', 'two']) w.commit(w.a, { file: `${n}.txt`, content: `${n}\n`, msg: `feature ${n}` }) // two, or the squash is M2
+  w.git(w.a, 'checkout', 'main')
+  const wt = path.join(w.root, 'wt next')
+  w.git(w.a, 'worktree', 'add', '-b', 'next', wt, 'feature')
   fs.writeFileSync(path.join(wt, 'new.txt'), 'the only copy\n')
-  w.commit(w.b, { file: 'remote.txt', content: 'remote\n', msg: 'work from the other machine' })
-  w.git(w.b, 'push', 'origin', 'main')
+  w.git(w.a, 'merge', '--squash', 'feature')
+  w.git(w.a, 'commit', '-m', 'squash feature')
 
   const out = run(w, 'unattended')
-  const fresh = out.survey.branches.find((b) => b.name === 'fresh')
-  assert.equal(fresh.proof, 'M2')
-  assert.equal(fresh.unstarted, true)
-  assert.equal(fresh.reason, 'no commits of its own yet (M2)')
-  assert.deepEqual(out.survey.unattended, {})
-  assert.deepEqual(out.apply.results, [])
+  assert.deepEqual(out.apply.results.map((r) => [r.kind, r.target, r.status]), [['delete-local', 'feature', 'done']])
   assert.equal(fs.readFileSync(path.join(wt, 'new.txt'), 'utf8'), 'the only copy\n')
+  assert.ok(localHas(w, 'next'))
+  assert.match(out.report.markdown, /next.*no commits of its own yet \(M3\)/)
 })
 
 // A PR-only trunk with two local commits on it. One gh stub carries every call the flow makes (a second `stub` call would overwrite the first): the

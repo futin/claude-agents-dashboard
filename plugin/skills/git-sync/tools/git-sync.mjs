@@ -1299,8 +1299,11 @@ function refsUnder(repo, prefix) {
 // The buckets a user can delete a branch from without a merge proof (R48, below).
 const UNPROVEN_DELETABLE = new Set(['superseded', 'gone-unproven', 'abandoned'])
 
-// R50: the reflog actions that make a commit on the branch itself. A merge, reset, pull or rebase can also just move it to a commit made elsewhere.
-const COMMITTING = /^(commit|cherry-pick|revert|am)\b/
+// R50: the reflog actions that make a commit on the branch itself. A merge, reset, pull or rebase can also just move it to a commit made elsewhere, and so does
+// `cherry-pick --ff`, which says so.
+const COMMITTING = /^(commit|cherry-pick(?!: fast-forward$)|revert|am)\b/
+// The end of a rebase, by `rebase` or by a rebasing `pull`: the commit it replayed onto, which is where the branch ends up when there was nothing to replay.
+const REBASED_ONTO = /\(finish\): \S+ onto ([0-9a-f]+)$/
 
 // Local branch `name`'s reflog as `{ sha, action }`, newest first: where each entry put the branch, and git's subject for it. Empty when there is none, it
 // expired, or the read failed.
@@ -1334,10 +1337,10 @@ function branchReflog(repo, name) {
 // `git worktree add -f` can put one branch in several worktrees, so they are grouped per branch: any locked one protects it. `worktree` names the
 // first of them; `survey` checks every one for the merged set.
 //
-// R50: `unstarted` marks a merged record whose local tip is a trunk commit that no commit made on the branch put there. Deleting that branch loses nothing,
-// but its worktree may hold the only copy of work nobody has committed yet, so no standing answer removes that worktree. The graph is the same for a
-// branch with no commits yet and a fast-forward merged one, so the branch's own reflog decides, and no answer from it reads as unstarted. A trunk
-// commit is one M1 proves, or one the local trunk's reflog holds: `sync` rebases unpushed trunk commits, and a branch cut from one is then M2.
+// R50: `unstarted` marks a merged record whose local tip holds no commit known to be the branch's own. Deleting that branch loses nothing, but its worktree may
+// hold the only copy of work nobody has committed yet, so no standing answer removes that worktree. A proof judges the tip, not the branch: a branch
+// with no commits yet is M1 when it was cut from the trunk, and M2 or M3 when it was cut from a feature branch that has landed since. So the branch's own
+// reflog decides (`ownWork`), and no answer from it reads as unstarted.
 //
 // `ahead` is measured against `origin/<name>` whenever that exists — the ref a branch push would update — not the configured upstream, which may
 // be unset (pushed without `-u`) or point elsewhere (a branch tracking `origin/main`); either would hide unpushed work or invent it. Without a
@@ -1391,9 +1394,34 @@ export function branchRecords(repo, worktrees = listWorktrees(repo), trunkPrOnly
     return proofs.get(sha)
   }
 
+  // R50: does the reflog of local branch `name`, now at `tip`, show work of its own in that tip? Only positive evidence counts.
+  // At a trunk commit, only a commit made here that put the branch there: any other entry can be the trunk moving on under it. A trunk commit is one the proof
+  // ref holds, or one the local trunk was once at, since `sync` rebases unpushed trunk commits.
+  // Anywhere else, any entry off the trunk that the tip still builds on, when it made a commit here or created the branch from its own copy on origin (work
+  // made on the other machine). A rebase rewrites the commits before it, so past one the search goes on from the tip the branch had then.
   let trunkTips = null
-  const wasTrunkTip = (sha) => (trunkTips ??= new Set(branchReflog(repo, repo.trunk).map((e) => e.sha))).has(sha)
-  const committedHere = (name, sha) => branchReflog(repo, name).some((e) => e.sha === sha && COMMITTING.test(e.action))
+  const isAncestor = (sha, of) => git(repo.root, ['merge-base', '--is-ancestor', sha, of], opts).status === 0
+  const onTrunk = (sha) => {
+    trunkTips ??= new Set(branchReflog(repo, repo.trunk).map((e) => e.sha))
+    return trunkTips.has(sha) || isAncestor(sha, proofRef)
+  }
+  const ownWork = (name, tip) => {
+    const log = branchReflog(repo, name)
+    // `git branch -c` copies the source's reflog too: everything before the copy happened on another branch.
+    const copied = log.findIndex((e) => e.action.startsWith('Branch: copied '))
+    if (copied !== -1) log.length = copied
+    if (onTrunk(tip)) return log.some((e) => e.sha === tip && COMMITTING.test(e.action))
+    const fromOrigin = [`branch: Created from origin/${name}`, `branch: Created from refs/remotes/origin/${name}`]
+    let at = tip
+    for (const [i, e] of log.entries()) {
+      const own = COMMITTING.test(e.action) || fromOrigin.includes(e.action)
+      const onto = REBASED_ONTO.exec(e.action)?.[1]
+      if ((!own && !onto) || !isAncestor(e.sha, at) || onTrunk(e.sha)) continue
+      if (own) return true
+      if (onto !== e.sha && log[i + 1]) at = log[i + 1].sha
+    }
+    return false
+  }
 
   const names = [...new Set([...locals.keys(), ...remotes.keys()])].filter((n) => n !== repo.trunk).sort()
   const records = []
@@ -1448,7 +1476,7 @@ export function branchRecords(repo, worktrees = listWorktrees(repo), trunkPrOnly
     else if (local?.gone) [bucket, reason] = ['gone-unproven', 'remote deleted, not provably merged']
     else if (now - newest > staleSecs) [bucket, reason] = ['abandoned', `${Math.floor((now - newest) / 86400)}d without commits`]
     else [bucket, reason] = ['active', 'recent']
-    const unstarted = bucket === 'merged' && local !== null && (local.proof === 'M1' || wasTrunkTip(local.sha)) && !committedHere(name, local.sha)
+    const unstarted = bucket === 'merged' && local !== null && !ownWork(name, local.sha)
     if (unstarted) reason = `no commits of its own yet (${local.proof})`
     const held = unread !== null && UNPROVEN_DELETABLE.has(bucket)
     if (held) bucket = 'protected'
