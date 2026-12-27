@@ -20,16 +20,14 @@ function test(name: string, fn: () => void): boolean {
 const STATUS = 'incomplete';
 const ROOTS = ['server', 'client/src', 'shared'] as const;
 
-const ASKS_THE_PROCESS = 'refuses a row with stopState or processLive itself; with no process left, a silent turn is what a resume is for';
+const HELPER =
+  'says that it knows nothing about the process: the resume rules in that file ask stopState and processLive beside it, and copyable is as copyTarget';
 const COPIES_A_TERMINAL =
   'a terminal row has no processLive, and a killed session keeps an open turn while another claude shares its folder: refusing would leave it without a copy';
 
 /** `file#function` → why it may compare without `turnOpen`. A known defect does not belong here without the issue that removes it. */
 const EXCEPTIONS: Record<string, string> = {
-  'client/src/lib/resume.ts#resumeEligible': ASKS_THE_PROCESS,
-  'client/src/lib/resume.ts#handOverState': ASKS_THE_PROCESS,
-  'client/src/lib/resume.ts#stillRunningNote': 'shows its note only for a row with processLive, and a silent turn is still running too',
-  'client/src/lib/continueOn.ts#copyable': COPIES_A_TERMINAL,
+  'client/src/lib/resume.ts#turnOver': HELPER,
   'server/lib/resume-target.ts#copyTarget': COPIES_A_TERMINAL,
 };
 
