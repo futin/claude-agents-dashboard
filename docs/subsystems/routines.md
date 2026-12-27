@@ -103,8 +103,11 @@ the session would have worked. The wrapper does not parse the prompt to enforce 
 The `bash` block opens with three or more backticks and `bash`, and ends at the first line of exactly as many backticks, both at the margin. A script that
 itself holds a line of three backticks (a heredoc that writes Markdown) needs the longer fence, or that line would end it there and the rest would never run,
 with no error (#938). The drawer's Script box picks the length: one more than the script's longest line of only backticks, and it never shortens a fence. The
-rule is `scriptBlock` and `scriptFenceLength` in `shared/routine-file.ts`; the parser and the form both use it. An installed plugin from before this rule
-refuses a longer fence (```` shell job needs a ```bash block ````) instead of running it, until `pnpm plugin:sync`.
+rule is `scriptBlock` and `scriptFenceLength` in `shared/routine-file.ts`; the parser and the form both use it.
+
+**Run `pnpm plugin:sync` before saving a job with a longer fence.** An installed plugin from before this rule does not see that fence. It refuses the job
+(```` shell job needs a ```bash block ````), unless the script holds a closed three-backtick `bash` block of its own at the margin (a heredoc with a `bash`
+sample): then it runs that inner block as the job, with no error.
 
 An unknown key is a validation error naming the key. A cron that launchd cannot express (day-of-month and weekday both restricted: cron ORs them, launchd
 ANDs them) is an error when the validating machine is `mac` (`parseJob(name, text, machine)`). Step values and ranges are expanded into a list of `StartCalendarInterval` dicts. The parser, the
