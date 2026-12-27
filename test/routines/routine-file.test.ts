@@ -276,6 +276,12 @@ export function run(): number {
     assert.deepStrictEqual(parseJob('a', text.replace('"0 9 1 * 1"', 'manual'), 'mac').errors, []);
   })) p++; else f++;
 
+  if (test('launchd rule: a stepped day plus a weekday is the same error on mac, fine on wsl', () => {
+    const text = ['---', 'cron: "0 9 */2 * 1-5"', 'run: claude', '---', 'x'].join('\n');
+    assert.deepStrictEqual(parseJob('a', text, 'mac').errors, [{ line: 2, message: 'cron: launchd cannot combine day-of-month and weekday; use one' }]);
+    assert.deepStrictEqual(parseJob('a', text, 'wsl').errors, []);
+  })) p++; else f++;
+
   if (test('cron: manual is valid (bare or quoted) and keeps the literal as job.cron', () => {
     const bare = shell().replace('cron: "0 9 * * *"', 'cron: manual');
     assert.deepStrictEqual(errs('a', bare), []);

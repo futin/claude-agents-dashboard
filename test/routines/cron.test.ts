@@ -226,6 +226,21 @@ function cases(label: string): number {
     assert.strictEqual(toCalendarIntervals(must('0 9 1-5 * 1')), null);
   })) p++; else f++;
 
+  if (test('toCalendarIntervals: a stepped day next to a narrowed weekday is null, however either is written; one full field still expands', () => {
+    for (const src of ['0 9 */2 * 1-5', '0 9 1-15 * */2', '0 9 */2 * */2']) assert.strictEqual(toCalendarIntervals(must(src)), null, src);
+    const odd = Array.from({ length: 16 }, (_, i) => ({ Minute: 0, Hour: 9, Day: 1 + 2 * i }));
+    assert.deepStrictEqual(toCalendarIntervals(must('0 9 */2 * *')), odd);
+    assert.deepStrictEqual(toCalendarIntervals(must('0 9 */1 * 1-5')), [1, 2, 3, 4, 5].map((Weekday) => ({ Minute: 0, Hour: 9, Weekday })));
+  })) p++; else f++;
+
+  if (test('toCalendarIntervals sweep: no spelling of day and weekday gives a dict with both Day and Weekday', () => {
+    for (const dom of ['*', '*/2', '1-15', '1', '1-31']) for (const dow of ['*', '*/2', '1-5', '1']) {
+      const src = `0 9 ${dom} * ${dow}`;
+      const both = (toCalendarIntervals(must(src)) ?? []).filter((d) => 'Day' in d && 'Weekday' in d);
+      assert.strictEqual(both.length, 0, `${src}: ${both.length} dicts hold both keys`);
+    }
+  })) p++; else f++;
+
   if (test('toCalendarIntervals: day-of-month and month emit Day and Month keys; only restricted fields appear', () => {
     assert.deepStrictEqual(toCalendarIntervals(must('30 9 1 6 *')), [{ Minute: 30, Hour: 9, Day: 1, Month: 6 }]);
   })) p++; else f++;
@@ -280,6 +295,31 @@ function cases(label: string): number {
       ['0 9 * 1,4,7,10 *', '09:00, Jan/Apr/Jul/Oct'],
     ];
     for (const [src, words] of pairs) assert.strictEqual(describeCron(must(src)), words, src);
+  })) p++; else f++;
+
+  if (test('describeCron: hours read as "Every Nh" only when N divides the day; the rest are listed or given as a span', () => {
+    const pairs: Array<[string, string]> = [
+      ['0 0,18 * * *', '00:00, 18:00'],
+      ['0 */18 * * *', '00:00, 18:00'],
+      ['0 0,13 * * *', '00:00, 13:00'],
+      ['0 0,9,18 * * *', '00:00, 09:00, 18:00'],
+      ['0 */5 * * *', 'Every 5h 00:00–20:00'],
+      ['0 0,20 * * 1-5', '00:00, 20:00, Mon–Fri'],
+      ['0 0,12 * * *', 'Every 12h at :00'],
+    ];
+    for (const [src, words] of pairs) assert.strictEqual(describeCron(must(src)), words, src);
+  })) p++; else f++;
+
+  if (test('describeCron: two minutes read as a step only 30 apart, else the source as written', () => {
+    assert.strictEqual(describeCron(must('0,30 * * * *')), 'Every 30 minutes');
+    for (const src of ['0,45 * * * *', '*/45 * * * *']) assert.strictEqual(describeCron(must(src)), src, src);
+  })) p++; else f++;
+
+  if (test('describeCron pair sweep: of every "0,h" and "0,m" only 0,12 and 0,30 read as an even interval', () => {
+    const even = (srcs: string[]): string[] => srcs.filter((src) => /^Every \d/.test(describeCron(must(src))));
+    const upTo = (max: number): number[] => Array.from({ length: max }, (_, i) => i + 1);
+    assert.deepStrictEqual(even(upTo(23).map((h) => `0 0,${h} * * *`)), ['0 0,12 * * *']);
+    assert.deepStrictEqual(even(upTo(59).map((m) => `0,${m} * * * *`)), ['0,30 * * * *']);
   })) p++; else f++;
 
   if (test('describeCron: what the rules cannot phrase is the whitespace-normalised source', () => {
