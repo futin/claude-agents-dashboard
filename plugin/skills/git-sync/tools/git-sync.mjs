@@ -622,10 +622,13 @@ export function scanStaged(ctx) {
   return [...reasons].flatMap(([p, list]) => list.map((reason) => ({ path: p, reason })))
 }
 
-// R44: the index file that a clean scan replaces. `--git-path index` already honours `GIT_INDEX_FILE` and a linked worktree's own index, and
-// prints relative to the cwd git ran in — `-C root` — so it is resolved against `root`, as `--git-common-dir` is in `context()`.
-function indexPath(ctx) {
-  return path.resolve(ctx.root, gitOk(ctx.root, ['rev-parse', '--git-path', 'index'], { env: ctx.env }))
+// R44, R52: the index file that a clean scan replaces and the object store its objects move into. `--git-path` already honours `GIT_INDEX_FILE`,
+// `GIT_OBJECT_DIRECTORY` and a linked worktree's own index, and prints relative to the cwd git ran in — `-C root` — so both are resolved against `root`, as
+// `--git-common-dir` is in `context()`. One call for the two, since the scan's git launches are bounded (T3.26).
+function scanPaths(ctx) {
+  const printed = gitOk(ctx.root, ['rev-parse', '--git-path', 'index', '--git-path', 'objects'], { env: ctx.env })
+  const [index, store] = printed.split('\n').map((p) => path.resolve(ctx.root, p))
+  return { index, store }
 }
 
 // Puts the scanned copy in the index's place, or throws when the index is no longer the one that was copied (`taken`: its bytes, null when there was none).
@@ -648,6 +651,41 @@ function replaceIndex(index, copy, taken) {
   }
 }
 
+// R52: `git add` writes every blob into the object store before a rule has judged it, so the scan gets a store of its own, as git's `receive-pack` does for a
+// push, and only a clean scan's objects reach the repo. The fixed name lets the next run find a killed run's leftover, the `tmp_objdir-` prefix lets
+// `git prune` find it, and lying inside the real store makes the move a rename. The real store is read through `info/alternates` and not
+// `GIT_ALTERNATE_OBJECT_DIRECTORIES`, which splits on `:`.
+function objectQuarantine(store) {
+  const dir = path.join(store, 'tmp_objdir-git-sync')
+  return {
+    dir,
+    discard: () => fs.rmSync(dir, { recursive: true, force: true }),
+    open() {
+      fs.mkdirSync(path.join(dir, 'info'), { recursive: true })
+      fs.writeFileSync(path.join(dir, 'info', 'alternates'), `${store}\n`)
+    },
+    // The finished objects in it, in the order they have to move: loose ones, then packs (`git add` streams a file over `core.bigFileThreshold` straight
+    // into one), a pack's `.idx` last, because git sees a pack through its index. Any other name is a file git has not finished.
+    list() {
+      const rank = (name) => (name.endsWith('.idx') ? 2 : name.startsWith('pack') ? 1 : 0)
+      return fs
+        .readdirSync(dir, { recursive: true })
+        .filter((name) => /^([0-9a-f]{2}\/[0-9a-f]+|pack\/pack-[^/]+)$/.test(name))
+        .sort((a, b) => rank(a) - rank(b))
+    },
+    // Moves exactly `names` into the store and throws when one is gone. One the store already has stays behind: the same name is the same content. Modes
+    // are kept, a new directory's too, because git set them by `core.sharedRepository`.
+    release(names) {
+      for (const name of names) {
+        const [from, to] = [path.join(dir, name), path.join(store, name)]
+        if (fs.existsSync(to)) continue
+        if (fs.mkdirSync(path.dirname(to), { recursive: true })) fs.chmodSync(path.dirname(to), fs.statSync(path.dirname(from)).mode & 0o7777)
+        fs.renameSync(from, to)
+      }
+    },
+  }
+}
+
 // Phase 1 (§4, §8). `repo()` is called for the same reason it backs preflight: no-origin/no-trunk
 // must refuse here too, not just when preflight happened to run first in this invocation — even
 // though this phase's own payload never touches the Repo fields.
@@ -657,28 +695,38 @@ function replaceIndex(index, copy, taken) {
 // and assume-unchanged bits and intent-to-add entries would be lost — exactly what a user sets to keep a local credential out of commits. It sits next to
 // the index so the rename is atomic, and a repo with no index yet gets none: git starts an empty one at that path. Any error that is not a `Stop`
 // becomes `Stop('scan-failed', …)`: another git process holding the index is an ordinary case here, and the user can clear it (R51).
+//
+// R52: objects first, index second, so a kill between the two leaves unreachable objects of a clean scan and never an index that names missing ones. What
+// moves is the list taken right after `add -A`: a second run can delete this one's quarantine, and the scan itself would not notice, for the reason
+// `blobSizes` gives.
 function stageScan(ctx) {
   repo(ctx.root, { env: ctx.env })
 
-  const index = indexPath(ctx)
+  const { index, store } = scanPaths(ctx)
   const copy = `${index}.git-sync-scan`
-  // Both can be a killed run's leftovers; git's own lock on the copy would fail `add -A`.
+  const quarantine = objectQuarantine(store)
+  // All three can be a killed run's leftovers; git's own lock on the copy would fail `add -A`.
   const discardCopy = () => {
     for (const file of [copy, `${copy}.lock`]) fs.rmSync(file, { force: true })
+    quarantine.discard()
   }
 
   try {
     discardCopy()
+    quarantine.open()
     if (fs.existsSync(index)) fs.copyFileSync(index, copy)
     const taken = fs.existsSync(copy) ? fs.readFileSync(copy) : null
-    const scan = { ...ctx, env: { ...ctx.env, GIT_INDEX_FILE: copy } }
+    const scan = { ...ctx, env: { ...ctx.env, GIT_INDEX_FILE: copy, GIT_OBJECT_DIRECTORY: quarantine.dir } }
     gitOk(scan.root, ['add', '-A'], { env: scan.env })
+    const written = quarantine.list()
 
     const hits = scanStaged(scan)
     if (hits.length > 0) throw new Stop('secret-or-junk-staged', { hits })
 
     const staged = stagedNames(scan)
     const stat = scanDiff(scan, ['--cached', '--stat'])
+    quarantine.release(written)
+    quarantine.discard()
     replaceIndex(index, copy, taken)
     return { staged, stat, clean: staged.length === 0 }
   } catch (err) {
