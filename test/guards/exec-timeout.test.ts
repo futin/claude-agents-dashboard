@@ -8,7 +8,8 @@
  *
  * The routine lock path also compares boot ids only through `sameBoot` (shared/routine-file.ts) and never reads the boot time (#853): macOS moves that value with the
  * wall clock, and a hand-written `===` beside it read a live wrapper's lock as another boot's. Whether a lock is held is decided only in `lockHolder` there (#944):
- * a second copy put together from `isWrapperCommand` and `sameBoot` read "cannot tell" as "no", and the job ran twice.
+ * a second copy put together from `isWrapperCommand` and `sameBoot` read "cannot tell" as "no", and the job ran twice. What is found is a call of either, or of
+ * `wrapperAlive` (server/lib/routine-store.ts), outside the places `PART_CALLS` lists; a check that calls none of the three is not seen.
  */
 import assert from 'node:assert';
 import fs from 'node:fs';
@@ -44,8 +45,11 @@ const OWN_LAUNCHES: Record<string, { uses: number; why: string }> = {
 const ASYNC_LAUNCHERS = new Set(['execFile', 'spawn', 'exec', 'fork']);
 const SYNC_LAUNCHERS = new Set(['execFileSync', 'spawnSync', 'execSync']);
 
-/** The parts `lockHolder` is made of. Put together anywhere else they are a second copy of its decision. */
-const LOCK_PARTS = new Set(['isWrapperCommand', 'sameBoot']);
+/**
+ * The two parts `lockHolder` is made of, and `wrapperAlive`, which asks the first about a pid. Asked about a lock anywhere else, any of them is a second copy
+ * of its decision.
+ */
+const LOCK_PARTS = new Set(['isWrapperCommand', 'sameBoot', 'wrapperAlive']);
 const LOCK_HOME = 'shared/routine-file.ts';
 
 /** The calls of {@link LOCK_PARTS} that are no lock check, so right as they are: which ones, and why. */
@@ -54,6 +58,7 @@ const PART_CALLS: Record<string, { calls: string[]; why: string }> = {
     calls: ['isWrapperCommand', 'sameBoot'],
     why: 'wrapperAlive judges a pid out of the run log, which holds no lock, and keeps "cannot tell" apart; claimOwner compares the boot id of owner.json, whose pid is a server',
   },
+  'server/lib/routine-boot.ts': { calls: ['wrapperAlive'], why: 'handed to the run-log reader, whose pids come from run records, not from a lock' },
 };
 
 /** The {@link LOCK_PARTS} `src` calls, by the name it imports them under or as a member (`rf.sameBoot(…)`), in source order. */
@@ -246,17 +251,18 @@ export function run(): number {
     assert.deepStrictEqual(faults, []);
   })) p++; else f++;
 
-  if (test('whether a lock is held is decided only in lockHolder: no other file calls isWrapperCommand or sameBoot (#944)', () => {
+  if (test('whether a lock is held is decided only in lockHolder: no unlisted call of isWrapperCommand, sameBoot or wrapperAlive (#944)', () => {
     const calls = lockSources(root).filter(rel => rel !== LOCK_HOME).map(rel => ({ rel, calls: lockPartCalls(fs.readFileSync(path.join(root, rel), 'utf8')).sort() }));
-    const faults = calls.filter(c => c.calls.join() !== (PART_CALLS[c.rel]?.calls ?? []).join()).map(c => `${c.rel}: calls ${c.calls.join(', ') || 'neither'}`);
+    const faults = calls.filter(c => c.calls.join() !== (PART_CALLS[c.rel]?.calls ?? []).join()).map(c => `${c.rel}: calls ${c.calls.join(', ') || 'none'}`);
     assert.deepStrictEqual(faults, [], 'ask lockHolder (shared/routine-file.ts), or give PART_CALLS the reason it is no lock check');
   })) p++; else f++;
 
-  if (test('mirror: a call of either part is caught, renamed or as a member too; an import, a comment and lockHolder itself are not', () => {
+  if (test('mirror: a call of any of the three is caught, renamed or as a member too; an import, a comment and lockHolder itself are not', () => {
     const cases: [string, string[]][] = [
       ["import { sameBoot } from './routine-file.mjs';\nif (sameBoot(a, b) && isWrapperCommand(cmd, job)) go();", ['sameBoot', 'isWrapperCommand']],
       ["import { isWrapperCommand as mine } from './routine-file.mjs';\nmine(cmd, job);", ['isWrapperCommand']],
       ["import * as rf from './routine-file.mjs';\nrf.sameBoot(a, b);", ['sameBoot']],
+      ["import { wrapperAlive } from './routine-store.js';\nconst held = wrapperAlive(JSON.parse(text).pid, job, probe) !== false;", ['wrapperAlive']],
       ["import { isWrapperCommand } from './routine-file.mjs';\n// sameBoot(a, b)\nlockHolder(text, job, boot, alive, command);", []],
     ];
     for (const [src, want] of cases) assert.deepStrictEqual(lockPartCalls(src), want, src);

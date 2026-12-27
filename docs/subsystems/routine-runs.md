@@ -22,7 +22,9 @@ only process that runs a job. In order:
    command-line test decides. The wrapper and the server (`bootId()` in `routine-store.ts`) both run
    `sysctl` with a 2 s timeout and memoise the first non-null id for the process, since the boot id cannot change under a running process (#721); a null
    is not kept, so a failed read is retried. `test/guards/exec-timeout.test.ts` fails on an `execFileSync` in either file without a `timeout` and `killSignal: 'SIGKILL'`,
-   and on a boot id compared by hand, or a lock check put together outside `lockHolder`, in any file under `server/`, `shared/` or `plugin/lib/`.
+   and on a boot id compared by hand in any file under `server/`, `shared/` or `plugin/lib/`. In the same folders it fails on a call of `isWrapperCommand`,
+   `sameBoot` or `wrapperAlive` outside `shared/routine-file.ts`, except the calls its `PART_CALLS` lists, which judge no lock. That is all it sees of a second
+   lock decision: one that calls none of the three, such as a bare `process.kill(pid, 0)` on a lock's pid, passes, so ask `lockHolder`.
 3. A scheduled fire's slot is the last one at or before the minute it starts in (`slotAt` in `shared/cron.ts`). More than 10 minutes after it, the run is
    marked `late` (never a manual one).
 4. Compute the steps — with `--only`, the job's repos it names. A value is a pin's dirName (one repo), or a name or file entry that means one listed pin
