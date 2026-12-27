@@ -310,7 +310,7 @@ test('T2.6c linked-worktree refusal writes nothing to the state dir, for preflig
   }
 })
 
-test('T2.7 state reset: clears prior run files except deleted.log and last-report.md', (t) => {
+test('T2.7 state reset: clears prior run files except deleted.log, last-report.md and install-pending', (t) => {
   const w = world(t)
   const ctx = w.ctx(w.a)
   fs.mkdirSync(ctx.stateDir, { recursive: true })
@@ -319,12 +319,15 @@ test('T2.7 state reset: clears prior run files except deleted.log and last-repor
   const lastReportContent = '# old report\n'
   fs.writeFileSync(path.join(ctx.stateDir, 'deleted.log'), deletedLogContent)
   fs.writeFileSync(path.join(ctx.stateDir, 'last-report.md'), lastReportContent)
+  const pendingContent = 'abc123 lockfile-changed\n'
+  fs.writeFileSync(path.join(ctx.stateDir, 'install-pending'), pendingContent)
 
   const result = w.cli(w.a, ['preflight'])
   assert.equal(result.json.ok, true)
   assert.ok(!fs.existsSync(path.join(ctx.stateDir, 'survey.json')))
   assert.equal(fs.readFileSync(path.join(ctx.stateDir, 'deleted.log'), 'utf8'), deletedLogContent)
   assert.equal(fs.readFileSync(path.join(ctx.stateDir, 'last-report.md'), 'utf8'), lastReportContent)
+  assert.equal(fs.readFileSync(path.join(ctx.stateDir, 'install-pending'), 'utf8'), pendingContent)
 })
 
 test('T2.8 untracked file counts as dirty without refusing', (t) => {

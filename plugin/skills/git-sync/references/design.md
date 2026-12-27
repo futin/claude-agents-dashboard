@@ -41,7 +41,7 @@ skills/git-sync/
 ```
 
 Run state lives in `<git-common-dir>/git-sync/` of the target repo — never committed, never synced, per machine: `plan.json`, `verify.json`, check logs,
-`deleted.log`, `last-report.md`.
+`deleted.log`, `last-report.md`, `install-pending`. Preflight clears it at the start of a run, all but the last three.
 
 ## 4. Flow
 
@@ -183,8 +183,9 @@ writing the message. The commit follows the session's normal attribution rules.
 3. Else pytest when `pytest.ini` exists or `pyproject.toml` has a `[tool.pytest` section — via `uv run` when `uv.lock` exists, else `python -m pytest -q`.
 4. Else no checks: verify records `unverified`, the report says so, and the trunk push is still allowed.
 
-Install runs before the checks when `node_modules` is missing, or when the lockfile blob differs between the start HEAD and the synced trunk HEAD — the
-start HEAD is what the installed tree most likely matches. A failed install is red. The first lockfile present decides the command, which never rewrites it:
+Install runs before the checks when `node_modules` is missing, when the lockfile blob differs between the start HEAD and the synced trunk HEAD — the
+start HEAD is what the installed tree most likely matches — or when `install-pending` says an earlier run still owes one (R53). A failed install is red.
+The first lockfile present decides the command, which never rewrites it:
 
 | Lockfile | Install |
 |---|---|
@@ -295,7 +296,8 @@ stub returning canned JSON. Commit dates are fixed with `GIT_COMMITTER_DATE`. Ca
   was, and a refused token cannot be read by its blob id. A clean scan's loose object and pack both commit and read back, also in a repo whose path holds
   `:` and in a `--shared` clone; an object the repo has is kept; objects that vanish mid-scan are `scan-failed`. A token is found in a file git calls binary, by NUL byte, `-diff`, `binary` or diff driver.
 - Checks: discovery and install command per lockfile type, the order typecheck → lint → test, `CI=1` present in the child environment, the config override,
-  install triggered by a lockfile change and skipped without one, `push-trunk` refused after a red verify and after a verify for a different SHA.
+  install triggered by a lockfile change and skipped without one, an install that failed, timed out or was never reached run again by the next run and
+  only until it succeeds (R53), `push-trunk` refused after a red verify and after a verify for a different SHA.
 - Stopped engine (R46): SIGTERM or SIGKILL to git-sync's group while a check sleeps ends the check and its grandchild within 5 s; SIGKILL does the same
   for a fetch whose transport hangs. Exit codes (§9): the second copy killed by an unnamed signal is 128, never 0.
 - Stalled `gh` (R47): with `gh` hanging and 6 branches, 3 calls and 6 `unavailable`; a success or a quick failure starts the count again; 6 quick failures
@@ -496,6 +498,15 @@ Rulings made while the tasks were implemented that change behaviour this spec de
   the scan is `scan-failed` and never an index that names a missing blob. Checking path and size before the add was no fix: the size rule judges the blob,
   which for a Git LFS file is a small pointer. Two limits: a clean scan that then fails on `index.lock` or on a changed index has already moved its objects,
   and `stash-branch` still adds straight into the store, where the stash's own content already is.
+- R53 — an install that is owed outlives the run (2026-12-27, #937, completes §9). "Is `node_modules` up to date" was read from "did the lockfile change
+  during this run", which holds only when the run that pulled the change also installed it. After an install that failed, timed out or was never reached,
+  the next run started at the new commit, saw no change, and ran the checks on the old dependencies: a false red, or a false green that pushed the trunk.
+  `<stateDir>/install-pending` now says that an install is owed, and the preflight reset keeps it. `sync` writes it when the lockfile changed, `verify`
+  writes it before any install starts, and only an install that exits 0 in time removes it, so a partial `node_modules` is not taken for an installed one.
+  Its presence is the whole message; the sha and the reason in it are for a person. A write or removal that fails is a warning of `verify`. Two costs,
+  accepted: a repo whose checks are not Node's can keep the file for good, where nothing reads it, and a user who installed by hand in between gets one
+  redundant install. One limit: only a `sync` that finishes writes it. One that stops after the checkout (a conflict) does not, and a
+  lockfile the user's own pull or rebase brings in between is not seen either.
 - Phase B (2026-10-15): PR-only trunks — `main` of the dashboard repo accepts changes only through a pull request, so git-sync reads the trunk's rules
   (§6), never pushes a PR-only trunk, and offers to carry its local commits to a PR branch (`carry-trunk`, invariant 11). The design and the rest of the
   release pipeline are in `docs/superpowers/specs/2026-10-15-release-pipeline-design.md`.
