@@ -37,7 +37,7 @@ export async function run(): Promise<number> {
 
   tally(await test('a stored key not in the index opens nothing: no .mdetail, the grid is the pair', async () => {
     const m = await mount('/gone/SKILL.md');
-    assert.strictEqual(m.container.querySelector('.mdetail'), null);
+    assert.ok(!m.container.querySelector('.mdetail'), 'no file column');
     assert.ok(m.container.querySelector('.mgmt.pair'));
     await m.unmount();
   }));

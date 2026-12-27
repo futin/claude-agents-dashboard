@@ -107,10 +107,10 @@ export async function run(): Promise<number> {
 
     tally(await test('a whole plan has no such line, folded or open, and reads all', async () => {
       const m = await render(h(PlanPanel, { state: makeState({ pending: plan('p1') }).state }));
-      assert.strictEqual(m.container.querySelector('.qp-planblock .qp-note'), null);
+      assert.ok(!m.container.querySelector('.qp-planblock .qp-note'), 'no cut line');
       assert.strictEqual($(m.container, '.qp-fold').textContent, 'read all');
       await click($(m.container, '.qp-fold'));
-      assert.strictEqual(m.container.querySelector('.qp-planblock .qp-note'), null);
+      assert.ok(!m.container.querySelector('.qp-planblock .qp-note'), 'no cut line');
       await m.unmount();
     }));
 
@@ -184,7 +184,7 @@ export async function run(): Promise<number> {
       const { state } = makeState({ pending: plan('p1'), refused: 'cross-site request refused' });
       const m = await render(h(PlanPanel, { state }));
       assert.strictEqual($(m.container, '.qp-refused').textContent, 'cross-site request refused');
-      assert.strictEqual(m.container.querySelector('.qp-token input.qp-other'), null);
+      assert.ok(!m.container.querySelector('.qp-token input.qp-other'), 'no token field');
       await m.unmount();
     }));
 
