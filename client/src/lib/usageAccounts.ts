@@ -8,8 +8,9 @@ import { paceView, SEVEN_DAY_MS } from './pace';
 export interface ForecastText { head: string; sub: string; out: boolean }
 
 export function forecastOf(a: AccountInfo, usageShown: boolean, nowMs: number): ForecastText {
+  if (!usageShown) return { head: 'No forecast', sub: 'limits turned off', out: false };
   const week = currentUsage(a, nowMs)?.sevenDay;
-  if (!usageShown || !week || week.utilization === null) return { head: 'No forecast', sub: 'limits not read', out: false };
+  if (!week || week.utilization === null) return { head: 'No forecast', sub: 'limits not read', out: false };
   const reset = week.resetsAt && formatResetTime(week.resetsAt, nowMs);
   if (week.utilization >= 100) return { head: 'Used up', sub: reset ? `until the ${reset} reset` : 'until it resets', out: true };
   const view = paceView(week, SEVEN_DAY_MS, nowMs);

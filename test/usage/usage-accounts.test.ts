@@ -26,10 +26,12 @@ export function run(): number {
   });
   const said = (a: ReturnType<typeof account>, shown = true) => { const r = forecastOf(a, shown, now); return [r.head, r.sub, r.out]; };
 
-  tally(test('no reading of the week, or usage turned off: no forecast', () => {
-    for (const [a, shown] of [[account(1, { usage: null }), true], [week({ utilization: null }), true], [week({ ratePerHour: 1 }), false]] as const) {
-      assert.deepStrictEqual(said(a, shown), ['No forecast', 'limits not read', false]);
+  tally(test('no reading of the week, or usage turned off: no forecast, each with its own reason', () => {
+    for (const a of [account(1, { usage: null }), week({ utilization: null })]) {
+      assert.deepStrictEqual(said(a), ['No forecast', 'limits not read', false]);
+      assert.deepStrictEqual(said(a, false), ['No forecast', 'limits turned off', false]);
     }
+    assert.deepStrictEqual(said(week({ ratePerHour: 1 }), false), ['No forecast', 'limits turned off', false]);
   }));
 
   tally(test('a full week is used up until its reset', () => {

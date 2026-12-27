@@ -76,7 +76,7 @@ same permission ladder and ceiling, prompt still stdin-only — with these diffe
      spawned**: a post-turn `claude -p` lingers (measured 90s+) holding no socket at all,
      and the store still knows it is up;
   3. `liveSessionIds()` (`server/lib/scan.ts`) — a `ps -Ao pid=,args=` scan for
-     `--session-id <id>` / `--resume <id>`, **inexact but unscoped**: the fallback for a
+     `--session-id <id>` / `--resume <id>` / `-r <id>`, **inexact but unscoped**: the fallback for a
      session started from a terminal, from a second dashboard, or before the last restart,
      none of which the store can see. It returns `null` when `ps` cannot run, and a `null`
      never refuses — the opposite direction from the live-cwd gate's fail-open, which only costs a

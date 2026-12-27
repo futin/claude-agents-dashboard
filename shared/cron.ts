@@ -151,10 +151,12 @@ export function slotAt(cron: Cron, now: Date): Date | null {
 
 /**
  * launchd's `StartCalendarInterval` dicts: one per combination of the restricted fields (an unrestricted field is omitted, which launchd reads as
- * "any"). Null when day-of-month and weekday are both restricted — cron ORs them, launchd ANDs every key in a dict, so no list reproduces it.
+ * "any"). Null when a dict would carry both `Day` and `Weekday`: launchd starts the job when either matches (launchd.plist(5)), so a cron that needs
+ * both (a stepped day beside `1-5`) has no launchd form. Null too when both are written restricted, which cron reads as either.
  */
 export function toCalendarIntervals(cron: Cron): CalendarInterval[] | null {
   if (cron.domRestricted && cron.dowRestricted) return null;
+  if (cron.dom.size < 31 && cron.dow.size < 7) return null;
   const axes: Array<[keyof CalendarInterval, Set<number>, number]> = [
     ['Minute', cron.minute, 60], ['Hour', cron.hour, 24], ['Day', cron.dom, 31], ['Month', cron.month, 12], ['Weekday', cron.dow, 7],
   ];
@@ -183,16 +185,17 @@ const clock = (h: number, m: number): string => `${pad2(h)}:${pad2(m)}`;
 
 /**
  * N when the values are exactly min, min+N, min+2N ... up to the field's end (so `*` over `/N` and `0-59/N` read alike), else null. N below 2 is
- * not a step: it is every value, which callers already name.
+ * not a step: it is every value, which callers already name. Two values are a step only when N is half the field; otherwise the gap back to min differs.
  */
 function stepOf(v: number[], min: number, max: number): number | null {
   if (v.length < 2 || v[0] !== min) return null;
   const n = v[1] - v[0];
   if (n < 2 || v[v.length - 1] + n <= max) return null;
+  if (v.length === 2 && n * 2 !== max - min + 1) return null;
   return v.every((x, i) => x === min + i * n) ? n : null;
 }
 
-/** N when the values are evenly N apart (N ≥ 2) without spanning the whole field from `min` — `10-18/2`, the shape `stepOf` leaves out. */
+/** N when three or more values are evenly N apart (N ≥ 2), wherever they start and end — `10-18/2`, or the hours of a step that does not divide the day. */
 function spacedBy(v: number[]): number | null {
   if (v.length < 3) return null;
   const n = v[1] - v[0];
@@ -213,7 +216,8 @@ function describeTime(cron: Cron): string | null {
     if (hours.length === 1) return clock(hours[0], m);
     if (hours.length === 24) return `Every hour at :${pad2(m)}`;
     const n = stepOf(hours, 0, 23);
-    if (n !== null) return `Every ${n}h at :${pad2(m)}`;
+    // A step that does not divide the day has a shorter gap over midnight, so it is listed or given as a span below.
+    if (n !== null && 24 % n === 0) return `Every ${n}h at :${pad2(m)}`;
     const span = hourSpan(hours);
     if (span) return `Every hour ${clock(span[0], m)}–${clock(span[1], m)}`;
     if (hours.length <= 4) return hours.map((h) => clock(h, m)).join(', ');

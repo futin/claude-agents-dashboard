@@ -393,7 +393,7 @@ export function createRequestListener(config: Config): http.RequestListener {
     }
     // The tokens of the last 7 days, split by account. Read-only, unpolled.
     if (u.pathname === '/api/usage/accounts') {
-      return void serveAccountTokens(res);
+      return void serveAccountTokens(config, res);
     }
     // The Usage pages, all read-only and unpolled: of the account in `?account=`, or of the default one.
     if (u.pathname === '/api/usage/profile' || u.pathname === '/api/usage/rates' || u.pathname === '/api/usage/history') {
@@ -402,9 +402,9 @@ export function createRequestListener(config: Config): http.RequestListener {
       // The duty-cycle profile behind the weekly forecast, never carrying raw samples (see docs/subsystems/usage-limits.md).
       if (u.pathname === '/api/usage/profile') return void serveUsageProfile(config, res, asked.account);
       // What a percent of the 5h window costs in tokens, per model, and whether that rate has drifted. Empty-honest.
-      if (u.pathname === '/api/usage/rates') return void serveUsageRates(res, servedUsageDir(asked.account));
+      if (u.pathname === '/api/usage/rates') return void serveUsageRates(config, res, servedUsageDir(asked.account));
       // Recorded 5h and weekly utilization over the last N days, with recording gaps. Served with recording off too.
-      return void serveUsageHistory(res, u.searchParams, servedUsageDir(asked.account));
+      return void serveUsageHistory(config, res, u.searchParams, servedUsageDir(asked.account));
     }
     // The other write endpoints in the app, beside `/api/git-fetch` above (see docs/subsystems/remote-answer.md).
     // `wait` holds its response open for minutes — that is by design.

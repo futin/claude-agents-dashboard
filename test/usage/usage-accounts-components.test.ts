@@ -98,10 +98,12 @@ export async function run(): Promise<number> {
       const none = { ...TOKENS, accounts: [], unknown: 0 };
       const since = `Recorded since ${formatResetTime(new Date(fromT).toISOString())}, so this is less than 7 days.`;
       const off = 'Usage recording is off, so nothing new is counted.';
+      const usageOff = 'Usage is turned off on this server (SHOW_USAGE=false), so nothing is being recorded.';
       const failed = 'The token counts could not be read.';
       const cases: [() => unknown, boolean, string[]][] = [
         [() => json({ ...TOKENS, fromT }), true, [since]],
         [() => json({ ...TOKENS, recording: false }), true, [off]],
+        [() => json({ ...TOKENS, recording: false, usageOff: true }), true, [usageOff]],
         [() => json(none), false, ['No tokens recorded in the last 7 days.']],
         [() => json({ ...none, recording: false }), false, ['No tokens recorded in the last 7 days.', off]],
         [() => json({ ...none, error: true }), false, [failed]],
@@ -148,7 +150,7 @@ export async function run(): Promise<number> {
 
     tally(await test('with limits turned off a row has its name and no gauge', async () => {
       const m = await mount({ accounts: accountsOf([account(1, { usage: null }), account(2, { usage: null })], { usageShown: false }) });
-      assert.deepStrictEqual(rows(m).map(r => r.textContent), ['T1Timify 1TeamNo forecastlimits not read', 'T2Timify 2TeamNo forecastlimits not read']);
+      assert.deepStrictEqual(rows(m).map(r => r.textContent), ['T1Timify 1TeamNo forecastlimits turned off', 'T2Timify 2TeamNo forecastlimits turned off']);
       await m.unmount();
     }));
   } finally {

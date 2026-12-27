@@ -12,6 +12,7 @@ import path from 'node:path';
 import type { ServerResponse } from 'node:http';
 
 import { serveUsageHistory } from '../../server/api.js';
+import type { Config } from '../../server/lib/config.js';
 import { HISTORY_FILE } from '../../server/lib/usage-history.js';
 import { resetSettings, setSettings } from '../../server/lib/settings.js';
 import type { UsageHistoryResponse } from '../../shared/types.js';
@@ -27,7 +28,7 @@ const NOW = Date.parse('2026-10-01T12:00:00.000Z');
 interface Reply { status: number; raw: string; body: UsageHistoryResponse }
 
 /** `failFirst`: the first `writeHead` throws. The readers catch their own errors, so a failing write is what reaches the route's own `catch`. */
-function call(query: string, dir: string, failFirst = false): Reply {
+function call(query: string, dir: string, failFirst = false, showUsage = true): Reply {
   let status = 0;
   let raw = '';
   let failing = failFirst;
@@ -39,7 +40,7 @@ function call(query: string, dir: string, failFirst = false): Reply {
     },
     end(chunk: string) { raw = chunk; }
   } as unknown as ServerResponse;
-  serveUsageHistory(res, new URLSearchParams(query), dir, NOW);
+  serveUsageHistory({ showUsage } as Config, res, new URLSearchParams(query), dir, NOW);
   return { status, raw, body: JSON.parse(raw) as UsageHistoryResponse };
 }
 
@@ -110,8 +111,15 @@ export function run(): number {
       for (const dir of [logged, empty]) {
         const { body } = call('', dir);
         assert.strictEqual(body.recording, true);
-        assert.ok(!('error' in body));
+        assert.ok(!('error' in body) && !('usageOff' in body));
       }
+    })) p++; else f++;
+
+    if (test('usage turned off with the setting on: the history is still served, recording false and usageOff true (#951)', () => {
+      assert.ok(setSettings({ recordUsageHistory: true }));
+      const { body } = call('days=1', logged, false, false);
+      assert.deepStrictEqual([body.recording, body.usageOff, body.fiveHour.length, body.weekly.length], [false, true, 1, 1]);
+      assert.ok(!('error' in body));
     })) p++; else f++;
 
     if (test('a failure on the way out: 200 with the empty history, recording false and error true, whatever the setting', () => {

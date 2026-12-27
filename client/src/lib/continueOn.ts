@@ -1,6 +1,6 @@
 import type { AccountInfo, AccountsResponse, Session } from '../../../shared/types';
 import { hasLogin, limitsOf } from './accounts';
-import { resumeEligible } from './resume';
+import { oursToDrive, resumeEligible, turnOver } from './resume';
 
 /** What the session is told when it moves: it has the conversation, so it needs no more than a nudge. */
 export const CONTINUE_PROMPT = 'Continue where you stopped.';
@@ -18,8 +18,7 @@ type Row = Pick<Session, 'surface' | 'status' | 'stopState' | 'processLive' | 'd
 
 /** A terminal or app session, or one the app holds, whose turn is over. `processLive` says nothing here: on a handed-over session it is the app's process. */
 function copyable(s: Row): boolean {
-  const ours = s.surface === 'dashboard' && !s.desktopOwned;
-  return !ours && s.surface !== 'cloud' && !s.stopState && (s.status === 'idle' || s.status === 'incomplete');
+  return !oursToDrive(s) && s.surface !== 'cloud' && !s.stopState && turnOver(s);
 }
 
 /**

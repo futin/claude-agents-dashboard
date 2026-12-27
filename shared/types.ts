@@ -148,7 +148,7 @@ export interface Session {
    */
   stopState?: StopState;
   /**
-   * `true` when a live `claude` process carries this session's id (`--session-id`/`--resume` in its argv, read from `ps`) that this server holds no handle
+   * `true` when a live `claude` process carries this session's id (`--session-id`/`--resume`/`-r` in its argv, read from `ps`) that this server holds no handle
    * for: a `dashboard` row with no {@link Session.stopState}. It exists because the transcript cannot say the process outlived its turn (a pending
    * background Monitor keeps a headless run alive) and the launch store forgets its children on a restart, so without it the drawer offers a resume that
    * `POST /api/spawn` then refuses with 409. **Absent, never `false`**, the encoding `stopState` uses, and absent whenever the `ps` probe was skipped or
@@ -285,8 +285,16 @@ export interface ForecastStep {
   hourOfWeek: number;
 }
 
+/** Whether usage is being recorded, on every body whose view has to say why nothing new arrives. */
+export interface UsageRecording {
+  /** Samples are being taken: `SHOW_USAGE` is on and so is Record usage history. */
+  recording: boolean;
+  /** `SHOW_USAGE=false`: nothing is read or recorded, whatever the setting says. Absent otherwise, so `recording: false` alone means the setting is off. */
+  usageOff?: true;
+}
+
 /** `GET /api/usage/profile` — read-only. Never includes raw samples. */
-export interface UsageProfileResponse {
+export interface UsageProfileResponse extends UsageRecording {
   cells: UsageProfileCell[];
   /**
    * The dashboard host's UTC offset at `nowMs`, minutes east — the one every `hourOfWeek` here was bucketed with. The client dates and labels the grid
@@ -301,8 +309,6 @@ export interface UsageProfileResponse {
    * otherwise the learned profile's `confidenceOf`. {@link cells} always carry the grid itself.
    */
   confidence: ForecastConfidence;
-  /** False when the recording setting is off — the view says so rather than showing an empty grid. */
-  recording: boolean;
   /** The walk from now to the weekly reset. Empty when there is no projection. */
   walk: ForecastStep[];
   /** ISO 8601 crossing time, or null when the window coasts to its reset. */
@@ -313,8 +319,11 @@ export interface UsageProfileResponse {
    * The strip is a disclosure view, so "nothing to draw" is a state that gets a
    * sentence rather than an unmounted section — idle is normal, and a panel that
    * vanishes reads as a broken feature.
+   *
+   * `usage-off` is `SHOW_USAGE=false`. `measuring` is a used window whose rate is not known yet, `no-rate` one that is not being spent from, and `no-window`
+   * limits that have not been read or carry no reset time.
    */
-  walkAbsent: null | 'recording-off' | 'no-rate' | 'no-window';
+  walkAbsent: null | 'usage-off' | 'recording-off' | 'measuring' | 'no-rate' | 'no-window';
   /**
    * Where the weekly window stands right now, 0–100, or null when the account
    * limits have not been read.
@@ -592,9 +601,7 @@ export interface UsageHistoryGap {
  * "never includes raw samples" stays true. Times are ms epoch rather than the ISO strings used elsewhere in this file, because a body carries
  * thousands of points and ms epoch is the log's own unit.
  */
-export interface UsageHistoryResponse {
-  /** The recording setting. False with data means the history stops where recording was switched off. */
-  recording: boolean;
+export interface UsageHistoryResponse extends UsageRecording {
   days: number;
   sinceT: number;
   nowT: number;
@@ -614,10 +621,9 @@ export interface UsageHistoryResponse {
  * ledger, so there are no rows and the view says why rather than showing a
  * blank table.
  */
-export interface UsageRatesResponse {
+export interface UsageRatesResponse extends UsageRecording {
   /** ISO 8601 — when the fit was run. */
   generatedAt: string;
-  recording: boolean;
   /** One row per model seen in an attributable interval, richest evidence first. */
   models: ModelRateRow[];
   /**
@@ -905,9 +911,7 @@ export interface AccountSignIn {
  * `GET /api/usage/accounts` — the tokens this machine spent in the last 7 days, by account. Raw counts from the session transcripts, so what was used on
  * claude.ai or on another machine is not in them. Read-only, unpolled, and served with recording off too. Times are ms epoch.
  */
-export interface AccountTokensResponse {
-  /** Whether tokens are being counted now. */
-  recording: boolean;
+export interface AccountTokensResponse extends UsageRecording {
   sinceT: number;
   nowT: number;
   /** When counting began, where that was less than 7 days ago; null when the 7 days are whole, or their beginning cannot be proven. */
@@ -1434,7 +1438,7 @@ export interface ServerSettings {
    */
   notifyAvailable: boolean;
   /**
-   * Whether `SHOW_USAGE` is on. Off, the server never reads usage, so the usage-limit alerts cannot fire and their Settings rows say why.
+   * Whether `SHOW_USAGE` is on. Off, the server never reads usage, so nothing is recorded and the usage-limit alerts cannot fire; the Settings rows of both say why.
    */
   usageAvailable: boolean;
   /**

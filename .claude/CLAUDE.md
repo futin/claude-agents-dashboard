@@ -64,7 +64,8 @@ read it (plus the relevant `docs/subsystems/*.md`) *before* changing an area. `d
   `-- --http` for the matching-port shape; `pnpm tailnet:local` is that shape without
   the `--`, and subcommands compose (`pnpm tailnet:local down`). Always fronts
   `WEB_PORT`, read from `.env`
-  through `loadConfig`: there is nothing to keep in sync, no second target, and **no port
+  through `loadConfig`: no second target to keep in sync. A plain-HTTP listener keeps its old number after a change of `WEB_PORT`; `up`, `down` and
+  `status` name it, and never remove it. **No port
   literal belongs in `scripts/tailnet.ts`** — `test/infra/tailnet.test.ts` asserts that against
   the source text.
 

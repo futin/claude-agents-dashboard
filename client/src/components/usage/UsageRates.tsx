@@ -9,6 +9,7 @@ import {
   spanText, surfaceText, thinNotes, verdictClass, verdictText, weekendBoostLine, weeklyCoverageLine,
   weeklyPendingNote
 } from '../../lib/usageRatesFormat';
+import { USAGE_OFF_TEXT, notRecording } from '../../lib/usageRecording';
 import { InfoDot } from './ReadingAids';
 import { Definitions, RowHead, Sheet, StatStrip } from './Sheet';
 
@@ -235,6 +236,7 @@ export function UsageRates({ account }: { account?: AccountInfo }) {
     <InfoDot label={label} text={figureTip(key)} pin={pinHandlers} />
   );
 
+  const notice = notRecording(rates);
   const models = rates.models;
   const caveat = coverageCaveat(rates.coverage);
   const covRows = coverageRows(rates.coverage);
@@ -251,7 +253,8 @@ export function UsageRates({ account }: { account?: AccountInfo }) {
     <div className="up">
       <div className="up-tip" ref={tipRef} role="tooltip" aria-hidden="true" />
 
-      {!rates.recording && (
+      {notice === 'usage-off' && <div className="up-off">{USAGE_OFF_TEXT}</div>}
+      {notice === 'setting' && (
         <div className="up-off">
           Usage recording is <b>off</b>, so nothing is being measured and there is no
           ledger to fit. Turn on <b>Record usage history</b> in Settings — a first rate

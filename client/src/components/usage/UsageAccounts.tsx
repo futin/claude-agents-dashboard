@@ -9,6 +9,7 @@ import { serverNow } from '../../lib/serverClock';
 import type { UsageTab } from '../../lib/settings';
 import { forecastOf, tokenShare } from '../../lib/usageAccounts';
 import { gaugeLevel } from '../../lib/usageGauge';
+import { USAGE_OFF_TEXT, notRecording } from '../../lib/usageRecording';
 import { Avatar } from '../AccountSwitcher';
 import { RowHead, Sheet } from './Sheet';
 
@@ -63,6 +64,7 @@ function Gauge({ label, pct }: { label: string; pct: number | null }) {
 function Tokens({ accounts }: { accounts: AccountInfo[] }) {
   const { tokens, loading } = useUsageByAccount();
   const shares = tokens ? tokenShare(tokens, accounts) : [];
+  const notice = tokens && notRecording(tokens);
   const spent = shares.filter(s => s.tokens > 0);
   return (
     <Sheet>
@@ -87,7 +89,8 @@ function Tokens({ accounts }: { accounts: AccountInfo[] }) {
       {tokens && tokens.fromT !== null && (
         <p className="note">Recorded since {formatResetTime(new Date(tokens.fromT).toISOString())}, so this is less than 7 days.</p>
       )}
-      {tokens && !tokens.recording && <p className="note">Usage recording is off, so nothing new is counted.</p>}
+      {notice === 'setting' && <p className="note">Usage recording is off, so nothing new is counted.</p>}
+      {notice === 'usage-off' && <p className="note">{USAGE_OFF_TEXT}</p>}
     </Sheet>
   );
 }

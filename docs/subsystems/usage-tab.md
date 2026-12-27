@@ -157,9 +157,11 @@ Two things the grid alone cannot do:
     sliver. Past the cap `headroomScale` returns `clamped: true` and the sheet prints a
     sentence saying the line is sitting on the floor, rather than flattening quietly.
   - **"Nothing to draw" is a sentence, not an unmounted section.** `walkAbsent` names
-    which precondition failed, in this order — `recording-off`; `no-window` when the limits
-    were not read, asked before the rate because unread limits never have one; `no-rate`
-    (the RAM-only pace ring reads 0 when idle, so this fires within minutes of going
+    which precondition failed, in this order — `usage-off` (`SHOW_USAGE=false`, so neither
+    the limits nor the recorder run, whatever the setting says); `recording-off`; `no-window` when the limits
+    were not read, asked before the rate because unread limits never have one; `measuring`
+    when the rate is `null` (the RAM-only pace ring is still filling, right after a server
+    start) and `no-rate` when it is 0 (idle, so this fires within minutes of going
     quiet); `no-window` again when they were read but carry no reset time — and is
     `null` whenever the walk is non-empty. A `walk.length > 0` render gate would make the
     whole panel appear and disappear with no text saying why, which reads as a broken
@@ -254,6 +256,10 @@ Usage → **History** (`client/src/components/usage/UsageHistory.tsx`) answers "
   says "Recording is off — the history ends at …" rather than going blank — the latest reading across the five-hour **and** weekly windows, so a range
   holding weekly readings only still gets the note (`recordingNotice`, `client/src/lib/usageHistory.ts`, #680). (`/api/usage/rates` does go empty with recording off, because its fit also needs the
   ledger; this view needs only the log.)
+- **`recording` needs both gates.** Every body that carries it (profile, rates, history, account tokens) takes it from `recordingState` in
+  `lib/settings.ts`: the `recordUsageHistory` setting **and** `SHOW_USAGE`. With `SHOW_USAGE=false` the body also carries `usageOff: true`, and the pages
+  say usage is turned off on this server instead of advising a setting that would change nothing (`client/src/lib/usageRecording.ts`).
+  `test/guards/recording-gate.test.ts` refuses a new reader of the setting alone.
 - **Reading.** `readSamplesSince` in `lib/usage-history.ts` reads backwards from the end in 256 KB chunks, each byte read and parsed once, and stops after
   the first chunk holding a sample older than the range, at the top of the file, or at the 32 MB cap (#540). Measured on this machine 2026-10-01: about
   18 KB/day, so a 90-day view reads roughly 1.6 MB.

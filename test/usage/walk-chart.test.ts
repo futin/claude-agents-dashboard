@@ -347,7 +347,7 @@ export function run(): number {
 
   if (test('absentText: every reason gets its own sentence, and none is empty', () => {
     const seen = new Set<string>();
-    for (const reason of ['recording-off', 'no-rate', 'no-window'] as const) {
+    for (const reason of ['usage-off', 'recording-off', 'measuring', 'no-rate', 'no-window'] as const) {
       const text = absentText(reason);
       assert.ok(text.length > 20, reason + ' → ' + text);
       assert.ok(!seen.has(text), reason + ' repeats another reason');
@@ -355,6 +355,9 @@ export function run(): number {
     }
     // The idle case is the one the old strip answered by vanishing.
     assert.ok(absentText('no-rate').includes('burn rate'));
+    // A rate nobody has measured yet says nothing about idling (#951).
+    assert.ok(!absentText('measuring').includes('starts spending'));
+    assert.ok(absentText('usage-off').includes('SHOW_USAGE=false'));
   })) p++; else f++;
 
   if (test('fmtWalkHour: with the host offset the label is host time, whatever the runner\'s zone', () => {
