@@ -339,3 +339,15 @@ test('T4.16 rebase-refused: a trunk that tracks another remote while origin has 
   assert.equal(result.json.stop, 'rebase-refused', result.stdout)
   assert.match(result.json.detail.stderr, /origin\/main/)
 })
+
+// #942: only origin's refs are read by any phase, so another remote's dead URL is not this run's problem.
+test('T4.17 a second remote that cannot be reached does not stop the sync', (t) => {
+  const w = world(t)
+  w.git(w.a, 'remote', 'add', 'dead', path.join(w.root, 'nowhere.git'))
+  const theirs = w.commit(w.b, { file: 'b.txt', content: 'b\n', msg: 'their work' })
+  w.git(w.b, 'push', 'origin', 'main')
+  const { json } = w.cli(w.a, ['sync'])
+  assert.equal(json.ok, true, JSON.stringify(json))
+  assert.equal(json.pulled, 1)
+  assert.equal(w.git(w.a, 'rev-parse', 'main'), theirs)
+})

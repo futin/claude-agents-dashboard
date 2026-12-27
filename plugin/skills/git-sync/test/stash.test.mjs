@@ -27,10 +27,10 @@ const show = (w, rev) => w.git(w.a, 'show', rev)
 const tmpLeft = (w) => fs.readdirSync(w.env.TMPDIR)
 const entryAt = (w, rev, file) => w.git(w.a, 'ls-tree', rev, '--', file)
 
-function applied(w, actions) {
+function applied(w, actions, env) {
   const file = path.join(w.root, 'hand plan.json')
   fs.writeFileSync(file, JSON.stringify({ actions }))
-  const result = w.cli(w.a, ['apply', '--plan', file])
+  const result = w.cli(w.a, ['apply', '--plan', file], env)
   assert.equal(result.status, 0, result.stdout + result.stderr)
   assert.equal(result.json.ok, true)
   return result.json
@@ -469,4 +469,26 @@ test('T12.21 a refused stash does not stop the next one from being branched and 
   assert.equal(json.results[1].push, 'done')
   assert.deepEqual(stashList(w), [secret])
   assert.equal(w.git(w.origin, 'for-each-ref', '--format=%(refname)', 'refs/heads/stash/'), `refs/heads/${name}`)
+})
+
+// #942, R54: the push half alone is the network part of a stash-branch.
+test('T12.22 network-timeout: after one push that timed out the next stash is still branched, not pushed, and stays in the stash list', (t) => {
+  const w = world(t)
+  const base = w.git(w.a, 'rev-parse', 'HEAD')
+  const first = stash(w, [['.gitignore', 'first\n']])
+  const second = stash(w, [['notes.txt', 'second\n']], ['-u'])
+  const local = stash(w, [['more.txt', 'third\n']], ['-u'])
+  const stalled = w.stallPush()
+
+  const json = applied(w, [branchAction(first, base, true), branchAction(second, base, true), branchAction(local, base)], { ...stalled.env, ...stalled.short })
+  assert.deepEqual(json.results.map((r) => [r.status, r.push]), [['done', 'rejected'], ['done', 'network-timeout'], ['done', undefined]])
+  assert.match(json.results[0].detail, /timed out after 1000 ms/)
+  assert.equal(stalled.pids().length, 1)
+  assert.equal(show(w, `${json.results[1].reason}:notes.txt`), 'second')
+  assert.deepEqual(stashList(w), [second])
+  assert.equal(w.git(w.origin, 'for-each-ref', 'refs/heads/stash/'), '')
+
+  const { markdown } = w.cli(w.a, ['report']).json
+  assert.ok(markdown.includes(`- ${second.slice(0, 7)}: branched as ${json.results[1].reason} (not pushed: a network call timed out earlier in this run)`), markdown)
+  assert.ok(markdown.includes('stash kept'), markdown)
 })
