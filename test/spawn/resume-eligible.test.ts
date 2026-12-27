@@ -8,6 +8,7 @@ import {
   DESKTOP_FAILED_TEXT, DESKTOP_HANDOVER_FAILED_TEXT, DESKTOP_OPENED_TEXT, DESKTOP_OWNED_TEXT, DESKTOP_STOP_FIRST_TEXT,
 } from '../../client/src/lib/launchSurface.js';
 import { NEEDS_TOKEN_TEXT } from '../../client/src/lib/answerToken.js';
+import type { Session } from '../../shared/types.js';
 
 function test(name: string, fn: () => void): boolean {
   try { fn(); console.log('  ✓ ' + name); return true; }
@@ -15,6 +16,12 @@ function test(name: string, fn: () => void): boolean {
 }
 
 const NO_HOLDS = { question: false, plan: false, message: false };
+
+// Records, not arrays: a value added to one of these unions fails the typecheck until the combinations case covers it.
+const SURFACES: Record<Session['surface'], true> = { dashboard: true, local: true, cloud: true };
+const STATUSES: Record<Session['status'], true> = { working: true, idle: true, question: true, incomplete: true };
+const STOP_STATES: Record<NonNullable<Session['stopState']>, true> = { ready: true, stopping: true };
+const keys = <K extends string>(r: Record<K, true>): K[] => Object.keys(r) as K[];
 
 export function run(): number {
   console.log('\n=== client/lib/resume.ts ===\n');
@@ -81,6 +88,31 @@ export function run(): number {
     assert.strictEqual(stillRunningNote(s, { ...NO_HOLDS, message: true }), false);
     assert.strictEqual(stillRunningNote({ ...s, stopState: 'ready' }, NO_HOLDS), false);
     assert.strictEqual(stillRunningNote({ ...s, surface: 'local' }, NO_HOLDS), false);
+  })) p++; else f++;
+
+  if (test('stillRunningNote: not drawn for a row the desktop app holds, whose composer does not come back; the same row without it is', () => {
+    const s = { surface: 'dashboard', status: 'idle', processLive: true } as const;
+    assert.strictEqual(stillRunningNote({ ...s, desktopOwned: true }, NO_HOLDS), false);
+    assert.strictEqual(stillRunningNote(s, NO_HOLDS), true);
+  })) p++; else f++;
+
+  if (test('every combination of row and held window: at most one of composer, still-running note and "owned by the app"', () => {
+    const seen = { composer: 0, note: 0, owned: 0 };
+    for (const surface of keys(SURFACES)) for (const status of keys(STATUSES)) for (const stopState of [undefined, ...keys(STOP_STATES)])
+      for (const processLive of [undefined, true] as const) for (const desktopOwned of [undefined, true] as const)
+        for (const held of [null, 'question', 'plan', 'message'] as const) {
+          const row = { surface, status, stopState, processLive, desktopOwned };
+          const holds = held ? { ...NO_HOLDS, [held]: true } : NO_HOLDS;
+          const says = {
+            composer: resumeEligible(row, holds, true),
+            note: stillRunningNote(row, holds),
+            owned: handOverState(row, holds, true) === 'owned'
+          };
+          const on = keys({ composer: true, note: true, owned: true }).filter(k => says[k]);
+          assert.ok(on.length <= 1, `${on.join(' + ')} for ${JSON.stringify({ ...row, held })}`);
+          for (const k of on) seen[k]++;
+        }
+    for (const [k, n] of Object.entries(seen)) assert.ok(n > 0, `no combination reached ${k}`);
   })) p++; else f++;
 
   if (test('resumeErrorText: the 409 for a live session reads plainly; other errors pass through unchanged', () => {

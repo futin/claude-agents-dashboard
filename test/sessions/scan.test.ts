@@ -2033,6 +2033,33 @@ export async function run(): Promise<number> {
     assert.deepStrictEqual([...scan.parsePsSessionIds(`1 claude --resume ${O} --fork-session --session-id ${N}\n2 claude --resume ${O}`)], [N, O]);
   })) p++; else f++;
 
+  if (test('parsePsSessionIds: the short flag -r names a session as --resume does, with the same fork rules', () => {
+    const O = '11111111-1111-4111-8111-111111111111';
+    const N = '22222222-2222-4222-8222-222222222222';
+    const ids = (cmd: string): string[] => [...scan.parsePsSessionIds(`  111 ${cmd}`)];
+    assert.deepStrictEqual(ids(`claude -r ${O}`), [O]);
+    assert.deepStrictEqual(ids(`claude -p -r ${O} hi`), [O]);
+    assert.deepStrictEqual(ids(`claude -r ${O} --fork-session`), []);
+    assert.deepStrictEqual(ids(`claude --fork-session -r ${O}`), []);
+    assert.deepStrictEqual(ids(`claude -p -r ${O} --fork-session --session-id ${N}`), [N]);
+  })) p++; else f++;
+
+  if (test('parsePsSessionIds: -r counts only as a word of its own, before an id, on a claude line', () => {
+    const O = '11111111-1111-4111-8111-111111111111';
+    const ids = (cmd: string): string[] => [...scan.parsePsSessionIds(`  111 ${cmd}`)];
+    assert.deepStrictEqual(ids(`claude --foo-r ${O}`), []);
+    assert.deepStrictEqual(ids('claude -r'), []);
+    assert.deepStrictEqual(ids('claude -r a/b'), []);
+    assert.deepStrictEqual(ids(`grep -r ${O} .`), []);
+  })) p++; else f++;
+
+  if (test('parsePsSessionIds: a resume flag with no value (the picker) does not swallow the option after it', () => {
+    const N = '22222222-2222-4222-8222-222222222222';
+    for (const flag of ['-r', '--resume']) {
+      assert.deepStrictEqual([...scan.parsePsSessionIds(`111 claude ${flag} --session-id ${N} --fork-session`)], [N], flag);
+    }
+  })) p++; else f++;
+
   if (test('liveSessionIds: a failing ps returns null — an unanswerable probe must never refuse', () => {
     scan.setPsRunner(() => { throw new Error('ps: command not found'); });
     try { assert.strictEqual(scan.liveSessionIds(), null); }

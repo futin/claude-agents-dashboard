@@ -139,6 +139,13 @@ export function run(): number {
     }))) p++; else f++;
   }
 
+  if (test(`a session another process resumed with -r → 409 ${STILL_RUNNING}; another id on that line does not refuse it`, () => withHome(() => {
+    setPsRunner(() => `1 claude -p -r ${RES_ID}`);
+    assert.deepEqual(refusal(resumeTarget(RES_ID, true)), { status: 409, error: STILL_RUNNING });
+    setPsRunner(() => `1 claude -p -r ${UNKNOWN_ID}`);
+    assert.equal(refusal(resumeTarget(RES_ID, true)), null);
+  }))) p++; else f++;
+
   if (test('a launching entry for the id → 409 already resuming; a failed one → not refused', () => withHome(({ cfg, children }) => {
     // A resume launch reaches `running` (and `hasLiveChild`) only via the TTL; before that it is the store's `launching` row the chain reads.
     launch(cfg, REF, { prompt: 'continue', permissionMode: 'auto' }, RES_ID);
