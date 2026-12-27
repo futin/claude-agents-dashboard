@@ -109,8 +109,10 @@ rule is `scriptBlock` and `scriptFenceLength` in `shared/routine-file.ts`; the p
 (```` shell job needs a ```bash block ````), unless the script holds a closed three-backtick `bash` block of its own at the margin (a heredoc with a `bash`
 sample): then it runs that inner block as the job, with no error.
 
-An unknown key is a validation error naming the key. A cron that launchd cannot express (day-of-month and weekday both restricted: cron ORs them, launchd
-ANDs them) is an error when the validating machine is `mac` (`parseJob(name, text, machine)`). Step values and ranges are expanded into a list of `StartCalendarInterval` dicts. The parser, the
+An unknown key is a validation error naming the key. A cron that narrows both day-of-month and weekday is an error when the validating machine is `mac`
+(`parseJob(name, text, machine)`), however the fields are written. With `*/2 * 1-5` cron fires only on days that match both, but launchd starts a job when
+either key matches, so that cron has no launchd form. `1 * 1`, where cron fires on either, is refused too, to keep the rule one sentence. Step values and ranges
+are expanded into a list of `StartCalendarInterval` dicts. The parser, the
 writer and the validator are `shared/routine-file.ts` and `shared/cron.ts`, which the server, the client and the wrapper all run; the wrapper's copies are
 generated (`pnpm plugin:gen` writes `plugin/lib/*.mjs` from the list in `scripts/gen-plugin-lib.ts`, which also carries `shared/markdown-fence.ts`,
 kaizen's seven server modules and the wrapper's `server/lib/account-folders.ts`, and `test/guards/plugin-manifest.test.ts` regenerates and compares, so an
