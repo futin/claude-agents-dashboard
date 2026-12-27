@@ -10,7 +10,7 @@ import { isManualCron, nextAfter, parseCron } from '../../../shared/cron';
 import { frontmatterFence, writeFrontmatterLine } from '../../../shared/frontmatter';
 import { LABEL_PREFIX, NAME_RE, PERMISSION_MODES, RESERVED, clampPermission, inlineList, matchPin, readKey, type JobError, type PinSnapshot, type RoutineMode } from '../../../shared/routine-file';
 import type {
-  PermissionMode, ReconcileChange, RoutineJob, RoutineJobRow, RoutineRun, RoutineRunConflict, RoutineRunsQuery, RoutineStats, RoutineStep, RoutineWriteError,
+  PermissionMode, ReconcileChange, RoutineJob, RoutineJobRow, RoutineRun, RoutineRunConflict, RoutineRunResponse, RoutineRunsQuery, RoutineStats, RoutineStep, RoutineWriteError,
   RoutinesResponse,
 } from '../../../shared/types';
 import { copyText } from './clipboard';
@@ -42,6 +42,12 @@ export function busyRemove(busy: ReadonlySet<string>, key: string): ReadonlySet<
   const next = new Set(busy);
   next.delete(key);
   return next;
+}
+
+/** What a Run now that was accepted says under the toolbar: null when the reply names the run, since the ledger row then shows it. */
+export function runNowNote(body: unknown): string | null {
+  const reply = body as Partial<RoutineRunResponse> | null | undefined;
+  return reply?.run === null ? 'Run now was sent, but the job has not reported a start yet. The Runs page will show it.' : null;
 }
 
 /** The Runs page's note when a deep link's run is not in the list it loaded (outside the window, or filtered out); null when there is nothing to say. */

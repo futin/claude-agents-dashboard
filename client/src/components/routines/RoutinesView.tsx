@@ -14,7 +14,7 @@ import { useSessionRow } from '../../hooks/useSessionRow';
 import { useSettings } from '../../hooks/useSettings';
 import { deepLinkRun } from '../../lib/deepLink';
 import { drawerRow, routineLock, type RoutineDrawerState } from '../../lib/routineDrawer';
-import { chipClass, copyLabel, jobsSubtitle, launchdLabel, reconcileChip, reconcilePreview, type ReconcilePreview } from '../../lib/routines';
+import { chipClass, copyLabel, jobsSubtitle, launchdLabel, reconcileChip, reconcilePreview, runNowNote, type ReconcilePreview } from '../../lib/routines';
 import { serverNow } from '../../lib/serverClock';
 import type { RoutineRunFilters } from '../../lib/settings';
 import { LoadBoundary } from '../LoadBoundary';
@@ -59,6 +59,11 @@ export default function RoutinesView() {
 
   const { send, setNote } = write;
   const enc = encodeURIComponent;
+  const runNow = async (name: string, only?: string[]): Promise<void> => {
+    const r = await send('Run now', `run:${name}`, 'POST', `/api/routines/${enc(name)}/run`, (only !== undefined ? { only } : {}) satisfies RoutineRunRequest);
+    const text = r.ok ? runNowNote(r.body) : null;
+    if (text !== null) setNote({ text, tone: 'warn' });
+  };
   const ctl: RoutineCtl = {
     now: new Date(serverNow()),
     machine: data?.machine ?? 'mac',
@@ -71,7 +76,7 @@ export default function RoutinesView() {
     phone,
     pins: pins?.pinned ?? [],
     permission: { mode: remote.state?.syncPermissionMode ?? 'auto', ceiling: remote.state?.spawnMaxPermission ?? 'auto' },
-    runNow: (name, only) => { void send('Run now', `run:${name}`, 'POST', `/api/routines/${enc(name)}/run`, only !== undefined ? { only } satisfies RoutineRunRequest : {} satisfies RoutineRunRequest); },
+    runNow: (name, only) => { void runNow(name, only); },
     stop: name => { void send('Stop', `run:${name}`, 'POST', `/api/routines/${enc(name)}/stop`); },
     toggle: (name, enabled) => { void send(enabled ? 'Resume' : 'Pause', `toggle:${name}`, 'PATCH', `/api/routines/${enc(name)}`, { enabled } satisfies RoutinePatch); },
     // The failure is shown beside the link that was clicked, not in the page note: a Runs row far down the list would put that note off screen.

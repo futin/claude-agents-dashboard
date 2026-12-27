@@ -11,6 +11,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { NAME_RE } from '../../shared/routine-file.js';
+
 async function test(name: string, fn: () => void | Promise<void>): Promise<boolean> {
   try { await fn(); console.log('  ✓ ' + name); return true; }
   catch (e) { console.log('  ✗ ' + name); console.log('    ' + (e as Error).message); return false; }
@@ -465,6 +467,27 @@ export async function run(): Promise<number> {
     kid.kill('SIGKILL');
   }));
 
+  tally(await test('a live run whose command line `ps` cannot read keeps its lock: a second wrapper exits 75, refused `running`, the lock untouched (#944)', async () => {
+    const fx = setup();
+    shellJob(fx, 'long', 'echo up > "$FAKE_REC/up"\nsleep 10');
+    const kid = spawn(process.execPath, [WRAPPER, 'long', '--trigger', 'manual'], { env: envFor(fx), stdio: 'ignore' });
+    kids.push(kid);
+    const exited = new Promise<number | null>((r) => kid.on('exit', (code) => r(code)));
+    await waitFor(() => fs.existsSync(path.join(fx.rec, 'up')));
+    const bin = path.join(fx.home, 'bin');
+    fs.mkdirSync(bin);
+    fs.writeFileSync(path.join(bin, 'ps'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    const lock = path.join(fx.state, 'locks', 'long.lock');
+    const before = [fs.readFileSync(lock, 'utf8'), fs.statSync(lock).ino];
+    const second = wrap(fx, ['long', '--trigger', 'schedule'], { PATH: `${bin}:${process.env.PATH}` });
+    const now = [fs.readFileSync(lock, 'utf8'), fs.statSync(lock).ino];
+    kid.kill('SIGTERM');
+    assert.strictEqual(await exited, 143);
+    assert.strictEqual(second.code, 75, second.stderr);
+    assert.deepStrictEqual(ofKind(log(fx), 'refused').map((r) => [r.why, r.heldBy, r.pid]), [['running', kid.pid, second.pid]]);
+    assert.deepStrictEqual(now, before);
+  }));
+
   tally(await test('token match: a live `run-routine.mjs git-sync-all` does not hold the git-sync lock — taken over', async () => {
     const fx = setup();
     shellJob(fx, 'git-sync', 'echo ran');
@@ -848,6 +871,64 @@ export async function run(): Promise<number> {
     assert.strictEqual(wrap(fx, ['plain', '--trigger', 'manual']).code, 0);
     const { ms } = ofKind(log(fx), 'step-end')[0];
     assert.ok(ms < 1000, `took ${ms} ms`);
+  }));
+
+  /** Starts a wrapper, waits for `files` in the rec folder, SIGKILLs it and waits for its exit; the pids those files hold. */
+  const killedMidStep = async (fx: Fx, job: string, extra: Record<string, string>, files: string[]): Promise<number[]> => {
+    const kid = spawn(process.execPath, [WRAPPER, job, '--trigger', 'manual'], { env: envFor(fx, extra), stdio: 'ignore' });
+    kids.push(kid);
+    const exited = new Promise<void>((r) => kid.on('exit', () => r()));
+    const at = files.map((name) => path.join(fx.rec, name));
+    await waitFor(() => at.every((file) => fs.existsSync(file) && fs.readFileSync(file, 'utf8').trim() !== ''));
+    kid.kill('SIGKILL');
+    await exited;
+    return at.map(readPid);
+  };
+  /** Whether each pid is gone within `ms`; one still there is killed, so a failing case leaves nothing behind. */
+  const allGone = async (pids: number[], ms: number): Promise<boolean[]> => {
+    const dead = await Promise.all(pids.map((pid) => gone(pid, ms)));
+    pids.forEach((pid, i) => { if (!dead[i]) try { process.kill(pid, 'SIGKILL'); } catch { /* went meanwhile */ } });
+    return dead;
+  };
+
+  tally(await test('the wrapper SIGKILLed mid-step: the step gets SIGTERM and is gone with the child it put in the background, within the grace (#944)', async () => {
+    const fx = setup();
+    shellJob(fx, 'orphan', 'trap \'touch "$FAKE_REC/term"; exit 0\' TERM\nsleep 30 &\necho $! > "$FAKE_REC/bg.pid"\necho $$ > "$FAKE_REC/leader.pid"\nwait');
+    const pids = await killedMidStep(fx, 'orphan', { RUN_ROUTINE_GRACE_MS: '8000' }, ['leader.pid', 'bg.pid']);
+    assert.deepStrictEqual(await allGone(pids, 4000), [true, true], 'leader, background child');
+    assert.ok(fs.existsSync(path.join(fx.rec, 'term')), 'it was killed without a SIGTERM');
+  }));
+
+  tally(await test('the wrapper SIGKILLed during a step that ignores SIGTERM: alive inside the grace, gone after it (#944)', async () => {
+    const fx = setup();
+    shellJob(fx, 'orphan', 'trap "" TERM\nsleep 30 &\necho $! > "$FAKE_REC/bg.pid"\necho $$ > "$FAKE_REC/leader.pid"\nwait');
+    const pids = await killedMidStep(fx, 'orphan', { RUN_ROUTINE_GRACE_MS: '1500' }, ['leader.pid', 'bg.pid']);
+    await sleepMs(500);
+    const inGrace = pids.map(alive);
+    assert.deepStrictEqual(await allGone(pids, 4000), [true, true], 'leader, background child');
+    assert.deepStrictEqual(inGrace, [true, true], 'killed before the grace was over');
+  }));
+
+  tally(await test('the wrapper SIGKILLed during a `when:` gate: the gate\'s group is gone too (#944)', async () => {
+    const fx = setup();
+    claudeJob(fx, 'orphan', ['when: sleep 30 & echo $! > "$FAKE_REC/bg.pid"; echo $$ > "$FAKE_REC/leader.pid"; wait']);
+    const pids = await killedMidStep(fx, 'orphan', {}, ['leader.pid', 'bg.pid']);
+    assert.deepStrictEqual(await allGone(pids, 4000), [true, true], 'gate, background child');
+  }));
+
+  tally(await test('a normal run has one step watcher for all its steps, never read as the job\'s wrapper, and it is gone after the run (#944)', async () => {
+    const fx = setup();
+    writePins(fx, ['a', 'b'].map((name) => ({ dirName: `-${name}`, name, path: repo(fx, name), listed: true })));
+    // $PPID is the wrapper; its other children are this script and the watcher.
+    shellJob(fx, 'plain', 'ps -A -o pid=,ppid=,command= | awk -v w=$PPID \'$2 == w && /run-routine[.]mjs --/\' >> "$FAKE_REC/watchers"', ['foreach: pinned']);
+    assert.strictEqual(wrap(fx, ['plain', '--trigger', 'manual']).code, 0);
+    const seen = fs.readFileSync(path.join(fx.rec, 'watchers'), 'utf8').split('\n').filter((l) => l !== '');
+    assert.strictEqual(seen.length, 2, `one per step: ${JSON.stringify(seen)}`);
+    const ids = new Set(seen.map((l) => Number(l.trim().split(/\s+/)[0])));
+    assert.strictEqual(ids.size, 1, 'both steps saw the same watcher');
+    const mode = seen[0].trim().split(/\s+/).pop()!;
+    assert.ok(mode.startsWith('--') && !NAME_RE.test(mode), `${mode} could be a job's name`);
+    assert.deepStrictEqual(await allGone([...ids], 2000), [true]);
   }));
 
   tally(await test('SIGINT is handled like SIGTERM: end.stopped true, exit 130', async () => {

@@ -46,7 +46,6 @@ export function clampPermission(requested: unknown, ceiling: unknown): RoutineMo
   const idx = (v: unknown): number => { const i = PERMISSION_MODES.indexOf(v as RoutineMode); return i === -1 ? PERMISSION_MODES.indexOf('auto') : i; };
   return PERMISSION_MODES[Math.min(idx(requested), idx(ceiling))];
 }
-/** A job's timeout when its file names none, and the grammar of the `timeout` key. */
 /**
  * The wrapper's file names: `run-routine.mjs`, and `run-schedule.mjs` from before Schedules became Routines, because a run an older install started is
  * still a live wrapper holding its lock.
@@ -55,7 +54,7 @@ const WRAPPER_NAMES: ReadonlySet<string> = new Set(['run-routine.mjs', 'run-sche
 
 /**
  * Whether the command line `command` runs the wrapper for exactly `job`: a whitespace-split element whose basename is a wrapper name, followed by `job` as
- * the next element (`git-sync` never matches `git-sync-all`). The server's lock sweep and the wrapper's own lock both ask this; an install path with a space
+ * the next element (`git-sync` never matches `git-sync-all`). Whether a lock is held is {@link lockHolder}'s question, not this one's; an install path with a space
  * in it would read as not-a-wrapper, and `~/.claude/plugins/…` has none. The basename is the text after the last `/`, since the client imports this module
  * and `node:path` is not there.
  */
@@ -77,6 +76,31 @@ export function sameBoot(held: unknown, mine: string | null): boolean {
   return typeof held === 'string' && OLD_BOOT_ID_RE.test(held) !== OLD_BOOT_ID_RE.test(mine);
 }
 
+/** Who holds a job's lock: `live` a wrapper for that job, `stale` nobody, `unknown` a live process whose command line cannot be read. */
+export interface LockHolder {
+  /** The pid the lock names; null when its text names none. */
+  pid: number | null;
+  state: 'live' | 'stale' | 'unknown';
+}
+
+/**
+ * The one decision on a job's lock, for the wrapper and for every server reader (#944). `text` is the lock file, `mine` this host's boot id; `alive` and
+ * `command` probe a pid, `command` giving null when it cannot tell. `unknown` is an answer of its own because each caller has its own safe side: whoever would
+ * take or remove the lock leaves it, and whoever would signal the pid does not.
+ */
+export function lockHolder(text: string, job: string, mine: string | null, alive: (pid: number) => boolean, command: (pid: number) => string | null): LockHolder {
+  let held: { pid?: unknown; bootId?: unknown } | null | undefined;
+  try { held = JSON.parse(text); } catch { /* torn: names nobody */ }
+  const pid = held?.pid;
+  if (typeof pid !== 'number' || !Number.isInteger(pid) || pid <= 0) return { pid: null, state: 'stale' };
+  if (!sameBoot(held?.bootId, mine) || !alive(pid)) return { pid, state: 'stale' };
+  const cmd = command(pid);
+  // Asked again, since a process that went between the two probes has no command line either.
+  if (cmd === null) return { pid, state: alive(pid) ? 'unknown' : 'stale' };
+  return { pid, state: isWrapperCommand(cmd, job) ? 'live' : 'stale' };
+}
+
+/** A job's timeout when its file names none, and the grammar of the `timeout` key. */
 export const DEFAULT_TIMEOUT_MS = 3_600_000;
 export const TIMEOUT_RE = /^(\d+)([smh])$/;
 const UNIT_MS = { s: 1000, m: 60_000, h: 3_600_000 } as const;
@@ -127,6 +151,17 @@ export function inlineList(v: string): string[] | null {
   const inner = v.slice(1, -1).trim();
   if (inner === '') return [];
   return inner.split(',').map((x) => unquote(x.trim()));
+}
+
+/**
+ * Whether `entry` can stand in a `[a, b]` value and be read back as itself, wherever in the list it is. The form has no escape, so a comma, a ` #` (a comment
+ * from there on) or quotes around the whole entry cannot be written. Two of it are tried, since a leading `#` is only cut after the first place. The line goes
+ * through `KEY_RE` as in {@link parseJob}, which reads no line with a line break in it: `\n`, `\r`, U+2028 or U+2029.
+ */
+export function isListable(entry: string): boolean {
+  const line = KEY_RE.exec(`foreach: [${entry}, ${entry}]`);
+  const back = line && inlineList(keyValue(line[1], line[2]));
+  return entry !== '' && back !== null && back.length === 2 && back.every((e) => e === entry);
 }
 
 const isComment = (l: string): boolean => /^\s*#/.test(l);
@@ -328,9 +363,12 @@ export function matchPin(entry: string, pins: PinSnapshot[]): { pin: PinSnapshot
   return unlisted ? { unlisted } : null;
 }
 
-/** What a routine file writes for `pin`: its name while no other listed pin has it as name or dirName, else its dirName, so `matchPin` finds `pin` again. */
+/**
+ * What a routine file writes for `pin`: its name while the list can hold it ({@link isListable}) and no other listed pin has it as name or dirName, else its
+ * dirName, so `matchPin` finds `pin` again.
+ */
 export function fileEntry(pin: PinSnapshot, pins: PinSnapshot[]): string {
-  return pins.some((p) => p.listed && p.dirName !== pin.dirName && (p.name === pin.name || p.dirName === pin.name)) ? pin.dirName : pin.name;
+  return !isListable(pin.name) || pins.some((p) => p.listed && p.dirName !== pin.dirName && (p.name === pin.name || p.dirName === pin.name)) ? pin.dirName : pin.name;
 }
 
 /**

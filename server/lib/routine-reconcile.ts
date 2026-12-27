@@ -17,9 +17,9 @@ import { writeFileAtomic } from './atomic-write.js';
 import { runChild } from './child-run.js';
 import { claudeHome } from './paths.js';
 import { machineName, routineDirs, routineEnv } from './routine-config.js';
-import { createProbe, isOwner, readJobs, wrapperAlive } from './routine-store.js';
+import { bootId, createProbe, isOwner, readJobs } from './routine-store.js';
 import type { Probe, StoredJob } from './routine-store.js';
-import { LABEL_PREFIX, NAME_RE } from '../../shared/routine-file.js';
+import { LABEL_PREFIX, lockHolder, NAME_RE } from '../../shared/routine-file.js';
 
 export { LABEL_PREFIX };
 export const CRON_START = '# >>> claude-dashboard routines >>>';
@@ -229,10 +229,9 @@ const NOT_LOADED = new Set([0, 3, 113]);
 
 /** Whether `name`'s lock is held by a live wrapper; an unreadable holder counts as live, because acting on it would bootout a running job. */
 function lockHeld(locks: string, name: string): boolean {
-  let pid: unknown;
-  try { pid = JSON.parse(fs.readFileSync(path.join(locks, `${name}.lock`), 'utf8'))?.pid; } catch { return false; }
-  if (typeof pid !== 'number' || !Number.isInteger(pid) || pid <= 0) return false;
-  return wrapperAlive(pid, name, host.probe) !== false;
+  let text: string;
+  try { text = fs.readFileSync(path.join(locks, `${name}.lock`), 'utf8'); } catch { return false; }
+  return lockHolder(text, name, bootId(), host.probe.alive, host.probe.command).state !== 'stale';
 }
 
 async function plan(config: Config): Promise<PlanContext | ReconcileReport> {
