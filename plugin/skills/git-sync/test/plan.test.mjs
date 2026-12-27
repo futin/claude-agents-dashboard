@@ -70,11 +70,28 @@ test('T8.1 the merged question comes first; abandoned and gone-unproven share th
   assert.match(asked.options.find((o) => o.label === 'old').description, /local\+remote/)
   assert.match(asked.options.find((o) => o.label === 'gone').description, /local only/)
   assert.match(asked.options.find((o) => o.label === 'gone').description, /remote deleted, not provably merged/)
+  // #935: the option counts what a tick would lose, never git's `[gone]` read as "0 commits ahead".
+  // Two: its own commit, and `done-ff`'s, which is on the local trunk it was cut from but was never pushed.
+  assert.match(asked.options.find((o) => o.label === 'gone').description, /, 2 commits not on origin\/main, /)
+  assert.doesNotMatch(asked.options.find((o) => o.label === 'gone').description, /ahead/)
   // Let me pick → one follow-up multiSelect over the merged set.
   assert.deepEqual(
     s.followups.merged.flat().map((q) => [q.id, q.multiSelect, q.options.map((o) => o.label)]),
     [['merged-pick:0', true, ['done-ff', 'Keep all']]],
   )
+  // A merged branch loses nothing, so its option says nothing about commits.
+  assert.doesNotMatch(s.followups.merged[0][0].options[0].description, /\bcommits? (ahead|not on)\b/)
+})
+
+test('T8.1b the push question still counts what a push would send (#935)', (t) => {
+  const w = world(t)
+  w.rules([])
+  branch(w, 'more', { push: true })
+  w.git(w.a, 'checkout', 'more')
+  w.commit(w.a, { file: 'more-2.txt', content: '2\n', msg: 'more 2' })
+  w.git(w.a, 'checkout', 'main')
+  const option = byId(surveyOf(w), 'push:0').options.find((o) => o.label === 'more')
+  assert.match(option.description, /, 1 commit ahead, local\+remote, /)
 })
 
 test('T8.2 overflow is chunked into ≤ 4 options per question and ≤ 4 questions per call, order preserved', (t) => {

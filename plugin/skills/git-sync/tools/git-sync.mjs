@@ -1420,8 +1420,12 @@ function branchReflog(repo, name) {
 //
 // `ahead` is measured against `origin/<name>` whenever that exists — the ref a branch push would update — not the configured upstream, which may
 // be unset (pushed without `-u`) or point elsewhere (a branch tracking `origin/main`); either would hide unpushed work or invent it. Without a
-// remote copy it falls back to the upstream's own count, and is 0 with neither. `unpushed` is set only for active records (R4) and never in a
-// downgraded repo, which neither pushes branches nor lists remote-only ones (§6).
+// remote copy it falls back to the upstream's own count, and is 0 with neither. An upstream that is gone leaves nothing to count against, so it is null
+// there, not 0. `unpushed` is set only for active records (R4) and never in a downgraded repo, which neither pushes branches nor lists remote-only ones (§6).
+//
+// `ahead` says what a push would send; `offTrunk` says what a deletion would lose (#935): the commits on the tips a tick deletes (never the remote one in a
+// downgraded repo) that `origin/<trunk>` does not hold. An unpushed trunk commit the branch was cut from counts too, so it can overstate the loss but never
+// hides one. Only a record from `UNPROVEN_DELETABLE` has it. It is null on any other, and when it cannot be counted.
 export function branchRecords(repo, worktrees = listWorktrees(repo), trunkPrOnly = false) {
   const opts = { env: repo.env }
   const locals = refsUnder(repo, 'refs/heads/')
@@ -1442,6 +1446,11 @@ export function branchRecords(repo, worktrees = listWorktrees(repo), trunkPrOnly
   // origin is not yet anywhere the other machine (or a PR) can see.
   const supersedeRef = `refs/remotes/origin/${repo.trunk}`
   const canSupersede = refExists(repo, supersedeRef)
+  const offTrunkOf = (shas) => {
+    if (!canSupersede) return null
+    const count = git(repo.root, ['rev-list', '--count', ...shas, '--not', supersedeRef], opts)
+    return count.status === 0 ? Number(count.stdout) : null
+  }
   const supersedes = new Map()
   const supersededOf = (sha) => {
     if (!canSupersede) return null
@@ -1521,14 +1530,15 @@ export function branchRecords(repo, worktrees = listWorktrees(repo), trunkPrOnly
     const rm = remotes.get(name)
     if (repo.downgraded && !l) continue
     const trackAhead = (track) => Number(/ahead (\d+)/.exec(track)?.[1] ?? 0)
+    const gone = l?.track === '[gone]'
     let ahead = 0
     if (l && rm) {
       if (l.upstream === `origin/${name}`) ahead = trackAhead(l.track)
       else if (l.sha !== rm.sha) {
         ahead = Number(gitOk(repo.root, ['rev-list', '--count', `refs/remotes/origin/${name}..refs/heads/${name}`], opts))
       }
-    } else if (l) ahead = trackAhead(l.track)
-    const local = l ? { sha: l.sha, date: l.date, upstream: l.upstream, gone: l.track === '[gone]', ahead } : null
+    } else if (l) ahead = gone ? null : trackAhead(l.track)
+    const local = l ? { sha: l.sha, date: l.date, upstream: l.upstream, gone, ahead } : null
     const remote = rm ? { sha: rm.sha, date: rm.date } : null
     const tips = [local?.sha, remote?.sha].filter(Boolean)
     const unproven = [...new Set(tips.filter((sha) => proofOf(sha) === null))]
@@ -1573,6 +1583,8 @@ export function branchRecords(repo, worktrees = listWorktrees(repo), trunkPrOnly
     if (held) bucket = 'protected'
     if (prUnknown || held) reason = `${reason}; PR status unknown (${unread})`
 
+    const offTrunk = UNPROVEN_DELETABLE.has(bucket) ? offTrunkOf(repo.downgraded ? [local.sha] : tips) : null
+
     let unpushed = null
     if (bucket === 'active' && !repo.downgraded && local) {
       if (!remote) unpushed = 'local-only'
@@ -1587,6 +1599,7 @@ export function branchRecords(repo, worktrees = listWorktrees(repo), trunkPrOnly
       unstarted,
       reason,
       unpushed,
+      offTrunk,
       worktree: wts[0]?.path ?? null,
       openPr: pr.state === 'open' ? pr.number : null,
       superseded,
@@ -1696,12 +1709,14 @@ function offered(survey) {
 // Worktrees a branch deletion must take with it: every one holding the branch, bar prunable ones, whose directory is already gone.
 const holdersOf = (survey, name) => survey.worktrees.filter((wt) => wt.branch === name && !wt.prunable)
 
-// A branch as an option: its exact name as the label, so an answer maps back without parsing. `ahead` is shown only when there is something it was
-// counted against (a remote copy or an upstream); a local-only branch's 0 would read as "nothing to lose". A downgraded repo never touches the
-// remote, so a remote copy there is named as kept rather than implied deleted.
+// A branch as an option: its exact name as the label, so an answer maps back without parsing. The commit count answers the question the option
+// sits in: `offTrunk` for a deletion without a merge proof, `ahead` for a push, and that one only when there is something it was counted against (a remote
+// copy or an upstream), since a local-only branch's 0 would read as "nothing to push". A merged branch loses nothing, so it gets no count. A downgraded
+// repo never touches the remote, so a remote copy there is named as kept rather than implied deleted.
 function branchOption(survey, rec) {
   const parts = [`${daysOld(Math.max(rec.local?.date ?? 0, rec.remote?.date ?? 0))}d old`]
-  if (rec.local && (rec.remote || rec.local.upstream)) parts.push(`${plural(rec.local.ahead, 'commit')} ahead`)
+  if (Number.isInteger(rec.offTrunk)) parts.push(`${plural(rec.offTrunk, 'commit')} not on origin/${survey.trunk}`)
+  else if (rec.unpushed && (rec.remote || rec.local.upstream)) parts.push(`${plural(rec.local.ahead, 'commit')} ahead`)
   if (rec.local && rec.remote) parts.push(survey.downgraded ? 'local+remote (remote kept)' : 'local+remote')
   else parts.push(rec.local ? 'local only' : 'remote only')
   parts.push(rec.reason)
