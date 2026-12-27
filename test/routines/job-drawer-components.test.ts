@@ -2,6 +2,7 @@
  * `JobDrawer` mounted in a browser: Escape, the backdrop and Back close a clean drawer and leave a dirty one open with its edits, a refused Back re-arms
  * the history entry so the next one is still caught, and a job gone from the poll closes a clean drawer but keeps a dirty one with Save off (#434) —
  * on its own and inside `RoutinesView`, whose poll is what drops the job. After a disk change, a Reload that fails says so and keeps the edits (#859).
+ * While a save is out no field takes input, and what the form holds outside the text (a tool name not added, Weekly without a day) turns Save off (#945).
  * In New job each kind keeps its own text while the drawer is open. Clearing the Timeout amount keeps its unit, and the delete question promises nothing about another machine (#860).
  */
 import assert from 'node:assert';
@@ -386,6 +387,175 @@ export async function run(): Promise<number> {
       await click(button('+ add'));
       await fileView(m.container);
       assert.match(ta(m.container).value, /^allowed-tools: \[.*Bash\(pnpm test:\*\)\]$/m);
+      await drop(m);
+    }));
+
+    const row = (root: ParentNode, label: string) =>
+      [...root.querySelectorAll<HTMLButtonElement>('.rtn-f-arh')].find(b => b.querySelector('.rtn-f-k')?.textContent === label)!;
+    const seg = (root: ParentNode, text: string) => [...root.querySelectorAll<HTMLButtonElement>('.seg button')].find(b => b.textContent === text)!;
+    const toolBox = (root: ParentNode) => $<HTMLInputElement>(root, '[aria-label="Add tool"]');
+    const addTool = (root: ParentNode) => $<HTMLButtonElement>(root, '.rtn-f-add');
+    /** The sentence above the buttons that says what keeps Save off, null for none. */
+    const unfinished = (root: ParentNode) => root.querySelector('.rtn-unfinished')?.textContent ?? null;
+    const TOOL = 'Bash(pnpm test:*)';
+    const TOOL_SAID = `Tools: "${TOOL}" is typed but not added. Add it or clear it.`;
+    const DAY_SAID = 'Schedule: pick a day for Weekly.';
+
+    /** A `send` whose reply the test gives; `sent` is every body it got. */
+    const heldSend = () => {
+      const sent: unknown[] = [];
+      let reply: (r: RoutineWriteResult) => void = () => {};
+      const fn: typeof send = (...a: unknown[]) => { sent.push(a[4]); return new Promise(res => { reply = res; }); };
+      return { fn, sent, answer: (r: RoutineWriteResult) => act(async () => { reply(r); }) };
+    };
+    const FAILED: RoutineWriteResult = { ok: false, status: 0, body: undefined, failure: 'offline' };
+    const SAVED: RoutineWriteResult = { ok: true, status: 200, body: undefined, failure: null };
+
+    tally(await test('while a save is out the name, the Kind cards, the form rows and the File box take no input; a failed save opens them with the text as it was', async () => {
+      const held = heldSend();
+      let closes = 0;
+      const m = await render(h(JobDrawer, { mode: 'new', row: null, confirmDelete: false, existing: [], ctl: mkCtl(), send: held.fn, onClose: () => { closes++; } }));
+      await fileView(m.container);
+      const name = $<HTMLInputElement>(m.container, '.rtn-in input');
+      const cards = () => [...m.container.querySelectorAll<HTMLButtonElement>('.rtn-kind')];
+      await typeInto(name, 'my-job');
+      await typeInto(ta(m.container), SHELL_TEXT);
+      await wait(350);
+      const locks = async () => {
+        await fileView(m.container);
+        const file = ta(m.container).readOnly;
+        await click(seg(m.container, 'Form'));
+        if (row(m.container, 'Limits').getAttribute('aria-expanded') !== 'true') await click(row(m.container, 'Limits'));
+        const field = $<HTMLInputElement>(m.container, 'input[aria-label="Timeout"]').disabled;
+        return [name.readOnly, cards().every(c => c.disabled), field, file];
+      };
+      assert.deepStrictEqual(await locks(), [false, false, false, false], 'before the save');
+      await click(primary(m.container));
+      assert.deepStrictEqual(await locks(), [true, true, true, true], 'while it is out');
+      await click(cards()[1]);
+      await fileView(m.container);
+      assert.strictEqual(ta(m.container).value, SHELL_TEXT, 'a Kind card does nothing');
+      await held.answer(FAILED);
+      assert.deepStrictEqual(await locks(), [false, false, false, false], 'after it failed');
+      await fileView(m.container);
+      assert.strictEqual(ta(m.container).value, SHELL_TEXT);
+      assert.strictEqual(name.value, 'my-job');
+      assert.strictEqual(closes, 0);
+
+      await click(primary(m.container));
+      await held.answer(SAVED);
+      assert.strictEqual(closes, 1, 'an accepted save closes once');
+      assert.deepStrictEqual(held.sent, [{ name: 'my-job', text: SHELL_TEXT }, { name: 'my-job', text: SHELL_TEXT }]);
+      await drop(m);
+    }));
+
+    tally(await test('Tools: a name typed but not added turns Save off, says so and holds an unedited drawer open', async () => {
+      const { m, closes } = await mount();
+      await click(row(m.container, 'Tools'));
+      await typeInto(toolBox(m.container), TOOL);
+      assert.ok(m.container.querySelector('.git-chip.amber') === null, 'the text has no edit');
+      assert.strictEqual(unfinished(m.container), TOOL_SAID);
+      assert.strictEqual(primary(m.container).disabled, true);
+      for (const [label, gesture] of gestures) {
+        await gesture(m);
+        assert.strictEqual(closes(), 0, label);
+      }
+      await typeInto(toolBox(m.container), '');
+      assert.strictEqual(unfinished(m.container), null);
+      await keyDown(document.body, 'Escape');
+      assert.strictEqual(closes(), 1, 'cleared, the clean drawer closes');
+      await drop(m);
+    }));
+
+    tally(await test('Tools: a typed name is still there after its row was closed and after a look at the File view; added, it is in the text and Save is on', async () => {
+      const { m, card } = await newJob();
+      await typeInto($<HTMLInputElement>(m.container, '.rtn-in input'), 'my-job');
+      await click(card('Claude prompt'));
+      await click(seg(m.container, 'Form'));
+      await wait(350);
+      assert.strictEqual(primary(m.container).disabled, false, 'Save is on before the name');
+      await click(row(m.container, 'Tools'));
+      await typeInto(toolBox(m.container), TOOL);
+      assert.strictEqual(primary(m.container).disabled, true);
+
+      await click(row(m.container, 'Tools'));
+      assert.strictEqual(unfinished(m.container), TOOL_SAID, 'the closed row still counts');
+      await click(row(m.container, 'Tools'));
+      assert.strictEqual(toolBox(m.container).value, TOOL, 'row closed and opened');
+      await fileView(m.container);
+      assert.strictEqual(unfinished(m.container), TOOL_SAID, 'the File view still counts');
+      await click(seg(m.container, 'Form'));
+      await click(row(m.container, 'Tools'));
+      assert.strictEqual(toolBox(m.container).value, TOOL, 'File and back');
+
+      await typeInto(toolBox(m.container), '');
+      assert.deepStrictEqual([unfinished(m.container), primary(m.container).disabled], [null, false], 'cleared');
+      await typeInto(toolBox(m.container), TOOL);
+      await click(addTool(m.container));
+      await wait(350);
+      assert.deepStrictEqual([unfinished(m.container), primary(m.container).disabled, toolBox(m.container).value], [null, false, ''], 'added');
+      await fileView(m.container);
+      assert.ok(ta(m.container).value.includes(TOOL));
+      await drop(m);
+    }));
+
+    tally(await test('Tools: a typed name counts only for a kind with a Tools row', async () => {
+      const { m, card } = await newJob();
+      await click(card('Claude prompt'));
+      await click(seg(m.container, 'Form'));
+      await click(row(m.container, 'Tools'));
+      await typeInto(toolBox(m.container), TOOL);
+      await click(card('Shell script'));
+      assert.strictEqual(unfinished(m.container), null);
+      await click(card('Claude prompt'));
+      assert.strictEqual(unfinished(m.container), TOOL_SAID);
+      await drop(m);
+    }));
+
+    tally(await test('Tools: a typed name the form can no longer show does not lock Save', async () => {
+      const { m } = await mount();
+      await click(row(m.container, 'Tools'));
+      await typeInto(toolBox(m.container), TOOL);
+      await fileView(m.container);
+      await typeInto(ta(m.container), ROW.text.replace(/^allowed-tools:.*\n/m, '').replace('\n---\n', '\nallowed-tools: >-\n  Edit\n---\n'));
+      await wait(350);
+      assert.strictEqual(unfinished(m.container), null);
+      assert.strictEqual(primary(m.container).disabled, false);
+      await drop(m);
+    }));
+
+    tally(await test('Tools: a Reload of a file changed on disk drops the typed name with the other edits', async () => {
+      const { m, rerender } = await mount();
+      await click(row(m.container, 'Tools'));
+      await typeInto(toolBox(m.container), TOOL);
+      await rerender({ row: { ...ROW, mtimeMs: ROW.mtimeMs + 1000 } });
+      await click([...m.container.querySelectorAll('.git-link')].find(b => b.textContent === 'Reload')!);
+      await wait();
+      assert.strictEqual(unfinished(m.container), null);
+      await drop(m);
+    }));
+
+    tally(await test('Schedule: Weekly without a day turns Save off, says so and holds the drawer open; a picked day, or the row closed, ends it', async () => {
+      const { m, closes } = await mount();
+      await click(row(m.container, 'Schedule'));
+      await click(seg(m.container, 'Weekly'));
+      const days = () => [...m.container.querySelectorAll<HTMLButtonElement>('.rtn-f-ctl .rtn-pick')];
+      for (const on of days().filter(b => b.getAttribute('aria-pressed') === 'true')) await click(on);
+      assert.strictEqual(unfinished(m.container), DAY_SAID);
+      assert.strictEqual(primary(m.container).disabled, true);
+      await keyDown(document.body, 'Escape');
+      assert.strictEqual(closes(), 0);
+
+      await click(row(m.container, 'Schedule'));
+      assert.strictEqual(unfinished(m.container), null, 'the closed row shows the value of the file again');
+      await click(row(m.container, 'Schedule'));
+      await click(seg(m.container, 'Weekly'));
+      assert.strictEqual(unfinished(m.container), DAY_SAID);
+      await click(days().find(b => b.textContent === 'Tue')!);
+      await wait(350);
+      assert.deepStrictEqual([unfinished(m.container), primary(m.container).disabled], [null, false]);
+      await fileView(m.container);
+      assert.match(ta(m.container).value, /^cron: "?\d+ \d+ \* \* 2"?$/m);
       await drop(m);
     }));
 

@@ -2,7 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 
 import { copyText } from '../lib/clipboard';
 
-/** The text a plan or question panel still holds from a reply that ended before it was sent. It stays until Discard: nothing else may erase typed text. */
+/**
+ * Typed text with no box to show it: from a reply that ended before it was sent, or a follow-up a next-step tap replaced or no composer is left for. It
+ * stays until Discard, or until its box is back: nothing else may erase typed text.
+ */
 export default function UnsentNote({ texts, onDiscard }: { texts: readonly string[]; onDiscard: () => void }) {
   const text = texts.join('\n\n');
   const [note, setNote] = useState<'copied' | 'copy failed' | null>(null);

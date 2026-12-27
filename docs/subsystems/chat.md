@@ -223,11 +223,11 @@ request for it and `/api/sessions/:id/chat` knows nothing of it. Three behaviour
   the modal floats with air on every side rather than filling one edge. Below `md` the modal
   is full-screen, so there is no scrim left to tap and ✕ (40px there, a thumb rather than a
   pointer) and back are the exits. The fourth is the browser's **back** button/swipe — the
-  one a phone actually has. `useBackClose` pushes one synthetic history entry when the drawer mounts and closes on the popstate that pops it; the timing rules
+  one a phone actually has. `useBackClose`, called by `useOverlayExit`, pushes one synthetic history entry when the drawer mounts and closes on the popstate that pops it; the timing rules
   are in `lib/backClose.ts`'s own comments. The entry carries **no URL change**, so the drawer stays unbookmarkable (see
   [view-persistence](view-persistence.md)), and every close by another route spends it with `back()`, because an entry left on the stack is a back press that
   visibly does nothing.
-- **An unsent draft holds the drawer open (#434)**, and then only ✕ closes it: [chat-panels](chat-panels.md#the-pinned-panels-own-shapes).
+- **An unsent draft holds the drawer open (#434)**, and then only ✕ closes it (`useOverlayExit`): [chat-panels](chat-panels.md#the-pinned-panels-own-shapes).
 - The `Chat` button (`ChatButton` in `sessions/atoms.tsx`, `.cbtn`) sits inside the clickable
   card and stops its click from propagating — so opening the drawer never also toggles the row.
   It also carries the row's held states: `Answer` / `Plan?` / `Reply?` / `Allow?` are the
@@ -322,6 +322,7 @@ in the same order every tick, so one session too many makes an LRU miss on every
     - client/src/components/ResumePanel.tsx
     - client/src/components/Markdown.tsx
     - client/src/hooks/useSessionChat.ts
+    - client/src/hooks/useOverlayExit.ts
     - client/src/hooks/useBackClose.ts
     - client/src/lib/backClose.ts
     - client/src/lib/chatFilter.ts

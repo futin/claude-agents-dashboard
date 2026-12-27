@@ -3,7 +3,7 @@
  */
 import assert from 'node:assert';
 
-import { NEEDS_TOKEN, drawerGate, drawerRow, routineLock, type DrawerGateInput } from '../../client/src/lib/routineDrawer.js';
+import { NEEDS_TOKEN, drawerGate, drawerRow, routineLock, unfinishedText, type DrawerGateInput } from '../../client/src/lib/routineDrawer.js';
 import { READ_ONLY_TEXT } from '../../client/src/lib/writeRefusal.js';
 import type { RoutineJobRow } from '../../shared/types.js';
 
@@ -13,7 +13,7 @@ function test(name: string, fn: () => void): boolean {
 }
 
 const NEW: DrawerGateInput = {
-  mode: 'new', readOnly: false, locked: false, saving: false, gone: false, rowMtimeMs: null, loaded: null, text: 'x', nameErr: null, errorCount: 0
+  mode: 'new', readOnly: false, locked: false, saving: false, gone: false, rowMtimeMs: null, loaded: null, text: 'x', nameErr: null, errorCount: 0, unfinished: null
 };
 /** An edit with the text changed since it was loaded: the one that can save. */
 const EDIT: DrawerGateInput = { ...NEW, mode: 'edit', rowMtimeMs: 5, loaded: { text: 'a', mtimeMs: 5 }, text: 'b' };
@@ -49,7 +49,8 @@ export function run(): number {
   t('drawerGate: each blocker alone turns Save off', () => {
     const blockers: Array<[string, Partial<DrawerGateInput>]> = [
       ['readOnly', { readOnly: true }], ['locked', { locked: true }], ['saving', { saving: true }], ['gone', { gone: true }],
-      ['nameErr', { nameErr: 'taken' }], ['errorCount', { errorCount: 1 }], ['disk changed', { rowMtimeMs: 6 }]
+      ['nameErr', { nameErr: 'taken' }], ['errorCount', { errorCount: 1 }], ['disk changed', { rowMtimeMs: 6 }],
+      ['unfinished', { unfinished: 'Schedule: pick a day for Weekly.' }]
     ];
     for (const [label, over] of blockers) assert.strictEqual(drawerGate({ ...EDIT, ...over }).canSave, false, label);
     assert.strictEqual(drawerGate({ ...EDIT, rowMtimeMs: 6 }).diskChanged, true);
@@ -64,6 +65,27 @@ export function run(): number {
     assert.strictEqual(drawerGate({ ...EDIT, readOnly: true }).keepOpen, false);
     assert.strictEqual(drawerGate({ ...EDIT, text: 'a', gone: true }).closeWhenGone, true);
     assert.strictEqual(drawerGate({ ...EDIT, gone: true }).closeWhenGone, false);
+  });
+
+  t('drawerGate: a field that is not finished turns Save off and holds the drawer open, for a new job and for an unedited one; read-only never holds', () => {
+    const unfinished = 'Schedule: pick a day for Weekly.';
+    for (const [label, input] of [['new', NEW], ['unedited', { ...EDIT, text: 'a' }]] as const) {
+      const g = drawerGate({ ...input, unfinished });
+      assert.deepStrictEqual([g.canSave, g.keepOpen], [false, true], label);
+    }
+    assert.strictEqual(drawerGate({ ...EDIT, text: 'a', unfinished }).dirty, false, 'the text itself has no edit');
+    assert.strictEqual(drawerGate({ ...EDIT, text: 'a', gone: true, unfinished }).closeWhenGone, false);
+    assert.strictEqual(drawerGate({ ...EDIT, readOnly: true, unfinished }).keepOpen, false);
+  });
+
+  t('unfinishedText: names a typed tool and a Weekly without a day, both when both are open, and is null when nothing is', () => {
+    const tool = 'Tools: "Bash(pnpm test:*)" is typed but not added. Add it or clear it.';
+    const day = 'Schedule: pick a day for Weekly.';
+    assert.strictEqual(unfinishedText('', false), null);
+    assert.strictEqual(unfinishedText('  ', false), null);
+    assert.strictEqual(unfinishedText(' Bash(pnpm test:*) ', false), tool);
+    assert.strictEqual(unfinishedText('', true), day);
+    assert.strictEqual(unfinishedText('Bash(pnpm test:*)', true), `${tool} ${day}`);
   });
 
   t('routineLock: read-only wins the owner\'s note over a missing token; a non-owner is locked with no note', () => {
