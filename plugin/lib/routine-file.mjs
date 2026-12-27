@@ -80,6 +80,27 @@ export function readKey(fence, key) {
     // The `\r` goes first: left on, it hides a closing quote from `scalarEnd`, which then cuts at a `#` inside the quotes.
     return { value: keyValue(key, fence.lines[at].replace(/\r$/, '').slice(key.length + 1)), line: at + 1 };
 }
+/** How many backticks `line` has when it is only backticks from the margin on, trailing blanks aside; 0 for any other line. */
+function backtickLine(line) {
+    return /^(`+)\s*$/.exec(line)?.[1].length ?? 0;
+}
+/**
+ * A shell job's script block, as indices into `bodyLines`: the first line of three or more backticks and `bash`, up to the first line of exactly as many
+ * (`len`), both at the margin. `close` is -1 when the block never closes; null when there is none. The count is exact, not CommonMark's "at least", so in a
+ * three-backtick file a line of four is still script.
+ */
+export function scriptBlock(bodyLines) {
+    for (const [open, line] of bodyLines.entries()) {
+        const len = /^(`{3,})bash\s*$/.exec(line)?.[1].length;
+        if (len)
+            return { open, close: bodyLines.findIndex((l, k) => k > open && backtickLine(l) === len), len };
+    }
+    return null;
+}
+/** The shortest fence a writer may put around `script`: longer than its longest line of only backticks, so that none can close the block (#938). */
+export function scriptFenceLength(script) {
+    return Math.max(3, ...script.split('\n').map((l) => backtickLine(l) + 1));
+}
 /** `[a, b]` -> items, or null when the value is not the inline form. */
 export function inlineList(v) {
     if (v.length < 2 || v[0] !== '[' || v[v.length - 1] !== ']')
@@ -296,14 +317,13 @@ export function parseJob(name, text, machine) {
     const body = bodyLines.join('\n').trim();
     let script = null;
     if (runKind === 'shell') {
-        const open = bodyLines.findIndex((l) => /^```bash\s*$/.test(l));
-        const close = open === -1 ? -1 : bodyLines.findIndex((l, k) => k > open && /^```\s*$/.test(l));
-        if (open === -1)
+        const block = scriptBlock(bodyLines);
+        if (!block)
             push(seen.get('run')?.line ?? 0, 'shell job needs a ```bash block');
-        else if (close === -1)
-            push(end + 1 + open + 1, 'shell job needs a ```bash block');
+        else if (block.close === -1)
+            push(end + 1 + block.open + 1, 'shell job needs a ```bash block');
         else
-            script = bodyLines.slice(open + 1, close).join('\n');
+            script = bodyLines.slice(block.open + 1, block.close).join('\n');
     }
     else if (runKind === 'claude' && body === '')
         push(0, 'claude job needs a prompt');

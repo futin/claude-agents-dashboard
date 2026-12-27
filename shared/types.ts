@@ -2549,7 +2549,7 @@ export interface RoutineJob {
   when: string | null;
   /** Everything after the frontmatter, trimmed: the prompt for `claude`, the whole body for `shell`. */
   body: string;
-  /** `shell` only: the inner text of the body's first ```bash fence. */
+  /** `shell` only: the inner text of the body's first `bash` block (`scriptBlock`, `shared/routine-file.ts`). */
   script: string | null;
 }
 
