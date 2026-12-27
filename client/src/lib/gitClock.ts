@@ -37,16 +37,13 @@ export interface MeterReading {
 const clamp01 = (n: number) => Math.min(1, Math.max(0, n));
 const PENDING: MeterReading = { value: READ_PENDING, fraction: 0, tone: 'green' };
 
-// Moved to `gitPoll.ts` beside the answer rule that uses it; re-exported for the clock's own callers.
-export { skewOf } from './gitPoll';
-
 /** Whole seconds rounded up (so the last second reads 1s, not 0s), then `m:ss` from a minute up. */
 export function countdownText(remainingMs: number): string {
   const s = Math.max(0, Math.ceil(remainingMs / 1000));
   return s >= 60 ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : `${s}s`;
 }
 
-/** First match wins: syncing, then failed, then no schedule yet, then the countdown to the next 30s poll. */
+/** First match wins: syncing, then failed, then no schedule yet, then the countdown to the next 30s poll. `now` is the browser's: so is that timer. */
 export function syncReading(s: { polling: boolean; error: boolean; nextPollAtMs: number | null; now: number }): MeterReading {
   if (s.polling) return { value: READ_SYNCING, fraction: 1, tone: 'live' };
   if (s.error) return { value: READ_FAILED, fraction: 1, tone: 'amber' };
@@ -58,15 +55,15 @@ export function syncReading(s: { polling: boolean; error: boolean; nextPollAtMs:
 /**
  * First match wins. A running fetch (the server's or this tab's own POST, which has not been answered yet) comes before everything, `off` included. An
  * undefined clock (an older server) and a null `nextAtMs` both read as pending: adding an interval to a null next time is how "overdue" would otherwise
- * show up on a clock that has simply not been scheduled yet.
+ * show up on a clock that has simply not been scheduled yet. `now` is the server's (`serverNow()`), as every time in the clock is.
  */
-export function fetchReading(s: { clock: FetchClock | undefined; ownPost: boolean; skewMs: number; now: number }): MeterReading {
+export function fetchReading(s: { clock: FetchClock | undefined; ownPost: boolean; now: number }): MeterReading {
   const { clock } = s;
   if (s.ownPost || clock?.runningSinceMs != null) return { value: READ_FETCHING, fraction: 1, tone: 'live' };
   if (clock === undefined) return PENDING;
   if (clock.intervalSecs === 0) return { value: READ_OFF, fraction: 0, tone: 'amber' };
   if (clock.nextAtMs == null) return PENDING;
-  const next = clock.nextAtMs + s.skewMs;
+  const next = clock.nextAtMs;
   const interval = clock.intervalSecs * 1000;
   if (s.now > next + interval) return { value: READ_OVERDUE, fraction: 1, tone: 'amber' };
   if (next <= s.now) return { value: countdownText(0), fraction: 1, tone: 'green' };
@@ -76,12 +73,13 @@ export function fetchReading(s: { clock: FetchClock | undefined; ownPost: boolea
 /**
  * When to poll `git-stats` again ahead of the 30s timer, or null. The key says *why*, so the hook can arm one follow-up per reason (`createFollowTracker`):
  * `run:` re-keys on every payload so a fetch that is still running keeps being watched, `due:` is stable per scheduled time so one due fetch is chased once.
+ * `now` is the server's (`serverNow()`).
  */
-export function followUp(s: { clock: FetchClock | undefined; generatedAt: number; skewMs: number; now: number; visible: boolean }): { key: string; delayMs: number } | null {
+export function followUp(s: { clock: FetchClock | undefined; generatedAt: number; now: number; visible: boolean }): { key: string; delayMs: number } | null {
   const { clock } = s;
   if (!s.visible || clock === undefined) return null;
   if (clock.runningSinceMs != null) return { key: `run:${clock.runningSinceMs}:${s.generatedAt}`, delayMs: FETCH_FOLLOW_MS };
-  if (clock.intervalSecs > 0 && clock.nextAtMs != null && clock.nextAtMs + s.skewMs <= s.now) return { key: `due:${clock.nextAtMs}`, delayMs: FETCH_FOLLOW_MS };
+  if (clock.intervalSecs > 0 && clock.nextAtMs != null && clock.nextAtMs <= s.now) return { key: `due:${clock.nextAtMs}`, delayMs: FETCH_FOLLOW_MS };
   return null;
 }
 
@@ -101,7 +99,10 @@ export function createFollowTracker(): { arm(key: string): boolean } {
   };
 }
 
-/** The hook's in-flight bookkeeping: one poll runs, one more waits, the rest are redundant with the one that waits. */
+/**
+ * The hook's in-flight bookkeeping: one poll runs, one more waits, the rest are redundant with the one that waits. `end()` returning true hands the gate to
+ * the waiting poll: the caller starts it at once, without a new `request()`, and ends it like any other.
+ */
 export function createPollGate(): { request(): 'run' | 'queued' | 'dropped'; end(): boolean } {
   let inFlight = false;
   let queued = false;
@@ -113,10 +114,9 @@ export function createPollGate(): { request(): 'run' | 'queued' | 'dropped'; end
       return 'queued';
     },
     end() {
-      inFlight = false;
-      const start = queued;
+      inFlight = queued;
       queued = false;
-      return start;
+      return inFlight;
     },
   };
 }

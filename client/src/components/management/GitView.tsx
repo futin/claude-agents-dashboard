@@ -73,7 +73,8 @@ export default function GitView() {
     },
   };
   const props: GitLayoutProps = {
-    repos: data?.repos ?? [], sessions, nowMs: serverNow(), clock: data?.fetch, sync, fetchCtl, quick, unpin, openFolder: folder.open, narrow, setLayout: setStored,
+    repos: data?.repos ?? [], sessions, nowMs: serverNow(), clock: data?.fetch, sync, fetchCtl, quick, unpin, openFolder: folder.open,
+    canOpenFolder: data?.canOpenFolder, narrow, setLayout: setStored,
   };
 
   return (

@@ -20,11 +20,11 @@ const CLOCK = 'lib/serverClock.ts';
 /** Files (relative to `client/src/`) that read the browser's clock on purpose: how many reads, and why each is right. A new entry needs a reason as concrete. */
 const BROWSER_CLOCK: Record<string, { reads: number; why: string }> = {
   'components/MessagePanel.tsx': { reads: 2, why: 'the reply deadline is anchored to the moment the answer arrived, on this clock (replyDeadlineMs)' },
-  'components/management/GitClockChip.tsx': { reads: 2, why: 'the server times it reads are moved onto this clock by skewMs, to the millisecond' },
+  'components/management/GitClockChip.tsx': { reads: 1, why: 'the countdown to the next poll, whose timer runs in this browser' },
   'components/usage/UsageHistory.tsx': { reads: 1, why: 'reads the browser\'s timezone offset, not the time' },
   'hooks/useDictation.ts': { reads: 2, why: 'times its own recording' },
   'hooks/useGitQuick.ts': { reads: 1, why: 'stamps its own note, which expires against the arrival of a stats answer on this clock' },
-  'hooks/useGitStats.ts': { reads: 1, why: 'the arrival time skewMs is measured from' },
+  'hooks/useGitStats.ts': { reads: 1, why: 'the arrival time of an answer, which the quick note\'s expiry compares with its own stamp' },
   'hooks/useGitSync.ts': { reads: 2, why: 'times the launches gitSyncRuns.ts stamped' },
   'hooks/useWebNotify.ts': { reads: 3, why: 'times its own announcements, and how long a beep waited for the audio to open' },
   'lib/gitSyncRuns.ts': { reads: 2, why: 'stamps the launches, which only this clock times' },
@@ -34,6 +34,15 @@ const BROWSER_CLOCK: Record<string, { reads: number; why: string }> = {
 export function clockReads(src: string): number {
   const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
   return [...code.matchAll(/\bDate\s*\.\s*now\s*\(|\bnew\s+Date\s*\(\s*\)/g)].length;
+}
+
+/**
+ * How many times the source takes a `generatedAt` and another time apart. An answer may be a shared or a stale read, so its `generatedAt` says how old the
+ * read is and nothing about the clocks (#946); `serverNow()` is the one correction.
+ */
+export function generatedAtSubtractions(src: string): number {
+  const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
+  return [...code.matchAll(/(?<!-)-\s*(?:[\w$]+\??\.)*generatedAt\b|\bgeneratedAt\s*-(?!-)/g)].length;
 }
 
 /** Every `.ts`/`.tsx` file under `client/src/`, recursively, sorted, as paths relative to it. */
@@ -71,6 +80,13 @@ export function run(): number {
       assert.ok(reads.has(n), `${n} is listed but no longer exists`);
       assert.strictEqual(reads.get(n), want, `${n} is listed with ${want} reads and has ${reads.get(n)} — correct the entry, or drop it at 0`);
     }
+  }));
+
+  r(test('no client file subtracts a generatedAt from another time, or the other way round', () => {
+    assert.strictEqual(generatedAtSubtractions('const a = Date.now() - body.generatedAt; const b = generatedAt - now; const c = now - s.data?.generatedAt;'), 3);
+    assert.strictEqual(generatedAtSubtractions('Date.parse(generatedAt) - DAYS; f({ generatedAt, now }); // now - generatedAt'), 0);
+    const bad = clientFiles().filter(n => generatedAtSubtractions(fs.readFileSync(path.join(SRC, n), 'utf8')) > 0);
+    assert.deepStrictEqual(bad, [], `${bad.join(', ')}: compare server times with serverNow() (client/src/lib/serverClock.ts)`);
   }));
 
   console.log(`\n  ${p} passed, ${f} failed`);

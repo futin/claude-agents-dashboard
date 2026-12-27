@@ -9,7 +9,7 @@ import { isTrunkUpstream } from '../../shared/gitUpstream.js';
 import type { GitQuickOp, GitQuickPart, GitQuickPartKind, GitQuickRefusal, GitQuickResponse } from '../../shared/types.js';
 import { fetchInFlight, makeFetchRunner, promptlessEnv } from './git-fetch.js';
 import type { FetchRunner } from './git-fetch.js';
-import { hasOrigin, repoIdentity } from './git-identity.js';
+import { currentBranch, hasOrigin, repoIdentity, shortRefName } from './git-identity.js';
 import { tryLockRepo } from './git-locks.js';
 import { trunkOf } from './git-stats.js';
 
@@ -36,10 +36,39 @@ export function overrideQuickRunner(run: FetchRunner | null): void {
   runner = run ?? defaultRunner();
 }
 
-/** Git's first non-empty stderr line, without the `error: ` / `fatal: ` prefix the UI would only repeat. */
-function firstLine(stderr: string): string {
-  const line = stderr.split('\n').map(l => l.trim()).find(l => l.length > 0) ?? '';
-  return line.replace(/^(error|fatal): /, '');
+/** A refused ref in what a push or a fetch prints: ` ! [rejected] feat/x -> feat/x (fetch first)`. A ref name may hold parentheses, never a space. */
+const REJECTED = /^! \[[^\]]+\].* -> \S+\s+\((.*)\)$/;
+/** Lines that name an address or give advice, never a reason. */
+const NOT_A_REASON = /^(To|From|hint:)( |$)/;
+
+/**
+ * Why git refused, as one line read from its stderr, without the `error: ` / `fatal: ` prefix the UI would only repeat; `''` when git said nothing. Which
+ * line says it depends on the operation:
+ * - a refused ref (push, fetch): git's reason in brackets, after the first line the server itself sent (`remote:`), if any
+ * - a push with no such line that failed all the same: the last line before git's closing `error: failed to push some refs`, which is the local hook's
+ * - a merge whose first line ends in a colon: that line and the first of the files listed under it
+ * - anything else: the first line
+ */
+export function gitReason(stderr: string, op: 'push' | 'merge' | 'fetch'): string {
+  const raw = stderr.split('\n').filter(l => l.trim().length > 0);
+  const lines = raw.map(l => l.trim());
+  const plain = (l: string): string => l.replace(/^(error|fatal): /, '');
+
+  const rejected = lines.map(l => REJECTED.exec(l)?.[1]).find(why => why !== undefined);
+  if (rejected !== undefined) {
+    const remote = lines.map(l => /^remote:\s*(.*\w.*)$/.exec(l)?.[1]).find(l => l !== undefined);
+    return remote === undefined ? rejected : `${plain(remote)} (${rejected})`;
+  }
+
+  const first = lines.findIndex(l => !NOT_A_REASON.test(l));
+  if (first === -1) return '';
+  if (op === 'push') {
+    const end = lines.findIndex(l => l.startsWith('error: failed to push some refs'));
+    const said = lines.slice(0, Math.max(0, end)).filter(l => !NOT_A_REASON.test(l)).at(-1);
+    if (said !== undefined) return plain(said);
+  }
+  const files = op === 'merge' && lines[first].endsWith(':') ? raw.slice(first + 1).find(l => /^\s/.test(l)) : undefined;
+  return files === undefined ? plain(lines[first]) : `${plain(lines[first])} ${files.trim()}`;
 }
 
 /**
@@ -78,16 +107,18 @@ export async function runQuickOp(pin: { name: string; toplevel: string }, op: Gi
       if (p.code === 0 && fs.existsSync(p.stdout.trim())) return answer('in-progress');
     }
 
-    const head = await local(['symbolic-ref', '-q', '--short', 'HEAD']);
-    const branch = head.stdout.trim();
-    if (head.code !== 0 || !branch) return answer('detached');
+    const head = await currentBranch(pin.toplevel, gitRun);
+    if (!head.ok || !head.branch) return answer('detached');
+    const branch = head.branch;
     const trunk = await trunkOf(gitRun, toplevel);
     if (trunk === null) return answer('nothing');
 
     const upstream = await (async (): Promise<string | null> => {
-      const u = await local(['rev-parse', '--abbrev-ref', `${branch}@{u}`]);
-      const name = u.stdout.trim();
-      return u.code === 0 && name.startsWith('origin/') && !isTrunkUpstream(name, trunk) ? name : null;
+      // The plain name: git refuses `refs/heads/<branch>@{u}`, and before `@{u}` it only looks for a branch, never a tag.
+      const u = await local(['rev-parse', '--symbolic-full-name', `${branch}@{u}`]);
+      const ref = u.stdout.trim();
+      const name = shortRefName(ref);
+      return u.code === 0 && ref.startsWith('refs/remotes/origin/') && !isTrunkUpstream(name, trunk) ? name : null;
     })();
 
     /** `[ahead, behind]` of `a` against `b`, or null when either ref is missing. */
@@ -98,10 +129,11 @@ export async function runQuickOp(pin: { name: string; toplevel: string }, op: Gi
       return Number.isFinite(ahead) && Number.isFinite(behind) ? [ahead, behind] : null;
     };
 
+    const opOf = { push: 'push', ff: 'merge', move: 'fetch' } as const satisfies Record<GitQuickPartKind, Parameters<typeof gitReason>[1]>;
     const part = (kind: GitQuickPartKind, partBranch: string, target: string, r: Awaited<ReturnType<FetchRunner>>, commits: number): GitQuickPart =>
       (r.code === 0 && !r.timedOut
         ? { kind, branch: partBranch, target, ok: true, commits }
-        : { kind, branch: partBranch, target, ok: false, timedOut: r.timedOut, detail: r.timedOut ? '' : firstLine(r.stderr) });
+        : { kind, branch: partBranch, target, ok: false, timedOut: r.timedOut, detail: r.timedOut ? '' : gitReason(r.stderr, opOf[kind]) });
 
     const env = await promptlessEnv(toplevel, run);
 
@@ -116,7 +148,7 @@ export async function runQuickOp(pin: { name: string; toplevel: string }, op: Gi
 
     if (env === null) return answer('fetch-failed', [], '');
     const fetched = await settle(run(toplevel, ['fetch', 'origin'], env));
-    if (fetched.code !== 0 || fetched.timedOut) return answer('fetch-failed', [], fetched.timedOut ? '' : firstLine(fetched.stderr), fetched.timedOut);
+    if (fetched.code !== 0 || fetched.timedOut) return answer('fetch-failed', [], fetched.timedOut ? '' : gitReason(fetched.stderr, 'fetch'), fetched.timedOut);
 
     const ffTarget = branch === trunk ? `origin/${trunk}` : upstream;
     if (ffTarget !== null) {
@@ -134,7 +166,8 @@ export async function runQuickOp(pin: { name: string; toplevel: string }, op: Gi
         const c = await counts(`refs/heads/${trunk}`, `refs/remotes/origin/${trunk}`);
         if (c !== null && c[1] > 0 && c[0] === 0) {
           // A non-`+` refspec: git itself refuses a non-fast-forward or a branch checked out since the re-read above.
-          const r = await settle(run(toplevel, ['fetch', 'origin', `${trunk}:${trunk}`], env));
+          // Full refs, because origin may hold a tag of the trunk's name, and git would fetch that one.
+          const r = await settle(run(toplevel, ['fetch', 'origin', `refs/heads/${trunk}:refs/heads/${trunk}`], env));
           parts.push(part('move', trunk, `origin/${trunk}`, r, c[1]));
         }
       }

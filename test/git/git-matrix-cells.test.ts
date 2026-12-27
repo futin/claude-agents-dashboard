@@ -103,6 +103,14 @@ export function run(): number {
   check(test('open branches: 2 unmerged, none stale → plain "2", no note', () => {
     assert.deepStrictEqual(cell(okRepo({ branches: [br('a'), br('b')], unmergedTotal: 2 }), 'Open branches'), { c: 'plain', t: '2' });
   }));
+  check(test('open branches: 70 unmerged, 50 listed, 10 fresh → note "60 stale"; a minimum reads "5+ stale", and one of 0 has no note', () => {
+    const DAY = 86_400_000;
+    const list = (idleDays: number, far = 0) =>
+      Array.from({ length: 50 }, (_, i) => br(`b${i}`, { lastCommitMs: i < 10 ? NOW : NOW - idleDays * DAY, behind: i < far ? 20 : 0 }));
+    assert.deepStrictEqual(cell(okRepo({ branches: list(8), unmergedTotal: 70 }), 'Open branches'), { c: 'plain', t: '70', note: '60 stale' });
+    assert.deepStrictEqual(cell(okRepo({ branches: list(1, 5), unmergedTotal: 60 }), 'Open branches'), { c: 'plain', t: '60', note: '5+ stale' });
+    assert.deepStrictEqual(cell(okRepo({ branches: list(1), unmergedTotal: 60 }), 'Open branches'), { c: 'plain', t: '60' });
+  }));
   check(test('open branches: none → na "0"', () => assert.deepStrictEqual(cell(okRepo(), 'Open branches'), { c: 'na', t: '0' })));
 
   // Fetched (the old Origin data, unchanged)

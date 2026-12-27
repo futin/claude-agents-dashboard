@@ -11,20 +11,21 @@ the Projects sub-view and every other section run no poll.
 **The poll.** `useGitStats` fetches on mount, then every **30s** while the page is visible; a `visibilitychange` back to visible polls at once and restarts
 the 30s, and going hidden drops the timer, so a backgrounded tab makes no requests. The schedule is `startGitPoll` in `client/src/lib/gitPoll.ts`, written
 against injected timer and visibility functions so `test/git/git-stats-client.test.ts` drives it with fakes; the hook only hands it `document` and `window`.
-`startGitPoll` also reports when it next fires, which the hook exposes as `nextPollAtMs` beside `polling` and `skewMs` (client receipt minus the payload's
-`generatedAt`; the clock chip reads the fetch schedule shifted by it, while the ages in the layouts are taken against `serverNow()`,
-`client/src/lib/serverClock.ts`). A `refresh()` asked while a poll is out queues one more poll after it, so a poll that predates a
-fetch is never the last word. A `refresh()` poll — Local sync `now`, the poll after a Fetch all or a quick pull/push, and the one it queues — asks for
-`?fresh=1`, so it never gets the server's shared copy of a read that predates what the user just did; the timer's, the visibility and the follow-up polls
-do not. The mount's poll asks for `?stale=ok`, and on a `stale` answer the hook shows it, leaves `updatedAt` and `skewMs` alone (an
-old `generatedAt` says nothing about the clocks) and polls again at once. Which URL a poll asks for and what its answer does are `gitStatsUrl` and
-`gitStatsAnswer` in `gitPoll.ts`, beside `isGitStatsBody` and `skewOf`. A failed poll keeps the last payload and sets `error`. Before the first payload the body reads a muted "Loading…", as
-Management › Projects does; a first poll that fails turns it into "Couldn't load git stats. Retrying every 30s."
+`startGitPoll` also reports when it next fires, which the hook exposes as `nextPollAtMs` beside `polling`. A `refresh()` asked while a poll is out queues one
+more poll after it, so a poll that predates a fetch is never the last word: `createPollGate`'s `end()` hands its gate straight to the queued poll, so no third
+poll can start beside that one. A `refresh()` poll — Local sync `now`, the poll after a Fetch all or a quick pull/push, and the one it queues — asks for
+`?fresh=1`, so it never gets the server's shared copy of a read that predates what the user just did; the timer's, the visibility and the follow-up polls do
+not. The mount's poll asks for `?stale=ok`, and on a `stale` answer the hook shows it, leaves `updatedAt` alone and polls again at once. Which URL a poll asks
+for and what its answer does are `gitStatsUrl` and `gitStatsAnswer` in `gitPoll.ts`, beside `isGitStatsBody`. A failed poll keeps the last payload and sets
+`error`. Before the first payload the body reads a muted "Loading…", as Management › Projects does; a first poll that fails turns it into "Couldn't load git
+stats. Retrying every 30s."
 Each request carries `pollFetch`'s 30s bound (`client/src/lib/pollSeq.ts`), so a hung one fails as any failed poll does and frees `createPollGate` for the next.
 
 **The clock chip** (`GitClockChip.tsx`). The band has no right slot any more; at the right end of `.git-toolbar`, across from the layout switcher (under it on a
 phone), sits one button holding two meters, SYNC (the 30s re-read) and FETCH (the server's timer), and a caret. Its readings are pure functions in
-`client/src/lib/gitClock.ts`: SYNC reads `syncing…`, `failed`, or the countdown; FETCH reads `fetching…` (payload running, or this tab's own POST out), `off`,
+`client/src/lib/gitClock.ts`, and each takes the clock its times are in: SYNC runs on a timer of this browser, so it is read against `Date.now()`; the fetch
+schedule is the server's, so FETCH and the early polls below are read against `serverNow()` (`client/src/lib/serverClock.ts`), as every age in the layouts is.
+SYNC reads `syncing…`, `failed`, or the countdown; FETCH reads `fetching…` (payload running, or this tab's own POST out), `off`,
 `…` (no schedule known), `overdue`, `0s`, or the countdown. When FETCH first reaches `0s` for a given `nextAtMs` the chip asks for one early poll 3s later, and
 while a payload says a fetch is running it polls every 3s until it clears; both only while the tab is visible, since a hidden tab that kept polling would keep
 the server watched forever. The chip opens a popover (`.git-pop`, dismissed by `useDismiss`, anchored to the chip's right edge and capped at `100vw - 32px`)
@@ -57,7 +58,10 @@ folder), **1** a note (no remote, a detached HEAD, a gone upstream, stale branch
 `needs`, 2 is `look`, 1 or none is `quiet`, and any non-`ok` state is `dead`. The rank is `needs`, `look`, `quiet`, `dead`, then the summed severity
 descending, then pin order, so a repo moves between levels but equal repos never reorder. A branch is **stale** at `behind >= 20` or untouched for 7 days.
 **Calm:** uncommitted work under a session whose status is `working`, on the repo's checked-out branch, is sev 1 with `calm: true` and adds no Sync verb. Only a
-`working` agent calms it: a waiting or idle one does not.
+`working` agent calms it: a waiting or idle one does not. The Sync menu names that commit all the same (**The keys**, below).
+**The stale count** (`gitStaleCount`) covers the branches the server cut too (it lists the newest 50). They are at least as old as the last listed one, so when
+that one is untouched for 7 days they are all stale and the count is exact; otherwise nothing is known of them and it reads as a minimum, `5+` (`gitStaleText`).
+The level's note, the Matrix cell and the Inspector's header and foot all print this one count.
 
 **The session join** (`agentOn`). `GitView` reads `useSessions({limit: 50})`, the same cap Sync's run scan uses. A session sits on a branch when its
 `projectPath` equals or lies under the repo's `toplevel`, its pin `path`, its `mainWorktree` (so a pin on a linked worktree finds the agent in the main
@@ -65,7 +69,10 @@ checkout, whose branch carries no `worktreePath`), or that branch's `worktreePat
 `working` reads `working`, `question` reads `waiting` (`needs answer`), `idle` reads `idle <age>`, and `incomplete` is no agent; several sessions on one
 branch pick working over waiting over idle, then the most recent.
 
-**The keys** (`GitKeys`). **Sync** is labelled with its verbs (`Sync · commit + pull + push`, from `gitSyncVerbs`, calm problems excluded).
+**The keys** (`GitKeys`). What Sync would do is one list of steps, `gitSyncSteps` in `client/src/lib/gitLevels.ts`: commit, pull, push, prune, in the order
+git-sync does them. **Sync** is labelled with them (`Sync · commit + pull + push + prune`, `gitSyncVerbs`; work on the trunk reads `update main`) and the menu
+spells them out (`syncPlanText`), so the two cannot name different work. One step differs on purpose: a calm commit is not on the key, since nobody has to act
+on it, but git-sync knows nothing of agents and commits those files too, so the menu says "commits 3 files an agent is working on".
 In `GitKeys` and on a Branches card it is the left half of a split key (`.git-split`) whose caret (`.git-split-caret`) opens Pull · Push · Sync with Claude
 (`GitQuickMenu`, each item's state from `quickMenu` in `client/src/lib/gitQuick.ts`; the Sync with Claude item's sub is `syncPlanText`, what Sync would do — "Pushes main, prunes 2 merged branches" — or a generic line when it has nothing to do). The split draws even where the host cannot spawn or Sync is off for the repo (**Sync**, below), with the Sync half
 disabled, since Pull and Push need no session; while a quick op runs on the repo both halves are disabled. The Inspector pane's "Clean up via Sync" stays a
@@ -80,8 +87,9 @@ leads is `gitKeyRoles` (`client/src/lib/gitLevels.ts`); the Sync key's disabled 
 repo's key live while another POST is out although the menu's Sync with Claude item is disabled then — a known difference, pinned by a test; the menu's
 placement and arrow-key focus are `client/src/lib/gitQuickMenu.ts`. **Unpin** is the only key on a dead repo and goes through `usePins`. **Open PR**
 is a link on a Ready card in Branches, from `gitCompareUrl` (`client/src/lib/gitLinks.ts`) over `originUrl`, for `github.com` and `gitlab.com` only: any other
-host gets no key. **Open folder** is on the Inspector pane for an `ok` repo with a path: `useOpenFolder` posts `POST /api/open-folder` `{path}` with the Answer
-token, and the server runs macOS `open` on it only when the path string-equals a stored pin's, listed or not, the same set Pull
+host gets no key. **Open folder** is on the Inspector pane for an `ok` repo with a path, unless the payload's `canOpenFolder` is false (a host without macOS
+`open`): `useOpenFolder` posts `POST /api/open-folder` `{path}` with the Answer token, and the server runs macOS `open` on it only when the path string-equals a
+stored pin's, listed or not, the same set Pull
 and Push reach (`server/lib/open-folder.ts`, argv through `runChildOk`, no
 shell). The order of its answers is `405` for a non-POST, `403 bad token` or
 `read-only from this network`, `400`, `501 open folder needs macOS`, `403 not a pinned project` for a path that is not absolute (a relative or `-`-prefixed
@@ -93,7 +101,7 @@ then `200 {ok: true}`; the hook turns each into a note under the toolbar. It is 
 (`↓ behind ↑ ahead`, a zero muted), and the last-commit age. The bar grows behind to the left and ahead to the right on one scale per repo: the largest count
 among the repo's listed branches fills its 56px half, and a non-zero count never drops below 2px (`client/src/lib/gitBar.ts`). A branch whose
 `ahead`/`behind` are null draws neither bar nor numbers; that is keyed on the branch's own counts (`gitBranchCounts`), not on `repo.trunk`, because a named
-trunk with no base ref also yields null counts. Below `md` the bar drops and the numbers stay. Every listed branch shows. Inbox adds "N more not
+trunk with no base ref also yields null counts. Below `md` the bar drops and the numbers stay. Every listed branch shows. Inbox and Inspector add "N more not
 shown (over 50)" when `unmergedTotal` is over 50, the server's cap; Matrix adds "N merged branches hidden" for a non-zero `mergedCount`; Inspector splits the
 list into Active and Stale, and its foot line says how many merged ones can be deleted. A non-`ok` repo shows its one sentence instead of a body.
 

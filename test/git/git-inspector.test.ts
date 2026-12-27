@@ -7,7 +7,7 @@ import assert from 'node:assert';
 
 import { createElement } from 'react';
 
-import type { RepoGitStats } from '../../shared/types.js';
+import type { GitBranch, RepoGitStats } from '../../shared/types.js';
 import type { GitLayoutProps } from '../../client/src/components/management/gitLayoutProps.js';
 import { $, click, installDom, render, test, type Dom } from '../client-dom.js';
 
@@ -29,7 +29,7 @@ function okRepo(name: string): Ok {
 
 const REPOS: RepoGitStats[] = [okRepo('alpha'), okRepo('beta'), okRepo('gamma')];
 
-function props(): GitLayoutProps {
+function props(over: Partial<GitLayoutProps> = {}): GitLayoutProps {
   return {
     repos: REPOS, sessions: [], nowMs: NOW, clock: undefined, narrow: false, setLayout: () => {},
     sync: {
@@ -39,7 +39,7 @@ function props(): GitLayoutProps {
     fetchCtl: { start: () => {}, pending: false, failure: null, tokenStored: false },
     quick: { run: () => {}, runningFor: () => null, note: null, clearNote: () => {}, tokenStored: false },
     unpin: { busy: null, run: () => {} },
-    openFolder: () => {},
+    openFolder: () => {}, canOpenFolder: undefined, ...over,
   };
 }
 
@@ -162,6 +162,38 @@ export async function run(): Promise<number> {
     const same = { title: false, caretOn: true, foot: '2 merged branches can be deleted.' };
     assert.deepStrictEqual(await look(null), { ...same, disabled: false, primary: [true, true], cleanUp: true, reason: false });
     assert.deepStrictEqual(await look('worktree'), { ...same, disabled: true, primary: [false, false], cleanUp: false, reason: true });
+  }));
+
+  tally(await test('Open folder: no key when the server says it cannot, a key when it can and when an older server does not say', async () => {
+    const seen: Record<string, boolean> = {};
+    for (const can of [false, true, undefined]) {
+      localStorage.clear();
+      const m = await render(createElement(GitInspector, props({ canOpenFolder: can })));
+      seen[String(can)] = [...m.container.querySelectorAll('.ins-head .git-key')].some(k => k.textContent === 'Open folder');
+      await m.unmount();
+    }
+    assert.deepStrictEqual(seen, { false: false, true: true, undefined: true });
+  }));
+
+  tally(await test('70 unmerged branches, 50 listed, 10 fresh: the Stale header and foot say 60, and the lists end with the 20 not shown', async () => {
+    localStorage.clear();
+    const branches: GitBranch[] = Array.from({ length: 50 }, (_, i) =>
+      ({ name: `b${i}`, ahead: 1, behind: 0, lastCommitMs: i < 10 ? NOW : NOW - 8 * 86_400_000, worktreePath: null }));
+    const look = async (repo: Ok) => {
+      const m = await render(createElement(GitInspector, props({ repos: [repo] })));
+      const seen = {
+        heads: [...m.container.querySelectorAll('.git-in-hd span')].map(s => s.textContent), foot: m.container.querySelector('.git-in-foot span')?.textContent,
+        more: m.container.querySelector('.git-in-pane')?.textContent?.match(/\d+ more not shown \(over 50\)/)?.[0],
+      };
+      await m.unmount();
+      return seen;
+    };
+    assert.deepStrictEqual(await look({ ...okRepo('delta'), branches, unmergedTotal: 70 }), {
+      heads: ['10 · ↓ behind main · ↑ ahead', '60 · ≥ 20 behind or idle a week'], foot: '60 stale branches to review.', more: '20 more not shown (over 50)',
+    });
+    assert.deepStrictEqual(await look({ ...okRepo('delta'), branches, unmergedTotal: 50 }), {
+      heads: ['10 · ↓ behind main · ↑ ahead', '40 · ≥ 20 behind or idle a week'], foot: '40 stale branches to review.', more: undefined,
+    });
   }));
 
   await dom.restore();

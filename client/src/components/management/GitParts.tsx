@@ -8,7 +8,7 @@ import { gitBranchChipText, gitBranchCounts } from '../../lib/gitStatsText';
 import type { GitQuickControl } from '../../hooks/useGitQuick';
 import type { GitSyncControl } from '../../hooks/useGitSync';
 import { quickMenu, quickSyncState } from '../../lib/gitQuick';
-import { GIT_LEVEL_DOT, agentOn, gitKeyRoles, isStaleBranch, type GitAgent, type GitAssessed, type GitLevel } from '../../lib/gitLevels';
+import { GIT_LEVEL_DOT, agentOn, gitKeyRoles, isOkAssessed, isStaleBranch, type GitAgent, type GitAssessed, type GitLevel, type OkAssessed } from '../../lib/gitLevels';
 import { canSync, syncKeyDisabled, syncKeyLabel, syncOffText, type OkRepo } from '../../lib/gitSync';
 import type { GitLayoutProps } from './gitLayoutProps';
 import { GitQuickMenu, type GitQuickMenuItem } from './GitQuickMenu';
@@ -46,8 +46,8 @@ export function GitSyncGlyph() {
  * session and the menu says why; a plain key has no place for the reason, so it does not draw. Nor has it a quick control to read, so its caller passes
  * `blocked` while a quick op runs on the repo; the split works that out itself and ignores it.
  */
-export function GitSyncButton({ repo, sync, verbs, primary, label, quick, blocked }: {
-  repo: RepoGitStats;
+export function GitSyncButton({ a, sync, verbs, primary, label, quick, blocked }: {
+  a: GitAssessed;
   sync: GitSyncControl;
   verbs?: readonly string[];
   primary?: boolean;
@@ -55,8 +55,9 @@ export function GitSyncButton({ repo, sync, verbs, primary, label, quick, blocke
   quick?: GitQuickControl;
   blocked?: boolean;
 }) {
-  if (!canSync(repo)) return null;
-  if (quick) return <GitSyncSplit repo={repo} sync={sync} verbs={verbs} primary={primary} label={label} quick={quick} />;
+  if (!isOkAssessed(a) || !canSync(a.repo)) return null;
+  const { repo } = a;
+  if (quick) return <GitSyncSplit a={a} sync={sync} verbs={verbs} primary={primary} label={label} quick={quick} />;
   if (!sync.available || syncOffText(repo) !== null) return null;
   return <GitSyncKey repo={repo} sync={sync} verbs={verbs} primary={primary} label={label} blocked={blocked} />;
 }
@@ -90,19 +91,20 @@ function GitSyncKey({ repo, sync, verbs, primary, label, blocked = false }: {
   );
 }
 
-function GitSyncSplit({ repo, sync, verbs, primary, label, quick }: {
-  repo: OkRepo;
+function GitSyncSplit({ a, sync, verbs, primary, label, quick }: {
+  a: OkAssessed;
   sync: GitSyncControl;
   verbs?: readonly string[];
   primary?: boolean;
   label?: string;
   quick: GitQuickControl;
 }) {
+  const { repo } = a;
   const [open, setOpen] = useState(false);
   const caret = useRef<HTMLButtonElement | null>(null);
   const op = quick.runningFor(repo);
   const syncState = quickSyncState(sync.phaseFor(repo), sync.starting === repo.toplevel);
-  const menu = quickMenu(repo, {
+  const menu = quickMenu(a, {
     writeAccess: sync.writeAccess, tokenRequired: sync.tokenRequired, tokenStored: quick.tokenStored, syncAvailable: sync.available, syncState,
     quickRunning: op !== null, syncPending: sync.pending,
   });
@@ -243,7 +245,7 @@ export function GitKeys({ a, ctx, bare = false, compact = false, work = false }:
           {compact ? 'Retry' : 'Retry fetch'}
         </button>
       )}
-      <GitSyncButton repo={a.repo} sync={ctx.sync} verbs={bare || compact ? [] : a.verbs} primary={syncPrimary} quick={ctx.quick} />
+      <GitSyncButton a={a} sync={ctx.sync} verbs={bare || compact ? [] : a.verbs} primary={syncPrimary} quick={ctx.quick} />
     </>
   );
 }

@@ -1233,6 +1233,26 @@ export async function run(): Promise<number> {
     });
   }));
 
+  check(await test('#946: tags named like the branch and like its upstream → plain names, and the upstream counts stay', async () => {
+    await withGitFixture(async fx => {
+      const { work } = featBehindTwo(fx);
+      fx.git(work, ['tag', 'feat', 'main']);
+      fx.git(work, ['tag', 'origin/feat', 'main']);
+      const r = ok(await read(work));
+      assert.strictEqual(r.branch, 'feat');
+      assert.deepStrictEqual(r.currentVsUpstream, { upstream: 'origin/feat', counts: { ahead: 0, behind: 2 } });
+    });
+  }));
+
+  check(await test('#946: a tag named like the trunk → branch main, on the trunk, level with origin', async () => {
+    await withGitFixture(async fx => {
+      const work = cleanClone(fx);
+      fx.git(work, ['tag', 'main']);
+      const r = ok(await read(work));
+      assert.deepStrictEqual({ branch: r.branch, onTrunk: r.onTrunk, trunkVsOrigin: r.trunkVsOrigin }, { branch: 'main', onTrunk: true, trunkVsOrigin: { ahead: 0, behind: 0 } });
+    });
+  }));
+
   check(await test('upstream: 2 behind plus 1 unpushed local commit → 1 ahead, 2 behind; calls one at a time', async () => {
     await withGitFixture(async fx => {
       const { work } = featBehindTwo(fx);

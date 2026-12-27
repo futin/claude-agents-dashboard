@@ -454,3 +454,14 @@ test('T4.23 committed: a reverted change is not marked as on origin when an iden
   assert.equal(fs.readFileSync(path.join(w.a, 'f.txt'), 'utf8'), file(''), 'precondition: the rebase dropped the commit and its change is gone')
   assert.deepEqual(json.committed, [{ sha: own, subject: 'picked', onOrigin: false, dropped: true }])
 })
+
+test('T4.24 #946: a tag named like the trunk: switchedFrom is null on the trunk, and the trunk still fast-forwards', (t) => {
+  const w = world(t)
+  w.git(w.a, 'tag', 'main')
+  w.commit(w.b, { file: 'one.txt', content: '1\n', msg: 'b commit one' })
+  w.git(w.b, 'push', 'origin', 'main')
+  const { json } = w.cli(w.a, ['sync'])
+  assert.equal(json.ok, true, JSON.stringify(json))
+  assert.equal(json.switchedFrom, null)
+  assert.equal(json.pulled, 1)
+})

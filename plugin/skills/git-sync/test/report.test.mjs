@@ -196,6 +196,18 @@ test('T13.6 a commit made on feat after preflight is listed under ## Committed',
   assert.ok(markdown.includes(`${shortSha} later work on feat`), markdown)
 })
 
+// #946: `<startHead>..v2` reads the tag when a tag has the branch's name, and the tag stands at the start.
+test('T13.6b a tag named like the start branch: the run\'s commit is still listed, before sync and after it', (t) => {
+  const w = world(t)
+  w.git(w.a, 'checkout', '-b', 'v2')
+  w.git(w.a, 'tag', 'v2')
+  ok(w, 'preflight')
+  const tip = w.commit(w.a, { file: 'later.txt', content: 'later\n', msg: 'later work on v2' })
+  assert.deepEqual(sectionOf(reportOf(w).markdown, 'Committed'), [`- ${short(w, tip)} later work on v2`])
+  ok(w, 'sync')
+  assert.deepEqual(sectionOf(reportOf(w).markdown, 'Committed'), [`- ${short(w, tip)} later work on v2`])
+})
+
 test('T13.7 after a red trunk, a locally-merged branch is kept with a planned-delete-skipped reason', (t) => {
   const w = mergedLocallyOnly(t, 'red')
   const pushed = w.cli(w.a, ['push-trunk']).json
