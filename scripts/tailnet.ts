@@ -37,6 +37,9 @@
  * that removes each. The script keeps no record of its own, which would be a second number to keep in sync, and never removes one by itself: backlog-manager
  * registers the same shape on the same node, and nothing in tailscaled says whose it is.
  *
+ * A `tailscale serve` that someone runs without `--bg` holds its listener only while it runs. No `off` ends it and no `up` may replace it, so it is never a
+ * left-over: a failed `down` says what holds the listener, and `status` names every one, because `tailscale serve status` itself leaves them out.
+ *
  * Ported from backlog-manager's `scripts/tailnet.mjs`, which exists for the
  * same reason one variable over.
  *
@@ -202,12 +205,27 @@ interface Listener {
   mode: Mode;
   /** What `/` is proxied to; undefined when it serves something else, such as a folder. */
   target: string | undefined;
+  /** Held by a running `tailscale serve` without `--bg`. */
+  foreground: boolean;
 }
 
-/** The part of `serve status --json` read here (Tailscale's `ipn/serve.go`); any of it may be missing. */
+/** The part of `serve status --json` read here (Tailscale's `ipn/serve.go`); any of it may be missing. `Foreground` is keyed by session. */
 interface ServeConfig {
   TCP?: Record<string, { HTTP?: boolean; HTTPS?: boolean } | null> | null;
   Web?: Record<string, { Handlers?: Record<string, { Proxy?: string } | null> | null } | null> | null;
+  Foreground?: Record<string, ServeConfig | null> | null;
+}
+
+/** The web listeners of one configuration: the background one, or that of one foreground session. */
+function listenersOf(config: ServeConfig | null, foreground: boolean): Listener[] {
+  const web = Object.entries(config?.Web ?? {});
+  return Object.entries(config?.TCP ?? {}).flatMap(([port, tcp]) => {
+    const mode: Mode | undefined = tcp?.HTTPS ? 'https' : tcp?.HTTP ? 'http' : undefined;
+    if (!mode) return [];
+    // Keyed `<host>:<port>`.
+    const target = web.filter(([key]) => key.slice(key.lastIndexOf(':') + 1) === port).map(([, site]) => site?.Handlers?.['/']?.Proxy).find(Boolean);
+    return [{ port: Number(port), mode, target, foreground }];
+  });
 }
 
 /** What tailscaled has registered on this node, by any project. Undefined when it cannot be told, which is not the same as an empty list. */
@@ -220,19 +238,16 @@ function registered(cli: string): Listener[] | undefined {
   } catch {
     return undefined;
   }
-  const web = Object.entries(config?.Web ?? {});
-  return Object.entries(config?.TCP ?? {}).flatMap(([port, tcp]) => {
-    const mode: Mode | undefined = tcp?.HTTPS ? 'https' : tcp?.HTTP ? 'http' : undefined;
-    if (!mode) return [];
-    // Keyed `<host>:<port>`.
-    const target = web.filter(([key]) => key.slice(key.lastIndexOf(':') + 1) === port).map(([, site]) => site?.Handlers?.['/']?.Proxy).find(Boolean);
-    return [{ port: Number(port), mode, target }];
-  });
+  return [...listenersOf(config, false), ...Object.values(config?.Foreground ?? {}).flatMap(session => listenersOf(session, true))];
 }
+
+const FOREGROUND_HOLDER = 'held by a foreground `tailscale serve` (one without --bg): stop that command to end it, `off` does not';
+
+const shownTarget = ({ target }: Listener): string => (target ? `points at ${target}` : 'has no proxy on /');
 
 /** Name the listeners an earlier `WEB_PORT` may have left: the shape `up --http` makes, on another number. Only named, never removed (see the header). */
 async function printLeftOvers(cli: string, port: number, listeners: Listener[] | undefined): Promise<void> {
-  const left = (listeners ?? []).filter(l => l.mode === 'http' && l.port !== port && l.target === localTarget(l.port));
+  const left = (listeners ?? []).filter(l => !l.foreground && l.mode === 'http' && l.port !== port && l.target === localTarget(l.port));
   if (left.length === 0) return;
   const lines = ['', 'plain HTTP is also registered on these ports, by an earlier WEB_PORT or by another project — remove only what is yours:'];
   for (const { port: old } of left) {
@@ -329,14 +344,17 @@ function reportServeFailure(mode: Mode, port: number): void {
   process.stderr.write(lines.join('\n'));
 }
 
-/** An `off` that failed. Tailscale refuses one for a listener it does not hold, and no permission fixes that, so a list that lacks it is the answer. */
+/**
+ * An `off` that failed. Tailscale refuses one for a listener it does not hold in the background, and no permission fixes that, so the list has the answer when
+ * it lacks the listener or has it only in the foreground.
+ */
 function reportOffFailure(mode: Mode, port: number, listeners: Listener[] | undefined): void {
   const listener = shownListener(mode, port);
   const listenPort = mode === 'https' ? HTTPS_LISTEN_PORT : port;
-  const absent = listeners !== undefined && !listeners.some(l => l.mode === mode && l.port === listenPort);
-  const lines = absent
-    ? ['', `nothing is registered for ${listener}.`, '']
-    : ['', `tailscale could not switch off ${listener}.`, '', ...LOGIN_AND_OPERATOR_ADVICE];
+  const held = listeners?.filter(l => l.mode === mode && l.port === listenPort);
+  let lines = ['', `tailscale could not switch off ${listener}.`, '', ...LOGIN_AND_OPERATOR_ADVICE];
+  if (held?.length === 0) lines = ['', `nothing is registered for ${listener}.`, ''];
+  else if (held?.every(l => l.foreground)) lines = ['', `${listener} is ${FOREGROUND_HOLDER}.`, ''];
   process.stderr.write(lines.join('\n'));
 }
 
@@ -427,10 +445,13 @@ async function status({ port, cli: found, dryRun }: Ctx): Promise<number> {
 
   const listeners = registered(cli);
   // Said as a fact, not a fault: another project may hold 443 on purpose.
-  const https = listeners?.find(l => l.mode === 'https' && l.port === HTTPS_LISTEN_PORT);
+  const https = listeners?.find(l => !l.foreground && l.mode === 'https' && l.port === HTTPS_LISTEN_PORT);
   if (https && https.target !== localTarget(port)) {
-    const now = https.target ? `points at ${https.target}` : 'has no proxy on /';
-    process.stdout.write(`${shownListener('https', port)} ${now}; \`pnpm tailnet\` would point it at ${localTarget(port)} (WEB_PORT)\n`);
+    process.stdout.write(`${shownListener('https', port)} ${shownTarget(https)}; \`pnpm tailnet\` would point it at ${localTarget(port)} (WEB_PORT)\n`);
+  }
+  // Whatever they point at: the CLI's list above does not show them, and tailscaled refuses `up` on a port one of them holds.
+  for (const l of listeners?.filter(l => l.foreground) ?? []) {
+    process.stdout.write(`${l.mode.toUpperCase()} on ${l.port} ${shownTarget(l)}; ${FOREGROUND_HOLDER}\n`);
   }
   await printLeftOvers(cli, port, listeners);
   return 0;

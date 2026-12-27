@@ -106,6 +106,9 @@ Run `pnpm tailnet` (or `pnpm tailnet:local`) again: what tailscaled already hold
   `WEB_PORT`. `up --http`, `down --http` and `status` read `tailscale serve status --json` and name every other plain-HTTP listener that points at its own
   number, whether something listens behind it, and the command that removes it. The script does not remove one by itself: backlog-manager registers the same
   shape on the same node, and tailscaled does not say which project a listener belongs to.
+- **A foreground `tailscale serve`** (one that runs without `--bg`) holds its listener only while it runs. It is not named as a left-over: no `off` ends it, and
+  tailscaled refuses `pnpm tailnet` on a port it holds. `pnpm tailnet status` names it, which `tailscale serve status` does not, and a `pnpm tailnet down` that
+  fails on its port says that it holds the listener. Stop that command to free the port.
 
 ### When the CLI does not run
 

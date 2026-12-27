@@ -110,11 +110,17 @@ const proxy = (port: number): Record<string, string> => ({ Proxy: `http://127.0.
 /** The shape `up --http` leaves behind: plain HTTP, listener and target with one number. */
 const plain = (port: number): Listener => ({ port, scheme: 'HTTP', handler: proxy(port) });
 
-/** The stub's answer to `serve status --json` for these listeners, in the shape of Tailscale's `ipn/serve.go`. */
-const listJson = (...listeners: Listener[]): string => `printf '%s' '${JSON.stringify({
+/** These listeners as one configuration, in the shape of Tailscale's `ipn/serve.go`. */
+const serveConfig = (listeners: Listener[]): object => ({
   TCP: Object.fromEntries(listeners.map(l => [l.port, { [l.scheme]: true }])),
   Web: Object.fromEntries(listeners.map(l => [`box.tail.ts.net:${l.port}`, { Handlers: { '/': l.handler } }]))
-})}'`;
+});
+
+/** The stub's answer to `serve status --json` for these listeners. */
+const listJson = (...listeners: Listener[]): string => `printf '%s' '${JSON.stringify(serveConfig(listeners))}'`;
+/** The same for listeners held by a `tailscale serve` without `--bg`: tailscaled keeps those apart, one configuration per session. */
+const foregroundJson = (...listeners: Listener[]): string =>
+  `printf '%s' '${JSON.stringify({ Foreground: Object.fromEntries(listeners.map((l, i) => [`session${i}`, serveConfig([l])])) })}'`;
 
 /** The one printed line that holds `text`. */
 function lineWith(out: string, text: string): string {
@@ -477,6 +483,23 @@ export async function run(): Promise<number> {
     }
   }));
 
+  r(await testAsync('down: a listener held by a foreground `tailscale serve` is there, and neither `off` nor a permission ends it', async () => {
+    const [other, port] = await freePorts(2);
+    const on443: Listener = { port: 443, scheme: 'HTTPS', handler: proxy(port) };
+    for (const [mode, held, listener] of [['http', plain(port), `HTTP on ${port}`], ['https', on443, 'HTTPS on 443']] as const) {
+      const down = (list: string): Promise<Captured> =>
+        captured(() => COMMANDS.down({ mode, port, cli: stub({ serve: 'exit 1', list }).cli, dryRun: false }));
+      const { code, stderr } = await down(foregroundJson(plain(other), held));
+      assert.strictEqual(code, 1);
+      assert.ok(!stderr.includes('nothing is registered'), stderr);
+      assert.match(lineWith(stderr, listener), /foreground `tailscale serve`.*stop that command/);
+      for (const advice of REMEDIES) assert.ok(!stderr.includes(advice), `says ${advice}: ${stderr}`);
+      // A session on some other port says nothing about this one.
+      const elsewhere = await down(foregroundJson(plain(other)));
+      assert.ok(elsewhere.stderr.includes(`nothing is registered for ${listener}`), elsewhere.stderr);
+    }
+  }));
+
   r(await testAsync('down: passes on the CLI\'s code, and a list it cannot read is not an empty one', async () => {
     const port = await freePort();
     const ok = stub({});
@@ -554,9 +577,32 @@ export async function run(): Promise<number> {
     assert.ok(!(await on443(proxy(port))).stdout.includes('HTTPS on 443'));
   }));
 
+  r(await testAsync('status: names every foreground listener, which the CLI\'s own list leaves out, and does not offer to move 443 off one', async () => {
+    const [other, port] = await freePorts(2);
+    for (const target of [other, port]) {
+      const list = foregroundJson({ port: 443, scheme: 'HTTPS', handler: proxy(target) }, { port: 8443, scheme: 'HTTPS', handler: { Path: '/srv' } });
+      const { code, stdout } = await captured(() => COMMANDS.status({ mode: 'https', port, cli: stub({ list }).cli, dryRun: false }));
+      assert.strictEqual(code, 0);
+      assert.match(lineWith(stdout, 'HTTPS on 443'), new RegExp(`points at http://127\\.0\\.0\\.1:${target};.*foreground .*stop that command`));
+      assert.match(lineWith(stdout, 'HTTPS on 8443'), /no proxy on \/;.*foreground/);
+      assert.ok(!stdout.includes('would point it at'), stdout);
+    }
+  }));
+
+  r(await testAsync('up, down, status: a foreground plain-HTTP listener is no left-over, and gets no `off` that would fail', async () => {
+    const [old, port] = await freePorts(2);
+    for (const command of ['up', 'down', 'status'] as const) {
+      const { cli } = stub({ list: foregroundJson(plain(old)) });
+      const { code, stdout } = await captured(() => COMMANDS[command]({ mode: 'http', port, cli, dryRun: false }));
+      assert.strictEqual(code, 0, command);
+      assert.ok(!stdout.includes(`--http=${old} off`), `${command}: ${stdout}`);
+      if (command === 'status') assert.match(lineWith(stdout, `HTTP on ${old}`), /foreground/);
+    }
+  }));
+
   r(await testAsync('status: a list that holds nothing, or lacks a part, is no crash and no line about listeners', async () => {
     const port = await freePort();
-    for (const list of ['null', '{}', '[]', '{"TCP":null,"Web":null}', `{"TCP":{"${port + 1}":{"HTTP":true}}}`, `{"TCP":{"${port + 1}":null}}`]) {
+    for (const list of ['null', '{}', '[]', '{"TCP":null,"Web":null}', '{"Foreground":null}', '{"Foreground":{"session0":null}}', `{"TCP":{"${port + 1}":{"HTTP":true}}}`, `{"TCP":{"${port + 1}":null}}`]) {
       const { code, stdout, stderr } = await captured(() =>
         COMMANDS.status({ mode: 'http', port, cli: stub({ list: `printf '%s' '${list}'` }).cli, dryRun: false }));
       assert.deepStrictEqual([code, stdout, stderr], [0, `\n127.0.0.1:${port}: nothing there\n`, ''], list);
