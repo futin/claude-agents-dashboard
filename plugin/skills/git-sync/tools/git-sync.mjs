@@ -756,6 +756,42 @@ const SAFE_MUTATE_CONFIG = [
   '-c', 'core.hooksPath=/dev/null',
 ]
 
+// The commits `revs` selects, newest first. `key` is what a rebase keeps of a commit: its author, author date and subject.
+function commitList(ctx, revs) {
+  const out = gitOk(ctx.root, ['-c', 'log.showSignature=false', 'log', '--format=%H%x00%P%x00%s%x00%an%x00%ae%x00%aI', ...revs, '--'], { env: ctx.env })
+  if (out === '') return []
+  return out.split('\n').map((line) => {
+    const [sha, parents, subject, ...author] = line.split('\0')
+    return { sha, subject, merge: parents.includes(' '), key: [subject, ...author].join('\0') }
+  })
+}
+
+// R53: the commits this run made on the branch it started on, read before the rebase, the last moment `startHead` can tell them from the pulled ones.
+// What origin already has is left out, so a second `sync` in one run does not count the first one's pull. `null` without a preflight to start from.
+function runCommits(ctx, trunk) {
+  const { startBranch, startHead } = readState(ctx, 'preflight') ?? {}
+  if (!startBranch || !startHead || !refExists(ctx, `refs/heads/${startBranch}`)) return null
+  // `rebase-refused` is the stop for a missing `origin/<trunk>` (#931), so this must not fail on it first.
+  const onOrigin = refExists(ctx, `refs/remotes/origin/${trunk}`) ? [`^refs/remotes/origin/${trunk}`] : []
+  return { startBranch, commits: commitList(ctx, [`${startHead}..refs/heads/${startBranch}`, ...onOrigin]) }
+}
+
+// R53: the same commits as they are after the rebase. Only the trunk was rewritten, so on any other branch the shas still hold. On the trunk, commits with
+// one key are paired newest first: the run's own sit on top of any older unpushed one. One with no match was dropped, its change being on origin already;
+// a merge commit with no match was flattened by the rebase, which says nothing about origin, and the commits it brought in are in the list themselves.
+function committedAfterRebase(ctx, trunk, { startBranch, commits }) {
+  const rewritten = new Map()
+  if (startBranch === trunk && commits.length > 0) {
+    for (const { key, sha } of commitList(ctx, [`refs/remotes/origin/${trunk}..HEAD`])) rewritten.set(key, [...(rewritten.get(key) ?? []), sha])
+  }
+  return commits.flatMap(({ sha, subject, merge, key }) => {
+    if (startBranch !== trunk) return [{ sha, subject, onOrigin: false }]
+    const now = rewritten.get(key)?.shift()
+    if (now) return [{ sha: now, subject, onOrigin: false }]
+    return merge ? [] : [{ sha, subject, onOrigin: true }]
+  })
+}
+
 // Phase 2 (§4): fetch with prune, get the trunk checked out and tracking `origin/<trunk>`, then
 // rebase it onto the fetched tip so the two-machine flow this skill exists for — commit here, sync
 // there — replays cleanly instead of merging. `git pull` is deliberately never used: it would let
@@ -785,6 +821,8 @@ function sync(ctx) {
   if (fetchResult.status !== 0) {
     throw new Stop('fetch-failed', { root: ctx.root, stderr: fetchResult.stderr.trim() })
   }
+
+  const own = runCommits(ctx, trunk)
 
   // A local trunk branch is reused as-is; when only the remote-tracking one survived (a fresh
   // clone, or a local branch deleted between runs), a tracking branch is created from it instead,
@@ -850,7 +888,15 @@ function sync(ctx) {
   const changed = lockfileChanged(ctx, fromSha, after)
   if (changed) markInstallPending(ctx, after, 'lockfile-changed')
 
-  return { trunk, switchedFrom, before, after, pulled, lockfileChanged: changed }
+  return {
+    trunk,
+    switchedFrom,
+    before,
+    after,
+    pulled,
+    lockfileChanged: changed,
+    ...(own ? { committed: committedAfterRebase(ctx, trunk, own) } : {}),
+  }
 }
 
 // §9: each Node lockfile, its package manager and the install that never rewrites it. The first one present wins — only one ever is in practice, but a
@@ -2831,8 +2877,18 @@ function shQuote(s) {
   return SAFE_SH_TOKEN.test(s) ? s : `'${s.replace(/'/g, "'\\''")}'`
 }
 
-// §12 "Committed": every commit made on the branch preflight started this run on, since the SHA it
+// §12 "Committed": the list `sync` recorded (R53). Without one, sync stopped or never ran, so the trunk has not moved and the log below is right.
+function committedLines(ctx, preflightState, syncState) {
+  if (!Array.isArray(syncState?.committed)) return commitsSince(ctx, preflightState)
+  return syncState.committed.map(({ sha, subject, onOrigin }) => {
+    const short = git(ctx.root, ['rev-parse', '--short', sha], { env: ctx.env })
+    return `- ${short.status === 0 ? short.stdout.trim() : sha.slice(0, 7)} ${subject}${onOrigin ? ` (already on origin/${syncState.trunk})` : ''}`
+  })
+}
+
+// Every commit made on the branch preflight started this run on, since the SHA it
 // started at — the model's own commit (stage-scan → commit) plus anything the user added by hand.
+// Right only while the trunk has not been rebased since preflight: `committedLines` decides that.
 // `startBranch` may since have been deleted (rare: a user branch that was itself merged and
 // cleaned up mid-run) or never existed as a ref name at all outside a test fixture, so a missing
 // ref quietly yields no commits rather than a crash.
@@ -3056,7 +3112,7 @@ function report(ctx) {
   ]
 
   const sections = [
-    ['Committed', commitsSince(ctx, preflightState)],
+    ['Committed', committedLines(ctx, preflightState, syncState)],
     ['Trunk', trunkLines(syncState, verifyState, pushTrunkState, surveyState, applyState)],
     ['Deleted', deleted],
     ['Kept', kept],

@@ -367,6 +367,135 @@ test('T13.15 I4/R30: after a second, no-op apply, ## Kept never claims an alread
   assert.ok(!markdown.includes('## Deleted'), markdown)
 })
 
+// #936: `sync` rebases the trunk, so on a run that starts there `startHead..main` read at report time names the pulled commits and gives every local
+// commit a new sha. These cases start on `main`, with commits waiting on origin.
+function pushFromB(w, ...subjects) {
+  for (const msg of subjects) w.commit(w.b, { file: `${msg}.txt`, content: `${msg}\n`, msg })
+  w.git(w.b, 'push', 'origin', 'main')
+}
+
+function ok(w, ...args) {
+  const result = w.cli(w.a, args)
+  assert.equal(result.status, 0, result.stdout + result.stderr)
+  return result.json
+}
+
+// The lines under one `## <heading>`, or null when the report has no such section.
+function sectionOf(markdown, heading) {
+  const lines = markdown.split('\n')
+  const from = lines.indexOf(`## ${heading}`)
+  if (from === -1) return null
+  const rest = lines.slice(from + 1)
+  return rest.slice(0, rest.indexOf(''))
+}
+const short = (w, rev) => w.git(w.a, 'rev-parse', '--short', rev)
+
+test('T13.16 trunk start, clean, 2 commits pulled: no ## Committed section', (t) => {
+  const w = world(t)
+  pushFromB(w, 'pulled 1', 'pulled 2')
+  ok(w, 'preflight')
+  ok(w, 'sync')
+
+  const { markdown } = reportOf(w)
+  assert.equal(sectionOf(markdown, 'Committed'), null, markdown)
+  assert.deepEqual(sectionOf(markdown, 'Trunk'), ['- pulled 2 commits'])
+})
+
+test('T13.17 trunk start, 1 commit made in the run and 1 pulled: only the own one, by the sha it has on the trunk now', (t) => {
+  const w = world(t)
+  pushFromB(w, 'pulled 1')
+  ok(w, 'preflight')
+  const before = w.commit(w.a, { file: 'own.txt', content: 'own\n', msg: 'own work' })
+  ok(w, 'sync')
+
+  const { markdown } = reportOf(w)
+  assert.notEqual(w.git(w.a, 'rev-parse', 'main'), before, 'the rebase should have given the commit a new sha')
+  assert.deepEqual(sectionOf(markdown, 'Committed'), [`- ${short(w, 'main')} own work`], markdown)
+  const printed = sectionOf(markdown, 'Committed')[0].split(' ')[1]
+  w.git(w.a, 'cat-file', '-e', printed)
+  assert.match(w.git(w.a, 'branch', '--contains', printed), /\bmain\b/)
+})
+
+test('T13.18 trunk start with an unpushed commit from before the run: that commit is not listed', (t) => {
+  const w = world(t)
+  pushFromB(w, 'pulled 1')
+  w.commit(w.a, { file: 'old.txt', content: 'old\n', msg: 'older local work' })
+  ok(w, 'preflight')
+  w.commit(w.a, { file: 'own.txt', content: 'own\n', msg: 'own work' })
+  ok(w, 'sync')
+
+  const { markdown } = reportOf(w)
+  assert.deepEqual(sectionOf(markdown, 'Committed'), [`- ${short(w, 'main')} own work`], markdown)
+})
+
+test('T13.19 trunk start, the own commit has the same change as a pulled one: listed as already on origin/main', (t) => {
+  const w = world(t)
+  w.commit(w.b, { file: 'same.txt', content: 'same\n', msg: 'same change, made on b' })
+  w.git(w.b, 'push', 'origin', 'main')
+  ok(w, 'preflight')
+  const own = w.commit(w.a, { file: 'same.txt', content: 'same\n', msg: 'same change, made here' })
+  ok(w, 'sync')
+
+  const { markdown } = reportOf(w)
+  assert.equal(w.git(w.a, 'rev-parse', 'main'), w.git(w.a, 'rev-parse', 'origin/main'))
+  assert.deepEqual(sectionOf(markdown, 'Committed'), [`- ${short(w, own)} same change, made here (already on origin/main)`], markdown)
+})
+
+test('T13.20 trunk start, 2 own commits with one subject and one second: both listed, each with its own sha', (t) => {
+  const w = world(t)
+  pushFromB(w, 'pulled 1')
+  // The third twin is older than the run: it has the same author, date and subject, and must not lend its sha to an own commit.
+  const twin = (file) => {
+    fs.writeFileSync(path.join(w.a, file), `${file}\n`)
+    w.git(w.a, 'add', file)
+    w.git(w.a, 'commit', '--date=2026-12-01T10:00:00Z', '-m', 'twin')
+  }
+  twin('0.txt')
+  ok(w, 'preflight')
+  twin('1.txt')
+  twin('2.txt')
+  ok(w, 'sync')
+
+  const { markdown } = reportOf(w)
+  assert.deepEqual(sectionOf(markdown, 'Committed'), [`- ${short(w, 'main')} twin`, `- ${short(w, 'main~1')} twin`], markdown)
+})
+
+test('T13.21 a carried PR-only trunk: the own commit is still listed after apply reset the trunk', (t) => {
+  const w = world(t)
+  w.stub('gh', {
+    byArgs: {
+      'rules/branches': { stdout: JSON.stringify([{ type: 'pull_request' }]) },
+      'pr list': { stdout: '[]' },
+      'pr create': { stdout: 'https://github.com/o/r/pull/7\n' },
+    },
+  })
+  pushFromB(w, 'pulled 1')
+  ok(w, 'preflight')
+  w.commit(w.a, { file: 'own.txt', content: 'own\n', msg: 'own work' })
+  ok(w, 'sync')
+  const sha = short(w, 'main')
+  surveyOf(w)
+  planCli(w, { carry: 'pr' })
+  publishTrunk(w)
+  assert.deepEqual(outcomes(applied(w)), [['carry-trunk', 'done', 'carried']])
+  assert.equal(w.git(w.a, 'rev-parse', 'main'), w.git(w.a, 'rev-parse', 'origin/main'))
+
+  const { markdown } = reportOf(w)
+  assert.deepEqual(sectionOf(markdown, 'Committed'), [`- ${sha} own work`], markdown)
+})
+
+test('T13.22 trunk start, sync stopped with rebase-conflict after an own commit: that commit is listed', (t) => {
+  const w = world(t)
+  w.commit(w.b, { file: 'f.txt', content: 'from b\n', msg: 'b edits f' })
+  w.git(w.b, 'push', 'origin', 'main')
+  ok(w, 'preflight')
+  const own = w.commit(w.a, { file: 'f.txt', content: 'from a\n', msg: 'a edits f' })
+  assert.equal(w.cli(w.a, ['sync']).json.stop, 'rebase-conflict')
+
+  const { markdown } = reportOf(w)
+  assert.deepEqual(sectionOf(markdown, 'Committed'), [`- ${short(w, own)} a edits f`], markdown)
+})
+
 // B5: the report for a trunk that only accepts PRs, and for the commits `carry-trunk` moved off it. Each case writes the state files the earlier phases
 // would have left, since the report is a pure render of them and the worlds that make a real carry are already built in apply.test.mjs.
 function writeStates(w, states) {

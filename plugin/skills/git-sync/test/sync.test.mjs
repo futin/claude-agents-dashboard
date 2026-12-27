@@ -309,7 +309,8 @@ test('T4.15 rebase-refused: a hidden local edit the rebase would overwrite is ke
     const tip = w.git(w.a, 'rev-parse', 'main')
     w.git(w.a, 'checkout', '-b', 'feat')
     w.git(w.a, 'update-index', flag, 'local.env')
-    fs.writeFileSync(path.join(w.a, 'local.env'), 'secret\n')
+    // Not the length of `shared`: git compares size and whole-second times, so an equal-length edit in the same second is invisible to the rebase.
+    fs.writeFileSync(path.join(w.a, 'local.env'), 'secret, only here\n')
 
     const result = w.cli(w.a, ['sync'])
     assert.equal(result.status, 2, result.stdout + result.stderr)
@@ -317,7 +318,7 @@ test('T4.15 rebase-refused: a hidden local edit the rebase would overwrite is ke
     assert.deepEqual({ ...result.json.detail, stderr: null }, { trunk: 'main', switchedFrom: 'feat', stderr: null })
     assert.match(result.json.detail.stderr, /local\.env/)
     assert.doesNotMatch(result.json.detail.stderr, /no rebase in progress/i)
-    assert.equal(fs.readFileSync(path.join(w.a, 'local.env'), 'utf8'), 'secret\n')
+    assert.equal(fs.readFileSync(path.join(w.a, 'local.env'), 'utf8'), 'secret, only here\n')
     assert.equal(w.git(w.a, 'branch', '--show-current'), 'main')
     assert.equal(w.git(w.a, 'rev-parse', 'main'), tip)
     for (const dir of ['rebase-merge', 'rebase-apply']) assert.equal(fs.existsSync(path.join(w.a, '.git', dir)), false, dir)
@@ -338,4 +339,69 @@ test('T4.16 rebase-refused: a trunk that tracks another remote while origin has 
   assert.equal(result.status, 2, result.stdout + result.stderr)
   assert.equal(result.json.stop, 'rebase-refused', result.stdout)
   assert.match(result.json.detail.stderr, /origin\/main/)
+
+  // #936: with a preflight, sync also reads the run's own commits against `origin/main`, which must not fail on the missing ref before the stop.
+  assert.equal(w.cli(w.a, ['preflight']).status, 0)
+  assert.equal(w.cli(w.a, ['sync']).json?.stop, 'rebase-refused')
+})
+
+// #936: the report's list of the run's own commits. Only `sync` can make it, since its rebase is what loses the answer.
+test('T4.17 committed: the own commits by their sha after the rebase, newest first, and a dropped one by its old sha', (t) => {
+  const w = world(t)
+  w.commit(w.b, { file: 'same.txt', content: 'same\n', msg: 'landed from b' })
+  w.git(w.b, 'push', 'origin', 'main')
+  w.commit(w.a, { file: 'old.txt', content: 'old\n', msg: 'before the run' })
+  assert.equal(w.cli(w.a, ['preflight']).status, 0)
+  const dropped = w.commit(w.a, { file: 'same.txt', content: 'same\n', msg: 'dropped' })
+  w.commit(w.a, { file: 'kept.txt', content: 'kept\n', msg: 'kept' })
+
+  const result = w.cli(w.a, ['sync'])
+  assert.equal(result.status, 0, result.stdout + result.stderr)
+  const committed = [
+    { sha: w.git(w.a, 'rev-parse', 'main'), subject: 'kept', onOrigin: false },
+    { sha: dropped, subject: 'dropped', onOrigin: true },
+  ]
+  assert.deepEqual(result.json.committed, committed)
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(w.ctx(w.a).stateDir, 'sync.json'), 'utf8')).committed, committed)
+
+  // The first sync's pull is on origin/main, so a second one in the same run does not count it.
+  w.commit(w.b, { file: 'b2.txt', content: 'b2\n', msg: 'second from b' })
+  w.git(w.b, 'pull', '--rebase', 'origin', 'main')
+  w.git(w.b, 'push', 'origin', 'main')
+  const subjects = w.cli(w.a, ['sync']).json.committed.map((c) => c.subject)
+  assert.ok(!subjects.includes('landed from b') && !subjects.includes('second from b'), subjects.join())
+})
+
+test('T4.18 committed: a start on another branch keeps the shas of that branch, and nothing committed is an empty list', (t) => {
+  const w = world(t)
+  w.commit(w.b, { file: 'b.txt', content: 'b\n', msg: 'from b' })
+  w.git(w.b, 'push', 'origin', 'main')
+  w.git(w.a, 'checkout', '-b', 'feat')
+  assert.equal(w.cli(w.a, ['preflight']).status, 0)
+  const own = w.commit(w.a, { file: 'own.txt', content: 'own\n', msg: 'own on feat' })
+  assert.deepEqual(w.cli(w.a, ['sync']).json.committed, [{ sha: own, subject: 'own on feat', onOrigin: false }])
+
+  assert.equal(w.cli(w.a, ['preflight']).status, 0)
+  assert.deepEqual(w.cli(w.a, ['sync']).json.committed, [])
+})
+
+test('T4.19 committed: absent without a preflight in this run, so the report falls back to its own log', (t) => {
+  const w = world(t)
+  const { json } = w.cli(w.a, ['sync'])
+  assert.equal(json.ok, true)
+  assert.ok(!('committed' in json), JSON.stringify(json))
+})
+
+test('T4.20 committed: a merge commit the rebase flattened is left out, and what it merged is listed', (t) => {
+  const w = world(t)
+  w.commit(w.b, { file: 'b.txt', content: 'b\n', msg: 'from b' })
+  w.git(w.b, 'push', 'origin', 'main')
+  assert.equal(w.cli(w.a, ['preflight']).status, 0)
+  w.git(w.a, 'checkout', '-b', 'side')
+  w.commit(w.a, { file: 'side.txt', content: 'side\n', msg: 'side work' })
+  w.git(w.a, 'checkout', 'main')
+  w.git(w.a, 'merge', '--no-ff', '-m', 'merge side', 'side')
+
+  const { json } = w.cli(w.a, ['sync'])
+  assert.deepEqual(json.committed, [{ sha: w.git(w.a, 'rev-parse', 'main'), subject: 'side work', onOrigin: false }])
 })
