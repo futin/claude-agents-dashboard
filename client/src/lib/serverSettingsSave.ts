@@ -1,13 +1,10 @@
 /**
- * serverSettingsSave.ts — what one `POST /api/settings` leaves on the Settings page: the failure line, the 403 flags, the settings to show and which keys
- * still read `saving…`. Apart from React so a test can pin every status; `useServerSettings` only applies the results.
- *
- * A 403 has no failure line: it becomes the token prompt or `READ_ONLY_TEXT` through `refusalFlags`, which already have their own rows — except the request
- * guard's (a host or cross-site refusal), which no token fixes, so its own text is the failure line.
+ * serverSettingsSave.ts — what one `POST /api/settings` leaves on the Settings page: why it was refused and for which keys, the settings to show and which
+ * keys still read `saving…`. Apart from React so a test can pin every status; `useServerSettings` only applies the results.
  */
 import type { ServerSettings } from '../../../shared/types';
 import type { WriteResult } from './postWrite';
-import { guardRefusalText, refusalFlags } from './writeRefusal';
+import { guardRefusalText } from './writeRefusal';
 
 /** `null` for a 2xx or a 403; otherwise why the row snapped back. `status` 0 is a request that never got an answer. */
 export function settingsSaveFailure(status: number): string | null {
@@ -17,24 +14,53 @@ export function settingsSaveFailure(status: number): string | null {
   return `Couldn't save the setting (HTTP ${status}).`;
 }
 
-/** What a save's answer changes. `flags` null leaves `needsToken` / `readOnly` as they were; `state` null leaves the shown settings as they were. */
+/**
+ * Why a save did not land. The write gate's two 403s have page wording of their own (the token prompt, `READ_ONLY_TEXT`); `guard` is the request guard's 403
+ * (a host or cross-site refusal, which no token fixes) in the server's words, and `failed` is everything else.
+ */
+export type SaveRefusal = { kind: 'token' | 'read-only' } | { kind: 'guard' | 'failed'; text: string };
+
+/** What a save's answer changes. `refusal` null means it landed; `state` null leaves the shown settings as they were. */
 export interface SettingsSaveOutcome {
-  saveError: string | null;
-  flags: { needsToken: boolean; readOnly: boolean } | null;
+  refusal: SaveRefusal | null;
   state: ServerSettings | null;
 }
 
-/**
- * A 403 sets its own flag and clears the other; a 2xx clears both and shows what the server echoed, not what was sent — the server clamps, so its body is
- * what the hooks will actually read. Any other status changes neither.
- */
+/** A 2xx shows what the server echoed, not what was sent — the server clamps, so its body is what the hooks will actually read. */
 export function settingsSaveOutcome(result: WriteResult): SettingsSaveOutcome {
-  // The request guard's 403 sets no flag (no token fixes it), so its own text is the row's only explanation.
-  const saveError = (result.status === 403 ? guardRefusalText(result.body) : null) ?? settingsSaveFailure(result.status);
-  if (result.refusal) return { saveError, flags: refusalFlags(result.refusal), state: null };
-  if (!result.ok) return { saveError, flags: null, state: null };
-  const body = result.body as ServerSettings | undefined;
-  return { saveError, flags: { needsToken: false, readOnly: false }, state: typeof body?.idleSecs === 'number' ? body : null };
+  if (result.ok) {
+    const body = result.body as ServerSettings | undefined;
+    return { refusal: null, state: typeof body?.idleSecs === 'number' ? body : null };
+  }
+  if (result.refusal) return { refusal: { kind: result.refusal }, state: null };
+  const guard = result.status === 403 ? guardRefusalText(result.body) : null;
+  if (guard !== null) return { refusal: { kind: 'guard', text: guard }, state: null };
+  return { refusal: { kind: 'failed', text: settingsSaveFailure(result.status) ?? `Couldn't save the setting (HTTP ${result.status}).` }, state: null };
+}
+
+/** The newest refusal of each setting that has one, by the key its save carried. */
+export type HeldRefusals = Readonly<Record<string, SaveRefusal>>;
+
+/**
+ * The refusals held once a save of `keys` has answered. A refusal is held under its own keys only, so each card draws its own. A save that landed clears
+ * them, and every 403 under any key with them: the network, the host and the token are the whole page's, so one accepted write means the others would pass too.
+ * A 400, a 500 or no answer says nothing about another setting, so it stays until its own key is saved.
+ */
+export function applyRefusal(held: HeldRefusals, keys: readonly string[], refusal: SaveRefusal | null): HeldRefusals {
+  const kept = Object.entries(held).filter(([key, r]) => !keys.includes(key) && (refusal !== null || r.kind === 'failed'));
+  return Object.fromEntries(refusal === null ? kept : [...kept, ...keys.map(key => [key, refusal] as const)]);
+}
+
+/** Two refusals that read the same on the page, whichever write each came from. */
+const sameLine = (a: SaveRefusal, b: SaveRefusal): boolean => ('text' in a ? 'text' in b && a.text === b.text : a.kind === b.kind);
+
+/** What one card draws for its settings: each line once, and none that `drawn` already says in that card. */
+export function distinctRefusals(refusals: readonly (SaveRefusal | null)[], drawn: SaveRefusal | null = null): SaveRefusal[] {
+  const out: SaveRefusal[] = [];
+  for (const r of refusals) {
+    if (r !== null && !(drawn && sameLine(r, drawn)) && !out.some(o => sameLine(o, r))) out.push(r);
+  }
+  return out;
 }
 
 /**

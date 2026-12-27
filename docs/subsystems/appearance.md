@@ -60,9 +60,10 @@ browser with a stored theme keeps it, only one with none (fresh, cleared, or a b
 | `amber` | black glass, amber phosphor (statuses become amber tints, not hues) | dark |
 | `nightshift` | deep green radar scope | dark |
 
-Adding one means: copy a `[data-theme=…]` block, set `color-scheme`, add the id to `THEMES` in
-`client/src/lib/settings.ts`, and add its three preview colors to `SWATCHES` in `SettingsView`.
-Nothing else.
+Adding one means: copy a `[data-theme=…]` block, set `color-scheme`, and add the id to `THEMES` in
+`client/src/lib/settings.ts`. Nothing else: a swatch in the picker carries its theme's `data-theme` itself, so its three bars read `--board`, `--strip` and
+`--cyan` from that theme's block. `test/guards/theme-colours.test.ts` fails on a hex color in any `.ts` or `.tsx` file under `client/src`, and on a theme
+whose block does not set those three.
 
 Four tokens exist purely so the light theme works: `--on-accent` (ink on a filled accent —
 the amber Send button), `--scrim` (drawer backdrop), and `--shadow` / `--shadow2` (a lift that

@@ -16,10 +16,11 @@ import {
   FONT_SCALES, LANDING_OPTIONS, LIMITS, REFRESH_CHOICES, THEMES,
   formatInterval, layoutForWidth, layoutOptions,
   type ContentWidth, type DefaultLayout, type Landing,
-  type SpawnDefaultEffort, type SpawnDefaultModel, type ThemeId
+  type SpawnDefaultEffort, type SpawnDefaultModel
 } from '../../lib/settings';
 import { GIT_FETCH_OPTIONS } from '../../lib/gitClock';
 import { READ_ONLY_TEXT, TOKEN_SETTING } from '../../lib/writeRefusal';
+import { distinctRefusals, type SaveRefusal } from '../../lib/serverSettingsSave';
 import { postWrite } from '../../lib/postWrite';
 import { webNotifyWarning } from '../../lib/webNotify';
 import { pushTestText } from '../../lib/pushTest';
@@ -32,27 +33,21 @@ import { SUGGESTION_SOURCE_HINT } from '../../lib/composer';
 import { LAUNCH_DEFAULT_DESKTOP_MISSING, LAUNCH_DEFAULT_DESKTOP_NOTE, LAUNCH_DEFAULT_HINT } from '../../lib/launchSurface';
 import type { LaunchSurface, SuggestionSource } from '../../../../shared/types';
 
-/**
- * Preview colors per theme — board / strip / accent, in that order. A mirror of
- * the `[data-theme]` blocks in styles.css, kept here because it is presentation:
- * the swatch has to paint a palette that is NOT currently applied, so it can't
- * read the live custom properties.
- */
-const SWATCHES: Record<ThemeId, [string, string, string]> = {
-  midnight: ['#0c1220', '#182238', '#55d0dd'],
-  graphite: ['#111214', '#1f2124', '#6fc5cf'],
-  amber: ['#0a0805', '#1a150c', '#ffb03a'],
-  nightshift: ['#07120d', '#12251b', '#4fe09a'],
-  daylight: ['#f4f4f3', '#ffffff', '#131313']
-};
-
 const ON_OFF = [{ value: 'off' as const, label: 'Off' }, { value: 'on' as const, label: 'On' }];
 
 /** A token refusal's line. The token itself is per browser, so it lives on the other page: say where. */
 const TOKEN_REFUSED = <>The server refused the request. Set the <b>Answer token</b> under <b>{TOKEN_SETTING}</b> and try again.</>;
 
-function RefusalWarning({ children }: { children: ReactNode }) {
-  return <div className="set-warn"><span>⚠</span><span>{children}</span></div>;
+function refusalText(refusal: SaveRefusal): ReactNode {
+  if ('text' in refusal) return refusal.text;
+  return refusal.kind === 'token' ? TOKEN_REFUSED : READ_ONLY_TEXT;
+}
+
+/** Why a card's last writes did not land, one warning per reason. `of` holds the refusals of that card's own settings; `drawn` is one the card shows already. */
+function Refusals({ of, drawn }: { of: readonly (SaveRefusal | null)[]; drawn?: SaveRefusal | null }) {
+  return distinctRefusals(of, drawn).map(refusal => (
+    <div key={'text' in refusal ? refusal.text : refusal.kind} className="set-warn"><span>⚠</span><span>{refusalText(refusal)}</span></div>
+  ));
 }
 
 /** Two options, so a segmented pair rather than a select — both fit on the row. */
@@ -104,10 +99,18 @@ export default function SettingsView() {
 
   const notify = server.state?.notify;
   const scope = settings.settingsTab;
+  // Both pages are this one mounted view, so the hook's own read on mount is not repeated by coming back to Shared: a read that failed is sent again here.
+  const { load } = server;
+  const unread = server.state === null;
+  useEffect(() => {
+    if (scope === 'shared' && unread) void load();
+  }, [scope, unread, load]);
   // The Remote answers switch writes through its own hook, so its refusal is its own too. One at a time, the newest reason first: a failure leaves the
-  // flags as they were. A refusal the server settings hold as well is drawn once, here.
-  const remoteReadOnly = remote.error === null && remote.readOnly;
-  const remoteNeedsToken = remote.error === null && !remote.readOnly && remote.needsToken;
+  // flags as they were. A refusal another save of the same card holds as well is drawn once, under the switch.
+  const remoteRefusal: SaveRefusal | null = remote.error !== null ? { kind: 'failed', text: remote.error }
+    : remote.readOnly ? { kind: 'read-only' }
+    : remote.needsToken ? { kind: 'token' }
+    : null;
   /**
    * The phone measure drops List and Split from the view picker, and rewrites
    * the setting when it is already one of them — a `<select>` whose value is
@@ -332,6 +335,7 @@ export default function SettingsView() {
               >
                 <button disabled={pushUnconfigured} onClick={() => void sendTestPush()}>Send test push</button>
               </SettingsRow>
+              <Refusals of={[server.refusalOf('notify')]} />
             </SettingsGroup>
           </div>
 
@@ -356,9 +360,7 @@ export default function SettingsView() {
                   />
                 )}
               </SettingsRow>
-              {remote.error !== null && <RefusalWarning>{remote.error}</RefusalWarning>}
-              {remoteReadOnly && <RefusalWarning>{READ_ONLY_TEXT}</RefusalWarning>}
-              {remoteNeedsToken && <RefusalWarning>{TOKEN_REFUSED}</RefusalWarning>}
+              <Refusals of={[remoteRefusal]} />
 
               {server.state && (
                 <>
@@ -428,11 +430,9 @@ export default function SettingsView() {
                       <span>Couldn’t be written to disk — this value holds until the server restarts.</span>
                     </div>
                   )}
-                  {server.readOnly && !remoteReadOnly && <RefusalWarning>{READ_ONLY_TEXT}</RefusalWarning>}
-                  {server.saveError !== null && server.saveError !== remote.error && <RefusalWarning>{server.saveError}</RefusalWarning>}
-                  {server.needsToken && !remoteNeedsToken && <RefusalWarning>{TOKEN_REFUSED}</RefusalWarning>}
                 </>
               )}
+              <Refusals of={[server.refusalOf('idleSecs'), server.refusalOf('answerSecs')]} drawn={remoteRefusal} />
             </SettingsGroup>
 
             <SettingsGroup title="Write access" sub="Who may change things without the answer token">
@@ -448,6 +448,7 @@ export default function SettingsView() {
                   />
                 )}
               </SettingsRow>
+              <Refusals of={[server.refusalOf('trustTailnet')]} />
             </SettingsGroup>
 
             <SettingsGroup title="Usage forecast" sub="Feeds the weekly projection on the Usage page">
@@ -466,6 +467,7 @@ export default function SettingsView() {
                   />
                 )}
               </SettingsRow>
+              <Refusals of={[server.refusalOf('recordUsageHistory')]} />
             </SettingsGroup>
 
             <SettingsGroup title="Git fetch" sub="How Management › Git learns what landed on origin">
@@ -482,6 +484,7 @@ export default function SettingsView() {
                   />
                 )}
               </SettingsRow>
+              <Refusals of={[server.refusalOf('gitFetchSecs')]} />
             </SettingsGroup>
 
             <SettingsGroup title="New sessions" sub="Where the launch form opens a session unless you pick otherwise">
@@ -511,6 +514,7 @@ export default function SettingsView() {
                   </Select>
                 )}
               </SettingsRow>
+              <Refusals of={[server.refusalOf('launchSurfaceDefault'), server.refusalOf('suggestionSource')]} />
             </SettingsGroup>
           </div>
         </div>
@@ -541,11 +545,8 @@ export default function SettingsView() {
                       aria-pressed={t.id === settings.theme}
                       onClick={() => update({ theme: t.id })}
                     >
-                      <span className="set-swatch">
-                        <i style={{ background: SWATCHES[t.id][0] }} />
-                        <i style={{ background: SWATCHES[t.id][1] }} />
-                        <i style={{ background: SWATCHES[t.id][2] }} />
-                      </span>
+                      {/* The attribute gives the three bars that theme's own tokens, so the preview cannot drift from the theme. */}
+                      <span className="set-swatch" data-theme={t.id}><i /><i /><i /></span>
                       <span className="set-theme-name">{t.label}</span>
                     </button>
                   ))}

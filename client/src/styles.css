@@ -2462,7 +2462,7 @@ body.pj-dragging,body.pj-dragging *{cursor:grabbing!important;user-select:none}
 }
 
 /* theme picker: five swatches, each previewing its own palette so it is
-   legible before you commit to it (the inline colours are SWATCHES). Selected
+   legible before you commit to it. Selected
    is an ink border — the accent never marks state here (DESIGN.md §5). */
 .set-themes{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-top:14px}
 .set-theme{display:flex;flex-direction:column;gap:8px;padding:8px;border:1px solid var(--hairline2);border-radius:12px;background:var(--strip);cursor:pointer;text-align:left;transition:border-color .15s}
@@ -2470,6 +2470,11 @@ body.pj-dragging,body.pj-dragging *{cursor:grabbing!important;user-select:none}
 .set-theme.on{border-color:var(--ink);box-shadow:0 0 0 1px var(--ink)}
 .set-swatch{display:grid;grid-template-columns:repeat(3,1fr);gap:3px;height:28px}
 .set-swatch i{border-radius:8px}
+/* Each swatch carries its own `data-theme`, so these resolve to that theme and not to the page's. `--cyan`, not `--accent`: only the first block declares
+   `--accent`, so a nested theme would inherit the value already computed for the page. */
+.set-swatch i:nth-child(1){background:var(--board)}
+.set-swatch i:nth-child(2){background:var(--strip)}
+.set-swatch i:nth-child(3){background:var(--cyan)}
 .set-theme-name{font-size:12px;font-weight:500;color:var(--ink2);line-height:1.25}
 .set-theme.on .set-theme-name{color:var(--ink)}
 /* a warning that something outside the app overrides a setting */
