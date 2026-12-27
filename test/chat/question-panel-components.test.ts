@@ -187,8 +187,11 @@ export async function run(): Promise<number> {
     tally(await test('minimise shows a stub counting the questions; expanding brings the draft back as it was', async () => {
       const m = await render(h(QuestionPanel, { state: makeState({ pending: ask('q1', [pickOne, pickAny]) }).state }));
       await click(m.container.querySelectorAll('.qp-opt')[0]);
+      // `ask` is what hides the drawer's foot on a phone (styles.css), so only the expanded form may carry it.
+      assert.ok(m.container.querySelector('.qpanel.ask') !== null);
       await click($(m.container, '.qp-min'));
       assert.strictEqual($(m.container, '.qpanel.min .qp-hint').textContent, '2 questions · tap to answer');
+      assert.ok(m.container.querySelector('.qpanel.ask') === null);
       assert.ok(m.container.querySelector('.qp-opt') === null);
       await click($(m.container, '.qp-minrow'));
       assert.strictEqual(m.container.querySelectorAll('.qp-opt')[0].className, 'qp-opt on');

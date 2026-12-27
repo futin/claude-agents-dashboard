@@ -1,10 +1,10 @@
 /**
- * Guards the one mechanism that keeps a pinned wait panel from swallowing the newest turn: the transcript's bottom padding tracks the
+ * Guards the one mechanism that keeps a pinned wait panel from swallowing the newest turn: a spacer at the transcript's end tracks the
  * pinned layer's live height (`--pinned-h`), so the tail can always be scrolled out from under a composer.
  *
- * Text assertions on `client/src/styles.css` rather than a rendered check, because there is no DOM in this suite — and because the defect
- * this guards is precisely a *missed copy*: `.chat-body`'s padding is declared three times (base, phone, the `min-width:768px` restore) and
- * fixing two of them looks fixed at one width and broken at the other.
+ * Text assertions on `client/src/styles.css` rather than a rendered check, because there is no layout in this suite (`test/visual/chat-question.spec.ts`
+ * measures the boxes), and because `.chat-body` is declared three times (base, phone, the `min-width:768px` restore): a fix that misses one looks fixed at
+ * one width and is broken at the other.
  */
 import assert from 'node:assert';
 import fs from 'node:fs';
@@ -31,13 +31,13 @@ const ROOT = findRepoRoot(path.dirname(fileURLToPath(import.meta.url)));
 const CSS = fs.readFileSync(path.join(ROOT, 'client', 'src', 'styles.css'), 'utf8');
 const DRAWER = fs.readFileSync(path.join(ROOT, 'client', 'src', 'components', 'ChatDrawer.tsx'), 'utf8');
 
-/** Every `.chat-body{…}` declaration body in the stylesheet, in source order. */
-function chatBodyRules(): string[] {
+/** The declaration body of every rule in the stylesheet whose selector is exactly `selector`, in source order. */
+function rulesOf(selector: string): string[] {
   const out: string[] = [];
-  for (let i = CSS.indexOf('.chat-body{'); i !== -1; i = CSS.indexOf('.chat-body{', i + 1)) {
-    const open = CSS.indexOf('{', i);
-    const close = CSS.indexOf('}', open);
-    out.push(CSS.slice(open + 1, close));
+  const head = selector + '{';
+  for (let i = CSS.indexOf(head); i !== -1; i = CSS.indexOf(head, i + 1)) {
+    const open = i + head.length;
+    out.push(CSS.slice(open, CSS.indexOf('}', open)));
   }
   return out;
 }
@@ -46,26 +46,27 @@ export function run(): number {
   console.log('\n=== chat pinned padding ===\n');
   let p = 0, f = 0;
 
-  if (test('the stylesheet still declares .chat-body at all three widths', () => {
-    assert.strictEqual(chatBodyRules().length, 3);
+  if (test('one spacer carries the pinned layer\'s height, with 40px of air on top', () => {
+    const spacer = rulesOf('.chat-body::after');
+    assert.strictEqual(spacer.length, 1);
+    assert.match(spacer[0], /content:""/);
+    assert.match(spacer[0], /flex:none/);
+    assert.match(spacer[0], /height:calc\(40px - var\(--chat-gap\) \+ var\(--pinned-h,0px\)\)/);
   })) p++; else f++;
 
-  // The one that bit: the phone rule and the desktop restore each re-declare
-  // `padding` in full, so a constant left in EITHER hides the tail at that width.
-  if (test('every .chat-body padding clears the pinned layer', () => {
-    const withPad = chatBodyRules().filter(r => /padding:/.test(r));
-    assert.ok(withPad.length >= 3, `only ${withPad.length} of the .chat-body rules set padding`);
-    for (const rule of withPad) {
-      const decl = /padding:([^;}]*)/.exec(rule);
-      assert.ok(decl, 'padding declaration did not parse');
-      assert.match(decl[1], /var\(--pinned-h/, `a .chat-body padding is constant again: padding:${decl[1].trim()}`);
-    }
+  // A box never shrinks below its own padding: with the height in `padding`, a panel at its cap made the transcript taller than its slot and it painted over
+  // the foot. Each width re-declares `padding` in full, so all three are read.
+  if (test('no .chat-body padding carries the pinned height, and the bottom one is zero', () => {
+    const padded = rulesOf('.chat-body').filter(r => /padding:/.test(r));
+    assert.strictEqual(padded.length, 3);
+    for (const rule of padded) assert.match(rule, /padding:\d+px \d+px 0(?![\d.])/);
   })) p++; else f++;
 
-  if (test('the pad keeps its own 40px of air on top of the panel', () => {
-    for (const rule of chatBodyRules().filter(r => /padding:/.test(r))) {
-      assert.match(rule, /calc\(40px \+ var\(--pinned-h,0px\)\)/);
-    }
+  // The spacer is a flex item, so the row gap lands above it too and its height subtracts it. A literal gap at one width would break the 40px there.
+  if (test('every .chat-body gap goes through --chat-gap', () => {
+    const bodies = rulesOf('.chat-body');
+    assert.ok(bodies.some(r => /(^|[;\s])gap:var\(--chat-gap\)/.test(r)), 'the gap no longer reads --chat-gap');
+    for (const rule of bodies) assert.doesNotMatch(rule, /(^|[;\s])gap:\d/);
   })) p++; else f++;
 
   // Nothing else writes the property, so if the drawer stops measuring, every

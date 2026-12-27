@@ -180,7 +180,7 @@ export default function QuestionPanel({ state, onDraft }: {
   }
 
   const panel = (
-    <div className="qpanel">
+    <div className="qpanel ask">
       <PanelHead
         badge="waiting on you"
         hint={pending.headless ? 'answer here' : 'answer here, or in the terminal'}

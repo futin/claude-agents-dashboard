@@ -133,8 +133,8 @@ function SessionIdCopy({ id }: { id: string }) {
  * body and `.chat-pinned` are siblings in `.chat-stack`, and the pinned layer
  * is absolutely positioned against its bottom edge. The transcript's height is
  * therefore identical with and without a panel — a question arriving mid-read
- * never reflows the sentence being read. What DOES change is the transcript's
- * bottom padding: `--pinned-h` tracks the layer's live height so the newest
+ * never reflows the sentence being read. What DOES change is the spacer at
+ * the transcript's end: `--pinned-h` tracks the layer's live height so the newest
  * turn can always be scrolled out from under a composer, which is otherwise
  * tall enough to swallow it whole.
  */
@@ -268,8 +268,8 @@ export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAv
   // the same commit), it is cleared here, after the layout effect above had its chance to read it.
   useEffect(() => { if (!loadingOlder) prependPending.current = false; }, [messages, loadingOlder]);
 
-  // The pinned layer covers the transcript's bottom edge, so the transcript
-  // pads by exactly its height — a panel appearing, a textarea growing a line
+  // The pinned layer covers the transcript's bottom edge, so the transcript's
+  // end spacer grows by exactly its height — a panel appearing, a textarea growing a line
   // or the panel going away all land here. offsetHeight, not
   // getBoundingClientRect: `.shell{zoom}` multiplies the rect but not the
   // layout box, and what we write back is a style px (bug-30 territory).
