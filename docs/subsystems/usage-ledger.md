@@ -202,7 +202,7 @@ Fifteen things are deliberate:
 - **Offsets only advance to a line boundary.** A transcript being written while
   we read it ends mid-line; re-reading that fragment next tick is the only way
   it is ever seen whole. A file shorter than its offset was rotated, so its
-  cursor restarts at 0 and the window rule drops what it already covered.
+  cursor starts again at `firstOffset` (at most 8 MiB before its new end, byte 0 for a smaller file) and the window rule drops what it already covered.
 - **Subagent turns are counted**, unlike in `analyze.ts` — which reports them
   separately as `subagentTotals` so a session's main-agent totals don't double
   against `bySubagent`. This ledger asks what the *account* spent, and a subagent

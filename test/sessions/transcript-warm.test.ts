@@ -10,10 +10,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { boundaries, resetCompactHistoryCache, resolveCompactPreTokens } from '../../server/lib/compact-history.js';
-import { identities, resetModelIdentityCache, resolveModelIdentity } from '../../server/lib/model-identity.js';
+import { COMPACT_MARKER, boundaries, resetCompactHistoryCache, resolveCompactPreTokens } from '../../server/lib/compact-history.js';
+import { MODEL_MARKER, identities, resetModelIdentityCache, resolveModelIdentity } from '../../server/lib/model-identity.js';
 import { CHUNK_BYTES, RECORD_SLACK, warmRecordCaches } from '../../server/lib/record-cache.js';
-import { resetTitleCache, resolveSessionTitle, titles } from '../../server/lib/title-cache.js';
+import { TITLE_MARKER, resetTitleCache, resolveSessionTitle, titles } from '../../server/lib/title-cache.js';
 import * as tr from '../../server/lib/transcript.js';
 import { turnsDuring } from '../count-turns.js';
 
@@ -163,7 +163,12 @@ export async function run(): Promise<number> {
   // A record cut `at` bytes in by the walk's second chunk border, counted from the end of the file.
   const straddling = (record: string, at: number): string => filler(MB) + record + filler(2 * CHUNK_BYTES + at - record.length - TURN.length);
   const insideMarker = TITLE('Cut').indexOf('"custom-title"') + 5;
-  const decoy = line({ type: 'user', message: { role: 'user', content: `${TITLE('no')} ${MODEL} ${COMPACT}` } });
+  // The three records as a tool call's input: nested, not quoted, so their markers stand in the bytes unescaped.
+  const decoy = line({
+    type: 'assistant',
+    message: { role: 'assistant', content: [TITLE('no'), MODEL, COMPACT].map(r => ({ type: 'tool_use', name: 'Write', input: JSON.parse(r) })) }
+  });
+  for (const marker of [TITLE_MARKER, MODEL_MARKER, COMPACT_MARKER]) assert.ok(decoy.includes(marker), `the decoy must hold ${marker}`);
   const none = { title: null, model: null, compactedAt: null };
   const same: [string, string, ReturnType<typeof answers>][] = [
     ['none present', filler(2 * MB), none],
@@ -171,7 +176,8 @@ export async function run(): Promise<number> {
     ['only the title', filler(MB) + TITLE('Older') + TITLE('Newer') + filler(MB), { ...none, title: 'Newer' }],
     ['a title whose marker lies across a chunk border', straddling(TITLE('Cut'), insideMarker), { ...none, title: 'Cut' }],
     ['a model attachment that starts below a chunk border', straddling(MODEL, 4), { ...none, model: 'claude-opus-5[1m]' }],
-    ['the marker text inside a message body', TITLE('Real') + filler(MB) + decoy + filler(MB), { ...none, title: 'Real' }],
+    ['the marker text inside a message body', TITLE('Real') + MODEL + COMPACT + filler(100_000) + decoy + filler(MB),
+      { title: 'Real', model: 'claude-opus-5[1m]', compactedAt: 268844 }],
   ];
   for (const [name, body, want] of same) {
     check(await testAsync(`one walk gives what the synchronous path gives: ${name} (#948)`, async () => {
@@ -278,6 +284,42 @@ export async function run(): Promise<number> {
     await walking;
     assert.strictEqual(total3('bytesScanned'), read, 'nothing left to look for');
     assert.strictEqual(answers(file).title, 'New');
+    resetRecords();
+  }));
+
+  /** Run `fn` while every `readSync` that `fails` picks by its length throws EIO. */
+  const withReadErrors = async (fails: (length: number) => boolean, fn: () => Promise<void> | void): Promise<void> => {
+    const real = fs.readSync;
+    let thrown = 0;
+    (fs as { readSync: unknown }).readSync = (...args: [number, Buffer, number, number, number]) => {
+      if (!fails(args[3])) return real(...args);
+      thrown++;
+      throw Object.assign(new Error('EIO: i/o error, read'), { code: 'EIO' });
+    };
+    try { await fn(); } finally { fs.readSync = real; }
+    assert.ok(thrown > 0, 'no read failed, so the case proves nothing');
+  };
+
+  check(await testAsync('a read error during the walk remembers nothing as searched: the next read still finds the record (#948)', async () => {
+    // Half a title at the old size: the gap walk meets its marker at the very start of its last chunk, and reads the record around it from disk.
+    const title = TITLE('Finished');
+    const cut = title.indexOf(TITLE_MARKER) + TITLE_MARKER.length + 4;
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'cad-tw-')), 's.jsonl');
+    fs.writeFileSync(file, TITLE('Old') + filler(MB) + title.slice(0, cut));
+    resetRecords();
+    await walk(file);
+    fs.appendFileSync(file, title.slice(cut) + filler(MB) + TURN);
+    await withReadErrors(length => length <= 2 * RECORD_SLACK, () => walk(file));
+    assert.strictEqual(total3('entries'), 3, 'what was known before stays');
+    assert.strictEqual(answers(file).title, 'Finished');
+    resetRecords();
+  }));
+
+  check(await testAsync('a read error during a synchronous search remembers nothing as searched either (#948)', async () => {
+    const file = large(TITLE('Deep') + filler(MB));
+    resetRecords();
+    await withReadErrors(() => true, () => { assert.strictEqual(answers(file).title, null); });
+    assert.strictEqual(answers(file).title, 'Deep');
     resetRecords();
   }));
 

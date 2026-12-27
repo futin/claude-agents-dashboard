@@ -142,7 +142,7 @@ export function createRecordCache<T>(marker: string, extract: (rec: any) => T | 
    * byte-discipline as `chat.ts`, since a multibyte sequence can straddle any
    * boundary we pick. A clipped record fails to parse and reads as "no match",
    * which is also the right answer for the literal marker text appearing inside
-   * some message body.
+   * some message body. A read error is thrown, never "no match": the callers then leave the range unsearched.
    */
   function readAt(fd: number, size: number, markerOffset: number, chunk: Chunk): T | null {
     const start = Math.max(0, markerOffset - RECORD_SLACK);
@@ -154,7 +154,7 @@ export function createRecordCache<T>(marker: string, extract: (rec: any) => T | 
       buf = chunk.buf.subarray(start - chunk.start, end - chunk.start);
     } else {
       buf = Buffer.alloc(len);
-      try { bytesScanned += fs.readSync(fd, buf, 0, len, start); } catch { return null; }
+      bytesScanned += fs.readSync(fd, buf, 0, len, start);
     }
 
     const rel = markerOffset - start;
@@ -179,12 +179,12 @@ export function createRecordCache<T>(marker: string, extract: (rec: any) => T | 
   /**
    * Newest match in [from, upTo), walking backwards a chunk at a time and
    * stopping at the first hit. `from` is 0 for a full scan, the gap's start for a gap scan.
+   * Throws on a read error, which `resolve` answers by remembering nothing new.
    */
   function scanBack(fd: number, size: number, upTo: number, from = 0): T | null {
     let end = Math.min(upTo, size);
     while (end > from) {
-      let chunk: Chunk;
-      try { chunk = readChunk(fd, size, from, end); } catch { return null; }
+      const chunk = readChunk(fd, size, from, end);
       bytesScanned += chunk.read;
       const hit = newestIn(fd, size, chunk, from);
       if (hit !== null) return hit;
