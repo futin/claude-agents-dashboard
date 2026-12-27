@@ -365,6 +365,115 @@ test('T8.12 unattended answers remove merged work only: the merged set, and ever
   ])
 })
 
+// #930, R50: a branch cut from the trunk with no commit of its own passes the same M1 check as a fast-forwarded one, but nothing of it has landed, so what is
+// in its worktree may be the only copy. `fresh` below is what another session's brand-new worktree looks like.
+function freshWorktree(w, { dirty = false } = {}) {
+  const wt = path.join(w.root, 'wt fresh')
+  w.git(w.a, 'worktree', 'add', '-b', 'fresh', wt)
+  if (dirty) fs.writeFileSync(path.join(wt, 'new.txt'), 'not committed yet\n')
+}
+const recordOf = (s, name) => s.branches.find((b) => b.name === name)
+
+test('T8.12b an unstarted branch in a clean worktree is out of the merged set, asked about, and in no standing answer (R50)', (t) => {
+  const w = world(t)
+  w.rules([])
+  freshWorktree(w)
+  const s = surveyOf(w)
+  assert.equal(recordOf(s, 'fresh').bucket, 'merged')
+  assert.equal(recordOf(s, 'fresh').unstarted, true)
+  assert.equal(recordOf(s, 'fresh').reason, 'no commits of its own yet (M1)')
+  assert.deepEqual(s.mergedSet, [])
+  assert.ok(byId(s, `worktree:${realWt(w, 'fresh')}`))
+  assert.deepEqual(s.unattended, {})
+
+  const auto = w.cli(w.a, ['survey', '--auto-merged', '--auto-clean'])
+  assert.equal(auto.status, 0, auto.stdout + auto.stderr)
+  assert.deepEqual(auto.json.auto, {})
+  assert.ok(byId(auto.json, `worktree:${realWt(w, 'fresh')}`))
+})
+
+test('T8.12c an unstarted branch no worktree holds stays in the merged set: its tip is on the trunk', (t) => {
+  const w = world(t)
+  w.rules([])
+  w.git(w.a, 'branch', 'fresh')
+  const s = surveyOf(w)
+  assert.equal(recordOf(s, 'fresh').unstarted, true)
+  assert.deepEqual(s.mergedSet, ['fresh'])
+  assert.deepEqual(buildPlan(s, { merged: 'all' }).map((a) => `${a.kind}:${a.target}`), ['delete-local:fresh'])
+})
+
+test('T8.12c2 an unstarted branch whose worktree directory is gone stays in the merged set too: nothing is left there to lose', (t) => {
+  const w = world(t)
+  w.rules([])
+  freshWorktree(w)
+  fs.rmSync(path.join(w.root, 'wt fresh'), { recursive: true })
+  const s = surveyOf(w)
+  assert.equal(recordOf(s, 'fresh').unstarted, true)
+  assert.deepEqual(s.mergedSet, ['fresh'])
+})
+
+test('T8.12d a branch whose own commit landed is started, even once the trunk moved on: its dirty worktree still goes (R37)', (t) => {
+  const w = world(t)
+  w.rules([])
+  mergedInWorktree(w, 'm2')
+  w.commit(w.a, { file: 'later.txt', content: 'later\n', msg: 'later trunk work' })
+  fs.writeFileSync(path.join(w.root, 'wt m2', 'm2.txt'), 'changed\n')
+  const s = surveyOf(w)
+  assert.equal(recordOf(s, 'm2').unstarted, false)
+  assert.match(recordOf(s, 'm2').reason, /^merged: /)
+  assert.deepEqual(s.unattended, { worktrees: { [realWt(w, 'm2')]: 'remove' } })
+  assert.equal(buildPlan(s, s.unattended)[0].force, true)
+})
+
+// Both had a commit of their own that landed, but nothing says the tip they are at now is that work, and a doubt keeps the worktree.
+const DOUBTS = {
+  'fast-forwarded to a newer trunk after its merge': (w) => {
+    w.commit(w.a, { file: 'later.txt', content: 'later\n', msg: 'later trunk work' })
+    w.git(path.join(w.root, 'wt m2'), 'merge', '--ff-only', 'main')
+  },
+  'with its reflog gone': (w) => fs.rmSync(path.join(w.a, '.git', 'logs', 'refs', 'heads', 'm2')),
+}
+for (const [name, doubt] of Object.entries(DOUBTS)) {
+  test(`T8.12e a merged branch ${name} reads as unstarted, so its dirty worktree is kept (R50)`, (t) => {
+    const w = world(t)
+    w.rules([])
+    mergedInWorktree(w, 'm2')
+    doubt(w)
+    fs.writeFileSync(path.join(w.root, 'wt m2', 'm2.txt'), 'changed\n')
+    const s = surveyOf(w)
+    assert.equal(recordOf(s, 'm2').bucket, 'merged')
+    assert.equal(recordOf(s, 'm2').unstarted, true)
+    assert.deepEqual(s.unattended, {})
+    assert.ok(byId(s, `worktree:${realWt(w, 'm2')}`))
+  })
+}
+
+test('T8.12g mirror: a branch checked out from origin and rebase-merged is landed work, though no commit of it was made here', (t) => {
+  const w = world(t)
+  w.rules([])
+  const theirs = branch(w, 'theirs', { push: true, dir: w.b })
+  w.commit(w.b, { file: 'other.txt', content: 'other\n', msg: 'other trunk work' })
+  w.git(w.b, 'cherry-pick', theirs)
+  w.git(w.b, 'push', 'origin', 'main')
+  w.git(w.a, 'pull', '--ff-only')
+  w.git(w.a, 'worktree', 'add', path.join(w.root, 'wt theirs'), 'theirs')
+  const s = surveyOf(w)
+  assert.equal(recordOf(s, 'theirs').local.proof, 'M2')
+  assert.equal(recordOf(s, 'theirs').unstarted, false)
+  assert.deepEqual(s.mergedSet, ['theirs'])
+})
+
+test('T8.12f a picked Remove still takes an unstarted branch with its worktree, and the question says it has no commits yet', (t) => {
+  const w = world(t)
+  w.rules([])
+  freshWorktree(w, { dirty: true })
+  const s = surveyOf(w)
+  const [, remove] = byId(s, `worktree:${realWt(w, 'fresh')}`).options
+  assert.equal(remove.description, '1 changed or ignored file will be lost; branch fresh, which has no commits yet, is deleted with it')
+  const actions = buildPlan(s, { worktrees: { [realWt(w, 'fresh')]: 'remove' } })
+  assert.deepEqual(actions.map((a) => [a.kind, a.target, a.force]), [['remove-worktree', realWt(w, 'fresh'), true], ['delete-local', 'fresh', undefined]])
+})
+
 test('T8.13 unattended answers are empty when nothing is merged', (t) => {
   const w = world(t)
   branch(w, 'stale', { daysAgo: 40 })

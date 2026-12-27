@@ -89,7 +89,7 @@ Buckets, first match wins:
 | Bucket | Condition | Outcome |
 | --- | --- | --- |
 | `protected` | has an open PR (the PR lookup of M4 and M5), is checked out in a locked worktree, or is the current HEAD; or would be one of the three unproven buckets below, on a GitHub remote whose PR lookup gave no answer (R48) | never offered for deletion |
-| `merged` | any of M1–M5 | offered for deletion in one confirmation |
+| `merged` | any of M1–M5 | offered for deletion in one confirmation; an unstarted one (no commit of its own yet, R50) that a worktree holds is left out, and that worktree is asked about |
 | `superseded` | no merge proof, every unproven tip superseded | asked on its own; the user ticks which to delete; never pushed, never deleted unattended |
 | `gone-unproven` | upstream is gone, no proof | asked, whatever its age, labelled "remote deleted, not provably merged" |
 | `abandoned` | unmerged, and the newer of its local and remote tip committer dates is older than the stale threshold (default 30 days) | asked; the user picks which to delete |
@@ -102,7 +102,7 @@ Stashes are listed by SHA with age, base branch and changed-file count. Worktree
 runs automatically at the start of `apply` (survey stays read-only) because it only clears metadata for worktrees whose directory is already gone.
 A clean worktree on a `merged` branch is removed as part of that branch's deletion. A dirty worktree, or one on an unmerged branch, is asked about. A locked
 worktree is never touched. A merged branch checked out in a dirty worktree leaves the merged set: it is deleted only if the user chooses to remove that
-worktree, and kept otherwise.
+worktree, and kept otherwise. So does an unstarted branch (R50) in any worktree, clean or dirty, unless only the worktree's metadata is left.
 
 ## 6. Trunk, push and downgraded repos
 
@@ -139,9 +139,9 @@ questions spread over consecutive calls, still asked back to back before anythin
 
 Choosing to delete a branch whose worktree the user keeps is skipped at apply time by invariant 1 and reported as such. An unanswered question means
 keep — no destructive or outward action happens without an answer. A session with no AskUserQuestion answers with `survey.unattended` instead (R37): the
-merged set goes (`"merged": "all"`), and so does every offered worktree on a merged branch, dirty or not. Nothing else is answered, so superseded,
-abandoned, gone-unproven and unpushed branches, stashes and unmerged or detached worktrees are kept and asked in prose after the report. A session
-whose questions nobody was there to answer does the same (R49); a question the user skipped keeps what it offered.
+merged set goes (`"merged": "all"`), and so does every offered worktree on a merged branch, dirty or not, unless that branch is unstarted (R50). Nothing
+else is answered, so superseded, abandoned, gone-unproven and unpushed branches, stashes and unmerged or detached worktrees are kept and asked in prose
+after the report. A session whose questions nobody was there to answer does the same (R49); a question the user skipped keeps what it offered.
 
 The `plan` subcommand turns the answers into `plan.json` (the model never writes it): a list of actions — `stash-branch`, `stash-drop`,
 `remove-worktree`, `push-branch`, `delete-remote`, `delete-local`, `carry-trunk` — each carrying the tip or stash SHA the survey saw (`expectTip`).
@@ -271,6 +271,9 @@ stub returning canned JSON. Commit dates are fixed with `GIT_COMMITTER_DATE`. Ca
   the threshold; a remote-only branch pushed from clone B is `active` and absent from any delete action.
 - Worktrees: a locked worktree is never offered; a dirty worktree is asked about; a clean worktree on a merged branch is removed with it; `prune` clears a
   worktree whose directory was deleted.
+- Unstarted (R50): a full unattended run over a fresh dirty worktree leaves its untracked file on disk, also when `sync` rebased the trunk commit it was cut
+  from; a clean one is asked about under every standing answer; with no worktree the branch is in the merged set. A branch whose own commit was
+  fast-forward merged is not unstarted; the same branch moved to a newer trunk, or without its reflog, is.
 - Stashes: `stash-branch` produces base + one commit with the stash's changes and drops the stash; a conflicting stash is kept; dropping one stash does not
   retarget an action aimed at another. A stash with a `.env` or a token is kept with no branch here or on origin, for both branch answers, and the other
   actions still run; a stash that deletes a committed `.env` is branched.
@@ -384,7 +387,7 @@ Rulings made while the tasks were implemented that change behaviour this spec de
   so far as a `partial: true` apply.json before it is rethrown as an engine failure (R33). `<stateDir>/deleted.log` stays the durable record.
 - R37 — with no AskUserQuestion the survey's `unattended` answers are applied, not skipped (2026-10-02, the user's call: cleaning up merged work is the
   point of the skill and needs no answer). They are built from `offered`, so `buildPlan` accepts them by construction, and they hold merged work only;
-  a dirty worktree on a merged branch is removed and its changed or ignored files are lost.
+  a dirty worktree on a merged branch is removed and its changed or ignored files are lost. Narrowed by R50: not when that branch is unstarted.
 - R38 — superseded (§5, 2026-11-04): a content-level bucket for branches whose every changed path is already identical on `origin/<trunk>`. A
   backlog-manager run on a squash-merge-only repo kept 7 such branches as `active` (all under the stale threshold) and offered two for a push; each had
   landed squashed, inside a bigger PR, or past its merged PR's head. Superseded branches get their own multiSelect, nothing deletes them unticked,
@@ -450,6 +453,14 @@ Rulings made while the tasks were implemented that change behaviour this spec de
   `Stream closed` because nothing could show it, now takes `plan --unattended`, unless an earlier call of the round was answered or skipped. A skip is
   the user's own choice and keeps everything. The two are told apart by the opening words of the result, which come from the dashboard's
   `server/lib/pending.ts`; `test/guards/unanswered-prose.test.ts` there holds both sides together. Any other failure keeps everything.
+- R50 — an unstarted branch is not merged work (2026-12-27, #930, narrows R37 and with it R49, which runs the same preset). A worktree another session had
+  just made has its branch at a trunk commit, which M1 proves like any fast-forward merge, so an unattended run removed it with the uncommitted work in it.
+  A merged record is now `unstarted` when its local tip is a trunk commit and the branch's own reflog has no `commit`, `cherry-pick`, `revert` or `am`
+  entry that put it at that tip. A trunk commit is one M1 proves or one in the local trunk's reflog: `sync` rebases an unpushed trunk commit, and a
+  branch cut from it is then M2. The graph cannot tell the two cases apart, so a doubt keeps the worktree: a missing or expired reflog, or a tip that
+  came by a fast-forward, reset, pull or rebase, reads as unstarted. An unstarted branch that a worktree holds leaves the merged set, clean or
+  dirty, so its worktree is always a question and no standing answer (`unattended`, `--auto-merged`, `--auto-clean`) removes it. One with no worktree is still
+  deleted with the merged set, and a picked Remove still takes the branch along: its tip is on the trunk. R37 holds for branches whose own commits landed.
 - Phase B (2026-10-15): PR-only trunks — `main` of the dashboard repo accepts changes only through a pull request, so git-sync reads the trunk's rules
   (§6), never pushes a PR-only trunk, and offers to carry its local commits to a PR branch (`carry-trunk`, invariant 11). The design and the rest of the
   release pipeline are in `docs/superpowers/specs/2026-10-15-release-pipeline-design.md`.

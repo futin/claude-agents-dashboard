@@ -50,7 +50,8 @@ function step(w, args, input) {
 }
 
 // SKILL.md's phases 0–8 in order. Phase 1's commit is the model's: only when stage-scan left something staged, `git commit -F -` with the message
-// on stdin. Phase 4's answers go to `plan --answers -` on stdin. Neither writes a file: Claude Code guards `.git/`, where the state dir sits (R41).
+// on stdin. Phase 4's answers go to `plan --answers -` on stdin, or `answers` is 'unattended' and `plan --unattended` takes the survey's own. Neither
+// writes a file: Claude Code guards `.git/`, where the state dir sits (R41).
 function run(w, answers) {
   const out = {}
   out.preflight = step(w, ['preflight'])
@@ -58,7 +59,7 @@ function run(w, answers) {
   if (!out.stageScan.clean) w.gitIn(w.a, `feat: ${out.stageScan.staged.join(', ')}\n`, 'commit', '-F', '-')
   out.sync = step(w, ['sync'])
   out.survey = step(w, ['survey'])
-  out.plan = step(w, ['plan', '--answers', '-'], JSON.stringify(answers))
+  out.plan = answers === 'unattended' ? step(w, ['plan', '--unattended']) : step(w, ['plan', '--answers', '-'], JSON.stringify(answers))
   out.verify = step(w, ['verify'])
   out.pushTrunk = step(w, ['push-trunk'])
   out.apply = step(w, ['apply'])
@@ -141,6 +142,45 @@ test('T14.5 idempotence: a second run on the result changes nothing', (t) => {
   assert.deepEqual(out.plan.actions, [])
   assert.deepEqual(out.apply.results, [])
   assert.deepEqual(snapshot(), before)
+})
+
+// #930: another session made a worktree and is editing in it, with nothing committed, when an unattended run comes by.
+test('T14.6 an unattended run leaves a dirty worktree whose branch has no commits yet, and removes merged work beside it (R50)', (t) => {
+  const w = world(t)
+  w.rules([])
+  const wt = path.join(w.root, 'wt fresh')
+  w.git(w.a, 'worktree', 'add', '-b', 'fresh', wt)
+  fs.writeFileSync(path.join(wt, 'new.txt'), 'the only copy\n')
+  branch(w, 'done')
+  w.git(w.a, 'merge', '--ff-only', 'done')
+
+  const out = run(w, 'unattended')
+  assert.deepEqual(out.survey.unattended, { merged: 'all' })
+  assert.deepEqual(out.apply.results.map((r) => [r.kind, r.target, r.status]), [['delete-local', 'done', 'done']])
+  assert.equal(fs.readFileSync(path.join(wt, 'new.txt'), 'utf8'), 'the only copy\n')
+  assert.ok(localHas(w, 'fresh'))
+  assert.match(out.report.markdown, /fresh.*no commits of its own yet \(M1\)/)
+})
+
+// The same worktree cut from a trunk commit that was not pushed yet: `sync` rebases that commit, so the branch's tip is proven M2 and is no longer on the trunk.
+test('T14.7 a worktree cut from an unpushed trunk commit that sync rebased is kept too (R50)', (t) => {
+  const w = world(t)
+  w.rules([])
+  w.commit(w.a, { file: 'local.txt', content: 'local\n', msg: 'local trunk work' })
+  const wt = path.join(w.root, 'wt fresh')
+  w.git(w.a, 'worktree', 'add', '-b', 'fresh', wt)
+  fs.writeFileSync(path.join(wt, 'new.txt'), 'the only copy\n')
+  w.commit(w.b, { file: 'remote.txt', content: 'remote\n', msg: 'work from the other machine' })
+  w.git(w.b, 'push', 'origin', 'main')
+
+  const out = run(w, 'unattended')
+  const fresh = out.survey.branches.find((b) => b.name === 'fresh')
+  assert.equal(fresh.proof, 'M2')
+  assert.equal(fresh.unstarted, true)
+  assert.equal(fresh.reason, 'no commits of its own yet (M2)')
+  assert.deepEqual(out.survey.unattended, {})
+  assert.deepEqual(out.apply.results, [])
+  assert.equal(fs.readFileSync(path.join(wt, 'new.txt'), 'utf8'), 'the only copy\n')
 })
 
 // A PR-only trunk with two local commits on it. One gh stub carries every call the flow makes (a second `stub` call would overwrite the first): the
