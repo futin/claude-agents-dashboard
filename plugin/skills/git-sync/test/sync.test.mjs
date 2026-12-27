@@ -466,6 +466,29 @@ test('T4.24 #946: a tag named like the trunk: switchedFrom is null on the trunk,
   assert.equal(json.pulled, 1)
 })
 
+test('T4.25 #946: a tag named like `origin/<trunk>`: the pulled commits are counted against the branch on origin, not the tag', (t) => {
+  const w = world(t)
+  w.git(w.a, 'tag', 'origin/main')
+  w.commit(w.b, { file: 'one.txt', content: '1\n', msg: 'b commit one' })
+  w.git(w.b, 'push', 'origin', 'main')
+  const { json } = w.cli(w.a, ['sync'])
+  assert.equal(json.ok, true, JSON.stringify(json))
+  assert.equal(json.pulled, 1)
+})
+
+test('T4.25b #946: the same tag and no local trunk: sync still makes one, tracking the branch on origin', (t) => {
+  const w = world(t)
+  w.git(w.a, 'tag', 'origin/main')
+  const theirs = w.commit(w.b, { file: 'one.txt', content: '1\n', msg: 'b commit one' })
+  w.git(w.b, 'push', 'origin', 'main')
+  w.git(w.a, 'checkout', '-b', 'feat')
+  w.git(w.a, 'branch', '-D', 'main')
+  const { json } = w.cli(w.a, ['sync'])
+  assert.equal(json.ok, true, JSON.stringify(json))
+  assert.equal(w.git(w.a, 'rev-parse', 'refs/heads/main'), theirs)
+  assert.equal(w.git(w.a, 'rev-parse', '--symbolic-full-name', 'main@{upstream}'), 'refs/remotes/origin/main')
+})
+
 // #942: only origin's refs are read by any phase, so another remote's dead URL is not this run's problem.
 test('T4.17 a second remote that cannot be reached does not stop the sync', (t) => {
   const w = world(t)

@@ -896,7 +896,7 @@ function sync(ctx) {
   // never a path, and `--track` takes an explicit revision argument.
   // `--no-overwrite-ignore`: by default git replaces an ignored file the trunk tracks without a word, and phase 1 never saw that file, so it would be lost.
   // Preflight refused a held trunk, but a worktree can take it since; that and a file in the way are the user's to clear, so both are a stop.
-  const target = refExists(ctx, `refs/heads/${trunk}`) ? [trunk, '--'] : ['-b', trunk, '--track', `origin/${trunk}`]
+  const target = refExists(ctx, `refs/heads/${trunk}`) ? [trunk, '--'] : ['-b', trunk, '--track', `refs/remotes/origin/${trunk}`]
   const checkout = git(ctx.root, [...SAFE_MUTATE_CONFIG, 'checkout', '--no-overwrite-ignore', ...target], { env: ctx.env })
   if (checkout.status !== 0) throw new Stop('checkout-failed', { trunk, switchedFrom, stderr: checkout.stderr.trim() })
 
@@ -938,7 +938,7 @@ function sync(ctx) {
   const after = gitOk(ctx.root, ['rev-parse', 'HEAD'], { env: ctx.env })
   // The commits that arrived from the other box: everything the fetched trunk has that the local
   // trunk didn't before this rebase ran.
-  const pulled = Number(gitOk(ctx.root, ['rev-list', '--count', `${before}..origin/${trunk}`], { env: ctx.env }))
+  const pulled = Number(gitOk(ctx.root, ['rev-list', '--count', `${before}..refs/remotes/origin/${trunk}`], { env: ctx.env }))
 
   // Preflight's `startHead` is what the tree currently installed (node_modules, etc.) most likely
   // matches; falling back to `before` covers a `sync` run with no preceding `preflight` this run.
