@@ -193,7 +193,7 @@ user types. Read as a prompt it kept the row `working` for the active window, an
 for it, and `interrupted` says why: the row reads `incomplete` ("your turn") while recent, then `idle`. The same holds for a subagent's file, whose newest
 message is then no longer mid-turn. The text inside a `tool_result` does not count: that is how a parent sees its subagent's interrupt, and the parent goes on.
 One reader treats an interrupt as unfinished: the desktop hand-over ([spawn](spawn-resume.md#launching-in-the-desktop-app)), because the first turn's work is
-not done. `isInterruptText` in `transcript.ts` is the one test for the text under `server/`, and `test/guards/turn-end.test.ts` keeps it so.
+not done. `isInterruptText` in `transcript-text.ts` is the one test for the text under `server/`, and `test/guards/turn-end.test.ts` keeps it so.
 
 ### The context figure after a compaction is an estimate
 

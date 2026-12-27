@@ -5,12 +5,12 @@ import type {
   RoutineCreateRequest, RoutineErrorsResponse, RoutineFile, RoutineJobRow, RoutineValidateRequest, RoutineValidateResponse, RoutineWriteRequest,
 } from '../../../../shared/types';
 import { useAnswerToken } from '../../hooks/useAnswerToken';
-import { useBackClose } from '../../hooks/useBackClose';
+import { useOverlayExit } from '../../hooks/useOverlayExit';
 import type { RoutineWriteControl } from '../../hooks/useRoutineWrite';
 import { boundedFetch, createLatest } from '../../lib/pollSeq';
 import { postWrite } from '../../lib/postWrite';
-import { drawerGate } from '../../lib/routineDrawer';
-import { FIELDS, UNREADABLE } from '../../lib/routineForm';
+import { drawerGate, unfinishedText } from '../../lib/routineDrawer';
+import { FIELDS, UNREADABLE, formKind, visibleFields } from '../../lib/routineForm';
 import { jobErrorsText, jobTemplate, launchdLabel, nameProblem, permissionNote, type JobKind } from '../../lib/routines';
 import type { RoutineCtl } from './ctl';
 import JobRows from './JobRows';
@@ -54,21 +54,16 @@ export default function JobDrawer({ mode, row, confirmDelete, existing, ctl, sen
   const [serverErrors, setServerErrors] = useState<JobError[] | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  // What the form holds and the text does not yet (`JobRows`).
+  const [toolName, setToolName] = useState('');
+  const [noDay, setNoDay] = useState(false);
   const [asking, setAsking] = useState(confirmDelete);
   const [view, setView] = useState<'form' | 'file'>('form');
   const seq = useRef(0);
   const readOnly = !ctl.owner;
+  // A save closes the drawer when it is accepted, so what is typed while it is out would be lost: no field takes input until the reply.
+  const fieldsLocked = readOnly || saving;
   const fileName = mode === 'edit' && row ? row.name : name;
-
-  // Every dismissal without an explicit button reads this, set below once `dirty` is known: unsaved edits survive a stray key, tap or Back.
-  const keepOpen = useRef(false);
-  const [backGen, setBackGen] = useState(0);
-  useBackClose(() => { if (keepOpen.current) setBackGen(g => g + 1); else onClose(); }, backGen);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !keepOpen.current) onClose(); };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [onClose]);
 
   // Reload stays live while a read is out, so two can overlap: only the newest may land, its failure included.
   const [reads] = useState(createLatest);
@@ -81,6 +76,7 @@ export default function JobDrawer({ mode, row, confirmDelete, existing, ctl, sen
       .then(file => {
         if (!reads.isLatest(mine)) return;
         setText(file.text);
+        setToolName('');
         setLoaded({ text: file.text, mtimeMs: file.mtimeMs });
         setLoadFailed(false);
         setServerErrors(null);
@@ -121,11 +117,14 @@ export default function JobDrawer({ mode, row, confirmDelete, existing, ctl, sen
 
   const nameErr = mode === 'new' ? nameProblem(name, existing) : null;
   const errors = serverErrors ?? check?.errors ?? [];
+  // A name the form has no box for, since the kind has no Tools row or its line reads only in File, could be neither added nor cleared.
+  const toolsShown = visibleFields(formKind(text)).includes('tools') && FIELDS.tools.read(text) !== UNREADABLE;
+  const unfinished = unfinishedText(toolsShown ? toolName : '', noDay);
   const gate = drawerGate({
-    mode, readOnly, locked: ctl.locked, saving, gone, rowMtimeMs: row?.mtimeMs ?? null, loaded, text, nameErr, errorCount: errors.length
+    mode, readOnly, locked: ctl.locked, saving, gone, rowMtimeMs: row?.mtimeMs ?? null, loaded, text, nameErr, errorCount: errors.length, unfinished
   });
   const { diskChanged, dirty, canSave } = gate;
-  keepOpen.current = gate.keepOpen;
+  const strayExit = useOverlayExit(onClose, () => gate.keepOpen);
   // Nothing to save into, so a clean drawer closes; a dirty one stays for the edits to be copied out.
   useEffect(() => { if (gate.closeWhenGone) onClose(); }, [gate.closeWhenGone, onClose]);
 
@@ -154,7 +153,7 @@ export default function JobDrawer({ mode, row, confirmDelete, existing, ctl, sen
   const title = mode === 'new' ? 'New job' : readOnly ? 'View job' : 'Edit job';
   const permNote = permissionNote(text, ctl.permission);
   return (
-    <div className="rtn-back" onClick={() => { if (!keepOpen.current) onClose(); }}>
+    <div className="rtn-back" onClick={strayExit}>
       <aside className="rtn-drawer" role="dialog" aria-label={title} onClick={e => e.stopPropagation()}>
         <div className="rtn-f-head">
           <h3 className="rtn-dtitle">
@@ -204,7 +203,7 @@ export default function JobDrawer({ mode, row, confirmDelete, existing, ctl, sen
                 <div className="rtn-kinds">
                   {KINDS.map(k => (
                     <button key={k.kind} type="button" aria-pressed={kind === k.kind} className={`rtn-kind${kind === k.kind ? ' on' : ''}`}
-                      onClick={() => pickKind(k.kind)}>
+                      disabled={fieldsLocked} onClick={() => pickKind(k.kind)}>
                       <b>{k.title}</b>
                       <span className="rtn-hide">{k.line}<small>{k.small}</small></span>
                     </button>
@@ -216,7 +215,8 @@ export default function JobDrawer({ mode, row, confirmDelete, existing, ctl, sen
               <label className="rtn-field">
                 <span className="rtn-label">Name</span>
                 <span className="rtn-in">
-                  <input value={name} onChange={e => setName(e.target.value.trim())} placeholder="pull-pins" autoFocus spellCheck={false} autoCapitalize="off" />
+                  <input value={name} onChange={e => setName(e.target.value.trim())} readOnly={fieldsLocked} placeholder="pull-pins" autoFocus
+                    spellCheck={false} autoCapitalize="off" />
                   <span className="rtn-muted">{name ? `${name}.md` : '.md'}</span>
                 </span>
                 {name !== '' && nameErr && <span className="rtn-vmsg err">{nameErr}</span>}
@@ -224,8 +224,8 @@ export default function JobDrawer({ mode, row, confirmDelete, existing, ctl, sen
             )}
             {view === 'form' ? (
               <div className="rtn-field">
-                {reading ?? <JobRows key={`${kind}:${loaded?.mtimeMs ?? ''}`} text={text} onText={edit} errors={errors} readOnly={readOnly} ctl={ctl} onFile={() => setView('file')}
-                  hostNext={checkedText === text ? check?.nextAt : undefined} />}
+                {reading ?? <JobRows key={`${kind}:${loaded?.mtimeMs ?? ''}`} text={text} onText={edit} toolName={toolName} onToolName={setToolName} onNoDay={setNoDay}
+                  errors={errors} readOnly={fieldsLocked} ctl={ctl} onFile={() => setView('file')} hostNext={checkedText === text ? check?.nextAt : undefined} />}
                 {errors.length === 0 && check?.summary && <span className="rtn-vmsg ok">Valid · {check.summary}</span>}
                 {permNote !== null && <span className="rtn-vmsg warn">{permNote}</span>}
               </div>
@@ -233,7 +233,7 @@ export default function JobDrawer({ mode, row, confirmDelete, existing, ctl, sen
               <label className="rtn-field">
                 <span className="rtn-label">File</span>
                 {reading ?? (
-                  <textarea className="rtn-ta" value={text} readOnly={readOnly} spellCheck={false} autoCapitalize="off" autoCorrect="off" wrap="off"
+                  <textarea className="rtn-ta" value={text} readOnly={fieldsLocked} spellCheck={false} autoCapitalize="off" autoCorrect="off" wrap="off"
                     rows={Math.min(24, Math.max(10, text.split('\n').length + 1))}
                     onChange={e => edit(e.target.value)} />
                 )}
@@ -257,6 +257,7 @@ export default function JobDrawer({ mode, row, confirmDelete, existing, ctl, sen
                 This job’s file is gone on disk: it was renamed or deleted elsewhere. Save is off; copy your edits out before you Cancel.
               </div>
             )}
+            {unfinished !== null && !readOnly && <div className="rtn-vmsg warn rtn-unfinished">{unfinished}</div>}
             {failure && <div className="rtn-vmsg err">{failure}</div>}
             <div className="rtn-dfoot">
               {!readOnly && mode === 'new' && manual && (

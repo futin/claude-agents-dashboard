@@ -486,6 +486,51 @@ export async function run(): Promise<number> {
       assert.strictEqual(prompt(m).value, 'first second');
       await m.unmount();
     }));
+
+    tally(await test('a live take holds the scrim, Escape and Back over a blank prompt; one that ends with no text lets go; ✕ and Cancel close', async () => {
+      resetTranscribeCache();
+      serve();
+      const { m, closes } = await mount();
+      await macrotask();
+      let answer!: (v: unknown) => void;
+      dom.onFetch(url => (url === '/api/transcribe' ? new Promise(r => { answer = r; }) : json({}, 404)));
+      const mic = () => $<HTMLButtonElement>(m.container, '.spawn-foot .qp-mic');
+      const stray = async () => {
+        await click($(m.container, '.spawn-back'));
+        await keyDown(document.body, 'Escape');
+        await popstate();
+        await macrotask();
+      };
+      const take = async (reply: unknown) => {
+        const before = closes.length;
+        await click(mic());
+        assert.strictEqual(mic().className, 'qp-mic rec');
+        await stray();
+        assert.strictEqual(closes.length, before, 'recording');
+        await click(mic());
+        assert.strictEqual(mic().textContent, '…');
+        await stray();
+        assert.strictEqual(closes.length, before, 'transcribing');
+        answer(reply);
+        await settle();
+      };
+      for (const reply of [{ text: '' }, json({ error: 'busy' }, 500)]) {
+        await take(reply);
+        const before = closes.length;
+        await keyDown(document.body, 'Escape');
+        assert.strictEqual(closes.length, before + 1, 'ended with no text');
+      }
+      await take({ text: 'spoken' });
+      assert.strictEqual(prompt(m).value, 'spoken');
+      await typeInto(prompt(m), '');
+      await click(mic());
+      const before = closes.length;
+      await click($(m.container, '.chat-x'));
+      await click($(m.container, '.spawn-foot .qp-term'));
+      assert.strictEqual(closes.length, before + 2, '✕ and Cancel');
+      await m.unmount();
+      await macrotask();
+    }));
   } finally {
     if (savedRecorder) Object.defineProperty(g, 'MediaRecorder', savedRecorder);
     else delete g.MediaRecorder;

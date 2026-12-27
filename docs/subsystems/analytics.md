@@ -196,10 +196,11 @@ fall-through to the first row makes one unnecessary. It is all client-side over 
   at most 5 per session (measured 2026-11-17 over 2,234 sessions with tool results: 18 % get a flag, p50 = 2 rows). It is pinned to
   `server/lib/tool-output-replay.ts` `extractResults` by a parity case in `test/analytics/analyze.test.ts` (results per tool and turns lived; token
   sizing differs — kaizen sizes by chars ÷ 4, the replay CLI by bytes), and tested in `plugin/skills/kaizen/test/context-lifetime.test.mjs`.
-  That heuristic (`errorSignals.userCorrections`) also skips a user turn carrying `<agent-message`, on both sides: it is a subagent's hand-back
-  delivered as a user turn, not the user correcting anything (#302) — and, on both sides (#505), an `isMeta` record, a harness-written turn
-  (`<command-name>` / `<command-message>`, `<ci-monitor-event`, `<create-pr-command`, `<side-sessions-event`) and every `<system-reminder>` block in
-  front of a typed turn, which is cut before the regex runs: an injected skill body says "don't" and "instead" in nearly every paragraph, and before
+  That heuristic (`errorSignals.userCorrections`) reads only turns a person typed, on both sides: `turnKind` in `server/lib/transcript-text.ts` says who wrote
+  a user turn, from what the text starts with once every `<system-reminder>` block is cut, and only its kind `typed` can be a correction. A subagent's hand-back
+  (#302), a slash or `!` command and its output, and a harness event (#505, #943) are other kinds; a sentence that only quotes one of their tags is typed.
+  `/kaizen skill`'s prompt count, the session scan and the correction rule all ask this one function, and `test/guards/correction-counter.test.ts` fails on
+  a second list of its tags. An `isMeta` record is skipped as well: an injected skill body says "don't" and "instead" in nearly every paragraph, and before
   #505 those records outnumbered real turns 193 to 8 over this machine's 150 newest transcripts (measured 2026-11-23). A drawer follow-up arrives as an
   `isMeta` record too, so it is not counted — the figure is a keyword count over typed text, noisy both ways, never a lower bound. A correction that a
   compaction writes again counts once, by `uuid`, else by text; the same words typed twice count twice (#869). Both sides run one copy of the whole rule,
@@ -222,9 +223,13 @@ fall-through to the first row makes one unnecessary. It is all client-side over 
   The head is read in 64 KB chunks until it gives the first timestamp and the first `cwd`, with no cap: a first prompt with a big paste or a screenshot is
   one longer line, and a 64 KB cap dropped 256 of this machine's 3,945 transcripts from their cohort unseen (2026-12-24, #869). `unplaced` counts the
   transcripts in the project's folders that no side can hold — no `cwd`, or no usable timestamp — and is 0 in the normal case; one whose `cwd` names
-  another project is not in it.
+  another project is not in it. `split` lists, as `{ session, date }`, the project's sessions whose id has a transcript in more than one folder: a session that
+  entered a git worktree midway can go on in a second file ([session scan](session-scan.md)), and one file alone measures half of it, so it is on neither side
+  and takes no slot under the cap (#943). `date` is the start of its earliest copy.
 - **`kaizen.mjs --skill <name> [N] [--outcome <regex>]` backs `/kaizen skill`.** It picks the newest N (default 50) transcripts by mtime whose first
-  typed prompt invokes the skill — `<command-name>/x</command-name>` or plain `/x` text, `plugin:name` also matching the bare `/name` — or, when that
+  typed prompt invokes the skill — a record that starts with `<command-message>`, or plain `/x` text (one that starts with `<command-name>` is
+  the echo of a local command such as `/model`: no prompt, so it neither hides the run after it nor counts as a person continuing one, #943),
+  `plugin:name` also matching the bare `/name` — or, when that
   prompt is plain words, whose reply calls the `Skill` tool for it within its first three turns (each row's `via` says which: `prompt` or
   `skill-tool`; most `/audit` runs start the second way), skipping any
   written in the last five minutes as possibly live. A session whose transcript is in two project folders (it entered a worktree midway) is one run, read
@@ -239,7 +244,8 @@ fall-through to the first row makes one unnecessary. It is all client-side over 
 - **`--skill <name> --anywhere` widens that cohort to a skill run mid-flow** (doc-review after writing-plans, ui-verify as a plan's last task), which
   the first-prompt rule never sees. It keeps every session whose main chain invokes the skill anywhere — a typed prompt or a `Skill` call, sidechain
   records excluded. It reads whole files but parses only those whose raw text holds an invocation of the skill (a `"skill"` input, a `<command-name>` tag,
-  a `content`/`text` string starting with `/name`; `invocationPattern`): the bare name alone stands in the `skill_listing` of every session that has the
+  a `content`/`text` string starting with `/name`, a reminder in front of it aside; `invocationPattern`): the bare name alone stands in the
+  `skill_listing` of every session that has the
   skill installed. Every 500 files it prints a progress line to stderr. Each row is the slice from the first invocation on: main-chain
   usage by the dashboard's own reducer (`onMainRecord`, `spend-tally.ts`, generated: a turn is spent on its first record, even one with no usage), plus the
   subagents whose `.meta.json` `toolUseId` names a `tool_use` inside the slice (one with no sidecar is counted in `subagentsUnattributed` and left out), with

@@ -2,15 +2,15 @@
  * routine-store.ts — the job folder on disk, the pins snapshot the wrapper reads, the owner lock that lets one server per machine touch `~/.claude/routines/`,
  * and the start-up sweep of dead wrappers' locks. Callers gate on `isOwner()`; nothing here refuses a write for a non-owner, so a test or the seam can still
  * drive a folder. The wrapper (`plugin/lib/run-routine.mjs`) owns `locks/` while it runs: `bootId` and the lock shape below mirror its own and
- * `test/routines/routine-store.test.ts` pins them against its source, because the server cannot import the plugin; the wrapper-command test and the boot rule
- * (`isWrapperCommand`, `sameBoot`) are `shared/routine-file.ts`'s, which both import.
+ * `test/routines/routine-store.test.ts` pins them against its source, because the server cannot import the plugin; whether a lock is held is
+ * `lockHolder`'s to say (`shared/routine-file.ts`), which both import.
  */
 
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { isWrapperCommand, NAME_RE, parseJob, sameBoot } from '../../shared/routine-file.js';
+import { isWrapperCommand, lockHolder, NAME_RE, parseJob, sameBoot } from '../../shared/routine-file.js';
 import type { JobError, PinSnapshot } from '../../shared/routine-file.js';
 import type { PinRow, RoutineJob } from '../../shared/types.js';
 import { writeFileAtomic } from './atomic-write.js';
@@ -166,7 +166,7 @@ export function createProbe(): Probe {
   };
 }
 
-/** Whether `pid` is a live wrapper for `job`; null when its command line cannot be read, which the callers treat as "do not act". */
+/** Whether `pid`, read from the run log, is a live wrapper for `job`; null when its command line cannot be read, which the callers treat as "do not act". A lock's pid is `lockHolder`'s. */
 export function wrapperAlive(pid: number, job: string, probe: Probe = createProbe()): boolean | null {
   if (!probe.alive(pid)) return false;
   const cmd = probe.command(pid);
@@ -235,11 +235,7 @@ export function sweepLocks(config: Config, probe: Probe = createProbe()): string
   for (const file of files.sort()) {
     if (!file.endsWith('.lock')) continue;
     const job = file.slice(0, -5);
-    const stale = (text: string): boolean => {
-      const held = readJson(text);
-      if (!held || !validPid(held.pid) || !sameBoot(held.bootId, mine)) return true;
-      return wrapperAlive(held.pid, job, probe) === false;
-    };
+    const stale = (text: string): boolean => lockHolder(text, job, mine, probe.alive, probe.command).state === 'stale';
     if (removeIfStale(path.join(dir, file), stale)) swept.push(job);
   }
   return swept;

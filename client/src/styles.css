@@ -3570,6 +3570,7 @@ button.chip[aria-pressed="true"]{color:var(--ink);background:var(--strip-hi)}
 .rtn-field>.rtn-dsub{margin:6px 0 0}
 .rtn-kinds{display:grid;grid-template-columns:1fr;gap:8px}
 .rtn-kind{font-family:var(--font);text-align:left;border:1px solid var(--hairline2);border-radius:12px;padding:10px 12px;font-size:13px;color:var(--ink2);background:var(--strip);min-width:0;cursor:pointer}
+.rtn-kind:disabled{cursor:default;opacity:.6}
 .rtn-kind b{display:block;color:var(--ink);font-weight:500;margin-bottom:2px}
 .rtn-kind small{display:block;font-size:11px;color:var(--ink3);margin-top:3px}
 .rtn-kind.on{border-color:var(--ink3);box-shadow:0 0 0 1px var(--ink3)}

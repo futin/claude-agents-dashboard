@@ -29,6 +29,7 @@ import fs from 'node:fs';
 import { SUGGESTION_CAP, echoSuggestion, extractMarker } from './suggest.js';
 import { unwrapRemoteMessage } from './remote-message-prose.js';
 import { describeTool, isConversationRecord } from './transcript.js';
+import { cutReminders } from './transcript-text.js';
 import type { ChatMessage, ChatToolCall, SessionChat, WrapUpNextStep } from '../../shared/types.js';
 
 /** Messages per page (tail and each older page). */
@@ -67,9 +68,6 @@ export interface ChatCaps {
 export const DEFAULT_CAPS: ChatCaps = { text: TEXT_CAP, toolBody: TOOL_BODY_CAP };
 /** Cut nothing. `Infinity` keeps the compare/slice arithmetic identical. */
 export const NO_CAPS: ChatCaps = { text: Infinity, toolBody: Infinity };
-
-/** Injected context the CLI appends to user turns — noise in a chat view. */
-const SYSTEM_REMINDER_RE = /<system-reminder>[\s\S]*?<\/system-reminder>/g;
 
 /** A page, minus the `id` the API handler owns. */
 export type ChatPage = Omit<SessionChat, 'id'>;
@@ -212,7 +210,8 @@ export function parseChatRecord(rec: any, caps: ChatCaps = DEFAULT_CAPS): ChatMe
     }
   }
 
-  text = text.replace(SYSTEM_REMINDER_RE, '').trim();
+  // Injected context is noise in a chat view.
+  text = cutReminders(text).trim();
   // Both suggestions read the whole text, so they run before the cap cuts a closing question off.
   let suggestions: ChatMessage['suggestions'];
   if (role === 'assistant') {

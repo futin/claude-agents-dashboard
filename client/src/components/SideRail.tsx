@@ -1,8 +1,8 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { VersionChip } from 'ui-kit';
 
 import { SECTIONS, type Section } from '../lib/sections';
-import { useBackClose } from '../hooks/useBackClose';
+import { useOverlayExit } from '../hooks/useOverlayExit';
 import { useHideOnScroll } from '../hooks/useHideOnScroll';
 import { useNarrow } from '../hooks/useNarrow';
 import { useConfigsScope } from '../hooks/useConfigsScope';
@@ -207,18 +207,13 @@ function BurgerIcon({ open }: { open: boolean }) {
 
 /**
  * Mounted only while the phone menu is down: the scrim, plus the two ways out
- * that are not a tap on it. `useBackClose` is the chat drawer's — on a phone
+ * that are not a tap on it. `useOverlayExit` is the chat drawer's — on a phone
  * the back swipe is what a full-width panel is expected to answer, and it must
- * not leave the board behind.
+ * not leave the board behind. The menu holds no text, so nothing keeps it open.
  */
 function MenuLayer({ onClose }: { onClose: () => void }) {
-  useBackClose(onClose);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent): void => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
-  return <div className="mnav-scrim" onClick={onClose} />;
+  const strayExit = useOverlayExit(onClose);
+  return <div className="mnav-scrim" onClick={strayExit} />;
 }
 
 export function SideRail({ section, onChange, accountSlot, live, version }: Props) {

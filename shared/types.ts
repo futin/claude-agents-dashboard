@@ -2738,6 +2738,11 @@ export interface RoutineRunRequest {
   only?: string[];
 }
 
+/** `POST /api/routines/:name/run`, 202: the run it started, or null when the wrapper was launched and had written no `start` record in time. */
+export interface RoutineRunResponse {
+  run: string | null;
+}
+
 /** Body of `POST /api/routines/reveal`: the job to select, or none for the folder. */
 export interface RoutineRevealRequest {
   name?: string;

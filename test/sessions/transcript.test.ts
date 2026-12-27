@@ -319,6 +319,15 @@ export function run(): number {
     ]))!;
     assert.strictEqual(bangOnly.commandOnly, true);
 
+    // A reminder in front of the echo changes nothing (#943).
+    const reminded = tr.readTranscript(fixture([
+      { type: 'user', message: { role: 'user', content: '<system-reminder>r</system-reminder>\n<command-name>/login</command-name>' } }
+    ]))!;
+    assert.strictEqual(reminded.commandOnly, true);
+    assert.strictEqual(tr.readTranscript(fixture([
+      { type: 'user', message: { role: 'user', content: '<system-reminder>r</system-reminder>\nfix the <command-name> tag' } }
+    ]))!.commandOnly, false);
+
     // Same command run at the END of a session that did real work: usage sits on
     // an older assistant record, so this is a real session and must stay visible.
     const afterWork = tr.readTranscript(fixture([

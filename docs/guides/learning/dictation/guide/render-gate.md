@@ -6,9 +6,12 @@
 audio exists — nothing at all, a dead-but-labelled button, or the working mic:
 
 ```tsx
-// client/src/components/MicButton.tsx:18-30
+// client/src/components/MicButton.tsx:28-43
   const available = useTranscribeAvailable();
   const { phase, elapsed, error, toggle } = useDictation(onText);
+  // Not while the permission prompt is up: nothing has been said yet.
+  const live = phase === 'recording' || phase === 'transcribing';
+  useEffect(() => { onTake(live); return () => onTake(false); }, [live, onTake]);
 
   if (!available) return null;
 

@@ -12,7 +12,7 @@ import {
   FIELDS, UNREADABLE, cronFor, defaultTimeoutText, fmValue, formKind, frontmatterReadable, reposFlip, reposPickList, reposSwitch, routeErrors, scheduleEdit, schedulePick, setKey, switchPreset, timeoutAmountEdit, timeoutUnitView, timeoutWithUnit, validMinute, validTime, visibleFields
 } from '../../client/src/lib/routineForm.js';
 import { jobTemplate, setRepos } from '../../client/src/lib/routines.js';
-import { KEY_ORDER, PERMISSION_MODES, TIMEOUT_RE, parseJob } from '../../shared/routine-file.js';
+import { KEY_ORDER, PERMISSION_MODES, TIMEOUT_RE, matchPin, parseJob } from '../../shared/routine-file.js';
 import type { FieldId, Schedule } from '../../client/src/lib/routineForm.js';
 import { findRepoRoot } from '../guards/docs-links.test.js';
 
@@ -679,6 +679,20 @@ export function run(): number {
     assert.deepStrictEqual(values(['b']), ['b', 'a', 'c']);
     assert.deepStrictEqual(values(['z']), ['z', 'a', 'b', 'c']);
     assert.deepStrictEqual(values(['-b']), ['-b', 'a', 'c'], 'a pick by dirName already means b');
+  });
+
+  t('picking a pin whose name the list cannot hold writes its dirName, and the file means that pin again (#944)', () => {
+    const pins = [['-w-api--old', 'api, old'], ['-w-api', 'api'], ['-w-C--', 'C #']].map(([dirName, name]) => ({ dirName, name, path: `/w/${name}`, listed: true }));
+    const r = FIELDS.repos;
+    const empty = { mode: 'pick' as const, picks: [], cwd: '' };
+    for (const pin of pins) {
+      const chip = reposPickList(empty, pins).find(c => c.name === pin.name)!;
+      const text = r.write(SKILL, reposFlip(empty, chip.value));
+      const { job, errors } = parseJob('nightly', text, 'wsl');
+      assert.deepStrictEqual(errors, [], pin.name);
+      assert.deepStrictEqual(job?.foreach, [pin.name === 'api' ? 'api' : pin.dirName]);
+      assert.deepStrictEqual(matchPin((job!.foreach as string[])[0], pins), { pin });
+    }
   });
 
   t('reposPickList: two pins named api are two chips, valued by dirName and labelled with their paths (#852)', () => {

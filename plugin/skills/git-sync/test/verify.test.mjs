@@ -115,10 +115,17 @@ test('T9.2 discoverChecks: Makefile targets, no marker means no checks, package.
   assert.equal(fallthroughChecks[0].cmd, 'make')
 })
 
+// An env whose PATH is one fresh directory holding just these commands.
+function pathWith(t, ...names) {
+  const dir = tmpDir(t)
+  for (const name of names) fs.writeFileSync(path.join(dir, name), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+  return { PATH: dir }
+}
+
 test('T9.3 discoverChecks: pytest via pytest.ini or pyproject.toml [tool.pytest, uv when uv.lock present', (t) => {
   const iniDir = tmpDir(t)
   fs.writeFileSync(path.join(iniDir, 'pytest.ini'), '[pytest]\n')
-  assert.deepEqual(discoverChecks(iniDir, {}), [{ name: 'test', cmd: 'python', args: ['-m', 'pytest', '-q'], shell: false }])
+  assert.deepEqual(discoverChecks(iniDir, {}, pathWith(t, 'python3')), [{ name: 'test', cmd: 'python3', args: ['-m', 'pytest', '-q'], shell: false }])
 
   const uvDir = tmpDir(t)
   fs.writeFileSync(path.join(uvDir, 'pyproject.toml'), '[tool.pytest.ini_options]\n')
@@ -622,4 +629,77 @@ test('T9.23 the command cannot reach the channel its result travels on, and a gr
   const { status, stdout } = supervise('/bin/sh', '-c', '/bin/sleep 8 >/dev/null 2>&1 & echo done; exit 4')
   assert.deepEqual([status, stdout], [4, 'done\n'])
   assert.ok(Date.now() - start < 6000, 'the supervisor waited for the grandchild')
+})
+
+// #942: Debian, Ubuntu and Homebrew ship no bare `python`, so every pytest repo there was red with exit 127.
+test('T9.24 python3 runs pytest when it is on PATH, python only without it, and neither is still a check that fails', (t) => {
+  const dir = tmpDir(t)
+  fs.writeFileSync(path.join(dir, 'pytest.ini'), '[pytest]\n')
+  const cmdWith = (...names) => discoverChecks(dir, {}, pathWith(t, ...names))[0].cmd
+  assert.equal(cmdWith('python3'), 'python3')
+  assert.equal(cmdWith('python'), 'python')
+  assert.equal(cmdWith('python', 'python3'), 'python3')
+  assert.equal(cmdWith(), 'python')
+})
+
+test('T9.25 verify takes python3 from the PATH the check runs with, and with neither python it is red with 127', (t) => {
+  const w = world(t)
+  w.commit(w.a, { file: 'pytest.ini', content: '[pytest]\n', msg: 'pytest' })
+  const none = w.cli(w.a, ['verify']).json
+  assert.deepEqual([none.status, none.checks[0].exit], ['red', 127])
+  w.stub('python3', {})
+  const { status, checks } = w.cli(w.a, ['verify']).json
+  assert.deepEqual([status, checks[0].command], ['green', 'python3 -m pytest -q'])
+})
+
+// #942, R56: a verify that outlives the caller's own limit is killed, and what had already run was lost with it.
+function nodeWorld(t) {
+  const w = world(t)
+  w.rules([])
+  writePackageJson(w.a, { typecheck: 'x', lint: 'x', test: 'x' })
+  w.git(w.a, 'add', 'package.json')
+  w.commit(w.a, { file: 'pnpm-lock.yaml', content: 'v: 1\n', msg: 'node project' })
+  assert.equal(w.cli(w.a, ['survey']).status, 0)
+  return w
+}
+
+// Starts `verify`, kills it once the pnpm call holding `word` is running, and returns the state it left.
+async function killedAt(t, w, word) {
+  w.stub('pnpm', { byArgs: { [word]: { sleepMs: 60_000 } } })
+  const engine = w.start(w.a, ['verify'])
+  t.after(() => {
+    if (isAlive(engine.pid)) process.kill(engine.pid, 'SIGKILL')
+  })
+  assert.ok(await until(() => w.calls().some((c) => c.argv.includes(word)), 20_000), `${word} never started`)
+  process.kill(-engine.pid, 'SIGKILL')
+  assert.ok(await until(() => !isAlive(engine.pid), 5000))
+  return JSON.parse(fs.readFileSync(path.join(w.ctx(w.a).stateDir, 'verify.json'), 'utf8'))
+}
+
+test('T9.26 killed verify: a kill during the second of three checks leaves the first in a partial verify.json, which push-trunk refuses', async (t) => {
+  const w = nodeWorld(t)
+  fs.mkdirSync(path.join(w.a, 'node_modules'))
+  const state = await killedAt(t, w, 'lint')
+  assert.equal(state.partial, true)
+  assert.deepEqual(state.checks.map((c) => [c.name, c.exit]), [['typecheck', 0]])
+
+  const pushed = w.cli(w.a, ['push-trunk']).json
+  assert.deepEqual([pushed.pushed, pushed.reason], [false, 'verify-unfinished'])
+  const { markdown } = w.cli(w.a, ['report']).json
+  assert.ok(markdown.includes('- typecheck: pass\n- verify did not finish: a check that is not listed here has no result\n'), markdown)
+  assert.ok(markdown.includes('- not pushed: verify-unfinished (verify did not finish for this commit)'), markdown)
+})
+
+test('T9.27 killed verify: a kill during the first check after an install leaves the install, and a verify that finishes is not partial', async (t) => {
+  const w = nodeWorld(t)
+  const state = await killedAt(t, w, 'typecheck')
+  assert.equal(state.partial, true)
+  assert.equal(state.install.exit, 0)
+  assert.deepEqual(state.checks, [])
+
+  w.stub('pnpm', {})
+  const json = w.cli(w.a, ['verify']).json
+  assert.equal(json.status, 'green')
+  assert.equal('partial' in json, false)
+  assert.equal(w.cli(w.a, ['push-trunk']).json.pushed, true)
 })

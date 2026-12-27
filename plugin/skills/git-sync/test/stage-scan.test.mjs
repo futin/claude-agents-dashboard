@@ -146,7 +146,7 @@ test('T3.4 junk paths and the too-large blob-size threshold', (t) => {
   fs.writeFileSync(path.join(junkPath.a, 'node_modules', 'x', 'index.js'), 'module.exports = {}\n')
   const junkPathResult = junkPath.cli(junkPath.a, ['stage-scan'])
   assert.equal(junkPathResult.json.ok, false)
-  assert.deepEqual(junkPathResult.json.detail.hits, [{ path: 'node_modules/x/index.js', reason: 'junk-path' }])
+  assert.deepEqual(junkPathResult.json.detail.hits, [{ path: 'node_modules/', reason: 'junk-path', files: 1 }])
 
   const dsStore = world(t)
   fs.writeFileSync(path.join(dsStore.a, '.DS_Store'), 'binarylike\n')
@@ -477,7 +477,8 @@ test('T3.23 every Python junk directory is refused, at the root and nested', (t)
     fs.writeFileSync(path.join(w.a, file), 'x\n')
   }
   const result = w.cli(w.a, ['stage-scan'])
-  assert.deepEqual(result.json.detail?.hits, files.map((p) => ({ path: p, reason: 'junk-path' })))
+  const dirs = ['.venv/', '__pycache__/', 'pkg/__pycache__/', 'venv/']
+  assert.deepEqual(result.json.detail?.hits, dirs.map((p) => ({ path: p, reason: 'junk-path', files: 1 })))
 })
 
 test('T3.24 a path a path rule refused is not read: .env holding a token is one secret-path hit', (t) => {
@@ -888,4 +889,62 @@ test('T3.49 objects that vanish from the quarantine during the scan stop it as s
   assert.equal(result.json.stop, 'scan-failed', JSON.stringify(result.json))
   assert.match(result.json.detail.message, new RegExp(`tmp_objdir-git-sync/${id.slice(0, 2)}`))
   assert.equal(indexBytes(w), before)
+})
+
+// #942, R57: a forgotten `node_modules/` was one hit per file, so the refusal alone was megabytes of JSON for the model to read.
+test('T3.50 grouped hits: 3,000 files under node_modules/ are one hit that counts them, after the secret one', (t) => {
+  const w = world(t)
+  fs.rmSync(path.join(w.a, '.gitignore'))
+  for (let i = 0; i < 3000; i++) {
+    const dir = path.join(w.a, 'node_modules', `pkg${i % 30}`)
+    if (i < 30) fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(path.join(dir, `f${i}.js`), 'x\n')
+  }
+  fs.writeFileSync(path.join(w.a, '.env'), 'X=1\n')
+  const { json, stdout } = w.cli(w.a, ['stage-scan'])
+  assert.deepEqual(json.detail, {
+    hits: [{ path: '.env', reason: 'secret-path' }, { path: 'node_modules/', reason: 'junk-path', files: 3000 }],
+  })
+  assert.ok(Buffer.byteLength(stdout) < 2048, `${Buffer.byteLength(stdout)} bytes`)
+})
+
+test('T3.51 capped hits: 60 secret files are 50 hits and more: 10, and exactly 50 are no more', (t) => {
+  for (const [count, more] of [[60, 10], [50, undefined]]) {
+    const w = world(t)
+    for (let i = 0; i < count; i++) fs.writeFileSync(path.join(w.a, `k${String(i).padStart(2, '0')}.pem`), 'x\n')
+    const { detail } = w.cli(w.a, ['stage-scan']).json
+    assert.equal(detail.hits.length, 50)
+    assert.deepEqual(detail.hits[0], { path: 'k00.pem', reason: 'secret-path' })
+    assert.equal(detail.more, more)
+  }
+})
+
+test('T3.52 a secret comes before every junk hit, so the cap never hides it, also one inside a junk directory', (t) => {
+  const w = world(t)
+  fs.rmSync(path.join(w.a, '.gitignore'))
+  for (let i = 0; i < 55; i++) {
+    const dir = path.join(w.a, `a${String(i).padStart(2, '0')}`, 'node_modules')
+    fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(path.join(dir, 'f.js'), 'x\n')
+  }
+  fs.writeFileSync(path.join(w.a, 'a54', 'node_modules', 'tls.key'), 'x\n')
+  fs.writeFileSync(path.join(w.a, 'z.txt'), `key=${AWS_TOKEN}\n`)
+  const { hits, more } = w.cli(w.a, ['stage-scan']).json.detail
+  assert.deepEqual(hits.slice(0, 3), [
+    { path: 'a54/node_modules/tls.key', reason: 'secret-path' },
+    { path: 'z.txt', reason: 'secret-content:aws' },
+    { path: 'a00/node_modules/', reason: 'junk-path', files: 1 },
+  ])
+  assert.deepEqual([hits.length, more], [50, 7])
+})
+
+test('T3.53 junk that is no directory keeps its own path: a .DS_Store, and a symlink named node_modules', (t) => {
+  const w = world(t)
+  fs.mkdirSync(path.join(w.a, 'docs'))
+  fs.writeFileSync(path.join(w.a, 'docs', '.DS_Store'), 'x\n')
+  fs.symlinkSync('../elsewhere', path.join(w.a, 'node_modules'))
+  assert.deepEqual(w.cli(w.a, ['stage-scan']).json.detail.hits, [
+    { path: 'docs/.DS_Store', reason: 'junk-path' },
+    { path: 'node_modules', reason: 'junk-path' },
+  ])
 })

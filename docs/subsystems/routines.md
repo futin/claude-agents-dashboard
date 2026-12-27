@@ -82,10 +82,10 @@ timeout: 30m
 |---|---|
 | `cron` | five fields, local time of the machine that runs it, or `manual` (never installed; Run now only) |
 | `run` | `shell` (the body's first fenced `bash` block, run as `bash -e <tmpfile>`; see the fence rule below) or `claude` (the body is the prompt; one line starting with `/` is a skill) |
-| `foreach` | absent: one step in `cwd`; `pinned`: one sequential step per pinned repo; `[a, b]`: only those pins, by name (`dirName` when two pins share a basename) |
+| `foreach` | absent: one step in `cwd`; `pinned`: one sequential step per pinned repo; `[a, b]`: only those pins, by name (`dirName` when two pins share a basename, or the name has a comma or a ` #` in it, which the list has no escape for) |
 | `cwd` | only without `foreach`; default is the user's home folder |
 | `enabled` | absent means true; `PATCH` rewrites only this line |
-| `model`, `effort`, `allowed-tools`, `max-turns` | claude only, passed through to the CLI |
+| `model`, `effort`, `allowed-tools`, `max-turns` | claude only, passed through to the CLI; a tool name with a comma or a ` #` cannot be written, and the drawer refuses it |
 | `permission-mode` | claude only: `plan`, `acceptEdits` or `auto`, never anything else (`bypassPermissions` is refused, not clamped); absent means the baked `SYNC_PERMISSION_MODE` |
 | `timeout` | `30s`, `30m` or `2h`; the wrapper kills the step after it; default 60m |
 | `when` | claude only (an error on a `shell` job: `when is only for run: claude`): one shell line the wrapper runs before minting the session — exit 0 launches, 10 skips the step, anything else fails it; its own 60 s limit, never `timeout`. Read raw: no unquoting, no ` #` comment cut |
@@ -253,7 +253,12 @@ The owner's pin routes rewrite `pins.json` after every pin change, so a fan-out 
 success) and the drawer; Jobs and Runs are the rail's sub-items (`routinesTab`).
 The drawer guards unsaved edits: while it is dirty, Escape, the backdrop and the browser's Back all leave it open, with no prompt, and only Save, Delete or
 Cancel leave. A New job drawer counts as dirty from the start. Its Kind cards never erase text: each kind keeps its own while the drawer is
-open (its template the first time), a tap on the selected card does nothing, and Save writes the selected kind's alone (#889). Back re-arms after a refusal (`useBackClose`'s `rearm`), since that press spent the history entry.
+open (its template the first time), a tap on the selected card does nothing, and Save writes the selected kind's alone (#889). The exits are `useOverlayExit`'s ([chat-panels](chat-panels.md#the-pinned-panels-own-shapes)), so Back arms itself again after a refusal.
+While a save is out the name, the Kind cards, the form rows and the File box take no input, because an accepted save closes the drawer; a failed one opens
+them again with the text as it was (#945). Save is also off over what the form holds and the text does not: a tool name typed but not added, and Weekly with
+no day picked. A sentence above the buttons names it (`unfinishedText`, `lib/routineDrawer.ts`), and the drawer stays open on Escape, the backdrop and Back
+even when the text itself has no edit. The typed name is the drawer's, so it outlives its closed row and a look at the File view; it counts only while the
+form has a Tools box for it. Weekly counts only while the Schedule row is open, because the closed row shows the file's value again.
 A poll that lacks an open edit drawer's job (renamed or deleted elsewhere; a rename reads as a delete here) does not close it from
 `RoutinesView` (#434): the drawer stays mounted on the last row it saw with `gone` set, and decides by the same rule — clean, it closes on its own; dirty,
 it stays open with Save disabled and a note that the file is gone on disk, so the edits can be copied out before Cancel. A row that comes back clears

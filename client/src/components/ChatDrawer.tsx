@@ -13,7 +13,7 @@ import { TasksCard } from './TasksCard';
 import { PrCard } from './PrCard';
 import { SessionStopControl } from './sessions/SessionStopControl';
 import { useContinueOffer } from '../hooks/useContinueOffer';
-import { useBackClose } from '../hooks/useBackClose';
+import { useOverlayExit } from '../hooks/useOverlayExit';
 import { useSessionChat } from '../hooks/useSessionChat';
 import { useSessionSpend } from '../hooks/useSessionSpend';
 import { usePendingQuestion } from '../hooks/usePendingQuestion';
@@ -29,6 +29,7 @@ import { projectName } from '../lib/projectName';
 import { spendCard } from '../lib/sessionSpend';
 import { handOverNote, handOverState, resumeEligible, stillRunningNote, STILL_RUNNING_DETAIL, STILL_RUNNING_HINT } from '../lib/resume';
 import { heldBodyUuid } from '../lib/heldBody';
+import { replyDraftHeld } from '../lib/pendingReply';
 import { latestNextStep, latestSuggestion } from '../lib/composer';
 import { formatInterval } from '../lib/settings';
 import { surfacePill } from '../lib/surface';
@@ -208,7 +209,8 @@ export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAv
   /** Filter at last render — a change re-anchors instead of looking like a prepend. */
   const prevMode = useRef(mode);
 
-  // Every exit but ✕ reads this, as JobDrawer's does: a half-typed reply, follow-up, plan revision or "Other" answer survives a stray key, tap or Back.
+  // Every exit but ✕ asks this, through `holdsText` below: a half-typed reply, follow-up, plan revision or "Other" answer, and a take still being dictated,
+  // survive a stray key, tap or Back.
   // Only a panel knows whether its box is on screen, so each reports its own draft and one panel clearing its flag never releases another's.
   const drafts = useRef({ resume: false, message: false, plan: false, question: false, aside: false });
   const keepOpen = useRef(false);
@@ -225,32 +227,23 @@ export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAv
   const [asides, setAsides] = useState<readonly string[]>([]);
   const onAside = (text: string) => setAsides(cur => [...cur, text]);
   useEffect(() => { onDraft.aside(asides.length > 0); }, [asides, onDraft]);
-  // Another session's chat unmounts this one, and a copy is started with a fixed line, not with what waits here (#889). Read when the start is answered, so
-  // text typed meanwhile counts, and the follow-up on its own: it may be waiting with no box on screen.
+  // A window that ended on a terminal session, a hand-over to the desktop app or a session at work leaves no box for the follow-up, so a note shows it (#945).
+  const strandedFollowUp = followUp.trim() !== '' && !canResume && !replyDraftHeld(message.pending, message.phase, followUp);
+  // The follow-up counts on its own: a panel reports it only while its box shows, and the note above is there when none does.
   const followUpNow = useRef(followUp);
   followUpNow.current = followUp;
+  const holdsText = (): boolean => keepOpen.current || followUpNow.current.trim() !== '';
+  const strayExit = useOverlayExit(onClose, holdsText);
+  // Another session's chat unmounts this one, and a copy is started with a fixed line, not with what waits here (#889). Asked when the start is answered, so
+  // text typed meanwhile counts.
   // A start can also be answered after this chat was closed: by then another one may be open, with its own text, and this drawer knows nothing of it.
   const closed = useRef(false);
   useEffect(() => { closed.current = false; return () => { closed.current = true; }; }, []);
   const openCopy = onOpenSession && ((id: string): boolean => {
-    if (closed.current || keepOpen.current || followUpNow.current.trim() !== '') return false;
+    if (closed.current || holdsText()) return false;
     onOpenSession(id);
     return true;
   });
-  const [backGen, setBackGen] = useState(0);
-
-  useEffect(() => {
-    function onKey(e: KeyboardEvent) {
-      if (e.key === 'Escape' && !keepOpen.current) onClose();
-    }
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
-
-  // Same intent as Escape above, for the input a phone actually has: below
-  // `md` (768px) the drawer is full-width with no scrim to tap, so back is the
-  // other exit. A refused Back spent the history entry, so it re-arms.
-  useBackClose(() => { if (keepOpen.current) setBackGen(g => g + 1); else onClose(); }, backGen);
 
   useLayoutEffect(() => {
     const el = bodyRef.current;
@@ -321,7 +314,7 @@ export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAv
   }
 
   return (
-    <div className="chat-back" onClick={() => { if (!keepOpen.current) onClose(); }}>
+    <div className="chat-back" onClick={strayExit}>
       <aside className="chat" onClick={e => e.stopPropagation()} role="dialog" aria-label="Session chat history">
         {/* The head keeps the session's name, the project pill and the close
             control. Everything else it used to carry — branch, model, surface,
@@ -466,6 +459,7 @@ export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAv
                 <PlanPanel state={plan} onDraft={onDraft.plan} />
 
                 {asides.length > 0 && <UnsentNote texts={asides} onDiscard={() => setAsides([])} />}
+                {strandedFollowUp && <UnsentNote texts={[followUp]} onDiscard={() => setFollowUp('')} />}
 
                 {/* And for a turn-end reply window. One-entry-per-session per store and
                     a session parks on one thing at a time, so at most one of the three

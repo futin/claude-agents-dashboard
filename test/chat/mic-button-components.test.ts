@@ -44,7 +44,7 @@ export async function run(): Promise<number> {
     tally(await test('no engine installed: renders nothing at all', async () => {
       setSecure(true);
       serve(false);
-      const m = await render(h(MicButton, { onText: () => {} }));
+      const m = await render(h(MicButton, { onTake: () => {}, onText: () => {} }));
       assert.strictEqual(m.container.innerHTML, '');
       assert.deepStrictEqual(dom.calls.map(c => c.url), ['/api/health']);
       await m.unmount();
@@ -53,7 +53,7 @@ export async function run(): Promise<number> {
     tally(await test('engine installed but no secure context: a disabled, labelled "https only" button', async () => {
       setSecure(false);
       serve(true);
-      const m = await render(h(MicButton, { onText: () => {} }));
+      const m = await render(h(MicButton, { onTake: () => {}, onText: () => {} }));
       const b = $<HTMLButtonElement>(m.container, 'button.qp-mic');
       assert.deepStrictEqual([b.disabled, b.textContent, b.title], [true, '🎙 https only', 'needs HTTPS — run `pnpm tunnel`']);
       await m.unmount();
@@ -62,12 +62,12 @@ export async function run(): Promise<number> {
     tally(await test('idle: the mic glyph, unpressed, labelled to record; the disabled prop disables it', async () => {
       setSecure(true);
       serve(true);
-      const m = await render(h(MicButton, { onText: () => {} }));
+      const m = await render(h(MicButton, { onTake: () => {}, onText: () => {} }));
       const b = $<HTMLButtonElement>(m.container, 'button.qp-mic');
       assert.deepStrictEqual([b.className, b.textContent, b.getAttribute('aria-pressed'), b.getAttribute('aria-label'), b.disabled],
         ['qp-mic', '🎙', 'false', 'record a spoken reply', false]);
       assert.ok(m.container.querySelector('.qp-note') === null, 'unexpected .qp-note');
-      await m.rerender(h(MicButton, { onText: () => {}, disabled: true }));
+      await m.rerender(h(MicButton, { onTake: () => {}, onText: () => {}, disabled: true }));
       assert.strictEqual($<HTMLButtonElement>(m.container, 'button.qp-mic').disabled, true);
       await m.unmount();
     }));
@@ -77,7 +77,7 @@ export async function run(): Promise<number> {
       let answer!: (v: unknown) => void;
       serve(true, () => new Promise(r => { answer = r; }));
       const texts: string[] = [];
-      const m = await render(h(MicButton, { onText: t => { texts.push(t); } }));
+      const m = await render(h(MicButton, { onTake: () => {}, onText: t => { texts.push(t); } }));
       await click($(m.container, 'button.qp-mic'));
       let b = $<HTMLButtonElement>(m.container, 'button.qp-mic');
       assert.deepStrictEqual([b.className, b.textContent, b.getAttribute('aria-pressed'), b.getAttribute('aria-label'), b.disabled],
@@ -99,7 +99,7 @@ export async function run(): Promise<number> {
       let grant!: (v: unknown) => void;
       getUserMedia = () => new Promise(r => { grant = r; });
       try {
-        const m = await render(h(MicButton, { onText: () => {} }));
+        const m = await render(h(MicButton, { onTake: () => {}, onText: () => {} }));
         await click($(m.container, 'button.qp-mic'));
         const b = $<HTMLButtonElement>(m.container, 'button.qp-mic');
         assert.deepStrictEqual([b.textContent, b.disabled], ['🎙', true]);
@@ -112,12 +112,45 @@ export async function run(): Promise<number> {
       }
     }));
 
+    tally(await test('onTake: off through the permission prompt, on from recording until the transcript is in, and off on an unmount mid-take', async () => {
+      setSecure(true);
+      let answer!: (v: unknown) => void;
+      serve(true, () => new Promise(r => { answer = r; }));
+      let grant!: (v: unknown) => void;
+      getUserMedia = () => new Promise(r => { grant = r; });
+      try {
+        const takes: boolean[] = [];
+        const onTake = (live: boolean) => { takes.push(live); };
+        const m = await render(h(MicButton, { onText: () => {}, onTake }));
+        const last = () => takes.at(-1);
+        await click($(m.container, 'button.qp-mic'));
+        assert.strictEqual(last(), false, 'the prompt is up');
+        grant(stream);
+        await settle();
+        assert.strictEqual(last(), true, 'recording');
+        const reports = takes.length;
+        await click($(m.container, 'button.qp-mic'));
+        assert.strictEqual(takes.length, reports, 'no gap between recording and transcribing');
+        answer({ text: 'spoken words' });
+        await settle();
+        assert.strictEqual(last(), false, 'the text is in');
+        await click($(m.container, 'button.qp-mic'));
+        grant(stream);
+        await settle();
+        assert.strictEqual(last(), true, 'a second take');
+        await m.unmount();
+        assert.strictEqual(last(), false, 'unmounted');
+      } finally {
+        getUserMedia = async () => stream;
+      }
+    }));
+
     tally(await test('a refused microphone shows the error note beside the button', async () => {
       setSecure(true);
       serve(true);
       getUserMedia = async () => { throw Object.assign(new Error('denied'), { name: 'NotAllowedError' }); };
       try {
-        const m = await render(h(MicButton, { onText: () => {} }));
+        const m = await render(h(MicButton, { onTake: () => {}, onText: () => {} }));
         await click($(m.container, 'button.qp-mic'));
         assert.strictEqual($(m.container, '.qp-note').textContent, 'mic blocked — allow it in browser + OS settings');
         assert.strictEqual($<HTMLButtonElement>(m.container, 'button.qp-mic').disabled, false);

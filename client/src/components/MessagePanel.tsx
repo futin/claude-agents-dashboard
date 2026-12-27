@@ -34,14 +34,15 @@ export default function MessagePanel({ state, text, setText, onAside, suggestion
   suggestion: string | null;
   /** The waiting turn's next-step box (`latestNextStep`): drawn above the composer as a choice list. */
   nextStep?: WrapUpNextStep | null;
-  /** Told whether this panel holds unsent text, and `false` on unmount: ChatDrawer's stray exits stay shut while it does. */
+  /** Told whether this panel holds unsent text or a dictated take on its way, and `false` on unmount: ChatDrawer's stray exits stay shut while it does. */
   onDraft?: (held: boolean) => void;
 }) {
   const { pending, phase, needsToken, readOnly, refused, send, dismiss, setToken } = state;
   const boxRef = useRef<HTMLTextAreaElement>(null);
   const [left, setLeft] = useState(0);
   const [minimised, setMinimised] = useState(false);
-  const draft = replyDraftHeld(pending, phase, text);
+  const [taking, setTaking] = useState(false);
+  const draft = replyDraftHeld(pending, phase, text) || taking;
   useEffect(() => { onDraft?.(draft); return () => onDraft?.(false); }, [draft, onDraft]);
 
   // A new window (or a fresh drawer) starts expanded, so it is never hidden
@@ -134,7 +135,7 @@ export default function MessagePanel({ state, text, setText, onAside, suggestion
       {offered && !text && !nextStep?.choices.length && <SuggestionChip suggestion={offered} disabled={busy} onAccept={accept} />}
 
       <div className="qp-actions">
-        <MicButton disabled={busy} onText={t => setText(cur => appendTranscript(cur, t, MESSAGE_TEXT_CAP))} />
+        <MicButton disabled={busy} onTake={setTaking} onText={t => setText(cur => appendTranscript(cur, t, MESSAGE_TEXT_CAP))} />
         <button
           type="button"
           className="qp-send"

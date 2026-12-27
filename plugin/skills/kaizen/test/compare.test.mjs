@@ -29,12 +29,12 @@ let seq = 0
 
 /**
  * Write one main-session transcript for `cwd` starting at `iso`, with `retries` Bash retries (each an errored call followed by another call of the
- * same tool). `bash: false` writes a session with no Bash call at all, so `byTool.Bash.count` resolves to nothing; `first` is the first prompt's text.
+ * same tool). `bash: false` writes a session with no Bash call at all, so `byTool.Bash.count` resolves to nothing; `first` is the first prompt's text;
+ * `id` writes a second file of a session already written, under another cwd.
  */
-function session(root, cwd, iso, retries, { bash = true, first = 'go' } = {}) {
+function session(root, cwd, iso, retries, { bash = true, first = 'go', id = `s${String(seq++).padStart(4, '0')}` } = {}) {
   const dir = path.join(root, cwd.replace(/[^A-Za-z0-9]/g, '-'))
   fs.mkdirSync(dir, { recursive: true })
-  const id = `s${String(seq++).padStart(4, '0')}`
   const t0 = Date.parse(iso)
   let n = 0
   const ts = () => new Date(t0 + 1000 * n++).toISOString()
@@ -182,6 +182,74 @@ test('when no session can be placed at all, the error says how many were left ou
   fs.mkdirSync(path.join(root, '-w-proj'))
   fs.writeFileSync(path.join(root, '-w-proj', 'nocwd.jsonl'), JSON.stringify({ timestamp: day('10-03') }) + '\n')
   assert.throws(() => compareSessions({ root, project: 'proj', since: '2026-10-01', fieldPath: 'errorSignals.retries' }), /no main-session transcripts found for project proj \(1 .*could not be placed: no cwd or no timestamp\)/)
+})
+
+/* ------------------------------------------------ a session split over two folders (#943) */
+
+const WT = '/w/proj/.claude/worktrees/x'
+/** `perTurn.count` of a session is its retries + 1, one turn per call. */
+const turnsOf = (root) => compareSessions({ root, project: 'proj', since: '2026-10-01', fieldPath: 'perTurn.count' })
+
+test('a session whose transcript is in two folders is on neither side and is listed in split', () => {
+  const { root } = world()
+  const id = session(root, '/w/proj', day('10-02'), 2)
+  session(root, WT, day('10-03'), 39, { id })
+  const whole = session(root, '/w/proj', day('10-04'), 4)
+  const c = turnsOf(root)
+  assert.deepEqual(c.after.values, [{ session: whole, date: '2026-10-04', value: 5 }])
+  assert.deepEqual([c.after.n, c.after.median, c.after.missing, c.unplaced], [1, 5, [], 0])
+  assert.deepEqual(c.split, [{ session: id, date: '2026-10-02' }])
+})
+
+test('split carries the start of the earliest copy, also when that is the worktree\'s', () => {
+  const { root } = world()
+  const id = session(root, '/w/proj', day('10-02'), 2)
+  session(root, WT, day('09-28'), 39, { id })
+  session(root, '/w/proj', day('10-04'), 4)
+  const c = turnsOf(root)
+  assert.deepEqual([c.before.n, c.after.n], [0, 1])
+  assert.deepEqual(c.split, [{ session: id, date: '2026-09-28' }])
+})
+
+test('a split session is left out before the cap: the ten whole sessions fill the side', () => {
+  const { root } = world()
+  const id = session(root, '/w/proj', day('10-02'), 2)
+  session(root, WT, day('10-03'), 39, { id })
+  const whole = Array.from({ length: 10 }, (_, i) => session(root, '/w/proj', day(`10-${String(i + 4).padStart(2, '0')}`), 1))
+  const c = turnsOf(root)
+  assert.deepEqual(c.after.values.map(v => v.session), whole)
+  assert.deepEqual(c.split.map(s => s.session), [id])
+})
+
+test('two project folders that both hold a copy list the session once', () => {
+  const { root } = world()
+  const id = session(root, '/w/proj', day('10-02'), 2)
+  session(root, '/v/proj', day('10-03'), 3, { id })
+  session(root, '/w/proj', day('10-04'), 4)
+  assert.deepEqual(turnsOf(root).split, [{ session: id, date: '2026-10-02' }])
+})
+
+test('a session only in a worktree\'s folder, and one split over another project\'s folders, are not in split', () => {
+  const { root } = world()
+  session(root, WT, day('10-02'), 9)
+  const other = session(root, '/w/other', day('10-02'), 2)
+  session(root, '/w/other/.claude/worktrees/x', day('10-03'), 2, { id: other })
+  // Its folder name ends in `-proj` too, so only the cwd says it is another project's.
+  const mine = session(root, '/w/my-proj', day('10-02'), 2)
+  session(root, '/w/my-proj/.claude/worktrees/x', day('10-03'), 2, { id: mine })
+  const whole = session(root, '/w/proj', day('10-04'), 4)
+  const c = turnsOf(root)
+  assert.deepEqual(c.after.values.map(v => v.session), [whole])
+  assert.deepEqual(c.split, [])
+})
+
+test('when every session is split, the error says how many were left out', () => {
+  const { root } = world()
+  const id = session(root, '/w/proj', day('10-02'), 2)
+  session(root, WT, day('10-03'), 3, { id })
+  assert.throws(() => turnsOf(root), /no main-session transcripts found for project proj \(1 split over two folders\)/)
+  fs.writeFileSync(path.join(root, '-w-proj', 'nocwd.jsonl'), JSON.stringify({ timestamp: day('10-03') }) + '\n')
+  assert.throws(() => turnsOf(root), /\(1 in its folders could not be placed: no cwd or no timestamp; 1 split over two folders\)/)
 })
 
 // resolveField's three array arms: a numeric index, the byTool element whose `tool` matches, and the bySubagent element whose `type` matches.

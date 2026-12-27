@@ -1,3 +1,5 @@
+import { useEffect } from 'react';
+
 import { useDictation } from '../hooks/useDictation';
 import { useTranscribeAvailable } from '../hooks/useTranscribeAvailable';
 import { fmtElapsed } from '../lib/dictation';
@@ -13,10 +15,21 @@ import { fmtElapsed } from '../lib/dictation';
  * button is the worst outcome there.
  */
 export default function MicButton(
-  { onText, disabled = false }: { onText: (text: string) => void; disabled?: boolean }
+  { onText, onTake, disabled = false }: {
+    onText: (text: string) => void;
+    /**
+     * Told whether a take is being recorded or transcribed, and `false` on unmount. Unmounting drops the take, so the overlay around the composer must
+     * hold its stray exits shut meanwhile (#945); required, so that a new composer cannot forget it.
+     */
+    onTake: (live: boolean) => void;
+    disabled?: boolean;
+  }
 ) {
   const available = useTranscribeAvailable();
   const { phase, elapsed, error, toggle } = useDictation(onText);
+  // Not while the permission prompt is up: nothing has been said yet.
+  const live = phase === 'recording' || phase === 'transcribing';
+  useEffect(() => { onTake(live); return () => onTake(false); }, [live, onTake]);
 
   if (!available) return null;
 

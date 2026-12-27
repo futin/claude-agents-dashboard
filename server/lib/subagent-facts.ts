@@ -17,8 +17,8 @@ import path from 'node:path';
 
 import type { AgentJob } from '../../shared/types.js';
 import { subagentDirOf } from './subagent-usage.js';
-import { describeTool, inSlices, isInterruptText, readTailUntil } from './transcript.js';
-import { contentText } from './transcript-text.js';
+import { describeTool, inSlices, readTailUntil } from './transcript.js';
+import { contentText, isInterruptText } from './transcript-text.js';
 
 export interface SubagentFacts {
   /** From meta `requestShape`; null when it says neither `background` nor `foreground`, so the caller keeps the reducer's value. */

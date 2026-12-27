@@ -428,6 +428,18 @@ export async function run(): Promise<number> {
     }, { probe: live });
   }));
 
+  check(await test('mac: a lock holder whose command line cannot be read counts as running → pending, no bootout (#944)', async () => {
+    await withWorld({}, async (w) => {
+      await installed(w);
+      const locks = path.join(w.home, '.claude', 'routines', 'locks');
+      fs.mkdirSync(locks, { recursive: true });
+      fs.writeFileSync(path.join(locks, 'pull-pins.lock'), JSON.stringify({ pid: 4242, bootId: null, job: 'pull-pins' }));
+      w.write('pull-pins', SHELL().replace('0 7 * * 1-5', '30 7 * * 1-5'));
+      assert.deepStrictEqual(actions(await applyReconcile(w.cfg)), ['pull-pins:pending:running']);
+      assert.ok(!w.fake.verbs().includes('launchctl bootout'), w.fake.verbs().join(','));
+    }, { probe: { alive: pid => pid === 4242, command: () => null } });
+  }));
+
   check(await test('installed plugin missing → no-plugin, plugin not installed, no calls', async () => {
     await withWorld({}, async (w) => {
       w.write('pull-pins', SHELL());

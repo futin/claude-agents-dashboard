@@ -13,6 +13,7 @@ import { findModelIdentity, forgetModelIdentity, resolveModelIdentity } from './
 import { openAhead } from './open-ahead.js';
 import { findTitle, forgetTitle, resolveSessionTitle } from './title-cache.js';
 import { isConversationRecord } from './transcript-record.js';
+import { isInterruptText, turnKind, type TurnKind } from './transcript-text.js';
 
 import type { Activity, ApiErrorState } from '../../shared/types.js';
 
@@ -55,30 +56,10 @@ export const HEAD_BYTES = 16 * 1024;
 export const WAIT_TOOLS = new Set(['AskUserQuestion', 'ExitPlanMode']);
 
 /**
- * A user-role message whose text is local CLI plumbing rather than something
- * said to the model: a slash command's echo (`<command-name>`/`-message`/
- * `-args`), its stdout/stderr/caveat wrapper, or a `!` bang command's
- * input/output. Anchored at the start, so a message merely *mentioning* one of
- * these tags is unaffected.
- *
- * Deliberately does NOT list bare `<command>`: that tag appears inside tool
- * inputs and prompts, not as a record's content prefix.
+ * The {@link turnKind}s that are local CLI plumbing rather than something said to the model: a slash command, a `!` command, and the output of either. A
+ * message merely *mentioning* one of their tags is `typed`.
  */
-const LOCAL_PLUMBING = /^<(command-(name|message|args)|local-command-[a-z]+|bash-(input|stdout|stderr))>/;
-/**
- * The part of {@link LOCAL_PLUMBING} that says nothing about the turn: the echo of a local command and its output. The rest opens a turn: a record that
- * starts with `<command-message>` is a skill or prompt command (777 of 777 were followed by a turn), and the model answers a `!` command (115 of 121,
- * both 2026-12-24).
- */
-const COMMAND_ECHO = /^<(command-name|local-command-[a-z]+)>/;
-
-/**
- * Whether a user record's text says the user stopped the turn (Esc). Claude Code writes `[Request interrupted by user]`, or the longer `… for tool use]`,
- * and nothing after it.
- */
-export function isInterruptText(text: string): boolean {
-  return text.trimStart().startsWith('[Request interrupted');
-}
+const PLUMBING_KINDS: ReadonlySet<TurnKind> = new Set(['command', 'shell', 'shell-output', 'echo']);
 
 /** Text of a message record's content, whether stored as a string or as blocks. */
 function contentText(content: unknown): string {
@@ -159,7 +140,7 @@ export interface ParsedTranscript {
   /**
    * The newest turn ended: cleanly (stop_reason "end_turn"), on an API-error record, whose own stop_reason says nothing, on the user's interrupt
    * ({@link interrupted}), or in a manual compaction. Read, like the three fields below, from the newest message record that is not a local command's echo
-   * ({@link COMMAND_ECHO}).
+   * ({@link turnKind}).
    */
   turnComplete: boolean;
   /** The user stopped that turn ({@link isInterruptText}): it is over, but its work is not done. */
@@ -894,13 +875,14 @@ function scanWindow(lines: string[], first: number, tail: TailResult): WindowSca
       const role = rec.message && rec.message.role;
       if (!turnSeen && (role === 'user' || role === 'assistant')) {
         const m = rec.message;
-        const userText = role === 'user' ? contentText(m.content).trimStart() : '';
+        const userText = role === 'user' ? contentText(m.content) : '';
+        const kind = turnKind(userText);
         if (!s.messageSeen) {
           s.messageSeen = true;
           if (typeof rec.timestamp === 'string') s.lastMessageTs = rec.timestamp;
-          s.newestIsPlumbing = LOCAL_PLUMBING.test(userText);
+          s.newestIsPlumbing = PLUMBING_KINDS.has(kind);
         }
-        if (!COMMAND_ECHO.test(userText)) {
+        if (kind !== 'echo') {
           turnSeen = true;
           s.turnSettled = rec.isCompactSummary !== true;
           if (role === 'assistant' && rec.isApiErrorMessage === true) s.apiError = apiErrorOf(rec);
