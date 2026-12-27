@@ -157,7 +157,7 @@ export async function run(): Promise<number> {
       const { state } = makeState({ pending: ask('q1', [pickOne]), refused: 'cross-site request refused' });
       const m = await render(h(QuestionPanel, { state }));
       assert.strictEqual($(m.container, '.qp-refused').textContent, 'cross-site request refused');
-      assert.strictEqual(m.container.querySelector('.qp-token input.qp-other'), null);
+      assert.ok(!m.container.querySelector('.qp-token input.qp-other'), 'no token field');
       await m.unmount();
     }));
 
