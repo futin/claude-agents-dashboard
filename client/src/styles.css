@@ -1738,19 +1738,18 @@ code,kbd,samp,pre{font-family:inherit}
    pushing it: the body's height is identical whether a panel is pinned or not,
    and a question arriving mid-read never reflows the sentence being read. */
 .chat-stack{position:relative;flex:1;min-height:0;display:flex;flex-direction:column}
-.chat-body{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:20px;background:var(--strip);
+.chat-body{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column;--chat-gap:20px;gap:var(--chat-gap);background:var(--strip);
   /* ChatDrawer restores the reader's position itself after a "load older"
      prepend (scrollTop += the height the page added). Chrome's scroll anchoring
      silently does the SAME correction first, so with it on the restore lands
      twice and the transcript jumps a whole page. Measured: with anchoring the
      anchor element drifts ~1400px, with this rule it drifts 0. */
   overflow-anchor:none;
-  /* 40px of air plus whatever the floating panel currently occupies, so the
-     newest messages can always be scrolled out from under it. `--pinned-h` is
-     the pinned layer's measured height, written by ChatDrawer; 0 with no panel,
-     and a composer tall enough to hide a whole turn pushes the pad by exactly
-     its own height. */
-  padding:20px 24px calc(40px + var(--pinned-h,0px))}
+  padding:20px 24px 0}
+/* 40px of air plus whatever the floating panel currently occupies, so the newest messages can always be scrolled out from under it. `--pinned-h` is the
+   pinned layer's measured height, written by ChatDrawer; 0 with no panel. A spacer and not the body's own bottom padding: a box cannot shrink below its
+   padding, so a panel at its cap pushed the body past the stack and it painted over the foot. The gap lands above the spacer too, hence the subtraction. */
+.chat-body::after{content:"";flex:none;height:calc(40px - var(--chat-gap) + var(--pinned-h,0px))}
 .chat-older{align-self:center;flex:none;height:30px;padding:0 16px;font-family:var(--font);font-size:12px;font-weight:500;color:var(--ink2);background:var(--strip);border:1px solid var(--hairline2);border-radius:999px;cursor:pointer;transition:color .15s,border-color .15s}
 .chat-older:hover:not(:disabled){color:var(--ink);border-color:var(--ink3)}
 .chat-older:disabled{cursor:default;color:var(--ink3)}
@@ -2245,13 +2244,15 @@ body.pj-dragging,body.pj-dragging *{cursor:grabbing!important;user-select:none}
 /* Project, Messages and Now: the head pill, the foot count and the last turn
    of the transcript already carry them on a phone. */
 .chat-facts .f.wide{display:none}
-.chat-body{padding:14px 14px calc(40px + var(--pinned-h,0px));gap:16px}
+.chat-body{padding:14px 14px 0;--chat-gap:16px}
 .qpanel,.qpanel.min,.pbanner{padding:14px}
 /* three items do not fit a phone-width line: the live reading and the count
    keep the first row, the filter takes the second at full width. */
 .chat-foot{padding:9px 14px;flex-wrap:wrap;row-gap:8px}
 .chat-foot .seg{width:100%}
 .chat-foot .seg>button{flex:1;min-height:32px;text-align:center}
+/* An open question form needs the phone's height more than a filter for the transcript it covers; minimising the form brings the foot back. */
+.chat-stack:has(.qpanel.ask)+.chat-foot{display:none}
 /* thumb-sized: the option rows are already full-width, the actions are not */
 .qp-send,.qp-term{flex:1;min-height:44px}
 .qp-suggest{min-height:44px}
@@ -2325,11 +2326,12 @@ body.pj-dragging,body.pj-dragging *{cursor:grabbing!important;user-select:none}
   .chat-facts{display:grid;gap:10px;font-size:12px}
   .chat-facts .f{justify-content:space-between;gap:12px;max-width:none}
   .chat-facts .f.wide{display:flex}
-  .chat-body{padding:20px 24px calc(40px + var(--pinned-h,0px));gap:20px}
+  .chat-body{padding:20px 24px 0;--chat-gap:20px}
   .qpanel{padding:18px 24px}
   .qpanel.min{padding:12px 24px}
   .pbanner{padding:13px 24px}
   .chat-foot{padding:10px 24px;flex-wrap:nowrap;row-gap:12px}
+  .chat-stack:has(.qpanel.ask)+.chat-foot{display:flex}
   .chat-foot .seg{width:auto}
   .chat-foot .seg>button{flex:0 1 auto;min-height:auto;text-align:center}
   .qp-send,.qp-term{flex:0 1 auto;min-height:auto}

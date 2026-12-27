@@ -33,16 +33,19 @@ them load-bearing:
 - **No shadow.** §5 floats exactly two things on this board — the chart tooltip and the app
   shell — and a panel inside the modal is neither; its 1px `--hairline` is the whole
   separation. (The modal itself does take the shell's lift: over the scrim, it *is* the shell.)
-- The transcript's tail can always be scrolled clear of the panel, because its bottom padding
-  is `calc(40px + var(--pinned-h,0px))` — 40px of air plus the pinned layer's live height.
-  `ChatDrawer` writes `--pinned-h` from a `ResizeObserver` on `.chat-pinned`, so a panel
-  appearing, a textarea growing a line and the panel going away all land as padding; and when
+- The transcript's tail can always be scrolled clear of the panel, because a spacer at its end (`.chat-body::after`) keeps 40px of air plus the pinned layer's
+  live height, `--pinned-h`. `ChatDrawer` writes `--pinned-h` from a `ResizeObserver` on `.chat-pinned`, so a panel
+  appearing, a textarea growing a line and the panel going away all land there; and when
   the reader is already at the tail, the same callback re-pins it. The measurement is
   `offsetHeight`, not a bounding rect: `.shell{zoom}` multiplies the rect but not the layout
   box, and what goes back is a style px. A constant pad was not enough — a composer is taller
-  than 40px, so the newest turn sat under it with no way to reach it. `.chat-body` declares
-  its padding three times (base, phone, the `min-width:768px` restore) and `test/chat/chat-pinned-pad.test.ts`
-  asserts all three carry the var; two out of three reads as fixed at one width only.
+  than 40px, so the newest turn sat under it with no way to reach it.
+- **The height is a spacer, never `.chat-body`'s own bottom padding.** A box cannot shrink below its padding, so with a panel at its cap the transcript was
+  ~55px (phone) or ~61px (desktop) taller than the stack and painted over the foot: the phone showed the lower half of the filter under a question form.
+  The spacer is a flex item, so the row gap lands above it too; its height subtracts `--chat-gap`, which each width sets instead of a literal `gap`.
+  `test/chat/chat-pinned-pad.test.ts` pins the rules, `test/visual/chat-question.spec.ts` measures the boxes.
+- **On a phone the foot is hidden while the question form is expanded** (`.qpanel.ask`): the form usually covers the transcript the foot's filter narrows, and
+  it needs the ~80px. The minimised stub does not carry the class, so the foot is back whenever the transcript can be read. From `md` up it always shows.
 - One layer rather than five, so the panels keep stacking in normal flow inside it and the
   layer — not each panel — is what caps and scrolls.
 
