@@ -8,6 +8,7 @@ import {
   QUICK_NOTE_TTL_MS, quickFailureKind, quickFailureLine, quickMenu, quickNoteExpired, quickResultLine, quickSyncState, syncPlanText,
   type QuickCtx,
 } from '../../client/src/lib/gitQuick.js';
+import { assessGitRepo, isOkAssessed, type OkAssessed } from '../../client/src/lib/gitLevels.js';
 import type { OkRepo } from '../../client/src/lib/gitSync.js';
 import { READ_ONLY_TEXT } from '../../client/src/lib/writeRefusal.js';
 import type { GitQuickPart, GitQuickResponse, Session } from '../../shared/types.js';
@@ -34,6 +35,15 @@ const ctx = (over: Partial<QuickCtx> = {}): QuickCtx => ({
 const up = (upstream: string, counts: { ahead: number; behind: number } | null) => ({ currentVsUpstream: { upstream, counts } });
 const tvo = (ahead: number, behind: number) => ({ trunkVsOrigin: { ahead, behind } });
 
+/** A repo as the views hand it over, with `sessions` for the agent that calms a commit. */
+function as(repo: OkRepo, sessions: Session[] = []): OkAssessed {
+  const a = assessGitRepo(repo, sessions, Date.now());
+  if (!isOkAssessed(a)) throw new Error('not an ok repo');
+  return a;
+}
+const planOf = (repo: OkRepo, sessions: Session[] = []) => syncPlanText(as(repo, sessions).steps);
+const working = (branch: string) => [{ id: 's', status: 'working', gitBranch: branch, projectPath: '/r', updatedMs: 0 } as Session];
+
 const on = (sub: string) => ({ enabled: true, sub });
 const off = (sub: string) => ({ enabled: false, sub });
 const SYNC_SUB = 'Commit, check, push, prune branches';
@@ -51,8 +61,8 @@ export async function run(): Promise<number> {
   console.log('\n=== git quick client (lib/gitQuick.ts) ===\n');
   let pass = 0, total = 0;
   const check = (r: boolean): void => { total++; if (r) pass++; };
-  const pull = (r: OkRepo, c = ctx()) => quickMenu(r, c).pull;
-  const push = (r: OkRepo, c = ctx()) => quickMenu(r, c).push;
+  const pull = (r: OkRepo, c = ctx()) => quickMenu(as(r), c).pull;
+  const push = (r: OkRepo, c = ctx()) => quickMenu(as(r), c).push;
 
   // Pull sub-lines
   check(test('pull on the trunk 1 behind → Fast-forward main by 1 commit', () => {
@@ -75,7 +85,7 @@ export async function run(): Promise<number> {
       const none = off('No trunk found: no main, master or origin/HEAD');
       assert.deepStrictEqual(pull(r), none);
       assert.deepStrictEqual(push(r), none);
-      assert.strictEqual(quickMenu(r, ctx()).sync.enabled, true);
+      assert.strictEqual(quickMenu(as(r), ctx()).sync.enabled, true);
       const withTrunk = ok({ branch: 'develop', ...up('origin/develop', counts) });
       assert.deepStrictEqual(side === 'ahead' ? push(withTrunk) : pull(withTrunk),
         on(side === 'ahead' ? '2 commits to origin/develop' : 'Fast-forward develop by 2 commits'));
@@ -153,60 +163,83 @@ export async function run(): Promise<number> {
 
   // Sync item
   check(test('sync item: no spawn → disabled This host can\'t start sessions and pull still enabled; otherwise enabled', () => {
-    const m = quickMenu(ok(tvo(0, 1)), ctx({ syncAvailable: false }));
+    const m = quickMenu(as(ok(tvo(0, 1))), ctx({ syncAvailable: false }));
     assert.deepStrictEqual(m.sync, off("This host can't start sessions"));
     assert.strictEqual(m.pull.enabled, true);
-    assert.deepStrictEqual(quickMenu(ok(), ctx()).sync, on(SYNC_SUB));
+    assert.deepStrictEqual(quickMenu(as(ok()), ctx()).sync, on(SYNC_SUB));
   }));
   check(test('sync item: running → enabled (it opens the chat), pull and push Sync is running; busy, quick running or pending → disabled', () => {
-    const m = quickMenu(ok(tvo(0, 1)), ctx({ syncState: 'running' }));
+    const m = quickMenu(as(ok(tvo(0, 1))), ctx({ syncState: 'running' }));
     assert.deepStrictEqual(m.sync, on('Pulls main'));
     assert.deepStrictEqual(m.pull, off('Sync is running'));
     assert.deepStrictEqual(m.push, off('Sync is running'));
-    assert.deepStrictEqual(quickMenu(ok(), ctx({ syncState: 'busy' })).sync, off(SYNC_SUB));
-    assert.deepStrictEqual(quickMenu(ok(), ctx({ quickRunning: true })).sync, off(SYNC_SUB));
-    assert.deepStrictEqual(quickMenu(ok(), ctx({ syncPending: true })).sync, off(SYNC_SUB));
+    assert.deepStrictEqual(quickMenu(as(ok()), ctx({ syncState: 'busy' })).sync, off(SYNC_SUB));
+    assert.deepStrictEqual(quickMenu(as(ok()), ctx({ quickRunning: true })).sync, off(SYNC_SUB));
+    assert.deepStrictEqual(quickMenu(as(ok()), ctx({ syncPending: true })).sync, off(SYNC_SUB));
   }));
 
   check(test('sync item: a blocked repo → Sync off with the reason, over the busy states too; Pull and Push unchanged; no host still wins', () => {
     const WORKTREE = "This pin is a git worktree. Sync runs only in the repo's main checkout.";
     const over = { branch: 'feat/x', ...tvo(0, 4), ...up('origin/feat/x', { ahead: 2, behind: 0 }) };
-    const free = quickMenu(ok(over), ctx());
+    const free = quickMenu(as(ok(over)), ctx());
     const blocked = ok({ ...over, syncBlocked: 'worktree' });
-    const m = quickMenu(blocked, ctx());
+    const m = quickMenu(as(blocked), ctx());
     assert.deepStrictEqual(m.sync, off(WORKTREE));
     assert.deepStrictEqual([m.pull, m.push], [free.pull, free.push]);
     assert.deepStrictEqual([m.pull.enabled, m.push.enabled], [true, true]);
     for (const c of [ctx({ syncState: 'busy' }), ctx({ quickRunning: true }), ctx({ syncPending: true })]) {
-      assert.deepStrictEqual(quickMenu(blocked, c).sync, off(WORKTREE));
+      assert.deepStrictEqual(quickMenu(as(blocked), c).sync, off(WORKTREE));
     }
-    assert.deepStrictEqual(quickMenu(blocked, ctx({ syncAvailable: false })).sync, off("This host can't start sessions"));
-    assert.deepStrictEqual(quickMenu(ok({ syncBlocked: 'unlisted' }), ctx()).sync, off("Sessions can't start from this pin, so Sync can't run here."));
+    assert.deepStrictEqual(quickMenu(as(blocked), ctx({ syncAvailable: false })).sync, off("This host can't start sessions"));
+    assert.deepStrictEqual(quickMenu(as(ok({ syncBlocked: 'unlisted' })), ctx()).sync, off("Sessions can't start from this pin, so Sync can't run here."));
   }));
 
   // Sync plan: what Sync would do for this repo, said in the Sync item's sub
   check(test('sync plan: clean and level → null, and the item keeps its generic sub', () => {
-    assert.strictEqual(syncPlanText(ok()), null);
-    assert.deepStrictEqual(quickMenu(ok(), ctx()).sync, on(SYNC_SUB));
+    assert.strictEqual(planOf(ok()), null);
+    assert.deepStrictEqual(quickMenu(as(ok()), ctx()).sync, on(SYNC_SUB));
   }));
   check(test('sync plan: main 1 ahead, 2 merged → "Pushes main, prunes 2 merged branches"', () => {
-    assert.strictEqual(syncPlanText(ok({ ...tvo(1, 0), mergedCount: 2 })), 'Pushes main, prunes 2 merged branches');
+    assert.strictEqual(planOf(ok({ ...tvo(1, 0), mergedCount: 2 })), 'Pushes main, prunes 2 merged branches');
   }));
   check(test('sync plan: 3 uncommitted, main 4 behind, feat/x 2 ahead → "Commits 3 files, pulls main, pushes feat/x"', () => {
-    assert.strictEqual(syncPlanText(ok({ branch: 'feat/x', uncommitted: 3, ...tvo(0, 4), ...up('origin/feat/x', { ahead: 2, behind: 0 }) })),
+    assert.strictEqual(planOf(ok({ branch: 'feat/x', uncommitted: 3, ...tvo(0, 4), ...up('origin/feat/x', { ahead: 2, behind: 0 }) })),
       'Commits 3 files, pulls main, pushes feat/x');
   }));
   check(test('sync plan: main 4 behind and feat/x 5 behind → "Pulls main and feat/x"', () => {
-    assert.strictEqual(syncPlanText(ok({ branch: 'feat/x', ...tvo(0, 4), ...up('origin/feat/x', { ahead: 0, behind: 5 }) })), 'Pulls main and feat/x');
+    assert.strictEqual(planOf(ok({ branch: 'feat/x', ...tvo(0, 4), ...up('origin/feat/x', { ahead: 0, behind: 5 }) })), 'Pulls main and feat/x');
   }));
   check(test('sync plan: singulars → "Commits 1 file, prunes 1 merged branch"', () => {
-    assert.strictEqual(syncPlanText(ok({ uncommitted: 1, mergedCount: 1 })), 'Commits 1 file, prunes 1 merged branch');
+    assert.strictEqual(planOf(ok({ uncommitted: 1, mergedCount: 1 })), 'Commits 1 file, prunes 1 merged branch');
+  }));
+  check(test('sync plan: a calm commit is named with the agent, since git-sync commits whatever is in the tree', () => {
+    const r = ok({ branch: 'feat/x', uncommitted: 3 });
+    assert.strictEqual(planOf(r, working('feat/x')), 'Commits 3 files an agent is working on');
+    assert.strictEqual(quickMenu(as(r, working('feat/x')), ctx()).sync.sub, 'Commits 3 files an agent is working on');
+    assert.strictEqual(planOf({ ...r, mergedCount: 1 }, working('feat/x')), 'Commits 3 files an agent is working on, prunes 1 merged branch');
+  }));
+  check(test('sync plan and key: over every mix of work, the menu names what the key names, and a calm commit beside it', () => {
+    for (const branch of ['main', 'feat/x']) for (const uncommitted of [0, 3]) for (const agent of [false, true]) for (const mergedCount of [0, 2]) {
+      for (const t of [tvo(0, 0), tvo(1, 0), tvo(0, 1), tvo(1, 1)]) for (const u of [null, { ahead: 0, behind: 0 }, { ahead: 1, behind: 0 }, { ahead: 0, behind: 1 }, { ahead: 2, behind: 1 }]) {
+        const repo = ok({ branch, uncommitted, mergedCount, ...t, ...(branch === 'main' ? {} : up('origin/feat/x', u)) });
+        const a = as(repo, agent ? working(branch) : []);
+        const text = syncPlanText(a.steps) ?? '';
+        const says = (re: RegExp) => re.test(text);
+        const want: string[] = [];
+        if (says(/commits? \d+ files?/i) && !says(/an agent is working on/)) want.push('commit');
+        if (says(/pulls [^,]*feat\/x/i)) want.push('pull');
+        if (says(/pushes [^,]*feat\/x/i)) want.push('push');
+        if (says(/(pulls|pushes) main/i)) want.push('update main');
+        if (says(/prunes/i)) want.push('prune');
+        assert.deepStrictEqual(a.verbs, want, `${JSON.stringify({ branch, uncommitted, agent, mergedCount, t, u })}: ${text}`);
+      }
+    }
   }));
   check(test('sync item: carries the plan when there is one, enabled or not; no host still wins', () => {
     const r = ok({ ...tvo(1, 0), mergedCount: 2 });
-    assert.deepStrictEqual(quickMenu(r, ctx()).sync, on('Pushes main, prunes 2 merged branches'));
-    assert.deepStrictEqual(quickMenu(r, ctx({ syncPending: true })).sync, off('Pushes main, prunes 2 merged branches'));
-    assert.deepStrictEqual(quickMenu(r, ctx({ syncAvailable: false })).sync, off("This host can't start sessions"));
+    assert.deepStrictEqual(quickMenu(as(r), ctx()).sync, on('Pushes main, prunes 2 merged branches'));
+    assert.deepStrictEqual(quickMenu(as(r), ctx({ syncPending: true })).sync, off('Pushes main, prunes 2 merged branches'));
+    assert.deepStrictEqual(quickMenu(as(r), ctx({ syncAvailable: false })).sync, off("This host can't start sessions"));
   }));
 
   // Result lines
@@ -303,10 +336,10 @@ export async function run(): Promise<number> {
   check(test('quickSyncState: running and busy both block quick pull and push; idle does not', () => {
     const repo = ok({ trunkVsOrigin: { ahead: 1, behind: 1 } });
     for (const phase of [{ kind: 'running' as const, session: { id: 's1' } as Session }, { kind: 'launching' as const }]) {
-      const m = quickMenu(repo, ctx({ syncState: quickSyncState(phase, false) }));
+      const m = quickMenu(as(repo), ctx({ syncState: quickSyncState(phase, false) }));
       assert.deepStrictEqual([m.pull, m.push], [off('Sync is running'), off('Sync is running')]);
     }
-    const idle = quickMenu(repo, ctx({ syncState: quickSyncState(null, false) }));
+    const idle = quickMenu(as(repo), ctx({ syncState: quickSyncState(null, false) }));
     assert.notStrictEqual(idle.pull.sub, 'Sync is running');
     assert.notStrictEqual(idle.push.sub, 'Sync is running');
   }));

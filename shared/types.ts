@@ -2302,6 +2302,8 @@ export interface GitStatsResponse {
   generatedAt: number;
   /** Set only on an answer to `?stale=ok`: this is the server's previous read, `generatedAt` is when it ran, and a fresh read is under way. */
   stale?: true;
+  /** Whether `POST /api/open-folder` can work on this server's host (macOS only). Absent from an older server, whose client keeps the key. */
+  canOpenFolder?: boolean;
 }
 
 /** A quick git op from the Sync key's menu: a fast-forward pull or push, run on the server with no Claude session. */
@@ -2317,8 +2319,8 @@ export interface GitQuickRequest {
 export type GitQuickPartKind = 'ff' | 'move' | 'push';
 
 /**
- * One ref a quick op moved, or tried to. `target` is the ref on the other side (`origin/main`, `origin/feature/x`). A failed part carries git's first
- * non-empty stderr line with any `error: ` / `fatal: ` prefix stripped (`''` when git said nothing), or `timedOut` when the call was killed.
+ * One ref a quick op moved, or tried to. `target` is the ref on the other side (`origin/main`, `origin/feature/x`). A failed part carries git's reason in
+ * one line (`gitReason` in `server/lib/git-quick.ts`; `''` when git said nothing), or `timedOut` when the call was killed.
  */
 export type GitQuickPart = { kind: GitQuickPartKind; branch: string; target: string } & (
   | { ok: true; commits: number }

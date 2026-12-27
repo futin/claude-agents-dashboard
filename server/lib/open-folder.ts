@@ -18,9 +18,9 @@ const defaultRun: OpenRunner = async (cmd, args) => { await runChildOk(cmd, args
 let run: OpenRunner = defaultRun;
 let platform: string | null = null;
 
-/** The platform the gate checks: the test override, else `process.platform`. */
-export function openFolderPlatform(): string {
-  return platform ?? process.platform;
+/** Whether this host has macOS `open`: the routes' `501` and the Git payload's `canOpenFolder` read the same answer. The test override wins. */
+export function canOpenFolder(): boolean {
+  return (platform ?? process.platform) === 'darwin';
 }
 
 /** `open <path>` through the current runner. Rejects for a path that is a file now: `open` would launch it in its default app. A missing one is `open`'s to refuse. */

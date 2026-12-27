@@ -7,6 +7,7 @@ import { createFollowTracker, fetchKeyStateOf, fetchReading, followUp, syncReadi
 import {
   GIT_CLOCK_NAME, GIT_POP_LABEL, KEY_NOW, METER_FETCH, METER_NEXT, METER_SYNC, ROW_FETCH_ALL, ROW_LOCAL_SYNC, SYNC_ROW_FAILED_SUB, SYNC_ROW_SUB, gitTroubleLines,
 } from '../../lib/gitStatsText';
+import { serverNow } from '../../lib/serverClock';
 import { useDismiss } from '../Popover';
 import Chevron from '../Chevron';
 
@@ -60,7 +61,7 @@ export default function GitClockChip({ stats, fetchCtl, tokenRequired, writeAcce
   const generatedAt = stats.data?.generatedAt;
   useEffect(() => {
     if (generatedAt === undefined) return;
-    const f = followUp({ clock, generatedAt, skewMs: stats.skewMs, now: Date.now(), visible: document.visibilityState === 'visible' });
+    const f = followUp({ clock, generatedAt, now: serverNow(), visible: document.visibilityState === 'visible' });
     if (f === null || !tracker.arm(f.key)) return;
     const prefix = f.key.slice(0, f.key.indexOf(':'));
     window.clearTimeout(timers.current.get(prefix));
@@ -68,12 +69,12 @@ export default function GitClockChip({ stats, fetchCtl, tokenRequired, writeAcce
       timers.current.delete(prefix);
       if (document.visibilityState === 'visible') stats.refresh();
     }, f.delayMs));
-  }, [ticks, clock, generatedAt, stats.skewMs, stats.refresh, tracker]);
+  }, [ticks, clock, generatedAt, stats.refresh, tracker]);
   useEffect(() => () => { for (const id of timers.current.values()) window.clearTimeout(id); }, []);
 
-  const now = Date.now();
-  const sync = syncReading({ polling: stats.polling, error: stats.error, nextPollAtMs: stats.nextPollAtMs, now });
-  const fetched = fetchReading({ clock, ownPost: fetchCtl.pending, skewMs: stats.skewMs, now });
+  // Two clocks: the poll timer runs in this browser, the fetch schedule on the server.
+  const sync = syncReading({ polling: stats.polling, error: stats.error, nextPollAtMs: stats.nextPollAtMs, now: Date.now() });
+  const fetched = fetchReading({ clock, ownPost: fetchCtl.pending, now: serverNow() });
   const key = fetchKeyStateOf(fetchCtl, tokenRequired, writeAccess, clock);
   const trouble = gitTroubleLines(stats.data?.repos ?? [], clock);
 

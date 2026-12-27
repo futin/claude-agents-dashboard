@@ -15,7 +15,7 @@ import { fetchAll, overrideFetchRunner, resetGitFetch } from '../../server/lib/g
 import type { FetchRunner } from '../../server/lib/git-fetch.js';
 import { makeFetchRunner } from '../../server/lib/git-fetch.js';
 import { tryLockRepo } from '../../server/lib/git-locks.js';
-import { QUICK_TIMEOUT_MS, keepOnExit, overrideQuickRunner, runQuickOp } from '../../server/lib/git-quick.js';
+import { QUICK_TIMEOUT_MS, gitReason, keepOnExit, overrideQuickRunner, runQuickOp } from '../../server/lib/git-quick.js';
 import type { GitQuickPart, GitQuickResponse } from '../../shared/types.js';
 import { GitFixture, withGitFixture } from '../git-fixture.js';
 
@@ -66,7 +66,7 @@ async function withRepo(fn: (r: Repo) => Promise<void>): Promise<void> {
 /** `n` commits on `branch` in `dir`, pushed to origin. */
 function pushCommits(fx: GitFixture, dir: string, branch: string, n: number, tag = branch): void {
   for (let i = 0; i < n; i++) fx.commit(dir, `${tag} ${i}`, { [`${tag.replace(/\W+/g, '-')}-${i}.txt`]: `${tag} ${i}` });
-  fx.git(dir, ['push', '-q', 'origin', `${branch}:${branch}`]);
+  fx.git(dir, ['push', '-q', 'origin', `refs/heads/${branch}:refs/heads/${branch}`]);
 }
 
 /** `branch` created in `other`, pushed, and checked out in `work` tracking `origin/<remoteName>`. */
@@ -142,9 +142,35 @@ export async function run(): Promise<number> {
       const before = sha(fx, work, 'HEAD');
       const [p] = parts(await runQuickOp(pin(work), 'pull'));
       assert.strictEqual(p.ok, false);
-      assert.ok(!p.ok && p.detail.length > 0 && !/^(error|fatal): /.test(p.detail), JSON.stringify(p));
+      assert.ok(!p.ok, JSON.stringify(p));
+      assert.strictEqual(p.detail, 'The following untracked working tree files would be overwritten by merge: shared.txt');
       assert.strictEqual(sha(fx, work, 'HEAD'), before);
       assert.strictEqual(fs.readFileSync(path.join(work, 'shared.txt'), 'utf8'), 'mine');
+    });
+  }));
+
+  check(await test('pull over an edited tracked file → the detail is the sentence and the file it is about', async () => {
+    await withRepo(async ({ fx, work, other }) => {
+      pushCommits(fx, other, 'main', 1);
+      fx.commit(other, 'dirty base', { 'dirty.txt': 'base' });
+      fx.git(other, ['push', '-q', 'origin', 'main']);
+      await runQuickOp(pin(work), 'pull');
+      fx.commit(other, 'dirty theirs', { 'dirty.txt': 'theirs' });
+      fx.git(other, ['push', '-q', 'origin', 'main']);
+      fs.writeFileSync(path.join(work, 'dirty.txt'), 'mine');
+      const [p] = parts(await runQuickOp(pin(work), 'pull'));
+      assert.ok(!p.ok, JSON.stringify(p));
+      assert.strictEqual(p.detail, 'Your local changes to the following files would be overwritten by merge: dirty.txt');
+    });
+  }));
+
+  check(await test('pull with an origin that is gone → fetch-failed with the first line, without its fatal: prefix', async () => {
+    await withRepo(async ({ fx, work }) => {
+      const o = fx.p('o.git');
+      fs.rmSync(o, { recursive: true, force: true });
+      const r = await runQuickOp(pin(work), 'pull');
+      assert.strictEqual(r.refusal, 'fetch-failed');
+      assert.strictEqual(r.detail, `'${o}' does not appear to be a git repository`);
     });
   }));
 
@@ -303,7 +329,8 @@ export async function run(): Promise<number> {
       const before = fx.git(o, ['rev-parse', 'refs/heads/feat/x']);
       const [p] = parts(await runQuickOp(pin(work), 'push'));
       assert.strictEqual(p.kind, 'push');
-      assert.ok(!p.ok && p.detail.length > 0, JSON.stringify(p));
+      assert.ok(!p.ok, JSON.stringify(p));
+      assert.strictEqual(p.detail, 'fetch first');
       assert.strictEqual(fx.git(o, ['rev-parse', 'refs/heads/feat/x']), before);
     });
   }));
@@ -341,13 +368,77 @@ export async function run(): Promise<number> {
       trackedBranch(fx, work, other, 'feat/x');
       fx.commit(work, 'a');
       const hook = path.join(work, '.git', 'hooks', 'pre-push');
-      fs.writeFileSync(hook, '#!/bin/sh\necho "blocked by hook" >&2\nexit 1\n');
+      fs.writeFileSync(hook, '#!/bin/sh\necho "running tests" >&2\necho "2 tests failed" >&2\nexit 1\n');
       fs.chmodSync(hook, 0o755);
       const o = fx.p('o.git');
       const before = fx.git(o, ['rev-parse', 'refs/heads/feat/x']);
       const [p] = parts(await runQuickOp(pin(work), 'push'));
       assert.ok(!p.ok, JSON.stringify(p));
+      assert.strictEqual(p.detail, '2 tests failed');
       assert.strictEqual(fx.git(o, ['rev-parse', 'refs/heads/feat/x']), before);
+    });
+  }));
+
+  check(await test('push the server hook declines → the hook\'s own line, then git\'s reason', async () => {
+    await withRepo(async ({ fx, work, other }) => {
+      trackedBranch(fx, work, other, 'feat/x');
+      fx.commit(work, 'a');
+      const hook = path.join(fx.p('o.git'), 'hooks', 'pre-receive');
+      fs.mkdirSync(path.dirname(hook), { recursive: true });
+      fs.writeFileSync(hook, '#!/bin/sh\necho\necho "error: no pushes on friday"\necho "ask ops"\nexit 1\n');
+      fs.chmodSync(hook, 0o755);
+      const [p] = parts(await runQuickOp(pin(work), 'push'));
+      assert.ok(!p.ok, JSON.stringify(p));
+      assert.strictEqual(p.detail, 'no pushes on friday (pre-receive hook declined)');
+    });
+  }));
+
+  check(await test('gitReason: never a To, From or hint line; a branch name with parentheses is not the reason; nothing said is empty', async () => {
+    const push = (s: string) => gitReason(s, 'push');
+    assert.strictEqual(push('To /o.git\n ! [rejected]        fix(x) -> fix(x) (non-fast-forward)\nerror: failed to push some refs to \'/o.git\'\nhint: x\n'), 'non-fast-forward');
+    assert.strictEqual(push("error: failed to push some refs to '/o.git'\n"), "failed to push some refs to '/o.git'");
+    assert.strictEqual(push("fatal: Authentication failed for 'https://x/'\n"), "Authentication failed for 'https://x/'");
+    assert.strictEqual(push('hint: a\nTo /o.git\n'), '');
+    assert.strictEqual(gitReason('From /o\n ! [rejected]        main       -> main  (non-fast-forward)\n', 'fetch'), 'non-fast-forward');
+    assert.strictEqual(gitReason('hint: Diverging branches\nfatal: Not possible to fast-forward, aborting.\n', 'merge'), 'Not possible to fast-forward, aborting.');
+    assert.strictEqual(gitReason('error: a colon at the end:\nno indented line\n', 'merge'), 'a colon at the end:');
+    assert.strictEqual(gitReason('', 'fetch'), '');
+  }));
+
+  check(await test('gitReason: a fetch that moved some refs and then failed → the error, never a ref it did move', async () => {
+    const moved = 'From /o\n   040430d..1cc0b88  main       -> origin/main\n * [new branch]      feat       -> origin/feat\n';
+    assert.strictEqual(gitReason(`${moved}error: some local refs could not be updated; try running\n 'git remote prune origin' to remove any old, conflicting branches\n`, 'fetch'),
+      "some local refs could not be updated; try running 'git remote prune origin' to remove any old, conflicting branches");
+    assert.strictEqual(gitReason(`${moved}fatal: the remote end hung up unexpectedly\n`, 'fetch'), 'the remote end hung up unexpectedly');
+    assert.strictEqual(gitReason(moved, 'fetch'), '');
+  }));
+
+  check(await test('#946: tags named like the branch and like its upstream → the push goes out, and a pull fast-forwards', async () => {
+    await withRepo(async ({ fx, work, other }) => {
+      trackedBranch(fx, work, other, 'v2');
+      fx.git(work, ['tag', 'v2', 'main']);
+      fx.git(work, ['tag', 'origin/v2', 'main']);
+      fx.commit(work, 'a');
+      assert.deepStrictEqual(parts(await runQuickOp(pin(work), 'push')), [{ kind: 'push', branch: 'v2', target: 'origin/v2', ok: true, commits: 1 }]);
+      assert.strictEqual(fx.git(fx.p('o.git'), ['rev-parse', 'refs/heads/v2']), sha(fx, work, 'HEAD'));
+      fx.git(other, ['pull', '-q', 'origin', 'v2']);
+      pushCommits(fx, other, 'v2', 2);
+      assert.deepStrictEqual(parts(await runQuickOp(pin(work), 'pull')), [{ kind: 'ff', branch: 'v2', target: 'origin/v2', ok: true, commits: 2 }]);
+    });
+  }));
+
+  check(await test('#946: a tag named like the trunk on origin → the trunk still moves to origin/main, and on the trunk it fast-forwards', async () => {
+    await withRepo(async ({ fx, work, other }) => {
+      fx.git(other, ['tag', 'main']);
+      fx.git(other, ['push', '-q', 'origin', 'refs/tags/main']);
+      pushCommits(fx, other, 'main', 2);
+      fx.git(work, ['fetch', '-q', 'origin', 'refs/tags/main:refs/tags/main']);
+      fx.git(work, ['checkout', '-q', '-b', 'feat/z']);
+      assert.deepStrictEqual(parts(await runQuickOp(pin(work), 'pull')), [{ kind: 'move', branch: 'main', target: 'origin/main', ok: true, commits: 2 }]);
+      assert.strictEqual(sha(fx, work, 'refs/heads/main'), sha(fx, other, 'refs/heads/main'));
+      fx.git(work, ['checkout', '-q', 'main', '--']);
+      pushCommits(fx, other, 'main', 1, 'more');
+      assert.deepStrictEqual(parts(await runQuickOp(pin(work), 'pull')), [{ kind: 'ff', branch: 'main', target: 'origin/main', ok: true, commits: 1 }]);
     });
   }));
 

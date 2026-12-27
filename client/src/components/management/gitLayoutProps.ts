@@ -15,6 +15,8 @@ export interface GitLayoutProps {
   quick: GitQuickControl;
   unpin: { busy: string | null; run: (dirName: string) => void };
   openFolder: (path: string) => void;
+  /** The payload's `canOpenFolder`: false draws no Open folder key; undefined, from an older server, keeps it. */
+  canOpenFolder: boolean | undefined;
   narrow: boolean;
   setLayout: (l: GitLayout) => void;
 }

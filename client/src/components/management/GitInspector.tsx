@@ -3,8 +3,8 @@ import { useRef, type KeyboardEvent } from 'react';
 import { usePersistedState } from '../../hooks/usePersistedState';
 import { gitBarMax } from '../../lib/gitBar';
 import { originData, stateCheck, trunk, workingTree, yourBranch, type GitCheck } from '../../lib/gitChecks';
-import { GIT_LEVEL_STATUS, STALE_RULE_TEXT, agentOn, gitPlural, isStaleBranch, rankGitRepos, type GitAssessed } from '../../lib/gitLevels';
-import { gitBranchChipText, gitFetchedText, gitInspectorAgoText, gitWhyLine } from '../../lib/gitStatsText';
+import { GIT_LEVEL_STATUS, STALE_RULE_TEXT, agentOn, gitPlural, gitStaleBranchesText, gitStaleCount, gitStaleText, isStaleBranch, rankGitRepos, type GitAssessed } from '../../lib/gitLevels';
+import { GIT_BRANCH_CAP, gitBranchChipText, gitFetchedText, gitInspectorAgoText, gitNotShownText, gitWhyLine } from '../../lib/gitStatsText';
 import type { OkRepo } from '../../lib/gitSync';
 import { revealPane } from '../../lib/revealPane';
 import { GitDv, GitInBranchRow, GitKeys, GitLevelDot, GitSyncButton, gitTracked } from './GitParts';
@@ -83,9 +83,10 @@ function Pane({ a, ctx }: { a: GitAssessed; ctx: GitLayoutProps }) {
   const listed = ok ? ok.branches : [];
   const act = listed.filter(b => !isStaleBranch(b, nowMs));
   const st = listed.filter(b => isStaleBranch(b, nowMs));
+  const stale = ok ? gitStaleCount(ok, nowMs) : { n: 0, exact: true };
   const max = gitBarMax(listed);
   const merged = ok?.mergedCount ?? 0;
-  const footText = [merged > 0 && `${gitPlural(merged, 'merged branch')} can be deleted.`, st.length > 0 && `${gitPlural(st.length, 'stale branch')} to review.`].filter(Boolean).join(' ');
+  const footText = [merged > 0 && `${gitPlural(merged, 'merged branch')} can be deleted.`, stale.n > 0 && `${gitStaleBranchesText(stale)} to review.`].filter(Boolean).join(' ');
 
   return (
     <>
@@ -99,7 +100,7 @@ function Pane({ a, ctx }: { a: GitAssessed; ctx: GitLayoutProps }) {
             <span className="git-in-path">{repo.path ?? ''}</span>
           </div>
         </div>
-        {ok && ok.path !== null && <button type="button" className="git-key" onClick={() => ctx.openFolder(ok.path!)}>Open folder</button>}
+        {ok && ok.path !== null && ctx.canOpenFolder !== false && <button type="button" className="git-key" onClick={() => ctx.openFolder(ok.path!)}>Open folder</button>}
         <GitKeys a={a} ctx={ctx} />
       </div>
       <div className="git-in-checks">
@@ -121,14 +122,15 @@ function Pane({ a, ctx }: { a: GitAssessed; ctx: GitLayoutProps }) {
           </div>
           {st.length > 0 && (
             <div className="git-in-sec">
-              <div className="git-in-hd"><b>Stale</b><span>{`${st.length} · ${STALE_RULE_TEXT}`}</span></div>
+              <div className="git-in-hd"><b>Stale</b><span>{`${gitStaleText(stale)} · ${STALE_RULE_TEXT}`}</span></div>
               {st.map(b => <GitInBranchRow key={b.name} repo={ok} b={b} max={max} nowMs={nowMs} sessions={sessions} />)}
             </div>
           )}
-          {(st.length > 0 || merged > 0) && (
+          {ok.unmergedTotal > GIT_BRANCH_CAP && <div className="git-age git-in-none">{gitNotShownText(ok.unmergedTotal)}</div>}
+          {(stale.n > 0 || merged > 0) && (
             <div className="git-in-foot">
               <span>{footText}</span>
-              <GitSyncButton repo={ok} sync={sync} label="Clean up via Sync" blocked={ctx.quick.runningFor(ok) !== null} />
+              <GitSyncButton a={a} sync={sync} label="Clean up via Sync" blocked={ctx.quick.runningFor(ok) !== null} />
             </div>
           )}
         </>

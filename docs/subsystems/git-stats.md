@@ -95,14 +95,21 @@ the reader; unlike the fetch, it writes local refs and the working tree — but 
 - **Push** pushes the checked-out branch to its configured upstream, only when that upstream is on `origin` and is not `origin/<trunk>`, with an explicit
   `refs/heads/B:refs/heads/<upstream>` refspec so `push.default` cannot widen it. The trunk is never pushed: `main` is PR-only.
 - **Pull** runs `git fetch origin`, then fast-forwards the checked-out branch with `merge --ff-only` (its upstream, or `origin/<trunk>` on the trunk), and
-  moves a trunk checked out nowhere with `fetch origin <trunk>:<trunk>` — which git refuses unless it is a fast-forward. A trunk checked out in another
+  moves a trunk checked out nowhere with `fetch origin refs/heads/<trunk>:refs/heads/<trunk>` — which git refuses unless it is a fast-forward (full refs, since
+  a bare name fetches a tag called like the trunk when origin has one). A trunk checked out in another
   worktree is left alone; the reader's `trunkCheckedOutElsewhere` says so to the menu.
-- **Never forces.** No `--force`, `reset`, merge commit or rebase. A part git refuses comes back `ok: false` with git's first line, and the copy says Use
-  Sync.
+- **Never forces.** No `--force`, `reset`, merge commit or rebase. A part git refuses comes back `ok: false` with git's reason in one line, and the copy says
+  Use Sync. The first stderr line is often not the reason: a refused push starts with `To <address>`, and a refused merge with a line that ends in a colon
+  before the file names. `gitReason` picks the line by operation, and puts what the server itself said (`remote: …`) before git's bracketed reason.
 - **Hooks run** (fetch-all turns them off): a `pre-push` or `post-merge` hook is the user's own gate. So each git call gets 60s (`QUICK_TIMEOUT_MS`), and
   a timed-out part says so. Calls that talk to origin use the fetch's never-prompt env (`promptlessEnv`).
 
 ## What each number means
+
+A branch or upstream name is never git's short form (`symbolic-ref --short`, `%(upstream:short)`, `rev-parse --abbrev-ref`): beside a tag `v2` git shortens the
+branch `v2` to `heads/v2`, a name no other ref here matches, and the repo's counts and its Pull and Push go wrong. Readers ask for the full ref and cut the
+prefix (`shortRefName`, `currentBranch` in `server/lib/git-identity.ts`); `test/guards/git-ref-names.test.ts` fails on a short form in `server/`, `scripts/` or
+`plugin/`.
 
 Every variant carries `dirName`, `name` and `path` (the pin's cwd). `state` is one of:
 
@@ -135,7 +142,8 @@ Every variant carries `dirName`, `name` and `path` (the pin's cwd). `state` is o
 A `GitBranch` is `{ name, ahead, behind, lastCommitMs, worktreePath }`. `ahead` is commits only on the branch, `behind` is commits only on the base.
 
 The response itself carries `fetch: FetchClock` beside `repos`: `intervalSecs` (the setting, `0` = off), `nextAtMs` (server clock of the next timer fetch,
-`null` when off or unwatched), `runningSinceMs` (`null` when idle) and `lastEndedMs` (`null` before the first fetch).
+`null` when off or unwatched), `runningSinceMs` (`null` when idle) and `lastEndedMs` (`null` before the first fetch). It also carries `canOpenFolder`, which
+the route adds: whether this host has macOS `open`, the same answer `POST /api/open-folder` gives its `501` by.
 
 ## The base (D8)
 

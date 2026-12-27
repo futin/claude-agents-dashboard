@@ -16,6 +16,7 @@ import {
   FACTS_MAX_AGE_MS, GIT_SHARED_MS, GitTimeoutError, defaultGitRunner, gitStatsFactsKeys, gitStatsMemoKeys, makeGitRunner, overrideGitRunner, overrideGitStatsClock,
 } from '../../server/lib/git-stats.js';
 import type { GitRunner } from '../../server/lib/git-stats.js';
+import { overrideOpenFolder } from '../../server/lib/open-folder.js';
 import { makeFetchRunner, overrideFetchClock, resetGitFetch } from '../../server/lib/git-fetch.js';
 import { QUICK_TIMEOUT_MS, overrideQuickRunner } from '../../server/lib/git-quick.js';
 import { encodeProjectDir, pinResolveOptions, resolveProject } from '../../server/lib/management.js';
@@ -264,6 +265,19 @@ export async function run(): Promise<number> {
       await get(h);
       assert.deepStrictEqual(gitStatsFactsKeys(), [aDir]);
       assert.ok(!gitStatsMemoKeys().some(k => k.startsWith(bDir)));
+    });
+  }));
+
+  check(await testAsync('#946: a new, a shared and a stale=ok answer each say whether the server can open a folder', async () => {
+    await withGitStats(async h => {
+      try {
+        for (const [platform, can] of [['darwin', true], ['linux', false]] as const) {
+          overrideOpenFolder({ platform });
+          assert.deepStrictEqual([await get(h, '?fresh=1'), await get(h), await get(h, '?stale=ok')].map(b => b.canOpenFolder), [can, can, can], platform);
+        }
+      } finally {
+        overrideOpenFolder({ platform: null });
+      }
     });
   }));
 

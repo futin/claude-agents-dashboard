@@ -35,7 +35,7 @@ function onFeature(upstream: Ok['currentVsUpstream']): Ok {
 }
 
 function assessed(repo: RepoGitStats, problems: GitAssessed['problems'] = []): GitAssessed {
-  return { repo, problems, level: problems.length ? 'needs' : 'quiet', weight: 0, verbs: [] };
+  return { repo, problems, level: problems.length ? 'needs' : 'quiet', weight: 0, steps: [], verbs: [] };
 }
 
 const CLOCK: FetchClock = { intervalSecs: 300, nextAtMs: null, runningSinceMs: null, lastEndedMs: null };

@@ -18,8 +18,6 @@ export interface GitStatsState {
   nextPollAtMs: number | null;
   /** A request is out. */
   polling: boolean;
-  /** The client clock's lead over the server's at the last good answer (0 until one arrives); a server-stamped time plus this is that time on the client's clock. */
-  skewMs: number;
 }
 
 /**
@@ -34,7 +32,6 @@ export function useGitStats(): GitStatsState {
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
   const [nextPollAtMs, setNextPollAtMs] = useState<number | null>(null);
   const [polling, setPolling] = useState(false);
-  const [skewMs, setSkewMs] = useState(0);
   const pollRef = useRef<() => void>(() => {});
 
   useEffect(() => {
@@ -62,10 +59,7 @@ export function useGitStats(): GitStatsState {
           setData(body);
           setError(false);
           followUp = answer.followUp;
-          if (answer.stamp) {
-            setUpdatedAt(answer.stamp.updatedAt);
-            setSkewMs(answer.stamp.skewMs);
-          }
+          if (answer.updatedAt !== null) setUpdatedAt(answer.updatedAt);
         })
         .catch(() => { if (alive) setError(true); })
         .finally(() => {
@@ -100,5 +94,5 @@ export function useGitStats(): GitStatsState {
   }, []);
 
   const refresh = useCallback(() => pollRef.current(), []);
-  return { data, error, updatedAt, refresh, nextPollAtMs, polling, skewMs };
+  return { data, error, updatedAt, refresh, nextPollAtMs, polling };
 }

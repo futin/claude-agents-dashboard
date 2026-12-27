@@ -556,6 +556,11 @@ Rulings made while the tasks were implemented that change behaviour this spec de
   of entries in the one envelope the model has to read. `detail.hits` now holds one entry per junk directory, `{path: 'node_modules/', reason, files}`, and
   at most 50 entries; `detail.more` counts the entries left out. Secrets come first, so junk never hides one. `scanStaged` itself still returns every hit:
   `stash-branch` shortens its own list. The staged list and stat of a clean scan keep their length, because the commit message is written from them.
+- R58 — a ref name is read in full and cut by us (2026-12-27, #946). Git's short names (`symbolic-ref --short`, `%(upstream:short)`) depend on the repo's tags:
+  beside a tag `v2`, the branch `v2` reads `heads/v2`. Preflight then recorded a start branch that no ref lookup found, and the survey gave a branch an upstream
+  that did not match `origin/<name>`. `shortRef` and `headBranch` ask git for `refs/heads/v2` and cut the prefix, and the report's fallback log names
+  `refs/heads/<startBranch>`, since a bare `v2` in a range is the tag. `sync` names `refs/remotes/origin/<trunk>` for the same reason, both where it counts the
+  pulled commits and where it creates a missing local trunk. The one `--abbrev-ref` left, in `sync`, is read only for its exit code.
 - Phase B (2026-10-15): PR-only trunks — `main` of the dashboard repo accepts changes only through a pull request, so git-sync reads the trunk's rules
   (§6), never pushes a PR-only trunk, and offers to carry its local commits to a PR branch (`carry-trunk`, invariant 11). The design and the rest of the
   release pipeline are in `docs/superpowers/specs/2026-10-15-release-pipeline-design.md`.
