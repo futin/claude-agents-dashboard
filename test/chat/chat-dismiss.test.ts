@@ -54,17 +54,17 @@ export function run(): number {
     assert.match(drawer, /useEffect\(\(\) => \{ onDraft\.aside\(asides\.length > 0\); \}, \[asides, onDraft\]\);/);
   });
 
-  t('ResumePanel reports a trimmed non-empty draft, and false on unmount', () => {
+  t('ResumePanel reports a trimmed non-empty draft or a live take, and false on unmount', () => {
     const src = read('ResumePanel.tsx');
-    assert.match(src, /const draft = text\.trim\(\) !== '';/);
+    assert.match(src, /const draft = text\.trim\(\) !== '' \|\| taking;/);
     assert.match(src, /useEffect\(\(\) => \{ onDraft\?\.\(draft\); return \(\) => onDraft\?\.\(false\); \}, \[draft, onDraft\]\);/);
   });
 
   // MessagePanel and PlanPanel stay mounted after a send, a dismiss or an expiry (they render a note, or nothing), so text no composer shows must stop
   // counting — `replyDraftHeld`, whose cases are in test/chat/pending-reply.test.ts. A plan's or a question's note of unsent text counts until Discard.
-  t('MessagePanel reports a draft only while its composer shows, and false on unmount', () => {
+  t('MessagePanel reports a draft only while its composer shows, or a live take, and false on unmount', () => {
     const src = read('MessagePanel.tsx');
-    assert.match(src, /const draft = replyDraftHeld\(pending, phase, text\);/);
+    assert.match(src, /const draft = replyDraftHeld\(pending, phase, text\) \|\| taking;/);
     assert.match(src, /useEffect\(\(\) => \{ onDraft\?\.\(draft\); return \(\) => onDraft\?\.\(false\); \}, \[draft, onDraft\]\);/);
   });
 

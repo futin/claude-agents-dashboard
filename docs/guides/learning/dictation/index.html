@@ -270,9 +270,12 @@ hr { border: none; border-top: 1px solid var(--line); margin: 2rem 0; }
 <h2 id="render-gate">The render gate: three states, and the middle one is the whole lesson</h2>
 <p class="backlink"><a href="#readme">← back to contents</a></p>
 <p><strong>What it does.</strong> <code>MicButton</code> can render three different ways before a single byte of audio exists — nothing at all, a dead-but-labelled button, or the working mic:</p>
-<div class="codewrap"><pre><code>// client/src/components/MicButton.tsx:18-30
+<div class="codewrap"><pre><code>// client/src/components/MicButton.tsx:28-43
   const available = useTranscribeAvailable();
   const { phase, elapsed, error, toggle } = useDictation(onText);
+  // Not while the permission prompt is up: nothing has been said yet.
+  const live = phase === 'recording' || phase === 'transcribing';
+  useEffect(() =&gt; { onTake(live); return () =&gt; onTake(false); }, [live, onTake]);
 
   if (!available) return null;
 

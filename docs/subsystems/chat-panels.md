@@ -81,9 +81,11 @@ and plan panels' note, [remote-message](remote-message.md) for the follow-up the
   that was never sent, left by a plan, a question or a next-step tap, counts too, until its **discard** (#889, [remote-answer](remote-answer.md)); `ChatDrawer` ORs one flag per panel into a `keepOpen` ref, so one panel clearing never releases another's.
   The follow-up counts by itself, whether a box shows it or not: with neither the reply window nor the resume box on screen (the window of a terminal session
   ended, the desktop app took the session, the session is at work) the drawer shows it in the same `UnsentNote`, until its **discard** or until a box is back
-  with the text in it (#945). The three exits are `useOverlayExit`'s (`client/src/hooks/useOverlayExit.ts`), the one copy of the rule for every overlay: it
-  asks the overlay whether it must stay at the moment of the gesture, and arms Back again after a refusal, since that press spent the history entry.
-  `test/guards/overlay-exit.test.ts` refuses a second copy. No `window.confirm`: a dialog on a phone is worse than a drawer that stays open.
+  with the text in it (#945). A dictated take counts as well while it is recorded or transcribed, over a blank box too: `MicButton` reports it through `onTake`
+  and the panel adds it to its draft, so a take that ends with no text, fails, or loses its box lets the drawer go. The three exits are `useOverlayExit`'s
+  (`client/src/hooks/useOverlayExit.ts`), the one copy of the rule for every overlay: it asks the overlay whether it must stay at the moment of the gesture, and
+  arms Back again after a refusal, since that press spent the history entry. `test/guards/overlay-exit.test.ts` refuses a second copy. No `window.confirm`: a
+  dialog on a phone is worse than a drawer that stays open.
 - **`QuestionPanel` is the terminal's AskUserQuestion dialog, not a chip wrap.** The question
   is the heading; each option is a full-width row — 15/500 label over a 13px description —
   and the picked row takes an ink border plus ring and a paper fill. Each row carries

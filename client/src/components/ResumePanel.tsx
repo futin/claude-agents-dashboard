@@ -41,7 +41,7 @@ export default function ResumePanel({ session, text, setText, onAside, suggestio
   nextStep?: WrapUpNextStep | null;
   /** The other accounts this session can go on with, null for none (`continueOffer`). */
   continueOn?: ContinueOffer | null;
-  /** Told whether this panel holds unsent text, and `false` on unmount: ChatDrawer's stray exits stay shut while it does. */
+  /** Told whether this panel holds unsent text or a dictated take on its way, and `false` on unmount: ChatDrawer's stray exits stay shut while it does. */
   onDraft?: (held: boolean) => void;
 }) {
   const { launch, pending, error, needsToken, setToken } = useSpawn();
@@ -55,7 +55,8 @@ export default function ResumePanel({ session, text, setText, onAside, suggestio
   };
   const offered = visibleSuggestion(suggestion, nextStep);
   const [sent, setSent] = useState(false);
-  const draft = text.trim() !== '';
+  const [taking, setTaking] = useState(false);
+  const draft = text.trim() !== '' || taking;
   useEffect(() => { onDraft?.(draft); return () => onDraft?.(false); }, [draft, onDraft]);
 
   useEffect(() => {
@@ -119,7 +120,7 @@ export default function ResumePanel({ session, text, setText, onAside, suggestio
       {offered && !text && !nextStep?.choices.length && <SuggestionChip suggestion={offered} disabled={busy} onAccept={accept} />}
 
       <div className="qp-actions">
-        <MicButton disabled={busy} onText={t => setText(cur => appendTranscript(cur, t, PROMPT_CAP))} />
+        <MicButton disabled={busy} onTake={setTaking} onText={t => setText(cur => appendTranscript(cur, t, PROMPT_CAP))} />
         <button
           type="button"
           className="qp-send"

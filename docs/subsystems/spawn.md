@@ -103,12 +103,13 @@ offered), the account (only when there is [a choice](accounts.md#starting-and-co
 Picking Desktop locks the last two at Off and On, because [a desktop launch forces them](spawn-resume.md#launching-in-the-desktop-app). The request names
 `surface` only for Desktop and `account` only when that select shows. Two rules are worth stating because they are easy to break:
 
-- **No exit unmounts a launch in flight, and no stray exit drops a typed prompt.** ✕ goes
+- **No exit unmounts a launch in flight, and no stray exit drops a typed or dictated prompt.** ✕ goes
   through `close()`, which refuses while `pending` — the same guard `Cancel` has always
   carried; without it a stray tap would unmount the component holding the in-flight
   request's own `pending` flag. Escape, the scrim and the browser's back go through
-  `useOverlayExit` ([chat-panels](chat-panels.md#the-pinned-panels-own-shapes)), which also refuses while the prompt holds non-whitespace text (#434), so only ✕ discards a typed
-  prompt; the name field alone does not hold the panel open. A refused back arms itself again.
+  `useOverlayExit` ([chat-panels](chat-panels.md#the-pinned-panels-own-shapes)), which also refuses while the prompt holds
+  non-whitespace text (#434) or a dictated take is being recorded or transcribed (#945, [dictation](dictation.md)), so only ✕ and `Cancel` discard either;
+  the name field alone does not hold the panel open. A refused back arms itself again.
 - **The boolean is the board's pill switch**, the `.set-seg` Off/On Settings already
   draws, not a second toggle shape invented for this modal. `remoteControl` still
   defaults ON: a launch from here is phone-first, which is exactly when account

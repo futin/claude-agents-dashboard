@@ -1,5 +1,6 @@
 /** `ChatDrawer` mounted in a browser over a stubbed API: the head and sidecar facts, each transcript state, message rendering and folding under a held
- * panel, the filter, paging and scroll anchoring, every exit and the draft that holds it open, the follow-up text that outlives its box, the hand-over control and the session-id copy button. */
+ * panel, the filter, paging and scroll anchoring, every exit and the draft or dictated take that holds it open, the follow-up text that outlives its box,
+ * the hand-over control and the session-id copy button. */
 import assert from 'node:assert';
 
 import { act, createElement as h } from 'react';
@@ -8,6 +9,16 @@ import { $, click, installDom, json, render, settle, test, typeInto, type Dom, t
 import type { ChatMessage, ChatToolCall, Session, SessionChat, SessionSpend } from '../../shared/types.js';
 
 const SID = '3f2a9c4e-7b1d-4e8a-9c2f-5d6e7a8b9c01';
+
+/** The fake recorder the mic drives: `stop()` flushes one chunk and fires `onstop`, as a real one does. */
+class FakeRecorder {
+  static isTypeSupported(): boolean { return false; }
+  mimeType = '';
+  ondataavailable: ((e: { data: Blob }) => void) | null = null;
+  onstop: (() => void) | null = null;
+  start(): void {}
+  stop(): void { this.ondataavailable?.({ data: new Blob(['audio']) }); this.onstop?.(); }
+}
 
 function session(over: Partial<Session> = {}): Session {
   return {
@@ -36,19 +47,28 @@ interface Api {
   pr: unknown;
   spawn: () => unknown;
   messageAnswer: () => unknown;
+  /** Set: the host has a dictation engine, and this answers the upload. */
+  transcribe: (() => unknown) | null;
 }
 
 const blank = (): Api => ({
   chat: url => (url.includes('after=') ? page([]) : page([msg('u1', 'user', 'hello')])),
   spend: null, question: null, plan: null, message: null, pr: null,
   spawn: () => json({ error: 'nope' }, 500),
-  messageAnswer: () => ({ ok: true })
+  messageAnswer: () => ({ ok: true }),
+  transcribe: null
 });
 
 export async function run(): Promise<number> {
   console.log('\n=== chat drawer component ===\n');
   const dom: Dom = installDom();
+  Object.defineProperty(dom.window, 'isSecureContext', { configurable: true, value: true });
+  const g = globalThis as Record<string, unknown>;
+  const savedRecorder = Object.getOwnPropertyDescriptor(g, 'MediaRecorder');
+  g.MediaRecorder = FakeRecorder;
+  Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) } });
   const { default: ChatDrawer } = await import('../../client/src/components/ChatDrawer.js');
+  const { resetTranscribeCache } = await import('../../client/src/hooks/useTranscribeAvailable.js');
   const { resetSpendStore } = await import('../../client/src/hooks/useSessionSpend.js');
   const { DESKTOP_OPENED_TEXT, DESKTOP_STOP_FIRST_TEXT, DESKTOP_OWNED_TEXT, DESKTOP_HANDOVER_FAILED_TEXT } =
     await import('../../client/src/lib/launchSurface.js');
@@ -60,6 +80,8 @@ export async function run(): Promise<number> {
   dom.onFetch(url => {
     const path = url.split('?')[0];
     if (path === '/api/spawn') return api.spawn();
+    if (path === '/api/health') return { transcribe: api.transcribe !== null };
+    if (path === '/api/transcribe' && api.transcribe) return api.transcribe();
     if (path.endsWith('/chat')) return api.chat(url);
     if (path === '/api/spend') return api.spend ? { spends: [api.spend] } : json({}, 404);
     if (path.endsWith('/question')) return { id: SID, pending: api.question };
@@ -82,6 +104,7 @@ export async function run(): Promise<number> {
   async function done(m: { unmount(): Promise<void> }) {
     await m.unmount();
     localStorage.clear();
+    resetTranscribeCache();
     api = blank();
     dom.calls.length = 0;
   }
@@ -433,6 +456,92 @@ export async function run(): Promise<number> {
       await done(m);
     }));
 
+    // A take is text on its way (#945): both boxes that have a mic must hold the drawer open for it while they are still blank.
+    const mic = (root: ParentNode) => $<HTMLButtonElement>(root, '.chat-pinned .qp-mic');
+    const composers = [
+      { name: 'the reply window', open: () => { api.message = replyWindow('m1'); return mount(session()); }, box: windowBox },
+      { name: 'the resume box', open: () => mount(ended(), { spawnAvailable: true }), box: resumeBox }
+    ];
+    for (const { name, open, box } of composers) {
+      tally(await test(`${name}: a take being recorded, then transcribed, holds the drawer open over a blank box, and so does the text it leaves`, async () => {
+        let answer!: (v: unknown) => void;
+        api.transcribe = () => new Promise(r => { answer = r; });
+        const { m, closes } = await open();
+        await click(mic(m.container));
+        assert.strictEqual(mic(m.container).className, 'qp-mic rec');
+        await strayExits(m);
+        assert.strictEqual(closes.n, 0, 'recording');
+        await click(mic(m.container));
+        assert.strictEqual(mic(m.container).textContent, '…');
+        await strayExits(m);
+        assert.strictEqual(closes.n, 0, 'transcribing');
+        answer({ text: 'spoken words' });
+        await settle();
+        assert.strictEqual(box(m.container).value, 'spoken words', 'the take was not dropped');
+        await escape();
+        assert.strictEqual(closes.n, 0, 'the text holds it from here');
+        await typeInto(box(m.container), '');
+        await escape();
+        assert.strictEqual(closes.n, 1, 'the ended take holds nothing');
+        await done(m);
+      }));
+
+      tally(await test(`${name}: a take that hears nothing or fails lets the drawer go; ✕ closes during one`, async () => {
+        api.transcribe = () => ({ text: '' });
+        const { m, closes } = await open();
+        for (const [i, reply] of [{ text: '' }, json({ error: 'busy' }, 500)].entries()) {
+          api.transcribe = () => reply;
+          await click(mic(m.container));
+          await escape();
+          assert.strictEqual(closes.n, i, 'recording');
+          await click(mic(m.container));
+          await settle();
+          assert.strictEqual(mic(m.container).textContent, '🎙');
+          await escape();
+          assert.strictEqual(closes.n, i + 1, 'the take ended with no text');
+        }
+        await click(mic(m.container));
+        await click($(m.container, '.chat-x'));
+        assert.strictEqual(closes.n, 3, '✕');
+        await done(m);
+      }));
+    }
+
+    tally(await test('a take whose mic leaves the screen, by minimising the reply window or by its end, lets the drawer go', async () => {
+      api.transcribe = () => ({ text: 'unused' });
+      api.message = replyWindow('m1');
+      const { m, closes } = await mount(session());
+      await click(mic(m.container));
+      await click($(m.container, '[aria-label="Minimise this panel"]'));
+      await escape();
+      assert.strictEqual(closes.n, 1, 'minimised');
+      await click($(m.container, '.qpanel.min .qp-minrow'));
+      await click(mic(m.container));
+      await escape();
+      assert.strictEqual(closes.n, 1, 'a new take holds it again');
+      api.message = null;
+      await dom.tick();
+      assert.ok(m.container.querySelector('.chat-pinned .qp-mic') === null, 'the window is gone');
+      await escape();
+      assert.strictEqual(closes.n, 2, 'ended');
+      await done(m);
+    }));
+
+    tally(await test('a refused microphone holds nothing: Escape closes', async () => {
+      api.transcribe = () => ({ text: 'unused' });
+      const devices = navigator.mediaDevices;
+      Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: async () => { throw new Error('denied'); } } });
+      try {
+        const { m, closes } = await mount(ended(), { spawnAvailable: true });
+        await click(mic(m.container));
+        await escape();
+        assert.strictEqual(closes.n, 1);
+        await done(m);
+      } finally {
+        Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: devices });
+      }
+    }));
+
     tally(await test('a terminal session\'s reply that is sent and accepted leaves no note', async () => {
       api.message = replyWindow('m1');
       const { m, closes } = await mount(session());
@@ -680,6 +789,8 @@ export async function run(): Promise<number> {
       await done(m);
     }));
   } finally {
+    if (savedRecorder) Object.defineProperty(g, 'MediaRecorder', savedRecorder);
+    else delete g.MediaRecorder;
     await dom.restore();
   }
 

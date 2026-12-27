@@ -209,7 +209,8 @@ export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAv
   /** Filter at last render — a change re-anchors instead of looking like a prepend. */
   const prevMode = useRef(mode);
 
-  // Every exit but ✕ asks this, through `holdsText` below: a half-typed reply, follow-up, plan revision or "Other" answer survives a stray key, tap or Back.
+  // Every exit but ✕ asks this, through `holdsText` below: a half-typed reply, follow-up, plan revision or "Other" answer, and a take still being dictated,
+  // survive a stray key, tap or Back.
   // Only a panel knows whether its box is on screen, so each reports its own draft and one panel clearing its flag never releases another's.
   const drafts = useRef({ resume: false, message: false, plan: false, question: false, aside: false });
   const keepOpen = useRef(false);

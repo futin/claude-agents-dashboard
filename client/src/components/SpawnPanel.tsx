@@ -143,8 +143,10 @@ export default function SpawnPanel({ onClose, onLaunched, spawnMaxPermission, sp
     if (!pending) onClose();
   }
 
-  // The scrim, Escape and Back are stray exits: they also leave a typed prompt standing, so only ✕ discards one. The name field alone does not count.
-  const keepOpen = pending || prompt.trim() !== '';
+  // The scrim, Escape and Back are stray exits: they also leave a typed prompt or a take being dictated into it standing, so only ✕ and Cancel discard one.
+  // The name field alone does not count.
+  const [taking, setTaking] = useState(false);
+  const keepOpen = pending || taking || prompt.trim() !== '';
   const strayExit = useOverlayExit(onClose, () => keepOpen);
 
   async function pinAndSelect(dirName: string): Promise<string | null> {
@@ -385,7 +387,7 @@ export default function SpawnPanel({ onClose, onLaunched, spawnMaxPermission, sp
         </div>
 
         <div className="spawn-foot">
-          <MicButton disabled={pending} onText={t => setPrompt(cur => appendTranscript(cur, t, PROMPT_CAP))} />
+          <MicButton disabled={pending} onTake={setTaking} onText={t => setPrompt(cur => appendTranscript(cur, t, PROMPT_CAP))} />
           <span className="spacer" />
           <button type="button" className="qp-term" disabled={pending} onClick={close}>
             Cancel
