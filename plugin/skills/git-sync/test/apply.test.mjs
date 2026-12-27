@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { world } from './world.mjs'
+import { isAlive, until, world } from './world.mjs'
 
 // Same shape as plan.test.mjs's helper: a new branch off `main` with one commit, optionally pushed with an upstream, then back to `main`.
 function branch(w, name, { push = false, dir = w.a, daysAgo } = {}) {
@@ -57,18 +57,18 @@ function publishTrunk(w) {
 }
 
 // `apply` from plan.json, or from a hand-written action list written to a `--plan` file under the world root (whose path holds a space).
-function applyCli(w, actions) {
+function applyCli(w, actions, env) {
   const args = ['apply']
   if (actions !== undefined) {
     const file = path.join(w.root, 'hand plan.json')
     fs.writeFileSync(file, JSON.stringify({ actions }))
     args.push('--plan', file)
   }
-  return w.cli(w.a, args)
+  return w.cli(w.a, args, env)
 }
 
-function applied(w, actions) {
-  const result = applyCli(w, actions)
+function applied(w, actions, env) {
+  const result = applyCli(w, actions, env)
   assert.equal(result.status, 0, result.stdout + result.stderr)
   assert.equal(result.json.ok, true)
   assert.equal(result.json.cmd, 'apply')
@@ -786,10 +786,10 @@ test('B4.1 carry-trunk pushes the carry branch, moves the trunk back to origin/m
   assert.deepEqual(logLines(w), [])
 })
 
-test('B4.2 a commit on the trunk after the plan skips the carry with nothing pushed or moved', (t) => {
+test('B4.2 a commit on the trunk after the plan skips the carry as trunk-moved, with nothing pushed or moved', (t) => {
   const { w, action } = carryWorld(t)
   const later = w.commit(w.a, { file: 'later.txt', content: 'later\n', msg: 'later' })
-  assert.deepEqual(outcomes(applied(w, [action])), [['carry-trunk', 'skipped', 'tip-moved']])
+  assert.deepEqual(outcomes(applied(w, [action])), [['carry-trunk', 'skipped', 'trunk-moved']])
   assert.equal(originTip(w, CARRY), '')
   assert.equal(localTip(w, CARRY), '')
   assert.equal(localTip(w, 'main'), later)
@@ -876,7 +876,7 @@ test('B4.7b a commit that lands on the trunk during the carry push stops the res
   duringCarryPush(w, ['echo late > late.txt', 'git add late.txt', 'git commit -q -m late'])
   const json = applied(w, [action])
   assert.deepEqual(outcomes(json), [['carry-trunk', 'failed', 'reset-failed']])
-  assert.equal(byTarget(json, 'carry-trunk', CARRY).detail, 'tip-moved while the carry branch was pushed; the trunk was not reset')
+  assert.equal(byTarget(json, 'carry-trunk', CARRY).detail, 'trunk-moved while the carry branch was pushed; the trunk was not reset')
   assert.notEqual(localTip(w, 'main'), tip)
   assert.equal(w.git(w.a, 'rev-parse', 'main^'), tip)
   assert.ok(fs.existsSync(path.join(w.a, 'late.txt')))
@@ -938,4 +938,116 @@ test('B4.10 a downgraded repo never pushes a carry branch', (t) => {
   assert.equal(originTip(w, CARRY), '')
   assert.equal(localTip(w, CARRY), '')
   assert.equal(localTip(w, 'main'), tip)
+})
+
+// #942, R54: one timeout ends the network part of the run. Each hung push may take the whole network timeout, so a plan with many of them took an hour.
+test('T11.23 network-timeout: after one remote deletion that timed out no other network action starts, and a local one still runs', (t) => {
+  const w = world(t)
+  const names = ['r1', 'r2', 'r3', 'r4']
+  const tips = Object.fromEntries(names.map((name) => [name, branch(w, name, { push: true })]))
+  const old = branch(w, 'old')
+  const stalled = w.stallPush()
+
+  const json = applied(w, [...names.map((name) => ({ kind: 'delete-remote', target: name, expectTip: tips[name], basis: 'picked' })),
+    { kind: 'delete-local', target: 'old', expectTip: old, basis: 'picked' }], { ...stalled.env, ...stalled.short })
+  assert.deepEqual(outcomes(json), [
+    ['delete-remote', 'failed', 'rejected'],
+    ['delete-remote', 'skipped', 'network-timeout'],
+    ['delete-remote', 'skipped', 'network-timeout'],
+    ['delete-remote', 'skipped', 'network-timeout'],
+    ['delete-local', 'done', null],
+  ])
+  assert.match(json.results[0].detail, /timed out after 1000 ms/)
+  assert.equal(stalled.pids().length, 1)
+  assert.equal(localTip(w, 'old'), '')
+  for (const name of names) assert.equal(originTip(w, name), tips[name])
+})
+
+test('T11.24 network-timeout: a push-branch and the carry are skipped too, with no carry branch left and the trunk where it was', (t) => {
+  const { w, tip, action } = carryWorld(t)
+  w.git(w.a, 'branch', 'p1', 'origin/main')
+  w.git(w.a, 'branch', 'p2', 'origin/main')
+  const at = localTip(w, 'p1')
+  const stalled = w.stallPush()
+
+  const json = applied(w, [action, ...['p1', 'p2'].map((target) => ({ kind: 'push-branch', target, expectTip: at }))], { ...stalled.env, ...stalled.short })
+  assert.deepEqual(outcomes(json), [
+    ['push-branch', 'failed', 'rejected'],
+    ['push-branch', 'skipped', 'network-timeout'],
+    ['carry-trunk', 'skipped', 'network-timeout'],
+  ])
+  assert.equal(stalled.pids().length, 1)
+  assert.equal(localTip(w, CARRY), '')
+  assert.equal(localTip(w, 'main'), tip)
+})
+
+test('T11.25 a push that is refused, not timed out, does not stop the next one', (t) => {
+  const w = world(t)
+  const tips = ['r1', 'r2'].map((name) => [name, branch(w, name, { push: true })])
+  originHook(w, 'pre-receive', ['echo "refused by test hook" >&2', 'exit 1'])
+  const json = applied(w, tips.map(([target, expectTip]) => ({ kind: 'delete-remote', target, expectTip, basis: 'picked' })))
+  assert.deepEqual(outcomes(json), [
+    ['delete-remote', 'failed', 'rejected'],
+    ['delete-remote', 'failed', 'rejected'],
+  ])
+})
+
+test('T11.26 killed apply: a kill during the second action leaves the first one in a partial apply.json, and report prints it', async (t) => {
+  const w = world(t)
+  const old = branch(w, 'old', { push: true })
+  const gone = path.join(w.root, 'wt gone')
+  w.git(w.a, 'worktree', 'add', '--detach', gone, 'main')
+  surveyOf(w)
+  const file = path.join(w.root, 'hand plan.json')
+  fs.writeFileSync(file, JSON.stringify({ actions: [
+    { kind: 'remove-worktree', target: realWt(w, 'gone'), expectTip: localTip(w, 'main'), force: false, expectDirty: 0 },
+    { kind: 'delete-remote', target: 'old', expectTip: old, basis: 'picked' },
+  ] }))
+  const stalled = w.stallPush()
+  const engine = w.start(w.a, ['apply', '--plan', file], stalled.env)
+  t.after(() => {
+    for (const pid of [engine.pid, ...stalled.pids()]) if (isAlive(pid)) process.kill(pid, 'SIGKILL')
+  })
+  assert.ok(await until(() => stalled.pids().length === 1, 20_000), 'the push never started')
+  process.kill(-engine.pid, 'SIGKILL')
+  assert.ok(await until(() => !isAlive(stalled.pids()[0]), 5000))
+
+  const state = applyStateOf(w)
+  assert.equal(state.partial, true)
+  assert.deepEqual(outcomes(state), [['remove-worktree', 'done', null]])
+  const { markdown } = w.cli(w.a, ['report']).json
+  assert.ok(markdown.includes(`- ${realWt(w, 'gone')}: removed`), markdown)
+  assert.match(markdown, /## Warnings\n(.*\n)*apply stopped early/)
+})
+
+test('T11.27 an apply that finishes leaves no partial mark and no early-stop warning', (t) => {
+  const w = world(t)
+  const old = branch(w, 'old')
+  const json = applied(w, [{ kind: 'delete-local', target: 'old', expectTip: old, basis: 'picked' }])
+  assert.deepEqual(applyStateOf(w), json)
+  assert.equal('partial' in json, false)
+  assert.deepEqual(json.warnings, [])
+})
+
+// #942: `tip-moved` meant a branch in two steps and the trunk in a third, and the report glossed all three as the trunk. The reasons a step can return are the
+// REASON_TEXT keys that its function, or any engine function it calls, spells as a literal.
+test('T11.28 guard: carry-trunk never shares tip-moved with a branch action', () => {
+  const source = fs.readFileSync(new URL('../tools/git-sync.mjs', import.meta.url), 'utf8')
+  const bodies = new Map([...source.matchAll(/^(?:export )?function (\w+)\([\s\S]*?^}$/gm)].map((m) => [m[1], m[0].replace(/^\s*\/\/.*$/gm, '')]))
+  const table = (name) => source.match(new RegExp(`^const ${name} = \\{\\n([\\s\\S]*?)^\\}`, 'm'))[1].replace(/^\s*\/\/.*$/gm, '')
+  const known = new Set([...table('REASON_TEXT').matchAll(/^\s*'?([\w-]+)'?:/gm)].map((m) => m[1]))
+  const reasonsOf = (entry, seen = new Set()) => {
+    if (seen.has(entry)) return new Set()
+    seen.add(entry)
+    const body = bodies.get(entry)
+    const own = [...body.matchAll(/'([\w-]+)'/g)].map((m) => m[1]).filter((word) => known.has(word))
+    const called = [...body.matchAll(/\b(\w+)\(/g)].map((m) => m[1]).filter((name) => bodies.has(name))
+    return new Set([...own, ...called.flatMap((name) => [...reasonsOf(name, seen)])])
+  }
+  const steps = Object.fromEntries([...table('APPLY_STEPS').matchAll(/^\s*'([\w-]+)': (?:\(.*?\) => )?(\w+)/gm)].map((m) => [m[1], reasonsOf(m[2])]))
+
+  assert.equal(Object.keys(steps).length, 7, 'fixture: the guard has to see every step')
+  for (const kind of ['push-branch', 'delete-local']) assert.ok(steps[kind].has('tip-moved'), `fixture: ${kind} returns tip-moved`)
+  assert.ok(steps['carry-trunk'].has('not-on-trunk'), 'fixture: the guard has to see a reason carry-trunk takes from a helper')
+  assert.equal(steps['carry-trunk'].has('tip-moved'), false, 'tip-moved is about a branch; a trunk that moved is trunk-moved')
 })

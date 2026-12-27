@@ -55,7 +55,8 @@ hold only what the user chose in the round. `survey.autoModes` says which flags 
    trunk and never touches a remote branch; say so in one line before going on.
 
 1. **Commit.** `node "${CLAUDE_PLUGIN_ROOT}/skills/git-sync/tools/git-sync.mjs" stage-scan`. It runs `git add -A` and scans what is staged; a secret- or
-   junk-shaped hit stops with `secret-or-junk-staged`, whose `detail.hits` name each path and reason (never the secret). The scan runs on a copy of the
+   junk-shaped hit stops with `secret-or-junk-staged`, whose `detail.hits` name each path and reason (never the secret), secrets first. A junk directory
+   such as `node_modules/` is one hit with a `files` count, and past 50 hits `detail.more` counts the rest. The scan runs on a copy of the
    index, so a hit leaves the index as it was, and so does a killed run. Deleting a secret or junk file is no hit.
    With `clean: true` there is nothing to commit; go to phase 2. Otherwise write one conventional-commit message (`type(scope): subject`, a short body
    only when the subject cannot carry the why) from its `staged` list and `stat` alone — never read the diff — ending with the session's attribution
@@ -63,8 +64,8 @@ hold only what the user chose in the round. `survey.autoModes` says which flags 
    quoted heredoc (`<<'EOF'`). Never write the message to a file: Claude Code guards `.git/`, so an unattended run cannot. If that commit fails
    (a hook, signing), stop and report it as the stop; never retry with `--no-verify` or any other flag.
 
-2. **Sync the trunk.** `node "${CLAUDE_PLUGIN_ROOT}/skills/git-sync/tools/git-sync.mjs" sync`. It fetches `--all --prune`, checks out the trunk and rebases
-   it onto the fetched `origin/<trunk>`; `pulled` counts the commits that arrived and `switchedFrom` names the branch it left. A conflict is aborted in
+2. **Sync the trunk.** `node "${CLAUDE_PLUGIN_ROOT}/skills/git-sync/tools/git-sync.mjs" sync`. It fetches `origin` with `--prune`, checks out the trunk and
+   rebases it onto the fetched `origin/<trunk>`; `pulled` counts the commits that arrived and `switchedFrom` names the branch it left. A conflict is aborted in
    full and stops with `rebase-conflict`, `detail.files` listing the paths. A trunk it cannot check out stops with `checkout-failed`,
    and a rebase git refuses to start with `rebase-refused`.
 
@@ -120,18 +121,23 @@ hold only what the user chose in the round. `survey.autoModes` says which flags 
    even after one fails, and reports `status`: `green`, `red` or `unverified` (no checks found). On `red`, read only the last 40 lines of each failing
    check's `log` (a check with a non-zero `exit` or `timedOut`, and `install` when its `exit` is non-zero or it `timedOut`) and quote the cause in one
    or two lines. Never fix checks inside this skill, never re-run them, and carry on: red blocks the trunk push, not the rest.
+   The command may take 10 minutes per check, and as long again for an install, with no limit on the whole: run it in the background and wait for it to
+   end, or give the call an explicit long tool timeout. If it is cut short all the same, carry on without re-running it: the checks that finished are
+   saved, the report lists them, and `push-trunk` answers `verify-unfinished`, or `no-verify` when none had finished.
 
 6. **Push the trunk.** `node "${CLAUDE_PLUGIN_ROOT}/skills/git-sync/tools/git-sync.mjs" push-trunk`. Not pushing is `ok: true` with a `reason`
-   (`not-allowed`, `pr-only`, `no-verify`, `stale-verify`, `red`, `rejected`, `nothing-to-push`). `pr-only` means the trunk only accepts pull
-   requests: never offer to push it by other means, since the carry question is the way those commits reach `origin`. `rejected` covers every failed
+   (`not-allowed`, `pr-only`, `no-verify`, `stale-verify`, `verify-unfinished`, `red`, `rejected`, `nothing-to-push`). `pr-only` means the trunk only accepts
+   pull requests: never offer to push it by other means, since the carry question is the way those commits reach `origin`. `rejected` covers every failed
    push: quote its `detail`. Suggest re-running /git-sync only when `detail` reads as a non-fast-forward (`fetch first`, `non-fast-forward`), which
    means the other machine pushed first; for anything else (auth, a protected branch, a missing `origin/<trunk>`) say what `detail` names instead.
    Never retry it here.
 
 7. **Apply.** `node "${CLAUDE_PLUGIN_ROOT}/skills/git-sync/tools/git-sync.mjs" apply`. It prunes stale worktree metadata, then carries out `plan.json` in a
    fixed order, re-proving each action against the live repo first. Each result is `done`, `skipped` or `failed` with a reason; one refusal never
-   stops the rest. Retry nothing it skipped. A stash skipped as `secret-or-junk` holds a secret- or junk-shaped file, named in `detail`, and is kept:
-   the user cleans it by hand; never branch or push it another way.
+   stops the rest. Only a git network call that times out does, and only for the network: each push and remote deletion after it is skipped as
+   `network-timeout`, while local actions still run. Retry nothing it skipped. If the call is cut short, go on to the report: every action that finished is
+   saved. A stash skipped as `secret-or-junk` holds a secret- or junk-shaped file, named in `detail`, and is kept: the user cleans it by hand; never branch or
+   push it another way.
 
 8. **Report.** `node "${CLAUDE_PLUGIN_ROOT}/skills/git-sync/tools/git-sync.mjs" report`. Relay its `markdown` as-is: it already words every reason code and
    prints a recovery line for every deleted branch, so never re-derive a reason, a count or a bucket in prose. Keep its `## Warnings` visible — above
@@ -155,7 +161,7 @@ Two stops are the exception: relay their envelope directly and never run `report
 | `no-origin` | preflight and later | Add an `origin` remote; this skill works only against `origin`. |
 | `no-trunk` | preflight and later | Set `origin/HEAD` (`git remote set-head origin -a`) or create `main`/`master`. |
 | `trunk-held` | preflight | The worktree at `detail.path` has the trunk checked out: switch it to another branch. When `detail.prunable`, its directory is gone or broken: run `git worktree prune` (after `git worktree unlock <path>` if it is locked). |
-| `secret-or-junk-staged` | stage-scan | Remove, ignore or commit by hand each hit in `detail.hits`; the index is as it was. |
+| `secret-or-junk-staged` | stage-scan | Remove, ignore or commit by hand each hit in `detail.hits`; the index is as it was. A hit with `files` is a whole junk directory holding that many files, and `detail.more` is how many hits are not listed: say that number too. |
 | `scan-failed` | stage-scan | The scan itself failed, or another git process wrote the index while it ran; stage-scan changed nothing. Report `detail.message`. |
 | `dirty-tree` | sync | Something is still uncommitted after phase 1; commit or stash it by hand. |
 | `fetch-failed` | sync | Fix network or auth for `origin`; classifying against a stale origin is unsafe. |

@@ -206,7 +206,7 @@ branch unmemoised). The memo is module-level and outlives a request:
 - Repos are read **in parallel**; within one repo calls run **strictly one at a time**, so a pinned repo never has more than one git process alive. (Two pins
   that resolve to the same toplevel are shown twice and read concurrently; deduping would hide one pin's name, and it is rare.)
 - That rule is about the reader's own calls. The fetch is a second process per repo by design (D13): it can collide with your own git or with a Sync run's
-  `fetch --all --prune`, which then stops with `fetch-failed` and is pressed again. The window is one fetch (~0.5s) per repo per interval, accepted rather
+  `fetch --prune origin`, which then stops with `fetch-failed` and is pressed again. The window is one fetch (~0.5s) per repo per interval, accepted rather
   than detected.
 - A request that arrives while a read is in flight gets the **same promise**, `fresh` or not, so a second tab or the ↻ button never starts a second round.
 - `?stale=ok` (`readGitStatsOrLast`) answers the last finished read at once, marked `stale: true` with the fetch clock as it is now, and starts a `fresh`
