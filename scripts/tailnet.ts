@@ -28,9 +28,14 @@
  *
  * So the number lives in exactly one place — `.env`, read by the same
  * `loadConfig` the server and `vite.config.ts` read — and this script asks for
- * it. There is nothing left to keep in sync. `test/infra/tailnet.test.ts` asserts
+ * it, so no target is ever typed by hand. `test/infra/tailnet.test.ts` asserts
  * against this file's own source text that no dashboard port literal appears
  * in here at all.
+ *
+ * What is already registered still outlives a change of `WEB_PORT`. On 443 the next `up` replaces the old target, and `status` says where it points until then.
+ * A plain-HTTP listener carries its old number itself, so a later `up` or `down` does not touch it: all three commands name such listeners, with the command
+ * that removes each. The script keeps no record of its own, which would be a second number to keep in sync, and never removes one by itself: backlog-manager
+ * registers the same shape on the same node, and nothing in tailscaled says whose it is.
  *
  * Ported from backlog-manager's `scripts/tailnet.mjs`, which exists for the
  * same reason one variable over.
@@ -52,7 +57,8 @@
  * second project on this node that already holds 443.
  *
  * The two are not exclusive. The listeners are 443 and `<port>`, so both can be
- * registered at once; `down` takes the same flag as the `up` that made it.
+ * registered at once; `down` takes the same flag as the `up` that made it, and for
+ * plain HTTP the same `WEB_PORT` too, since that is the listener's own number.
  *
  * ## What is safe to expose this way
  *
@@ -123,6 +129,9 @@ export function resolvePort(config: Config): number {
   return port;
 }
 
+/** What a listener is proxied to. */
+const localTarget = (port: number): string => `http://127.0.0.1:${port}`;
+
 /**
  * In `http` mode the tailnet side and the loopback side carry the same number on
  * purpose: tailscaled answers this machine's tailnet address, the dev server
@@ -130,7 +139,7 @@ export function resolvePort(config: Config): number {
  */
 export function serveArgs(mode: Mode, port: number): string[] {
   const listen = mode === 'https' ? `--https=${HTTPS_LISTEN_PORT}` : `--http=${port}`;
-  return ['serve', '--bg', listen, `http://127.0.0.1:${port}`];
+  return ['serve', '--bg', listen, localTarget(port)];
 }
 
 /** Undoes the above. `off` takes the *listener's* port, not the target's. */
@@ -149,6 +158,88 @@ export const shownCli = (cli = 'tailscale'): string => (cli.includes(' ') ? `"${
 
 export const findCli = (candidates: string[] = CLI_CANDIDATES): string | undefined =>
   candidates.find(candidate => fs.existsSync(candidate));
+
+/** What came of one run of the CLI. `unstartable` means it never ran as tailscale, so nothing about the tailnet can explain it. */
+type Outcome =
+  | { kind: 'worked'; stdout: string }
+  | { kind: 'unstartable'; reason: string }
+  | { kind: 'killed'; signal: string }
+  | { kind: 'failed'; code: number };
+
+/** Why a CLI that is there and executable still counts as not started. */
+export const notRunning = (cli: string): string =>
+  'the file is there, but it does not run: `version` fails too'
+  + (cli.startsWith('/mnt/') ? ' — check that WSL may start Windows programs' : '');
+
+/**
+ * The one place the CLI is run. `quiet` collects its output instead of showing it, and is for the script's own questions, which are best effort.
+ *
+ * `spawnSync` reports a program the system will not start in `.error`, but not always: a file in a format the system refuses (`tailscale.exe` with Windows
+ * programs switched off in WSL) is handed to `/bin/sh`, and all that is left is a code. So a shown call that fails with a code also asks for `version`, which
+ * needs no daemon and no login: when that fails too, the CLI does not run at all.
+ */
+function runCli(cli: string, args: string[], { quiet = false } = {}): Outcome {
+  const { error, signal, status, stdout } = spawnSync(cli, args, { encoding: 'utf8', stdio: quiet ? 'pipe' : 'inherit' });
+  if (error) return { kind: 'unstartable', reason: (error as NodeJS.ErrnoException).code ?? error.message };
+  if (signal) return { kind: 'killed', signal };
+  if (status === 0) return { kind: 'worked', stdout: stdout ?? '' };
+  if (!quiet && runCli(cli, ['version'], { quiet: true }).kind !== 'worked') return { kind: 'unstartable', reason: notRunning(cli) };
+  return { kind: 'failed', code: status ?? 1 };
+}
+
+/** The failures that say nothing about the tailnet, so no login, operator, certificate or port advice follows. Returns the exit code; 2 is also "not found". */
+function reportNotRun(cli: string, outcome: Extract<Outcome, { kind: 'unstartable' | 'killed' }>): number {
+  if (outcome.kind === 'killed') {
+    process.stderr.write(`\ntailscale was ended by ${outcome.signal} before it finished.\n`);
+    return 1;
+  }
+  process.stderr.write(`\ncould not start ${shownCli(cli)}: ${outcome.reason}\n`);
+  return 2;
+}
+
+interface Listener {
+  port: number;
+  mode: Mode;
+  /** What `/` is proxied to; undefined when it serves something else, such as a folder. */
+  target: string | undefined;
+}
+
+/** The part of `serve status --json` read here (Tailscale's `ipn/serve.go`); any of it may be missing. */
+interface ServeConfig {
+  TCP?: Record<string, { HTTP?: boolean; HTTPS?: boolean } | null> | null;
+  Web?: Record<string, { Handlers?: Record<string, { Proxy?: string } | null> | null } | null> | null;
+}
+
+/** What tailscaled has registered on this node, by any project. Undefined when it cannot be told, which is not the same as an empty list. */
+function registered(cli: string): Listener[] | undefined {
+  const answer = runCli(cli, ['serve', 'status', '--json'], { quiet: true });
+  if (answer.kind !== 'worked') return undefined;
+  let config: ServeConfig | null;
+  try {
+    config = JSON.parse(answer.stdout) as ServeConfig | null;
+  } catch {
+    return undefined;
+  }
+  const web = Object.entries(config?.Web ?? {});
+  return Object.entries(config?.TCP ?? {}).flatMap(([port, tcp]) => {
+    const mode: Mode | undefined = tcp?.HTTPS ? 'https' : tcp?.HTTP ? 'http' : undefined;
+    if (!mode) return [];
+    // Keyed `<host>:<port>`.
+    const target = web.filter(([key]) => key.slice(key.lastIndexOf(':') + 1) === port).map(([, site]) => site?.Handlers?.['/']?.Proxy).find(Boolean);
+    return [{ port: Number(port), mode, target }];
+  });
+}
+
+/** Name the listeners an earlier `WEB_PORT` may have left: the shape `up --http` makes, on another number. Only named, never removed (see the header). */
+async function printLeftOvers(cli: string, port: number, listeners: Listener[] | undefined): Promise<void> {
+  const left = (listeners ?? []).filter(l => l.mode === 'http' && l.port !== port && l.target === localTarget(l.port));
+  if (left.length === 0) return;
+  const lines = ['', 'plain HTTP is also registered on these ports, by an earlier WEB_PORT or by another project — remove only what is yours:'];
+  for (const { port: old } of left) {
+    lines.push(`  ${old}: ${(await listening(old)) ? 'listening' : 'nothing there'} — ${shownCli(cli)} ${offArgs('http', old).join(' ')}`);
+  }
+  process.stdout.write(`${lines.join('\n')}\n`);
+}
 
 /**
  * Is anything actually behind the port? `serve` registers happily against a dead
@@ -177,16 +268,30 @@ function listening(port: number, timeout = 400): Promise<boolean> {
  * used with `--http`, since the certificate is issued for the DNS name.
  */
 function tailnetHost(cli: string): string | undefined {
-  const { status, stdout } = spawnSync(cli, ['status', '--json'], { encoding: 'utf8' });
-  if (status !== 0) return undefined;
+  const answer = runCli(cli, ['status', '--json'], { quiet: true });
+  if (answer.kind !== 'worked') return undefined;
   try {
-    const self = JSON.parse(stdout).Self ?? {};
+    const self = JSON.parse(answer.stdout).Self ?? {};
     const dns = String(self.DNSName || '').replace(/\.$/, '');
     return dns || (self.TailscaleIPs ?? [])[0];
   } catch {
     return undefined;
   }
 }
+
+const shownListener = (mode: Mode, port: number): string => (mode === 'https' ? `HTTPS on ${HTTPS_LISTEN_PORT}` : `HTTP on ${port}`);
+
+/** For any change to the node's serve configuration, `off` included. */
+const LOGIN_AND_OPERATOR_ADVICE = [
+  'If it said `Logged out.`, this node has no tailnet identity yet — check',
+  'with `tailscale status`, then:',
+  '  sudo tailscale set --operator=$USER   # once, so the rest needs no sudo',
+  '  tailscale up                          # opens a browser login',
+  '',
+  'If it complained about access, this user is not the tailscaled operator:',
+  '  sudo tailscale set --operator=$USER',
+  ''
+];
 
 /**
  * `serve` is an operator-only operation: it edits the node's configuration, so
@@ -203,20 +308,7 @@ function tailnetHost(cli: string): string | undefined {
  * operator flag once, then log in without sudo forever after.
  */
 function reportServeFailure(mode: Mode, port: number): void {
-  const listener = mode === 'https' ? `HTTPS on ${HTTPS_LISTEN_PORT}` : `HTTP on ${port}`;
-  const lines = [
-    '',
-    `tailscale refused to serve ${listener}.`,
-    '',
-    'If it said `Logged out.`, this node has no tailnet identity yet — check',
-    'with `tailscale status`, then:',
-    '  sudo tailscale set --operator=$USER   # once, so the rest needs no sudo',
-    '  tailscale up                          # opens a browser login',
-    '',
-    'If it complained about access, this user is not the tailscaled operator:',
-    '  sudo tailscale set --operator=$USER',
-    ''
-  ];
+  const lines = ['', `tailscale refused to serve ${shownListener(mode, port)}.`, '', ...LOGIN_AND_OPERATOR_ADVICE];
   if (mode === 'https') {
     lines.push(
       'If it complained about HTTPS or a certificate, this tailnet has never had',
@@ -237,6 +329,17 @@ function reportServeFailure(mode: Mode, port: number): void {
   process.stderr.write(lines.join('\n'));
 }
 
+/** An `off` that failed. Tailscale refuses one for a listener it does not hold, and no permission fixes that, so a list that lacks it is the answer. */
+function reportOffFailure(mode: Mode, port: number, listeners: Listener[] | undefined): void {
+  const listener = shownListener(mode, port);
+  const listenPort = mode === 'https' ? HTTPS_LISTEN_PORT : port;
+  const absent = listeners !== undefined && !listeners.some(l => l.mode === mode && l.port === listenPort);
+  const lines = absent
+    ? ['', `nothing is registered for ${listener}.`, '']
+    : ['', `tailscale could not switch off ${listener}.`, '', ...LOGIN_AND_OPERATOR_ADVICE];
+  process.stderr.write(lines.join('\n'));
+}
+
 interface Ctx {
   mode: Mode;
   /** The local port being fronted — the target of the proxy, never the listener. */
@@ -245,11 +348,12 @@ interface Ctx {
   dryRun: boolean;
 }
 
-async function up({ mode, port, cli, dryRun }: Ctx): Promise<number> {
+async function up({ mode, port, cli: found, dryRun }: Ctx): Promise<number> {
   if (dryRun) {
-    process.stdout.write(`${shownCli(cli)} ${serveArgs(mode, port).join(' ')}\n`);
+    process.stdout.write(`${shownCli(found)} ${serveArgs(mode, port).join(' ')}\n`);
     return 0;
   }
+  const cli = found as string;
 
   if (!(await listening(port))) {
     // Not fatal: registering before the dashboard is up is a reasonable order to
@@ -260,13 +364,14 @@ async function up({ mode, port, cli, dryRun }: Ctx): Promise<number> {
     );
   }
 
-  const { status } = spawnSync(cli as string, serveArgs(mode, port), { stdio: 'inherit' });
-  if (status !== 0) {
+  const outcome = runCli(cli, serveArgs(mode, port));
+  if (outcome.kind === 'failed') {
     reportServeFailure(mode, port);
-    return status ?? 1;
+    return outcome.code;
   }
+  if (outcome.kind !== 'worked') return reportNotRun(cli, outcome);
 
-  const host = tailnetHost(cli as string) ?? '<this-machine>.<your-tailnet>.ts.net';
+  const host = tailnetHost(cli) ?? '<this-machine>.<your-tailnet>.ts.net';
   process.stdout.write(`\nserving ${serveUrl(mode, host, port)} to your tailnet\n`);
   process.stdout.write(`  → 127.0.0.1:${port}\n`);
   // This machine being awake is the actual day-to-day failure mode, and no
@@ -278,28 +383,56 @@ async function up({ mode, port, cli, dryRun }: Ctx): Promise<number> {
     process.stdout.write(
       'note: plain HTTP is not a secure context, so dictation renders disabled on this URL\n'
     );
+    // The moment an old listener is left behind: this one took today's number and the last one kept its own.
+    await printLeftOvers(cli, port, registered(cli));
   }
   return 0;
 }
 
-function down({ mode, port, cli, dryRun }: Ctx): number {
+async function down({ mode, port, cli: found, dryRun }: Ctx): Promise<number> {
   if (dryRun) {
-    process.stdout.write(`${shownCli(cli)} ${offArgs(mode, port).join(' ')}\n`);
+    process.stdout.write(`${shownCli(found)} ${offArgs(mode, port).join(' ')}\n`);
     return 0;
   }
-  const { status } = spawnSync(cli as string, offArgs(mode, port), { stdio: 'inherit' });
-  if (status !== 0) reportServeFailure(mode, port);
-  return status ?? 1;
+  const cli = found as string;
+  const outcome = runCli(cli, offArgs(mode, port));
+  if (outcome.kind === 'unstartable') return reportNotRun(cli, outcome);
+
+  const listeners = mode === 'http' || outcome.kind === 'failed' ? registered(cli) : undefined;
+  let code = 0;
+  if (outcome.kind === 'failed') {
+    reportOffFailure(mode, port, listeners);
+    code = outcome.code;
+  } else if (outcome.kind === 'killed') {
+    code = reportNotRun(cli, outcome);
+  }
+  if (mode === 'http') await printLeftOvers(cli, port, listeners);
+  return code;
 }
 
-async function status({ port, cli, dryRun }: Ctx): Promise<number> {
+async function status({ port, cli: found, dryRun }: Ctx): Promise<number> {
   if (dryRun) {
-    process.stdout.write(`${shownCli(cli)} serve status\n`);
+    process.stdout.write(`${shownCli(found)} serve status\n`);
     return 0;
   }
-  spawnSync(cli as string, ['serve', 'status'], { stdio: 'inherit' });
+  const cli = found as string;
+  const outcome = runCli(cli, ['serve', 'status']);
   const alive = await listening(port);
   process.stdout.write(`\n127.0.0.1:${port}: ${alive ? 'listening' : 'nothing there'}\n`);
+  if (outcome.kind === 'failed') {
+    process.stderr.write(`\ntailscale could not list what is registered (exit code ${outcome.code}).\n`);
+    return outcome.code;
+  }
+  if (outcome.kind !== 'worked') return reportNotRun(cli, outcome);
+
+  const listeners = registered(cli);
+  // Said as a fact, not a fault: another project may hold 443 on purpose.
+  const https = listeners?.find(l => l.mode === 'https' && l.port === HTTPS_LISTEN_PORT);
+  if (https && https.target !== localTarget(port)) {
+    const now = https.target ? `points at ${https.target}` : 'has no proxy on /';
+    process.stdout.write(`${shownListener('https', port)} ${now}; \`pnpm tailnet\` would point it at ${localTarget(port)} (WEB_PORT)\n`);
+  }
+  await printLeftOvers(cli, port, listeners);
   return 0;
 }
 

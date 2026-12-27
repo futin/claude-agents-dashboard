@@ -67,7 +67,7 @@ certificate, so the phone bookmark is just `https://<host>.<tailnet>.ts.net` —
 cert warnings. Requires **HTTPS certificates enabled once** in the tailnet admin console
 (DNS page); the script prints that as one of its remedies if the serve is refused. `--bg`
 persists across reboots; `pnpm tailnet down` (or `tailscale serve reset`, which also clears
-every other project's) stops it.
+every other project's) stops it. A plain-HTTP registration needs `pnpm tailnet:local down`, with `WEB_PORT` still at the number it was made with.
 
 **`--http` is the escape hatch**, and it mirrors the number: the tailnet listener and the
 loopback target carry the same port. Reach for it when HTTPS cannot serve — a tailnet that
@@ -97,6 +97,21 @@ a real Claude Code session on this machine. The tailnet *is* the perimeter;
 `tailscale funnel` is the one command that removes it. `test/infra/tailnet.test.ts` asserts the
 word never appears in the script.
 
+### After a change of `WEB_PORT`
+
+Run `pnpm tailnet` (or `pnpm tailnet:local`) again: what tailscaled already holds does not follow `.env`.
+
+- **HTTPS**: the listener is always 443, so the next `pnpm tailnet` replaces the old target. Until then `pnpm tailnet status` says where 443 points.
+- **Plain HTTP**: the listener has the old number itself, so the new registration goes beside it, and `pnpm tailnet:local down` switches off only today's
+  `WEB_PORT`. `up --http`, `down --http` and `status` read `tailscale serve status --json` and name every other plain-HTTP listener that points at its own
+  number, whether something listens behind it, and the command that removes it. The script does not remove one by itself: backlog-manager registers the same
+  shape on the same node, and tailscaled does not say which project a listener belongs to.
+
+### When the CLI does not run
+
+`could not start <path>: <reason>` with exit code 2 means the tailscale program itself did not run, so logging in or claiming the operator flag will not help.
+On WSL with the Windows CLI, check that WSL may start Windows programs. A refusal by tailscale passes on its own exit code.
+
 ### Why a script and not the one-liner it replaced
 
 `pnpm tunnel` used to be literally `tailscale serve --bg 5174`. A serve registration stores
@@ -107,7 +122,7 @@ symptom is a bare 502 from Tailscale on the phone, which reads as a Tailscale fa
 than a stale mapping. This section used to carry a "keep them in sync" warning as the only
 defence.
 
-Now the number lives in exactly one place — `.env`, read by the same `loadConfig` the server
+Now the number is written in exactly one place — `.env`, read by the same `loadConfig` the server
 and `vite.config.ts` read — and the script asks for it. `test/infra/tailnet.test.ts` asserts
 against the script's own source text that no dashboard port literal appears in it at all;
 443 is allowed, as the named `HTTPS_LISTEN_PORT`, because it is a Tailscale listener number
