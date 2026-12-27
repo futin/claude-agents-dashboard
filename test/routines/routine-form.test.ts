@@ -244,6 +244,58 @@ export function run(): number {
     assert.deepStrictEqual(s.summary('', ctx), { text: 'Empty script', tone: 'err' });
   });
 
+  const INNER = 'cat > n.md <<EOF\n```\nsample\n```\nEOF\necho after';
+  /** What the Script box does: one write per keystroke. */
+  const typed = (text: string, v: string): string => [...v].reduce((out, _, i) => FIELDS.script.write(out, v.slice(0, i + 1)), text);
+  const runs = (text: string): string | null => {
+    const { job, errors } = parseJob('a', text, 'mac');
+    assert.deepStrictEqual(errors, []);
+    return job!.script;
+  };
+
+  t('script, inner fence pasted: a line of three backticks gets a longer fence, and the job runs the whole script', () => {
+    const out = FIELDS.script.write(SHELL, INNER);
+    assert.strictEqual(out, SHELL.replace('```bash\ngit pull --ff-only --quiet\n```', '````bash\n' + INNER + '\n````'));
+    assert.strictEqual(FIELDS.script.read(out), INNER);
+    assert.strictEqual(runs(out), INNER);
+  });
+
+  t('script, inner fence typed: one write per character ends in the same bytes as one write', () => {
+    assert.strictEqual(typed(SHELL, INNER), FIELDS.script.write(SHELL, INNER));
+  });
+
+  t('script, inner fence: the fence is one longer than the longest line of backticks, trailing blanks or not; other lines do not count', () => {
+    const fenceFor = (v: string) => FIELDS.script.write(SHELL, v).split('\n').find(l => l.endsWith('bash'));
+    assert.strictEqual(fenceFor('a\n````\nb\n```'), '`````bash');
+    assert.strictEqual(fenceFor('a\n```  \nb'), '````bash');
+    assert.strictEqual(fenceFor('a\n``\n  ```\n```js\nb'), '```bash');
+  });
+
+  t('script, inner fence removed again: nothing of it is left behind, the script reads right and the job is valid', () => {
+    const out = FIELDS.script.write(FIELDS.script.write(SHELL, INNER), 'echo after');
+    assert.strictEqual(out, SHELL.replace('```bash\ngit pull --ff-only --quiet\n```', '````bash\necho after\n````'));
+    assert.strictEqual(FIELDS.script.read(out), 'echo after');
+    assert.strictEqual(runs(out), 'echo after');
+  });
+
+  t('script, inner fence in a CRLF file: every line keeps CRLF, the fences included', () => {
+    assert.strictEqual(FIELDS.script.write(crlf(SHELL), INNER), crlf(FIELDS.script.write(SHELL, INNER)));
+    assert.strictEqual(runs(FIELDS.script.write(crlf(SHELL), INNER)), INNER);
+  });
+
+  t('script, inner fence with no block in the file yet: the appended block has the longer fence', () => {
+    const head = '---\ncron: "0 9 * * *"\nrun: shell\n---\n';
+    const out = FIELDS.script.write(head + 'note\n', INNER);
+    assert.strictEqual(out, head + 'note\n\n````bash\n' + INNER + '\n````\n');
+    assert.strictEqual(runs(out), INNER);
+  });
+
+  t('script: an edit leaves a fence that is long enough as it is, trailing blanks and extra length included', () => {
+    const at = (open: string, close: string, v: string) => SHELL.replace('```bash\ngit pull --ff-only --quiet\n```', `${open}\n${v}\n${close}`);
+    assert.strictEqual(FIELDS.script.write(at('```bash ', '``` ', 'ls'), 'pwd'), at('```bash ', '``` ', 'pwd'));
+    assert.strictEqual(FIELDS.script.write(at('`````bash', '`````', 'ls'), 'pwd'), at('`````bash', '`````', 'pwd'));
+  });
+
   // --- prompt ---
 
   t('prompt: reads the body; a write replaces only it and ends with one newline', () => {

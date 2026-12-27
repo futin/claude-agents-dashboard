@@ -19,11 +19,10 @@ function test(name: string, fn: () => void): boolean {
 const DIRS = ['client/src', 'server', 'shared', 'scripts', 'plugin', 'test/guards', 'docs/guides'];
 const HOMES = ['plugin/lib/markdown-fence.mjs', 'shared/markdown-fence.ts'];
 
-const JOB_FILE = "a job file's own block, exactly ```bash to ``` at the margin, as its writer puts it there; not Markdown at large";
+const JOB_FILE = "a job file's own block, from ```bash or longer to a line of exactly as many backticks, both at the margin; not Markdown at large";
 const OWN_GUIDE = 'a guide tool: reads only the pages of its own guide, whose fences are all plain three-backtick ones';
 /** Files with a fence pattern of their own, each with the reason. */
 const ALLOWED: Record<string, string> = {
-  'client/src/lib/routineForm.ts': JOB_FILE,
   'shared/routine-file.ts': JOB_FILE,
   'plugin/lib/routine-file.mjs': `${JOB_FILE} (generated from shared/routine-file.ts)`,
   'docs/guides/learning/dictation/tools/build.mjs': OWN_GUIDE,
