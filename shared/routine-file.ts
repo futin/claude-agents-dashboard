@@ -155,12 +155,13 @@ export function inlineList(v: string): string[] | null {
 
 /**
  * Whether `entry` can stand in a `[a, b]` value and be read back as itself, wherever in the list it is. The form has no escape, so a comma, a ` #` (a comment
- * from there on) or quotes around the whole entry cannot be written. Two of it are tried, since a leading `#` is only cut after the first place.
+ * from there on) or quotes around the whole entry cannot be written. Two of it are tried, since a leading `#` is only cut after the first place. The line goes
+ * through `KEY_RE` as in {@link parseJob}, which reads no line with a line break in it: `\n`, `\r`, U+2028 or U+2029.
  */
 export function isListable(entry: string): boolean {
-  if (entry === '' || /[\r\n]/.test(entry)) return false;
-  const back = inlineList(keyValue('foreach', `[${entry}, ${entry}]`));
-  return back !== null && back.length === 2 && back.every((e) => e === entry);
+  const line = KEY_RE.exec(`foreach: [${entry}, ${entry}]`);
+  const back = line && inlineList(keyValue(line[1], line[2]));
+  return entry !== '' && back !== null && back.length === 2 && back.every((e) => e === entry);
 }
 
 const isComment = (l: string): boolean => /^\s*#/.test(l);

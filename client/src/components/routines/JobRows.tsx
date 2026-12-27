@@ -183,7 +183,7 @@ function ToolsControl({ v, disabled, put }: { v: Tools; disabled: boolean; put(v
     const t = add.trim();
     if (t === '') return;
     // The file holds the tools as one inline list, which has no escape: any other name would come back as another one, or as two.
-    if (!isListable(t)) { setRefused('One tool at a time: a name cannot contain a comma, have a # at its start or after a space, or be in quotes.'); return; }
+    if (!isListable(t)) { setRefused('One tool at a time: a name cannot contain a comma or a line break, have a # at its start or after a space, or be in quotes.'); return; }
     if (!v.includes(t)) put([...v, t]);
     setAdd('');
     setRefused(null);

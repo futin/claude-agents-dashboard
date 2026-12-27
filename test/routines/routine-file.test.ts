@@ -374,6 +374,7 @@ export function run(): number {
   if (test('isListable: an entry a `[a, b]` list gives back as written; a comma, a ` #`, a quoted, padded, empty or two-line one is not (#944)', () => {
     for (const ok of ['api', "it's", 'a b', 'Bash(pnpm test:*)', 'c#', 'a"b', '[x]']) assert.strictEqual(isListable(ok), true, JSON.stringify(ok));
     for (const bad of ['api, old', 'a,b', 'C #', 'Bash(echo #x)', '"api"', "'api'", ' api', 'api ', '', 'a\nb', 'a\rb']) assert.strictEqual(isListable(bad), false, JSON.stringify(bad));
+    for (const cp of [0x2028, 0x2029]) assert.strictEqual(isListable(`Ed${String.fromCharCode(cp)}it`), false, `U+${cp.toString(16)}: parseJob reads no line with it`);
     assert.strictEqual(isListable('#x'), false, 'fine as the first entry, a comment after any other');
   })) p++; else f++;
 
@@ -382,7 +383,9 @@ export function run(): number {
       const { job } = parseJob('a', `---\ncron: manual\nrun: claude\nforeach: [${list.join(', ')}]\n---\nhi\n`, 'wsl');
       return JSON.stringify(job?.foreach) === JSON.stringify(list);
     });
-    for (const entry of ['api', "it's", 'a b', 'c#', '[x]', 'api, old', 'C #', '#x', '"api"', ' api', '', 'a\nb']) assert.strictEqual(isListable(entry), back(entry), JSON.stringify(entry));
+    for (const entry of ['api', "it's", 'a b', 'c#', '[x]', 'api, old', 'C #', '#x', '"api"', ' api', '', 'a\nb', 'a\u2028b', 'a\u2029b', 'a\u0085b', 'a\u00a0b']) {
+      assert.strictEqual(isListable(entry), back(entry), JSON.stringify(entry));
+    }
   })) p++; else f++;
 
   if (test('fileEntry: a name the list cannot hold is written as the dirName, which matchPin finds again (#944)', () => {
