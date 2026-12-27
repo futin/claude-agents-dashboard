@@ -1715,13 +1715,36 @@ export async function run(): Promise<number> {
     ["curl https://h.com/x?'EXAMPLEtail", 'curl https://h.com/x?[redacted]'],
     ['(see https://h.com/x?a=1)', '(see https://h.com/x?a=[redacted])'],
     ['[docs](https://h.com/docs?x=1) tail', '[docs](https://h.com/docs?x=[redacted]) tail'],
-    ['[a](https://h.com/a?x=1),[b](https://h.com/b)', '[a](https://h.com/a?x=[redacted]),[b](https://h.com/b)']
+    ['[a](https://h.com/a?x=1),[b](https://h.com/b)', '[a](https://h.com/a?x=[redacted]),[b](https://h.com/b)'],
+    // The text glued behind a URL may hold a secret name and only the start of its value: the rest of that value goes too.
+    ['{"cmd":"curl https://h.com/x?a=1","password":"correct horse battery"}', '{"cmd":"curl https://h.com/x?a=[redacted]"}'],
+    ['{"cmd":"curl https://h.com/x?a=1","Authorization":"Bearer abcdef123456"}', '{"cmd":"curl https://h.com/x?a=[redacted]"}'],
+    ['{"cmd":"curl https://h.com/x?a=1","X":"Bearer abcdef123456"}', '{"cmd":"curl https://h.com/x?a=[redacted] [redacted]"}'],
+    ["curl 'u=https://h.com/x?a=1'&&PASSWORD='correct horse battery' -s", "curl 'u=https://h.com/x?a=[redacted]' -s"],
+    ['{"cmd":"curl https://h.com/x#top","password":"correct horse battery"}', '{"cmd":"curl https://h.com/x"}'],
+    ['{"cmd":"psql postgres://a:X)b@db/x","password":"correct horse"}', '{"cmd":"psql postgres://[redacted]@db/x"}'],
+    // An `@` inside such a value does not make the rest of it a host.
+    ['{"cmd":"curl https://h.com","password":"p@ssw0rd"}', '{"cmd":"curl [redacted]"}'],
+    ['{"cmd":"curl https://h.com","password":"p@ss word"}', '{"cmd":"curl [redacted]"}'],
+    // One escape that is no UTF-8 does not hide the others, and what is shown keeps its spelling.
+    ['https://h.com/password%3Dhunter2%FF/y', 'https://h.com/password%3D[redacted]/y'],
+    ['https://h.com/%FFpass%3Dhunter2/y', 'https://h.com/%FFpass%3D[redacted]/y'],
+    ['https://h.com/a%2Fb%C3%A9;token=hunter2/y', 'https://h.com/a%2Fb%C3%A9;token=[redacted]/y']
   ];
   for (const [input, want] of URL_PARTS) {
     tally(await test(`scrubSecretText and redactUrl: ${JSON.stringify(input)} (#941)`, () => {
       assert.strictEqual(redact.scrubSecretText(input), want);
       assert.strictEqual(redact.scrubSecretText(want), want, 'a scrubbed text scrubs to itself');
+      if (/^https?:\S+$/.test(input)) assert.strictEqual(redact.redactUrl(input), want, 'redactUrl');
     }));
+  }
+
+  // In a code span the URL ends at the closing backtick, and the text behind it is shown once.
+  for (const [input, want] of [
+    ['`postgres://app:Xq)EXAMPLEtail@db.local/x`', '`postgres://[redacted]@db.local/x`'],
+    ['use `postgres://app:Xq)EXAMPLEtail@db.local/x`,`other` here', 'use `postgres://[redacted]@db.local/x`,`other` here']
+  ]) {
+    tally(await test(`scrubSecretText: a code span ${JSON.stringify(input)} (#941)`, () => { assert.strictEqual(redact.scrubSecretText(input), want); }));
   }
 
   tally(await test('redactUrl: a path credential with percent-encoded padding is redacted (#941)', () => {
@@ -1939,7 +1962,7 @@ export async function run(): Promise<number> {
   }));
 
   for (const unit of ['-', 'k="', 'key="', 'key: [', 'key: ["', 'key: [{', 'key=[}', 'key={', 'key: [a\n', 'key=[//key ', '"key": [a ', 'const key = [a ', 'key: key="', 'key: {a: ', 'key=`a`', "key: 'key='", 'key="key: ', 'key: [{a: ', 'key:\n"key": ', 'key="a\\"',
-    'key:\n', 'key: a ', "key='key=\"", 'key="\\"', 'key="""', '-----BEGIN ', '--key ', '\\', 'password=', 'a://b)', '<a://b', 'a://b)@', 'a://b:c)', '(a://b<']) {
+    'key:\n', 'key: a ', "key='key=\"", 'key="\\"', 'key="""', '-----BEGIN ', '--key ', '\\', 'password=', 'a://b)', '<a://b', 'a://b)@', 'a://b:c)', '(a://b<', '`a://b)@', 'a://b?c"key="', 'a://b)key="@', 'a://b/%3D%FF)']) {
     tally(await test(`scrubber stays linear on 256 KB of ${JSON.stringify(unit)} (#851)`, () => {
       const text = unit.repeat(Math.ceil(256 * 1024 / unit.length));
       const t0 = Date.now();
@@ -1954,7 +1977,7 @@ export async function run(): Promise<number> {
   for (const [prefix, unit] of [['const key = [', '. '], ['const keys = [\n', '#\n'], ['api_keys = [\n', '#\n'], ['const key = [', 'é '], ['const key = [', '.,'],
     ['key: ["', '. '], ['--key ', '. '], ['const keys = [\n# ', '. '], ['-----BEGIN PRIVATE KEY-----', '. '], ['', 'key:[{'], ['', 'key=`'],
     // One URL of many segments, and one with a long run of closing characters behind it.
-    ['a://b', '/x'], ['a://b/x?a=1)', ')x'], ['a://b/x?a=1', ')'],
+    ['a://b', '/x'], ['a://b/x?a=1)', ')x'], ['a://b/x?a=1', ')'], ['a://b/', '%3D%FF'], ['a://b)', 'key="@'], ['a://b?c)', 'key="v"'],
     // Every line of a list holds an escaped quote, so no quote ahead ever closes: the search for one must not start again on each line.
     ['key: [', 'a\\"\n'], ['"key": [', 'a\\"\n'], ['key: [', "a\\'\n"], ['tokens: [', 'a\\"\n']] as const) {
     tally(await test(`scrubber stays linear on ${JSON.stringify(prefix)} and 256 KB of ${JSON.stringify(unit)} (#851)`, () => {

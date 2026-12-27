@@ -355,16 +355,66 @@ function isRawCredential(tok: string): boolean {
   return tok.length >= 32 && /[A-Za-z]/.test(tok) && /[0-9]/.test(tok);
 }
 
-/** The non-URL rules: Bearer/Basic values, secret-named values, raw credentials. `firstIsLineStart`: whether `s` begins at the start of a line. */
-function scrubPlain(s: string, firstIsLineStart: boolean): string {
-  const text = s.replace(BEARER, (_m, scheme: string, ws: string) => `${scheme}${ws}${REDACTED}`);
-  let out = '';
-  let last = 0;
-  walkSecrets(text, firstIsLineStart, (start, end) => {
-    out += text.slice(last, start) + REDACTED;
-    last = end;
+/** A stretch of a text that is not shown: `[start, end)`. */
+interface Span { start: number; end: number }
+
+/**
+ * What the non-URL rules hide of `s`, in order: Bearer/Basic values, secret-named values, raw credentials. `firstIsLineStart`: whether `s` begins at the start
+ * of a line. `inPath` is for a segment of a URL's path, where 20 letters and digits with one of each are a credential already.
+ */
+function secretSpans(s: string, firstIsLineStart: boolean, inPath = false): Span[] {
+  const bearer: Span[] = [];
+  const text = s.replace(BEARER, (m: string, scheme: string, ws: string, at: number) => {
+    bearer.push({ start: at + scheme.length + ws.length, end: at + m.length });
+    return `${scheme}${ws}${REDACTED}`;
   });
-  return (out + text.slice(last)).replace(TOKEN_RUN, tok => (isRawCredential(tok) ? REDACTED : tok));
+  // The walk reads the text with the Bearer values replaced. It reports from left to right, so one pass over `bearer` turns its positions back into those
+  // of `s`.
+  let k = 0;
+  let shift = 0;
+  const inSource = (at: number, edge: keyof Span): number => {
+    for (; k < bearer.length && bearer[k].start - shift + REDACTED.length <= at; k++) shift += bearer[k].end - bearer[k].start - REDACTED.length;
+    return k < bearer.length && at > bearer[k].start - shift ? bearer[k][edge] : at + shift;
+  };
+  const named: Span[] = [];
+  walkSecrets(text, firstIsLineStart, (start, end) => { named.push({ start: inSource(start, 'start'), end: inSource(end, 'end') }); });
+
+  const spans: Span[] = [];
+  let last = 0;
+  const credentials = (to: number) => {
+    for (const run of s.slice(last, to).matchAll(TOKEN_RUN)) {
+      const start = last + run.index;
+      if (isRawCredential(run[0])) spans.push({ start, end: start + run[0].length });
+      else if (inPath) {
+        for (const part of run[0].matchAll(/[A-Za-z0-9]{20,}/g)) {
+          if (/[A-Za-z]/.test(part[0]) && /[0-9]/.test(part[0])) spans.push({ start: start + part.index, end: start + part.index + part[0].length });
+        }
+      }
+    }
+  };
+  for (const span of [...bearer, ...named].sort((a, b) => a.start - b.start || b.end - a.end)) {
+    if (span.start < last) {
+      const before = spans[spans.length - 1];
+      before.end = last = Math.max(before.end, span.end);
+      continue;
+    }
+    credentials(span.start);
+    spans.push({ ...span });
+    last = span.end;
+  }
+  credentials(s.length);
+  return spans;
+}
+
+/** `text` from `from` to `to`, each of `spans` (in order) shown as `[redacted]`. */
+function hide(text: string, spans: Span[], from = 0, to = text.length): string {
+  let out = '';
+  let last = from;
+  for (const { start, end } of spans) {
+    out += text.slice(last, Math.max(last, start)) + REDACTED;
+    last = Math.min(end, to);
+  }
+  return out + text.slice(last, to);
 }
 
 /**
@@ -373,17 +423,58 @@ function scrubPlain(s: string, firstIsLineStart: boolean): string {
  */
 export function scrubSecretText(s: string): string {
   const text = s.replace(PRIVATE_KEY, REDACTED);
+  // A URL gets only the URL rules and the text between two only the plain ones, so a query value is never redacted twice. Both are read off the text before any
+  // URL takes what is glued behind it: a secret name in there still marks its value, and a cut inside a secret goes on to that secret's end (#941).
+  const urls: Span[] = [];
+  const secrets: Span[] = [];
+  let last = 0;
+  const plainUpTo = (to: number) => {
+    for (const { start, end } of secretSpans(text.slice(last, to), last === 0)) secrets.push({ start: last + start, end: last + end });
+  };
+  for (const m of text.matchAll(URL_IN_TEXT)) {
+    plainUpTo(m.index);
+    last = m.index + m[0].length;
+    urls.push({ start: m.index, end: last });
+  }
+  plainUpTo(text.length);
+
   const limitAt = urlLimits(text);
   let out = '';
-  let last = 0;
-  // A URL gets only the URL rules and the text between two only the plain ones, so a query value is never redacted twice.
-  for (let m = matchAt(URL_IN_TEXT, text, 0); m; m = matchAt(URL_IN_TEXT, text, last)) {
-    const stop = m.index + m[0].length;
-    const url = redactUrlAt(text, m.index, stop, limitAt(m.index, stop));
-    out += scrubPlain(text.slice(last, m.index), last === 0) + url.shown;
-    last = url.end;
+  /** Everything before it is shown or dropped. */
+  let pos = 0;
+  let nextSecret = 0;
+  const showUpTo = (to: number) => {
+    for (; nextSecret < secrets.length && secrets[nextSecret].start < to; nextSecret++) {
+      const { start, end } = secrets[nextSecret];
+      if (start >= pos) out += text.slice(pos, start) + REDACTED;
+      pos = Math.max(pos, end);
+    }
+    if (to > pos) {
+      out += text.slice(pos, to);
+      pos = to;
+    }
+  };
+  for (const [i, url] of urls.entries()) {
+    showUpTo(url.start);
+    if (url.start < pos) {
+      // Glued behind an earlier URL and dropped with it.
+      pos = Math.max(pos, url.end);
+      continue;
+    }
+    /** What is hidden in `[from, to)`, a URL in there included: its own values are redacted when it stands alone. */
+    const hiddenIn = (from: number, to: number): Span[] => {
+      const found: Span[] = [];
+      for (const [list, first] of [[secrets, nextSecret], [urls, i + 1]] as const) {
+        for (let n = first; n < list.length && list[n].start < to; n++) if (list[n].end > from) found.push(list[n]);
+      }
+      return found.sort((a, b) => a.start - b.start);
+    };
+    const { shown, end } = redactUrlAt(text, url.start, url.end, limitAt(url.start, url.end), hiddenIn);
+    out += shown;
+    pos = end;
   }
-  return out + scrubPlain(text.slice(last), last === 0);
+  showUpTo(text.length);
+  return out;
 }
 
 /** How far a URL in text can reach (`end`), and the last `@` between where its pattern stopped and there, or -1. */
@@ -431,23 +522,27 @@ function closingRun(text: string, from: number, end: number): number {
 /**
  * The URL at `start`, whose pattern stopped at `stop`, as it may be shown, and where the text behind it goes on. A password or a value may hold the closing
  * character the pattern stops at, so what is glued behind it counts as userinfo when an `@` follows, and as part of the value when something was
- * redacted. Otherwise the URL ends where the pattern did (#941).
+ * redacted; the brackets, quotes and punctuation at its very end stay. Otherwise the URL ends where the pattern did (#941).
  */
-function redactUrlAt(text: string, start: number, stop: number, { end, at }: UrlLimit): { shown: string; end: number } {
+function redactUrlAt(
+  text: string, start: number, stop: number, { end, at }: UrlLimit, hiddenIn: (from: number, to: number) => Span[]
+): { shown: string; end: number } {
   const url = text.slice(start, stop);
   const authority = url.indexOf('://') + 3;
   let shown = redactUrl(url);
   let from = stop;
   if (at !== -1 && !/[/?#]/.test(url.slice(authority))) {
-    from = skip(URL_REST, text, at + 1);
-    const host = redactUrl(url.slice(0, authority) + text.slice(at + 1, from));
+    // A backtick can end the surroundings, but not the pattern.
+    from = Math.min(skip(URL_REST, text, at + 1), end);
+    // The `@` may stand in a secret of its own (`https://h.com","password":"p@ss"`), so what is hidden behind it stays hidden.
+    const host = redactUrl(url.slice(0, authority) + hide(text, hiddenIn(at + 1, from), at + 1, from));
     shown = host === REDACTED ? REDACTED : `${url.slice(0, authority)}${REDACTED}@${host.slice(host.indexOf('://') + 3)}`;
   } else if (shown === url) {
     // Cut right behind a separator, the value is all in what follows: `?)secret`, `/token=)secret`.
     if (!/[?#=]$/.test(url) || closingRun(text, stop, end) === stop) return { shown, end: stop };
     shown += REDACTED;
   }
-  return { shown: shown + text.slice(closingRun(text, from, end), end), end };
+  return { shown, end: closingRun(text, from, end) };
 }
 
 /**
@@ -469,19 +564,24 @@ export function cutOpenSecretQuote(head: string): string {
 }
 
 /**
- * One segment of a URL's path by the plain-text rules, each run between `:`, `=`, `;` or `@` judged by itself, and by a shorter limit: 20 letters and digits
- * with one of each are a credential here (a Slack webhook's secret has 24), where in prose they may be an id. No list of webhook hosts: it would know only the
- * providers somebody thought of. A segment with nothing in it to redact keeps its spelling.
+ * One segment of a URL's path by the plain-text rules, each run between `:`, `=`, `;` or `@` judged by itself, and by a shorter limit ({@link secretSpans}): a
+ * Slack webhook's secret has 24 letters and digits, where in prose as many may be an id. No list of webhook hosts: it would know only the providers somebody
+ * thought of. The rules read the segment percent-decoded, escape by escape, so one that is not valid UTF-8 cannot keep the others from being read. What is
+ * shown keeps its spelling.
  */
 function redactSegment(seg: string): string {
-  let text = seg;
-  let spell = (s: string): string => s;
-  try {
-    text = decodeURIComponent(seg);
-    spell = encodeURI;
-  } catch { /* judged as it stands */ }
-  const out = scrubPlain(text, false).replace(/[A-Za-z0-9]{20,}/g, run => (/[A-Za-z]/.test(run) && /[0-9]/.test(run) ? REDACTED : run));
-  return out === text ? seg : out.split(REDACTED).map(spell).join(REDACTED);
+  if (!seg.includes('%')) return hide(seg, secretSpans(seg, false, true));
+  let text = '';
+  /** Where each character of `text` stands in `seg`. */
+  const source: number[] = [];
+  for (const m of seg.matchAll(/%([0-9A-Fa-f]{2})|[^]/g)) {
+    const code = m[1] ? parseInt(m[1], 16) : -1;
+    source.push(m.index);
+    // No rule asks which character beyond ASCII it is, so each byte of one stands for itself.
+    text += code === -1 ? m[0] : code < 0x80 ? String.fromCharCode(code) : '\uFFFD';
+  }
+  source.push(seg.length);
+  return hide(seg, secretSpans(text, false, true).map(({ start, end }) => ({ start: source[start], end: source[end] })));
 }
 
 /**

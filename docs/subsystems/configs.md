@@ -229,7 +229,8 @@ control (the type is a column now, not a collapsible header) and the
     hosts: it would know only the providers somebody thought of.
   - Where a URL in text ends: at the closer of the quote or bracket right in front of its scheme, else at the next whitespace. A `)`, `'`, `"`, `<` or `>` before
     that belongs to the userinfo when an `@` follows it, and to the redacted value when something in the URL was redacted; behind a URL with nothing to
-    redact, the text is read as plain text (#941).
+    redact, the text is read as plain text. A secret by the plain-text rules that starts in the text a URL takes with it goes to its own end, past the
+    whitespace too (`curl https://h/x?a=1","password":"two words"`), and an `@` inside one makes no host of what follows it (#941).
   - the value beside a secret name. `isSecretName` alone decides, for free text, the cap cut, CLI flags and JSON keys: `key`, `token`, `secret`, `password`,
     `auth`, `session`, … anywhere in the name, and `pass` as a word of its own (`DB_PASS`, not `bypass`). `author` and its forms, `keyword(s)`, `keyboard`
     and `keybindings` do not count, or every plugin manifest would lose its `author`.
