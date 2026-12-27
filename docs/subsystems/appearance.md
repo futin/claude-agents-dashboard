@@ -62,8 +62,8 @@ browser with a stored theme keeps it, only one with none (fresh, cleared, or a b
 
 Adding one means: copy a `[data-theme=…]` block, set `color-scheme`, and add the id to `THEMES` in
 `client/src/lib/settings.ts`. Nothing else: a swatch in the picker carries its theme's `data-theme` itself, so its three bars read `--board`, `--strip` and
-`--cyan` from that theme's block. `test/guards/theme-colours.test.ts` fails on a hex color in any `.ts` or `.tsx` file under `client/src`, and on a theme
-whose block does not set those three.
+`--cyan` from that theme's block. `test/guards/theme-colours.test.ts` fails on a six- or eight-digit hex color in any `.ts` or `.tsx` file under
+`client/src` (a shorter one reads like an issue number, so it passes), and on a theme whose block does not set those three.
 
 Four tokens exist purely so the light theme works: `--on-accent` (ink on a filled accent —
 the amber Send button), `--scrim` (drawer backdrop), and `--shadow` / `--shadow2` (a lift that

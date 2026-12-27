@@ -1,7 +1,7 @@
 /**
  * Guards the one home of a theme's colours: the `[data-theme]` blocks in `client/src/styles.css`. The Theme picker's swatches were a second copy in
- * TypeScript, and three of the five had drifted from the theme they previewed (#952). So no `.ts` or `.tsx` file under `client/src` may hold a hex colour,
- * and every theme the picker offers must have a block that sets the three tokens a swatch paints.
+ * TypeScript, and three of the five had drifted from the theme they previewed (#952). So no `.ts` or `.tsx` file under `client/src` may hold a six or
+ * eight digit hex colour, and every theme the picker offers must have a block that sets the three tokens a swatch paints.
  */
 import assert from 'node:assert';
 import fs from 'node:fs';
@@ -57,7 +57,7 @@ export function run(): number {
     assert.deepStrictEqual(hexColours("a: ['#ffb03a', '#FFB03A80'] // #952, #1234"), ['#ffb03a', '#FFB03A80']);
   }));
 
-  check(test('no .ts or .tsx file under client/src holds a hex colour', () => {
+  check(test('no .ts or .tsx file under client/src holds a six or eight digit hex colour', () => {
     const files = sources(path.join(ROOT, 'client/src'));
     assert.ok(files.length > 100, `only ${files.length} files found`);
     const hits = files.flatMap(f => hexColours(fs.readFileSync(f, 'utf8')).map(c => `${path.relative(ROOT, f)}: ${c}`));
