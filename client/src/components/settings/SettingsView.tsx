@@ -6,7 +6,7 @@ import { useNarrow } from '../../hooks/useNarrow';
 import { useAnswerToken } from '../../hooks/useAnswerToken';
 import { useRemoteAnswer } from '../../hooks/useRemoteAnswer';
 import { useServerSettings } from '../../hooks/useServerSettings';
-import { NOTIFY_EVENT_ROWS, afkStillGatesRemote, notifyRowState } from '../../lib/notifyRows';
+import { NOTIFY_EVENT_ROWS, USAGE_HIDDEN_NOTE, afkStillGatesRemote, notifyRowState } from '../../lib/notifyRows';
 import { useSettings } from '../../hooks/useSettings';
 import {
   fireTestNotification, openWebNotifyPrompt, requestWebNotifyPermission, unlockAudio,
@@ -453,12 +453,15 @@ export default function SettingsView() {
             <SettingsGroup title="Usage forecast" sub="Feeds the weekly projection on the Usage page">
               <SettingsRow
                 name="Record usage history"
-                hint="Samples your account usage to disk so the weekly forecast can learn which hours you actually work. While on, the server contacts Anthropic about once a minute even with no browser open. Needs ~2 weeks of data before the forecast improves."
+                hint={server.state && !server.state.usageAvailable
+                  ? USAGE_HIDDEN_NOTE
+                  : 'Samples your account usage to disk so the weekly forecast can learn which hours you actually work. While on, the server contacts Anthropic about once a minute even with no browser open. Needs ~2 weeks of data before the forecast improves.'}
               >
                 {server.state && (
                   <Segmented
                     value={server.state.recordUsageHistory ? 'on' : 'off'}
                     options={ON_OFF}
+                    disabled={!server.state.usageAvailable}
                     onChange={v => void server.save({ recordUsageHistory: v === 'on' })}
                   />
                 )}

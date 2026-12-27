@@ -1,4 +1,5 @@
 import type { UsageHistoryPoint, UsageHistoryResponse, UsageHistoryWindow } from '../../../shared/types';
+import { notRecording } from './usageRecording';
 
 /**
  * usageHistory.ts — pure helpers for the Usage → History view: the coverage figure, the figure strip and the weekly-fill rows.
@@ -60,15 +61,18 @@ export function historyFigures(resp: UsageHistoryResponse): HistoryFigures {
 /**
  * What the view says about recording being off: `null` while it is on; `empty` when nothing was ever recorded in the range; `ends` with the latest
  * reading's time when windows exist — read across BOTH kinds, since a range can hold weekly readings and no five-hour window (#680); `off` when windows
- * exist but none carries a reading time, so the view still says recording is off rather than nothing.
+ * exist but none carries a reading time, so the view still says recording is off rather than nothing. With `SHOW_USAGE=false` it is always `usage-off`,
+ * with that same latest time, or null for none.
  */
-export type RecordingNotice = null | { kind: 'empty' } | { kind: 'ends'; t: number } | { kind: 'off' };
+export type RecordingNotice = null | { kind: 'empty' } | { kind: 'ends'; t: number } | { kind: 'off' } | { kind: 'usage-off'; t: number | null };
 
 export function recordingNotice(resp: UsageHistoryResponse): RecordingNotice {
-  if (resp.recording) return null;
+  const why = notRecording(resp);
+  if (why === null) return null;
   const windows = [...resp.fiveHour, ...resp.weekly];
-  if (windows.length === 0) return { kind: 'empty' };
   const t = windows.reduce((last, win) => Math.max(last, win.lastT), 0);
+  if (why === 'usage-off') return { kind: 'usage-off', t: t > 0 ? t : null };
+  if (windows.length === 0) return { kind: 'empty' };
   return t > 0 ? { kind: 'ends', t } : { kind: 'off' };
 }
 

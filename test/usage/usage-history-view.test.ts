@@ -186,6 +186,13 @@ export function run(): number {
     assert.deepStrictEqual(recordingNotice(resp({ recording: false, fiveHour: [ended(300)], weekly: [ended(700)] })), { kind: 'ends', t: 700 });
   })) p++; else f++;
 
+  if (test('recordingNotice: usage turned off is its own kind, and still knows where the history ends (#951)', () => {
+    const off = (over: Partial<UsageHistoryResponse>) => recordingNotice(resp({ recording: false, usageOff: true, ...over }));
+    assert.deepStrictEqual(off({}), { kind: 'usage-off', t: null });
+    assert.deepStrictEqual(off({ fiveHour: [ended(300)], weekly: [ended(700)] }), { kind: 'usage-off', t: 700 });
+    assert.deepStrictEqual(off({ fiveHour: [ended(0)] }), { kind: 'usage-off', t: null });
+  })) p++; else f++;
+
   if (test('recordingNotice: off with windows but no reading time still says recording is off', () => {
     assert.deepStrictEqual(recordingNotice(resp({ recording: false, fiveHour: [ended(0)], weekly: [ended(0)] })), { kind: 'off' });
   })) p++; else f++;

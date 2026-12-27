@@ -17,7 +17,7 @@ import type { ErrorBand, Interval } from './usage-rate.js';
 import { detectBoost, emptyBoost } from './usage-boost.js';
 import { HOURS_PER_WEEK, confidenceOf, flatProfile, walkForward } from './usage-forecast.js';
 import type {
-  ModelRateRow, RateLimit, UsageCoverage, UsageHistoryResponse, UsageProfileCell, UsageProfileResponse, UsageRatesResponse
+  ModelRateRow, RateLimit, UsageCoverage, UsageHistoryResponse, UsageProfileCell, UsageProfileResponse, UsageRatesResponse, UsageRecording
 } from '../../shared/types.js';
 
 /** An empty grid, for the fail-open path and for a never-recorded profile. */
@@ -55,18 +55,18 @@ export function blankUsageProfile(offsetMinutes: number, error?: true): UsagePro
  * With recording off the learned cells are still returned (they are real
  * evidence, and this endpoint exists to disclose it) but `confidence` is `none`
  * and the walk is empty: nothing is feeding the forecast, so claiming otherwise
- * would be the dishonest option. The view leads with `recording: false`. A walk the projection left uncorrected
+ * would be the dishonest option. The view leads with `recording: false`; `usageOff`, when set, says it is `SHOW_USAGE` and not the setting.
+ * A walk the projection left uncorrected
  * (`forecastConfidence: 'none'`) is the same situation reached another way: it walks flat, so it likewise reports `confidence: 'none'` while
  * still returning the learned cells.
  */
-export function shapeUsageProfile(opts: {
-  recording: boolean;
+export function shapeUsageProfile(opts: UsageRecording & {
   state: ProfileState;
   weekly: RateLimit | null;
   nowMs: number;
   offsetMinutes: number;
 }): UsageProfileResponse {
-  const { recording, state, weekly, nowMs, offsetMinutes } = opts;
+  const { recording, usageOff, state, weekly, nowMs, offsetMinutes } = opts;
   const profile = deriveProfile(state);
 
   const cells: UsageProfileCell[] = state.buckets.map((b, hourOfWeek) => {
@@ -93,16 +93,20 @@ export function shapeUsageProfile(opts: {
   const resetsAt = Number.isFinite(resetsAtMs) ? new Date(resetsAtMs).toISOString() : null;
   // Ordered, not combined: the strip states *which* precondition is missing, so
   // "there is nothing to draw" reads as a state rather than as a broken panel.
-  // Recording first — with it off nothing else has been measured either. The
-  // utilization before the rate: limits nobody has read always come without a
-  // rate. The reset time last: just after a reset the window reads 0% with
-  // neither, and there "nothing spent yet" is the true cause.
+  // The two recording gates first, the outer one leading — with either shut
+  // nothing else has been measured. The utilization before the rate: limits
+  // nobody has read always come without a rate. A null rate on a used window is
+  // one not measured yet, never idleness (#951). The reset time last: just after
+  // a reset the window reads 0% with neither, and there "nothing spent yet" is
+  // the true cause.
   const absent: UsageProfileResponse['walkAbsent'] =
-    !recording ? 'recording-off'
-      : utilizationPct === null ? 'no-window'
-        : rate == null || rate <= 0 ? 'no-rate'
-          : !Number.isFinite(resetsAtMs) ? 'no-window'
-            : null;
+    usageOff ? 'usage-off'
+      : !recording ? 'recording-off'
+        : utilizationPct === null ? 'no-window'
+          : rate === null && utilizationPct > 0 ? 'measuring'
+            : rate === null || rate <= 0 ? 'no-rate'
+              : !Number.isFinite(resetsAtMs) ? 'no-window'
+                : null;
 
   if (absent !== null) {
     return {
@@ -111,6 +115,7 @@ export function shapeUsageProfile(opts: {
       globalMean: profile.globalMean,
       confidence: recording ? confidenceOf(profile) : 'none',
       recording,
+      ...(usageOff ? { usageOff } : {}),
       walk: [],
       exhaustAt: null,
       walkAbsent: absent,

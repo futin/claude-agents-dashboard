@@ -339,7 +339,7 @@ export function run(): number {
     })) p++; else f++;
   }
 
-  if (test('no walk (no-rate) with recording on keeps reporting the grid\'s confidence', () => {
+  if (test('no walk (measuring) with recording on keeps reporting the grid\'s confidence', () => {
     const r = shapeUsageProfile({
       recording: true,
       state: trustedState(),
@@ -347,11 +347,11 @@ export function run(): number {
       nowMs: SUN_00,
       offsetMinutes: 0
     });
-    assert.strictEqual(r.walkAbsent, 'no-rate');
+    assert.strictEqual(r.walkAbsent, 'measuring');
     assert.strictEqual(r.confidence, 'thin');
   })) p++; else f++;
 
-  // ── walkAbsent: four branches that all produce the same empty array ──
+  // ── walkAbsent: the branches that all produce the same empty array ──
 
   type Weekly = { utilization: number | null; resetsAt: string | null; ratePerHour: number | null };
   const walkable: Weekly = {
@@ -366,9 +366,10 @@ export function run(): number {
     assert.strictEqual(absent({}, false), 'recording-off');
   })) p++; else f++;
 
-  if (test('walkAbsent: no-rate for both a zero rate and a null one', () => {
+  if (test('walkAbsent: a zero rate is no-rate, and a null one at 40% used is measuring (#951)', () => {
     assert.strictEqual(absent({ ratePerHour: 0 }), 'no-rate', 'idle reads 0, not null');
-    assert.strictEqual(absent({ ratePerHour: null }), 'no-rate');
+    assert.strictEqual(absent({ ratePerHour: null }), 'measuring');
+    assert.strictEqual(absent({ ratePerHour: null, resetsAt: null }), 'measuring', 'asked before the reset time');
   })) p++; else f++;
 
   if (test('walkAbsent: no-window for a resetsAt that is missing or cannot be parsed', () => {
@@ -394,6 +395,29 @@ export function run(): number {
       { utilization: null, ratePerHour: null }, { utilization: 0, resetsAt: null, ratePerHour: null }, { ratePerHour: null }, { resetsAt: null }
     ];
     for (const over of causes) assert.strictEqual(absent(over, false), 'recording-off', JSON.stringify(over));
+  })) p++; else f++;
+
+  if (test('walkAbsent: usage turned off comes before every other cause, and the learned cells are still served (#951)', () => {
+    const causes: (Partial<Weekly> | null)[] = [
+      null, {}, { utilization: null, ratePerHour: null }, { utilization: 0, resetsAt: null, ratePerHour: null }, { ratePerHour: null }, { ratePerHour: 0 },
+      { resetsAt: null }
+    ];
+    for (const over of causes) {
+      const r = shapeUsageProfile({
+        recording: false, usageOff: true, state: trustedState(), weekly: over && { ...walkable, ...over }, nowMs: SUN_00, offsetMinutes: 0
+      });
+      assert.deepStrictEqual([r.walkAbsent, r.recording, r.usageOff, r.confidence, r.walk], ['usage-off', false, true, 'none', []], JSON.stringify(over));
+      assert.strictEqual(r.cells[0].weight, 0.5);
+    }
+  })) p++; else f++;
+
+  if (test('usageOff: absent from the body with recording on, and with only the setting off', () => {
+    for (const recording of [true, false]) {
+      for (const weekly of [walkable, null]) {
+        const r = shapeUsageProfile({ recording, state: emptyState(), weekly, nowMs: SUN_00, offsetMinutes: 0 });
+        assert.ok(!('usageOff' in r), `recording ${recording}`);
+      }
+    }
   })) p++; else f++;
 
   if (test('walkAbsent: null whenever the walk is non-empty', () => {

@@ -9,6 +9,7 @@ import { useUsageHistory } from '../../hooks/useUsageHistory';
 import { HISTORY_RANGES, dayTip, fmtHeld, fmtPct, historyDays, historyFigures, recordingNotice, weekRows } from '../../lib/usageHistory';
 import type { WeekDay, WeekRow } from '../../lib/usageHistory';
 import type { StatTile } from '../../lib/usageProfile';
+import { USAGE_OFF_TEXT } from '../../lib/usageRecording';
 import { RowHead, Sheet, StatStrip } from './Sheet';
 
 /**
@@ -181,6 +182,9 @@ export function UsageHistory({ account }: { account?: AccountInfo }) {
       <div className="up-tip" ref={tipRef} role="tooltip" aria-hidden="true" />
       {rangeSwitch}
 
+      {notice?.kind === 'usage-off' && (
+        <div className="up-off">{USAGE_OFF_TEXT}{notice.t !== null && ` The history ends at ${fmtWhen(notice.t)}.`}</div>
+      )}
       {notice?.kind === 'empty' && (
         <div className="up-off">
           Usage recording is <b>off</b>, so nothing has been recorded. Turn on <b>Record usage history</b> in Settings — the history fills in from

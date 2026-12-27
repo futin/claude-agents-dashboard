@@ -166,7 +166,7 @@
     legend — but as one line beside the evidence, not instead of it. The cost is a
     non-trivial component: hundreds of lines of view code plus the pure helpers behind it, for a panel most
     users open once.</p>
-<pre>// UsageProfile.tsx:25-29
+<pre>// UsageProfile.tsx:26-30
  * **Why this exists.** The forecast silently changes a number the user acts on,
  * using a model built in the background. Without an inspector a wrong
  * projection is undebuggable — the only recourse is reading `.usage-profile.json`
@@ -398,7 +398,7 @@ export function profileStep(weight: number): string {
     <code>&lt;th scope&gt;</code> headers. Every cell also carries an
     <code>aria-label</code> built from the same tooltip text, with newlines flattened to
     dashes — so the grid itself is readable without colour too.</p>
-<pre>// UsageProfile.tsx:53-56
+<pre>// UsageProfile.tsx:54-57
  * - **The numbers view is required, not a nicety.** The two lowest ramp steps
  *   fall below 3:1 against the card surface, and that obligates a non-colour
  *   path to the same weights. The mock has no such control; it is kept, in the
@@ -524,7 +524,7 @@ export function profileStep(weight: number): string {
     one gave free. Each of those is a bug you can write. The <code>aria-label</code> on every
     cell exists partly to cover that: a screen reader reads the same text without going
     through this panel at all.</p>
-<pre>// UsageProfile.tsx:57-63
+<pre>// UsageProfile.tsx:58-64
  * - **A real tooltip element, not the `title` attribute.** `title` is drawn by
  *   browser chrome, needs a dwell, and — the reason that settles it — never
  *   fires on touch. This dashboard is read from a phone, so `title` put the
@@ -946,8 +946,9 @@ export function yHead(head: number, s: HeadScale): number {
     <details class="qa-item">
       <summary>What happens when there is no walk to draw?</summary>
       <p>The section stays mounted and says why, in one sentence from
-      <code>absentText</code>. Its three cases map to the response's
-      <code>walkAbsent</code> reason: recording off (no profile to project through), no
+      <code>absentText</code>. Its cases map to the response's
+      <code>walkAbsent</code> reason: usage turned off on the server, recording off (no
+      profile to project through), the burn rate still being measured after a start, no
       current burn rate (nothing to project from), or no weekly window read yet. Unmounting
       instead was rejected deliberately — idle is a normal state, and a panel that vanishes
       reads as a broken feature rather than as nothing to show.</p>
@@ -1003,14 +1004,14 @@ export function profileProgress(cells: UsageProfileCell[]): ProfileProgress {
 
   <div class="card card-concept">
     <h2>Naming the gate, and naming the date</h2>
-    <p>The status note is inline in <code>UsageProfile</code> (UsageProfile.tsx:547-556), and it renders only while
+    <p>The status note is inline in <code>UsageProfile</code> (UsageProfile.tsx:557-566), and it renders only while
     <code>trusted</code> is zero — once any bucket carries a weight the coloured grid speaks for itself and the note
     goes away. Its two branches are the useful part. If some buckets have cleared the floor, the thing being waited on
     is the <em>fold</em>, so name the date it will happen. Otherwise nothing has cleared the floor yet, so name the
     floor itself <em>and</em> the date.</p>
     <p>Naming a date is what makes this a status line rather than a spinner. "The first weight appears on Thu 28 Aug,
     when that hour comes round in a new week" is checkable; "collecting data…" is not.
-    The date is dated from the cells, not the calendar (UsageProfile.tsx:422-428): <code>earliestWeightMs</code> finds the next occurrence of a
+    The date is dated from the cells, not the calendar (UsageProfile.tsx:403): <code>earliestWeightMs</code> finds the next occurrence of a
     bucket that can fold, because a bucket carrying last week's stamp folds at its next occurrence — usually days before
     the next Monday. Only with nothing recorded does it fall back to <code>nextWeekStartMs</code>: local midnight starting
     the next ISO week. Note the two details in that fallback's local branch — <code>getDay() || 7</code> converts

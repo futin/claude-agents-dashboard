@@ -59,6 +59,24 @@ export async function run(): Promise<number> {
     await m.unmount();
   }));
 
+  tally(await test('Record usage history with SHOW_USAGE=false: the saved value is shown, the switch is disabled and the note says why (#951)', async () => {
+    for (const [usageAvailable, recordUsageHistory] of [[false, true], [false, false], [true, true]]) {
+      dom.onFetch(url => (url.startsWith('/api/settings') ? json({ ...snapshot, usageAvailable, recordUsageHistory }) : json({}, 404)));
+      dom.calls.length = 0;
+      const m = await mount();
+      const r = row(m.container, 'Record usage history');
+      const buttons = [...r.querySelectorAll<HTMLButtonElement>('.set-seg button')];
+      assert.strictEqual(r.querySelector('.set-seg button.on')?.textContent, recordUsageHistory ? 'On' : 'Off');
+      assert.deepStrictEqual(buttons.map(b => b.disabled), [!usageAvailable, !usageAvailable]);
+      const hidden = 'Usage is hidden (SHOW_USAGE=false) on this server.';
+      assert.strictEqual(r.textContent?.includes(hidden), !usageAvailable);
+      assert.strictEqual(r.textContent?.includes('about once a minute'), usageAvailable);
+      for (const b of buttons) await click(b);
+      assert.strictEqual(dom.calls.some(c => c.url.startsWith('/api/settings') && c.init?.method === 'POST'), usageAvailable);
+      await m.unmount();
+    }
+  }));
+
   tally(await test('an override warning names the settings file it was found in, and says shell when it came from there (#890)', async () => {
     dom.onFetch(url => (url.startsWith('/api/settings') ? json({
       ...snapshot,

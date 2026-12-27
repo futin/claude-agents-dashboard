@@ -377,8 +377,12 @@ export function stepTitle(step: ForecastStep, cell: UsageProfileCell | undefined
 /** Why there is no walk to draw. One sentence, never an unmounted section. */
 export function absentText(reason: NonNullable<UsageProfileResponse['walkAbsent']>): string {
   switch (reason) {
+    case 'usage-off':
+      return 'No weekly window to project into: usage is turned off on this server (SHOW_USAGE=false), so the account limits are not read.';
     case 'recording-off':
       return 'Nothing to walk: usage recording is off, so there is no profile to project through.';
+    case 'measuring':
+      return 'The burn rate is not measured yet: it takes about 30 minutes of readings after the dashboard starts or the week resets.';
     case 'no-rate':
       return 'No current burn rate — nothing to project from yet. The walk returns once this ' +
         'account starts spending again.';

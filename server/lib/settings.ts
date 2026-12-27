@@ -37,7 +37,7 @@ import { signedInFolders } from './account-folders.js';
 import { writeFileAtomic } from './atomic-write.js';
 import { claudeHome, dashboardStateDir } from './paths.js';
 import type {
-  EnvOverride, GitFetchSecs, LaunchSurface, NoneMissing, NotifyEvent, NotifyPatch, NotifyPolicy, ServerSettings, ServerSettingsPatch, SuggestionSource, Unvalidated
+  EnvOverride, GitFetchSecs, LaunchSurface, NoneMissing, NotifyEvent, NotifyPatch, NotifyPolicy, ServerSettings, ServerSettingsPatch, SuggestionSource, Unvalidated, UsageRecording
 } from '../../shared/types.js';
 
 /** Gitignored, at the repo root (or under `DASHBOARD_STATE_DIR`) — never inside `~/.claude` (read-only under Docker). */
@@ -309,6 +309,14 @@ export function getSettings(homeDir?: string): ServerSettings {
     usageAvailable: false,
     staleEnvKeys: []
   };
+}
+
+/**
+ * Whether usage is being recorded: the one place that asks both gates (`test/guards/recording-gate.test.ts`). `SHOW_USAGE` is the outer one and comes in as
+ * a parameter, since this module never reads config.
+ */
+export function recordingState(showUsage: boolean): UsageRecording {
+  return showUsage ? { recording: getSettings().recordUsageHistory } : { recording: false, usageOff: true };
 }
 
 /**

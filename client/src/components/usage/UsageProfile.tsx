@@ -14,6 +14,7 @@ import {
   joinPoints, pctX, pctY, pointsAttr, segAreaPath, stepTitle, VIEW_H, walkWidth, yHead, zeroY,
   type HeadScale
 } from '../../lib/walkChart';
+import { USAGE_OFF_TEXT, notRecording } from '../../lib/usageRecording';
 import { fallbackWeight, headBarPct, hrs, walkRowNote, walkRows, walkTotalsNote, weightSource, type WalkTable } from '../../lib/walkRows';
 import { InfoDot } from './ReadingAids';
 import { Band, Definitions, RowHead, Sheet, SheetDivider, StatStrip } from './Sheet';
@@ -362,7 +363,7 @@ export function UsageProfile({ account }: { account?: AccountInfo }) {
   if (error || !profile) return <p className="note">The usage profile could not be read.</p>;
 
   const {
-    cells, globalMean, confidence, recording, walk, exhaustAt, walkAbsent,
+    cells, globalMean, confidence, walk, exhaustAt, walkAbsent,
     utilizationPct, resetsAt, dutyCycle, offsetMinutes
   } = profile;
 
@@ -370,9 +371,10 @@ export function UsageProfile({ account }: { account?: AccountInfo }) {
     <InfoDot label={label} text={profileTip(key, globalMean)} pin={pinHandlers} />
   );
 
+  const notice = notRecording(profile);
   const progress = profileProgress(cells);
   // With several accounts one of them is usually new, and "starts spending again" would be wrong about an account that has hardly been used.
-  const fresh = account !== undefined && walkAbsent === 'no-rate' && progress.trusted === 0 && utilizationPct !== null;
+  const fresh = account !== undefined && (walkAbsent === 'no-rate' || walkAbsent === 'measuring') && progress.trusted === 0 && utilizationPct !== null;
   const startHead = utilizationPct === null ? 100 : 100 - utilizationPct;
   const table = walkRows(walk, { resetsAt, startHead, offsetMinutes });
   const scale = headroomScale(walk, startHead);
@@ -406,7 +408,8 @@ export function UsageProfile({ account }: { account?: AccountInfo }) {
     <div className="up">
       <div className="up-tip" ref={tipRef} role="tooltip" aria-hidden="true" />
 
-      {!recording && (
+      {notice === 'usage-off' && <div className="up-off">{USAGE_OFF_TEXT}</div>}
+      {notice === 'setting' && (
         <div className="up-off">
           Usage recording is <b>off</b>, so nothing new is being learned and the weekly
           forecast is the plain flat-rate one. Turn on <b>Record usage history</b> in
