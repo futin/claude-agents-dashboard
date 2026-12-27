@@ -47,6 +47,7 @@ const NOT_A_REASON = /^(To|From|hint:)( |$)/;
  * - a refused ref (push, fetch): git's reason in brackets, after the first line the server itself sent (`remote:`), if any
  * - a push with no such line that failed all the same: the last line before git's closing `error: failed to push some refs`, which is the local hook's
  * - a merge whose first line ends in a colon: that line and the first of the files listed under it
+ * - a fetch: the first line that is not indented, since the indented ones are the refs it did move; git's own advice to prune goes on over two lines
  * - anything else: the first line
  */
 export function gitReason(stderr: string, op: 'push' | 'merge' | 'fetch'): string {
@@ -60,15 +61,16 @@ export function gitReason(stderr: string, op: 'push' | 'merge' | 'fetch'): strin
     return remote === undefined ? rejected : `${plain(remote)} (${rejected})`;
   }
 
-  const first = lines.findIndex(l => !NOT_A_REASON.test(l));
+  const first = lines.findIndex((l, i) => !NOT_A_REASON.test(l) && !(op === 'fetch' && /^\s/.test(raw[i])));
   if (first === -1) return '';
   if (op === 'push') {
     const end = lines.findIndex(l => l.startsWith('error: failed to push some refs'));
     const said = lines.slice(0, Math.max(0, end)).filter(l => !NOT_A_REASON.test(l)).at(-1);
     if (said !== undefined) return plain(said);
   }
-  const files = op === 'merge' && lines[first].endsWith(':') ? raw.slice(first + 1).find(l => /^\s/.test(l)) : undefined;
-  return files === undefined ? plain(lines[first]) : `${plain(lines[first])} ${files.trim()}`;
+  const goesOn = (op === 'merge' && lines[first].endsWith(':')) || (op === 'fetch' && lines[first].endsWith('try running'));
+  const rest = goesOn ? raw.slice(first + 1).find(l => /^\s/.test(l)) : undefined;
+  return rest === undefined ? plain(lines[first]) : `${plain(lines[first])} ${rest.trim()}`;
 }
 
 /**

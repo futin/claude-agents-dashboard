@@ -73,6 +73,8 @@ branch pick working over waiting over idle, then the most recent.
 git-sync does them. **Sync** is labelled with them (`Sync · commit + pull + push + prune`, `gitSyncVerbs`; work on the trunk reads `update main`) and the menu
 spells them out (`syncPlanText`), so the two cannot name different work. One step differs on purpose: a calm commit is not on the key, since nobody has to act
 on it, but git-sync knows nothing of agents and commits those files too, so the menu says "commits 3 files an agent is working on".
+The list holds what the payload tells of: uncommitted files, the trunk, the checked-out branch and merged local branches. git-sync also asks about other
+unpushed branches and about branches left on origin, so a repo with no step keeps its plain Sync key, and the menu then reads the generic line.
 In `GitKeys` and on a Branches card it is the left half of a split key (`.git-split`) whose caret (`.git-split-caret`) opens Pull · Push · Sync with Claude
 (`GitQuickMenu`, each item's state from `quickMenu` in `client/src/lib/gitQuick.ts`; the Sync with Claude item's sub is `syncPlanText`, what Sync would do — "Pushes main, prunes 2 merged branches" — or a generic line when it has nothing to do). The split draws even where the host cannot spawn or Sync is off for the repo (**Sync**, below), with the Sync half
 disabled, since Pull and Push need no session; while a quick op runs on the repo both halves are disabled. The Inspector pane's "Clean up via Sync" stays a

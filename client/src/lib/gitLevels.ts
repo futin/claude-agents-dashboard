@@ -244,7 +244,8 @@ function parts(repo: OkRepo, side: 'ahead' | 'behind'): BranchCount[] {
 
 /**
  * What Sync would do here: the one list both the Sync key (`gitSyncVerbs`) and its menu (`syncPlanText`, `gitQuick.ts`) word, so they cannot disagree about
- * a repo. Built from the same parts as Matrix's Push and Pull cells.
+ * a repo. Built from the same parts as Matrix's Push and Pull cells, so it names only what the payload tells of: the trunk, the checked-out branch and merged
+ * local branches. No step does not mean git-sync finds nothing: it also asks about other unpushed branches and about branches left on origin.
  */
 export function gitSyncSteps(repo: RepoGitStats, problems: readonly GitProblem[]): GitSyncStep[] {
   if (repo.state !== 'ok') return [];

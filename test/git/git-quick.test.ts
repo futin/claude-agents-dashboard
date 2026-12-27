@@ -368,7 +368,7 @@ export async function run(): Promise<number> {
       trackedBranch(fx, work, other, 'feat/x');
       fx.commit(work, 'a');
       const hook = path.join(work, '.git', 'hooks', 'pre-push');
-      fs.writeFileSync(hook, '#!/bin/sh\necho "running tests"\necho "2 tests failed" >&2\nexit 1\n');
+      fs.writeFileSync(hook, '#!/bin/sh\necho "running tests" >&2\necho "2 tests failed" >&2\nexit 1\n');
       fs.chmodSync(hook, 0o755);
       const o = fx.p('o.git');
       const before = fx.git(o, ['rev-parse', 'refs/heads/feat/x']);
@@ -403,6 +403,14 @@ export async function run(): Promise<number> {
     assert.strictEqual(gitReason('hint: Diverging branches\nfatal: Not possible to fast-forward, aborting.\n', 'merge'), 'Not possible to fast-forward, aborting.');
     assert.strictEqual(gitReason('error: a colon at the end:\nno indented line\n', 'merge'), 'a colon at the end:');
     assert.strictEqual(gitReason('', 'fetch'), '');
+  }));
+
+  check(await test('gitReason: a fetch that moved some refs and then failed → the error, never a ref it did move', async () => {
+    const moved = 'From /o\n   040430d..1cc0b88  main       -> origin/main\n * [new branch]      feat       -> origin/feat\n';
+    assert.strictEqual(gitReason(`${moved}error: some local refs could not be updated; try running\n 'git remote prune origin' to remove any old, conflicting branches\n`, 'fetch'),
+      "some local refs could not be updated; try running 'git remote prune origin' to remove any old, conflicting branches");
+    assert.strictEqual(gitReason(`${moved}fatal: the remote end hung up unexpectedly\n`, 'fetch'), 'the remote end hung up unexpectedly');
+    assert.strictEqual(gitReason(moved, 'fetch'), '');
   }));
 
   check(await test('#946: tags named like the branch and like its upstream → the push goes out, and a pull fast-forwards', async () => {
