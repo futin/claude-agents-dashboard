@@ -224,6 +224,13 @@ control (the type is a column now, not a collapsible header) and the
   - `Bearer`/`Basic` values, a private key block (without its `END` line, everything after it), and raw credentials: ≥ 32 chars with a letter and a digit, or
     a vendor prefix (`sk-`, `ghp_`, `glpat-`, `xoxb-`, `AKIA`, …) plus 10 or more;
   - every URL query value and URL userinfo, for any `scheme://`, so a `postgresql://user:pw@…` connection string too;
+  - in a URL's path, each segment by the plain-text rules above and below, once percent-decoded, so `bot<id>:<token>` loses its token and `token=v` its value;
+    and there a run of 20 or more letters and digits with one of each is a credential already, which covers a Slack webhook (#941). There is no list of webhook
+    hosts: it would know only the providers somebody thought of.
+  - Where a URL in text ends: at the closer of the quote or bracket right in front of its scheme, else at the next whitespace. A `)`, `'`, `"`, `<` or `>` before
+    that belongs to the userinfo when an `@` follows it, and to the redacted value when something in the URL was redacted; behind a URL with nothing to
+    redact, the text is read as plain text. A secret by the plain-text rules that starts in the text a URL takes with it goes to its own end, past the
+    whitespace too (`curl https://h/x?a=1","password":"two words"`), and an `@` inside one makes no host of what follows it (#941).
   - the value beside a secret name. `isSecretName` alone decides, for free text, the cap cut, CLI flags and JSON keys: `key`, `token`, `secret`, `password`,
     `auth`, `session`, … anywhere in the name, and `pass` as a word of its own (`DB_PASS`, not `bypass`). `author` and its forms, `keyword(s)`, `keyboard`
     and `keybindings` do not count, or every plugin manifest would lose its `author`.
@@ -236,7 +243,10 @@ control (the type is a column now, not a collapsible header) and the
 
   **Known gaps**, all heuristic: a secret with no secret-ish name, under 32 chars and outside a URL (`--k abc`); a YAML list item or block scalar under a
   secret name, an unquoted value on the line below its name included; the words after the first in an unquoted value (`password: correct horse`); what
-  follows a URL inside a quoted value; an unquoted item past the first line of an unquoted key's list; and, in settings-shaped JSON, a value deeper than the
+  follows a URL inside a quoted value; in a URL's path, a secret with no digit, or with no run of 20 letters and digits (a `-` or `_` ends a run) and no
+  secret name in its own segment (`/key/abc`), and a private topic or page name (`https://ntfy.sh/<topic>`); a URL written without its scheme, which is
+  plain text here; the part of a URL's password behind a space, or behind the character that closes the quote or bracket right in front of the URL;
+  an unquoted item past the first line of an unquoted key's list; and, in settings-shaped JSON, a value deeper than the
   direct ones of a secret-named key, when its own key is not secret (`"credentials": {"github": {"value": "v"}}`, `"tokens": [{"value": "v"}]`).
 - **⚠️ Every other served body is text-scrubbed, to every peer (#628).** Hook scripts, skill-dir files, agents, commands, rules, `CLAUDE.md` and memory
   files go through the same `scrubSecretText` as a hook command, over the whole body, so a quoted value that spans lines (`KEY="-----BEGIN …"`) is one

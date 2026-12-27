@@ -2060,7 +2060,7 @@ export interface McpServerInfo {
   command: string | null;
   /** String args only; anything else is dropped. Secret-shaped values are redacted server-side (#408): the value after a secret-named flag, `NAME=…`, `Bearer …`, raw credentials. */
   args: string[];
-  /** Userinfo, credential-shaped path segments and every query value are redacted server-side (#408). */
+  /** Userinfo, credentials in the path and every query value are redacted server-side (#408). */
   url: string | null;
   /** Sorted `env` key names; values are never included. */
   envKeys: string[];
