@@ -880,7 +880,8 @@ export async function run(): Promise<number> {
       process.chdir(prev);
       if (prevStateDir === undefined) delete process.env.DASHBOARD_STATE_DIR; else process.env.DASHBOARD_STATE_DIR = prevStateDir;
     }
-    await withServer(ENV, async h => {
+    // USAGE_ENV, because with SHOW_USAGE=false `recording` is false whatever the cache holds.
+    await withServer(USAGE_ENV, async h => {
       const reply = await h.req('/api/usage/rates');
       assert.equal(reply.json?.recording, false, 'the harness home has no settings file, so recording is the default');
     });
