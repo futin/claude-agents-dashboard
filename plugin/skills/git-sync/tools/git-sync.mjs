@@ -766,7 +766,7 @@ function commitList(ctx, revs) {
   })
 }
 
-// R53: the commits this run made on the branch it started on, read before the rebase, the last moment `startHead` can tell them from the pulled ones.
+// R54: the commits this run made on the branch it started on, read before the rebase, the last moment `startHead` can tell them from the pulled ones.
 // What origin already has is left out, so a second `sync` in one run does not count the first one's pull. `null` without a preflight to start from.
 function runCommits(ctx, trunk) {
   const { startBranch, startHead } = readState(ctx, 'preflight') ?? {}
@@ -776,7 +776,7 @@ function runCommits(ctx, trunk) {
   return { startBranch, commits: commitList(ctx, [`${startHead}..refs/heads/${startBranch}`, ...onOrigin]) }
 }
 
-// R53: the same commits as they are after the rebase. Only the trunk was rewritten, so on any other branch the shas still hold. On the trunk, commits with
+// R54: the same commits as they are after the rebase. Only the trunk was rewritten, so on any other branch the shas still hold. On the trunk, commits with
 // one key are paired newest first: the run's own sit on top of any older unpushed one. One with no match was dropped as already applied. That alone does not
 // put its change on origin now: git matches patch ids over origin's history, and a later commit there may have reverted it. So `onOrigin` is asked of the
 // files. A merge commit with no match was flattened by the rebase, and the commits it brought in are in the list themselves.
@@ -2918,7 +2918,7 @@ function shQuote(s) {
   return SAFE_SH_TOKEN.test(s) ? s : `'${s.replace(/'/g, "'\\''")}'`
 }
 
-// §12 "Committed": the list `sync` recorded (R53). Without one, sync stopped or never ran, so the trunk has not moved and the log below is right.
+// §12 "Committed": the list `sync` recorded (R54). Without one, sync stopped or never ran, so the trunk has not moved and the log below is right.
 function committedLines(ctx, preflightState, syncState) {
   if (!Array.isArray(syncState?.committed)) return commitsSince(ctx, preflightState)
   return syncState.committed.map(({ sha, subject, onOrigin, dropped }) => {

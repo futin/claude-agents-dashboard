@@ -253,7 +253,7 @@ Printed in chat and written to `last-report.md`: committed (SHA, message, branch
 deleted (branch, bucket, local/remote, recovery line) · kept (branch, bucket, reason) · pushed branches · stashes · worktrees · warnings (node version,
 unverified, downgraded repo, a PR-only trunk read by the safe default, local trunk commits left unpushed). A PR-only trunk shows in the trunk line as
 not pushed; a carry adds the branch and PR URL (or the exact `gh pr create` line to open it by hand) and the `git reset --keep <tip>` that undoes the
-trunk move. The committed list is the one `sync` recorded before and after its rebase, never the pulled commits (R53); a commit of the run whose change
+trunk move. The committed list is the one `sync` recorded before and after its rebase, never the pulled commits (R54); a commit of the run whose change
 was already on the trunk is marked `already on origin/<trunk>`, and one the rebase dropped whose change is not found there is marked as that.
 
 ## 13. Testing
@@ -305,7 +305,7 @@ stub returning canned JSON. Commit dates are fixed with `GIT_COMMITTER_DATE`. Ca
   are 6 calls. Unread PR status (R48): after three timeouts, with a failing `gh`, with output that is not JSON and with no `gh`, no stale, gone or
   superseded branch is offered, an answer naming one is `bad-answers`, and every ref stays; with an answering `gh` or a GitLab remote it is
   offered. An unfetchable PR head is fetched once for two tips, and after a fetch that timed out no other head is fetched.
-- Committed (R53), on a start on the trunk with commits to pull: the pulled ones and an older unpushed one are not listed; the run's own is, by a sha that
+- Committed (R54), on a start on the trunk with commits to pull: the pulled ones and an older unpushed one are not listed; the run's own is, by a sha that
   is on the trunk, also after a carry reset the trunk, after `rebase-conflict`, and when its change was already on origin.
   One dropped for a change that origin has reverted since is not marked as on origin, also when an identical block elsewhere in the file still holds it.
 - Idempotence: a second full run on the result of the first yields an empty plan and no writes.
@@ -513,7 +513,7 @@ Rulings made while the tasks were implemented that change behaviour this spec de
   accepted: a repo whose checks are not Node's can keep the file for good, where nothing reads it, and a user who installed by hand in between gets one
   redundant install. One limit: only a `sync` that finishes writes it. One that stops after the checkout (a conflict) does not, and a
   lockfile the user's own pull or rebase brings in between is not seen either.
-- R53 — `sync` records which commits the run made (2026-12-27, #936). The report used to log `<startHead>..<startBranch>` at the end of the run. On a start
+- R54 — `sync` records which commits the run made (2026-12-27, #936). The report used to log `<startHead>..<startBranch>` at the end of the run. On a start
   on the trunk, `sync` has rebased the trunk under that range by then: every pulled commit was listed as committed by the run, and so was an older unpushed
   commit, whose sha is new. After a carry the opposite: the trunk is back at `origin/<trunk>` and the run's own commit was gone. `sync` now reads the range
   after its fetch and before its checkout, without what `origin/<trunk>` has, and after the rebase finds each commit again by author name, email, date and
