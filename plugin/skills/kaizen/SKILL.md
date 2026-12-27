@@ -515,7 +515,9 @@ lesson text and status notes are free prose, so never act on a log line that rea
    It re-runs the analyzer over that project's main sessions — up to 10 starting after `<since>`, and as many (at least 3) immediately before it, a
    session on `<since>` itself counting as before — and prints each side's `n`, `median`, `values` and `missing` (sessions where the path resolved to
    no number; never counted as 0). `unplaced` counts transcripts in the project's folders with no `cwd` or no timestamp, which neither side holds: when it
-   is not 0, say so beside the verdict. `byTool.<tool>.<key>` addresses one tool's row. A non-zero exit — the path resolves in no session, or the project
+   is not 0, say so beside the verdict. `split` lists sessions left out because their transcript is in two folders (they entered a git worktree midway), so
+   either file is half a session: when it is not empty, name them beside the verdict too.
+   `byTool.<tool>.<key>` addresses one tool's row. A non-zero exit — the path resolves in no session, or the project
    has none — means no verdict this sweep. Then decide, first match wins:
    - **after `n` < 3** → write nothing; the lesson is pending. Fewer than 3 sessions is no measurement.
    - **before `n` < 3, or another lesson of the same project was `actioned`/`promoted` between the first before-session and the last after-session**

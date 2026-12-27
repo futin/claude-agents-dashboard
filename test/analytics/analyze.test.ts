@@ -10,6 +10,7 @@ import { _setFoldSliceBytes } from '../../server/lib/jsonl-tail.js';
 import { _resetSessionSpendCache, _setSpendSliceBytes } from '../../server/lib/session-spend.js';
 import { bytesReadAsync } from '../fs-bytes.js';
 import { extractResults } from '../../server/lib/tool-output-replay.js';
+import { createCorrectionCounter, turnKind, type TurnKind } from '../../server/lib/transcript-text.js';
 
 function test(name: string, fn: () => void): boolean {
   try { fn(); console.log('  ✓ ' + name); return true; }
@@ -298,6 +299,46 @@ export async function run(): Promise<number> {
     ]);
     const a = analyzeSession(file)!;
     assert.strictEqual(a.errorSignals.userCorrections, 1);
+  })) p++; else f++;
+
+  // Every text holds a correction word, so the counter shows that only a typed turn is read.
+  const KINDS: [TurnKind, string][] = [
+    ['command', '<command-message>audit</command-message>\n<command-name>/audit</command-name>\n<command-args>no</command-args>'],
+    ['command', '<command-args>no</command-args>'],
+    ['shell', '<bash-input>git checkout --no-track x</bash-input>'],
+    ['shell-output', '<bash-stdout>no changes added to commit</bash-stdout><bash-stderr></bash-stderr>'],
+    ['shell-output', '<bash-stderr>no such file</bash-stderr>'],
+    ['echo', '<command-name>/undo</command-name>\n<command-message>undo</command-message>\n<command-args></command-args>'],
+    ['echo', '<local-command-stdout>There is no active session</local-command-stdout>'],
+    ['echo', '<local-command-stderr>wrong</local-command-stderr>'],
+    ['notice', '<task-notification>wrong exit</task-notification>'],
+    ['notice', '<agent-message from="a1">no</agent-message>'],
+    ['notice', '<ci-monitor-event>no</ci-monitor-event>'],
+    ['notice', '<create-pr-command>no</create-pr-command>'],
+    ['notice', '<side-sessions-event>no</side-sessions-event>'],
+    ['notice', '[Request interrupted by user] no'],
+    ['notice', 'Another Claude session sent a message: <agent-message from="a1">no</agent-message>'],
+    ['notice', 'Another Claude session sent a message:\n<agent-message from="a1">no</agent-message>'],
+    ['typed', 'no, that is wrong'],
+    ['typed', '  \n no, that is wrong'],
+    ['typed', '/undo no'],
+    ['typed', 'why does <command-name> not work? no idea'],
+    ['typed', 'no, <bash-stdout> is the wrong tag'],
+    ['typed', 'Another Claude session sent a message: no, I never got it']
+  ];
+
+  if (test('turnKind: what a user turn is, read from its start; only a typed one can be a correction (#943)', () => {
+    const reminder = "<system-reminder>\ndon't\n</system-reminder>";
+    for (const [kind, text] of KINDS) {
+      for (const t of [text, `${reminder}\n${text}`, `${reminder}${reminder} ${text}`]) {
+        assert.strictEqual(turnKind(t), kind, t);
+        assert.strictEqual(createCorrectionCounter()({ message: { role: 'user', content: t } }), kind === 'typed', `counted: ${t}`);
+      }
+    }
+    for (const t of ['', ' \n', reminder, `${reminder}\n${reminder}\n`]) {
+      assert.strictEqual(turnKind(t), 'empty', JSON.stringify(t));
+      assert.strictEqual(createCorrectionCounter()({ message: { role: 'user', content: t } }), false);
+    }
   })) p++; else f++;
 
   if (test('userCorrections skips isMeta records (an injected skill body) and slash-command wrapper records (#505)', () => {
@@ -654,7 +695,9 @@ export async function run(): Promise<number> {
       { ...humanRec('actually the skill body says no', '2026-07-01T10:00:08Z'), isMeta: true },
       humanRec('<system-reminder>do not revert</system-reminder>keep going', '2026-07-01T10:00:09Z'),
       humanRec('<command-name>/undo</command-name>', '2026-07-01T10:00:10Z'),
-      humanRec('<task-notification>wrong exit</task-notification>', '2026-07-01T10:00:11Z')
+      humanRec('<task-notification>wrong exit</task-notification>', '2026-07-01T10:00:11Z'),
+      humanRec('<bash-stdout>no changes added</bash-stdout>', '2026-07-01T10:00:12Z'),
+      humanRec('<local-command-stdout>There is no active session</local-command-stdout>', '2026-07-01T10:00:13Z')
     ]);
     const kaizen = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../../plugin/skills/kaizen/kaizen.mjs');
     const r = spawnSync(process.execPath, [kaizen, file], { encoding: 'utf8' });

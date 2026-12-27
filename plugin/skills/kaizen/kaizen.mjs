@@ -23,7 +23,8 @@
  * (`settleSubagentSpend`, subagent-usage.ts, #643), the spend reducers behind `--anywhere`'s slice and every subagent total (`onMainRecord` /
  * `onSubagentRecord`, spend-tally.ts, #834, over usage-line.ts's parse), the conversation-record filter (`isConversationRecord`, transcript-record.ts), the
  * Claude root (`claudeHome`, which honours `CLAUDE_CONFIG_DIR`) and `normCwd` (paths.ts), and the transcript text helpers `contentText` / `toolResultText` /
- * `num` / `approxTokens` / `isErrorResult` / `userText` (transcript-text.ts) (#617) and its correction rule, `createCorrectionCounter` (#869).
+ * `num` / `approxTokens` / `isErrorResult` / `userText` (transcript-text.ts) (#617), its correction rule, `createCorrectionCounter` (#869), and
+ * who wrote a user turn, `turnKind` / `cutReminders` (#943).
  * Still hand-PORTED, and kept in sync by hand, because each TS twin's import closure reaches modules plain `node` cannot load (caches, tail followers,
  * title / model / compact-window): `analyzeSession`'s fold (analyze.ts — a superset of it here), `listTranscripts`' plain walk (scan.ts — the server's
  * runs through dir-cache.ts) and `readSubagentUsage` (session-spend.ts, which folds through agents-cache.ts and jsonl-tail.ts). Generating them needs
@@ -50,7 +51,7 @@ import { addTotals, emptyTotals, settleSubagentSpend, SUBAGENT_DIR, subagentDirO
 import { isConversationRecord } from '../../lib/transcript-record.mjs';
 import { fenceScan } from '../../lib/markdown-fence.mjs';
 import { claudeHome, normCwd } from '../../lib/paths.mjs';
-import { approxTokens, contentText, createCorrectionCounter, isErrorResult, num, toolResultText, userText } from '../../lib/transcript-text.mjs';
+import { approxTokens, contentText, createCorrectionCounter, cutReminders, isErrorResult, num, toolResultText, turnKind, userText } from '../../lib/transcript-text.mjs';
 
 /* ------------------------------------------------ transcript enumeration */
 
@@ -612,6 +613,9 @@ export function resolveField(obj, fieldPath) {
  * immediately preceding it — a session starting on `since` itself is before. `unplaced` counts the transcripts in the project's folders that neither side
  * can hold: no `cwd`, or this project's `cwd` with no usable timestamp. Throws when no session yields a number for the path.
  *
+ * `split` lists the sessions left out because their id has a transcript in more than one folder: one that entered a git worktree midway can go on in a second
+ * file, and either file alone measures half a session (#943). `date` is the start of the earliest copy.
+ *
  * Only `<root>/<dir>/*.jsonl` is listed, so subagent transcripts (under `<dir>/<session>/subagents/`) never count. The dir-name prefilter and
  * the head read keep it to one full analysis per selected session: for claude-agents-dashboard (353 of 2,291 transcripts on this machine) 0.7–2.5 s warm,
  * 12 s on a cold disk cache, measured 2026-10-28.
@@ -619,25 +623,26 @@ export function resolveField(obj, fieldPath) {
 export function compareSessions({ root, project, since, fieldPath }) {
   const sinceEnd = Date.parse(`${since}T00:00:00Z`) + DAY_MS;
   const key = '-' + dirKey(project);
-  const sessions = [];
+  const sessions = [], split = [], copies = new Map();
   let unplaced = 0;
-  let dirs;
-  try { dirs = fs.readdirSync(root, { withFileTypes: true }); } catch { dirs = []; }
-  for (const d of dirs) {
-    if (!d.isDirectory() || !dirKey(d.name).endsWith(key)) continue;
-    const dir = path.join(root, d.name);
-    let names;
-    try { names = fs.readdirSync(dir); } catch { continue; }
-    for (const name of names) {
-      if (!name.endsWith('.jsonl')) continue;
-      const file = path.join(dir, name);
+  for (const { id, file } of listTranscripts(root)) copies.set(id, [...(copies.get(id) ?? []), file]);
+  for (const [id, files] of copies) {
+    let isSplit = false;
+    for (const file of files) {
+      if (!dirKey(path.basename(path.dirname(file))).endsWith(key)) continue;
       const head = sessionHead(file);
       if (head.cwd && path.basename(normCwd(head.cwd)) !== project) continue;
+      if (head.cwd && files.length > 1) { isSplit = true; break; }
       const start = Date.parse(head.ts);
       if (!head.cwd || !Number.isFinite(start)) { unplaced++; continue; }
-      sessions.push({ file, id: name.replace(/\.jsonl$/, ''), start, startedAt: head.ts });
+      sessions.push({ file, id, start, startedAt: head.ts });
     }
+    if (!isSplit) continue;
+    const starts = files.map(f => sessionHead(f).ts).filter(ts => Number.isFinite(Date.parse(ts))).sort((a, b) => Date.parse(a) - Date.parse(b));
+    if (starts.length) split.push({ session: id, date: starts[0].slice(0, 10) });
+    else unplaced++;
   }
+  split.sort((a, b) => a.date.localeCompare(b.date) || a.session.localeCompare(b.session));
   sessions.sort((a, b) => a.start - b.start || a.id.localeCompare(b.id));
 
   const afterAll = sessions.filter(s => s.start >= sinceEnd);
@@ -655,11 +660,15 @@ export function compareSessions({ root, project, since, fieldPath }) {
     }
     return { n: values.length, median: values.length ? median(values.map(v => v.value)) : null, values, missing };
   };
-  const result = { project, since, field: fieldPath, cap: COMPARE_CAP, unplaced, before: side(before), after: side(after) };
+  const result = { project, since, field: fieldPath, cap: COMPARE_CAP, unplaced, split, before: side(before), after: side(after) };
   if (!result.before.n && !result.after.n) {
+    const left = [
+      ...(unplaced ? [`${unplaced} in its folders could not be placed: no cwd or no timestamp`] : []),
+      ...(split.length ? [`${split.length} split over two folders`] : [])
+    ];
     throw new Error(sessions.length
       ? `field path ${fieldPath} resolved to a number in none of the ${before.length + after.length} sessions compared`
-      : `no main-session transcripts found for project ${project}${unplaced ? ` (${unplaced} in its folders could not be placed: no cwd or no timestamp)` : ''}`);
+      : `no main-session transcripts found for project ${project}${left.length ? ` (${left.join('; ')})` : ''}`);
   }
   return result;
 }
@@ -725,19 +734,22 @@ const ANYWHERE_PROGRESS_EVERY = 500;
 const COMMAND_NAME_RE = /<command-name>\s*\/?([^<\s]+)\s*<\/command-name>/;
 const COMMAND_ARGS_RE = /<command-args>([\s\S]*?)<\/command-args>/;
 const SLASH_RE = /^\s*\/([A-Za-z0-9_.:-]+)(?:\s+([\s\S]*))?$/;
-// Harness-written user turns that no person typed.
-const NOT_TYPED_RE = /^\s*(?:<task-notification>|<agent-message|<local-command-|<bash-stdout>|<bash-stderr>|\[Request interrupted)/;
+// What a person did: words, a skill or prompt command, or a `!` command, which the model answers too.
+const PERSON_KINDS = new Set(['typed', 'command', 'shell']);
 // Attachment fields that carry the text the model sees; the rest (names, digests, hook commands, stdout already folded into `content`) is bookkeeping.
 const PRELOAD_TEXT_KEYS = new Set(['content', 'addedLines', 'systemPrompt', 'context', 'snapshot', 'text', 'date', 'prompt']);
 
-/** The text a person typed, or null for anything else: a meta record, a tool result, a compaction summary, a subagent's turn, a harness notice. */
+/**
+ * The text a person typed, without the reminders around it, or null for anything else: a meta record, a tool result, a compaction summary, a subagent's turn,
+ * a local command's echo, a harness notice.
+ */
 function typedPrompt(rec) {
   if (!rec || rec.isMeta === true || rec.isSidechain === true || rec.isCompactSummary === true || !isConversationRecord(rec)) return null;
   const msg = rec.message;
   if (!msg || msg.role !== 'user') return null;
   if (Array.isArray(msg.content) && msg.content.some(b => b && b.type === 'tool_result')) return null;
   const t = userText(msg);
-  return t.trim() && !NOT_TYPED_RE.test(t) ? t : null;
+  return PERSON_KINDS.has(turnKind(t)) ? cutReminders(t).trim() : null;
 }
 
 /**
@@ -774,11 +786,14 @@ function skillInvocation(file, skill) {
   } catch { return null; }
 }
 
-/** `<command-name>/x</command-name>` (a slash command the harness expanded) or plain `/x args` text. */
+/** The command a prompt ran: `/x` in the tags of a slash command the harness expanded, or plain `/x args` text. A sentence that quotes a tag ran none. */
 function parseInvocation(text) {
-  const m = COMMAND_NAME_RE.exec(text);
-  if (m) { const a = COMMAND_ARGS_RE.exec(text); return { command: m[1], args: a ? a[1].trim() : '' }; }
-  const s = SLASH_RE.exec(text);
+  const kind = turnKind(text);
+  if (kind === 'command') {
+    const m = COMMAND_NAME_RE.exec(text), a = COMMAND_ARGS_RE.exec(text);
+    return m ? { command: m[1], args: a ? a[1].trim() : '' } : null;
+  }
+  const s = kind === 'typed' ? SLASH_RE.exec(text) : null;
   return s ? { command: s[1], args: (s[2] ?? '').trim() } : null;
 }
 
@@ -791,8 +806,8 @@ function invokesSkill(command, skill) {
 /**
  * `--anywhere`'s raw-text prefilter: whether a transcript can hold an invocation of `skill`, without parsing it. The skill's name alone says nothing — it
  * stands in the `skill_listing` of every session that has the skill installed — so this looks for the three shapes `skillInvocationAnywhere` accepts: a
- * `"skill"` input, a `<command-name>` tag, a `content` or `text` string that starts with `/name`. It may let too much through (any plugin's prefix, a
- * quoted tag), never too little; white space inside a JSON string may stand as an escape.
+ * `"skill"` input, a `<command-name>` tag, a `content` or `text` string that starts with `/name`, reminders around it aside. It may let too much through
+ * (any plugin's prefix, a quoted tag), never too little; white space inside a JSON string may stand as an escape.
  */
 function invocationPattern(skill) {
   const name = bareName(skill).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -800,7 +815,7 @@ function invocationPattern(skill) {
   return new RegExp([
     String.raw`"skill"\s*:\s*"(?:[^"]*:)?${name}"`,
     String.raw`<command-name>${ws}*/?(?:[^<\s]*:)?${name}${ws}*</command-name>`,
-    String.raw`"(?:content|text)"\s*:\s*"${ws}*/(?:[A-Za-z0-9_.:-]*:)?${name}(?="|${ws})`
+    String.raw`(?:"(?:content|text)"\s*:\s*"|</system-reminder>)${ws}*/(?:[A-Za-z0-9_.:-]*:)?${name}(?="|${ws}|<system-reminder>)`
   ].join('|'));
 }
 
