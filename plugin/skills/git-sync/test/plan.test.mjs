@@ -365,6 +365,398 @@ test('T8.12 unattended answers remove merged work only: the merged set, and ever
   ])
 })
 
+// #930, R50: a branch cut from the trunk with no commit of its own passes the same M1 check as a fast-forwarded one, but nothing of it has landed, so what is
+// in its worktree may be the only copy. `fresh` below is what another session's brand-new worktree looks like.
+function freshWorktree(w, { dirty = false } = {}) {
+  const wt = path.join(w.root, 'wt fresh')
+  w.git(w.a, 'worktree', 'add', '-b', 'fresh', wt)
+  if (dirty) fs.writeFileSync(path.join(wt, 'new.txt'), 'not committed yet\n')
+}
+const recordOf = (s, name) => s.branches.find((b) => b.name === name)
+
+test('T8.12b an unstarted branch in a clean worktree is out of the merged set, asked about, and in no standing answer (R50)', (t) => {
+  const w = world(t)
+  w.rules([])
+  freshWorktree(w)
+  const s = surveyOf(w)
+  assert.equal(recordOf(s, 'fresh').bucket, 'merged')
+  assert.equal(recordOf(s, 'fresh').unstarted, true)
+  assert.equal(recordOf(s, 'fresh').reason, 'no commits of its own yet (M1)')
+  assert.deepEqual(s.mergedSet, [])
+  assert.ok(byId(s, `worktree:${realWt(w, 'fresh')}`))
+  assert.deepEqual(s.unattended, {})
+
+  const auto = w.cli(w.a, ['survey', '--auto-merged', '--auto-clean'])
+  assert.equal(auto.status, 0, auto.stdout + auto.stderr)
+  assert.deepEqual(auto.json.auto, {})
+  assert.ok(byId(auto.json, `worktree:${realWt(w, 'fresh')}`))
+})
+
+test('T8.12c an unstarted branch no worktree holds stays in the merged set: its tip is on the trunk', (t) => {
+  const w = world(t)
+  w.rules([])
+  w.git(w.a, 'branch', 'fresh')
+  const s = surveyOf(w)
+  assert.equal(recordOf(s, 'fresh').unstarted, true)
+  assert.deepEqual(s.mergedSet, ['fresh'])
+  assert.deepEqual(buildPlan(s, { merged: 'all' }).map((a) => `${a.kind}:${a.target}`), ['delete-local:fresh'])
+})
+
+test('T8.12c2 an unstarted branch whose worktree directory is gone stays in the merged set too: nothing is left there to lose', (t) => {
+  const w = world(t)
+  w.rules([])
+  freshWorktree(w)
+  fs.rmSync(path.join(w.root, 'wt fresh'), { recursive: true })
+  const s = surveyOf(w)
+  assert.equal(recordOf(s, 'fresh').unstarted, true)
+  assert.deepEqual(s.mergedSet, ['fresh'])
+})
+
+test('T8.12d a branch whose own commit landed is started, even once the trunk moved on: its dirty worktree still goes (R37)', (t) => {
+  const w = world(t)
+  w.rules([])
+  mergedInWorktree(w, 'm2')
+  w.commit(w.a, { file: 'later.txt', content: 'later\n', msg: 'later trunk work' })
+  fs.writeFileSync(path.join(w.root, 'wt m2', 'm2.txt'), 'changed\n')
+  const s = surveyOf(w)
+  assert.equal(recordOf(s, 'm2').unstarted, false)
+  assert.match(recordOf(s, 'm2').reason, /^merged: /)
+  assert.deepEqual(s.unattended, { worktrees: { [realWt(w, 'm2')]: 'remove' } })
+  assert.equal(buildPlan(s, s.unattended)[0].force, true)
+})
+
+// Both had a commit of their own that landed, but nothing says the tip they are at now is that work, and a doubt keeps the worktree.
+const DOUBTS = {
+  'fast-forwarded to a newer trunk after its merge': (w) => {
+    w.commit(w.a, { file: 'later.txt', content: 'later\n', msg: 'later trunk work' })
+    w.git(path.join(w.root, 'wt m2'), 'merge', '--ff-only', 'main')
+  },
+  'with its reflog gone': (w) => fs.rmSync(path.join(w.a, '.git', 'logs', 'refs', 'heads', 'm2')),
+}
+for (const [name, doubt] of Object.entries(DOUBTS)) {
+  test(`T8.12e a merged branch ${name} reads as unstarted, so its dirty worktree is kept (R50)`, (t) => {
+    const w = world(t)
+    w.rules([])
+    mergedInWorktree(w, 'm2')
+    doubt(w)
+    fs.writeFileSync(path.join(w.root, 'wt m2', 'm2.txt'), 'changed\n')
+    const s = surveyOf(w)
+    assert.equal(recordOf(s, 'm2').bucket, 'merged')
+    assert.equal(recordOf(s, 'm2').unstarted, true)
+    assert.deepEqual(s.unattended, {})
+    assert.ok(byId(s, `worktree:${realWt(w, 'm2')}`))
+  })
+}
+
+// One of these holds the other machine's work and the other none at all, and nothing here can tell which: their reflogs read the same.
+for (const own of [true, false]) {
+  test(`T8.12g a rebase-merged branch checked out from origin, ${own ? 'with' : 'without'} work of its own, is asked about (R50)`, (t) => {
+    const w = world(t)
+    w.rules([])
+    const theirs = branch(w, own ? 'theirs' : 'feature', { push: own, dir: w.b })
+    if (!own) w.git(w.b, 'push', 'origin', 'feature:refs/heads/theirs')
+    w.commit(w.b, { file: 'other.txt', content: 'other\n', msg: 'other trunk work' })
+    w.git(w.b, 'cherry-pick', theirs)
+    w.git(w.b, 'push', 'origin', 'main')
+    w.git(w.a, 'pull', '--ff-only')
+    w.git(w.a, 'worktree', 'add', path.join(w.root, 'wt theirs'), 'theirs')
+    const s = surveyOf(w)
+    assert.equal(recordOf(s, 'theirs').local.proof, 'M2')
+    assert.equal(recordOf(s, 'theirs').unstarted, true)
+    assert.deepEqual(s.mergedSet, [])
+    assert.ok(byId(s, `worktree:${realWt(w, 'theirs')}`))
+  })
+}
+
+// Every way of making a commit on the branch counts, at a trunk commit too: here the branch was fast-forward merged.
+const COMMITS = {
+  'a cherry-pick': (w, wt) => w.git(wt, 'cherry-pick', 'more'),
+  'a revert': (w, wt) => w.git(wt, 'revert', '--no-edit', 'HEAD'),
+  'git am': (w, wt) => {
+    const patch = path.join(w.root, 'more.patch')
+    fs.writeFileSync(patch, `${w.git(w.a, 'format-patch', '-1', 'more', '--stdout')}\n`)
+    w.git(wt, 'am', patch)
+  },
+}
+for (const [name, make] of Object.entries(COMMITS)) {
+  test(`T8.12k a fast-forward merged branch whose commit was made by ${name} is landed work (R50)`, (t) => {
+    const w = world(t)
+    w.rules([])
+    branch(w, 'more')
+    w.commit(w.a, { file: 'later.txt', content: 'later\n', msg: 'later trunk work' })
+    freshWorktree(w)
+    make(w, path.join(w.root, 'wt fresh'))
+    w.git(w.a, 'merge', '--ff-only', 'fresh')
+    const s = surveyOf(w)
+    assert.equal(recordOf(s, 'fresh').local.proof, 'M1')
+    assert.equal(recordOf(s, 'fresh').unstarted, false)
+    assert.ok(s.mergedSet.includes('fresh'))
+  })
+}
+
+// The finding of #930's review: a branch cut from another feature branch is proven M3 or M2 once that one lands, by its tip and not by its name, and still has
+// no commit of its own. `next` is that branch in its worktree, `feature` the one it was cut from; `inNext` runs before `feature` lands.
+const LANDINGS = {
+  M3: (w) => {
+    w.git(w.a, 'merge', '--squash', 'feature')
+    w.git(w.a, 'commit', '-m', 'squash feature')
+  },
+  M2: (w) => {
+    w.commit(w.a, { file: 'between.txt', content: 'between\n', msg: 'other trunk work' })
+    w.git(w.a, 'cherry-pick', 'main..feature')
+  },
+}
+// Two commits: the squash of a single one has that commit's patch id, which is M2 and not M3.
+function featureBranch(w) {
+  w.git(w.a, 'checkout', '-b', 'feature')
+  for (const n of ['one', 'two']) w.commit(w.a, { file: `${n}.txt`, content: `${n}\n`, msg: `feature ${n}` })
+  w.git(w.a, 'checkout', 'main')
+}
+function nextWorktree(w, { land = LANDINGS.M3, inNext = () => {}, landed = 'feature' } = {}) {
+  featureBranch(w)
+  const wt = path.join(w.root, 'wt next')
+  w.git(w.a, 'worktree', 'add', '-b', 'next', wt, 'feature')
+  inNext(wt)
+  if (landed !== 'feature') w.git(w.a, 'branch', '-f', 'feature', landed)
+  land(w)
+  return wt
+}
+
+for (const [proof, land] of Object.entries(LANDINGS)) {
+  test(`T8.12h a worktree cut from a feature branch that then landed as ${proof} is asked about, dirty or clean (R50)`, (t) => {
+    const w = world(t)
+    w.rules([])
+    const wt = nextWorktree(w, { land })
+    const auto = w.cli(w.a, ['survey', '--auto-merged', '--auto-clean'])
+    assert.equal(auto.status, 0, auto.stdout + auto.stderr)
+    assert.equal(recordOf(auto.json, 'next').local.proof, proof)
+    assert.equal(recordOf(auto.json, 'next').unstarted, true)
+    assert.deepEqual(auto.json.mergedSet, ['feature'])
+    assert.ok(byId(auto.json, `worktree:${realWt(w, 'next')}`))
+
+    fs.writeFileSync(path.join(wt, 'new.txt'), 'not committed yet\n')
+    const s = surveyOf(w)
+    assert.equal(recordOf(s, 'next').reason, `no commits of its own yet (${proof})`)
+    assert.deepEqual(s.unattended, { merged: 'all' })
+    assert.deepEqual(buildPlan(s, s.unattended).map((a) => `${a.kind}:${a.target}`), ['delete-local:feature'])
+  })
+}
+
+// A branch is landed work only when every path it committed still reads that way in its tip, and got there from nowhere else.
+const OWN = { file: 'own.txt', content: 'own\n', msg: 'own work' }
+const OWN2 = { file: 'own2.txt', content: 'own 2\n', msg: 'second piece' }
+// `git rebase -i <onto>` with the todo line of the commit "own work" given another verb.
+function rebaseOwn(w, wt, verb, onto = 'main') {
+  const editor = path.join(w.root, 'todo-editor')
+  fs.writeFileSync(editor, `const fs = require('fs')
+const todo = fs.readFileSync(process.argv[2], 'utf8')
+const edited = todo.replace(/^pick (.*own work)$/m, '${verb} $1')
+if (edited === todo) process.exit(1)
+fs.writeFileSync(process.argv[2], edited)
+`)
+  w.git(wt, '-c', `sequence.editor=node "${editor}"`, 'rebase', '-i', onto)
+}
+const OFF_TRUNK = {
+  'whose own commit had the trunk merged in after it': [false, (w, wt) => {
+    w.commit(wt, OWN)
+    w.commit(w.a, { file: 'later.txt', content: 'later\n', msg: 'later trunk work' })
+    w.git(wt, 'merge', '--no-edit', 'main')
+  }],
+  'whose own commit was rebased onto the trunk': [false, (w, wt) => {
+    w.commit(wt, OWN)
+    w.commit(w.a, { file: 'later.txt', content: 'later\n', msg: 'later trunk work' })
+    w.git(wt, 'rebase', 'main')
+  }],
+  'with no commit of its own, rebased onto the trunk': [true, (w, wt) => {
+    w.commit(w.a, { file: 'later.txt', content: 'later\n', msg: 'later trunk work' })
+    w.git(wt, 'rebase', 'main')
+  }],
+  'whose own commit had landed before it was moved to other work': [true, (w, wt) => {
+    w.commit(wt, OWN)
+    w.git(w.a, 'merge', '--ff-only', 'next')
+    w.git(w.a, 'checkout', '-b', 'more')
+    for (const n of ['three', 'four']) w.commit(w.a, { file: `${n}.txt`, content: `${n}\n`, msg: `more ${n}` })
+    w.git(w.a, 'checkout', 'main')
+    w.git(wt, 'merge', '--ff-only', 'more')
+  }],
+  'whose own commit was undone into its files': [true, (w, wt) => {
+    w.commit(wt, OWN)
+    w.git(wt, 'reset', '--soft', 'HEAD~1')
+  }],
+  'moved to the feature commit by a cherry-pick that only fast-forwarded': [true, (w, wt) => {
+    w.git(wt, 'checkout', '--detach')
+    w.git(w.a, 'branch', '-D', 'next')
+    w.git(wt, 'checkout', '-b', 'next', 'main')
+    w.git(wt, 'cherry-pick', '--ff', 'main..feature')
+  }],
+  'whose only own commit was dropped by an interactive rebase onto the trunk': [true, (w, wt) => {
+    w.commit(wt, OWN)
+    rebaseOwn(w, wt, 'drop')
+  }],
+  'whose only own commit was dropped by an interactive rebase in place': [true, (w, wt) => {
+    w.commit(wt, OWN)
+    rebaseOwn(w, wt, 'drop', 'HEAD~2')
+  }],
+  'that lost one of its two own commits to an interactive rebase': [true, (w, wt) => {
+    w.commit(wt, OWN)
+    w.commit(wt, OWN2)
+    rebaseOwn(w, wt, 'drop')
+  }],
+  'whose own commit a rebase dropped because the trunk had it': [true, (w, wt) => {
+    w.commit(wt, OWN)
+    w.git(w.a, 'cherry-pick', 'next')
+    w.git(wt, 'rebase', 'main')
+  }],
+  'whose own commit was folded into another by an interactive rebase': [false, (w, wt) => {
+    w.commit(wt, OWN)
+    rebaseOwn(w, wt, 'fixup')
+  }],
+  'whose own commit was amended': [false, (w, wt) => {
+    w.commit(wt, OWN)
+    fs.writeFileSync(path.join(wt, 'own.txt'), 'own, better\n')
+    w.git(wt, 'commit', '-a', '--amend', '--no-edit')
+  }],
+  'that only reworded the feature commit it was cut from': [true, (w, wt) => w.git(wt, 'commit', '--amend', '-m', 'reworded')],
+  'whose amend took one own file back out and left another in': [true, (w, wt) => {
+    w.commit(wt, OWN)
+    w.git(wt, 'rm', '--cached', 'own.txt')
+    fs.writeFileSync(path.join(wt, 'own2.txt'), 'own 2\n')
+    w.git(wt, 'add', 'own2.txt')
+    w.git(wt, 'commit', '--amend', '--no-edit')
+  }],
+  'that undid the last of its two own commits into its files': [true, (w, wt) => {
+    w.commit(wt, OWN)
+    w.commit(wt, OWN2)
+    w.git(wt, 'reset', '--soft', 'HEAD~1')
+  }],
+  'whose own commit was reverted': [true, (w, wt) => {
+    w.commit(wt, OWN)
+    w.git(wt, 'revert', '--no-edit', 'HEAD')
+  }],
+  'that changed a feature file and changed it back': [true, (w, wt) => {
+    w.commit(wt, { file: 'one.txt', content: 'changed\n', msg: 'change it' })
+    w.commit(wt, { file: 'one.txt', content: 'one\n', msg: 'change it back' })
+  }],
+  'whose own commit a rebase dropped because the branch it moved onto had it': [true, (w, wt) => {
+    w.git(w.a, 'checkout', '-b', 'more')
+    w.commit(w.a, { ...OWN, msg: 'the same work' })
+    w.git(w.a, 'checkout', 'main')
+    w.commit(wt, OWN)
+    w.git(wt, 'rebase', 'more')
+  }],
+  'whose own commit was overridden by a merge': [true, (w, wt) => {
+    w.git(w.a, 'checkout', '-b', 'more')
+    w.commit(w.a, { ...OWN, content: 'somebody else\n' })
+    w.git(w.a, 'checkout', 'main')
+    w.commit(wt, OWN)
+    w.git(wt, 'merge', '--no-edit', '-X', 'theirs', 'more')
+  }],
+  'whose own commit had other work merged in by hand after it': [false, (w, wt) => {
+    branch(w, 'more')
+    w.commit(wt, OWN)
+    w.git(wt, 'merge', '--no-commit', 'more')
+    w.git(wt, 'commit', '-m', 'merge more')
+  }],
+  'whose reflog no longer reaches back to its creation': [true, (w, wt) => {
+    w.commit(wt, OWN)
+    w.commit(wt, OWN2)
+    const log = path.join(w.a, '.git', 'logs', 'refs', 'heads', 'next')
+    fs.writeFileSync(log, fs.readFileSync(log, 'utf8').split('\n').slice(1).join('\n'))
+  }],
+  'that was renamed after its own commit': [false, (w, wt) => {
+    w.git(wt, 'branch', '-m', 'draft')
+    w.commit(wt, OWN)
+    w.git(wt, 'branch', '-m', 'next')
+  }],
+  'whose own commit is empty': [true, (w, wt) => w.git(wt, 'commit', '--allow-empty', '-m', 'own work')],
+  'whose only commit concludes a merge of other work': [true, (w, wt) => {
+    branch(w, 'more')
+    w.git(wt, 'merge', '--no-commit', 'more')
+    w.git(wt, 'commit', '-m', 'merge more')
+  }],
+  'that picked the feature commits and was then reset onto them': [true, (w, wt) => {
+    w.git(wt, 'reset', '--hard', 'main')
+    w.commit(w.a, { file: 'later.txt', content: 'later\n', msg: 'later trunk work' })
+    w.git(wt, 'cherry-pick', '--no-ff', 'feature~1', 'feature')
+    w.git(wt, 'reset', '--hard', 'feature')
+  }],
+  'copied from the feature branch, reflog and all': [true, (w, wt) => {
+    w.git(wt, 'checkout', '--detach')
+    w.git(w.a, 'branch', '-D', 'next')
+    w.git(w.a, 'branch', '-c', 'feature', 'next')
+    w.git(wt, 'checkout', 'next')
+  }],
+}
+for (const [name, [unstarted, inNext]] of Object.entries(OFF_TRUNK)) {
+  test(`T8.12i a squash-merged branch ${name} is ${unstarted ? 'unstarted' : 'landed work'} (R50)`, (t) => {
+    const w = world(t)
+    w.rules([])
+    const wt = nextWorktree(w, { inNext: (dir) => inNext(w, dir), landed: 'next' })
+    fs.writeFileSync(path.join(wt, 'new.txt'), 'not committed yet\n')
+    const s = surveyOf(w)
+    assert.equal(recordOf(s, 'next').local.proof, 'M3')
+    assert.equal(recordOf(s, 'next').unstarted, unstarted)
+    assert.deepEqual(s.unattended.worktrees, unstarted ? undefined : { [realWt(w, 'next')]: 'remove' })
+  })
+}
+
+test('T8.12j a branch pushed with no commits and checked out from origin is unstarted: its copy on origin says nothing about landed work', (t) => {
+  const w = world(t)
+  w.rules([])
+  // `fresh` sits at a trunk commit this machine's trunk was never at: the pull goes straight past it.
+  for (const n of ['one', 'two']) w.commit(w.b, { file: `${n}.txt`, content: `${n}\n`, msg: `trunk ${n}` })
+  w.git(w.b, 'push', 'origin', 'main', 'main~1:refs/heads/fresh')
+  w.git(w.a, 'pull', '--ff-only')
+  w.git(w.a, 'worktree', 'add', path.join(w.root, 'wt fresh'), 'fresh')
+  const s = surveyOf(w)
+  assert.equal(recordOf(s, 'fresh').local.proof, 'M1')
+  assert.equal(recordOf(s, 'fresh').unstarted, true)
+  assert.deepEqual(s.mergedSet, [])
+})
+
+test('T8.12l a branch the trunk was pulled straight past is landed work: its tip is on the trunk, though it never was the local trunk tip', (t) => {
+  const w = world(t)
+  w.rules([])
+  freshWorktree(w)
+  w.commit(path.join(w.root, 'wt fresh'), OWN)
+  w.git(w.a, 'push', 'origin', 'fresh:main')
+  w.git(w.b, 'pull', '--ff-only')
+  w.commit(w.b, { file: 'later.txt', content: 'later\n', msg: 'later trunk work' })
+  w.git(w.b, 'push', 'origin', 'main')
+  w.git(w.a, 'pull', '--ff-only')
+  const s = surveyOf(w)
+  assert.equal(recordOf(s, 'fresh').local.proof, 'M1')
+  assert.equal(recordOf(s, 'fresh').unstarted, false)
+  assert.deepEqual(s.mergedSet, ['fresh'])
+})
+
+test('T8.12m a branch that landed and then followed an unpushed trunk is unstarted, also once that trunk was rebased', (t) => {
+  const w = world(t)
+  w.rules([])
+  freshWorktree(w)
+  w.commit(path.join(w.root, 'wt fresh'), OWN)
+  w.git(w.a, 'merge', '--ff-only', 'fresh')
+  w.commit(w.a, { file: 'later.txt', content: 'later\n', msg: 'later trunk work' })
+  w.git(path.join(w.root, 'wt fresh'), 'merge', '--ff-only', 'main')
+  w.commit(w.b, { file: 'remote.txt', content: 'remote\n', msg: 'work from the other machine' })
+  w.git(w.b, 'push', 'origin', 'main')
+  w.git(w.a, 'pull', '--rebase')
+  const s = surveyOf(w)
+  assert.equal(recordOf(s, 'fresh').local.proof, 'M2')
+  assert.equal(recordOf(s, 'fresh').unstarted, true)
+})
+
+test('T8.12f a picked Remove still takes an unstarted branch with its worktree, and the question says it has no commits yet', (t) => {
+  const w = world(t)
+  w.rules([])
+  freshWorktree(w, { dirty: true })
+  const s = surveyOf(w)
+  const [, remove] = byId(s, `worktree:${realWt(w, 'fresh')}`).options
+  assert.equal(remove.description, '1 changed or ignored file will be lost; branch fresh, which has no commits yet, is deleted with it')
+  const actions = buildPlan(s, { worktrees: { [realWt(w, 'fresh')]: 'remove' } })
+  assert.deepEqual(actions.map((a) => [a.kind, a.target, a.force]), [['remove-worktree', realWt(w, 'fresh'), true], ['delete-local', 'fresh', undefined]])
+})
+
 test('T8.13 unattended answers are empty when nothing is merged', (t) => {
   const w = world(t)
   branch(w, 'stale', { daysAgo: 40 })

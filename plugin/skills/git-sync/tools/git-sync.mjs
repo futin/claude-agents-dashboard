@@ -1299,6 +1299,21 @@ function refsUnder(repo, prefix) {
 // The buckets a user can delete a branch from without a merge proof (R48, below).
 const UNPROVEN_DELETABLE = new Set(['superseded', 'gone-unproven', 'abandoned'])
 
+// R50, by reflog subject. COMMITTING made a commit on the branch itself: not `cherry-pick --ff`, which says that it only moved, and not the commit that ends a
+// merge, whose change is mostly the other side's. MOVING kept or replayed the branch's commits and brought in others; a rebase, by `rebase` or by a
+// rebasing `pull`, also names the commit it replayed onto.
+const COMMITTING = /^(commit(?! \(merge\))|cherry-pick(?!: fast-forward$)|revert|am)\b/
+const MOVING = /^(commit \(merge\): |Branch: renamed |(merge|pull)\b.*: (Fast-forward$|Merge made by ))/
+const REBASED_ONTO = /\(finish\): \S+ onto ([0-9a-f]+)$/
+
+// Local branch `name`'s reflog as `{ sha, action }`, newest first: where each entry put the branch, and git's subject for it. Empty when there is none, it
+// expired, or the read failed.
+function branchReflog(repo, name) {
+  const log = git(repo.root, ['reflog', 'show', '--no-show-signature', '--format=%H %gs', `refs/heads/${name}`, '--'], { env: repo.env })
+  if (log.status !== 0) return []
+  return log.stdout.split('\n').filter(Boolean).map((line) => ({ sha: line.slice(0, line.indexOf(' ')), action: line.slice(line.indexOf(' ') + 1) }))
+}
+
 // §5 classification, one record per branch name across `refs/heads/*` and `refs/remotes/origin/*`, minus the trunk and the name `HEAD` on both
 // sides (`origin/HEAD` is a symref, and a local `refs/heads/HEAD` is a pathological ref no user means as a branch).
 //
@@ -1322,6 +1337,11 @@ const UNPROVEN_DELETABLE = new Set(['superseded', 'gone-unproven', 'abandoned'])
 // every unproven tip's changed files are identical on `origin/<trunk>`), gone-unproven, abandoned, active.
 // `git worktree add -f` can put one branch in several worktrees, so they are grouped per branch: any locked one protects it. `worktree` names the
 // first of them; `survey` checks every one for the merged set.
+//
+// R50: `unstarted` marks a merged record whose local tip is not known to hold the branch's own work. Deleting that branch loses nothing, but its worktree may
+// hold the only copy of work nobody has committed yet, so no standing answer removes that worktree. A proof judges the tip, not the branch: a branch
+// with no commits yet is M1 when it was cut from the trunk, and M2 or M3 when it was cut from a feature branch that has landed since. So the branch's own
+// reflog decides (`ownWork`), and any doubt reads as unstarted, so the mark can also sit on a branch that did commit something.
 //
 // `ahead` is measured against `origin/<name>` whenever that exists — the ref a branch push would update — not the configured upstream, which may
 // be unset (pushed without `-u`) or point elsewhere (a branch tracking `origin/main`); either would hide unpushed work or invent it. Without a
@@ -1373,6 +1393,50 @@ export function branchRecords(repo, worktrees = listWorktrees(repo), trunkPrOnly
       }
     }
     return proofs.get(sha)
+  }
+
+  // R50: is local branch `name`'s own work in `tip`, where it is now? Only a certain yes counts, so this compares contents and does not reason about history.
+  // The reflog must reach back to the branch's creation and hold nothing but own commits and MOVING entries: after a reset, a copy or anything unknown, what
+  // the branch committed may be in no commit at all. Then every path its own commits touched must read in `tip` as the last of them left it, which
+  // fails for a commit that a rebase dropped or a merge overrode. It must also read differently wherever else the branch's content came from (its starting
+  // point, a rebase's new base, the trunk), which fails for work taken back out again or landed before the branch moved on.
+  // A tip on the trunk must be an own commit itself, or it can be the trunk moving on. On the trunk means in the proof ref, or once the local trunk's
+  // tip: `sync` rebases unpushed trunk commits.
+  let trunkTips = null
+  const onTrunk = (sha) => {
+    trunkTips ??= new Set(branchReflog(repo, repo.trunk).map((e) => e.sha))
+    return trunkTips.has(sha) || git(repo.root, ['merge-base', '--is-ancestor', sha, proofRef], opts).status === 0
+  }
+  const ownWork = (name, tip) => {
+    const log = branchReflog(repo, name)
+    if (!log.at(-1)?.action.startsWith('branch: Created from ')) return false
+    const sources = [log.at(-1).sha]
+    const commits = []
+    for (const [i, e] of log.slice(0, -1).entries()) {
+      const onto = REBASED_ONTO.exec(e.action)?.[1]
+      if (COMMITTING.test(e.action)) commits.push({ before: log[i + 1].sha, after: e.sha })
+      else if (onto) sources.push(onto)
+      else if (!MOVING.test(e.action)) return false
+    }
+    if (commits.length === 0) return false
+    try {
+      if (!onTrunk(tip)) sources.push(gitOk(repo.root, ['merge-base', proofRef, tip], opts))
+      else if (commits[0].after !== tip) return false
+      const brought = sources.map((sha) => new Set(changedPaths(repo, sha, tip)))
+      const seen = new Set()
+      for (const { before, after } of commits) {
+        const changedSince = new Set(changedPaths(repo, after, tip))
+        for (const p of changedPaths(repo, before, after)) {
+          if (seen.has(p)) continue
+          seen.add(p)
+          if (changedSince.has(p) || !brought.every((paths) => paths.has(p))) return false
+        }
+      }
+      return seen.size > 0
+    } catch (err) {
+      if (!(err instanceof GitError)) throw err
+      return false
+    }
   }
 
   const names = [...new Set([...locals.keys(), ...remotes.keys()])].filter((n) => n !== repo.trunk).sort()
@@ -1428,6 +1492,8 @@ export function branchRecords(repo, worktrees = listWorktrees(repo), trunkPrOnly
     else if (local?.gone) [bucket, reason] = ['gone-unproven', 'remote deleted, not provably merged']
     else if (now - newest > staleSecs) [bucket, reason] = ['abandoned', `${Math.floor((now - newest) / 86400)}d without commits`]
     else [bucket, reason] = ['active', 'recent']
+    const unstarted = bucket === 'merged' && local !== null && !ownWork(name, local.sha)
+    if (unstarted) reason = `no commits of its own yet (${local.proof})`
     const held = unread !== null && UNPROVEN_DELETABLE.has(bucket)
     if (held) bucket = 'protected'
     if (prUnknown || held) reason = `${reason}; PR status unknown (${unread})`
@@ -1443,6 +1509,7 @@ export function branchRecords(repo, worktrees = listWorktrees(repo), trunkPrOnly
       remote,
       bucket,
       proof,
+      unstarted,
       reason,
       unpushed,
       worktree: wts[0]?.path ?? null,
@@ -1479,8 +1546,9 @@ function carryOf(r, trunkAhead) {
 // Phase 3 (§4): the read-only picture the decision round is built from. Writes nothing itself — `main` mirrors the envelope into survey.json, the
 // only state this phase leaves (T7.10). `gh` is read after the branch loop so its cached answer is the loop's own (R13); a remote that isn't GitHub
 // never had a PR lookup to run, so it reports `unavailable` without spawning `gh` just to learn that. A merged branch joins `mergedSet` only when
-// every worktree holding it is clean, since removing that worktree is part of the one-confirmation deletion. The decision round's questions are
-// built from this same payload, so what SKILL.md asks and what `plan` later accepts can never disagree.
+// every worktree holding it is clean, since removing that worktree is part of the one-confirmation deletion, and an unstarted one (R50) only when no
+// worktree holds it at all, bar a prunable one with nothing left in it: a clean worktree there is one somebody has just made. The decision round's
+// questions are built from this same payload, so what SKILL.md asks and what `plan` later accepts can never disagree.
 function survey(ctx, modes = {}) {
   const r = repo(ctx.root, { env: ctx.env })
   const worktrees = listWorktrees(r)
@@ -1494,7 +1562,7 @@ function survey(ctx, modes = {}) {
   const gh = r.remoteKind === 'github' ? ghStatus(r) : 'unavailable'
   const carry = rules.prOnly && !r.downgraded && trunkAhead > 0 ? carryOf(r, trunkAhead) : null
   const mergedSet = branches
-    .filter((b) => b.bucket === 'merged' && worktrees.every((wt) => wt.branch !== b.name || wt.dirty === 0))
+    .filter((b) => b.bucket === 'merged' && worktrees.every((wt) => wt.branch !== b.name || (wt.dirty === 0 && (!b.unstarted || wt.prunable))))
     .map((b) => b.name)
   const payload = {
     trunk: r.trunk,
@@ -1617,7 +1685,8 @@ function worktreeQuestion(survey, wt) {
   if (wt.dirty > 0) remove = `${plural(wt.dirty, 'changed or ignored file')} will be lost`
   else if (wt.branch) remove = `Clean; nothing is lost`
   else remove = 'Clean, but commits reachable only from its HEAD become unreachable'
-  if (rec?.bucket === 'merged') remove += `; merged branch ${wt.branch} is deleted with it`
+  if (rec?.unstarted) remove += `; branch ${wt.branch}, which has no commits yet, is deleted with it`
+  else if (rec?.bucket === 'merged') remove += `; merged branch ${wt.branch} is deleted with it`
   else if (wt.branch) remove += `; branch ${wt.branch} is kept`
   return {
     id: `worktree:${wt.path}`,
@@ -1681,7 +1750,7 @@ export function rounds(survey, modes = {}) {
 
 // The opt-in standing answers (`survey --auto-merged --auto-clean`), for a user who wants the safe cleanup done without being asked even when a question
 // tool exists. Unlike `unattended` they never lose uncommitted work: a dirty worktree is always left as a question.
-//   merged: every branch proven merged goes (its clean worktrees with it, as in "Delete all").
+//   merged: every branch proven merged goes (its clean worktrees with it, as in "Delete all"), bar an unstarted one in a worktree (R50).
 //   clean: a clean worktree on a branch that is superseded, abandoned or gone-unproven is removed, branch kept — never an active or protected branch's
 //   (a live run may be using it), never a detached one (its HEAD may be the only ref to its commits). A superseded branch whose worktrees are ALL
 //   clean is deleted too, since its changes are already on origin/<trunk> (apply re-proves that, `supersededOnOrigin`); abandoned and gone-unproven
@@ -1725,14 +1794,16 @@ export function foldAuto(answers, auto) {
 }
 
 // R37: the standing answers for a session with no AskUserQuestion. The user approved cleaning up merged work in advance, so the merged set goes, and
-// so does every offered worktree on a merged branch — dirty ones included, which takes the branch along with it. Everything else stays unanswered —
+// so does every offered worktree on a merged branch — dirty ones included, which takes the branch along with it. Not one on an unstarted branch (R50):
+// nothing from it has landed, so its files may be the only copy. Everything else stays unanswered:
 // superseded branches too (R38): their content is on the trunk but their commits are not, which is the user's call,
 // which means keep. Built from `offered` like the questions, so `buildPlan` accepts them by construction. The trunk carry is never answered here:
 // opening a PR is publishing work, which an absent user has not approved.
 function unattended(survey, o) {
   const answers = {}
   if (o.merged.length > 0) answers.merged = 'all'
-  const wts = o.worktrees.filter((wt) => wt.branch && o.byName.get(wt.branch)?.bucket === 'merged')
+  const landed = (rec) => rec?.bucket === 'merged' && !rec.unstarted
+  const wts = o.worktrees.filter((wt) => wt.branch && landed(o.byName.get(wt.branch)))
   if (wts.length > 0) answers.worktrees = Object.fromEntries(wts.map((wt) => [wt.path, 'remove']))
   return answers
 }
