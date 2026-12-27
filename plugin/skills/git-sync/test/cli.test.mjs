@@ -124,7 +124,7 @@ test('T1.8 world stubs run whatever package.json lies in the temp directory', (t
 // without a row fails it. `report` is the one exception: no phase reads its state.
 const ENGINE_FAILURES = {
   preflight: { git: 'status --porcelain' },
-  'stage-scan': { git: 'rev-parse --git-path index' },
+  'stage-scan': { git: 'rev-parse --git-path index --git-path objects' },
   sync: { git: 'status --porcelain' },
   survey: { git: 'worktree list --porcelain' },
   plan: { state: { survey: { ok: true, branches: [] } } },

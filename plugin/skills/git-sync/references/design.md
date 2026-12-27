@@ -157,6 +157,9 @@ untouched, when it finds:
 - secret-shaped added lines: private-key headers, AWS access keys, GitHub tokens, Anthropic API keys;
 - junk paths: anything under `node_modules/`, `.venv/`, `venv/`, `__pycache__/`, `.DS_Store`, or any file over 10 MB.
 
+The objects `git add` writes go into a quarantine, `<objects>/tmp_objdir-git-sync`, and are moved into the repo's object store only when the scan is clean
+(R52). So a refused file leaves no copy in `.git/objects`, and a refused secret cannot be read back by its blob id.
+
 A deletion is not judged: it adds nothing to a commit, and removing a committed `.env` or `node_modules/` is the cleanup these rules ask for. A rename is
 judged by its new name. A path refused by its name is not measured or read, and a file over 10 MB is not read.
 
@@ -288,7 +291,9 @@ stub returning canned JSON. Commit dates are fixed with `GIT_COMMITTER_DATE`. Ca
 - Stage-scan: `.env` staged, a private-key line, `node_modules/` staged, a 10 MB file — each stops and leaves the index as it was before the scan,
   including anything the user had staged by hand; `.env.example` passes. A deleted `.env`, a deleted `node_modules/` file and a rename away from `.env`
   pass; a rename to `.env` stops. A scan killed part-way leaves the index byte-identical, and so does the run after it. 1,000 small files take at most
-  20 git launches. A path starting with `:` is still read. A token is found in a file git calls binary, by NUL byte, `-diff`, `binary` or diff driver.
+  20 git launches. A path starting with `:` is still read. Quarantine (R52): three refused scans of a changing 11 MB file leave `git count-objects -v` as it
+  was, and a refused token cannot be read by its blob id. A clean scan's loose object and pack both commit and read back, also in a repo whose path holds
+  `:` and in a `--shared` clone; an object the repo has is kept; objects that vanish mid-scan are `scan-failed`. A token is found in a file git calls binary, by NUL byte, `-diff`, `binary` or diff driver.
 - Checks: discovery and install command per lockfile type, the order typecheck → lint → test, `CI=1` present in the child environment, the config override,
   install triggered by a lockfile change and skipped without one, `push-trunk` refused after a red verify and after a verify for a different SHA.
 - Stopped engine (R46): SIGTERM or SIGKILL to git-sync's group while a check sleeps ends the check and its grandchild within 5 s; SIGKILL does the same
@@ -482,6 +487,15 @@ Rulings made while the tasks were implemented that change behaviour this spec de
   is in the way, or `origin/<trunk>` is missing. There is nothing to abort then, so it carries the rebase's own stderr. The two checkouts pass
   `--no-overwrite-ignore`, since git's default replaces an ignored file the trunk tracks, which no commit and no `git status` shows. `git rebase` has no such
   option, so an ignored file that only the fetched commits track is still replaced.
+- R52 — `stage-scan` keeps its objects in quarantine until the scan is clean (2026-12-27, #932, widens R44 to the object store). `git add` stores every blob
+  before a rule has judged it, and deleting the index copy only made those objects unreachable. Git drops unreachable objects after about two weeks, and only
+  when a `gc` runs, so a routine that kept refusing the same growing log added one full copy per run. `GIT_OBJECT_DIRECTORY` now points the scan at
+  `<objects>/tmp_objdir-git-sync`, as git's own `receive-pack` does for a push. Its `info/alternates` names the real store; the environment variable for that
+  splits on `:`. The fixed name lets the next run delete a killed run's leftover, and `git prune` knows the prefix. A clean scan moves the objects first and
+  replaces the index second: loose ones, then packs, a pack's `.idx` last. It moves exactly what `git add` had written, so an object that went away during
+  the scan is `scan-failed` and never an index that names a missing blob. Checking path and size before the add was no fix: the size rule judges the blob,
+  which for a Git LFS file is a small pointer. Two limits: a clean scan that then fails on `index.lock` or on a changed index has already moved its objects,
+  and `stash-branch` still adds straight into the store, where the stash's own content already is.
 - Phase B (2026-10-15): PR-only trunks — `main` of the dashboard repo accepts changes only through a pull request, so git-sync reads the trunk's rules
   (§6), never pushes a PR-only trunk, and offers to carry its local commits to a PR branch (`carry-trunk`, invariant 11). The design and the rest of the
   release pipeline are in `docs/superpowers/specs/2026-10-15-release-pipeline-design.md`.
