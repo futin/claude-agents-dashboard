@@ -23,24 +23,45 @@ const BOX = /<textarea\b/;
 /** Boxes that are no `<textarea`, by the class of their field: QuestionPanel's Other answer is a one-line input whose text a new question would take. */
 const OTHER_BOXES: Record<string, string> = { 'QuestionPanel.tsx': 'className="qp-other"' };
 
-/** Each component under `client/src/components` with a text box: the suite and the title of the case that proves the typed text survives. */
-const SURVIVES: Record<string, [suite: string, title: string]> = {
-  'MessagePanel.tsx': ['test/chat/chat-drawer-components.test.ts', 'a reply window that ends mid-sentence: the resume box opens with the text'],
-  'PlanPanel.tsx': ['test/chat/plan-panel-components.test.ts', 'a plan that goes away with feedback typed leaves the text in a note that holds the drawer open'],
-  'QuestionPanel.tsx': [
+/** A suite and the title of one of its cases. */
+type Case = [suite: string, title: string];
+
+/**
+ * Each component under `client/src/components` with a text box: the cases that prove its typed text survives. A file whose text can be lost in more than one
+ * way lists a case for each.
+ */
+const SURVIVES: Record<string, Case[]> = {
+  'MessagePanel.tsx': [
+    ['test/chat/chat-drawer-components.test.ts', 'a reply window that ends mid-sentence: the resume box opens with the text'],
+    ['test/chat/chat-drawer-components.test.ts', 'a reply window of a terminal session that ends mid-sentence: a note holds the text and the drawer open until Discard']
+  ],
+  'PlanPanel.tsx': [['test/chat/plan-panel-components.test.ts', 'a plan that goes away with feedback typed leaves the text in a note that holds the drawer open']],
+  'QuestionPanel.tsx': [[
     'test/chat/question-panel-components.test.ts',
     'a question that goes away with Other answers typed leaves them in one note, a blank line between, that holds the drawer open'
+  ]],
+  'ResumePanel.tsx': [
+    ['test/chat/chat-drawer-components.test.ts', 'text in the resume box is still there after the session was busy for a while'],
+    ['test/chat/chat-drawer-components.test.ts', 'hand-over with text in the resume box: the composer goes, the note keeps the text and holds the drawer open']
   ],
-  'ResumePanel.tsx': ['test/chat/chat-drawer-components.test.ts', 'text in the resume box is still there after the session was busy for a while'],
-  'SpawnPanel.tsx': [
+  'SpawnPanel.tsx': [[
     'test/spawn/spawn-panel-components.test.ts',
     '✕ and Cancel close even over a typed prompt; the scrim and Escape close only an empty form; a click inside never closes'
-  ],
+  ]],
   'routines/JobDrawer.tsx': [
-    'test/routines/job-drawer-components.test.ts',
-    'New job: another Kind card shows its template, and going back shows the edited text; Save sends the selected kind only'
+    ['test/routines/job-drawer-components.test.ts', 'New job: another Kind card shows its template, and going back shows the edited text; Save sends the selected kind only'],
+    [
+      'test/routines/job-drawer-components.test.ts',
+      'while a save is out the name, the Kind cards, the form rows and the File box take no input; a failed save opens them with the text as it was'
+    ]
   ],
-  'routines/JobRows.tsx': ['test/routines/job-drawer-components.test.ts', 'New job: text typed in the form is kept per Kind card too'],
+  'routines/JobRows.tsx': [
+    ['test/routines/job-drawer-components.test.ts', 'New job: text typed in the form is kept per Kind card too'],
+    [
+      'test/routines/job-drawer-components.test.ts',
+      'Tools: a typed name is still there after its row was closed and after a look at the File view; added, it is in the text and Save is on'
+    ]
+  ],
 };
 
 /** What is wrong, one line each; empty when every box in `components` (path → source) has a listed case that `suiteText` still holds. */
@@ -50,10 +71,11 @@ export function problems(components: Map<string, string>, suiteText: (file: stri
   for (const [file, src] of components) {
     if (hasBox(file, src) && !(file in survives)) out.push(`${file}: has a text box but is not in SURVIVES — test that a poll cannot erase its text, and list that test`);
   }
-  for (const [file, [suite, title]] of Object.entries(survives)) {
+  for (const [file, cases] of Object.entries(survives)) {
     const src = components.get(file);
     if (src === undefined || !hasBox(file, src)) out.push(`${file}: is in SURVIVES but has no text box — drop it`);
-    if (!suiteText(suite).includes(`test('${title}'`)) out.push(`${file}: ${suite} has no test titled "${title}"`);
+    if (cases.length === 0) out.push(`${file}: is in SURVIVES with no case — list the test that proves its text survives`);
+    for (const [suite, title] of cases) if (!suiteText(suite).includes(`test('${title}'`)) out.push(`${file}: ${suite} has no test titled "${title}"`);
   }
   return out;
 }
@@ -84,11 +106,12 @@ export function run(): number {
     assert.strictEqual(wrong.length, 0, `\n    ${wrong.join('\n    ')}`);
   }));
 
-  tally(test('scanner: reports an unlisted box, a listed file without one, a listed file that is gone, and a title the suite lacks', () => {
-    const list: typeof SURVIVES = { 'A.tsx': ['a.test.ts', 'keeps it'], 'B.tsx': ['a.test.ts', 'keeps it'], 'C.tsx': ['a.test.ts', 'renamed'], 'D.tsx': ['a.test.ts', 'keeps it'] };
-    const files = new Map([['A.tsx', '<textarea\n value />'], ['B.tsx', '<div />'], ['C.tsx', '<textarea />'], ['New.tsx', '<textarea className="x" />'], ['Plain.tsx', '<p />']]);
+  tally(test('scanner: reports an unlisted box, a listed file without one, one that is gone, one with no case, and a title the suite lacks, a second one too', () => {
+    const keeps: Case = ['a.test.ts', 'keeps it'];
+    const list: typeof SURVIVES = { 'A.tsx': [keeps], 'B.tsx': [keeps], 'C.tsx': [keeps, ['a.test.ts', 'renamed']], 'D.tsx': [keeps], 'E.tsx': [] };
+    const files = new Map([['A.tsx', '<textarea\n value />'], ['B.tsx', '<div />'], ['C.tsx', '<textarea />'], ['E.tsx', '<textarea />'], ['New.tsx', '<textarea className="x" />'], ['Plain.tsx', '<p />']]);
     const found = problems(files, () => "tally(await test('keeps it', async () => {}))", list);
-    assert.deepStrictEqual(found.map(l => l.split(':')[0]), ['New.tsx', 'B.tsx', 'C.tsx', 'D.tsx']);
+    assert.deepStrictEqual(found.map(l => l.split(':')[0]), ['New.tsx', 'B.tsx', 'C.tsx', 'D.tsx', 'E.tsx']);
   }));
 
   tally(test('no source file under client/src, server, shared or plugin holds a NUL byte', () => {

@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 
 import { PERMISSION_MODES, isListable, type JobError } from '../../../../shared/routine-file';
 import { useDraft } from '../../hooks/useDraft';
@@ -176,8 +176,7 @@ function LimitsControl({ v, kind, disabled, put }: { v: Limits; kind: FormKind; 
   );
 }
 
-function ToolsControl({ v, disabled, put }: { v: Tools; disabled: boolean; put(v: Tools): void }) {
-  const [add, setAdd] = useState('');
+function ToolsControl({ v, add, setAdd, disabled, put }: { v: Tools; add: string; setAdd(s: string): void; disabled: boolean; put(v: Tools): void }) {
   const [refused, setRefused] = useState<string | null>(null);
   const submit = () => {
     const t = add.trim();
@@ -213,12 +212,18 @@ function ToolsControl({ v, disabled, put }: { v: Tools; disabled: boolean; put(v
 
 /**
  * The drawer's Form view (spec §Rows): one summary row per field the job's kind shows, one opened at a time. The text stays the only state: every control
- * edit is `FIELDS[id].write(text, v)` handed to `onText`, and each closed row reads its value back out of the text on every render. Errors from
+ * edit is `FIELDS[id].write(text, v)` handed to `onText`, and each closed row reads its value back out of the text on every render. The two things a control
+ * holds that are not in the text yet, a typed tool name and Weekly without a day, the drawer knows about, so Save cannot leave them out (#945). Errors from
  * `/validate` are routed to the row that owns their line; the rest show under the rows.
  */
-export default function JobRows({ text, onText, errors, readOnly, ctl, onFile, hostNext }: {
+export default function JobRows({ text, onText, toolName, onToolName, onNoDay, errors, readOnly, ctl, onFile, hostNext }: {
   text: string;
   onText(next: string): void;
+  /** The name in the Add tool box, not in the text until it is added. The drawer holds it, so it outlives the row and this view. */
+  toolName: string;
+  onToolName(next: string): void;
+  /** Told whether the open Schedule row stands on Weekly with no day picked, and `false` on unmount. Must keep its identity across renders. */
+  onNoDay(noDay: boolean): void;
   errors: JobError[];
   readOnly: boolean;
   ctl: RoutineCtl;
@@ -230,6 +235,9 @@ export default function JobRows({ text, onText, errors, readOnly, ctl, onFile, h
   // The Schedule row's own view while it is open: Weekly before a day is picked has no cron to write, and Custom stays Custom while its text is typed
   // even when the text already reads as a preset, so the input never vanishes under the caret.
   const [schedView, setSchedView] = useState<Schedule | null>(null);
+
+  const noDay = schedView?.preset === 'weekly' && schedView.days.length === 0;
+  useEffect(() => { onNoDay(noDay); return () => onNoDay(false); }, [noDay, onNoDay]);
 
   const kind = formKind(text);
   const readable = frontmatterReadable(text);
@@ -257,7 +265,7 @@ export default function JobRows({ text, onText, errors, readOnly, ctl, onFile, h
       case 'model': return <ModelControl v={value as ModelEffort} disabled={disabled} put={v => put('model', v)} />;
       case 'permission': return <PermissionControl v={value as Permission} disabled={disabled} put={v => put('permission', v)} />;
       case 'limits': return <LimitsControl v={value as Limits} kind={kind} disabled={disabled} put={v => put('limits', v)} />;
-      case 'tools': return <ToolsControl v={value as Tools} disabled={disabled} put={v => put('tools', v)} />;
+      case 'tools': return <ToolsControl v={value as Tools} add={toolName} setAdd={onToolName} disabled={disabled} put={v => put('tools', v)} />;
     }
   };
 

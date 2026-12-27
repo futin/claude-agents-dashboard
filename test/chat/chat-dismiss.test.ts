@@ -2,7 +2,7 @@
  * Guards the chat drawer's keep-open rule (#434): while any composer it renders holds unsent text, Escape, the scrim and Back leave the drawer open, and
  * only ✕ closes it — the rule the job drawer already follows (#376, `docs/subsystems/chat.md` §Four ways out).
  *
- * Source assertions, because this suite has no DOM: the defect is a stray exit that skips the check, and each exit is one line of source.
+ * Source assertions, because this suite has no DOM: the defect is a panel or an exit that is not wired to the rule, and each wire is one line of source.
  */
 import assert from 'node:assert';
 import fs from 'node:fs';
@@ -33,11 +33,11 @@ export function run(): number {
   const t = (name: string, fn: () => void) => { if (test(name, fn)) p++; else f++; };
   const drawer = read('ChatDrawer.tsx');
 
-  t('ChatDrawer: Escape, the scrim and Back each read keepOpen, and a refused Back re-arms', () => {
-    assert.match(drawer, /e\.key === 'Escape' && !keepOpen\.current\) onClose\(\)/);
-    assert.match(drawer, /className="chat-back" onClick=\{\(\) => \{ if \(!keepOpen\.current\) onClose\(\); \}\}/);
-    assert.match(drawer, /useBackClose\(\(\) => \{ if \(keepOpen\.current\) setBackGen\(g => g \+ 1\); else onClose\(\); \}, backGen\)/);
-    assert.ok(!/useBackClose\(onClose\)/.test(drawer), 'Back closes unconditionally');
+  // What the exits do is tested mounted, in chat-drawer-components.test.ts; that no overlay wires them by hand is test/guards/overlay-exit.test.ts.
+  t('ChatDrawer: the stray exits are useOverlayExit\'s, held by a draft in any panel or by a follow-up, with a box or without', () => {
+    assert.match(drawer, /const holdsText = \(\): boolean => keepOpen\.current \|\| followUpNow\.current\.trim\(\) !== '';/);
+    assert.match(drawer, /const strayExit = useOverlayExit\(onClose, holdsText\);/);
+    assert.match(drawer, /<div className="chat-back" onClick=\{strayExit\}>/);
   });
 
   t('ChatDrawer: ✕ still closes unconditionally', () => {

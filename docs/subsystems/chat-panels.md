@@ -79,8 +79,11 @@ and plan panels' note, [remote-message](remote-message.md) for the follow-up the
   rule (#376, [routines](routines.md)). Each panel reports its own draft through an `onDraft` prop, `false` again once no composer shows the text (sent,
   dismissed, window gone; `replyDraftHeld` in `pendingReply.ts` for `MessagePanel` and `PlanPanel`) or the panel unmounts; the note for text
   that was never sent, left by a plan, a question or a next-step tap, counts too, until its **discard** (#889, [remote-answer](remote-answer.md)); `ChatDrawer` ORs one flag per panel into a `keepOpen` ref, so one panel clearing never releases another's.
-  A refused Back re-arms through `useBackClose`'s `rearm`, since that press spent the history entry. No `window.confirm`: a dialog on a phone is worse
-  than a drawer that stays open.
+  The follow-up counts by itself, whether a box shows it or not: with neither the reply window nor the resume box on screen (the window of a terminal session
+  ended, the desktop app took the session, the session is at work) the drawer shows it in the same `UnsentNote`, until its **discard** or until a box is back
+  with the text in it (#945). The three exits are `useOverlayExit`'s (`client/src/hooks/useOverlayExit.ts`), the one copy of the rule for every overlay: it
+  asks the overlay whether it must stay at the moment of the gesture, and arms Back again after a refusal, since that press spent the history entry.
+  `test/guards/overlay-exit.test.ts` refuses a second copy. No `window.confirm`: a dialog on a phone is worse than a drawer that stays open.
 - **`QuestionPanel` is the terminal's AskUserQuestion dialog, not a chip wrap.** The question
   is the heading; each option is a full-width row — 15/500 label over a 13px description —
   and the picked row takes an ink border plus ring and a paper fill. Each row carries
@@ -158,6 +161,7 @@ and plan panels' note, [remote-message](remote-message.md) for the follow-up the
     - client/src/components/ComposerSuggestion.tsx
     - client/src/lib/panelCollapse.ts
     - client/src/lib/pendingReply.ts
+    - client/src/hooks/useOverlayExit.ts
     - client/src/hooks/useBackClose.ts
   kind: subsystem
   verified: 38e605b3770208499442089fc8d5b93b3d28dc8a

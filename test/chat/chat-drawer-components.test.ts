@@ -4,7 +4,7 @@ import assert from 'node:assert';
 
 import { act, createElement as h } from 'react';
 
-import { $, click, installDom, json, render, settle, test, typeInto, type Dom } from '../client-dom.js';
+import { $, click, installDom, json, render, settle, test, typeInto, type Dom, type Mounted } from '../client-dom.js';
 import type { ChatMessage, ChatToolCall, Session, SessionChat, SessionSpend } from '../../shared/types.js';
 
 const SID = '3f2a9c4e-7b1d-4e8a-9c2f-5d6e7a8b9c01';
@@ -345,6 +345,14 @@ export async function run(): Promise<number> {
     const ended = (over: Partial<Session> = {}) => session({ surface: 'dashboard', status: 'idle', ...over });
     const windowBox = (root: ParentNode) => $<HTMLTextAreaElement>(root, '.qpanel.msg textarea');
     const resumeBox = (root: ParentNode) => $<HTMLTextAreaElement>(root, '.qpanel.resume textarea');
+    const unsentText = (root: ParentNode) => root.querySelector('.chat-pinned .qp-unsent')?.textContent ?? null;
+    const escape = () => act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); });
+    /** Discard on the first note. */
+    const discard = (root: ParentNode) => click([...root.querySelectorAll<HTMLButtonElement>('.chat-pinned .qpanel.gone .qp-term')].find(b => b.textContent === 'discard')!);
+    const nextStepPage = (url: string) => page(url.includes('after=') ? [] : [msg('a1', 'assistant', '', [{
+      name: 'mcp__ccd_turn__wrap_up', detail: '', body: 'next?',
+      nextStep: { ask: 'Next?', recommended: false, choices: [{ label: 'Go', reply: 'go' }, { label: 'Wait', reply: 'wait' }] }
+    }])]);
 
     tally(await test('a reply window that ends mid-sentence: the resume box opens with the text', async () => {
       api.message = replyWindow('m1');
@@ -364,9 +372,106 @@ export async function run(): Promise<number> {
       await typeInto(resumeBox(m.container), 'half a reply');
       const again = (s: Session) => m.rerender(h(ChatDrawer, { session: s, onClose: () => {}, spawnAvailable: true }));
       await again(ended({ status: 'working' }));
-      assert.ok(m.container.querySelector('.qpanel') === null, 'no box while it works');
+      assert.ok(m.container.querySelector('.qpanel textarea') === null, 'no box while it works');
+      assert.strictEqual(unsentText(m.container), 'half a reply', 'the note shows it meanwhile');
       await again(ended());
       assert.strictEqual(resumeBox(m.container).value, 'half a reply');
+      assert.strictEqual(unsentText(m.container), null, 'and goes once the box is back');
+      await done(m);
+    }));
+
+    /** Escape, the scrim and two real Backs. After each Back the drawer's own history entry must be there again, or the next one would leave the page. */
+    const strayExits = async (m: Mounted) => {
+      await escape();
+      await click($(m.container, '.chat-back'));
+      for (const label of ['first Back', 'second Back']) {
+        await act(async () => { window.history.back(); });
+        await later(20);
+        assert.deepStrictEqual(window.history.state, { chatDrawer: true }, label);
+      }
+    };
+
+    tally(await test('a reply window of a terminal session that ends mid-sentence: a note holds the text and the drawer open until Discard', async () => {
+      api.message = replyWindow('m1');
+      const { m, closes } = await mount(session());
+      await typeInto(windowBox(m.container), 'half a reply');
+      assert.strictEqual(unsentText(m.container), null, 'no note while the box shows it');
+      api.message = null;
+      await dom.tick();
+      assert.ok(m.container.querySelector('.chat-pinned textarea') === null, 'no box is left');
+      assert.strictEqual(unsentText(m.container), 'half a reply');
+      await strayExits(m);
+      assert.strictEqual(closes.n, 0);
+      await discard(m.container);
+      assert.strictEqual(unsentText(m.container), null);
+      await escape();
+      assert.strictEqual(closes.n, 1);
+      await done(m);
+    }));
+
+    tally(await test('a terminal session\'s next reply window takes the text from the note back into its box', async () => {
+      api.message = replyWindow('m1');
+      const { m } = await mount(session());
+      await typeInto(windowBox(m.container), 'half a reply');
+      api.message = null;
+      await dom.tick();
+      api.message = replyWindow('m2');
+      await dom.tick();
+      assert.deepStrictEqual([windowBox(m.container).value, unsentText(m.container)], ['half a reply', null]);
+      await done(m);
+    }));
+
+    tally(await test('a blank follow-up leaves no note when its window ends, and Escape closes', async () => {
+      api.message = replyWindow('m1');
+      const { m, closes } = await mount(session());
+      await typeInto(windowBox(m.container), '  \n');
+      api.message = null;
+      await dom.tick();
+      assert.strictEqual(unsentText(m.container), null);
+      await escape();
+      assert.strictEqual(closes.n, 1);
+      await done(m);
+    }));
+
+    tally(await test('a terminal session\'s reply that is sent and accepted leaves no note', async () => {
+      api.message = replyWindow('m1');
+      const { m, closes } = await mount(session());
+      await typeInto(windowBox(m.container), 'a whole reply');
+      await click($(m.container, '.qpanel.msg .qp-send'));
+      assert.ok(m.container.querySelector('.qpanel.sent'), 'accepted');
+      assert.strictEqual(unsentText(m.container), null, 'while the sent line shows');
+      api.message = null;
+      await dom.tick();
+      assert.strictEqual(unsentText(m.container), null, 'after the window ended');
+      await escape();
+      assert.strictEqual(closes.n, 1);
+      await done(m);
+    }));
+
+    tally(await test('a set-aside text and a follow-up without a box are two notes, each with its own Discard', async () => {
+      api.message = replyWindow('m1');
+      api.chat = nextStepPage;
+      const { m } = await mount(session());
+      await typeInto(windowBox(m.container), 'first');
+      await click(m.container.querySelectorAll('.qpanel.msg .qp-opt')[0]);
+      await typeInto(windowBox(m.container), 'second');
+      api.message = null;
+      await dom.tick();
+      assert.deepStrictEqual(texts(m.container, '.chat-pinned .qp-unsent'), ['first', 'second']);
+      await discard(m.container);
+      assert.deepStrictEqual(texts(m.container, '.chat-pinned .qp-unsent'), ['second']);
+      await done(m);
+    }));
+
+    tally(await test('hand-over with text in the resume box: the composer goes, the note keeps the text and holds the drawer open', async () => {
+      api.spawn = () => ({ surface: 'desktop' });
+      const { m, closes } = await mount(ended(), { spawnAvailable: true, desktopAvailable: true });
+      await typeInto(resumeBox(m.container), 'half a reply');
+      await click($(m.container, 'button.chat-desktop'));
+      assert.ok(m.container.querySelector('.qpanel.resume textarea') === null, 'the composer is gone');
+      assert.strictEqual(unsentText(m.container), 'half a reply');
+      await strayExits(m);
+      assert.strictEqual(closes.n, 0);
       await done(m);
     }));
 
@@ -387,12 +492,6 @@ export async function run(): Promise<number> {
       await done(m);
     }));
 
-    const nextStepPage = (url: string) => page(url.includes('after=') ? [] : [msg('a1', 'assistant', '', [{
-      name: 'mcp__ccd_turn__wrap_up', detail: '', body: 'next?',
-      nextStep: { ask: 'Next?', recommended: false, choices: [{ label: 'Go', reply: 'go' }, { label: 'Wait', reply: 'wait' }] }
-    }])]);
-    const setAside = (root: ParentNode) => root.querySelector('.chat-pinned .qp-unsent')?.textContent ?? null;
-
     tally(await test('a next-step tap over a half-typed reply keeps the text in a note, through the send and the end of the window, until Discard', async () => {
       api.message = replyWindow('m1');
       api.chat = nextStepPage;
@@ -400,19 +499,18 @@ export async function run(): Promise<number> {
       const rows = () => m.container.querySelectorAll('.qpanel.msg .qp-opt');
       await typeInto(windowBox(m.container), 'half a reply');
       await click(rows()[0]);
-      assert.deepStrictEqual([windowBox(m.container).value, setAside(m.container)], ['go', 'half a reply']);
+      assert.deepStrictEqual([windowBox(m.container).value, unsentText(m.container)], ['go', 'half a reply']);
       await click(rows()[1]);
-      assert.deepStrictEqual([windowBox(m.container).value, setAside(m.container)], ['wait', 'half a reply'], 'a picked reply is not typed text');
+      assert.deepStrictEqual([windowBox(m.container).value, unsentText(m.container)], ['wait', 'half a reply'], 'a picked reply is not typed text');
       await click($(m.container, '.qpanel.msg .qp-send'));
       assert.ok(m.container.querySelector('.qpanel.sent'), 'accepted');
       api.message = null;
       await dom.tick();
-      assert.deepStrictEqual([resumeBox(m.container).value, setAside(m.container)], ['', 'half a reply']);
-      const escape = () => act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); });
+      assert.deepStrictEqual([resumeBox(m.container).value, unsentText(m.container)], ['', 'half a reply']);
       await escape();
       assert.strictEqual(closes.n, 0, 'the note holds the drawer open');
-      await click([...m.container.querySelectorAll<HTMLButtonElement>('.chat-pinned .qpanel.gone .qp-term')].find(b => b.textContent === 'discard')!);
-      assert.strictEqual(setAside(m.container), null);
+      await discard(m.container);
+      assert.strictEqual(unsentText(m.container), null);
       await escape();
       assert.strictEqual(closes.n, 1);
       await done(m);
@@ -426,7 +524,7 @@ export async function run(): Promise<number> {
       await click(rows()[0]);
       await typeInto(resumeBox(m.container), 'second');
       await click(rows()[1]);
-      assert.deepStrictEqual([resumeBox(m.container).value, setAside(m.container)], ['wait', 'first\n\nsecond']);
+      assert.deepStrictEqual([resumeBox(m.container).value, unsentText(m.container)], ['wait', 'first\n\nsecond']);
       await done(m);
     }));
 
