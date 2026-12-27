@@ -96,8 +96,10 @@ export function syncRequest(repo: OkRepo, s: SyncSettings, host: SyncHost): Spaw
 /**
  * What `run` is doing in `data`. A row that is not in the payload is not proof of an end: the scan caps its rows by recency, and a sync parked on its
  * question writes nothing, so absence only ends a run after `SYNC_UNSEEN_TTL_MS` — or `SYNC_NEVER_SEEN_TTL_MS` for a run whose row never showed.
- * An API-error row whose process is still alive is not an end either: a server error's retry can land seconds later, and forgetting the run then would
- * re-arm Sync beside a child still at work. The `incomplete` status bounds it, since the row goes `idle` when it turns stale.
+ * Nor is an `incomplete` row whose process is still alive, in two cases, because forgetting the run would re-arm Sync beside a child still at work. One is an
+ * API error: a server error's retry can land seconds later, and the row goes `idle` when it turns stale, which bounds the wait. The other is an open turn
+ * (`turnOpen`): `verify` can run longer than the Active window without writing a record. Only the end of the process bounds that one, so a child that hangs
+ * keeps the key on "Syncing", which opens the chat, where Stop is for a child this server started.
  */
 export function syncPhase(run: SyncRun, data: SessionsResponse | null, nowMs: number): SyncPhase {
   if (!data) return { kind: 'unseen' };
@@ -105,8 +107,9 @@ export function syncPhase(run: SyncRun, data: SessionsResponse | null, nowMs: nu
   if (launch) return launch.state === 'failed' ? { kind: 'failed', error: launch.error ?? null } : { kind: 'launching' };
   const row = data.sessions.find(s => s.id === run.sessionId);
   if (row) {
-    const mayRetry = row.status === 'incomplete' && !!row.apiError && (!!row.stopState || !!row.processLive);
-    return row.status === 'working' || row.status === 'question' || mayRetry ? { kind: 'running', session: row } : { kind: 'ended' };
+    const processAlive = !!row.stopState || !!row.processLive;
+    const stillAtWork = row.status === 'incomplete' && processAlive && (!!row.apiError || !!row.turnOpen);
+    return row.status === 'working' || row.status === 'question' || stillAtWork ? { kind: 'running', session: row } : { kind: 'ended' };
   }
   return nowMs - run.launchedAtMs < (run.seen ? SYNC_UNSEEN_TTL_MS : SYNC_NEVER_SEEN_TTL_MS) ? { kind: 'unseen' } : { kind: 'ended' };
 }
