@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { git, readState, writeState } from '../tools/git-sync.mjs'
+import { SUBCOMMANDS, git, readState, writeState } from '../tools/git-sync.mjs'
 import { world } from './world.mjs'
 
 const CLI_PATH = fileURLToPath(new URL('../tools/git-sync.mjs', import.meta.url))
@@ -117,4 +117,68 @@ test('T1.8 world stubs run whatever package.json lies in the temp directory', (t
   const result = spawnSync(path.join(w.root, 'stubs', 'gh'), [], { env: w.env, encoding: 'utf8' })
   assert.equal(result.status, 0, result.stderr)
   assert.equal(result.stdout, 'hi')
+})
+
+// R51: `main` is the one home for an error that is not a `Stop`. One row per phase, each making that phase throw one: `git` is the tail of the git call that
+// fails (`w.failGit`), `state` a state file the phase reads and trips over. The table is compared with the engine's own list, so a new subcommand
+// without a row fails it. `report` is the one exception: no phase reads its state.
+const ENGINE_FAILURES = {
+  preflight: { git: 'status --porcelain' },
+  'stage-scan': { git: 'rev-parse --git-path index' },
+  sync: { git: 'status --porcelain' },
+  survey: { git: 'worktree list --porcelain' },
+  plan: { state: { survey: { ok: true, branches: [] } } },
+  verify: { git: 'rev-parse HEAD' },
+  'push-trunk': { git: 'rev-parse refs/heads/main' },
+  apply: { git: 'worktree list --porcelain', state: { plan: { ok: true, actions: [] } }, partial: true },
+}
+
+test('T1.9 engine-failure table: it has a row for every subcommand but report', () => {
+  assert.deepEqual(Object.keys(ENGINE_FAILURES), SUBCOMMANDS.filter((cmd) => cmd !== 'report'))
+})
+
+for (const [cmd, row] of Object.entries(ENGINE_FAILURES)) {
+  test(`T1.9 engine-failure table: ${cmd} exits 1 with an empty stdout, leaves its state file, and report names it`, (t) => {
+    const w = world(t)
+    const ctx = w.ctx(w.a)
+    for (const [name, state] of Object.entries(row.state ?? {})) writeState(ctx, name, state)
+    if (row.git) w.failGit(row.git)
+
+    const result = w.cli(w.a, [cmd])
+    assert.equal(result.status, 1, result.stdout + result.stderr)
+    assert.equal(result.stdout, '')
+    assert.match(result.stderr, /\n {4}at /, 'the stack goes to stderr')
+
+    const state = readState(ctx, cmd)
+    if (row.partial) {
+      assert.equal(state.partial, true, 'apply keeps the results it wrote itself (R36)')
+    } else {
+      assert.deepEqual({ ...state, detail: null }, { ok: false, cmd, stop: 'engine-failure', detail: null })
+      assert.deepEqual(Object.keys(state.detail), ['message'])
+      if (row.git) assert.equal(state.detail.message, `git ${row.git} failed: fatal: planted failure`, 'the first line only')
+      else assert.ok(state.detail.message && result.stderr.includes(state.detail.message), state.detail.message)
+    }
+
+    fs.rmSync(path.join(w.root, 'stubs', 'git'), { force: true })
+    const report = w.cli(w.a, ['report'])
+    assert.equal(report.status, 0, report.stderr)
+    assert.ok(report.json.markdown.includes(row.partial ? `${cmd} stopped early: ` : `Stopped at ${cmd}: engine-failure — `), report.json.markdown)
+  })
+}
+
+// The state dir's own path taken by a file makes every state write throw. `apply` writes its partial state itself, so it is held to the same rule.
+test('T1.10 a state write that fails too never hides the engine failure behind it', (t) => {
+  for (const cmd of ['sync', 'apply']) {
+    const w = world(t)
+    fs.writeFileSync(path.join(w.a, '.git', 'git-sync'), 'not a directory\n')
+    const planFile = path.join(w.root, 'hand plan.json')
+    fs.writeFileSync(planFile, '{"actions":[]}')
+    w.failGit(ENGINE_FAILURES[cmd].git)
+
+    const result = w.cli(w.a, cmd === 'apply' ? [cmd, '--plan', planFile] : [cmd])
+    assert.equal(result.status, 1, result.stdout + result.stderr)
+    assert.equal(result.stdout, '')
+    assert.match(result.stderr, /GitError: .*planted failure/, cmd)
+    assert.doesNotMatch(result.stderr, /EEXIST|ENOTDIR/, cmd)
+  }
 })

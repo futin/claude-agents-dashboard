@@ -158,7 +158,7 @@ export function gitRaw(root, args, opts = {}) {
 }
 
 // Thrown by any phase that needs to stop the whole run; `main` is the only catcher, turning it
-// into the `ok:false` envelope instead of a stack trace. `detail` is free-form context for the
+// into the `ok:false` envelope instead of a stack trace. Any other error is `main`'s too (R51). `detail` is free-form context for the
 // eventual report — a cwd, a branch name, a git stderr tail — whatever explains the stop.
 export class Stop extends Error {
   constructor(stop, detail) {
@@ -212,6 +212,17 @@ export function readState(ctx, name) {
 export function writeState(ctx, name, obj) {
   fs.mkdirSync(ctx.stateDir, { recursive: true })
   fs.writeFileSync(path.join(ctx.stateDir, `${name}.json`), `${JSON.stringify(obj, null, 2)}\n`)
+}
+
+// R51: the state an engine failure leaves behind. The caller is about to rethrow the error, which matters more than the record of it, so a write that fails
+// as well (a full disk, often the same cause) is dropped. True when the state is on disk.
+function recordFailure(ctx, name, obj) {
+  try {
+    writeState(ctx, name, obj)
+    return true
+  } catch {
+    return false
+  }
 }
 
 // Reads `key` from git config (repo-local overriding global, git's own precedence), returning
@@ -343,9 +354,12 @@ export function repo(cwd, opts = {}) {
   }
 }
 
+// The gitDir directories that exist only while a rebase is in progress, one per backend.
+const REBASE_DIRS = ['rebase-merge', 'rebase-apply']
+
 // gitDir markers of an operation left mid-flight. R5: bisect is either of BISECT_LOG/BISECT_START
 // (the brief only names the former; a `bisect start` with no bad/good yet has only the latter).
-const IN_PROGRESS_MARKERS = ['rebase-merge', 'rebase-apply', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'BISECT_LOG', 'BISECT_START']
+const IN_PROGRESS_MARKERS = [...REBASE_DIRS, 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'BISECT_LOG', 'BISECT_START']
 
 // A previous run's files never survive into this one — a stale plan.json or verify.json read by
 // this run's later phases would be silently wrong. `deleted.log` (the running record of what past
@@ -364,10 +378,10 @@ function resetStateDir(ctx) {
 // Phase 0 (§4, §6). Refusals run in exactly this order — linked-worktree first because checking
 // out the trunk there later would fail against the main tree that already holds it; the two that
 // `repo()` folds together (no-origin, no-trunk) come last since they're what every later phase
-// also needs resolved. R9: every refusal must run — and pass — before anything is mutated. A linked
+// also needs resolved, and `trunk-held` needs the trunk they resolve. R9: every refusal must run — and pass — before anything is mutated. A linked
 // worktree shares `commonDir` (and so `stateDir`) with its main tree, so clearing state before this
 // check would let a run invoked from the wrong place wipe the main tree's in-flight survey/plan/
-// verify state and only then refuse; the reset moves below all five checks so a refused run never
+// verify state and only then refuse; the reset moves below every check so a refused run never
 // touches disk.
 function preflight(ctx) {
   if (ctx.linked) throw new Stop('linked-worktree', { root: ctx.root })
@@ -380,6 +394,12 @@ function preflight(ctx) {
   const startBranch = headRef.stdout.trim()
 
   const r = repo(ctx.root, { env: ctx.env }) // throws no-origin / no-trunk
+
+  // #931: git never checks a branch out in two trees, so `sync` could not reach this trunk, and would only find out after phase 1 had committed.
+  if (startBranch !== r.trunk) {
+    const holder = listWorktrees(r, { dirty: false }).find((wt) => wt.branch === r.trunk)
+    if (holder) throw new Stop('trunk-held', { path: holder.path, trunk: r.trunk, prunable: holder.prunable })
+  }
 
   resetStateDir(ctx)
 
@@ -636,7 +656,7 @@ function replaceIndex(index, copy, taken) {
 // failure and a kill at any point all leave it untouched. It is a byte copy, never a `write-tree`: a tree object carries no index flags, so skip-worktree
 // and assume-unchanged bits and intent-to-add entries would be lost — exactly what a user sets to keep a local credential out of commits. It sits next to
 // the index so the rename is atomic, and a repo with no index yet gets none: git starts an empty one at that path. Any error that is not a `Stop`
-// becomes `Stop('scan-failed', …)`, so main's Stop-only catch still has an envelope to emit.
+// becomes `Stop('scan-failed', …)`: another git process holding the index is an ordinary case here, and the user can clear it (R51).
 function stageScan(ctx) {
   repo(ctx.root, { env: ctx.env })
 
@@ -725,11 +745,11 @@ function sync(ctx) {
   // ambiguity warning to stderr — this removes the ambiguity outright instead of relying on that).
   // The create-tracking branch below has no such ambiguity: `-b <trunk>` names a branch to create,
   // never a path, and `--track` takes an explicit revision argument.
-  if (refExists(ctx, `refs/heads/${trunk}`)) {
-    gitOk(ctx.root, [...SAFE_MUTATE_CONFIG, 'checkout', trunk, '--'], { env: ctx.env })
-  } else {
-    gitOk(ctx.root, [...SAFE_MUTATE_CONFIG, 'checkout', '-b', trunk, '--track', `origin/${trunk}`], { env: ctx.env })
-  }
+  // `--no-overwrite-ignore`: by default git replaces an ignored file the trunk tracks without a word, and phase 1 never saw that file, so it would be lost.
+  // Preflight refused a held trunk, but a worktree can take it since; that and a file in the way are the user's to clear, so both are a stop.
+  const target = refExists(ctx, `refs/heads/${trunk}`) ? [trunk, '--'] : ['-b', trunk, '--track', `origin/${trunk}`]
+  const checkout = git(ctx.root, [...SAFE_MUTATE_CONFIG, 'checkout', '--no-overwrite-ignore', ...target], { env: ctx.env })
+  if (checkout.status !== 0) throw new Stop('checkout-failed', { trunk, switchedFrom, stderr: checkout.stderr.trim() })
 
   const upstream = git(ctx.root, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', `${trunk}@{upstream}`], {
     env: ctx.env,
@@ -748,6 +768,11 @@ function sync(ctx) {
     { env: ctx.env },
   )
   if (rebaseResult.status !== 0) {
+    // Git can also refuse before the rebase starts: a local edit hidden from `git status` (`--skip-worktree`, `--assume-unchanged`) is in the way, or
+    // `origin/<trunk>` does not exist. Nothing is in progress then, so `--abort` would fail too, and its error would hide the real one.
+    if (!REBASE_DIRS.some((dir) => fs.existsSync(path.join(ctx.gitDir, dir)))) {
+      throw new Stop('rebase-refused', { trunk, switchedFrom, stderr: rebaseResult.stderr.trim() })
+    }
     // Unmerged paths are read before `--abort` unwinds the in-progress rebase — afterwards there's
     // nothing left to diff.
     const raw = gitRaw(ctx.root, ['diff', '--name-only', '--diff-filter=U', '-z'], { env: ctx.env })
@@ -755,7 +780,9 @@ function sync(ctx) {
     // `--abort` checks the tree back out to the pre-rebase tip internally, so it's exactly as capable
     // of triggering a hostile `post-checkout` (or being steered by a hostile `rebase.*`/`commit.gpgSign`)
     // as the two explicit checkouts above — it gets the same guard for the same reason.
-    gitOk(ctx.root, [...SAFE_MUTATE_CONFIG, 'rebase', '--abort'], { env: ctx.env })
+    const abort = git(ctx.root, [...SAFE_MUTATE_CONFIG, 'rebase', '--abort'], { env: ctx.env })
+    // The tree is still in the rebase then, which `rebase-conflict` promises it is not.
+    if (abort.status !== 0) throw new Stop('abort-failed', { files, switchedFrom, stderr: abort.stderr.trim() })
     throw new Stop('rebase-conflict', { files, switchedFrom })
   }
 
@@ -1151,7 +1178,7 @@ const WORKTREE_JUNK_SEGMENTS = new Set([
 // bisect records where it started in BISECT_START (a branch name, or a SHA when it started detached — only an existing branch counts). `gitDir`
 // is the tree's own git dir, since both live per worktree. `null` when neither operation is in progress.
 function heldBranch(repo, gitDir) {
-  for (const dir of ['rebase-merge', 'rebase-apply']) {
+  for (const dir of REBASE_DIRS) {
     const file = path.join(gitDir, dir, 'head-name')
     if (!fs.existsSync(file)) continue
     const ref = fs.readFileSync(file, 'utf8').trim()
@@ -2609,6 +2636,7 @@ const APPLY_STEPS = {
 // worktree the prune would have dropped still holds its branch, so `delete-local` skips it. Any error inside one action is that action's `failed`
 // result — `git-failed` for a git call, `internal` for anything else — and the rest still run. An error outside every action (listing the worktrees
 // around the prune, say) writes what has run so far as a `partial` apply.json and then rethrows, so the caller still sees an engine failure (R33)
+// — with `stateWritten` set on the error, so that `main` leaves that file as it is (R51) —
 // while the report still prints a recovery line for every deletion this run made.
 function apply(ctx, planFile) {
   if (ctx.linked) throw new Stop('linked-worktree', { root: ctx.root })
@@ -2638,7 +2666,7 @@ function apply(ctx, planFile) {
     }
   } catch (err) {
     warnings.push(`apply stopped early: ${err.message}; results cover only the actions before it`)
-    writeState(ctx, 'apply', { ok: true, cmd: 'apply', partial: true, pruned, results, warnings })
+    err.stateWritten = recordFailure(ctx, 'apply', { ok: true, cmd: 'apply', partial: true, pruned, results, warnings })
     throw err
   }
   return { pruned, results, warnings }
@@ -3036,7 +3064,8 @@ export function main(argv) {
 
   // Each phase's own Stop (a refusal, not a bug) is caught here and turned into the same ok:false
   // envelope the not-a-repo case above uses — the one place main() decides exit code 2 vs a thrown
-  // error propagating out as a crash.
+  // error propagating out as a crash. R51: that error is recorded first, here and in no phase, so `report` can say where the run stopped whichever phase
+  // it came from. Exit 1, the empty stdout and the stack on stderr stay (R33).
   try {
     if (cmd === 'preflight') return emit(ctx, { ok: true, cmd, ...preflight(ctx) })
     if (cmd === 'stage-scan') return emit(ctx, { ok: true, cmd, ...stageScan(ctx) })
@@ -3049,7 +3078,11 @@ export function main(argv) {
     // `report` is the last of SUBCOMMANDS, which `cmd` was checked against above, so nothing falls through.
     return emit(ctx, { ok: true, cmd, ...report(ctx) })
   } catch (err) {
-    if (!(err instanceof Stop)) throw err
+    if (!(err instanceof Stop)) {
+      const [message] = String(err?.message ?? err).split('\n')
+      if (!err?.stateWritten) recordFailure(ctx, cmd, { ok: false, cmd, stop: 'engine-failure', detail: { message } })
+      throw err
+    }
     return emit(ctx, { ok: false, cmd, stop: err.stop, detail: err.detail })
   }
 }

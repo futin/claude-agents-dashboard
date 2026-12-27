@@ -47,9 +47,9 @@ Run state lives in `<git-common-dir>/git-sync/` of the target repo — never com
 
 | # | Phase | Owner | Behaviour |
 | --- | --- | --- | --- |
-| 0 | Preflight | script | Refuse (`ok:false`, `stop`) when a rebase, merge, cherry-pick or bisect is in progress, HEAD is detached, there is no `origin` remote, or the trunk cannot be determined. Record the start branch and start HEAD SHA. |
+| 0 | Preflight | script | Refuse (`ok:false`, `stop`) when a rebase, merge, cherry-pick or bisect is in progress, HEAD is detached, there is no `origin` remote, the trunk cannot be determined, or another worktree has it checked out (`trunk-held`). Record the start branch and start HEAD SHA. |
 | 1 | Commit | script + model | Only when the tree is dirty. `stage-scan` stages everything and scans it (§8). A hit stops with the index as it was. Otherwise the model writes one conventional-commit message from the staged stat and commits on the current branch. |
-| 2 | Sync trunk | script | `fetch --all --prune`; check out the trunk; rebase it onto the fetched `origin/<trunk>` (never `git pull`). A conflict runs `rebase --abort` and stops. A fetch failure stops — classifying against a stale origin is unsafe. |
+| 2 | Sync trunk | script | `fetch --all --prune`; check out the trunk; rebase it onto the fetched `origin/<trunk>` (never `git pull`). A conflict runs `rebase --abort` and stops; an abort that fails stops as `abort-failed`, and a rebase git refuses to start as `rebase-refused`. A trunk that cannot be checked out stops as `checkout-failed`. A fetch failure stops — classifying against a stale origin is unsafe. |
 | 3 | Survey | script | Read-only classification (§5) plus detected checks (§9) and the push rules (§6). |
 | 4 | Decision round | model + script | Every question at once (§7), as `survey` pre-chunked them; `plan` turns the answers into `plan.json`. Skipped when nothing needs deciding. |
 | 5 | Verify | script | Install when needed, run the checks, write `verify.json` keyed to the trunk HEAD SHA. |
@@ -236,10 +236,12 @@ model reads a log tail only when a check fails. A `.nvmrc` that does not match t
 
 Every subcommand prints JSON with `ok`. `ok:false` carries `stop` (a machine-readable reason) and `detail`; the skill stops at that phase and reports — it
 never works around a stop. Named stops: `in-progress-operation`, `detached-head`, `no-origin`, `no-trunk`, `secret-or-junk-staged`, `fetch-failed`,
-`rebase-conflict`, `no-upstream`, plus `not-a-repo`, `linked-worktree`, `dirty-tree`, `scan-failed`, `no-survey`, `bad-answers`, `no-plan`, `bad-plan`
-and `bad-state` (§15, §16). A rejected trunk push is reported with its `detail` and not retried; "re-run /git-sync" is suggested only when that
-`detail` is a non-fast-forward (the other machine pushed in between), since auth, a protected trunk or a missing `origin/<trunk>` would fail again.
-Exit code 1 is not a stop: with `Usage:` on stderr it is a malformed call, and anything else is an engine failure the skill stops on (R33).
+`rebase-conflict`, `no-upstream`, plus `not-a-repo`, `linked-worktree`, `dirty-tree`, `scan-failed`, `no-survey`, `bad-answers`, `no-plan`, `bad-plan`,
+`bad-state`, `trunk-held`, `checkout-failed`, `rebase-refused` and `abort-failed` (§15, §16). A rejected trunk push is reported with its `detail` and not
+retried; "re-run /git-sync" is suggested only when that `detail` is a non-fast-forward (the other machine pushed in between), since auth, a protected
+trunk or a missing `origin/<trunk>` would fail again.
+Exit code 1 is not a stop: with `Usage:` on stderr it is a malformed call, and anything else is an engine failure the skill stops on (R33),
+recorded in the phase's state file as `engine-failure` (R51).
 
 ## 12. Report
 
@@ -469,6 +471,17 @@ Rulings made while the tasks were implemented that change behaviour this spec de
   it or only pushed it. An unstarted branch that a worktree holds leaves the merged set, clean or dirty, so its worktree is always a question and no
   standing answer (`unattended`, `--auto-merged`, `--auto-clean`) removes it. One with no worktree is still deleted with the merged set, and a picked Remove
   still takes the branch along: its tip is proven merged. R37 holds for branches whose own commits landed.
+- R51 — `main()` is the one home for an engine failure (2026-12-27, #931, completes R33). It turned only a `Stop` into an envelope, so each phase had to
+  convert its own git errors: push-trunk did (R21), then `apply` (R36), then `stage-scan` (R35, R44), and `sync` never did, so a trunk held by another
+  worktree left a stack trace and a report that said nothing. An error that is not a `Stop` now writes `<cmd>.json` as `{ok: false, cmd, stop:
+  'engine-failure', detail: {message}}`, `message` being the error's first line, and is rethrown unchanged: exit 1, an empty stdout and the stack on
+  stderr stay as in R33. Two limits: the `partial` apply.json that R36 writes is kept, and a state write that fails as well never replaces the original
+  error. So R21, R36 and R44 are no pattern to copy: a phase names a stop only for a failure the user's ordinary repo can cause and the user can clear.
+  By that rule `preflight` stops with `trunk-held` before anything is committed or cleared, and `sync` with `checkout-failed`, `rebase-refused` and
+  `abort-failed`. `rebase-refused` is a rebase that never started (no `rebase-merge` or `rebase-apply` in the git dir): an edit hidden by `--skip-worktree`
+  is in the way, or `origin/<trunk>` is missing. There is nothing to abort then, so it carries the rebase's own stderr. The two checkouts pass
+  `--no-overwrite-ignore`, since git's default replaces an ignored file the trunk tracks, which no commit and no `git status` shows. `git rebase` has no such
+  option, so an ignored file that only the fetched commits track is still replaced.
 - Phase B (2026-10-15): PR-only trunks — `main` of the dashboard repo accepts changes only through a pull request, so git-sync reads the trunk's rules
   (§6), never pushes a PR-only trunk, and offers to carry its local commits to a PR branch (`carry-trunk`, invariant 11). The design and the rest of the
   release pipeline are in `docs/superpowers/specs/2026-10-15-release-pipeline-design.md`.

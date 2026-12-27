@@ -236,6 +236,14 @@ export function world(t, { host = 'github.com' } = {}) {
     return () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n') : [])
   }
 
+  // Puts a `git` in front of the real one that fails every call whose arguments end in `tail`, with a two-line stderr, and passes the rest through.
+  function failGit(tail) {
+    const file = path.join(stubsDir, 'git')
+    const fail = `printf 'fatal: planted failure\\nhint: second line\\n' >&2; exit 128`
+    fs.writeFileSync(file, `#!/bin/sh\ncase "$*" in *' ${tail}') ${fail};; esac\nexec '${path.join(binDir, 'git')}' "$@"\n`, { mode: 0o755 })
+    fs.chmodSync(file, 0o755)
+  }
+
   // Resolves a Ctx the way a subcommand would, but against this world's sandboxed env — so a
   // direct-import test can call `context()` itself without falling through to the test process's
   // own ambient HOME/PATH/global gitconfig (constraints.md: the suite never touches those).
@@ -243,5 +251,5 @@ export function world(t, { host = 'github.com' } = {}) {
     return context(dir, { env })
   }
 
-  return { root, origin: originPath, a: aPath, b: bPath, env, git, gitIn, commit, stub, calls, cli, start, logFetches, ctx, rules }
+  return { root, origin: originPath, a: aPath, b: bPath, env, git, gitIn, commit, stub, calls, cli, start, logFetches, failGit, ctx, rules }
 }

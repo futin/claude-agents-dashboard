@@ -121,6 +121,14 @@ test('T14.8 not-a-repo and linked-worktree are relayed directly, never through r
   }
 })
 
+// #931: a stop without a row leaves the model to improvise. Read from the engine's source, so a new stop needs its row.
+test('T14.11 every stop the engine throws has a row in the stop table', () => {
+  const engine = fs.readFileSync(fileURLToPath(new URL('../tools/git-sync.mjs', import.meta.url)), 'utf8')
+  const stops = new Set([...engine.matchAll(/new Stop\('([a-z-]+)'/g)].map((m) => m[1]))
+  for (const stop of ['trunk-held', 'checkout-failed', 'rebase-refused', 'abort-failed']) assert.ok(stops.has(stop), `the engine throws ${stop}`)
+  for (const stop of stops) assert.ok(skill().includes(`\n| \`${stop}\` |`), `no stop table row for ${stop}`)
+})
+
 // The skill ships in the dashboard plugin, so every engine call goes through the plugin root Claude Code substitutes into the skill text at load time.
 // The braced form is the one substituted; a bare `$CLAUDE_PLUGIN_ROOT` reaches Bash unexpanded and empty, and `~/.claude/skills/` is the old home.
 test('T14.9 every engine call goes through the plugin root', () => {

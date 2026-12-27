@@ -346,3 +346,64 @@ test('T2.9 an origin/HEAD pointing at a slashed branch keeps the whole name as t
   assert.equal(result.json.ok, true, result.stdout)
   assert.equal(result.json.trunk, 'release/x')
 })
+
+// #931: git refuses to check a branch out in two trees, so `sync` could never reach a trunk another worktree holds. Preflight says so before phase 1 has
+// committed anything, and before an earlier run's state is cleared.
+function heldTrunk(w) {
+  w.git(w.a, 'checkout', '-b', 'feat')
+  const wt = path.join(fs.realpathSync(w.root), 'wt main')
+  w.git(w.a, 'worktree', 'add', wt, 'main')
+  return wt
+}
+
+test('T2.10 trunk-held: a linked worktree on the trunk stops preflight and leaves the earlier state files', (t) => {
+  const w = world(t)
+  const wt = heldTrunk(w)
+  const ctx = w.ctx(w.a)
+  fs.mkdirSync(ctx.stateDir, { recursive: true })
+  const surveyContent = '{"earlier":true}\n'
+  fs.writeFileSync(path.join(ctx.stateDir, 'survey.json'), surveyContent)
+
+  const result = w.cli(w.a, ['preflight'])
+  assert.equal(result.status, 2, result.stdout + result.stderr)
+  assert.equal(result.json.stop, 'trunk-held')
+  assert.deepEqual(result.json.detail, { path: wt, trunk: 'main', prunable: false })
+  assert.equal(fs.readFileSync(path.join(ctx.stateDir, 'survey.json'), 'utf8'), surveyContent)
+  assert.ok(w.cli(w.a, ['report']).json.markdown.includes('Stopped at preflight: trunk-held'))
+})
+
+test('T2.10b trunk-held: a worktree whose directory was deleted by hand still holds the trunk, and is prunable', (t) => {
+  const w = world(t)
+  const wt = heldTrunk(w)
+  fs.rmSync(wt, { recursive: true })
+
+  const result = w.cli(w.a, ['preflight'])
+  assert.equal(result.json.stop, 'trunk-held', result.stdout + result.stderr)
+  assert.deepEqual(result.json.detail, { path: wt, trunk: 'main', prunable: true })
+
+  w.git(w.a, 'worktree', 'prune')
+  assert.equal(w.cli(w.a, ['preflight']).json.ok, true, 'the prune SKILL.md names clears it')
+})
+
+test('T2.10c trunk-held: a worktree in the middle of a rebase of the trunk holds it too', (t) => {
+  const w = world(t)
+  w.commit(w.b, { file: 'shared.txt', content: 'from b\n', msg: 'b edits shared' })
+  w.git(w.b, 'push', 'origin', 'main')
+  const wt = heldTrunk(w)
+  w.commit(wt, { file: 'shared.txt', content: 'from a\n', msg: 'a edits shared' })
+  w.git(wt, 'fetch', 'origin')
+  assert.notEqual(git(wt, ['rebase', 'origin/main'], { env: w.env }).status, 0, 'setup: rebase should conflict')
+  assert.equal(w.git(wt, 'branch', '--show-current'), '', 'setup: HEAD is detached there')
+
+  const result = w.cli(w.a, ['preflight'])
+  assert.equal(result.json.stop, 'trunk-held', result.stdout + result.stderr)
+  assert.equal(result.json.detail.path, wt)
+})
+
+test('T2.10d no trunk-held on the trunk itself, or while other worktrees hold other branches', (t) => {
+  const w = world(t)
+  w.git(w.a, 'worktree', 'add', path.join(w.root, 'wt feat'), '-b', 'feat')
+  assert.equal(w.cli(w.a, ['preflight']).json.ok, true)
+  w.git(w.a, 'checkout', '-b', 'other')
+  assert.equal(w.cli(w.a, ['preflight']).json.ok, true)
+})

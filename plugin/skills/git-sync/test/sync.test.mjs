@@ -213,7 +213,7 @@ test('T4.10 a failing post-checkout/pre-rebase hook never runs and never blocks 
 // finding first pointed at. `reference-transaction` is the hook that does: hand-verified the same
 // way, `--abort` fires it repeatedly while unwinding the rebase refs, and a `reference-transaction`
 // that exits non-zero makes git itself fail the ref update ("fatal: ref updates aborted by hook",
-// exit 128) — which is exactly `gitOk`'s trigger for an uncaught `GitError` crash, and leaves
+// exit 128) — which stops sync as `abort-failed` (T4.14), and leaves
 // `rebase-merge` behind uncleaned since the abort never completed. `core.hooksPath=/dev/null`
 // suppresses it the same way it suppresses every other hook class. Both hooks are planted so this
 // also re-proves T4.10's case doesn't regress under `--abort` specifically.
@@ -239,4 +239,103 @@ test('T4.11 a failing reference-transaction/post-checkout hook never blocks the 
   assert.equal(fs.existsSync(path.join(ctx.gitDir, 'rebase-apply')), false)
   assert.equal(w.git(w.a, 'status', '--porcelain'), '')
   assert.equal(w.git(w.a, 'rev-parse', 'main'), preSyncTip)
+})
+
+// #931: these git failures left a stack trace and no sync.json. Preflight refuses a held trunk (T2.10), but a worktree can take it after that.
+test('T4.12 checkout-failed: a worktree that takes the trunk after preflight', (t) => {
+  const w = world(t)
+  w.git(w.a, 'checkout', '-b', 'feat')
+  assert.equal(w.cli(w.a, ['preflight']).json.ok, true)
+  const wt = path.join(fs.realpathSync(w.root), 'wt main')
+  w.git(w.a, 'worktree', 'add', wt, 'main')
+
+  const result = w.cli(w.a, ['sync'])
+  assert.equal(result.status, 2, result.stdout + result.stderr)
+  assert.equal(result.json.stop, 'checkout-failed')
+  assert.deepEqual({ ...result.json.detail, stderr: null }, { trunk: 'main', switchedFrom: 'feat', stderr: null })
+  assert.ok(result.json.detail.stderr.includes(wt), result.json.detail.stderr)
+  assert.equal(w.git(w.a, 'branch', '--show-current'), 'feat')
+  assert.ok(w.cli(w.a, ['report']).json.markdown.includes('Stopped at sync: checkout-failed'))
+})
+
+// Git's own default replaces an ignored file on a checkout without a word, so both checkouts ask it not to: an ignored file is in no commit and in no
+// `git status`, so phase 1 never saw it and nothing could bring it back.
+test('T4.13 checkout-failed: an ignored file the checkout would overwrite is kept, with a local trunk and without one', (t) => {
+  for (const localTrunk of [true, false]) {
+    const w = world(t)
+    w.git(w.a, 'checkout', '-b', 'feat')
+    w.commit(w.b, { file: 'local.cfg', content: 'tracked\n', msg: 'track local.cfg' })
+    w.git(w.b, 'push', 'origin', 'main')
+    w.git(w.a, 'fetch', 'origin')
+    if (localTrunk) w.git(w.a, 'branch', '-f', 'main', 'origin/main')
+    else w.git(w.a, 'branch', '-D', 'main')
+    fs.appendFileSync(path.join(w.a, '.git', 'info', 'exclude'), 'local.cfg\n')
+    fs.writeFileSync(path.join(w.a, 'local.cfg'), 'mine\n')
+
+    const result = w.cli(w.a, ['sync'])
+    assert.equal(result.json?.stop, 'checkout-failed', result.stdout + result.stderr)
+    assert.match(result.json.detail.stderr, /local\.cfg/)
+    assert.equal(fs.readFileSync(path.join(w.a, 'local.cfg'), 'utf8'), 'mine\n')
+    assert.equal(w.git(w.a, 'branch', '--show-current'), 'feat')
+  }
+})
+
+test('T4.14 abort-failed: a rebase --abort that fails is named, since the tree is still in the rebase', (t) => {
+  const w = world(t)
+  w.commit(w.b, { file: 'f.txt', content: 'from b\n', msg: 'b edits f' })
+  w.git(w.b, 'push', 'origin', 'main')
+  w.commit(w.a, { file: 'f.txt', content: 'from a\n', msg: 'a edits f' })
+  w.git(w.a, 'checkout', '-b', 'feat')
+  w.failGit('rebase --abort')
+
+  const result = w.cli(w.a, ['sync'])
+  assert.equal(result.status, 2, result.stdout + result.stderr)
+  assert.equal(result.json.stop, 'abort-failed')
+  assert.deepEqual(result.json.detail, { files: ['f.txt'], switchedFrom: 'feat', stderr: 'fatal: planted failure\nhint: second line' })
+  assert.ok(fs.existsSync(path.join(w.a, '.git', 'rebase-merge')), 'the rebase is still in progress')
+})
+
+// The rebase can also refuse before it starts, and then there is nothing to abort: `--abort` fails with "no rebase in progress", which is not the reason.
+// Neither flag shows in `git status`, so the dirty-tree check passes. The second row has a local commit to replay as well, which must survive.
+test('T4.15 rebase-refused: a hidden local edit the rebase would overwrite is kept and named, and no rebase is left', (t) => {
+  for (const [flag, localCommit] of [['--skip-worktree', false], ['--assume-unchanged', true]]) {
+    const w = world(t)
+    w.commit(w.a, { file: 'local.env', content: 'shared\n', msg: 'track local.env' })
+    w.git(w.a, 'push', 'origin', 'main')
+    w.git(w.b, 'pull', '--ff-only')
+    w.commit(w.b, { file: 'local.env', content: 'from b\n', msg: 'b edits local.env' })
+    w.git(w.b, 'push', 'origin', 'main')
+    if (localCommit) w.commit(w.a, { file: 'a.txt', content: 'from a\n', msg: 'a commit' })
+    const tip = w.git(w.a, 'rev-parse', 'main')
+    w.git(w.a, 'checkout', '-b', 'feat')
+    w.git(w.a, 'update-index', flag, 'local.env')
+    fs.writeFileSync(path.join(w.a, 'local.env'), 'secret\n')
+
+    const result = w.cli(w.a, ['sync'])
+    assert.equal(result.status, 2, result.stdout + result.stderr)
+    assert.equal(result.json.stop, 'rebase-refused', `${flag}: ${result.stdout}`)
+    assert.deepEqual({ ...result.json.detail, stderr: null }, { trunk: 'main', switchedFrom: 'feat', stderr: null })
+    assert.match(result.json.detail.stderr, /local\.env/)
+    assert.doesNotMatch(result.json.detail.stderr, /no rebase in progress/i)
+    assert.equal(fs.readFileSync(path.join(w.a, 'local.env'), 'utf8'), 'secret\n')
+    assert.equal(w.git(w.a, 'branch', '--show-current'), 'main')
+    assert.equal(w.git(w.a, 'rev-parse', 'main'), tip)
+    for (const dir of ['rebase-merge', 'rebase-apply']) assert.equal(fs.existsSync(path.join(w.a, '.git', dir)), false, dir)
+    assert.ok(w.cli(w.a, ['report']).json.markdown.includes('Stopped at sync: rebase-refused'))
+  }
+})
+
+test('T4.16 rebase-refused: a trunk that tracks another remote while origin has no such branch', (t) => {
+  const w = world(t)
+  w.git(w.a, 'remote', 'add', 'other', path.join(w.root, 'origin.git'))
+  w.git(w.a, 'fetch', 'other')
+  w.git(w.a, 'branch', '--set-upstream-to', 'other/main', 'main')
+  w.git(w.b, 'push', 'origin', 'main:refs/heads/keep')
+  w.git(w.a, 'config', 'remote.origin.fetch', '+refs/heads/keep:refs/remotes/origin/keep')
+  w.git(w.a, 'update-ref', '-d', 'refs/remotes/origin/main')
+
+  const result = w.cli(w.a, ['sync'])
+  assert.equal(result.status, 2, result.stdout + result.stderr)
+  assert.equal(result.json.stop, 'rebase-refused', result.stdout)
+  assert.match(result.json.detail.stderr, /origin\/main/)
 })
