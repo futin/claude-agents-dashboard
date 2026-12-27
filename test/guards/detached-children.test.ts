@@ -4,7 +4,8 @@
  * The defect this file exists to prevent (#857): git-sync ran its checks and network git calls detached, so that a timeout could kill the whole group, but
  * the timer lived in git-sync itself. Its callers stop it by signalling its group, which a detached child has left, so a hung test suite kept running with
  * no limit at all. #635 and #682 had each added a limit without covering that. In git-sync every detached child is now `bounded-run.mjs`, which ends its
- * group when the engine is gone. A new detached child needs an entry here that says what ends it once its parent is dead.
+ * group when the engine is gone. The routine wrapper had the same hole (#944): a SIGKILL skips its timers and its signal handlers, so its steps now have a
+ * watcher, a second mode of the wrapper itself. A new detached child needs an entry here that says what ends it once its parent is dead.
  */
 import assert from 'node:assert';
 import fs from 'node:fs';
@@ -19,11 +20,13 @@ function test(name: string, fn: () => void): boolean {
 }
 
 const GIT_SYNC = 'plugin/skills/git-sync/tools/git-sync.mjs';
+const WRAPPER = 'plugin/lib/run-routine.mjs';
 
 /** Every file that may hold a `detached: true`, and why that is right. A known defect names the open issue that will remove it. */
 const ALLOWED: Record<string, string> = {
   [GIT_SYNC]: 'each one starts bounded-run.mjs, which kills its own group once the engine is gone',
-  'plugin/lib/run-routine.mjs': 'the wrapper stops the group itself, in its signal handler and at the job timeout',
+  [WRAPPER]: 'a step: the wrapper stops the group in its signal handler and at the job timeout, and once the wrapper is dead its step watcher does; '
+    + 'the watcher itself: ends when its stdin closes, which the death of the wrapper does',
   'server/lib/spawn.ts': 'a session must outlive a server restart',
   'server/lib/routine-run.ts': 'a routine run must outlive a server restart; the wrapper has its own timeout',
   'server/lib/git-fetch.ts': 'its children are stopped when the server exits',
@@ -53,6 +56,9 @@ export function detachedCalls(src: string): string[] {
 /** Whether a call starts the supervisor: node itself, with the arguments `boundedArgs` builds. */
 const startsSupervisor = (call: string): boolean => /^\(\s*process\.execPath\s*,\s*boundedArgs\(/.test(call);
 
+/** Whether a call starts the wrapper's step watcher: node itself on the wrapper's own file, in the watcher mode. */
+const startsWatcher = (call: string): boolean => /^\(\s*process\.execPath\s*,\s*\[\s*SELF\s*,\s*`\$\{WATCH_ARG\}/.test(call);
+
 function sources(root: string): string[] {
   const out: string[] = [];
   const walk = (rel: string): void => {
@@ -79,6 +85,14 @@ export function run(): number {
       const src = read(GIT_SYNC);
       assert.deepStrictEqual(detachedCalls(src).filter(call => !startsSupervisor(call)), []);
       assert.match(src, /new URL\('\.\/bounded-run\.mjs', import\.meta\.url\)/);
+    }),
+    test('the routine wrapper starts its step watcher beside its steps, tells it of each one, and has the mode that runs it (#944)', () => {
+      const src = stripComments(read(WRAPPER));
+      const calls = detachedCalls(src);
+      assert.deepStrictEqual(calls.map(startsWatcher).sort(), [false, true], 'one step launch and one watcher');
+      assert.ok(startsWatcher("(process.execPath, [SELF, `${WATCH_ARG}5`], { detached: true })") && !startsWatcher("(cmd, args, { detached: true })"));
+      assert.match(src, /this\.watchGroup\(child\.pid\)/, 'no step is handed to the watcher');
+      assert.match(src, /\.startsWith\(WATCH_ARG\)\)\s*watchSteps\(/, 'nothing runs the watcher mode');
     }),
     test('the scan sees a spread and a quoted key, skips comments and `detached: false`, and tells a direct launch from the supervisor', () => {
       const direct = ["spawnSync('git', args, { ...(timed ? { detached: true } : {}) })", "spawn(bin, f(a), { 'detached': true })"];

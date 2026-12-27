@@ -241,7 +241,7 @@ export async function run(): Promise<number> {
 
     tally(await test('editor: two pins named api are two chips that switch alone and are written as dirNames (#852)', async () => {
       const texts: string[] = [];
-      const props = (text: string) => ({ text, onText: (s: string) => { texts.push(s); }, errors: [], readOnly: false, ctl: mkCtl([], { pins: APIS }), onFile: () => {} });
+      const props = (text: string) => ({ text, onText: (s: string) => { texts.push(s); }, toolName: '', onToolName: () => {}, onNoDay: () => {}, errors: [], readOnly: false, ctl: mkCtl([], { pins: APIS }), onFile: () => {} });
       const m = await render(h(JobRows, props('---\ncron: manual\nrun: shell\nforeach: [-w-api]\n---\n```bash\ntrue\n```\n')));
       await click(buttons(m.container).find(b => b.textContent?.startsWith('Repos'))!);
       const chips = () => [...m.container.querySelectorAll<HTMLButtonElement>('.rtn-pick')];

@@ -211,12 +211,18 @@ export function readState(ctx, name) {
 
 export function writeState(ctx, name, obj) {
   fs.mkdirSync(ctx.stateDir, { recursive: true })
-  fs.writeFileSync(path.join(ctx.stateDir, `${name}.json`), `${JSON.stringify(obj, null, 2)}\n`)
+  const file = path.join(ctx.stateDir, `${name}.json`)
+  // Renamed into place: `verify` and `apply` write theirs many times over a run (R55, R56), and a kill halfway through a write would lose what was already
+  // saved. The pid keeps two runs that share this directory off each other's copy; one that a kill leaves behind goes with the next preflight's reset.
+  const next = `${file}.${process.pid}.tmp`
+  fs.writeFileSync(next, `${JSON.stringify(obj, null, 2)}\n`)
+  fs.renameSync(next, file)
 }
 
-// R51: the state an engine failure leaves behind. The caller is about to rethrow the error, which matters more than the record of it, so a write that fails
-// as well (a full disk, often the same cause) is dropped. True when the state is on disk.
-function recordFailure(ctx, name, obj) {
+// A state write that must not be the reason a phase ends: the state an engine failure leaves behind (R51), where the caller is about to rethrow the error
+// that matters more than the record of it, and the progress `verify` and `apply` save as they go (R55, R56), where the work itself goes on. A write that
+// fails (a full disk, say) is dropped. True when the state is on disk.
+function trySaveState(ctx, name, obj) {
   try {
     writeState(ctx, name, obj)
     return true
@@ -450,6 +456,14 @@ function isJunkPath(p) {
   return segments.some((segment) => JUNK_DIR_SEGMENTS.has(segment))
 }
 
+// The junk directory `p` lies in, up to and including the junk segment itself, or null when what is junk is the entry's own name: a `.DS_Store`, or a file or
+// symlink called `node_modules`.
+function junkDirOf(p) {
+  const segments = p.split('/')
+  const i = segments.findIndex((segment) => JUNK_DIR_SEGMENTS.has(segment))
+  return i === -1 || i === segments.length - 1 ? null : `${segments.slice(0, i + 1).join('/')}/`
+}
+
 // §8's content-shaped reasons. Each pattern is checked against one added line at a time (never
 // the whole diff), so a match can never span the `+` prefix or a line boundary. The fragments
 // below (`AKIA`, `gh[pousr]_`, `sk-ant-`) are detection prefixes, not secrets themselves — only a
@@ -624,6 +638,29 @@ export function scanStaged(ctx) {
   return [...reasons].flatMap(([p, list]) => list.map((reason) => ({ path: p, reason })))
 }
 
+// R57: the refusal's `detail`, which the model reads whole. Everything in one junk directory is one entry that counts its files, since a forgotten
+// `node_modules/` was a hit per file, and the list stops at a fixed length with `more` counting the entries left out. Secrets come first, so the cap can only
+// hide one behind other secrets.
+const MAX_LISTED_HITS = 50
+function boundedHits(hits) {
+  const junkDirs = new Map()
+  const entries = []
+  for (const hit of hits) {
+    const dir = hit.reason === 'junk-path' ? junkDirOf(hit.path) : null
+    if (dir !== null && junkDirs.has(dir)) {
+      junkDirs.get(dir).files += 1
+      continue
+    }
+    const entry = dir === null ? hit : { path: dir, reason: hit.reason, files: 1 }
+    if (dir !== null) junkDirs.set(dir, entry)
+    entries.push(entry)
+  }
+  const isSecret = (entry) => entry.reason.startsWith('secret')
+  const ordered = [...entries.filter(isSecret), ...entries.filter((entry) => !isSecret(entry))]
+  const more = ordered.length - MAX_LISTED_HITS
+  return { hits: ordered.slice(0, MAX_LISTED_HITS), ...(more > 0 ? { more } : {}) }
+}
+
 // R44, R52: the index file that a clean scan replaces and the object store its objects move into. `--git-path` already honours `GIT_INDEX_FILE`,
 // `GIT_OBJECT_DIRECTORY` and a linked worktree's own index, and prints relative to the cwd git ran in — `-C root` — so both are resolved against `root`, as
 // `--git-common-dir` is in `context()`. One call for the two, since the scan's git launches are bounded (T3.26).
@@ -723,7 +760,7 @@ function stageScan(ctx) {
     const written = quarantine.list()
 
     const hits = scanStaged(scan)
-    if (hits.length > 0) throw new Stop('secret-or-junk-staged', { hits })
+    if (hits.length > 0) throw new Stop('secret-or-junk-staged', boundedHits(hits))
 
     const staged = stagedNames(scan)
     const stat = scanDiff(scan, ['--cached', '--stat'])
@@ -830,7 +867,8 @@ function sync(ctx) {
   // `reference-transaction` hook can fail it exactly the way it fails a checkout or a rebase, and
   // gets the same guard for the same reason (hand-verified: without it, that hook makes `fetch`
   // itself exit non-zero here, well before sync ever reaches a checkout or a rebase to protect).
-  const fetchResult = git(ctx.root, [...SAFE_MUTATE_CONFIG, 'fetch', '--all', '--prune'], { env: ctx.env, timeoutMs: gitNetTimeoutMs(ctx.env) })
+  // `origin` alone: no phase reads another remote's refs, and one with a dead URL would fail the whole sync.
+  const fetchResult = git(ctx.root, [...SAFE_MUTATE_CONFIG, 'fetch', '--prune', 'origin'], { env: ctx.env, timeoutMs: gitNetTimeoutMs(ctx.env) })
   if (fetchResult.status !== 0) {
     throw new Stop('fetch-failed', { root: ctx.root, stderr: fetchResult.stderr.trim() })
   }
@@ -1179,8 +1217,12 @@ export function ghStatus(repo) {
   return status
 }
 
-// R47, per root: `numbers` holds the PRs whose head fetch failed in this run, `stalled` whether one of those fetches timed out.
+// R47, per root: the numbers of the PRs whose head fetch failed in this run.
 const failedHeadFetches = new Map()
+
+// R47, R55: the roots where a git network call timed out in this run. Each further one may take the full network timeout too, so a PR-head fetch, a push and a
+// remote deletion are not started there any more.
+const stalledNetwork = new Set()
 
 // R43, M5: is `tip` one of the commits inside merged PR `pr`, below its final head? The number of commits in `tip..head` when it is, `null` when
 // not. This is the branch whose PR got more commits after the local branch last moved — pushed from the other machine, or added on GitHub — and then
@@ -1188,22 +1230,21 @@ const failedHeadFetches = new Map()
 // JSON, so it reaches git only as a full sha, and the PR number only as a positive integer inside the refspec. When the head object is not in this
 // repo yet, one `git fetch` of `refs/pull/<n>/head` brings it in, writing no ref and no FETCH_HEAD (a shared file another run may be reading); a fetch
 // that fails, or that brings in some other commit, leaves the head missing, which proves nothing. It is not tried again in this run, and after one that
-// timed out no other PR head is fetched either (R47): each may take the full network timeout.
+// timed out, or a push that did (R55), no other PR head is fetched either (R47): each may take the full network timeout.
 function belowPrHead(ctx, pr, tip) {
   const head = pr.headRefOid
   if (head === tip || !Number.isSafeInteger(pr.number) || pr.number <= 0) return null
   const hasHead = () => git(ctx.root, ['cat-file', '-e', `${head}^{commit}`], { env: ctx.env }).status === 0
   if (!hasHead()) {
-    const failed = failedHeadFetches.get(ctx.root) ?? { numbers: new Set(), stalled: false }
-    if (failed.stalled || failed.numbers.has(pr.number)) return null
+    const failed = failedHeadFetches.get(ctx.root) ?? new Set()
+    if (stalledNetwork.has(ctx.root) || failed.has(pr.number)) return null
     const fetched = git(ctx.root, [...SAFE_MUTATE_CONFIG, 'fetch', '--no-tags', '--no-write-fetch-head', 'origin', `refs/pull/${pr.number}/head`], {
       env: ctx.env,
       timeoutMs: gitNetTimeoutMs(ctx.env),
     })
     if (!hasHead()) {
-      failed.numbers.add(pr.number)
-      if (fetched.timedOut) failed.stalled = true
-      failedHeadFetches.set(ctx.root, failed)
+      failedHeadFetches.set(ctx.root, failed.add(pr.number))
+      if (fetched.timedOut) stalledNetwork.add(ctx.root)
       return null
     }
   }
@@ -2159,8 +2200,9 @@ function makeChecks(root) {
 // The last fallback: a Python project with pytest configured, either via `pytest.ini` or a
 // `[tool.pytest` section of `pyproject.toml` (the exact prefix the brief names — good enough to
 // catch `[tool.pytest.ini_options]` without a TOML parser). `uv.lock` picks `uv run` over a bare
-// `python -m`, mirroring the Node side's lockfile-driven package-manager choice.
-function pytestChecks(root) {
+// interpreter, mirroring the Node side's lockfile-driven package-manager choice. That interpreter is `python3`, the one name Debian, Ubuntu and Homebrew
+// install, and `python` only where there is no `python3`; with neither the check is still made, and fails with 127 rather than passing unseen.
+function pytestChecks(root, env) {
   const hasIni = fs.existsSync(path.join(root, 'pytest.ini'))
   const pyprojectPath = path.join(root, 'pyproject.toml')
   const hasPyprojectSection = fs.existsSync(pyprojectPath) && fs.readFileSync(pyprojectPath, 'utf8').includes('[tool.pytest')
@@ -2168,7 +2210,20 @@ function pytestChecks(root) {
   const useUv = fs.existsSync(path.join(root, 'uv.lock'))
   return useUv
     ? [{ name: 'test', cmd: 'uv', args: ['run', 'pytest', '-q'], shell: false }]
-    : [{ name: 'test', cmd: 'python', args: ['-m', 'pytest', '-q'], shell: false }]
+    : [{ name: 'test', cmd: onPath(root, env, 'python3') ? 'python3' : 'python', args: ['-m', 'pytest', '-q'], shell: false }]
+}
+
+// Whether a check run in `root` with `env` would find `cmd` as a command. A relative or empty PATH entry counts from the check's own directory.
+function onPath(root, env, cmd) {
+  return (env.PATH ?? '').split(path.delimiter).some((dir) => {
+    const file = path.resolve(root, dir, cmd)
+    try {
+      fs.accessSync(file, fs.constants.X_OK)
+      return fs.statSync(file).isFile()
+    } catch {
+      return false
+    }
+  })
 }
 
 // §9: what `verify` will actually run. `git-sync.checks` (the user's own config) wins outright
@@ -2177,10 +2232,10 @@ function pytestChecks(root) {
 // first source that yields at least one check wins: Node, then Makefile, then pytest; a source that
 // exists but yields nothing (a package.json with only a `build` script) falls through rather than
 // stopping discovery, so a repo mixing a packaging-only package.json with a real Makefile still
-// gets its Makefile checks.
-export function discoverChecks(root, config) {
+// gets its Makefile checks. `env` is the one the checks will run with.
+export function discoverChecks(root, config, env = process.env) {
   if (config?.checks) return [{ name: 'custom', cmd: config.checks, args: [], shell: true }]
-  return nodeChecks(root) ?? makeChecks(root) ?? pytestChecks(root) ?? []
+  return nodeChecks(root) ?? makeChecks(root) ?? pytestChecks(root, env) ?? []
 }
 
 // §9: whether an install must run before checks, and why — `null` when none is needed. Node only:
@@ -2287,6 +2342,9 @@ function nvmrcWarning(root, env) {
 // earlier failures — the model reads a log tail only for the ones that failed, so nothing is saved
 // by stopping early. A failed install is red outright, with the checks it would have unblocked
 // left unrun.
+//
+// R56: the phase has a limit per check and none of its own, so whoever started it may kill it first. verify.json is therefore saved after the install and after
+// each check, marked `partial` until all have run: the report shows what did finish, and `push-trunk` refuses it.
 function verify(ctx) {
   const r = repo(ctx.root, { env: ctx.env })
   const head = gitOk(ctx.root, ['rev-parse', 'HEAD'], { env: ctx.env })
@@ -2303,10 +2361,13 @@ function verify(ctx) {
 
   // Final review Minor 3: the install exists for the Node checks, so it runs only when they are the ones verify chose — never beside a
   // `git-sync.checks` override or a Makefile/pytest source that won discovery over a package.json with nothing to run.
-  const discovered = discoverChecks(r.root, r.config)
+  const discovered = discoverChecks(r.root, r.config, { ...process.env, ...ctx.env })
   const nodeSourced = !r.config?.checks && nodeChecks(r.root) !== null
 
   let install = null
+  const checks = []
+  const savePartial = () =>
+    trySaveState(ctx, 'verify', { ok: true, cmd: 'verify', partial: true, sha: head, status: 'unfinished', install, checks, warnings })
   const installSpec = nodeSourced ? installFor(r.root, startHead, head, ctx) : null
   if (installSpec) {
     // Written before the install starts, so a kill leaves it behind too. One that is already there keeps its first reason.
@@ -2318,19 +2379,23 @@ function verify(ctx) {
     if (record.exit !== 0 || record.timedOut) return { sha: head, status: 'red', install, checks: [], warnings }
     const uncleared = clearInstallPending(ctx)
     if (uncleared) warnings.push(uncleared)
+    savePartial()
   }
 
-  const checks = discovered.map((check) => runCheck(ctx, check, timeoutMs))
+  for (const check of discovered) {
+    checks.push(runCheck(ctx, check, timeoutMs))
+    savePartial()
+  }
   const status = discovered.length === 0 ? 'unverified' : checks.some((c) => c.exit !== 0 || c.timedOut) ? 'red' : 'green'
 
   return { sha: head, status, install, checks, warnings }
 }
 
 // Phase 6 (§4, §10.6): push the trunk only when this exact HEAD already has a verify.json that
-// isn't red. `ahead` is read straight off the last-known `refs/remotes/origin/<trunk>` — this
+// isn't red or cut short. `ahead` is read straight off the last-known `refs/remotes/origin/<trunk>` — this
 // never fetches first (that's sync's job), so a push race with another machine surfaces as an
 // ordinary rejection below rather than something this phase tries to detect in advance. Ordered
-// per §10.6: not-allowed, then pr-only, then no-verify, then stale-verify, then red, then (R21) the
+// per §10.6: not-allowed, then pr-only, then no-verify, then stale-verify, then verify-unfinished (R56), then red, then (R21) the
 // remote-tracking ref itself, then nothing-to-push, then the push. The verify gates never need
 // `ahead`, so they report `null` for it rather than paying for a `rev-list` before it's known the
 // range is even resolvable — that range is exactly what R21 exists to guard: without a local
@@ -2357,6 +2422,7 @@ function pushTrunk(ctx) {
   const verifyState = readState(ctx, 'verify')
   if (!verifyState) return { pushed: false, reason: 'no-verify', ahead: null }
   if (verifyState.sha !== head) return { pushed: false, reason: 'stale-verify', ahead: null }
+  if (verifyState.partial) return { pushed: false, reason: 'verify-unfinished', ahead: null }
   if (verifyState.status === 'red') return { pushed: false, reason: 'red', ahead: null }
 
   const trackingRef = `refs/remotes/origin/${r.trunk}`
@@ -2527,9 +2593,16 @@ function pushBranch(r, a) {
   return ['done', null]
 }
 
+// Every push `apply` makes, a deletion included: one that times out ends the network part of this run (R55).
+function applyPush(r, args) {
+  const res = git(r.root, [...SAFE_MUTATE_CONFIG, 'push', ...args], { env: r.env, timeoutMs: gitNetTimeoutMs(r.env) })
+  if (res.timedOut) stalledNetwork.add(r.root)
+  return res
+}
+
 function pushWithUpstream(r, name) {
   const ref = `refs/heads/${name}`
-  return git(r.root, [...SAFE_MUTATE_CONFIG, 'push', '--no-follow-tags', '-u', 'origin', `${ref}:${ref}`], { env: r.env, timeoutMs: gitNetTimeoutMs(r.env) })
+  return applyPush(r, ['--no-follow-tags', '-u', 'origin', `${ref}:${ref}`])
 }
 
 // Invariant 3: the delete carries a lease on the remote tip the survey saw, with the expected value spelled out so it is checked against origin
@@ -2542,7 +2615,7 @@ function deleteRemote(ctx, r, a) {
   if (a.basis === 'merged' && !mergedOnOrigin(r, a, a.expectTip)) return ['skipped', 'not-merged-on-origin']
   if (a.basis === 'superseded' && !supersededOnOrigin(r, a.expectTip)) return ['skipped', 'not-superseded-on-origin']
   const ref = `refs/heads/${a.target}`
-  const res = git(r.root, [...SAFE_MUTATE_CONFIG, 'push', `--force-with-lease=${ref}:${a.expectTip}`, 'origin', `:${ref}`], { env: r.env, timeoutMs: gitNetTimeoutMs(r.env) })
+  const res = applyPush(r, [`--force-with-lease=${ref}:${a.expectTip}`, 'origin', `:${ref}`])
   if (res.status !== 0) return /stale info/.test(res.stderr) ? ['skipped', 'lease-failed'] : ['failed', 'rejected', res.stderr.trim()]
   logDeletion(ctx, a.target, 'remote', a.expectTip)
   // R30: `sha` rides on the Result itself — the tip actually deleted — so `report` can build its recovery line straight from this run's
@@ -2732,6 +2805,11 @@ function stashBranch(r, a) {
     git(r.root, [...SAFE_MUTATE_CONFIG, 'worktree', 'prune'], opts)
   }
 
+  // R55: the branch is only on this machine and nothing was tried, so the stash stays and the next run can offer it again.
+  if (a.push === true && !r.downgraded && stalledNetwork.has(r.root)) {
+    return ['done', name, 'stash kept: its branch is not on origin', { push: 'network-timeout' }]
+  }
+
   const notes = []
   const [dropped, why, dropDetail] = dropStash(r, stash.sha)
   if (dropped !== 'done') notes.push(`stash not dropped (${why})${dropDetail ? `: ${dropDetail}` : ''}`)
@@ -2754,7 +2832,7 @@ const CARRY_PR_LEAD =
 function onTrunkAt(r, tip) {
   const head = git(r.root, ['symbolic-ref', '-q', 'HEAD'], { env: r.env })
   if (head.status !== 0 || head.stdout.trim() !== `refs/heads/${r.trunk}`) return 'not-on-trunk'
-  return localTipNow(r, r.trunk) === tip ? null : 'tip-moved'
+  return localTipNow(r, r.trunk) === tip ? null : 'trunk-moved'
 }
 
 // Invariant 11: the trunk moves only after its commits are safe on `origin` under the carry branch, only by `reset --keep` (which refuses to throw
@@ -2816,10 +2894,16 @@ const APPLY_STEPS = {
   'carry-trunk': (ctx, r, a) => carryTrunk(r, a),
 }
 
+// The kinds that are nothing without the network, skipped once it has stalled (R55). `stash-branch` is not one: it still branches, only its push is left out.
+const NETWORK_KINDS = new Set(['push-branch', 'delete-remote', 'carry-trunk'])
+
 // R20: `worktree prune` runs first, so a worktree whose directory was deleted by hand no longer holds its branch when the deletions come to it;
 // `pruned` is whatever the prune dropped from `worktree list`. The actions then run in §10.9 order whatever order the plan lists them in (a stable
 // sort, so one kind keeps the plan's order). A linked worktree is refused as in preflight: this tree's HEAD is what `protected` guards, and from a
 // linked tree the main tree's own branch would be hidden from the worktree list `delete-local` consults.
+//
+// R55: apply.json is saved after every action, marked `partial` until the last one has run, so a kill loses the record of the action in flight and no other.
+// Its warning is what `report` prints when no later write replaces that file.
 //
 // R36: once the plan is loaded, apply.json is written on every way out. A failed prune is a warning, not an escape: the actions still run, and a
 // worktree the prune would have dropped still holds its branch, so `delete-local` skips it. Any error inside one action is that action's `failed`
@@ -2836,6 +2920,10 @@ function apply(ctx, planFile) {
   const actx = { ...ctx, warnings }
   let pruned = []
   const results = []
+  const savePartial = (why) => {
+    const early = `apply stopped early: ${why}; results cover only the actions before it`
+    return trySaveState(ctx, 'apply', { ok: true, cmd: 'apply', partial: true, pruned, results, warnings: [...warnings, early] })
+  }
   try {
     const before = listWorktrees(r, { dirty: false }).map((wt) => wt.path)
     const prune = git(r.root, [...SAFE_MUTATE_CONFIG, 'worktree', 'prune'], { env: r.env })
@@ -2846,16 +2934,17 @@ function apply(ctx, planFile) {
     for (const a of [...actions].sort((x, y) => ACTION_RANK[x.kind] - ACTION_RANK[y.kind])) {
       let outcome
       try {
-        outcome = APPLY_STEPS[a.kind](actx, r, a)
+        const stalled = NETWORK_KINDS.has(a.kind) && stalledNetwork.has(r.root)
+        outcome = stalled ? ['skipped', 'network-timeout'] : APPLY_STEPS[a.kind](actx, r, a)
       } catch (err) {
         outcome = ['failed', err instanceof GitError ? 'git-failed' : 'internal', err.message]
       }
       const [status, reason, detail, extra] = outcome
       results.push({ kind: a.kind, target: a.target, status, reason, ...(detail === undefined ? {} : { detail }), ...extra })
+      savePartial('it was ended before it finished')
     }
   } catch (err) {
-    warnings.push(`apply stopped early: ${err.message}; results cover only the actions before it`)
-    err.stateWritten = recordFailure(ctx, 'apply', { ok: true, cmd: 'apply', partial: true, pruned, results, warnings })
+    err.stateWritten = savePartial(err.message)
     throw err
   }
   return { pruned, results, warnings }
@@ -2866,11 +2955,15 @@ function apply(ctx, planFile) {
 // are kept visible everywhere (T13/T14 read them back out of the report), but a handful the user
 // would otherwise misread earn a short gloss in parentheses; everything else prints as its bare
 // code, which is deliberately the more common case (R24's "word it neutrally" is the exception,
-// not the rule — most reasons are already self-explanatory: `tip-moved`, `branch-gone`, …).
+// not the rule — most reasons are already self-explanatory: `protected`, `branch-gone`, …).
 const REASON_TEXT = {
   // R24: also covers a remote branch the other machine already deleted — worded so neither reading
   // blames a specific actor.
   'lease-failed': 'remote branch changed or already gone',
+  // Of a branch only: a trunk that moved is `trunk-moved`, below.
+  'tip-moved': 'the branch moved since the survey',
+  // R55: this action was not tried at all.
+  'network-timeout': 'a network call timed out earlier in this run',
   'in-progress': 'a rebase or bisect is in progress there',
   'git-failed': 'the git command failed',
   'not-merged-on-origin': 'not provably merged into the trunk on origin',
@@ -2889,12 +2982,13 @@ const REASON_TEXT = {
   'pr-only': 'the trunk only accepts pull requests here',
   'no-verify': 'no verify has run for this commit',
   'stale-verify': 'verify is for a different commit',
+  'verify-unfinished': 'verify did not finish for this commit',
   red: 'checks are red',
   rejected: 'the push was rejected',
   'nothing-to-push': 'the trunk is already up to date on the remote',
   // carry-trunk's skip and fail reasons: each says what held the carry back, and `reset-failed` also says where the work is, since that is the
   // one outcome where the branch is on `origin` but the trunk was not moved.
-  'tip-moved': 'the trunk moved since the survey',
+  'trunk-moved': 'the trunk moved since the survey',
   'not-on-trunk': 'HEAD is not on the trunk',
   'trunk-diverged': 'the local trunk no longer descends from origin',
   'branch-exists': 'the carry branch name is already taken',
@@ -2948,15 +3042,21 @@ function commitsSince(ctx, preflightState) {
 
 // §12 "Trunk": commits pulled, each discovered check's verdict, then whether the trunk push
 // landed. Each piece is independent — a `sync` stop before `verify` ever ran still gets its own
-// "pulled" line, an unverified repo (no checks discovered) still gets its push line.
+// "pulled" line, an unverified repo (no checks discovered) still gets its push line. An install prints only when it failed: the checks did not run then, so
+// nothing else here would say why verify is red.
 function trunkLines(syncState, verifyState, pushTrunkState, surveyState, applyState) {
   const lines = []
   if (syncState) lines.push(`- pulled ${syncState.pulled} commit${syncState.pulled === 1 ? '' : 's'}`)
   if (verifyState) {
+    const { install } = verifyState
+    if (install && (install.timedOut || install.exit !== 0)) {
+      lines.push(`- install: ${install.timedOut ? 'timeout' : 'FAIL'} (${install.command}; log ${install.log})`)
+    }
     for (const check of verifyState.checks) {
       const verdict = check.timedOut ? 'timeout' : check.exit === 0 ? 'pass' : 'FAIL'
       lines.push(`- ${check.name}: ${verdict}`)
     }
+    if (verifyState.partial) lines.push('- verify did not finish: a check that is not listed here has no result')
   }
   if (pushTrunkState) {
     lines.push(
@@ -3049,7 +3149,7 @@ function pushedBranchLines(applyState) {
 
 // §12 "Stashes": `stash-branch` names the branch it made (R25's `reason` — the branch name on
 // `done`, an ordinary skip/fail code otherwise); `stash-drop` reports only whether the drop itself
-// landed. `detail` on a `stash-branch` `done` carries either "stash not dropped" prose or a
+// landed. `detail` on a `stash-branch` `done` carries "stash kept" or "stash not dropped" prose or a
 // rejected push's stderr (or both, newline-joined by the engine) — shown indented under the line
 // rather than folded into it, since either can be multi-line.
 function stashLines(applyState) {
@@ -3067,6 +3167,7 @@ function stashLines(applyState) {
       if (r.push === 'done') line += ' (pushed)'
       else if (r.push === 'downgraded') line += ' (push skipped: repo downgraded)'
       else if (r.push === 'rejected') line += ' (push rejected)'
+      else if (r.push === 'network-timeout') line += ` (not pushed: ${REASON_TEXT['network-timeout']})`
       if (r.detail) line += `\n  ${r.detail.split('\n').join('\n  ')}`
       return line
     })
@@ -3282,7 +3383,7 @@ export function main(argv) {
   } catch (err) {
     if (!(err instanceof Stop)) {
       const [message] = String(err?.message ?? err).split('\n')
-      if (!err?.stateWritten) recordFailure(ctx, cmd, { ok: false, cmd, stop: 'engine-failure', detail: { message } })
+      if (!err?.stateWritten) trySaveState(ctx, cmd, { ok: false, cmd, stop: 'engine-failure', detail: { message } })
       throw err
     }
     return emit(ctx, { ok: false, cmd, stop: err.stop, detail: err.detail })

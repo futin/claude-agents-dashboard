@@ -22,13 +22,15 @@ export interface DrawerGateInput {
   text: string;
   nameErr: string | null;
   errorCount: number;
+  /** `unfinishedText`'s sentence: what the form holds that the text does not, null for nothing. */
+  unfinished: string | null;
 }
 
 export interface DrawerGate {
   /** An edit whose file changed on disk since it was loaded: Save stays off until it is reloaded. */
   diskChanged: boolean;
   dirty: boolean;
-  /** Escape, the backdrop and Back leave the drawer open: unsaved edits survive a stray key, tap or Back. */
+  /** Escape, the backdrop and Back leave the drawer open: unsaved edits and an unfinished field survive a stray key, tap or Back. */
   keepOpen: boolean;
   canSave: boolean;
   /** The job left the poll and the drawer has nothing to lose, so it closes; a dirty one stays for the edits to be copied out (#434). */
@@ -38,10 +40,21 @@ export interface DrawerGate {
 export function drawerGate(g: DrawerGateInput): DrawerGate {
   const diskChanged = g.mode === 'edit' && g.rowMtimeMs !== null && g.loaded !== null && g.rowMtimeMs !== g.loaded.mtimeMs;
   const dirty = g.mode === 'new' || (g.loaded !== null && g.text !== g.loaded.text);
-  const keepOpen = dirty && !g.readOnly;
-  const canSave = !g.readOnly && !g.locked && !g.saving && !diskChanged && !g.gone && g.nameErr === null && g.errorCount === 0
+  const keepOpen = (dirty || g.unfinished !== null) && !g.readOnly;
+  const canSave = !g.readOnly && !g.locked && !g.saving && !diskChanged && !g.gone && g.nameErr === null && g.errorCount === 0 && g.unfinished === null
     && (g.mode === 'new' || (g.loaded !== null && dirty));
   return { diskChanged, dirty, keepOpen, canSave, closeWhenGone: g.gone && !keepOpen };
+}
+
+/**
+ * What the form shows that Save would leave out, as the sentence above the buttons: a tool name typed but not added, and Weekly with no day picked, which
+ * writes nothing. Null when the text holds everything.
+ */
+export function unfinishedText(toolName: string, weeklyWithoutDay: boolean): string | null {
+  const said: string[] = [];
+  if (toolName.trim() !== '') said.push(`Tools: "${toolName.trim()}" is typed but not added. Add it or clear it.`);
+  if (weeklyWithoutDay) said.push('Schedule: pick a day for Weekly.');
+  return said.length > 0 ? said.join(' ') : null;
 }
 
 /** The page's write lock: a read-only remote or a missing Answer token locks every control; only the owner is told why. */

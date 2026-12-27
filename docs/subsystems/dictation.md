@@ -236,6 +236,11 @@ ran on for a transcript nobody would see, and the next recording got a 429 until
 The guard is cheap, and the app is single-user, so this is all it needs; see [accepted
 limits](#accepted-limits) for what it does not bound.
 
+A stray exit does not close the composer mid-take (#945). While a take is recorded or transcribed `MicButton` says so through its required `onTake`, and the
+chat drawer and the launch panel then refuse Escape, the backdrop and Back, as they do for typed text
+([chat-panels](chat-panels.md#the-pinned-panels-own-shapes)). ✕ and Cancel still close and drop the take. The permission prompt alone holds nothing, since
+nothing has been said yet.
+
 ## Security posture
 
 ⚠️ **Read this as an operator warning, not a reassurance.** The write gate covers
@@ -292,6 +297,8 @@ token as the minimum. The mitigations above are what stand behind the gate.
     - client/src/components/MicButton.tsx
     - client/src/lib/dictation.ts
     - client/src/components/MessagePanel.tsx
+    - client/src/components/ResumePanel.tsx
+    - client/src/components/SpawnPanel.tsx
   kind: subsystem
   verified: 38e605b3770208499442089fc8d5b93b3d28dc8a
 -->

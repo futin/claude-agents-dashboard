@@ -224,6 +224,20 @@ export function world(t, { host = 'github.com' } = {}) {
     return spawn(process.execPath, [CLI_PATH, ...args, '--cwd', dir], { env: { ...env, ...extraEnv }, detached: true, stdio: 'ignore' })
   }
 
+  // Makes `a`'s pushes hang in a fake ssh, while origin still reads as a GitHub repo and fetches still work. Returns the env that arms it, a reader of the
+  // pids of the transports started so far, and the network timeout to add for a test that waits it out instead of killing the engine.
+  function stallPush() {
+    const log = path.join(root, 'ssh.pids')
+    const sleeper = path.join(root, 'stalled-ssh')
+    fs.writeFileSync(sleeper, `#!/bin/sh\necho $$ >> '${log}'\nexec /bin/sleep 60\n`, { mode: 0o755 })
+    git(aPath, 'remote', 'set-url', '--push', 'origin', 'ssh://git@github.com/example/demo.git')
+    return {
+      env: { GIT_SSH_COMMAND: `'${sleeper}'` },
+      short: { GIT_SYNC_GIT_NET_TIMEOUT_MS: '1000' },
+      pids: () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map(Number) : []),
+    }
+  }
+
   // Puts a `git` in front of the real one that logs each call whose arguments contain `fetch`, and hangs on it when `hang` is set. Returns a reader of
   // the logged argument lines.
   function logFetches({ hang = false } = {}) {
@@ -251,5 +265,5 @@ export function world(t, { host = 'github.com' } = {}) {
     return context(dir, { env })
   }
 
-  return { root, origin: originPath, a: aPath, b: bPath, env, git, gitIn, commit, stub, calls, cli, start, logFetches, failGit, ctx, rules }
+  return { root, origin: originPath, a: aPath, b: bPath, env, git, gitIn, commit, stub, calls, cli, start, stallPush, logFetches, failGit, ctx, rules }
 }

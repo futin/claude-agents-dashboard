@@ -291,9 +291,9 @@ on receipt by `replyDeadlineMs` and re-anchored each poll, never on `expiresAt` 
 `closes in 0s` while the session still holds. An older server without `remainingMs` falls back to `expiresAt`.
 
 The typed follow-up is not the panel's: `ChatDrawer` holds one text for this composer and for the resume composer, so a window that ends mid-sentence leaves
-it in the resume box, or in the next window, and with neither on screen it waits in the drawer (#889). Only an accepted send or resume empties it, and only
-of what was sent; **let it stop** keeps it. ✕ or a page reload ends it. So do Escape, the backdrop and Back while neither box is on screen: only text that
-shows holds the drawer open ([chat-panels](chat-panels.md#the-pinned-panels-own-shapes)).
+it in the resume box, or in the next window, and with neither on screen a note in the drawer shows it, with **copy** and **discard** (#889, #945). Only an accepted send or resume empties it, and only
+of what was sent, or that **discard**; **let it stop** keeps it. ✕ or a page reload ends it. Escape, the backdrop and Back do not: the text holds the drawer
+open with a box or without one ([chat-panels](chat-panels.md#the-pinned-panels-own-shapes)).
 
 A tap on a next-step row puts that row's reply in the box. Text the user typed there moves to a note above the panel first, with **copy** and **discard**
 (`UnsentNote`, as for a [question](remote-answer.md)); another row's reply is not typed text and is just replaced. `ChatDrawer` holds the note too, so it

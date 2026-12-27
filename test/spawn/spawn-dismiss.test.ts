@@ -1,6 +1,7 @@
 /**
- * Guards the launch panel's keep-open rule (#434): the scrim, Escape and Back refuse while a launch is pending OR a typed prompt would be lost; ✕ refuses
- * only mid-launch, the request's own guard (`docs/subsystems/spawn.md`). Source assertions, because this suite has no DOM.
+ * Guards the launch panel's keep-open rule (#434): the scrim, Escape and Back refuse while a launch is pending OR a typed prompt or a
+ * dictated take would be lost; ✕ refuses only mid-launch, the request's own guard (`docs/subsystems/spawn.md`). Source assertions, because this suite has no DOM; what the
+ * exits do is tested mounted, in spawn-panel-components.test.ts.
  */
 import assert from 'node:assert';
 import fs from 'node:fs';
@@ -29,16 +30,10 @@ export function run(): number {
   let p = 0, f = 0;
   const t = (name: string, fn: () => void) => { if (test(name, fn)) p++; else f++; };
 
-  t('the stray exits refuse on a pending launch or a typed prompt', () => {
-    assert.match(SRC, /const keepOpen = pending \|\| prompt\.trim\(\) !== '';/);
-    assert.match(SRC, /function strayClose\(\): void \{\s*if \(!keepOpen\) onClose\(\);\s*\}/);
-    assert.match(SRC, /<div className="spawn-back" onClick=\{strayClose\}>/);
-    assert.match(SRC, /e\.key === 'Escape' && !keepOpen\) onClose\(\)/);
-  });
-
-  t('a refused Back re-arms, since it spent the history entry', () => {
-    assert.match(SRC, /useBackClose\(\(\) => \{ if \(keepOpen\) setBackGen\(g => g \+ 1\); else onClose\(\); \}, backGen\)/);
-    assert.ok(!/useBackClose\(close\)/.test(SRC), 'Back goes through close(), which never re-arms');
+  t('the stray exits refuse on a pending launch, a live take or a typed prompt', () => {
+    assert.match(SRC, /const keepOpen = pending \|\| taking \|\| prompt\.trim\(\) !== '';/);
+    assert.match(SRC, /const strayExit = useOverlayExit\(onClose, \(\) => keepOpen\);/);
+    assert.match(SRC, /<div className="spawn-back" onClick=\{strayExit\}>/);
   });
 
   t('✕ still refuses only mid-launch', () => {

@@ -198,6 +198,22 @@ export async function run(): Promise<number> {
     } finally { fx.done(); }
   }));
 
+  check(await test('a child that emits `error` answers 500 spawn-failed at once, not a 202 after the read-back (#944)', async () => {
+    const fx = fixture();
+    try {
+      fs.writeFileSync(path.join(fx.routines, 'git-sync.md'), JOB());
+      setSpawner(() => {
+        // What Node does for a missing binary: no pid, and the error on a later tick.
+        const child = Object.assign(new EventEmitter(), { unref: () => undefined });
+        later(10, () => child.emit('error', new Error('spawn ENOENT')));
+        return child as unknown as ChildProcess;
+      });
+      const t0 = Date.now();
+      assert.deepStrictEqual(await runJob(fx.config, 'git-sync', undefined, NO_PROBE), { status: 500, error: 'spawn-failed' });
+      assert.ok(Date.now() - t0 < 1000, `answered after ${Date.now() - t0} ms`);
+    } finally { fx.done(); }
+  }));
+
   check(await test('another wrapper\'s start for this job is not this request\'s run: a different pid is skipped, the spawned child\'s is returned', async () => {
     const fx = fixture();
     try {

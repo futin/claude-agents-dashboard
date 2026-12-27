@@ -4,7 +4,7 @@ import TokenPrompt from './TokenPrompt';
 import MicButton from './MicButton';
 import PinPicker from './PinPicker';
 import { useAccounts } from '../hooks/useAccounts';
-import { useBackClose } from '../hooks/useBackClose';
+import { useOverlayExit } from '../hooks/useOverlayExit';
 import { useConfigsIndex } from '../hooks/useConfigs';
 import { usePins } from '../hooks/usePins';
 import { useSettings } from '../hooks/useSettings';
@@ -143,24 +143,11 @@ export default function SpawnPanel({ onClose, onLaunched, spawnMaxPermission, sp
     if (!pending) onClose();
   }
 
-  // The scrim, Escape and Back are stray exits: they also leave a typed prompt standing, so only ✕ discards one. The name field alone does not count.
-  const keepOpen = pending || prompt.trim() !== '';
-  function strayClose(): void {
-    if (!keepOpen) onClose();
-  }
-  const [backGen, setBackGen] = useState(0);
-
-  useEffect(() => {
-    function onKey(e: KeyboardEvent) {
-      if (e.key === 'Escape' && !keepOpen) onClose();
-    }
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose, keepOpen]);
-
-  // Same intent as Escape, for the input a phone actually has: below `md`
-  // (768px) the modal is full-screen and there is no scrim left to tap. A refused Back spent the history entry, so it re-arms.
-  useBackClose(() => { if (keepOpen) setBackGen(g => g + 1); else onClose(); }, backGen);
+  // The scrim, Escape and Back are stray exits: they also leave a typed prompt or a take being dictated into it standing, so only ✕ and Cancel discard one.
+  // The name field alone does not count.
+  const [taking, setTaking] = useState(false);
+  const keepOpen = pending || taking || prompt.trim() !== '';
+  const strayExit = useOverlayExit(onClose, () => keepOpen);
 
   async function pinAndSelect(dirName: string): Promise<string | null> {
     const failure = await setPin(dirName, true);
@@ -182,7 +169,7 @@ export default function SpawnPanel({ onClose, onLaunched, spawnMaxPermission, sp
   }
 
   return (
-    <div className="spawn-back" onClick={strayClose}>
+    <div className="spawn-back" onClick={strayExit}>
       <div className="spawn" role="dialog" aria-label="New session" onClick={e => e.stopPropagation()}>
         <div className="spawn-head">
           <span className="qp-badge">new session</span>
@@ -400,7 +387,7 @@ export default function SpawnPanel({ onClose, onLaunched, spawnMaxPermission, sp
         </div>
 
         <div className="spawn-foot">
-          <MicButton disabled={pending} onText={t => setPrompt(cur => appendTranscript(cur, t, PROMPT_CAP))} />
+          <MicButton disabled={pending} onTake={setTaking} onText={t => setPrompt(cur => appendTranscript(cur, t, PROMPT_CAP))} />
           <span className="spacer" />
           <button type="button" className="qp-term" disabled={pending} onClick={close}>
             Cancel

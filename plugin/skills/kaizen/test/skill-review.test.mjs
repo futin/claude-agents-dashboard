@@ -388,6 +388,76 @@ test('CLI: a bad name, N or regex is a usage error with nothing on stdout', () =
   }
 })
 
+/* ------------------------------------------------ turns the harness wrote, not a person (#943) */
+
+const REMINDER = '<system-reminder>\nThe date is today.\n</system-reminder>'
+// The echo of a local command: the name tag first, where a skill command has the message tag first.
+const echo = (name) => `<command-name>/${name}</command-name>\n            <command-message>${name}</command-message>\n            <command-args></command-args>`
+const CI = '<ci-monitor-event>checks failed</ci-monitor-event>'
+const HANDBACK = 'Another Claude session sent a message: <agent-message from="a1">done</agent-message>'
+
+for (const anywhere of [false, true]) {
+  const flag = anywhere ? ' (--anywhere)' : ''
+
+  const before = {
+    'a /model echo and its output': b => b.prompt(echo('model')).prompt('<local-command-stdout>Set model to x</local-command-stdout>').prompt(cmd('/audit', 'deep')),
+    'a side-sessions event': b => b.prompt('<side-sessions-event>x</side-sessions-event>').prompt(cmd('/audit', 'deep')),
+    'a CI event': b => b.prompt(CI).prompt(cmd('/audit', 'deep')),
+    'a record that is only a reminder': b => b.prompt(REMINDER).prompt(cmd('/audit', 'deep')),
+    'a reminder in front of a plain /audit': b => b.prompt(`${REMINDER}\n/audit deep`),
+    'a reminder in front of the command tags': b => b.prompt(`${REMINDER}\n${cmd('/audit', 'deep')}`)
+  }
+  for (const [name, add] of Object.entries(before)) {
+    test(`${name} before the run does not hide it${flag} (#943)`, () => {
+      const { root } = world()
+      const id = add(tx(root)).turn().write()
+      const r = review(root, 'audit', { anywhere })
+      assert.deepEqual(r.sessions.map(s => [s.id, s.args, s.via, s.humanContinued]), [[id, 'deep', 'prompt', false]])
+    })
+  }
+
+  const untouched = { 'a /model echo': echo('model'), 'a CI event': CI, 'another session\'s hand-back': HANDBACK, 'a shell command\'s output': '<bash-stdout>x</bash-stdout>' }
+  for (const [name, text] of Object.entries(untouched)) {
+    test(`${name} after the run is not a person continuing it${flag} (#943)`, () => {
+      const { root } = world()
+      tx(root).prompt(cmd('/audit', 'deep')).turn().prompt(text).write()
+      const r = review(root, 'audit', { anywhere })
+      assert.deepEqual(r.sessions.map(s => [s.args, s.userPrompts, s.humanContinued]), [['deep', anywhere ? 0 : 1, false]])
+      assert.equal(r.summary.humanContinued, 0)
+    })
+  }
+
+  test(`a typed follow-up and a ! command after the run are a person continuing it${flag} (#943)`, () => {
+    for (const text of ['now fix it', '<bash-input>ls</bash-input>', `${REMINDER}\nnow fix it`]) {
+      const { root } = world()
+      tx(root).prompt(cmd('/audit', 'deep')).turn().prompt(text).turn().write()
+      assert.deepEqual(review(root, 'audit', { anywhere }).sessions.map(s => [s.userPrompts, s.humanContinued]), [[anywhere ? 1 : 2, true]], text)
+    }
+  })
+
+  test(`a typed question that quotes the command tag is not a run${flag} (#943)`, () => {
+    const { root } = world()
+    tx(root).prompt('what does <command-name>/audit</command-name> mean?').turn().write()
+    assert.equal(review(root, 'audit', { anywhere }).summary.sessions, 0)
+  })
+
+  test(`a /model echo before another skill's run does not make it a run of this one${flag} (#943)`, () => {
+    const { root } = world()
+    tx(root).prompt(echo('model')).prompt(cmd('/tock')).turn().write()
+    // A local command with the skill's own name is an echo too: nothing ran.
+    tx(root).prompt(echo('audit')).prompt('hello').turn().write()
+    assert.equal(review(root, 'audit', { anywhere }).summary.sessions, 0)
+    assert.equal(review(root, 'tock', { anywhere }).summary.sessions, 1)
+  })
+}
+
+test('a session that opens with an event the model answers is not a first-prompt run; --anywhere has it (#943)', () => {
+  const { root } = world()
+  tx(root).prompt(CI).turn().prompt(cmd('/audit', 'deep')).turn().write()
+  assert.equal(review(root, 'audit').summary.sessions, 0)
+  assert.equal(review(root, 'audit', { anywhere: true }).summary.sessions, 1)
+})
+
 /* ------------------------------------------------ --anywhere: the skill invoked at any point on the main chain (#734) */
 
 const anywhere = (root, skill, opts = {}) => review(root, skill, { anywhere: true, ...opts })
@@ -690,15 +760,18 @@ test('--anywhere: every shape an invocation has passes the raw-text prefilter (#
   const shapes = {
     'Skill call': b => b.turn({ tools: skillCall('doc-review') }),
     'qualified Skill call': b => b.turn({ tools: skillCall('backlog-manager:doc-review') }),
-    'command tag': b => b.prompt('<command-name>/doc-review</command-name>'),
-    'command tag, no slash': b => b.prompt('<command-name>doc-review</command-name>'),
+    'command tag': b => b.prompt('<command-message>doc-review</command-message>\n<command-name>/doc-review</command-name>'),
+    'command tag, no slash': b => b.prompt('<command-message>doc-review</command-message>\n<command-name>doc-review</command-name>'),
     'qualified command tag': b => b.prompt(cmd('/backlog-manager:doc-review')),
-    'command tag, line breaks and a tab': b => b.prompt('<command-name>\n/doc-review\t\n</command-name>'),
+    'command tag, line breaks and a tab': b => b.prompt('<command-message>doc-review</command-message>\n<command-name>\n/doc-review\t\n</command-name>'),
     'plain string': b => b.prompt('/doc-review args'),
     'plain string, nothing after it': b => b.prompt('/doc-review'),
     'plain string, white space around it': b => b.prompt('\n\t /backlog-manager:doc-review\nargs'),
     'text block': b => b.prompt([{ type: 'text', text: '/doc-review args' }]),
-    'vertical tab, written as a \\u escape': b => b.prompt('/doc-review\vargs')
+    'vertical tab, written as a \\u escape': b => b.prompt('/doc-review\vargs'),
+    'right after a reminder': b => b.prompt('<system-reminder>r</system-reminder>/doc-review args'),
+    'after a reminder and line breaks': b => b.prompt('<system-reminder>r</system-reminder>\n\n\t/backlog-manager:doc-review args'),
+    'right before a reminder': b => b.prompt('/doc-review<system-reminder>r</system-reminder>')
   }
   for (const [name, add] of Object.entries(shapes)) {
     const { root } = world()

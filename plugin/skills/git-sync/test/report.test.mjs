@@ -560,7 +560,7 @@ test('B5.2 a carry with no PR URL prints the gh line to open it by hand, with th
 })
 
 test('B5.3 a PR-only trunk ahead of origin with no done carry warns that the commits stay unpushed', (t) => {
-  for (const results of [undefined, [{ kind: 'carry-trunk', target: 'sync/main-20261015-1030', status: 'skipped', reason: 'tip-moved' }]]) {
+  for (const results of [undefined, [{ kind: 'carry-trunk', target: 'sync/main-20261015-1030', status: 'skipped', reason: 'trunk-moved' }]]) {
     const w = world(t)
     writeStates(w, {
       survey: surveyPrOnly(3, carryOf('chore(git-sync): carry 3 local main commits')),
@@ -576,7 +576,8 @@ test('B5.3 a PR-only trunk ahead of origin with no done carry warns that the com
 
 test('B5.4 a carry that was skipped or failed is listed under ## Trunk with its glossed reason', (t) => {
   const cases = [
-    ['skipped', 'tip-moved', undefined, 'tip-moved (the trunk moved since the survey)'],
+    ['skipped', 'trunk-moved', undefined, 'trunk-moved (the trunk moved since the survey)'],
+    ['skipped', 'network-timeout', undefined, 'network-timeout (a network call timed out earlier in this run)'],
     ['skipped', 'not-on-trunk', undefined, 'not-on-trunk (HEAD is not on the trunk)'],
     ['skipped', 'trunk-diverged', undefined, 'trunk-diverged (the local trunk no longer descends from origin)'],
     ['skipped', 'branch-exists', undefined, 'branch-exists (the carry branch name is already taken)'],
@@ -647,4 +648,57 @@ test('B5.6 a run on a trunk that takes pushes reports exactly what it did before
   })
 
   assert.equal(reportOf(w).markdown, '# git-sync report\n\n## Trunk\n- pushed\n')
+})
+
+// #942: one code stood for both, so a moved branch was reported as a moved trunk.
+test('T13.16 a branch that moved after the survey reads as the branch, a trunk that moved as the trunk', (t) => {
+  const w = world(t)
+  const main = w.git(w.a, 'rev-parse', 'main')
+  branch(w, 'p')
+  const tip = w.commit(w.a, { file: 'local.txt', content: 'x\n', msg: 'local' })
+  w.commit(w.a, { file: 'later.txt', content: 'x\n', msg: 'later' })
+  appliedPlan(w, [
+    { kind: 'push-branch', target: 'p', expectTip: main },
+    { kind: 'carry-trunk', target: 'sync/main-20261015-1200', expectTip: tip, title: 'chore: carry', commits: [] },
+  ])
+  const { markdown } = reportOf(w)
+  assert.ok(markdown.includes('- p: skipped (tip-moved (the branch moved since the survey))'), markdown)
+  assert.ok(markdown.includes('- carry to sync/main-20261015-1200: skipped (trunk-moved (the trunk moved since the survey))'), markdown)
+})
+
+// #942: a failed install leaves no check to print, so the report said `red` and never why.
+for (const [trunk, rules, push] of [
+  ['a trunk that takes pushes', [], '- not pushed: red (checks are red)'],
+  ['a PR-only trunk', [{ type: 'pull_request' }], '- not pushed: pr-only (the trunk only accepts pull requests here)'],
+]) {
+  test(`T13.17 a failed install prints its own install: FAIL line on ${trunk}`, (t) => {
+    const w = world(t)
+    w.rules(rules)
+    fs.writeFileSync(path.join(w.a, 'package.json'), JSON.stringify({ scripts: { test: 'x' } }))
+    w.git(w.a, 'add', 'package.json')
+    w.commit(w.a, { file: 'pnpm-lock.yaml', content: 'v: 1\n', msg: 'node project' })
+    w.stub('pnpm', { exit: 1 })
+    surveyOf(w)
+    const { install, status } = w.cli(w.a, ['verify']).json
+    assert.equal(status, 'red')
+    w.cli(w.a, ['push-trunk'])
+    const { markdown } = reportOf(w)
+    assert.ok(markdown.includes(`\n- install: FAIL (pnpm install --frozen-lockfile; log ${install.log})\n${push}`), markdown)
+  })
+}
+
+test('T13.18 an install that timed out says timeout, and a good one or none prints no line', (t) => {
+  const install = { command: 'npm ci', exit: 0, timedOut: false, log: '/s/check-install.log', reason: 'lockfile-changed' }
+  for (const [state, line] of [
+    [{ ...install, exit: null, timedOut: true }, '- install: timeout (npm ci; log /s/check-install.log)'],
+    [{ ...install, exit: 0, timedOut: true }, '- install: timeout (npm ci; log /s/check-install.log)'],
+    [install, null],
+    [null, null],
+  ]) {
+    const w = world(t)
+    writeStates(w, { verify: { sha: 'a'.repeat(40), status: line ? 'red' : 'green', install: state, checks: [], warnings: [] }, sync: { pulled: 0 } })
+    const { markdown } = reportOf(w)
+    if (line) assert.ok(markdown.includes(`${line}\n`), markdown)
+    else assert.ok(!markdown.includes('install'), markdown)
+  }
 })

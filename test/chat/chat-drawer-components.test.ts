@@ -1,13 +1,24 @@
 /** `ChatDrawer` mounted in a browser over a stubbed API: the head and sidecar facts, each transcript state, message rendering and folding under a held
- * panel, the filter, paging and scroll anchoring, every exit and the draft that holds it open, the follow-up text that outlives its box, the hand-over control and the session-id copy button. */
+ * panel, the filter, paging and scroll anchoring, every exit and the draft or dictated take that holds it open, the follow-up text that outlives its box,
+ * the hand-over control and the session-id copy button. */
 import assert from 'node:assert';
 
 import { act, createElement as h } from 'react';
 
-import { $, click, installDom, json, render, settle, test, typeInto, type Dom } from '../client-dom.js';
+import { $, click, installDom, json, render, settle, test, typeInto, type Dom, type Mounted } from '../client-dom.js';
 import type { ChatMessage, ChatToolCall, Session, SessionChat, SessionSpend } from '../../shared/types.js';
 
 const SID = '3f2a9c4e-7b1d-4e8a-9c2f-5d6e7a8b9c01';
+
+/** The fake recorder the mic drives: `stop()` flushes one chunk and fires `onstop`, as a real one does. */
+class FakeRecorder {
+  static isTypeSupported(): boolean { return false; }
+  mimeType = '';
+  ondataavailable: ((e: { data: Blob }) => void) | null = null;
+  onstop: (() => void) | null = null;
+  start(): void {}
+  stop(): void { this.ondataavailable?.({ data: new Blob(['audio']) }); this.onstop?.(); }
+}
 
 function session(over: Partial<Session> = {}): Session {
   return {
@@ -36,19 +47,28 @@ interface Api {
   pr: unknown;
   spawn: () => unknown;
   messageAnswer: () => unknown;
+  /** Set: the host has a dictation engine, and this answers the upload. */
+  transcribe: (() => unknown) | null;
 }
 
 const blank = (): Api => ({
   chat: url => (url.includes('after=') ? page([]) : page([msg('u1', 'user', 'hello')])),
   spend: null, question: null, plan: null, message: null, pr: null,
   spawn: () => json({ error: 'nope' }, 500),
-  messageAnswer: () => ({ ok: true })
+  messageAnswer: () => ({ ok: true }),
+  transcribe: null
 });
 
 export async function run(): Promise<number> {
   console.log('\n=== chat drawer component ===\n');
   const dom: Dom = installDom();
+  Object.defineProperty(dom.window, 'isSecureContext', { configurable: true, value: true });
+  const g = globalThis as Record<string, unknown>;
+  const savedRecorder = Object.getOwnPropertyDescriptor(g, 'MediaRecorder');
+  g.MediaRecorder = FakeRecorder;
+  Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) } });
   const { default: ChatDrawer } = await import('../../client/src/components/ChatDrawer.js');
+  const { resetTranscribeCache } = await import('../../client/src/hooks/useTranscribeAvailable.js');
   const { resetSpendStore } = await import('../../client/src/hooks/useSessionSpend.js');
   const { DESKTOP_OPENED_TEXT, DESKTOP_STOP_FIRST_TEXT, DESKTOP_OWNED_TEXT, DESKTOP_HANDOVER_FAILED_TEXT } =
     await import('../../client/src/lib/launchSurface.js');
@@ -60,6 +80,8 @@ export async function run(): Promise<number> {
   dom.onFetch(url => {
     const path = url.split('?')[0];
     if (path === '/api/spawn') return api.spawn();
+    if (path === '/api/health') return { transcribe: api.transcribe !== null };
+    if (path === '/api/transcribe' && api.transcribe) return api.transcribe();
     if (path.endsWith('/chat')) return api.chat(url);
     if (path === '/api/spend') return api.spend ? { spends: [api.spend] } : json({}, 404);
     if (path.endsWith('/question')) return { id: SID, pending: api.question };
@@ -82,6 +104,7 @@ export async function run(): Promise<number> {
   async function done(m: { unmount(): Promise<void> }) {
     await m.unmount();
     localStorage.clear();
+    resetTranscribeCache();
     api = blank();
     dom.calls.length = 0;
   }
@@ -345,6 +368,14 @@ export async function run(): Promise<number> {
     const ended = (over: Partial<Session> = {}) => session({ surface: 'dashboard', status: 'idle', ...over });
     const windowBox = (root: ParentNode) => $<HTMLTextAreaElement>(root, '.qpanel.msg textarea');
     const resumeBox = (root: ParentNode) => $<HTMLTextAreaElement>(root, '.qpanel.resume textarea');
+    const unsentText = (root: ParentNode) => root.querySelector('.chat-pinned .qp-unsent')?.textContent ?? null;
+    const escape = () => act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); });
+    /** Discard on the first note. */
+    const discard = (root: ParentNode) => click([...root.querySelectorAll<HTMLButtonElement>('.chat-pinned .qpanel.gone .qp-term')].find(b => b.textContent === 'discard')!);
+    const nextStepPage = (url: string) => page(url.includes('after=') ? [] : [msg('a1', 'assistant', '', [{
+      name: 'mcp__ccd_turn__wrap_up', detail: '', body: 'next?',
+      nextStep: { ask: 'Next?', recommended: false, choices: [{ label: 'Go', reply: 'go' }, { label: 'Wait', reply: 'wait' }] }
+    }])]);
 
     tally(await test('a reply window that ends mid-sentence: the resume box opens with the text', async () => {
       api.message = replyWindow('m1');
@@ -364,9 +395,192 @@ export async function run(): Promise<number> {
       await typeInto(resumeBox(m.container), 'half a reply');
       const again = (s: Session) => m.rerender(h(ChatDrawer, { session: s, onClose: () => {}, spawnAvailable: true }));
       await again(ended({ status: 'working' }));
-      assert.ok(m.container.querySelector('.qpanel') === null, 'no box while it works');
+      assert.ok(m.container.querySelector('.qpanel textarea') === null, 'no box while it works');
+      assert.strictEqual(unsentText(m.container), 'half a reply', 'the note shows it meanwhile');
       await again(ended());
       assert.strictEqual(resumeBox(m.container).value, 'half a reply');
+      assert.strictEqual(unsentText(m.container), null, 'and goes once the box is back');
+      await done(m);
+    }));
+
+    /** Escape, the scrim and two real Backs. After each Back the drawer's own history entry must be there again, or the next one would leave the page. */
+    const strayExits = async (m: Mounted) => {
+      await escape();
+      await click($(m.container, '.chat-back'));
+      for (const label of ['first Back', 'second Back']) {
+        await act(async () => { window.history.back(); });
+        await later(20);
+        assert.deepStrictEqual(window.history.state, { chatDrawer: true }, label);
+      }
+    };
+
+    tally(await test('a reply window of a terminal session that ends mid-sentence: a note holds the text and the drawer open until Discard', async () => {
+      api.message = replyWindow('m1');
+      const { m, closes } = await mount(session());
+      await typeInto(windowBox(m.container), 'half a reply');
+      assert.strictEqual(unsentText(m.container), null, 'no note while the box shows it');
+      api.message = null;
+      await dom.tick();
+      assert.ok(m.container.querySelector('.chat-pinned textarea') === null, 'no box is left');
+      assert.strictEqual(unsentText(m.container), 'half a reply');
+      await strayExits(m);
+      assert.strictEqual(closes.n, 0);
+      await discard(m.container);
+      assert.strictEqual(unsentText(m.container), null);
+      await escape();
+      assert.strictEqual(closes.n, 1);
+      await done(m);
+    }));
+
+    tally(await test('a terminal session\'s next reply window takes the text from the note back into its box', async () => {
+      api.message = replyWindow('m1');
+      const { m } = await mount(session());
+      await typeInto(windowBox(m.container), 'half a reply');
+      api.message = null;
+      await dom.tick();
+      api.message = replyWindow('m2');
+      await dom.tick();
+      assert.deepStrictEqual([windowBox(m.container).value, unsentText(m.container)], ['half a reply', null]);
+      await done(m);
+    }));
+
+    tally(await test('a blank follow-up leaves no note when its window ends, and Escape closes', async () => {
+      api.message = replyWindow('m1');
+      const { m, closes } = await mount(session());
+      await typeInto(windowBox(m.container), '  \n');
+      api.message = null;
+      await dom.tick();
+      assert.strictEqual(unsentText(m.container), null);
+      await escape();
+      assert.strictEqual(closes.n, 1);
+      await done(m);
+    }));
+
+    // A take is text on its way (#945): both boxes that have a mic must hold the drawer open for it while they are still blank.
+    const mic = (root: ParentNode) => $<HTMLButtonElement>(root, '.chat-pinned .qp-mic');
+    const composers = [
+      { name: 'the reply window', open: () => { api.message = replyWindow('m1'); return mount(session()); }, box: windowBox },
+      { name: 'the resume box', open: () => mount(ended(), { spawnAvailable: true }), box: resumeBox }
+    ];
+    for (const { name, open, box } of composers) {
+      tally(await test(`${name}: a take being recorded, then transcribed, holds the drawer open over a blank box, and so does the text it leaves`, async () => {
+        let answer!: (v: unknown) => void;
+        api.transcribe = () => new Promise(r => { answer = r; });
+        const { m, closes } = await open();
+        await click(mic(m.container));
+        assert.strictEqual(mic(m.container).className, 'qp-mic rec');
+        await strayExits(m);
+        assert.strictEqual(closes.n, 0, 'recording');
+        await click(mic(m.container));
+        assert.strictEqual(mic(m.container).textContent, '…');
+        await strayExits(m);
+        assert.strictEqual(closes.n, 0, 'transcribing');
+        answer({ text: 'spoken words' });
+        await settle();
+        assert.strictEqual(box(m.container).value, 'spoken words', 'the take was not dropped');
+        await escape();
+        assert.strictEqual(closes.n, 0, 'the text holds it from here');
+        await typeInto(box(m.container), '');
+        await escape();
+        assert.strictEqual(closes.n, 1, 'the ended take holds nothing');
+        await done(m);
+      }));
+
+      tally(await test(`${name}: a take that hears nothing or fails lets the drawer go; ✕ closes during one`, async () => {
+        api.transcribe = () => ({ text: '' });
+        const { m, closes } = await open();
+        for (const [i, reply] of [{ text: '' }, json({ error: 'busy' }, 500)].entries()) {
+          api.transcribe = () => reply;
+          await click(mic(m.container));
+          await escape();
+          assert.strictEqual(closes.n, i, 'recording');
+          await click(mic(m.container));
+          await settle();
+          assert.strictEqual(mic(m.container).textContent, '🎙');
+          await escape();
+          assert.strictEqual(closes.n, i + 1, 'the take ended with no text');
+        }
+        await click(mic(m.container));
+        await click($(m.container, '.chat-x'));
+        assert.strictEqual(closes.n, 3, '✕');
+        await done(m);
+      }));
+    }
+
+    tally(await test('a take whose mic leaves the screen, by minimising the reply window or by its end, lets the drawer go', async () => {
+      api.transcribe = () => ({ text: 'unused' });
+      api.message = replyWindow('m1');
+      const { m, closes } = await mount(session());
+      await click(mic(m.container));
+      await click($(m.container, '[aria-label="Minimise this panel"]'));
+      await escape();
+      assert.strictEqual(closes.n, 1, 'minimised');
+      await click($(m.container, '.qpanel.min .qp-minrow'));
+      await click(mic(m.container));
+      await escape();
+      assert.strictEqual(closes.n, 1, 'a new take holds it again');
+      api.message = null;
+      await dom.tick();
+      assert.ok(m.container.querySelector('.chat-pinned .qp-mic') === null, 'the window is gone');
+      await escape();
+      assert.strictEqual(closes.n, 2, 'ended');
+      await done(m);
+    }));
+
+    tally(await test('a refused microphone holds nothing: Escape closes', async () => {
+      api.transcribe = () => ({ text: 'unused' });
+      const devices = navigator.mediaDevices;
+      Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: async () => { throw new Error('denied'); } } });
+      try {
+        const { m, closes } = await mount(ended(), { spawnAvailable: true });
+        await click(mic(m.container));
+        await escape();
+        assert.strictEqual(closes.n, 1);
+        await done(m);
+      } finally {
+        Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: devices });
+      }
+    }));
+
+    tally(await test('a terminal session\'s reply that is sent and accepted leaves no note', async () => {
+      api.message = replyWindow('m1');
+      const { m, closes } = await mount(session());
+      await typeInto(windowBox(m.container), 'a whole reply');
+      await click($(m.container, '.qpanel.msg .qp-send'));
+      assert.ok(m.container.querySelector('.qpanel.sent'), 'accepted');
+      assert.strictEqual(unsentText(m.container), null, 'while the sent line shows');
+      api.message = null;
+      await dom.tick();
+      assert.strictEqual(unsentText(m.container), null, 'after the window ended');
+      await escape();
+      assert.strictEqual(closes.n, 1);
+      await done(m);
+    }));
+
+    tally(await test('a set-aside text and a follow-up without a box are two notes, each with its own Discard', async () => {
+      api.message = replyWindow('m1');
+      api.chat = nextStepPage;
+      const { m } = await mount(session());
+      await typeInto(windowBox(m.container), 'first');
+      await click(m.container.querySelectorAll('.qpanel.msg .qp-opt')[0]);
+      await typeInto(windowBox(m.container), 'second');
+      api.message = null;
+      await dom.tick();
+      assert.deepStrictEqual(texts(m.container, '.chat-pinned .qp-unsent'), ['first', 'second']);
+      await discard(m.container);
+      assert.deepStrictEqual(texts(m.container, '.chat-pinned .qp-unsent'), ['second']);
+      await done(m);
+    }));
+
+    tally(await test('hand-over with text in the resume box: the composer goes, the note keeps the text and holds the drawer open', async () => {
+      api.spawn = () => ({ surface: 'desktop' });
+      const { m, closes } = await mount(ended(), { spawnAvailable: true, desktopAvailable: true });
+      await typeInto(resumeBox(m.container), 'half a reply');
+      await click($(m.container, 'button.chat-desktop'));
+      assert.ok(m.container.querySelector('.qpanel.resume textarea') === null, 'the composer is gone');
+      assert.strictEqual(unsentText(m.container), 'half a reply');
+      await strayExits(m);
+      assert.strictEqual(closes.n, 0);
       await done(m);
     }));
 
@@ -387,12 +601,6 @@ export async function run(): Promise<number> {
       await done(m);
     }));
 
-    const nextStepPage = (url: string) => page(url.includes('after=') ? [] : [msg('a1', 'assistant', '', [{
-      name: 'mcp__ccd_turn__wrap_up', detail: '', body: 'next?',
-      nextStep: { ask: 'Next?', recommended: false, choices: [{ label: 'Go', reply: 'go' }, { label: 'Wait', reply: 'wait' }] }
-    }])]);
-    const setAside = (root: ParentNode) => root.querySelector('.chat-pinned .qp-unsent')?.textContent ?? null;
-
     tally(await test('a next-step tap over a half-typed reply keeps the text in a note, through the send and the end of the window, until Discard', async () => {
       api.message = replyWindow('m1');
       api.chat = nextStepPage;
@@ -400,19 +608,18 @@ export async function run(): Promise<number> {
       const rows = () => m.container.querySelectorAll('.qpanel.msg .qp-opt');
       await typeInto(windowBox(m.container), 'half a reply');
       await click(rows()[0]);
-      assert.deepStrictEqual([windowBox(m.container).value, setAside(m.container)], ['go', 'half a reply']);
+      assert.deepStrictEqual([windowBox(m.container).value, unsentText(m.container)], ['go', 'half a reply']);
       await click(rows()[1]);
-      assert.deepStrictEqual([windowBox(m.container).value, setAside(m.container)], ['wait', 'half a reply'], 'a picked reply is not typed text');
+      assert.deepStrictEqual([windowBox(m.container).value, unsentText(m.container)], ['wait', 'half a reply'], 'a picked reply is not typed text');
       await click($(m.container, '.qpanel.msg .qp-send'));
       assert.ok(m.container.querySelector('.qpanel.sent'), 'accepted');
       api.message = null;
       await dom.tick();
-      assert.deepStrictEqual([resumeBox(m.container).value, setAside(m.container)], ['', 'half a reply']);
-      const escape = () => act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); });
+      assert.deepStrictEqual([resumeBox(m.container).value, unsentText(m.container)], ['', 'half a reply']);
       await escape();
       assert.strictEqual(closes.n, 0, 'the note holds the drawer open');
-      await click([...m.container.querySelectorAll<HTMLButtonElement>('.chat-pinned .qpanel.gone .qp-term')].find(b => b.textContent === 'discard')!);
-      assert.strictEqual(setAside(m.container), null);
+      await discard(m.container);
+      assert.strictEqual(unsentText(m.container), null);
       await escape();
       assert.strictEqual(closes.n, 1);
       await done(m);
@@ -426,7 +633,7 @@ export async function run(): Promise<number> {
       await click(rows()[0]);
       await typeInto(resumeBox(m.container), 'second');
       await click(rows()[1]);
-      assert.deepStrictEqual([resumeBox(m.container).value, setAside(m.container)], ['wait', 'first\n\nsecond']);
+      assert.deepStrictEqual([resumeBox(m.container).value, unsentText(m.container)], ['wait', 'first\n\nsecond']);
       await done(m);
     }));
 
@@ -582,6 +789,8 @@ export async function run(): Promise<number> {
       await done(m);
     }));
   } finally {
+    if (savedRecorder) Object.defineProperty(g, 'MediaRecorder', savedRecorder);
+    else delete g.MediaRecorder;
     await dom.restore();
   }
 

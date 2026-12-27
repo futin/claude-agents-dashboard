@@ -13,14 +13,18 @@ only process that runs a job. In order:
    file is allowed (that is Run now on a paused job); the other two refuse manually too.
 2. Take `locks/<job>.lock` by linking a complete temp file into place (it fails on an existing lock, and no reader sees it empty), pid and boot id inside.
    A live pid from this boot whose command line is `run-routine <job>` (or the pre-rename `run-schedule <job>`) makes it append
-   `refused` (`running`) and exit **75**; any other lock is stale and taken over, and the reader shows that run as lost. That test and the boot comparison
-   are `isWrapperCommand` and `sameBoot` in `shared/routine-file.ts`, the same two the server's lock sweep runs. The boot id is
+   `refused` (`running`) and exit **75**, and so does a live pid from this boot whose command line cannot be read: it may be this job's wrapper, and a
+   refusal costs one fire where a takeover would run the job twice (#944). Any other lock is stale and taken over, and the reader shows that run as lost.
+   `lockHolder` in `shared/routine-file.ts` is the one place that decides this, as `live`, `stale` or `unknown`, for the wrapper and for the server: the lock
+   sweep removes only a `stale` lock, Stop signals only a `live` holder, and reconcile treats anything but `stale` as a running job. The boot id is
    `sysctl -n kern.bootsessionuuid` on mac and `/proc/sys/kernel/random/boot_id` on WSL: a UUID per boot, never the boot time, which macOS moves with the
    wall clock, so that a live lock read as another boot's (#853). A lock still holding the old all-digits id counts as this boot's, and the pid and
    command-line test decides. The wrapper and the server (`bootId()` in `routine-store.ts`) both run
    `sysctl` with a 2 s timeout and memoise the first non-null id for the process, since the boot id cannot change under a running process (#721); a null
    is not kept, so a failed read is retried. `test/guards/exec-timeout.test.ts` fails on an `execFileSync` in either file without a `timeout` and `killSignal: 'SIGKILL'`,
-   and on a boot id compared by hand in any file under `server/`, `shared/` or `plugin/lib/`.
+   and on a boot id compared by hand in any file under `server/`, `shared/` or `plugin/lib/`. In the same folders it fails on a call of `isWrapperCommand`,
+   `sameBoot` or `wrapperAlive` outside `shared/routine-file.ts`, except the calls its `PART_CALLS` lists, which judge no lock. That is all it sees of a second
+   lock decision: one that calls none of the three, such as a bare `process.kill(pid, 0)` on a lock's pid, passes, so ask `lockHolder`.
 3. A scheduled fire's slot is the last one at or before the minute it starts in (`slotAt` in `shared/cron.ts`). More than 10 minutes after it, the run is
    marked `late` (never a manual one).
 4. Compute the steps — with `--only`, the job's repos it names. A value is a pin's dirName (one repo), or a name or file entry that means one listed pin
@@ -39,6 +43,12 @@ only process that runs a job. In order:
    a Stop in that window marks only the run `stopped`. The gate is the exception: a Stop while its leftovers are being ended makes the step `stopped`,
    whatever the gate exited with. A program that must outlive the run has to start its own session (`detached: true` in Node, or what a daemon does by
    itself); `&` and `nohup` do not do that.
+
+   **That holds when the wrapper is killed too.** A SIGKILL skips its timers and its signal handlers, and its lock is stale at once, so the next fire would run
+   beside the step it left (#944). Before its first step a run therefore starts one step watcher, `run-routine.mjs --watch-step=<grace ms>`, in a session of
+   its own. The wrapper writes the open step's process group to the watcher's stdin, and 0 when the step is over. When that pipe closes with a group open, the
+   watcher sends it SIGTERM, then SIGKILL after the same 10 s. In a normal run there is no group left, and it just exits. The lock does not wait for
+   this: a fire inside those 10 s takes the stale lock over and can still overlap a step that ignores SIGTERM.
 5. Exit 0 if every step passed, **1** if not, and an `end` with `stopped: true` and exit **143**/**130**/**129** on SIGTERM/SIGINT/SIGHUP: the signal goes
    to the current step's process group, which has 10 s to exit before SIGKILL. A usage error is **64**. An error thrown mid-run exits 1 with no `end`
    record, so the run reads as lost.
@@ -125,7 +135,9 @@ newest dropped time, and nothing at or before `floor` pushes. The first shape, a
 ## Launching on demand
 
 `POST /api/routines/:name/run` spawns the wrapper detached with `--trigger manual` through `spawn.ts`'s `spawnProcess`, with exactly `routineEnv(config)` as
-its environment, then reads the run id back from the log for up to 2 s (`READBACK_MS`) and answers `202 {run}`; `run` is `null` if the log had nothing yet.
+its environment, then reads the run id back from the log for up to 2 s (`READBACK_MS`) and answers `202 {run}` (`RoutineRunResponse`); `run` is `null` if the
+log had nothing yet, and the page then says under the toolbar that the job has not reported a start (`runNowNote`). A wrapper that could not be spawned at all
+is `500 spawn-failed`, at once.
 Only records carrying the spawned child's pid count, because two overlapping requests can both pass the lock check before either wrapper locks: the one whose
 wrapper loses the lock answers `409 already-running` from that wrapper's `refused` record instead of the other's run id. Any other refusal still reads as
 `run: null`, and so does this one against an installed wrapper older than the `pid` on `refused`.
@@ -140,7 +152,8 @@ two pins can share: the popover's Run and a step's `run again` (`runAgainOnly`, 
 a last outcome is looked up by the pin's path. A name stands in for a folder only where it cannot start a run in another one: a step whose folder is no
 pin's, or not known to be one because the pins are not read yet, offers no `run again`, and an outcome found by name (the repo may have moved) shows on the
 row but is left out of "Run the N failed". Where two rows have the same name, each shows its path beside it, in the
-[job drawer](routines.md#the-routines-page)'s repo chips too, and the drawer writes such a pick as its dirName (`fileEntry`). `matchPin` in
+[job drawer](routines.md#the-routines-page)'s repo chips too, and the drawer writes such a pick as its dirName (`fileEntry`), as it
+does a name that a `[a, b]` list cannot hold (`isListable`: a comma, a ` #`, quotes around it). `matchPin` in
 `shared/routine-file.ts` is the one lookup of a file entry, for the validation, the wrapper and the client. "Run now on one repo" and `run again` are offered
 while the job file has a `foreach`, whatever its last run looked like. `test/guards/pin-identity.test.ts` reads the source line by line and fails on the usual
 spellings of a lookup by name outside the functions it lists, and on a component's own `foreach` null test. Its cases show which spellings it catches; any other

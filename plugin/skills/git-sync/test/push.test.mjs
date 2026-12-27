@@ -252,3 +252,22 @@ test('B3.5 a stalled push transport: rejected once the network timeout passes, t
   assert.match(pushResult.json.detail, /timed out after 500 ms/)
   assert.equal(originTip(w, 'main'), before)
 })
+
+// #942, R56: the checks that did run say nothing about the ones that did not, so a partial verify.json never lets the trunk out, whatever its status.
+test('B3.6 verify-unfinished: a partial verify.json for this commit is refused with any status, and a partial one for another commit is stale', (t) => {
+  const w = world(t)
+  w.rules([])
+  const before = originTip(w, 'main')
+  const sha = w.commit(w.a, { file: 'feature.txt', content: 'x\n', msg: 'add feature' })
+  w.cli(w.a, ['survey'])
+  const file = path.join(w.ctx(w.a).stateDir, 'verify.json')
+  const pushWith = (state) => {
+    fs.writeFileSync(file, JSON.stringify({ ok: true, cmd: 'verify', install: null, checks: [], warnings: [], ...state }))
+    return w.cli(w.a, ['push-trunk']).json
+  }
+  for (const status of ['green', 'unverified', 'red', 'unfinished']) {
+    assert.deepEqual(pushWith({ sha, status, partial: true }), { ok: true, cmd: 'push-trunk', pushed: false, reason: 'verify-unfinished', ahead: null })
+  }
+  assert.equal(pushWith({ sha: 'a'.repeat(40), status: 'green', partial: true }).reason, 'stale-verify')
+  assert.equal(originTip(w, 'main'), before)
+})

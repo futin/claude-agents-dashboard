@@ -15,6 +15,11 @@
  * Every step runs on the dashboard's default account, read once per run from `~/.claude/dashboard/accounts.json` because the server may not be up
  * (docs/subsystems/accounts.md). Where that file cannot be read and several logins are here, every step fails: nothing says which one was chosen.
  *
+ * A wrapper that is SIGKILLed runs neither its timers nor its signal handlers, and its lock is stale from then on, so the next fire would run beside the step it
+ * left behind. Each run therefore has one step watcher (#944): this file again, started before the first step as `run-routine --watch-step=<grace ms>`, a word no
+ * job can be named. It reads the open step's group id from its stdin, and that pipe closing, which the kernel does for every way a wrapper can end, is its cue
+ * to end the group. Between steps there is nothing to end and it only exits.
+ *
  * An error thrown mid-run (a full disk under `append`) exits 1 without an `end` record; the server's fold reads that run as lost, which is the truth.
  *
  * Boot id (lock files, and the server's owner.json — keep both readers on this one form): mac = `sysctl -n kern.bootsessionuuid`,
@@ -25,12 +30,16 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { folderAccountUuid, folderEnv, listLoginFolders, readAccountStore, sharesProjects } from './account-folders.mjs';
 import { parseCron, slotAt } from './cron.mjs';
-import { clampPermission, isWrapperCommand, matchPin, parseJob, sameBoot } from './routine-file.mjs';
+import { clampPermission, lockHolder, matchPin, parseJob } from './routine-file.mjs';
 
 const NAME_RE = /^[a-z0-9-]+$/;
+const SELF = fileURLToPath(import.meta.url);
+// The `=` keeps it apart from every job: NAME_RE allows a name that starts with dashes.
+const WATCH_ARG = '--watch-step=';
 const EXIT_USAGE = 64;
 const EXIT_RUNNING = 75;
 const SIGNAL_EXITS = { SIGTERM: 143, SIGINT: 130, SIGHUP: 129 };
@@ -81,7 +90,7 @@ function resolveMachine() {
 }
 
 // The first non-null boot id, kept for the process lifetime; null is not kept, so a transient failure retries. Same value as routine-store.ts's bootId(),
-// which `sameBoot` compares against; the 2 s timeout keeps a wedged `sysctl` from holding the lock step (#721).
+// which `lockHolder` compares against; the 2 s timeout keeps a wedged `sysctl` from holding the lock step (#721).
 let bootMemo = null;
 function bootId() {
   if (bootMemo !== null) return bootMemo;
@@ -105,13 +114,14 @@ const expandHome = (p) => (p === '~' ? home() : p.startsWith('~/') ? path.join(h
 /** The folder's name from before Schedules became Routines, while only that one exists; `routineDirs` in server/lib/routine-config.ts picks the same. */
 const orLegacy = (next, old) => (!fs.existsSync(next) && fs.existsSync(old) ? old : next);
 
-/** True when `pid` is alive and its command line is the wrapper for exactly `job` — `isWrapperCommand`, the test the server's lock sweep runs too. */
-function isWrapperFor(pid, job) {
-  try { process.kill(pid, 0); } catch (e) { if (e.code !== 'EPERM') return false; }
-  let cmd;
-  // The timeout keeps a wedged `ps` from holding the lock step; it throws like any other failure, which reads as stale.
-  try { cmd = execFileSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8', timeout: 2000, killSignal: 'SIGKILL' }); } catch { return false; }
-  return isWrapperCommand(cmd, job);
+/** Whether a signal to `target` would reach a process: a pid, or a group as its negative id. */
+function alive(target) {
+  try { process.kill(target, 0); return true; } catch (e) { return e.code === 'EPERM'; }
+}
+
+/** The command line of `pid`, or null when it cannot be read. The timeout keeps a wedged `ps` from holding the lock step; it throws like any other failure. */
+function commandOf(pid) {
+  try { return execFileSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8', timeout: 2000, killSignal: 'SIGKILL' }); } catch { return null; }
 }
 
 const lines = (s) => String(s ?? '').split('\n').map((l) => l.trim()).filter((l) => l !== '');
@@ -148,6 +158,7 @@ class Wrapper {
     this.bootId = bootId();
     this.stopping = false;
     this.child = null;
+    this.watcher = null;
   }
 
   append(rec) {
@@ -172,16 +183,9 @@ class Wrapper {
     return { job };
   }
 
-  /** The pid in lock text `text` when it is a live wrapper for this job from this boot, else null (stale). */
-  liveHolder(text) {
-    let held = null;
-    try { held = JSON.parse(text); } catch { /* torn or unreadable: stale */ }
-    const pid = Number(held?.pid);
-    return Number.isInteger(pid) && pid > 0 && sameBoot(held?.bootId, this.bootId) && isWrapperFor(pid, this.job) ? pid : null;
-  }
-
   /**
-   * Take the lock, or return the live holder's pid. Anything but a live wrapper for this job from this boot is stale. The lock appears by `link` of a
+   * Take the lock, or return the holder's pid. Only a lock that is surely stale is taken: a live pid whose command line cannot be read may be this job's
+   * wrapper, and a refusal costs one fire where a takeover runs the job twice (#944). The lock appears by `link` of a
    * complete temp file, so no reader ever sees it empty; a stale one is renamed aside and checked, since another wrapper may have replaced it between
    * the read and the rename.
    */
@@ -195,8 +199,8 @@ class Wrapper {
         try { fs.linkSync(tmp, this.lockPath); return null; } catch (e) { if (e.code !== 'EEXIST') throw e; }
         let text;
         try { text = fs.readFileSync(this.lockPath, 'utf8'); } catch (e) { if (e.code === 'ENOENT') continue; throw e; }
-        const holder = this.liveHolder(text);
-        if (holder !== null) return holder;
+        const holder = lockHolder(text, this.job, this.bootId, alive, commandOf);
+        if (holder.state !== 'stale') return holder.pid;
         try { fs.renameSync(this.lockPath, aside); } catch (e) { if (e.code === 'ENOENT') continue; throw e; }
         if (fs.readFileSync(aside, 'utf8') !== text) {
           try { fs.linkSync(aside, this.lockPath); } catch { /* a third wrapper holds it now; the next attempt reads theirs */ }
@@ -413,6 +417,21 @@ class Wrapper {
     return { exit: r.code, outcome: 'failed', why: short(firstLine(res.result) || String(res.subtype ?? 'is_error')), ...numbers };
   }
 
+  /** Start the run's step watcher. A run goes on without one that will not start: the watcher only matters if this process is then killed as well. */
+  startWatcher() {
+    const watcher = spawn(process.execPath, [SELF, `${WATCH_ARG}${KILL_GRACE_MS}`], { detached: true, stdio: ['pipe', 'ignore', 'ignore'] });
+    watcher.on('error', () => { /* no watcher */ });
+    // No stdin at all when the spawn ran out of file descriptors.
+    watcher.stdin?.on('error', () => { /* it is gone */ });
+    watcher.unref();
+    return watcher;
+  }
+
+  /** Tell the watcher which group to end if this process dies; 0 for none. */
+  watchGroup(pgid) {
+    this.watcher.stdin?.write(`${pgid}\n`);
+  }
+
   /**
    * Run one step's child in its own process group, so a timeout or a SIGTERM reaches whatever the script backgrounded too. `outcome` is set only
    * when the wrapper ended it: `timeout` or `stopped`. However the leader ended, the step does not settle until the whole group is gone — a member that
@@ -428,7 +447,10 @@ class Wrapper {
       let settled = false;
       let deadline = 0;
       let killTimer = null;
+      // Up before the step is, so a kill has only the moment between the spawn and the line after it to slip through.
+      this.watcher ??= this.startWatcher();
       const child = spawn(cmd, args, { ...opts, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
+      if (child.pid) this.watchGroup(child.pid);
       this.child = child;
       // Every stream is tail-trimmed, a claude step's too: its readers want only the JSON result and the last lines, and an hour of stderr is unbounded.
       // `combined` is built only for the steps that read it (shell and `when:`).
@@ -437,10 +459,7 @@ class Wrapper {
       child.stderr.on('data', (c) => { const s = c.toString(); stderr = keep(stderr, s); if (combine) combined = keep(combined, s); });
       child.stdin.on('error', () => { /* the child exited without reading its prompt */ });
       child.stdin.end(input ?? '');
-      const groupAlive = () => {
-        if (!child.pid) return false;
-        try { process.kill(-child.pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
-      };
+      const groupAlive = () => child.pid !== undefined && alive(-child.pid);
       const end = (why) => {
         // A step whose leader already exited on its own keeps its result; only the wait for its pipes and its group was left.
         if (outcome || exited || leader) return;
@@ -457,6 +476,7 @@ class Wrapper {
         clearTimeout(timer);
         if (killTimer) clearTimeout(killTimer);
         this.child = null;
+        this.watchGroup(0);
         resolve({ ...leader, stdout, stderr, combined, outcome });
       };
       const settle = (code, signal) => {
@@ -496,9 +516,42 @@ class Wrapper {
   }
 }
 
-const wrapper = new Wrapper(parseArgs(process.argv.slice(2)));
-for (const sig of Object.keys(SIGNAL_EXITS)) process.on(sig, () => wrapper.stop(sig));
-wrapper.run().then(
-  (code) => process.exit(code),
-  (e) => { process.stderr.write(`run-routine: ${e?.stack ?? e}\n`); wrapper.unlock(); process.exit(1); },
-);
+/** The step watcher: keep the last group id stdin named, and once stdin ends, end that group as the wrapper would — SIGTERM, the grace, SIGKILL. */
+function watchSteps(graceMs) {
+  let pgid = 0;
+  let partial = '';
+  let over = false;
+  process.stdin.on('data', (chunk) => {
+    const lines = (partial + chunk).split('\n');
+    partial = lines.pop();
+    if (lines.length > 0) pgid = Number(lines.pop());
+  });
+  const onWrapperGone = () => {
+    // 0 and 1 would signal this process's own group and every process there is.
+    if (over || !Number.isInteger(pgid) || pgid <= 1) return;
+    over = true;
+    const signal = (sig) => { try { process.kill(-pgid, sig); } catch { /* gone */ } };
+    const deadline = Date.now() + graceMs;
+    signal('SIGTERM');
+    const poll = () => {
+      if (!alive(-pgid)) return;
+      if (Date.now() >= deadline) { signal('SIGKILL'); return; }
+      setTimeout(poll, GROUP_POLL_MS);
+    };
+    poll();
+  };
+  process.stdin.on('end', onWrapperGone);
+  process.stdin.on('error', onWrapperGone);
+}
+
+function runWrapper() {
+  const wrapper = new Wrapper(parseArgs(process.argv.slice(2)));
+  for (const sig of Object.keys(SIGNAL_EXITS)) process.on(sig, () => wrapper.stop(sig));
+  wrapper.run().then(
+    (code) => process.exit(code),
+    (e) => { process.stderr.write(`run-routine: ${e?.stack ?? e}\n`); wrapper.unlock(); process.exit(1); },
+  );
+}
+
+if (process.argv[2]?.startsWith(WATCH_ARG)) watchSteps(Number(process.argv[2].slice(WATCH_ARG.length)));
+else runWrapper();
