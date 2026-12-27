@@ -5,7 +5,7 @@
  */
 import { describeCron, isManualCron, parseCron } from '../../../shared/cron';
 import { frontmatterFence, frontmatterKeyIndex, writeFrontmatterLine, type FrontmatterFence } from '../../../shared/frontmatter';
-import { DEFAULT_TIMEOUT_MS, KEY_ORDER, PERMISSION_MODES, TIMEOUT_RE, fileEntry, inlineList as inlineItems, matchPin, readKey, type JobError, type PinSnapshot } from '../../../shared/routine-file';
+import { DEFAULT_TIMEOUT_MS, KEY_ORDER, PERMISSION_MODES, TIMEOUT_RE, fileEntry, inlineList as inlineItems, matchPin, readKey, scriptBlock, scriptFenceLength, type JobError, type PinSnapshot } from '../../../shared/routine-file';
 import { entryPin, pinLabels, readForeach, setRepos, type ForeachMode, type PinLabel } from './routines';
 
 export type FormKind = 'shell' | 'claude' | null;
@@ -203,13 +203,11 @@ function bodyLines(d: Doc): string[] {
   return d.lines.slice(d.close + 1).map(strip);
 }
 
-/** The first ```` ```bash ```` fence of the body, as indices into the whole file, with the parser's own fence patterns; close is -1 when it never closes. */
-function fence(d: Doc): { open: number; close: number } | null {
-  const body = bodyLines(d);
-  const open = body.findIndex(l => /^```bash\s*$/.test(l));
-  if (open === -1) return null;
-  const close = body.findIndex((l, k) => k > open && /^```\s*$/.test(l));
-  return { open: d.close + 1 + open, close: close === -1 ? -1 : d.close + 1 + close };
+/** The parser's own {@link scriptBlock}, as indices into the whole file; close is -1 when it never closes. */
+function fence(d: Doc): ReturnType<typeof scriptBlock> {
+  const block = scriptBlock(bodyLines(d));
+  const at = d.close + 1;
+  return block && { ...block, open: at + block.open, close: block.close === -1 ? -1 : at + block.close };
 }
 
 export function formKind(text: string): FormKind {
@@ -285,11 +283,16 @@ const script: FieldDef<Script> = {
     if (f && f.close === -1) return text;
     const cr = d.nl === '\r\n' ? '\r' : '';
     const inner = v === '' ? [] : v.split('\n').map(l => l + cr);
-    if (f) return [...d.lines.slice(0, f.open + 1), ...inner, ...d.lines.slice(f.close)].join('\n');
+    const ticks = '`'.repeat(Math.max(f?.len ?? 0, scriptFenceLength(v)));
+    if (f) {
+      // Only the backticks are replaced, so a fence that is long enough already comes back byte for byte.
+      const [open, close] = [d.lines[f.open], d.lines[f.close]].map(l => l.replace(/^`+/, ticks));
+      return [...d.lines.slice(0, f.open), open, ...inner, close, ...d.lines.slice(f.close + 1)].join('\n');
+    }
     const head = d.lines.slice(0, d.close + 1).join('\n');
     const sep = head.endsWith('\r') ? '\n' : d.nl;
     const body = bodyLines(d).join('\n').trimEnd();
-    const block = ['```bash', ...v.split('\n'), '```'].join(d.nl) + d.nl;
+    const block = [`${ticks}bash`, ...v.split('\n'), ticks].join(d.nl) + d.nl;
     return head + sep + (body === '' ? '' : body.split('\n').join(d.nl) + d.nl + d.nl) + block;
   },
   summary(v) {

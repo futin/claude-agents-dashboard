@@ -615,6 +615,94 @@ test('T7.22 a branch mid-rebase or mid-bisect in the main tree is protected even
   assert.equal(bs.reason, 'mid-bisect in the main tree')
 })
 
+// #935: `offTrunk` is what deleting the branch would lose, the commits on its present tips that `origin/<trunk>` does not hold; `ahead` is what a push would
+// send. The two differ whenever the comparison itself is what goes, so each world below is one where `ahead` alone would mislead.
+function more(w, dir, name, n, { daysAgo } = {}) {
+  w.git(dir, 'checkout', name)
+  for (let i = 0; i < n; i++) w.commit(dir, { file: `${name}-more-${i}.txt`, content: `${i}\n`, msg: `${name} more ${i}`, daysAgo })
+}
+const optionText = (s, name) => s.rounds.flat().filter((q) => /^(asked|superseded):/.test(q.id)).flatMap((q) => q.options).find((o) => o.label === name).description
+
+// `shared`: two commits on both sides, and one more that only the other box pushed. All 40 days old, so it is abandoned.
+function sharedWorld(t, opts) {
+  const w = world(t, opts)
+  if (!opts) w.rules([])
+  branch(w, 'shared', { daysAgo: 40 })
+  more(w, w.a, 'shared', 1, { daysAgo: 40 })
+  w.git(w.a, 'push', '-u', 'origin', 'shared')
+  w.git(w.a, 'checkout', 'main')
+  w.git(w.b, 'fetch', 'origin')
+  w.git(w.b, 'checkout', 'shared')
+  w.commit(w.b, { file: 'theirs.txt', content: 'theirs\n', msg: 'theirs', daysAgo: 40 })
+  w.git(w.b, 'push', 'origin', 'shared')
+  w.git(w.a, 'fetch', 'origin')
+  return w
+}
+
+test('T7.23 offTrunk counts the unmerged commits of a branch whose upstream is gone, and ahead is null, not 0', (t) => {
+  const w = world(t)
+  w.rules([])
+  branch(w, 'gone')
+  more(w, w.a, 'gone', 2)
+  w.git(w.a, 'push', '-u', 'origin', 'gone')
+  w.git(w.a, 'checkout', 'main')
+  w.git(w.a, 'push', 'origin', '--delete', 'gone')
+  const s = surveyOf(w)
+  const rec = s.branches.find((b) => b.name === 'gone')
+  assert.equal(rec.bucket, 'gone-unproven')
+  assert.equal(rec.local.ahead, null)
+  assert.equal(rec.offTrunk, 3)
+  assert.match(optionText(s, 'gone'), /, 3 commits not on origin\/main, local only, /)
+  assert.doesNotMatch(optionText(s, 'gone'), /ahead/)
+})
+
+test('T7.24 offTrunk covers the local and the remote tip, each commit once', (t) => {
+  const s = surveyOf(sharedWorld(t))
+  const rec = s.branches.find((b) => b.name === 'shared')
+  assert.equal(rec.bucket, 'abandoned')
+  assert.equal(rec.offTrunk, 3)
+  assert.match(optionText(s, 'shared'), /, 3 commits not on origin\/main, local\+remote, /)
+})
+
+test('T7.25 offTrunk of a local-only or a remote-only branch counts the one tip it has', (t) => {
+  const w = world(t)
+  w.rules([])
+  branch(w, 'solo', { daysAgo: 40 })
+  branch(w, 'theirs', { daysAgo: 40, push: true, dir: w.b })
+  w.git(w.a, 'fetch', 'origin')
+  const s = surveyOf(w)
+  assert.match(optionText(s, 'solo'), /, 1 commit not on origin\/main, local only, /)
+  assert.match(optionText(s, 'theirs'), /, 1 commit not on origin\/main, remote only, /)
+})
+
+test('T7.26 offTrunk in a downgraded repo covers the local tip only, since the remote copy is kept', (t) => {
+  const s = surveyOf(sharedWorld(t, { host: 'gitlab.com' }))
+  assert.equal(s.downgraded, true)
+  assert.equal(s.branches.find((b) => b.name === 'shared').offTrunk, 2)
+  assert.match(optionText(s, 'shared'), /, 2 commits not on origin\/main, local\+remote \(remote kept\), /)
+})
+
+test('T7.27 offTrunk is null without origin/<trunk>: the survey still answers and the option names no count', (t) => {
+  const w = world(t)
+  w.rules([])
+  branch(w, 'solo', { daysAgo: 40 })
+  w.git(w.a, 'update-ref', '-d', 'refs/remotes/origin/main')
+  const s = surveyOf(w)
+  assert.equal(s.branches.find((b) => b.name === 'solo').offTrunk, null)
+  assert.match(optionText(s, 'solo'), /^40d old, local only, /)
+})
+
+test('T7.28 offTrunk is null on a record no question offers for deletion without a proof', (t) => {
+  const w = world(t)
+  w.rules([])
+  branch(w, 'done')
+  w.git(w.a, 'merge', '--ff-only', 'done')
+  branch(w, 'wip')
+  const recs = records(w)
+  assert.deepEqual([recs.get('done').bucket, recs.get('done').offTrunk], ['merged', null])
+  assert.deepEqual([recs.get('wip').bucket, recs.get('wip').offTrunk], ['active', null])
+})
+
 // B1: the survey reads the trunk's ruleset once, so later phases know whether a push to the trunk can land at all.
 const apiCalls = (w) => w.calls().filter((c) => c.name === 'gh' && c.argv.includes('api'))
 const surveyOf = (w) => {

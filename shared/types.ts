@@ -2060,7 +2060,7 @@ export interface McpServerInfo {
   command: string | null;
   /** String args only; anything else is dropped. Secret-shaped values are redacted server-side (#408): the value after a secret-named flag, `NAME=…`, `Bearer …`, raw credentials. */
   args: string[];
-  /** Userinfo, credential-shaped path segments and every query value are redacted server-side (#408). */
+  /** Userinfo, credentials in the path and every query value are redacted server-side (#408). */
   url: string | null;
   /** Sorted `env` key names; values are never included. */
   envKeys: string[];
@@ -2549,7 +2549,7 @@ export interface RoutineJob {
   when: string | null;
   /** Everything after the frontmatter, trimmed: the prompt for `claude`, the whole body for `shell`. */
   body: string;
-  /** `shell` only: the inner text of the body's first ```bash fence. */
+  /** `shell` only: the inner text of the body's first `bash` block (`scriptBlock`, `shared/routine-file.ts`). */
   script: string | null;
 }
 

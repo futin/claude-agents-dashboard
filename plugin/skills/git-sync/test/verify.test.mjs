@@ -274,6 +274,135 @@ test('T9.9b an install that exits 0 but times out on a held pipe is red and skip
   assert.deepEqual(fs.readFileSync(argvLog, 'utf8').trim().split('\n'), ['install --no-package-lock'], 'no check ran after the timed-out install')
 })
 
+// #937, R53: an install that is owed outlives the run. Machine a has everything installed, then b pushes a new pnpm lockfile, which a's next run pulls.
+function owedWorld(t) {
+  const w = world(t)
+  writePackageJson(w.b, { test: 'x' })
+  w.git(w.b, 'add', 'package.json')
+  w.commit(w.b, { file: 'pnpm-lock.yaml', content: 'v: 1\n', msg: 'lockfile v1' })
+  w.git(w.b, 'push', 'origin', 'main')
+  w.git(w.a, 'pull', '--ff-only')
+  fs.mkdirSync(path.join(w.a, 'node_modules'))
+  w.commit(w.b, { file: 'pnpm-lock.yaml', content: 'v: 2\n', msg: 'lockfile v2' })
+  w.git(w.b, 'push', 'origin', 'main')
+  return w
+}
+
+const pendingFile = (w) => path.join(w.ctx(w.a).stateDir, 'install-pending')
+
+// One whole run as far as verify, which is what clears the state dir and moves the start HEAD.
+function runToVerify(w, env) {
+  for (const cmd of ['preflight', 'sync']) assert.equal(w.cli(w.a, [cmd]).json.ok, true, cmd)
+  return w.cli(w.a, ['verify'], env).json
+}
+
+test('T9.8b install-pending: an install that exits 1 is run again by the next run, and only until it succeeds', (t) => {
+  const w = owedWorld(t)
+  w.stub('pnpm', { byArgs: { 'install --frozen-lockfile': { exit: 1, stderr: 'network down\n' } } })
+  const failed = runToVerify(w)
+  assert.equal(failed.status, 'red')
+  assert.equal(failed.install.reason, 'lockfile-changed')
+  const head = w.git(w.a, 'rev-parse', 'HEAD')
+  assert.equal(fs.readFileSync(pendingFile(w), 'utf8'), `${head} lockfile-changed\n`)
+
+  // It stays owed however many runs fail, and keeps the first reason.
+  const failedAgain = runToVerify(w)
+  assert.equal(failedAgain.status, 'red')
+  assert.equal(failedAgain.install.reason, 'install-pending')
+  assert.deepEqual(failedAgain.checks, [])
+  assert.equal(fs.readFileSync(pendingFile(w), 'utf8'), `${head} lockfile-changed\n`)
+
+  w.stub('pnpm', { stdout: 'ok\n' })
+  const retried = runToVerify(w)
+  assert.equal(retried.install.reason, 'install-pending')
+  assert.equal(retried.install.exit, 0)
+  assert.equal(retried.status, 'green')
+  assert.deepEqual(retried.warnings, [])
+  assert.equal(fs.existsSync(pendingFile(w)), false)
+
+  const settled = runToVerify(w)
+  assert.equal(settled.install, null)
+  assert.equal(settled.status, 'green')
+})
+
+test('T9.8c install-pending: an install that times out is run again by the next run', (t) => {
+  const w = owedWorld(t)
+  w.stub('pnpm', { sleepMs: 30_000 })
+  const hung = runToVerify(w, { GIT_SYNC_CHECK_TIMEOUT_MS: '500' })
+  assert.equal(hung.status, 'red')
+  assert.equal(hung.install.timedOut, true)
+
+  w.stub('pnpm', { stdout: 'ok\n' })
+  const retried = runToVerify(w)
+  assert.equal(retried.install.reason, 'install-pending')
+  assert.equal(retried.status, 'green')
+  assert.equal(fs.existsSync(pendingFile(w)), false)
+})
+
+test('T9.8d install-pending: a run that ends after sync leaves its install to the next run', (t) => {
+  const w = owedWorld(t)
+  w.stub('pnpm', { stdout: 'ok\n' })
+  assert.equal(w.cli(w.a, ['preflight']).json.ok, true)
+  assert.equal(w.cli(w.a, ['sync']).json.lockfileChanged, true)
+
+  const next = runToVerify(w)
+  assert.equal(next.install.reason, 'install-pending')
+  assert.equal(next.status, 'green')
+  assert.equal(runToVerify(w).install, null)
+})
+
+test('T9.8e install-pending: a first install that fails with a partial node_modules is run again', (t) => {
+  const w = owedWorld(t)
+  assert.equal(w.cli(w.a, ['sync']).json.ok, true)
+  fs.rmSync(path.join(w.a, 'node_modules'), { recursive: true })
+  fs.rmSync(pendingFile(w), { force: true }) // what is owed here has to come from verify, not from this sync
+  const pnpm = path.join(w.root, 'stubs', 'pnpm')
+  fs.writeFileSync(pnpm, '#!/bin/sh\n/bin/mkdir node_modules\n[ -f .git/git-sync/install-pending ] && echo owed before the install\nexit 1\n', { mode: 0o755 })
+  fs.chmodSync(pnpm, 0o755)
+  const failed = runToVerify(w)
+  assert.equal(failed.install.reason, 'node_modules-missing')
+  assert.equal(failed.status, 'red')
+  assert.ok(fs.existsSync(path.join(w.a, 'node_modules')))
+  assert.match(fs.readFileSync(failed.install.log, 'utf8'), /owed before the install/, 'so a killed install is owed too')
+
+  w.stub('pnpm', { stdout: 'ok\n' })
+  const retried = runToVerify(w)
+  assert.equal(retried.install.reason, 'install-pending')
+  assert.equal(retried.status, 'green')
+})
+
+test('T9.8f install-pending: no file and no lockfile change is no install, and a git-sync.checks override never installs', (t) => {
+  const w = owedWorld(t)
+  w.git(w.a, 'pull', '--ff-only')
+  w.stub('pnpm', { stdout: 'ok\n' })
+  assert.equal(runToVerify(w).install, null)
+
+  fs.writeFileSync(pendingFile(w), 'planted\n')
+  w.git(w.a, 'config', 'git-sync.checks', 'true')
+  const custom = runToVerify(w)
+  assert.equal(custom.install, null)
+  assert.equal(custom.status, 'green')
+  assert.equal(fs.readFileSync(pendingFile(w), 'utf8'), 'planted\n', 'still owed to the Node checks')
+})
+
+// A directory in the file's place fails the write (EISDIR) and the removal alike, whoever runs the suite.
+test('T9.8g install-pending: a file that cannot be written or removed is a warning and changes no result', (t) => {
+  const w = owedWorld(t)
+  w.stub('pnpm', { stdout: 'ok\n' })
+  assert.equal(w.cli(w.a, ['preflight']).json.ok, true)
+  fs.mkdirSync(pendingFile(w), { recursive: true })
+  const synced = w.cli(w.a, ['sync'])
+  assert.equal(synced.json.ok, true)
+  assert.equal(synced.json.lockfileChanged, true)
+
+  const result = w.cli(w.a, ['verify']).json
+  assert.equal(result.install.reason, 'lockfile-changed')
+  assert.equal(result.status, 'green')
+  assert.equal(result.warnings.length, 2)
+  assert.match(result.warnings[0], /^install-pending not written: .*EISDIR/)
+  assert.match(result.warnings[1], /^install-pending not removed, so the next run installs again: /)
+})
+
 test('T9.10 .nvmrc warns only when it names a numeric version whose components do not prefix-match active node', (t) => {
   const mismatch = world(t)
   fs.writeFileSync(path.join(mismatch.a, '.nvmrc'), '1\n')

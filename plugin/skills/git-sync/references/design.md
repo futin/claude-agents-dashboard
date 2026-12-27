@@ -41,15 +41,15 @@ skills/git-sync/
 ```
 
 Run state lives in `<git-common-dir>/git-sync/` of the target repo — never committed, never synced, per machine: `plan.json`, `verify.json`, check logs,
-`deleted.log`, `last-report.md`.
+`deleted.log`, `last-report.md`, `install-pending`. Preflight clears it at the start of a run, all but the last three.
 
 ## 4. Flow
 
 | # | Phase | Owner | Behaviour |
 | --- | --- | --- | --- |
-| 0 | Preflight | script | Refuse (`ok:false`, `stop`) when a rebase, merge, cherry-pick or bisect is in progress, HEAD is detached, there is no `origin` remote, or the trunk cannot be determined. Record the start branch and start HEAD SHA. |
+| 0 | Preflight | script | Refuse (`ok:false`, `stop`) when a rebase, merge, cherry-pick or bisect is in progress, HEAD is detached, there is no `origin` remote, the trunk cannot be determined, or another worktree has it checked out (`trunk-held`). Record the start branch and start HEAD SHA. |
 | 1 | Commit | script + model | Only when the tree is dirty. `stage-scan` stages everything and scans it (§8). A hit stops with the index as it was. Otherwise the model writes one conventional-commit message from the staged stat and commits on the current branch. |
-| 2 | Sync trunk | script | `fetch --all --prune`; check out the trunk; rebase it onto the fetched `origin/<trunk>` (never `git pull`). A conflict runs `rebase --abort` and stops. A fetch failure stops — classifying against a stale origin is unsafe. |
+| 2 | Sync trunk | script | `fetch --all --prune`; check out the trunk; rebase it onto the fetched `origin/<trunk>` (never `git pull`). A conflict runs `rebase --abort` and stops; an abort that fails stops as `abort-failed`, and a rebase git refuses to start as `rebase-refused`. A trunk that cannot be checked out stops as `checkout-failed`. A fetch failure stops — classifying against a stale origin is unsafe. |
 | 3 | Survey | script | Read-only classification (§5) plus detected checks (§9) and the push rules (§6). |
 | 4 | Decision round | model + script | Every question at once (§7), as `survey` pre-chunked them; `plan` turns the answers into `plan.json`. Skipped when nothing needs deciding. |
 | 5 | Verify | script | Install when needed, run the checks, write `verify.json` keyed to the trunk HEAD SHA. |
@@ -89,7 +89,7 @@ Buckets, first match wins:
 | Bucket | Condition | Outcome |
 | --- | --- | --- |
 | `protected` | has an open PR (the PR lookup of M4 and M5), is checked out in a locked worktree, or is the current HEAD; or would be one of the three unproven buckets below, on a GitHub remote whose PR lookup gave no answer (R48) | never offered for deletion |
-| `merged` | any of M1–M5 | offered for deletion in one confirmation |
+| `merged` | any of M1–M5 | offered for deletion in one confirmation; an unstarted one (no commit of its own yet, R50) that a worktree holds is left out, and that worktree is asked about |
 | `superseded` | no merge proof, every unproven tip superseded | asked on its own; the user ticks which to delete; never pushed, never deleted unattended |
 | `gone-unproven` | upstream is gone, no proof | asked, whatever its age, labelled "remote deleted, not provably merged" |
 | `abandoned` | unmerged, and the newer of its local and remote tip committer dates is older than the stale threshold (default 30 days) | asked; the user picks which to delete |
@@ -102,7 +102,7 @@ Stashes are listed by SHA with age, base branch and changed-file count. Worktree
 runs automatically at the start of `apply` (survey stays read-only) because it only clears metadata for worktrees whose directory is already gone.
 A clean worktree on a `merged` branch is removed as part of that branch's deletion. A dirty worktree, or one on an unmerged branch, is asked about. A locked
 worktree is never touched. A merged branch checked out in a dirty worktree leaves the merged set: it is deleted only if the user chooses to remove that
-worktree, and kept otherwise.
+worktree, and kept otherwise. So does an unstarted branch (R50) in any worktree, clean or dirty, unless only the worktree's metadata is left.
 
 ## 6. Trunk, push and downgraded repos
 
@@ -130,8 +130,8 @@ questions spread over consecutive calls, still asked back to back before anythin
 | Question | Form |
 | --- | --- |
 | Delete the merged set | one question: delete all (N branches, M remote copies, K worktrees) / let me pick / keep all |
-| Superseded | multiSelect of branch name, age, local/remote presence and why (`all N changed files identical on origin/<trunk>`); ticked = delete, id `superseded:<n>`, answers key `superseded` |
-| Abandoned and gone-unproven | multiSelect of branch name, age, commits ahead, local/remote presence; ticked = delete |
+| Superseded | multiSelect of branch name, age, commits not on `origin/<trunk>`, local/remote presence and why (`all N changed files identical on origin/<trunk>`); ticked = delete, id `superseded:<n>`, answers key `superseded` |
+| Abandoned and gone-unproven | multiSelect of branch name, age, commits not on `origin/<trunk>`, local/remote presence; ticked = delete |
 | Carry local trunk commits | one question, asked first, only when the trunk is PR-only and ahead of origin: open a PR (push `sync/<trunk>-<YYYYMMDD-HHMM>`, reset the local trunk to `origin/<trunk>`, open the PR) / leave on the trunk. Never answered by `unattended`. |
 | Unpushed survivors | multiSelect of local-only or ahead branches; ticked = push with upstream. Not asked in downgraded repos. |
 | Each stash | branch it and push / branch it, keep local / drop / keep as stash (push option omitted when downgraded) |
@@ -139,9 +139,9 @@ questions spread over consecutive calls, still asked back to back before anythin
 
 Choosing to delete a branch whose worktree the user keeps is skipped at apply time by invariant 1 and reported as such. An unanswered question means
 keep — no destructive or outward action happens without an answer. A session with no AskUserQuestion answers with `survey.unattended` instead (R37): the
-merged set goes (`"merged": "all"`), and so does every offered worktree on a merged branch, dirty or not. Nothing else is answered, so superseded,
-abandoned, gone-unproven and unpushed branches, stashes and unmerged or detached worktrees are kept and asked in prose after the report. A session
-whose questions nobody was there to answer does the same (R49); a question the user skipped keeps what it offered.
+merged set goes (`"merged": "all"`), and so does every offered worktree on a merged branch, dirty or not, unless that branch is unstarted (R50). Nothing
+else is answered, so superseded, abandoned, gone-unproven and unpushed branches, stashes and unmerged or detached worktrees are kept and asked in prose
+after the report. A session whose questions nobody was there to answer does the same (R49); a question the user skipped keeps what it offered.
 
 The `plan` subcommand turns the answers into `plan.json` (the model never writes it): a list of actions — `stash-branch`, `stash-drop`,
 `remove-worktree`, `push-branch`, `delete-remote`, `delete-local`, `carry-trunk` — each carrying the tip or stash SHA the survey saw (`expectTip`).
@@ -156,6 +156,9 @@ untouched, when it finds:
 - secret-shaped paths: `.env*` (except `.env.example`/`.env.sample`), `*.pem`, `*.key`, `id_rsa*`/`id_ed25519*`;
 - secret-shaped added lines: private-key headers, AWS access keys, GitHub tokens, Anthropic API keys;
 - junk paths: anything under `node_modules/`, `.venv/`, `venv/`, `__pycache__/`, `.DS_Store`, or any file over 10 MB.
+
+The objects `git add` writes go into a quarantine, `<objects>/tmp_objdir-git-sync`, and are moved into the repo's object store only when the scan is clean
+(R52). So a refused file leaves no copy in `.git/objects`, and a refused secret cannot be read back by its blob id.
 
 A deletion is not judged: it adds nothing to a commit, and removing a committed `.env` or `node_modules/` is the cleanup these rules ask for. A rename is
 judged by its new name. A path refused by its name is not measured or read, and a file over 10 MB is not read.
@@ -180,8 +183,9 @@ writing the message. The commit follows the session's normal attribution rules.
 3. Else pytest when `pytest.ini` exists or `pyproject.toml` has a `[tool.pytest` section — via `uv run` when `uv.lock` exists, else `python -m pytest -q`.
 4. Else no checks: verify records `unverified`, the report says so, and the trunk push is still allowed.
 
-Install runs before the checks when `node_modules` is missing, or when the lockfile blob differs between the start HEAD and the synced trunk HEAD — the
-start HEAD is what the installed tree most likely matches. A failed install is red. The first lockfile present decides the command, which never rewrites it:
+Install runs before the checks when `node_modules` is missing, when the lockfile blob differs between the start HEAD and the synced trunk HEAD — the
+start HEAD is what the installed tree most likely matches — or when `install-pending` says an earlier run still owes one (R53). A failed install is red.
+The first lockfile present decides the command, which never rewrites it:
 
 | Lockfile | Install |
 |---|---|
@@ -236,10 +240,12 @@ model reads a log tail only when a check fails. A `.nvmrc` that does not match t
 
 Every subcommand prints JSON with `ok`. `ok:false` carries `stop` (a machine-readable reason) and `detail`; the skill stops at that phase and reports — it
 never works around a stop. Named stops: `in-progress-operation`, `detached-head`, `no-origin`, `no-trunk`, `secret-or-junk-staged`, `fetch-failed`,
-`rebase-conflict`, `no-upstream`, plus `not-a-repo`, `linked-worktree`, `dirty-tree`, `scan-failed`, `no-survey`, `bad-answers`, `no-plan`, `bad-plan`
-and `bad-state` (§15, §16). A rejected trunk push is reported with its `detail` and not retried; "re-run /git-sync" is suggested only when that
-`detail` is a non-fast-forward (the other machine pushed in between), since auth, a protected trunk or a missing `origin/<trunk>` would fail again.
-Exit code 1 is not a stop: with `Usage:` on stderr it is a malformed call, and anything else is an engine failure the skill stops on (R33).
+`rebase-conflict`, `no-upstream`, plus `not-a-repo`, `linked-worktree`, `dirty-tree`, `scan-failed`, `no-survey`, `bad-answers`, `no-plan`, `bad-plan`,
+`bad-state`, `trunk-held`, `checkout-failed`, `rebase-refused` and `abort-failed` (§15, §16). A rejected trunk push is reported with its `detail` and not
+retried; "re-run /git-sync" is suggested only when that `detail` is a non-fast-forward (the other machine pushed in between), since auth, a protected
+trunk or a missing `origin/<trunk>` would fail again.
+Exit code 1 is not a stop: with `Usage:` on stderr it is a malformed call, and anything else is an engine failure the skill stops on (R33),
+recorded in the phase's state file as `engine-failure` (R51).
 
 ## 12. Report
 
@@ -271,6 +277,11 @@ stub returning canned JSON. Commit dates are fixed with `GIT_COMMITTER_DATE`. Ca
   the threshold; a remote-only branch pushed from clone B is `active` and absent from any delete action.
 - Worktrees: a locked worktree is never offered; a dirty worktree is asked about; a clean worktree on a merged branch is removed with it; `prune` clears a
   worktree whose directory was deleted.
+- Unstarted (R50): a full unattended run over a fresh dirty worktree leaves its untracked file on disk, also when `sync` rebased the trunk commit it was cut
+  from; a clean one is asked about under every standing answer; with no worktree the branch is in the merged set. A branch whose own commit was
+  fast-forward merged is not unstarted; the same branch moved to a newer trunk, or without its reflog, is. So is a branch cut from a feature branch that
+  was then squash- or rebase-merged, one whose own commit was dropped, reset, reverted or landed earlier, and one checked out from origin. A squash-merged
+  branch whose own commit was amended, rebased, folded into another or had the trunk merged in after it is not.
 - Stashes: `stash-branch` produces base + one commit with the stash's changes and drops the stash; a conflicting stash is kept; dropping one stash does not
   retarget an action aimed at another. A stash with a `.env` or a token is kept with no branch here or on origin, for both branch answers, and the other
   actions still run; a stash that deletes a committed `.env` is branched.
@@ -281,9 +292,12 @@ stub returning canned JSON. Commit dates are fixed with `GIT_COMMITTER_DATE`. Ca
 - Stage-scan: `.env` staged, a private-key line, `node_modules/` staged, a 10 MB file — each stops and leaves the index as it was before the scan,
   including anything the user had staged by hand; `.env.example` passes. A deleted `.env`, a deleted `node_modules/` file and a rename away from `.env`
   pass; a rename to `.env` stops. A scan killed part-way leaves the index byte-identical, and so does the run after it. 1,000 small files take at most
-  20 git launches. A path starting with `:` is still read. A token is found in a file git calls binary, by NUL byte, `-diff`, `binary` or diff driver.
+  20 git launches. A path starting with `:` is still read. Quarantine (R52): three refused scans of a changing 11 MB file leave `git count-objects -v` as it
+  was, and a refused token cannot be read by its blob id. A clean scan's loose object and pack both commit and read back, also in a repo whose path holds
+  `:` and in a `--shared` clone; an object the repo has is kept; objects that vanish mid-scan are `scan-failed`. A token is found in a file git calls binary, by NUL byte, `-diff`, `binary` or diff driver.
 - Checks: discovery and install command per lockfile type, the order typecheck → lint → test, `CI=1` present in the child environment, the config override,
-  install triggered by a lockfile change and skipped without one, `push-trunk` refused after a red verify and after a verify for a different SHA.
+  install triggered by a lockfile change and skipped without one, an install that failed, timed out or was never reached run again by the next run and
+  only until it succeeds (R53), `push-trunk` refused after a red verify and after a verify for a different SHA.
 - Stopped engine (R46): SIGTERM or SIGKILL to git-sync's group while a check sleeps ends the check and its grandchild within 5 s; SIGKILL does the same
   for a fetch whose transport hangs. Exit codes (§9): the second copy killed by an unnamed signal is 128, never 0.
 - Stalled `gh` (R47): with `gh` hanging and 6 branches, 3 calls and 6 `unavailable`; a success or a quick failure starts the count again; 6 quick failures
@@ -384,7 +398,7 @@ Rulings made while the tasks were implemented that change behaviour this spec de
   so far as a `partial: true` apply.json before it is rethrown as an engine failure (R33). `<stateDir>/deleted.log` stays the durable record.
 - R37 — with no AskUserQuestion the survey's `unattended` answers are applied, not skipped (2026-10-02, the user's call: cleaning up merged work is the
   point of the skill and needs no answer). They are built from `offered`, so `buildPlan` accepts them by construction, and they hold merged work only;
-  a dirty worktree on a merged branch is removed and its changed or ignored files are lost.
+  a dirty worktree on a merged branch is removed and its changed or ignored files are lost. Narrowed by R50: not when that branch is unstarted.
 - R38 — superseded (§5, 2026-11-04): a content-level bucket for branches whose every changed path is already identical on `origin/<trunk>`. A
   backlog-manager run on a squash-merge-only repo kept 7 such branches as `active` (all under the stale threshold) and offered two for a push; each had
   landed squashed, inside a bigger PR, or past its merged PR's head. Superseded branches get their own multiSelect, nothing deletes them unticked,
@@ -450,6 +464,49 @@ Rulings made while the tasks were implemented that change behaviour this spec de
   `Stream closed` because nothing could show it, now takes `plan --unattended`, unless an earlier call of the round was answered or skipped. A skip is
   the user's own choice and keeps everything. The two are told apart by the opening words of the result, which come from the dashboard's
   `server/lib/pending.ts`; `test/guards/unanswered-prose.test.ts` there holds both sides together. Any other failure keeps everything.
+- R50 — an unstarted branch is not merged work (2026-12-27, #930, narrows R37 and with it R49, which runs the same preset). A worktree another session had
+  just made has its branch at a trunk commit, which M1 proves like any fast-forward merge, so an unattended run removed it with the uncommitted work in it.
+  A branch cut from a feature branch that then lands is the same case under M2 or M3, since a proof judges the tip and not the branch. A merged record is
+  now `unstarted` unless the branch's own reflog shows for certain that the branch's own work is in what landed, and every doubt keeps the worktree:
+  - The reflog reaches back to the branch's creation and holds only own commits (`commit`, `cherry-pick`, `revert`, `am`), merges, pulls, rebases and
+    renames. A missing or expired reflog, a reset, a reflog copied by `git branch -c`, or any other entry is a doubt.
+  - Every path the own commits touched reads in the tip as the last of them left it, and reads differently at the branch's starting point, at each commit a
+    rebase replayed onto and at the merge-base with the trunk. So a commit that a rebase dropped, that was taken back out, or that had landed before the
+    branch moved on is a doubt. So is a path that somebody else's change touched as well, which costs a question and no work.
+  - A tip on the trunk (in the proof ref, or in the local trunk's reflog, since `sync` rebases an unpushed trunk commit) is itself an own commit.
+  A branch checked out from its own `origin/<name>` with no commit made here is a doubt too: its reflog is the same whether the other machine committed to
+  it or only pushed it. An unstarted branch that a worktree holds leaves the merged set, clean or dirty, so its worktree is always a question and no
+  standing answer (`unattended`, `--auto-merged`, `--auto-clean`) removes it. One with no worktree is still deleted with the merged set, and a picked Remove
+  still takes the branch along: its tip is proven merged. R37 holds for branches whose own commits landed.
+- R51 — `main()` is the one home for an engine failure (2026-12-27, #931, completes R33). It turned only a `Stop` into an envelope, so each phase had to
+  convert its own git errors: push-trunk did (R21), then `apply` (R36), then `stage-scan` (R35, R44), and `sync` never did, so a trunk held by another
+  worktree left a stack trace and a report that said nothing. An error that is not a `Stop` now writes `<cmd>.json` as `{ok: false, cmd, stop:
+  'engine-failure', detail: {message}}`, `message` being the error's first line, and is rethrown unchanged: exit 1, an empty stdout and the stack on
+  stderr stay as in R33. Two limits: the `partial` apply.json that R36 writes is kept, and a state write that fails as well never replaces the original
+  error. So R21, R36 and R44 are no pattern to copy: a phase names a stop only for a failure the user's ordinary repo can cause and the user can clear.
+  By that rule `preflight` stops with `trunk-held` before anything is committed or cleared, and `sync` with `checkout-failed`, `rebase-refused` and
+  `abort-failed`. `rebase-refused` is a rebase that never started (no `rebase-merge` or `rebase-apply` in the git dir): an edit hidden by `--skip-worktree`
+  is in the way, or `origin/<trunk>` is missing. There is nothing to abort then, so it carries the rebase's own stderr. The two checkouts pass
+  `--no-overwrite-ignore`, since git's default replaces an ignored file the trunk tracks, which no commit and no `git status` shows. `git rebase` has no such
+  option, so an ignored file that only the fetched commits track is still replaced.
+- R52 — `stage-scan` keeps its objects in quarantine until the scan is clean (2026-12-27, #932, widens R44 to the object store). `git add` stores every blob
+  before a rule has judged it, and deleting the index copy only made those objects unreachable. Git drops unreachable objects after about two weeks, and only
+  when a `gc` runs, so a routine that kept refusing the same growing log added one full copy per run. `GIT_OBJECT_DIRECTORY` now points the scan at
+  `<objects>/tmp_objdir-git-sync`, as git's own `receive-pack` does for a push. Its `info/alternates` names the real store; the environment variable for that
+  splits on `:`. The fixed name lets the next run delete a killed run's leftover, and `git prune` knows the prefix. A clean scan moves the objects first and
+  replaces the index second: loose ones, then packs, a pack's `.idx` last. It moves exactly what `git add` had written, so an object that went away during
+  the scan is `scan-failed` and never an index that names a missing blob. Checking path and size before the add was no fix: the size rule judges the blob,
+  which for a Git LFS file is a small pointer. Two limits: a clean scan that then fails on `index.lock` or on a changed index has already moved its objects,
+  and `stash-branch` still adds straight into the store, where the stash's own content already is.
+- R53 — an install that is owed outlives the run (2026-12-27, #937, completes §9). "Is `node_modules` up to date" was read from "did the lockfile change
+  during this run", which holds only when the run that pulled the change also installed it. After an install that failed, timed out or was never reached,
+  the next run started at the new commit, saw no change, and ran the checks on the old dependencies: a false red, or a false green that pushed the trunk.
+  `<stateDir>/install-pending` now says that an install is owed, and the preflight reset keeps it. `sync` writes it when the lockfile changed, `verify`
+  writes it before any install starts, and only an install that exits 0 in time removes it, so a partial `node_modules` is not taken for an installed one.
+  Its presence is the whole message; the sha and the reason in it are for a person. A write or removal that fails is a warning of `verify`. Two costs,
+  accepted: a repo whose checks are not Node's can keep the file for good, where nothing reads it, and a user who installed by hand in between gets one
+  redundant install. One limit: only a `sync` that finishes writes it. One that stops after the checkout (a conflict) does not, and a
+  lockfile the user's own pull or rebase brings in between is not seen either.
 - Phase B (2026-10-15): PR-only trunks — `main` of the dashboard repo accepts changes only through a pull request, so git-sync reads the trunk's rules
   (§6), never pushes a PR-only trunk, and offers to carry its local commits to a PR branch (`carry-trunk`, invariant 11). The design and the rest of the
   release pipeline are in `docs/superpowers/specs/2026-10-15-release-pipeline-design.md`.

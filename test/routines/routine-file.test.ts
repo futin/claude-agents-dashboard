@@ -148,6 +148,28 @@ export function run(): number {
     assert.deepStrictEqual(errs('a', open), [{ line: 6, message: 'shell job needs a ```bash block' }]);
   })) p++; else f++;
 
+  /** A shell job whose body is `body`; the body starts at line 5. */
+  const job = (...body: string[]) => ['---', 'cron: "0 9 * * *"', 'run: shell', '---', ...body, ''].join('\n');
+
+  if (test('longer fence: a block of four backticks holds a line of three, so the script is whole', () => {
+    const inner = ['cat > n.md <<EOF', '```', 'sample', '```', 'EOF', 'echo after'];
+    assert.strictEqual(must('a', job('````bash', ...inner, '````')).script, inner.join('\n'));
+    assert.strictEqual(must('a', job('````bash', ...inner, '````').replace(/\n/g, '\r\n')).script, inner.join('\n'));
+  })) p++; else f++;
+
+  if (test('longer fence: a block of three is closed by neither an indented line of three nor a line of four', () => {
+    assert.strictEqual(must('a', job('```bash', 'one', '  ```', 'two', '```')).script, 'one\n  ```\ntwo');
+    assert.strictEqual(must('a', job('```bash', 'one', '````', 'two', '```')).script, 'one\n````\ntwo');
+  })) p++; else f++;
+
+  if (test('longer fence: a block of four closed only by a line of three is unclosed, an error at its opening line', () => {
+    assert.deepStrictEqual(errs('a', job('x', '````bash', 'one', '```')), [{ line: 6, message: 'shell job needs a ```bash block' }]);
+  })) p++; else f++;
+
+  if (test('longer fence: a first block of four wins over a second of three', () => {
+    assert.strictEqual(must('a', job('````bash', 'one', '````', '```bash', 'two', '```')).script, 'one');
+  })) p++; else f++;
+
   if (test('model / effort must be one token', () => {
     assert.deepStrictEqual(errs('a', claude('model: claude opus')), [{ line: 4, message: 'model must be one token' }]);
     assert.deepStrictEqual(errs('a', claude('effort: "very high"')), [{ line: 4, message: 'effort must be one token' }]);

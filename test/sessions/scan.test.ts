@@ -522,6 +522,21 @@ export async function run(): Promise<number> {
     assert.strictEqual(out.sessions[0].status, 'idle');
   })) p++; else f++;
 
+  // #939: Esc ends the turn with a user record and nothing after it.
+  const interruptRec = { type: 'user', message: { role: 'user', content: [{ type: 'text', text: '[Request interrupted by user]' }] } };
+
+  if (test('status: a turn interrupted with Esc = incomplete while recent, idle once stale, never working', () => {
+    const now = 1_700_000_000_000;
+    for (const [ageMin, want] of [[1, 'incomplete'], [30, 'idle']] as const) {
+      const root = makeRoot([
+        { dirName: '-a-esc', id: 'esc', mtimeMs: now - ageMin * 60 * 1000, records: [metaRec('/a/esc', 'main'), assistantPending(), interruptRec] }
+      ]);
+      const out = scan.scanSessions({ maxSessions: 5, activeWindowMin: 5, lookbackHours: 24 }, { root, now, skipProcScan: true });
+      assert.strictEqual(out.sessions[0].status, want, `${ageMin} min old`);
+      assert.strictEqual(out.totals.active, 0);
+    }
+  })) p++; else f++;
+
   if (test('selection bump: fresh mtime + stale message ts is NOT working', () => {
     // Reproduces the reported bug: selecting a session in Claude Code appends
     // timestamp-less mode/last-prompt records that bump file mtime. An unfinished
@@ -1960,6 +1975,14 @@ export async function run(): Promise<number> {
 
   if (test('status: a parent parked on usage-limited subagents settles instead of reading working', () => {
     assert.strictEqual(subScan(subRoot('parlim', '/a/parlim', syncParent(), subLimited, 60 * 1000).root), 'incomplete');
+  })) p++; else f++;
+
+  if (test('subagentRunning: a subagent ended by an interrupt is not running, though the parent\'s job says it is', () => {
+    const stopped = subRoot('subesc', '/a/subesc', bgParent(), [...subBusy, interruptRec], 60 * 1000);
+    assert.strictEqual(scan.subagentRunning(stopped.parentFile, 'subesc', subNow), false);
+    assert.strictEqual(subScan(stopped.root), 'idle');
+    // The same parent over a subagent still mid-turn, so the interrupt record is what the answer turned on.
+    assert.strictEqual(subScan(subRoot('subgo', '/a/subgo', bgParent(), subBusy, 60 * 1000).root), 'working');
   })) p++; else f++;
 
   if (test('sessionFromRef: a usage-limited session is pending while recent, idle once stale, and only then carries apiError', () => {

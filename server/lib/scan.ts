@@ -596,8 +596,8 @@ export async function warmSubagentVerdicts(parentFiles: readonly string[], nowMs
  * True only when all three hold, cheapest first:
  *  1. an `agent-*.jsonl` under `<dir>/<sessionId>/subagents/` was written within
  *     {@link SUBAGENT_STALL_MS} — no directory is the common case, one `stat` (the listing goes through `dir-cache.ts`);
- *  2. that file's newest message is mid-turn (a finished subagent ends `end_turn` or on an API-error record) — parsed only when its size or mtime moved
- *     since the last call, which the poll and the row route do ahead of this in slices ({@link warmSubagentVerdicts});
+ *  2. that file's newest message is mid-turn (a finished subagent ends `end_turn`, on an API-error record or on an interrupt) — parsed only when its
+ *     size or mtime moved since the last call, which the poll and the row route do ahead of this in slices ({@link warmSubagentVerdicts});
  *  3. the parent still has a launch `running` per `readAgentsCached` — the veto
  *     for an interrupted run, where Esc gives the parent a `tool_result` but
  *     leaves the subagent file fresh and mid-turn.

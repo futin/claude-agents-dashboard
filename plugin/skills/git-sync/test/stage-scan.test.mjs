@@ -6,6 +6,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import { world } from './world.mjs'
 import { gitRaw, GitError, scanStaged } from '../tools/git-sync.mjs'
 
@@ -740,4 +741,151 @@ test('T3.41 a token in a file git calls binary is refused; the same file without
       assert.match(clean.json.stat, new RegExp(`${file.replace('.', '\\.')} +\\| +Bin 0 -> `))
     })
   }
+})
+
+// R52: `add -A` hashes every file into the object store before a rule has judged it, so the scan writes into a quarantine directory of its own, and only
+// the objects of a clean scan are moved into the repo's store.
+const objectsDir = (dir) => path.join(dir, '.git', 'objects')
+const quarantineDir = (dir) => path.join(objectsDir(dir), 'tmp_objdir-git-sync')
+const looseObject = (dir, id) => path.join(objectsDir(dir), id.slice(0, 2), id.slice(2))
+const hasObject = (w, id) => spawnSync(REAL_GIT, ['-C', w.a, 'cat-file', '-e', id], { env: w.env }).status === 0
+const showBytes = (w, dir, spec) => spawnSync(REAL_GIT, ['-C', dir, 'show', spec], { env: w.env, maxBuffer: 64 * 1024 * 1024 }).stdout
+// A `peer` for `wrapGit` that runs a shell command during the scan, in the repo root.
+const peerShell = (command) => ['-c', `alias.peer-shell=!${command}`, 'peer-shell']
+
+function objectCounts(w) {
+  const lines = w.git(w.a, 'count-objects', '-v').split('\n')
+  return Object.fromEntries(lines.map((line) => line.split(': ')).filter(([key]) => ['count', 'size', 'in-pack', 'size-pack', 'garbage'].includes(key)))
+}
+
+// A clean scan, then the commit phase 1 makes from it: the file must read back from the repo's own store exactly as it was on disk.
+function assertScansAndCommits(w, dir, file, content) {
+  fs.writeFileSync(path.join(dir, file), content)
+  const result = w.cli(dir, ['stage-scan'])
+  assert.equal(result.json.ok, true, JSON.stringify(result.json))
+  assert.deepEqual(result.json.staged, [file])
+  assert.ok(!fs.existsSync(quarantineDir(dir)), 'no quarantine left behind')
+  assert.equal(w.git(dir, 'fsck', '--full'), '')
+  w.git(dir, 'commit', '-q', '-m', `add ${file}`)
+  assert.ok(showBytes(w, dir, `HEAD:${file}`).equals(Buffer.from(content)), `${file} reads back byte for byte`)
+}
+
+test('T3.42 repeated refusals of a changing 11 MB file, and a scan that fails, add nothing to the object store (R52)', (t) => {
+  const w = world(t)
+  const before = objectCounts(w)
+  for (let run = 0; run < 3; run += 1) {
+    fs.writeFileSync(path.join(w.a, 'big.log'), randomBytes(11 * 1024 * 1024))
+    assert.deepEqual(w.cli(w.a, ['stage-scan']).json.detail?.hits, [{ path: 'big.log', reason: 'too-large' }])
+    assert.deepEqual(objectCounts(w), before, `after refusal ${run + 1}`)
+    assert.ok(!fs.existsSync(quarantineDir(w.a)), 'no quarantine left behind')
+  }
+
+  fs.rmSync(path.join(w.a, 'big.log'))
+  fs.writeFileSync(path.join(w.a, 'broken.txt'), 'hello world\n')
+  assert.equal(w.cli(w.a, ['stage-scan'], { PATH: wrapGit(w, { failOn: 'broken.txt' }).PATH }).json.stop, 'scan-failed')
+  assert.deepEqual(objectCounts(w), before, 'after a failed scan')
+  assert.ok(!fs.existsSync(quarantineDir(w.a)))
+})
+
+test('T3.43 a planted token in a refused .env cannot be read back by its blob id (R52)', (t) => {
+  const w = world(t)
+  fs.writeFileSync(path.join(w.a, '.env'), `KEY=${AWS_TOKEN}\n`)
+  const id = w.git(w.a, 'hash-object', '.env')
+  assert.equal(w.cli(w.a, ['stage-scan']).json.stop, 'secret-or-junk-staged')
+  assert.ok(!hasObject(w, id))
+})
+
+test('T3.44 a clean scan moves its objects into the repo: a loose one, and the pack git streams a file over core.bigFileThreshold into (R52)', (t) => {
+  const w = world(t)
+  assertScansAndCommits(w, w.a, 'small.txt', 'small\n')
+
+  w.git(w.a, 'config', 'core.bigFileThreshold', '1m')
+  const packs = () => fs.readdirSync(path.join(objectsDir(w.a), 'pack')).filter((name) => name.endsWith('.pack'))
+  const before = packs().length
+  assertScansAndCommits(w, w.a, 'big.bin', randomBytes(3 * 1024 * 1024))
+  assert.equal(packs().length, before + 1, 'fixture: git wrote the big file as a pack')
+})
+
+test('T3.45 an object the repo already has is kept as it is, also when it arrives during the scan (R52)', (t) => {
+  const w = world(t)
+  w.commit(w.a, { file: 'a.txt', content: 'same\n', msg: 'add a' })
+  const known = looseObject(w.a, w.git(w.a, 'rev-parse', 'HEAD:a.txt'))
+  const { ino } = fs.statSync(known)
+  const bytes = fs.readFileSync(known)
+  fs.writeFileSync(path.join(w.a, 'copy.txt'), 'same\n')
+  assert.equal(w.cli(w.a, ['stage-scan']).json.ok, true)
+  assert.equal(fs.statSync(known).ino, ino)
+  assert.ok(fs.readFileSync(known).equals(bytes))
+
+  // `cp` rather than a second `hash-object`: the file only has to be there, and another inode, when the move comes to it.
+  fs.writeFileSync(path.join(w.a, 'late.txt'), 'late\n')
+  const id = w.git(w.a, 'hash-object', 'late.txt')
+  const late = looseObject(w.a, id)
+  const quarantined = path.join(quarantineDir(w.a), id.slice(0, 2), id.slice(2))
+  const inoFile = path.join(w.root, 'late-ino')
+  const peer = peerShell(`/bin/mkdir -p '${path.dirname(late)}' && /bin/cp '${quarantined}' '${late}' && /bin/ls -i '${late}' > '${inoFile}'`)
+  const wrapped = wrapGit(w, { peer })
+  assert.equal(w.cli(w.a, ['stage-scan'], { PATH: wrapped.PATH }).json.ok, true)
+  assert.equal(wrapped.peerStatus(), '0', 'fixture: the object arrived during the scan')
+  assert.equal(fs.statSync(late).ino, Number(fs.readFileSync(inoFile, 'utf8').trim().split(' ')[0]))
+  assert.equal(w.git(w.a, 'show', ':late.txt'), 'late')
+})
+
+test('T3.46 a killed scan leaves one quarantine, which the next run deletes without keeping its objects (R52)', (t) => {
+  const w = world(t)
+  fs.writeFileSync(path.join(w.a, '.env'), `KEY=${AWS_TOKEN}\n`)
+  fs.writeFileSync(path.join(w.a, 'notes.txt'), 'plain\n')
+  const id = w.git(w.a, 'hash-object', '.env')
+  const killed = w.cli(w.a, ['stage-scan'], { PATH: wrapGit(w, { killParentOn: '-U0' }).PATH })
+  assert.equal(killed.status, null, 'fixture: the engine died mid-scan')
+  assert.ok(fs.existsSync(quarantineDir(w.a)), 'fixture: the kill left the quarantine')
+  assert.ok(!hasObject(w, id))
+
+  fs.rmSync(path.join(w.a, '.env'))
+  const next = w.cli(w.a, ['stage-scan'])
+  assert.deepEqual(next.json.staged, ['notes.txt'], JSON.stringify(next.json))
+  assert.ok(!fs.existsSync(quarantineDir(w.a)))
+  assert.ok(!hasObject(w, id))
+  assert.equal(w.git(w.a, 'show', ':notes.txt'), 'plain')
+})
+
+test('T3.47 a repo path with ":" and a space, and a repo that borrows objects from another, scan clean and commit (R52)', (t) => {
+  const w = world(t)
+  const colon = path.join(w.root, 'a:b c')
+  fs.renameSync(w.a, colon)
+  assertScansAndCommits(w, colon, 'n.txt', 'new\n')
+
+  const shared = path.join(w.root, 'shared')
+  w.git(w.root, 'clone', '-q', '--shared', colon, shared)
+  assertScansAndCommits(w, shared, 'one.txt', 'one\n')
+  // Git resolves a relative entry against the store that names it, which here is one step away from the quarantine.
+  fs.writeFileSync(path.join(objectsDir(shared), 'info', 'alternates'), '../../../a:b c/.git/objects\n')
+  assertScansAndCommits(w, shared, 'two.txt', 'two\n')
+})
+
+test('T3.48 moved objects and their new directories keep the mode git gave them under core.sharedRepository (R52)', (t) => {
+  const w = world(t)
+  w.git(w.a, 'config', 'core.sharedRepository', 'group')
+  const modes = (id) => [path.dirname(looseObject(w.a, id)), looseObject(w.a, id)].map((p) => (fs.statSync(p).mode & 0o7777).toString(8))
+  fs.writeFileSync(path.join(w.a, 'by-git.txt'), 'by git\n')
+  fs.writeFileSync(path.join(w.a, 'by-scan.txt'), 'by scan\n')
+  const byScan = w.git(w.a, 'hash-object', 'by-scan.txt')
+  assert.ok(!fs.existsSync(path.dirname(looseObject(w.a, byScan))), 'fixture: the scan has to make the directory')
+  const byGit = w.git(w.a, 'hash-object', '-w', 'by-git.txt')
+  assert.equal(w.cli(w.a, ['stage-scan']).json.ok, true)
+  assert.deepEqual(modes(byScan), modes(byGit))
+})
+
+// `git diff` reads the working-tree file in place of a missing blob, so a scan whose objects went away still finds nothing wrong.
+test('T3.49 objects that vanish from the quarantine during the scan stop it as scan-failed, never an index that names them (R52)', (t) => {
+  const w = world(t)
+  fs.writeFileSync(path.join(w.a, 'plain.txt'), 'x\n')
+  const id = w.git(w.a, 'hash-object', 'plain.txt')
+  const before = indexBytes(w)
+  const wrapped = wrapGit(w, { peer: peerShell(`/bin/rm -r '${path.join(quarantineDir(w.a), id.slice(0, 2))}'`) })
+  const result = w.cli(w.a, ['stage-scan'], { PATH: wrapped.PATH })
+  assert.equal(wrapped.peerStatus(), '0', 'fixture: the object went away during the scan')
+  assert.equal(result.json.stop, 'scan-failed', JSON.stringify(result.json))
+  assert.match(result.json.detail.message, new RegExp(`tmp_objdir-git-sync/${id.slice(0, 2)}`))
+  assert.equal(indexBytes(w), before)
 })

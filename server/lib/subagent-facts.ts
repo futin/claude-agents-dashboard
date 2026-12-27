@@ -17,7 +17,7 @@ import path from 'node:path';
 
 import type { AgentJob } from '../../shared/types.js';
 import { subagentDirOf } from './subagent-usage.js';
-import { describeTool, inSlices, readTailUntil } from './transcript.js';
+import { describeTool, inSlices, isInterruptText, readTailUntil } from './transcript.js';
 import { contentText } from './transcript-text.js';
 
 export interface SubagentFacts {
@@ -104,7 +104,7 @@ function classify(rec: any): SubagentFacts['blockedReason'] {
   if (Array.isArray(content) && content.some((b: any) => b && b.type === 'tool_result' && contentText([b]).includes('The tool use was rejected'))) {
     return 'rejected';
   }
-  if (text.trimStart().startsWith('[Request interrupted')) return 'interrupted';
+  if (isInterruptText(text)) return 'interrupted';
   return null;
 }
 

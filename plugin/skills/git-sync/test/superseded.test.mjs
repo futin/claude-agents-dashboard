@@ -221,6 +221,8 @@ test('S11 the decision round asks superseded branches on their own, never unatte
   assert.equal(q.multiSelect, true)
   assert.deepEqual(q.options.map((o) => o.label), ['docs/guide', 'Keep all'])
   assert.match(q.options[0].description, /identical on origin\/main/)
+  assert.match(q.options[0].description, /, \d+ commits? not on origin\/main, /) // #935: the commits are not there, the content is
+  assert.doesNotMatch(q.options[0].description, /ahead/)
   assert.ok(!qs.some((x) => x.id.startsWith('asked') || x.id.startsWith('push')), 'not offered as abandoned or for a push')
   // Unattended answers delete nothing superseded.
   assert.deepEqual(planWith(w, s.unattended), [])

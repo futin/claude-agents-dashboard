@@ -81,7 +81,7 @@ timeout: 30m
 | Key | Meaning |
 |---|---|
 | `cron` | five fields, local time of the machine that runs it, or `manual` (never installed; Run now only) |
-| `run` | `shell` (the body's first fenced `bash` block, run as `bash -e <tmpfile>`) or `claude` (the body is the prompt; one line starting with `/` is a skill) |
+| `run` | `shell` (the body's first fenced `bash` block, run as `bash -e <tmpfile>`; see the fence rule below) or `claude` (the body is the prompt; one line starting with `/` is a skill) |
 | `foreach` | absent: one step in `cwd`; `pinned`: one sequential step per pinned repo; `[a, b]`: only those pins, by name (`dirName` when two pins share a basename) |
 | `cwd` | only without `foreach`; default is the user's home folder |
 | `enabled` | absent means true; `PATCH` rewrites only this line |
@@ -99,6 +99,15 @@ when: node "$(node -p "require(process.env.HOME+'/.claude/plugins/installed_plug
 
 The gate repeats every `decide` flag the job's prompt carries (`--max-prs`, `--max-plans`, `--base`, `--lock-ttl`) in the same values, or it skips ticks
 the session would have worked. The wrapper does not parse the prompt to enforce that; the job file is the one place both lines live.
+
+The `bash` block opens with three or more backticks and `bash`, and ends at the first line of exactly as many backticks, both at the margin. A script that
+itself holds a line of three backticks (a heredoc that writes Markdown) needs the longer fence, or that line would end it there and the rest would never run,
+with no error (#938). The drawer's Script box picks the length: one more than the script's longest line of only backticks, and it never shortens a fence. The
+rule is `scriptBlock` and `scriptFenceLength` in `shared/routine-file.ts`; the parser and the form both use it.
+
+**Run `pnpm plugin:sync` before saving a job with a longer fence.** An installed plugin from before this rule does not see that fence. It refuses the job
+(```` shell job needs a ```bash block ````), unless the script holds a closed three-backtick `bash` block of its own at the margin (a heredoc with a `bash`
+sample): then it runs that inner block as the job, with no error.
 
 An unknown key is a validation error naming the key. A cron that launchd cannot express (day-of-month and weekday both restricted: cron ORs them, launchd
 ANDs them) is an error when the validating machine is `mac` (`parseJob(name, text, machine)`). Step values and ranges are expanded into a list of `StartCalendarInterval` dicts. The parser, the

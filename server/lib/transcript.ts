@@ -72,6 +72,14 @@ const LOCAL_PLUMBING = /^<(command-(name|message|args)|local-command-[a-z]+|bash
  */
 const COMMAND_ECHO = /^<(command-name|local-command-[a-z]+)>/;
 
+/**
+ * Whether a user record's text says the user stopped the turn (Esc). Claude Code writes `[Request interrupted by user]`, or the longer `… for tool use]`,
+ * and nothing after it.
+ */
+export function isInterruptText(text: string): boolean {
+  return text.trimStart().startsWith('[Request interrupted');
+}
+
 /** Text of a message record's content, whether stored as a string or as blocks. */
 function contentText(content: unknown): string {
   if (typeof content === 'string') return content;
@@ -149,10 +157,13 @@ export interface ParsedTranscript {
    */
   commandOnly: boolean;
   /**
-   * The newest turn ended: cleanly (stop_reason "end_turn"), on an API-error record, whose own stop_reason says nothing, or in a manual compaction. Read, like
-   * the two fields below, from the newest message record that is not a local command's echo ({@link COMMAND_ECHO}).
+   * The newest turn ended: cleanly (stop_reason "end_turn"), on an API-error record, whose own stop_reason says nothing, on the user's interrupt
+   * ({@link interrupted}), or in a manual compaction. Read, like the three fields below, from the newest message record that is not a local command's echo
+   * ({@link COMMAND_ECHO}).
    */
   turnComplete: boolean;
+  /** The user stopped that turn ({@link isInterruptText}): it is over, but its work is not done. */
+  interrupted: boolean;
   /** Newest assistant action is an unanswered {@link WAIT_TOOLS} call. */
   waitingOnQuestion: boolean;
   /** That record's API error, when it is an API-error turn end. */
@@ -812,6 +823,7 @@ interface WindowScan {
   /** The record that decides the turn was met: the newest message that is no command echo, and for a compaction's summary its boundary too. */
   turnSettled: boolean;
   turnComplete: boolean;
+  interrupted: boolean;
   waitingOnQuestion: boolean;
   apiError: ApiErrorState | null;
 }
@@ -823,7 +835,7 @@ function scanWindow(lines: string[], first: number, tail: TailResult): WindowSca
     tokens: 0, usageSeen: false, compaction: null, model: '', activity: null,
     cwd: null, gitBranch: null, version: null, lastTs: null, entrypoint: null, effort: null,
     messageSeen: false, lastMessageTs: null, newestIsPlumbing: false,
-    turnSettled: false, turnComplete: true, waitingOnQuestion: false, apiError: null
+    turnSettled: false, turnComplete: true, interrupted: false, waitingOnQuestion: false, apiError: null
   };
   let turnSeen = false;
   let boundarySeen = false;
@@ -892,7 +904,8 @@ function scanWindow(lines: string[], first: number, tail: TailResult): WindowSca
           turnSeen = true;
           s.turnSettled = rec.isCompactSummary !== true;
           if (role === 'assistant' && rec.isApiErrorMessage === true) s.apiError = apiErrorOf(rec);
-          s.turnComplete = s.apiError !== null || (role === 'assistant' && m.stop_reason === 'end_turn');
+          s.interrupted = isInterruptText(userText);
+          s.turnComplete = s.apiError !== null || s.interrupted || (role === 'assistant' && m.stop_reason === 'end_turn');
           if (role === 'assistant' && Array.isArray(m.content)) {
             s.waitingOnQuestion = m.content.some(
               (b: any) => b && b.type === 'tool_use' && WAIT_TOOLS.has(b.name)
@@ -953,6 +966,7 @@ function scanTail(filePath: string, tailBytes: number): TailScan | null {
     hasMessages: s.messageSeen,
     commandOnly: s.newestIsPlumbing && tokens === 0,
     turnComplete: s.turnComplete,
+    interrupted: s.interrupted,
     waitingOnQuestion: s.waitingOnQuestion,
     apiError: s.apiError && Object.freeze(s.apiError)
   };

@@ -46,7 +46,8 @@ export async function stepHandOver(w: HandOverWatch, now: number = Date.now()): 
   const t = findTranscript(projectsRoot(), w.id);
   const tr = t ? readTranscript(t.file) : null;
   // An API-error record is not settled: a server error can be retried within the same turn seconds later, which outlasts the settle poll below.
-  if (!t || !tr?.hasMessages || !tr.turnComplete || tr.apiError) {
+  // Nor is an interrupt (#939): the turn is over, but the user stopped it before its work was done, so there is nothing to hand over yet.
+  if (!t || !tr?.hasMessages || !tr.turnComplete || tr.apiError || tr.interrupted) {
     w.settledMtimeMs = null;
     // Gone without a finished turn: stopped from the dashboard, or crashed. It stays a dashboard session.
     return state === null ? 'gave-up' : 'wait';

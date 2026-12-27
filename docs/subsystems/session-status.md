@@ -18,7 +18,7 @@ message timestamp exists (and still the coarse `lookbackHours` enumeration filte
 |                          | recent (< `activeWindowMin`) | stale               |
 |--------------------------|------------------------------|---------------------|
 | **pending** (no end_turn)| 🟢 `working`                 | 🟡 `incomplete`     |
-| **finished** (end_turn or API error) | 🟡 `incomplete` | ⚪ `idle`           |
+| **finished** (end_turn, API error or interrupt) | 🟡 `incomplete` | ⚪ `idle` |
 
 - **question** (blue) — newest assistant action is an unanswered call to one of
   `transcript.ts`'s `WAIT_TOOLS`: `AskUserQuestion` **or** `ExitPlanMode`. Beats all. Both
@@ -58,7 +58,7 @@ message timestamp exists (and still the coarse `lookbackHours` enumeration filte
   [permission-notify](permission-notify.md).
 - **working** (green, pulsing) — recent AND the turn is unfinished = machine actively
   churning. **Only this state** counts toward `totals.active`. A finished turn (end_turn,
-  or an API-error record: see below) is NOT working even if recent — the ball is in the human's court.
+  an API-error record or an interrupt: see below) is NOT working even if recent — the ball is in the human's court.
 - **working** also comes from a **running subagent** (bug-25) — the one cell-override below
   the question rungs and the liveness gate. A parent parked on a dispatched agent writes
   nothing while it waits: a background launch acks and ends its turn (`end_turn`, so the 2×2
@@ -68,7 +68,7 @@ message timestamp exists (and still the coarse `lookbackHours` enumeration filte
   reads it, only for a row the 2×2 would otherwise leave idle or incomplete. All three must
   hold: an `agent-*.jsonl` written within `SUBAGENT_STALL_MS` (**15 minutes** — longer than the
   Bash tool's 10-minute maximum timeout, so a subagent inside its longest single tool call
-  still counts); its newest message mid-turn (a finished subagent ends `end_turn` or on an API-error record); and the
+  still counts); its newest message mid-turn (a finished subagent ends `end_turn`, on an API-error record or on an interrupt); and the
   parent still showing a launch `running` in `readAgentsCached` (a `SendMessage` resume counts — see
   [Expandable subagent detail](session-detail.md#expandable-subagent-detail)) — the veto for Esc, which
   records the launch's `tool_result` but leaves the subagent file fresh and mid-turn. A dead
@@ -77,7 +77,7 @@ message timestamp exists (and still the coarse `lookbackHours` enumeration filte
   has no subagent file and no reliable liveness signal.
 - **incomplete** (yellow, "pending") — either recent + finished (your turn to reply) or
   stale + unfinished (stalled mid-task).
-- **idle** (gray) — stale AND the last turn finished, cleanly or on an API error.
+- **idle** (gray) — stale AND the last turn finished, cleanly, on an API error or on an interrupt.
 
 **API-error turn ends.** When a request fails for good (usage limit, signed out, server error), Claude Code ends the turn with a synthetic assistant record:
 `isApiErrorMessage: true`, an `error` kind, `model: "<synthetic>"`, zero usage, one text block, and a `stop_reason` that is not `end_turn`. `transcript.ts`
@@ -163,8 +163,8 @@ no `proc` and fails open. See [docker](../workflows/docker.md).
 
 **Signals** come from the **newest message record** (newest tail record with
 `message.role` of `user`/`assistant`): `transcript.ts` exposes `lastMessageTs` (that record's timestamp — the recency signal), and `turnComplete` (default
-true; false unless the record is an assistant with `end_turn` or an API-error record), `apiError` and `waitingOnQuestion`, which skip the echo of a local
-command (next section). Records without a role
+true; false unless the record is an assistant with `end_turn`, an API-error record or an interrupt), `interrupted`, `apiError` and `waitingOnQuestion`, which
+skip the echo of a local command (next section). Records without a role
 (usage-only, meta, last-prompt, queue-operation) are ignored for state, and so are `api-request-blob` records, which carry a role but only replay
 turns already recorded (`isConversationRecord` in `transcript.ts`).
 
@@ -179,6 +179,15 @@ command (777 of 777 were followed by a turn), and the model answers a `!` comman
 
 A compaction writes its boundary, then a summary as a user record (`isCompactSummary`). When the summary is the newest message, the boundary's `trigger` decides:
 `manual` (`/compact`) is a finished turn, `auto` runs inside one, and a summary with no boundary reads open.
+
+### An interrupt ends the turn
+
+Esc ends a turn without an assistant record: Claude Code writes a user record whose text starts with `[Request interrupted` and nothing after it until the
+user types. Read as a prompt it kept the row `working` for the active window, and a copy of the session was refused meanwhile (#939). So `turnComplete` is true
+for it, and `interrupted` says why: the row reads `incomplete` ("your turn") while recent, then `idle`. The same holds for a subagent's file, whose newest
+message is then no longer mid-turn. The text inside a `tool_result` does not count: that is how a parent sees its subagent's interrupt, and the parent goes on.
+One reader treats an interrupt as unfinished: the desktop hand-over ([spawn](spawn-resume.md#launching-in-the-desktop-app)), because the first turn's work is
+not done. `isInterruptText` in `transcript.ts` is the one test for the text under `server/`, and `test/guards/turn-end.test.ts` keeps it so.
 
 ### The context figure after a compaction is an estimate
 

@@ -158,7 +158,7 @@ export function gitRaw(root, args, opts = {}) {
 }
 
 // Thrown by any phase that needs to stop the whole run; `main` is the only catcher, turning it
-// into the `ok:false` envelope instead of a stack trace. `detail` is free-form context for the
+// into the `ok:false` envelope instead of a stack trace. Any other error is `main`'s too (R51). `detail` is free-form context for the
 // eventual report — a cwd, a branch name, a git stderr tail — whatever explains the stop.
 export class Stop extends Error {
   constructor(stop, detail) {
@@ -212,6 +212,17 @@ export function readState(ctx, name) {
 export function writeState(ctx, name, obj) {
   fs.mkdirSync(ctx.stateDir, { recursive: true })
   fs.writeFileSync(path.join(ctx.stateDir, `${name}.json`), `${JSON.stringify(obj, null, 2)}\n`)
+}
+
+// R51: the state an engine failure leaves behind. The caller is about to rethrow the error, which matters more than the record of it, so a write that fails
+// as well (a full disk, often the same cause) is dropped. True when the state is on disk.
+function recordFailure(ctx, name, obj) {
+  try {
+    writeState(ctx, name, obj)
+    return true
+  } catch {
+    return false
+  }
 }
 
 // Reads `key` from git config (repo-local overriding global, git's own precedence), returning
@@ -343,15 +354,20 @@ export function repo(cwd, opts = {}) {
   }
 }
 
+// The gitDir directories that exist only while a rebase is in progress, one per backend.
+const REBASE_DIRS = ['rebase-merge', 'rebase-apply']
+
 // gitDir markers of an operation left mid-flight. R5: bisect is either of BISECT_LOG/BISECT_START
 // (the brief only names the former; a `bisect start` with no bad/good yet has only the latter).
-const IN_PROGRESS_MARKERS = ['rebase-merge', 'rebase-apply', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'BISECT_LOG', 'BISECT_START']
+const IN_PROGRESS_MARKERS = [...REBASE_DIRS, 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'BISECT_LOG', 'BISECT_START']
 
 // A previous run's files never survive into this one — a stale plan.json or verify.json read by
 // this run's later phases would be silently wrong. `deleted.log` (the running record of what past
 // runs actually deleted) and `last-report.md` (what the last report said) are history, not run
-// state, so they're the two names this sweep leaves alone.
-const KEEP_ACROSS_RESET = new Set(['deleted.log', 'last-report.md'])
+// state, and `install-pending` (R53) is what an earlier run still owes this one, so they're the
+// three names this sweep leaves alone.
+const INSTALL_PENDING = 'install-pending'
+const KEEP_ACROSS_RESET = new Set(['deleted.log', 'last-report.md', INSTALL_PENDING])
 
 function resetStateDir(ctx) {
   if (!fs.existsSync(ctx.stateDir)) return
@@ -364,10 +380,10 @@ function resetStateDir(ctx) {
 // Phase 0 (§4, §6). Refusals run in exactly this order — linked-worktree first because checking
 // out the trunk there later would fail against the main tree that already holds it; the two that
 // `repo()` folds together (no-origin, no-trunk) come last since they're what every later phase
-// also needs resolved. R9: every refusal must run — and pass — before anything is mutated. A linked
+// also needs resolved, and `trunk-held` needs the trunk they resolve. R9: every refusal must run — and pass — before anything is mutated. A linked
 // worktree shares `commonDir` (and so `stateDir`) with its main tree, so clearing state before this
 // check would let a run invoked from the wrong place wipe the main tree's in-flight survey/plan/
-// verify state and only then refuse; the reset moves below all five checks so a refused run never
+// verify state and only then refuse; the reset moves below every check so a refused run never
 // touches disk.
 function preflight(ctx) {
   if (ctx.linked) throw new Stop('linked-worktree', { root: ctx.root })
@@ -380,6 +396,12 @@ function preflight(ctx) {
   const startBranch = headRef.stdout.trim()
 
   const r = repo(ctx.root, { env: ctx.env }) // throws no-origin / no-trunk
+
+  // #931: git never checks a branch out in two trees, so `sync` could not reach this trunk, and would only find out after phase 1 had committed.
+  if (startBranch !== r.trunk) {
+    const holder = listWorktrees(r, { dirty: false }).find((wt) => wt.branch === r.trunk)
+    if (holder) throw new Stop('trunk-held', { path: holder.path, trunk: r.trunk, prunable: holder.prunable })
+  }
 
   resetStateDir(ctx)
 
@@ -602,10 +624,13 @@ export function scanStaged(ctx) {
   return [...reasons].flatMap(([p, list]) => list.map((reason) => ({ path: p, reason })))
 }
 
-// R44: the index file that a clean scan replaces. `--git-path index` already honours `GIT_INDEX_FILE` and a linked worktree's own index, and
-// prints relative to the cwd git ran in — `-C root` — so it is resolved against `root`, as `--git-common-dir` is in `context()`.
-function indexPath(ctx) {
-  return path.resolve(ctx.root, gitOk(ctx.root, ['rev-parse', '--git-path', 'index'], { env: ctx.env }))
+// R44, R52: the index file that a clean scan replaces and the object store its objects move into. `--git-path` already honours `GIT_INDEX_FILE`,
+// `GIT_OBJECT_DIRECTORY` and a linked worktree's own index, and prints relative to the cwd git ran in — `-C root` — so both are resolved against `root`, as
+// `--git-common-dir` is in `context()`. One call for the two, since the scan's git launches are bounded (T3.26).
+function scanPaths(ctx) {
+  const printed = gitOk(ctx.root, ['rev-parse', '--git-path', 'index', '--git-path', 'objects'], { env: ctx.env })
+  const [index, store] = printed.split('\n').map((p) => path.resolve(ctx.root, p))
+  return { index, store }
 }
 
 // Puts the scanned copy in the index's place, or throws when the index is no longer the one that was copied (`taken`: its bytes, null when there was none).
@@ -628,6 +653,41 @@ function replaceIndex(index, copy, taken) {
   }
 }
 
+// R52: `git add` writes every blob into the object store before a rule has judged it, so the scan gets a store of its own, as git's `receive-pack` does for a
+// push, and only a clean scan's objects reach the repo. The fixed name lets the next run find a killed run's leftover, the `tmp_objdir-` prefix lets
+// `git prune` find it, and lying inside the real store makes the move a rename. The real store is read through `info/alternates` and not
+// `GIT_ALTERNATE_OBJECT_DIRECTORIES`, which splits on `:`.
+function objectQuarantine(store) {
+  const dir = path.join(store, 'tmp_objdir-git-sync')
+  return {
+    dir,
+    discard: () => fs.rmSync(dir, { recursive: true, force: true }),
+    open() {
+      fs.mkdirSync(path.join(dir, 'info'), { recursive: true })
+      fs.writeFileSync(path.join(dir, 'info', 'alternates'), `${store}\n`)
+    },
+    // The finished objects in it, in the order they have to move: loose ones, then packs (`git add` streams a file over `core.bigFileThreshold` straight
+    // into one), a pack's `.idx` last, because git sees a pack through its index. Any other name is a file git has not finished.
+    list() {
+      const rank = (name) => (name.endsWith('.idx') ? 2 : name.startsWith('pack') ? 1 : 0)
+      return fs
+        .readdirSync(dir, { recursive: true })
+        .filter((name) => /^([0-9a-f]{2}\/[0-9a-f]+|pack\/pack-[^/]+)$/.test(name))
+        .sort((a, b) => rank(a) - rank(b))
+    },
+    // Moves exactly `names` into the store and throws when one is gone. One the store already has stays behind: the same name is the same content. Modes
+    // are kept, a new directory's too, because git set them by `core.sharedRepository`.
+    release(names) {
+      for (const name of names) {
+        const [from, to] = [path.join(dir, name), path.join(store, name)]
+        if (fs.existsSync(to)) continue
+        if (fs.mkdirSync(path.dirname(to), { recursive: true })) fs.chmodSync(path.dirname(to), fs.statSync(path.dirname(from)).mode & 0o7777)
+        fs.renameSync(from, to)
+      }
+    },
+  }
+}
+
 // Phase 1 (§4, §8). `repo()` is called for the same reason it backs preflight: no-origin/no-trunk
 // must refuse here too, not just when preflight happened to run first in this invocation — even
 // though this phase's own payload never touches the Repo fields.
@@ -636,29 +696,39 @@ function replaceIndex(index, copy, taken) {
 // failure and a kill at any point all leave it untouched. It is a byte copy, never a `write-tree`: a tree object carries no index flags, so skip-worktree
 // and assume-unchanged bits and intent-to-add entries would be lost — exactly what a user sets to keep a local credential out of commits. It sits next to
 // the index so the rename is atomic, and a repo with no index yet gets none: git starts an empty one at that path. Any error that is not a `Stop`
-// becomes `Stop('scan-failed', …)`, so main's Stop-only catch still has an envelope to emit.
+// becomes `Stop('scan-failed', …)`: another git process holding the index is an ordinary case here, and the user can clear it (R51).
+//
+// R52: objects first, index second, so a kill between the two leaves unreachable objects of a clean scan and never an index that names missing ones. What
+// moves is the list taken right after `add -A`: a second run can delete this one's quarantine, and the scan itself would not notice, for the reason
+// `blobSizes` gives.
 function stageScan(ctx) {
   repo(ctx.root, { env: ctx.env })
 
-  const index = indexPath(ctx)
+  const { index, store } = scanPaths(ctx)
   const copy = `${index}.git-sync-scan`
-  // Both can be a killed run's leftovers; git's own lock on the copy would fail `add -A`.
+  const quarantine = objectQuarantine(store)
+  // All three can be a killed run's leftovers; git's own lock on the copy would fail `add -A`.
   const discardCopy = () => {
     for (const file of [copy, `${copy}.lock`]) fs.rmSync(file, { force: true })
+    quarantine.discard()
   }
 
   try {
     discardCopy()
+    quarantine.open()
     if (fs.existsSync(index)) fs.copyFileSync(index, copy)
     const taken = fs.existsSync(copy) ? fs.readFileSync(copy) : null
-    const scan = { ...ctx, env: { ...ctx.env, GIT_INDEX_FILE: copy } }
+    const scan = { ...ctx, env: { ...ctx.env, GIT_INDEX_FILE: copy, GIT_OBJECT_DIRECTORY: quarantine.dir } }
     gitOk(scan.root, ['add', '-A'], { env: scan.env })
+    const written = quarantine.list()
 
     const hits = scanStaged(scan)
     if (hits.length > 0) throw new Stop('secret-or-junk-staged', { hits })
 
     const staged = stagedNames(scan)
     const stat = scanDiff(scan, ['--cached', '--stat'])
+    quarantine.release(written)
+    quarantine.discard()
     replaceIndex(index, copy, taken)
     return { staged, stat, clean: staged.length === 0 }
   } catch (err) {
@@ -725,11 +795,11 @@ function sync(ctx) {
   // ambiguity warning to stderr — this removes the ambiguity outright instead of relying on that).
   // The create-tracking branch below has no such ambiguity: `-b <trunk>` names a branch to create,
   // never a path, and `--track` takes an explicit revision argument.
-  if (refExists(ctx, `refs/heads/${trunk}`)) {
-    gitOk(ctx.root, [...SAFE_MUTATE_CONFIG, 'checkout', trunk, '--'], { env: ctx.env })
-  } else {
-    gitOk(ctx.root, [...SAFE_MUTATE_CONFIG, 'checkout', '-b', trunk, '--track', `origin/${trunk}`], { env: ctx.env })
-  }
+  // `--no-overwrite-ignore`: by default git replaces an ignored file the trunk tracks without a word, and phase 1 never saw that file, so it would be lost.
+  // Preflight refused a held trunk, but a worktree can take it since; that and a file in the way are the user's to clear, so both are a stop.
+  const target = refExists(ctx, `refs/heads/${trunk}`) ? [trunk, '--'] : ['-b', trunk, '--track', `origin/${trunk}`]
+  const checkout = git(ctx.root, [...SAFE_MUTATE_CONFIG, 'checkout', '--no-overwrite-ignore', ...target], { env: ctx.env })
+  if (checkout.status !== 0) throw new Stop('checkout-failed', { trunk, switchedFrom, stderr: checkout.stderr.trim() })
 
   const upstream = git(ctx.root, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', `${trunk}@{upstream}`], {
     env: ctx.env,
@@ -748,6 +818,11 @@ function sync(ctx) {
     { env: ctx.env },
   )
   if (rebaseResult.status !== 0) {
+    // Git can also refuse before the rebase starts: a local edit hidden from `git status` (`--skip-worktree`, `--assume-unchanged`) is in the way, or
+    // `origin/<trunk>` does not exist. Nothing is in progress then, so `--abort` would fail too, and its error would hide the real one.
+    if (!REBASE_DIRS.some((dir) => fs.existsSync(path.join(ctx.gitDir, dir)))) {
+      throw new Stop('rebase-refused', { trunk, switchedFrom, stderr: rebaseResult.stderr.trim() })
+    }
     // Unmerged paths are read before `--abort` unwinds the in-progress rebase — afterwards there's
     // nothing left to diff.
     const raw = gitRaw(ctx.root, ['diff', '--name-only', '--diff-filter=U', '-z'], { env: ctx.env })
@@ -755,7 +830,9 @@ function sync(ctx) {
     // `--abort` checks the tree back out to the pre-rebase tip internally, so it's exactly as capable
     // of triggering a hostile `post-checkout` (or being steered by a hostile `rebase.*`/`commit.gpgSign`)
     // as the two explicit checkouts above — it gets the same guard for the same reason.
-    gitOk(ctx.root, [...SAFE_MUTATE_CONFIG, 'rebase', '--abort'], { env: ctx.env })
+    const abort = git(ctx.root, [...SAFE_MUTATE_CONFIG, 'rebase', '--abort'], { env: ctx.env })
+    // The tree is still in the rebase then, which `rebase-conflict` promises it is not.
+    if (abort.status !== 0) throw new Stop('abort-failed', { files, switchedFrom, stderr: abort.stderr.trim() })
     throw new Stop('rebase-conflict', { files, switchedFrom })
   }
 
@@ -768,7 +845,12 @@ function sync(ctx) {
   // matches; falling back to `before` covers a `sync` run with no preceding `preflight` this run.
   const fromSha = readState(ctx, 'preflight')?.startHead ?? before
 
-  return { trunk, switchedFrom, before, after, pulled, lockfileChanged: lockfileChanged(ctx, fromSha, after) }
+  // R53: the next run starts at `after` and will not see this change, so the install is owed from here on. A failed write is `verify`'s to report: it
+  // writes the file again before it installs.
+  const changed = lockfileChanged(ctx, fromSha, after)
+  if (changed) markInstallPending(ctx, after, 'lockfile-changed')
+
+  return { trunk, switchedFrom, before, after, pulled, lockfileChanged: changed }
 }
 
 // §9: each Node lockfile, its package manager and the install that never rewrites it. The first one present wins — only one ever is in practice, but a
@@ -1151,7 +1233,7 @@ const WORKTREE_JUNK_SEGMENTS = new Set([
 // bisect records where it started in BISECT_START (a branch name, or a SHA when it started detached — only an existing branch counts). `gitDir`
 // is the tree's own git dir, since both live per worktree. `null` when neither operation is in progress.
 function heldBranch(repo, gitDir) {
-  for (const dir of ['rebase-merge', 'rebase-apply']) {
+  for (const dir of REBASE_DIRS) {
     const file = path.join(gitDir, dir, 'head-name')
     if (!fs.existsSync(file)) continue
     const ref = fs.readFileSync(file, 'utf8').trim()
@@ -1299,6 +1381,21 @@ function refsUnder(repo, prefix) {
 // The buckets a user can delete a branch from without a merge proof (R48, below).
 const UNPROVEN_DELETABLE = new Set(['superseded', 'gone-unproven', 'abandoned'])
 
+// R50, by reflog subject. COMMITTING made a commit on the branch itself: not `cherry-pick --ff`, which says that it only moved, and not the commit that ends a
+// merge, whose change is mostly the other side's. MOVING kept or replayed the branch's commits and brought in others; a rebase, by `rebase` or by a
+// rebasing `pull`, also names the commit it replayed onto.
+const COMMITTING = /^(commit(?! \(merge\))|cherry-pick(?!: fast-forward$)|revert|am)\b/
+const MOVING = /^(commit \(merge\): |Branch: renamed |(merge|pull)\b.*: (Fast-forward$|Merge made by ))/
+const REBASED_ONTO = /\(finish\): \S+ onto ([0-9a-f]+)$/
+
+// Local branch `name`'s reflog as `{ sha, action }`, newest first: where each entry put the branch, and git's subject for it. Empty when there is none, it
+// expired, or the read failed.
+function branchReflog(repo, name) {
+  const log = git(repo.root, ['reflog', 'show', '--no-show-signature', '--format=%H %gs', `refs/heads/${name}`, '--'], { env: repo.env })
+  if (log.status !== 0) return []
+  return log.stdout.split('\n').filter(Boolean).map((line) => ({ sha: line.slice(0, line.indexOf(' ')), action: line.slice(line.indexOf(' ') + 1) }))
+}
+
 // §5 classification, one record per branch name across `refs/heads/*` and `refs/remotes/origin/*`, minus the trunk and the name `HEAD` on both
 // sides (`origin/HEAD` is a symref, and a local `refs/heads/HEAD` is a pathological ref no user means as a branch).
 //
@@ -1323,10 +1420,19 @@ const UNPROVEN_DELETABLE = new Set(['superseded', 'gone-unproven', 'abandoned'])
 // `git worktree add -f` can put one branch in several worktrees, so they are grouped per branch: any locked one protects it. `worktree` names the
 // first of them; `survey` checks every one for the merged set.
 //
+// R50: `unstarted` marks a merged record whose local tip is not known to hold the branch's own work. Deleting that branch loses nothing, but its worktree may
+// hold the only copy of work nobody has committed yet, so no standing answer removes that worktree. A proof judges the tip, not the branch: a branch
+// with no commits yet is M1 when it was cut from the trunk, and M2 or M3 when it was cut from a feature branch that has landed since. So the branch's own
+// reflog decides (`ownWork`), and any doubt reads as unstarted, so the mark can also sit on a branch that did commit something.
+//
 // `ahead` is measured against `origin/<name>` whenever that exists — the ref a branch push would update — not the configured upstream, which may
 // be unset (pushed without `-u`) or point elsewhere (a branch tracking `origin/main`); either would hide unpushed work or invent it. Without a
-// remote copy it falls back to the upstream's own count, and is 0 with neither. `unpushed` is set only for active records (R4) and never in a
-// downgraded repo, which neither pushes branches nor lists remote-only ones (§6).
+// remote copy it falls back to the upstream's own count, and is 0 with neither. An upstream that is gone leaves nothing to count against, so it is null
+// there, not 0. `unpushed` is set only for active records (R4) and never in a downgraded repo, which neither pushes branches nor lists remote-only ones (§6).
+//
+// `ahead` says what a push would send; `offTrunk` says what a deletion would lose (#935): the commits on the tips a tick deletes (never the remote one in a
+// downgraded repo) that `origin/<trunk>` does not hold. An unpushed trunk commit the branch was cut from counts too, so it can overstate the loss but never
+// hides one. Only a record from `UNPROVEN_DELETABLE` has it. It is null on any other, and when it cannot be counted.
 export function branchRecords(repo, worktrees = listWorktrees(repo), trunkPrOnly = false) {
   const opts = { env: repo.env }
   const locals = refsUnder(repo, 'refs/heads/')
@@ -1347,6 +1453,11 @@ export function branchRecords(repo, worktrees = listWorktrees(repo), trunkPrOnly
   // origin is not yet anywhere the other machine (or a PR) can see.
   const supersedeRef = `refs/remotes/origin/${repo.trunk}`
   const canSupersede = refExists(repo, supersedeRef)
+  const offTrunkOf = (shas) => {
+    if (!canSupersede) return null
+    const count = git(repo.root, ['rev-list', '--count', ...shas, '--not', supersedeRef], opts)
+    return count.status === 0 ? Number(count.stdout) : null
+  }
   const supersedes = new Map()
   const supersededOf = (sha) => {
     if (!canSupersede) return null
@@ -1375,6 +1486,50 @@ export function branchRecords(repo, worktrees = listWorktrees(repo), trunkPrOnly
     return proofs.get(sha)
   }
 
+  // R50: is local branch `name`'s own work in `tip`, where it is now? Only a certain yes counts, so this compares contents and does not reason about history.
+  // The reflog must reach back to the branch's creation and hold nothing but own commits and MOVING entries: after a reset, a copy or anything unknown, what
+  // the branch committed may be in no commit at all. Then every path its own commits touched must read in `tip` as the last of them left it, which
+  // fails for a commit that a rebase dropped or a merge overrode. It must also read differently wherever else the branch's content came from (its starting
+  // point, a rebase's new base, the trunk), which fails for work taken back out again or landed before the branch moved on.
+  // A tip on the trunk must be an own commit itself, or it can be the trunk moving on. On the trunk means in the proof ref, or once the local trunk's
+  // tip: `sync` rebases unpushed trunk commits.
+  let trunkTips = null
+  const onTrunk = (sha) => {
+    trunkTips ??= new Set(branchReflog(repo, repo.trunk).map((e) => e.sha))
+    return trunkTips.has(sha) || git(repo.root, ['merge-base', '--is-ancestor', sha, proofRef], opts).status === 0
+  }
+  const ownWork = (name, tip) => {
+    const log = branchReflog(repo, name)
+    if (!log.at(-1)?.action.startsWith('branch: Created from ')) return false
+    const sources = [log.at(-1).sha]
+    const commits = []
+    for (const [i, e] of log.slice(0, -1).entries()) {
+      const onto = REBASED_ONTO.exec(e.action)?.[1]
+      if (COMMITTING.test(e.action)) commits.push({ before: log[i + 1].sha, after: e.sha })
+      else if (onto) sources.push(onto)
+      else if (!MOVING.test(e.action)) return false
+    }
+    if (commits.length === 0) return false
+    try {
+      if (!onTrunk(tip)) sources.push(gitOk(repo.root, ['merge-base', proofRef, tip], opts))
+      else if (commits[0].after !== tip) return false
+      const brought = sources.map((sha) => new Set(changedPaths(repo, sha, tip)))
+      const seen = new Set()
+      for (const { before, after } of commits) {
+        const changedSince = new Set(changedPaths(repo, after, tip))
+        for (const p of changedPaths(repo, before, after)) {
+          if (seen.has(p)) continue
+          seen.add(p)
+          if (changedSince.has(p) || !brought.every((paths) => paths.has(p))) return false
+        }
+      }
+      return seen.size > 0
+    } catch (err) {
+      if (!(err instanceof GitError)) throw err
+      return false
+    }
+  }
+
   const names = [...new Set([...locals.keys(), ...remotes.keys()])].filter((n) => n !== repo.trunk).sort()
   const records = []
   for (const name of names) {
@@ -1382,14 +1537,15 @@ export function branchRecords(repo, worktrees = listWorktrees(repo), trunkPrOnly
     const rm = remotes.get(name)
     if (repo.downgraded && !l) continue
     const trackAhead = (track) => Number(/ahead (\d+)/.exec(track)?.[1] ?? 0)
+    const gone = l?.track === '[gone]'
     let ahead = 0
     if (l && rm) {
       if (l.upstream === `origin/${name}`) ahead = trackAhead(l.track)
       else if (l.sha !== rm.sha) {
         ahead = Number(gitOk(repo.root, ['rev-list', '--count', `refs/remotes/origin/${name}..refs/heads/${name}`], opts))
       }
-    } else if (l) ahead = trackAhead(l.track)
-    const local = l ? { sha: l.sha, date: l.date, upstream: l.upstream, gone: l.track === '[gone]', ahead } : null
+    } else if (l) ahead = gone ? null : trackAhead(l.track)
+    const local = l ? { sha: l.sha, date: l.date, upstream: l.upstream, gone, ahead } : null
     const remote = rm ? { sha: rm.sha, date: rm.date } : null
     const tips = [local?.sha, remote?.sha].filter(Boolean)
     const unproven = [...new Set(tips.filter((sha) => proofOf(sha) === null))]
@@ -1428,9 +1584,13 @@ export function branchRecords(repo, worktrees = listWorktrees(repo), trunkPrOnly
     else if (local?.gone) [bucket, reason] = ['gone-unproven', 'remote deleted, not provably merged']
     else if (now - newest > staleSecs) [bucket, reason] = ['abandoned', `${Math.floor((now - newest) / 86400)}d without commits`]
     else [bucket, reason] = ['active', 'recent']
+    const unstarted = bucket === 'merged' && local !== null && !ownWork(name, local.sha)
+    if (unstarted) reason = `no commits of its own yet (${local.proof})`
     const held = unread !== null && UNPROVEN_DELETABLE.has(bucket)
     if (held) bucket = 'protected'
     if (prUnknown || held) reason = `${reason}; PR status unknown (${unread})`
+
+    const offTrunk = UNPROVEN_DELETABLE.has(bucket) ? offTrunkOf(repo.downgraded ? [local.sha] : tips) : null
 
     let unpushed = null
     if (bucket === 'active' && !repo.downgraded && local) {
@@ -1443,8 +1603,10 @@ export function branchRecords(repo, worktrees = listWorktrees(repo), trunkPrOnly
       remote,
       bucket,
       proof,
+      unstarted,
       reason,
       unpushed,
+      offTrunk,
       worktree: wts[0]?.path ?? null,
       openPr: pr.state === 'open' ? pr.number : null,
       superseded,
@@ -1479,8 +1641,9 @@ function carryOf(r, trunkAhead) {
 // Phase 3 (§4): the read-only picture the decision round is built from. Writes nothing itself — `main` mirrors the envelope into survey.json, the
 // only state this phase leaves (T7.10). `gh` is read after the branch loop so its cached answer is the loop's own (R13); a remote that isn't GitHub
 // never had a PR lookup to run, so it reports `unavailable` without spawning `gh` just to learn that. A merged branch joins `mergedSet` only when
-// every worktree holding it is clean, since removing that worktree is part of the one-confirmation deletion. The decision round's questions are
-// built from this same payload, so what SKILL.md asks and what `plan` later accepts can never disagree.
+// every worktree holding it is clean, since removing that worktree is part of the one-confirmation deletion, and an unstarted one (R50) only when no
+// worktree holds it at all, bar a prunable one with nothing left in it: a clean worktree there is one somebody has just made. The decision round's
+// questions are built from this same payload, so what SKILL.md asks and what `plan` later accepts can never disagree.
 function survey(ctx, modes = {}) {
   const r = repo(ctx.root, { env: ctx.env })
   const worktrees = listWorktrees(r)
@@ -1494,7 +1657,7 @@ function survey(ctx, modes = {}) {
   const gh = r.remoteKind === 'github' ? ghStatus(r) : 'unavailable'
   const carry = rules.prOnly && !r.downgraded && trunkAhead > 0 ? carryOf(r, trunkAhead) : null
   const mergedSet = branches
-    .filter((b) => b.bucket === 'merged' && worktrees.every((wt) => wt.branch !== b.name || wt.dirty === 0))
+    .filter((b) => b.bucket === 'merged' && worktrees.every((wt) => wt.branch !== b.name || (wt.dirty === 0 && (!b.unstarted || wt.prunable))))
     .map((b) => b.name)
   const payload = {
     trunk: r.trunk,
@@ -1553,12 +1716,14 @@ function offered(survey) {
 // Worktrees a branch deletion must take with it: every one holding the branch, bar prunable ones, whose directory is already gone.
 const holdersOf = (survey, name) => survey.worktrees.filter((wt) => wt.branch === name && !wt.prunable)
 
-// A branch as an option: its exact name as the label, so an answer maps back without parsing. `ahead` is shown only when there is something it was
-// counted against (a remote copy or an upstream); a local-only branch's 0 would read as "nothing to lose". A downgraded repo never touches the
-// remote, so a remote copy there is named as kept rather than implied deleted.
+// A branch as an option: its exact name as the label, so an answer maps back without parsing. The commit count answers the question the option
+// sits in: `offTrunk` for a deletion without a merge proof, `ahead` for a push, and that one only when there is something it was counted against (a remote
+// copy or an upstream), since a local-only branch's 0 would read as "nothing to push". A merged branch loses nothing, so it gets no count. A downgraded
+// repo never touches the remote, so a remote copy there is named as kept rather than implied deleted.
 function branchOption(survey, rec) {
   const parts = [`${daysOld(Math.max(rec.local?.date ?? 0, rec.remote?.date ?? 0))}d old`]
-  if (rec.local && (rec.remote || rec.local.upstream)) parts.push(`${plural(rec.local.ahead, 'commit')} ahead`)
+  if (Number.isInteger(rec.offTrunk)) parts.push(`${plural(rec.offTrunk, 'commit')} not on origin/${survey.trunk}`)
+  else if (rec.unpushed && (rec.remote || rec.local.upstream)) parts.push(`${plural(rec.local.ahead, 'commit')} ahead`)
   if (rec.local && rec.remote) parts.push(survey.downgraded ? 'local+remote (remote kept)' : 'local+remote')
   else parts.push(rec.local ? 'local only' : 'remote only')
   parts.push(rec.reason)
@@ -1617,7 +1782,8 @@ function worktreeQuestion(survey, wt) {
   if (wt.dirty > 0) remove = `${plural(wt.dirty, 'changed or ignored file')} will be lost`
   else if (wt.branch) remove = `Clean; nothing is lost`
   else remove = 'Clean, but commits reachable only from its HEAD become unreachable'
-  if (rec?.bucket === 'merged') remove += `; merged branch ${wt.branch} is deleted with it`
+  if (rec?.unstarted) remove += `; branch ${wt.branch}, which has no commits yet, is deleted with it`
+  else if (rec?.bucket === 'merged') remove += `; merged branch ${wt.branch} is deleted with it`
   else if (wt.branch) remove += `; branch ${wt.branch} is kept`
   return {
     id: `worktree:${wt.path}`,
@@ -1681,7 +1847,7 @@ export function rounds(survey, modes = {}) {
 
 // The opt-in standing answers (`survey --auto-merged --auto-clean`), for a user who wants the safe cleanup done without being asked even when a question
 // tool exists. Unlike `unattended` they never lose uncommitted work: a dirty worktree is always left as a question.
-//   merged: every branch proven merged goes (its clean worktrees with it, as in "Delete all").
+//   merged: every branch proven merged goes (its clean worktrees with it, as in "Delete all"), bar an unstarted one in a worktree (R50).
 //   clean: a clean worktree on a branch that is superseded, abandoned or gone-unproven is removed, branch kept — never an active or protected branch's
 //   (a live run may be using it), never a detached one (its HEAD may be the only ref to its commits). A superseded branch whose worktrees are ALL
 //   clean is deleted too, since its changes are already on origin/<trunk> (apply re-proves that, `supersededOnOrigin`); abandoned and gone-unproven
@@ -1725,14 +1891,16 @@ export function foldAuto(answers, auto) {
 }
 
 // R37: the standing answers for a session with no AskUserQuestion. The user approved cleaning up merged work in advance, so the merged set goes, and
-// so does every offered worktree on a merged branch — dirty ones included, which takes the branch along with it. Everything else stays unanswered —
+// so does every offered worktree on a merged branch — dirty ones included, which takes the branch along with it. Not one on an unstarted branch (R50):
+// nothing from it has landed, so its files may be the only copy. Everything else stays unanswered:
 // superseded branches too (R38): their content is on the trunk but their commits are not, which is the user's call,
 // which means keep. Built from `offered` like the questions, so `buildPlan` accepts them by construction. The trunk carry is never answered here:
 // opening a PR is publishing work, which an absent user has not approved.
 function unattended(survey, o) {
   const answers = {}
   if (o.merged.length > 0) answers.merged = 'all'
-  const wts = o.worktrees.filter((wt) => wt.branch && o.byName.get(wt.branch)?.bucket === 'merged')
+  const landed = (rec) => rec?.bucket === 'merged' && !rec.unstarted
+  const wts = o.worktrees.filter((wt) => wt.branch && landed(o.byName.get(wt.branch)))
   if (wts.length > 0) answers.worktrees = Object.fromEntries(wts.map((wt) => [wt.path, 'remove']))
   return answers
 }
@@ -1932,13 +2100,40 @@ export function discoverChecks(root, config) {
 // a Makefile- or pytest-driven repo installs its own dependencies (or doesn't) outside this engine's
 // remit. `node_modules` missing wins over a lockfile change when both are true, since either reason
 // alone already means "install", and `node_modules-missing` is the more informative of the two.
+// `install-pending` comes last: it is what an earlier run left owed (R53), and the other two say more about why.
 // `verify` asks only when the Node source supplied the checks it chose, so a package.json alone never triggers it.
 export function installFor(root, startHead, head, ctx) {
   if (!fs.existsSync(path.join(root, 'package.json'))) return null
   const { cmd, args } = nodePackageManager(root)
   if (!fs.existsSync(path.join(root, 'node_modules'))) return { cmd, args, reason: 'node_modules-missing' }
   if (lockfileChanged(ctx, startHead, head)) return { cmd, args, reason: 'lockfile-changed' }
+  if (fs.existsSync(installPendingFile(ctx))) return { cmd, args, reason: INSTALL_PENDING }
   return null
+}
+
+// R53: the file that says an install is owed. Its presence is the whole message; the sha and the reason in it are for a person. Neither writing nor
+// removing it may change a run's result, so both return a warning (`null` when all went well) instead of throwing.
+function installPendingFile(ctx) {
+  return path.join(ctx.stateDir, INSTALL_PENDING)
+}
+
+function markInstallPending(ctx, sha, reason) {
+  try {
+    fs.mkdirSync(ctx.stateDir, { recursive: true })
+    fs.writeFileSync(installPendingFile(ctx), `${sha} ${reason}\n`)
+    return null
+  } catch (err) {
+    return `${INSTALL_PENDING} not written: ${err.message}`
+  }
+}
+
+function clearInstallPending(ctx) {
+  try {
+    fs.rmSync(installPendingFile(ctx), { force: true })
+    return null
+  } catch (err) {
+    return `${INSTALL_PENDING} not removed, so the next run installs again: ${err.message}`
+  }
 }
 
 // §9: 10 minutes, overridable only through `GIT_SYNC_CHECK_TIMEOUT_MS` — a test hook so the
@@ -2027,10 +2222,15 @@ function verify(ctx) {
   let install = null
   const installSpec = nodeSourced ? installFor(r.root, startHead, head, ctx) : null
   if (installSpec) {
+    // Written before the install starts, so a kill leaves it behind too. One that is already there keeps its first reason.
+    const unmarked = installSpec.reason === INSTALL_PENDING ? null : markInstallPending(ctx, head, installSpec.reason)
+    if (unmarked) warnings.push(unmarked)
     const record = runCheck(ctx, { name: 'install', cmd: installSpec.cmd, args: installSpec.args, shell: false }, timeoutMs)
     install = { command: record.command, exit: record.exit, timedOut: record.timedOut, log: record.log, reason: installSpec.reason }
     // A timeout is a failed install, so the checks never run on a half-finished one.
     if (record.exit !== 0 || record.timedOut) return { sha: head, status: 'red', install, checks: [], warnings }
+    const uncleared = clearInstallPending(ctx)
+    if (uncleared) warnings.push(uncleared)
   }
 
   const checks = discovered.map((check) => runCheck(ctx, check, timeoutMs))
@@ -2538,6 +2738,7 @@ const APPLY_STEPS = {
 // worktree the prune would have dropped still holds its branch, so `delete-local` skips it. Any error inside one action is that action's `failed`
 // result — `git-failed` for a git call, `internal` for anything else — and the rest still run. An error outside every action (listing the worktrees
 // around the prune, say) writes what has run so far as a `partial` apply.json and then rethrows, so the caller still sees an engine failure (R33)
+// — with `stateWritten` set on the error, so that `main` leaves that file as it is (R51) —
 // while the report still prints a recovery line for every deletion this run made.
 function apply(ctx, planFile) {
   if (ctx.linked) throw new Stop('linked-worktree', { root: ctx.root })
@@ -2567,7 +2768,7 @@ function apply(ctx, planFile) {
     }
   } catch (err) {
     warnings.push(`apply stopped early: ${err.message}; results cover only the actions before it`)
-    writeState(ctx, 'apply', { ok: true, cmd: 'apply', partial: true, pruned, results, warnings })
+    err.stateWritten = recordFailure(ctx, 'apply', { ok: true, cmd: 'apply', partial: true, pruned, results, warnings })
     throw err
   }
   return { pruned, results, warnings }
@@ -2965,7 +3166,8 @@ export function main(argv) {
 
   // Each phase's own Stop (a refusal, not a bug) is caught here and turned into the same ok:false
   // envelope the not-a-repo case above uses — the one place main() decides exit code 2 vs a thrown
-  // error propagating out as a crash.
+  // error propagating out as a crash. R51: that error is recorded first, here and in no phase, so `report` can say where the run stopped whichever phase
+  // it came from. Exit 1, the empty stdout and the stack on stderr stay (R33).
   try {
     if (cmd === 'preflight') return emit(ctx, { ok: true, cmd, ...preflight(ctx) })
     if (cmd === 'stage-scan') return emit(ctx, { ok: true, cmd, ...stageScan(ctx) })
@@ -2978,7 +3180,11 @@ export function main(argv) {
     // `report` is the last of SUBCOMMANDS, which `cmd` was checked against above, so nothing falls through.
     return emit(ctx, { ok: true, cmd, ...report(ctx) })
   } catch (err) {
-    if (!(err instanceof Stop)) throw err
+    if (!(err instanceof Stop)) {
+      const [message] = String(err?.message ?? err).split('\n')
+      if (!err?.stateWritten) recordFailure(ctx, cmd, { ok: false, cmd, stop: 'engine-failure', detail: { message } })
+      throw err
+    }
     return emit(ctx, { ok: false, cmd, stop: err.stop, detail: err.detail })
   }
 }
