@@ -496,6 +496,20 @@ test('T13.22 trunk start, sync stopped with rebase-conflict after an own commit:
   assert.deepEqual(sectionOf(markdown, 'Committed'), [`- ${short(w, own)} a edits f`], markdown)
 })
 
+test('T13.23 trunk start, the own commit was dropped for a change origin has reverted since: the line says it was not found there', (t) => {
+  const w = world(t)
+  w.commit(w.b, { file: 'same.txt', content: 'same\n', msg: 'same change, made on b' })
+  w.git(w.b, 'revert', '--no-edit', 'HEAD')
+  w.git(w.b, 'push', 'origin', 'main')
+  ok(w, 'preflight')
+  const own = w.commit(w.a, { file: 'same.txt', content: 'same\n', msg: 'same change, made here' })
+  ok(w, 'sync')
+
+  const { markdown } = reportOf(w)
+  const note = '(dropped by the rebase as already applied, but its change was not found on origin/main)'
+  assert.deepEqual(sectionOf(markdown, 'Committed'), [`- ${short(w, own)} same change, made here ${note}`], markdown)
+})
+
 // B5: the report for a trunk that only accepts PRs, and for the commits `carry-trunk` moved off it. Each case writes the state files the earlier phases
 // would have left, since the report is a pure render of them and the worlds that make a real carry are already built in apply.test.mjs.
 function writeStates(w, states) {

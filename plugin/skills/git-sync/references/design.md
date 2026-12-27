@@ -254,7 +254,7 @@ deleted (branch, bucket, local/remote, recovery line) · kept (branch, bucket, r
 unverified, downgraded repo, a PR-only trunk read by the safe default, local trunk commits left unpushed). A PR-only trunk shows in the trunk line as
 not pushed; a carry adds the branch and PR URL (or the exact `gh pr create` line to open it by hand) and the `git reset --keep <tip>` that undoes the
 trunk move. The committed list is the one `sync` recorded before and after its rebase, never the pulled commits (R53); a commit of the run whose change
-was already on the trunk is marked `already on origin/<trunk>`.
+was already on the trunk is marked `already on origin/<trunk>`, and one the rebase dropped whose change is not found there is marked as that.
 
 ## 13. Testing
 
@@ -307,6 +307,7 @@ stub returning canned JSON. Commit dates are fixed with `GIT_COMMITTER_DATE`. Ca
   offered. An unfetchable PR head is fetched once for two tips, and after a fetch that timed out no other head is fetched.
 - Committed (R53), on a start on the trunk with commits to pull: the pulled ones and an older unpushed one are not listed; the run's own is, by a sha that
   is on the trunk, also after a carry reset the trunk, after `rebase-conflict`, and when its change was already on origin.
+  One dropped for a change that origin has reverted since is not marked as on origin.
 - Idempotence: a second full run on the result of the first yields an empty plan and no writes.
 
 ## 14. Decisions log
@@ -515,9 +516,12 @@ Rulings made while the tasks were implemented that change behaviour this spec de
   commit, whose sha is new. After a carry the opposite: the trunk is back at `origin/<trunk>` and the run's own commit was gone. `sync` now reads the range
   after its fetch and before its checkout, without what `origin/<trunk>` has, and after the rebase finds each commit again by author name, email, date and
   subject, which a rebase keeps. Its payload's `committed` is a list of `{sha, subject, onOrigin}`, newest first; `onOrigin: true` is a commit the rebase
-  dropped because its change was already on origin, with its old sha. A merge commit the rebase flattened is left out. When `sync` stopped or
+  dropped and whose change the files of `origin/<trunk>` hold (`netDiffContained`, R11a), with its old sha. The drop alone does not prove that: git compares
+  patch ids with origin's history, where a later commit may have reverted the change. A dropped commit without that proof is `onOrigin: false, dropped: true`,
+  and the report says its change was not found on origin. A merge commit the rebase flattened is left out. When `sync` stopped or
   never ran, the report logs the range as before, which is right then because the trunk has not moved. Limits: of two commits with the
-  same four values where the rebase dropped one, the list can mark the wrong one; and a second `sync` in one run, which the procedure never does, also lists
+  same four values where the rebase dropped one, the list can mark the wrong one; a dropped commit whose lines, or the lines around them, were edited again
+  on origin is reported as not found, since the proof is exact; and a second `sync` in one run, which the procedure never does, also lists
   a commit that was unpushed before the run, since the first one gave it a new sha.
 - Phase B (2026-10-15): PR-only trunks — `main` of the dashboard repo accepts changes only through a pull request, so git-sync reads the trunk's rules
   (§6), never pushes a PR-only trunk, and offers to carry its local commits to a PR branch (`carry-trunk`, invariant 11). The design and the rest of the

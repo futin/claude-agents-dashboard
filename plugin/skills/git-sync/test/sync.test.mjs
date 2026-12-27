@@ -405,3 +405,34 @@ test('T4.20 committed: a merge commit the rebase flattened is left out, and what
   const { json } = w.cli(w.a, ['sync'])
   assert.deepEqual(json.committed, [{ sha: w.git(w.a, 'rev-parse', 'main'), subject: 'side work', onOrigin: false }])
 })
+
+// #936: git drops a commit whose patch id is anywhere in origin's new history, and a later revert there does not change that.
+test('T4.21 committed: a commit dropped for a cherry-pick that origin reverted later is not marked as on origin', (t) => {
+  const w = world(t)
+  w.commit(w.b, { file: 'same.txt', content: 'same\n', msg: 'picked on b' })
+  w.git(w.b, 'revert', '--no-edit', 'HEAD')
+  w.git(w.b, 'push', 'origin', 'main')
+  assert.equal(w.cli(w.a, ['preflight']).status, 0)
+  const own = w.commit(w.a, { file: 'same.txt', content: 'same\n', msg: 'picked' })
+
+  const { json } = w.cli(w.a, ['sync'])
+  assert.equal(w.git(w.a, 'rev-parse', 'main'), w.git(w.a, 'rev-parse', 'origin/main'), 'precondition: the rebase dropped the commit')
+  assert.equal(fs.existsSync(path.join(w.a, 'same.txt')), false, 'precondition: its change is not on origin/main')
+  assert.deepEqual(json.committed, [{ sha: own, subject: 'picked', onOrigin: false, dropped: true }])
+})
+
+test('T4.22 committed: a dropped root commit, which has no parent to compare with, is not marked as on origin and does not fail sync', (t) => {
+  const w = world(t)
+  w.commit(w.b, { file: 'same.txt', content: 'same\n', msg: 'from b' })
+  w.git(w.b, 'push', 'origin', 'main')
+  assert.equal(w.cli(w.a, ['preflight']).status, 0)
+  w.git(w.a, 'checkout', '--orphan', 'side')
+  w.git(w.a, 'rm', '-rf', '.')
+  const root = w.commit(w.a, { file: 'same.txt', content: 'same\n', msg: 'root' })
+  w.git(w.a, 'checkout', 'main')
+  w.git(w.a, 'merge', '--no-ff', '--allow-unrelated-histories', '-m', 'merge side', 'side')
+
+  const result = w.cli(w.a, ['sync'])
+  assert.equal(result.status, 0, result.stdout + result.stderr)
+  assert.deepEqual(result.json.committed, [{ sha: root, subject: 'root', onOrigin: false, dropped: true }])
+})

@@ -777,8 +777,9 @@ function runCommits(ctx, trunk) {
 }
 
 // R53: the same commits as they are after the rebase. Only the trunk was rewritten, so on any other branch the shas still hold. On the trunk, commits with
-// one key are paired newest first: the run's own sit on top of any older unpushed one. One with no match was dropped, its change being on origin already;
-// a merge commit with no match was flattened by the rebase, which says nothing about origin, and the commits it brought in are in the list themselves.
+// one key are paired newest first: the run's own sit on top of any older unpushed one. One with no match was dropped as already applied. That alone does not
+// put its change on origin now: git matches patch ids over origin's history, and a later commit there may have reverted it. So `onOrigin` is asked of the
+// files. A merge commit with no match was flattened by the rebase, and the commits it brought in are in the list themselves.
 function committedAfterRebase(ctx, trunk, { startBranch, commits }) {
   const rewritten = new Map()
   if (startBranch === trunk && commits.length > 0) {
@@ -788,8 +789,20 @@ function committedAfterRebase(ctx, trunk, { startBranch, commits }) {
     if (startBranch !== trunk) return [{ sha, subject, onOrigin: false }]
     const now = rewritten.get(key)?.shift()
     if (now) return [{ sha: now, subject, onOrigin: false }]
-    return merge ? [] : [{ sha, subject, onOrigin: true }]
+    if (merge) return []
+    return [changeOnOrigin(ctx, sha, trunk) ? { sha, subject, onOrigin: true } : { sha, subject, onOrigin: false, dropped: true }]
   })
+}
+
+// Whether the files of `origin/<trunk>` hold what `sha` changed. A git error is a "not found": a root commit has no parent to compare with, and the rebase
+// is done by now, so one line of the report must not fail the phase.
+function changeOnOrigin(ctx, sha, trunk) {
+  try {
+    return netDiffContained(ctx, `${sha}^`, sha, `refs/remotes/origin/${trunk}`)
+  } catch (err) {
+    if (err instanceof GitError) return false
+    throw err
+  }
 }
 
 // Phase 2 (§4): fetch with prune, get the trunk checked out and tracking `origin/<trunk>`, then
@@ -2880,9 +2893,12 @@ function shQuote(s) {
 // §12 "Committed": the list `sync` recorded (R53). Without one, sync stopped or never ran, so the trunk has not moved and the log below is right.
 function committedLines(ctx, preflightState, syncState) {
   if (!Array.isArray(syncState?.committed)) return commitsSince(ctx, preflightState)
-  return syncState.committed.map(({ sha, subject, onOrigin }) => {
+  return syncState.committed.map(({ sha, subject, onOrigin, dropped }) => {
     const short = git(ctx.root, ['rev-parse', '--short', sha], { env: ctx.env })
-    return `- ${short.status === 0 ? short.stdout.trim() : sha.slice(0, 7)} ${subject}${onOrigin ? ` (already on origin/${syncState.trunk})` : ''}`
+    let note = ''
+    if (onOrigin) note = ` (already on origin/${syncState.trunk})`
+    else if (dropped) note = ` (dropped by the rebase as already applied, but its change was not found on origin/${syncState.trunk})`
+    return `- ${short.status === 0 ? short.stdout.trim() : sha.slice(0, 7)} ${subject}${note}`
   })
 }
 
