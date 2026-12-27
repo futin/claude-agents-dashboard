@@ -1,5 +1,5 @@
 import type { GitBranch, RepoGitStats, Session } from '../../../shared/types';
-import { gitUpstreamShown } from '../../../shared/gitUpstream';
+import { gitTracked, gitUpstreamShown } from '../../../shared/gitUpstream';
 import { formatAgo } from './format';
 import { fetchTroubleWord, gitShownFetchError, gitStateSentence, gitTrunkVsOriginText } from './gitStatsText';
 
@@ -14,7 +14,7 @@ type OkRepo = Extract<RepoGitStats, { state: 'ok' }>;
 export type GitLevel = 'needs' | 'look' | 'quiet' | 'dead';
 export type GitProblemKey = 'gone' | 'notgit' | 'error' | 'fetch' | 'dirty' | 'upstream' | 'pull' | 'push' | 'trunk' | 'remote' | 'detached' | 'stale';
 
-/** `sev` 3 needs you, 2 is worth a look, 1 is a note. `calm` marks a problem an agent is already handling, which Sync must not offer to fix. */
+/** `sev` 3 needs you, 2 is worth a look, 1 is a note. `calm` marks a problem an agent is already handling, which the Sync key does not ask to fix. */
 export interface GitProblem {
   sev: 1 | 2 | 3;
   k: GitProblemKey;
@@ -30,12 +30,31 @@ export interface GitAgent {
   sessionId: string;
 }
 
+/**
+ * One thing Sync would do, in the order git-sync does them. `calm` marks a commit of files an agent is working on: git-sync knows nothing of agents and
+ * commits them all the same, so the menu names the step, but the key does not ask for it.
+ */
+export type GitSyncStep =
+  | { k: 'commit'; files: number; calm?: true }
+  | { k: 'pull' | 'push'; branches: string[] }
+  | { k: 'prune'; count: number };
+
 export interface GitAssessed {
   repo: RepoGitStats;
   problems: GitProblem[];
   level: GitLevel;
   weight: number;
+  /** What Sync would do here; the Sync menu's text. */
+  steps: GitSyncStep[];
+  /** The same steps as the Sync key words them. */
   verbs: string[];
+}
+
+/** An assessed repo git could read: the only kind the Sync key and its menu draw for. */
+export type OkAssessed = GitAssessed & { repo: OkRepo };
+
+export function isOkAssessed(a: GitAssessed): a is OkAssessed {
+  return a.repo.state === 'ok';
 }
 
 /** A branch this far behind the base, or untouched this long, is a candidate for deleting. */
@@ -67,6 +86,28 @@ export function gitPlural(n: number, word: string): string {
 
 export function isStaleBranch(b: GitBranch, nowMs: number): boolean {
   return (b.behind ?? 0) >= STALE_BEHIND || nowMs - b.lastCommitMs >= STALE_IDLE_MS;
+}
+
+/**
+ * How many of a repo's unmerged branches are stale. The server lists only the newest ones, and the ones it cut are at least as old as the last listed: when
+ * that one is idle long enough, they are all stale, and the count is exact. Otherwise nothing is known of them, and `n` is a minimum.
+ */
+export function gitStaleCount(repo: OkRepo, nowMs: number): { n: number; exact: boolean } {
+  const n = repo.branches.filter(b => isStaleBranch(b, nowMs)).length;
+  const cut = repo.unmergedTotal - repo.branches.length;
+  if (cut <= 0) return { n, exact: true };
+  const oldest = repo.branches.at(-1);
+  return oldest !== undefined && nowMs - oldest.lastCommitMs >= STALE_IDLE_MS ? { n: n + cut, exact: true } : { n, exact: false };
+}
+
+/** A stale count as a figure: `60`, or `5+` for a minimum. */
+export function gitStaleText(c: { n: number; exact: boolean }): string {
+  return c.exact ? String(c.n) : `${c.n}+`;
+}
+
+/** The same with its noun: "1 stale branch", "60 stale branches", "1+ stale branches". */
+export function gitStaleBranchesText(c: { n: number; exact: boolean }): string {
+  return c.exact ? gitPlural(c.n, 'stale branch') : `${gitStaleText(c)} stale branches`;
 }
 
 export type GitBranchCol = 'agent' | 'ready' | 'drift' | 'stale' | 'notrunk';
@@ -166,8 +207,8 @@ export function gitProblems(repo: RepoGitStats, sessions: readonly Session[], no
   if (!r.hasOrigin) out.push({ sev: 1, k: 'remote', short: 'no remote', text: 'No remote, so nothing here is backed up' });
   if (r.branch === null) out.push({ sev: 1, k: 'detached', short: `detached at ${r.detachedSha}`, text: `HEAD detached at ${r.detachedSha}` });
 
-  const stale = r.branches.filter(b => isStaleBranch(b, nowMs)).length;
-  if (stale > 0) out.push({ sev: 1, k: 'stale', short: gitPlural(stale, 'stale branch'), text: `${gitPlural(stale, 'stale branch')} (${STALE_RULE_TEXT})` });
+  const stale = gitStaleCount(r, nowMs);
+  if (stale.n > 0) out.push({ sev: 1, k: 'stale', short: gitStaleBranchesText(stale), text: `${gitStaleBranchesText(stale)} (${STALE_RULE_TEXT})` });
 
   // Array.prototype.sort is stable, so equal severities keep the build order above.
   return out.sort((a, b) => b.sev - a.sev);
@@ -180,15 +221,57 @@ export function gitLevelOf(repo: RepoGitStats, problems: readonly GitProblem[]):
   return worst >= 3 ? 'needs' : worst === 2 ? 'look' : 'quiet';
 }
 
-/** What Sync would do here, as verbs in a fixed order. A calm problem is an agent's own work, so it adds none. */
-export function gitSyncVerbs(repo: RepoGitStats, problems: readonly GitProblem[]): string[] {
+export interface BranchCount { branch: string; n: number }
+
+/** Commits to push: the trunk's first, then the checked-out branch's, each only when it has some. */
+export function pushParts(repo: OkRepo): BranchCount[] {
+  return parts(repo, 'ahead');
+}
+
+/** Commits to pull, in the same order as `pushParts`. */
+export function pullParts(repo: OkRepo): BranchCount[] {
+  return parts(repo, 'behind');
+}
+
+function parts(repo: OkRepo, side: 'ahead' | 'behind'): BranchCount[] {
+  const out: BranchCount[] = [];
+  const t = repo.trunkVsOrigin;
+  if (repo.trunk !== null && t !== null && t[side] > 0) out.push({ branch: repo.trunk, n: t[side] });
+  const u = gitTracked(repo);
+  if (repo.branch !== null && u !== null && u.counts !== null && u.counts[side] > 0) out.push({ branch: repo.branch, n: u.counts[side] });
+  return out;
+}
+
+/**
+ * What Sync would do here: the one list both the Sync key (`gitSyncVerbs`) and its menu (`syncPlanText`, `gitQuick.ts`) word, so they cannot disagree about
+ * a repo. Built from the same parts as Matrix's Push and Pull cells, so it names only what the payload tells of: the trunk, the checked-out branch and merged
+ * local branches. No step does not mean git-sync finds nothing: it also asks about other unpushed branches and about branches left on origin.
+ */
+export function gitSyncSteps(repo: RepoGitStats, problems: readonly GitProblem[]): GitSyncStep[] {
   if (repo.state !== 'ok') return [];
-  const ks = new Set(problems.filter(p => !p.calm).map(p => p.k));
+  const out: GitSyncStep[] = [];
+  if (repo.uncommitted > 0) out.push({ k: 'commit', files: repo.uncommitted, ...(problems.some(p => p.k === 'dirty' && p.calm) && { calm: true as const }) });
+  const pull = pullParts(repo).map(p => p.branch);
+  if (pull.length > 0) out.push({ k: 'pull', branches: pull });
+  const push = pushParts(repo).map(p => p.branch);
+  if (push.length > 0) out.push({ k: 'push', branches: push });
+  if (repo.mergedCount > 0) out.push({ k: 'prune', count: repo.mergedCount });
+  return out;
+}
+
+/** The steps as the Sync key's verbs, in a fixed order. A calm commit is an agent's own work, so it adds none; the trunk's pull and push are one `update`. */
+export function gitSyncVerbs(repo: RepoGitStats, steps: readonly GitSyncStep[]): string[] {
+  if (repo.state !== 'ok') return [];
   const out: string[] = [];
-  if (ks.has('dirty')) out.push('commit');
-  if (ks.has('pull')) out.push('pull');
-  if (ks.has('push')) out.push('push');
-  if (ks.has('trunk')) out.push(`update ${repo.trunk}`);
+  let trunk = false;
+  for (const s of steps) {
+    if (s.k === 'commit' && !s.calm) out.push('commit');
+    if (s.k !== 'pull' && s.k !== 'push') continue;
+    if (s.branches.some(b => b !== repo.trunk)) out.push(s.k);
+    trunk ||= s.branches.some(b => b === repo.trunk);
+  }
+  if (trunk) out.push(`update ${repo.trunk}`);
+  if (steps.some(s => s.k === 'prune')) out.push('prune');
   return out;
 }
 
@@ -206,10 +289,11 @@ export function gitKeyRoles(a: GitAssessed, o: { bare: boolean; compact: boolean
 
 export function assessGitRepo(repo: RepoGitStats, sessions: readonly Session[], nowMs: number): GitAssessed {
   const problems = gitProblems(repo, sessions, nowMs);
+  const steps = gitSyncSteps(repo, problems);
   return {
     repo, problems, level: gitLevelOf(repo, problems),
     weight: problems.reduce((s, p) => s + p.sev, 0),
-    verbs: gitSyncVerbs(repo, problems),
+    steps, verbs: gitSyncVerbs(repo, steps),
   };
 }
 

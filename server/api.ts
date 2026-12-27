@@ -69,7 +69,7 @@ import {
   desktopAvailable, handOverInFlight, openDesktopUrl, releaseDesktopLaunch, reserveDesktopLaunch, resumeUrl
 } from './lib/desktop.js';
 import { clearHandOverFailed, handOverFailedIds, watchHandOver } from './lib/handover.js';
-import { openFolder, openFolderPlatform, revealFile } from './lib/open-folder.js';
+import { canOpenFolder, openFolder, revealFile } from './lib/open-folder.js';
 import { runQuickOp } from './lib/git-quick.js';
 import { launchesOf } from './lib/account-launches.js';
 import { launchAccount } from './lib/launch-account.js';
@@ -102,7 +102,7 @@ import type {
   ProjectRef, ServerSettings, SpawnResponse,
   UsageHistoryResponse, UsageRatesResponse, WaitResult, ConnectionOrigin, WriteAccess,
   ReconcileReport, RoutineFile, RoutineJob, RoutineJobRow, RoutineRunsResponse, RoutinesResponse, RoutineValidateResponse, Session,
-  AccountResponse, GitFetchResponse, HealthResponse, NotifyTestResponse, OkResponse, RemoteAnswerToggleResponse, RoutineErrorsResponse,
+  AccountResponse, GitFetchResponse, GitStatsResponse, HealthResponse, NotifyTestResponse, OkResponse, RemoteAnswerToggleResponse, RoutineErrorsResponse,
   RoutineWriteResponse, StopResponse, TranscribeResponse,
   HookNotifyEvent, NotifyEventRequest, OpenFolderError, OpenFolderRequest, RoutineRunState, RoutineRunsQuery,
   RoutineRunsWindow, RoutineWriteError, SpawnError, Unvalidated, WriteRefusalError,
@@ -1771,7 +1771,8 @@ export async function serveGitStats(config: Config, params: URLSearchParams, res
   try {
     markGitWatched();
     await pinWarmsReady();
-    sendJson(res, 200, await (params.get('stale') === 'ok' ? readGitStatsOrLast(config) : readGitStats(config, { fresh: params.get('fresh') === '1' })));
+    const body = await (params.get('stale') === 'ok' ? readGitStatsOrLast(config) : readGitStats(config, { fresh: params.get('fresh') === '1' }));
+    sendJson(res, 200, { ...body, canOpenFolder: canOpenFolder() } satisfies GitStatsResponse);
   } catch (e) {
     console.error('[dashboard] git stats read failed:', (e as Error).message);
     sendJson(res, 500, { error: 'git stats read failed' });
@@ -1913,7 +1914,7 @@ export async function serveOpenFolder(config: Config, req: IncomingMessage, res:
     return sendBadBody(res, { error: 'expected {path: string}' });
   }
   const { path } = body;
-  if (openFolderPlatform() !== 'darwin') return sendJson(res, 501, { error: 'open folder needs macOS' });
+  if (!canOpenFolder()) return sendJson(res, 501, { error: 'open folder needs macOS' });
   // A pin's path is absolute; a relative or `-`-prefixed value never names one, so it is refused before the pin list is even read.
   if (!nodePath.isAbsolute(path)) return sendJson(res, 403, { error: 'not a pinned project' satisfies OpenFolderError });
   let rows: Awaited<ReturnType<typeof readPinRows>>;
@@ -2242,7 +2243,7 @@ export async function serveRoutineReveal(config: Config, req: IncomingMessage, r
   const name = body.name;
   if (name !== undefined && typeof name !== 'string') return sendBadBody(res, { error: 'expected {name?: string}' });
   if (refuseRoutineWrite(res, name)) return;
-  if (openFolderPlatform() !== 'darwin') return sendJson(res, 501, { error: 'reveal needs macOS' });
+  if (!canOpenFolder()) return sendJson(res, 501, { error: 'reveal needs macOS' });
   const dir = routineDirs(config).routines;
   if (!fs.existsSync(dir)) return sendJson(res, 404, { error: 'no routines folder' });
   const file = name === undefined ? null : nodePath.join(dir, `${name}.md`);

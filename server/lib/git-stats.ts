@@ -15,7 +15,7 @@ import type { Config } from './config.js';
 import { GIT_ENV, gitBin } from './git-bin.js';
 import { gitFingerprint, type GitDirs } from './git-fingerprint.js';
 import { getFetchClock, lastFetchFor } from './git-fetch.js';
-import { hasOrigin, repoIdentity } from './git-identity.js';
+import { currentBranch, hasOrigin, repoIdentity, shortRefName } from './git-identity.js';
 import { readSpawnPinRows } from './pin-rows.js';
 import type { SpawnPinRow } from './pin-rows.js';
 
@@ -166,19 +166,19 @@ interface LocalRef {
 }
 
 // Not `%(upstream:track)`: that walks ahead/behind for every tracked branch on every poll, unmemoised.
-const LOCAL_REF_FORMAT = '%(refname)%00%(objectname)%00%(committerdate:unix)%00%(worktreepath)%00%(upstream)%00%(upstream:short)';
+const LOCAL_REF_FORMAT = '%(refname)%00%(objectname)%00%(committerdate:unix)%00%(worktreepath)%00%(upstream)';
 
 function parseLocalRefs(out: string): LocalRef[] {
   const refs: LocalRef[] = [];
   for (const line of out.split('\n')) {
     if (!line) continue;
-    const [refname, sha, unix, wt, up, upShort] = line.split('\0');
+    const [refname, sha, unix, wt, up] = line.split('\0');
     refs.push({
-      name: refname.replace(/^refs\/heads\//, ''),
+      name: shortRefName(refname),
       sha,
       committedMs: Number(unix) * 1000,
       worktreePath: wt || null,
-      upstream: up ? { ref: up, short: upShort || up } : null,
+      upstream: up ? { ref: up, short: shortRefName(up) } : null,
     });
   }
   return refs;
@@ -383,10 +383,10 @@ async function readGitFacts(base: { dirName: string; name: string; path: string 
   // Every later call runs from the toplevel: the pin may be a subdirectory, and `status` paths are toplevel-relative either way.
   let branch: string | null = null;
   let detachedSha: string | null = null;
-  const head = await git(toplevel, ['symbolic-ref', '-q', '--short', 'HEAD']);
-  if (head.code === 0) branch = head.stdout.trim();
-  else if (head.code === 1) detachedSha = (await expect0(toplevel, ['rev-parse', '--short', 'HEAD'])).trim();
-  else throw new GitCallError(`git symbolic-ref exited ${head.code}`);
+  const head = await currentBranch(toplevel, git);
+  if (!head.ok) throw new GitCallError(`git symbolic-ref exited ${head.code}`);
+  if (head.branch !== null) branch = head.branch;
+  else detachedSha = (await expect0(toplevel, ['rev-parse', '--short', 'HEAD'])).trim();
 
   const uncommitted = countStatusEntries(await expect0(toplevel, STATUS_ARGS));
 

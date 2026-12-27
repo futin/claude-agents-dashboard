@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import type { FetchError, GitBranch, RepoGitStats, Session } from '../../shared/types.js';
 import {
   GIT_LEVELS, GIT_LEVEL_DOT, GIT_LEVEL_RANK, GIT_LEVEL_STATUS, STALE_BEHIND, STALE_IDLE_MS, STALE_RULE_TEXT,
-  agentOn, assessGitRepo, gitBranchColumn, gitKeyRoles, gitLevelOf, gitPlural, gitProblems, gitSentence, gitSyncVerbs, isStaleBranch, rankGitRepos,
+  agentOn, assessGitRepo, gitBranchColumn, gitKeyRoles, gitLevelOf, gitPlural, gitProblems, gitSentence, gitStaleCount, gitSyncSteps, gitSyncVerbs, isStaleBranch, rankGitRepos,
   type GitAssessed, type GitLevel, type GitProblem,
 } from '../../client/src/lib/gitLevels.js';
 
@@ -324,18 +324,60 @@ export function run(): number {
   })) p++; else f++;
 
   // ── sync verbs ─────────────────────────────────────────────────────────────
-  if (test('syncVerbs: dirty + pull + push + trunk → ["commit","pull","push","update main"]; calm dirty only → []; missing → []', () => {
+  const verbs = (r: RepoGitStats, ss: Session[] = []) => gitSyncVerbs(r, gitSyncSteps(r, gitProblems(r, ss, NOW)));
+
+  if (test('syncSteps: commit, pull, push, prune in that order, each with its branches or count', () => {
     const r = okRepo('a', {
-      branch: 'feat', onTrunk: false, uncommitted: 2, trunkVsOrigin: { ahead: 0, behind: 4 },
+      branch: 'feat', onTrunk: false, uncommitted: 2, trunkVsOrigin: { ahead: 0, behind: 4 }, mergedCount: 2,
       currentVsUpstream: { upstream: 'origin/feat', counts: { ahead: 1, behind: 1 } },
     });
-    assert.deepStrictEqual(gitSyncVerbs(r, gitProblems(r, [], NOW)), ['commit', 'pull', 'push', 'update main']);
+    assert.deepStrictEqual(gitSyncSteps(r, gitProblems(r, [], NOW)), [
+      { k: 'commit', files: 2 }, { k: 'pull', branches: ['main', 'feat'] }, { k: 'push', branches: ['feat'] }, { k: 'prune', count: 2 },
+    ]);
+    assert.deepStrictEqual(gitSyncSteps(r, gitProblems(r, [sess()], NOW))[0], { k: 'commit', files: 2, calm: true });
+    assert.deepStrictEqual(verbs(r), ['commit', 'pull', 'push', 'update main', 'prune']);
+  })) p++; else f++;
 
+  if (test('syncVerbs: merged only → prune on a quiet repo whose key does not lead; a trunk ahead → update main', () => {
+    const merged = assessGitRepo(okRepo('a', { mergedCount: 2 }), [], NOW);
+    assert.deepStrictEqual(merged.verbs, ['prune']);
+    assert.strictEqual(merged.level, 'quiet');
+    assert.strictEqual(gitKeyRoles(merged, { bare: false, compact: false, work: false }).syncPrimary, false);
+    assert.deepStrictEqual(verbs(okRepo('a', { trunkVsOrigin: { ahead: 1, behind: 0 } })), ['update main']);
+  })) p++; else f++;
+
+  if (test('syncVerbs: calm only → []; calm plus a trunk behind → update main; missing → []', () => {
     const calm = okRepo('a', { branch: 'feat', onTrunk: false, uncommitted: 2 });
-    assert.deepStrictEqual(gitSyncVerbs(calm, gitProblems(calm, [sess()], NOW)), []);
+    assert.deepStrictEqual(verbs(calm, [sess()]), []);
+    assert.deepStrictEqual(verbs({ ...calm, trunkVsOrigin: { ahead: 0, behind: 1 } }, [sess()]), ['update main']);
+    assert.deepStrictEqual(verbs({ dirName: 'm', name: 'm', path: '/p/m', state: 'missing' }), []);
+  })) p++; else f++;
 
-    const missing: RepoGitStats = { dirName: 'm', name: 'm', path: '/p/m', state: 'missing' };
-    assert.deepStrictEqual(gitSyncVerbs(missing, gitProblems(missing, [], NOW)), []);
+  // ── stale count over the server's cap ──────────────────────────────────────
+  /** 50 listed branches, newest first: `fresh` touched now, the rest idle `idleDays`. */
+  const listed = (fresh: number, idleDays: number) =>
+    Array.from({ length: 50 }, (_, i) => branch(`b${i}`, { lastCommitMs: i < fresh ? NOW : NOW - idleDays * DAY }));
+
+  if (test('stale count: 70 total, 50 listed, 10 fresh → the 20 that were cut count too, 60', () => {
+    const r = okRepo('a', { branches: listed(10, 8), unmergedTotal: 70 });
+    assert.deepStrictEqual(gitStaleCount(r, NOW), { n: 60, exact: true });
+    assert.deepStrictEqual(only(r, 'stale'), { sev: 1, k: 'stale', short: '60 stale branches', text: `60 stale branches (${STALE_RULE_TEXT})` });
+  })) p++; else f++;
+
+  if (test('stale count: 60 total, 50 listed, the oldest touched yesterday, 5 stale by distance → a minimum, 5+', () => {
+    const branches = listed(10, 1).map((b, i) => (i < 5 ? { ...b, behind: STALE_BEHIND } : b));
+    const r = okRepo('a', { branches, unmergedTotal: 60 });
+    assert.deepStrictEqual(gitStaleCount(r, NOW), { n: 5, exact: false });
+    assert.strictEqual(only(r, 'stale')?.short, '5+ stale branches');
+    const one = okRepo('a', { branches: branches.map((b, i) => (i === 0 ? b : { ...b, behind: 0 })), unmergedTotal: 60 });
+    assert.strictEqual(only(one, 'stale')?.short, '1+ stale branches', 'a minimum of one is plural');
+  })) p++; else f++;
+
+  if (test('stale count: a minimum of 0 is no problem; 50 of 50 is exact', () => {
+    assert.strictEqual(only(okRepo('a', { branches: listed(10, 1), unmergedTotal: 60 }), 'stale'), undefined);
+    const all = okRepo('a', { branches: listed(10, 8), unmergedTotal: 50 });
+    assert.deepStrictEqual(gitStaleCount(all, NOW), { n: 40, exact: true });
+    assert.strictEqual(only(all, 'stale')?.short, '40 stale branches');
   })) p++; else f++;
 
   // ── text helpers + tables ──────────────────────────────────────────────────
@@ -364,7 +406,7 @@ export function run(): number {
   const fetchP: GitProblem = { sev: 2, k: 'fetch', short: 'fetch failed', text: 'fetch failed' };
   const pushP: GitProblem = { sev: 2, k: 'push', short: 'push', text: 'push' };
   const assessed = (level: GitLevel, problems: GitProblem[], verbs: string[] = []): GitAssessed =>
-    ({ repo: okRepo('k'), problems, level, weight: 0, verbs });
+    ({ repo: okRepo('k'), problems, level, weight: 0, steps: [], verbs });
   const roles = (a: GitAssessed, o: Partial<{ bare: boolean; compact: boolean; work: boolean }> = {}) =>
     gitKeyRoles(a, { bare: false, compact: false, work: false, ...o });
 

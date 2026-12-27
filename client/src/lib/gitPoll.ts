@@ -8,7 +8,7 @@
  * - the returned stop function unsubscribes and drops the timer, so nothing fires after the view unmounts
  *
  * It also holds what each poll asks for and what its answer does (`gitStatsUrl`, `gitStatsAnswer`): the first poll takes the server's last read, a stale
- * answer polls again at once, a fresh one stamps the clocks.
+ * answer polls again at once, a fresh one stamps its arrival.
  */
 import type { GitStatsResponse } from '../../../shared/types';
 
@@ -53,11 +53,6 @@ export function startGitPoll(d: GitPollDeps): () => void {
   return () => { off(); disarm(); };
 }
 
-/** The client clock's lead over the server's at the moment a payload arrived; adding it to a server-stamped time gives that time on the client's clock. Network latency is folded in. */
-export function skewOf(generatedAt: number, receiptMs: number): number {
-  return receiptMs - generatedAt;
-}
-
 /**
  * The first poll takes the server's last read (`stale=ok`) so the page paints at once. After that, a poll the user asked for (`fresh`: Local sync, the poll
  * after a Fetch all or a quick pull/push) skips the server's shared window with `fresh=1`; the timer's and the visibility polls may share a read another
@@ -73,10 +68,11 @@ export function isGitStatsBody(x: unknown): x is GitStatsResponse {
 }
 
 /**
- * What a drawable answer does beyond being shown. A stale read polls again straight away for a fresh one and stamps nothing: its `generatedAt` says nothing
- * about the clocks, and it answers nothing the user just did. A fresh one stamps the receipt time and the clock skew, and asks for nothing more.
+ * What a drawable answer does beyond being shown. A stale read polls again straight away for a fresh one and stamps nothing, since it
+ * answers nothing the user just did. A fresh one stamps when it arrived, on this browser's clock, and asks for nothing more. Neither says anything about the
+ * clocks: `generatedAt` may be a shared read's, up to 25 s old, so server times are compared with `serverNow()` (`serverClock.ts`).
  */
-export function gitStatsAnswer(body: GitStatsResponse, receiptMs: number): { stamp: { updatedAt: number; skewMs: number } | null; followUp: boolean } {
-  if (body.stale) return { stamp: null, followUp: true };
-  return { stamp: { updatedAt: receiptMs, skewMs: skewOf(body.generatedAt, receiptMs) }, followUp: false };
+export function gitStatsAnswer(body: GitStatsResponse, receiptMs: number): { updatedAt: number | null; followUp: boolean } {
+  if (body.stale) return { updatedAt: null, followUp: true };
+  return { updatedAt: receiptMs, followUp: false };
 }

@@ -25,9 +25,10 @@ import { GIT_BAR_HALF_PX, GIT_BAR_MIN_PX, gitBarMax, gitBarWidth } from '../../c
 import { gitUpstreamShown } from '../../shared/gitUpstream.js';
 import { GIT_POLL_MS, gitStatsAnswer, gitStatsUrl, isGitStatsBody, startGitPoll } from '../../client/src/lib/gitPoll.js';
 import {
-  FETCH_FOLLOW_MS, GIT_FETCH_OPTIONS, countdownText, createFollowTracker, createPollGate, fetchFailureOf, fetchKeyState, fetchKeyStateOf, fetchReading, fetchStartBlocked, followUp, skewOf,
+  FETCH_FOLLOW_MS, GIT_FETCH_OPTIONS, countdownText, createFollowTracker, createPollGate, fetchFailureOf, fetchKeyState, fetchKeyStateOf, fetchReading, fetchStartBlocked, followUp,
   syncReading,
 } from '../../client/src/lib/gitClock.js';
+import { _resetServerClock, noteServerDate, serverNow } from '../../client/src/lib/serverClock.js';
 import { SYNC_NEEDS_TOKEN } from '../../client/src/lib/gitSync.js';
 import { READ_ONLY_TEXT } from '../../client/src/lib/writeRefusal.js';
 
@@ -255,8 +256,8 @@ export function run(): number {
   // ── fetch clock: readings, follow-ups, key state, copy ─────────────────────
   const NOW = 1_000_000;
   const clockOf = (over: Partial<FetchClock> = {}): FetchClock => ({ intervalSecs: 300, nextAtMs: null, runningSinceMs: null, lastEndedMs: null, ...over });
-  const fread = (over: Partial<FetchClock>, extra: { ownPost?: boolean; skewMs?: number; now?: number } = {}) =>
-    fetchReading({ clock: clockOf(over), ownPost: extra.ownPost ?? false, skewMs: extra.skewMs ?? 0, now: extra.now ?? NOW });
+  const fread = (over: Partial<FetchClock>, extra: { ownPost?: boolean; now?: number } = {}) =>
+    fetchReading({ clock: clockOf(over), ownPost: extra.ownPost ?? false, now: extra.now ?? NOW });
 
   if (test('fetchReading: countdown, fraction and tone off the next-fetch time', () => {
     const a = fread({ intervalSecs: 300, nextAtMs: NOW + 192_000 });
@@ -276,16 +277,20 @@ export function run(): number {
     assert.strictEqual(fread({ intervalSecs: 0 }, { ownPost: true }).value, 'fetching…');
     assert.deepStrictEqual(fread({ intervalSecs: 60, nextAtMs: null }), { value: '…', fraction: 0, tone: 'green' });
     assert.strictEqual(fread({ intervalSecs: 60, nextAtMs: null }, { now: 9_000_000_000_000 }).value, '…');
-    assert.deepStrictEqual(fetchReading({ clock: undefined, ownPost: false, skewMs: 0, now: NOW }), { value: '…', fraction: 0, tone: 'green' });
-    assert.strictEqual(fetchReading({ clock: undefined, ownPost: true, skewMs: 0, now: NOW }).value, 'fetching…');
+    assert.deepStrictEqual(fetchReading({ clock: undefined, ownPost: false, now: NOW }), { value: '…', fraction: 0, tone: 'green' });
+    assert.strictEqual(fetchReading({ clock: undefined, ownPost: true, now: NOW }).value, 'fetching…');
   })) p++; else f++;
 
-  if (test('skew: a client clock behind the server reads the same countdown once corrected', () => {
-    const S = 5_000_000;
-    const skew = skewOf(S, S - 5_000);
-    assert.strictEqual(skew, -5_000);
-    assert.strictEqual(fetchReading({ clock: clockOf({ intervalSecs: 60, nextAtMs: S + 10_000 }), ownPost: false, skewMs: skew, now: S - 5_000 }).value, '10s');
-    assert.strictEqual(fetchReading({ clock: clockOf({ intervalSecs: 60, nextAtMs: S + 10_000 }), ownPost: false, skewMs: 0, now: S - 5_000 }).value, '15s');
+  if (test('fetchReading on serverNow(): a browser a minute ahead reads the countdown the server means', () => {
+    const at = Date.now();
+    noteServerDate(new Date(at - 60_000).toUTCString(), at);
+    try {
+      const now = serverNow();
+      assert.ok(at - now >= 59_000, 'the clock was corrected');
+      assert.strictEqual(fetchReading({ clock: clockOf({ intervalSecs: 60, nextAtMs: now + 10_000 }), ownPost: false, now }).value, '10s');
+    } finally {
+      _resetServerClock();
+    }
   })) p++; else f++;
 
   if (test('countdownText: ceils to whole seconds, m:ss from a minute up, floors at 0s', () => {
@@ -303,8 +308,8 @@ export function run(): number {
   })) p++; else f++;
 
   if (test('followUp: hidden is always null; running re-keys on each payload; due keys on the next time; the rest is null', () => {
-    const fu = (over: Partial<FetchClock> | undefined, extra: { generatedAt?: number; skewMs?: number; visible?: boolean } = {}) =>
-      followUp({ clock: over === undefined ? undefined : clockOf(over), generatedAt: extra.generatedAt ?? 7, skewMs: extra.skewMs ?? 0, now: NOW, visible: extra.visible ?? true });
+    const fu = (over: Partial<FetchClock> | undefined, extra: { generatedAt?: number; visible?: boolean } = {}) =>
+      followUp({ clock: over === undefined ? undefined : clockOf(over), generatedAt: extra.generatedAt ?? 7, now: NOW, visible: extra.visible ?? true });
     for (const over of [{ runningSinceMs: NOW - 1 }, { nextAtMs: NOW - 1 }, { intervalSecs: 0 }, undefined]) assert.strictEqual(fu(over, { visible: false }), null);
     assert.deepStrictEqual(fu({ runningSinceMs: 42 }, { generatedAt: 9 }), { key: 'run:42:9', delayMs: 3_000 });
     assert.notStrictEqual(fu({ runningSinceMs: 42 }, { generatedAt: 9 })!.key, fu({ runningSinceMs: 42 }, { generatedAt: 10 })!.key);
@@ -314,7 +319,6 @@ export function run(): number {
     assert.strictEqual(fu({ intervalSecs: 0, nextAtMs: NOW - 10 }), null);
     assert.strictEqual(fu({ nextAtMs: null }), null);
     assert.strictEqual(fu(undefined), null);
-    assert.notStrictEqual(fu({ nextAtMs: NOW + 1_000 }, { skewMs: -2_000 }), null, 'the skew moves a time that looks future into the past');
     assert.strictEqual(FETCH_FOLLOW_MS, 3_000);
   })) p++; else f++;
 
@@ -326,12 +330,14 @@ export function run(): number {
     assert.strictEqual(t.arm('run:1:9'), false);
   })) p++; else f++;
 
-  if (test('createPollGate: one in flight, one queued, the rest dropped; end() says whether to start the queued one', () => {
+  if (test('createPollGate: one in flight, one queued, the rest dropped; end() hands the gate over to the queued one', () => {
     const g = createPollGate();
     assert.deepStrictEqual([g.request(), g.request(), g.request()], ['run', 'queued', 'dropped']);
     assert.strictEqual(g.end(), true);
-    assert.strictEqual(g.request(), 'run');
+    assert.deepStrictEqual([g.request(), g.request()], ['queued', 'dropped'], 'the queued poll is out now, so the next one waits');
+    assert.strictEqual(g.end(), true);
     assert.strictEqual(g.end(), false);
+    assert.strictEqual(g.request(), 'run');
   })) p++; else f++;
 
   if (test('fetchKeyState: the five states, against the literal copy', () => {
@@ -492,7 +498,7 @@ export function run(): number {
   })) p++; else f++;
 
   // ── Inspector row: why line and fetch age ────────────────────────────────
-  const why = (level: GitLevel, problems: GitProblem[]): GitAssessed => ({ repo: okRepo('w'), problems, level, weight: 0, verbs: [] });
+  const why = (level: GitLevel, problems: GitProblem[]): GitAssessed => ({ repo: okRepo('w'), problems, level, weight: 0, steps: [], verbs: [] });
   const note: GitProblem = { sev: 1, k: 'stale', short: '2 stale branches', text: '2 branches are stale' };
   const worst: GitProblem = { sev: 3, k: 'dirty', short: 'dirty', text: '3 files uncommitted' };
 
@@ -527,12 +533,12 @@ export function run(): number {
   const body: GitStatsResponse = { repos: [okRepo('a')], fetch: clockOf(), generatedAt: T - 2_000 };
 
   if (test('gitStatsAnswer: a stale body stamps nothing and polls again at once', () => {
-    assert.deepStrictEqual(gitStatsAnswer({ ...body, stale: true }, T), { stamp: null, followUp: true });
+    assert.deepStrictEqual(gitStatsAnswer({ ...body, stale: true }, T), { updatedAt: null, followUp: true });
   })) p++; else f++;
 
-  if (test('gitStatsAnswer: a fresh body stamps the receipt and the skew, and asks for nothing more', () => {
-    assert.deepStrictEqual(gitStatsAnswer(body, T), { stamp: { updatedAt: T, skewMs: skewOf(T - 2_000, T) }, followUp: false });
-    assert.strictEqual(skewOf(T - 2_000, T), 2_000);
+  if (test('gitStatsAnswer: a fresh body stamps the arrival time and asks for nothing more, however old the read is', () => {
+    assert.deepStrictEqual(gitStatsAnswer(body, T), { updatedAt: T, followUp: false });
+    assert.deepStrictEqual(gitStatsAnswer({ ...body, generatedAt: T - 20_000 }, T), { updatedAt: T, followUp: false });
   })) p++; else f++;
 
   if (test('isGitStatsBody: only an object with a repos array', () => {

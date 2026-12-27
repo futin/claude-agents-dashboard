@@ -67,7 +67,7 @@ export default function GitBranches({ repos, sessions, nowMs, sync, quick, setLa
                     {agent && <span className="git-bb-ln start"><GitAgentChip agent={agent} /></span>}
                     {(here || url !== null) && (
                       <span className="git-bb-ln end">
-                        {here && <GitSyncButton repo={repo} sync={sync} quick={quick} />}
+                        {here && <GitSyncButton a={a} sync={sync} quick={quick} />}
                         {url !== null && <a className="git-key" href={url} target="_blank" rel="noopener noreferrer">Open PR</a>}
                       </span>
                     )}

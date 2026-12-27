@@ -122,7 +122,8 @@ export async function run(): Promise<number> {
     assert.deepStrictEqual(s.data, { repos: [{ n: 2 }], stale: false, generatedAt });
     assert.strictEqual(s.error, false);
     assert.strictEqual(s.polling, false);
-    assert.ok(s.updatedAt !== null && s.skewMs >= 1000, `skew ${s.skewMs}`);
+    assert.ok(s.updatedAt !== null && s.updatedAt >= generatedAt + 1000, 'the arrival time, not the read\'s');
+    assert.ok(!('skewMs' in s));
     assert.ok(s.nextPollAtMs !== null && s.nextPollAtMs > Date.now());
     assert.strictEqual(dom.intervals(), 1);
     await r.unmount();
@@ -175,6 +176,32 @@ export async function run(): Promise<number> {
   }));
 
   // ── useSpawn ────────────────────────────────────────────────────────────
+
+  tally(await test('useGitStats: a refresh while the queued poll is out waits for it — never two requests at once, and polling holds until the last answer', async () => {
+    const waiting: ((r: Response) => void)[] = [];
+    let held = false;
+    let most = 0;
+    dom.onFetch(() => (held ? new Promise<Response>(res => { waiting.push(res); most = Math.max(most, waiting.length); }) : json({ repos: [], generatedAt: 1 })));
+    const r = await renderHook(() => useGitStats(), undefined);
+    held = true;
+    const before = dom.calls.length;
+    const refresh = () => act(async () => { r.result.current.refresh(); });
+    const answer = async () => { waiting.shift()!(json({ repos: [], generatedAt: 1 })); await flush(); };
+    await refresh();
+    await refresh();
+    await answer();
+    assert.strictEqual(dom.calls.length, before + 2, 'the queued poll went out');
+    await refresh();
+    assert.strictEqual(waiting.length, 1);
+    assert.strictEqual(r.result.current.polling, true);
+    await answer();
+    assert.strictEqual(r.result.current.polling, true, 'the third poll is out');
+    await answer();
+    assert.strictEqual(r.result.current.polling, false);
+    assert.strictEqual(most, 1, 'never two requests out');
+    assert.deepStrictEqual(dom.calls.slice(before).map(c => c.url), Array(3).fill('/api/git-stats?fresh=1'));
+    await r.unmount();
+  }));
 
   tally(await test('useSpawn: a 200 resolves the parsed answer; an unreadable 200, a 400, a network failure, a token and a read-only 403 each set their flag or text', async () => {
     answerTokenStore.set('tok');

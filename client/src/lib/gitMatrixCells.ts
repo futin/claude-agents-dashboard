@@ -5,7 +5,7 @@
 import { gitTracked } from '../../../shared/gitUpstream';
 import type { FetchClock } from '../../../shared/types';
 import { formatAgo } from './format';
-import { gitPlural, isStaleBranch, type GitAssessed } from './gitLevels';
+import { gitPlural, gitStaleCount, gitStaleText, pullParts, pushParts, type BranchCount, type GitAssessed } from './gitLevels';
 import { fetchTroubleWord, gitShownFetchError } from './gitStatsText';
 import type { OkRepo } from './gitSync';
 
@@ -17,27 +17,6 @@ export interface MatrixCellInput { a: GitAssessed; repo: OkRepo; nowMs: number; 
 export const MATRIX_COLUMNS = ['Working tree', 'Push', 'Pull', 'Prune', 'Open branches', 'Fetched'] as const;
 /** Working tree, Push, Pull and Prune: the columns whose bad or meh cell means Sync has work. */
 const WORK_COLUMNS = 4;
-
-export interface BranchCount { branch: string; n: number }
-
-/** Commits to push: the trunk's first, then the checked-out branch's, each only when it has some. */
-export function pushParts(repo: OkRepo): BranchCount[] {
-  return parts(repo, 'ahead');
-}
-
-/** Commits to pull, in the same order as `pushParts`. */
-export function pullParts(repo: OkRepo): BranchCount[] {
-  return parts(repo, 'behind');
-}
-
-function parts(repo: OkRepo, side: 'ahead' | 'behind'): BranchCount[] {
-  const out: BranchCount[] = [];
-  const t = repo.trunkVsOrigin;
-  if (repo.trunk !== null && t !== null && t[side] > 0) out.push({ branch: repo.trunk, n: t[side] });
-  const u = gitTracked(repo);
-  if (repo.branch !== null && u !== null && u.counts !== null && u.counts[side] > 0) out.push({ branch: repo.branch, n: u.counts[side] });
-  return out;
-}
 
 const said = (ps: BranchCount[]): string => ps.map(p => `${p.n} on ${p.branch}`).join(' · ');
 
@@ -68,8 +47,8 @@ function prune({ repo }: MatrixCellInput): MatrixCell {
 
 function openBranches({ repo, nowMs }: MatrixCellInput): MatrixCell {
   if (repo.unmergedTotal === 0) return { c: 'na', t: '0' };
-  const s = repo.branches.filter(b => isStaleBranch(b, nowMs)).length;
-  return s > 0 ? { c: 'plain', t: String(repo.unmergedTotal), note: `${s} stale` } : { c: 'plain', t: String(repo.unmergedTotal) };
+  const s = gitStaleCount(repo, nowMs);
+  return s.n > 0 ? { c: 'plain', t: String(repo.unmergedTotal), note: `${gitStaleText(s)} stale` } : { c: 'plain', t: String(repo.unmergedTotal) };
 }
 
 function fetched({ repo, clock }: MatrixCellInput): MatrixCell {

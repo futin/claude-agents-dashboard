@@ -15,8 +15,8 @@ whole point is a tab you are not looking at (`docs/subsystems/push-notify.md`). 
 A time the server sent is compared with `serverNow()` (`client/src/lib/serverClock.ts`), never with `Date.now()`, so a phone whose clock is a minute off shows
 the same ages, durations and resets as a laptop whose clock is right. The difference comes from the `Date` header every answer carries: `boundedFetch`, which every
 read goes through, notes it on arrival. Under 2s counts as none, because the header has whole seconds only. `Date.now()` stays for timing the browser's own
-events; `test/guards/server-clock.test.ts` lists the files that do, each with its reason, and fails on any other read. The Git page's countdown needs more than
-whole seconds and keeps its own correction (`skewMs`, `docs/subsystems/git-view.md`).
+events; `test/guards/server-clock.test.ts` lists the files that do, each with its reason, and fails on any other read. The Git page's fetch
+countdown reads the same clock; only its 30s re-read, a timer of the browser's own, is read against `Date.now()` (`docs/subsystems/git-view.md`).
 
 A scan that throws on the server answers 200 with `error: true` and no rows; `useSessions` keeps the last good rows instead (`acceptSessions`,
 `client/src/lib/sessionsPoll.ts`), takes only `launching`, `usage` and `usageStatus` from the new body, and the rail's foot reads `scan failed — showing the last

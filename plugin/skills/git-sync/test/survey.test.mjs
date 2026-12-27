@@ -146,6 +146,18 @@ test('T7.5 slashes and punctuation in branch names pair and round-trip exactly (
   }
 })
 
+test('T7.5b #946: a tag named like a branch\'s upstream: the upstream keeps its plain name', (t) => {
+  const w = world(t)
+  w.git(w.a, 'checkout', '-b', 'v2')
+  w.commit(w.a, { file: 'v2.txt', content: 'v2\n', msg: 'work on v2' })
+  w.git(w.a, 'push', '-u', 'origin', 'v2')
+  w.git(w.a, 'checkout', 'main')
+  w.git(w.a, 'tag', 'origin/v2', 'main')
+  const result = w.cli(w.a, ['survey'])
+  assert.equal(result.status, 0, result.stdout + result.stderr)
+  assert.equal(result.json.branches.find((b) => b.name === 'v2').local.upstream, 'origin/v2')
+})
+
 test('T7.6 unpushed: local-only, ahead of its upstream, or in sync', (t) => {
   const w = world(t)
   branch(w, 'solo')

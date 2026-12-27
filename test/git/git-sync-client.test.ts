@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { assessGitRepo, isOkAssessed } from '../../client/src/lib/gitLevels.js';
 import { quickMenu, quickSyncState, type QuickCtx } from '../../client/src/lib/gitQuick.js';
 import { reconcileRuns } from '../../client/src/lib/gitSyncRuns.js';
 import type { LaunchingSession, RepoGitStats, Session, SessionsResponse } from '../../shared/types.js';
@@ -415,7 +416,8 @@ export function run(): number {
     }
   })) p++; else f++;
 
-  const repo = okRepo('r');
+  const menuRepo = assessGitRepo(okRepo('r'), [], Date.now());
+  if (!isOkAssessed(menuRepo)) throw new Error('not an ok repo');
   const menuCtx = (ph: SyncPhase | null, pending: boolean, quickRunning: boolean): QuickCtx => ({
     writeAccess: 'open', tokenRequired: false, tokenStored: true, syncAvailable: true, syncState: quickSyncState(ph, false), quickRunning, syncPending: pending,
   });
@@ -423,7 +425,7 @@ export function run(): number {
   if (test('syncKeyDisabled vs quickMenu: KNOWN DISAGREEMENT pinned — running + a POST pending leaves the key enabled and the menu item disabled', () => {
     const ph = phaseOf('running');
     assert.strictEqual(syncKeyDisabled(ph, { pending: true, blocked: false }), false);
-    assert.strictEqual(quickMenu(repo, menuCtx(ph, true, false)).sync.enabled, false);
+    assert.strictEqual(quickMenu(menuRepo, menuCtx(ph, true, false)).sync.enabled, false);
   })) p++; else f++;
 
   if (test('syncKeyDisabled vs quickMenu: agree on every other phase × pending × quick-op combination', () => {
@@ -432,7 +434,7 @@ export function run(): number {
         for (const quickRunning of [false, true]) {
           if (kindOf(ph) === 'running' && pending && !quickRunning) continue;
           const key = !syncKeyDisabled(ph, { pending, blocked: quickRunning });
-          assert.strictEqual(key, quickMenu(repo, menuCtx(ph, pending, quickRunning)).sync.enabled, `${kindOf(ph)} pending=${pending} quick=${quickRunning}`);
+          assert.strictEqual(key, quickMenu(menuRepo, menuCtx(ph, pending, quickRunning)).sync.enabled, `${kindOf(ph)} pending=${pending} quick=${quickRunning}`);
         }
       }
     }

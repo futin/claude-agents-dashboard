@@ -410,3 +410,22 @@ test('T2.10d no trunk-held on the trunk itself, or while other worktrees hold ot
   w.git(w.a, 'checkout', '-b', 'other')
   assert.equal(w.cli(w.a, ['preflight']).json.ok, true)
 })
+
+// #946: `symbolic-ref --short` prints `heads/v2` once a tag is named `v2` too, and no later phase finds a branch of that name.
+test('T2.11 a tag named like the start branch: startBranch is the plain branch name', (t) => {
+  const w = world(t)
+  w.git(w.a, 'checkout', '-b', 'v2')
+  w.git(w.a, 'tag', 'v2')
+  const result = w.cli(w.a, ['preflight'])
+  assert.equal(result.json.ok, true, result.stdout + result.stderr)
+  assert.equal(result.json.startBranch, 'v2')
+})
+
+test('T2.11b a tag named like the trunk, on the trunk with another worktree beside it: no trunk-held', (t) => {
+  const w = world(t)
+  w.git(w.a, 'tag', 'main')
+  w.git(w.a, 'worktree', 'add', path.join(w.root, 'wt feat'), '-b', 'feat')
+  const result = w.cli(w.a, ['preflight'])
+  assert.equal(result.json.ok, true, result.stdout + result.stderr)
+  assert.equal(result.json.startBranch, 'main')
+})

@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { hasOrigin, repoIdentity, type IdentityRun } from '../../server/lib/git-identity.js';
+import { currentBranch, hasOrigin, repoIdentity, shortRefName, type IdentityRun } from '../../server/lib/git-identity.js';
 
 function test(name: string, fn: () => Promise<void>): Promise<boolean> {
   return fn()
@@ -48,6 +48,19 @@ export async function run(): Promise<number> {
 
   check(await test('repoIdentity: exit 0 with two lines (no git dir) → malformed', async () => {
     assert.deepStrictEqual(await repoIdentity('/x', fake(0, `${linked}\n${path.join(linked, '.git')}\n`)), { ok: false, reason: 'malformed' });
+  }));
+
+  check(await test('currentBranch: the full ref without refs/heads/, null when detached, not ok on any other exit', async () => {
+    const calls: string[][] = [];
+    assert.deepStrictEqual(await currentBranch('/x', fake(0, 'refs/heads/heads/v2\n', calls)), { ok: true, branch: 'heads/v2' });
+    assert.deepStrictEqual(calls, [['symbolic-ref', '-q', 'HEAD']]);
+    assert.deepStrictEqual(await currentBranch('/x', fake(1, '')), { ok: true, branch: null });
+    assert.deepStrictEqual(await currentBranch('/x', fake(128, '')), { ok: false, code: 128 });
+  }));
+
+  check(await test('shortRefName: drops refs/remotes/ or refs/heads/ once, whatever follows', async () => {
+    assert.deepStrictEqual(['refs/remotes/origin/v2', 'refs/heads/main', 'refs/heads/refs/heads/x', 'refs/tags/v2'].map(shortRefName),
+      ['origin/v2', 'main', 'refs/heads/x', 'refs/tags/v2']);
   }));
 
   check(await test('repoIdentity: exit 128 → not-git', async () => {

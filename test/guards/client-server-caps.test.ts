@@ -60,6 +60,13 @@ export function bareMaxLengthLines(src: string): number[] {
   return [...src.matchAll(BARE_MAX_LENGTH)].map(m => src.slice(0, m.index).split('\n').length);
 }
 
+/** The client files that may name `isStaleBranch`, each with its reason. A count goes through `gitStaleCount`, which knows the server's branch cap. */
+const STALE_READERS: Record<string, string> = {
+  'client/src/lib/gitLevels.ts': 'the rule itself, the count over it and the Branches column',
+  'client/src/components/management/GitInspector.tsx': 'splits the listed rows into Active and Stale',
+  'client/src/components/management/GitParts.tsx': 'mutes one stale row',
+};
+
 function tsxFiles(dir: string): string[] {
   const out: string[] = [];
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -108,6 +115,13 @@ export function run(): number {
   pin(['CURRENT_DAY_FLOOR', RATES, CURRENT_DAY_FLOOR], ['CURRENT_FLOORS.minDays', RATE, CURRENT_FLOORS.minDays]);
   pin(['CURRENT_DAYS', RATES, CURRENT_DAYS], ['CURRENT_MS / 86_400_000', RATE, CURRENT_MS / DAY_MS]);
   pin(['GIT_BRANCH_CAP', 'client/src/lib/gitStatsText.ts', GIT_BRANCH_CAP], ['MAX_BRANCHES', 'server/lib/git-stats.ts', MAX_BRANCHES]);
+
+  r(test('isStaleBranch is named only by the rule and the files that split rows with it, so no count misses the branches over the cap (#946)', () => {
+    const src = path.join(ROOT, 'client', 'src');
+    const named = (fs.readdirSync(src, { recursive: true }) as string[]).filter(n => /\.tsx?$/.test(n) && /\bisStaleBranch\b/.test(fs.readFileSync(path.join(src, n), 'utf8')))
+      .map(n => `client/src/${n.split(path.sep).join('/')}`);
+    assert.deepStrictEqual(named.sort(), Object.keys(STALE_READERS).sort(), 'count stale branches with gitStaleCount (client/src/lib/gitLevels.ts), or list the file with its reason');
+  }));
 
   // #509: the numbers user-facing copy states — each one interpolated from a named constant, so the copy follows the server through these pins.
   const TEXT_CAPS = 'client/src/lib/textCaps.ts';

@@ -251,6 +251,18 @@ function boolConfig(ctx, key) {
   return { value: null, invalid: true }
 }
 
+// #946: git's own short names (`--short`, `%(upstream:short)`) depend on the repo's tags: beside a tag `v2` the branch reads `heads/v2`, which no ref lookup
+// here finds. So git is asked for the full ref, and the prefix is cut here.
+function shortRef(ref) {
+  return ref.replace(/^refs\/(?:heads|remotes)\//, '')
+}
+
+// The checked-out branch of `ctx.root`, or `null` when HEAD is detached.
+function headBranch(ctx) {
+  const head = git(ctx.root, ['symbolic-ref', '-q', 'HEAD'], { env: ctx.env })
+  return head.status === 0 ? shortRef(head.stdout.trim()) : null
+}
+
 function refExists(ctx, ref) {
   return git(ctx.root, ['show-ref', '--verify', '--quiet', ref], { env: ctx.env }).status === 0
 }
@@ -397,9 +409,8 @@ function preflight(ctx) {
   const marker = IN_PROGRESS_MARKERS.find((name) => fs.existsSync(path.join(ctx.gitDir, name)))
   if (marker) throw new Stop('in-progress-operation', { root: ctx.root, marker })
 
-  const headRef = git(ctx.root, ['symbolic-ref', '-q', '--short', 'HEAD'], { env: ctx.env })
-  if (headRef.status !== 0) throw new Stop('detached-head', { root: ctx.root })
-  const startBranch = headRef.stdout.trim()
+  const startBranch = headBranch(ctx)
+  if (startBranch === null) throw new Stop('detached-head', { root: ctx.root })
 
   const r = repo(ctx.root, { env: ctx.env }) // throws no-origin / no-trunk
 
@@ -859,8 +870,7 @@ function sync(ctx) {
 
   // Captured before the checkout below can move HEAD, so the payload can name the branch the user
   // was actually switched off of — `null` covers already being on the trunk, or a detached HEAD.
-  const headRef = git(ctx.root, ['symbolic-ref', '-q', '--short', 'HEAD'], { env: ctx.env })
-  const startBranch = headRef.status === 0 ? headRef.stdout.trim() : null
+  const startBranch = headBranch(ctx)
   const switchedFrom = startBranch && startBranch !== trunk ? startBranch : null
 
   // `fetch` writes refs too — it moves every remote-tracking branch it touches — so a hostile
@@ -886,7 +896,7 @@ function sync(ctx) {
   // never a path, and `--track` takes an explicit revision argument.
   // `--no-overwrite-ignore`: by default git replaces an ignored file the trunk tracks without a word, and phase 1 never saw that file, so it would be lost.
   // Preflight refused a held trunk, but a worktree can take it since; that and a file in the way are the user's to clear, so both are a stop.
-  const target = refExists(ctx, `refs/heads/${trunk}`) ? [trunk, '--'] : ['-b', trunk, '--track', `origin/${trunk}`]
+  const target = refExists(ctx, `refs/heads/${trunk}`) ? [trunk, '--'] : ['-b', trunk, '--track', `refs/remotes/origin/${trunk}`]
   const checkout = git(ctx.root, [...SAFE_MUTATE_CONFIG, 'checkout', '--no-overwrite-ignore', ...target], { env: ctx.env })
   if (checkout.status !== 0) throw new Stop('checkout-failed', { trunk, switchedFrom, stderr: checkout.stderr.trim() })
 
@@ -928,7 +938,7 @@ function sync(ctx) {
   const after = gitOk(ctx.root, ['rev-parse', 'HEAD'], { env: ctx.env })
   // The commits that arrived from the other box: everything the fetched trunk has that the local
   // trunk didn't before this rebase ran.
-  const pulled = Number(gitOk(ctx.root, ['rev-list', '--count', `${before}..origin/${trunk}`], { env: ctx.env }))
+  const pulled = Number(gitOk(ctx.root, ['rev-list', '--count', `${before}..refs/remotes/origin/${trunk}`], { env: ctx.env }))
 
   // Preflight's `startHead` is what the tree currently installed (node_modules, etc.) most likely
   // matches; falling back to `before` covers a `sync` run with no preceding `preflight` this run.
@@ -1496,12 +1506,12 @@ function supersededReason(files, trunk) {
 // `feat/a/b` or `fix-#3` comes back byte for byte, never re-split on whitespace or slashes. `%(upstream:track)` is `[gone]`, `[ahead N]`,
 // `[ahead N, behind M]`, `[behind M]` or empty (in sync, or no upstream at all) — LC_ALL=C in `git()` keeps those words unlocalised.
 function refsUnder(repo, prefix) {
-  const format = ['%(refname)', '%(objectname)', '%(committerdate:unix)', '%(upstream:short)', '%(upstream:track)'].join('%00')
+  const format = ['%(refname)', '%(objectname)', '%(committerdate:unix)', '%(upstream)', '%(upstream:track)'].join('%00')
   const out = gitOk(repo.root, ['for-each-ref', `--format=${format}`, prefix], { env: repo.env })
   const refs = new Map()
   for (const line of out.split('\n').filter(Boolean)) {
     const [refname, sha, date, upstream, track] = line.split('\0')
-    refs.set(refname.slice(prefix.length), { sha, date: Number(date), upstream: upstream || null, track })
+    refs.set(refname.slice(prefix.length), { sha, date: Number(date), upstream: upstream ? shortRef(upstream) : null, track })
   }
   return refs
 }
@@ -1569,8 +1579,7 @@ export function branchRecords(repo, worktrees = listWorktrees(repo), trunkPrOnly
   remotes.delete('HEAD')
   const proofRef = repo.downgraded || trunkPrOnly ? `refs/remotes/origin/${repo.trunk}` : `refs/heads/${repo.trunk}`
   const canProve = refExists(repo, proofRef)
-  const headRef = git(repo.root, ['symbolic-ref', '-q', 'HEAD'], opts)
-  const current = headRef.status === 0 ? headRef.stdout.trim().replace(/^refs\/heads\//, '') : null
+  const current = headBranch(repo)
   const mainHeld = current === null ? heldBranch(repo, repo.gitDir) : null
   const wtsByBranch = new Map()
   for (const wt of worktrees.filter((x) => x.branch)) wtsByBranch.set(wt.branch, [...(wtsByBranch.get(wt.branch) ?? []), wt])
@@ -2627,8 +2636,7 @@ function deleteRemote(ctx, r, a) {
 // worktree present at this moment still holds — which, by §10.9's order, means one whose removal earlier in this same run was skipped. The tip is
 // read live and must still be the one the survey saw, and a merged deletion re-proves that very tip (`mergedOnOrigin`).
 function deleteLocal(ctx, r, a) {
-  const head = git(r.root, ['symbolic-ref', '-q', 'HEAD'], { env: r.env })
-  const current = head.status === 0 ? head.stdout.trim().replace(/^refs\/heads\//, '') : heldBranch(r, r.gitDir)?.branch
+  const current = headBranch(r) ?? heldBranch(r, r.gitDir)?.branch
   if (a.target === r.trunk || a.target === current) return ['skipped', 'protected']
   if (listWorktrees(r, { dirty: false }).some((wt) => wt.branch === a.target)) return ['skipped', 'checked-out-in-worktree']
   const tip = localTipNow(r, a.target)
@@ -3033,7 +3041,7 @@ function committedLines(ctx, preflightState, syncState) {
 function commitsSince(ctx, preflightState) {
   if (!preflightState?.startBranch) return []
   if (!refExists(ctx, `refs/heads/${preflightState.startBranch}`)) return []
-  const log = git(ctx.root, ['log', '--format=%h %s', `${preflightState.startHead}..${preflightState.startBranch}`], {
+  const log = git(ctx.root, ['log', '--format=%h %s', `${preflightState.startHead}..refs/heads/${preflightState.startBranch}`], {
     env: ctx.env,
   })
   if (log.status !== 0) return []
