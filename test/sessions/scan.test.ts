@@ -2001,6 +2001,43 @@ export async function run(): Promise<number> {
     assert.strictEqual('apiError' in row('limnone'), false);
   })) p++; else f++;
 
+  // #940: `incomplete` is two states, and only this key tells them apart. The cases that must not carry it check for the key, not for `false`.
+  const turnOpenRow = (id: string, ageMin: number, ...records: any[]) => {
+    const root = makeRoot([{ dirName: `-a-${id}`, id, mtimeMs: subNow - ageMin * 60 * 1000, records: [metaRec(`/a/${id}`, 'main'), ...records] }]);
+    return scan.scanSessions({ maxSessions: 5, activeWindowMin: 5, lookbackHours: 24 }, { root, now: subNow, skipProcScan: true }).sessions[0];
+  };
+
+  if (test('turnOpen: true on a row that went silent in the middle of its turn (stale + unfinished)', () => {
+    const row = turnOpenRow('tosilent', 6, assistantPending());
+    assert.strictEqual(row.status, 'incomplete');
+    assert.strictEqual(row.turnOpen, true);
+  })) p++; else f++;
+
+  if (test('turnOpen: no key on an incomplete row whose turn ended, cleanly, on an API error or on an interrupt', () => {
+    for (const [id, ...records] of [['todone', assistantDone()], ['tolimit', limitRec], ['toesc', assistantPending(), interruptRec]] as [string, ...any[]][]) {
+      const row = turnOpenRow(id, 1, ...records);
+      assert.strictEqual(row.status, 'incomplete', id);
+      assert.strictEqual('turnOpen' in row, false, id);
+    }
+  })) p++; else f++;
+
+  if (test('turnOpen: no key on a working or an idle row, a stale API-error row included', () => {
+    for (const [id, ageMin, want, rec] of [
+      ['tobusy', 1, 'working', assistantPending()], ['toidle', 30, 'idle', assistantDone()], ['tolimitidle', 30, 'idle', limitRec]
+    ] as const) {
+      const row = turnOpenRow(id, ageMin, rec);
+      assert.strictEqual(row.status, want, id);
+      assert.strictEqual('turnOpen' in row, false, id);
+    }
+  })) p++; else f++;
+
+  if (test('turnOpen: no key on an unfinished turn whose process is gone, which reads idle', () => {
+    const root = makeRoot([{ dirName: '-a-todead', id: 'todead', mtimeMs: subNow - 6 * 60 * 1000, records: [metaRec('/a/todead', 'main'), assistantPending()] }]);
+    const row = scan.sessionFromRef(scan.findTranscript(root, 'todead')!, { now: subNow, activeWindowMin: 5, liveCwds: new Set(), lessons: null })!;
+    assert.strictEqual(row.status, 'idle');
+    assert.strictEqual('turnOpen' in row, false);
+  })) p++; else f++;
+
   if (test('parsePsSessionIds: both flag spellings, claude lines only, charset-delimited', () => {
     const psOut = [
       '  111 /usr/local/bin/claude -p --session-id 11111111-1111-4111-8111-111111111111 --print',

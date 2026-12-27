@@ -193,6 +193,32 @@ export function run(): number {
     assert.deepStrictEqual(syncPhase(RUN, payload([lingering]), RUN.launchedAtMs), { kind: 'ended' });
   })) p++; else f++;
 
+  // #940: `verify` runs for minutes inside one tool call and writes nothing, so the row goes stale in the middle of its turn.
+  const silent = { ...session('s1', 'incomplete'), turnOpen: true, stopState: 'ready' } as Session;
+
+  if (test('a silent turn with a live process is still running: the turn is open, so Sync is not offered beside the child', () => {
+    assert.deepStrictEqual(syncPhase(RUN, payload([silent]), RUN.launchedAtMs), { kind: 'running', session: silent });
+    const foreign = { ...session('s1', 'incomplete'), turnOpen: true, processLive: true } as Session;
+    assert.deepStrictEqual(syncPhase(RUN, payload([foreign]), RUN.launchedAtMs), { kind: 'running', session: foreign });
+  })) p++; else f++;
+
+  if (test('a silent turn ends the run once no process is left', () => {
+    const gone = { ...session('s1', 'incomplete'), turnOpen: true } as Session;
+    assert.deepStrictEqual(syncPhase(RUN, payload([gone]), RUN.launchedAtMs), { kind: 'ended' });
+  })) p++; else f++;
+
+  if (test('reconcileRuns keeps a run across a silent turn, and ends it once when the row goes idle', () => {
+    const runs = { '/p/a': RUN };
+    const held = reconcileRuns(runs, payload([silent]), RUN.launchedAtMs);
+    assert.strictEqual(held.runs, runs);
+    assert.deepStrictEqual(held.ended, []);
+    const idle = payload([session('s1', 'idle')]);
+    const over = reconcileRuns(held.runs, idle, RUN.launchedAtMs);
+    assert.deepStrictEqual(over.runs, {});
+    assert.deepStrictEqual(over.ended, ['/p/a']);
+    assert.deepStrictEqual(reconcileRuns(over.runs, idle, RUN.launchedAtMs).ended, []);
+  })) p++; else f++;
+
   if (test('reconcileRuns keeps a run across the poll that shows a retryable API error', () => {
     const runs = { '/p/a': RUN };
     const r = reconcileRuns(runs, payload([{ ...session('s1', 'incomplete'), apiError: serverError, stopState: 'ready' } as Session]), RUN.launchedAtMs);

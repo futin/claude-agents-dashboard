@@ -156,6 +156,12 @@ export interface Session {
    */
   processLive?: true;
   /**
+   * `true` on an `incomplete` row whose newest turn has not ended: it went silent in the middle of its work, which one long command is enough for. The status
+   * alone does not say so, because a turn that ended and waits for the user reads `incomplete` too, so a reader that has to know whether the turn is over asks
+   * this field. It says nothing about the process, which may be gone. **Absent, never `false`**, the encoding `processLive` uses, and on no other status.
+   */
+  turnOpen?: true;
+  /**
    * `true` when the desktop app owns this session's live process: it was launched there, or resumed there, and the server holds no handle for it. **Absent,
    * never `false`**, the encoding `processLive` uses. The drawer shows it in place of a resume the server would refuse. The row keeps `surface:
    * 'dashboard'` until the app writes a turn, but renders no surface pill: the app's sidebar lists it.
