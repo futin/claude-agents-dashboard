@@ -292,7 +292,7 @@ export async function run(): Promise<number> {
       assert.strictEqual(await readsPerTick(), 1);
       assert.strictEqual(await readsPerTick(), 0, 'the sign-in is over');
       assert.strictEqual(rows(m).length, 3);
-      assert.strictEqual(document.activeElement, field(rows(m)[2], 'Name'));
+      assert.ok(document.activeElement === field(rows(m)[2], 'Name'), 'the cursor is in the new name');
       assert.ok(m.container.querySelector('.steps') === null);
       await done(m);
     }));

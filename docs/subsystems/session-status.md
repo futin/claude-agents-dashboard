@@ -79,10 +79,16 @@ message timestamp exists (and still the coarse `lookbackHours` enumeration filte
   stale + unfinished (stalled mid-task).
 - **idle** (gray) — stale AND the last turn finished, cleanly, on an API error or on an interrupt.
 
+**`Session.turnOpen` tells the two `incomplete` states apart.** It is `true` on the stale + unfinished one, and absent (never `false`) on every other row. A turn
+goes silent without being stuck: a command that runs longer than the active window writes no record until it returns. So `incomplete` does not mean "the turn is
+over", and a reader that has to know asks this field. Git Sync does, together with a live process, to keep a run going ([git-view](git-view.md)); forgetting the
+run offered a second sync beside the first (#940). `test/guards/incomplete-status.test.ts` fails for a comparison with `incomplete` that does not name
+`turnOpen` in the same function. Its exceptions, each with its reason, are the resume, hand-over and copy rules.
+
 **API-error turn ends.** When a request fails for good (usage limit, signed out, server error), Claude Code ends the turn with a synthetic assistant record:
 `isApiErrorMessage: true`, an `error` kind, `model: "<synthetic>"`, zero usage, one text block, and a `stop_reason` that is not `end_turn`. `transcript.ts`
 reads the flag, so the turn counts as finished for the session and, through the same `turnComplete`, for each subagent the limit stopped. There is no fifth
-status, because the state behaves like `incomplete`: nothing is running and the next move is a prompt. What the row lacks is the reason, so the record also
+status, because the state behaves like the `incomplete` of an ended turn: nothing is running and the next move is a prompt. What the row lacks is the reason, so the record also
 becomes `Session.apiError` (`kind`, `text`, and `resetsAtMs` from `quotaLimits.resetsAt`, never parsed out of the localized text), absent on every other row.
 `.api-err-badge` shows it as visible text in the activity line (`lib/apiError.ts` picks the words). The status alone does not carry the reason: a stale row
 reads `idle` with the badge still on it.
@@ -90,7 +96,7 @@ reads `idle` with the badge still on it.
 A `server_error` is sometimes retried within the same turn, 3–15 s later. The row then reads `pending` with the badge for a poll or two, and `working` once
 the retry's record lands. That flicker is accepted: the alternative, waiting out a timeout, is the false `working` this replaced. Two readers cannot accept it, because each acts once on
 what it reads: the desktop hand-over ([spawn](spawn-resume.md#launching-in-the-desktop-app)) does not treat an API-error record as settled, and Git Sync
-([git-stats](git-stats.md)) keeps a run going while the row has `apiError` and a live process.
+([git-stats](git-stats.md)) keeps a run going while the row has `apiError` and a live process, as it does for an open turn (`turnOpen`, above).
 
 **Process-liveness gate (overrides the 2×2):** a cleaned/interrupted session's last
 record often has no `end_turn`, so on disk it looks recent + pending = `working` forever

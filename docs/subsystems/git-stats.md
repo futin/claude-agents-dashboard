@@ -170,11 +170,19 @@ config cannot loosen it. The branch is proven only when the patch reverse-applie
 outright. The repo is never written: before `read-tree` the gate asks `rev-parse --git-path index` and refuses unless git reports the scratch index, so a
 runner that drops the per-call env (a test wrapper) costs a proof, never the repo's real index. Any non-zero exit in the gate means "not proven".
 
-**Accepted error:** a multi-commit branch that was squash-merged as one commit has no patch-equivalent per commit, so it is **shown** as unmerged. With the
-gate, the proof errs only toward showing a branch, never toward hiding one git-sync would keep.
+A clean reverse-apply is not enough, because `git apply` takes a hunk at any line where its context fits. A change that the trunk picked and then reverted
+would pass when the file holds an identical block elsewhere (#936). So the gate also asks for its place, as git-sync does (`mergeAddsNothing` in both): for
+each file the branch changed and the base does not hold as the branch has it, a three-way `git merge-file` of the branch's change into the base's file must
+leave that file as it is. The three versions are written to the same scratch dir. That is four git calls per such file, so a branch with more than 100 of
+them (`MAX_PLACE_FILES`) is "not proven".
 
-A timeout inside the proof (the cherry, the merges walk or any gate call) means "not proven", the same direction: the branch is shown with its counts
-instead of the repo going to `error`, and that verdict is memoised like a computed one, while any other failure or a timeout elsewhere still errors the repo, keeping in the memo
+**Accepted error:** a multi-commit branch that was squash-merged as one commit has no patch-equivalent per commit, so it is **shown** as unmerged. With the
+gate, the proof errs only toward showing a branch, never toward hiding one git-sync would keep. Besides the 100-file limit, two such cases come from the
+runner, which decodes output as UTF-8, where git-sync reads bytes and may prove the branch: a picked file with other bytes in it that the trunk edited again,
+and a branch that changes a file with other bytes in its name.
+
+A timeout inside the proof (the cherry, the merges walk or any gate call), or output over the runner's 16 MB, means "not proven", the same direction: the
+branch is shown with its counts instead of the repo going to `error`, and that verdict is memoised like a computed one, while any other failure or a timeout elsewhere still errors the repo, keeping in the memo
 the entries computed before the throw but pruning nothing until a read finishes.
 
 ## Worktrees and `FETCH_HEAD`

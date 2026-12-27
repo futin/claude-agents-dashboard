@@ -975,6 +975,8 @@ export function sessionFromRef(ref: TranscriptRef, opts: RowOptions): Session | 
   const surface = sessionSurface(parsed.entrypoint);
   // A process this server cannot signal but the process table shows (see `processLive`): the same absent-not-false encoding.
   const processLive = surface === 'dashboard' && !stopState && !!opts.liveSessionIds?.has(ref.id);
+  // Which of its two states an `incomplete` row is in.
+  const turnOpen = status === 'incomplete' && !parsed.turnComplete;
   // Any row the desktop app lists. A `dashboard` one was imported but not yet continued there, so its transcript still reads `dashboard`. A `local` one
   // was started or continued in the app: this dashboard's own readers gate on `surface === 'dashboard'` and ignore it, but `local` alone cannot tell a
   // terminal from the app, and a consumer of `/api/sessions` (backlog-manager's Jira cards) needs that to say where the session runs and whether opening
@@ -1005,6 +1007,7 @@ export function sessionFromRef(ref: TranscriptRef, opts: RowOptions): Session | 
     permissionWait,
     ...(stopState ? { stopState } : {}),
     ...(processLive ? { processLive: true as const } : {}),
+    ...(turnOpen ? { turnOpen: true as const } : {}),
     ...(desktopOwned ? { desktopOwned: true as const } : {}),
     ...(handOverFailed ? { handOverFailed: true as const } : {}),
     ...(opts.accountOf ? { accountUuid: opts.accountOf(accountEvidence(ref, parsed)) } : {}),

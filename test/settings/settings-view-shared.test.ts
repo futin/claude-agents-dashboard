@@ -42,7 +42,7 @@ export async function run(): Promise<number> {
     assert.ok([...m.container.querySelectorAll('.set-warn')].some(w => w.textContent?.includes(LOAD_WARNING)), 'load-failure warning drawn');
     for (const name of [...GATED_ROWS, ...NOTIFY_EVENT_ROWS.map(r => r.name)]) {
       const r = row(m.container, name);
-      assert.strictEqual(r.querySelector('.set-seg, select'), null, `${name} draws no control`);
+      assert.ok(!r.querySelector('.set-seg, select'), `${name} draws no control`);
     }
     assert.ok(row(m.container, 'Test push').querySelector('button'), 'Test push stays');
     assert.ok(!dom.calls.some(c => c.url.startsWith('/api/settings') && c.init?.method === 'POST'), 'no save sent');
