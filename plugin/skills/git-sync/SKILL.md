@@ -65,7 +65,8 @@ hold only what the user chose in the round. `survey.autoModes` says which flags 
 
 2. **Sync the trunk.** `node "${CLAUDE_PLUGIN_ROOT}/skills/git-sync/tools/git-sync.mjs" sync`. It fetches `--all --prune`, checks out the trunk and rebases
    it onto the fetched `origin/<trunk>`; `pulled` counts the commits that arrived and `switchedFrom` names the branch it left. A conflict is aborted in
-   full and stops with `rebase-conflict`, `detail.files` listing the paths. A trunk it cannot check out stops with `checkout-failed`.
+   full and stops with `rebase-conflict`, `detail.files` listing the paths. A trunk it cannot check out stops with `checkout-failed`,
+   and a rebase git refuses to start with `rebase-refused`.
 
 3. **Survey.** `node "${CLAUDE_PLUGIN_ROOT}/skills/git-sync/tools/git-sync.mjs" survey`, plus `--auto-merged` and/or `--auto-clean` when the user invoked
    `/git-sync` with them (see Options below). Read-only. It classifies every branch into `protected`, `merged`,
@@ -161,6 +162,7 @@ Two stops are the exception: relay their envelope directly and never run `report
 | `no-upstream` | sync | Set the trunk's upstream to `origin/<trunk>`. |
 | `checkout-failed` | sync | The trunk could not be checked out, and nothing was switched. `detail.stderr` names the cause: another worktree took the trunk, or an ignored file is in the way and has to be moved. |
 | `rebase-conflict` | sync | The rebase was aborted and the tree is clean; resolve `detail.files` by hand. |
+| `rebase-refused` | sync | Git refused to start the rebase, so nothing is in progress and the trunk has not moved. `detail.stderr` names the cause: usually a local edit hidden from `git status` by `--skip-worktree` or `--assume-unchanged` (keep a copy of the file, clear the flag, then commit or restore it), or `origin` has no `detail.trunk` branch. |
 | `abort-failed` | sync | The rebase conflicted and could not be aborted, so the repo is still in it: fix what `detail.stderr` names, then run `git rebase --abort`. |
 | `no-survey` | plan | Survey did not complete this run; start again. |
 | `bad-answers` | plan | The answers named something the survey did not offer, or have the wrong shape; rebuild them from the table above and re-run `plan`. |

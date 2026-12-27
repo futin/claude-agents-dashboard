@@ -354,9 +354,12 @@ export function repo(cwd, opts = {}) {
   }
 }
 
+// The gitDir directories that exist only while a rebase is in progress, one per backend.
+const REBASE_DIRS = ['rebase-merge', 'rebase-apply']
+
 // gitDir markers of an operation left mid-flight. R5: bisect is either of BISECT_LOG/BISECT_START
 // (the brief only names the former; a `bisect start` with no bad/good yet has only the latter).
-const IN_PROGRESS_MARKERS = ['rebase-merge', 'rebase-apply', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'BISECT_LOG', 'BISECT_START']
+const IN_PROGRESS_MARKERS = [...REBASE_DIRS, 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'BISECT_LOG', 'BISECT_START']
 
 // A previous run's files never survive into this one — a stale plan.json or verify.json read by
 // this run's later phases would be silently wrong. `deleted.log` (the running record of what past
@@ -765,6 +768,11 @@ function sync(ctx) {
     { env: ctx.env },
   )
   if (rebaseResult.status !== 0) {
+    // Git can also refuse before the rebase starts: a local edit hidden from `git status` (`--skip-worktree`, `--assume-unchanged`) is in the way, or
+    // `origin/<trunk>` does not exist. Nothing is in progress then, so `--abort` would fail too, and its error would hide the real one.
+    if (!REBASE_DIRS.some((dir) => fs.existsSync(path.join(ctx.gitDir, dir)))) {
+      throw new Stop('rebase-refused', { trunk, switchedFrom, stderr: rebaseResult.stderr.trim() })
+    }
     // Unmerged paths are read before `--abort` unwinds the in-progress rebase — afterwards there's
     // nothing left to diff.
     const raw = gitRaw(ctx.root, ['diff', '--name-only', '--diff-filter=U', '-z'], { env: ctx.env })
@@ -1170,7 +1178,7 @@ const WORKTREE_JUNK_SEGMENTS = new Set([
 // bisect records where it started in BISECT_START (a branch name, or a SHA when it started detached — only an existing branch counts). `gitDir`
 // is the tree's own git dir, since both live per worktree. `null` when neither operation is in progress.
 function heldBranch(repo, gitDir) {
-  for (const dir of ['rebase-merge', 'rebase-apply']) {
+  for (const dir of REBASE_DIRS) {
     const file = path.join(gitDir, dir, 'head-name')
     if (!fs.existsSync(file)) continue
     const ref = fs.readFileSync(file, 'utf8').trim()

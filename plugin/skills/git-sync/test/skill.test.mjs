@@ -125,7 +125,7 @@ test('T14.8 not-a-repo and linked-worktree are relayed directly, never through r
 test('T14.11 every stop the engine throws has a row in the stop table', () => {
   const engine = fs.readFileSync(fileURLToPath(new URL('../tools/git-sync.mjs', import.meta.url)), 'utf8')
   const stops = new Set([...engine.matchAll(/new Stop\('([a-z-]+)'/g)].map((m) => m[1]))
-  for (const stop of ['trunk-held', 'checkout-failed', 'abort-failed']) assert.ok(stops.has(stop), `the engine throws ${stop}`)
+  for (const stop of ['trunk-held', 'checkout-failed', 'rebase-refused', 'abort-failed']) assert.ok(stops.has(stop), `the engine throws ${stop}`)
   for (const stop of stops) assert.ok(skill().includes(`\n| \`${stop}\` |`), `no stop table row for ${stop}`)
 })
 

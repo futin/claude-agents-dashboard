@@ -294,3 +294,48 @@ test('T4.14 abort-failed: a rebase --abort that fails is named, since the tree i
   assert.deepEqual(result.json.detail, { files: ['f.txt'], switchedFrom: 'feat', stderr: 'fatal: planted failure\nhint: second line' })
   assert.ok(fs.existsSync(path.join(w.a, '.git', 'rebase-merge')), 'the rebase is still in progress')
 })
+
+// The rebase can also refuse before it starts, and then there is nothing to abort: `--abort` fails with "no rebase in progress", which is not the reason.
+// Neither flag shows in `git status`, so the dirty-tree check passes. The second row has a local commit to replay as well, which must survive.
+test('T4.15 rebase-refused: a hidden local edit the rebase would overwrite is kept and named, and no rebase is left', (t) => {
+  for (const [flag, localCommit] of [['--skip-worktree', false], ['--assume-unchanged', true]]) {
+    const w = world(t)
+    w.commit(w.a, { file: 'local.env', content: 'shared\n', msg: 'track local.env' })
+    w.git(w.a, 'push', 'origin', 'main')
+    w.git(w.b, 'pull', '--ff-only')
+    w.commit(w.b, { file: 'local.env', content: 'from b\n', msg: 'b edits local.env' })
+    w.git(w.b, 'push', 'origin', 'main')
+    if (localCommit) w.commit(w.a, { file: 'a.txt', content: 'from a\n', msg: 'a commit' })
+    const tip = w.git(w.a, 'rev-parse', 'main')
+    w.git(w.a, 'checkout', '-b', 'feat')
+    w.git(w.a, 'update-index', flag, 'local.env')
+    fs.writeFileSync(path.join(w.a, 'local.env'), 'secret\n')
+
+    const result = w.cli(w.a, ['sync'])
+    assert.equal(result.status, 2, result.stdout + result.stderr)
+    assert.equal(result.json.stop, 'rebase-refused', `${flag}: ${result.stdout}`)
+    assert.deepEqual({ ...result.json.detail, stderr: null }, { trunk: 'main', switchedFrom: 'feat', stderr: null })
+    assert.match(result.json.detail.stderr, /local\.env/)
+    assert.doesNotMatch(result.json.detail.stderr, /no rebase in progress/i)
+    assert.equal(fs.readFileSync(path.join(w.a, 'local.env'), 'utf8'), 'secret\n')
+    assert.equal(w.git(w.a, 'branch', '--show-current'), 'main')
+    assert.equal(w.git(w.a, 'rev-parse', 'main'), tip)
+    for (const dir of ['rebase-merge', 'rebase-apply']) assert.equal(fs.existsSync(path.join(w.a, '.git', dir)), false, dir)
+    assert.ok(w.cli(w.a, ['report']).json.markdown.includes('Stopped at sync: rebase-refused'))
+  }
+})
+
+test('T4.16 rebase-refused: a trunk that tracks another remote while origin has no such branch', (t) => {
+  const w = world(t)
+  w.git(w.a, 'remote', 'add', 'other', path.join(w.root, 'origin.git'))
+  w.git(w.a, 'fetch', 'other')
+  w.git(w.a, 'branch', '--set-upstream-to', 'other/main', 'main')
+  w.git(w.b, 'push', 'origin', 'main:refs/heads/keep')
+  w.git(w.a, 'config', 'remote.origin.fetch', '+refs/heads/keep:refs/remotes/origin/keep')
+  w.git(w.a, 'update-ref', '-d', 'refs/remotes/origin/main')
+
+  const result = w.cli(w.a, ['sync'])
+  assert.equal(result.status, 2, result.stdout + result.stderr)
+  assert.equal(result.json.stop, 'rebase-refused', result.stdout)
+  assert.match(result.json.detail.stderr, /origin\/main/)
+})
