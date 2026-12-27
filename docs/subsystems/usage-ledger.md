@@ -228,7 +228,8 @@ Fifteen things are deliberate:
   started: a file stat-ed mid-walk holds bytes written after the tick began, and a window opened earlier would claim spend no cursor reads (#790).
 - **A file first seen after the seed is read from at most its last 8 MiB** (`NEW_FILE_READ_CAP`, eight `FOLD_CHUNK_BYTES`). A transcript that big on
   arrival is a fork or a restore, whose old records `sumWindow` drops anyway; a real new session writes far less in its first minute. The start lands
-  mid-line, and that fragment fails to parse like any junk line.
+  mid-line, and that fragment fails to parse like any junk line. The same cap holds for a followed file that shrank below its offset, by a restored copy or a
+  cut in place (`firstOffset`, #948): it starts again at most 8 MiB before its new end, and at byte 0 only when it is smaller than that.
 - **The listing reads each directory only when it changed.** `listUsageTranscripts` takes one pass per project dir through `dir-cache.ts`, whose held entry
   lists give both the top-level files and the session dirs, and lists each `<session>/subagents/` the same way; every file is still stat-ed. Warm median on
   this machine 170 ms → 44 ms (2026-11-24, macOS: 367 project dirs, 3,480 top-level transcripts, 464 `subagents/` dirs, 4,588 subagent files) — the old walk

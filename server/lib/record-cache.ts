@@ -23,6 +23,10 @@
  * and the result is stitched onto the covered range. Safe because the file is append-only (nothing below the old size changed) and the overlap
  * re-reaches a record that was still being written at the old size, whose partial line was never parsed then.
  *
+ * The hunt is synchronous, and three instances look through the same transcripts, so a cold large file cost three whole reads in one event-loop turn.
+ * {@link warmRecordCaches} is the sliced form for a poll's warm (#948): one walk for all the instances, a chunk per turn, leaving the entries `resolve`
+ * would have left. `resolve` still hunts by itself for a single file that no warm has read.
+ *
  * Each lookup is one `createRecordCache(marker, extract)` instance: `marker` is
  * a cheap ASCII substring every wanted record contains, `extract` turns a
  * parsed record into the answer or null. The marker also matches ordinary
@@ -30,6 +34,8 @@
  */
 
 import fs from 'node:fs';
+
+import { foldTurn } from './jsonl-tail.js';
 
 /** Bytes per backward chunk when hunting a record below the tail window. */
 export const CHUNK_BYTES = 512 * 1024;
@@ -47,6 +53,29 @@ interface Entry<T> {
   size: number;
 }
 
+/** One read of a backward scan: the bytes from `start`, and the same bytes as latin1, one char each, so an index into `text` is a byte offset. */
+interface Chunk {
+  start: number;
+  buf: Buffer;
+  text: string;
+  /** Bytes the read returned; fewer than `buf` holds when the file was cut short under the scan. */
+  read: number;
+}
+
+/** One cache's part in a {@link warmRecordCaches} walk. */
+interface RecordSearch {
+  /** Lowest byte this cache still has to see. */
+  from: number;
+  /** False once it has its match, or once somebody else changed its entry for the file: that answer is at least as new. */
+  open(): boolean;
+  /** Look for the newest match in `chunk`, at or above `from`. */
+  look(fd: number, chunk: Chunk): void;
+  /** Count a chunk's bytes in this cache's statistics. */
+  charge(bytes: number): void;
+  /** Remember the outcome, as `resolve` would have. */
+  commit(): void;
+}
+
 export interface RecordCache<T> {
   /** Newest match in the tail window's decoded lines, scanned newest-first. */
   findInLines(lines: string[], first: number): T | null;
@@ -58,6 +87,11 @@ export interface RecordCache<T> {
    * @param size      file size the tail was read from
    */
   resolve(filePath: string, tailHit: T | null, tailStart: number, size: number): T | null;
+  /**
+   * This cache's part in a {@link warmRecordCaches} walk over a file of `size` bytes, or null when a tail window from `tailStart` joins up with what is
+   * remembered, so that `resolve` will scan nothing.
+   */
+  search(filePath: string, size: number, tailStart: number): RecordSearch | null;
   /** Drop what is remembered for one file — it is gone from disk. */
   forget(filePath: string): void;
   /** Test seam: change this instance's entry cap; no argument restores {@link RECORD_CACHE_MAX}. */
@@ -72,6 +106,22 @@ export interface RecordCache<T> {
 
 /** Most files one record cache holds, least-recently-used out past it (#721) — far above the transcripts one lookback lists. */
 export const RECORD_CACHE_MAX = 4096;
+
+/**
+ * Read the chunk of `[from, end)` that ends at `end`. It overlaps the chunk above by a whole `RECORD_SLACK`, not merely by the marker length: a record can
+ * straddle any boundary we pick, and the first boundary of a synchronous scan is the tail window's own start, whose straddling record the caller already
+ * dropped as a partial line. A marker-sized overlap would miss a record that begins just below the window and carries its marker just above.
+ *
+ * Decoded as latin1 on purpose: the marker is pure ASCII and latin1 keeps one
+ * char per byte, so string indices stay byte-exact regardless of what UTF-8
+ * sits around them. Decoding as utf8 here would desync every offset.
+ */
+function readChunk(fd: number, size: number, from: number, end: number): Chunk {
+  const start = Math.max(from, end - CHUNK_BYTES);
+  const buf = Buffer.alloc(Math.min(size, end + RECORD_SLACK) - start);
+  const read = fs.readSync(fd, buf, 0, buf.length, start);
+  return { start, buf, text: buf.toString('latin1'), read };
+}
 
 export function createRecordCache<T>(marker: string, extract: (rec: any) => T | null): RecordCache<T> {
   const cache = new Map<string, Entry<T>>();
@@ -88,19 +138,24 @@ export function createRecordCache<T>(marker: string, extract: (rec: any) => T | 
 
   /**
    * Recover the whole record containing a marker hit and extract from it.
-   * Reads a bounded window and splits on `0x0A` **before** decoding — same
+   * Takes a bounded window, from the chunk when it holds all of it, and splits on `0x0A` **before** decoding — same
    * byte-discipline as `chat.ts`, since a multibyte sequence can straddle any
    * boundary we pick. A clipped record fails to parse and reads as "no match",
    * which is also the right answer for the literal marker text appearing inside
    * some message body.
    */
-  function readAt(fd: number, size: number, markerOffset: number): T | null {
+  function readAt(fd: number, size: number, markerOffset: number, chunk: Chunk): T | null {
     const start = Math.max(0, markerOffset - RECORD_SLACK);
     const end = Math.min(size, markerOffset + RECORD_SLACK);
     const len = end - start;
     if (len <= 0) return null;
-    const buf = Buffer.alloc(len);
-    try { bytesScanned += fs.readSync(fd, buf, 0, len, start); } catch { return null; }
+    let buf: Buffer;
+    if (start >= chunk.start && end <= chunk.start + chunk.buf.length) {
+      buf = chunk.buf.subarray(start - chunk.start, end - chunk.start);
+    } else {
+      buf = Buffer.alloc(len);
+      try { bytesScanned += fs.readSync(fd, buf, 0, len, start); } catch { return null; }
+    }
 
     const rel = markerOffset - start;
     const from = buf.lastIndexOf(0x0a, rel);           // -1 ⇒ line starts at `start`
@@ -110,37 +165,30 @@ export function createRecordCache<T>(marker: string, extract: (rec: any) => T | 
     try { return extract(JSON.parse(line)); } catch { return null; }
   }
 
+  /** Newest match in `chunk` whose marker starts at `from` or above. */
+  function newestIn(fd: number, size: number, chunk: Chunk, from: number): T | null {
+    let idx = chunk.text.lastIndexOf(marker);
+    while (idx !== -1 && chunk.start + idx >= from) {
+      const hit = readAt(fd, size, chunk.start + idx, chunk);
+      if (hit !== null) return hit;
+      idx = idx > 0 ? chunk.text.lastIndexOf(marker, idx - 1) : -1;
+    }
+    return null;
+  }
+
   /**
    * Newest match in [from, upTo), walking backwards a chunk at a time and
    * stopping at the first hit. `from` is 0 for a full scan, the gap's start for a gap scan.
-   *
-   * Chunks overlap upward by a whole `RECORD_SLACK`, not merely by the marker
-   * length: a record can straddle any boundary we pick, and the first boundary
-   * is `upTo` — the tail window's own start, whose straddling record the caller
-   * already dropped as a partial line. A marker-sized overlap would miss a
-   * record that begins just below the window and carries its marker just above.
-   *
-   * Decoded as latin1 on purpose: the marker is pure ASCII and latin1 keeps one
-   * char per byte, so string indices stay byte-exact regardless of what UTF-8
-   * sits around them. Decoding as utf8 here would desync every offset.
    */
   function scanBack(fd: number, size: number, upTo: number, from = 0): T | null {
     let end = Math.min(upTo, size);
     while (end > from) {
-      const start = Math.max(from, end - CHUNK_BYTES);
-      const readEnd = Math.min(size, end + RECORD_SLACK);
-      const len = readEnd - start;
-      const buf = Buffer.alloc(len);
-      try { bytesScanned += fs.readSync(fd, buf, 0, len, start); } catch { return null; }
-      const text = buf.toString('latin1');
-
-      let idx = text.lastIndexOf(marker);
-      while (idx !== -1) {
-        const hit = readAt(fd, size, start + idx);
-        if (hit !== null) return hit;
-        idx = idx > 0 ? text.lastIndexOf(marker, idx - 1) : -1;
-      }
-      end = start;
+      let chunk: Chunk;
+      try { chunk = readChunk(fd, size, from, end); } catch { return null; }
+      bytesScanned += chunk.read;
+      const hit = newestIn(fd, size, chunk, from);
+      if (hit !== null) return hit;
+      end = chunk.start;
     }
     return null;
   }
@@ -226,9 +274,30 @@ export function createRecordCache<T>(marker: string, extract: (rec: any) => T | 
     return found;
   }
 
+  function search(filePath: string, size: number, tailStart: number): RecordSearch | null {
+    const before = cache.get(filePath);
+    // The same three cases as `resolve`: covered, a gap to stitch on, or nothing usable remembered.
+    const entry = before && size >= before.size ? before : undefined;
+    if (tailStart <= 0 || (entry && entry.size >= tailStart)) return null;
+    const from = entry ? Math.max(0, entry.size - RECORD_SLACK) : 0;
+    if (entry) gapScans++; else fullScans++;
+    let found: T | null = null;
+    const unchanged = (): boolean => cache.get(filePath) === before;
+    return {
+      from,
+      open: () => found === null && unchanged(),
+      look(fd, chunk) { found = newestIn(fd, size, chunk, from); },
+      charge(bytes) { bytesScanned += bytes; },
+      commit() {
+        if (unchanged()) put(filePath, { value: found ?? entry?.value ?? null, scannedFrom: entry?.scannedFrom ?? 0, size });
+      }
+    };
+  }
+
   return {
     findInLines,
     resolve,
+    search,
     forget(filePath) { cache.delete(filePath); },
     setMax(n) {
       max = n ?? RECORD_CACHE_MAX;
@@ -237,4 +306,46 @@ export function createRecordCache<T>(marker: string, extract: (rec: any) => T | 
     reset() { cache.clear(); fullScans = 0; gapScans = 0; bytesScanned = 0; },
     stats() { return { entries: cache.size, fullScans, gapScans, bytesScanned }; }
   };
+}
+
+/**
+ * Fill `caches` for one transcript the way their `resolve` would after a tail window of `tailBytes`, in one walk from the end of the file towards byte 0:
+ * one `CHUNK_BYTES` read per event-loop turn ({@link foldTurn}), searched for every cache that has no match yet, until all have one or nothing is left
+ * (#948). A cache that knows part of the file is searched only down to there. A file inside the tail window, or covered already, is not opened.
+ *
+ * The walk starts at the end and not at the tail window, so that a record the tail holds ends the search for it. What the tail itself says still wins
+ * afterwards, as it does in `resolve`.
+ *
+ * A file that shrank, was replaced or disappeared during the walk leaves no entry, and one that cannot be read leaves the entries as they were; the next
+ * read then starts afresh. Never rejects.
+ */
+export async function warmRecordCaches(filePath: string, caches: readonly RecordCache<unknown>[], tailBytes: number): Promise<void> {
+  const forgetAll = (): void => { for (const c of caches) c.forget(filePath); };
+  let fd: number | undefined;
+  try {
+    const { size, ino } = fs.statSync(filePath);
+    const searches = caches.map(c => c.search(filePath, size, size - tailBytes)).filter(s => s !== null);
+    if (searches.length === 0) return;
+    fd = fs.openSync(filePath, 'r');
+    const wanting = (end: number): RecordSearch[] => searches.filter(s => s.from < end && s.open());
+    for (let end = size; wanting(end).length > 0;) {
+      await foldTurn();
+      const now = fs.statSync(filePath);
+      if (now.ino !== ino || now.size < size) { forgetAll(); return; }
+      const looking = wanting(end);
+      if (looking.length === 0) break;
+      const chunk = readChunk(fd, size, Math.min(...looking.map(s => s.from)), end);
+      looking[0]!.charge(chunk.read);   // one read serves them all, so it is counted once
+      if (chunk.read < chunk.buf.length) { forgetAll(); return; }
+      for (const s of looking) s.look(fd, chunk);
+      end = chunk.start;
+    }
+    for (const s of searches) s.commit();
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') forgetAll();
+  } finally {
+    if (fd !== undefined) {
+      try { fs.closeSync(fd); } catch { /* nothing left to do */ }
+    }
+  }
 }

@@ -52,7 +52,7 @@ else the last github PR URL in a `gh pr create` result;
 a `pr-link` record never counts, because it also names PRs the session only looked at. The route reads the transcript with `readSessionPrAsync`, the same
 fold in 1 MB slices with a yield between them, so a cold read of a long transcript never holds the event loop (#721). `server/lib/pr-status.ts` then reads the live state with
 `gh pr view --json …` (10s timeout, `GH_NO_UPDATE_NOTIFIER=1`, `GH_PROMPT_DISABLED=1`) and caches it per URL: 20s while a check runs, mergeability is
-still being computed or `gh` failed, 60s once settled, for good once merged; 60s once closed, since a closed PR can be reopened; with one shared
+still being computed or `gh` failed, 60s once settled, for good once merged (the 256 PRs asked for last are held, `PR_STATUS_MAX`, #948); 60s once closed, since a closed PR can be reopened; with one shared
 launch per URL in flight. `usePullRequest` polls at
 the board's refresh rate, keeps the last card on a network error or an `error` answer, and drops an answer whose `id` is no longer the open session.
 When `gh` cannot answer (not installed, not signed in, timed out) the card keeps the
@@ -257,7 +257,8 @@ in the same order every tick, so one session too many makes an LRU miss on every
   every 1 MB slice, the first included, and one event-loop turn goes to one waiter, longest wait first. So a batch over 50 cold ids holds the loop for one slice
   at a time instead of 50, and a very long transcript delays the others by a slice per round, not by its whole length. A fold with nothing new to read waits
   for no turn, so warm ids answer at once. `test/guards/sync-transcript-reads.test.ts` lists the `server/` files that may read a transcript synchronously, each
-  with its reason, and fails on any other: code that needs a set of transcripts reads it in slices.
+  with its reason, and fails on any other: code that needs a set of transcripts reads it in slices. The poll's walk for the records below a cold tail
+  ([session-detail](session-detail.md#custom-session-titles), #948) takes its turns from the same queue, one 512 KB chunk each.
 - **Figure:** `billableApprox` (input + output + cache writes; cache reads are out), by the same rules as the session analysis: main like `analyzeSession`,
   subagents once per `message.id`. Tests pin the two equal once every subagent has finished.
 - **The main figure rides the agents cache.** The main transcript is folded once, in the same pass as the drawer's agents list (`readSessionFoldAsync`,

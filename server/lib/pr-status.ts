@@ -3,8 +3,8 @@
  *
  * `gh` does the network call and the auth; this module only launches it (no shell, 10s timeout, update notifier and prompts off) and folds its JSON. Only a
  * URL matching `GH_PR_RE` ever reaches argv, so a transcript cannot smuggle a flag in. Results are cached per URL: a busy PR (checks running, merge state not
- * yet computed) or a failure for 20s, a settled open one for 60s, a closed one for 60s too (a closed PR can be reopened), a merged one for good. Concurrent
- * callers share the launch in flight.
+ * yet computed) or a failure for 20s, a settled open one for 60s, a closed one for 60s too (a closed PR can be reopened), a merged one for good, until
+ * {@link PR_STATUS_MAX} others were asked for since. Concurrent callers share the launch in flight.
  *
  * Design: docs/superpowers/specs/2026-10-24-chat-pr-card-design.md §Live status.
  */
@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 
 import type { PrChecks, SessionPrLive } from '../../shared/types.js';
+import { putNewest } from './bounded-map.js';
 import { makeFetchRunner } from './git-fetch.js';
 import type { FetchRunner } from './git-fetch.js';
 
@@ -33,6 +34,8 @@ const realRunner = (): FetchRunner => makeFetchRunner({ bin: 'gh', timeoutMs: TI
 let runner: FetchRunner = realRunner();
 let now: () => number = Date.now;
 
+/** Most PRs held, least recently used out past it (#948). Only an open chat asks for one. */
+export const PR_STATUS_MAX = 256;
 const cache = new Map<string, { value: Status; until: number }>();
 const inFlight = new Map<string, Promise<Status>>();
 
@@ -118,14 +121,17 @@ function windowFor(s: Status): number {
 export function readPrStatus(url: string, cwd: string | null): Promise<Status> {
   if (!GH_PR_RE.test(url)) return Promise.resolve({ live: null, unavailable: 'not a GitHub PR' });
   const hit = cache.get(url);
-  if (hit && now() < hit.until) return Promise.resolve(hit.value);
+  if (hit && now() < hit.until) {
+    putNewest(cache, url, hit, PR_STATUS_MAX);
+    return Promise.resolve(hit.value);
+  }
   const pending = inFlight.get(url);
   if (pending) return pending;
 
   const p = launch(url, cwd)
     .catch((): Status => ({ live: null, unavailable: 'gh failed' }))
     .then((value) => {
-      cache.set(url, { value, until: now() + windowFor(value) });
+      putNewest(cache, url, { value, until: now() + windowFor(value) }, PR_STATUS_MAX);
       return value;
     })
     .finally(() => inFlight.delete(url));

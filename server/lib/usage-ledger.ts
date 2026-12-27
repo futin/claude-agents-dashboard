@@ -332,8 +332,16 @@ interface FileCursor {
   seenSet: Set<string>;
 }
 
-/** Most bytes the first read of a transcript first seen after the seed takes: its tail, so one huge fork cannot stall a tick. */
+/** Most bytes read of a transcript none of which is consumed yet ({@link firstOffset}): its tail, so one huge file cannot stall a tick. */
 export const NEW_FILE_READ_CAP = 8 * FOLD_CHUNK_BYTES;
+
+/**
+ * Where reading starts in a transcript of `size` bytes that is first seen after the seed, or that shrank below its cursor (#948). A big one is a fork or a
+ * restored copy, whose old records `sumWindow` would drop anyway. The start lands mid-line, and that fragment fails to parse like any junk line.
+ */
+function firstOffset(size: number): number {
+  return Math.max(0, size - NEW_FILE_READ_CAP);
+}
 
 /** How far ahead of a tick a carried event may sit: past it the stamp is a skewed clock, not a record written during the walk. */
 export const PENDING_HORIZON_MS = 60 * 60_000;
@@ -467,12 +475,10 @@ async function collectEvents(root: string, gen: number, owners?: LedgerOwners): 
     const size = ref.size; // the listing's own stat — a second one per file doubled every tick's syscalls
     let cursor = cursors.get(ref.file);
     if (!cursor) {
-      // A file first seen after the seed: a big one is a fork or a restore, whose old records `sumWindow` would drop anyway. The tail start lands
-      // mid-line, and that fragment fails to parse like any junk line.
-      cursor = { offset: size > NEW_FILE_READ_CAP ? size - NEW_FILE_READ_CAP : 0, seen: [], seenSet: new Set() };
+      cursor = { offset: firstOffset(size), seen: [], seenSet: new Set() };
       cursors.set(ref.file, cursor);
     }
-    if (size < cursor.offset) cursor.offset = 0; // rotated out from under us
+    if (size < cursor.offset) cursor.offset = firstOffset(size); // rotated out from under us
     if (size <= cursor.offset) continue;
 
     // A subagent's file names no account, so its spend goes by the session that started it — listed, and so read, before it.

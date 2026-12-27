@@ -12,9 +12,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { putNewest } from './bounded-map.js';
+
 /** `<repo>/.claude/worktrees/<name>` (Claude Code) and `<repo>/.worktrees/<name>` (backlog-orchestrate). */
 const WORKTREE_PATH_RE = /^(.*?)\/(?:\.claude\/worktrees|\.worktrees)\/[^/]+\/?$/;
 
+/** Most names held, least recently used out past it (#948): every worktree a session ever started in asks for one. */
+export const REPO_NAMES_MAX = 4096;
 const memo = new Map<string, string | null>();
 
 /**
@@ -23,13 +27,13 @@ const memo = new Map<string, string | null>();
  * The worktree's own `.git` file is authoritative: `gitdir: <common>/worktrees/<name>`, absolute or relative to the worktree
  * ({@link linkedWorktreeGitdir}). Once the worktree is removed that file is gone with it, and the path shape is the only evidence left — so a deleted
  * worktree still shows its repo. Memoised per path: a live session's launch dir does not change repo, and the scan asks every poll.
+ * A removed worktree whose name was dropped past {@link REPO_NAMES_MAX} is named by its path shape from then on, as after a restart.
  */
 export function repoNameFor(projectPath: string | null): string | null {
   if (!projectPath) return null;
   const hit = memo.get(projectPath);
-  if (hit !== undefined) return hit;
-  const name = fromGitFile(projectPath) ?? fromPathShape(projectPath);
-  memo.set(projectPath, name);
+  const name = hit !== undefined ? hit : fromGitFile(projectPath) ?? fromPathShape(projectPath);
+  putNewest(memo, projectPath, name, REPO_NAMES_MAX);
   return name;
 }
 

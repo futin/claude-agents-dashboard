@@ -34,7 +34,8 @@
  * its next read exactly as one first seen after a restart does.
  *
  * Every file is cached by `mtimeMs` + `size`: one `stat` per file per poll in
- * the steady state. A missing, unreadable or malformed file contributes nothing
+ * the steady state. Past `SETTINGS_FILES_MAX` the least recently used file is
+ * dropped and read again when it is next asked for (#948). A missing, unreadable or malformed file contributes nothing
  * and never throws.
  */
 
@@ -43,6 +44,7 @@ import path from 'node:path';
 
 import { listLoginFolders } from './account-folders.js';
 import { launchesOf } from './account-launches.js';
+import { putNewest } from './bounded-map.js';
 import { claudeHome } from './paths.js';
 
 /** Claude Code clamps an env-supplied window up to this floor. */
@@ -56,7 +58,10 @@ const MANAGED_PATH = process.platform === 'darwin'
 
 interface Entry { mtimeMs: number; size: number; value: Record<string, any> | null }
 
+/** Most settings files held: each launch directory with one adds an entry, and nothing stats the files of a deleted directory again (#948). */
+export const SETTINGS_FILES_MAX = 4096;
 const cache = new Map<string, Entry>();
+let settingsFilesMax = SETTINGS_FILES_MAX;
 /** 4 × `TRANSCRIPT_MEMO_MAX` (`transcript.ts`): far above the sessions any poll shows, so eviction only ever reaches long-idle transcripts. */
 export const FROZEN_MAX = 4096;
 /** Insertion-ordered oldest first; a hit moves its entry to the newest end, so the first key is always the least recently read. */
@@ -72,14 +77,17 @@ function readSettings(file: string): Record<string, any> | null {
   let st: fs.Stats;
   try { st = fs.statSync(file); } catch { cache.delete(file); return null; }
   const hit = cache.get(file);
-  if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) return hit.value;
+  if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) {
+    putNewest(cache, file, hit, settingsFilesMax);
+    return hit.value;
+  }
   let value: Record<string, any> | null = null;
   reads++;
   try {
     const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) value = parsed;
   } catch { /* unreadable or malformed — contributes nothing */ }
-  cache.set(file, { mtimeMs: st.mtimeMs, size: st.size, value });
+  putNewest(cache, file, { mtimeMs: st.mtimeMs, size: st.size, value }, settingsFilesMax);
   return value;
 }
 
@@ -197,6 +205,11 @@ export function forgetCompactWindow(filePath: string): void {
 /** Test seam: change the pin cap; null restores {@link FROZEN_MAX}. */
 export function setFrozenCompactMax(n: number | null): void {
   frozenMax = n === null ? FROZEN_MAX : n;
+}
+
+/** Test seam: change the settings-file cap; null restores {@link SETTINGS_FILES_MAX}. */
+export function setSettingsFilesMax(n: number | null): void {
+  settingsFilesMax = n === null ? SETTINGS_FILES_MAX : n;
 }
 
 /** Test seam: the home `sessionCompactWindow` reads when no `homeDir` is passed (null restores `os.homedir()`). */

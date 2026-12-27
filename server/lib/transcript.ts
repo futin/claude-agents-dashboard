@@ -6,12 +6,13 @@
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 
-import { findCompactPreTokens, forgetCompactHistory, preTokensFromRecord, resolveCompactPreTokens } from './compact-history.js';
+import { boundaries, findCompactPreTokens, forgetCompactHistory, preTokensFromRecord, resolveCompactPreTokens } from './compact-history.js';
 import { forgetCompactWindow, frozenCompactWindow } from './compact-window.js';
 import { foldLines } from './jsonl-tail.js';
-import { findModelIdentity, forgetModelIdentity, resolveModelIdentity } from './model-identity.js';
+import { findModelIdentity, forgetModelIdentity, identities, resolveModelIdentity } from './model-identity.js';
 import { openAhead } from './open-ahead.js';
-import { findTitle, forgetTitle, resolveSessionTitle } from './title-cache.js';
+import { warmRecordCaches } from './record-cache.js';
+import { findTitle, forgetTitle, resolveSessionTitle, titles } from './title-cache.js';
 import { isConversationRecord } from './transcript-record.js';
 import { isInterruptText, turnKind, type TurnKind } from './transcript-text.js';
 
@@ -767,16 +768,26 @@ export async function warmLaunchCwds(refs: readonly { file: string; size: number
   });
 }
 
+/** What {@link scanTail} looks for below the tail window. */
+const RECORD_CACHES = [titles, identities, boundaries];
+
 /**
  * Fill the tail memo for `files` the way {@link readTranscript} would, one file at a time with yields between slices (#721). The sessions poll runs it
- * over the candidate pool before `scanSessions`, whose rows then hit the memo instead of each parsing a 256 KB tail in the same turn.
+ * over the candidate pool before `scanSessions`, whose rows then hit the memo instead of each parsing a 256 KB tail in the same turn. What lies below the
+ * tail of a cold file is walked in slices first ({@link warmRecordCaches}, #948), or that one read would search the whole file in its turn, three times.
  */
 export async function warmTranscripts(files: readonly string[]): Promise<void> {
-  await inSlices(files, file => memoHolds(file) ? null : file, file => {
+  const tick = sliceClock();
+  for (const file of files) {
+    if (!memoHolds(file)) {
+      await openAhead(file);
+      await warmRecordCaches(file, RECORD_CACHES, DEFAULT_TAIL_BYTES);
+    }
     const before = memoScans;
     readTranscript(file);
     memoWarmScans += memoScans - before;
-  });
+    await tick();
+  }
 }
 
 /** What one tail window yields; {@link scanTail} adds what comes from below the window. */

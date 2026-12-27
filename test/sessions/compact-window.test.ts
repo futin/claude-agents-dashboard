@@ -229,6 +229,45 @@ export function run(): number {
     cw.setCompactWindowHome(null);
   })) p++; else f++;
 
+  /** The project folder `name` under `s`, with a settings file of its own, read once per call; returns how many files that read parsed. */
+  const readsFor = (s: { home: string; project: string }, name: string): number => {
+    const dir = path.join(s.project, name);
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(path.join(dir, '.claude'), { recursive: true });
+      write(path.join(dir, '.claude', 'settings.json'), { autoCompactWindow: 200000 });
+    }
+    const before = cw.compactWindowStats().reads;
+    assert.strictEqual(cw.sessionCompactWindow(dir, s.home), 200000);
+    return cw.compactWindowStats().reads - before;
+  };
+
+  if (test('settings files past the cap: the oldest is dropped and read again on its next use; the home file, used on every read, stays (#948)', () => {
+    const s = sandbox();
+    write(path.join(s.home, '.claude', 'settings.json'), {});
+    cw.setSettingsFilesMax(3);
+    try {
+      assert.strictEqual(readsFor(s, 'a'), 2, 'the home file and a\'s');
+      assert.strictEqual(readsFor(s, 'b'), 1);
+      assert.strictEqual(readsFor(s, 'a'), 0, 'both held');
+      assert.strictEqual(readsFor(s, 'c'), 1);
+      assert.strictEqual(cw.compactWindowStats().entries, 3);
+      assert.strictEqual(readsFor(s, 'a'), 0, 'used after b, so it stayed');
+      assert.strictEqual(readsFor(s, 'b'), 1, 'the oldest went, and only its own file is read again');
+    } finally { cw.setSettingsFilesMax(null); }
+  })) p++; else f++;
+
+  if (test('settings files of deleted launch folders do not pile up past the cap (#948)', () => {
+    const s = sandbox();
+    cw.setSettingsFilesMax(5);
+    try {
+      for (let i = 0; i < 20; i++) {
+        readsFor(s, `gone-${i}`);
+        fs.rmSync(path.join(s.project, `gone-${i}`), { recursive: true });
+      }
+      assert.strictEqual(cw.compactWindowStats().entries, 5);
+    } finally { cw.setSettingsFilesMax(null); }
+  })) p++; else f++;
+
   const MAIN = 'aaaaaaaa-0000-4000-8000-000000000001';
   const SECOND = 'bbbbbbbb-0000-4000-8000-000000000002';
   const GONE = 'cccccccc-0000-4000-8000-000000000003';

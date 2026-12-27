@@ -22,7 +22,8 @@ export function titleFromRecord(rec: any): string | null {
   return t && t !== 'New session' ? t : null;
 }
 
-const titles = createRecordCache(TITLE_MARKER, titleFromRecord);
+/** Exported for `warmRecordCaches`, which fills it together with the other two; every other caller uses the functions below. */
+export const titles = createRecordCache(TITLE_MARKER, titleFromRecord);
 
 /** Newest usable title in the tail window's lines — see `findSessionName` in `transcript.ts`. */
 export function findTitle(lines: string[], first: number): string | null {

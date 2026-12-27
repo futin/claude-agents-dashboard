@@ -14,7 +14,8 @@
  *
  * `foldLinesInSlices` is the async form for request paths: the same fold, one slice per event-loop turn (tasks.ts, pr-detect.ts and analyze.ts warm or
  * read through it; agents-cache.ts and session-spend.ts keep their own sliced follow over `followJsonl`). All of them take their turns from `foldTurn`, one
- * queue for the process, so folds started together share the loop one slice at a time and never add up to one long turn (#891).
+ * queue for the process, so folds started together share the loop one slice at a time and never add up to one long turn (#891). `record-cache.ts` takes the
+ * turns of its backward walk from it too (#948).
  *
  * Truncation is the caller's to detect (`size < tail.offset`), because whatever it
  * derived from the consumed bytes has to be reset along with the tail.

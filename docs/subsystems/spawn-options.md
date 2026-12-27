@@ -146,7 +146,7 @@ The allowlist is `headless.json`'s `plugins` plus the request's `keepPlugins`. A
 `config.claudeBin`, the project's path as cwd and `spawnEnv` — the env the child itself gets, whose `CLAUDE_CODE_PLUGIN_DIRS` decides the `@inline` entries.
 The timeout is 5 s. The result is cached for 10 minutes per login folder and project path, because each account has its own plugins. The cache holds the
 promise, so two launches racing on a cold entry share one
-child. A failure is not cached. A non-zero exit, a timeout, or output that is not a JSON array means no trim and one `console.warn`. The test seam is
+child. The 64 inventories used last are held (`INVENTORIES_MAX`, #948). A failure is not cached. A non-zero exit, a timeout, or output that is not a JSON array means no trim and one `console.warn`. The test seam is
 `setPluginLister`.
 
 Four decisions, settled at groom time and kept by the implementation:
