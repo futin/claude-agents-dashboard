@@ -37,7 +37,7 @@ build it yourself: it sits under the git common dir, which is not always `<root>
 every deletion they name, exactly as it does for one the user ticked.
 
 - `--auto-merged`: delete every branch proven merged, with its clean worktrees, without asking the `merged` question. A worktree whose branch has no
-  commits of its own yet is still asked about.
+  commits of its own yet, or whose own work cannot be shown to have landed, is still asked about.
 - `--auto-clean`: remove every clean worktree on a superseded, abandoned or gone-unproven branch (the branch is kept), and delete a superseded branch
   when all its worktrees are clean. Without asking those questions. Never touches a dirty worktree, a detached one, an active or protected branch,
   or an abandoned or gone-unproven branch itself.
@@ -81,8 +81,8 @@ hold only what the user chose in the round. `survey.autoModes` says which flags 
    answer back. Ask `followups.merged` only when the user chose `Let me pick` on the `merged` question, right after the call that held it. Without
    AskUserQuestion, follow the hard rule instead: run `node "${CLAUDE_PLUGIN_ROOT}/skills/git-sync/tools/git-sync.mjs" plan --unattended`, which
    plans `survey.unattended` as it stands, and run every phase after it. Those answers remove merged branches and every worktree on a merged branch,
-   dirty ones included, except a worktree whose branch has no commits of its own yet (another session may have just made it), and keep everything else;
-   list the questions they left unanswered in prose after the report.
+   dirty ones included, except a worktree whose branch has no commits of its own yet (another session may have just made it) or whose own work cannot be
+   shown to have landed, and keep everything else; list the questions they left unanswered in prose after the report.
 
    A call can also come back with no choice in it. Which words it comes back with decides what happens:
 

@@ -1299,10 +1299,11 @@ function refsUnder(repo, prefix) {
 // The buckets a user can delete a branch from without a merge proof (R48, below).
 const UNPROVEN_DELETABLE = new Set(['superseded', 'gone-unproven', 'abandoned'])
 
-// R50: the reflog actions that make a commit on the branch itself. A merge, reset, pull or rebase can also just move it to a commit made elsewhere, and so does
-// `cherry-pick --ff`, which says so.
-const COMMITTING = /^(commit|cherry-pick(?!: fast-forward$)|revert|am)\b/
-// The end of a rebase, by `rebase` or by a rebasing `pull`: the commit it replayed onto, which is where the branch ends up when there was nothing to replay.
+// R50, by reflog subject. COMMITTING made a commit on the branch itself: not `cherry-pick --ff`, which says that it only moved, and not the commit that ends a
+// merge, whose change is mostly the other side's. MOVING kept or replayed the branch's commits and brought in others; a rebase, by `rebase` or by a
+// rebasing `pull`, also names the commit it replayed onto.
+const COMMITTING = /^(commit(?! \(merge\))|cherry-pick(?!: fast-forward$)|revert|am)\b/
+const MOVING = /^(commit \(merge\): |Branch: renamed |(merge|pull)\b.*: (Fast-forward$|Merge made by ))/
 const REBASED_ONTO = /\(finish\): \S+ onto ([0-9a-f]+)$/
 
 // Local branch `name`'s reflog as `{ sha, action }`, newest first: where each entry put the branch, and git's subject for it. Empty when there is none, it
@@ -1337,10 +1338,10 @@ function branchReflog(repo, name) {
 // `git worktree add -f` can put one branch in several worktrees, so they are grouped per branch: any locked one protects it. `worktree` names the
 // first of them; `survey` checks every one for the merged set.
 //
-// R50: `unstarted` marks a merged record whose local tip holds no commit known to be the branch's own. Deleting that branch loses nothing, but its worktree may
+// R50: `unstarted` marks a merged record whose local tip is not known to hold the branch's own work. Deleting that branch loses nothing, but its worktree may
 // hold the only copy of work nobody has committed yet, so no standing answer removes that worktree. A proof judges the tip, not the branch: a branch
 // with no commits yet is M1 when it was cut from the trunk, and M2 or M3 when it was cut from a feature branch that has landed since. So the branch's own
-// reflog decides (`ownWork`), and no answer from it reads as unstarted.
+// reflog decides (`ownWork`), and any doubt reads as unstarted, so the mark can also sit on a branch that did commit something.
 //
 // `ahead` is measured against `origin/<name>` whenever that exists — the ref a branch push would update — not the configured upstream, which may
 // be unset (pushed without `-u`) or point elsewhere (a branch tracking `origin/main`); either would hide unpushed work or invent it. Without a
@@ -1394,33 +1395,48 @@ export function branchRecords(repo, worktrees = listWorktrees(repo), trunkPrOnly
     return proofs.get(sha)
   }
 
-  // R50: does the reflog of local branch `name`, now at `tip`, show work of its own in that tip? Only positive evidence counts.
-  // At a trunk commit, only a commit made here that put the branch there: any other entry can be the trunk moving on under it. A trunk commit is one the proof
-  // ref holds, or one the local trunk was once at, since `sync` rebases unpushed trunk commits.
-  // Anywhere else, any entry off the trunk that the tip still builds on, when it made a commit here or created the branch from its own copy on origin (work
-  // made on the other machine). A rebase rewrites the commits before it, so past one the search goes on from the tip the branch had then.
+  // R50: is local branch `name`'s own work in `tip`, where it is now? Only a certain yes counts, so this compares contents and does not reason about history.
+  // The reflog must reach back to the branch's creation and hold nothing but own commits and MOVING entries: after a reset, a copy or anything unknown, what
+  // the branch committed may be in no commit at all. Then every path its own commits touched must read in `tip` as the last of them left it, which
+  // fails for a commit that a rebase dropped or a merge overrode. It must also read differently wherever else the branch's content came from (its starting
+  // point, a rebase's new base, the trunk), which fails for work taken back out again or landed before the branch moved on.
+  // A tip on the trunk must be an own commit itself, or it can be the trunk moving on. On the trunk means in the proof ref, or once the local trunk's
+  // tip: `sync` rebases unpushed trunk commits.
   let trunkTips = null
-  const isAncestor = (sha, of) => git(repo.root, ['merge-base', '--is-ancestor', sha, of], opts).status === 0
   const onTrunk = (sha) => {
     trunkTips ??= new Set(branchReflog(repo, repo.trunk).map((e) => e.sha))
-    return trunkTips.has(sha) || isAncestor(sha, proofRef)
+    return trunkTips.has(sha) || git(repo.root, ['merge-base', '--is-ancestor', sha, proofRef], opts).status === 0
   }
   const ownWork = (name, tip) => {
     const log = branchReflog(repo, name)
-    // `git branch -c` copies the source's reflog too: everything before the copy happened on another branch.
-    const copied = log.findIndex((e) => e.action.startsWith('Branch: copied '))
-    if (copied !== -1) log.length = copied
-    if (onTrunk(tip)) return log.some((e) => e.sha === tip && COMMITTING.test(e.action))
-    const fromOrigin = [`branch: Created from origin/${name}`, `branch: Created from refs/remotes/origin/${name}`]
-    let at = tip
-    for (const [i, e] of log.entries()) {
-      const own = COMMITTING.test(e.action) || fromOrigin.includes(e.action)
+    if (!log.at(-1)?.action.startsWith('branch: Created from ')) return false
+    const sources = [log.at(-1).sha]
+    const commits = []
+    for (const [i, e] of log.slice(0, -1).entries()) {
       const onto = REBASED_ONTO.exec(e.action)?.[1]
-      if ((!own && !onto) || !isAncestor(e.sha, at) || onTrunk(e.sha)) continue
-      if (own) return true
-      if (onto !== e.sha && log[i + 1]) at = log[i + 1].sha
+      if (COMMITTING.test(e.action)) commits.push({ before: log[i + 1].sha, after: e.sha })
+      else if (onto) sources.push(onto)
+      else if (!MOVING.test(e.action)) return false
     }
-    return false
+    if (commits.length === 0) return false
+    try {
+      if (!onTrunk(tip)) sources.push(gitOk(repo.root, ['merge-base', proofRef, tip], opts))
+      else if (commits[0].after !== tip) return false
+      const brought = sources.map((sha) => new Set(changedPaths(repo, sha, tip)))
+      const seen = new Set()
+      for (const { before, after } of commits) {
+        const changedSince = new Set(changedPaths(repo, after, tip))
+        for (const p of changedPaths(repo, before, after)) {
+          if (seen.has(p)) continue
+          seen.add(p)
+          if (changedSince.has(p) || !brought.every((paths) => paths.has(p))) return false
+        }
+      }
+      return seen.size > 0
+    } catch (err) {
+      if (!(err instanceof GitError)) throw err
+      return false
+    }
   }
 
   const names = [...new Set([...locals.keys(), ...remotes.keys()])].filter((n) => n !== repo.trunk).sort()

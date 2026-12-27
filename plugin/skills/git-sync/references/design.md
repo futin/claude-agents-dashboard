@@ -274,7 +274,8 @@ stub returning canned JSON. Commit dates are fixed with `GIT_COMMITTER_DATE`. Ca
 - Unstarted (R50): a full unattended run over a fresh dirty worktree leaves its untracked file on disk, also when `sync` rebased the trunk commit it was cut
   from; a clean one is asked about under every standing answer; with no worktree the branch is in the merged set. A branch whose own commit was
   fast-forward merged is not unstarted; the same branch moved to a newer trunk, or without its reflog, is. So is a branch cut from a feature branch that
-  was then squash- or rebase-merged, while a squash-merged branch with its own commit, rebased or with the trunk merged in, is not.
+  was then squash- or rebase-merged, one whose own commit was dropped, reset, reverted or landed earlier, and one checked out from origin. A squash-merged
+  branch whose own commit was amended, rebased, folded into another or had the trunk merged in after it is not.
 - Stashes: `stash-branch` produces base + one commit with the stash's changes and drops the stash; a conflicting stash is kept; dropping one stash does not
   retarget an action aimed at another. A stash with a `.env` or a token is kept with no branch here or on origin, for both branch answers, and the other
   actions still run; a stash that deletes a committed `.env` is branched.
@@ -457,14 +458,17 @@ Rulings made while the tasks were implemented that change behaviour this spec de
 - R50 — an unstarted branch is not merged work (2026-12-27, #930, narrows R37 and with it R49, which runs the same preset). A worktree another session had
   just made has its branch at a trunk commit, which M1 proves like any fast-forward merge, so an unattended run removed it with the uncommitted work in it.
   A branch cut from a feature branch that then lands is the same case under M2 or M3, since a proof judges the tip and not the branch. A merged record is
-  now `unstarted` unless the branch's own reflog shows work of its own in the local tip. At a trunk commit (one the proof ref holds, or one in the local
-  trunk's reflog, since `sync` rebases an unpushed trunk commit) that is a `commit`, `cherry-pick`, `revert` or `am` entry that put it at that very tip.
-  At any other tip it is such an entry, or the branch's creation from its own `origin/<name>`, that is off the trunk and that the tip still builds on; a
-  rebase in between is followed back to the tip before it. The graph cannot tell the cases apart, so a doubt keeps the worktree: a missing or expired
-  reflog, a reflog copied by `git branch -c`, or a trunk commit reached by a fast-forward, reset, pull or rebase, reads as unstarted. An unstarted branch
-  that a worktree holds leaves the merged set, clean or dirty, so its worktree is always a question and no standing answer (`unattended`,
-  `--auto-merged`, `--auto-clean`) removes it. One with no worktree is still deleted with the merged set, and a picked Remove still takes the branch along:
-  its tip is proven merged. R37 holds for branches whose own commits landed.
+  now `unstarted` unless the branch's own reflog shows for certain that the branch's own work is in what landed, and every doubt keeps the worktree:
+  - The reflog reaches back to the branch's creation and holds only own commits (`commit`, `cherry-pick`, `revert`, `am`), merges, pulls, rebases and
+    renames. A missing or expired reflog, a reset, a reflog copied by `git branch -c`, or any other entry is a doubt.
+  - Every path the own commits touched reads in the tip as the last of them left it, and reads differently at the branch's starting point, at each commit a
+    rebase replayed onto and at the merge-base with the trunk. So a commit that a rebase dropped, that was taken back out, or that had landed before the
+    branch moved on is a doubt. So is a path that somebody else's change touched as well, which costs a question and no work.
+  - A tip on the trunk (in the proof ref, or in the local trunk's reflog, since `sync` rebases an unpushed trunk commit) is itself an own commit.
+  A branch checked out from its own `origin/<name>` with no commit made here is a doubt too: its reflog is the same whether the other machine committed to
+  it or only pushed it. An unstarted branch that a worktree holds leaves the merged set, clean or dirty, so its worktree is always a question and no
+  standing answer (`unattended`, `--auto-merged`, `--auto-clean`) removes it. One with no worktree is still deleted with the merged set, and a picked Remove
+  still takes the branch along: its tip is proven merged. R37 holds for branches whose own commits landed.
 - Phase B (2026-10-15): PR-only trunks — `main` of the dashboard repo accepts changes only through a pull request, so git-sync reads the trunk's rules
   (§6), never pushes a PR-only trunk, and offers to carry its local commits to a PR branch (`carry-trunk`, invariant 11). The design and the rest of the
   release pipeline are in `docs/superpowers/specs/2026-10-15-release-pipeline-design.md`.
