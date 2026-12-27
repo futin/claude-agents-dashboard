@@ -213,7 +213,7 @@ test('T4.10 a failing post-checkout/pre-rebase hook never runs and never blocks 
 // finding first pointed at. `reference-transaction` is the hook that does: hand-verified the same
 // way, `--abort` fires it repeatedly while unwinding the rebase refs, and a `reference-transaction`
 // that exits non-zero makes git itself fail the ref update ("fatal: ref updates aborted by hook",
-// exit 128) — which is exactly `gitOk`'s trigger for an uncaught `GitError` crash, and leaves
+// exit 128) — which stops sync as `abort-failed` (T4.14), and leaves
 // `rebase-merge` behind uncleaned since the abort never completed. `core.hooksPath=/dev/null`
 // suppresses it the same way it suppresses every other hook class. Both hooks are planted so this
 // also re-proves T4.10's case doesn't regress under `--abort` specifically.
@@ -239,4 +239,58 @@ test('T4.11 a failing reference-transaction/post-checkout hook never blocks the 
   assert.equal(fs.existsSync(path.join(ctx.gitDir, 'rebase-apply')), false)
   assert.equal(w.git(w.a, 'status', '--porcelain'), '')
   assert.equal(w.git(w.a, 'rev-parse', 'main'), preSyncTip)
+})
+
+// #931: these git failures left a stack trace and no sync.json. Preflight refuses a held trunk (T2.10), but a worktree can take it after that.
+test('T4.12 checkout-failed: a worktree that takes the trunk after preflight', (t) => {
+  const w = world(t)
+  w.git(w.a, 'checkout', '-b', 'feat')
+  assert.equal(w.cli(w.a, ['preflight']).json.ok, true)
+  const wt = path.join(fs.realpathSync(w.root), 'wt main')
+  w.git(w.a, 'worktree', 'add', wt, 'main')
+
+  const result = w.cli(w.a, ['sync'])
+  assert.equal(result.status, 2, result.stdout + result.stderr)
+  assert.equal(result.json.stop, 'checkout-failed')
+  assert.deepEqual({ ...result.json.detail, stderr: null }, { trunk: 'main', switchedFrom: 'feat', stderr: null })
+  assert.ok(result.json.detail.stderr.includes(wt), result.json.detail.stderr)
+  assert.equal(w.git(w.a, 'branch', '--show-current'), 'feat')
+  assert.ok(w.cli(w.a, ['report']).json.markdown.includes('Stopped at sync: checkout-failed'))
+})
+
+// Git's own default replaces an ignored file on a checkout without a word, so both checkouts ask it not to: an ignored file is in no commit and in no
+// `git status`, so phase 1 never saw it and nothing could bring it back.
+test('T4.13 checkout-failed: an ignored file the checkout would overwrite is kept, with a local trunk and without one', (t) => {
+  for (const localTrunk of [true, false]) {
+    const w = world(t)
+    w.git(w.a, 'checkout', '-b', 'feat')
+    w.commit(w.b, { file: 'local.cfg', content: 'tracked\n', msg: 'track local.cfg' })
+    w.git(w.b, 'push', 'origin', 'main')
+    w.git(w.a, 'fetch', 'origin')
+    if (localTrunk) w.git(w.a, 'branch', '-f', 'main', 'origin/main')
+    else w.git(w.a, 'branch', '-D', 'main')
+    fs.appendFileSync(path.join(w.a, '.git', 'info', 'exclude'), 'local.cfg\n')
+    fs.writeFileSync(path.join(w.a, 'local.cfg'), 'mine\n')
+
+    const result = w.cli(w.a, ['sync'])
+    assert.equal(result.json?.stop, 'checkout-failed', result.stdout + result.stderr)
+    assert.match(result.json.detail.stderr, /local\.cfg/)
+    assert.equal(fs.readFileSync(path.join(w.a, 'local.cfg'), 'utf8'), 'mine\n')
+    assert.equal(w.git(w.a, 'branch', '--show-current'), 'feat')
+  }
+})
+
+test('T4.14 abort-failed: a rebase --abort that fails is named, since the tree is still in the rebase', (t) => {
+  const w = world(t)
+  w.commit(w.b, { file: 'f.txt', content: 'from b\n', msg: 'b edits f' })
+  w.git(w.b, 'push', 'origin', 'main')
+  w.commit(w.a, { file: 'f.txt', content: 'from a\n', msg: 'a edits f' })
+  w.git(w.a, 'checkout', '-b', 'feat')
+  w.failGit('rebase --abort')
+
+  const result = w.cli(w.a, ['sync'])
+  assert.equal(result.status, 2, result.stdout + result.stderr)
+  assert.equal(result.json.stop, 'abort-failed')
+  assert.deepEqual(result.json.detail, { files: ['f.txt'], switchedFrom: 'feat', stderr: 'fatal: planted failure\nhint: second line' })
+  assert.ok(fs.existsSync(path.join(w.a, '.git', 'rebase-merge')), 'the rebase is still in progress')
 })

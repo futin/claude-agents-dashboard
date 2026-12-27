@@ -23,7 +23,8 @@ Exit code 0 is `ok: true` and 2 is a stop. Exit code 1 prints nothing on stdout 
 - stderr starts with `Usage:`: your own call was malformed (an unknown subcommand, a misplaced `--answers`, `--unattended` or `--plan`). Fix the call and run it
   again, once. It is not a stop.
 - anything else, usually a stack trace: an engine failure. Stop the flow there, never re-run or work around it, run `report`, and relay the report
-  together with the first line of stderr. An engine failure can only follow a successful preflight, so the repo and its state dir are this run's.
+  together with the first line of stderr. The engine records the failure before it dies, so the report opens with `Stopped at <cmd>: engine-failure`; when
+  `apply` fails part-way it warns `apply stopped early` instead and lists what was already done.
   After a failure in `apply` the report may be incomplete: `<stateDir>/deleted.log` is the durable record of every deletion, one tab-separated
   `<time> <host> <branch> <local|remote> <sha>` line each, kept across runs. Name it to the user alongside the report.
 
@@ -48,7 +49,8 @@ hold only what the user chose in the round. `survey.autoModes` says which flags 
 ## Procedure
 
 0. **Preflight.** `node "${CLAUDE_PLUGIN_ROOT}/skills/git-sync/tools/git-sync.mjs" preflight`. It refuses a linked worktree, an operation in progress
-   (rebase, merge, cherry-pick, revert, bisect), a detached HEAD, a repo without `origin`, and one whose trunk it cannot tell. Note `root`,
+   (rebase, merge, cherry-pick, revert, bisect), a detached HEAD, a repo without `origin`, one whose trunk it cannot tell, and one whose trunk is checked
+   out in another worktree (`trunk-held`). Note `root`,
    `stateDir`, `trunk`, `startBranch`, `downgraded` and `warnings`. A `downgraded` repo (not GitHub, or `git-sync.push=false`) never pushes the
    trunk and never touches a remote branch; say so in one line before going on.
 
@@ -63,7 +65,7 @@ hold only what the user chose in the round. `survey.autoModes` says which flags 
 
 2. **Sync the trunk.** `node "${CLAUDE_PLUGIN_ROOT}/skills/git-sync/tools/git-sync.mjs" sync`. It fetches `--all --prune`, checks out the trunk and rebases
    it onto the fetched `origin/<trunk>`; `pulled` counts the commits that arrived and `switchedFrom` names the branch it left. A conflict is aborted in
-   full and stops with `rebase-conflict`, `detail.files` listing the paths.
+   full and stops with `rebase-conflict`, `detail.files` listing the paths. A trunk it cannot check out stops with `checkout-failed`.
 
 3. **Survey.** `node "${CLAUDE_PLUGIN_ROOT}/skills/git-sync/tools/git-sync.mjs" survey`, plus `--auto-merged` and/or `--auto-clean` when the user invoked
    `/git-sync` with them (see Options below). Read-only. It classifies every branch into `protected`, `merged`,
@@ -151,12 +153,15 @@ Two stops are the exception: relay their envelope directly and never run `report
 | `detached-head` | preflight | Check out a branch. |
 | `no-origin` | preflight and later | Add an `origin` remote; this skill works only against `origin`. |
 | `no-trunk` | preflight and later | Set `origin/HEAD` (`git remote set-head origin -a`) or create `main`/`master`. |
+| `trunk-held` | preflight | The worktree at `detail.path` has the trunk checked out: switch it to another branch. When `detail.prunable`, its directory is gone or broken: run `git worktree prune` (after `git worktree unlock <path>` if it is locked). |
 | `secret-or-junk-staged` | stage-scan | Remove, ignore or commit by hand each hit in `detail.hits`; the index is as it was. |
 | `scan-failed` | stage-scan | The scan itself failed, or another git process wrote the index while it ran; stage-scan changed nothing. Report `detail.message`. |
 | `dirty-tree` | sync | Something is still uncommitted after phase 1; commit or stash it by hand. |
 | `fetch-failed` | sync | Fix network or auth for `origin`; classifying against a stale origin is unsafe. |
 | `no-upstream` | sync | Set the trunk's upstream to `origin/<trunk>`. |
+| `checkout-failed` | sync | The trunk could not be checked out, and nothing was switched. `detail.stderr` names the cause: another worktree took the trunk, or an ignored file is in the way and has to be moved. |
 | `rebase-conflict` | sync | The rebase was aborted and the tree is clean; resolve `detail.files` by hand. |
+| `abort-failed` | sync | The rebase conflicted and could not be aborted, so the repo is still in it: fix what `detail.stderr` names, then run `git rebase --abort`. |
 | `no-survey` | plan | Survey did not complete this run; start again. |
 | `bad-answers` | plan | The answers named something the survey did not offer, or have the wrong shape; rebuild them from the table above and re-run `plan`. |
 | `no-plan` | apply | Plan did not complete this run; start again. |
