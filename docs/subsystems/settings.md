@@ -92,17 +92,23 @@ the spawn flags, so a session launched or resumed after the switch follows the n
 Shared: the write gate on the server reads it on every request, through the same in-process cache `setSettings` updates, so flipping it takes effect without a
 restart and a per-device value could never reach the gate. It is the **Write access** card on the Shared page, after Remote answers. Turning it off is itself a
 write: a tailnet device that does so loses its own write access from its next request, and this machine, always `local`, can turn it back on. A hand-edited
-non-boolean reads back as the default, and a `POST /api/settings` patch carrying one is refused whole. A Shared save refused as `read-only from this
-network` shows `READ_ONLY_TEXT` (`client/src/lib/writeRefusal.ts`) under Remote answers in place of the token warning, since no token could help
-(`useServerSettings`' `readOnly`). Any other failed save — a 400 for a value the server refused, a 500, no answer — shows one line there too
-(`saveError`, worded by `client/src/lib/serverSettingsSave.ts`) instead of the row snapping back in silence. The Remote answers switch writes through
-`useRemoteAnswer`, not `useServerSettings`, so its refusal is drawn from that hook, directly under its row and also when the server's settings could not be
-read: its `error`, else `READ_ONLY_TEXT`, else the token warning. A refusal both writes hold is drawn once, there.
+non-boolean reads back as the default, and a `POST /api/settings` patch carrying one is refused whole.
+
+A Shared save that does not land says why at the end of the card it was sent from, instead of the row snapping back in silence (#952). `useServerSettings`
+holds the last refusal answered for each setting under the keys of its save and answers `refusalOf(key)`; each card draws those of its own settings, the same
+line once. `read-only from this network` shows `READ_ONLY_TEXT` (`client/src/lib/writeRefusal.ts`) in place of the token warning, since no token could help;
+the request guard's 403 shows the server's own text; and a 400 for a value the server refused, a 500 or no answer shows a line worded by
+`client/src/lib/serverSettingsSave.ts`. A save that lands clears its own setting's refusal and every other 403 `useServerSettings` holds, because a 403 is
+about the network, the host or the token and not about one setting; a 400, a 500 or no answer held for another setting stays (`applyRefusal`). The Remote
+answers switch writes through `useRemoteAnswer`, not `useServerSettings`, so its refusal is drawn from that hook, directly under its row and also when the
+server's settings could not be read: its `error`, else `READ_ONLY_TEXT`, else the token warning. No other save on the page clears it; only another flip can. A
+refusal held by both the switch and a save in its card is drawn once, under the switch; one from another card is drawn in that card as well.
 
 Every server-backed control on the Shared page is drawn only once `GET /api/settings` has answered with a snapshot: until then the row keeps its name and
 hint and its control slot stays empty, so no row shows a default the server may not hold and no save can be sent before the warnings above can draw. When
-that one read throws, times out or answers without a snapshot, `useServerSettings`' `loadFailed` is set and one warning under the band says the controls are
-hidden and that reopening the page retries (#750). Test push stays drawn: it reads no setting.
+that read throws, times out or answers without a snapshot, `useServerSettings`' `loadFailed` is set and one warning under the band says the controls are
+hidden and that reopening the page retries (#750). Shared and Local are one mounted view, so coming back to Shared with no snapshot calls the hook's `load`,
+which sends the read again unless one is still out; with a snapshot nothing is sent. Test push stays drawn: it reads no setting.
 
 `pinnedProjects` (#161, default `[]`) rides in the same file: encoded project dir names that
 stay listed past `LOOKBACK_HOURS` (see [configs](configs.md) §Pinned projects). Its order is meaningful — Management › Projects, Management › Git and the
@@ -194,9 +200,9 @@ flipping a push toggle lit up the indicator next to `Away after` and `Answer win
 the user never touched — while the row actually saving showed nothing. A new row wired to a
 shared flag reintroduces exactly that. The in-flight keys are held as a multiset so two
 overlapping saves can't have the first response clear the second's indicator (`addSavingKeys` / `removeSavingKeys` in
-`client/src/lib/serverSettingsSave.ts`, beside `settingsSaveOutcome`, the 403 mapping).
-Overlapping answers are ordered by send order (`acceptSnapshot`), and the page's first `GET /api/settings` takes its number from the same counter as the
-saves, so a slow first read that lands after a save's answer cannot put the row back to the pre-save value (#679).
+`client/src/lib/serverSettingsSave.ts`, beside `settingsSaveOutcome`, the refusal mapping).
+Overlapping answers are ordered by send order (`acceptSnapshot`), and each `GET /api/settings` takes its number from the same counter as the
+saves, so a slow read that lands after a save's answer cannot put the row back to the pre-save value (#679).
 
 Hooks installed by **symlink** (the documented install) pick the new script up automatically.
 A copied hook must be re-copied.

@@ -714,7 +714,7 @@ export async function sendTest(config: Config): Promise<NotifyTestResponse> {
         ok: false,
         outcome: result.status === 0
           ? `couldn't reach ${config.ntfyServer}: ${result.detail}`
-          : `${config.ntfyServer} refused it (HTTP ${result.status}): ${result.detail} — check NTFY_TOPIC`
+          : `${config.ntfyServer} refused it (HTTP ${result.status}): ${result.detail} — check ${route.desk ? 'NTFY_TOPIC_DESK' : 'NTFY_TOPIC'}`
       };
     }
     // The desk branch has no no-URL warning to give: `localUrl` is never empty,

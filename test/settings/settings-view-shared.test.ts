@@ -1,13 +1,14 @@
 /**
  * Settings › Shared rendered in a browser with `/api/settings` stubbed: when the server's settings could not be read, every server-backed row draws no
  * control (so nothing shows a default the server may not hold, and no save can be sent), and one warning says why (#750). And the Remote answers switch: a
- * refused or failed flip says why under its row, whether or not the settings were read, and a refusal both writes hold is drawn once (#859).
+ * refused or failed flip says why under its row, whether or not the settings were read, and a refusal both writes of that card hold is drawn once (#859).
+ * Every other card draws the refusal of its own saves, and coming back to the page reads settings again that could not be read (#952).
  */
 import assert from 'node:assert';
 
-import { createElement } from 'react';
+import { act, createElement } from 'react';
 
-import { click, installDom, json, render, test, type Dom } from '../client-dom.js';
+import { blur, click, installDom, json, render, settle, test, typeInto, type Dom } from '../client-dom.js';
 import { health } from '../visual/fixtures/health.js';
 import { settings as snapshot } from '../visual/fixtures/settings.js';
 
@@ -24,9 +25,10 @@ function row(root: ParentNode, name: string): HTMLElement {
 export async function run(): Promise<number> {
   console.log('\n=== settings view: shared page ===\n');
   const dom: Dom = installDom();
-  const { SettingsProvider } = await import('../../client/src/hooks/useSettings.js');
+  const { SettingsProvider, useSettings } = await import('../../client/src/hooks/useSettings.js');
   const { default: SettingsView } = await import('../../client/src/components/settings/SettingsView.js');
   const { NOTIFY_EVENT_ROWS } = await import('../../client/src/lib/notifyRows.js');
+  const { THEMES } = await import('../../client/src/lib/settings.js');
   const { READ_ONLY_TEXT } = await import('../../client/src/lib/writeRefusal.js');
   let p = 0, f = 0;
   const tally = (ok: boolean) => { if (ok) p++; else f++; };
@@ -142,26 +144,162 @@ export async function run(): Promise<number> {
     }
   }));
 
-  tally(await test('the same refusal from the switch and from a settings save shows once, under Remote answers; a different one shows as well', async () => {
-    // A 500 or no answer is worded by each write for itself, so only these three can be the same line twice.
-    const same: typeof REFUSALS = [...REFUSALS.slice(0, 2), ['a guard 403', () => json({ error: 'cross-site request refused' }, 403), 'cross-site request refused']];
-    for (const [what, write, text] of same) {
+  const card = (root: ParentNode, title: string): HTMLElement => {
+    const hit = [...root.querySelectorAll<HTMLElement>('.set-group')].find(g => g.querySelector('.set-group-title')?.textContent === title);
+    if (!hit) throw new Error(`no card titled ${title}`);
+    return hit;
+  };
+  /** The titles of the cards that draw `text`, one entry per warning. */
+  const drawnIn = (root: ParentNode, text: string) => warnings(root, text).map(w => w.closest('.set-group')?.querySelector('.set-group-title')?.textContent);
+  /** Another value in a row's `<select>`, as the user picks it. */
+  const pick = async (root: ParentNode, name: string, value: string) => {
+    const el = row(root, name).querySelector('select');
+    if (!el) throw new Error(`no select in ${name}`);
+    await act(async () => { el.value = value; el.dispatchEvent(new Event('change', { bubbles: true })); });
+    await settle();
+  };
+  /** A number typed into a row and committed. */
+  const commit = async (root: ParentNode, name: string, value: string) => {
+    const el = row(root, name).querySelector('input');
+    if (!el) throw new Error(`no field in ${name}`);
+    await typeInto(el, value);
+    await blur(el);
+  };
+  const flip = (name: string) => async (root: ParentNode) => {
+    const off = row(root, name).querySelector<HTMLButtonElement>('.set-seg button:not(.on)');
+    if (!off) throw new Error(`nothing to flip in ${name}`);
+    await click(off);
+  };
+  /** Each server-backed card, and one save sent from it. */
+  const CARDS: Array<[string, (root: ParentNode) => Promise<void>]> = [
+    ['Push notifications', flip('Send push notifications')],
+    ['Remote answers', root => commit(root, 'Away after', '321')],
+    ['Write access', flip('Trust tailnet devices')],
+    ['Usage forecast', flip('Record usage history')],
+    ['Git fetch', flip('Auto-fetch')],
+    ['New sessions', root => pick(root, 'New sessions open in', snapshot.launchSurfaceDefault === 'desktop' ? 'dashboard' : 'desktop')],
+  ];
+  const SAVE_REFUSALS: Array<[string, () => Response, string]> = [
+    ['a read-only 403', REFUSALS[1]![1], READ_ONLY_TEXT],
+    ['a bad-token 403', REFUSALS[0]![1], TOKEN_LINE],
+    ['a 500', REFUSALS[2]![1], "Couldn't save the setting (HTTP 500)."],
+  ];
+
+  for (const [title, send] of CARDS) {
+    tally(await test(`a save refused in ${title} says why once, at the end of that card and in no other`, async () => {
+      for (const [what, write, text] of SAVE_REFUSALS) {
+        routes(write, true);
+        const m = await mount();
+        dom.calls.length = 0;
+        await send(m.container);
+        assert.strictEqual(dom.calls.filter(c => c.url === '/api/settings' && c.init?.method === 'POST').length, 1, `${what}: one save sent`);
+        assert.deepStrictEqual(drawnIn(m.container, text), [title], what);
+        assert.ok(card(m.container, title).querySelector('.set-rows')?.lastElementChild?.textContent?.includes(text), `${what}: last in the card`);
+        await m.unmount();
+      }
+    }));
+  }
+
+  tally(await test('two settings of one card refused alike show the reason once', async () => {
+    routes(REFUSALS[1]![1], true);
+    const m = await mount();
+    await commit(m.container, 'Away after', '321');
+    await commit(m.container, 'Answer window', '123');
+    assert.deepStrictEqual(drawnIn(m.container, READ_ONLY_TEXT), ['Remote answers']);
+    await m.unmount();
+  }));
+
+  tally(await test('a save accepted in Write access clears a 403 held by Git fetch, and leaves a 500 held there', async () => {
+    for (const [what, refusal, text] of SAVE_REFUSALS) {
+      let write = refusal;
+      routes(() => write(), true);
+      const m = await mount();
+      await flip('Auto-fetch')(m.container);
+      assert.deepStrictEqual(drawnIn(m.container, text), ['Git fetch'], what);
+      write = () => json({ ...snapshot, trustTailnet: true });
+      await flip('Trust tailnet devices')(m.container);
+      assert.deepStrictEqual(drawnIn(m.container, text), what === 'a 500' ? ['Git fetch'] : [], what);
+      await m.unmount();
+    }
+  }));
+
+  // A 500 or no answer is worded by each write for itself, so only these three can be the same line twice.
+  const SAME: typeof REFUSALS = [...REFUSALS.slice(0, 2), ['a guard 403', () => json({ error: 'cross-site request refused' }, 403), 'cross-site request refused']];
+
+  tally(await test('the same refusal from the switch and from a save in its card shows once, under the switch; a different one shows as well', async () => {
+    for (const [what, write, text] of SAME) {
       routes(write, true);
       const m = await mount();
-      await click(segOn(m.container, 'Trust tailnet devices'));
-      assert.strictEqual(warnings(m.container, text).length, 1, `${what}: the save alone`);
+      await commit(m.container, 'Away after', '321');
+      assert.deepStrictEqual(drawnIn(m.container, text), ['Remote answers'], `${what}: the save alone`);
       await click(segOn(m.container, 'Remote answers'));
-      assert.strictEqual(warnings(m.container, text).length, 1, `${what}: both`);
+      assert.deepStrictEqual(drawnIn(m.container, text), ['Remote answers'], `${what}: both`);
       assert.ok(row(m.container, 'Remote answers').nextElementSibling?.textContent?.includes(text), what);
       await m.unmount();
     }
     let write = REFUSALS[1]![1];
     routes(() => write(), true);
     const m = await mount();
-    await click(segOn(m.container, 'Trust tailnet devices'));
+    await commit(m.container, 'Away after', '321');
     write = REFUSALS[2]![1];
     await click(segOn(m.container, 'Remote answers'));
     assert.deepStrictEqual([warnings(m.container, READ_ONLY_TEXT).length, warnings(m.container, 'Failed (500).').length], [1, 1]);
+    await m.unmount();
+  }));
+
+  tally(await test('mirror: the same refusal from the switch and from a save in another card shows in each of the two cards', async () => {
+    for (const [what, write, text] of SAME) {
+      routes(write, true);
+      const m = await mount();
+      await click(segOn(m.container, 'Trust tailnet devices'));
+      await click(segOn(m.container, 'Remote answers'));
+      assert.deepStrictEqual(drawnIn(m.container, text), ['Remote answers', 'Write access'], what);
+      await m.unmount();
+    }
+  }));
+
+  /** The page with a handle on the setting the rail's tree writes, so a case can switch between Shared and Local without remounting. */
+  const mountWithTabs = async () => {
+    let update: ReturnType<typeof useSettings>['update'] = () => {};
+    const Tabs = () => { ({ update } = useSettings()); return null; };
+    localStorage.setItem('dashboard.settings', JSON.stringify({ settingsTab: 'shared' }));
+    const m = await render(createElement(SettingsProvider, null, createElement(Tabs), createElement(SettingsView)));
+    return { m, show: async (settingsTab: 'local' | 'shared') => { await act(async () => { update({ settingsTab }); }); await settle(); } };
+  };
+  const settingsGets = () => dom.calls.filter(c => c.url.startsWith('/api/settings') && c.init?.method !== 'POST').length;
+
+  tally(await test('settings that could not be read are read again on Shared → Local → Shared: two GETs, no warning, the controls drawn', async () => {
+    let up = false;
+    dom.onFetch(url => (url.startsWith('/api/settings') ? (up ? json(snapshot) : json({ error: 'nope' }, 500)) : json({}, 404)));
+    dom.calls.length = 0;
+    const { m, show } = await mountWithTabs();
+    assert.deepStrictEqual([settingsGets(), warnings(m.container, LOAD_WARNING).length], [1, 1]);
+    up = true;
+    await show('local');
+    assert.strictEqual(settingsGets(), 1, 'Local reads nothing');
+    await show('shared');
+    assert.deepStrictEqual([settingsGets(), warnings(m.container, LOAD_WARNING).length], [2, 0]);
+    for (const name of GATED_ROWS) assert.ok(row(m.container, name).querySelector('.set-seg, select'), `${name} draws its control`);
+    await m.unmount();
+  }));
+
+  tally(await test('mirror: with the settings read, Shared → Local → Shared sends no second GET', async () => {
+    dom.onFetch(url => (url.startsWith('/api/settings') ? json(snapshot) : json({}, 404)));
+    dom.calls.length = 0;
+    const { m, show } = await mountWithTabs();
+    await show('local');
+    await show('shared');
+    assert.strictEqual(settingsGets(), 1);
+    await m.unmount();
+  }));
+
+  tally(await test('Local › Theme: each swatch carries its own theme and no colour of its own (#952)', async () => {
+    dom.onFetch(() => json({}, 404));
+    const { m, show } = await mountWithTabs();
+    await show('local');
+    const swatches = [...m.container.querySelectorAll<HTMLElement>('.set-swatch')];
+    assert.deepStrictEqual(swatches.map(s => s.dataset.theme), THEMES.map(t => t.id));
+    for (const s of swatches) assert.deepStrictEqual([...s.children].map(c => c.getAttribute('style')), [null, null, null]);
     await m.unmount();
   }));
 
