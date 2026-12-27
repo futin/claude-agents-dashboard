@@ -130,8 +130,8 @@ questions spread over consecutive calls, still asked back to back before anythin
 | Question | Form |
 | --- | --- |
 | Delete the merged set | one question: delete all (N branches, M remote copies, K worktrees) / let me pick / keep all |
-| Superseded | multiSelect of branch name, age, local/remote presence and why (`all N changed files identical on origin/<trunk>`); ticked = delete, id `superseded:<n>`, answers key `superseded` |
-| Abandoned and gone-unproven | multiSelect of branch name, age, commits ahead, local/remote presence; ticked = delete |
+| Superseded | multiSelect of branch name, age, commits not on `origin/<trunk>`, local/remote presence and why (`all N changed files identical on origin/<trunk>`); ticked = delete, id `superseded:<n>`, answers key `superseded` |
+| Abandoned and gone-unproven | multiSelect of branch name, age, commits not on `origin/<trunk>`, local/remote presence; ticked = delete |
 | Carry local trunk commits | one question, asked first, only when the trunk is PR-only and ahead of origin: open a PR (push `sync/<trunk>-<YYYYMMDD-HHMM>`, reset the local trunk to `origin/<trunk>`, open the PR) / leave on the trunk. Never answered by `unattended`. |
 | Unpushed survivors | multiSelect of local-only or ahead branches; ticked = push with upstream. Not asked in downgraded repos. |
 | Each stash | branch it and push / branch it, keep local / drop / keep as stash (push option omitted when downgraded) |
