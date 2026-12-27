@@ -7,7 +7,7 @@ import {
   DEFAULT_ANSWER_SECS, DEFAULT_GIT_FETCH_SECS, DEFAULT_IDLE_SECS, DEFAULT_LAUNCH_SURFACE, DEFAULT_NOTIFY, DEFAULT_TRUST_TAILNET, GIT_FETCH_SECS, MAX_ANSWER_SECS, MAX_IDLE_SECS,
   MAX_PINNED_PROJECTS, MIN_ANSWER_SECS, NOTIFY_EVENTS, SETTINGS_FILE, settingsPath,
   clampAnswerSecs, clampIdleSecs, clampPinned, detectAnswerOverride, detectIdleOverride,
-  getGitFetchSecs, getPinnedProjects, getSettings, parseGitFetchSecs, resetSettings, setPinned, setPinOrder, setSettings
+  getGitFetchSecs, getPinnedProjects, getSettings, parseGitFetchSecs, recordingState, resetSettings, setPinned, setPinOrder, setSettings
 } from '../../server/lib/settings.js';
 import { accountParam, projectParams, scanOverrides } from '../../server/api.js';
 import { overrideAtomicRename } from '../../server/lib/atomic-write.js';
@@ -460,6 +460,16 @@ export function run(): number {
   if (test('recordUsageHistory: defaults off', () => {
     inTmpCwd(() => {
       assert.strictEqual(getSettings().recordUsageHistory, false);
+    });
+  })) p++; else f++;
+
+  if (test('recordingState: SHOW_USAGE is the outer gate, the setting the inner one, and usageOff names the outer one only', () => {
+    inTmpCwd(() => {
+      for (const on of [true, false]) {
+        setSettings({ recordUsageHistory: on });
+        assert.deepStrictEqual(recordingState(true), { recording: on });
+        assert.deepStrictEqual(recordingState(false), { recording: false, usageOff: true });
+      }
     });
   })) p++; else f++;
 

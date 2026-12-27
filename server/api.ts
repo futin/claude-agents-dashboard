@@ -63,7 +63,7 @@ import {
 import { notifyPermission } from './lib/permissions.js';
 import { failurePhrase, maybeSend, sendTest } from './lib/notify.js';
 import { getState, setEnabled } from './lib/remoteState.js';
-import { GIT_FETCH_SECS, getPinnedProjects, getSettings, setPinOrder, setPinned, setSettings } from './lib/settings.js';
+import { GIT_FETCH_SECS, getPinnedProjects, getSettings, recordingState, setPinOrder, setPinned, setSettings } from './lib/settings.js';
 import { fetchAll, markGitWatched } from './lib/git-fetch.js';
 import {
   desktopAvailable, handOverInFlight, openDesktopUrl, releaseDesktopLaunch, reserveDesktopLaunch, resumeUrl
@@ -100,7 +100,7 @@ import type {
   AnalyticsResponse, GitQuickRequest, ManagementIndex, MessageWaitResult, OpenFolderResponse, PinRow, PinsResponse, PinsSavedError, PlanWaitResult, ScopeConfig,
   SessionMessage, SessionPlan, SessionPrInfo, SessionPrResponse, SessionQuestion, SessionsResponse, SessionChat, SessionDetail, SessionSpend, SpawnRequest, SpendBatch,
   ProjectRef, ServerSettings, SpawnResponse,
-  UsageHistoryResponse, WaitResult, ConnectionOrigin, WriteAccess,
+  UsageHistoryResponse, UsageRatesResponse, WaitResult, ConnectionOrigin, WriteAccess,
   ReconcileReport, RoutineFile, RoutineJob, RoutineJobRow, RoutineRunsResponse, RoutinesResponse, RoutineValidateResponse, Session,
   AccountResponse, GitFetchResponse, HealthResponse, NotifyTestResponse, OkResponse, RemoteAnswerToggleResponse, RoutineErrorsResponse,
   RoutineWriteResponse, StopResponse, TranscribeResponse,
@@ -721,7 +721,7 @@ export function serveUsageProfile(config: Config, res: ServerResponse, account: 
   try {
     const now = Date.now();
     sendJson(res, 200, shapeUsageProfile({
-      recording: getSettings().recordUsageHistory,
+      ...recordingState(config.showUsage),
       state: account ? accountProfile(account) : defaultProfile(),
       weekly: (config.showUsage && (account ? accountUsage(account) : defaultUsage()).usage?.sevenDay) || null,
       nowMs: now,
@@ -846,11 +846,11 @@ export async function serveReleases(res: ServerResponse): Promise<void> {
  * `dir` is injectable so a test can point all three readers at a fixture;
  * production passes the folder of the account asked for, or the default one's.
  */
-export async function serveUsageRates(res: ServerResponse, dir: string | undefined = servedUsageDir()): Promise<void> {
+export async function serveUsageRates(config: Config, res: ServerResponse, dir: string | undefined = servedUsageDir()): Promise<void> {
   const now = Date.now();
   try {
-    const recording = getSettings().recordUsageHistory;
-    if (!recording) return sendJson(res, 200, emptyRates(now, false));
+    const state = recordingState(config.showUsage);
+    if (!state.recording) return sendJson(res, 200, { ...emptyRates(now, false), ...state } satisfies UsageRatesResponse);
     const samples = readRecentSamples(dir, RATES_HISTORY_BYTES);
     const ledger = readLedgerSince(now - BASELINE_MS, dir);
     const startMs = ledgerStartMs(dir);
@@ -858,16 +858,16 @@ export async function serveUsageRates(res: ServerResponse, dir: string | undefin
     // ~1.4 s of fits, which used to hold every other request behind it.
     const intervals = joinIntervals(samples, ledger, startMs);
     const bands = await separationBands(intervals, now, dir);
-    sendJson(res, 200, shapeUsageRates({ recording, samples, ledger, ledgerStartMs: startMs, nowMs: now, intervals, bands }));
+    sendJson(res, 200, shapeUsageRates({ recording: true, samples, ledger, ledgerStartMs: startMs, nowMs: now, intervals, bands }));
   } catch {
     sendJson(res, 200, emptyRates(now, false, true));
   }
 }
 
 /** `GET /api/usage/accounts` — tokens of the last 7 days by account. Fails open to an empty 200, as the other usage pages do. */
-export function serveAccountTokens(res: ServerResponse, nowMs: number = Date.now()): void {
+export function serveAccountTokens(config: Config, res: ServerResponse, nowMs: number = Date.now()): void {
   try {
-    sendJson(res, 200, { recording: getSettings().recordUsageHistory, ...accountTokens(nowMs) } satisfies AccountTokensResponse);
+    sendJson(res, 200, { ...recordingState(config.showUsage), ...accountTokens(nowMs) } satisfies AccountTokensResponse);
   } catch {
     const none: AccountTokensResponse = { recording: false, sinceT: nowMs, nowT: nowMs, fromT: null, accounts: [], unknown: 0, error: true };
     sendJson(res, 200, none);
@@ -884,17 +884,18 @@ function historyDays(raw: string | null): number {
  * `GET /api/usage/history?days=N` — recorded 5-hour and weekly utilization over the last N days, downsampled, with recording gaps.
  *
  * Served whenever the log has data, recording on or off: switching recording off stops new samples, it does not hide the past, and `recording`
- * tells the view why the line stops. Fails open to a 200 with empty series and one gap over the range — the same posture as `serveUsageRates`.
+ * and `usageOff` tell the view why the line stops. Fails open to a 200 with empty series and one gap over the range — the same posture as `serveUsageRates`.
  * `dir` and `nowMs` are injectable for tests.
  */
-export function serveUsageHistory(res: ServerResponse, query: URLSearchParams, dir: string | undefined = servedUsageDir(), nowMs: number = Date.now()): void {
+export function serveUsageHistory(
+  config: Config, res: ServerResponse, query: URLSearchParams, dir: string | undefined = servedUsageDir(), nowMs: number = Date.now()
+): void {
   const days = historyDays(query.get('days'));
   const sinceMs = nowMs - days * 86_400_000;
   const head = { days, sinceT: sinceMs, nowT: nowMs };
   try {
-    const recording = getSettings().recordUsageHistory;
     const series = buildUsageHistory(readSamplesSince(sinceMs, dir), { sinceMs, nowMs });
-    const body: UsageHistoryResponse = { recording, ...head, ...series };
+    const body: UsageHistoryResponse = { ...recordingState(config.showUsage), ...head, ...series };
     sendJson(res, 200, body);
   } catch {
     sendJson(res, 200, emptyHistory(days, sinceMs, nowMs, true));

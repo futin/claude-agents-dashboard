@@ -129,11 +129,13 @@ export async function run(): Promise<number> {
     }));
 
     tally(await test('a new account: its limits, and that the forecast needs history first', async () => {
-      const m = await mount(TWO, { picked: 'acct-2', routes: { '/api/usage/profile': fresh() } });
-      assert.strictEqual($(m.container, '.usg-none').textContent,
-        'Not enough history yetThe forecast starts once this account has been recorded for a while. Its limits above are live.');
-      assert.ok(m.container.querySelector('.statstrip')?.textContent?.includes('1%'));
-      await m.unmount();
+      for (const walkAbsent of ['no-rate', 'measuring'] as const) {
+        const m = await mount(TWO, { picked: 'acct-2', routes: { '/api/usage/profile': fresh({ walkAbsent }) } });
+        assert.strictEqual($(m.container, '.usg-none').textContent,
+          'Not enough history yetThe forecast starts once this account has been recorded for a while. Its limits above are live.');
+        assert.ok(m.container.querySelector('.statstrip')?.textContent?.includes('1%'));
+        await m.unmount();
+      }
     }));
 
     tally(await test('every other reason for no walk keeps its own words, and so does the one-account page', async () => {
@@ -143,6 +145,8 @@ export async function run(): Promise<number> {
         [TWO, fresh({ walkAbsent: 'no-window', utilizationPct: null }), /have not been read yet/],
         [TWO, fresh({ utilizationPct: null }), /No current burn rate/],
         [TWO, learned, /No current burn rate/],
+        [TWO, { ...learned, walkAbsent: 'measuring' }, /The burn rate is not measured yet/],
+        [accountsOf([account(1)]), fresh({ walkAbsent: 'measuring' }), /The burn rate is not measured yet/],
         [accountsOf([account(1)]), fresh(), /No current burn rate/]
       ];
       for (const [accounts, body, text] of cases) {
@@ -151,6 +155,30 @@ export async function run(): Promise<number> {
         assert.ok(!m.container.querySelector('.usg-none'), String(text));
         await m.unmount();
       }
+    }));
+
+    tally(await test('not recording: each page advises the setting, but with SHOW_USAGE=false all three say that instead (#951)', async () => {
+      const off = { recording: false };
+      const pages: [string, string, object][] = [
+        ['forecast', '/api/usage/profile', fresh({ ...off, walkAbsent: 'recording-off' })],
+        ['rates', '/api/usage/rates', { ...usageRates, ...off, models: [] }],
+        ['history', '/api/usage/history', { ...usageHistory, ...off, fiveHour: [], weekly: [] }]
+      ];
+      for (const [tab, route, body] of pages) {
+        const bySetting = await mount(TWO, { tab, picked: 'acct-1', routes: { [route]: body } });
+        assert.match($(bySetting.container, '.up-off').textContent ?? '', /Turn on Record usage history in Settings/, tab);
+        await bySetting.unmount();
+        const m = await mount(TWO, { tab, picked: 'acct-1', routes: { [route]: { ...body, usageOff: true } } });
+        assert.strictEqual($(m.container, '.up-off').textContent, 'Usage is turned off on this server (SHOW_USAGE=false), so nothing is being recorded.', tab);
+        assert.ok(!/Turn on/.test(m.container.textContent ?? ''), tab);
+        await m.unmount();
+      }
+    }));
+
+    tally(await test('History with usage turned off still says where the recorded readings end', async () => {
+      const m = await mount(TWO, { tab: 'history', picked: 'acct-1', routes: { '/api/usage/history': { ...usageHistory, recording: false, usageOff: true } } });
+      assert.match($(m.container, '.up-off').textContent ?? '', /SHOW_USAGE=false\), so nothing is being recorded\. The history ends at .+\.$/);
+      await m.unmount();
     }));
   } finally {
     await dom.restore();

@@ -73,7 +73,8 @@ the readers that know only one account get the default one's; [the Usage pages](
   `expired` outranks `signed-out` so a blank blob in one store cannot suppress a token
   that renews itself in another).
 - **Toggle:** `SHOW_USAGE=false` disables the feature entirely (no fetch, no keychain
-  read). Default on.
+  read). It also stops the usage recorder, whatever **Record usage history** says: the
+  usage pages then say usage is turned off, and that Settings row is disabled. Default on.
 
 ### Automatic renewal (`lib/token-refresh.ts`)
 

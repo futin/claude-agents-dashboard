@@ -76,6 +76,21 @@ export async function run(): Promise<number> {
     assert.deepEqual([body.recording, body.accounts[1]?.tokens], [false, 4000]);
   })));
 
+  const ROUTES = ['/api/usage/profile', '/api/usage/rates', '/api/usage/accounts', '/api/usage/history'];
+  for (const [showUsage, setting, want] of [
+    [false, true, { recording: false, usageOff: true }], [false, false, { recording: false, usageOff: true }],
+    [true, true, { recording: true }], [true, false, { recording: false }]
+  ] as const) {
+    check(await testAsync(`SHOW_USAGE=${showUsage}, Record usage history ${setting ? 'On' : 'Off'}: all four usage bodies say ${JSON.stringify(want)} (#951)`, () => bed(async b => {
+      setSettings({ recordUsageHistory: setting });
+      for (const route of ROUTES) {
+        const { status, json } = await b.h.req(route);
+        const said = Object.fromEntries(Object.entries(json ?? {}).filter(([k]) => ['recording', 'usageOff', 'error'].includes(k)));
+        assert.deepEqual([status, said], [200, want], route);
+      }
+    }, { env: `SHOW_USAGE=${showUsage}\nSKIP_PROC_SCAN=true\n` })));
+  }
+
   check(await testAsync('the ledger of a one-account past counts as the main account\'s, also when nothing handed it over yet', () => bed(async b => {
     plant(b.h.home, [line(HOUR, 900)]);
     assert.equal((await ask(b)).accounts[0]?.tokens, 900);

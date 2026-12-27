@@ -36,6 +36,9 @@ export const NOTIFY_EVENT_ROWS = [
 /** Fails `pnpm typecheck` when a `NotifyEvent` has no row, so Settings never ships an event without its toggle. */
 type NotifyEventRowsComplete = NoneMissing<Exclude<NotifyEvent, (typeof NOTIFY_EVENT_ROWS)[number]['key']>>;
 
+/** The note of every Settings row that `SHOW_USAGE=false` makes useless: the two usage events, and Record usage history. */
+export const USAGE_HIDDEN_NOTE = 'Usage is hidden (SHOW_USAGE=false) on this server.';
+
 const USAGE_EVENTS: ReadonlySet<NotifyEvent> = new Set(['usage-limit', 'usage-reset']);
 
 /**
@@ -49,7 +52,7 @@ export function notifyRowState(
 ): { disabled: boolean; note: string | null } {
   const pushOff = !s.notifyAvailable;
   if (!USAGE_EVENTS.has(key)) return { disabled: pushOff, note: null };
-  if (!s.usageAvailable) return { disabled: true, note: 'Usage is hidden (SHOW_USAGE=false) on this server.' };
+  if (!s.usageAvailable) return { disabled: true, note: USAGE_HIDDEN_NOTE };
   if (pushOff) return { disabled: true, note: null };
   if (!s.recordUsageHistory) return { disabled: true, note: 'Turn on Record usage history under Usage forecast to use this.' };
   return { disabled: false, note: null };

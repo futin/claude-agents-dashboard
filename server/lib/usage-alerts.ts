@@ -15,7 +15,7 @@ import type { Config } from './config.js';
 import { writeFileAtomic } from './atomic-write.js';
 import { sendUsageEvent, usageCanSend } from './notify.js';
 import { claudeHome } from './paths.js';
-import { getSettings } from './settings.js';
+import { recordingState } from './settings.js';
 import { sameWindow } from './usage-history.js';
 
 /** One usage fetch, reduced to what the detector judges. */
@@ -221,7 +221,7 @@ function writeLedger(ledger: UsageAlertLedger): boolean {
 export function onUsageReading(limits: UsageLimits | null, now: number = Date.now(), folder: LoginFolder | null = null): void {
   try {
     const config = armed;
-    if (!config || !config.showUsage || !getSettings().recordUsageHistory) return;
+    if (!config || !recordingState(config.showUsage).recording) return;
     const profile = readAccountProfile(homeOverride ?? undefined, folder);
     if (!profile || profile.email === '') return;
 

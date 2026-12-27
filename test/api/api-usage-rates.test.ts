@@ -49,6 +49,8 @@ const RESETS = ['2026-08-29T13:00:00.000Z', '2026-08-30T13:00:00.000Z', '2026-08
 /** One weekly window across every weekly fixture below — none of them spans a reset. */
 const WEEK_RESETS = '2026-09-07T07:59:59.840279+00:00';
 const ENV = 'SHOW_USAGE=false\nSKIP_PROC_SCAN=true\n';
+/** For the cases that need a fit: with `SHOW_USAGE=false` the route is empty. It reads files only, so no login is asked for. */
+const USAGE_ENV = 'SHOW_USAGE=true\nSKIP_PROC_SCAN=true\n';
 
 /** The last sample `fixtureDir` writes — five minutes into its second date. */
 const FIXTURE_END = T0 + DAY + 5 * MIN;
@@ -345,10 +347,10 @@ function liveFixtureDir(days = 6, perDay = 240): string {
 }
 
 /** A harness server whose state dir — settings, history and ledger — is `dir`, so the route reads the fixture with recording on. */
-async function withStateDir(dir: string, fn: (h: Harness) => Promise<void>): Promise<void> {
+async function withStateDir(dir: string, fn: (h: Harness) => Promise<void>, env = USAGE_ENV): Promise<void> {
   resetSettings();
   try {
-    await withServer(ENV, fn, undefined, { stateDir: dir });
+    await withServer(env, fn, undefined, { stateDir: dir });
   } finally {
     resetSettings();
   }
@@ -878,7 +880,8 @@ export async function run(): Promise<number> {
       process.chdir(prev);
       if (prevStateDir === undefined) delete process.env.DASHBOARD_STATE_DIR; else process.env.DASHBOARD_STATE_DIR = prevStateDir;
     }
-    await withServer(ENV, async h => {
+    // USAGE_ENV, because with SHOW_USAGE=false `recording` is false whatever the cache holds.
+    await withServer(USAGE_ENV, async h => {
       const reply = await h.req('/api/usage/rates');
       assert.equal(reply.json?.recording, false, 'the harness home has no settings file, so recording is the default');
     });
@@ -898,14 +901,21 @@ export async function run(): Promise<number> {
     });
   }));
 
+  check(await testAsync('GET /api/usage/rates with SHOW_USAGE=false: the empty body, though the setting is On and there is a ledger to fit (#951)', async () => {
+    await withStateDir(liveFixtureDir(4, 30), async h => {
+      const { json } = await h.req('/api/usage/rates');
+      assert.deepStrictEqual(sansClock(json), sansClock({ ...emptyRates(Date.now(), false), usageOff: true }));
+    }, ENV);
+  }));
+
   check(await testAsync('GET /api/usage/rates: a second account with the same models is not judged on the first one\'s error bands', async () => {
     const [fresh, known] = [liveFixtureDir(2, 30), liveFixtureDir(4, 30)];
     resetSeparationMemo();
     const direct = sansClock(bodyFor(known, Date.now()));
     resetSeparationMemo();
-    await withStateDir(known, async () => {
+    await withStateDir(known, async h => {
       // The route's own reader on each account's folder, which is what `?account=` turns into.
-      const server = http.createServer((req, res) => void serveUsageRates(res, req.url === '/fresh' ? fresh : known));
+      const server = http.createServer((req, res) => void serveUsageRates(h.cfg, res, req.url === '/fresh' ? fresh : known));
       await new Promise<void>(done => server.listen(0, '127.0.0.1', done));
       const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
       try {
