@@ -206,8 +206,10 @@ Setting Tailscale up, publishing to the tailnet with `pnpm tailnet` and phone us
 
 ## Gotchas
 
-- **`pnpm tailnet` no longer needs its port kept in sync** — it reads `WEB_PORT` from
-  `.env` through `loadConfig`, and fronts nothing else. Registering against a port nothing
+- **`pnpm tailnet` needs no port typed or kept in sync, but a change of `WEB_PORT` leaves the old registration behind** — it reads `WEB_PORT` from
+  `.env` through `loadConfig`, and fronts nothing else. Run it again after a change: over HTTPS that moves 443 to the new port. A plain-HTTP listener keeps its
+  old number, and `up --http`, `down --http` and `status` name it with the command that removes it
+  ([tailscale-setup](../workflows/tailscale-setup.md#after-a-change-of-web_port)). Registering against a port nothing
   is listening on is allowed and warned about, not refused — the registration persists,
   and the phone sees a 502 until `pnpm dev` starts. If you edited `WEB_PORT` without
   restarting `pnpm dev`, that is exactly the state you are in: config is read once, at
