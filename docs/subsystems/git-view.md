@@ -130,8 +130,8 @@ disabled; a `working` or `question` row is "Syncing" (no "open" suffix: the cyan
 `ChatDrawer` over Management. So is an `incomplete` row with `apiError` and a live process: a server error's retry can land seconds later
 ([sessions](sessions.md)), and forgetting the run would re-arm Sync beside a child still at work. The same holds for an `incomplete` row with `turnOpen` and a
 live process: git-sync's `verify` is one command that installs dependencies and runs every check, and it can be silent for longer than the Active window
-([session status](session-status.md#the-status-machine-the-left-dot)). Such a run ends with its process, so a child that hangs keeps the key on "Syncing",
-which opens the chat, where Stop is for a child this server started. An ended row or a failed launch is
+([session status](session-status.md#the-status-machine-the-left-dot)). Such a run lasts as long as its process, so a child that hangs keeps the key on
+"Syncing", which opens the chat, where Stop is for a child this server started; once its row leaves the payload, the limits below apply. An ended row or a failed launch is
 forgotten (`reconcileRuns` in `client/src/lib/gitSyncRuns.ts`), and each payload that forgets any run re-polls git stats once. A row missing from the
 payload is not an end, since the scan caps rows by recency and a sync parked on its question writes nothing, so absence ends a run only 24h after launch
 once its row has shown, or 10 min after launch if it never has: a launch that failed while no tab watched leaves no trace once the server drops it.

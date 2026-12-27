@@ -21,7 +21,8 @@ const STATUS = 'incomplete';
 const ROOTS = ['server', 'client/src', 'shared'] as const;
 
 const ASKS_THE_PROCESS = 'refuses a row with stopState or processLive itself; with no process left, a silent turn is what a resume is for';
-const COPIES_A_TERMINAL = 'a terminal row carries no processLive, so a killed session with an open turn looks like a silent one: refusing would leave it without a copy';
+const COPIES_A_TERMINAL =
+  'a terminal row has no processLive, and a killed session keeps an open turn while another claude shares its folder: refusing would leave it without a copy';
 
 /** `file#function` → why it may compare without `turnOpen`. A known defect does not belong here without the issue that removes it. */
 const EXCEPTIONS: Record<string, string> = {
@@ -97,7 +98,7 @@ export function run(): number {
     assert.deepStrictEqual(Object.keys(EXCEPTIONS).filter(at => !blind.includes(at)), []);
   })) p++; else f++;
 
-  if (test('mirror: each form of the comparison is caught; naming turnOpen beside it, a list, a type, an assignment and a comment are not', () => {
+  if (test('mirror: each direct form of the comparison is caught; naming turnOpen beside it, a list, a type, an assignment and a comment are not', () => {
     const cases: [string, string[]][] = [
       ["function over(s) { return s.status === 'incomplete'; }", ['over']],
       ["const over = (s) => 'incomplete' !== s.status;", ['over']],

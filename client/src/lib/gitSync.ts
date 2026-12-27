@@ -98,8 +98,8 @@ export function syncRequest(repo: OkRepo, s: SyncSettings, host: SyncHost): Spaw
  * question writes nothing, so absence only ends a run after `SYNC_UNSEEN_TTL_MS` — or `SYNC_NEVER_SEEN_TTL_MS` for a run whose row never showed.
  * Nor is an `incomplete` row whose process is still alive, in two cases, because forgetting the run would re-arm Sync beside a child still at work. One is an
  * API error: a server error's retry can land seconds later, and the row goes `idle` when it turns stale, which bounds the wait. The other is an open turn
- * (`turnOpen`): `verify` can run longer than the Active window without writing a record. Only the end of the process bounds that one, so a child that hangs
- * keeps the key on "Syncing", which opens the chat, where Stop is for a child this server started.
+ * (`turnOpen`): `verify` can run longer than the Active window without writing a record. That one lasts as long as the process does, so a child that hangs
+ * keeps the key on "Syncing", which opens the chat, where Stop is for a child this server started. Once its row leaves the payload, the limits above apply.
  */
 export function syncPhase(run: SyncRun, data: SessionsResponse | null, nowMs: number): SyncPhase {
   if (!data) return { kind: 'unseen' };
