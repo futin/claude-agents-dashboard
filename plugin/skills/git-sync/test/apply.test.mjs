@@ -940,7 +940,7 @@ test('B4.10 a downgraded repo never pushes a carry branch', (t) => {
   assert.equal(localTip(w, 'main'), tip)
 })
 
-// #942, R54: one timeout ends the network part of the run. Each hung push may take the whole network timeout, so a plan with many of them took an hour.
+// #942, R55: one timeout ends the network part of the run. Each hung push may take the whole network timeout, so a plan with many of them took an hour.
 test('T11.23 network-timeout: after one remote deletion that timed out no other network action starts, and a local one still runs', (t) => {
   const w = world(t)
   const names = ['r1', 'r2', 'r3', 'r4']

@@ -212,7 +212,7 @@ export function readState(ctx, name) {
 export function writeState(ctx, name, obj) {
   fs.mkdirSync(ctx.stateDir, { recursive: true })
   const file = path.join(ctx.stateDir, `${name}.json`)
-  // Renamed into place: `verify` and `apply` write theirs many times over a run (R54, R55), and a kill halfway through a write would lose what was already
+  // Renamed into place: `verify` and `apply` write theirs many times over a run (R55, R56), and a kill halfway through a write would lose what was already
   // saved. The pid keeps two runs that share this directory off each other's copy; one that a kill leaves behind goes with the next preflight's reset.
   const next = `${file}.${process.pid}.tmp`
   fs.writeFileSync(next, `${JSON.stringify(obj, null, 2)}\n`)
@@ -220,7 +220,7 @@ export function writeState(ctx, name, obj) {
 }
 
 // A state write that must not be the reason a phase ends: the state an engine failure leaves behind (R51), where the caller is about to rethrow the error
-// that matters more than the record of it, and the progress `verify` and `apply` save as they go (R54, R55), where the work itself goes on. A write that
+// that matters more than the record of it, and the progress `verify` and `apply` save as they go (R55, R56), where the work itself goes on. A write that
 // fails (a full disk, say) is dropped. True when the state is on disk.
 function trySaveState(ctx, name, obj) {
   try {
@@ -638,7 +638,7 @@ export function scanStaged(ctx) {
   return [...reasons].flatMap(([p, list]) => list.map((reason) => ({ path: p, reason })))
 }
 
-// R56: the refusal's `detail`, which the model reads whole. Everything in one junk directory is one entry that counts its files, since a forgotten
+// R57: the refusal's `detail`, which the model reads whole. Everything in one junk directory is one entry that counts its files, since a forgotten
 // `node_modules/` was a hit per file, and the list stops at a fixed length with `more` counting the entries left out. Secrets come first, so the cap can only
 // hide one behind other secrets.
 const MAX_LISTED_HITS = 50
@@ -1133,7 +1133,7 @@ export function ghStatus(repo) {
 // R47, per root: the numbers of the PRs whose head fetch failed in this run.
 const failedHeadFetches = new Map()
 
-// R47, R54: the roots where a git network call timed out in this run. Each further one may take the full network timeout too, so a PR-head fetch, a push and a
+// R47, R55: the roots where a git network call timed out in this run. Each further one may take the full network timeout too, so a PR-head fetch, a push and a
 // remote deletion are not started there any more.
 const stalledNetwork = new Set()
 
@@ -1143,7 +1143,7 @@ const stalledNetwork = new Set()
 // JSON, so it reaches git only as a full sha, and the PR number only as a positive integer inside the refspec. When the head object is not in this
 // repo yet, one `git fetch` of `refs/pull/<n>/head` brings it in, writing no ref and no FETCH_HEAD (a shared file another run may be reading); a fetch
 // that fails, or that brings in some other commit, leaves the head missing, which proves nothing. It is not tried again in this run, and after one that
-// timed out, or a push that did (R54), no other PR head is fetched either (R47): each may take the full network timeout.
+// timed out, or a push that did (R55), no other PR head is fetched either (R47): each may take the full network timeout.
 function belowPrHead(ctx, pr, tip) {
   const head = pr.headRefOid
   if (head === tip || !Number.isSafeInteger(pr.number) || pr.number <= 0) return null
@@ -2256,7 +2256,7 @@ function nvmrcWarning(root, env) {
 // by stopping early. A failed install is red outright, with the checks it would have unblocked
 // left unrun.
 //
-// R55: the phase has a limit per check and none of its own, so whoever started it may kill it first. verify.json is therefore saved after the install and after
+// R56: the phase has a limit per check and none of its own, so whoever started it may kill it first. verify.json is therefore saved after the install and after
 // each check, marked `partial` until all have run: the report shows what did finish, and `push-trunk` refuses it.
 function verify(ctx) {
   const r = repo(ctx.root, { env: ctx.env })
@@ -2308,7 +2308,7 @@ function verify(ctx) {
 // isn't red or cut short. `ahead` is read straight off the last-known `refs/remotes/origin/<trunk>` — this
 // never fetches first (that's sync's job), so a push race with another machine surfaces as an
 // ordinary rejection below rather than something this phase tries to detect in advance. Ordered
-// per §10.6: not-allowed, then pr-only, then no-verify, then stale-verify, then verify-unfinished (R55), then red, then (R21) the
+// per §10.6: not-allowed, then pr-only, then no-verify, then stale-verify, then verify-unfinished (R56), then red, then (R21) the
 // remote-tracking ref itself, then nothing-to-push, then the push. The verify gates never need
 // `ahead`, so they report `null` for it rather than paying for a `rev-list` before it's known the
 // range is even resolvable — that range is exactly what R21 exists to guard: without a local
@@ -2506,7 +2506,7 @@ function pushBranch(r, a) {
   return ['done', null]
 }
 
-// Every push `apply` makes, a deletion included: one that times out ends the network part of this run (R54).
+// Every push `apply` makes, a deletion included: one that times out ends the network part of this run (R55).
 function applyPush(r, args) {
   const res = git(r.root, [...SAFE_MUTATE_CONFIG, 'push', ...args], { env: r.env, timeoutMs: gitNetTimeoutMs(r.env) })
   if (res.timedOut) stalledNetwork.add(r.root)
@@ -2718,7 +2718,7 @@ function stashBranch(r, a) {
     git(r.root, [...SAFE_MUTATE_CONFIG, 'worktree', 'prune'], opts)
   }
 
-  // R54: the branch is only on this machine and nothing was tried, so the stash stays and the next run can offer it again.
+  // R55: the branch is only on this machine and nothing was tried, so the stash stays and the next run can offer it again.
   if (a.push === true && !r.downgraded && stalledNetwork.has(r.root)) {
     return ['done', name, 'stash kept: its branch is not on origin', { push: 'network-timeout' }]
   }
@@ -2807,7 +2807,7 @@ const APPLY_STEPS = {
   'carry-trunk': (ctx, r, a) => carryTrunk(r, a),
 }
 
-// The kinds that are nothing without the network, skipped once it has stalled (R54). `stash-branch` is not one: it still branches, only its push is left out.
+// The kinds that are nothing without the network, skipped once it has stalled (R55). `stash-branch` is not one: it still branches, only its push is left out.
 const NETWORK_KINDS = new Set(['push-branch', 'delete-remote', 'carry-trunk'])
 
 // R20: `worktree prune` runs first, so a worktree whose directory was deleted by hand no longer holds its branch when the deletions come to it;
@@ -2815,7 +2815,7 @@ const NETWORK_KINDS = new Set(['push-branch', 'delete-remote', 'carry-trunk'])
 // sort, so one kind keeps the plan's order). A linked worktree is refused as in preflight: this tree's HEAD is what `protected` guards, and from a
 // linked tree the main tree's own branch would be hidden from the worktree list `delete-local` consults.
 //
-// R54: apply.json is saved after every action, marked `partial` until the last one has run, so a kill loses the record of the action in flight and no other.
+// R55: apply.json is saved after every action, marked `partial` until the last one has run, so a kill loses the record of the action in flight and no other.
 // Its warning is what `report` prints when no later write replaces that file.
 //
 // R36: once the plan is loaded, apply.json is written on every way out. A failed prune is a warning, not an escape: the actions still run, and a
@@ -2875,7 +2875,7 @@ const REASON_TEXT = {
   'lease-failed': 'remote branch changed or already gone',
   // Of a branch only: a trunk that moved is `trunk-moved`, below.
   'tip-moved': 'the branch moved since the survey',
-  // R54: this action was not tried at all.
+  // R55: this action was not tried at all.
   'network-timeout': 'a network call timed out earlier in this run',
   'in-progress': 'a rebase or bisect is in progress there',
   'git-failed': 'the git command failed',

@@ -236,7 +236,7 @@ test('M5.11c --auto-merged still asks about the dirty worktree of an M5 branch, 
   assert.equal(fs.readFileSync(path.join(wt, 'scratch.txt'), 'utf8'), 'uncommitted\n')
 })
 
-// #942, R54: the re-proof of a deletion is a network call too.
+// #942, R55: the re-proof of a deletion is a network call too.
 test('M5.12 a PR-head fetch that times out in a re-proof ends the network part of apply', (t) => {
   const { w, tip } = grownPr(t, { keepRemote: true })
   ghSays(w, prJson('MERGED', 'd'.repeat(40)))

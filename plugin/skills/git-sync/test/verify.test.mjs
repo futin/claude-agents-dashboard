@@ -652,7 +652,7 @@ test('T9.25 verify takes python3 from the PATH the check runs with, and with nei
   assert.deepEqual([status, checks[0].command], ['green', 'python3 -m pytest -q'])
 })
 
-// #942, R55: a verify that outlives the caller's own limit is killed, and what had already run was lost with it.
+// #942, R56: a verify that outlives the caller's own limit is killed, and what had already run was lost with it.
 function nodeWorld(t) {
   const w = world(t)
   w.rules([])

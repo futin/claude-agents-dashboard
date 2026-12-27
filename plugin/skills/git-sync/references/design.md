@@ -52,7 +52,7 @@ Run state lives in `<git-common-dir>/git-sync/` of the target repo — never com
 | 2 | Sync trunk | script | `fetch --prune origin`, since no phase reads another remote; check out the trunk; rebase it onto the fetched `origin/<trunk>` (never `git pull`). A conflict runs `rebase --abort` and stops; an abort that fails stops as `abort-failed`, and a rebase git refuses to start as `rebase-refused`. A trunk that cannot be checked out stops as `checkout-failed`. A fetch failure stops — classifying against a stale origin is unsafe. |
 | 3 | Survey | script | Read-only classification (§5) plus detected checks (§9) and the push rules (§6). |
 | 4 | Decision round | model + script | Every question at once (§7), as `survey` pre-chunked them; `plan` turns the answers into `plan.json`. Skipped when nothing needs deciding. |
-| 5 | Verify | script | Install when needed, run the checks, write `verify.json` keyed to the trunk HEAD SHA, saved after each check (R55). |
+| 5 | Verify | script | Install when needed, run the checks, write `verify.json` keyed to the trunk HEAD SHA, saved after each check (R56). |
 | 6 | Push trunk | script | Only when verify is not red for this exact SHA, the trunk is ahead of origin, push is allowed and the trunk is not PR-only (§6). |
 | 7 | Apply | script | Execute `plan.json`, re-checking each action first (§10). |
 | 8 | Report | script + model | `report` renders §12; the model relays it as-is. |
@@ -170,7 +170,7 @@ Every other file is read as text, also one git calls binary because of a NUL byt
 holds, say, a private-key header is therefore refused; the user can still commit it by hand. Accepted limit: a token in UTF-16 text, or inside a
 compressed or encrypted file, is not seen.
 
-Output names each hit with its path and reason, never the secret itself, with one entry per junk directory and at most 50 in all (R56). The model additionally
+Output names each hit with its path and reason, never the secret itself, with one entry per junk directory and at most 50 in all (R57). The model additionally
 reads the staged stat (names only, not the diff) before writing the message. The commit follows the session's normal attribution rules.
 
 ## 9. Check discovery
@@ -216,7 +216,7 @@ supervisor over a pipe the command does not inherit. The supervisor's exit code,
 Accepted limit: a check that puts its own child into another process group, or leaves one running with its output closed, leaves that child running.
 
 Each check has a 10-minute timeout. Full output goes to a log file; `verify.json` records per check the command, exit code (null after a timeout), duration and
-log path, so the model reads a log tail only when a check fails. The phase as a whole has no limit; one that is killed leaves the finished checks behind (R55).
+log path, so the model reads a log tail only when a check fails. The phase as a whole has no limit; one that is killed leaves the finished checks behind (R56).
 A `.nvmrc` that does not match the active node version is a report warning, never a switch.
 
 ## 10. Safety invariants
@@ -228,15 +228,15 @@ A `.nvmrc` that does not match the active node version is a report warning, neve
 4. `push-branch` never forces; a non-fast-forward rejection is reported.
 5. Stashes are addressed by SHA, never by `stash@{n}`, because indexes shift as others are dropped. `stash-branch` builds the branch in a temporary detached
    worktree at the stash's base, applies the stash there, scans the result (§8), commits, and drops the stash only after the branch commit exists; a
-   conflict or a scan hit keeps the stash and skips. A push left out after a network timeout keeps the stash too (R54).
+   conflict or a scan hit keeps the stash and skips. A push left out after a network timeout keeps the stash too (R55).
 6. `push-trunk` refuses unless `verify.json` exists for the current trunk HEAD SHA with a status of green or unverified, from a verify that finished
-   (R55).
+   (R56).
 7. Every deleted branch's name and tip SHA is appended to `deleted.log`, and the report prints one `git branch <name> <sha>` recovery line per deleted
    local branch and one `git push origin <sha>:refs/heads/<name>` per deleted remote branch.
 8. The script waits only on processes it started; it starts no servers and never kills by pattern. When it dies, the process group of a check, an
    install or a network git call it was running is killed at the supervisor's next look, 500 ms apart (§9, with its accepted limit; R46).
 9. Apply order: stash actions, worktree removals, branch pushes, remote deletions, local deletions, `carry-trunk`. One failed action does not stop the rest;
-   a git network call that times out ends the network part of the run (R54).
+   a git network call that times out ends the network part of the run (R55).
 10. Re-running the whole skill is always safe; a second run on a tidy repo changes nothing.
 11. `carry-trunk` moves the trunk only after its carry branch is on `origin`, only by `reset --keep`, and only when HEAD is the trunk at the surveyed tip.
 
@@ -250,7 +250,7 @@ retried; "re-run /git-sync" is suggested only when that `detail` is a non-fast-f
 trunk or a missing `origin/<trunk>` would fail again.
 A result that is not a stop carries a `reason` code, which `report` words from the engine's `REASON_TEXT` (R24, R25). Three of them name one case each:
 `trunk-moved` is a trunk that moved after the survey, while `tip-moved` is said of a branch only; `network-timeout` is an action not tried because an earlier
-network call timed out (R54); `verify-unfinished` is `push-trunk` refusing a verify that was cut short (R55).
+network call timed out (R55); `verify-unfinished` is `push-trunk` refusing a verify that was cut short (R56).
 Exit code 1 is not a stop: with `Usage:` on stderr it is a malformed call, and anything else is an engine failure the skill stops on (R33),
 recorded in the phase's state file as `engine-failure` (R51).
 
@@ -306,11 +306,11 @@ stub returning canned JSON. Commit dates are fixed with `GIT_COMMITTER_DATE`. Ca
 - Checks: discovery and install command per lockfile type, the order typecheck → lint → test, `CI=1` present in the child environment, the config override,
   install triggered by a lockfile change and skipped without one, an install that failed, timed out or was never reached run again by the next run and
   only until it succeeds (R53), `push-trunk` refused after a red verify and after a verify for a different SHA.
-- One timeout (R54): four remote deletions with a hanging transport are one `failed` and three `skipped`, one transport is started, and a local deletion in the
+- One timeout (R55): four remote deletions with a hanging transport are one `failed` and three `skipped`, one transport is started, and a local deletion in the
   same plan is `done`; a stash is still branched, not pushed and kept. A push that is refused stops nothing. SIGKILL during the second action leaves an
   apply.json with one result, which `report` prints.
-- Unfinished verify (R55): SIGKILL during the second of three checks leaves a verify.json with one check, and `push-trunk` refuses it.
-- Bounded refusal (R56): 3,000 files under `node_modules/` and a `.env` are two hits, `.env` first, in under 2 KB; 60 secret files are 50 hits and `more: 10`.
+- Unfinished verify (R56): SIGKILL during the second of three checks leaves a verify.json with one check, and `push-trunk` refuses it.
+- Bounded refusal (R57): 3,000 files under `node_modules/` and a `.env` are two hits, `.env` first, in under 2 KB; 60 secret files are 50 hits and `more: 10`.
 - Stopped engine (R46): SIGTERM or SIGKILL to git-sync's group while a check sleeps ends the check and its grandchild within 5 s; SIGKILL does the same
   for a fetch whose transport hangs. Exit codes (§9): the second copy killed by an unnamed signal is 128, never 0.
 - Stalled `gh` (R47): with `gh` hanging and 6 branches, 3 calls and 6 `unavailable`; a success or a quick failure starts the count again; 6 quick failures
@@ -387,7 +387,7 @@ Rulings made while the tasks were implemented that change behaviour this spec de
   `git-failed`. `apply` stops with `no-plan`, `bad-plan` or `linked-worktree`, and takes `--plan <file>` to run a plan other than `plan.json`.
   `lease-failed` also covers a remote branch that is already gone, so it is worded neutrally.
 - R25 — a `done` stash-branch result names the new branch in `reason` and, when it was pushed, carries `push: 'done' | 'downgraded' | 'rejected'`,
-  or `'network-timeout'` when the push was left out (R54).
+  or `'network-timeout'` when the push was left out (R55).
   A parent-path ref blocking the name skips it as `name-conflict`, a `stash -a` holding ignored files as `stash-conflict`, and a filesystem failure
   around the temporary worktree as `io-failed`; the stash is kept in each case. So it is when the scan refuses the stash's content: `skipped` /
   `secret-or-junk` (R45).
@@ -409,7 +409,7 @@ Rulings made while the tasks were implemented that change behaviour this spec de
 - R36 — `apply` writes `apply.json` on every exit once the plan is loaded. A failed `worktree prune` becomes a warning in the payload's new
   `warnings` list, which the report shows; an error inside one action that is not git's own is that action's `failed` result with reason `internal`;
   a `deleted.log` write that fails after a deletion keeps the `done` result and adds a warning; and an error outside every action writes the results
-  so far as a `partial: true` apply.json before it is rethrown as an engine failure (R33). R54 saves that file after every action. `<stateDir>/deleted.log`
+  so far as a `partial: true` apply.json before it is rethrown as an engine failure (R33). R55 saves that file after every action. `<stateDir>/deleted.log`
   stays the durable record.
 - R37 — with no AskUserQuestion the survey's `unattended` answers are applied, not skipped (2026-10-02, the user's call: cleaning up merged work is the
   point of the skill and needs no answer). They are built from `offered`, so `buildPlan` accepts them by construction, and they hold merged work only;
@@ -522,7 +522,7 @@ Rulings made while the tasks were implemented that change behaviour this spec de
   accepted: a repo whose checks are not Node's can keep the file for good, where nothing reads it, and a user who installed by hand in between gets one
   redundant install. One limit: only a `sync` that finishes writes it. One that stops after the checkout (a conflict) does not, and a
   lockfile the user's own pull or rebase brings in between is not seen either.
-- R54 — one git timeout ends the network part of `apply` (2026-12-27, #942, does for git what R47 does for `gh`). Each push may take the full 5 minutes, so a
+- R55 — one git timeout ends the network part of `apply` (2026-12-27, #942, does for git what R47 does for `gh`). Each push may take the full 5 minutes, so a
   plan of 12 remote deletions on a stalled network could take an hour, and a run killed in the middle had saved nothing. After a push, a remote deletion or a
   PR-head fetch that timed out, every later `push-branch`, `delete-remote` and `carry-trunk` is `skipped` / `network-timeout` without a call, and no PR
   head is fetched any more, so a deletion that needs one to be proven is skipped as unproven. Local actions still run: a stash is still branched, and only its
@@ -530,11 +530,11 @@ Rulings made while the tasks were implemented that change behaviour this spec de
   that the next run asks about it again. A quick failure, a refused push say, stops nothing. `apply.json` is saved after every action with `partial: true`
   and the `apply stopped early` warning, and once more without them at the end, so a kill loses only the action in flight. State files are renamed into
   place, so none is ever half-written.
-- R55 — `verify` saves as it goes (2026-12-27, #942). It may take 10 minutes per check with no limit on the whole, so the tool call that runs it can end
+- R56 — `verify` saves as it goes (2026-12-27, #942). It may take 10 minutes per check with no limit on the whole, so the tool call that runs it can end
   first, and a killed verify left no `verify.json`: the report could not say which checks had passed. It is now written after the install and after each
   check, with `partial: true` and the status `unfinished` until the last one is done. `push-trunk` refuses a partial one as `verify-unfinished`, after the
   `stale-verify` test and whatever its status says. A limit for the whole phase was not the fix: it would turn a slow repo red.
-- R56 — a refusal is bounded (2026-12-27, #942). `secret-or-junk-staged` held one hit per file, so a `node_modules/` nobody had ignored was tens of thousands
+- R57 — a refusal is bounded (2026-12-27, #942). `secret-or-junk-staged` held one hit per file, so a `node_modules/` nobody had ignored was tens of thousands
   of entries in the one envelope the model has to read. `detail.hits` now holds one entry per junk directory, `{path: 'node_modules/', reason, files}`, and
   at most 50 entries; `detail.more` counts the entries left out. Secrets come first, so junk never hides one. `scanStaged` itself still returns every hit:
   `stash-branch` shortens its own list. The staged list and stat of a clean scan keep their length, because the commit message is written from them.

@@ -471,7 +471,7 @@ test('T12.21 a refused stash does not stop the next one from being branched and 
   assert.equal(w.git(w.origin, 'for-each-ref', '--format=%(refname)', 'refs/heads/stash/'), `refs/heads/${name}`)
 })
 
-// #942, R54: the push half alone is the network part of a stash-branch.
+// #942, R55: the push half alone is the network part of a stash-branch.
 test('T12.22 network-timeout: after one push that timed out the next stash is still branched, not pushed, and stays in the stash list', (t) => {
   const w = world(t)
   const base = w.git(w.a, 'rev-parse', 'HEAD')

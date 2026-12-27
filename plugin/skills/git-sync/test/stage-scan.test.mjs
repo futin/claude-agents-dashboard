@@ -891,7 +891,7 @@ test('T3.49 objects that vanish from the quarantine during the scan stop it as s
   assert.equal(indexBytes(w), before)
 })
 
-// #942, R56: a forgotten `node_modules/` was one hit per file, so the refusal alone was megabytes of JSON for the model to read.
+// #942, R57: a forgotten `node_modules/` was one hit per file, so the refusal alone was megabytes of JSON for the model to read.
 test('T3.50 grouped hits: 3,000 files under node_modules/ are one hit that counts them, after the secret one', (t) => {
   const w = world(t)
   fs.rmSync(path.join(w.a, '.gitignore'))

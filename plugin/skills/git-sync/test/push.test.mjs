@@ -253,7 +253,7 @@ test('B3.5 a stalled push transport: rejected once the network timeout passes, t
   assert.equal(originTip(w, 'main'), before)
 })
 
-// #942, R55: the checks that did run say nothing about the ones that did not, so a partial verify.json never lets the trunk out, whatever its status.
+// #942, R56: the checks that did run say nothing about the ones that did not, so a partial verify.json never lets the trunk out, whatever its status.
 test('B3.6 verify-unfinished: a partial verify.json for this commit is refused with any status, and a partial one for another commit is stale', (t) => {
   const w = world(t)
   w.rules([])
