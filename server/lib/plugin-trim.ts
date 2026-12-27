@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { writeFileAtomic } from './atomic-write.js';
+import { putNewest } from './bounded-map.js';
 import { runChildOk } from './child-run.js';
 import { dashboardStateDir } from './paths.js';
 import { isSafeSessionId } from './session-id.js';
@@ -106,6 +107,8 @@ export function setPluginLister(fn: PluginLister | null): void {
   inventoryCache.clear();
 }
 
+/** Most inventories held, least recently used out past it (#948): an entry past its time is replaced only when the same folder launches again. */
+export const INVENTORIES_MAX = 64;
 /** Per login folder and project path: each account has its own claude.ai plugins. The promise is cached, not the result, so two launches racing on a cold entry share one `claude` child. */
 const inventoryCache = new Map<string, { at: number; inventory: Promise<PluginEntry[] | null> }>();
 
@@ -122,7 +125,10 @@ function parseInventory(stdout: string): PluginEntry[] | null {
 function inventoryFor(config: Config, cwd: string, env: NodeJS.ProcessEnv, now: number): Promise<PluginEntry[] | null> {
   const key = `${env.CLAUDE_CONFIG_DIR ?? ''}\0${cwd}`;
   const hit = inventoryCache.get(key);
-  if (hit && now - hit.at < INVENTORY_TTL_MS) return hit.inventory;
+  if (hit && now - hit.at < INVENTORY_TTL_MS) {
+    putNewest(inventoryCache, key, hit, INVENTORIES_MAX);
+    return hit.inventory;
+  }
   const inventory = (lister ?? execLister)(config.claudeBin, cwd, env).then(
     stdout => {
       const list = parseInventory(stdout);
@@ -137,7 +143,7 @@ function inventoryFor(config: Config, cwd: string, env: NodeJS.ProcessEnv, now: 
     if (!list && inventoryCache.get(key)?.inventory === inventory) inventoryCache.delete(key);
     return list;
   });
-  inventoryCache.set(key, { at: now, inventory });
+  putNewest(inventoryCache, key, { at: now, inventory }, INVENTORIES_MAX);
   return inventory;
 }
 

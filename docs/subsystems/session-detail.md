@@ -63,7 +63,7 @@ The scan's other cold reads are warmed the same way, in this order (`warmPoll` i
 [session-scan](session-scan.md), *A root's first walk is made in slices*), then one 16 KB head per transcript in the lookback
 (`warmLaunchCwds` in `transcript.ts` over `lookbackRefs` in `scan.ts`, the list
 `scanCandidates`' project pre-filter reads `launchCwd` from), then the folds, then each candidate's 256 KB tail (`warmTranscripts`, into the tail memo the
-rows read through `readTranscript`), then the agent fold of each candidate with an `agent-*.jsonl` written within `SUBAGENT_STALL_MS`
+rows read through `readTranscript`; what lies below a cold tail is [walked in slices](#custom-session-titles) first), then the agent fold of each candidate with an `agent-*.jsonl` written within `SUBAGENT_STALL_MS`
 (`parentsWithFreshSubagents` in `scan.ts`, folded by `readAgentsCachedAsync`, #790) — the parents whose fold `subagentRunning` would otherwise run
 synchronously — and last those parents' subagent verdicts (`warmSubagentVerdicts` in `scan.ts`, #891): each fresh subagent file is parsed into the verdict
 cache [`subagentRunning` reads](session-scan.md), up to a parent's first unfinished one, where that check stops too. They bypass the tail memo, since one large
@@ -128,6 +128,14 @@ on a miss hunts backward through the rest of the file a chunk at a time, newest 
 The search and its memory live in `record-cache.ts` (`createRecordCache(marker, extract)`),
 which `model-identity.ts` reuses for the model attachment that sizes the context window, and
 `compact-history.ts` for the newest compaction's `preTokens`.
+
+**The poll's warm hunts for all three in one walk** (#948). `resolve` hunts synchronously, and each cache by itself, so the first read of a long untitled
+transcript read the file up to three times in one event-loop turn (40–75 ms for each of the largest files here, 2026-12-26). `warmTranscripts` therefore
+awaits `warmRecordCaches` (`record-cache.ts`) before it reads a file that the tail memo does not hold: one walk from the end of the file towards byte 0,
+one 512 KB chunk per turn from [the queue the sliced folds share](chat.md), searched for every record not found yet, until all three are found or nothing
+is left. Each cache ends up with the entry its own `resolve` would have left, so the read that follows scans nothing. A cache that already knows part of the
+file is searched only over the gap. A file that shrinks, is replaced or disappears during the walk leaves no entry, and an answer that another reader left
+meanwhile stands. The synchronous hunt remains for a single file that no warm has read.
 
 **What gets remembered is the searched byte range, not just the answer** —
 the cache stores `{ value, scannedFrom, size }` per file. A later poll can then

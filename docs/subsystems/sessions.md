@@ -117,7 +117,7 @@ The atoms in `sessions/atoms.tsx`, in every view that has room for them:
   Missing the per-model entry is what put an Opus 5.5 session at 201k on a 1M gauge: the top-level 200k was the only cap read, and 201k "proved" it gone.
   The settings are pinned per transcript the first time they are resolved, because a session loads its settings once, at start: a later edit moves only
   sessions first seen after it. A session that moves to an account in another login folder is pinned again, because that took a new start there. The pins are bounded: a transcript `readTranscript` finds gone drops its pin, and past `FROZEN_MAX` (4096) the least
-  recently read pin is evicted, so that transcript re-resolves on its next read as one first seen after a restart does. The model is not pinned, so a `/model` switch moves the cap with it. `CLAUDE_CODE_AUTO_COMPACT_WINDOW` in the dashboard's own env overrides all of it. Turns orange/red as it
+  recently read pin is evicted, so that transcript re-resolves on its next read as one first seen after a restart does. The parsed settings files are bounded the same way (`SETTINGS_FILES_MAX`, 4096, #948): one that was evicted is read again. The model is not pinned, so a `/model` switch moves the cap with it. `CLAUDE_CODE_AUTO_COMPACT_WINDOW` in the dashboard's own env overrides all of it. Turns orange/red as it
   fills.
 - **Spent** — the tokens the session has used, the same figure as the drawer's [Tokens spent](chat.md#tokens-spent) card; `—` until the first answer.
 - **Activity line** — the most recent tool call (e.g. `Edit server.ts`,

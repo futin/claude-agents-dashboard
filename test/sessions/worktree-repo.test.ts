@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { clearRepoNameMemo, linkedWorktreeGitdir, repoNameFor } from '../../server/lib/worktree-repo.js';
+import { REPO_NAMES_MAX, clearRepoNameMemo, linkedWorktreeGitdir, repoNameFor } from '../../server/lib/worktree-repo.js';
 
 function test(name: string, fn: () => void): boolean {
   try { clearRepoNameMemo(); fn(); console.log('  ✓ ' + name); return true; }
@@ -121,6 +121,31 @@ export function run(): number {
     const base = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-wtrepo-'));
     assert.strictEqual(repoNameFor(base), null);
     assert.strictEqual(repoNameFor(null), null);
+  })) p++; else f++;
+
+  /** A worktree remembered as `my-repo` whose `.git` file now names `moved`, so the name it answers tells a held answer from a fresh one. */
+  const remembered = (): string => {
+    const wt = layout(repoGit => path.join(repoGit, 'worktrees', 'zen'));
+    assert.strictEqual(repoNameFor(wt), 'my-repo');
+    fs.writeFileSync(path.join(wt, '.git'), 'gitdir: /nowhere/moved/.git/worktrees/zen\n');
+    return wt;
+  };
+
+  if (test('past the cap the oldest name is dropped and read again on its next use (#948)', () => {
+    const wt = remembered();
+    for (let i = 0; i < REPO_NAMES_MAX - 1; i++) repoNameFor(`/nowhere/r/.worktrees/${i}`);
+    assert.strictEqual(repoNameFor(wt), 'my-repo', 'at the cap it is still held');
+    for (let i = 0; i < REPO_NAMES_MAX; i++) repoNameFor(`/nowhere/s/.worktrees/${i}`);
+    assert.strictEqual(repoNameFor(wt), 'moved');
+  })) p++; else f++;
+
+  if (test('a name asked for on every pass stays, however many others come (#948)', () => {
+    const wt = remembered();
+    for (let i = 0; i < 2 * REPO_NAMES_MAX; i++) {
+      repoNameFor(`/nowhere/r/.worktrees/${i}`);
+      if (i % 1000 === 0) assert.strictEqual(repoNameFor(wt), 'my-repo');
+    }
+    assert.strictEqual(repoNameFor(wt), 'my-repo');
   })) p++; else f++;
 
   console.log(`\nworktree-repo: ${p} passed, ${f} failed`);

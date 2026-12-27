@@ -24,7 +24,8 @@ export function preTokensFromRecord(rec: any): number | null {
   return Number.isFinite(n) && n > 0 ? n : null;
 }
 
-const boundaries = createRecordCache(COMPACT_MARKER, preTokensFromRecord);
+/** Exported for `warmRecordCaches`, which fills it together with the other two; every other caller uses the functions below. */
+export const boundaries = createRecordCache(COMPACT_MARKER, preTokensFromRecord);
 
 /** Newest compaction's `preTokens` in the tail window's lines. */
 export function findCompactPreTokens(lines: string[], first: number): number | null {

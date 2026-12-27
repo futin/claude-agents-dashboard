@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import {
-  INVENTORY_TTL_MS, denyMap, existingTrimFile, parsePluginList, resolveTrimFile, setPluginLister, trimDir, trimMap, writeTrimFile,
+  INVENTORIES_MAX, INVENTORY_TTL_MS, denyMap, existingTrimFile, parsePluginList, resolveTrimFile, setPluginLister, trimDir, trimMap, writeTrimFile,
   type PluginLister
 } from '../../server/lib/plugin-trim.js';
 import type { Config } from '../../server/lib/config.js';
@@ -174,6 +174,22 @@ export async function run(): Promise<number> {
     setPluginLister(lister);
     await Promise.all([trimMap(CONFIG, REF, [], t.env), trimMap(CONFIG, REF, [], t.env)]);
     assert.strictEqual(lister.calls, 1);
+  })));
+
+  check(await testAsync('past the cap the oldest inventory is dropped and asked for again; one used on every launch stays (#948)', () => withTmp(async t => {
+    const lister = counting();
+    setPluginLister(lister);
+    const ask = (p: string): Promise<unknown> => trimMap(CONFIG, { path: p }, [], t.env, 1_000_000);
+    await ask('/proj/old');
+    for (let i = 0; i < INVENTORIES_MAX - 1; i++) { await ask(`/proj/${i}`); await ask('/proj/0'); }
+    assert.strictEqual(lister.calls, INVENTORIES_MAX, 'at the cap all are held');
+    await ask('/proj/new');
+    await ask('/proj/0');
+    assert.strictEqual(lister.calls, INVENTORIES_MAX + 1, 'the one in use stayed');
+    await ask('/proj/old');
+    assert.strictEqual(lister.calls, INVENTORIES_MAX + 2, 'the oldest is asked for again');
+    await ask('/proj/0');
+    assert.strictEqual(lister.calls, INVENTORIES_MAX + 2, 'and the one in use outlived /proj/1');
   })));
 
   check(await testAsync('a write prunes a 31-day-old trim file and keeps a 29-day-old one', () => withTmp(() => {

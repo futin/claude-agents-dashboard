@@ -25,7 +25,8 @@ export function modelIdFromRecord(rec: any): string | null {
   return a.identity.modelId || null;
 }
 
-const identities = createRecordCache(MODEL_MARKER, modelIdFromRecord);
+/** Exported for `warmRecordCaches`, which fills it together with the other two; every other caller uses the functions below. */
+export const identities = createRecordCache(MODEL_MARKER, modelIdFromRecord);
 
 /** Newest model id in the tail window's lines. */
 export function findModelIdentity(lines: string[], first: number): string | null {

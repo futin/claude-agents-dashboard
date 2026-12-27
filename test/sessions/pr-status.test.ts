@@ -5,7 +5,7 @@ import path from 'node:path';
 
 import type { FetchRunner } from '../../server/lib/git-fetch.js';
 import {
-  foldPrView, overrideGhRunner, overridePrClock, readPrStatus, resetPrStatusCache,
+  PR_STATUS_MAX, foldPrView, overrideGhRunner, overridePrClock, readPrStatus, resetPrStatusCache,
 } from '../../server/lib/pr-status.js';
 
 async function test(name: string, fn: () => Promise<void> | void): Promise<boolean> {
@@ -229,6 +229,27 @@ export async function run(): Promise<number> {
     await readPrStatus(URL7, dir);
     clock += 21_000; await readPrStatus(URL7, dir);
     assert.strictEqual(s.calls.length, 2);
+  }));
+
+  const urlOf = (n: number): string => `https://github.com/o/r/pull/${n}`;
+  const merged = () => spy(() => ok(view({ state: 'MERGED', mergedAt: '2026-10-24T10:00:00Z' })));
+
+  tally(await test('S17. past the cap the oldest PR is dropped and read again on its next use (#948)', async () => {
+    const s = merged();
+    setup(s.run);
+    for (let n = 1; n <= PR_STATUS_MAX; n++) await readPrStatus(urlOf(n), dir);
+    await readPrStatus(urlOf(2), dir);
+    assert.strictEqual(s.calls.length, PR_STATUS_MAX, 'at the cap all are held');
+    await readPrStatus(urlOf(PR_STATUS_MAX + 1), dir);
+    await readPrStatus(urlOf(1), dir);
+    assert.strictEqual(s.calls.length, PR_STATUS_MAX + 2, 'the first PR was launched again');
+  }));
+
+  tally(await test('S18. a PR asked for on every pass stays, however many others come (#948)', async () => {
+    const s = merged();
+    setup(s.run);
+    for (let n = 1; n <= 2 * PR_STATUS_MAX; n++) { await readPrStatus(urlOf(n), dir); await readPrStatus(urlOf(1), dir); }
+    assert.strictEqual(s.calls.filter(c => c.args.includes(urlOf(1))).length, 1);
   }));
 
   overrideGhRunner(null);

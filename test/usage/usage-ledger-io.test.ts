@@ -629,6 +629,27 @@ export async function run(): Promise<number> {
     });
   })) p++; else f++;
 
+  if (await test('a followed large transcript that shrank is read from its last NEW_FILE_READ_CAP bytes only, new record included (#948)', async () => {
+    await withFixture(async fx => {
+      const pad = JSON.stringify({ type: 'user', pad: 'x'.repeat(1000) }) + '\n';
+      fs.writeFileSync(fx.transcript, pad.repeat(Math.ceil((NEW_FILE_READ_CAP + 4 * 1024 * 1024) / pad.length)));
+      await recordLedgerTick({ dir: fx.dir, root: fx.root, nowMs: T0 });
+      const followed = ledgerCursorOffsets().get(fx.transcript)!;
+      const before = ledgerReadStats().bytes;
+
+      fs.truncateSync(fx.transcript, followed - 10 * pad.length);
+      fs.appendFileSync(fx.transcript, assistantLine(T0 + 10_000, 'opus-5', 'after', { in: 7, out: 0, cc: 0, cr: 0 }) + '\n');
+      const size = fs.statSync(fx.transcript).size;
+      assert.ok(size < followed && size > NEW_FILE_READ_CAP, 'shrunk, and still over the cap');
+      await recordLedgerTick({ dir: fx.dir, root: fx.root, nowMs: T0 + MIN });
+
+      const read = ledgerReadStats().bytes - before;
+      assert.ok(read > 0 && read <= NEW_FILE_READ_CAP, `read ${read} bytes, cap ${NEW_FILE_READ_CAP}`);
+      assert.deepStrictEqual(JSON.parse(fx.ledgerLines()[0]).tok, { 'opus-5': { in: 7, out: 0, cc: 0, cr: 0 } });
+      assert.strictEqual(ledgerCursorOffsets().get(fx.transcript), size);
+    });
+  })) p++; else f++;
+
   if (await test('a small transcript first seen after the seed is read from offset 0', async () => {
     await withFixture(async fx => {
       await recordLedgerTick({ dir: fx.dir, root: fx.root, nowMs: T0 });
