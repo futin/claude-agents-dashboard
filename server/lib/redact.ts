@@ -337,8 +337,14 @@ const PRIVATE_KEY = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:
 /**
  * Any `scheme://…` — http(s), but also `postgresql://user:pw@…`, `redis://:pw@…`, `ws://…` connection strings. Anchored at the first letter of a scheme-char
  * run, the same place the unanchored match began (`1https://…` still matches from `h`), so a long run is scanned once, not once per position (#628).
+ * It stops at a character that usually closes something around the URL; {@link redactUrlAt} decides whether the URL ends there.
  */
-const URL_IN_TEXT = /(?=[A-Za-z])(?<![A-Za-z][0-9+.-]*)([A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s"'<>)]+)/;
+const URL_IN_TEXT = /(?=[A-Za-z])(?<![A-Za-z][0-9+.-]*)[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s"'<>)]+/g;
+/** What {@link URL_IN_TEXT} takes of a URL behind its `scheme://`. */
+const URL_REST = /[^\s"'<>)]*/y;
+const NEXT_SPACE = /\s/g;
+/** What closes the quote or bracket a URL stands right behind. */
+const URL_CLOSERS: Record<string, string> = { '"': '"', "'": "'", '`': '`', '<': '>', '(': ')' };
 const TOKEN_RUN = /[A-Za-z0-9_.-]+/g;
 const KNOWN_PREFIXES = ['sk-', 'ghp_', 'gho_', 'ghs_', 'ghu_', 'ghr_', 'github_pat_', 'glpat-', 'xoxb-', 'xoxp-', 'AKIA', 'ASIA'];
 
@@ -366,8 +372,82 @@ function scrubPlain(s: string, firstIsLineStart: boolean): string {
  * no secret-ish name, under 32 chars and outside a URL (`--k abc`) passes through; the known gaps are in `docs/subsystems/configs.md`.
  */
 export function scrubSecretText(s: string): string {
-  // split with a capture group alternates plain text (even) and URLs (odd); a URL gets only the URL rules, so a query value is never redacted twice.
-  return s.replace(PRIVATE_KEY, REDACTED).split(URL_IN_TEXT).map((part, i) => (i % 2 ? redactUrl(part) : scrubPlain(part, i === 0))).join('');
+  const text = s.replace(PRIVATE_KEY, REDACTED);
+  const limitAt = urlLimits(text);
+  let out = '';
+  let last = 0;
+  // A URL gets only the URL rules and the text between two only the plain ones, so a query value is never redacted twice.
+  for (let m = matchAt(URL_IN_TEXT, text, 0); m; m = matchAt(URL_IN_TEXT, text, last)) {
+    const stop = m.index + m[0].length;
+    const url = redactUrlAt(text, m.index, stop, limitAt(m.index, stop));
+    out += scrubPlain(text.slice(last, m.index), last === 0) + url.shown;
+    last = url.end;
+  }
+  return out + scrubPlain(text.slice(last), last === 0);
+}
+
+/** How far a URL in text can reach (`end`), and the last `@` between where its pattern stopped and there, or -1. */
+interface UrlLimit { end: number; at: number }
+
+/**
+ * The {@link UrlLimit} of each URL of `text`, asked for from left to right: the next whitespace, or before it the closer of the quote or bracket right in front
+ * of the scheme. What a search found is kept until the walk is past it, so text with no whitespace is not searched to its end again for every URL.
+ */
+function urlLimits(text: string): (start: number, stop: number) => UrlLimit {
+  const found = new Map<string, number>();
+  const next = (what: string, from: number, search: () => number): number => {
+    let i = found.get(what) ?? -1;
+    if (i < from) {
+      i = search();
+      if (i === -1) i = text.length;
+      found.set(what, i);
+    }
+    return i;
+  };
+  const lastAt = new Map<string, UrlLimit>();
+  return (start, stop) => {
+    const closer = URL_CLOSERS[text[start - 1]] ?? '';
+    const space = next('', stop, () => matchAt(NEXT_SPACE, text, stop)?.index ?? -1);
+    const end = closer ? Math.min(space, next(closer, stop, () => text.indexOf(closer, stop))) : space;
+    // Kept per closer: the ends of one kind only move forward, so each stretch of text is searched once per kind.
+    let limit = lastAt.get(closer);
+    if (limit?.end !== end) {
+      let at = end - 1;
+      while (at >= stop && text[at] !== '@') at--;
+      limit = { end, at: at < stop ? -1 : at };
+      lastAt.set(closer, limit);
+    }
+    return limit.at < stop ? { end, at: -1 } : limit;
+  };
+}
+
+/** Where the brackets, quotes and punctuation at the very end of `[from, end)` start. */
+function closingRun(text: string, from: number, end: number): number {
+  let i = end;
+  while (i > from && ')]}>"\'`.,;:!?'.includes(text[i - 1])) i--;
+  return i;
+}
+
+/**
+ * The URL at `start`, whose pattern stopped at `stop`, as it may be shown, and where the text behind it goes on. A password or a value may hold the closing
+ * character the pattern stops at, so what is glued behind it counts as userinfo when an `@` follows, and as part of the value when something was
+ * redacted. Otherwise the URL ends where the pattern did (#941).
+ */
+function redactUrlAt(text: string, start: number, stop: number, { end, at }: UrlLimit): { shown: string; end: number } {
+  const url = text.slice(start, stop);
+  const authority = url.indexOf('://') + 3;
+  let shown = redactUrl(url);
+  let from = stop;
+  if (at !== -1 && !/[/?#]/.test(url.slice(authority))) {
+    from = skip(URL_REST, text, at + 1);
+    const host = redactUrl(url.slice(0, authority) + text.slice(at + 1, from));
+    shown = host === REDACTED ? REDACTED : `${url.slice(0, authority)}${REDACTED}@${host.slice(host.indexOf('://') + 3)}`;
+  } else if (shown === url) {
+    // Cut right behind a separator, the value is all in what follows: `?)secret`, `/token=)secret`.
+    if (!/[?#=]$/.test(url) || closingRun(text, stop, end) === stop) return { shown, end: stop };
+    shown += REDACTED;
+  }
+  return { shown: shown + text.slice(closingRun(text, from, end), end), end };
 }
 
 /**
@@ -389,8 +469,24 @@ export function cutOpenSecretQuote(head: string): string {
 }
 
 /**
- * A URL keeping scheme, host, port and ordinary path segments; userinfo, credential-shaped path segments and every query value become `[redacted]`, and a
- * fragment is dropped. Returned byte-identical when none of those is present; unparseable → `[redacted]` (fails closed).
+ * One segment of a URL's path by the plain-text rules, each run between `:`, `=`, `;` or `@` judged by itself, and by a shorter limit: 20 letters and digits
+ * with one of each are a credential here (a Slack webhook's secret has 24), where in prose they may be an id. No list of webhook hosts: it would know only the
+ * providers somebody thought of. A segment with nothing in it to redact keeps its spelling.
+ */
+function redactSegment(seg: string): string {
+  let text = seg;
+  let spell = (s: string): string => s;
+  try {
+    text = decodeURIComponent(seg);
+    spell = encodeURI;
+  } catch { /* judged as it stands */ }
+  const out = scrubPlain(text, false).replace(/[A-Za-z0-9]{20,}/g, run => (/[A-Za-z]/.test(run) && /[0-9]/.test(run) ? REDACTED : run));
+  return out === text ? seg : out.split(REDACTED).map(spell).join(REDACTED);
+}
+
+/**
+ * A URL keeping scheme, host, port and ordinary path segments; userinfo, credentials in a path segment ({@link redactSegment}) and every query value become
+ * `[redacted]`, and a fragment is dropped. Returned byte-identical when none of those is present; unparseable → `[redacted]` (fails closed).
  */
 export function redactUrl(u: string): string {
   let parsed: URL;
@@ -400,7 +496,7 @@ export function redactUrl(u: string): string {
     return REDACTED;
   }
   const segments = parsed.pathname.split('/');
-  const redactedSegments = segments.map(seg => (isRawCredential(seg) ? REDACTED : seg));
+  const redactedSegments = segments.map(redactSegment);
   const pathChanged = redactedSegments.some((seg, i) => seg !== segments[i]);
   const hasUserinfo = parsed.username !== '' || parsed.password !== '';
   if (!pathChanged && !hasUserinfo && !parsed.search && !parsed.hash) return u;

@@ -1698,6 +1698,70 @@ export async function run(): Promise<number> {
     assert.strictEqual(redact.redactUrl('not a url'), '[redacted]');
   }));
 
+  // Made-up secrets throughout. A path segment is judged by what stands in it, and a URL in text ends where its surroundings end (#941).
+  const URL_PARTS: [string, string][] = [
+    ['curl https://api.telegram.org/bot123456789:AAEXAMPLEexampleEXAMPLEexample12345/sendMessage', 'curl https://api.telegram.org/bot123456789:[redacted]/sendMessage'],
+    ['curl https://hooks.slack.com/services/T00EXAMPLE/B00EXAMPLE/EXAMPLEexample1234567890', 'curl https://hooks.slack.com/services/T00EXAMPLE/B00EXAMPLE/[redacted]'],
+    ['curl https://maker.ifttt.com/trigger/x/with/key/dEXAMPLEexample1234567', 'curl https://maker.ifttt.com/trigger/x/with/key/[redacted]'],
+    ['https://h.com/token=hunter2/y', 'https://h.com/token=[redacted]/y'],
+    ['https://h.com/x;jsessionid=abc/y', 'https://h.com/x;jsessionid=[redacted]/y'],
+    ['https://h.com/a%20b;token=hunter2/y', 'https://h.com/a%20b;token=[redacted]/y'],
+    ['https://h.com/%zz;token=hunter2/y', 'https://h.com/%zz;token=[redacted]/y'],
+    ...[')', "'", '<', '>', '"'].map((c): [string, string] => ['psql postgres://app:Xq' + c + 'EXAMPLEtail@db.local/x', 'psql postgres://[redacted]@db.local/x']),
+    ['psql postgres://app:12)EXAMPLEtail@db.local/x', 'psql postgres://[redacted]@db.local/x'],
+    ['psql "postgres://app:Xq)EXAMPLEtail@db.local/x?sslpassword=ab)more" -c x', 'psql "postgres://[redacted]@db.local/x?sslpassword=[redacted]" -c x'],
+    ['curl "https://h.com/x?sig=ab)EXAMPLEtail"', 'curl "https://h.com/x?sig=[redacted]"'],
+    ["curl https://h.com/token=)EXAMPLEtail", 'curl https://h.com/token=[redacted]'],
+    ["curl https://h.com/x?'EXAMPLEtail", 'curl https://h.com/x?[redacted]'],
+    ['(see https://h.com/x?a=1)', '(see https://h.com/x?a=[redacted])'],
+    ['[docs](https://h.com/docs?x=1) tail', '[docs](https://h.com/docs?x=[redacted]) tail'],
+    ['[a](https://h.com/a?x=1),[b](https://h.com/b)', '[a](https://h.com/a?x=[redacted]),[b](https://h.com/b)']
+  ];
+  for (const [input, want] of URL_PARTS) {
+    tally(await test(`scrubSecretText and redactUrl: ${JSON.stringify(input)} (#941)`, () => {
+      assert.strictEqual(redact.scrubSecretText(input), want);
+      assert.strictEqual(redact.scrubSecretText(want), want, 'a scrubbed text scrubs to itself');
+    }));
+  }
+
+  tally(await test('redactUrl: a path credential with percent-encoded padding is redacted (#941)', () => {
+    const out = redact.redactUrl('https://h.com/x/abcdef0123456789abcdef01234567%3D%3D/y');
+    assert.ok(!out.includes('abcdef0123456789'), out);
+    assert.ok(out.startsWith('https://h.com/x/') && out.endsWith('/y'), out);
+  }));
+
+  for (const plain of [
+    "see (https://h.com/docs) and <https://h.com/a> and 'https://h.com/b'", 'https://registry.npmjs.org/@scope/pkg/-/pkg-1.2.3.tgz',
+    'https://code.claude.com/docs/en/plugin-marketplaces-2', 'https://h.com/a%20b/c', 'curl https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendMessage'
+  ]) {
+    tally(await test(`scrubSecretText and redactUrl leave ${JSON.stringify(plain)} as it is (#941 mirror)`, () => { assert.strictEqual(redact.scrubSecretText(plain), plain); }));
+  }
+
+  // Every earlier repair tested the shape it was given (#408, #628, #851), so this one tests the positions.
+  tally(await test('a secret in any part of a URL, with any closing character in it, leaves no half behind: text, args and settings (#941)', () => {
+    const halves = ['EXAMPLEfirst1234567890ab', 'EXAMPLEsecond0987654321c'];
+    const parts: Record<string, (secret: string) => string> = {
+      'user name': v => `https://${v}@h.com/x`,
+      password: v => `postgres://app:${v}@db.local/x`,
+      'path segment': v => `https://h.com/a/${v}/y`,
+      'name=value in a segment': v => `https://h.com/token=${v}/y`,
+      'query value': v => `https://h.com/x?sig=${v}&b=1`,
+      fragment: v => `https://h.com/x#${v}`
+    };
+    const leaks: string[] = [];
+    for (const [part, build] of Object.entries(parts)) for (const c of [')', "'", '<', '>', ':']) {
+      const url = build(halves.join(c));
+      const outputs: Record<string, string> = {
+        bare: redact.scrubSecretText(`curl ${url} -s`),
+        quoted: redact.scrubSecretText(`curl "${url}" -s`),
+        argument: JSON.stringify(redact.redactArgs(['--url', url])),
+        settings: JSON.stringify(redact.redactSettings({ hooks: { Stop: [{ hooks: [{ type: 'command', command: `curl ${url}` }] }] }, mcpServers: { s: { args: [url], url } } }))
+      };
+      for (const [where, out] of Object.entries(outputs)) if (halves.some(h => out.includes(h))) leaks.push(`${part} with ${c}, ${where}: ${out}`);
+    }
+    assert.deepStrictEqual(leaks, []);
+  }));
+
   tally(await test('normalizeMcpServers: args and url values are redacted in the row', () => {
     const [row] = mgmt.normalizeMcpServers({ s: { command: 'node', args: ['--api-key', 'KSECRET'], url: 'https://h/?token=TSECRET' } }, 'user', '/d', new Set());
     assert.ok(!JSON.stringify(row.args).includes('KSECRET'));
@@ -1875,7 +1939,7 @@ export async function run(): Promise<number> {
   }));
 
   for (const unit of ['-', 'k="', 'key="', 'key: [', 'key: ["', 'key: [{', 'key=[}', 'key={', 'key: [a\n', 'key=[//key ', '"key": [a ', 'const key = [a ', 'key: key="', 'key: {a: ', 'key=`a`', "key: 'key='", 'key="key: ', 'key: [{a: ', 'key:\n"key": ', 'key="a\\"',
-    'key:\n', 'key: a ', "key='key=\"", 'key="\\"', 'key="""', '-----BEGIN ', '--key ', '\\', 'password=']) {
+    'key:\n', 'key: a ', "key='key=\"", 'key="\\"', 'key="""', '-----BEGIN ', '--key ', '\\', 'password=', 'a://b)', '<a://b', 'a://b)@', 'a://b:c)', '(a://b<']) {
     tally(await test(`scrubber stays linear on 256 KB of ${JSON.stringify(unit)} (#851)`, () => {
       const text = unit.repeat(Math.ceil(256 * 1024 / unit.length));
       const t0 = Date.now();
@@ -1889,6 +1953,8 @@ export async function run(): Promise<number> {
   // One opener and then a run without it: a search that runs on to the next name, bracket or quote is far from it here, where a repeated opener is near.
   for (const [prefix, unit] of [['const key = [', '. '], ['const keys = [\n', '#\n'], ['api_keys = [\n', '#\n'], ['const key = [', 'é '], ['const key = [', '.,'],
     ['key: ["', '. '], ['--key ', '. '], ['const keys = [\n# ', '. '], ['-----BEGIN PRIVATE KEY-----', '. '], ['', 'key:[{'], ['', 'key=`'],
+    // One URL of many segments, and one with a long run of closing characters behind it.
+    ['a://b', '/x'], ['a://b/x?a=1)', ')x'], ['a://b/x?a=1', ')'],
     // Every line of a list holds an escaped quote, so no quote ahead ever closes: the search for one must not start again on each line.
     ['key: [', 'a\\"\n'], ['"key": [', 'a\\"\n'], ['key: [', "a\\'\n"], ['tokens: [', 'a\\"\n']] as const) {
     tally(await test(`scrubber stays linear on ${JSON.stringify(prefix)} and 256 KB of ${JSON.stringify(unit)} (#851)`, () => {
