@@ -95,14 +95,14 @@ write: a tailnet device that does so loses its own write access from its next re
 non-boolean reads back as the default, and a `POST /api/settings` patch carrying one is refused whole.
 
 A Shared save that does not land says why at the end of the card it was sent from, instead of the row snapping back in silence (#952). `useServerSettings`
-holds the newest refusal of each setting under the keys of its save and answers `refusalOf(key)`; each card draws those of its own settings, the same line
-once. `read-only from this network` shows `READ_ONLY_TEXT` (`client/src/lib/writeRefusal.ts`) in place of the token warning, since no token could help; the
-request guard's 403 shows the server's own text; and a 400 for a value the server refused, a 500 or no answer shows a line worded by
-`client/src/lib/serverSettingsSave.ts`. A save that lands clears its own setting's refusal and every 403 on the page, because the network, the host and the
-token are the same for all of them; a failed save of another setting stays (`applyRefusal`). The Remote answers switch writes through
-`useRemoteAnswer`, not `useServerSettings`, so its refusal is drawn from that hook, directly under its row and also when the server's settings could not be
-read: its `error`, else `READ_ONLY_TEXT`, else the token warning. A refusal held by both the switch and a save in its card is drawn once, under the switch; one
-from another card is drawn in that card as well.
+holds the last refusal answered for each setting under the keys of its save and answers `refusalOf(key)`; each card draws those of its own settings, the same
+line once. `read-only from this network` shows `READ_ONLY_TEXT` (`client/src/lib/writeRefusal.ts`) in place of the token warning, since no token could help;
+the request guard's 403 shows the server's own text; and a 400 for a value the server refused, a 500 or no answer shows a line worded by
+`client/src/lib/serverSettingsSave.ts`. A save that lands clears its own setting's refusal and every other 403 `useServerSettings` holds, because a 403 is
+about the network, the host or the token and not about one setting; a 400, a 500 or no answer held for another setting stays (`applyRefusal`). The Remote
+answers switch writes through `useRemoteAnswer`, not `useServerSettings`, so its refusal is drawn from that hook, directly under its row and also when the
+server's settings could not be read: its `error`, else `READ_ONLY_TEXT`, else the token warning. No other save on the page clears it; only another flip can. A
+refusal held by both the switch and a save in its card is drawn once, under the switch; one from another card is drawn in that card as well.
 
 Every server-backed control on the Shared page is drawn only once `GET /api/settings` has answered with a snapshot: until then the row keeps its name and
 hint and its control slot stays empty, so no row shows a default the server may not hold and no save can be sent before the warnings above can draw. When

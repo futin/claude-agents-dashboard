@@ -38,13 +38,14 @@ export function settingsSaveOutcome(result: WriteResult): SettingsSaveOutcome {
   return { refusal: { kind: 'failed', text: settingsSaveFailure(result.status) ?? `Couldn't save the setting (HTTP ${result.status}).` }, state: null };
 }
 
-/** The newest refusal of each setting that has one, by the key its save carried. */
+/** The last refusal answered for each setting that still has one, by the key its save carried. */
 export type HeldRefusals = Readonly<Record<string, SaveRefusal>>;
 
 /**
  * The refusals held once a save of `keys` has answered. A refusal is held under its own keys only, so each card draws its own. A save that landed clears
- * them, and every 403 under any key with them: the network, the host and the token are the whole page's, so one accepted write means the others would pass too.
- * A 400, a 500 or no answer says nothing about another setting, so it stays until its own key is saved.
+ * its own keys, and a 403 held under any other: a 403 is about the network, the host or the token and not about one setting, so an accepted write puts it out
+ * of date. A 400, a 500 or no answer says nothing about another setting, so it stays until its own key is saved. The Remote answers switch's refusal is not
+ * held here (`useRemoteAnswer`).
  */
 export function applyRefusal(held: HeldRefusals, keys: readonly string[], refusal: SaveRefusal | null): HeldRefusals {
   const kept = Object.entries(held).filter(([key, r]) => !keys.includes(key) && (refusal !== null || r.kind === 'failed'));
@@ -54,7 +55,7 @@ export function applyRefusal(held: HeldRefusals, keys: readonly string[], refusa
 /** Two refusals that read the same on the page, whichever write each came from. */
 const sameLine = (a: SaveRefusal, b: SaveRefusal): boolean => ('text' in a ? 'text' in b && a.text === b.text : a.kind === b.kind);
 
-/** What one card draws for its settings: each line once, and none that `drawn` already says in that card. */
+/** What one card draws for its settings: each line once, and none that `drawn` already says in that card. A null is a key with nothing held for it. */
 export function distinctRefusals(refusals: readonly (SaveRefusal | null)[], drawn: SaveRefusal | null = null): SaveRefusal[] {
   const out: SaveRefusal[] = [];
   for (const r of refusals) {

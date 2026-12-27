@@ -29,7 +29,10 @@ export interface ServerSettingsControl {
    * flicker as the span mounts and unmounts inside their flex control.
    */
   isSaving: (key: SavingKey) => boolean;
-  /** Why the last save of *this* setting did not land, or null. Keyed like `isSaving`, so the reason shows in the card that was used (`applyRefusal`). */
+  /**
+   * The refusal still held for *this* setting, keyed like `isSaving` so the reason shows in the card that was used. Null means there is nothing to say, and
+   * not that its last save landed: an accepted save of another setting clears a 403 here too (`applyRefusal`).
+   */
   refusalOf: (key: SavingKey) => SaveRefusal | null;
   save: (patch: ServerSettingsPatch) => Promise<void>;
   /** Patch one or more notify keys. Merged server-side, so send only what changed. */
