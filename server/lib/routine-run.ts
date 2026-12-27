@@ -7,13 +7,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { NAME_RE, sameBoot } from '../../shared/routine-file.js';
+import { lockHolder, NAME_RE } from '../../shared/routine-file.js';
 import type { RoutineRunConflict, RoutineWriteError } from '../../shared/types.js';
 import type { Config } from './config.js';
 import { foldLines } from './jsonl-tail.js';
 import { machineName, routineDirs, routineEnv } from './routine-config.js';
 import { installedWrapper } from './routine-reconcile.js';
-import { bootId, createProbe, readJobs, wrapperAlive } from './routine-store.js';
+import { bootId, createProbe, readJobs } from './routine-store.js';
 import type { Probe } from './routine-store.js';
 import { spawnProcess } from './spawn.js';
 
@@ -37,12 +37,10 @@ const sleep = (ms: number): Promise<void> => new Promise(r => setTimeout(r, ms))
 
 /** The pid in `<locks>/<name>.lock` when that wrapper is live for this job from this boot, else null. Unreadable command lines count as not live: never signal on a guess. */
 function liveLockPid(config: Config, name: string, probe: Probe): number | null {
-  let held: { pid?: unknown; bootId?: unknown };
-  try { held = JSON.parse(fs.readFileSync(path.join(routineDirs(config).locks, `${name}.lock`), 'utf8')); } catch { return null; }
-  const pid = held?.pid;
-  if (typeof pid !== 'number' || !Number.isInteger(pid) || pid <= 0) return null;
-  if (!sameBoot(held.bootId, bootId())) return null;
-  return wrapperAlive(pid, name, probe) === true ? pid : null;
+  let text: string;
+  try { text = fs.readFileSync(path.join(routineDirs(config).locks, `${name}.lock`), 'utf8'); } catch { return null; }
+  const holder = lockHolder(text, name, bootId(), probe.alive, probe.command);
+  return holder.state === 'live' ? holder.pid : null;
 }
 
 /**
@@ -93,7 +91,7 @@ function validOnly(only: unknown): only is string[] {
 /**
  * Launch `name` now, as `--trigger manual`. A paused job runs too: that is how a new job is tried before its toggle installs it. The child's environment is
  * exactly `routineEnv(config)`, not the server's. `run` is null when the wrapper wrote no `start` within 2 s (it refused for a reason other than `running`, or
- * is slow); the spawn still happened. An overlapping request can pass the lock check above, since a wrapper locks only once it is up: the one that loses the
+ * is slow); the spawn still happened. One that did not (an `error` event from a child without a pid) answers 500 `spawn-failed` as soon as it is seen. An overlapping request can pass the lock check above, since a wrapper locks only once it is up: the one that loses the
  * lock answers 409 `already-running`, read from its own `refused` record, or `run: null` against a wrapper too old to name itself on that record.
  */
 export async function runJob(config: Config, name: string, only?: unknown, probe: Probe = createProbe()): Promise<RunResult> {
@@ -113,10 +111,11 @@ export async function runJob(config: Config, name: string, only?: unknown, probe
   const since = Date.now();
   const watch = createStartWatcher(path.join(routineDirs(config).runs, `${machine}.jsonl`), name, since);
   let pid: number | undefined;
+  let spawnFailed = false;
   try {
     const child = spawnProcess(process.execPath, args, { env: routineEnv(config), detached: true, stdio: 'ignore' });
-    // An async spawn failure is an 'error' event; unhandled it would take the server down.
-    child.once('error', () => { /* the read-back below times out and answers run: null */ });
+    // An async spawn failure is an 'error' event; unhandled it would take the server down. A child with a pid did start, whatever its error says.
+    child.once('error', () => { spawnFailed = child.pid === undefined; });
     child.unref();
     pid = child.pid;
   } catch {
@@ -127,6 +126,7 @@ export async function runJob(config: Config, name: string, only?: unknown, probe
   for (;;) {
     const answer = watch(pid);
     if (answer !== null) return answer;
+    if (spawnFailed) return { status: 500, error: 'spawn-failed' };
     if (Date.now() >= end) return { status: 202, run: null };
     await sleep(POLL_MS);
   }

@@ -1,6 +1,6 @@
 import assert from 'node:assert';
 
-import { KEY_ORDER, checkPins, clampPermission, fileEntry, isWrapperCommand, matchPin, parseJob, sameBoot, serializeEnabled } from '../../shared/routine-file.js';
+import { KEY_ORDER, checkPins, clampPermission, fileEntry, isListable, isWrapperCommand, lockHolder, matchPin, parseJob, sameBoot, serializeEnabled } from '../../shared/routine-file.js';
 import type { PinSnapshot } from '../../shared/routine-file.js';
 import type { RoutineJob } from '../../shared/types.js';
 
@@ -371,6 +371,26 @@ export function run(): number {
     assert.deepStrictEqual(matchPin('dir-a', [c, a]), { pin: a });
   })) p++; else f++;
 
+  if (test('isListable: an entry a `[a, b]` list gives back as written; a comma, a ` #`, a quoted, padded, empty or two-line one is not (#944)', () => {
+    for (const ok of ['api', "it's", 'a b', 'Bash(pnpm test:*)', 'c#', 'a"b', '[x]']) assert.strictEqual(isListable(ok), true, JSON.stringify(ok));
+    for (const bad of ['api, old', 'a,b', 'C #', 'Bash(echo #x)', '"api"', "'api'", ' api', 'api ', '', 'a\nb', 'a\rb']) assert.strictEqual(isListable(bad), false, JSON.stringify(bad));
+    assert.strictEqual(isListable('#x'), false, 'fine as the first entry, a comment after any other');
+  })) p++; else f++;
+
+  if (test('isListable agrees with parseJob: what it accepts comes back from a foreach list in any place, what it refuses does not (#944)', () => {
+    const back = (entry: string): boolean => [[entry], [entry, 'web'], ['web', entry]].every(list => {
+      const { job } = parseJob('a', `---\ncron: manual\nrun: claude\nforeach: [${list.join(', ')}]\n---\nhi\n`, 'wsl');
+      return JSON.stringify(job?.foreach) === JSON.stringify(list);
+    });
+    for (const entry of ['api', "it's", 'a b', 'c#', '[x]', 'api, old', 'C #', '#x', '"api"', ' api', '', 'a\nb']) assert.strictEqual(isListable(entry), back(entry), JSON.stringify(entry));
+  })) p++; else f++;
+
+  if (test('fileEntry: a name the list cannot hold is written as the dirName, which matchPin finds again (#944)', () => {
+    const [a, b, c] = [pin('-w-api--old', 'api, old'), pin('-w-api', 'api'), pin('-w-C--', 'C #')];
+    assert.deepStrictEqual([a, b, c].map(x => fileEntry(x, [a, b, c])), ['-w-api--old', 'api', '-w-C--']);
+    for (const x of [a, b, c]) assert.deepStrictEqual(matchPin(fileEntry(x, [a, b, c]), [a, b, c]), { pin: x });
+  })) p++; else f++;
+
   // --- when: (the claude-only pre-spawn gate) ---
 
   if (test('F1 when: on a claude job parses to the raw command line', () => {
@@ -444,6 +464,31 @@ export function run(): number {
     assert.strictEqual(sameBoot(a, '1733000000'), true, 'a new lock read by an old-form id');
     assert.strictEqual(sameBoot('1733000000', '1733000001'), false);
     assert.strictEqual(sameBoot(1733000000, a), false, 'a non-string held id is not the old form');
+  })) p++; else f++;
+
+  if (test('lockHolder: live, stale and unknown, each with the pid the lock names (#944)', () => {
+    const text = (over: Record<string, unknown> = {}): string => JSON.stringify({ pid: 7, bootId: 'boot-a', job: 'j', ...over });
+    const holder = (held: string, command: string | null, up = true) => lockHolder(held, 'j', 'boot-a', () => up, () => command);
+    const mine = 'node /p/lib/run-routine.mjs j --trigger schedule';
+    assert.deepStrictEqual(holder(text(), mine), { pid: 7, state: 'live' });
+    assert.deepStrictEqual(holder(text(), 'vim notes.md'), { pid: 7, state: 'stale' }, 'alive with another command');
+    assert.deepStrictEqual(holder(text(), 'node /p/lib/run-routine.mjs j-all'), { pid: 7, state: 'stale' }, 'another job\'s wrapper');
+    assert.deepStrictEqual(holder(text(), mine, false), { pid: 7, state: 'stale' }, 'dead pid');
+    assert.deepStrictEqual(holder(text({ bootId: 'boot-b' }), mine), { pid: 7, state: 'stale' }, 'another boot');
+    assert.deepStrictEqual(holder(text({ bootId: '1733000000' }), mine), { pid: 7, state: 'live' }, 'the old all-digits id says nothing, so the pid decides');
+    assert.deepStrictEqual(holder(text(), null), { pid: 7, state: 'unknown' }, 'alive, command line unreadable');
+    let asked = 0;
+    assert.deepStrictEqual(lockHolder(text(), 'j', 'boot-a', () => asked++ === 0, () => null), { pid: 7, state: 'stale' }, 'gone between the two probes');
+    for (const torn of ['', '{"pid": 7', 'null', '7', text({ pid: 0 }), text({ pid: -7 }), text({ pid: 1.5 }), text({ pid: '7' })]) {
+      assert.deepStrictEqual(holder(torn, mine), { pid: null, state: 'stale' }, torn);
+    }
+  })) p++; else f++;
+
+  if (test('lockHolder probes no pid it can rule out without: a torn lock or another boot\'s starts no `ps`', () => {
+    const never = (): never => { throw new Error('probed'); };
+    assert.strictEqual(lockHolder('{', 'j', 'a', never, never).state, 'stale');
+    assert.strictEqual(lockHolder('{"pid":7,"bootId":"b"}', 'j', 'a', never, never).state, 'stale');
+    assert.strictEqual(lockHolder('{"pid":7,"bootId":"a"}', 'j', 'a', () => false, never).state, 'stale');
   })) p++; else f++;
 
   // #631: the one routine clamp the drawer and the runner both call.

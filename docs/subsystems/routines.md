@@ -82,10 +82,10 @@ timeout: 30m
 |---|---|
 | `cron` | five fields, local time of the machine that runs it, or `manual` (never installed; Run now only) |
 | `run` | `shell` (the body's first fenced `bash` block, run as `bash -e <tmpfile>`; see the fence rule below) or `claude` (the body is the prompt; one line starting with `/` is a skill) |
-| `foreach` | absent: one step in `cwd`; `pinned`: one sequential step per pinned repo; `[a, b]`: only those pins, by name (`dirName` when two pins share a basename) |
+| `foreach` | absent: one step in `cwd`; `pinned`: one sequential step per pinned repo; `[a, b]`: only those pins, by name (`dirName` when two pins share a basename, or the name has a comma or a ` #` in it, which the list has no escape for) |
 | `cwd` | only without `foreach`; default is the user's home folder |
 | `enabled` | absent means true; `PATCH` rewrites only this line |
-| `model`, `effort`, `allowed-tools`, `max-turns` | claude only, passed through to the CLI |
+| `model`, `effort`, `allowed-tools`, `max-turns` | claude only, passed through to the CLI; a tool name with a comma or a ` #` cannot be written, and the drawer refuses it |
 | `permission-mode` | claude only: `plan`, `acceptEdits` or `auto`, never anything else (`bypassPermissions` is refused, not clamped); absent means the baked `SYNC_PERMISSION_MODE` |
 | `timeout` | `30s`, `30m` or `2h`; the wrapper kills the step after it; default 60m |
 | `when` | claude only (an error on a `shell` job: `when is only for run: claude`): one shell line the wrapper runs before minting the session — exit 0 launches, 10 skips the step, anything else fails it; its own 60 s limit, never `timeout`. Read raw: no unquoting, no ` #` comment cut |

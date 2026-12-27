@@ -510,10 +510,10 @@ export async function run(): Promise<number> {
     ]) assert.ok(src.includes(needle), `wrapper no longer contains: ${needle}`);
   });
 
-  t('the wrapper imports isWrapperCommand and sameBoot from ./routine-file.mjs and declares neither — one test for the server and the wrapper', () => {
+  t('the wrapper imports lockHolder from ./routine-file.mjs and declares none of the lock check — one test for the server and the wrapper', () => {
     const src = fs.readFileSync(WRAPPER, 'utf8');
-    for (const name of ['isWrapperCommand', 'sameBoot']) {
-      assert.match(src, new RegExp(`import\\s*\\{[^}]*\\b${name}\\b[^}]*\\}\\s*from\\s*'\\./routine-file\\.mjs'`), `wrapper does not import ${name}`);
+    assert.match(src, /import\s*\{[^}]*\blockHolder\b[^}]*\}\s*from\s*'\.\/routine-file\.mjs'/, 'wrapper does not import lockHolder');
+    for (const name of ['lockHolder', 'isWrapperCommand', 'sameBoot']) {
       assert.ok(!new RegExp(`\\b(function|const|let|var)\\s+${name}\\b`).test(src), `wrapper declares its own ${name}`);
     }
     // A local token test beside the import would still drift: the wrapper's only command-line test is the call into the shared one.

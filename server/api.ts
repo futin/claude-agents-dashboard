@@ -107,7 +107,7 @@ import type {
   HookNotifyEvent, NotifyEventRequest, OpenFolderError, OpenFolderRequest, RoutineRunState, RoutineRunsQuery,
   RoutineRunsWindow, RoutineWriteError, SpawnError, Unvalidated, WriteRefusalError,
   HookWaitRequest, MessageWaitRequest, PermissionNotifyRequest, PinOrderRequest, PinWriteRequest, RemoteAnswerRequest, RoutineCreateRequest,
-  RoutinePatch, RoutineReconcileRequest, RoutineRevealRequest, RoutineRunRequest, RoutineValidateRequest, RoutineWriteRequest, SessionStopRequest,
+  RoutinePatch, RoutineReconcileRequest, RoutineRevealRequest, RoutineRunRequest, RoutineRunResponse, RoutineValidateRequest, RoutineWriteRequest, SessionStopRequest,
 } from '../shared/types.js';
 
 /**
@@ -2209,7 +2209,7 @@ export async function serveRoutineRun(config: Config, name: string, req: Incomin
   if (Array.isArray(only) && (only.length === 0 || only.length > ONLY_MAX)) return sendJson(res, 400, { error: 'bad-only' satisfies RoutineWriteError });
   try {
     const result = await runJob(config, name, only);
-    if (result.status === 202) return sendJson(res, 202, { run: result.run });
+    if (result.status === 202) return sendJson(res, 202, { run: result.run } satisfies RoutineRunResponse);
     if (result.status === 404) return sendJson(res, 404, { error: 'no such job' });
     sendJson(res, result.status, { error: result.error });
   } catch (e) {

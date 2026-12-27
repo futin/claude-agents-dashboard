@@ -368,6 +368,27 @@ export async function run(): Promise<number> {
       await drop(m);
     }));
 
+    tally(await test('Tools: a name the inline list cannot hold is refused with the reason and the file stays as it was; one it can hold is added (#944)', async () => {
+      const { m } = await mount();
+      const button = (part: string) => [...m.container.querySelectorAll<HTMLButtonElement>('button')].find(b => (b.textContent ?? '').includes(part))!;
+      const input = () => $<HTMLInputElement>(m.container, '[aria-label="Add tool"]');
+      await click(button('Tools'));
+      for (const bad of ['Bash(echo #x)', 'Edit, Read']) {
+        await typeInto(input(), bad);
+        await click(button('+ add'));
+        const said = $(m.container, '.rtn-vmsg.err').textContent ?? '';
+        assert.ok(said.includes('comma') && said.includes(' #'), said);
+        assert.strictEqual(input().value, bad, 'the typed name stays to be fixed');
+        assert.ok(m.container.querySelector('.git-chip.amber') === null, `${bad}: nothing was changed`);
+      }
+      await typeInto(input(), 'Bash(pnpm test:*)');
+      assert.ok(m.container.querySelector('.rtn-vmsg.err') === null, 'typing clears the refusal');
+      await click(button('+ add'));
+      await fileView(m.container);
+      assert.match(ta(m.container).value, /^allowed-tools: \[.*Bash\(pnpm test:\*\)\]$/m);
+      await drop(m);
+    }));
+
     /** Mounts the Routines page and opens nightly-sync's drawer through its row menu, as a user does. */
     const openFromView = async (): Promise<Mounted> => {
       listing = routines;

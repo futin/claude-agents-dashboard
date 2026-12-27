@@ -1,10 +1,14 @@
 /** `useRoutineWrite` mounted in a browser, with the routines API answered by a stub: what one write sends, the per-key busy set and its double-press
- * refusal, the page note a refusal leaves (or does not, inline), and the ledger re-poll every success asks for. */
+ * refusal, the page note a refusal leaves (or does not, inline), and the ledger re-poll every success asks for. Then the page's own Run now over it: a 202
+ * without a run id leaves a note (#944). */
 import assert from 'node:assert';
 
-import { act } from 'react';
+import { act, createElement as h } from 'react';
 
-import { installDom, json, renderHook, test, type Dom } from '../client-dom.js';
+import { $, click, installDom, json, render, renderHook, test, type Dom } from '../client-dom.js';
+import { health } from '../visual/fixtures/health.js';
+import { pins } from '../visual/fixtures/pins.js';
+import { routineRuns, routines } from '../visual/fixtures/routines.js';
 
 export async function run(): Promise<number> {
   console.log('\n=== routine write hook ===\n');
@@ -102,6 +106,36 @@ export async function run(): Promise<number> {
     assert.strictEqual(refreshed, 1);
     assert.strictEqual(r.result.current.note?.text, 'Save failed: the server did not answer.', 'an inline success does not clear the page note');
     await r.unmount();
+  }));
+
+  tally(await test('Run now: a 202 with `run: null` notes that no start was reported yet; one with a run id notes nothing (#944)', async () => {
+    const { default: RoutinesView } = await import('../../client/src/components/routines/RoutinesView.js');
+    let run: string | null = null;
+    dom.onFetch((url, init) => {
+      if (url === '/api/routines') return routines;
+      if (url === '/api/routines/pr-triage/run' && init?.method === 'POST') return json({ run }, 202);
+      if (url.startsWith('/api/routines/runs')) return routineRuns;
+      if (url === '/api/health') return health;
+      if (url === '/api/pins') return pins;
+      return json({}, 404);
+    });
+    const m = await render(h(RoutinesView));
+    const press = async (): Promise<Element | null> => {
+      await click($(m.container, '[aria-label="More for pr-triage"]'));
+      const item = [...m.container.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(b => b.textContent === 'Run now');
+      if (!item) throw new Error('no Run now menu item');
+      const before = dom.calls.length;
+      await click(item);
+      assert.ok(dom.calls.slice(before).some(c => c.url === '/api/routines/pr-triage/run'), 'the run was asked for');
+      return m.container.querySelector('[role="status"]');
+    };
+    const note = await press();
+    assert.strictEqual(note?.className, 'git-sync-note', 'the warn tone');
+    assert.strictEqual(note?.textContent, 'Run now was sent, but the job has not reported a start yet. The Runs page will show it.');
+    run = 'r-1';
+    // Its text, never the element: a failing assert prints both sides, and printing a mounted element walks all of jsdom until memory runs out.
+    assert.strictEqual((await press())?.textContent ?? null, null);
+    await m.unmount();
   }));
 
   await dom.restore();

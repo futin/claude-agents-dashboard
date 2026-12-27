@@ -7,7 +7,8 @@
  * Asynchronous: only `server/lib/child-run.ts` starts a child, because it settles from its own timer. `OWN_LAUNCHES` lists the files that start one themselves.
  *
  * The routine lock path also compares boot ids only through `sameBoot` (shared/routine-file.ts) and never reads the boot time (#853): macOS moves that value with the
- * wall clock, and a hand-written `===` beside it read a live wrapper's lock as another boot's.
+ * wall clock, and a hand-written `===` beside it read a live wrapper's lock as another boot's. Whether a lock is held is decided only in `lockHolder` there (#944):
+ * a second copy put together from `isWrapperCommand` and `sameBoot` read "cannot tell" as "no", and the job ran twice.
  */
 import assert from 'node:assert';
 import fs from 'node:fs';
@@ -36,11 +37,43 @@ const OWN_LAUNCHES: Record<string, { uses: number; why: string }> = {
   'server/lib/git-fetch.ts': { uses: 1, why: 'settles from its own timer and ends the whole process group, which git and ssh need' },
   'server/lib/spawn.ts': { uses: 3, why: 'the `--version` probe settles from its own timer; the other two are the session launcher, whose child is meant to run on' },
   'server/lib/transcribe.ts': { uses: 1, why: 'the `-h` probe settles from its own timer, where a timeout means the binary is present' },
-  'plugin/lib/run-routine.mjs': { uses: 1, why: 'a routine step: its own timer ends the whole process group; the wrapper cannot import from server/' },
+  'plugin/lib/run-routine.mjs': { uses: 2, why: 'a routine step: its own timer ends the whole process group, and the wrapper cannot import from server/; '
+    + 'and the step watcher, which nothing waits for and which ends when the wrapper does' },
 };
 
 const ASYNC_LAUNCHERS = new Set(['execFile', 'spawn', 'exec', 'fork']);
 const SYNC_LAUNCHERS = new Set(['execFileSync', 'spawnSync', 'execSync']);
+
+/** The parts `lockHolder` is made of. Put together anywhere else they are a second copy of its decision. */
+const LOCK_PARTS = new Set(['isWrapperCommand', 'sameBoot']);
+const LOCK_HOME = 'shared/routine-file.ts';
+
+/** The calls of {@link LOCK_PARTS} that are no lock check, so right as they are: which ones, and why. */
+const PART_CALLS: Record<string, { calls: string[]; why: string }> = {
+  'server/lib/routine-store.ts': {
+    calls: ['isWrapperCommand', 'sameBoot'],
+    why: 'wrapperAlive judges a pid out of the run log, which holds no lock, and keeps "cannot tell" apart; claimOwner compares the boot id of owner.json, whose pid is a server',
+  },
+};
+
+/** The {@link LOCK_PARTS} `src` calls, by the name it imports them under or as a member (`rf.sameBoot(…)`), in source order. */
+export function lockPartCalls(src: string): string[] {
+  const calls: string[] = [];
+  if (![...LOCK_PARTS].some(name => src.includes(name))) return calls;
+  const file = ts.createSourceFile('scanned.ts', src, ts.ScriptTarget.Latest);
+  const local = new Map([...LOCK_PARTS].map(name => [name, name]));
+  const visit = (node: ts.Node): void => {
+    if (ts.isImportSpecifier(node) && node.propertyName && LOCK_PARTS.has(node.propertyName.text)) local.set(node.name.text, node.propertyName.text);
+    if (ts.isCallExpression(node)) {
+      const name = ts.isIdentifier(node.expression) ? local.get(node.expression.text)
+        : ts.isPropertyAccessExpression(node.expression) && LOCK_PARTS.has(node.expression.name.text) ? node.expression.name.text : undefined;
+      if (name) calls.push(name);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return calls;
+}
 
 /** Whether `call` passes a literal options object with a `timeout` and `killSignal: 'SIGKILL'`. */
 function hardLimit(call: ts.CallExpression): boolean {
@@ -148,13 +181,18 @@ function sourceFiles(dir: string): string[] {
 }
 
 /**
- * `bootIdScan` over every source file under server/, shared/ and plugin/lib/ of `root`, found on disk so that lock code moved to a new file is read too.
- * A generated plugin/lib/ copy is left out only while its own source is among the files read. Paths are repo-relative.
+ * Every source file under server/, shared/ and plugin/lib/ of `root`, repo-relative, found on disk so that lock code moved to a new file is read too.
+ * A generated plugin/lib/ copy is left out only while its own source is among the files read.
  */
-export function bootIdReport(root: string): { users: string[]; faults: string[] } {
+function lockSources(root: string): string[] {
   const all = ['server', 'shared', 'plugin/lib'].flatMap(dir => sourceFiles(path.join(root, dir))).map(file => path.relative(root, file));
   const copies = new Set(LIB_MODULES.filter(m => all.includes(m.source)).map(m => `plugin/lib/${m.out}`));
-  const scans = all.filter(rel => !copies.has(rel)).map(rel => ({ rel, ...bootIdScan(fs.readFileSync(path.join(root, rel), 'utf8')) }));
+  return all.filter(rel => !copies.has(rel));
+}
+
+/** `bootIdScan` over the {@link lockSources} of `root`. */
+export function bootIdReport(root: string): { users: string[]; faults: string[] } {
+  const scans = lockSources(root).map(rel => ({ rel, ...bootIdScan(fs.readFileSync(path.join(root, rel), 'utf8')) }));
   return { users: scans.filter(s => s.used).map(s => s.rel), faults: scans.flatMap(s => s.faults.map(l => `${s.rel}: ${l}`)) };
 }
 
@@ -206,6 +244,22 @@ export function run(): number {
     const { users, faults } = bootIdReport(root);
     for (const side of ['server/', 'plugin/lib/']) assert.ok(users.some(rel => rel.startsWith(side)), `no file under ${side} uses a bootId — retarget this guard`);
     assert.deepStrictEqual(faults, []);
+  })) p++; else f++;
+
+  if (test('whether a lock is held is decided only in lockHolder: no other file calls isWrapperCommand or sameBoot (#944)', () => {
+    const calls = lockSources(root).filter(rel => rel !== LOCK_HOME).map(rel => ({ rel, calls: lockPartCalls(fs.readFileSync(path.join(root, rel), 'utf8')).sort() }));
+    const faults = calls.filter(c => c.calls.join() !== (PART_CALLS[c.rel]?.calls ?? []).join()).map(c => `${c.rel}: calls ${c.calls.join(', ') || 'neither'}`);
+    assert.deepStrictEqual(faults, [], 'ask lockHolder (shared/routine-file.ts), or give PART_CALLS the reason it is no lock check');
+  })) p++; else f++;
+
+  if (test('mirror: a call of either part is caught, renamed or as a member too; an import, a comment and lockHolder itself are not', () => {
+    const cases: [string, string[]][] = [
+      ["import { sameBoot } from './routine-file.mjs';\nif (sameBoot(a, b) && isWrapperCommand(cmd, job)) go();", ['sameBoot', 'isWrapperCommand']],
+      ["import { isWrapperCommand as mine } from './routine-file.mjs';\nmine(cmd, job);", ['isWrapperCommand']],
+      ["import * as rf from './routine-file.mjs';\nrf.sameBoot(a, b);", ['sameBoot']],
+      ["import { isWrapperCommand } from './routine-file.mjs';\n// sameBoot(a, b)\nlockHolder(text, job, boot, alive, command);", []],
+    ];
+    for (const [src, want] of cases) assert.deepStrictEqual(lockPartCalls(src), want, src);
   })) p++; else f++;
 
   if (test('mirror: the boot-time key and each hand-written bootId comparison are caught; sameBoot, a null check and a comment are not', () => {
