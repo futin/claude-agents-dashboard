@@ -364,8 +364,10 @@ const IN_PROGRESS_MARKERS = [...REBASE_DIRS, 'MERGE_HEAD', 'CHERRY_PICK_HEAD', '
 // A previous run's files never survive into this one — a stale plan.json or verify.json read by
 // this run's later phases would be silently wrong. `deleted.log` (the running record of what past
 // runs actually deleted) and `last-report.md` (what the last report said) are history, not run
-// state, so they're the two names this sweep leaves alone.
-const KEEP_ACROSS_RESET = new Set(['deleted.log', 'last-report.md'])
+// state, and `install-pending` (R53) is what an earlier run still owes this one, so they're the
+// three names this sweep leaves alone.
+const INSTALL_PENDING = 'install-pending'
+const KEEP_ACROSS_RESET = new Set(['deleted.log', 'last-report.md', INSTALL_PENDING])
 
 function resetStateDir(ctx) {
   if (!fs.existsSync(ctx.stateDir)) return
@@ -843,7 +845,12 @@ function sync(ctx) {
   // matches; falling back to `before` covers a `sync` run with no preceding `preflight` this run.
   const fromSha = readState(ctx, 'preflight')?.startHead ?? before
 
-  return { trunk, switchedFrom, before, after, pulled, lockfileChanged: lockfileChanged(ctx, fromSha, after) }
+  // R53: the next run starts at `after` and will not see this change, so the install is owed from here on. A failed write is `verify`'s to report: it
+  // writes the file again before it installs.
+  const changed = lockfileChanged(ctx, fromSha, after)
+  if (changed) markInstallPending(ctx, after, 'lockfile-changed')
+
+  return { trunk, switchedFrom, before, after, pulled, lockfileChanged: changed }
 }
 
 // §9: each Node lockfile, its package manager and the install that never rewrites it. The first one present wins — only one ever is in practice, but a
@@ -2093,13 +2100,40 @@ export function discoverChecks(root, config) {
 // a Makefile- or pytest-driven repo installs its own dependencies (or doesn't) outside this engine's
 // remit. `node_modules` missing wins over a lockfile change when both are true, since either reason
 // alone already means "install", and `node_modules-missing` is the more informative of the two.
+// `install-pending` comes last: it is what an earlier run left owed (R53), and the other two say more about why.
 // `verify` asks only when the Node source supplied the checks it chose, so a package.json alone never triggers it.
 export function installFor(root, startHead, head, ctx) {
   if (!fs.existsSync(path.join(root, 'package.json'))) return null
   const { cmd, args } = nodePackageManager(root)
   if (!fs.existsSync(path.join(root, 'node_modules'))) return { cmd, args, reason: 'node_modules-missing' }
   if (lockfileChanged(ctx, startHead, head)) return { cmd, args, reason: 'lockfile-changed' }
+  if (fs.existsSync(installPendingFile(ctx))) return { cmd, args, reason: INSTALL_PENDING }
   return null
+}
+
+// R53: the file that says an install is owed. Its presence is the whole message; the sha and the reason in it are for a person. Neither writing nor
+// removing it may change a run's result, so both return a warning (`null` when all went well) instead of throwing.
+function installPendingFile(ctx) {
+  return path.join(ctx.stateDir, INSTALL_PENDING)
+}
+
+function markInstallPending(ctx, sha, reason) {
+  try {
+    fs.mkdirSync(ctx.stateDir, { recursive: true })
+    fs.writeFileSync(installPendingFile(ctx), `${sha} ${reason}\n`)
+    return null
+  } catch (err) {
+    return `${INSTALL_PENDING} not written: ${err.message}`
+  }
+}
+
+function clearInstallPending(ctx) {
+  try {
+    fs.rmSync(installPendingFile(ctx), { force: true })
+    return null
+  } catch (err) {
+    return `${INSTALL_PENDING} not removed, so the next run installs again: ${err.message}`
+  }
 }
 
 // §9: 10 minutes, overridable only through `GIT_SYNC_CHECK_TIMEOUT_MS` — a test hook so the
@@ -2188,10 +2222,15 @@ function verify(ctx) {
   let install = null
   const installSpec = nodeSourced ? installFor(r.root, startHead, head, ctx) : null
   if (installSpec) {
+    // Written before the install starts, so a kill leaves it behind too. One that is already there keeps its first reason.
+    const unmarked = installSpec.reason === INSTALL_PENDING ? null : markInstallPending(ctx, head, installSpec.reason)
+    if (unmarked) warnings.push(unmarked)
     const record = runCheck(ctx, { name: 'install', cmd: installSpec.cmd, args: installSpec.args, shell: false }, timeoutMs)
     install = { command: record.command, exit: record.exit, timedOut: record.timedOut, log: record.log, reason: installSpec.reason }
     // A timeout is a failed install, so the checks never run on a half-finished one.
     if (record.exit !== 0 || record.timedOut) return { sha: head, status: 'red', install, checks: [], warnings }
+    const uncleared = clearInstallPending(ctx)
+    if (uncleared) warnings.push(uncleared)
   }
 
   const checks = discovered.map((check) => runCheck(ctx, check, timeoutMs))

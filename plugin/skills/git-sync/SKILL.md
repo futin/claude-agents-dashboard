@@ -30,7 +30,7 @@ Exit code 0 is `ok: true` and 2 is a stop. Exit code 1 prints nothing on stdout 
 
 **The state dir.** `<stateDir>` below always means preflight's `stateDir`, the absolute path in preflight's payload. Take it from there and never
 build it yourself: it sits under the git common dir, which is not always `<root>/.git`. Preflight clears it at the start of every run, keeping only
-`deleted.log` and `last-report.md`.
+`deleted.log`, `last-report.md` and `install-pending` (a dependency install that is still owed; `verify` runs it and removes the file).
 
 ## Options
 
