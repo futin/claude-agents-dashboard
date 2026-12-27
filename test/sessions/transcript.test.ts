@@ -897,6 +897,45 @@ export function run(): number {
     assert.deepStrictEqual([s.commandOnly, s.hasMessages, s.tokens], [true, true, 0]);
   })) p++; else f++;
 
+  /* ------------------------------------------------ #939: an interrupt ends the turn */
+  const blocks = (...content: unknown[]) => ({ type: 'user', cwd: '/g/repo', timestamp: '2026-07-01T09:10:00Z', message: { role: 'user', content } });
+  const ESC = '[Request interrupted by user]';
+  const esc = blocks({ type: 'text', text: ESC });
+  /** `[turnComplete, interrupted, waitingOnQuestion]` of a transcript holding `recs`. */
+  const turnState = (...recs: unknown[]): boolean[] => {
+    const s = tr.readTranscript(fixture(recs))!;
+    return [s.turnComplete, s.interrupted, s.waitingOnQuestion];
+  };
+
+  if (test('an interrupt ends the turn: in a text block, as a plain string, and in the "for tool use" form', () => {
+    for (const rec of [esc, said(ESC), blocks({ type: 'text', text: '[Request interrupted by user for tool use]' })]) {
+      assert.deepStrictEqual(turnState(asst('tool_use', 100), rec), [true, true, false], JSON.stringify(rec.message.content));
+    }
+  })) p++; else f++;
+
+  if (test('an interrupt over an open question: the question no longer waits', () => {
+    const ask = { type: 'assistant', message: { role: 'assistant', stop_reason: 'tool_use', content: [{ type: 'tool_use', name: 'AskUserQuestion', input: {} }] } };
+    assert.deepStrictEqual(turnState(ask), [false, false, true]);
+    assert.deepStrictEqual(turnState(ask, esc), [true, true, false]);
+  })) p++; else f++;
+
+  if (test('a prompt that only mentions the interrupt text in its middle opens a turn', () => {
+    assert.deepStrictEqual(turnState(asst('end_turn', 100), said(`why does the row say ${ESC}?`)), [false, false, false]);
+  })) p++; else f++;
+
+  if (test('an interrupt counts only while it is the newest message: a new prompt opens a turn, an end_turn finishes one', () => {
+    assert.deepStrictEqual(turnState(asst('tool_use', 100), esc, said('go on')), [false, false, false]);
+    assert.deepStrictEqual(turnState(asst('tool_use', 100), esc, asst('end_turn', 100)), [true, false, false]);
+  })) p++; else f++;
+
+  if (test('a /model echo after an interrupt leaves the turn interrupted', () => {
+    assert.deepStrictEqual(turnState(asst('tool_use', 100), esc, echo('model'), stdout), [true, true, false]);
+  })) p++; else f++;
+
+  if (test('a tool_result holding the interrupt text leaves the turn open: the parent goes on after a subagent\'s interrupt', () => {
+    assert.deepStrictEqual(turnState(asst('tool_use', 100), blocks({ type: 'tool_result', tool_use_id: 't', content: ESC })), [false, false, false]);
+  })) p++; else f++;
+
   /* ------------------------------------------------ #854: the context figure after a compaction */
   const compacted = (first: number, last: number, meta: Record<string, unknown>, ...after: unknown[]) =>
     fixture([asst('end_turn', first), asst('end_turn', last), boundary('manual', meta), summary, ...after]);

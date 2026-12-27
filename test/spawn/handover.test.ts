@@ -69,6 +69,7 @@ function launched(f: Fixture): HandOverWatch {
 
 const user = { type: 'user', entrypoint: 'sdk-cli', message: { role: 'user', content: 'go' } };
 const toolUse = { type: 'assistant', message: { role: 'assistant', stop_reason: 'tool_use', content: [{ type: 'tool_use', name: 'Bash', input: {} }] } };
+const interrupt = { type: 'user', message: { role: 'user', content: [{ type: 'text', text: '[Request interrupted by user]' }] } };
 const endTurn = { type: 'assistant', message: { role: 'assistant', stop_reason: 'end_turn', content: [{ type: 'text', text: 'done' }] } };
 
 /** Write the session's transcript (replacing it), each write ten seconds after the last, so a settle poll can tell two writes apart. */
@@ -185,6 +186,23 @@ export async function run(): Promise<number> {
     assert.equal(await stepHandOver(w), 'gave-up');
     assert.deepEqual(f.opened, []);
     assert.equal(handOverFailedIds().has(w.id), false, 'no turn ended, so the promise never came due');
+  }));
+
+  // #939: an interrupt reads as a finished turn on the board, but the work the launch promised to hand over never ended by itself.
+  check(await test('an interrupted first turn whose process is gone is given up, not handed over', async f => {
+    const w = { id: '33333333-3333-4333-8333-333333333333', startedAtMs: Date.now(), settledMtimeMs: null };
+    write(f, w.id, [user, toolUse, interrupt]);
+    assert.equal(await stepHandOver(w), 'gave-up');
+    assert.deepEqual(f.opened, []);
+    assert.equal(handOverFailedIds().has(w.id), false, 'no turn ended, so the promise never came due');
+  }));
+
+  check(await test('an interrupted first turn whose process is alive waits, on an unchanged transcript too', async f => {
+    const w = launched(f);
+    write(f, w.id, [user, toolUse, interrupt]);
+    assert.equal(await stepHandOver(w), 'wait');
+    assert.equal(await stepHandOver(w), 'wait', 'the same mtime does not settle an interrupt');
+    assert.deepEqual(f.opened, []);
   }));
 
   // #521: adoption used to promote a dead child to `running`, so this watch answered `wait` until HANDOVER_MAX_MS (2 h).
