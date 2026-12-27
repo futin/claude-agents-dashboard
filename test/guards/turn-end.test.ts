@@ -1,10 +1,11 @@
 /**
  * Pins the one place that decides whether a turn has ended: `scanWindow` in `server/lib/transcript.ts` (#939). A turn also ends on an API error, on an
  * interrupt and in a manual compaction, and a user record can be a command's echo that opens none (#854). A second copy of the rule knows one of these cases and
- * misses the rest, so any other file under `server/` asks `readTranscript().turnComplete`, or `isInterruptText` for the interrupt alone.
+ * misses the rest, so any other file under `server/` asks `readTranscript().turnComplete`, or `isInterruptText` (`server/lib/transcript-text.ts`, a leaf that
+ * `/kaizen` runs too, #943) for the interrupt alone.
  *
- * Two texts give a copy away: the start of the interrupt record, and the stop reason `end_turn`. Neither may be in the code of another file; a comment may name
- * them.
+ * Two texts give a copy away: the start of the interrupt record, and the stop reason `end_turn`. Neither may be in the code of a file but its
+ * home; a comment may name them.
  */
 import assert from 'node:assert';
 import fs from 'node:fs';
@@ -20,15 +21,17 @@ function test(name: string, fn: () => void): boolean {
   catch (e) { console.log('  ✗ ' + name); console.log('    ' + (e as Error).message); return false; }
 }
 
-const HOME = 'server/lib/transcript.ts';
-const MARKS = ['[Request interrupted', 'end_turn'] as const;
+/** Each mark, and the one file that may hold it. */
+const HOMES = { '[Request interrupted': 'server/lib/transcript-text.ts', end_turn: 'server/lib/transcript.ts' } as const;
+type Mark = keyof typeof HOMES;
+const MARKS = Object.keys(HOMES) as Mark[];
 
 /** Files that may hold a mark and are right as they are, each with its reason. A known defect does not belong here without the issue that removes it. */
 const EXCEPTIONS: Record<string, string> = {};
 
 /** The {@link MARKS} in the string, template and regex literals of `src`, once per literal. Parsed, so a comment does not count. */
-export function turnEndMarks(src: string): string[] {
-  const found: string[] = [];
+export function turnEndMarks(src: string): Mark[] {
+  const found: Mark[] = [];
   const visit = (node: ts.Node): void => {
     if (ts.isLiteralExpression(node) || ts.isTemplateHead(node) || ts.isTemplateMiddleOrTemplateTail(node)) {
       // A regex keeps its escapes in `text`: `/^\[Request interrupted/`.
@@ -57,13 +60,13 @@ export function run(): number {
     .map(abs => ({ rel: path.relative(root, abs).split(path.sep).join('/'), marks: turnEndMarks(fs.readFileSync(abs, 'utf8')) }))
     .filter(h => h.marks.length > 0);
 
-  if (test(`${HOME} holds each mark once: the guard looks for the texts the rule is written with`, () => {
-    assert.deepStrictEqual(held.find(h => h.rel === HOME)?.marks.sort(), [...MARKS].sort());
+  if (test('each mark is in its home once: the guard looks for the texts the rule is written with', () => {
+    for (const mark of MARKS) assert.deepStrictEqual(held.find(h => h.rel === HOMES[mark])?.marks.filter(m => m === mark), [mark], `${HOMES[mark]}: ${mark}`);
   })) p++; else f++;
 
   if (test('no other file under server/ decides whether a turn ended', () => {
-    const faults = held.filter(h => h.rel !== HOME && !(h.rel in EXCEPTIONS)).map(h => `${h.rel}: ${h.marks.join(', ')}`);
-    assert.deepStrictEqual(faults, [], `read turnComplete, or call isInterruptText, from ${HOME}`);
+    const faults = held.filter(h => !(h.rel in EXCEPTIONS)).flatMap(h => h.marks.filter(m => HOMES[m] !== h.rel).map(m => `${h.rel}: ${m}`));
+    assert.deepStrictEqual(faults, [], `read turnComplete (${HOMES.end_turn}), or call isInterruptText (${HOMES['[Request interrupted']})`);
     assert.deepStrictEqual(Object.keys(EXCEPTIONS).filter(rel => !held.some(h => h.rel === rel)), [], 'EXCEPTIONS lists a file that holds no mark');
   })) p++; else f++;
 
