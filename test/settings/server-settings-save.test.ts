@@ -1,12 +1,14 @@
 /**
- * `client/src/lib/serverSettingsSave.ts`: what one `POST /api/settings` leaves on the Settings page — the failure line, the 403 flags, the settings to show —
- * and the in-flight multiset behind each row's `saving…`. `useServerSettings` only applies these. Pure, so no React and no DOM.
+ * `client/src/lib/serverSettingsSave.ts`: what one `POST /api/settings` leaves on the Settings page — why it was refused, for which keys, the settings to
+ * show — and the in-flight multiset behind each row's `saving…`. `useServerSettings` only applies these. Pure, so no React and no DOM.
  */
 import assert from 'node:assert';
 
 import type { ServerSettings } from '../../shared/types.js';
 import type { WriteResult } from '../../client/src/lib/postWrite.js';
-import { acceptSnapshot, addSavingKeys, removeSavingKeys, settingsSaveOutcome } from '../../client/src/lib/serverSettingsSave.js';
+import {
+  acceptSnapshot, addSavingKeys, applyRefusal, distinctRefusals, removeSavingKeys, settingsSaveOutcome, type SaveRefusal
+} from '../../client/src/lib/serverSettingsSave.js';
 
 function test(name: string, fn: () => void): boolean {
   try { fn(); console.log('  ✓ ' + name); return true; }
@@ -38,28 +40,56 @@ export function run(): number {
     assert.deepStrictEqual(addSavingKeys(inFlight, ['idleSecs', 'answerSecs']), ['idleSecs', 'idleSecs', 'answerSecs']);
   }));
 
-  // settingsSaveOutcome: the 403 mapping, the 2xx clear, the echoed body
-  check(test('outcome: a bad-token 403 sets needsToken, clears readOnly, and has no failure line', () => {
-    assert.deepStrictEqual(settingsSaveOutcome(result({ status: 403, ok: false, refusal: 'token' })),
-      { saveError: null, flags: { needsToken: true, readOnly: false }, state: null });
+  // settingsSaveOutcome: the refusal mapping, the echoed body
+  check(test('outcome: a bad-token 403 and a read-only 403 are each their own kind, with no text of their own', () => {
+    assert.deepStrictEqual(settingsSaveOutcome(result({ status: 403, ok: false, refusal: 'token' })), { refusal: { kind: 'token' }, state: null });
+    assert.deepStrictEqual(settingsSaveOutcome(result({ status: 403, ok: false, refusal: 'read-only' })), { refusal: { kind: 'read-only' }, state: null });
   }));
-  check(test('outcome: a read-only 403 sets readOnly and clears needsToken', () => {
-    assert.deepStrictEqual(settingsSaveOutcome(result({ status: 403, ok: false, refusal: 'read-only' })),
-      { saveError: null, flags: { needsToken: false, readOnly: true }, state: null });
+  check(test("outcome: a 2xx is no refusal and shows the server's echoed body, not the request", () => {
+    assert.deepStrictEqual(settingsSaveOutcome(result({ body: ECHO })), { refusal: null, state: ECHO });
   }));
-  check(test("outcome: a 2xx clears both flags and shows the server's echoed body, not the request", () => {
-    assert.deepStrictEqual(settingsSaveOutcome(result({ body: ECHO })), { saveError: null, flags: { needsToken: false, readOnly: false }, state: ECHO });
+  check(test('outcome: a 2xx whose body is not settings is still no refusal but shows nothing new', () => {
+    assert.deepStrictEqual(settingsSaveOutcome(result({ body: { ok: true } })), { refusal: null, state: null });
   }));
-  check(test('outcome: a 2xx whose body is not settings still clears both flags but shows nothing new', () => {
-    assert.deepStrictEqual(settingsSaveOutcome(result({ body: { ok: true } })), { saveError: null, flags: { needsToken: false, readOnly: false }, state: null });
+  check(test('outcome: a 400, a 500 or no answer says why, and never shows the body', () => {
+    for (const [status, text] of [
+      [400, 'The server refused that value — the setting was not saved.'],
+      [500, "Couldn't save the setting (HTTP 500)."],
+      [0, "Couldn't reach the server — the setting was not saved."]
+    ] as const) {
+      assert.deepStrictEqual(settingsSaveOutcome(result({ status, ok: false, body: ECHO })), { refusal: { kind: 'failed', text }, state: null });
+    }
   }));
-  check(test('outcome: a 400 or no answer leaves the flags alone and says why', () => {
-    const bad = settingsSaveOutcome(result({ status: 400, ok: false, body: ECHO }));
-    assert.deepStrictEqual([bad.flags, bad.state], [null, null]);
-    assert.strictEqual(bad.saveError, 'The server refused that value — the setting was not saved.');
-    const none = settingsSaveOutcome(result({ status: 0, ok: false }));
-    assert.deepStrictEqual([none.flags, none.state], [null, null]);
-    assert.strictEqual(none.saveError, "Couldn't reach the server — the setting was not saved.");
+
+  // applyRefusal: which keys an outcome sets and clears
+  const TOKEN: SaveRefusal = { kind: 'token' }, READ_ONLY: SaveRefusal = { kind: 'read-only' };
+  const GUARD: SaveRefusal = { kind: 'guard', text: 'cross-site request refused' }, FAILED: SaveRefusal = { kind: 'failed', text: 'boom' };
+  check(test('refusals: each kind is held under the keys of its own save, and replaces only what those keys held', () => {
+    for (const refusal of [TOKEN, READ_ONLY, GUARD, FAILED]) {
+      assert.deepStrictEqual(applyRefusal({}, ['idleSecs', 'answerSecs'], refusal), { idleSecs: refusal, answerSecs: refusal });
+      assert.deepStrictEqual(applyRefusal({ notify: TOKEN, idleSecs: FAILED }, ['idleSecs'], refusal), { notify: TOKEN, idleSecs: refusal });
+    }
+  }));
+  check(test('refusals: a save that lands clears every 403, whichever key holds it — the network and the token are the whole page’s', () => {
+    assert.deepStrictEqual(applyRefusal({ notify: TOKEN, gitFetchSecs: READ_ONLY, idleSecs: GUARD }, ['trustTailnet'], null), {});
+  }));
+  check(test('refusals: a save that lands clears a failed save only of its own keys', () => {
+    const held = Object.freeze({ gitFetchSecs: FAILED, trustTailnet: FAILED, notify: TOKEN });
+    assert.deepStrictEqual(applyRefusal(held, ['trustTailnet'], null), { gitFetchSecs: FAILED });
+  }));
+
+  // distinctRefusals: what one card draws
+  check(test('card: two keys holding the same line draw it once, two different lines both draw, and none draws nothing', () => {
+    assert.deepStrictEqual(distinctRefusals([TOKEN, TOKEN]), [TOKEN]);
+    assert.deepStrictEqual(distinctRefusals([FAILED, { ...FAILED }]), [FAILED]);
+    assert.deepStrictEqual(distinctRefusals([FAILED, null, READ_ONLY]), [FAILED, READ_ONLY]);
+    assert.deepStrictEqual(distinctRefusals([null, null]), []);
+  }));
+  check(test('card: a line already drawn in it is left out by what it says, not by its kind; another line stays', () => {
+    assert.deepStrictEqual(distinctRefusals([READ_ONLY], READ_ONLY), []);
+    assert.deepStrictEqual(distinctRefusals([GUARD], { kind: 'failed', text: 'cross-site request refused' }), []);
+    assert.deepStrictEqual(distinctRefusals([READ_ONLY], TOKEN), [READ_ONLY]);
+    assert.deepStrictEqual(distinctRefusals([FAILED], { kind: 'failed', text: 'other' }), [FAILED]);
   }));
 
   // Overlapping saves: only a snapshot newer than the one on screen is applied

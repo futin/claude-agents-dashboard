@@ -779,6 +779,16 @@ export async function run(): Promise<number> {
     assert.match(outcome, /dash\.example/);
   }))) p++; else f++;
 
+  if (await testAsync('sendTest: a refusal names the topic the push went to — NTFY_TOPIC_DESK at the desk, NTFY_TOPIC away from it (#952)', () =>
+    withRealTransport(() => withNtfy((_req, res) => { res.writeHead(403); res.end(); }, async (server, got) => {
+      for (const [idle, url, key] of [[10, '/desk-topic', 'NTFY_TOPIC_DESK'], [300, '/test-topic', 'NTFY_TOPIC']] as const) {
+        setIdleSource(() => idle);
+        const { ok, outcome } = await sendTest(twoTopic({ ntfyServer: server } as Partial<Config>));
+        assert.strictEqual(got.at(-1)?.url, url);
+        assert.deepStrictEqual([ok, outcome], [false, `${server} refused it (HTTP 403): HTTP 403 — check ${key}`]);
+      }
+    })))) p++; else f++;
+
   // A desk topic with no phone topic behind it is a misconfiguration, not a mode.
   if (await testAsync('sendTest still refuses when only the desk topic is set', () =>
     inTmpCwd(async () => {

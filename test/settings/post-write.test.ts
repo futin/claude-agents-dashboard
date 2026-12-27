@@ -255,7 +255,7 @@ export async function run(): Promise<number> {
       assert.strictEqual(stop.error, error);
       assert.strictEqual(stop.needsToken, false);
       assert.ok(JSON.stringify(pinWriteOutcome(r)).includes(error), JSON.stringify(pinWriteOutcome(r)));
-      assert.deepStrictEqual(settingsSaveOutcome(r), { saveError: error, flags: null, state: null });
+      assert.deepStrictEqual(settingsSaveOutcome(r), { refusal: { kind: 'guard', text: error }, state: null });
       assert.strictEqual(pushTestText(r), error);
       assert.strictEqual(writeFailureText('Run now', r.status, r.body), `Run now failed: ${error}`);
       assert.strictEqual(replyOutcome(r), 'error');

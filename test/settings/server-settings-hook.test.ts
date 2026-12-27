@@ -1,12 +1,12 @@
 /**
  * `useServerSettings` mounted in a browser with `GET /api/settings` and `POST /api/settings` answered by a stub. The GET: what the hook reports when the
- * one read fails, and that a snapshot clears it — the Settings page reads `loadFailed` to say why its server-backed rows have no control (#750). The saves:
- * a slow mount GET or an older save landing last never overwrites a newer snapshot (#679), a failed save leaves the GET to fill the page, each row's
- * `saving…` follows its own key's requests, the two 403 flags, and the body and token `saveNotify` sends.
+ * read fails, and that a snapshot clears it — the Settings page reads `loadFailed` to say why its server-backed rows have no control (#750) — and the same
+ * read sent again through `load` (#952). The saves: a slow GET or an older save landing last never overwrites a newer snapshot (#679), a failed save leaves
+ * the GET to fill the page, each row's `saving…` and refusal follow its own key's requests, and the body and token `saveNotify` sends.
  */
 import assert from 'node:assert';
 
-import { act } from 'react';
+import { act, createElement, StrictMode } from 'react';
 
 import { installDom, json, renderHook, settle, test, type Dom } from '../client-dom.js';
 import { settings as snapshot } from '../visual/fixtures/settings.js';
@@ -98,7 +98,7 @@ export async function run(): Promise<number> {
     get.answer(json(snapshot));
     await settle();
     assert.deepStrictEqual(r.result.current.state, snapshot);
-    assert.strictEqual(r.result.current.saveError, "Couldn't save the setting (HTTP 500).");
+    assert.deepStrictEqual(r.result.current.refusalOf('idleSecs'), { kind: 'failed', text: "Couldn't save the setting (HTTP 500)." });
     assert.strictEqual(r.result.current.loadFailed, false);
     await r.unmount();
   }));
@@ -117,6 +117,60 @@ export async function run(): Promise<number> {
     out[0]!.answer(withIdle(300));
     await act(async () => { await older; });
     assert.strictEqual(r.result.current.state?.idleSecs, 400, 'the older save landing last must not put its value back');
+    await r.unmount();
+  }));
+
+  // ── The read sent again ─────────────────────────────────────────────
+
+  const gets = () => dom.calls.filter(c => c.init?.method !== 'POST').length;
+
+  tally(await test('load after a failed read reads again: a snapshot fills state and clears loadFailed, and another failure leaves it set', async () => {
+    const rt = routes(() => json({ error: 'x' }, 500));
+    dom.calls.length = 0;
+    const r = await renderHook(() => useServerSettings(), undefined);
+    await act(async () => { await r.result.current.load(); });
+    assert.deepStrictEqual([gets(), r.result.current.state, r.result.current.loadFailed], [2, null, true]);
+    rt.get = () => json(snapshot);
+    await act(async () => { await r.result.current.load(); });
+    assert.deepStrictEqual([gets(), r.result.current.state, r.result.current.loadFailed], [3, snapshot, false]);
+    await r.unmount();
+  }));
+
+  tally(await test('a repeated read that answers after a later save does not replace that save’s values', async () => {
+    const rt = routes(() => json({ error: 'x' }, 500), () => withIdle(777));
+    const r = await renderHook(() => useServerSettings(), undefined);
+    const get = held();
+    rt.get = () => get.promise;
+    let again: Promise<void> = Promise.resolve();
+    await act(async () => { again = r.result.current.load(); });
+    await act(async () => { await r.result.current.save({ idleSecs: 777 }); });
+    get.answer(withIdle(1));
+    await act(async () => { await again; });
+    assert.strictEqual(r.result.current.state?.idleSecs, 777);
+    assert.strictEqual(r.result.current.loadFailed, false);
+    await r.unmount();
+  }));
+
+  tally(await test('load while a read is out sends no second one', async () => {
+    const get = held();
+    routes(() => get.promise);
+    dom.calls.length = 0;
+    const r = await renderHook(() => useServerSettings(), undefined);
+    // Not awaited: a second read would wait on the held answer, and the case would hang instead of failing.
+    await act(async () => { void r.result.current.load(); });
+    assert.strictEqual(gets(), 1);
+    get.answer(json(snapshot));
+    await settle();
+    assert.deepStrictEqual(r.result.current.state, snapshot);
+    await r.unmount();
+  }));
+
+  tally(await test('under StrictMode, as the app mounts it, the one read sent by the first of the two effect runs still fills the page', async () => {
+    routes(() => json(snapshot));
+    dom.calls.length = 0;
+    const r = await renderHook(() => useServerSettings(), undefined, children => createElement(StrictMode, null, children));
+    assert.strictEqual(gets(), 1);
+    assert.deepStrictEqual(r.result.current.state, snapshot);
     await r.unmount();
   }));
 
@@ -147,19 +201,20 @@ export async function run(): Promise<number> {
     await r.unmount();
   }));
 
-  tally(await test('a bad-token 403 sets needsToken only, a read-only 403 sets readOnly only, and a later 2xx clears both', async () => {
+  tally(await test('a refusal is held under the key of its own save; the next one of that key replaces it, and a later 2xx clears it', async () => {
     const rt = routes(() => json(snapshot));
     const r = await renderHook(() => useServerSettings(), undefined);
-    const flags = () => [r.result.current.needsToken, r.result.current.readOnly];
+    const seen = () => [r.result.current.refusalOf('idleSecs'), r.result.current.refusalOf('gitFetchSecs')];
+    assert.deepStrictEqual(seen(), [null, null]);
     rt.post = () => json({ error: 'bad token' }, 403);
     await act(async () => { await r.result.current.save({ idleSecs: 300 }); });
-    assert.deepStrictEqual(flags(), [true, false]);
+    assert.deepStrictEqual(seen(), [{ kind: 'token' }, null]);
     rt.post = () => json({ error: 'read-only from this network' }, 403);
     await act(async () => { await r.result.current.save({ idleSecs: 300 }); });
-    assert.deepStrictEqual(flags(), [false, true]);
+    assert.deepStrictEqual(seen(), [{ kind: 'read-only' }, null]);
     rt.post = () => withIdle(300);
-    await act(async () => { await r.result.current.save({ idleSecs: 300 }); });
-    assert.deepStrictEqual(flags(), [false, false]);
+    await act(async () => { await r.result.current.save({ gitFetchSecs: 60 }); });
+    assert.deepStrictEqual(seen(), [null, null], 'a 403 is the whole page’s, so any save that lands clears it');
     await r.unmount();
   }));
 
