@@ -1,7 +1,7 @@
 /**
  * session-registry.ts — whether a session's own `claude` process is alive, for `SessionDetail.parentLive` (#588 D3).
  *
- * The process probe's argv read (`ProcProbe.liveSessionIds`) only knows ids passed as `--session-id`/`--resume`, so a plain `claude` started in a terminal
+ * The process probe's argv read (`ProcProbe.liveSessionIds`) only knows ids passed as `--session-id`/`--resume`/`-r`, so a plain `claude` started in a terminal
  * would read dead. Claude Code also writes a registry, `sessions/<pid>.json` in the config folder it runs on (`{ pid, sessionId, cwd, kind, status, … }`); an entry whose `pid`
  * is a live `claude` pid proves its `sessionId` live. A disk read — no new outbound kind. The directory also holds `<pid>.<hash>.key` files, which are
  * never opened.

@@ -8,6 +8,16 @@ import type { Session, SpawnError } from '../../../shared/types';
 const OPEN_FAILED: SpawnError = 'open failed';
 const STILL_RUNNING: SpawnError = 'session is still running';
 
+/** A session this dashboard may drive: a headless one the desktop app has not taken over. `handOverState` alone answers the two halves apart. */
+export function oursToDrive(session: Pick<Session, 'surface' | 'desktopOwned'>): boolean {
+  return session.surface === 'dashboard' && !session.desktopOwned;
+}
+
+/** The turn is over, or was cut short. Says nothing about the process, which can outlive its turn. */
+export function turnOver(session: Pick<Session, 'status'>): boolean {
+  return session.status === 'idle' || session.status === 'incomplete';
+}
+
 /**
  * Should the chat drawer offer the resume composer for this session?
  *
@@ -42,12 +52,11 @@ export function resumeEligible(
   spawnAvailable: boolean | undefined
 ): boolean {
   if (spawnAvailable !== true) return false;
-  if (session.surface !== 'dashboard') return false;
-  if (session.desktopOwned) return false;
+  if (!oursToDrive(session)) return false;
   if (holds.question || holds.plan || holds.message) return false;
   if (session.stopState) return false;
   if (session.processLive) return false;
-  return session.status === 'idle' || session.status === 'incomplete';
+  return turnOver(session);
 }
 
 /**
@@ -67,7 +76,7 @@ export function handOverState(
   if (session.desktopOwned) return 'owned';
   if (holds.question || holds.plan || holds.message) return 'stop-first';
   if (session.stopState || session.processLive) return 'stop-first';
-  return session.status === 'idle' || session.status === 'incomplete' ? 'offer' : 'stop-first';
+  return turnOver(session) ? 'offer' : 'stop-first';
 }
 
 /** A hand-over's failure as the line beside the button: the 500 `open failed` becomes the fixed copy, every other server text (409s) passes through. */
@@ -102,16 +111,17 @@ export function handOverNote(s: {
 /**
  * Should the drawer show the "still running" note where the resume composer would have been? True for the rows `resumeEligible` turns away only
  * because `processLive` says a process this server cannot stop still holds the session: `dashboard`, its turn over (`idle`/`incomplete`), nothing
- * held. Held panels and `working` already say the session is alive, so they get no second note.
+ * held. Held panels and `working` already say the session is alive, so they get no second note. Nor does a session the desktop app holds: the composer
+ * the note promises does not come back there, and the hand-over line already says who has it.
  */
 export function stillRunningNote(
-  session: Pick<Session, 'surface' | 'status' | 'stopState' | 'processLive'>,
+  session: Pick<Session, 'surface' | 'status' | 'stopState' | 'processLive' | 'desktopOwned'>,
   holds: { question: boolean; plan: boolean; message: boolean }
 ): boolean {
   if (!session.processLive || session.stopState) return false;
-  if (session.surface !== 'dashboard') return false;
+  if (!oursToDrive(session)) return false;
   if (holds.question || holds.plan || holds.message) return false;
-  return session.status === 'idle' || session.status === 'incomplete';
+  return turnOver(session);
 }
 
 /** What the drawer says about a session whose process is still alive: the note's own text and the plain form of the server's 409. */

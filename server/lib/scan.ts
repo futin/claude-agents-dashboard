@@ -785,9 +785,10 @@ export async function probeProcesses(opts: { exec?: ProbeExec; timeoutMs?: numbe
  * Session ids carried by live `claude` command lines, from `ps -Ao pid=,args=`
  * stdout. Pure; {@link liveSessionIds} runs the probe.
  *
- * Both flag spellings are collected — `--session-id <id>` (a fresh headless
+ * Both flags are collected — `--session-id <id>` (a fresh headless
  * launch names its own id) and `--resume <id>` — and a hand-typed `--flag=<id>`
- * is the same live process, so `=` counts too. The id charset mirrors
+ * is the same live process, so `=` counts too. So does `-r <id>`, the short form of `--resume`, as a word of its own; it takes no `=`. An "id" that
+ * starts with `-` is the next option after a bare `--resume` (the picker), not a value. The id charset mirrors
  * `SAFE_SESSION_ID_RE` in `session-id.ts`, and the match must end on whitespace or the end
  * of the line: an id with an out-of-charset character (`--resume a/b`) is not
  * this repo's id shape, and a prefix of it (`a`) would be a different session.
@@ -798,7 +799,10 @@ export async function probeProcesses(opts: { exec?: ProbeExec; timeoutMs?: numbe
  * positive on some unrelated command mentioning both. Deliberate — a false
  * positive costs one refused resume, a false negative costs a second writer.
  *
- * A fork only reads its `--resume` id, so the original is free: `--fork-session` beside a `--session-id`, which names the session the process writes, or
+ * What no pattern can find: `claude --continue`, and `--resume`/`-r` with the picker or a title, put no id on the command line.
+ * `session-registry.ts` can name those sessions, and only the session detail asks it.
+ *
+ * A fork only reads its `--resume` (or `-r`) id, so the original is free: `--fork-session` beside a `--session-id`, which names the session the process writes, or
  * right next to the `--resume`, as a terminal has it (before it, only among the first options, which no prompt comes before). Anywhere else the word may be prompt text, which is on the line too, so the id counts.
  */
 export function parsePsSessionIds(out: string): Set<string> {
@@ -806,7 +810,7 @@ export function parsePsSessionIds(out: string): Set<string> {
   for (const line of out.split('\n')) {
     if (!line.includes('claude')) continue;
     const fork = /--fork-session(?=\s|$)/.test(line) && /--session-id[ =]/.test(line);
-    for (const m of line.matchAll(/(claude\S*(?: +-\S+)* +--fork-session +)?--(session-id|resume)[ =]([A-Za-z0-9._-]+)(?=\s|$)( +--fork-session(?=\s|$))?/g)) {
+    for (const m of line.matchAll(/(claude\S*(?: +-\S+)* +--fork-session +)?(?:--(session-id|resume)[ =]|(?<=\s)-r )(?!-)([A-Za-z0-9._-]+)(?=\s|$)( +--fork-session(?=\s|$))?/g)) {
       if (m[2] === 'session-id' || !(fork || m[1] || m[4])) ids.add(m[3]);
     }
   }

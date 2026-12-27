@@ -15,7 +15,7 @@ the three do — nothing pending and the turn over — so it can appear under `M
 "gone" note as the hand-off. When the process is still alive but this server holds no handle
 for it (`Session.processLive`; a restart, an orchestrator run, a pending background Monitor),
 the composer is replaced by a `still running` note on the same `qpanel` classes — see
-[spawn-lifecycle](spawn-lifecycle.md#processlive-the-live-process-this-server-cannot-signal).
+[spawn-lifecycle](spawn-lifecycle.md#processlive-the-live-process-this-server-cannot-signal). Not for a session the desktop app holds.
 A session that can go on only as a copy on another account gets one more
 `qpanel`, with the [Continue a copy on …](accounts.md#starting-and-continuing) control; where the session itself can go on, `ResumePanel` carries that control.
 

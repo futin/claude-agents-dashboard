@@ -77,7 +77,7 @@ export function resumeTarget(rid: string, requireCwd: boolean): Refusal | Resume
   // And the store can only answer for children *this* process spawned. A
   // session started from a terminal, by a second dashboard, or before the
   // last restart still reads `dashboard` and still offers resume, so the
-  // fallback is the argv itself: `--session-id` / `--resume` carry the id.
+  // fallback is the argv itself: `--session-id` / `--resume` / `-r` carry the id.
   // Ordered second because the store is free and exact while this costs a
   // `ps`. A `null` probe means "could not answer" — never a refusal. Synchronous and fresh, not the poll's shared probe: up to 1 s old, that one
   // could miss a session launched inside that second.

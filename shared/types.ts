@@ -148,7 +148,7 @@ export interface Session {
    */
   stopState?: StopState;
   /**
-   * `true` when a live `claude` process carries this session's id (`--session-id`/`--resume` in its argv, read from `ps`) that this server holds no handle
+   * `true` when a live `claude` process carries this session's id (`--session-id`/`--resume`/`-r` in its argv, read from `ps`) that this server holds no handle
    * for: a `dashboard` row with no {@link Session.stopState}. It exists because the transcript cannot say the process outlived its turn (a pending
    * background Monitor keeps a headless run alive) and the launch store forgets its children on a restart, so without it the drawer offers a resume that
    * `POST /api/spawn` then refuses with 409. **Absent, never `false`**, the encoding `stopState` uses, and absent whenever the `ps` probe was skipped or
