@@ -13,6 +13,7 @@ import {
   GIT_ENV,
   GATE_PREFIX,
   GitTimeoutError,
+  MAX_PLACE_FILES,
   defaultGitRunner,
   makeGitRunner,
   memoKeys,
@@ -626,6 +627,56 @@ export async function run(): Promise<number> {
       fx.git(work, ['push', '-q', 'origin', 'main']);
       const r = ok(await read(work));
       assert.deepStrictEqual({ names: r.branches.map(b => b.name), mergedCount: r.mergedCount }, { names: ['feat'], mergedCount: 0 });
+    });
+  }));
+
+  check(await test('a file elsewhere on main whose name is not UTF-8 → the picked branch is still hidden, mergedCount 1', async () => {
+    await withGitFixture(async fx => {
+      const work = pickedIntoSecondBlock(fx);
+      // Through the index: macOS refuses such a name on disk.
+      const blob = fx.git(work, ['rev-parse', 'HEAD:f.txt']);
+      const entry = Buffer.concat([Buffer.from(`100644 ${blob}\tcaf`), Buffer.from([0xe9]), Buffer.from('.txt\0')]);
+      execFileSync('git', ['update-index', '-z', '--index-info'], { cwd: work, input: entry });
+      fx.git(work, ['commit', '-q', '-m', 'a latin1 name']);
+      fx.git(work, ['push', '-q', 'origin', 'main']);
+      assert.ok(fx.git(work, ['ls-tree', '--name-only', 'origin/main']).includes('caf\\351.txt'), 'fixture: main should hold the latin1 name');
+      assert.deepStrictEqual(tally(ok(await read(work))), { branches: [], unmergedTotal: 0, mergedCount: 1 });
+    });
+  }));
+
+  check(await test('two picked files, the second one reverted since → shown: the place check asks every file of the branch', async () => {
+    await withGitFixture(async fx => {
+      const work = cleanClone(fx);
+      fx.commit(work, 'two files', { 'a.txt': twoBlocks(''), 'b.txt': twoBlocks('') });
+      fx.git(work, ['push', '-q', 'origin', 'main']);
+      fx.git(work, ['checkout', '-q', '-b', 'feat']);
+      fx.commit(work, 'new in both', { 'a.txt': twoBlocks('new\n'), 'b.txt': twoBlocks('new\n') });
+      fx.git(work, ['checkout', '-q', 'main']);
+      fx.commit(work, 'main moves');
+      fx.git(work, ['cherry-pick', 'feat']);
+      fx.commit(work, 'a goes on, b goes back', { 'a.txt': `${twoBlocks('new\n')}below\n`, 'b.txt': twoBlocks('') });
+      fx.git(work, ['push', '-q', 'origin', 'main']);
+      const r = ok(await read(work));
+      assert.deepStrictEqual({ names: r.branches.map(b => b.name), mergedCount: r.mergedCount }, { names: ['feat'], mergedCount: 0 });
+    });
+  }));
+
+  check(await test('more files to check one by one than MAX_PLACE_FILES → shown, and none of them is read', async () => {
+    await withGitFixture(async fx => {
+      const work = cleanClone(fx);
+      const files = (content: string) => Object.fromEntries(Array.from({ length: MAX_PLACE_FILES + 1 }, (_, i) => [`f${i}.txt`, content]));
+      fx.commit(work, 'many files', files(twoBlocks('')));
+      fx.git(work, ['push', '-q', 'origin', 'main']);
+      fx.git(work, ['checkout', '-q', '-b', 'feat']);
+      fx.commit(work, 'new in all', files(twoBlocks('new\n')));
+      fx.git(work, ['checkout', '-q', 'main']);
+      fx.commit(work, 'main moves');
+      fx.git(work, ['cherry-pick', 'feat']);
+      fx.commit(work, 'a line below in all', files(`${twoBlocks('new\n')}below\n`));
+      fx.git(work, ['push', '-q', 'origin', 'main']);
+      const s = spy();
+      assert.strictEqual(ok(await read(work, s.run)).mergedCount, 0);
+      assert.ok(s.calls.some(a => a.includes('apply')) && !s.calls.some(a => a[0] === 'cat-file'), 'the gate should stop between apply and the first file');
     });
   }));
 

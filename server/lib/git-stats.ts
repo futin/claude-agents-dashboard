@@ -74,6 +74,9 @@ export interface ReadRepoOptions {
 /** The most branches one repo serves; `unmergedTotal` counts the rest. */
 export const MAX_BRANCHES = 50;
 
+/** The most files the merged proof checks one by one, four git calls each (about 8 ms a file). A branch with more is "not proven". */
+export const MAX_PLACE_FILES = 100;
+
 export const GIT_TIMEOUT_MS = 5000;
 
 export { GIT_ENV } from './git-bin.js';
@@ -573,15 +576,18 @@ async function netDiffContained(git: GitCall, cwd: string, base: string, ref: st
  * is. A merge lines the files up as a whole, so a change missing from its own place is added there, whatever another part of the file holds. Modes are the
  * caller's to check. `merge-file` reads no merge driver from the repo's attributes and writes nothing to the object store.
  *
- * One difference from git-sync, toward showing the branch: the runner decodes output as UTF-8, so a file or a path with other bytes in it is "not proven".
+ * One difference from git-sync, toward showing the branch: the runner decodes output as UTF-8, so a file of the branch with other bytes in it or in its name
+ * is "not proven". Such a name elsewhere in `base` does not matter: it cannot equal a path that decoded whole.
  */
 async function mergeAddsNothing(git: GitCall, cwd: string, from: string, tip: string, base: string, scratch: string): Promise<boolean> {
   const tipSide = await treeChanges(git, cwd, from, tip);
   const fromSide = await treeChanges(git, cwd, tip, from);
   const baseSide = await treeChanges(git, cwd, tip, base);
   if (!tipSide || !fromSide || !baseSide) return false;
-  for (const [p, tipBlob] of tipSide) {
-    if (!baseSide.has(p)) continue; // `base` has the very file of `tip`
+  if ([...tipSide.keys()].some(p => !decodedWhole(p))) return false;
+  const moved = [...tipSide].filter(([p]) => baseSide.has(p)); // in any other file `base` has the very file of `tip`
+  if (moved.length > MAX_PLACE_FILES) return false;
+  for (const [p, tipBlob] of moved) {
     const files: { file: string; content: string }[] = [];
     for (const [name, oid] of [['base', baseSide.get(p)], ['from', fromSide.get(p)], ['tip', tipBlob]] as const) {
       if (!oid) return false;
@@ -603,7 +609,7 @@ async function treeChanges(git: GitCall, cwd: string, from: string, to: string):
   const r = await git(cwd, [
     'diff-tree', '-r', '-z', '--raw', '--no-abbrev', '--no-renames', '--no-ext-diff', '--no-textconv', '--ignore-submodules=none', from, to,
   ]);
-  if (r.code !== 0 || !decodedWhole(r.stdout)) return null;
+  if (r.code !== 0) return null;
   const tokens = r.stdout.split('\0');
   const changes = new Map<string, string | null>();
   for (let i = 0; i + 1 < tokens.length; i += 2) {
