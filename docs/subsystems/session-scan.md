@@ -10,7 +10,7 @@ user/assistant message yet. Its fresh mtime would read recent + `turnComplete`(d
 `incomplete`, showing a phantom "pending" row beside the real session `/clear` abandoned —
 and there's no on-disk link from the new session back to the cleared one to dedupe by. So
 `scan.ts` drops any transcript whose `hasMessages` is false (`transcript.ts` =
-`newestMessageSeen`, true once a `message.role` user/assistant record appears in the
+`messageSeen`, true once a `message.role` user/assistant record appears in the
 tail). Nothing to show → not shown. The old session ages to `idle` on its own once stale.
 
 **The tail window grows until it is enough** (#854). One record can be larger than the 256 KB tail (566 user records here, over 3,944 transcripts, 2026-12-24:
