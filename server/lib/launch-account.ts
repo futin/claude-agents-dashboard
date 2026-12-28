@@ -59,7 +59,8 @@ export function launchAccount(req: { account?: string; resumeId?: string }): Lau
   // asked for all the same: its login is not the one plain `claude` finds.
   const several = known.accounts.length > 1;
   const now = req.resumeId !== undefined && (several || known.defaultUuid === null) ? sessionAccount(req.resumeId, known) : null;
-  const onSession = several || known.accounts.some(a => a.accountUuid === now);
+  // Beside removed accounts, one left counts as one: a session no known account claims has nowhere else to go on. One of a removed account does, by name.
+  const onSession = known.accounts.filter(a => !a.removed).length > 1 || known.accounts.some(a => a.accountUuid === now);
   const uuid = req.account ?? (req.resumeId !== undefined && onSession ? now : known.defaultUuid);
   // No default chosen and no login in `~/.claude`: plain `claude` runs on something no account names (an API key, Bedrock), as it did before.
   if (uuid === null && known.defaultUuid === null) return { folder: null };
@@ -71,8 +72,9 @@ export function launchAccount(req: { account?: string; resumeId?: string }): Lau
   if (folderAccountUuid(folder.dir) !== account.accountUuid) return refuse('account folder holds another account');
   const switched = req.resumeId !== undefined && several && userSwitched(req.resumeId, account.accountUuid, req.account !== undefined);
   if (!ensureLinks(folder.dir).sharesProjects) return refuse('account does not share its sessions');
-  // Unrecorded, the session would go on reading as the account it was on, or as the main one's when it is new. Only what already reads right needs no record.
-  const readsRight = folder.main && (req.resumeId === undefined || !several || now === account.accountUuid);
+  // Unrecorded, the session would go on reading as the account it was on, or as the main one's when it is new. Only what already reads right needs no record,
+  // and what reads as nobody's while there is one account to run on.
+  const readsRight = folder.main && (req.resumeId === undefined || !several || now === account.accountUuid || (req.account === undefined && !onSession));
   if (!readsRight && !canRecordLaunches()) return refuse('launches cannot be recorded');
   return { folder, switched };
 }

@@ -104,10 +104,15 @@ export async function run(): Promise<number> {
     assert.deepStrictEqual(names(limited({ accountUuid: gone.accountUuid }), oneAndGone), ['B']);
     assert.deepStrictEqual(names(limited({ accountUuid: gone.accountUuid, apiError: undefined }), oneAndGone), ['B']);
   }));
-  tally(await test('beside a removed account, the one listed account and an unknown one are offered nothing', () => {
+  tally(await test('beside a removed account, the one listed account\'s session and one nobody can be named for are offered nothing: a reply works', () => {
     assert.strictEqual(offer(limited({ accountUuid: B.accountUuid }), oneAndGone), null);
     assert.strictEqual(offer(limited({ accountUuid: null }), oneAndGone), null);
-    assert.strictEqual(offer(limited({ accountUuid: 'acct-9', apiError: undefined }), oneAndGone), null);
+    assert.strictEqual(offer(limited({ accountUuid: null, apiError: undefined }), oneAndGone), null);
+  }));
+  tally(await test('beside a removed account, the session of an account this machine never held is offered the listed one: claude refuses a plain reply', () => {
+    assert.deepStrictEqual(names(limited({ accountUuid: 'acct-9' }), oneAndGone), ['B']);
+    assert.deepStrictEqual(names(limited({ accountUuid: 'acct-9', apiError: undefined }), oneAndGone), ['B']);
+    assert.strictEqual(offer(limited({ accountUuid: 'acct-9' }), accountsOf([B])), null, 'with one account it looks as it always did');
   }));
   tally(await test('nothing for a removed account\'s session where none is listed, or the listed one has no login', () => {
     const s = limited({ accountUuid: gone.accountUuid });

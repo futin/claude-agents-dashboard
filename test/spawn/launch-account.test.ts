@@ -11,7 +11,7 @@ import path from 'node:path';
 import type { ChildProcess } from 'node:child_process';
 
 import { launchesOf } from '../../server/lib/account-launches.js';
-import { knownAccounts, setDefaultAccount } from '../../server/lib/account-store.js';
+import { knownAccounts, markRemoved, setDefaultAccount } from '../../server/lib/account-store.js';
 import { resetArchivedCache } from '../../server/lib/archived.js';
 import { overrideDesktop, resetDesktopProbe, resetDesktopRail } from '../../server/lib/desktop.js';
 import { resetHandOvers } from '../../server/lib/handover.js';
@@ -30,6 +30,9 @@ const C = 'cccccccc-0000-4000-8000-000000000003';
 const ON_A = '11111111-1111-4111-8111-111111111111';
 const ON_B = '22222222-2222-4222-8222-222222222222';
 const UNKNOWN = '33333333-3333-4333-8333-333333333333';
+/** A session whose transcript names an account this machine never held. */
+const ON_NOBODY = '55555555-5555-4555-8555-555555555555';
+const NOBODY = 'dddddddd-0000-4000-8000-000000000004';
 
 class FakeChild extends EventEmitter {
   stdin = Object.assign(new EventEmitter(), { write: (): boolean => true, end: (): void => undefined });
@@ -413,6 +416,87 @@ export async function run(): Promise<number> {
   check(await testAsync('one account known: a reply is never refused for the account, whoever the transcript names', () => bed(async b => {
     for (const id of [ON_A, ON_B, UNKNOWN]) assert.equal((await b.spawn({ resume: id })).status, 200);
   }, { accounts: 1 })));
+
+  /* -------------------------------------------------------- a removed account */
+
+  /** Sign the account in `name` out and mark it, as *Remove* does. */
+  const remove = (b: Bed, name: string, uuid: string): void => {
+    fs.writeFileSync(path.join(b.h.home, name, '.claude.json'), '{}');
+    assert.deepEqual(markRemoved(uuid), { ok: true });
+  };
+  /** One launch: the folder its child got (null: the variable is absent), whether it may switch accounts, and the line in the log. */
+  const launched = async (b: Bed, body: Partial<SpawnRequest>): Promise<unknown[]> => {
+    resetLaunches();
+    b.calls.length = 0;
+    const before = logLines(b.h).length;
+    const { status, json } = await b.spawn(body);
+    assert.equal(status, 200, `${JSON.stringify(body)}: ${String(json?.error)}`);
+    const { args, env } = b.calls[0]!;
+    const lines = logLines(b.h).slice(before).map(l => JSON.parse(l) as { accountUuid: string; switched?: boolean });
+    b.calls.length = 0;
+    return [env.CLAUDE_CONFIG_DIR ?? null, args.includes('--allow-account-switch'), lines.map(l => [l.accountUuid, l.switched ?? false])];
+  };
+  const onA = (switched: boolean): unknown[] => [null, switched, [[A, switched]]];
+
+  check(await testAsync('one listed account beside a removed one: a session nobody can be named for runs on it, the removed account\'s is refused', () => bed(async b => {
+    b.session(ON_NOBODY, NOBODY);
+    remove(b, '.claude-b', B);
+    assert.deepEqual(await launched(b, { resume: ON_A }), onA(false));
+    await refused(b, { resume: ON_B }, 'account is not signed in');
+    assert.deepEqual(await launched(b, { resume: UNKNOWN }), onA(false));
+    assert.deepEqual(await launched(b, { resume: ON_NOBODY }), onA(false));
+  })));
+
+  check(await testAsync('one listed account beside a removed one: naming it works for every session, and counts as switching for all but its own', () => bed(async b => {
+    b.session(ON_NOBODY, NOBODY);
+    remove(b, '.claude-b', B);
+    assert.deepEqual(await launched(b, { resume: ON_A, account: A }), onA(false));
+    for (const id of [ON_B, UNKNOWN, ON_NOBODY]) {
+      assert.deepEqual(await launched(b, { resume: id, account: A }), onA(true), id);
+      assert.deepEqual(await launched(b, { resume: id }), onA(true), `${id}: a reply after the move`);
+    }
+    resetLaunches();
+    for (const id of [ON_A, ON_B, UNKNOWN, ON_NOBODY]) await refused(b, { resume: id, account: B }, 'account is not signed in');
+  })));
+
+  check(await testAsync('two listed accounts beside a removed one: such a session is refused as before, and runs on the account named', () => bed(async b => {
+    b.session(ON_NOBODY, NOBODY);
+    b.signIn('.claude-c', C);
+    knownAccounts();
+    remove(b, '.claude-b', B);
+    assert.deepEqual(await launched(b, { resume: ON_A }), onA(false));
+    await refused(b, { resume: ON_B }, 'account is not signed in');
+    await refused(b, { resume: UNKNOWN }, 'unknown account');
+    await refused(b, { resume: ON_NOBODY }, 'unknown account');
+    const folderC = path.join(b.h.home, '.claude-c');
+    for (const id of [ON_A, ON_B, UNKNOWN, ON_NOBODY]) {
+      assert.deepEqual(await launched(b, { resume: id, account: C }), [folderC, true, [[C, true]]], id);
+    }
+  })));
+
+  check(await testAsync('the one listed account is not the main one: such a session runs where a new one would', () => bed(async b => {
+    b.signIn('.claude-c', C);
+    knownAccounts();
+    remove(b, '.claude-c', C);
+    assert.deepEqual(await launched(b, { resume: UNKNOWN }), [null, false, []], 'no default: what plain claude finds');
+    assert.deepEqual(setDefaultAccount(B), { ok: true });
+    assert.deepEqual(await launched(b, { resume: UNKNOWN }), [b.folderB, false, [[B, false]]]);
+  }, { accounts: 'b' })));
+
+  if (process.getuid?.() !== 0) check(await testAsync('one listed account beside a removed one: a reply on such a session needs no record, a move does', () => bed(async b => {
+    remove(b, '.claude-b', B);
+    const log = path.join(b.h.home, '.claude', 'dashboard', 'account-launches.jsonl');
+    fs.mkdirSync(log, { recursive: true });
+    fs.chmodSync(log, 0o555);
+    try {
+      assert.deepEqual(await launched(b, { resume: UNKNOWN }), [null, false, []]);
+      resetLaunches();
+      await refused(b, { resume: UNKNOWN, account: A }, 'launches cannot be recorded');
+      await refused(b, { resume: ON_B, account: A }, 'launches cannot be recorded');
+    } finally {
+      fs.chmodSync(log, 0o755);
+    }
+  })));
 
   /* ----------------------------------------------------------- the launch log */
 

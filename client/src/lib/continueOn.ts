@@ -24,14 +24,17 @@ function copyable(s: Row): boolean {
 /**
  * Whether a session can go on under another account, and which ones. Offered after a usage limit, and where the session's own account cannot be used here
  * at all (`docs/subsystems/accounts.md` §Starting and continuing). The session's own account is never a target, whatever its limits read: a spend limit
- * stops it with both windows nearly empty. A removed account's session needs only one listed account to move to.
+ * stops it with both windows nearly empty. Beside a removed account one listed account is enough to move to, for the sessions of the removed one and of any
+ * this machine never held: a plain reply to the first is refused by the server, to the second by `claude`.
  */
 export function continueOffer(
   s: Row, accounts: AccountsResponse | null, holds: Holds, spawnAvailable: boolean | undefined, nowMs: number
 ): ContinueOffer | null {
   if (!accounts || spawnAvailable !== true || s.accountUuid === undefined) return null;
-  if (accounts.accounts.length < 2 && !removedAccounts(accounts).some(a => a.accountUuid === s.accountUuid)) return null;
   const own = accounts.accounts.find(a => a.accountUuid === s.accountUuid);
+  // Not for a session nobody can be named for: the server runs a plain reply to it on the one account.
+  const elsewhere = s.accountUuid !== null && !own && removedAccounts(accounts).length > 0;
+  if (accounts.accounts.length < 2 && !elsewhere) return null;
   const others = accounts.accounts.filter(a => a !== own && hasLogin(a));
   // What is missing then is a sign-in, which "no room" would not say.
   if (!others.length) return null;
