@@ -24,6 +24,8 @@ Where the header has [the switcher](account-header.md#several-accounts-the-switc
   whose reset has passed counts as empty without a pace, so an old 100% never reads as *Used up*. A click on the row picks the account, as in the header.
 - **The token split** (`useUsageByAccount`) is `GET /api/usage/accounts` ([accounts](accounts.md#the-usage-pages)). *Unknown* is listed only when it has
   tokens. The bar is decoration; the key under it carries every number.
+- **A [removed](accounts.md#removing) account** has no row, but keeps a *<name> (removed)* share while it has tokens. With one account left listed there is no
+  switcher, so its tokens are shown nowhere.
 - **Nothing is asked for until the list of accounts has been read** (`asked` in `useAccounts`), or a stored pick would show the default account's page first. A
   list that cannot be read counts as no switcher.
 - **A switch starts from nothing.** The views are keyed by account and an answer for the account before is dropped, so a read that fails after a switch shows

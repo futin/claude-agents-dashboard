@@ -2,7 +2,7 @@
 
 The shell carries one account chip above every section: the [account](accounts.md#names-numbers-and-the-default) new sessions run on, both
 rate windows as micro-meters, and a popover with the full gauges. It replaced the
-**Account card** in the sessions aside. A machine that knows two or more accounts gets [the switcher](#several-accounts-the-switcher) in its place.
+**Account card** in the sessions aside. A machine that lists two or more accounts gets [the switcher](#several-accounts-the-switcher) in its place.
 
 ## Why it moved
 

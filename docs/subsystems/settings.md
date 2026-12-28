@@ -17,8 +17,8 @@ phone-only pill switch of its own; it is gone, so `settingsTab` has exactly one 
 at any width, as Usage's Forecast / Token value / History does. Each page is a band
 (title, a scope pill, one line) over sub-category cards: Local has Display, Live data,
 New sessions, Git Sync, Notify this browser, Connection and Reset; Shared has Accounts
-(names, badges, colours, the default and sign-in; stored per machine in `accounts.json`, not in the settings file — [accounts](accounts.md)), Push notifications,
-Remote answers, Write access, Usage forecast, Git fetch and New sessions.
+(names, badges, colours, the default, sign-in and removal; stored per machine in `accounts.json`, not in the settings file —
+[accounts](accounts.md)), Push notifications, Remote answers, Write access, Usage forecast, Git fetch and New sessions.
 
 **Per-device — `localStorage['dashboard.settings']`.** Theme, density, text scale, content
 width, the default session view, landing tab
