@@ -98,6 +98,28 @@ export async function run(): Promise<number> {
     assert.strictEqual(continueOffer(limited(), ALL, FREE, undefined, NOW), null);
   }));
 
+  const gone = { accountUuid: 'acct-7', name: 'Old work', badge: 'OW', color: 'a4' as const };
+  const oneAndGone = accountsOf([B], { removed: [gone] });
+  tally(await test('a removed account\'s session is offered the one listed account, with or without a limit', () => {
+    assert.deepStrictEqual(names(limited({ accountUuid: gone.accountUuid }), oneAndGone), ['B']);
+    assert.deepStrictEqual(names(limited({ accountUuid: gone.accountUuid, apiError: undefined }), oneAndGone), ['B']);
+  }));
+  tally(await test('beside a removed account, the one listed account and an unknown one are offered nothing', () => {
+    assert.strictEqual(offer(limited({ accountUuid: B.accountUuid }), oneAndGone), null);
+    assert.strictEqual(offer(limited({ accountUuid: null }), oneAndGone), null);
+    assert.strictEqual(offer(limited({ accountUuid: 'acct-9', apiError: undefined }), oneAndGone), null);
+  }));
+  tally(await test('nothing for a removed account\'s session where none is listed, or the listed one has no login', () => {
+    const s = limited({ accountUuid: gone.accountUuid });
+    assert.strictEqual(offer(s, accountsOf([], { removed: [gone] })), null);
+    assert.strictEqual(offer(s, accountsOf([account(2, { signedIn: false })], { removed: [gone] })), null);
+  }));
+  tally(await test('an answer from a server that sends no removed accounts offers as before', () => {
+    const { removed: _, ...older } = ALL;
+    assert.deepStrictEqual(names(limited(), older as AccountsResponse), ['B', 'C', 'D']);
+    assert.strictEqual(offer(limited({ accountUuid: gone.accountUuid }), { ...older, accounts: [B] } as AccountsResponse), null);
+  }));
+
   console.log(`\n  ${p} passed, ${f} failed\n`);
   return f;
 }

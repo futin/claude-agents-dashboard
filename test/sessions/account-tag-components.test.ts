@@ -38,6 +38,18 @@ export async function run(): Promise<number> {
     ['triage, needs you', s => h(TriageView, { sessions: [{ ...s, status: 'question' }], launching: [], onOpenChat: () => {} }), '.need-who b']
   ];
 
+  // Nothing about it matches a listed account, so a lookup in the wrong list fails.
+  const gone = { accountUuid: 'acct-7', name: 'Old work', badge: 'OW', color: 'a4' as const };
+  /** The tag's text, name and fill on a board card of that account, null for none. */
+  const tagOn = async (answer: AccountsResponse, over: Partial<Session>) => {
+    const m = await mount(places[0][1](row(over)), answer);
+    const tag = m.container.querySelector('.sname .atag');
+    const said = tag && [tag.textContent, tag.getAttribute('aria-label'), $(tag, 'i').style.background];
+    await m.unmount();
+    return said;
+  };
+  const GONE_TAG = ['OW', 'Account Old work', 'var(--a4)'];
+
   try {
     for (const [name, view, sel] of places) {
       tally(await test(`${name}: the tag stands before the name and says which account it is`, async () => {
@@ -65,6 +77,31 @@ export async function run(): Promise<number> {
           await m.unmount();
         }
       }
+    }));
+    tally(await test('a removed account keeps its own badge beside two listed ones', async () => {
+      const answer = accountsOf([account(1), account(2)], { removed: [gone] });
+      assert.deepStrictEqual(await tagOn(answer, { accountUuid: 'acct-7' }), GONE_TAG);
+      assert.deepStrictEqual(await tagOn(answer, { accountUuid: 'acct-2' }), ['T2', 'Account Timify 2', 'var(--a2)']);
+    }));
+    tally(await test('with one listed account only the removed one\'s sessions carry a badge', async () => {
+      const answer = accountsOf([account(1)], { removed: [gone] });
+      assert.deepStrictEqual(await tagOn(answer, { accountUuid: 'acct-7' }), GONE_TAG);
+      assert.strictEqual(await tagOn(answer, { accountUuid: 'acct-1' }), null);
+      assert.strictEqual(await tagOn(answer, { accountUuid: null }), null);
+    }));
+    tally(await test('with none listed, each of two removed accounts keeps its badge', async () => {
+      const other = { accountUuid: 'acct-8', name: 'Older', badge: 'OL', color: 'a3' as const };
+      const answer = accountsOf([], { removed: [gone, other] });
+      assert.deepStrictEqual(await tagOn(answer, { accountUuid: 'acct-7' }), GONE_TAG);
+      assert.deepStrictEqual(await tagOn(answer, { accountUuid: 'acct-8' }), ['OL', 'Account Older', 'var(--a3)']);
+    }));
+    tally(await test('one removed account and nothing else: its rows name no account, so none carries a badge', async () => {
+      assert.strictEqual(await tagOn(accountsOf([], { removed: [gone] }), {}), null);
+    }));
+    tally(await test('an answer from a server that sends no removed accounts draws as before', async () => {
+      const { removed: _, ...older } = two;
+      assert.deepStrictEqual(await tagOn(older as AccountsResponse, { accountUuid: 'acct-2' }), ['T2', 'Account Timify 2', 'var(--a2)']);
+      assert.strictEqual(await tagOn({ ...older, accounts: [account(1)] } as AccountsResponse, { accountUuid: 'acct-7' }), null);
     }));
   } finally { await dom.restore(); }
 

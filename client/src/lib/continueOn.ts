@@ -1,5 +1,5 @@
 import type { AccountInfo, AccountsResponse, Session } from '../../../shared/types';
-import { hasLogin, limitsOf } from './accounts';
+import { hasLogin, limitsOf, removedAccounts } from './accounts';
 import { oursToDrive, resumeEligible, turnOver } from './resume';
 
 /** What the session is told when it moves: it has the conversation, so it needs no more than a nudge. */
@@ -24,12 +24,13 @@ function copyable(s: Row): boolean {
 /**
  * Whether a session can go on under another account, and which ones. Offered after a usage limit, and where the session's own account cannot be used here
  * at all (`docs/subsystems/accounts.md` §Starting and continuing). The session's own account is never a target, whatever its limits read: a spend limit
- * stops it with both windows nearly empty.
+ * stops it with both windows nearly empty. A removed account's session needs only one listed account to move to.
  */
 export function continueOffer(
   s: Row, accounts: AccountsResponse | null, holds: Holds, spawnAvailable: boolean | undefined, nowMs: number
 ): ContinueOffer | null {
-  if (!accounts || accounts.accounts.length < 2 || spawnAvailable !== true || s.accountUuid === undefined) return null;
+  if (!accounts || spawnAvailable !== true || s.accountUuid === undefined) return null;
+  if (accounts.accounts.length < 2 && !removedAccounts(accounts).some(a => a.accountUuid === s.accountUuid)) return null;
   const own = accounts.accounts.find(a => a.accountUuid === s.accountUuid);
   const others = accounts.accounts.filter(a => a !== own && hasLogin(a));
   // What is missing then is a sign-in, which "no room" would not say.

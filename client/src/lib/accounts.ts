@@ -1,17 +1,24 @@
-import type { AccountColor, AccountInfo, AccountsResponse, RateLimit, UsageLimits } from '../../../shared/types';
+import type { AccountColor, AccountInfo, AccountsResponse, RateLimit, RemovedAccount, UsageLimits } from '../../../shared/types';
 import { ageAt } from './format';
 import { clampPct } from './usageGauge';
 
 /** What stands before a session's name when several accounts share the board. `color` is null for a session no known account claims. */
 export interface AccountTagFacts { badge: string; color: AccountColor | null; label: string }
 
+/** The accounts the user took off this machine. None from a server that predates them, which answers until it is restarted after an update. */
+export function removedAccounts(data: AccountsResponse): RemovedAccount[] {
+  return data.removed ?? [];
+}
+
 /**
- * null draws nothing: with fewer than two accounts every session is on the same one, and a row without the field comes from a server that knows of one.
- * An account the list does not hold reads as unknown too, rather than as no account at all.
+ * null draws nothing: with fewer than two accounts listed a session is on the one there is, unless its account was removed, and a row without the field
+ * comes from a server that knows of one. An account neither list holds reads as unknown, rather than as no account at all.
  */
 export function accountTagOf(data: AccountsResponse | null, accountUuid: string | null | undefined): AccountTagFacts | null {
-  if (!data || !severalAccounts(data) || accountUuid === undefined) return null;
-  const a = data.accounts.find(x => x.accountUuid === accountUuid);
+  if (!data || accountUuid === undefined) return null;
+  const gone = removedAccounts(data).find(x => x.accountUuid === accountUuid);
+  if (!gone && !severalAccounts(data)) return null;
+  const a = gone ?? data.accounts.find(x => x.accountUuid === accountUuid);
   return a ? { badge: a.badge, color: a.color, label: `Account ${a.name}` } : { badge: '?', color: null, label: 'Unknown account' };
 }
 
