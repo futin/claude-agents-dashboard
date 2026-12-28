@@ -663,6 +663,62 @@ export async function run(): Promise<number> {
     assert.strictEqual(se.why, 'error: unknown model nope');
   }));
 
+  tally(await test('a claude binary that cannot start (missing, or not executable) fails the step with the spawn error as why, and the run still ends', () => {
+    for (const [breakIt, why] of [
+      [(p: string) => fs.rmSync(p), /^spawn .* ENOENT$/],
+      [(p: string) => fs.chmodSync(p, 0o644), /^spawn .* EACCES$/],
+    ] as Array<[(p: string) => void, RegExp]>) {
+      const fx = setup();
+      claudeJob(fx, 'think');
+      breakIt(fx.claude);
+      const r = wrap(fx, ['think', '--trigger', 'manual']);
+      assert.strictEqual(r.code, 1, r.stderr);
+      const recs = log(fx);
+      assert.deepStrictEqual(kinds(recs), ['start', 'step-start', 'step-end', 'end']);
+      assert.strictEqual(recs[2].outcome, 'failed');
+      assert.strictEqual(recs[2].exit, null);
+      assert.match(recs[2].why, why);
+      assert.strictEqual(recs[3].failed, 1);
+      assert.deepStrictEqual(fs.readdirSync(path.join(fx.state, 'locks')), []);
+    }
+  }));
+
+  tally(await test('a failed result with no text: why is its subtype, or "is_error" when it has none', () => {
+    const { result: _result, subtype: _subtype, ...bare } = JSON.parse(OK_RESULT);
+    for (const [over, why] of [
+      [{ subtype: 'error_max_turns' }, 'error_max_turns'],
+      [{ subtype: 'error_max_turns', result: '' }, 'error_max_turns'],
+      [{}, 'is_error'],
+    ] as Array<[Record<string, string>, string]>) {
+      const fx = setup();
+      claudeJob(fx, 'think');
+      assert.strictEqual(wrap(fx, ['think', '--trigger', 'manual'], { FAKE_RESULT: JSON.stringify({ ...bare, is_error: true, ...over }) }).code, 1);
+      const se = ofKind(log(fx), 'step-end')[0];
+      assert.strictEqual(se.outcome, 'failed');
+      assert.strictEqual(se.why, why, JSON.stringify(over));
+    }
+  }));
+
+  tally(await test('a run that used several models logs the one that cost most, whatever their order; a model without a cost counts as 0', () => {
+    const haiku = { 'claude-haiku-4-5': { costUSD: 0.01 } }, opus = { 'claude-opus-4-5': { costUSD: 0.24 } }, sonnet = { 'claude-sonnet-4-5': {} };
+    // Both orders: with one alone, taking the first (or the last) entry unsorted would pass.
+    for (const modelUsage of [{ ...haiku, ...opus, ...sonnet }, { ...opus, ...haiku, ...sonnet }]) {
+      const fx = setup();
+      claudeJob(fx, 'think');
+      assert.strictEqual(wrap(fx, ['think', '--trigger', 'manual'], { FAKE_RESULT: JSON.stringify({ ...JSON.parse(OK_RESULT), modelUsage }) }).code, 0);
+      assert.strictEqual(ofKind(log(fx), 'step-end')[0].model, 'claude-opus-4-5', Object.keys(modelUsage).join(', '));
+    }
+  }));
+
+  tally(await test('a tail of one very long line is cut to its last 8192 characters', () => {
+    const fx = setup();
+    shellJob(fx, 'wide', 'head -c 20000 /dev/zero | tr "\\0" "x"\necho END');
+    assert.strictEqual(wrap(fx, ['wide', '--trigger', 'manual']).code, 0);
+    const { tail } = ofKind(log(fx), 'step-end')[0];
+    assert.strictEqual(tail.length, 8192);
+    assert.ok(tail.endsWith('xEND'), `tail ends ${JSON.stringify(tail.slice(-10))}`);
+  }));
+
   // #682: a claude step's stdout/stderr were kept whole (only shell and `when:` steps were trimmed), and `combined` doubled them. The wrapper runs under
   // a 64 MB heap here, so ~100 MB of stderr kept whole runs it out of memory before the step ends; trimmed to its tail it finishes, last line intact.
   const NOISY = 'head -c 100000000 /dev/zero | tr "\\0" "x" >&2\necho >&2';
