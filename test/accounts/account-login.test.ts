@@ -8,7 +8,7 @@ import path from 'node:path';
 
 import { SHARED_ITEMS } from '../../server/lib/account-folders.js';
 import {
-  cancelSignIn, resetSignIn, setSignInDeps, signInState, startSignIn, type SignInChild, type SignInDeps
+  cancelSignIn, holdLogins, resetSignIn, setSignInDeps, signInState, startSignIn, type SignInChild, type SignInDeps
 } from '../../server/lib/account-login.js';
 import { machineAccounts } from '../../server/lib/account-of.js';
 import { patchAccount } from '../../server/lib/account-store.js';
@@ -369,6 +369,35 @@ export async function run(): Promise<number> {
     assert.equal(signInState()?.state, 'unfinished');
     assert.deepEqual(await start({}), { ok: true });
     assert.equal(signInState()?.state, 'waiting');
+  }))) p++; else f++;
+
+  if (await testAsync('while a removal holds the logins no sign-in starts and no second removal does; its end lets both', () => bed(async b => {
+    const removing = { ok: false, error: 'an account is being removed' };
+    const first = holdLogins();
+    assert.ok(first.ok);
+    assert.deepEqual(holdLogins(), removing);
+    assert.deepEqual(await start({}), removing);
+    assert.equal(b.starts.length, 0);
+    assert.ok(!fs.existsSync(b.path('.claude-account3')));
+    assert.equal(signInState(), null);
+    first.release();
+    const second = holdLogins();
+    assert.ok(second.ok);
+    first.release();
+    assert.deepEqual(await start({}), removing, 'a hold ends only its own');
+    second.release();
+    assert.deepEqual(await start({}), { ok: true });
+  }))) p++; else f++;
+
+  if (await testAsync('an open sign-in keeps a removal out, from the first request on until it is over', () => bed(async () => {
+    const opening = start({});
+    assert.deepEqual(holdLogins(), { ok: false, error: 'a sign-in is already open' });
+    await opening;
+    assert.deepEqual(holdLogins(), { ok: false, error: 'a sign-in is already open' });
+    await cancelSignIn();
+    const hold = holdLogins();
+    assert.ok(hold.ok);
+    hold.release();
   }))) p++; else f++;
 
   if (await testAsync('an account nobody knows is refused and makes no folder', () => bed(async b => {

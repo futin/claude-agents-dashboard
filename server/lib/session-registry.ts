@@ -28,6 +28,13 @@ export function readSessionRegistry(homeDir?: string): Map<string, string[]> | n
   return out;
 }
 
+/** {@link readSessionRegistry} of one login folder; empty when it cannot be read. */
+export function folderSessions(dir: string): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  addRegistry(out, dir);
+  return out;
+}
+
 /** Add one folder's entries to `out`; false when its `sessions/` cannot be read. */
 function addRegistry(out: Map<string, string[]>, folder: string): boolean {
   const dir = path.join(folder, 'sessions');

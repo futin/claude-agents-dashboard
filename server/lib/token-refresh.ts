@@ -217,6 +217,8 @@ async function spawnWatching(
 
 interface FolderState {
   inFlight: boolean;
+  /** The `claude` processes running for it. One may outlive its flight: see {@link PROBE_POLL_MS}. */
+  children: number;
   gate: AutoRefreshGate;
 }
 
@@ -226,8 +228,14 @@ const states = new Map<string, FolderState>();
 function stateOf(folder: LoginFolder | null | undefined): FolderState {
   const key = folder?.dir ?? '';
   let s = states.get(key);
-  if (!s) states.set(key, s = { inFlight: false, gate: { inFlight: false, lastAttempt: 0, failures: 0, disabled: false } });
+  if (!s) states.set(key, s = { inFlight: false, children: 0, gate: { inFlight: false, lastAttempt: 0, failures: 0, disabled: false } });
   return s;
+}
+
+/** Whether a renewal, or a `claude` one left running, may still write to the login in `dir`. */
+export function renewalRunning(dir: string): boolean {
+  const s = states.get(dir);
+  return s !== undefined && (s.inFlight || s.children > 0);
 }
 
 /**
@@ -242,6 +250,10 @@ export async function runTokenRefresh(opts: RefreshOptions): Promise<RefreshOutc
   const env = refreshEnv(opts.folder ? folderEnv(process.env, opts.folder.dir) : process.env);
   const spawner = opts.spawner || defaultSpawner;
   const cwd = opts.cwd || refreshCwd();
+  const claude = async (args: string[], timeout: number): Promise<SpawnResult> => {
+    state.children++;
+    try { return await spawner(opts.command, args, { cwd, timeout, env }); } finally { state.children--; }
+  };
   try {
     // Another cycle may have renewed it while we waited to be called.
     if (await opts.probe()) return { ok: true, step: 'already-ok' };
@@ -258,7 +270,7 @@ export async function runTokenRefresh(opts: RefreshOptions): Promise<RefreshOutc
 
     // 1. Free path. A non-zero exit here is not fatal — step 2 still might work.
     const status = await spawnWatching(
-      () => spawner(opts.command, ['auth', 'status'], { cwd, timeout: STATUS_TIMEOUT_MS, env }),
+      () => claude(['auth', 'status'], STATUS_TIMEOUT_MS),
       opts.probe,
       pollMs
     );
@@ -268,7 +280,7 @@ export async function runTokenRefresh(opts: RefreshOptions): Promise<RefreshOutc
 
     // 2. Cheapest real turn.
     const turn = await spawnWatching(
-      () => spawner(opts.command, ['-p', 'ok', '--model', 'haiku'], { cwd, timeout: TURN_TIMEOUT_MS, env }),
+      () => claude(['-p', 'ok', '--model', 'haiku'], TURN_TIMEOUT_MS),
       opts.probe,
       pollMs
     );

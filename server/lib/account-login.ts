@@ -75,6 +75,8 @@ interface OpenSignIn {
 
 let open: OpenSignIn | null = null;
 let shown: AccountSignIn | null = null;
+/** The removal that keeps sign-ins out while it runs; null without one. */
+let removal: object | null = null;
 let exitHooked = false;
 
 /** The sign-in that is open, or the result of the last one until the next starts; null before the first. */
@@ -86,6 +88,17 @@ export function signInState(): AccountSignIn | null {
 export function resetSignIn(): void {
   open = null;
   shown = null;
+  removal = null;
+}
+
+const REMOVING = 'an account is being removed';
+
+/** Keep every login as it is while an account is removed: no sign-in and no second removal starts until `release`, and none may be under way. */
+export function holdLogins(): { ok: true; release: () => void } | { ok: false; error: string } {
+  if (open) return { ok: false, error: 'a sign-in is already open' };
+  if (removal) return { ok: false, error: REMOVING };
+  const mine = removal = {};
+  return { ok: true, release: () => { if (removal === mine) removal = null; } };
 }
 
 const nameOf = (uuid: string | null): string | null => machineAccounts().accounts.find(a => a.accountUuid === uuid)?.name ?? null;
@@ -186,6 +199,7 @@ export async function startSignIn(
   req: { command: string; accountUuid?: string }, onSignedIn: (uuid: string) => Promise<void> = async () => {}
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   if (open) return { ok: false, error: 'a sign-in is already open' };
+  if (removal) return { ok: false, error: REMOVING };
   const { accounts, mainUuid } = machineAccounts();
   const account = accounts.find(a => a.accountUuid === req.accountUuid);
   if (req.accountUuid !== undefined && !account) return { ok: false, error: 'unknown account' };
