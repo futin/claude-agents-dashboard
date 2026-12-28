@@ -35,7 +35,8 @@ function isStoredAccount(a) {
     const r = a;
     const optionalText = (v) => v === undefined || typeof v === 'string';
     return typeof r.accountUuid === 'string' && r.accountUuid !== '' && Number.isInteger(r.number) && r.number > 0
-        && typeof r.addedAtMs === 'number' && optionalText(r.name) && optionalText(r.badge) && optionalText(r.color);
+        && typeof r.addedAtMs === 'number' && (r.removedAtMs === undefined || typeof r.removedAtMs === 'number')
+        && optionalText(r.name) && optionalText(r.badge) && optionalText(r.color);
 }
 /**
  * The file as stored; an empty one when it does not exist yet; null when it is there and cannot be trusted. Here and not in `account-store.ts`, because the

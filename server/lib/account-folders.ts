@@ -46,6 +46,8 @@ export interface StoredAccount {
   addedAtMs: number;
   /** Set when the account came into the list from the desktop app alone: with no login here then, it cannot have run what is older. */
   desktopOnly?: true;
+  /** When the user removed the account. The entry stays: its number and `addedAtMs` decide whose the older records are. */
+  removedAtMs?: number;
   name?: string;
   badge?: string;
   color?: string;
@@ -66,7 +68,8 @@ function isStoredAccount(a: unknown): a is StoredAccount {
   const r = a as Record<string, unknown>;
   const optionalText = (v: unknown): boolean => v === undefined || typeof v === 'string';
   return typeof r.accountUuid === 'string' && r.accountUuid !== '' && Number.isInteger(r.number) && (r.number as number) > 0
-    && typeof r.addedAtMs === 'number' && optionalText(r.name) && optionalText(r.badge) && optionalText(r.color);
+    && typeof r.addedAtMs === 'number' && (r.removedAtMs === undefined || typeof r.removedAtMs === 'number')
+    && optionalText(r.name) && optionalText(r.badge) && optionalText(r.color);
 }
 
 /**
