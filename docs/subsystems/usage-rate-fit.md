@@ -33,10 +33,12 @@ unpriced — was mostly the recorder not having existed yet.
 All three go through `isUnpriced`, and **every consumer asks through that
 predicate rather than naming a kind**. This is not tidiness: the two sites that
 compared against `'gap'` literally behaved differently under the split.
-`externalShare` fails closed (it names what it skips), but `usableForSplit`
-fails *open* — it returns `kind !== 'gap' && kind !== 'external'`, so a kind
+`externalShare` failed closed (it named what it skipped), but `usableForSplit`
+failed *open* — it returned `kind !== 'gap' && kind !== 'external'`, so a kind
 merely added beside `gap` would have walked straight into the two-term fit
-carrying tokens that are missing by construction.
+carrying tokens that are missing by construction. Today `usableForSplit` returns
+false without `reqUsable` (below), and otherwise admits every interval that is
+neither `isUnpriced` nor `external`.
 
 Every interval also carries `req` (requests per model) and `reqUsable`.
 `reqUsable` is false when **any** contributing ledger line recorded no count
