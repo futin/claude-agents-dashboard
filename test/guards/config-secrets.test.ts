@@ -61,18 +61,21 @@ export function unscrubbedBodies(src: string): string[] {
 
 /** The calls that read config rows off disk, and the `links` method that must hold each one to its tree. */
 const READERS: Record<string, 'items' | 'hooks' | 'inside'> = {
-  readSkillsDir: 'items', readMdDir: 'items', memoryItems: 'items', readHooksConfig: 'hooks', settingsHooks: 'hooks', readMcpJson: 'inside'
+  readSkillsDir: 'items', readMdDir: 'items', memoryItems: 'items', readHooksConfig: 'hooks', settingsHooks: 'hooks', readMcpJson: 'inside',
+  readJsonIfFile: 'inside'
 };
 
 /** Callers whose reader calls need no filter, each with why; `calls` is how many. Every other caller is held to its tree. */
 const UNFILTERED: Record<string, { calls: number; why: string }> = {
-  readGlobalScope: { calls: 6, why: "~/.claude is the user's own, and a dotfiles setup links it out on purpose (#683)" },
+  readGlobalScope: { calls: 7, why: "~/.claude is the user's own, and a dotfiles setup links it out on purpose (#683)" },
   readProjectScope: { calls: 1, why: 'the memory store, which lies under ~/.claude and not in the project' },
+  readPlugins: { calls: 1, why: 'the registry of installed plugins, which lies under ~/.claude' },
+  readMcpJson: { calls: 1, why: 'a reader itself; its caller gates' },
   readMdDir: { calls: 1, why: 'its own recursion; its callers filter' },
   settingsHooks: { calls: 1, why: 'a reader itself; its callers filter' }
 };
 /** Every function that calls a reader. A new one must be added here, which is the moment to ask whose tree it reads. */
-const CALLERS = ['readGlobalScope', 'readMdDir', 'readPlugin', 'readPluginMcp', 'readProjectScope', 'settingsHooks'];
+const CALLERS = ['pluginDeclarations', 'readGlobalScope', 'readMcpJson', 'readMdDir', 'readPlugin', 'readPlugins', 'readProjectScope', 'settingsHooks'];
 
 /** What is wrong with the reader calls of `src`, one line per problem, each naming its function. */
 export function linkProblems(src: string): string[] {
@@ -87,7 +90,7 @@ export function linkProblems(src: string): string[] {
     for (const m of body.matchAll(new RegExp(`\\b(${Object.keys(READERS).join('|')})\\(`, 'g'))) {
       callers.add(name);
       const how = READERS[m[1]];
-      // Rows are wrapped where they are read, so one bare call shows; a `.mcp.json` read is gated on its own line (`await links.inside(p) ? readMcpJson(p…`).
+      // Rows are wrapped where they are read, so one bare call shows; a JSON read is gated on its own line (`await links.inside(p) ? readMcpJson(p…`).
       const held = how === 'items' ? body.slice(0, m.index).endsWith('links.items(')
         : how === 'inside' ? body.slice(body.lastIndexOf('\n', m.index) + 1, m.index).includes('links.inside(')
           : hookFilters-- > 0;
@@ -161,14 +164,14 @@ export function run(): number {
     const names = (src: string) => [...new Set(linkProblems(src).map(s => s.split(':')[0]))];
     assert.deepStrictEqual(names(management.replace("links.items(readMdDir(path.join(installPath, 'rules'), source, 1))", "readMdDir(path.join(installPath, 'rules'), source, 1)")), ['readPlugin']);
     assert.deepStrictEqual(names(management + "\nasync function readExtras(d: string) {\n  return readSkillsDir(d, 'x');\n}\n"), ['readExtras']);
-    assert.deepStrictEqual(names(management.replace(/readMcpJson\(p, source, disabled\)/, '[]')), ['readPluginMcp']);
+    assert.deepStrictEqual(names(management.replace('links.inside(file) ? await readJsonIfFile(file) : null', 'readJsonIfFile(file)')), ['pluginDeclarations']);
   }));
 
   tally(test('scanner: a second read that rides on another read\'s filter is reported by name', () => {
     const names = (src: string) => [...new Set(linkProblems(src).map(s => s.split(':')[0]))];
-    const mcp = 'const rows = await readInside(';
-    assert.ok(management.includes(mcp), 'the readPluginMcp fixture still matches');
-    assert.deepStrictEqual(names(management.replace(mcp, "const extra = await readMcpJson(path.join(installPath, 'x.json'), source, disabled);\n  " + mcp)), ['readPluginMcp']);
+    const mcp = 'const json = await links.inside(file)';
+    assert.ok(management.includes(mcp), 'the pluginDeclarations fixture still matches');
+    assert.deepStrictEqual(names(management.replace(mcp, "const extra = await readJsonIfFile(path.join(installPath, 'x.json'));\n    " + mcp)), ['pluginDeclarations']);
     const hooks = "settingsHooks(dir, 'project', [dir]),";
     assert.ok(management.includes(hooks), 'the readProjectScope fixture still matches');
     assert.deepStrictEqual(names(management.replace(hooks, `${hooks}\n    settingsHooks(projectPath, 'project', [projectPath]),`)), ['readProjectScope']);
