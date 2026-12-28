@@ -941,8 +941,8 @@ export async function run(): Promise<number> {
     assert.strictEqual(r!.size, text.length);
   }));
 
-  /** One recent project at `proj` plus a fresh home: what the file endpoint would serve. */
-  /** `home` null: the folder the environment gives, as the running server resolves it. */
+  /** One recent project at `proj` plus a fresh home: what the file endpoint would serve.
+   * `home` null: the folder the environment gives, as the running server resolves it. */
   async function servableFor(proj: string, home: string | null = makeHome()): Promise<Set<string>> {
     const NOW = Date.parse('2026-07-12T12:00:00Z');
     const root = makeProjectsRoot([{ dirName: '-p', id: 'p1', cwd: proj, mtimeMs: NOW - 1000 }]);

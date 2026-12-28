@@ -197,7 +197,6 @@ export function mergeNotify(current: NotifyPolicy, patch: unknown): NotifyPolicy
   return next;
 }
 
-/** The stored values, each falling back independently to its default. */
 /**
  * A file saved before Schedules became Routines stores `schedule-failed`, and `mergeNotify` refuses a whole policy over one unknown key — every switch
  * would read as off. Carry that one key over to its new name.
@@ -209,6 +208,7 @@ function renameLegacyEvents(notify: unknown): unknown {
   return { ...(notify as object), events: { 'routine-failed': old, ...rest } };
 }
 
+/** The stored values, each falling back independently to its default. */
 function readStored(): Stored {
   const fallback: Stored = {
     idleSecs: DEFAULT_IDLE_SECS,

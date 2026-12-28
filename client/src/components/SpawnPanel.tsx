@@ -80,6 +80,8 @@ export default function SpawnPanel({ onClose, onLaunched, spawnMaxPermission, sp
     if (error && bodyRef.current) bodyRef.current.scrollTop = bodyRef.current.scrollHeight;
   }, [error]);
   const [indexKey, setIndexKey] = useState(0);
+  // Its own read, not the index `ConfigsScopeProvider` shares: that one is read once per load, and the page can stay open for days. The panel wants the
+  // projects of now when it opens, and again after a pin.
   const { index, loading } = useConfigsIndex(indexKey);
   const { settings } = useSettings();
   const { pins, busy: pinBusy, setPin } = usePins();

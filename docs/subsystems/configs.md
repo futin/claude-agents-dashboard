@@ -167,7 +167,7 @@ control (the type is a column now, not a collapsible header) and the
   is more than SKILL.md, so a single-file skill's payload is byte-identical to before. No
   file bodies are read during the scan; the rail fetches one on click through the same
   `/api/configs/file`. Caps: depth 4 rel-segments, 200 files per skill.
-- **No polling:** config changes over days. Index fetched on entering the section / manual
+- **No polling:** config changes over days. Index fetched once per page load, whatever section is open, and on manual
   ↻; project scopes + file bodies fetched lazily on click and cached in ref-held Maps, both keyed by ↻'s `refreshKey`, so ↻ also refetches
   the file that is open (`FileBlock` reads the key from `useConfigsScope`); the old text stays on screen while the refetch is out, and so does the old
   project scope (`useProjectScope` returns the last one read for that dir), or the list and the open file would unmount on every ↻.
@@ -183,12 +183,13 @@ control (the type is a column now, not a collapsible header) and the
 - **⚠️ One index fetch, two consumers.** The rail's scope tree needs `projects[]` from
   `GET /api/configs`, which the lazy chunk used to own. `hooks/useConfigsScope.tsx`
   hoists the scope state *and* that one fetch into a context above both `SideRail` and
-  `main` (`App.tsx`), so the index is fetched exactly once and the rail and the page can
+  `main` (`App.tsx`), so the two share one fetch and the rail and the page can
   never disagree about the scope. Only `hooks/useConfigs.ts` — three fetch hooks, no
   components — moves into the main bundle with it; the configs chunk itself stays lazy.
-  The provider's `active` prop (`section === 'configs'`) is what keeps a Sessions
-  visitor from triggering a config scan, and the rail renders no rows at all while the
-  section is closed.
+  The index is read on every page load, whatever section is open, because the phone menu draws
+  every section's tree from the first paint: the scope rows are there while Claude Configs is
+  closed. The launch panel (`SpawnPanel.tsx`) reads the index on its own, when it opens and again
+  after a pin: a page can stay open for days, and the shared copy is as old as the load.
 
 ## Invariants
 

@@ -25,17 +25,6 @@ export interface BackCloseHost {
 }
 
 /**
- * Arm one history entry that closes something; returns its teardown.
- *
- * The push is deferred to a macrotask because `history.back()` is asynchronous:
- * its popstate lands in a later task. React's StrictMode double-invoke
- * (arm → teardown → arm) and a keyed remount both produce teardown-then-arm, and
- * a synchronous push would let the first teardown's in-flight `back()` pop the
- * second arm's entry — slamming the drawer shut as it opens. Deferring the push
- * *and* the listener registration makes the cancel win instead. A microtask
- * would flush before the pending popstate and fix neither case.
- */
-/**
  * The `back()` calls on a host whose popstate has not landed yet, and the arms waiting for it. One overlay closing as another opens — the phone menu's
  * version chip opening What's new — is teardown-then-arm across two components, and a single macrotask is not enough there: in Chromium the menu's
  * popstate landed after the drawer's deferred push about half the time, popping the drawer's own entry and closing it as it opened. So an arm that comes
@@ -70,6 +59,17 @@ function countedBack(host: BackCloseHost): void {
   host.back();
 }
 
+/**
+ * Arm one history entry that closes something; returns its teardown.
+ *
+ * The push is deferred to a macrotask because `history.back()` is asynchronous:
+ * its popstate lands in a later task. React's StrictMode double-invoke
+ * (arm → teardown → arm) and a keyed remount both produce teardown-then-arm, and
+ * a synchronous push would let the first teardown's in-flight `back()` pop the
+ * second arm's entry — slamming the drawer shut as it opens. Deferring the push
+ * *and* the listener registration makes the cancel win instead. A microtask
+ * would flush before the pending popstate and fix neither case.
+ */
 export function armBackClose(host: BackCloseHost, onClose: () => void): () => void {
   // pending: nothing pushed yet · live: our entry is on the stack · gone: spent.
   let phase: 'pending' | 'live' | 'gone' = 'pending';
