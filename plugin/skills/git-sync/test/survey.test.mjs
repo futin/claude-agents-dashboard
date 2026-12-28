@@ -369,11 +369,17 @@ test('T7.10 survey is read-only: refs, stashes, worktrees and every index are un
 
 test('T7.11 a branch checked out in the main tree is protected (§5 "is the current HEAD")', (t) => {
   const w = world(t)
+  w.rules([]) // a gh that answers: with the PR status unknown, every branch is protected and this rule goes untested
   branch(w, 'here', { daysAgo: 60 })
+  branch(w, 'there', { daysAgo: 60 })
   w.git(w.a, 'checkout', 'here')
-  const rec = records(w).get('here')
-  assert.equal(rec.bucket, 'protected')
-  assert.equal(rec.unpushed, null)
+  const recs = records(w)
+  const here = recs.get('here')
+  assert.equal(here.bucket, 'protected')
+  assert.equal(here.reason, 'checked out in the main tree')
+  assert.equal(here.unpushed, null)
+  // The control: the same branch, not checked out, is offered for deletion.
+  assert.equal(recs.get('there').bucket, 'abandoned')
 })
 
 test('T7.12 a missing proof ref is no proof, never a crash (R12)', (t) => {
