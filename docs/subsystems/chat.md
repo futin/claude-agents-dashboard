@@ -2,7 +2,8 @@
 
 The `Chat` button on every session opens a **centred modal** with that session's
 conversation: newest page on open, live-tailed at the configured refresh rate, "load older"
-walking backwards through the whole transcript. Read-only, like everything else in the app.
+walking backwards through the whole transcript. Reading the history is read-only; the modal also
+holds the Stop button and the question, plan, reply and resume panels ([chat-panels](chat-panels.md)).
 It floats over the scrim with air on every side — 1080px wide, capped at 820px tall, rounded
 at the shell radius — so the scrim is a real exit at every width above `md` (768px). Below
 that it is full-screen, because a 1080px modal with margins does not fit a phone.

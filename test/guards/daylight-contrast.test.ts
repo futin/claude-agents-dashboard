@@ -8,15 +8,22 @@
  * the token — a new pill at a heavier tint is a new pair, and a hand list would not see it.
  * Amber is the one accent split in two: `--amber-solid` is a mark held to 3:1 (and the dark boards' `--amber` is checked as both mark and text), while
  * daylight's `--amber-text` is the ink.
- * One check is not text at all and runs on all five palettes: a `--strip` card hovering onto `--tile-hover` must stay at least as distinct from the board
+ * One check is not text at all and runs on every palette: a `--strip` card hovering onto `--tile-hover` must stay at least as distinct from the board
  * as it was at rest — daylight's `--strip-hi`, the fill those hovers used to take, sits ~1.02:1 off its board and the hovered card vanished.
+ *
+ * The other themes are read from `THEMES`, and every one of them is taken to be a dark board. A second light theme would need its own rules here, as
+ * daylight has.
  */
 import assert from 'node:assert';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { THEMES } from '../../client/src/lib/settings.js';
+
 const CSS = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../client/src/styles.css'), 'utf8');
+/** Every theme the picker offers but daylight. */
+const DARK_IDS = THEMES.map((t) => t.id).filter((id) => id !== 'daylight');
 const AA = 4.5;
 /** WCAG 1.4.11: a non-text mark (a bar fill, a status dot, a meter) against the surface it is drawn on. */
 const MARK = 3;
@@ -42,13 +49,15 @@ function daylightTokens(css: string): Record<string, string> {
   return out;
 }
 
-/** Every `--name:#hex` a non-daylight theme block declares, by theme id. `midnight` is the `:root` block, whose selector also lists it. */
+/** Every `--name:#hex` a non-daylight theme block declares, by theme id, whether or not `THEMES` lists it. `midnight` is the `:root` block, whose
+ *  selector also lists it. */
 function darkThemes(css: string): Record<string, Record<string, string>> {
   const out: Record<string, Record<string, string>> = {};
-  for (const m of css.matchAll(/(?:^|\n)((?::root,)?\[data-theme="(midnight|graphite|amber|nightshift)"\])\{([^}]*)\}/g)) {
+  for (const m of css.matchAll(/(?:^|\n)(?::root,)?\[data-theme="([^"]+)"\]\{([^}]*)\}/g)) {
+    if (m[1] === 'daylight') continue;
     const toks: Record<string, string> = {};
-    for (const d of m[3].matchAll(/--([\w-]+):(#[0-9a-fA-F]{6})\b/g)) toks[d[1]] = d[2].toLowerCase();
-    out[m[2]] = toks;
+    for (const d of m[2].matchAll(/--([\w-]+):(#[0-9a-fA-F]{6})\b/g)) toks[d[1]] = d[2].toLowerCase();
+    out[m[1]] = toks;
   }
   return out;
 }
@@ -153,7 +162,8 @@ export function run(): number {
   if (test('dark boards keep amber unchanged: mark >= 3:1 and text >= 4.5:1 on every surface', () => {
     const fails: string[] = [];
     const themes = darkThemes(CSS);
-    assert.deepStrictEqual(Object.keys(themes).sort(), ['amber', 'graphite', 'midnight', 'nightshift']);
+    // Both ways: a theme in `THEMES` without a block, and a block no theme in `THEMES` uses.
+    assert.deepStrictEqual(Object.keys(themes).sort(), [...DARK_IDS].sort());
     const root = themes.midnight;
     for (const [id, own] of Object.entries(themes)) {
       const tok = { ...root, ...own };

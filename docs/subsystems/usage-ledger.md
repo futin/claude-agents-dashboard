@@ -100,8 +100,8 @@ spent but no surface reaches `DOMINANCE` stays in the span total and in no strat
 merely under its floors still counts. `surfaceRates` publishes the same
 per-stratum figures, so the breakdown under the model name and the adjustment the verdict uses are one set of numbers.
 Why a headless token costs more window is not on disk: see *The headless gap is not on disk* below. The raw "1% ≈ N tokens" figure is a courtesy translation at the
-model's recent mix, kept as its own labelled tile (`RAW TOKENS`) beside the
-headline one, and omitted entirely when there is no raw rate; when raw moves and
+model's recent mix, kept as its own column (Raw) beside the headline one
+(Weighted), with a dash when `rawPerPct` is null; when raw moves and
 weighted did not, the card says **mix shift**, never drift.
 
 **Nor is a rate invariant to the other models that ran beside it — so every 5-hour figure prices them out.** The headline, its baseline, the deviation, the
@@ -117,8 +117,10 @@ estimator, its four guards and why a span can read `thin` are under *The separat
 own usage against a single ratio, so a model that fires more requests per token
 carries that per-request window cost inside its token rate — the measured
 opus:fable ratio of ~4.2x is that term plus whatever else, not a repricing
-(`task-10` splits it out server-side). The card's subtitle says so in as many
-words; leading with raw made the number read as a price list, which is `bug-13`.
+(`task-10` splits it out server-side). The *Across models* entry of
+`RATES_GLOSSARY` (key `across`) says so on the card ("Not a price list. …"), in the
+Definitions sheet and behind the ⓘ in the table's title row; leading with raw made
+the number read as a price list, which is `bug-13`.
 
 **The ~4.2x is not a miss against a target.** The API list-price ratio between
 fable-5 and opus-5 is exactly **2.00x** as of 2026-09-02 — on input, output,

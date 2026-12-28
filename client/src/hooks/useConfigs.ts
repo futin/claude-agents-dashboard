@@ -18,16 +18,13 @@ export interface IndexState {
 }
 
 /**
- * `active` is the Claude Configs section being open. The index now feeds the
- * *rail's* scope tree as well as the page, so the hook is mounted for the whole
- * app life (see hooks/useConfigsScope.tsx) — without the flag every visitor
- * to Sessions would fetch a config scan they never look at.
+ * The configs index, read on mount and again on every `refreshKey` bump. Two callers: `ConfigsScopeProvider`, mounted for the whole app life, so every page
+ * load reads it whatever section is open (hooks/useConfigsScope.tsx), and the launch panel, which reads its own copy (SpawnPanel).
  */
-export function useConfigsIndex(refreshKey: number, active = true): IndexState {
+export function useConfigsIndex(refreshKey: number): IndexState {
   const [state, setState] = useState<IndexState>({ index: null, loading: true, error: false });
 
   useEffect(() => {
-    if (!active) return;
     let alive = true;
     setState(prev => ({ index: prev.index, loading: true, error: false }));
     boundedFetch('/api/configs')
@@ -39,7 +36,7 @@ export function useConfigsIndex(refreshKey: number, active = true): IndexState {
         if (alive) setState(prev => ({ index: prev.index, loading: false, error: true }));
       });
     return () => { alive = false; };
-  }, [refreshKey, active]);
+  }, [refreshKey]);
 
   return state;
 }

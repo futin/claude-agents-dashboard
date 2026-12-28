@@ -390,10 +390,10 @@ async function fetchGroups(config: Partial<Config>, run: FetchRunner): Promise<v
   await Promise.all([...groups.values()].map(tops => fetchGroup(tops, run)));
 }
 
-/** One group, never rejecting: whatever goes wrong is this group's entry, not the others'. */
 /**
  * The env overlay for a git call that talks to origin: never prompt, and BatchMode ssh unless the user chose their own ssh (D5). Null when `git config`
  * itself fails — 0 is set, 1 is unset, anything else is git failing, which callers treat as a skip rather than a guess about the user's ssh.
+ * Rejects when `run` does, so a caller needs a catch.
  */
 export async function promptlessEnv(cwd: string, run: FetchRunner): Promise<Record<string, string> | null> {
   const sshCommand = await run(cwd, ['config', '--get', 'core.sshCommand'], READ_ENV);
@@ -403,6 +403,7 @@ export async function promptlessEnv(cwd: string, run: FetchRunner): Promise<Reco
   return userSsh ? FETCH_ENV : { ...FETCH_ENV, GIT_SSH_COMMAND: SSH_BATCH };
 }
 
+/** One group, never rejecting: whatever goes wrong is this group's entry, not the others'. */
 async function fetchGroup(toplevels: string[], run: FetchRunner): Promise<void> {
   const cwd = toplevels[0];
   const skip = (): void => { for (const t of toplevels) lastFetch.delete(t); };

@@ -1,6 +1,6 @@
 import assert from 'node:assert';
 
-import { ageAt, fmtBytes, fmtDuration, fmtTok, fmtWindow, formatAgo, formatResetTime } from '../../client/src/lib/format.js';
+import { ageAt, compactTok, fmtBytes, fmtDuration, fmtTok, fmtWindow, formatAgo, formatResetTime } from '../../client/src/lib/format.js';
 import { _resetServerClock, noteServerDate } from '../../client/src/lib/serverClock.js';
 
 function test(name: string, fn: () => void): boolean {
@@ -50,6 +50,19 @@ export function run(): number {
     assert.strictEqual(fmtTok(999_949), '999.9k');
     assert.strictEqual(fmtTok(999_960), '1.00M');
     assert.strictEqual(fmtTok(999_999), '1.00M');
+  })) p++; else f++;
+
+  if (test('compactTok: the caller sets the decimals, and the unit is picked on the thousands as rounded for them', () => {
+    assert.strictEqual(compactTok(0, 1, 2), '0');
+    assert.strictEqual(compactTok(999, 1, 2), '999');
+    assert.strictEqual(compactTok(1_000, 1, 2), '1.0k');
+    assert.strictEqual(compactTok(999_949, 1, 2), '999.9k');
+    assert.strictEqual(compactTok(999_950, 1, 2), '1.00M');
+    assert.strictEqual(compactTok(999_999, 1, 2), '1.00M');
+    assert.strictEqual(compactTok(0, 0, 1), '0');
+    assert.strictEqual(compactTok(999_499, 0, 1), '999k');
+    assert.strictEqual(compactTok(999_500, 0, 1), '1.0M');
+    assert.strictEqual(compactTok(-999_999, 0, 1), '-1.0M');
   })) p++; else f++;
 
   if (test('fmtDuration: each unit, and each boundary rounds into the next unit', () => {

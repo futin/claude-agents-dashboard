@@ -41,7 +41,7 @@ export async function run(): Promise<number> {
       return h('div', null, h(SideRail, { section, onChange: s => { changes.push(s); setSection(s); }, ...extra }), children);
     }
     localStorage.clear();
-    return render(h(SettingsProvider, null, h(ConfigsScopeProvider, { active: true, children: h(Host) })));
+    return render(h(SettingsProvider, null, h(ConfigsScopeProvider, null, h(Host))));
   };
   const subs = (root: ParentNode, group: number) => [...root.querySelectorAll(`.rail-group:nth-of-type(${group}) .rail-sublink`)];
   const onLabels = (root: ParentNode) => [...root.querySelectorAll('.rail-sublink.on')].map(b => b.textContent);

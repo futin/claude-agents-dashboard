@@ -227,7 +227,6 @@ export interface Totals {
   active: number;
 }
 
-/** One rate-limit window (percent used + when it resets). */
 /**
  * How much the duty-cycle profile can be trusted. `none` = no learned buckets
  * yet (the projection is the flat-rate one, i.e. today's behaviour); `thin` =
@@ -779,6 +778,7 @@ export interface UsageCoverage {
   startProvable: boolean;
 }
 
+/** One rate-limit window (percent used + when it resets). */
 export interface RateLimit {
   /** 0–100 percent of the window consumed, or null if unknown/unscoped. */
   utilization: number | null;

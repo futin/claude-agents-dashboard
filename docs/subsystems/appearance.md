@@ -61,7 +61,11 @@ browser with a stored theme keeps it, only one with none (fresh, cleared, or a b
 | `nightshift` | deep green radar scope | dark |
 
 Adding one means: copy a `[data-theme=…]` block, set `color-scheme`, and add the id to `THEMES` in
-`client/src/lib/settings.ts`. Nothing else: a swatch in the picker carries its theme's `data-theme` itself, so its three bars read `--board`, `--strip` and
+`client/src/lib/settings.ts`; `test/settings/client-settings.test.ts` pins how many there are, so its count moves too. The two contrast guards
+(`test/guards/account-contrast.test.ts` and `test/guards/daylight-contrast.test.ts`) read `THEMES`, so they check the new theme by themselves.
+`daylight-contrast` takes it to be dark: a second light theme would need its own rules there. One more list is typed by hand, `OTHER_THEMES` in
+`test/visual/views.spec.ts`: extend it for screenshots of the new theme, which need new macOS baselines ([visual tests](visual-tests.md)).
+The picker needs no edit: a swatch carries its theme's `data-theme` itself, so its three bars read `--board`, `--strip` and
 `--cyan` from that theme's block. `test/guards/theme-colours.test.ts` fails on a six- or eight-digit hex color in any `.ts` or `.tsx` file under
 `client/src` (a shorter one reads like an issue number, so it passes), and on a theme whose block does not set those three.
 

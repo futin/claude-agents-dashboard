@@ -96,6 +96,31 @@ export async function run(): Promise<number> {
       assert.ok(warns(m.container)[0]!.includes(NEVER));
       await m.unmount();
     }));
+
+    // Last on purpose: a prompt left open by a break here would be followed by every page mounted after it.
+    tally(await test('a prompt the browser rejects stops the asking: nothing while it is open, then the blocked warning alone', async () => {
+      const request = FakeNotification.requestPermission;
+      const unhandled: unknown[] = [];
+      const onUnhandled = (e: unknown) => { unhandled.push(e); };
+      let reject: ((e: Error) => void) | null = null;
+      FakeNotification.requestPermission = () => new Promise((_, r) => { reject = r; });
+      process.on('unhandledRejection', onUnhandled);
+      try {
+        const m = await mount(false, 'default');
+        await click(seg(m.container, 'On'));
+        assert.ok(reject, 'the prompt was asked for');
+        assert.deepStrictEqual(warns(m.container), [], 'the prompt is open');
+        await act(async () => { reject!(new Error('no prompt here')); });
+        await settle();
+        const got = warns(m.container);
+        await m.unmount();
+        assert.deepStrictEqual(unhandled, [], 'no unhandled rejection');
+        assert.ok(got.length === 1 && got[0]!.includes(BLOCKED), JSON.stringify(got));
+      } finally {
+        process.off('unhandledRejection', onUnhandled);
+        FakeNotification.requestPermission = request;
+      }
+    }));
   } finally {
     if (saved) Object.defineProperty(g, 'Notification', saved);
     else delete g.Notification;

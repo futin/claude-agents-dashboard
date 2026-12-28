@@ -169,7 +169,11 @@ export function run(): number {
     assert.strictEqual(formatStat(0, 'tokens'), '0');
     assert.strictEqual(formatStat(850, 'tokens'), '850');
     assert.strictEqual(formatStat(1500, 'tokens'), '1.5k');
+    assert.strictEqual(formatStat(99_900, 'tokens'), '99.9k');
+    assert.strictEqual(formatStat(100_000, 'tokens'), '100k');
     assert.strictEqual(formatStat(310_000, 'tokens'), '310k');
+    assert.strictEqual(formatStat(999_499, 'tokens'), '999k');
+    assert.strictEqual(formatStat(999_500, 'tokens'), '1M');
     assert.strictEqual(formatStat(4_000_000, 'tokens'), '4M');
     assert.strictEqual(formatStat(500, 'ms'), '500ms');
     assert.strictEqual(formatStat(38_000, 'ms'), '38s');

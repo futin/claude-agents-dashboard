@@ -4,27 +4,68 @@
  */
 
 import assert from 'node:assert';
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
+import type { ChildProcess } from 'node:child_process';
 
-import { testAsync, userRecord, withServer } from '../api-harness.js';
+import { PROJECT_DIR, testAsync, userRecord, withServer } from '../api-harness.js';
 import { endSubagent, parkedParent, plantSubagents } from '../parked-parent.js';
 import { appSessionsRoot, desktopSweeps, resetArchivedCache, warmDesktopStore } from '../../server/lib/archived.js';
 import { resetTaskCache, taskCacheStats } from '../../server/lib/tasks.js';
-import { POLL_LISTING_MAX_AGE_MS, resetProcProbeCache, scanSnapshot, warmDefaultSessionTasks } from '../../server/lib/scan-snapshot.js';
+import { POLL_LISTING_MAX_AGE_MS, resetProcProbeCache, scanSnapshot, sessionStatus, warmDefaultSessionTasks } from '../../server/lib/scan-snapshot.js';
 import { _agentsCacheSize, _resetAgentsCache } from '../../server/lib/agents-cache.js';
 import { listingWalkStats, resetListingCache } from '../../server/lib/transcript-listing.js';
 import { scanSessions, setProbeExec, subagentCheckStats, type ProbeExec } from '../../server/lib/scan.js';
 import { originCacheStats, resetOriginCache, resetTranscriptMemo, transcriptMemoStats } from '../../server/lib/transcript.js';
 import { markHandOverFailed, resetHandOvers } from '../../server/lib/handover.js';
-import { pendingSessionIds, register as registerQuestion } from '../../server/lib/pending.js';
-import { planSessionIds, register as registerPlan } from '../../server/lib/plans.js';
+import { getPending, pendingSessionIds, register as registerQuestion } from '../../server/lib/pending.js';
+import { getPendingPlan, planSessionIds, register as registerPlan } from '../../server/lib/plans.js';
+import { register as registerMessage } from '../../server/lib/messages.js';
+import { notifyPermission, resetPermissions } from '../../server/lib/permissions.js';
+import { launch, resetLaunches, setSpawner, stopSession } from '../../server/lib/spawn.js';
+import type { Config } from '../../server/lib/config.js';
 import type { SessionsResponse } from '../../shared/types.js';
 
 const ENV = 'SHOW_USAGE=false\nSKIP_PROC_SCAN=true\n';
 // The probe on, for the cases that count its children; every exec is a stub, so none depends on what is running.
 const PROBE_ENV = 'SHOW_USAGE=false\n';
 const KEYS = ['activeWindowMin', 'generatedAt', 'launching', 'maxSessions', 'projects', 'runningClaudeProcs', 'sessions', 'totals'];
+
+/** What `launch` touches of a child. `kill` only records, so stopping one that is still launching signals no process. */
+class FakeChild extends EventEmitter {
+  stdin = Object.assign(new EventEmitter(), { write: (): boolean => true, end: (): void => undefined });
+  stderr = new EventEmitter();
+  pid = 4242;
+  exitCode: number | null = null;
+  signalCode: string | null = null;
+  killSignals: string[] = [];
+  kill(signal = 'SIGTERM'): boolean { this.killSignals.push(signal); return true; }
+  unref(): this { return this; }
+}
+
+/** The stores `withServer` leaves alone: permission waits, launches with their stop marks, and the desktop-store cache. */
+function resetInjected(): void {
+  resetPermissions();
+  resetLaunches();
+  setSpawner(null);
+  resetArchivedCache();
+}
+
+/** `fn` in a server whose injected stores start empty and are emptied again, whatever the case does. */
+async function withInjected(fn: Parameters<typeof withServer>[1]): Promise<void> {
+  await withServer(ENV, async h => {
+    resetInjected();
+    try { await fn(h); } finally { resetInjected(); }
+  });
+}
+
+/** `sessionStatus` of each id, keyed by it. */
+async function statusesOf(cfg: Config, ids: string[]): Promise<Record<string, string | null>> {
+  const out: Record<string, string | null> = {};
+  for (const id of ids) out[id] = await sessionStatus(cfg, id);
+  return out;
+}
 
 export async function run(): Promise<number> {
   console.log('\n=== scanSnapshot (lib/scan-snapshot.ts) ===\n');
@@ -154,6 +195,106 @@ export async function run(): Promise<number> {
         assert.equal(r.remoteQuestion, false, r.id);
         assert.equal(r.remotePlan, false, r.id);
       }
+    });
+  }));
+
+  check(await testAsync('a message older than the wait keeps a held question and plan: neither is settled, and both rows are flagged', async () => {
+    await withServer(ENV, async h => {
+      h.plant('kept-q');
+      h.plant('kept-p');
+      const settled: unknown[] = [];
+      registerQuestion('kept-q', [], 60_000, r => { settled.push(r); });
+      registerPlan('kept-p', 'plan', 60_000, r => { settled.push(r); });
+      const { sessions } = await scanSnapshot(h.cfg);
+      assert.deepStrictEqual([...pendingSessionIds()], ['kept-q']);
+      assert.deepStrictEqual([...planSessionIds()], ['kept-p']);
+      assert.deepStrictEqual(settled, []);
+      const q = sessions.find(s => s.id === 'kept-q')!, p = sessions.find(s => s.id === 'kept-p')!;
+      assert.deepStrictEqual([q.remoteQuestion, q.status], [true, 'question']);
+      assert.deepStrictEqual([p.remotePlan, p.status], [true, 'question']);
+    });
+  }));
+
+  check(await testAsync('a message stamped exactly at askedAt keeps the wait; one 1 ms later releases it', async () => {
+    await withServer(ENV, async h => {
+      for (const id of ['q-same', 'q-later']) registerQuestion(id, [], 60_000, () => {});
+      for (const id of ['p-same', 'p-later']) registerPlan(id, 'plan', 60_000, () => {});
+      const plantAt = (id: string, askedAt: string, offsetMs: number): void => {
+        const timestamp = new Date(Date.parse(askedAt) + offsetMs).toISOString();
+        h.plant(id, [{ ...(userRecord(`${id}-u1`, 'hello', '/x/alpha') as object), timestamp }]);
+      };
+      plantAt('q-same', getPending('q-same')!.askedAt, 0);
+      plantAt('q-later', getPending('q-later')!.askedAt, 1);
+      plantAt('p-same', getPendingPlan('p-same')!.askedAt, 0);
+      plantAt('p-later', getPendingPlan('p-later')!.askedAt, 1);
+      await scanSnapshot(h.cfg);
+      assert.deepStrictEqual([...pendingSessionIds()], ['q-same']);
+      assert.deepStrictEqual([...planSessionIds()], ['p-same']);
+    });
+  }));
+
+  check(await testAsync('no message time keeps the wait: an unstamped transcript, and a session with no transcript', async () => {
+    await withServer(ENV, async h => {
+      // JSON.stringify drops an undefined key, so the planted record has no timestamp at all.
+      h.plant('no-stamp', [{ ...(userRecord('no-stamp-u1', 'hello', '/x/alpha') as object), timestamp: undefined }]);
+      registerQuestion('no-stamp', [], 60_000, () => {});
+      registerPlan('no-file', 'plan', 60_000, () => {});
+      await scanSnapshot(h.cfg);
+      assert.deepStrictEqual([...pendingSessionIds()], ['no-stamp']);
+      assert.deepStrictEqual([...planSessionIds()], ['no-file']);
+    });
+  }));
+
+  check(await testAsync('each of the four waits flags its own row and turns it to question, in scanSnapshot and in sessionStatus', async () => {
+    await withInjected(async h => {
+      const ids = ['w-q', 'w-p', 'w-m', 'w-a', 'w-none'];
+      for (const id of ids) h.plant(id);
+      registerQuestion('w-q', [], 60_000, () => {});
+      registerPlan('w-p', 'plan', 60_000, () => {});
+      registerMessage('w-m', 60_000, () => {});
+      notifyPermission('w-a');
+      const { sessions } = await scanSnapshot(h.cfg);
+      const rows = Object.fromEntries(sessions.map(s => [s.id, [s.remoteQuestion, s.remotePlan, s.remoteReply, s.permissionWait, s.status]]));
+      assert.deepStrictEqual(rows, {
+        'w-q': [true, false, false, false, 'question'],
+        'w-p': [false, true, false, false, 'question'],
+        'w-m': [false, false, true, false, 'question'],
+        'w-a': [false, false, false, true, 'question'],
+        'w-none': [false, false, false, false, 'incomplete']
+      });
+      assert.deepStrictEqual(await statusesOf(h.cfg, ids), {
+        'w-q': 'question', 'w-p': 'question', 'w-m': 'question', 'w-a': 'question', 'w-none': 'incomplete'
+      });
+    });
+  }));
+
+  check(await testAsync('a session stopped here mid-turn reads idle, and one beside it working, in scanSnapshot and in sessionStatus', async () => {
+    await withInjected(async h => {
+      const child = new FakeChild();
+      setSpawner(() => child as unknown as ChildProcess);
+      const stopped = launch(h.cfg, { dirName: PROJECT_DIR, name: 'alpha', path: h.home, lastActiveMs: 0 }, { prompt: 'go', permissionMode: 'plan' });
+      const timestamp = new Date(Date.now() - 1000).toISOString();
+      for (const id of [stopped, 'other']) h.plant(id, [{ ...(userRecord(`${id}-u1`, 'hello', h.home) as object), timestamp }]);
+      assert.equal(stopSession(stopped), 'stopped');
+      assert.deepStrictEqual(child.killSignals, ['SIGTERM']);
+      const { sessions } = await scanSnapshot(h.cfg);
+      assert.deepStrictEqual(Object.fromEntries(sessions.map(s => [s.id, s.status])), { [stopped]: 'idle', other: 'working' });
+      assert.deepStrictEqual(await statusesOf(h.cfg, [stopped, 'other', 'no-file']), { [stopped]: 'idle', other: 'working', 'no-file': null });
+    });
+  }));
+
+  check(await testAsync('the desktop app\'s store marks the row it holds live, hides the one it archived, and leaves any other unmarked', async () => {
+    await withInjected(async h => {
+      for (const id of ['d-live', 'd-none', 'd-archived']) h.plant(id);
+      const dir = path.join(appSessionsRoot(h.home), 'install-1', 'account-1');
+      fs.mkdirSync(dir, { recursive: true });
+      for (const [id, isArchived] of [['d-live', false], ['d-archived', true]] as const) {
+        fs.writeFileSync(path.join(dir, `local_${id}.json`), JSON.stringify({ sessionId: `local_${id}`, cliSessionId: id, isArchived }));
+      }
+      const { sessions } = await scanSnapshot(h.cfg);
+      assert.deepStrictEqual(sessions.map(s => s.id).sort(), ['d-live', 'd-none']);
+      assert.equal(sessions.find(s => s.id === 'd-live')!.desktopOwned, true);
+      assert.equal('desktopOwned' in sessions.find(s => s.id === 'd-none')!, false);
     });
   }));
 

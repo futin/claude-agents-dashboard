@@ -69,10 +69,9 @@ function AppShell() {
   const wrap = wrapClass(section);
 
   // Claude Configs' scope is a rail destination now (DESIGN.md §8.5), so the rail
-  // and the page share one state and one `/api/configs` fetch. `active` is
-  // unconditional because the phone menu draws every tree from the first paint,
-  // Claude Configs' among them: the scan happens once on load instead of on
-  // entering the section, and ↻ in the band is what re-runs it.
+  // and the page share one state and one `/api/configs` fetch. The
+  // phone menu draws every tree from the first paint, Claude Configs' among
+  // them, so the scan happens once on load, whatever section is open, and ↻ in the band is what re-runs it.
 
   // The account chip is shell furniture, above every section, so its poll is
   // owned here and not by any view — and drawn ONCE, in whichever of its two
@@ -99,7 +98,7 @@ function AppShell() {
   const releases = useWhatsNew({ storageKey: LAST_SEEN_KEY });
 
   return (
-    <ConfigsScopeProvider active>
+    <ConfigsScopeProvider>
       <div className="shell">
         <SideRail
           section={section}

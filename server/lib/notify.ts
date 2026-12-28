@@ -223,11 +223,6 @@ export function setSender(fn: Sender | null): void {
 }
 
 /**
- * Test seam: swap the label lookup. Without it every delivery test would read
- * the real `~/.claude/projects` — dependent on whatever sessions the developer
- * happens to have on disk.
- */
-/**
  * Test seam: swap the request call under the real transport, for `http:` and `https:` alike. Unlike {@link setSender}, `ntfySend` itself still runs — its
  * scheme check, status mapping, body cap and timeout. `null` goes back to choosing the module by the address.
  */
@@ -235,6 +230,11 @@ export function setRequest(fn: RequestFn | null): void {
   request = fn;
 }
 
+/**
+ * Test seam: swap the label lookup. Without it every delivery test would read
+ * the real `~/.claude/projects` — dependent on whatever sessions the developer
+ * happens to have on disk.
+ */
 export function setLabelResolver(fn: ((config: Config, sessionId: string) => SessionLabel | Promise<SessionLabel>) | null): void {
   labelResolver = fn;
 }
