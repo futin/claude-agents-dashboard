@@ -2,6 +2,8 @@
  * Resolves every relative markdown link under `docs/`, in `README.md` and in `.claude/CLAUDE.md` against the real tree — moving a
  * `docs/subsystems/*.md` file breaks the README's links as surely as any doc's. A link with an `#anchor` into a markdown file, its own file included, must
  * also name a heading there, by GitHub's anchor rule (`headingAnchors`); an anchor into any other file is not checked (#982).
+ * An anchored link is read with its paragraph, so its text may wrap over a line break. `extractLinks`, behind the path case, reads one line at a time: a
+ * wrapped link without an anchor, or with one into a file that is not markdown, is not seen. Reference links (`[text][ref]`) are not read at all.
  *
  * The repo root is found by walking up for `package.json` — never a fixed
  * `../..` hop count from this file, so moving the test cannot silently
@@ -101,15 +103,18 @@ export function extractLinks(content: string): MdLink[] {
   return found;
 }
 
-/** Every link on one line whose code is already blanked: where it starts and ends, and its raw target. */
-function linksOn(line: string): { start: number; end: number; raw: string }[] {
+/** One link in a text: its `[`, its `](`, the index after its `)`, and its raw target. */
+interface LinkSpan { start: number; close: number; end: number; raw: string }
+
+/** Every link in a text of one paragraph or less whose code is already blanked. The link's text may run over a line break. */
+function linksIn(text: string): LinkSpan[] {
   const re = /\[[^\]]*\]\(\s*/g;
-  const found: { start: number; end: number; raw: string }[] = [];
+  const found: LinkSpan[] = [];
   let m: RegExpExecArray | null;
-  while ((m = re.exec(line)) !== null) {
-    const link = targetAt(line, re.lastIndex);
+  while ((m = re.exec(text)) !== null) {
+    const link = targetAt(text, re.lastIndex);
     re.lastIndex = link ? link.end : m.index + 1;
-    if (link) found.push({ start: m.index, end: link.end, raw: link.raw });
+    if (link) found.push({ start: m.index, close: text.indexOf('](', m.index), end: link.end, raw: link.raw });
   }
   return found;
 }
@@ -117,21 +122,37 @@ function linksOn(line: string): { start: number; end: number; raw: string }[] {
 /** A link's `path` as written (`''` for the file it is in) and the `anchor` it names there. */
 export interface AnchorLink extends MdLink { path: string; anchor: string }
 
-/** The links that name an anchor, `#anchor`-only ones included; `target` is the whole target as written. URLs and links without an anchor are skipped. */
+/**
+ * The links that name an anchor, `#anchor`-only ones included; `target` is the whole target as written. URLs and links without an anchor are skipped. Read a
+ * paragraph at a time, which a blank line or a fence ends, so a link whose text wraps is found too; `line` is where its `](` stands.
+ */
 export function extractAnchorLinks(content: string): AnchorLink[] {
-  return stripCode(content).split('\n').flatMap((line, i) => linksOn(line).flatMap(({ raw }) => {
-    const hash = raw.indexOf('#');
-    if (hash === -1 || hash === raw.length - 1 || /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(raw)) return [];
-    return [{ line: i + 1, target: raw, path: raw.slice(0, hash), anchor: raw.slice(hash + 1) }];
-  }));
+  const lines = stripCode(content).split('\n');
+  const found: AnchorLink[] = [];
+  for (let first = 0, next = 0; first < lines.length; first = next + 1) {
+    for (next = first; next < lines.length && lines[next].trim() !== '';) next++;
+    const paragraph = lines.slice(first, next).join('\n');
+    for (const { close, raw } of linksIn(paragraph)) {
+      const hash = raw.indexOf('#');
+      if (hash === -1 || hash === raw.length - 1 || /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(raw)) continue;
+      const line = first + paragraph.slice(0, close).split('\n').length;
+      found.push({ line, target: raw, path: raw.slice(0, hash), anchor: raw.slice(hash + 1) });
+    }
+  }
+  return found;
+}
+
+/** The repo-relative path that `target`, a link's path without its anchor, names from the file `rel`; `''` is `rel` itself. */
+export function resolveLink(rel: string, target: string): string {
+  return target === '' ? rel : path.posix.normalize(path.posix.join(path.posix.dirname(rel), decodeURIComponent(target)));
 }
 
 /** A heading's text as it reads on the page: each link is its text, a code span its content. A link inside a code span is no link, so it stays. */
 function headingText(source: string): string {
   let out = '', done = 0;
-  for (const { start, end } of linksOn(maskCodeSpans(source, ' '))) {
+  for (const { start, close, end } of linksIn(maskCodeSpans(source, ' '))) {
     // The mask keeps the length, so the text is cut from the source, where its code spans are whole.
-    out += source.slice(done, start) + source.slice(start + 1, source.indexOf('](', start));
+    out += source.slice(done, start) + source.slice(start + 1, close);
     done = end;
   }
   return (out + source.slice(done)).replace(/`/g, '');
@@ -208,9 +229,8 @@ export function run(): number {
     const dead: string[] = [];
     for (const abs of [...markdownFiles(docsDir), ...ROOT_DOCS.map(rel => path.join(root, ...rel.split('/')))]) {
       const rel = path.relative(root, abs).split(path.sep).join('/');
-      const dir = path.posix.dirname(rel);
       for (const { line, target } of extractLinks(fs.readFileSync(abs, 'utf8'))) {
-        const resolved = path.posix.normalize(path.posix.join(dir, decodeURIComponent(target)));
+        const resolved = resolveLink(rel, target);
         if (!fs.existsSync(path.join(root, ...resolved.split('/')))) {
           dead.push(`${rel}:${line} -> ${target} (resolves to ${resolved})`);
         }
@@ -227,6 +247,7 @@ export function run(): number {
     assert.deepStrictEqual(headingAnchors('## `runRoutine()` (x, y)'), ['runroutine-x-y']);
     assert.deepStrictEqual(headingAnchors('## [`a.ts`](a.ts) and [b](c(1).md) ##'), ['ats-and-b']);
     assert.deepStrictEqual(headingAnchors('## `[x](y)`'), ['xy']);
+    assert.deepStrictEqual(headingAnchors('## [`a](b)` c](d.md)'), ['ab-c']);
   })) p++; else f++;
 
   if (test('a # line inside a fence offers no anchor, and neither does a # without a space', () => {
@@ -239,6 +260,20 @@ export function run(): number {
     assert.deepStrictEqual(extractAnchorLinks(src)[1], { line: 1, target: '../real.md#frag', path: '../real.md', anchor: 'frag' });
   })) p++; else f++;
 
+  if (test('a link whose text wraps over a line break is listed at the line of its target; a blank line or a fence in between makes it no link', () => {
+    const at = (src: string) => extractAnchorLinks(src).map(l => [l.line, l.target]);
+    assert.deepStrictEqual(at('see [accepted\nlimits](#x) for [more](y.md#z)\n\n[last](#w)'), [[2, '#x'], [2, 'y.md#z'], [4, '#w']]);
+    assert.deepStrictEqual(at('see [accepted\n\nlimits](#x)'), []);
+    assert.deepStrictEqual(at('see [accepted\n```\nsample\n```\nlimits](#x)'), []);
+    assert.deepStrictEqual(at('a range [0, n\nand [real](#x)'), [[2, '#x']]);
+  })) p++; else f++;
+
+  if (test('a link resolves from its file\'s folder, a leading slash included, and an empty path is the file itself', () => {
+    assert.strictEqual(resolveLink('docs/a/b.md', '../c%20d.md'), 'docs/c d.md');
+    assert.strictEqual(resolveLink('README.md', '/docs/overview.md'), 'docs/overview.md');
+    assert.strictEqual(resolveLink('docs/a.md', ''), 'docs/a.md');
+  })) p++; else f++;
+
   if (test('every link to an anchor of a markdown file, under docs/, in README.md and in .claude/CLAUDE.md, names a heading of that file', () => {
     const anchorsOf = new Map<string, Set<string>>();
     const dead: string[] = [];
@@ -246,9 +281,14 @@ export function run(): number {
     for (const abs of [...markdownFiles(docsDir), ...ROOT_DOCS.map(rel => path.join(root, ...rel.split('/')))]) {
       const rel = path.relative(root, abs).split(path.sep).join('/');
       for (const link of extractAnchorLinks(fs.readFileSync(abs, 'utf8'))) {
-        const file = link.path === '' ? abs : path.resolve(path.dirname(abs), decodeURIComponent(link.path));
-        // A target that does not exist is the case above's to report.
-        if (!/\.mdx?$/i.test(file) || !fs.existsSync(file)) continue;
+        const resolved = resolveLink(rel, link.path);
+        if (!/\.mdx?$/i.test(resolved)) continue;
+        const file = path.join(root, ...resolved.split('/'));
+        // Reported here as well as by the path case, which does not see a wrapped link: a skip would leave that one to nobody.
+        if (!fs.existsSync(file)) {
+          dead.push(`${rel}:${link.line} -> ${link.target} (no file ${resolved})`);
+          continue;
+        }
         let anchors = anchorsOf.get(file);
         if (!anchors) anchorsOf.set(file, anchors = new Set(headingAnchors(fs.readFileSync(file, 'utf8'))));
         checked++;
