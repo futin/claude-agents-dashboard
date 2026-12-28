@@ -1,4 +1,4 @@
-/** Settings › Shared › Accounts mounted in a browser over a stubbed API: the default account, names, badges and colours, and signing one in. */
+/** Settings › Shared › Accounts mounted in a browser over a stubbed API: the default account, names, badges and colours, signing in, removing. */
 import assert from 'node:assert';
 
 import { act, createElement as h } from 'react';
@@ -46,6 +46,13 @@ export async function run(): Promise<number> {
     await dom.tick(2_000);
     await settle();
     return dom.calls.filter(c => c.url === '/api/accounts').length - before;
+  };
+  const remove = (row: Element) => button(row, 'Remove');
+  /** Remove the account of row `i`, which the server grants. */
+  const removeIt = async (m: Mounted, i: number) => {
+    post = url => { now = { ...now, accounts: now.accounts.filter(a => !url.endsWith(`/${a.accountUuid}/remove`)) }; return now; };
+    await click(remove(rows(m)[i])!);
+    await press(rows(m)[i], 'Remove account');
   };
   const has = (m: Mounted, text: string) => m.container.textContent!.includes(text);
   const patch = (uuid: string, over: Partial<AccountInfo>) => { now = { ...now, accounts: now.accounts.map(a => (a.accountUuid === uuid ? { ...a, ...over } : a)) }; };
@@ -437,6 +444,223 @@ export async function run(): Promise<number> {
       assert.strictEqual(rows(m).length, 1);
       assert.ok(button(m.container, 'Add account') !== null);
       assert.ok(m.container.querySelector('select') === null && m.container.querySelector('.sacc-note') === null);
+      await done(m);
+    }));
+
+    tally(await test('Remove stands in the status of every account but the main one, and is off when nothing can be edited or a sign-in is open', async () => {
+      const m = await mount(accountsOf([A, B, OUT]));
+      const [a, b, out] = rows(m);
+      assert.ok(button(a, 'Remove') === null);
+      for (const [row, name] of [[b, 'Remove Personal'], [out, 'Remove Timify 3']] as const) {
+        const rm = button($(row, '.inf'), 'Remove')!;
+        assert.deepStrictEqual([rm.getAttribute('aria-label'), rm.disabled], [name, false]);
+      }
+      await done(m);
+      for (const over of [{ editable: false }, { signIn: waiting() }]) {
+        const off = await mount(accountsOf([A, B], over));
+        assert.strictEqual(remove(rows(off)[1])!.disabled, true, JSON.stringify(over));
+        await done(off);
+      }
+    }));
+
+    tally(await test('Remove asks in its row, with the cursor on Cancel; what it says depends on the machine and on the login', async () => {
+      for (const [mac, place] of [[true, 'Mac'], [false, 'machine']] as const) {
+        const m = await mount(accountsOf([A, B, OUT], { mac }));
+        await click(remove(rows(m)[1])!);
+        const ask = $(rows(m)[1], '.sacc-ask');
+        assert.deepStrictEqual([ask.getAttribute('role'), ask.getAttribute('aria-label')], ['group', 'Remove Personal']);
+        assert.strictEqual($(ask, 'p b').textContent, 'Remove Personal?');
+        assert.strictEqual($(ask, 'p').textContent,
+          `Remove Personal?Its login on this ${place} is signed out. Past sessions and usage stay. To use it again, sign in again.`);
+        assert.deepStrictEqual([...ask.querySelectorAll('button')].map(b => [b.textContent, b.className]),
+          [['Remove account', 'stop-go'], ['Cancel', 'stop-cancel']]);
+        assert.ok(remove(rows(m)[1]) === null, 'the question stands in for the button');
+        assert.ok(document.activeElement === button(ask, 'Cancel'));
+        await click(remove(rows(m)[2])!);
+        assert.strictEqual(m.container.querySelectorAll('.sacc-ask').length, 1, 'one question at a time');
+        assert.strictEqual($(rows(m)[2], '.sacc-ask p').textContent, 'Remove Timify 3?It leaves this list. Its past sessions stay.');
+        assert.ok(document.activeElement === button(rows(m)[2], 'Cancel'), 'the question that closed does not take the cursor back');
+        await press(rows(m)[2], 'Cancel');
+        await click(remove(rows(m)[2])!);
+        await click(remove(rows(m)[1])!);
+        assert.ok(document.activeElement === button(rows(m)[1], 'Cancel'), 'nor when it was cancelled once before');
+        assert.deepStrictEqual(posts(), []);
+        await done(m);
+      }
+    }));
+
+    tally(await test('the question and the Add account steps are never open together, and a sign-in opened elsewhere closes the question', async () => {
+      const m = await mount(accountsOf([A, B]));
+      await press(m.container, 'Add account');
+      await click(remove(rows(m)[1])!);
+      assert.ok(m.container.querySelector('.steps') === null);
+      await press(m.container, 'Add account');
+      assert.ok(m.container.querySelector('.sacc-ask') === null && m.container.querySelector('.steps') !== null);
+      await click(remove(rows(m)[1])!);
+      now = { ...now, signIn: waiting() };
+      await dom.tick();
+      assert.ok(m.container.querySelector('.sacc-ask') === null);
+      assert.strictEqual(remove(rows(m)[1])!.disabled, true);
+      await done(m);
+    }));
+
+    tally(await test('Cancel and Escape close the question, send nothing and go back to Remove; Escape closes nothing else', async () => {
+      const m = await mount(accountsOf([A, B]));
+      const row = rows(m)[1];
+      let heard = 0;
+      const listen = () => { heard++; };
+      window.addEventListener('keydown', listen);
+      try {
+        const closes = [
+          () => press(row, 'Cancel'),
+          () => keyDown(document.activeElement!, 'Escape'),
+          () => keyDown($(row, '.sacc-ask'), 'Escape')
+        ];
+        for (const close of closes) {
+          await click(remove(row)!);
+          await close();
+          assert.ok(row.querySelector('.sacc-ask') === null);
+          assert.ok(document.activeElement === remove(row));
+        }
+        assert.strictEqual(heard, 0, 'an overlay listening on the window would close as well');
+        await click(remove(row)!);
+        await keyDown(field(rows(m)[0], 'Name'), 'Escape');
+        assert.ok(row.querySelector('.sacc-ask') !== null, 'a key pressed elsewhere is not about the question');
+        assert.strictEqual(heard, 1);
+      } finally { window.removeEventListener('keydown', listen); }
+      assert.deepStrictEqual(posts(), []);
+      await done(m);
+    }));
+
+    tally(await test('Remove account sends once and waits for the answer; then the row is gone, it says so, and Add account has the cursor', async () => {
+      const m = await mount(accountsOf([A, B, OUT]));
+      let land: () => void = () => {};
+      post = () => new Promise(r => { land = () => { now = { ...now, accounts: [A, OUT] }; r(now); }; });
+      await click(remove(rows(m)[1])!);
+      const ask = $(rows(m)[1], '.sacc-ask'), go = button(ask, 'Remove account')!;
+      await act(async () => { go.click(); go.click(); });
+      await settle();
+      assert.deepStrictEqual(posts(), [['/api/accounts/acct-2/remove', {}]]);
+      assert.deepStrictEqual([...ask.querySelectorAll('button')].map(b => [b.textContent, b.disabled]), [['Removing…', true], ['Cancel', true]]);
+      assert.strictEqual(remove(rows(m)[2])!.disabled, true);
+      await keyDown(ask, 'Escape');
+      assert.ok(rows(m)[1].querySelector('.sacc-ask') !== null);
+      assert.ok(m.container.querySelector('.sacc-said') === null);
+      await act(async () => { land(); });
+      await settle();
+      assert.deepStrictEqual(rows(m).map(r => field(r, 'Name').value), ['Timify 1', 'Timify 3']);
+      const said = $(m.container, '.sacc-said');
+      assert.deepStrictEqual([said.getAttribute('role'), said.textContent], ['status', 'Personal was removed. Its past sessions keep their badge.']);
+      assert.ok(document.activeElement === button(m.container, 'Add account'));
+      assert.strictEqual(remove(rows(m)[1])!.disabled, false, 'the next one can be removed');
+      await done(m);
+    }));
+
+    tally(await test('the line about a removal replaces the one about a sign-in, and goes with the next thing done on the card', async () => {
+      const next: [string, (m: Mounted) => Promise<void>][] = [
+        ['Add account', m => press(m.container, 'Add account')],
+        ['another question', m => click(remove(rows(m)[1])!)],
+        ['another write', async m => { const badge = field(rows(m)[0], 'Badge'); await typeInto(badge, 'W'); await blur(badge); }]
+      ];
+      for (const [what, step] of next) {
+        const m = await mount(accountsOf([A, B, OUT], { signIn: waiting() }));
+        now = { ...now, signIn: { accountUuid: null, state: 'unfinished', name: null } };
+        await dom.tick();
+        assert.strictEqual($(m.container, '.sacc-said').textContent, 'Sign-in was not finished.');
+        await removeIt(m, 1);
+        assert.deepStrictEqual([...m.container.querySelectorAll('.sacc-said')].map(s => s.textContent),
+          ['Personal was removed. Its past sessions keep their badge.']);
+        post = () => now;
+        await step(m);
+        assert.ok(m.container.querySelector('.sacc-said') === null, what);
+        await done(m);
+      }
+      const m = await mount(accountsOf([A, B]));
+      await removeIt(m, 1);
+      now = { ...now, signIn: waiting() };
+      await dom.tick();
+      now = { ...now, signIn: { accountUuid: null, state: 'unfinished', name: null } };
+      await dom.tick();
+      assert.deepStrictEqual([...m.container.querySelectorAll('.sacc-said')].map(s => s.textContent), ['Sign-in was not finished.'],
+        'a later sign-in is the newer');
+      await done(m);
+    }));
+
+    tally(await test('a refused removal closes the question, says why in the row and goes back to Remove; asking again takes the text away', async () => {
+      const m = await mount(accountsOf([A, B]));
+      const row = rows(m)[1];
+      const refusals: [() => unknown, string][] = [
+        [() => json({ error: '2 sessions are running on Personal. Stop them first, then remove it.' }, 409),
+          '2 sessions are running on Personal. Stop them first, then remove it.'],
+        [() => json({ error: 'bad token' }, 403), 'Accounts need the Answer token — set it under Settings › Local › Connection.'],
+        [() => { throw new Error('offline'); }, 'Could not reach the server.']
+      ];
+      for (const [answer, text] of refusals) {
+        post = answer;
+        await click(remove(row)!);
+        assert.ok(row.querySelector('.sacc-err') === null);
+        await press(row, 'Remove account');
+        assert.ok(row.querySelector('.sacc-ask') === null);
+        assert.strictEqual($(row, '.sacc-err').textContent, text);
+        assert.ok(document.activeElement === remove(row));
+      }
+      assert.ok(m.container.querySelector('.sacc-said') === null);
+      await done(m);
+    }));
+
+    tally(await test('an answer leaves the cursor where the user has put it meanwhile, and one that comes after the card is gone does nothing', async () => {
+      for (const ok of [true, false]) {
+        const m = await mount(accountsOf([A, B]));
+        let land: () => void = () => {};
+        post = () => new Promise(r => { land = () => { if (ok) now = accountsOf([A]); r(ok ? now : json({ error: 'no' }, 409)); }; });
+        await click(remove(rows(m)[1])!);
+        await press(rows(m)[1], 'Remove account');
+        const name = field(rows(m)[0], 'Name');
+        await act(async () => { name.focus(); });
+        await act(async () => { land(); });
+        await settle();
+        assert.ok(m.container.querySelector('.sacc-ask') === null);
+        assert.ok(document.activeElement === name, `ok: ${ok}`);
+        await done(m);
+
+        const left = await mount(accountsOf([A, B]));
+        post = () => new Promise(r => { land = () => r(ok ? accountsOf([A]) : json({ error: 'no' }, 409)); });
+        await click(remove(rows(left)[1])!);
+        await press(rows(left)[1], 'Remove account');
+        await left.unmount();
+        const other = document.createElement('input');
+        document.body.appendChild(other);
+        other.focus();
+        await act(async () => { land(); });
+        await settle();
+        assert.ok(document.activeElement === other);
+        other.remove();
+        post = () => now;
+      }
+    }));
+
+    tally(await test('an account that leaves the list with its question open takes it along: no error, and no question when it comes back', async () => {
+      const m = await mount(accountsOf([A, B]));
+      await click(remove(rows(m)[1])!);
+      now = accountsOf([A]);
+      await dom.tick();
+      assert.strictEqual(rows(m).length, 1);
+      assert.ok(m.container.querySelector('[role="alert"], .sacc-said') === null);
+      now = accountsOf([A, B]);
+      await dom.tick();
+      assert.strictEqual(rows(m).length, 2);
+      assert.ok(m.container.querySelector('.sacc-ask') === null);
+      assert.strictEqual(remove(rows(m)[1])!.disabled, false);
+      await done(m);
+    }));
+
+    tally(await test('a name with markup in it reads as typed, in the question and after', async () => {
+      const m = await mount(accountsOf([A, account(2, { name: '<b>&"', nameSet: true })]));
+      await click(remove(rows(m)[1])!);
+      assert.strictEqual($(m.container, '.sacc-ask p b').textContent, 'Remove <b>&"?');
+      await press(m.container, 'Cancel');
+      await removeIt(m, 1);
+      assert.strictEqual($(m.container, '.sacc-said').textContent, '<b>&" was removed. Its past sessions keep their badge.');
       await done(m);
     }));
   } finally { await dom.restore(); }
