@@ -14,10 +14,10 @@
  *
  * Deliberate omissions: `_underscore_` emphasis (transcripts are full of
  * snake_case and `__init__`, where it would fire on identifiers), nested
- * blockquotes, reference links, inline HTML, footnotes.
+ * blockquotes, reference links, link titles (`[x](url "title")`), `<…>` link targets, inline HTML, footnotes.
  */
 
-import { closesFence, openFence } from '../../../shared/markdown-fence';
+import { closesFence, codeSpanEnd, maskCodeSpans, openFence } from '../../../shared/markdown-fence';
 
 export type Align = 'l' | 'c' | 'r';
 
@@ -59,50 +59,104 @@ export type Block =
 
 /* ------------------------------------------------------------ inline */
 
-// Order matters: code spans win over emphasis, `**` over `*`. Emphasis runs may
-// not start or end on whitespace (CommonMark flanking), so arithmetic like
+/** What a code span is filled with in the masked copy: no mark of any kind, and no whitespace, so it counts as text for the flanking rules. */
+const MASK = '_';
+
+// Tried at one position of the masked copy, `**` before `*`. Emphasis runs may not start or end on whitespace (CommonMark flanking), so arithmetic like
 // `2 * 3 * 4` stays literal.
-const INLINE_RE = /(`+)([\s\S]*?)\1|\*\*([^\s](?:[\s\S]*?[^\s])?)\*\*|\*([^\s*](?:[^*\n]*[^\s*])?)\*|\[([^\]\n]*)\]\(([^)\s]+)\)/;
+const STRONG_RE = /\*\*([^\s](?:[\s\S]*?[^\s])?)\*\*/y;
+const EM_RE = /\*([^\s*](?:[^*\n]*[^\s*])?)\*/y;
 
 /** Only linkify schemes that can't execute script. */
 function safeHref(href: string): string | null {
   return /^(https?:\/\/|mailto:|#)/i.test(href) ? href : null;
 }
 
+/** The closer of each `open` in `mask` that has one, by index, in the order they close. Nothing pairs across a character of `src` that `stop` matches. */
+function brackets(src: string, mask: string, open: string, close: string, stop: RegExp): Map<number, number> {
+  const pairs = new Map<number, number>();
+  let stack: number[] = [];
+  for (let i = 0; i < mask.length; i++) {
+    if (mask[i] === open) stack.push(i);
+    else if (mask[i] === close) {
+      const at = stack.pop();
+      if (at !== undefined) pairs.set(at, i);
+    } else if (stop.test(src[i])) stack = [];
+  }
+  return pairs;
+}
+
+interface LinkSpan { labelEnd: number; end: number }
+
+/** Every `[label](target)` by the index of its `[`: balanced brackets in the label, balanced parentheses and no whitespace in the target. */
+function linkSpans(src: string, mask: string): Map<number, LinkSpan> {
+  const links = new Map<number, LinkSpan>();
+  if (!mask.includes('](')) return links;
+  const targets = brackets(src, mask, '(', ')', /\s/);
+  let innermost = -1;
+  for (const [at, labelEnd] of brackets(src, mask, '[', ']', /\n/)) {
+    const close = targets.get(labelEnd + 1);
+    if (close === undefined || close === labelEnd + 2) continue;
+    if (!src.slice(at + 1, labelEnd).trim()) continue; // no label to show → leave it literal
+    // Labels come in the order they close, so a link found earlier that opens later is inside this label, and the inner link wins.
+    if (innermost > at) continue;
+    innermost = at;
+    links.set(at, { labelEnd, end: close + 1 });
+  }
+  return links;
+}
+
+/** The text of a whole code span. Per CommonMark, one space at both ends is padding, unless the span is nothing but spaces. */
+function codeText(span: string): string {
+  const run = /^`+/.exec(span)![0].length;
+  const v = span.slice(run, -run);
+  return v.startsWith(' ') && v.endsWith(' ') && /[^ ]/.test(v) ? v.slice(1, -1) : v;
+}
+
 /** Parse emphasis / code / links out of one run of text. */
 export function parseInline(src: string): Inline[] {
-  const out: Inline[] = [];
-  let rest = src;
+  return inlineSpans(src, maskCodeSpans(src, MASK));
+}
 
-  const push = (v: string) => {
-    if (!v) return;
-    const last = out[out.length - 1];
-    if (last && last.t === 'text') last.v += v;
-    else out.push({ t: 'text', v });
+/** `mask` is `src` with its code spans filled: marks are looked for there, so code wins over everything, and content is taken from `src`. */
+function inlineSpans(src: string, mask: string): Inline[] {
+  const out: Inline[] = [];
+  const links = linkSpans(src, mask);
+  const kids = (from: number, to: number) => inlineSpans(src.slice(from, to), mask.slice(from, to));
+  let done = 0;
+
+  /** The inline that starts at `i` and the index after it, or null when that character is text. */
+  const at = (i: number): [Inline, number] | null => {
+    // The two differ only inside a code span, and the walk never stops within one, so this is a span's first backtick.
+    if (mask[i] !== src[i]) {
+      const end = codeSpanEnd(src, i);
+      return [{ t: 'code', v: codeText(src.slice(i, end)) }, end];
+    }
+    if (mask[i] === '*') {
+      for (const [re, t, width] of [[STRONG_RE, 'strong', 2], [EM_RE, 'em', 1]] as const) {
+        re.lastIndex = i;
+        if (re.test(mask)) {
+          const end = re.lastIndex;
+          return [{ t, kids: kids(i + width, end - width) }, end];
+        }
+      }
+    }
+    const link = links.get(i);
+    if (!link) return null;
+    const label = kids(i + 1, link.labelEnd);
+    const target = src.slice(link.labelEnd + 2, link.end - 1);
+    const href = safeHref(target);
+    return [href ? { t: 'link', kids: label, href } : { t: 'path', kids: label, target }, link.end];
   };
 
-  while (rest) {
-    const m = INLINE_RE.exec(rest);
-    if (!m || m.index === undefined) break;
-    push(rest.slice(0, m.index));
-    const [full, , codeBody, strong, em, linkText, linkHref] = m;
-
-    if (codeBody !== undefined) {
-      // Per CommonMark, one leading/trailing space inside a code span is padding.
-      out.push({ t: 'code', v: codeBody.replace(/^ (.*) $/, '$1') });
-    } else if (strong !== undefined) {
-      out.push({ t: 'strong', kids: parseInline(strong) });
-    } else if (em !== undefined) {
-      out.push({ t: 'em', kids: parseInline(em) });
-    } else if (linkHref !== undefined) {
-      const href = safeHref(linkHref);
-      if (!linkText.trim()) push(full); // no label to show → leave it literal
-      else if (href) out.push({ t: 'link', kids: parseInline(linkText), href });
-      else out.push({ t: 'path', kids: parseInline(linkText), target: linkHref });
-    }
-    rest = rest.slice(m.index + full.length);
+  for (let i = 0; i < src.length;) {
+    const found = at(i);
+    if (!found) { i++; continue; }
+    if (i > done) out.push({ t: 'text', v: src.slice(done, i) });
+    out.push(found[0]);
+    i = done = found[1];
   }
-  push(rest);
+  if (done < src.length) out.push({ t: 'text', v: src.slice(done) });
   return out;
 }
 
@@ -152,34 +206,27 @@ export function listTree(items: ListItem[]): ListNode {
   return root;
 }
 const QUOTE_RE = /^\s*>\s?(.*)$/;
-const TABLE_SEP_RE = /^\s*\|?\s*:?-{1,}:?\s*(\|\s*:?-{1,}:?\s*)+\|?\s*$/;
+const TABLE_SEP_RE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+
+/** The delimiter cells of the table whose header is `line`, or null when `next` makes it none. One column needs a pipe (`---` is a rule) and a one-cell header. */
+function tableDelimiters(line: string, next: string | undefined): string[] | null {
+  if (next === undefined || !line.includes('|') || !next.includes('|') || !TABLE_SEP_RE.test(next)) return null;
+  const cells = splitRow(next);
+  return cells.length > 1 || splitRow(line).length === 1 ? cells : null;
+}
 
 /** Split a table row on unescaped pipes outside code spans, dropping the leading/trailing ones. `\|` becomes a literal `|`. */
 function splitRow(line: string): string[] {
   const s = line.trim();
+  const mask = maskCodeSpans(s, MASK);
   const cells: string[] = [];
   let cur = '';
   let endedOnPipe = false;
   for (let i = 0; i < s.length; i++) {
-    const ch = s[i];
     endedOnPipe = false;
-    if (ch === '\\' && s[i + 1] === '|') { cur += '|'; i++; continue; }
-    if (ch === '`') {
-      let n = 1;
-      while (s[i + n] === '`') n++;
-      const run = '`'.repeat(n);
-      // a code span closes on a run of exactly the same length; an unclosed run stays literal text
-      let close = -1;
-      for (let j = s.indexOf(run, i + n); j !== -1; j = s.indexOf(run, j + 1)) {
-        if (s[j - 1] !== '`' && s[j + n] !== '`') { close = j; break; }
-      }
-      const end = close === -1 ? i + n : close + n;
-      cur += s.slice(i, end);
-      i = end - 1;
-      continue;
-    }
-    if (ch === '|') { cells.push(cur); cur = ''; endedOnPipe = true; continue; }
-    cur += ch;
+    if (mask[i] === '\\' && mask[i + 1] === '|') { cur += '|'; i++; continue; }
+    if (mask[i] === '|') { cells.push(cur); cur = ''; endedOnPipe = true; continue; }
+    cur += s[i];
   }
   cells.push(cur);
   if (s.startsWith('|')) cells.shift();
@@ -238,10 +285,11 @@ export function parseMarkdown(src: string): Block[] {
     if (HR_RE.test(line)) { flushPara(); blocks.push({ t: 'hr' }); continue; }
 
     // table: a pipe row immediately followed by a delimiter row
-    if (line.includes('|') && i + 1 < lines.length && TABLE_SEP_RE.test(lines[i + 1])) {
+    const delimiters = tableDelimiters(line, lines[i + 1]);
+    if (delimiters) {
       flushPara();
       const head = splitRow(line).map(parseInline);
-      const align = splitRow(lines[i + 1]).map(alignOf);
+      const align = delimiters.map(alignOf);
       const rows: Inline[][][] = [];
       i += 2;
       for (; i < lines.length && lines[i].includes('|') && !openFence(lines[i]); i++) {

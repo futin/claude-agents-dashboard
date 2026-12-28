@@ -128,10 +128,10 @@ and plan panels' note, [remote-message](remote-message.md) for the follow-up the
   **unfiltered** page from the end and stops at the first user message, so an answered turn's suggestion goes stale; failing a wrap_up it takes the
   newest assistant message with text of the waiting turn and reads `suggestions[source]`.
   **Echo** (`echoSuggestion`, `server/lib/suggest.ts`) turns the turn's closing offer into the reply that accepts it, and returns nothing when unsure.
-  Only the last non-empty line counts, with `**` dropped; it must end in `?` and carry exactly one (outside backticks), and only its last sentence is read.
+  Only the last non-empty line counts, with `**` dropped; it must end in `?` and carry exactly one (outside code spans), and only its last sentence is read.
   It needs an offer trigger (`do you want me to`, `would you like me to`, `want me to`, `should I`, `shall I`, `do you want to`, `would you like to`) with no
   `what/which/where/how/when/who/why` before it. The text after the trigger is the reply: cut at the first top-level `, ` or ` or ` when an ` or ` offers
-  a choice (outside backticks and parentheses), nothing at all for a bare `either`/`both`/`one`/`which`, first and second person swapped (`me`↔`you`,
+  a choice (outside code spans and parentheses), nothing at all for a bare `either`/`both`/`one`/`which`, first and second person swapped (`me`↔`you`,
   `my`↔`your`), capitalised. A trigger with nothing after it answers `Yes`, and `What next?`-style questions yield nothing. **Marker**: a session spawned
   with the marker prompt ([spawn](spawn-options.md#the-suggestion-marker-suggestmarker)) ends an offering turn with `<!-- suggest: reply -->`, and the server lifts
   the last one's content. `extractMarker` strips every single-line marker from the message text **in every mode**, `off` and `echo` included, so a

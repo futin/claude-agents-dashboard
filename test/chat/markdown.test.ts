@@ -68,6 +68,73 @@ export function run(): number {
     }
   })) p++; else f++;
 
+  const text = (v: string): Inline => ({ t: 'text', v });
+  const code = (v: string): Inline => ({ t: 'code', v });
+  const path = (label: string, target: string): Inline => ({ t: 'path', kids: [text(label)], target });
+  const inline = (src: string, want: Inline[]) => assert.deepStrictEqual(parseInline(src), want, src);
+
+  // #953: a run closes only on a run of its own length, and a run without a closer is text as a whole.
+  if (test('a backtick run without an equal closer stays literal', () => {
+    for (const src of ['use `` for empty', '``x` y', '`x`` y', 'a ``` b `` c ` d']) inline(src, [text(src)]);
+  })) p++; else f++;
+
+  if (test('a code span holds runs of other lengths', () => {
+    inline('a ` ``` ` marker', [text('a '), code('```'), text(' marker')]);
+    inline('`a``b`', [code('a``b')]);
+    inline('`` `a` ``', [code('`a`')]);
+    inline('one `a` two `b`', [text('one '), code('a'), text(' two '), code('b')]);
+  })) p++; else f++;
+
+  if (test('one space of padding goes only when both ends have it and the span is not all spaces', () => {
+    inline('`  `', [code('  ')]);
+    inline('` `', [code(' ')]);
+    inline('` a `', [code('a')]);
+    inline('`  a  `', [code(' a ')]);
+    inline('` a`', [code(' a')]);
+  })) p++; else f++;
+
+  if (test('a closing mark inside a code span closes nothing: bold, italic, link label', () => {
+    inline('**glob `**/*.ts` here**', [{ t: 'strong', kids: [text('glob '), code('**/*.ts'), text(' here')] }]);
+    inline('*a `x*y` b*', [{ t: 'em', kids: [text('a '), code('x*y'), text(' b')] }]);
+    inline('[`a[0]`](x.ts)', [{ t: 'path', kids: [code('a[0]')], target: 'x.ts' }]);
+    inline('[`a]`](x.ts)', [{ t: 'path', kids: [code('a]')], target: 'x.ts' }]);
+    inline('[a `](x)` b', [text('[a '), code('](x)'), text(' b')]);
+  })) p++; else f++;
+
+  if (test('a link target keeps its balanced parentheses', () => {
+    inline('[a](https://en.wikipedia.org/wiki/Foo_(bar)) after', [
+      { t: 'link', kids: [text('a')], href: 'https://en.wikipedia.org/wiki/Foo_(bar)' }, text(' after')
+    ]);
+    for (const target of ['app/(auth)/page.tsx', 'app/(a)/(b)/x.ts', 'a(b(c)d)e']) inline(`[p](${target})`, [path('p', target)]);
+    inline('([p](x.ts))', [text('('), path('p', 'x.ts'), text(')')]);
+    inline('[bad](javascript:alert(1))', [path('bad', 'javascript:alert(1)')]);
+  })) p++; else f++;
+
+  if (test('a target that does not balance, holds a space or is empty is no link', () => {
+    for (const src of ['[p](foo(bar)', '[p](a b)', '[p](x "title")', '[p](a`b c`)', '[p]()', '[p] (x)', '[a\nb](x)']) {
+      assert.ok(!parseInline(src).some(s => s.t === 'path' || s.t === 'link'), src);
+      assert.strictEqual(flat(parseInline(src)), src.replace(/`/g, ''), src);
+    }
+  })) p++; else f++;
+
+  if (test('a label holds balanced brackets, and a link inside a label wins over the outer one', () => {
+    inline('[app/[id]/page.tsx](app/[id]/page.tsx)', [path('app/[id]/page.tsx', 'app/[id]/page.tsx')]);
+    inline('[a [b](c) d](e)', [text('[a '), path('b', 'c'), text(' d](e)')]);
+    inline('[a [b](c)', [text('[a '), path('b', 'c')]);
+    inline('[x] and [b](c)', [text('[x] and '), path('b', 'c')]);
+    inline('[a](b) and [c](d)', [path('a', 'b'), text(' and '), path('c', 'd')]);
+  })) p++; else f++;
+
+  if (test('long runs of openers parse in under a second', () => {
+    const runs = Array.from({ length: 1500 }, (_, i) => '`'.repeat(1 + (i * 7) % 40)).join(' x ');
+    for (const src of ['[a](' + '('.repeat(20000), '['.repeat(20000), '[a]('.repeat(5000), runs]) {
+      const t0 = performance.now();
+      parseInline(src);
+      const ms = performance.now() - t0;
+      assert.ok(ms < 1000, `${src.slice(0, 8)}…: ${Math.round(ms)} ms`);
+    }
+  })) p++; else f++;
+
   /* ------------------------------------------------------------ blocks */
 
   if (test('headings by level', () => {
@@ -191,6 +258,22 @@ export function run(): number {
   if (test('pipe line without a delimiter row stays a paragraph', () => {
     const bs = parseMarkdown('a | b | c');
     assert.deepStrictEqual(bs.map(b => b.t), ['p']);
+  })) p++; else f++;
+
+  // #953: the second column was part of what a delimiter row had to have.
+  if (test('a one-column table', () => {
+    for (const [sep, align] of [['| --- |', null], ['|---|', null], ['|:-:|', 'c'], ['---|', null], ['|---', null]] as const) {
+      const bs = parseMarkdown(`| File |\n${sep}\n| a.ts |\n| b.ts |`);
+      assert.deepStrictEqual(bs.map(b => b.t), ['table'], sep);
+      const t = bs[0] as Extract<Block, { t: 'table' }>;
+      assert.deepStrictEqual([t.head.map(flat), t.align, t.rows.map(r => r.map(flat))], [['File'], [align], [['a.ts'], ['b.ts']]], sep);
+    }
+  })) p++; else f++;
+
+  if (test('a line of dashes with no pipe, or one column under a wider header, makes no table', () => {
+    assert.deepStrictEqual(parseMarkdown('| a |\n---').map(b => b.t), ['p', 'hr']);
+    assert.deepStrictEqual(parseMarkdown('| a |\n- item').map(b => b.t), ['p', 'list']);
+    assert.deepStrictEqual(parseMarkdown('a | b\n|---|').map(b => b.t), ['p']);
   })) p++; else f++;
 
   if (test('bullet and numbered lists, with nesting depth', () => {

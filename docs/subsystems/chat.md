@@ -177,16 +177,22 @@ request for it and `/api/sessions/:id/chat` knows nothing of it. Three behaviour
   into a block/inline tree that `components/Markdown.tsx` turns into elements. **No
   `dangerouslySetInnerHTML` anywhere**, so transcript content can't inject markup; only
   `http(s)`/`mailto`/`#` become `<a>`, and any other target (repo-relative paths like
-  `[api.ts](server/api.ts)`) renders as the label with the path on hover. Unrecognised
+  `[api.ts](server/api.ts)`) renders as the label with the path on hover. A target runs to its balancing `)`, so
+  `[page](app/(auth)/page.tsx)` is whole, and one that never balances is no link; a label may hold balanced brackets, and a link inside a label wins over the
+  outer one. Unrecognised
   syntax stays literal text, so the worst case is the raw text we showed before.
   Deliberately omitted: `_underscore_` emphasis (would fire inside `snake_case` /
-  `__init__`), nested blockquotes, reference links, inline HTML. Emphasis honours
+  `__init__`), nested blockquotes, reference links, link titles, `<…>` targets, inline HTML. Emphasis honours
   CommonMark flanking, so `2 * 3 * 4` stays literal. A fence closes the CommonMark way — the
   opener's character, at least its length, nothing but whitespace after, at any indent (a list-nested fence) — so a four-backtick
   fence can wrap an inner ```` ``` ```` block. That rule is `shared/markdown-fence.ts`, and every other line-by-line reader (the plan panel's title, plan task
   headings, `suggest` markers, kaizen's section size, the docs link guard) asks it too, so all of them agree with what is on screen;
-  `test/guards/fence-scan.test.ts` fails on a second fence pattern. A table row splits only on a `|` that is not
-  escaped (`\|` is a literal pipe) and not inside a code span. Paragraphs keep hard line breaks via
+  `test/guards/fence-scan.test.ts` fails on a second fence pattern. The same module holds the rule for an inline code span: a run of backticks closes on the
+  next run of exactly its length, and one without a closer is literal text as a whole. `parseInline` looks for every other mark in a copy with the spans masked
+  (`maskCodeSpans`), so code wins over bold, italic, links and table pipes; `suggest.ts` and the docs link guard use the same functions, and the same guard
+  fails on a file that pairs backticks by itself. A table row splits only on a `|` that is not
+  escaped (`\|` is a literal pipe) and not inside a code span. One column makes a table too, when its delimiter row has a pipe (`| --- |`; `---` alone is a
+  rule) and its header has one cell. Paragraphs keep hard line breaks via
   `white-space:pre-wrap` on `.md-p`; wide tables and code blocks scroll inside their own
   box so the drawer never scrolls sideways.
 - **Client:** `ChatDrawer` is a `React.lazy` default export (own chunk; the sessions

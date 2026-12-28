@@ -1,10 +1,11 @@
 /**
- * `shared/markdown-fence.ts` — the one rule for a fenced code block. Every row here was read differently by at least one of the hand-written fence patterns
- * the module replaced, which is how a `#` inside a sample became a plan's title and a real `suggest` marker was left in the text (#865).
+ * `shared/markdown-fence.ts` — the one rule for a fenced code block and for an inline code span. Every fence row here was read differently by at least one of the hand-written fence patterns
+ * the module replaced, which is how a `#` inside a sample became a plan's title and a real `suggest` marker was left in the text (#865); the span
+ * rows are #953's.
  */
 import assert from 'node:assert';
 
-import { closesFence, fenceScan, openFence, type FenceLine } from '../../shared/markdown-fence.js';
+import { closesFence, codeSpanEnd, fenceScan, maskCodeSpans, openFence, type FenceLine } from '../../shared/markdown-fence.js';
 
 function test(name: string, fn: () => void): boolean {
   try { fn(); console.log('  ✓ ' + name); return true; }
@@ -82,6 +83,31 @@ export function run(): number {
     first('```');
     assert.strictEqual(first('# x'), 'body');
     assert.strictEqual(fenceScan()('# x'), 'text');
+  });
+
+  t('codeSpanEnd: the index after the next run of exactly the opener\'s length, or -1', () => {
+    assert.strictEqual(codeSpanEnd('`a` b', 0), 3);
+    assert.strictEqual(codeSpanEnd('x ``a`` b', 2), 7);
+    assert.strictEqual(codeSpanEnd('`a``b`', 0), 6, 'a longer run is content');
+    assert.strictEqual(codeSpanEnd('``a`b``', 0), 7, 'a shorter run is content');
+    assert.strictEqual(codeSpanEnd('``a` b', 0), -1);
+    assert.strictEqual(codeSpanEnd('`a`` b', 0), -1);
+    assert.strictEqual(codeSpanEnd('``', 0), -1);
+    assert.strictEqual(codeSpanEnd('`a\nb` c', 0), 5, 'a closer on the next line');
+  });
+
+  t('maskCodeSpans: every span filled, the rest and the length kept', () => {
+    for (const [src, want] of [
+      ['a `b` c', 'a ___ c'],
+      ['``a`b`` `c`', '_______ ___'],
+      ['use `` for `x`', 'use `` for ___'],
+      ['``x` y', '``x` y'],
+      ['`a\nb` c', '_____ c'],
+      ['', '']
+    ]) {
+      assert.strictEqual(maskCodeSpans(src, '_'), want, src);
+      assert.strictEqual(maskCodeSpans(src, '_').length, src.length, src);
+    }
   });
 
   console.log(`\nmarkdown-fence: ${p} passed, ${f} failed`);

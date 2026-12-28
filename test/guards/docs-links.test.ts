@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { fenceScan } from '../../shared/markdown-fence.js';
+import { fenceScan, maskCodeSpans } from '../../shared/markdown-fence.js';
 
 function test(name: string, fn: () => void): boolean {
   try { fn(); console.log('  ✓ ' + name); return true; }
@@ -51,21 +51,46 @@ function markdownFiles(dir: string, out: string[] = []): string[] {
 export function stripCode(content: string): string {
   const scan = fenceScan();
   return content.split('\n')
-    .map(line => (scan(line) === 'text' ? line.replace(/`[^`]*`/g, '') : ''))
+    .map(line => (scan(line) === 'text' ? maskCodeSpans(line, ' ') : ''))
     .join('\n');
 }
 
 export interface MdLink { line: number; target: string }
 
+/** The link target written at `at`, just after `](`, and the index after the link's `)`: `<…>`, or a word with balanced parentheses, then maybe a `"title"`. */
+function targetAt(line: string, at: number): { raw: string; end: number } | null {
+  let end = at, raw: string;
+  const angled = /<([^<>]*)>/y;
+  angled.lastIndex = at;
+  const m = angled.exec(line);
+  if (m) {
+    raw = m[1].trim();
+    end = angled.lastIndex;
+  } else {
+    let depth = 0;
+    for (; end < line.length && !/\s/.test(line[end]); end++) {
+      if (line[end] === '(') depth++;
+      else if (line[end] === ')' && depth-- === 0) break;
+    }
+    raw = line.slice(at, end);
+  }
+  const close = /(?:\s+"[^"]*")?\s*\)/y;
+  close.lastIndex = end;
+  return close.test(line) ? { raw, end: close.lastIndex } : null;
+}
+
 /** Relative link targets (anchor stripped), skipping URLs and anchor-only links. */
 export function extractLinks(content: string): MdLink[] {
-  const re = /\[[^\]]*\]\(\s*<?([^)>\s]+)>?(?:\s+"[^"]*")?\s*\)/g;
+  const re = /\[[^\]]*\]\(\s*/g;
   const found: MdLink[] = [];
   stripCode(content).split('\n').forEach((line, i) => {
     re.lastIndex = 0;
     let m: RegExpExecArray | null;
     while ((m = re.exec(line)) !== null) {
-      const raw = m[1].trim();
+      const link = targetAt(line, re.lastIndex);
+      re.lastIndex = link ? link.end : m.index + 1;
+      if (!link) continue;
+      const { raw } = link;
       if (/^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(raw)) continue;
       const target = raw.split('#')[0];
       if (target.length === 0) continue;
@@ -105,6 +130,18 @@ export function run(): number {
   if (test('URL, mailto and anchor-only links are skipped', () => {
     const src = '[a](https://x.dev) [b](mailto:x@y.z) [c](#section) [d](../real.md#frag)';
     assert.deepStrictEqual(extractLinks(src), [{ line: 1, target: '../real.md' }]);
+  })) p++; else f++;
+
+  if (test('a target keeps its balanced parentheses, its <…> and its "title"', () => {
+    const target = (src: string) => extractLinks(src).map(l => l.target);
+    assert.deepStrictEqual(target('[p](../app/(auth)/page.tsx)'), ['../app/(auth)/page.tsx']);
+    assert.deepStrictEqual(target('([p](x.md)) and [q](<y.md>) and [r]( z(1).md "a title" )'), ['x.md', 'y.md', 'z(1).md']);
+    assert.deepStrictEqual(target('[p](foo(bar)'), []);
+  })) p++; else f++;
+
+  if (test('a link inside a two-backtick span is not checked, and one after a lone run is', () => {
+    assert.deepStrictEqual(extractLinks('``[x](gone.md)`` and [real](real.md)'), [{ line: 1, target: 'real.md' }]);
+    assert.deepStrictEqual(extractLinks('use ``` or [real](real.md) or `'), [{ line: 1, target: 'real.md' }]);
   })) p++; else f++;
 
   if (test('README.md and .claude/CLAUDE.md exist and carry relative links to check', () => {
