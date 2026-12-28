@@ -17,8 +17,8 @@ import { listingWalkStats, resetListingCache } from '../../server/lib/transcript
 import { scanSessions, setProbeExec, subagentCheckStats, type ProbeExec } from '../../server/lib/scan.js';
 import { originCacheStats, resetOriginCache, resetTranscriptMemo, transcriptMemoStats } from '../../server/lib/transcript.js';
 import { markHandOverFailed, resetHandOvers } from '../../server/lib/handover.js';
-import { pendingSessionIds, register as registerQuestion } from '../../server/lib/pending.js';
-import { planSessionIds, register as registerPlan } from '../../server/lib/plans.js';
+import { getPending, pendingSessionIds, register as registerQuestion } from '../../server/lib/pending.js';
+import { getPendingPlan, planSessionIds, register as registerPlan } from '../../server/lib/plans.js';
 import type { SessionsResponse } from '../../shared/types.js';
 
 const ENV = 'SHOW_USAGE=false\nSKIP_PROC_SCAN=true\n';
@@ -154,6 +154,53 @@ export async function run(): Promise<number> {
         assert.equal(r.remoteQuestion, false, r.id);
         assert.equal(r.remotePlan, false, r.id);
       }
+    });
+  }));
+
+  check(await testAsync('a message older than the wait keeps a held question and plan: neither is settled, and both rows are flagged', async () => {
+    await withServer(ENV, async h => {
+      h.plant('kept-q');
+      h.plant('kept-p');
+      const settled: unknown[] = [];
+      registerQuestion('kept-q', [], 60_000, r => { settled.push(r); });
+      registerPlan('kept-p', 'plan', 60_000, r => { settled.push(r); });
+      const { sessions } = await scanSnapshot(h.cfg);
+      assert.deepStrictEqual([...pendingSessionIds()], ['kept-q']);
+      assert.deepStrictEqual([...planSessionIds()], ['kept-p']);
+      assert.deepStrictEqual(settled, []);
+      const q = sessions.find(s => s.id === 'kept-q')!, p = sessions.find(s => s.id === 'kept-p')!;
+      assert.deepStrictEqual([q.remoteQuestion, q.status], [true, 'question']);
+      assert.deepStrictEqual([p.remotePlan, p.status], [true, 'question']);
+    });
+  }));
+
+  check(await testAsync('a message stamped exactly at askedAt keeps the wait; one 1 ms later releases it', async () => {
+    await withServer(ENV, async h => {
+      for (const id of ['q-same', 'q-later']) registerQuestion(id, [], 60_000, () => {});
+      for (const id of ['p-same', 'p-later']) registerPlan(id, 'plan', 60_000, () => {});
+      const plantAt = (id: string, askedAt: string, offsetMs: number): void => {
+        const timestamp = new Date(Date.parse(askedAt) + offsetMs).toISOString();
+        h.plant(id, [{ ...(userRecord(`${id}-u1`, 'hello', '/x/alpha') as object), timestamp }]);
+      };
+      plantAt('q-same', getPending('q-same')!.askedAt, 0);
+      plantAt('q-later', getPending('q-later')!.askedAt, 1);
+      plantAt('p-same', getPendingPlan('p-same')!.askedAt, 0);
+      plantAt('p-later', getPendingPlan('p-later')!.askedAt, 1);
+      await scanSnapshot(h.cfg);
+      assert.deepStrictEqual([...pendingSessionIds()], ['q-same']);
+      assert.deepStrictEqual([...planSessionIds()], ['p-same']);
+    });
+  }));
+
+  check(await testAsync('no message time keeps the wait: an unstamped transcript, and a session with no transcript', async () => {
+    await withServer(ENV, async h => {
+      // JSON.stringify drops an undefined key, so the planted record has no timestamp at all.
+      h.plant('no-stamp', [{ ...(userRecord('no-stamp-u1', 'hello', '/x/alpha') as object), timestamp: undefined }]);
+      registerQuestion('no-stamp', [], 60_000, () => {});
+      registerPlan('no-file', 'plan', 60_000, () => {});
+      await scanSnapshot(h.cfg);
+      assert.deepStrictEqual([...pendingSessionIds()], ['no-stamp']);
+      assert.deepStrictEqual([...planSessionIds()], ['no-file']);
     });
   }));
 
