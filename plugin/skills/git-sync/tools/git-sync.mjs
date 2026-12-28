@@ -21,7 +21,7 @@
 // under it; the `import.meta.url` guard below means importing the module alone never runs the
 // CLI, only executing it directly does.
 //
-// Node >= 20, zero dependencies: synchronous fs and spawnSync only, per the project's constraints.
+// Node >= 22.12, zero dependencies: synchronous fs and spawnSync only, per the project's constraints.
 
 import fs from 'node:fs'
 import os from 'node:os'

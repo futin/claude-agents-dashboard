@@ -20,7 +20,7 @@ Goals:
 - The user is interrupted once — a single decision round asked through AskUserQuestion, answerable from a phone — and everything after it runs unattended.
 - Every destructive action is proven safe twice: when the survey classifies it, and again immediately before it runs.
 - Works identically on both machines: paths from `os.homedir()` where needed, run state kept in `.git/`, nothing machine-specific committed.
-- Zero dependencies, Node ≥ 20, `node --test`, same shape as `preload-audit` and `docs-sync`.
+- Zero dependencies, Node ≥ 22.12, `node --test`, same shape as `preload-audit` and `docs-sync`.
 
 Non-goals (each weighed and set aside):
 

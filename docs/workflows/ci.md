@@ -73,6 +73,16 @@ and `pnpm build`, and the item adds the ones in its `## Done when` code block. T
 - **One command per line in that block.** `verify` runs each line as a command of its own: a `\` continuation or a loop over several lines fails.
 - The file counts once it is on `main`: a run cuts its worktrees from the committed base.
 
+## Packages held back on purpose
+
+`pnpm outdated` lists two tooling packages that stay behind "latest" for a reason, so an audit should not raise them by itself:
+
+- **`@types/node` follows `engines.node`** in `package.json`: same major as the lowest supported Node, 22. With the types of a newer Node the type check would
+  accept calls that do not exist on 22. It moves when the floor moves. The CI jobs run on 22 for the same reason: the lowest supported major is the one tested.
+- **`typescript` stays on 6.** Version 7 no longer exports the compiler API from `typescript`, and eight files parse source with it: `scripts/gen-plugin-lib.ts`
+  and seven guards in `test/guards/` (`incomplete-status`, `map-bounds`, `sync-transcript-reads`, `correction-counter`, `exec-timeout`, `element-asserts`,
+  `turn-end`). It waits until those eight have another way to parse. The caret range (`^6.0.3`) already keeps 7 out.
+
 ## Why the names look like `ci / …`
 
 A reusable workflow's jobs report as `<caller job id> / <called job id>`. The caller job id here is `ci`, so the contexts are `ci / checks`,
