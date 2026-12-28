@@ -189,15 +189,6 @@ importers:
 
   .:
     dependencies:
-      '@fontsource/barlow':
-        specifier: ^6.0.1
-        version: 6.0.1
-      '@fontsource/barlow-condensed':
-        specifier: ^6.0.1
-        version: 6.0.1
-      '@fontsource/ibm-plex-mono':
-        specifier: ^6.0.1
-        version: 6.0.1
       lookout-widgets:
         specifier: github:futin/lookout-widgets#v0.1.0
         version: https://codeload.github.com/futin/lookout-widgets/tar.gz/4c33ee02c31525b0db9db3ca006b8ed170981ee7
@@ -424,15 +415,6 @@ packages:
     engines: {node: '>=18'}
     cpu: [x64]
     os: [win32]
-
-  '@fontsource/barlow-condensed@6.0.1':
-    resolution: {integrity: sha512-2eKw+wCV5bSfDEVaI2PRiNUD9Lyw3JaJgaINs9/wZ6QsEBUMx8If1WvwVH8SbFKqjVYEuuGNRnJiTsNQDeLAoA==}
-
-  '@fontsource/barlow@6.0.1':
-    resolution: {integrity: sha512-R2Ny0DEvXBv+xsdVCIC9AtH9ywYKYxKXc1pVtFNfv/3WfkMsWTIfS7sb1+qGaJYBxSDDvFv9dbnGw9361CJxXg==}
-
-  '@fontsource/ibm-plex-mono@6.0.1':
-    resolution: {integrity: sha512-toZqdB27XPNgxVFgI9Tb+plJW+bYpppIKFObbFZCG31Vf5RC3e5xvRK1n7vxTTVGf3Z7qfHvFmTZ/GaawWpY5w==}
 
   '@isaacs/nonrecursive-glob-match@1.1.11':
     resolution: {integrity: sha512-sOusAQgGncjOTVw+B4F9fZOiyW4Azu+iMCg7zGOSCCUE6G3NgYL7FITkl2vb1sKbSTbZq+7vbd9OYqcGi4ls2g==}
@@ -1181,12 +1163,6 @@ snapshots:
 
   '@esbuild/win32-x64@0.28.2':
     optional: true
-
-  '@fontsource/barlow-condensed@6.0.1': {}
-
-  '@fontsource/barlow@6.0.1': {}
-
-  '@fontsource/ibm-plex-mono@6.0.1': {}
 
   '@isaacs/nonrecursive-glob-match@1.1.11': {}
 
