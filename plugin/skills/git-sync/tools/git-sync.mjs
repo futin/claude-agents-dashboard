@@ -8,7 +8,7 @@
 // Subcommands, in phase order (§4):
 //   preflight    0  refuse mid-rebase/merge/cherry-pick/bisect, detached HEAD, no origin, no trunk
 //   stage-scan   1  stage everything, stop on secrets/junk, else leave staged for the model to commit
-//   sync         2  fetch --prune, checkout trunk, rebase it onto origin/<trunk>
+//   sync         2  fetch --prune, checkout trunk, rebase it onto origin/<trunk>; on a dirty tree the fetch only (R59)
 //   survey       3  read-only branch/stash/worktree classification (§5) plus check discovery (§9)
 //   plan         4  turn the decision round's answers into plan.json (§7)
 //   verify       5  install if needed, run discovered checks, write verify.json
@@ -853,16 +853,23 @@ function changeOnOrigin(ctx, sha, trunk) {
   }
 }
 
+// What `git status` lists, in its order: one entry per file, and one for a whole untracked directory. A rename is two entries, so each has one path.
+function uncommittedPaths(ctx) {
+  const raw = gitRaw(ctx.root, ['status', '--porcelain', '--no-renames', '-z'], { env: ctx.env })
+  return raw.split('\0').filter(Boolean).map((entry) => entry.slice(3))
+}
+
 // Phase 2 (§4): fetch with prune, get the trunk checked out and tracking `origin/<trunk>`, then
 // rebase it onto the fetched tip so the two-machine flow this skill exists for — commit here, sync
 // there — replays cleanly instead of merging. `git pull` is deliberately never used: it would let
 // the user's own `pull.rebase`/`pull.ff` config pick the strategy, where this phase needs exactly
 // one, always. A conflicting rebase is undone in full rather than left mid-flight, since this
 // script never asks a question — a conflict here can only be reported, not worked through.
+//
+// R59: a tree that is still dirty is `held`: nothing is checked out or rebased, so the files, the index and every local branch stay as they are. The fetch
+// still runs, because the phases after this one judge branches and worktrees against `origin/<trunk>` and none of them needs a clean tree here.
 function sync(ctx) {
-  if (gitOk(ctx.root, ['status', '--porcelain'], { env: ctx.env }) !== '') {
-    throw new Stop('dirty-tree', { root: ctx.root })
-  }
+  const uncommitted = uncommittedPaths(ctx)
 
   // Resolved the same way preflight's no-origin/no-trunk checks are, and for the same reason: this
   // must refuse before the fetch below touches anything, rather than fail later with a git error.
@@ -881,6 +888,12 @@ function sync(ctx) {
   const fetchResult = git(ctx.root, [...SAFE_MUTATE_CONFIG, 'fetch', '--prune', 'origin'], { env: ctx.env, timeoutMs: gitNetTimeoutMs(ctx.env) })
   if (fetchResult.status !== 0) {
     throw new Stop('fetch-failed', { root: ctx.root, stderr: fetchResult.stderr.trim() })
+  }
+
+  if (uncommitted.length > 0) {
+    const head = gitOk(ctx.root, ['rev-parse', 'HEAD'], { env: ctx.env })
+    const held = { count: uncommitted.length, files: uncommitted.slice(0, 5) }
+    return { trunk, switchedFrom: null, before: head, after: head, pulled: 0, lockfileChanged: false, held }
   }
 
   const own = runCommits(ctx, trunk)
@@ -1792,7 +1805,9 @@ function survey(ctx, modes = {}) {
       ? Number(gitOk(r.root, ['rev-list', '--count', `refs/remotes/origin/${r.trunk}..refs/heads/${r.trunk}`], { env: r.env }))
       : 0
   const gh = r.remoteKind === 'github' ? ghStatus(r) : 'unavailable'
-  const carry = rules.prOnly && !r.downgraded && trunkAhead > 0 ? carryOf(r, trunkAhead) : null
+  // R59: a held trunk was not rebased, and its `reset --keep` would meet the uncommitted files, so there is no carry to offer.
+  const held = Boolean(readState(ctx, 'sync')?.held)
+  const carry = rules.prOnly && !r.downgraded && trunkAhead > 0 && !held ? carryOf(r, trunkAhead) : null
   const mergedSet = branches
     .filter((b) => b.bucket === 'merged' && worktrees.every((wt) => wt.branch !== b.name || (wt.dirty === 0 && (!b.unstarted || wt.prunable))))
     .map((b) => b.name)
@@ -2312,7 +2327,9 @@ function sanitizeCheckName(name) {
 function runCheck(ctx, check, timeoutMs) {
   fs.mkdirSync(ctx.stateDir, { recursive: true })
   const logPath = path.join(ctx.stateDir, `check-${sanitizeCheckName(check.name)}.log`)
+  // Without the routine's file (R60): a check that runs git-sync itself, as this repo's own suite does, would overwrite what this run says in it.
   const env = { ...process.env, ...ctx.env, CI: '1' }
+  delete env.ROUTINE_INCOMPLETE_FILE
   const start = Date.now()
   const [cmd, args] = check.shell ? ['/bin/sh', ['-c', check.cmd]] : [check.cmd, check.args]
   const { result, timedOut } = runBounded('the check', cmd, args, timeoutMs, { cwd: ctx.root, env })
@@ -2404,7 +2421,7 @@ function verify(ctx) {
 // isn't red or cut short. `ahead` is read straight off the last-known `refs/remotes/origin/<trunk>` — this
 // never fetches first (that's sync's job), so a push race with another machine surfaces as an
 // ordinary rejection below rather than something this phase tries to detect in advance. Ordered
-// per §10.6: not-allowed, then pr-only, then no-verify, then stale-verify, then verify-unfinished (R56), then red, then (R21) the
+// per §10.6: not-allowed, then pr-only, then dirty-tree (R59), then no-verify, then stale-verify, then verify-unfinished (R56), then red, then (R21) the
 // remote-tracking ref itself, then nothing-to-push, then the push. The verify gates never need
 // `ahead`, so they report `null` for it rather than paying for a `rev-list` before it's known the
 // range is even resolvable — that range is exactly what R21 exists to guard: without a local
@@ -2427,6 +2444,9 @@ function pushTrunk(ctx) {
   const surveyState = readState(ctx, 'survey')
   if (!surveyState?.ok) return { pushed: false, reason: 'pr-only', ahead: null, detail: 'no survey this run' }
   if (surveyState.trunkPrOnly) return { pushed: false, reason: 'pr-only', ahead: null, detail: surveyState.trunkPrOnlyReason }
+
+  // R59: checks that ran beside uncommitted files say nothing about the commits alone.
+  if (readState(ctx, 'sync')?.held) return { pushed: false, reason: 'dirty-tree', ahead: null }
 
   const verifyState = readState(ctx, 'verify')
   if (!verifyState) return { pushed: false, reason: 'no-verify', ahead: null }
@@ -2988,6 +3008,7 @@ const REASON_TEXT = {
   // push-trunk's own refusal reasons (§10.6).
   'not-allowed': 'pushing the trunk is disabled for this repo',
   'pr-only': 'the trunk only accepts pull requests here',
+  'dirty-tree': 'uncommitted files were left in the tree',
   'no-verify': 'no verify has run for this commit',
   'stale-verify': 'verify is for a different commit',
   'verify-unfinished': 'verify did not finish for this commit',
@@ -3048,13 +3069,27 @@ function commitsSince(ctx, preflightState) {
   return log.stdout.split('\n').filter(Boolean).map((line) => `- ${line}`)
 }
 
+function heldText({ count, files }) {
+  const more = count > files.length ? `, and ${count - files.length} more` : ''
+  return `${count} uncommitted path${count === 1 ? '' : 's'} left in the tree (${files.join(', ')}${more})`
+}
+
+// R60: why this run is not a complete one, in one line, or null when it is. Red checks and a refused push are results of a complete run.
+function incompleteReason(stopped, syncState, applyState) {
+  if (stopped) return `git-sync stopped at ${stopped.cmd}: ${stopped.stop}`
+  if (syncState?.held) return `git-sync: ${syncState.trunk} not synced, ${heldText(syncState.held)}`
+  if (!applyState) return 'git-sync: the cleanup did not run'
+  return applyState.partial ? 'git-sync: the cleanup did not finish' : null
+}
+
 // §12 "Trunk": commits pulled, each discovered check's verdict, then whether the trunk push
 // landed. Each piece is independent — a `sync` stop before `verify` ever ran still gets its own
 // "pulled" line, an unverified repo (no checks discovered) still gets its push line. An install prints only when it failed: the checks did not run then, so
 // nothing else here would say why verify is red.
 function trunkLines(syncState, verifyState, pushTrunkState, surveyState, applyState) {
   const lines = []
-  if (syncState) lines.push(`- pulled ${syncState.pulled} commit${syncState.pulled === 1 ? '' : 's'}`)
+  if (syncState?.held) lines.push(`- not synced: ${heldText(syncState.held)}`)
+  else if (syncState) lines.push(`- pulled ${syncState.pulled} commit${syncState.pulled === 1 ? '' : 's'}`)
   if (verifyState) {
     const { install } = verifyState
     if (install && (install.timedOut || install.exit !== 0)) {
@@ -3245,7 +3280,9 @@ function report(ctx) {
       unreadable.push(`${name}.json`)
     }
   }
-  const stoppedAt = order.find((name) => raw[name]?.ok === false)
+  // R59: a refused scan ends phase 1 and not the run, so once `sync` has run after it, it is a line of the report and no longer the point it stopped at.
+  const notCommitted = raw['stage-scan']?.ok === false && raw.sync?.ok ? raw['stage-scan'] : null
+  const stoppedAt = order.find((name) => raw[name]?.ok === false && raw[name] !== notCommitted)
   const stoppedIndex = stoppedAt ? order.indexOf(stoppedAt) : order.length
   const at = (name) => {
     const state = order.indexOf(name) <= stoppedIndex ? raw[name] : null
@@ -3276,11 +3313,9 @@ function report(ctx) {
   ]
 
   const body = ['# git-sync report', '']
-  if (stoppedAt) {
-    const { stop, detail } = raw[stoppedAt]
-    const detailSuffix = detail && Object.keys(detail).length > 0 ? ` — ${JSON.stringify(detail)}` : ''
-    body.push(`Stopped at ${stoppedAt}: ${stop}${detailSuffix}`, '')
-  }
+  const withDetail = ({ stop, detail }) => `${stop}${detail && Object.keys(detail).length > 0 ? ` — ${JSON.stringify(detail)}` : ''}`
+  if (notCommitted) body.push(`Not committed: ${withDetail(notCommitted)}`, '')
+  if (stoppedAt) body.push(`Stopped at ${stoppedAt}: ${withDetail(raw[stoppedAt])}`, '')
   for (const [heading, lines] of sections) {
     if (lines.length === 0) continue
     body.push(`## ${heading}`, ...lines, '')
@@ -3290,7 +3325,25 @@ function report(ctx) {
   const reportPath = path.join(ctx.stateDir, 'last-report.md')
   fs.mkdirSync(ctx.stateDir, { recursive: true })
   fs.writeFileSync(reportPath, markdown)
-  return { path: reportPath, markdown }
+  return { path: reportPath, markdown, incomplete: incompleteReason(stoppedAt ? raw[stoppedAt] : null, syncState, applyState) }
+}
+
+// R60: a routine's wrapper names a file in `ROUTINE_INCOMPLETE_FILE` and fails the step on its first line, since a session that ended with "stopped, nothing
+// was done" exits 0 like any other. It says so from preflight on, so a session that ends anywhere before the report leaves that behind; a stop puts its
+// own name there, and only the report of a complete run empties it. A write that fails must not fail the phase.
+function markIncomplete({ cmd, ok, stop, incomplete }) {
+  const file = process.env.ROUTINE_INCOMPLETE_FILE
+  if (!file) return
+  let why
+  if (!ok) why = `git-sync stopped at ${cmd}: ${stop}`
+  else if (cmd === 'preflight') why = 'git-sync did not finish'
+  else if (cmd === 'report') why = incomplete
+  else return
+  try {
+    fs.writeFileSync(file, why === null ? '' : `${why}\n`)
+  } catch {
+    // The wrapper then finds an older line, or none.
+  }
 }
 
 // Prints the one JSON envelope every subcommand owes stdout, mirrors it into state (the §3
@@ -3298,6 +3351,7 @@ function report(ctx) {
 // R32: a `linked-worktree` refusal is not mirrored. That state dir belongs to the main tree too, and a run from the wrong tree must not overwrite
 // the main tree's in-flight `<cmd>.json` (its report would then open with this refusal) or create the dir where none existed.
 function emit(ctx, envelope) {
+  markIncomplete(envelope)
   process.stdout.write(`${JSON.stringify(envelope)}\n`)
   if (ctx && envelope.stop !== 'linked-worktree') writeState(ctx, envelope.cmd, envelope)
   return envelope.ok ? 0 : 2
@@ -3391,7 +3445,9 @@ export function main(argv) {
   } catch (err) {
     if (!(err instanceof Stop)) {
       const [message] = String(err?.message ?? err).split('\n')
-      if (!err?.stateWritten) trySaveState(ctx, cmd, { ok: false, cmd, stop: 'engine-failure', detail: { message } })
+      const failure = { ok: false, cmd, stop: 'engine-failure', detail: { message } }
+      markIncomplete(failure)
+      if (!err?.stateWritten) trySaveState(ctx, cmd, failure)
       throw err
     }
     return emit(ctx, { ok: false, cmd, stop: err.stop, detail: err.detail })

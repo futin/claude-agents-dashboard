@@ -148,3 +148,13 @@ test('T14.10 SKILL.md never has the model write a file: the commit message and t
   for (const name of ['answers.json', 'commit-msg.txt']) assert.ok(!text.includes(name), `SKILL.md still names ${name}`)
   for (const call of ['commit -F -', 'plan --answers -', 'plan --unattended']) assert.ok(text.includes(call), `SKILL.md never names ${call}`)
 })
+
+// R59: no commit in phase 1 is not the end of the run. Without these words the model stops there and cleans nothing up.
+test('T14.12 a commit that was not made goes on to sync, and skips only verify and push-trunk (R59)', () => {
+  const text = skill().replace(/\s+/g, ' ')
+  const commit = text.slice(text.indexOf('1. **Commit.**'), text.indexOf('2. **Sync the trunk.**'))
+  assert.ok(commit.includes('go on with phase 2'), 'phase 1 says where a run without a commit goes')
+  assert.ok(commit.includes('--no-verify'), 'a refused commit is still never forced')
+  assert.ok(text.includes('skip phases 5 and 6'))
+  assert.ok(!text.includes('`dirty-tree` | sync'), 'a dirty tree is not a stop any more')
+})

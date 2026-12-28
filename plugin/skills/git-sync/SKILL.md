@@ -61,16 +61,22 @@ hold only what the user chose in the round. `survey.autoModes` says which flags 
    With `clean: true` there is nothing to commit; go to phase 2. Otherwise write one conventional-commit message (`type(scope): subject`, a short body
    only when the subject cannot carry the why) from its `staged` list and `stat` alone — never read the diff — ending with the session's attribution
    trailer, and commit on the current branch with `git -C <root> commit -F -`, `<root>` spelled out in full and the message on stdin through a
-   quoted heredoc (`<<'EOF'`). Never write the message to a file: Claude Code guards `.git/`, so an unattended run cannot. If that commit fails
-   (a hook, signing), stop and report it as the stop; never retry with `--no-verify` or any other flag.
+   quoted heredoc (`<<'EOF'`). Never write the message to a file: Claude Code guards `.git/`, so an unattended run cannot.
+   No commit is not the end of the run. When the scan stops with `secret-or-junk-staged`, when the commit is refused (a hook, signing), or when the user's
+   own instructions forbid committing on this branch, leave the files as they are and go on with phase 2, which then leaves the tree alone. Never retry a
+   refused commit with `--no-verify` or any other flag, never commit on another branch instead, and name the refusal, or the
+   instruction that forbids it, after the report (phase 8).
 
 2. **Sync the trunk.** `node "${CLAUDE_PLUGIN_ROOT}/skills/git-sync/tools/git-sync.mjs" sync`. It fetches `origin` with `--prune`, checks out the trunk and
    rebases it onto the fetched `origin/<trunk>`; `pulled` counts the commits that arrived and `switchedFrom` names the branch it left. A conflict is aborted in
    full and stops with `rebase-conflict`, `detail.files` listing the paths. A trunk it cannot check out stops with `checkout-failed`,
    and a rebase git refuses to start with `rebase-refused`.
+   When files are still uncommitted, it only fetches, and the payload has `held` with their `count` and the first `files`: the trunk is neither checked out nor
+   rebased. Say in one line that the trunk is not synced and why, run phases 3 and 4, skip phases 5 and 6, and run phases 7 and 8: merged work is
+   cleaned up as always, since `apply` never touches the main tree.
 
 3. **Survey.** `node "${CLAUDE_PLUGIN_ROOT}/skills/git-sync/tools/git-sync.mjs" survey`, plus `--auto-merged` and/or `--auto-clean` when the user invoked
-   `/git-sync` with them (see Options below). Read-only. It classifies every branch into `protected`, `merged`,
+   `/git-sync` with them (see Options above). Read-only. It classifies every branch into `protected`, `merged`,
    `superseded` (every changed file already identical on `origin/<trunk>`, but no merge proof), `gone-unproven`, `abandoned` or `active`, lists
    stashes and worktrees, and hands back the decision round ready to ask: `rounds` (a list of calls,
    each a list of at most 4 questions), `followups.merged`, and `unattended`, the answers to use when there is no AskUserQuestion or nobody answers it. When
@@ -126,11 +132,11 @@ hold only what the user chose in the round. `survey.autoModes` says which flags 
    saved, the report lists them, and `push-trunk` answers `verify-unfinished`, or `no-verify` when none had finished.
 
 6. **Push the trunk.** `node "${CLAUDE_PLUGIN_ROOT}/skills/git-sync/tools/git-sync.mjs" push-trunk`. Not pushing is `ok: true` with a `reason`
-   (`not-allowed`, `pr-only`, `no-verify`, `stale-verify`, `verify-unfinished`, `red`, `rejected`, `nothing-to-push`). `pr-only` means the trunk only accepts
-   pull requests: never offer to push it by other means, since the carry question is the way those commits reach `origin`. `rejected` covers every failed
-   push: quote its `detail`. Suggest re-running /git-sync only when `detail` reads as a non-fast-forward (`fetch first`, `non-fast-forward`), which
-   means the other machine pushed first; for anything else (auth, a protected branch, a missing `origin/<trunk>`) say what `detail` names instead.
-   Never retry it here.
+   (`not-allowed`, `pr-only`, `dirty-tree`, `no-verify`, `stale-verify`, `verify-unfinished`, `red`, `rejected`, `nothing-to-push`). `pr-only` means the trunk
+   only accepts pull requests: never offer to push it by other means, since the carry question is the way those commits reach `origin`. `rejected` covers every
+   failed push: quote its `detail`. Suggest re-running /git-sync only when `detail` reads as a non-fast-forward (`fetch first`, `non-fast-forward`), which means
+   the other machine pushed first; for anything else (auth, a protected branch, a missing `origin/<trunk>`) say what `detail` names instead. Never retry it
+   here.
 
 7. **Apply.** `node "${CLAUDE_PLUGIN_ROOT}/skills/git-sync/tools/git-sync.mjs" apply`. It prunes stale worktree metadata, then carries out `plan.json` in a
    fixed order, re-proving each action against the live repo first. Each result is `done`, `skipped` or `failed` with a reason; one refusal never
@@ -141,12 +147,14 @@ hold only what the user chose in the round. `survey.autoModes` says which flags 
 
 8. **Report.** `node "${CLAUDE_PLUGIN_ROOT}/skills/git-sync/tools/git-sync.mjs" report`. Relay its `markdown` as-is: it already words every reason code and
    prints a recovery line for every deleted branch, so never re-derive a reason, a count or a bucket in prose. Keep its `## Warnings` visible — above
-   all `gh absent: open-PR protection was off` — and add at most one line of your own: the next step for a stop, a red check or a rejected push.
+   all `gh absent: open-PR protection was off` — and add at most one line of your own: the next step for a stop, a red check or a rejected push,
+   or why nothing was committed and what the user does with the files. The payload's `incomplete` is for the routine wrapper; do not relay it.
 
 ## Stops
 
 A stop is `ok: false`. Stop the flow at that phase, run `report` (it opens with `Stopped at <cmd>: <stop>`), relay it, and tell the user what to do.
-Two stops are the exception: relay their envelope directly and never run `report` for them.
+`secret-or-junk-staged` ends phase 1 only: go on with phase 2 as phase 1 says, and the report opens with `Not committed: secret-or-junk-staged`.
+For two others, relay their envelope directly and never run `report`.
 
 - `not-a-repo`: there is no repo and no state dir for `report` to read, so it would stop the same way.
 - `linked-worktree`: the refusal writes nothing to the state dir it shares with the main tree, so `report` would show that tree's own run, or nothing.
@@ -161,9 +169,8 @@ Two stops are the exception: relay their envelope directly and never run `report
 | `no-origin` | preflight and later | Add an `origin` remote; this skill works only against `origin`. |
 | `no-trunk` | preflight and later | Set `origin/HEAD` (`git remote set-head origin -a`) or create `main`/`master`. |
 | `trunk-held` | preflight | The worktree at `detail.path` has the trunk checked out: switch it to another branch. When `detail.prunable`, its directory is gone or broken: run `git worktree prune` (after `git worktree unlock <path>` if it is locked). |
-| `secret-or-junk-staged` | stage-scan | Remove, ignore or commit by hand each hit in `detail.hits`; the index is as it was. A hit with `files` is a whole junk directory holding that many files, and `detail.more` is how many hits are not listed: say that number too. |
+| `secret-or-junk-staged` | stage-scan | Go on with phase 2; the user then removes, ignores or commits by hand each hit in `detail.hits`. The index is as it was. A hit with `files` is a whole junk directory holding that many files, and `detail.more` is how many hits are not listed: say that number too. |
 | `scan-failed` | stage-scan | The scan itself failed, or another git process wrote the index while it ran; stage-scan changed nothing. Report `detail.message`. |
-| `dirty-tree` | sync | Something is still uncommitted after phase 1; commit or stash it by hand. |
 | `fetch-failed` | sync | Fix network or auth for `origin`; classifying against a stale origin is unsafe. |
 | `no-upstream` | sync | Set the trunk's upstream to `origin/<trunk>`. |
 | `checkout-failed` | sync | The trunk could not be checked out, and nothing was switched. `detail.stderr` names the cause: another worktree took the trunk, or an ignored file is in the way and has to be moved. |
@@ -184,6 +191,7 @@ add a choice they did not make — and run `plan` again, once. Correcting your o
 - Never work around a stop.
 - The only git command you run yourself is git commit -F -, in phase 1, with the message on stdin.
 - Without AskUserQuestion, plan with survey.unattended unchanged, run every phase, and ask the rest in prose after the report.
+  Every phase means every one this procedure does not skip: a held sync still leaves out phases 5 and 6.
 - Never kill a process by pattern.
 - **Destructive operations happen only in `apply`, and only for what the user chose.** Deleting a branch, removing a worktree, dropping a stash,
   pushing a branch and moving the trunk's local commits onto a PR branch all go through the plan built from the user's answers — or, with no

@@ -125,7 +125,7 @@ test('T1.8 world stubs run whatever package.json lies in the temp directory', (t
 const ENGINE_FAILURES = {
   preflight: { git: 'status --porcelain' },
   'stage-scan': { git: 'rev-parse --git-path index --git-path objects' },
-  sync: { git: 'status --porcelain' },
+  sync: { git: 'status --porcelain --no-renames -z' },
   survey: { git: 'worktree list --porcelain' },
   plan: { state: { survey: { ok: true, branches: [] } } },
   verify: { git: 'rev-parse HEAD' },

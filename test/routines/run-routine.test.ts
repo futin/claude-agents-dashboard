@@ -653,6 +653,37 @@ export async function run(): Promise<number> {
     assert.strictEqual(ofKind(log(fx), 'end')[0].failed, 1);
   }));
 
+  // The CLI says is_error: false for a session that ended in words like "stopped, nothing was done", so git-sync's blocked nights all read ok.
+  tally(await test('a claude step that leaves a line in ROUTINE_INCOMPLETE_FILE failed, with the line as why; an empty or missing file is ok', () => {
+    const say = (line: string) => `#!/bin/bash\ncat > /dev/null\nprintf "%s" "$ROUTINE_INCOMPLETE_FILE" > "$FAKE_REC/file"\n${line}\nprintf "%s" "$FAKE_RESULT"\n`;
+    const rows: Array<[string, string, string | undefined]> = [
+      ['printf "main not synced\\nsecond line\\n" > "$ROUTINE_INCOMPLETE_FILE"', 'failed', 'main not synced'],
+      [': > "$ROUTINE_INCOMPLETE_FILE"', 'ok', undefined],
+      ['rm -f "$ROUTINE_INCOMPLETE_FILE"', 'ok', undefined],
+      ['true', 'ok', undefined],
+    ];
+    for (const [line, outcome, why] of rows) {
+      const fx = setup();
+      claudeJob(fx, 'think');
+      fs.writeFileSync(fx.claude, say(line), { mode: 0o755 });
+      assert.strictEqual(wrap(fx, ['think', '--trigger', 'manual']).code, outcome === 'ok' ? 0 : 1, line);
+      const se = ofKind(log(fx), 'step-end')[0];
+      assert.deepStrictEqual([se.outcome, se.why, se.exit, se.cost], [outcome, why, 0, 0.25], line);
+      const file = fs.readFileSync(path.join(fx.rec, 'file'), 'utf8');
+      assert.ok(path.isAbsolute(file), file);
+      assert.ok(!fs.existsSync(path.dirname(file)), 'its folder is gone after the step');
+    }
+  }));
+
+  tally(await test('an is_error result keeps its own why over the line in ROUTINE_INCOMPLETE_FILE', () => {
+    const fx = setup();
+    claudeJob(fx, 'think');
+    fs.writeFileSync(fx.claude, '#!/bin/bash\ncat > /dev/null\necho "git-sync did not finish" > "$ROUTINE_INCOMPLETE_FILE"\nprintf "%s" "$FAKE_RESULT"\n', { mode: 0o755 });
+    const bad = JSON.stringify({ ...JSON.parse(OK_RESULT), is_error: true, result: 'ran out of turns' });
+    assert.strictEqual(wrap(fx, ['think', '--trigger', 'manual'], { FAKE_RESULT: bad }).code, 1);
+    assert.strictEqual(ofKind(log(fx), 'step-end')[0].why, 'ran out of turns');
+  }));
+
   tally(await test('a CLI that prints no JSON fails the step with its stderr as why', () => {
     const fx = setup();
     claudeJob(fx, 'think', ['model: nope']);
