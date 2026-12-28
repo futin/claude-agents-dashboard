@@ -138,7 +138,8 @@ implementer writes the bodies and may disagree with a detail, saying so in the c
   - the store becomes read-only during the sign-out → `accounts cannot be edited here`; once it is writable a second removal is ok and makes no call.
 - [ ] **Step 2: Write the cases of `runningOn`:** a live and a dead pid in B's registry (1); a registry entry in A's folder (0); a listed id whose newest launch
   is B, then one moved from B to A (1, then 0); no launch and an owner of B (1); the same with the desktop store holding the session (0); one id in both the
-  registry and the list (1); two ids (2); probe `null`, and a probe with both sets `null` (0). Through `removeAccount`: `1 session is running on Account 2. Stop
+  registry and the list (1); two ids (2); probe `null`, and a probe with both sets `null` (0); B
+  without a login folder and a live id whose newest launch names B (0, because `runningOn` itself answers 0 without a folder: nothing is signed out). Through `removeAccount`: `1 session is running on Account 2. Stop
   it first, then remove the account.` and `2 sessions are running on Account 2. Stop them first, then remove it.`
 - [ ] **Step 3: Run;** they fail. **Step 4: Implement.**
 - [ ] **Step 5: Run** the new suite, `account-login`, `test/guards/outbound.test.ts`, `test/guards/exec-timeout.test.ts`, `test/guards/import-cycles.test.ts`,
@@ -219,7 +220,8 @@ implementer writes the bodies and may disagree with a detail, saying so in the c
   - *Remove account* posts `{}` to `/api/accounts/acct-2/remove` once, also on two clicks. Until the answer it reads *Removing…*, both buttons and every other
     *Remove* are disabled, and Escape does nothing.
   - after it: the row is gone, `.sacc-said` with `role="status"` reads `Personal was removed. Its past sessions keep their badge.`, and *Add account* has the
-    focus. The line goes when *Add account* is pressed, when another question opens, and with the next write.
+    focus. A sign-in
+    this card watched and that ended `unfinished` before it leaves one `.sacc-said`, the removal's. The line goes when *Add account* is pressed, when another question opens, and with the next write.
   - a 409 closes the question, shows its text in the row's `.sacc-err` and focuses *Remove*. A missing token and a network failure read as they do for the other
     writes of the card.
   - the poll takes the row away while its question is open: no error, and no question is left over when the account comes back.
@@ -234,12 +236,13 @@ implementer writes the bodies and may disagree with a detail, saying so in the c
 - Modify: `docs/subsystems/accounts.md` (a *Removing* section; "The server only adds entries"; the routes; its list of source files and tests),
   `hub-widgets.md`, `usage-tab.md`, `http-server.md`, `remote-access.md` (the list of account writes), `push-delivery.md`, and `account-header.md` where it
   counts accounts
-- Modify: `test/visual/fixtures/two-accounts.ts` and the screenshots it changes
+- Modify: `test/visual/fixtures/two-accounts.ts`: *Side projects*, a removable account, gets a name of 24 wide characters (`W` × 24), so that the existing 375 px
+  overflow check covers *Remove* beside it; and the screenshots this changes
 
 - [ ] **Step 1: Write the docs.** The *Removing* section says what is signed out, what stays, what refuses, how an account returns, and the known limits of the
   spec. Lasting docs do not link to the spec.
 - [ ] **Step 2: Run** `test/guards/docs-links.test.ts`, `guide-tools`, `outbound` and `write-paths`: all pass.
-- [ ] **Step 3: `pnpm test:visual --update-snapshots -g accounts`** (macOS), then look at every changed screenshot: only the *Remove* link is new. Run the
+- [ ] **Step 3: `pnpm test:visual --update-snapshots -g accounts`** (macOS), then look at every changed screenshot: only the *Remove* link and that name are new. Run the
   layout and contrast specs for the Settings card.
 - [ ] **Step 4: Commit** `docs(accounts): describe removing an account` and `test(visual): shots with the Remove link`.
 - [ ] **Step 5: Invoke `/ui-verify`** against the mockup at 1280 px and 375 px: *Remove* in the row, the question, *Removing…*, the refusal, the line after, and
