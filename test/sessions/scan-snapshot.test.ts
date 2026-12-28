@@ -4,14 +4,16 @@
  */
 
 import assert from 'node:assert';
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
+import type { ChildProcess } from 'node:child_process';
 
-import { testAsync, userRecord, withServer } from '../api-harness.js';
+import { PROJECT_DIR, testAsync, userRecord, withServer } from '../api-harness.js';
 import { endSubagent, parkedParent, plantSubagents } from '../parked-parent.js';
 import { appSessionsRoot, desktopSweeps, resetArchivedCache, warmDesktopStore } from '../../server/lib/archived.js';
 import { resetTaskCache, taskCacheStats } from '../../server/lib/tasks.js';
-import { POLL_LISTING_MAX_AGE_MS, resetProcProbeCache, scanSnapshot, warmDefaultSessionTasks } from '../../server/lib/scan-snapshot.js';
+import { POLL_LISTING_MAX_AGE_MS, resetProcProbeCache, scanSnapshot, sessionStatus, warmDefaultSessionTasks } from '../../server/lib/scan-snapshot.js';
 import { _agentsCacheSize, _resetAgentsCache } from '../../server/lib/agents-cache.js';
 import { listingWalkStats, resetListingCache } from '../../server/lib/transcript-listing.js';
 import { scanSessions, setProbeExec, subagentCheckStats, type ProbeExec } from '../../server/lib/scan.js';
@@ -19,12 +21,51 @@ import { originCacheStats, resetOriginCache, resetTranscriptMemo, transcriptMemo
 import { markHandOverFailed, resetHandOvers } from '../../server/lib/handover.js';
 import { getPending, pendingSessionIds, register as registerQuestion } from '../../server/lib/pending.js';
 import { getPendingPlan, planSessionIds, register as registerPlan } from '../../server/lib/plans.js';
+import { register as registerMessage } from '../../server/lib/messages.js';
+import { notifyPermission, resetPermissions } from '../../server/lib/permissions.js';
+import { launch, resetLaunches, setSpawner, stopSession } from '../../server/lib/spawn.js';
+import type { Config } from '../../server/lib/config.js';
 import type { SessionsResponse } from '../../shared/types.js';
 
 const ENV = 'SHOW_USAGE=false\nSKIP_PROC_SCAN=true\n';
 // The probe on, for the cases that count its children; every exec is a stub, so none depends on what is running.
 const PROBE_ENV = 'SHOW_USAGE=false\n';
 const KEYS = ['activeWindowMin', 'generatedAt', 'launching', 'maxSessions', 'projects', 'runningClaudeProcs', 'sessions', 'totals'];
+
+/** What `launch` touches of a child. `kill` only records, so stopping one that is still launching signals no process. */
+class FakeChild extends EventEmitter {
+  stdin = Object.assign(new EventEmitter(), { write: (): boolean => true, end: (): void => undefined });
+  stderr = new EventEmitter();
+  pid = 4242;
+  exitCode: number | null = null;
+  signalCode: string | null = null;
+  killSignals: string[] = [];
+  kill(signal = 'SIGTERM'): boolean { this.killSignals.push(signal); return true; }
+  unref(): this { return this; }
+}
+
+/** The stores `withServer` leaves alone: permission waits, launches with their stop marks, and the desktop-store cache. */
+function resetInjected(): void {
+  resetPermissions();
+  resetLaunches();
+  setSpawner(null);
+  resetArchivedCache();
+}
+
+/** `fn` in a server whose injected stores start empty and are emptied again, whatever the case does. */
+async function withInjected(fn: Parameters<typeof withServer>[1]): Promise<void> {
+  await withServer(ENV, async h => {
+    resetInjected();
+    try { await fn(h); } finally { resetInjected(); }
+  });
+}
+
+/** `sessionStatus` of each id, keyed by it. */
+async function statusesOf(cfg: Config, ids: string[]): Promise<Record<string, string | null>> {
+  const out: Record<string, string | null> = {};
+  for (const id of ids) out[id] = await sessionStatus(cfg, id);
+  return out;
+}
 
 export async function run(): Promise<number> {
   console.log('\n=== scanSnapshot (lib/scan-snapshot.ts) ===\n');
@@ -201,6 +242,59 @@ export async function run(): Promise<number> {
       await scanSnapshot(h.cfg);
       assert.deepStrictEqual([...pendingSessionIds()], ['no-stamp']);
       assert.deepStrictEqual([...planSessionIds()], ['no-file']);
+    });
+  }));
+
+  check(await testAsync('each of the four waits flags its own row and turns it to question, in scanSnapshot and in sessionStatus', async () => {
+    await withInjected(async h => {
+      const ids = ['w-q', 'w-p', 'w-m', 'w-a', 'w-none'];
+      for (const id of ids) h.plant(id);
+      registerQuestion('w-q', [], 60_000, () => {});
+      registerPlan('w-p', 'plan', 60_000, () => {});
+      registerMessage('w-m', 60_000, () => {});
+      notifyPermission('w-a');
+      const { sessions } = await scanSnapshot(h.cfg);
+      const rows = Object.fromEntries(sessions.map(s => [s.id, [s.remoteQuestion, s.remotePlan, s.remoteReply, s.permissionWait, s.status]]));
+      assert.deepStrictEqual(rows, {
+        'w-q': [true, false, false, false, 'question'],
+        'w-p': [false, true, false, false, 'question'],
+        'w-m': [false, false, true, false, 'question'],
+        'w-a': [false, false, false, true, 'question'],
+        'w-none': [false, false, false, false, 'incomplete']
+      });
+      assert.deepStrictEqual(await statusesOf(h.cfg, ids), {
+        'w-q': 'question', 'w-p': 'question', 'w-m': 'question', 'w-a': 'question', 'w-none': 'incomplete'
+      });
+    });
+  }));
+
+  check(await testAsync('a session stopped here mid-turn reads idle, and one beside it working, in scanSnapshot and in sessionStatus', async () => {
+    await withInjected(async h => {
+      const child = new FakeChild();
+      setSpawner(() => child as unknown as ChildProcess);
+      const stopped = launch(h.cfg, { dirName: PROJECT_DIR, name: 'alpha', path: h.home, lastActiveMs: 0 }, { prompt: 'go', permissionMode: 'plan' });
+      const timestamp = new Date(Date.now() - 1000).toISOString();
+      for (const id of [stopped, 'other']) h.plant(id, [{ ...(userRecord(`${id}-u1`, 'hello', h.home) as object), timestamp }]);
+      assert.equal(stopSession(stopped), 'stopped');
+      assert.deepStrictEqual(child.killSignals, ['SIGTERM']);
+      const { sessions } = await scanSnapshot(h.cfg);
+      assert.deepStrictEqual(Object.fromEntries(sessions.map(s => [s.id, s.status])), { [stopped]: 'idle', other: 'working' });
+      assert.deepStrictEqual(await statusesOf(h.cfg, [stopped, 'other', 'no-file']), { [stopped]: 'idle', other: 'working', 'no-file': null });
+    });
+  }));
+
+  check(await testAsync('the desktop app\'s store marks the row it holds live, hides the one it archived, and leaves any other unmarked', async () => {
+    await withInjected(async h => {
+      for (const id of ['d-live', 'd-none', 'd-archived']) h.plant(id);
+      const dir = path.join(appSessionsRoot(h.home), 'install-1', 'account-1');
+      fs.mkdirSync(dir, { recursive: true });
+      for (const [id, isArchived] of [['d-live', false], ['d-archived', true]] as const) {
+        fs.writeFileSync(path.join(dir, `local_${id}.json`), JSON.stringify({ sessionId: `local_${id}`, cliSessionId: id, isArchived }));
+      }
+      const { sessions } = await scanSnapshot(h.cfg);
+      assert.deepStrictEqual(sessions.map(s => s.id).sort(), ['d-live', 'd-none']);
+      assert.equal(sessions.find(s => s.id === 'd-live')!.desktopOwned, true);
+      assert.equal('desktopOwned' in sessions.find(s => s.id === 'd-none')!, false);
     });
   }));
 
