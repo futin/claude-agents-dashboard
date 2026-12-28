@@ -17,7 +17,7 @@ import { desktopAccountUuids, desktopStoreReady } from './archived.js';
 import { runChild } from './child-run.js';
 import type { ProcProbe } from './scan.js';
 import { folderSessions } from './session-registry.js';
-import { renewalRunning, withoutApiLogin } from './token-refresh.js';
+import { holdRenewals, renewalRunning, SIGTERM_EXIT, withoutApiLogin } from './token-refresh.js';
 
 export interface RemoveDeps {
   /** How long one sign-out may take. */
@@ -72,18 +72,17 @@ function runningError(count: number, name: string): string {
     : `${count} sessions are running on ${name}. Stop them first, then remove it.`;
 }
 
-/** Sign one folder out. False when it still holds the account's login afterwards, whatever the exit code said. */
-async function signOut(command: string, dir: string, uuid: string): Promise<boolean> {
+/** Sign one folder out, and say how that ended, for the log. Whether the login is gone is for the caller to look at: no exit code proves it. */
+async function signOut(command: string, dir: string, uuid: string): Promise<string> {
   // Read again right before: the folder may be gone, which `claude` would make anew, or somebody else may have signed in to it.
-  if (folderAccountUuid(dir) !== uuid) return true;
+  if (folderAccountUuid(dir) !== uuid) return 'not run, the login was gone before';
   const r = await runChild(command, ['auth', 'logout'], {
     cwd: os.homedir(), env: folderEnv(withoutApiLogin(process.env), dir), input: '', signal: 'SIGTERM', ...deps
   });
-  if (folderAccountUuid(dir) !== uuid) return true;
   // Never what `claude` printed: it may name the login's e-mail address.
-  const why = r.timedOut ? 'timed out' : r.error ? r.error.message : r.code === null ? `ended by ${r.signal}` : `exit code ${r.code}`;
-  console.error(`[dashboard] remove account: ${path.basename(dir)} is still signed in after claude auth logout: ${why}`);
-  return false;
+  if (r.timedOut || r.code === SIGTERM_EXIT) return 'timed out';
+  if (r.error) return r.error.message;
+  return r.code === null ? `ended by ${r.signal}` : `exit code ${r.code}`;
 }
 
 /**
@@ -99,6 +98,7 @@ export async function removeAccount(uuid: string, opts: { command: string; probe
   if (!removable(uuid)) return main;
   const hold = holdLogins();
   if (!hold.ok) return hold;
+  let releaseRenewals = (): void => {};
   try {
     const readProbe = async (): Promise<ProcProbe | null> => opts.probe();
     const [probe] = await Promise.all([readProbe().catch(() => null), desktopStoreReady()]);
@@ -107,13 +107,18 @@ export async function removeAccount(uuid: string, opts: { command: string; probe
     if (!removable(uuid)) return main;
     const folders = foldersOf(uuid);
     if (folders.some(f => renewalRunning(f.dir))) return refused(`the login of ${account.name} is being renewed. Try again in a minute.`);
+    releaseRenewals = holdRenewals();
     const running = runningOn(uuid, probe);
     if (running > 0) return refused(runningError(running, account.name));
 
-    let out = true;
-    for (const { dir } of folders) out = await signOut(opts.command, dir, uuid) && out;
-    return out ? markRemoved(uuid, { desktopUuids: desktopAccountUuids() }) : refused(`${account.name} could not be signed out`);
+    const ended = new Map<string, string>();
+    for (const { dir } of folders) ended.set(dir, await signOut(opts.command, dir, uuid));
+    // All of them after the last one: a terminal may have signed in to the first again meanwhile.
+    const still = [...ended].filter(([dir]) => folderAccountUuid(dir) === uuid);
+    for (const [dir, how] of still) console.error(`[dashboard] remove account: ${path.basename(dir)} still holds the login after claude auth logout: ${how}`);
+    return still.length === 0 ? markRemoved(uuid, { desktopUuids: desktopAccountUuids() }) : refused(`${account.name} could not be signed out`);
   } finally {
+    releaseRenewals();
     hold.release();
   }
 }

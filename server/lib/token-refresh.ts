@@ -105,7 +105,7 @@ export type Spawner = (
 ) => Promise<SpawnResult>;
 
 /** What a program that handles SIGTERM and then exits reports: 128 + 15. */
-const SIGTERM_EXIT = 143;
+export const SIGTERM_EXIT = 143;
 
 /** Runs `claude`. SIGTERM first, so that a turn that is writing the renewed credential can finish the write. Stdin is closed: a prompt-less turn waits on it. */
 export const defaultSpawner: Spawner = async (cmd, args, opts) => {
@@ -238,12 +238,26 @@ export function renewalRunning(dir: string): boolean {
   return s !== undefined && (s.inFlight || s.children > 0);
 }
 
+/** The removal of an account that keeps renewals from starting; null without one. */
+let hold: object | null = null;
+
+/**
+ * Let no renewal start, in any folder, until the returned function is called. For the removal of an account: signing its first folder out makes the second one
+ * the account's, whose expired token would be renewed at once, and that could sign the account in again. One that runs already goes on:
+ * {@link renewalRunning}.
+ */
+export function holdRenewals(): () => void {
+  const mine = hold = {};
+  return () => { if (hold === mine) hold = null; };
+}
+
 /**
  * Get the stored token renewed. Single-flight per folder: a second call while one runs
  * bounces with 409. Costs nothing when `claude auth status` suffices, and one
  * haiku turn when it doesn't.
  */
 export async function runTokenRefresh(opts: RefreshOptions): Promise<RefreshOutcome> {
+  if (hold) return { ok: false, httpStatus: 409, error: 'an account is being removed' };
   const state = stateOf(opts.folder);
   if (state.inFlight) return { ok: false, httpStatus: 409, error: 'refresh already running' };
   state.inFlight = true;
@@ -340,6 +354,7 @@ export interface AutoRenewOptions {
  * as before this existed.
  */
 export async function autoRenew(opts: AutoRenewOptions): Promise<void> {
+  if (hold) return; // before the gate: being held off is no attempt, so the next poll after it may try at once
   const now = opts.now ?? Date.now();
   const state = stateOf(opts.folder);
   if (!shouldAutoRefresh(state.gate, now)) return;

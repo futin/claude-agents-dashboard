@@ -396,6 +396,31 @@ export async function run(): Promise<number> {
     assert.deepStrictEqual(again, { ok: false, httpStatus: 409, error: 'refresh already running' });
   })) p++; else f++;
 
+  if (await test('while renewals are held none starts in any folder and the gate stands still; the next one after it runs', async () => {
+    tr.resetAutoRenew();
+    const ran: string[] = [];
+    let probes = 0;
+    const spawner: tr.Spawner = async (_c, args) => { ran.push(args[0]!); return { code: 0 }; };
+    const opts = { command: 'claude', spawner, cwd: tmpCwd(), probe: () => { probes++; return ran.length > 0; } };
+    const release = tr.holdRenewals();
+    for (const folder of [folderA, folderB, null]) {
+      const before = tr.autoRenewGate(folder);
+      await tr.autoRenew({ ...opts, now: 1_000, folder });
+      assert.deepStrictEqual(tr.autoRenewGate(folder), before);
+      assert.deepStrictEqual(await tr.runTokenRefresh({ ...opts, folder }), { ok: false, httpStatus: 409, error: 'an account is being removed' });
+    }
+    assert.deepStrictEqual([ran, probes], [[], 0]);
+    release();
+    const second = tr.holdRenewals();
+    release();
+    await tr.autoRenew({ ...opts, now: 1_001, folder: folderB });
+    assert.deepStrictEqual(ran, [], 'a hold ends only its own');
+    second();
+    await tr.autoRenew({ ...opts, now: 1_002, folder: folderB });
+    assert.deepStrictEqual(ran, ['auth']);
+    assert.strictEqual(tr.autoRenewGate(folderB).lastAttempt, 1_002);
+  })) p++; else f++;
+
   // #862: real children through the real spawner. `spawnWatching` probes for as long as the spawn runs, so one that never settled re-read the keychain every two
   // seconds for ever, and its folder's flight was never released.
   if (await test('a claude that ignores SIGTERM: both steps time out, probing stops and the flight is released', async () => {

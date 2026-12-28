@@ -16,7 +16,7 @@ import { removable, removeAccount, runningOn, setRemoveDeps } from '../../server
 import { patchAccount, setDefaultAccount } from '../../server/lib/account-store.js';
 import { resetArchivedCache } from '../../server/lib/archived.js';
 import type { ProcProbe } from '../../server/lib/scan.js';
-import { runTokenRefresh, type RefreshOutcome, type SpawnResult } from '../../server/lib/token-refresh.js';
+import { autoRenew, autoRenewGate, resetAutoRenew, runTokenRefresh, type RefreshOutcome, type SpawnResult } from '../../server/lib/token-refresh.js';
 import { resetListingCache } from '../../server/lib/transcript-listing.js';
 import { testAsync } from '../api-harness.js';
 
@@ -100,6 +100,7 @@ async function bed(fn: (b: Bed) => Promise<void>): Promise<void> {
     removed: uuid => machineAccounts().accounts.find(a => a.accountUuid === uuid)?.removed
   };
   resetSignIn();
+  resetAutoRenew();
   resetArchivedCache();
   resetListingCache();
   try {
@@ -146,6 +147,26 @@ function renewal(b: Bed, dir: string, renewed = false): { done: Promise<RefreshO
   return { done, end: async () => { settle({ code: 0 }); await done; await new Promise(r => setImmediate(r)); } };
 }
 
+/** Renewals of `dir` whose `claude` signs B in there again, as one that outlived the sign-out could. */
+function signsInAgain(b: Bed, dir: string) {
+  const folder = { dir, main: false, accountUuid: B };
+  let launched = 0;
+  const opts = (): Parameters<typeof runTokenRefresh>[0] => {
+    const had = launched;
+    return {
+      command: b.at('fake-claude'), folder, cwd: b.at('refresh'), probePollMs: 5, probe: () => launched > had,
+      spawner: async () => { launched++; b.login(dir, B); return { code: 0 }; }
+    };
+  };
+  return {
+    folder, launched: () => launched,
+    direct: () => runTokenRefresh(opts()),
+    /** Long after {@link failOnce}, so its backoff is over. */
+    auto: () => autoRenew({ ...opts(), now: 10_000_000 }),
+    failOnce: () => autoRenew({ ...opts(), now: 1_000, run: async () => ({ ok: false, httpStatus: 502, error: 'no' }) })
+  };
+}
+
 async function logged(fn: () => Promise<void>): Promise<string> {
   const lines: string[] = [];
   const real = console.error;
@@ -183,7 +204,7 @@ export async function run(): Promise<number> {
       b.login(b.at('.claude-b2'), B);
       b.claude(`case "$CLAUDE_CONFIG_DIR" in */${keeps}) exit 0;; esac\n${SIGNS_OUT}`);
       const log = await logged(async () => assert.deepEqual(await b.remove(B), STILL_IN));
-      assert.ok(log.includes(`${keeps} is still signed in`), log);
+      assert.ok(log.includes(`${keeps} still holds the login`), log);
       assert.equal(b.calls().length, 2);
       assert.equal(b.removed(B), false);
     }))) p++; else f++;
@@ -216,9 +237,25 @@ export async function run(): Promise<number> {
     const from = Date.now();
     const log = await logged(async () => assert.deepEqual(await b.remove(B), STILL_IN));
     const took = Date.now() - from;
-    assert.ok(took >= 500 && took < 1_700, `${took} ms`);
+    assert.ok(took >= 690 && took < 1_700, `the limit and the grace, not a kill at once: ${took} ms`);
     assert.match(log, /timed out/);
     assert.equal(b.calls().length, 1);
+    assert.equal(b.removed(B), false);
+  }))) p++; else f++;
+
+  if (await testAsync('a claude that ends itself when told to stop timed out too, and the log says so', () => bed(async b => {
+    setRemoveDeps({ timeoutMs: 500, graceMs: 2_000 });
+    b.claude("trap 'exit 143' TERM\nwhile :; do sleep 0.05; done");
+    const log = await logged(async () => assert.deepEqual(await b.remove(B), STILL_IN));
+    assert.match(log, /timed out/);
+  }))) p++; else f++;
+
+  if (await testAsync('a first folder that is signed in again while the second is signed out', () => bed(async b => {
+    b.login(b.at('.claude-b2'), B);
+    b.claude(`cp "$CLAUDE_CONFIG_DIR/.claude.json" "$HOME/login"\n${SIGNS_OUT}
+      case "$CLAUDE_CONFIG_DIR" in *-b2) cp "$HOME/login" "$HOME/.claude-b/.claude.json";; esac`);
+    const log = await logged(async () => assert.deepEqual(await b.remove(B), STILL_IN));
+    assert.match(log, /\.claude-b still holds the login/);
     assert.equal(b.removed(B), false);
   }))) p++; else f++;
 
@@ -335,6 +372,42 @@ export async function run(): Promise<number> {
     assert.deepEqual(await b.remove(B, async () => { r = renewal(b, b.at('.claude-b')); return null; }), RENEWING);
     assert.deepEqual(b.calls(), []);
     await r!.end();
+  }))) p++; else f++;
+
+  if (await testAsync('no renewal starts in the second folder while the first is signed out: it would sign the account in again', () => bed(async b => {
+    b.login(b.at('.claude-b2'), B);
+    const r = signsInAgain(b, b.at('.claude-b2'));
+    await r.failOnce();
+    const before = autoRenewGate(r.folder);
+    assert.deepEqual([before.failures, before.lastAttempt], [1, 1_000]);
+    b.claude(`${SIGNS_OUT}
+      case "$CLAUDE_CONFIG_DIR" in *-b) : > "$HOME/first-is-out"; i=0; while [ ! -e "$HOME/go-on" ] && [ $i -lt 500 ]; do i=$((i+1)); sleep 0.02; done;; esac`);
+    const removal = b.remove(B);
+    for (let i = 0; i < 500 && !fs.existsSync(b.at('first-is-out')); i++) await new Promise(res => setTimeout(res, 10));
+    assert.equal(machineAccounts().accounts[1]!.folder?.dir, b.at('.claude-b2'), 'now the folder its limits are read in');
+    await r.auto();
+    const direct = await r.direct();
+    fs.writeFileSync(b.at('go-on'), '');
+    assert.deepEqual(await removal, OK);
+    assert.equal(r.launched(), 0);
+    assert.deepEqual(direct, { ok: false, httpStatus: 409, error: 'an account is being removed' });
+    assert.deepEqual(autoRenewGate(r.folder), before);
+    assert.equal(b.removed(B), true);
+    await r.auto();
+    assert.equal(r.launched(), 1, 'the next poll tries again');
+    assert.equal(autoRenewGate(r.folder).failures, 0);
+  }))) p++; else f++;
+
+  if (await testAsync('renewals go on after a removal that was refused, and after one that failed', () => bed(async b => {
+    const r = signsInAgain(b, b.at('.claude-b'));
+    b.registry(b.at('.claude-b'), 71, 's1');
+    assert.equal((await b.remove(B, async () => probeOf([], ['71']))).ok, false);
+    assert.equal((await r.direct()).ok, true);
+    assert.equal(r.launched(), 1);
+    b.claude('exit 0');
+    await logged(async () => assert.deepEqual(await b.remove(B), STILL_IN));
+    assert.equal((await r.direct()).ok, true);
+    assert.equal(r.launched(), 2);
   }))) p++; else f++;
 
   if (await testAsync('two at once: one removes it, the other is told so', () => bed(async b => {
