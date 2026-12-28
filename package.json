@@ -35,9 +35,6 @@
   "license": "MIT",
   "private": true,
   "dependencies": {
-    "@fontsource/barlow": "^6.0.1",
-    "@fontsource/barlow-condensed": "^6.0.1",
-    "@fontsource/ibm-plex-mono": "^6.0.1",
     "lookout-widgets": "github:futin/lookout-widgets#v0.1.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
