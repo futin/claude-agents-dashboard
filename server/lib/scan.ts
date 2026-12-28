@@ -1053,7 +1053,6 @@ function pickerProjectOf(cwd: string, claudeRoots: readonly string[]): string | 
   return repoNameFor(cwd) ?? projectNameOf(cwd);
 }
 
-/** Build the ranked session snapshot. */
 /** The rows a scan may render, before any is parsed: see {@link scanCandidates}. */
 export interface ScanCandidates {
   /** The candidate pool, newest first: every ref the row loop may parse, at most `maxSessions * 2` per pool. */
@@ -1148,6 +1147,7 @@ export function scanCandidates(config: Partial<Config>, options: ScanOptions = {
   return { candidates, projectOf, wanted, maxSessions, now };
 }
 
+/** Build the ranked session snapshot. */
 export function scanSessions(config: Partial<Config>, options: ScanOptions = {}): SessionsResponse {
   const cfg = config || {};
   const activeWindowMin = (cfg.activeWindowMin ?? 0) > 0 ? (cfg.activeWindowMin as number) : 5;

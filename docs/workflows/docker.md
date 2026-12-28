@@ -1,7 +1,7 @@
 # Running in Docker
 
 The repo ships one multi-stage `Dockerfile` (`deps` → `dev` / `build` → `runtime`,
-node:20-alpine) and two compose files. In both, the container gets a **read-only** mount
+node:24-alpine) and two compose files. In both, the container gets a **read-only** mount
 of your host `~/.claude` — the transcripts it scans.
 
 ```bash
@@ -60,12 +60,12 @@ Two things a container can't reach on its own:
   container reads that old copy again at every usage reading, so it sends the same "limit reached" or "limit reset" push at each one until the host updates
   the file. When there is no file, the claim lives in the server's memory: a restart forgets it, and a dashboard on the host never sees it, so the push can
   arrive twice. Do not mount `~/.claude.json` to get alerts; run the server on the host. See [push notifications](../subsystems/push-notify.md).
-- **The What's new drawer and the version chip are empty in these images.** `.dockerignore` drops `.git` and `node:20-alpine` ships no `git` binary,
+- **The What's new drawer and the version chip are empty in these images.** `.dockerignore` drops `.git` and `node:24-alpine` ships no `git` binary,
   so the [releases](../subsystems/releases.md) reader has no checkout to read and answers its empty shape — designed behavior, not a broken state. Same fix
   as dictation and spawn below: run the server on the host.
 - **Dictation is unavailable in these images.** `config.ts` reads `WHISPER_MODEL`,
   `WHISPER_BIN` and `FFMPEG_BIN`, but neither compose file passes them and the
-  `node:20-alpine` stages install neither `whisper-cli` nor `ffmpeg` — so `probeTranscribe`
+  `node:24-alpine` stages install neither `whisper-cli` nor `ffmpeg` — so `probeTranscribe`
   fails, `/api/health` reports `transcribe: false`, and the mic never renders (which is the
   designed no-engine behavior, not a broken state). Running the server on the host is the
   supported way to use it; see [dictation-setup](dictation-setup.md).

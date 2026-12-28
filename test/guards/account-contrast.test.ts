@@ -1,16 +1,16 @@
 /**
- * The six account colours (`--a1` … `--a6`) in every theme, computed off `client/src/styles.css`: a badge is `--strip` text on the colour, so each pair clears
- * WCAG AA (4.5:1), and so does the `--ink2` an unknown account's badge is filled with. The visual suite sees two accounts in one theme at a time.
+ * The six account colours (`--a1` … `--a6`) in every theme of `THEMES`, computed off `client/src/styles.css`: a badge is `--strip` text on the colour, so each
+ * pair clears WCAG AA (4.5:1), and so does the `--ink2` an unknown account's badge is filled with. The visual suite sees two accounts in one theme at a time.
  */
 import assert from 'node:assert';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { THEMES } from '../../client/src/lib/settings.js';
 import { test } from '../client-dom.js';
 
 const CSS = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../client/src/styles.css'), 'utf8');
-const THEMES = ['midnight', 'graphite', 'amber', 'nightshift', 'daylight'];
 const COLORS = ['a1', 'a2', 'a3', 'a4', 'a5', 'a6'];
 
 /** The `--name:#hex` tokens the block of `theme` declares itself; `midnight` is the `:root` block. */
@@ -45,7 +45,7 @@ function textColor(selector: string, t: Record<string, string>): string {
 export async function run(): Promise<number> {
   console.log('\n=== account colours (WCAG AA) ===\n');
   let p = 0, f = 0;
-  for (const theme of THEMES) {
+  for (const { id: theme } of THEMES) {
     if (await test(`${theme}: six distinct colours, each with --strip text at 4.5:1`, () => {
       const t = tokens(theme);
       const missing = COLORS.filter(c => !t[c]);

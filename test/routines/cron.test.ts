@@ -162,6 +162,24 @@ function cases(label: string): number {
     assert.strictEqual(nextAfter(c, at(2026, 10, 20, 12, 0))?.getTime(), at(2026, 10, 23, 9, 0).getTime());
   })) p++; else f++;
 
+  if (test('a stepped day field (*/n) still narrows the days, joined with the other day field by AND: nextAfter, lastBefore and slotAt', () => {
+    for (const [expr, from, want] of [
+      ['0 9 */2 * *', at(2026, 10, 19, 12, 0), [at(2026, 10, 21, 9), at(2026, 10, 23, 9), at(2026, 10, 25, 9)]],
+      // Mondays on an odd date.
+      ['0 9 */2 * 1', at(2026, 10, 1), [at(2026, 10, 5, 9), at(2026, 10, 19, 9), at(2026, 11, 9, 9)]],
+      // Sun, Tue, Thu and Sat in the first half of the month.
+      ['0 9 1-15 * */2', at(2026, 10, 1, 12, 0), [at(2026, 10, 3, 9), at(2026, 10, 4, 9), at(2026, 10, 6, 9), at(2026, 10, 8, 9)]],
+    ] as Array<[string, Date, Date[]]>) {
+      let t: Date | null = from;
+      for (const day of want) {
+        t = nextAfter(must(expr), t!);
+        assert.strictEqual(t?.toString(), day.toString(), expr);
+      }
+    }
+    assert.strictEqual(lastBefore(must('0 9 */2 * 1'), at(2026, 10, 19))?.toString(), at(2026, 10, 5, 9).toString());
+    assert.strictEqual(slotAt(must('0 9 */2 * *'), at(2026, 10, 20, 9, 0))?.toString(), at(2026, 10, 19, 9).toString());
+  })) p++; else f++;
+
   if (test('nextAfter: a year rollover works (Dec 31 23:59 -> Jan 1 00:00)', () => {
     assert.strictEqual(nextAfter(must('0 0 * * *'), at(2026, 12, 31, 23, 59))?.getTime(), at(2027, 1, 1, 0, 0).getTime());
   })) p++; else f++;

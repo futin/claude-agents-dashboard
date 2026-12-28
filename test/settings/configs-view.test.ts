@@ -25,7 +25,7 @@ export async function run(): Promise<number> {
     localStorage.clear();
     localStorage.setItem('configs.type', JSON.stringify('Skills'));
     if (item !== null) localStorage.setItem('configs.item', JSON.stringify(item));
-    return render(createElement(ConfigsScopeProvider, { active: true, children: createElement(ConfigsView) }));
+    return render(createElement(ConfigsScopeProvider, null, createElement(ConfigsView)));
   };
 
   tally(await test('a stored key that resolves reopens its file column after a reload', async () => {

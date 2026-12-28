@@ -14,6 +14,7 @@
 import type {
   BoostHour, ModelDayRate, ModelRateRow, ModelRateVerdict, ModelThinReason, UsageBoost, UsageCoverage, UsageRatesResponse
 } from '../../../shared/types';
+import { compactTok } from './format';
 import type { StatTile } from './usageProfile';
 
 /**
@@ -84,10 +85,7 @@ export const RATES_EMPTY_TEXT = `Nothing measurable yet. A model appears here on
  */
 export function formatTok(n: number | null): string {
   if (n === null || !Number.isFinite(n)) return '—';
-  // The unit is picked on the rounded value: 999,500 would otherwise print `1000k`.
-  if (Math.abs(n) >= 999_500) return (n / 1_000_000).toFixed(1) + 'M';
-  if (Math.abs(n) >= 1_000) return Math.round(n / 1_000) + 'k';
-  return String(Math.round(n));
+  return compactTok(n, 0, 1);
 }
 
 /**

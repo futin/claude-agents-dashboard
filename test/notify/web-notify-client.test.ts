@@ -1,7 +1,7 @@
 import assert from 'node:assert';
 
 import {
-  fireTestNotification, requestWebNotifyPermission, webNotifyPermission, webNotifySupported
+  fireTestNotification, openWebNotifyPrompt, requestWebNotifyPermission, webNotifyPermission, webNotifySupported
 } from '../../client/src/hooks/useWebNotify.js';
 
 async function test(name: string, fn: () => void | Promise<void>): Promise<boolean> {
@@ -23,7 +23,7 @@ async function withGlobals<T>(
   permission: NotificationPermission | undefined,
   calls: Call[],
   fn: () => T | Promise<T>,
-  opts: { throwOnConstruct?: boolean; answer?: NotificationPermission } = {}
+  opts: { throwOnConstruct?: boolean; answer?: NotificationPermission; request?: () => Promise<NotificationPermission> } = {}
 ): Promise<T> {
   const g = global as unknown as { window?: unknown; Notification?: unknown };
   const prevWindow = g.window;
@@ -37,7 +37,7 @@ async function withGlobals<T>(
       calls.push({ title, options });
     }
     StubNotification.permission = permission;
-    StubNotification.requestPermission = async () => opts.answer ?? 'granted';
+    StubNotification.requestPermission = opts.request ?? (async () => opts.answer ?? 'granted');
     g.Notification = StubNotification;
   }
   try {
@@ -80,6 +80,23 @@ export async function run(): Promise<number> {
     withGlobals('default', [], async () => {
       assert.strictEqual(await requestWebNotifyPermission(), 'default');
     }, { answer: 'default' }))) p++; else f++;
+
+  if (await test('a prompt the browser rejects answers denied and is no longer open', () => {
+    let reject: (e: Error) => void = () => assert.fail('the prompt was never asked for');
+    return withGlobals('default', [], async () => {
+      const asked = requestWebNotifyPermission();
+      assert.notStrictEqual(openWebNotifyPrompt(), null, 'open while it waits');
+      reject(new Error('no prompt here'));
+      assert.strictEqual(await asked, 'denied');
+      assert.strictEqual(openWebNotifyPrompt(), null);
+    }, { request: () => new Promise((_, r) => { reject = r; }) });
+  })) p++; else f++;
+
+  if (await test('a requestPermission that throws at once answers denied and leaves no prompt open', () =>
+    withGlobals('default', [], async () => {
+      assert.strictEqual(await requestWebNotifyPermission(), 'denied');
+      assert.strictEqual(openWebNotifyPrompt(), null);
+    }, { request: () => { throw new Error('not allowed here'); } }))) p++; else f++;
 
   if (await test('fireTestNotification explains a missing API, audio included', () =>
     withGlobals(undefined, [], async () => {

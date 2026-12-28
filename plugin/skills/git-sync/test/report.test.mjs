@@ -714,3 +714,34 @@ test('T13.18 an install that timed out says timeout, and a good one or none prin
     else assert.ok(!markdown.includes('install'), markdown)
   }
 })
+
+// #980: the verdict words are what the user reads instead of the check logs. A check that ran out of time says so whatever its exit is.
+test('T13.24 ## Trunk prints the pulled count and one verdict per check: pass, FAIL or timeout', (t) => {
+  const checks = [
+    { name: 'typecheck', exit: 0, timedOut: false },
+    { name: 'lint', exit: 1, timedOut: false },
+    { name: 'test', exit: null, timedOut: true },
+    { name: 'slow', exit: 0, timedOut: true },
+  ]
+  const w = world(t)
+  for (const [pulled, line] of [
+    [0, '- pulled 0 commits'],
+    [1, '- pulled 1 commit'],
+    [2, '- pulled 2 commits'],
+  ]) {
+    writeStates(w, { sync: { pulled }, verify: { sha: 'a'.repeat(40), status: 'red', install: null, checks, warnings: [] } })
+    const { markdown } = reportOf(w)
+    assert.deepEqual(sectionOf(markdown, 'Trunk'), [line, '- typecheck: pass', '- lint: FAIL', '- test: timeout', '- slow: timeout'], markdown)
+  }
+})
+
+// The same words over the state `verify` itself writes, so the hand-written one above cannot drift from it.
+test('T13.25 after a real verify, a red check prints FAIL and a green one pass', (t) => {
+  for (const [checks, line] of [
+    ['red', '- test: FAIL'],
+    ['green', '- test: pass'],
+  ]) {
+    const { markdown } = reportOf(mergedLocallyOnly(t, checks))
+    assert.deepEqual(sectionOf(markdown, 'Trunk'), [line], markdown)
+  }
+})

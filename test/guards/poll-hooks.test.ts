@@ -2,10 +2,13 @@
  * Every timed client poll follows the `pollSeq` rule (`client/src/lib/pollSeq.ts`): its request goes through `pollFetch`, so it carries the 30s bound the
  * skip relies on. A file that runs a `setInterval` and also calls a bare `fetch(` fails here by name, unless the allowlist below says why its fetch is no poll.
  * And since #679 no hook or component calls a bare `fetch(` at all: a one-shot GET goes through `boundedFetch`, so a stalled server cannot leave a page
- * loading for good. Every poll — a file that calls `pollFetch(` and runs a timer — schedules through `startVisiblePoll` (`client/src/lib/visiblePoll.ts`),
+ * loading for good. `boundedFetch` has the bound but not the `createPollSeq` rule, so a file that runs a timer (`setInterval(` or `startVisiblePoll(`) and
+ * calls it fails too, unless `TIMED_BOUNDED_ALLOWED` says why (#982). Known limit: the rule reads one file at a time and knows those two timers only, so a
+ * poll built from a chained `setTimeout`, or one whose request sits in another file, is not seen.
+ * Every poll — a file that calls `pollFetch(` and runs a timer — schedules through `startVisiblePoll` (`client/src/lib/visiblePoll.ts`),
  * never a bare `setInterval(`, so a hidden tab stops it, unless `HIDDEN_POLL_ALLOWED` names the other route it takes to the same
  * rule. A hook that both polls through `createPollSeq` and writes must also force a read, or a poll sent before the write can undo it on screen (#865). All
- * three rules are derived from the source, over `client/src/hooks/` and `client/src/components/` recursively, not from a hand list (#769).
+ * these rules are derived from the source, over `client/src/hooks/` and `client/src/components/` recursively, not from a hand list (#769).
  */
 import assert from 'node:assert';
 import fs from 'node:fs';
@@ -80,6 +83,18 @@ const BARE_FETCH_ALLOWED: Record<string, string> = {};
 export function bareFetch(src: string): boolean {
   const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
   return /(?<![\w$])fetch\s*\(/.test(code);
+}
+
+/**
+ * Files (relative to `client/src/`) that run a timer and call `boundedFetch(`, each with the reason. A file that polls through `pollFetch` and also makes a
+ * one-shot `boundedFetch` is a fair entry; a poll is not.
+ */
+const TIMED_BOUNDED_ALLOWED: Record<string, string> = {};
+
+/** True when the source runs a timer (`setInterval(` or `startVisiblePoll(`) and also calls `boundedFetch(`. Comments are stripped first. */
+export function timedBoundedFetch(src: string): boolean {
+  const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
+  return /\b(setInterval|startVisiblePoll)\s*\(/.test(code) && /(?<![\w$])boundedFetch\s*\(/.test(code);
 }
 
 /**
@@ -194,6 +209,28 @@ export function run(): number {
     for (const n of Object.keys(BARE_FETCH_ALLOWED)) {
       assert.ok(files.includes(n), `${n} is allowlisted but no longer exists`);
       assert.ok(bareFetch(read(n)), `${n} is allowlisted but no longer needs it`);
+    }
+  }));
+
+  r(test('the timed-boundedFetch scanner flags either timer beside boundedFetch, and passes an untimed one, pollFetch and a commented one', () => {
+    assert.strictEqual(timedBoundedFetch(`setInterval(load, 3000);\nawait boundedFetch('/x');`), true);
+    assert.strictEqual(timedBoundedFetch(`const stop = startVisiblePoll({ poll });\nawait boundedFetch('/x');`), true);
+    assert.strictEqual(timedBoundedFetch(`await boundedFetch('/x');`), false);
+    assert.strictEqual(timedBoundedFetch(`setInterval(tick, 1000);\nawait pollFetch('/x');`), false);
+    assert.strictEqual(timedBoundedFetch(`setInterval(tick, 1000);\n// was boundedFetch('/x')`), false);
+  }));
+
+  r(test('no hook or component runs a timer beside boundedFetch: a timed request goes through pollFetch', () => {
+    const bad = files.filter(n => !(n in TIMED_BOUNDED_ALLOWED) && timedBoundedFetch(read(n)));
+    assert.deepStrictEqual(bad, [],
+      `${bad.join(', ')}: a timer beside boundedFetch is a poll without the skip rule — use pollFetch with createPollSeq (client/src/lib/pollSeq.ts), or ` +
+      'list the file in TIMED_BOUNDED_ALLOWED in test/guards/poll-hooks.test.ts with a reason');
+  }));
+
+  r(test('every TIMED_BOUNDED_ALLOWED entry still names a file that runs a timer beside boundedFetch (no dead entries)', () => {
+    for (const n of Object.keys(TIMED_BOUNDED_ALLOWED)) {
+      assert.ok(files.includes(n), `${n} is allowlisted but no longer exists`);
+      assert.ok(timedBoundedFetch(read(n)), `${n} is allowlisted but no longer needs it`);
     }
   }));
 

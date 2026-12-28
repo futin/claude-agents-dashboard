@@ -14,6 +14,7 @@ import type {
   RoutinesResponse,
 } from '../../../shared/types';
 import { copyText } from './clipboard';
+import { compactTok } from './format';
 import { READ_ONLY_TEXT, guardRefusalText, needsTokenText, refusalKind } from './writeRefusal';
 
 /** The chip colours a pill may take; `run` is the cyan "in flight" one the mock draws, `dim` the dashed one. */
@@ -246,12 +247,7 @@ export function formatStat(n: number, kind: 'usd' | 'tokens' | 'ms' | 'pct'): st
   if (!Number.isFinite(n)) return '—';
   if (kind === 'usd') return `$${n.toFixed(2)}`;
   if (kind === 'pct') return `${Math.round(n * 100)}%`;
-  if (kind === 'tokens') {
-    if (n >= 999_500) return `${(n / 1e6).toFixed(1).replace(/\.0$/, '')}M`;
-    if (n >= 1e5) return `${Math.round(n / 1e3)}k`;
-    if (n >= 1e3) return `${(n / 1e3).toFixed(1).replace(/\.0$/, '')}k`;
-    return String(Math.round(n));
-  }
+  if (kind === 'tokens') return compactTok(n, n < 1e5 ? 1 : 0, 1).replace(/\.0(?=[kM]$)/, '');
   if (n < 1000) return `${Math.round(n)}ms`;
   const sec = Math.round(n / 1000);
   if (sec < 60) return `${sec}s`;

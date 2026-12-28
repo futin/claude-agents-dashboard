@@ -4,7 +4,8 @@
  *   pnpm plugin:gen
  *
  * The routine wrapper and `/kaizen` run outside the server and the client, under plain `node` from the installed plugin, which has no package.json: a `.js`
- * would load as CommonJS on the Node 20 this repo allows and die before its first log line, hence `.mjs` and the specifier rewrite. The output is only what
+ * there is ESM only because recent Nodes (22.7 and later among them) guess it from the syntax, and an older `node` on the PATH would load it as CommonJS and
+ * die before its first log line. `.mjs` leaves nothing to guess, hence the extension and the specifier rewrite. The output is only what
  * `transpileModule` prints; `test/guards/plugin-manifest.test.ts` repeats the transpile over this same list and compares, so a source edit without a regen
  * fails CI. A source may import only `node:` builtins, types, and other sources in the list — the guard checks that too, because a sibling the list does not
  * generate would be a missing file on a user's machine.

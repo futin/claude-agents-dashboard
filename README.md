@@ -29,8 +29,9 @@ an expired login (`USAGE_AUTO_REFRESH`), which can take a short turn. The [overv
 **Required:**
 
 - [Claude Code](https://docs.claude.com/en/docs/claude-code) — the dashboard shows the sessions it finds under `~/.claude/projects/`.
-- **Node.js >= 20.19** (Vite 8 and its React plugin, which build the client, require it; on Node 22 that means 22.12 or later).
-- **pnpm** — the repo pins its version in `package.json`; `corepack enable` installs the right one.
+- **Node.js >= 22.12** (the lowest Node 22 that Vite 8 and its React plugin, which build the client, accept).
+- **pnpm** — the repo pins its version in `package.json`; `corepack enable` installs the right one. The corepack in older Node 22 releases (22.12 to
+  22.16 tried) cannot run that pnpm: update it first with `npm install -g corepack@latest`.
 - **A current browser** — Chrome or Edge 111, Firefox 114, Safari 16.4, or later.
 - **macOS, or Linux / WSL.** The session-liveness check uses `ps` and `lsof`.
 
@@ -252,7 +253,8 @@ for settings and opt-in usage recording, and the accounts list in `~/.claude/das
     `claude` for a token refresh while the usage bar is on; `git` behind the Git view; `gh pr view` behind the PR card; the
     browser auto-open on `pnpm start`; `launchctl` or `crontab`, `pgrep`, `ps` and `sysctl` to install routines on start and check their runs;
   - only on a setting or a press: `git fetch` on the pinned repos when you turn the Git fetch timer on, the fetch and push behind Pull and Push, `claude`
-    for spawns, routines and account sign-ins, `ffmpeg` plus whisper for dictation, `ioreg` for the at-desk check behind pushes and held answers (macOS), and
+    for spawns, routines and account sign-ins, `claude plugin list --json` for a launch that asks for the plugin trim,
+    `ffmpeg` plus whisper for dictation, `ioreg` for the at-desk check behind pushes and held answers (macOS), and
     `open` for Open folder and the desktop-app hand-over.
 - **Writes:** the app never writes to transcripts. Every write endpoint — answers, messages, launches, git actions — is refused unless the request comes
   from this machine, from a tailnet device while **Settings › Shared › Trust tailnet devices** is on (the default), or carries `ANSWER_TOKEN`. A LAN client

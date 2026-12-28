@@ -111,6 +111,23 @@ export function run(): number {
     assert.strictEqual(sent.length, 1);
   }));
 
+  // A lost run is stamped with its start, the only time it has. Left at that, the entry would be pruned while the ended run is still inside the horizon.
+  t('a lost run that ends days later moves its stamp to the end, so a later prune does not let it push again', () => world(({ sent, state }) => {
+    const startedAt = isoAgo(6 * DAY), endedAt = isoAgo(3600_000);
+    const lost = runOf({ startedAt, state: 'lost', endedAt: null, ms: null, failed: 0, steps: [] });
+    assert.strictEqual(notifyRoutineRuns(conf(), [lost], undefined, NOW), 1);
+    assert.strictEqual(ledgerOf(state).seen['run-1'], Date.parse(startedAt));
+    const ended = runOf({ startedAt, endedAt });
+    assert.strictEqual(notifyRoutineRuns(conf(), [ended], undefined, NOW), 0);
+    assert.strictEqual(ledgerOf(state).seen['run-1'], Date.parse(endedAt));
+    // The second run makes the ledger write, which prunes; the fold after it is the one that would push run-1 again.
+    const later = NOW + 2 * DAY;
+    const next = runOf({ id: 'run-2', startedAt: new Date(later - 3600_000).toISOString() });
+    assert.strictEqual(notifyRoutineRuns(conf(), [ended, next], undefined, later), 1);
+    assert.strictEqual(notifyRoutineRuns(conf(), [ended, next], undefined, later + 60_000), 0);
+    assert.strictEqual(sent.length, 2);
+  }));
+
   t('a run seen running is not marked, so its later failure still pushes', () => world(({ sent }) => {
     notifyRoutineRuns(conf(), [runOf({ state: 'running', endedAt: null, ms: null })]);
     assert.strictEqual(sent.length, 0);
