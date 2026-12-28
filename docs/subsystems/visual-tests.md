@@ -30,7 +30,10 @@ zero tolerance start with the two 1280 projects shots
 Every Routines shot takes the same `0.01`, for the same noise on the stats band's rounded corners, and the 375 Runs shot also masks the native job
 `<select>` (`ShotCase.mask`), whose label Chromium draws a whole pixel lower in about half the runs — a shift no colour tolerance absorbs; the 1280 Runs shot
 still pins it.
-The Git Matrix shot at 1280, the Configs daylight 1921 shot and the start panel's at 1280 (`accounts-spawn`) take a wider `0.03` (`AA_NOISE_WIDE`): their noise on rounded corners, status dots and the `↻` fallback-face glyph reaches a channel difference of 8, which `0.01` does not absorb (#282).
+Every Analytics and Configs shot takes the `0.01` too, for the round refresh button in the page head (`.icon-refresh`).
+The Git Matrix and Inspector shots at 1280, the Configs daylight 1921 shot and the start panel's at 1280 (`accounts-spawn`) take a wider `0.03`
+(`AA_NOISE_WIDE`): their noise on rounded corners, status dots and the `↻` fallback-face glyph reaches a channel difference of 9, which `0.01` does not absorb
+(#282).
 
 The Sessions fixture's working session runs a 13-task plan (7 done, Task 8 running) under a basename long enough to ellipsise, and the idle one holds a
 finished `TaskCreate` list, so the shots carry both task-pill states, the drawer card's `Plan · …` head and its phone fold. `StageOpts.layout` seeds the

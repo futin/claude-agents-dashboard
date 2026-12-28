@@ -32,9 +32,10 @@ interface ShotCase extends StageOpts {
 const AA_NOISE = 0.01;
 
 /**
- * Two shots see wider noise from the same quirk, depending on what the shared browser drew before them: the Git Matrix at 1280 (rounded corners and status
- * dots) and Configs daylight 1921 (the `↻` refresh glyph, drawn in a system fallback face). Channel differences reach 8, which needs a pixelmatch threshold of
- * 0.0227 (measured 2026-10-26 from the 2026-10-24 git-matrix failure); 0.03 leaves headroom and still fails a real token change (#282).
+ * Some shots see wider noise from the same quirk, depending on what the shared browser drew before them: the Git Matrix and Inspector at 1280 (rounded corners
+ * and status dots) and Configs daylight 1921 (the `↻` refresh glyph, drawn in a system fallback face). Channel differences reach 9, on the Inspector's *needs
+ * you* row (2026-12-28); the 8 of the 2026-10-24 git-matrix failure needs a pixelmatch threshold of 0.0227, so 0.03 leaves headroom and still fails a real
+ * token change (#282).
  */
 const AA_NOISE_WIDE = 0.03;
 
@@ -45,9 +46,16 @@ const AA_NOISE_WIDE = 0.03;
  */
 const ROUTINES = (c: ShotCase): ShotCase => (c.section === 'routines' ? { ...c, threshold: AA_NOISE } : c);
 
-/** Only the one Configs shot whose refresh glyph flakes takes `AA_NOISE_WIDE`; every other Configs shot stays at zero tolerance. */
-const CONFIGS_1921 = (c: ShotCase): ShotCase =>
-  c.section === 'configs' && c.theme === 'daylight' && c.width === 1921 && c.kind === 'shot' ? { ...c, threshold: AA_NOISE_WIDE } : c;
+/**
+ * Every Analytics and Configs shot draws the round `.icon-refresh` button, whose right edge shows the same one-step noise (7 pixels, every channel off by at
+ * most 1), so they all take `AA_NOISE`; the one Configs shot whose refresh glyph flakes takes `AA_NOISE_WIDE`. React 18 shows it as well (5 of 120 runs), React
+ * 19 more often (39 of 120, both measured 2026-12-28 on Chromium 161).
+ */
+const REFRESH_BUTTON = (c: ShotCase): ShotCase => {
+  if (c.section !== 'analytics' && c.section !== 'configs') return c;
+  const wide = c.section === 'configs' && c.theme === 'daylight' && c.width === 1921 && c.kind === 'shot';
+  return { ...c, threshold: wide ? AA_NOISE_WIDE : AA_NOISE };
+};
 
 const OTHER_THEMES: ThemeId[] = ['midnight', 'amber', 'graphite', 'nightshift'];
 
@@ -74,7 +82,7 @@ const PROJ = {
 const ACCOUNTS = { theme: 'daylight' as ThemeId, contentWidth: 'fixed' as const, fixtures: twoAccounts };
 
 const CASES: ShotCase[] = [
-  ...SECTIONS.flatMap((s) => casesFor(s.id)).map(ROUTINES).map(CONFIGS_1921),
+  ...SECTIONS.flatMap((s) => casesFor(s.id)).map(ROUTINES).map(REFRESH_BUTTON),
   { section: 'sessions', theme: 'daylight', width: 1280, contentWidth: 'fixed', query: '?session=' + FIXTURE_SESSION_ID, kind: 'detail' },
   // The phone drawer folds the fixture plan's card to one `Plan 7/13 · …` line; the 1280 detail above pins its ellipsised `Plan · …` head.
   { section: 'sessions', theme: 'daylight', width: 375, contentWidth: 'fixed', query: '?session=' + FIXTURE_SESSION_ID, kind: 'detail' },
@@ -85,7 +93,7 @@ const CASES: ShotCase[] = [
   // an idle session on lumen-cli so the join draws all three chips.
   { ...GIT, width: 1280, storage: { 'management.gitLayout': 'matrix' }, kind: 'git-matrix', threshold: AA_NOISE_WIDE },
   { ...GIT, width: 375, storage: { 'management.gitLayout': 'inspector' }, kind: 'git-inspector' },
-  { ...GIT, width: 1280, storage: { 'management.gitLayout': 'inspector' }, kind: 'git-inspector' },
+  { ...GIT, width: 1280, storage: { 'management.gitLayout': 'inspector' }, kind: 'git-inspector', threshold: AA_NOISE_WIDE },
   { ...GIT, width: 375, storage: { 'management.gitLayout': 'branches' }, kind: 'git-branches' },
   { ...GIT, width: 1280, storage: { 'management.gitLayout': 'branches' }, kind: 'git-branches' },
   // Projects with a pinned folder that is gone, so every layout shows the `Folder gone` chip.
