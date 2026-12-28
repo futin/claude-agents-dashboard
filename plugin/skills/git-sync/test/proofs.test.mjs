@@ -3,7 +3,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import { git, mergeProof, netDiffContained } from '../tools/git-sync.mjs'
+import { git, mergeProof, netDiffContained, supersededProof } from '../tools/git-sync.mjs'
 import { world } from './world.mjs'
 
 const REF = 'origin/main'
@@ -347,4 +347,17 @@ test('T5.20 a picked change stays contained when the trunk then edits other line
   const ctx = w.ctx(w.a)
   assert.equal(netDiffContained(ctx, `${tip}^`, tip, REF), true)
   assert.equal(mergeProof(ctx, tip, REF), 'M2')
+})
+
+test('T5.21 a branch with no history in common with the trunk, such as gh-pages, is neither merged nor superseded', (t) => {
+  const w = world(t)
+  w.git(w.a, 'checkout', '--orphan', 'pages')
+  w.git(w.a, 'rm', '-rf', '.')
+  const tip = w.commit(w.a, { file: 'index.html', content: 'site\n', msg: 'publish the site' })
+  w.git(w.a, 'checkout', 'main')
+
+  const ctx = w.ctx(w.a)
+  assert.equal(git(w.a, ['merge-base', REF, tip], { env: ctx.env }).status, 1, 'precondition: no common ancestor')
+  assert.equal(mergeProof(ctx, tip, REF), null)
+  assert.equal(supersededProof(ctx, tip, REF), null)
 })

@@ -101,7 +101,7 @@ const sized = (sizes, tail) => {
   return [...recs, ...turns('z', 0, tail)]
 }
 
-test('8A. a row exactly at both floors is flagged (inclusive)', () => {
+test('8A. a row exactly at the absolute floor is flagged (inclusive)', () => {
   const c = rowsOf(analyze(sized([100_000], 10)))
   assert.equal(c.tokenTurns, 250_000)
   assert.equal(c.flagged.length, 1)
@@ -142,6 +142,21 @@ test('8D. at most five rows are flagged, largest first, share to 3 decimals', ()
   // Every one of the seven clears both floors, so the cap — not the floors — is what drops two.
   assert.equal(c.byTool[0].results, 7)
   assert.deepEqual(c.threshold, { minTokenTurns: 250_000, minShare: 0.05, max: 5 })
+})
+
+test('8E. a row exactly at the share floor is flagged (inclusive), one just under it is not', () => {
+  const world = (smallChars) => rowsOf(analyze([
+    T('big', [U('rb', 'Read', { file_path: '/big.ts' })]), R('rb', 'x'.repeat(1_140_000)),
+    ...turns('p', 0, 9),
+    T('small', [U('rs', 'Read', { file_path: '/small.ts' })]), R('rs', 'x'.repeat(smallChars)),
+    ...turns('z', 0, 10)
+  ]))
+  // big: 285,000 tokens × 20 turns = 5,700,000; small: 30,000 × 10 = 300,000, which is 5% of the 6,000,000 total.
+  const at = world(120_000)
+  assert.equal(at.tokenTurns, 6_000_000)
+  assert.deepEqual(at.flagged.map(r => [r.target, r.tokenTurns, r.share]), [['/big.ts', 5_700_000, 0.95], ['/small.ts', 300_000, 0.05]])
+  // One token less: 299,990 is still over the absolute floor, so only the share floor drops it.
+  assert.deepEqual(world(119_996).flagged.map(r => r.target), ['/big.ts'])
 })
 
 test('9. target labels', () => {
