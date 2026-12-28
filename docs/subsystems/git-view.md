@@ -57,8 +57,8 @@ Unpin / Open folder controls), so none fetches for itself, and they share `GitPa
 folder), **1** a note (no remote, a detached HEAD, a gone upstream, stale branches, an unreadable or not-a-repo pin). The worst severity is the level: 3 is
 `needs`, 2 is `look`, 1 or none is `quiet`, and any non-`ok` state is `dead`. The rank is `needs`, `look`, `quiet`, `dead`, then the summed severity
 descending, then pin order, so a repo moves between levels but equal repos never reorder. A branch is **stale** at `behind >= 20` or untouched for 7 days.
-**Calm:** uncommitted work under a session whose status is `working`, on the repo's checked-out branch, is sev 1 with `calm: true` and adds no Sync verb. Only a
-`working` agent calms it: a waiting or idle one does not. The Sync menu names that commit all the same (**The keys**, below).
+**Calm:** uncommitted work under a session that the join below reads as `working`, on the repo's checked-out branch, is sev 1 with `calm: true` and adds no Sync
+verb. Only a `working` agent calms it: a waiting or idle one does not. The Sync menu names that commit all the same (**The keys**, below).
 **The stale count** (`gitStaleCount`) covers the branches the server cut too (it lists the newest 50). They are at least as old as the last listed one, so when
 that one is untouched for 7 days they are all stale and the count is exact; otherwise nothing is known of them and it reads as a minimum, `5+` (`gitStaleText`).
 The level's note, the Matrix cell and the Inspector's header and foot all print this one count.
@@ -66,8 +66,10 @@ The level's note, the Matrix cell and the Inspector's header and foot all print 
 **The session join** (`agentOn`). `GitView` reads `useSessions({limit: 50})`, the same cap Sync's run scan uses. A session sits on a branch when its
 `projectPath` equals or lies under the repo's `toplevel`, its pin `path`, its `mainWorktree` (so a pin on a linked worktree finds the agent in the main
 checkout, whose branch carries no `worktreePath`), or that branch's `worktreePath`, **and** its `gitBranch` is that branch. Status
-`working` reads `working`, `question` reads `waiting` (`needs answer`), `idle` reads `idle <age>`, and `incomplete` is no agent; several sessions on one
-branch pick working over waiting over idle, then the most recent.
+`working` reads `working`, `question` reads `waiting` (`needs answer`), `idle` reads `idle <age>`. `incomplete` is no agent, with one exception: a row with
+`turnOpen` and a live process (`stopState` or `processLive`) is an agent in one long command, silent for longer than the Active window
+([session status](session-status.md#the-status-machine-the-left-dot)), and reads `working`. A terminal session carries neither process field, so a silent
+one is still no agent. Several sessions on one branch pick working over waiting over idle, then the most recent.
 
 **The keys** (`GitKeys`). What Sync would do is one list of steps, `gitSyncSteps` in `client/src/lib/gitLevels.ts`: commit, pull, push, prune, in the order
 git-sync does them. **Sync** is labelled with them (`Sync · commit + pull + push + prune`, `gitSyncVerbs`; work on the trunk reads `update main`) and the menu

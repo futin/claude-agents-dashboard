@@ -64,12 +64,12 @@ control (the type is a column now, not a collapsible header) and the
   `shared/frontmatter.ts` is shared because both sides parse it: `lib/management.ts` here, and `configs/FileBlock.tsx` to strip the block off a body.
 - **Scopes:** global = `~/.claude/{skills,agents,commands,rules,hooks,CLAUDE.md,settings*}`
   **plus every installed plugin's subtree** (`plugins/installed_plugins.json` →
-  installPath → skills/agents/commands/rules/hooks.json), items tagged `plugin:<name>`.
+  installPath → skills/agents/commands/rules/hooks), items tagged `plugin:<name>`.
   Project = `<cwd>/.claude/*` + root CLAUDE.md, items tagged `project`. **MCP servers**, in Claude Code's own scope names:
-  global lists `user` (root `mcpServers` of the identity file, see below) then `plugin:<name>` (a plugin's `.mcp.json`, and its manifest's
-  `mcpServers` — inline, or a path that stays inside installPath); a project lists `local` (`projects[<cwd>].mcpServers` of
+  global lists `user` (root `mcpServers` of the identity file, see below) then `plugin:<name>` (what the plugin declares,
+  see the next bullet); a project lists `local` (`projects[<cwd>].mcpServers` of
   the same file) then `project` (`<cwd>/.mcp.json`). `disabled` only says what disk says: the plugin is disabled, or the name is
-  in that project entry's `disabledMcpServers`/`disabledMcpjsonServers`. No dedupe across scopes. The group sits right after
+  in that project entry's `disabledMcpServers`/`disabledMcpjsonServers`. No dedupe across scopes or plugins. The group sits right after
   Plugins (first in a project), and its detail card renders from the payload — no FileBlock, see Invariants. Recent projects
   come from transcript cwds (same lookback as sessions, except pinned ones — below), deduped by cwd, newest-first.
   The two cwds are read once per transcript and kept in memory against its mtime and size (`cwdCache` in `management.ts`), so a list rebuild parses
@@ -112,6 +112,12 @@ control (the type is a column now, not a collapsible header) and the
   reading as recently active (see [session-scan](session-scan.md) §Archived-session filter). The
   servable-path set (`collectServablePaths`) is deliberately *not* narrowed that way: a file
   already listed in an open panel must keep serving.
+- **What a plugin declares (#955):** `mcpServers` and `hooks` have the same accepted shapes, read by one function (`pluginDeclarations`): the default file
+  (`.mcp.json`, `hooks/hooks.json`), then the manifest's field — a path that ends in `.json` and stays inside installPath, an inline map, or an array of both.
+  An MCP file may be wrapped (`{"mcpServers": {…}}`) or flat (`{"gh": {…}}`, where only an entry with a `command` or `url` counts); a flat hooks file is
+  refused, as Claude Code refuses it, and a project's own `.mcp.json` is read wrapped only. A server name declared twice in one plugin is one row, from the
+  later declaration; hooks never replace each other. Not read: the manifest's `skills`, `agents` and `commands`, and a `.mcpb`/`.dxt` bundle or a URL
+  named by `mcpServers`.
 - **Pinned projects (#161):** the list is recent ∪ pinned. `api.ts` passes the stored pins
   (`settings.ts` `getPinnedProjects()`) into `listRecentProjects` as `pinnedDirs`, the same injection
   as `archivedIds`; a pinned dir with nothing inside the lookback contributes its newest transcript at
@@ -205,15 +211,19 @@ control (the type is a column now, not a collapsible header) and the
   (`~/.claude.json` beside `~/.claude`, `<folder>/.claude.json` inside any other `CLAUDE_CONFIG_DIR`, #890; large, private) is
   read by `management.ts` for its two `mcpServers` locations and the project entry's `disabledMcpServers`/`disabledMcpjsonServers` and nothing else, parsed at
   most once per (path, mtime, size). `account.ts` and `account-folders.ts` read its `oauthAccount`, for who is signed in. It is **never servable** —
-  nor is any `.mcp.json`, project or plugin: each can hold `env` values, and `normalizeMcpServers`
+  nor is any `.mcp.json`, project or plugin, even one that a manifest names as its hooks file: each can hold `env` values, and `normalizeMcpServers`
   reduces `env`/`headers` to key names so no value reaches the payload, and passes `command` through `scrubSecretText`, `args` through `redactArgs` and `url`
   through `redactUrl` (#408, #851); every row's description is scrubbed too, so a list row shows the same text as the file behind it. (A plugin
   manifest with inline `mcpServers` stays servable as the Plugins row's file, through the same JSON redactor as a settings file, below.)
 - **⚠️ Settings files and plugin manifests are served redacted, to every peer (#355, #408).** `settings.json` and `settings.local.json` directly under a `.claude`
-  dir or the login folder the server reads, whatever `CLAUDE_CONFIG_DIR` calls it (#890), a plugin's `.claude-plugin/plugin.json` and a plugin's `hooks/hooks.json`, stay viewable, but `readServableFile` parses them whole and re-serializes through `redactSettings`: every `env`,
-  `headers` and `apiKeyHelper` value, at any depth, becomes `[redacted]`, and an object under those keys keeps its key names. **It fails closed:** JSON that does not parse answers null (HTTP 404), never the raw text, and it never edits the raw text by
-  pattern, because a duplicate or escaped `env` key would slip past that. The cap applies to the redacted text, so `truncated` describes that text while `size` stays
-  the byte size on disk. The answer does not vary by peer: `resolvePeer` reads a tunnel without `X-Forwarded-For` as `local`, so a per-peer answer would rest the
+  dir or the login folder the server reads, whatever `CLAUDE_CONFIG_DIR` calls it (#890), a plugin's `.claude-plugin/plugin.json`
+  and a plugin's hooks files (`hooks/hooks.json`, and any other `.json` file its manifest declares hooks in, known by the `hooks` object at its root, #955),
+  stay viewable, but `readServableFile` parses them whole and re-serializes through `redactSettings`: every `env`, `headers` and `apiKeyHelper` value, at any
+  depth, becomes `[redacted]`, and an object under those keys keeps its key names; `args` and `url` are redacted as in a row, in an entry shaped like a server
+  outside `mcpServers` too. **It fails closed:** JSON that does not parse answers null (HTTP 404), never the raw text (elsewhere, a `.json` file
+  that does not parse is refused only when it names `hooks`), and it never edits the raw text by pattern, because a duplicate or escaped `env`
+  key would slip past that. The cap applies to the redacted text, so `truncated` describes that text while `size` stays the byte size on disk.
+  The answer does not vary by peer: `resolvePeer` reads a tunnel without `X-Forwarded-For` as `local`, so a per-peer answer would rest the
   secret on that header. The cost is that the owner too sees `[redacted]` here and opens the file in an editor to read a value. Under any other secret-named key
   (`"options": {"password": …}`) a string or number goes too, and so do those in a list and the direct ones of an object; an empty string, a boolean and null
   stay. An object inside that list, or an object or list inside that object, is decided by its own keys as if the secret name were not there: `hooks.SessionStart`
@@ -270,7 +280,7 @@ control (the type is a column now, not a collapsible header) and the
   links out, or `CLAUDE.md -> .env` (a gitignored secret inside the repo itself) would otherwise land in the servable set and be read by any LAN peer,
   no token. That is why it refuses every link rather than only links that leave the tree, at the cost of an in-repo `CLAUDE.md -> AGENTS.md` not being
   listed. A link above the root (macOS's `/var`) is fine. `readPlugin` holds a plugin to its `installPath` through the same `linkFilter`, disabled plugins
-  included: a linked skill, agent, command or rule, or one under a linked folder, is dropped and not counted; a linked `hooks.json` gives no hooks; a linked
+  included: a linked skill, agent, command or rule, or one under a linked folder, is dropped and not counted; a linked hooks file gives no hooks; a linked
   hook script keeps its row without a script path; a linked `plugin.json` counts as absent, so name and version come from the registry; and a linked
   `.mcp.json`, or a linked file the manifest names, gives no servers. An `installPath` that is itself a link is fine, and an entry without one reads nothing.
   `test/guards/config-secrets.test.ts` fails on a reader call in `management.ts` that skips the filter. The global scope and the memory store (both under `~/.claude`) are deliberately not

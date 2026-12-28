@@ -121,12 +121,23 @@ export function run(): number {
     assert.strictEqual(gitLevelOf(r, ps), 'quiet');
   })) p++; else f++;
 
-  if (test('problems: question, idle and incomplete sessions leave dirty at sev 3', () => {
+  if (test('problems: question, idle and ended (incomplete, no open turn) sessions leave dirty at sev 3', () => {
     const r = okRepo('a', { branch: 'feat', onTrunk: false, uncommitted: 3 });
     for (const status of ['question', 'idle', 'incomplete'] as const) {
       const d = only(r, 'dirty', [sess({ status })]);
       assert.strictEqual(d?.sev, 3, status);
       assert.strictEqual(d?.calm, undefined, status);
+    }
+  })) p++; else f++;
+
+  if (test('problems: a session silent mid-turn with a live process calms dirty and keeps commit off the Sync key, as a working one does', () => {
+    const r = okRepo('a', { branch: 'feat', onTrunk: false, uncommitted: 3 });
+    assert.ok(assessGitRepo(r, [], NOW).verbs.includes('commit'), 'with no agent the key offers commit');
+    for (const alive of [{ stopState: 'ready' }, { processLive: true }] as const) {
+      const ss = [sess({ status: 'incomplete', turnOpen: true, ...alive })];
+      assert.deepStrictEqual(only(r, 'dirty', ss), only(r, 'dirty', [sess()]), JSON.stringify(alive));
+      assert.strictEqual(only(r, 'dirty', ss)?.calm, true, JSON.stringify(alive));
+      assert.ok(!assessGitRepo(r, ss, NOW).verbs.includes('commit'), JSON.stringify(alive));
     }
   })) p++; else f++;
 
@@ -267,13 +278,33 @@ export function run(): number {
     assert.strictEqual(agentOn({ ...r, mainWorktree: null }, 'feat/x', [inMain]), null);
   })) p++; else f++;
 
-  if (test('agentOn: projectPath null → none; branch null → none; missing repo → none; branch mismatch → none; incomplete → none', () => {
+  if (test('agentOn: projectPath null → none; branch null → none; missing repo → none; branch mismatch → none', () => {
     const r = okRepo('a');
     assert.strictEqual(agentOn(r, 'feat', [sess({ projectPath: null })]), null);
     assert.strictEqual(agentOn(r, null, [sess()]), null);
     assert.strictEqual(agentOn({ dirName: 'a', name: 'a', path: '/p/a', state: 'missing' }, 'feat', [sess()]), null);
     assert.strictEqual(agentOn(r, 'feat', [sess({ gitBranch: 'other' })]), null);
-    assert.strictEqual(agentOn(r, 'feat', [sess({ status: 'incomplete' })]), null);
+  })) p++; else f++;
+
+  if (test('agentOn: incomplete is a working agent only with an open turn and a live process', () => {
+    const r = okRepo('a');
+    const on = (over: Partial<Session>) => agentOn(r, 'feat', [sess({ status: 'incomplete', ...over })]);
+    const working = { kind: 'working', label: 'working', sessionId: 's1' };
+    assert.deepStrictEqual(on({ turnOpen: true, stopState: 'ready' }), working);
+    assert.deepStrictEqual(on({ turnOpen: true, processLive: true }), working);
+    assert.strictEqual(on({}), null, 'the turn ended');
+    assert.strictEqual(on({ stopState: 'ready' }), null, 'the turn ended, the process lingers');
+    assert.strictEqual(on({ processLive: true }), null, 'the turn ended, the process lingers');
+    assert.strictEqual(on({ turnOpen: true }), null, 'nothing says the process is alive');
+  })) p++; else f++;
+
+  if (test('agentOn: an agent silent mid-turn beats a newer question; of it and a working one the newer wins', () => {
+    const r = okRepo('a');
+    const silent = sess({ id: 'silent', status: 'incomplete', turnOpen: true, stopState: 'ready', updatedMs: NOW - 5 * 60_000 });
+    const q = sess({ id: 'q', status: 'question', updatedMs: NOW });
+    assert.strictEqual(agentOn(r, 'feat', [q, silent])?.sessionId, 'silent');
+    assert.strictEqual(agentOn(r, 'feat', [silent, q])?.sessionId, 'silent');
+    assert.strictEqual(agentOn(r, 'feat', [silent, sess({ id: 'w', updatedMs: NOW })])?.sessionId, 'w');
   })) p++; else f++;
 
   if (test('agentOn: working beats a newer idle; of two idle the newer wins; labels "working", "needs answer", "idle 40m"', () => {

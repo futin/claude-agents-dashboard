@@ -4,7 +4,7 @@
  * settings for the global scope (~/.claude, including every installed
  * plugin's subtree) and for individual project scopes (<cwd>/.claude), plus
  * the MCP servers each scope declares (the login folder's .claude.json, <cwd>/.mcp.json,
- * plugin .mcp.json) — env/header values redacted to key names here, commands,
+ * a plugin's .mcp.json and manifest) — env/header values redacted to key names here, commands,
  * args and urls scrubbed of secret-shaped values (#408) by `redact.ts`.
  *
  * Also owns the project lists and the pin rows every pinned-project reader shares ({@link listRecentProjects}, {@link listOlderProjects},
@@ -264,7 +264,7 @@ function resolveScriptPath(command: string, allowedRoots: string[]): string | nu
 /**
  * Flatten a `hooks` config object ({ Event: [{ matcher?, hooks: [{type,
  * command}] }] }) into HookInfo rows. Handles both settings.json's `hooks`
- * key and a plugin's hooks/hooks.json (pass `pluginRoot` to substitute
+ * key and what a plugin declares (pass `pluginRoot` to substitute
  * `${CLAUDE_PLUGIN_ROOT}` and allow scripts under the plugin).
  */
 export function readHooksConfig(
@@ -376,32 +376,10 @@ export function normalizeMcpServers(raw: unknown, source: string, declaredIn: st
   return rows.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 }
 
-/** A `.mcp.json`-shaped file's `mcpServers`, or [] when it is absent or malformed. */
+/** A project's `.mcp.json`: its `mcpServers`, or [] when it is absent or malformed. A plugin's own file has a second form, {@link pluginServerMap}. */
 async function readMcpJson(p: string, source: string, disabledNames: ReadonlySet<string>): Promise<McpServerInfo[]> {
   const json = await readJsonIfFile(p);
   return isObject(json) ? normalizeMcpServers(json.mcpServers, source, p, disabledNames) : [];
-}
-
-/**
- * A plugin's servers: `<installPath>/.mcp.json`, plus the manifest's `mcpServers` — inline when it
- * is an object, a file when it is a string that resolves inside installPath (anything else ignored). A file behind a link is not read.
- */
-async function readPluginMcp(
-  installPath: string, links: LinkFilter, manifest: JsonObject | null, manifestPath: string, source: string, enabled: boolean
-): Promise<McpServerInfo[]> {
-  const disabled = new Set<string>();
-  const markAll = (rows: McpServerInfo[]) => rows.map(r => ({ ...r, disabled: !enabled }));
-  const readInside = async (p: string): Promise<McpServerInfo[]> => (await links.inside(p) ? readMcpJson(p, source, disabled) : []);
-  const rows = await readInside(path.join(installPath, '.mcp.json'));
-  const declared = manifest ? manifest.mcpServers : undefined;
-  if (isObject(declared)) {
-    rows.push(...normalizeMcpServers(declared, source, manifestPath, disabled));
-  } else if (typeof declared === 'string') {
-    const resolved = path.resolve(installPath, declared);
-    const rel = path.relative(installPath, resolved);
-    if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) rows.push(...await readInside(resolved));
-  }
-  return markAll(rows);
 }
 
 /* ---------------------------------------------------------------- plugins */
@@ -414,6 +392,44 @@ interface PluginScan {
   rules: ConfigItem[];
   hooks: HookInfo[];
   mcpServers: McpServerInfo[];
+}
+
+/** One map a plugin declares under `mcpServers` or `hooks`, and the file it stands in. */
+interface PluginDeclaration {
+  map: JsonObject;
+  declaredIn: string;
+}
+
+/**
+ * Every map a plugin declares for one manifest field, later ones last: its default file, then the manifest's `declared` value — a path, an inline map, or an
+ * array of both. The one reader of these shapes, for `mcpServers` and `hooks` alike, so that a shape cannot be known for one and not for the other (#955).
+ *
+ * A path must end in `.json`, as Claude Code requires; {@link readServableFile} relies on it to redact a declared hooks file by key. It must also stay inside
+ * installPath and be reached through no link. A file named twice counts once, at its last place. Anything else is skipped, a bundle or a URL included.
+ */
+async function pluginDeclarations(
+  plugin: { installPath: string; links: LinkFilter; manifestPath: string }, defaultFile: string, declared: unknown, mapOf: (json: JsonObject) => unknown
+): Promise<PluginDeclaration[]> {
+  const { installPath, links, manifestPath } = plugin;
+  const found = new Map<unknown, PluginDeclaration>();
+  for (const entry of [defaultFile, ...(Array.isArray(declared) ? declared : [declared])]) {
+    if (isObject(entry)) found.set(entry, { map: entry, declaredIn: manifestPath });
+    if (typeof entry !== 'string' || !entry.endsWith('.json')) continue;
+    const file = path.resolve(installPath, entry);
+    const rel = path.relative(installPath, file);
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) continue;
+    const json = await links.inside(file) ? await readJsonIfFile(file) : null;
+    const map = isObject(json) ? mapOf(json) : null;
+    found.delete(file);
+    if (isObject(map)) found.set(file, { map, declaredIn: file });
+  }
+  return [...found.values()];
+}
+
+/** The server map of a plugin's MCP file: `mcpServers` when the file has that key, else the file itself, less what does not look like a server. */
+function pluginServerMap(json: JsonObject): unknown {
+  if (Object.hasOwn(json, 'mcpServers')) return json.mcpServers;
+  return Object.fromEntries(Object.entries(json).filter(([, e]) => isObject(e) && (typeof e.command === 'string' || typeof e.url === 'string')));
 }
 
 async function readPlugin(key: string, installPath: string, version: string | null, enabled: boolean): Promise<PluginScan> {
@@ -433,20 +449,23 @@ async function readPlugin(key: string, installPath: string, version: string | nu
   const links = await linkFilter(installPath);
   const readInside = async (p: string) => (await links.inside(p) ? await readJsonIfFile(p) as Record<string, unknown> | null : null);
   const manifestPath = path.join(installPath, '.claude-plugin', 'plugin.json');
-  const hooksPath = path.join(installPath, 'hooks', 'hooks.json');
-  const [manifest, hooksJson, skills, agents, commands, rules] = await Promise.all([
+  const [manifest, skills, agents, commands, rules] = await Promise.all([
     readInside(manifestPath),
-    readInside(hooksPath),
     links.items(readSkillsDir(path.join(installPath, 'skills'), source)),
     links.items(readMdDir(path.join(installPath, 'agents'), source, 1)),
     links.items(readMdDir(path.join(installPath, 'commands'), source)),
     links.items(readMdDir(path.join(installPath, 'rules'), source, 1))
   ]);
 
-  const hooks = hooksJson
-    ? await links.hooks(readHooksConfig(hooksJson.hooks ?? hooksJson, source, hooksPath, [installPath], installPath))
-    : [];
-  const mcpServers = await readPluginMcp(installPath, links, manifest, manifestPath, source, enabled);
+  const plugin = { installPath, links, manifestPath };
+  const [hookMaps, serverMaps] = await Promise.all([
+    pluginDeclarations(plugin, 'hooks/hooks.json', manifest?.hooks, json => json.hooks),
+    pluginDeclarations(plugin, '.mcp.json', manifest?.mcpServers, pluginServerMap)
+  ]);
+  const hooks = await links.hooks(hookMaps.flatMap(d => readHooksConfig(d.map, source, d.declaredIn, [installPath], installPath)));
+  const servers = serverMaps.flatMap(d => normalizeMcpServers(d.map, source, d.declaredIn, new Set()));
+  // Claude Code merges the declarations by name, the later one winning; hooks never replace each other.
+  const mcpServers = [...new Map(servers.map(m => [m.name, { ...m, disabled: !enabled }])).values()];
 
   return {
     info: {
@@ -1039,7 +1058,7 @@ export function resolvableDirNames(config: Partial<Config>, options: ProjectsOpt
  * project scopes. Exact membership only — secrets under the same roots
  * (~/.claude/.credentials.json, history.jsonl, project .env) are never
  * members because no scanner emits them. Settings files and plugin manifests
- * are members, and {@link readServableFile} redacts them, and plugin hooks.json files, on the way out; it scrubs every other body (#628).
+ * are members, and {@link readServableFile} redacts them, and plugin hooks files, on the way out; it scrubs every other body (#628).
  */
 export async function collectServablePaths(config: Partial<Config>, options: ProjectsOptions = {}): Promise<Set<string>> {
   return servablePathsOf(listRecentProjects(config, options), options.homeDir);
@@ -1063,7 +1082,8 @@ async function servablePathsOf(projects: ProjectRef[], homeDir: string | undefin
       }
     }
     for (const hook of scope.hooks) {
-      allowed.add(hook.declaredIn);
+      // A manifest can name any .json file as its hooks file; a `.mcp.json` stays out all the same, as below.
+      if (path.basename(hook.declaredIn) !== '.mcp.json') allowed.add(hook.declaredIn);
       if (hook.scriptPath) allowed.add(hook.scriptPath);
     }
     for (const s of scope.settings) {
@@ -1090,6 +1110,19 @@ function isSettingsPath(p: string, homeDir?: string): boolean {
 /** True for a plugin's `hooks/hooks.json`: its hook commands are scrubbed in the scope payload, so the served file must be too. */
 function isPluginHooksPath(p: string): boolean {
   return path.basename(p) === 'hooks.json' && path.basename(path.dirname(p)) === 'hooks';
+}
+
+/**
+ * True for a `.json` body with a `hooks` object at its root, the one form of a hooks file that a plugin manifest names, wherever it lies (#955): such a file
+ * can hold `env` values beside its hooks. Text that does not parse counts when it names `hooks`, so the caller refuses it instead of serving it as text.
+ */
+function isHooksBody(text: string): boolean {
+  try {
+    const json: unknown = JSON.parse(text);
+    return isObject(json) && isObject(json.hooks);
+  } catch {
+    return text.includes('"hooks"');
+  }
 }
 
 /** True for a plugin's `.claude-plugin/plugin.json`, which can declare inline `mcpServers` (#408). */
@@ -1144,7 +1177,7 @@ export async function servablePathsFor(
 
 /**
  * Serve one enumerated file. Null on any rejection (relative path, `..`
- * survivor, non-member, unreadable, a settings file, plugin manifest or plugin hooks.json that does not parse) — the
+ * survivor, non-member, unreadable, a settings file, plugin manifest or plugin hooks file that does not parse) — the
  * API layer distinguishes 403 vs 404 by re-checking membership itself. Every body is scrubbed: settings-shaped JSON through {@link redactSettings},
  * everything else through {@link scrubSecretText} (#628). `homeDir` is the one `allowed` was built with, a test seam.
  */
@@ -1154,7 +1187,7 @@ export async function readServableFile(p: string, allowed: Set<string>, cap = FI
   try {
     const stat = await fsp.stat(p);
     if (!stat.isFile()) return null;
-    if (isSettingsPath(p, homeDir) || isPluginManifestPath(p) || isPluginHooksPath(p)) {
+    if (isSettingsPath(p, homeDir) || isPluginManifestPath(p) || isPluginHooksPath(p) || (p.endsWith('.json') && isHooksBody(await fsp.readFile(p, 'utf8')))) {
       // Parsed whole and never edited as text: a duplicate or escaped `env` key would slip past a text edit, and a cap applied first would cut the JSON.
       const text = Buffer.from(JSON.stringify(redactSettings(JSON.parse(await fsp.readFile(p, 'utf8'))), null, 2));
       return { path: p, content: text.subarray(0, cap).toString('utf8'), size: stat.size, truncated: text.length > cap };

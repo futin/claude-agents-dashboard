@@ -131,10 +131,19 @@ function within(p: string, root: string): boolean {
 const AGENT_ORDER: Partial<Record<Session['status'], number>> = { working: 0, question: 1, idle: 2 };
 
 /**
+ * The row's status for the join. An `incomplete` row whose turn is open (`turnOpen`) and whose process is alive is an agent in one long command, so it reads
+ * as `working`: its files are not left behind. A terminal row carries no process evidence, so a silent one stays `incomplete`.
+ */
+function agentStatus(s: Session): Session['status'] {
+  const processAlive = !!s.stopState || !!s.processLive;
+  return s.status === 'incomplete' && !!s.turnOpen && processAlive ? 'working' : s.status;
+}
+
+/**
  * The session sitting on `branch` of this repo, or null (spec §5.2). The join is by path, not by name: a session counts when its launch directory lies under
  * the repo's toplevel, its pin path, its main worktree, or the worktree the branch is checked out in, and its own `gitBranch` is that branch. The main worktree
- * is asked for by name because `worktreePath` is null for a branch checked out there, which a pin on a linked worktree would miss. A working agent beats a
- * waiting one beats an idle one, then the most recently active.
+ * is asked for by name because `worktreePath` is null for a branch checked out there, which a pin on a linked worktree would miss. A working agent
+ * ({@link agentStatus}) beats a waiting one beats an idle one, then the most recently active.
  */
 export function agentOn(repo: RepoGitStats, branch: string | null, sessions: readonly Session[]): GitAgent | null {
   if (repo.state !== 'ok' || branch === null) return null;
@@ -142,16 +151,16 @@ export function agentOn(repo: RepoGitStats, branch: string | null, sessions: rea
   // `?? null`: an older server sends no field.
   const roots = [repo.toplevel, repo.path, repo.mainWorktree ?? null, worktree].filter(r => r !== null);
   let best: Session | null = null;
+  let bestOrder = Infinity;
   for (const s of sessions) {
-    if (s.gitBranch !== branch || s.projectPath === null || AGENT_ORDER[s.status] === undefined) continue;
+    const order = AGENT_ORDER[agentStatus(s)];
+    if (s.gitBranch !== branch || s.projectPath === null || order === undefined) continue;
     const at = s.projectPath;
     if (!roots.some(root => within(at, root))) continue;
-    if (best === null) { best = s; continue; }
-    const rank = AGENT_ORDER[s.status]! - AGENT_ORDER[best.status]!;
-    if (rank < 0 || (rank === 0 && s.updatedMs > best.updatedMs)) best = s;
+    if (best === null || order < bestOrder || (order === bestOrder && s.updatedMs > best.updatedMs)) { best = s; bestOrder = order; }
   }
   if (best === null) return null;
-  switch (best.status) {
+  switch (agentStatus(best)) {
     case 'working': return { kind: 'working', label: 'working', sessionId: best.id };
     case 'question': return { kind: 'waiting', label: 'needs answer', sessionId: best.id };
     default: return { kind: 'idle', label: `idle ${formatAgo(best.updatedMs)}`, sessionId: best.id };
