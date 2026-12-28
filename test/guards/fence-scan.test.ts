@@ -3,6 +3,9 @@
  * each wrong in its own way — a toggle on any fence line, backticks only, no more than three spaces — so a sample's `#` line became a plan's title or ended a
  * section, and a real marker after a code span was not seen (#865). A pattern or a `startsWith` for a line of three backticks or tildes anywhere else fails
  * here by file name, unless the list below says why that file reads a format of its own.
+ *
+ * The same module says where an inline code span ends. Three files each paired backticks in their own way, so a span in two backticks was read as text and its
+ * content as marks (#953). A second scanner below fails on a new pairing the same way, with a list of its own.
  */
 import assert from 'node:assert';
 import fs from 'node:fs';
@@ -35,6 +38,15 @@ const ALLOWED: Record<string, string> = {
   'test/guards/fence-scan.test.ts': 'this guard: its patterns and its samples'
 };
 
+const OWN_GUIDE_SPANS = 'a guide tool: reads only the pages of its own guide, none of which has a code span in two backticks';
+/** Files that pair backticks, or compare a character with one, by themselves, each with the reason. */
+const SPAN_ALLOWED: Record<string, string> = {
+  'server/lib/redact.ts': "a template literal's quotes in source text and commands, not Markdown",
+  'docs/guides/learning/dictation/tools/build.mjs': OWN_GUIDE_SPANS,
+  'docs/guides/learning/hooks/tools/build.mjs': OWN_GUIDE_SPANS,
+  'test/guards/fence-scan.test.ts': 'this guard: its samples'
+};
+
 /**
  * Whether `src` holds a pattern that starts a line, or an alternative, with a fence (three marks, written out or counted), or tests a line's start against
  * one. Any indent part, group or character class may come first.
@@ -45,6 +57,19 @@ export function readsFences(src: string): boolean {
   const pattern = new RegExp(String.raw`[\^|]${lead}${marks}`);
   const start = new RegExp(String.raw`(?:startsWith|indexOf)\(\s*['"\x60](?:\\?\x60){3}|(?:startsWith|indexOf)\(\s*['"\x60]~{3}`);
   return pattern.test(src) || start.test(src);
+}
+
+/**
+ * Whether `src` finds the end of a code span by itself: a class without the backtick between two backticks, a captured run with a back-reference to it, or a
+ * character compared with a backtick.
+ */
+export function pairsBackticks(src: string): boolean {
+  const tick = String.raw`\\?\x60`;
+  const classed = new RegExp(String.raw`${tick}\(?(?:\?:)?\[\^[^\]\n]*\x60[^\]\n]*\](?:[*+?]|\{[\d,]+\})*\)?${tick}`);
+  const captured = new RegExp(String.raw`\((?:\?<\w+>)?\x60(?:\+|\{[\d,]+\})\)[^\n]*\\(?:[1-9]|k<)`);
+  const quoted = String.raw`(?:'${tick}'|"${tick}")`;
+  const compared = new RegExp(String.raw`[=!]==?\s*${quoted}|${quoted}\s*[=!]==?|\bcase\s+${quoted}`);
+  return classed.test(src) || captured.test(src) || compared.test(src);
 }
 
 function sources(root: string, dir: string, out: string[] = []): string[] {
@@ -58,7 +83,7 @@ function sources(root: string, dir: string, out: string[] = []): string[] {
 }
 
 export function run(): number {
-  console.log('\n=== guard: one reader of Markdown fences ===\n');
+  console.log('\n=== guard: one reader of Markdown fences and code spans ===\n');
   let p = 0, f = 0;
   const root = findRepoRoot(path.dirname(fileURLToPath(import.meta.url)));
   const found = DIRS.flatMap(dir => sources(root, dir)).filter(rel => readsFences(fs.readFileSync(path.join(root, rel), 'utf8'))).sort();
@@ -91,6 +116,42 @@ export function run(): number {
 
   if (test('both homes and every listed file still have one', () => {
     assert.deepStrictEqual([...HOMES, ...Object.keys(ALLOWED)].filter(rel => !found.includes(rel)), []);
+  })) p++; else f++;
+
+  const spans = DIRS.flatMap(dir => sources(root, dir)).filter(rel => pairsBackticks(fs.readFileSync(path.join(root, rel), 'utf8'))).sort();
+
+  if (test('span scanner: finds each hand-written form the shared module replaced', () => {
+    for (const src of [
+      'const SPAN_RE = /(`+)(?!`)[^\\n]*?(?<!`)\\1(?!`)/g;',
+      "if (c === '`') { tick = !tick; continue; }",
+      'return s.split(/(`[^`]*`)/);',
+      'const INLINE_RE = /(`+)([\\s\\S]*?)\\1|\\*\\*x\\*\\*/;',
+      'const X = /`([^`\\n]+)`/g;',
+      'const X = /(?<run>`+)(.*?)\\k<run>/;',
+      'while (s[i + n] === "`") n++;',
+      "if ('`' !== ch) continue;",
+      "switch (ch) { case '`': break; }"
+    ]) assert.ok(pairsBackticks(src), src);
+  })) p++; else f++;
+
+  if (test('span scanner: a backtick in a comment, in a written string or in a pattern that pairs nothing is not a reader', () => {
+    for (const src of [
+      '// `a` and `b` are code, `[^x]*` too',
+      "const md = '`' + name + '`';",
+      'const cell = `\\`${name}\\``;',
+      'const re = new RegExp(`[^${chars}]*`);',
+      'const TEMPLATE_TEXT = /[^`\\n]*/y;',
+      'const len = /^(`+)\\s*$/.exec(line);'
+    ]) assert.ok(!pairsBackticks(src), src);
+  })) p++; else f++;
+
+  if (test('only shared/markdown-fence.ts, its generated copy and the listed files pair backticks', () => {
+    const stray = spans.filter(rel => !HOMES.includes(rel) && !(rel in SPAN_ALLOWED));
+    assert.deepStrictEqual(stray, [], `use codeSpanEnd or maskCodeSpans (shared/markdown-fence.ts):\n    ${stray.join('\n    ')}`);
+  })) p++; else f++;
+
+  if (test('both homes and every file listed for spans still pair backticks', () => {
+    assert.deepStrictEqual([...HOMES, ...Object.keys(SPAN_ALLOWED)].filter(rel => !spans.includes(rel)), []);
   })) p++; else f++;
 
   console.log(`\nfence-scan: ${p} passed, ${f} failed`);
