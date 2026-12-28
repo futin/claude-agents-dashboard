@@ -1,4 +1,4 @@
-/** Claude Configs' data hooks mounted in a browser, with the API answered by a stub: the index read (`useConfigsIndex`) and its `active` gate, the lazy
+/** Claude Configs' data hooks mounted in a browser, with the API answered by a stub: the index read (`useConfigsIndex`), the lazy
  * project scope (`useProjectScope`) and file text (`useFileContent`) with their per-refresh caches and what each keeps on screen while a re-read is out
  * or after it fails, and the scope context the rail and the page share (`ConfigsScopeProvider`, `useConfigsScope`, `scopeLabel`). */
 import assert from 'node:assert';
@@ -32,13 +32,10 @@ export async function run(): Promise<number> {
 
   // ── useConfigsIndex ─────────────────────────────────────────────────────
 
-  tally(await test('useConfigsIndex: inactive it fetches nothing and reads loading; active it reads /api/configs once and keeps the index', async () => {
+  tally(await test('useConfigsIndex: on mount it reads /api/configs once and keeps the index', async () => {
     dom.onFetch(() => json(index('one')));
     const before = dom.calls.length;
-    const r = await renderHook(({ active }: { active: boolean }) => useConfigsIndex(0, active), { active: false });
-    assert.deepStrictEqual(urls(before), []);
-    assert.deepStrictEqual(r.result.current, { index: null, loading: true, error: false });
-    await r.rerender({ active: true });
+    const r = await renderHook(() => useConfigsIndex(0), undefined);
     assert.deepStrictEqual(urls(before), ['/api/configs']);
     assert.deepStrictEqual(r.result.current, { index: index('one'), loading: false, error: false });
     await r.unmount();
@@ -188,12 +185,12 @@ export async function run(): Promise<number> {
 
   // ── ConfigsScopeProvider / useConfigsScope / scopeLabel ─────────────────
 
-  const provider = (active: boolean) => (children: ReactNode) => createElement(ConfigsScopeProvider, { active, children });
+  const provider = (children: ReactNode) => createElement(ConfigsScopeProvider, null, children);
 
   tally(await test('ConfigsScopeProvider: offers the pinned projects only, resolves an unknown persisted scope to global, and sets a pinned one', async () => {
     localStorage.setItem('configs.scope', JSON.stringify('-r-gone'));
     dom.onFetch(() => json(index('one', [project('-r-pin', true), project('-r-recent', false)])));
-    const r = await renderHook(() => useConfigsScope(), undefined, provider(true));
+    const r = await renderHook(() => useConfigsScope(), undefined, provider);
     const s = r.result.current;
     assert.deepStrictEqual(s.projects.map(x => x.dirName), ['-r-pin']);
     assert.strictEqual(s.scope, 'global', 'a persisted scope that is not pinned reads as global');
@@ -208,23 +205,16 @@ export async function run(): Promise<number> {
     localStorage.removeItem('configs.scope');
   }));
 
-  tally(await test('ConfigsScopeProvider: refresh bumps refreshKey and re-reads the index; inactive it reads nothing and offers no projects', async () => {
+  tally(await test('ConfigsScopeProvider: refresh bumps refreshKey and re-reads the index', async () => {
     dom.onFetch(() => json(index('one', [project('-r-pin', true)])));
-    let before = dom.calls.length;
-    const r = await renderHook(() => useConfigsScope(), undefined, provider(true));
+    const before = dom.calls.length;
+    const r = await renderHook(() => useConfigsScope(), undefined, provider);
     assert.strictEqual(r.result.current.refreshKey, 0);
     await act(async () => { r.result.current.refresh(); });
     await flush();
     assert.strictEqual(r.result.current.refreshKey, 1);
     assert.deepStrictEqual(urls(before), ['/api/configs', '/api/configs']);
     await r.unmount();
-
-    before = dom.calls.length;
-    const idle = await renderHook(() => useConfigsScope(), undefined, provider(false));
-    assert.deepStrictEqual(urls(before), []);
-    assert.deepStrictEqual(idle.result.current.projects, []);
-    assert.strictEqual(idle.result.current.scope, 'global');
-    await idle.unmount();
   }));
 
   tally(await test('useConfigsScope: outside its provider it throws', async () => {
