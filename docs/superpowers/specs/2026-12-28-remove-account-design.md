@@ -1,0 +1,125 @@
+# Remove an account from the dashboard
+
+Status: draft, waiting for approval. Builds on [accounts](2026-12-22-accounts-design.md); the living doc is `docs/subsystems/accounts.md`.
+
+## Intent
+
+Settings › Shared › Accounts can add, rename and sign in an account, but never take one away. A user who no longer wants an account here should be able to
+remove it with one button, without losing the sessions and usage it left behind.
+
+**Decided by the user (2026-12-28):**
+
+- Removing signs the login out on this machine. Its login folder stays on disk.
+- The account is marked as removed, not dropped: it leaves the lists and pickers, and its old sessions keep their badge and can be continued on another account.
+- Layout A of the [mockups](2026-12-28-remove-account-mockups/index.html): a quiet *Remove* in the account's row, with the question opening in the same row.
+
+**Non-goals:** deleting the login folder, a *Removed accounts* list with *Restore*, removing the main account, removing anything on claude.ai.
+
+**It fails if** plain `claude` in a terminal loses its login, if past usage is charged to another account, or if a removed account comes back by itself.
+
+## Approaches
+
+| Way | Trade-off | |
+| - | - | - |
+| **Mark the entry removed** | Old sessions stay readable. Each reader of the list has to be right about removed accounts. | **Picked** |
+| Drop the entry | Smallest change. Old sessions lose their badge, Claude refuses replies to them, and their usage has no name. | No |
+| *Sign out*, then *Remove from list* | Each step is simple. More buttons and states, and nearly everyone would click both. | No |
+
+## Design
+
+### D1. What is stored
+
+An entry in `accounts.json` gains `removedAtMs?: number`. Number, `addedAtMs`, name, badge and colour stay, because the number and the date decide which account
+older records belong to (`account-of.ts`, rule 5). `isStoredAccount` accepts the field only as a number, so `pnpm plugin:gen` has to run.
+
+An account **is removed** when its entry has `removedAtMs` and no login folder holds it. So a sign-in brings it back, in the dashboard or in a terminal, with
+its name, badge and history. The next read that sees such a folder also deletes `removedAtMs`, on the same terms as adding an entry (tries the lock once, never
+waits). Otherwise a later sign-out in a terminal would hide the account again. The desktop app naming the account does not bring it back.
+
+A server from before this change keeps the field when it writes, and lists the account as *Not signed in here*.
+
+### D2. What removing does
+
+`POST /api/accounts/:uuid/remove`, body `{}`, behind the write gate. It answers with the whole list, like the other account writes. New module:
+`server/lib/account-remove.ts`. In this order:
+
+1. **Refuse** with 409 and a reason:
+   - `unknown account`: not in the list, or removed already.
+   - `the main account cannot be removed`: one of its folders is the main login folder, or `~/.claude`. Signing that out would sign out plain `claude`.
+   - `a sign-in is already open`. A sign-in is refused in turn while a removal runs, and so is a second removal: `an account is being removed`.
+   - `accounts cannot be edited here`: checked first, so that nobody is signed out of an account that then cannot be marked.
+   - `N sessions are running on <name>. Stop them first, then remove it.` (`1 session is running …`). See D3.
+2. **Sign out** every folder that holds the account (two can): `claude auth logout`, with the program of `claudeCommand` and the environment a sign-in gets
+   (`folderEnv` over `withoutApiLogin`), through `runChild`, limited to 20 s with SIGTERM. An account without a folder skips this step.
+3. **Check** by reading each folder's identity again. What counts is that it is gone, not the exit code. Still there: 409 `<name> could not be signed out`,
+   nothing is marked, and the reason goes to the server log.
+4. **Mark** the entry. If it was the default, `defaultAccountUuid` becomes `null`, which means the main account, for routines too. If the mark cannot be
+   written, the answer is a 409; the account then reads *Not signed in here*, and a second *Remove* only has to mark it.
+
+Nothing in the login folder is deleted by the dashboard.
+
+### D3. Sessions running on the account
+
+A session counts when its process is alive and either its entry is in the `sessions/` registry of one of the account's folders, or its id is in the process list
+and `currentAccount` names this account. Counted once per session id. An idle terminal session counts too: it holds the login.
+
+If the process list cannot be read, removal goes on. The worst case is a session that stops with a login error and can be continued on another account.
+
+### D4. Who sees a removed account
+
+On the server `KnownAccounts.accounts` keeps holding every account, with a new `removed: boolean`, because most readers need them all. In the API,
+`AccountsResponse.accounts` holds only the listed ones, so every picker, limit and count in the client leaves removed accounts out without a change. They come
+in a new `removed: { accountUuid, name, badge, color }[]`.
+
+| Place | A removed account |
+|---|---|
+| Settings, start panel, header switcher, Usage account rows | Not shown. A header pick that names it falls back to *All accounts*, as for any unlisted account today |
+| Badge on a session | Kept. With one listed account left, only sessions of a removed account carry a badge; the rest look as they do with one account |
+| *Continue on …* | Offered on its sessions, also with one listed account left |
+| Plain reply to its sessions | Refused with `account is not signed in`, as for any signed-out account |
+| Which account a session belongs to | Unchanged: `accountContext`, `rowAccounts`, `launchAccount` and the ledger go on using every account |
+| Tokens of the last 7 days (Usage › Forecast) | Kept as "<name> (removed)" while it has any, or the shares would be wrong |
+| Its usage history and learned week | Kept on disk and shown again when the account returns; not reachable in the UI until then |
+| Lookout tile choices | Not offered. A tile that names it keeps its sessions and reads as signed out |
+| 5-hour alerts | Name the account only while two are listed |
+| Renaming another account to its name | Refused with `name is taken by a removed account`, or two accounts would share a name when it returns |
+
+### D5. The Settings card
+
+`AccountInfo` gains `removable: boolean`, false for the main account. The mockup's sections A and "The same in every version" are the reference.
+
+- *Remove* (`.sacc-rm`) stands after the status text in `.inf`, on every removable account, signed in or not. It is disabled when accounts cannot be edited and
+  while a sign-in is open.
+- A click opens `.sacc-ask` in the row and hides *Remove*. The text: **Remove <name>?** Its login on this Mac is signed out. Past sessions and usage stay. To
+  use it again, sign in again. ("this machine" where it is not a Mac.) An account without a login here reads: It leaves this list. Its past sessions stay.
+- *Remove account* sends; it reads *Removing…* and both buttons are disabled until the answer. *Cancel* and Escape close the question. One question is open at a
+  time.
+- Focus moves to *Cancel* when the question opens, back to *Remove* when it closes, and to *Add account* once the row is gone.
+- A refusal closes the question and shows in the row's `.sacc-err`.
+- After it: "<name> was removed. Its past sessions keep their badge." in `.sacc-said`, until the next action on the card.
+- The app's font, tokens and `.stop-go` / `.stop-cancel` buttons are used. No new colour.
+
+## Known limits
+
+- *Add account* makes a new login folder even when the account that returns had one. Plans and file history in the old folder stay there. A signed-out account
+  has this today.
+- Removal is per machine. The account's other machines and claude.ai are not touched.
+
+## Verification
+
+- **Store:** mark, default falls back to main, a returning folder clears the mark on disk, a desktop-only account stays removed, numbers are never reused, name
+  clash.
+- **Removal**, with a fake `claude`: each refusal; order (nothing marked when the identity stays, nobody signed out when the store cannot be edited); two
+  folders on one account; exit code 0 with the identity still there; a child that hangs; a mark that fails, then a second try.
+- **Attribution:** the same records give the same account before and after a removal, including those older than the second account.
+- **Client:** badge and *Continue on* with one listed and one removed account; token shares add up to 100%; the card's states, focus and Escape.
+- **Screen:** `/ui-verify` against the mockup at desktop and phone width.
+- **Tried already:** `claude auth logout` (2.1.354) with `CLAUDE_CONFIG_DIR` on a throwaway folder and a fake login removed `oauthAccount` and
+  `.credentials.json`, kept the folder and its other settings, and exited 0. It exits 0 with no login too, which is why D2 checks the identity.
+- **Needs a person:** removing a real login, whose token is in the macOS Keychain and not in a file. Check that the entry is gone and that plain `claude` still
+  works.
+
+## Docs to change
+
+`docs/subsystems/accounts.md` (a *Removing* section; "The server only adds entries" is no longer the whole truth), `hub-widgets.md`, `usage-tab.md`, and the
+list of launched programs in `.claude/CLAUDE.md`, which `test/guards/outbound.test.ts` checks.
