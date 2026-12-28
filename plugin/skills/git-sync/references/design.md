@@ -48,11 +48,11 @@ Run state lives in `<git-common-dir>/git-sync/` of the target repo — never com
 | # | Phase | Owner | Behaviour |
 | --- | --- | --- | --- |
 | 0 | Preflight | script | Refuse (`ok:false`, `stop`) when a rebase, merge, cherry-pick or bisect is in progress, HEAD is detached, there is no `origin` remote, the trunk cannot be determined, or another worktree has it checked out (`trunk-held`). Record the start branch and start HEAD SHA. |
-| 1 | Commit | script + model | Only when the tree is dirty. `stage-scan` stages everything and scans it (§8). A hit stops with the index as it was. Otherwise the model writes one conventional-commit message from the staged stat and commits on the current branch. |
+| 1 | Commit | script + model | Only when the tree is dirty. `stage-scan` stages everything and scans it (§8). A hit leaves the index as it was and nothing is committed (R59). Otherwise the model writes one conventional-commit message from the staged stat and commits on the current branch. |
 | 2 | Sync trunk | script | `fetch --prune origin`, since no phase reads another remote; check out the trunk; rebase it onto the fetched `origin/<trunk>` (never `git pull`). A conflict runs `rebase --abort` and stops; an abort that fails stops as `abort-failed`, and a rebase git refuses to start as `rebase-refused`. A trunk that cannot be checked out stops as `checkout-failed`. A fetch failure stops — classifying against a stale origin is unsafe. |
 | 3 | Survey | script | Read-only classification (§5) plus detected checks (§9) and the push rules (§6). |
 | 4 | Decision round | model + script | Every question at once (§7), as `survey` pre-chunked them; `plan` turns the answers into `plan.json`. Skipped when nothing needs deciding. |
-| 5 | Verify | script | Install when needed, run the checks, write `verify.json` keyed to the trunk HEAD SHA, saved after each check (R56). |
+| 5 | Verify | script | Skipped, with phase 6, when sync was held (R59). Install when needed, run the checks, write `verify.json` keyed to the trunk HEAD SHA, saved after each check (R56). |
 | 6 | Push trunk | script | Only when verify is not red for this exact SHA, the trunk is ahead of origin, push is allowed and the trunk is not PR-only (§6). |
 | 7 | Apply | script | Execute `plan.json`, re-checking each action first (§10). |
 | 8 | Report | script + model | `report` renders §12; the model relays it as-is. |
@@ -243,14 +243,15 @@ A `.nvmrc` that does not match the active node version is a report warning, neve
 ## 11. Errors
 
 Every subcommand prints JSON with `ok`. `ok:false` carries `stop` (a machine-readable reason) and `detail`; the skill stops at that phase and reports — it
-never works around a stop. Named stops: `in-progress-operation`, `detached-head`, `no-origin`, `no-trunk`, `secret-or-junk-staged`, `fetch-failed`,
-`rebase-conflict`, `no-upstream`, plus `not-a-repo`, `linked-worktree`, `dirty-tree`, `scan-failed`, `no-survey`, `bad-answers`, `no-plan`, `bad-plan`,
-`bad-state`, `trunk-held`, `checkout-failed`, `rebase-refused` and `abort-failed` (§15, §16). A rejected trunk push is reported with its `detail` and not
-retried; "re-run /git-sync" is suggested only when that `detail` is a non-fast-forward (the other machine pushed in between), since auth, a protected
-trunk or a missing `origin/<trunk>` would fail again.
+never works around a stop. One stop ends its phase and not the run: `secret-or-junk-staged` (R59). Named stops: `in-progress-operation`, `detached-head`,
+`no-origin`, `no-trunk`, `secret-or-junk-staged`, `fetch-failed`, `rebase-conflict`, `no-upstream`, plus `not-a-repo`, `linked-worktree`, `scan-failed`,
+`no-survey`, `bad-answers`, `no-plan`, `bad-plan`, `bad-state`, `trunk-held`, `checkout-failed`, `rebase-refused` and `abort-failed` (§15, §16). A rejected
+trunk push is reported with its `detail` and not retried; "re-run /git-sync" is suggested only when that `detail` is a non-fast-forward (the other machine
+pushed in between), since auth, a protected trunk or a missing `origin/<trunk>` would fail again.
 A result that is not a stop carries a `reason` code, which `report` words from the engine's `REASON_TEXT` (R24, R25). Three of them name one case each:
 `trunk-moved` is a trunk that moved after the survey, while `tip-moved` is said of a branch only; `network-timeout` is an action not tried because an earlier
-network call timed out (R55); `verify-unfinished` is `push-trunk` refusing a verify that was cut short (R56).
+network call timed out (R55); `dirty-tree` is `push-trunk` refusing after a held sync (R59); `verify-unfinished` is `push-trunk` refusing a verify that was cut
+short (R56).
 Exit code 1 is not a stop: with `Usage:` on stderr it is a malformed call, and anything else is an engine failure the skill stops on (R33),
 recorded in the phase's state file as `engine-failure` (R51).
 
@@ -333,7 +334,8 @@ Settled in conversation on 2026-09-24, each against its alternatives:
 - Non-GitHub or no-direct-push repos: detect and downgrade (not refuse, not push anyway).
 - Unpushed survivors: list and ask per branch (not push all, not report only).
 - Stashes: list and ask per stash (not report only, not always branch).
-- Uncommitted work: auto-commit everything with one generated message, behind the stage-scan guard (not propose-and-confirm, not refuse when dirty).
+- Uncommitted work: auto-commit everything with one generated message, behind the stage-scan guard (not propose-and-confirm, not refuse when dirty). Where no
+  commit can be made, the files stay and only the trunk waits for them (R59).
 - Worktrees: merged and clean go with their branch, the rest asked (not report only, not auto-commit inside them).
 - `claude-global`: not bookended by `sync.sh`.
 - Cadence: survey first, one decision round, then unattended (not step-by-step asks, not an editable plan file).
@@ -349,7 +351,7 @@ Each was settled while the implementation plan was written; where one differs fr
 - `survey` emits the decision round pre-chunked: `rounds` (calls of at most 4 questions, in the §7 order) and `followups.merged` (asked only on "let me pick").
 - `git worktree prune` moved from survey to the start of `apply`, keeping survey strictly read-only.
 - A record is merged only when every present tip — local and remote — is proven; a remote copy the other box moved on keeps the record unmerged.
-- New stops: `not-a-repo`, `linked-worktree` (preflight and apply refuse a linked worktree), `dirty-tree` (sync), `bad-answers` (plan).
+- New stops: `not-a-repo`, `linked-worktree` (preflight and apply refuse a linked worktree), `dirty-tree` (sync; no longer a stop, R59), `bad-answers` (plan).
 - Exit codes: 0 for `ok: true`, 1 for bad arguments (usage on stderr, nothing on stdout) or an engine failure (R33), 2 for a stop. Run state lives under `git-common-dir`, so a linked
   worktree and its main tree share one state dir.
 - `push-trunk` not pushing is `ok: true` with a `reason`, never a stop.
@@ -561,6 +563,20 @@ Rulings made while the tasks were implemented that change behaviour this spec de
   that did not match `origin/<name>`. `shortRef` and `headBranch` ask git for `refs/heads/v2` and cut the prefix, and the report's fallback log names
   `refs/heads/<startBranch>`, since a bare `v2` in a range is the tag. `sync` names `refs/remotes/origin/<trunk>` for the same reason, both where it counts the
   pulled commits and where it creates a missing local trunk. The one `--abbrev-ref` left, in `sync`, is read only for its exit code.
+- R59 — uncommitted files hold the trunk, not the run (2026-12-28). `sync` stopped with `dirty-tree`, and phase 1 ended the run on a refused commit or a scan
+  hit. In a repo where a hook refuses commits on the trunk, two leftover files then blocked the nightly cleanup four nights in a row (2026-12-24 to 27) and
+  31 stale worktrees were left. Nothing after `sync` needs a clean main tree: the survey and `apply` judge against `origin/<trunk>`, and
+  `apply` never touches the main tree but for `carry-trunk`. So on a dirty tree `sync` fetches, checks out and rebases nothing, and returns
+  `held: {count, files}` with at most five paths. A fetch that fails still stops. `survey` then offers no carry, since `reset --keep` would meet the files, and
+  `push-trunk` answers `dirty-tree`, since checks that ran beside uncommitted files say nothing about the commits alone; the skill skips both
+  phases 5 and 6. The report says `not synced` with the paths, and `Not committed: secret-or-junk-staged` in place of `Stopped at` once `sync` has run.
+  `scan-failed` still stops the run: something else may be writing to the index.
+- R60 — a routine learns that a run was not complete (2026-12-28). The wrapper calls a claude step ok when the CLI says `is_error: false`, which is also what a
+  session says that ended with "stopped, nothing was done", so every blocked night read ok. The wrapper names a file in `ROUTINE_INCOMPLETE_FILE`
+  (`docs/subsystems/routine-runs.md`), and `markIncomplete` writes why the run is not complete: `git-sync did not finish` from preflight on, the stop's name at
+  a stop, and in `report` the verdict, which is empty only when no phase stopped, `sync` was not held and `apply` finished. A held run is therefore a failed
+  step although its cleanup ran, because the files wait for a person. Red checks and a refused push are not: the run did all it could and the report names them.
+  `runCheck` drops the variable, or a repo whose tests run git-sync would overwrite the verdict.
 - Phase B (2026-10-15): PR-only trunks — `main` of the dashboard repo accepts changes only through a pull request, so git-sync reads the trunk's rules
   (§6), never pushes a PR-only trunk, and offers to carry its local commits to a PR branch (`carry-trunk`, invariant 11). The design and the rest of the
   release pipeline are in `docs/superpowers/specs/2026-10-15-release-pipeline-design.md`.

@@ -62,22 +62,45 @@ test('T4.3 a conflicting rebase is aborted and the tree is left exactly as it wa
   assert.equal(w.git(w.a, 'rev-parse', 'main'), preSyncTip)
 })
 
-test('T4.4 a dirty tree stops before anything is fetched or moved', (t) => {
+// R59: an uncommitted file on the trunk used to stop the run here, so an unattended run cleaned nothing up for as long as the file lay there.
+test('T4.4 a dirty tree is held: origin is fetched, and the checkout, the trunk and the files stay as they are (R59)', (t) => {
   const w = world(t)
-  // Something to fetch, so a fetch that did run would show in the tracking ref too.
-  w.commit(w.b, { file: 'b.txt', content: 'from b\n', msg: 'b commit' })
+  const fetched = w.commit(w.b, { file: 'b.txt', content: 'from b\n', msg: 'b commit' })
   w.git(w.b, 'push', 'origin', 'main')
-  const tracked = w.git(w.a, 'rev-parse', 'refs/remotes/origin/main')
   const head = w.git(w.a, 'rev-parse', 'HEAD')
-  fs.writeFileSync(path.join(w.a, 'untracked.txt'), 'x\n')
-  const fetches = w.logFetches()
+  fs.writeFileSync(path.join(w.a, 'staged.txt'), 'x\n')
+  w.git(w.a, 'add', 'staged.txt')
+  fs.writeFileSync(path.join(w.a, 'with space.txt'), 'x\n')
+  const status = w.git(w.a, 'status', '--porcelain')
 
   const result = w.cli(w.a, ['sync'])
-  assert.equal(result.json.ok, false)
-  assert.equal(result.json.stop, 'dirty-tree')
-  assert.equal(w.git(w.a, 'rev-parse', 'HEAD'), head)
-  assert.deepEqual(fetches(), [])
-  assert.equal(w.git(w.a, 'rev-parse', 'refs/remotes/origin/main'), tracked)
+  assert.equal(result.status, 0)
+  assert.deepEqual(result.json, {
+    ok: true, cmd: 'sync', trunk: 'main', switchedFrom: null, before: head, after: head, pulled: 0, lockfileChanged: false,
+    held: { count: 2, files: ['staged.txt', 'with space.txt'] },
+  })
+  assert.equal(w.git(w.a, 'rev-parse', 'refs/remotes/origin/main'), fetched, 'the survey needs a fresh origin')
+  assert.equal(w.git(w.a, 'rev-parse', 'refs/heads/main'), head)
+  assert.equal(w.git(w.a, 'status', '--porcelain').replace(/^##.*\n/, ''), status)
+})
+
+test('T4.4b a dirty feature branch is held where it is, and past five files only the count grows (R59)', (t) => {
+  const w = world(t)
+  w.git(w.a, 'checkout', '-b', 'feat')
+  for (let i = 1; i <= 6; i++) fs.writeFileSync(path.join(w.a, `f${i}.txt`), 'x\n')
+
+  const result = w.cli(w.a, ['sync'])
+  assert.equal(result.json.ok, true)
+  assert.equal(result.json.held.count, 6)
+  assert.deepEqual(result.json.held.files, ['f1.txt', 'f2.txt', 'f3.txt', 'f4.txt', 'f5.txt'])
+  assert.equal(w.git(w.a, 'symbolic-ref', '--short', 'HEAD'), 'feat')
+})
+
+test('T4.4c a dirty tree with an unreachable origin still stops: nothing may be judged against a stale origin (R59)', (t) => {
+  const w = world(t)
+  w.git(w.a, 'remote', 'set-url', 'origin', path.join(w.root, 'missing.git'))
+  fs.writeFileSync(path.join(w.a, 'x.txt'), 'x\n')
+  assert.equal(w.cli(w.a, ['sync']).json.stop, 'fetch-failed')
 })
 
 test('T4.5 an unreachable origin stops with fetch-failed', (t) => {

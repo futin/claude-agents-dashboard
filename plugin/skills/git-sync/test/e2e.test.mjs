@@ -264,3 +264,113 @@ test('B6.2 the same world with no answer pushes nothing and warns the commits st
   assert.ok(!w.calls().some((c) => c.name === 'gh' && c.argv.includes('create')), 'gh pr create never ran')
   assert.match(out.report.markdown, /2 local main commit\(s\) stay unpushed/)
 })
+
+// SKILL.md's flow when phase 1 made no commit (R59): verify and push-trunk are left out, everything else runs. `env` reaches every phase.
+function runHeld(w, env = {}) {
+  const call = (...args) => w.cli(w.a, args, env)
+  const out = { preflight: call('preflight').json, stageScan: call('stage-scan').json, sync: call('sync').json, survey: call('survey', '--auto-merged', '--auto-clean').json }
+  out.plan = call('plan', '--unattended').json
+  out.apply = call('apply').json
+  out.report = call('report').json
+  return out
+}
+
+// A merged branch in its own clean worktree, and one commit on origin that this machine has not pulled.
+function heldWorld(t) {
+  const w = world(t)
+  w.rules([{ type: 'pull_request' }])
+  branch(w, 'done', { push: true })
+  w.git(w.b, 'fetch', 'origin')
+  w.git(w.b, 'merge', '--ff-only', 'origin/done')
+  w.git(w.b, 'push', 'origin', 'main')
+  w.git(w.a, 'worktree', 'add', path.join(w.root, 'wt done'), 'done')
+  return w
+}
+
+// 2026-12-24 to 27: two leftover files on main, a hook that refuses commits there, and four nights without any cleanup.
+test('T14.12 a trunk with files nobody committed: merged work is still cleaned up, and the trunk and the files stay (R59)', (t) => {
+  const w = heldWorld(t)
+  const main = w.git(w.a, 'rev-parse', 'refs/heads/main')
+  fs.writeFileSync(path.join(w.a, 'scratch.yml'), 'leftover\n')
+
+  const out = runHeld(w)
+  assert.deepEqual(out.stageScan.staged, ['scratch.yml'])
+  assert.deepEqual(out.sync.held, { count: 1, files: ['scratch.yml'] })
+  assert.ok(out.apply.results.length > 0 && out.apply.results.every((r) => r.status === 'done'), JSON.stringify(out.apply.results))
+  assert.ok(!localHas(w, 'done'))
+  assert.ok(!fs.existsSync(path.join(w.root, 'wt done')))
+  assert.equal(w.git(w.a, 'rev-parse', 'refs/heads/main'), main)
+  assert.equal(fs.readFileSync(path.join(w.a, 'scratch.yml'), 'utf8'), 'leftover\n')
+  assert.match(out.report.markdown, /- not synced: 1 uncommitted path left in the tree \(scratch\.yml\)/)
+  assert.doesNotMatch(out.report.markdown, /pulled|Stopped at/)
+  assert.match(out.report.markdown, /## Deleted\n- done/)
+})
+
+test('T14.13 a secret on the trunk is never staged, and merged work is still cleaned up (R59)', (t) => {
+  const w = heldWorld(t)
+  fs.writeFileSync(path.join(w.a, '.env'), 'TOKEN=x\n')
+
+  const out = runHeld(w)
+  assert.equal(out.stageScan.stop, 'secret-or-junk-staged')
+  assert.equal(out.sync.held.count, 1)
+  assert.ok(!localHas(w, 'done'))
+  assert.equal(w.git(w.a, 'diff', '--cached', '--name-only'), '')
+  assert.match(out.report.markdown, /^# git-sync report\n\nNot committed: secret-or-junk-staged — .*\.env/)
+  assert.match(out.report.markdown, /## Deleted\n- done/)
+})
+
+test('T14.14 a held trunk is never pushed and its commits are not offered as a carry (R59)', (t) => {
+  // A PR-only trunk names the lasting reason first.
+  for (const [rules, reason] of [[[], 'dirty-tree'], [[{ type: 'pull_request' }], 'pr-only']]) {
+    const w = world(t)
+    w.rules(rules)
+    w.commit(w.a, { file: 'local.txt', content: 'x\n', msg: 'local trunk work' })
+    const origin = w.git(w.origin, 'rev-parse', 'refs/heads/main')
+    fs.writeFileSync(path.join(w.a, 'scratch.txt'), 'x\n')
+    assert.ok(w.cli(w.a, ['sync']).json.held)
+    const survey = w.cli(w.a, ['survey']).json
+    assert.equal(survey.trunkAhead, 1)
+    assert.equal(survey.carry, null)
+    assert.equal(w.cli(w.a, ['verify']).json.status, 'unverified')
+    const push = w.cli(w.a, ['push-trunk']).json
+    assert.equal(push.pushed, false)
+    assert.equal(push.reason, reason)
+    assert.equal(w.git(w.origin, 'rev-parse', 'refs/heads/main'), origin)
+  }
+})
+
+// R60: what a routine's wrapper reads after the session. Empty is complete; the first line of anything else is why the run is not.
+test('T14.15 ROUTINE_INCOMPLETE_FILE holds why the run is not complete, at every point it can end (R60)', (t) => {
+  const w = heldWorld(t)
+  const file = path.join(w.root, 'incomplete')
+  const env = { ROUTINE_INCOMPLETE_FILE: file }
+  const why = () => fs.readFileSync(file, 'utf8')
+  const call = (...args) => w.cli(w.a, args, env)
+
+  call('preflight')
+  assert.equal(why(), 'git-sync did not finish\n', 'a session that ends here never reached its report')
+  call('report')
+  assert.equal(why(), 'git-sync: the cleanup did not run\n')
+
+  for (const args of [['preflight'], ['stage-scan'], ['sync'], ['survey', '--auto-merged'], ['plan', '--unattended'], ['verify'], ['push-trunk'], ['apply']]) call(...args)
+  assert.equal(why(), 'git-sync did not finish\n')
+  assert.equal(call('report').json.incomplete, null)
+  assert.equal(why(), '', 'a complete run')
+
+  fs.writeFileSync(path.join(w.a, 'scratch.yml'), 'x\n')
+  assert.equal(runHeld(w, env).report.incomplete, 'git-sync: main not synced, 1 uncommitted path left in the tree (scratch.yml)')
+  assert.equal(why(), 'git-sync: main not synced, 1 uncommitted path left in the tree (scratch.yml)\n')
+
+  w.git(w.a, 'checkout', '--detach')
+  call('preflight')
+  assert.equal(why(), 'git-sync stopped at preflight: detached-head\n', 'a stop needs no report to show')
+})
+
+test('T14.16 a check never sees ROUTINE_INCOMPLETE_FILE, and a file that cannot be written fails nothing (R60)', (t) => {
+  const w = world(t)
+  const seen = path.join(w.root, 'seen')
+  w.git(w.a, 'config', 'git-sync.checks', `printf '%s' "[$ROUTINE_INCOMPLETE_FILE]" > '${seen}'`)
+  assert.equal(w.cli(w.a, ['verify'], { ROUTINE_INCOMPLETE_FILE: path.join(w.root, 'incomplete') }).json.status, 'green')
+  assert.equal(fs.readFileSync(seen, 'utf8'), '[]')
+  assert.equal(w.cli(w.a, ['preflight'], { ROUTINE_INCOMPLETE_FILE: path.join(w.root, 'no such dir', 'f') }).status, 0)
+})

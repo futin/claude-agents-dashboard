@@ -20,6 +20,9 @@
  * job can be named. It reads the open step's group id from its stdin, and that pipe closing, which the kernel does for every way a wrapper can end, is its cue
  * to end the group. Between steps there is nothing to end and it only exits.
  *
+ * A claude step gets `ROUTINE_INCOMPLETE_FILE`: what it leaves on the first line there fails the step, whatever the session's own result says
+ * (docs/subsystems/routine-runs.md §A claude step that did not do its work).
+ *
  * An error thrown mid-run (a full disk under `append`) exits 1 without an `end` record; the server's fold reads that run as lost, which is the truth.
  *
  * Boot id (lock files, and the server's owner.json — keep both readers on this one form): mac = `sysctl -n kern.bootsessionuuid`,
@@ -396,7 +399,18 @@ class Wrapper {
     if (job.allowedTools && job.allowedTools.length > 0) args.push('--allowed-tools', job.allowedTools.join(','));
     args.push('--disallowed-tools', 'AskUserQuestion');
     if (job.maxTurns) args.push('--max-turns', String(job.maxTurns));
-    const r = await this.spawnStep(process.env.CLAUDE_BIN, args, { cwd, env: this.env }, job.body, job.timeoutMs, false);
+    // The CLI's result says how the session ended, not whether its work got done: one that gave up in words is `is_error: false` too. So the step can leave
+    // the reason in this file, and its first line fails the step.
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'run-routine-'));
+    const file = path.join(tmp, 'incomplete');
+    let incomplete = '';
+    let r;
+    try {
+      r = await this.spawnStep(process.env.CLAUDE_BIN, args, { cwd, env: { ...this.env, ROUTINE_INCOMPLETE_FILE: file } }, job.body, job.timeoutMs, false);
+      try { incomplete = firstLine(fs.readFileSync(file, 'utf8')); } catch { /* the step left none */ }
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
     if (r.outcome) return { exit: r.code, outcome: r.outcome, why: r.outcome };
     let res = null;
     try { res = JSON.parse(r.stdout); } catch { /* not a result: the CLI refused its arguments or crashed */ }
@@ -413,6 +427,7 @@ class Wrapper {
       turns: num(res.num_turns),
       model: models[0]?.[0] ?? job.model ?? null,
     };
+    if (res.is_error === false && incomplete) return { exit: r.code, outcome: 'failed', why: short(incomplete), ...numbers };
     if (res.is_error === false) return { exit: r.code, outcome: 'ok', ...numbers };
     return { exit: r.code, outcome: 'failed', why: short(firstLine(res.result) || String(res.subtype ?? 'is_error')), ...numbers };
   }

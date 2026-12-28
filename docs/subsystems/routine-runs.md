@@ -53,7 +53,8 @@ only process that runs a job. In order:
    to the current step's process group, which has 10 s to exit before SIGKILL. A usage error is **64**. An error thrown mid-run exits 1 with no `end`
    record, so the run reads as lost.
 
-A step is `ok` when the shell exits 0 or the claude result has `is_error: false`; `skipped` when its pin is missing or unlisted, or its `when:` gate
+A step is `ok` when the shell exits 0 or the claude result has `is_error: false` and the step left no reason in
+[`ROUTINE_INCOMPLETE_FILE`](#a-claude-step-that-did-not-do-its-work); `skipped` when its pin is missing or unlisted, or its `when:` gate
 exits 10 (`exit: 10`, `why` the reason: the last non-blank stdout line's string `reason` when it is a JSON object, else that line, else `when: exit 10`); otherwise `failed`, which
 includes `timeout` and `stopped` — a gate's other exits read `when: exit <n>`, `when: signal <SIG>` or `when: timeout`. `end.failed` counts every non-ok, non-skipped step, and a run is failed when `failed > 0` or `error` is set.
 
@@ -62,6 +63,17 @@ file, the prompt on stdin. The mode is clamped to `SPAWN_MAX_PERMISSION` by `cla
 value ranks as `auto`), the one function the drawer's permission note also calls. With `CLAUDE_BIN` unset the run ends with `end.error`
 `claude cli not configured`. `--name` (the run's local start time) writes a `custom-title` record, so the Sessions board leads with the job and shows the
 project as a pill; every step of one run shares the name. See [spawn](spawn.md#routine-runs-the-other-detached-launch) for how Run now launches it.
+
+### A claude step that did not do its work
+
+`is_error: false` says that the session ended normally, not that the job got done: a session that ends with "stopped, nothing was changed" reads the same. So
+the wrapper gives each claude step the path of a file, in a temp folder of its own that is gone after the step, as `ROUTINE_INCOMPLETE_FILE`. When the session
+ends and the file's first non-blank line says something, the step is `failed` with that line as `why`, its cost and tokens kept, and the failure push carries
+it. No file or an empty one changes nothing, and a result with `is_error: true`, a timeout or a Stop keeps its own reading.
+
+A tool the session runs should write it, not the model, so that the outcome does not hang on how the model words its last message. `git-sync` does: it writes
+`git-sync did not finish` when it starts, the stop when it stops, and empties the file only in the report of a complete run. A run that cleaned up but left
+the trunk unsynced over uncommitted files is `failed` too, with the paths (`plugin/skills/git-sync/references/design.md` R59, R60).
 
 ### The account
 
