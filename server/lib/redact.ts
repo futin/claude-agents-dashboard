@@ -638,11 +638,31 @@ function redactMcpServer(server: unknown): unknown {
   }));
 }
 
+/** A map of servers by name, or the array of paths and such maps that a plugin manifest may hold instead (#955). */
+function redactMcpServers(val: unknown): unknown {
+  if (Array.isArray(val)) return val.map(v => (isObject(v) ? redactMcpServers(v) : redactSettings(v)));
+  return isObject(val) ? Object.fromEntries(Object.entries(val).map(([name, s]) => [name, redactMcpServer(s)])) : redactSettings(val);
+}
+
+/**
+ * An entry with a `command` or `url` outside `mcpServers`, as in a flat plugin file or a hook handler (#955): its `args` and `url` are redacted as a
+ * server's; else `val`. A `url` that does not parse and has no query stays for {@link scrubSecretText}: a manifest's `repository` may hold
+ * `git@github.com:x/y.git`.
+ */
+function redactServerFields<T>(val: T): T {
+  if (!isObject(val) || (typeof val.command !== 'string' && typeof val.url !== 'string')) return val;
+  return {
+    ...val,
+    ...(Array.isArray(val.args) ? { args: redactArgsMixed(val.args) } : {}),
+    ...(typeof val.url === 'string' && (URL.canParse(val.url) || val.url.includes('?')) ? { url: redactUrl(val.url) } : {})
+  };
+}
+
 /** One object entry's value, decided by its key. */
 function redactEntry(k: string, val: unknown): unknown {
   if (REDACTED_KEYS.has(k)) return isObject(val) ? Object.fromEntries(Object.keys(val).map(name => [name, REDACTED])) : REDACTED;
-  if (k === 'mcpServers' && isObject(val)) return Object.fromEntries(Object.entries(val).map(([name, s]) => [name, redactMcpServer(s)]));
-  return isSecretName(k) ? redactNamed(val) : redactSettings(val);
+  if (k === 'mcpServers') return redactMcpServers(val);
+  return isSecretName(k) ? redactNamed(redactServerFields(val)) : redactSettings(val);
 }
 
 /**
@@ -665,13 +685,14 @@ function redactArgsMixed(val: unknown[]): unknown[] {
 
 /**
  * Copy of a parsed settings file or plugin manifest with every secret-shaped value replaced, at any depth: `env`, `headers` and `apiKeyHelper` values whole
- * (an object keeps its key names so the file still reads as itself), `mcpServers.*.args`/`url` through the arg and URL redactors, the direct
- * values of any other secret-named key by {@link redactNamed}, and every other string through {@link scrubSecretText}. Object keys are never altered.
+ * (an object keeps its key names so the file still reads as itself), `args`/`url` of an `mcpServers` entry, or of any entry shaped like one, through the arg
+ * and URL redactors, the direct values of any other secret-named key by {@link redactNamed}, and every other string through {@link scrubSecretText}.
+ * Object keys are never altered.
  */
 export function redactSettings(v: unknown): unknown {
   if (Array.isArray(v)) return v.map(redactSettings);
   if (typeof v === 'string') return scrubSecretText(v);
   if (!isObject(v)) return v;
-  return Object.fromEntries(Object.entries(v).map(([k, val]) => [k, redactEntry(k, val)]));
+  return Object.fromEntries(Object.entries(redactServerFields(v)).map(([k, val]) => [k, redactEntry(k, val)]));
 }
 

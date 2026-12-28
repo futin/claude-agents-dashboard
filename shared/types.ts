@@ -2018,7 +2018,7 @@ export interface ConfigItem {
   files?: SkillFile[];
 }
 
-/** One hook entry, flattened from settings.json / plugin hooks.json. */
+/** One hook entry, flattened from settings.json or from what a plugin declares. */
 export interface HookInfo {
   /** Lifecycle event: PreToolUse | Notification | Stop | SessionStart | … */
   event: string;
@@ -2026,7 +2026,7 @@ export interface HookInfo {
   /** Secret-shaped values (`Bearer …`, `TOKEN=…`, URL query values, raw credentials) are redacted server-side (#408). */
   command: string;
   source: ItemSource;
-  /** Absolute path of the settings.json / hooks.json that declared it. */
+  /** Absolute path of the file that declared it: a settings.json, a plugin's hooks file or its plugin.json. */
   declaredIn: string;
   /** Referenced script when resolvable inside an allowed root, else null. */
   scriptPath: string | null;

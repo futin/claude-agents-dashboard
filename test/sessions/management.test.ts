@@ -1597,6 +1597,182 @@ export async function run(): Promise<number> {
     assert.deepStrictEqual(scope.mcpServers.map(m => [m.name, m.declaredIn]), [['viaPath', cfg]]);
   }));
 
+  /* What a plugin declares (#955): the same shapes for `mcpServers` and `hooks`, so one that is supported for one field and forgotten for the other fails. */
+
+  /** A plugin with only a manifest and `files`; `manifest` is merged over its name. */
+  function declaringPlugin(home: string, manifest: object, files: Record<string, unknown> = {}): string {
+    const installPath = putPlugin(home, 'plug@mkt', { pluginJson: { name: 'plug', ...manifest }, withHooks: false });
+    for (const [rel, body] of Object.entries(files)) put(installPath, rel, JSON.stringify(body));
+    return installPath;
+  }
+
+  const MANIFEST = '.claude-plugin/plugin.json';
+  const DECLARING = {
+    mcpServers: {
+      defaultFile: '.mcp.json',
+      map: (id: string): object => ({ [id]: { command: id } }),
+      rows: async (home: string) => (await mgmt.readGlobalScope(home)).mcpServers.map(m => [m.name, m.declaredIn]),
+      flatFile: true
+    },
+    hooks: {
+      defaultFile: 'hooks/hooks.json',
+      map: (id: string): object => ({ Stop: [{ hooks: [{ type: 'command', command: id }] }] }),
+      rows: async (home: string) => (await mgmt.readGlobalScope(home)).hooks.map(h => [h.command, h.declaredIn]),
+      flatFile: false
+    }
+  };
+  for (const [field, { defaultFile, map, rows, flatFile }] of Object.entries(DECLARING)) {
+    const wrapped = (id: string) => ({ [field]: map(id) });
+    const shapes: { name: string; declared?: unknown; files?: Record<string, unknown>; want: [string, string][] }[] = [
+      { name: 'default file, wrapped', files: { [defaultFile]: wrapped('a') }, want: [['a', defaultFile]] },
+      { name: 'default file, flat', files: { [defaultFile]: map('a') }, want: flatFile ? [['a', defaultFile]] : [] },
+      { name: 'a path', declared: './cfg/x.json', files: { 'cfg/x.json': wrapped('a') }, want: [['a', 'cfg/x.json']] },
+      { name: 'a path to a flat file', declared: './cfg/x.json', files: { 'cfg/x.json': map('a') }, want: flatFile ? [['a', 'cfg/x.json']] : [] },
+      { name: 'an inline object', declared: map('a'), want: [['a', MANIFEST]] },
+      { name: 'an array of both, beside the default file', declared: ['./cfg/x.json', map('c')], files: { [defaultFile]: wrapped('a'), 'cfg/x.json': wrapped('b') },
+        want: [['a', defaultFile], ['b', 'cfg/x.json'], ['c', MANIFEST]] },
+      { name: 'the default file named again', declared: `./${defaultFile}`, files: { [defaultFile]: wrapped('a') }, want: [['a', defaultFile]] },
+      { name: 'a value of another type', declared: 7, want: [] },
+      { name: 'an array of other types', declared: [null, 7, true, [map('a')], 'https://h.com/x.json', './x.mcpb'], files: { 'x.mcpb': wrapped('a') }, want: [] },
+      { name: 'a path that does not end in .json', declared: './cfg/x.conf', files: { 'cfg/x.conf': wrapped('a') }, want: [] },
+      { name: 'a path out of the plugin', declared: ['../../escape.json'], files: { '../../escape.json': wrapped('a') }, want: [] }
+    ];
+    for (const { name, declared, files, want } of shapes) {
+      tally(await test(`plugin ${field}: ${name} → ${want.length} rows (#955)`, async () => {
+        const home = makeHome();
+        const installPath = declaringPlugin(home, declared === undefined ? {} : { [field]: declared }, files);
+        assert.deepStrictEqual(await rows(home), want.map(([id, rel]) => [id, path.join(installPath, rel)]));
+      }));
+    }
+    tally(await test(`plugin ${field}: a linked file named in an array gives no rows (#955)`, async () => {
+      const home = makeHome();
+      const installPath = declaringPlugin(home, { [field]: ['./cfg/x.json'] }, { 'cfg/x.json': wrapped('a') });
+      assert.strictEqual((await rows(home)).length, 1, 'listed before it is a link');
+      linkOut(installPath, 'cfg/x.json');
+      assert.deepStrictEqual(await rows(home), []);
+    }));
+  }
+
+  tally(await test('mcp: a plugin’s flat .mcp.json gives a full row that follows its plugin’s disabled state (#955)', async () => {
+    const home = makeHome();
+    const installPath = declaringPlugin(home, {}, { '.mcp.json': { gh: { type: 'http', url: 'https://h.com/mcp' } } });
+    const row = async () => (await mgmt.readGlobalScope(home)).mcpServers.map(m => [m.name, m.transport, m.url, m.declaredIn, m.disabled]);
+    const file = path.join(installPath, '.mcp.json');
+    assert.deepStrictEqual(await row(), [['gh', 'http', 'https://h.com/mcp', file, false]]);
+    put(home, '.claude/settings.json', JSON.stringify({ enabledPlugins: { 'plug@mkt': false } }));
+    assert.deepStrictEqual(await row(), [['gh', 'http', 'https://h.com/mcp', file, true]]);
+  }));
+
+  tally(await test('mcp: a flat plugin file lists only entries with a command or url, and a mcpServers key decides alone (#955)', async () => {
+    for (const [body, want] of [
+      [{ note: 'x', opts: { a: 1 }, odd: { command: 3 }, gh: { command: 'c' } }, ['gh']],
+      [{ mcpServers: {}, gh: { command: 'c' } }, []],
+      [{ mcpServers: null, gh: { command: 'c' } }, []]
+    ] as [object, string[]][]) {
+      const home = makeHome();
+      declaringPlugin(home, {}, { '.mcp.json': body });
+      assert.deepStrictEqual((await mgmt.readGlobalScope(home)).mcpServers.map(m => m.name), want, JSON.stringify(body));
+    }
+  }));
+
+  tally(await test('mcp: a server name a plugin declares twice is one row, from the later declaration (#955)', async () => {
+    const home = makeHome();
+    const file = { '.mcp.json': { mcpServers: { gh: { command: 'file' } } } };
+    const row = async () => (await mgmt.readGlobalScope(home)).mcpServers.map(m => [m.name, m.command]);
+    declaringPlugin(home, { mcpServers: { gh: { command: 'manifest' } } }, file);
+    assert.deepStrictEqual(await row(), [['gh', 'manifest']]);
+    declaringPlugin(home, { mcpServers: [{ gh: { command: 'manifest' } }, './.mcp.json'] }, file);
+    assert.deepStrictEqual(await row(), [['gh', 'file']], 'the default file named after it is the later one');
+  }));
+
+  tally(await test('mcp: a project’s flat .mcp.json gives no rows (#955 mirror)', async () => {
+    const proj = makeProject();
+    put(proj, '.mcp.json', JSON.stringify({ gh: { command: 'c' } }));
+    assert.deepStrictEqual((await mgmt.readProjectScope(proj, undefined, makeHome())).mcpServers, []);
+  }));
+
+  tally(await test('plugin hooks: counts.hooks is the number of rows over every declaration, and a script resolves from each (#955)', async () => {
+    const home = makeHome();
+    const run = (event: string) => ({ [event]: [{ hooks: [{ type: 'command', command: '${CLAUDE_PLUGIN_ROOT}/run.sh' }] }] });
+    const installPath = declaringPlugin(home, { hooks: ['./cfg/h.json', run('Stop')] }, { 'hooks/hooks.json': { hooks: run('Stop') }, 'cfg/h.json': { hooks: run('Stop') } });
+    const script = put(installPath, 'run.sh', '#!/bin/sh');
+    const { hooks, plugins } = await mgmt.readGlobalScope(home);
+    assert.deepStrictEqual(hooks.map(h => h.scriptPath), [script, script, script]);
+    assert.strictEqual(plugins[0].counts.hooks, 3);
+  }));
+
+  tally(await test('plugin hooks: cfg/h.json named by the manifest is servable, its env value [redacted] (#955)', async () => {
+    const home = makeHome();
+    const body = { env: { PLAIN_NAME: 'visible-value' }, ...{ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'echo hi' }] }] } } };
+    const installPath = declaringPlugin(home, { hooks: './cfg/h.json' }, { 'cfg/h.json': body });
+    const p = path.join(installPath, 'cfg/h.json');
+    const allowed = await servableFor(makeProject(), home);
+    assert.ok(allowed.has(p));
+    const file = (await mgmt.readServableFile(p, allowed))!;
+    assert.deepStrictEqual(JSON.parse(file.content), { ...body, env: { PLAIN_NAME: '[redacted]' } });
+    const cut = (await mgmt.readServableFile(p, allowed, 40))!;
+    assert.strictEqual(cut.truncated, true);
+    assert.ok(!cut.content.includes('visible-value'), 'a file over the cap is redacted before it is cut');
+    fs.writeFileSync(p, JSON.stringify(body).slice(0, -1));
+    assert.strictEqual(await mgmt.readServableFile(p, allowed), null, 'one that stopped parsing after the scan');
+  }));
+
+  tally(await test('plugin hooks: servers lying flat beside `hooks` in a served hooks file lose their args and url secrets, whatever their name (#955)', async () => {
+    const hooks = { Stop: [{ hooks: [{ type: 'command', command: 'echo hi' }] }] };
+    const server = { command: 'x', args: ['--api-key', 'abc123'] };
+    for (const rel of ['cfg/x.json', 'hooks/hooks.json']) {
+      const home = makeHome();
+      const body = { hooks, gh: server, 'token-store': server, web: { url: 'https://h.com/mcp?k=abc123' }, base: { url: '${API_BASE}/mcp?k=abc123' }, env: { command: 'abc123' } };
+      const installPath = declaringPlugin(home, { hooks: `./${rel}`, mcpServers: `./${rel}` }, { [rel]: body });
+      const file = (await mgmt.readServableFile(path.join(installPath, rel), await servableFor(makeProject(), home)))!;
+      assert.ok(!file.content.includes('abc123'), `${rel}: ${file.content}`);
+      const served = JSON.parse(file.content);
+      assert.deepStrictEqual(served.hooks, hooks);
+      assert.deepStrictEqual(served.gh, { command: 'x', args: ['--api-key', '[redacted]'] });
+      assert.deepStrictEqual(served.web, { url: 'https://h.com/mcp?k=[redacted]' });
+      assert.deepStrictEqual(served.base, { url: '[redacted]' });
+    }
+  }));
+
+  tally(await test('plugin hooks: a hook handler\'s own args and url are redacted in a served hooks file (#955)', async () => {
+    const home = makeHome();
+    const handlers = [{ type: 'command', command: 'x', args: ['--api-key', 'abc123'] }, { type: 'http', url: 'https://h.com/hook?k=abc123' }];
+    const installPath = declaringPlugin(home, { hooks: './cfg/h.json' }, { 'cfg/h.json': { hooks: { Stop: [{ hooks: handlers }] } } });
+    const file = (await mgmt.readServableFile(path.join(installPath, 'cfg/h.json'), await servableFor(makeProject(), home)))!;
+    assert.deepStrictEqual(JSON.parse(file.content).hooks.Stop[0].hooks,
+      [{ type: 'command', command: 'x', args: ['--api-key', '[redacted]'] }, { type: 'http', url: 'https://h.com/hook?k=[redacted]' }]);
+  }));
+
+  tally(await test('a served manifest keeps an author or repository url that is no URL, beside its hooks (#955 mirror)', async () => {
+    const home = makeHome();
+    const extra = { author: { name: 'A', url: 'example.com/a' }, repository: { type: 'git', url: 'git@github.com:x/y.git' } };
+    const installPath = declaringPlugin(home, { ...extra, hooks: { Stop: [{ hooks: [{ type: 'command', command: 'x' }] }] } });
+    const served = JSON.parse((await mgmt.readServableFile(path.join(installPath, MANIFEST), await servableFor(makeProject(), home)))!.content);
+    assert.deepStrictEqual({ author: served.author, repository: served.repository }, extra);
+  }));
+
+  tally(await test('a .json file without a hooks object, parseable or not, is still served as text (#955 mirror)', async () => {
+    for (const raw of ['{ "env":  {"K": "visible"} }\n', '{ "hooks": "none" }\n', '// a comment\n{ "a": 1 }\n']) {
+      const p = put(makeHome(), 'skills/s/data.json', raw);
+      assert.strictEqual((await mgmt.readServableFile(p, new Set([p])))?.content, raw);
+    }
+  }));
+
+  tally(await test('plugin hooks: a .mcp.json that the manifest names as its hooks file is listed but never servable (#955)', async () => {
+    const home = makeHome();
+    const installPath = declaringPlugin(home, { hooks: './.mcp.json' }, { '.mcp.json': { hooks: { Stop: [{ hooks: [{ type: 'command', command: 'x' }] }] } } });
+    assert.strictEqual((await mgmt.readGlobalScope(home)).hooks.length, 1);
+    assert.ok(!(await servableFor(makeProject(), home)).has(path.join(installPath, '.mcp.json')));
+  }));
+
+  tally(await test('a served manifest redacts the args and urls of inline servers in an mcpServers array, as it does in an object (#955)', async () => {
+    const home = makeHome();
+    const servers = { b: { command: 'x', args: ['--api-key', 'abc123'], env: { K: 'v' } } };
+    const installPath = declaringPlugin(home, { mcpServers: ['./cfg/mcp.json', servers] });
+    const file = (await mgmt.readServableFile(path.join(installPath, MANIFEST), await servableFor(makeProject(), home)))!;
+    assert.deepStrictEqual(JSON.parse(file.content).mcpServers, ['./cfg/mcp.json', { b: { command: 'x', args: ['--api-key', '[redacted]'], env: { K: '[redacted]' } } }]);
+  }));
+
   tally(await test('mcp: servable set never includes ~/.claude.json, a project .mcp.json or a plugin .mcp.json', async () => {
     const NOW = Date.parse('2026-07-12T12:00:00Z');
     const home = makeHome();
