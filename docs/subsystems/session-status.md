@@ -82,7 +82,8 @@ message timestamp exists (and still the coarse `lookbackHours` enumeration filte
 **`Session.turnOpen` tells the two `incomplete` states apart.** It is `true` on the stale + unfinished one, and absent (never `false`) on every other row. A turn
 goes silent without being stuck: a command that runs longer than the active window writes no record until it returns. So `incomplete` does not mean "the turn is
 over", and a reader that has to know asks this field. Git Sync does, together with a live process, to keep a run going ([git-view](git-view.md)); forgetting the
-run offered a second sync beside the first (#940). The Git view's session join does the same, to count the agent as working on its branch (#971). `test/guards/incomplete-status.test.ts` fails for a comparison with `incomplete` that does not name
+run offered a second sync beside the first (#940). The Git view's session join does the same, to count the agent as working on its
+branch (#971). `test/guards/incomplete-status.test.ts` fails for a comparison with `incomplete` that does not name
 `turnOpen` in the same function. Its exceptions, each with its reason, are the resume, hand-over and copy rules.
 
 **API-error turn ends.** When a request fails for good (usage limit, signed out, server error), Claude Code ends the turn with a synthetic assistant record:
