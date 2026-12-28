@@ -216,6 +216,26 @@ export async function run(): Promise<number> {
     }
   })) p++; else f++;
 
+  for (const [step, isMissing] of [
+    ['auth status', (args: string[]) => args[0] === 'auth'],
+    ['the -p turn', (args: string[]) => args[0] === '-p']
+  ] as const) {
+    if (await test(`ENOENT on ${step} only → 502 without cliMissing, and autoRenew backs off instead of switching off`, async () => {
+      const spawner: tr.Spawner = (_c, args) =>
+        Promise.resolve(isMissing(args) ? { code: null, error: 'claude CLI not found', notFound: true } : { code: 1, error: 'nope' });
+      const out = await tr.runTokenRefresh({ command: 'claude', spawner, cwd: tmpCwd(), probe: () => false });
+      assert.strictEqual(out.ok, false);
+      if (!out.ok) assert.strictEqual(out.httpStatus, 502);
+      assert.ok(!('cliMissing' in out), 'the other step found the CLI');
+      tr.resetAutoRenew();
+      try {
+        await tr.autoRenew({ command: 'claude', spawner, cwd: tmpCwd(), probe: () => false });
+        const { disabled, failures } = tr.autoRenewGate();
+        assert.deepStrictEqual({ disabled, failures }, { disabled: false, failures: 1 });
+      } finally { tr.resetAutoRenew(); }
+    })) p++; else f++;
+  }
+
   if (await test('spawner rejection → 502, in-flight flag released', async () => {
     const boom: tr.Spawner = () => Promise.reject(new Error('boom'));
     const out = await tr.runTokenRefresh({ command: 'claude', spawner: boom, cwd: tmpCwd(), probe: () => false });
