@@ -1,6 +1,7 @@
 /**
  * Resolves every relative markdown link under `docs/`, in `README.md` and in `.claude/CLAUDE.md` against the real tree — moving a
- * `docs/subsystems/*.md` file breaks the README's links as surely as any doc's.
+ * `docs/subsystems/*.md` file breaks the README's links as surely as any doc's. A link with an `#anchor` into a markdown file, its own file included, must
+ * also name a heading there, by GitHub's anchor rule (`headingAnchors`); an anchor into any other file is not checked (#982).
  *
  * The repo root is found by walking up for `package.json` — never a fixed
  * `../..` hop count from this file, so moving the test cannot silently
@@ -100,6 +101,57 @@ export function extractLinks(content: string): MdLink[] {
   return found;
 }
 
+/** Every link on one line whose code is already blanked: where it starts and ends, and its raw target. */
+function linksOn(line: string): { start: number; end: number; raw: string }[] {
+  const re = /\[[^\]]*\]\(\s*/g;
+  const found: { start: number; end: number; raw: string }[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(line)) !== null) {
+    const link = targetAt(line, re.lastIndex);
+    re.lastIndex = link ? link.end : m.index + 1;
+    if (link) found.push({ start: m.index, end: link.end, raw: link.raw });
+  }
+  return found;
+}
+
+/** A link's `path` as written (`''` for the file it is in) and the `anchor` it names there. */
+export interface AnchorLink extends MdLink { path: string; anchor: string }
+
+/** The links that name an anchor, `#anchor`-only ones included; `target` is the whole target as written. URLs and links without an anchor are skipped. */
+export function extractAnchorLinks(content: string): AnchorLink[] {
+  return stripCode(content).split('\n').flatMap((line, i) => linksOn(line).flatMap(({ raw }) => {
+    const hash = raw.indexOf('#');
+    if (hash === -1 || hash === raw.length - 1 || /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(raw)) return [];
+    return [{ line: i + 1, target: raw, path: raw.slice(0, hash), anchor: raw.slice(hash + 1) }];
+  }));
+}
+
+/** A heading's text as it reads on the page: each link is its text, a code span its content. A link inside a code span is no link, so it stays. */
+function headingText(source: string): string {
+  let out = '', done = 0;
+  for (const { start, end } of linksOn(maskCodeSpans(source, ' '))) {
+    // The mask keeps the length, so the text is cut from the source, where its code spans are whole.
+    out += source.slice(done, start) + source.slice(start + 1, source.indexOf('](', start));
+    done = end;
+  }
+  return (out + source.slice(done)).replace(/`/g, '');
+}
+
+/** The anchors GitHub gives the `#` headings of a markdown source, in order. A `#` line inside a fence is a sample and gets none. */
+export function headingAnchors(content: string): string[] {
+  const scan = fenceScan();
+  const taken = new Set<string>();
+  for (const line of content.split('\n')) {
+    const heading = scan(line) === 'text' ? /^ {0,3}#{1,6}[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*\r?$/.exec(line) : null;
+    if (!heading) continue;
+    const base = headingText(heading[1]).trim().toLowerCase().replace(/[^\p{L}\p{M}\p{N}\p{Pc}\- ]/gu, '').replace(/ /g, '-');
+    let anchor = base;
+    for (let n = 1; taken.has(anchor); n++) anchor = `${base}-${n}`;
+    taken.add(anchor);
+  }
+  return [...taken];
+}
+
 export function run(): number {
   console.log('\n=== docs links ===\n');
   let p = 0, f = 0;
@@ -165,6 +217,46 @@ export function run(): number {
       }
     }
     assert.deepStrictEqual(dead, [], `${dead.length} dead link(s):\n      ${dead.join('\n      ')}`);
+  })) p++; else f++;
+
+  if (test('a heading\'s anchor follows GitHub\'s rule: link and code marks dropped, punctuation out, a hyphen per space, a repeat numbered', () => {
+    assert.deepStrictEqual(headingAnchors('# A `code` & B'), ['a-code--b']);
+    assert.deepStrictEqual(headingAnchors('## Two [x](y.md) links'), ['two-x-links']);
+    assert.deepStrictEqual(headingAnchors('## Dup\n\ntext\n\n## Dup'), ['dup', 'dup-1']);
+    assert.deepStrictEqual(headingAnchors('## snake_case — dash'), ['snake_case--dash']);
+    assert.deepStrictEqual(headingAnchors('## `runRoutine()` (x, y)'), ['runroutine-x-y']);
+    assert.deepStrictEqual(headingAnchors('## [`a.ts`](a.ts) and [b](c(1).md) ##'), ['ats-and-b']);
+    assert.deepStrictEqual(headingAnchors('## `[x](y)`'), ['xy']);
+  })) p++; else f++;
+
+  if (test('a # line inside a fence offers no anchor, and neither does a # without a space', () => {
+    assert.deepStrictEqual(headingAnchors('```sh\n# no\n```\n#982 is an issue\n# yes'), ['yes']);
+  })) p++; else f++;
+
+  if (test('the anchor lister returns links with an anchor, anchor-only ones included, and neither a plain path nor a URL', () => {
+    const src = '[a](#section) [b](../real.md#frag) [c](real.md)\n[d](https://x.dev#y) `[e](#code)` [f](other.md#a-b)';
+    assert.deepStrictEqual(extractAnchorLinks(src).map(l => [l.line, l.target]), [[1, '#section'], [1, '../real.md#frag'], [2, 'other.md#a-b']]);
+    assert.deepStrictEqual(extractAnchorLinks(src)[1], { line: 1, target: '../real.md#frag', path: '../real.md', anchor: 'frag' });
+  })) p++; else f++;
+
+  if (test('every link to an anchor of a markdown file, under docs/, in README.md and in .claude/CLAUDE.md, names a heading of that file', () => {
+    const anchorsOf = new Map<string, Set<string>>();
+    const dead: string[] = [];
+    let checked = 0;
+    for (const abs of [...markdownFiles(docsDir), ...ROOT_DOCS.map(rel => path.join(root, ...rel.split('/')))]) {
+      const rel = path.relative(root, abs).split(path.sep).join('/');
+      for (const link of extractAnchorLinks(fs.readFileSync(abs, 'utf8'))) {
+        const file = link.path === '' ? abs : path.resolve(path.dirname(abs), decodeURIComponent(link.path));
+        // A target that does not exist is the case above's to report.
+        if (!/\.mdx?$/i.test(file) || !fs.existsSync(file)) continue;
+        let anchors = anchorsOf.get(file);
+        if (!anchors) anchorsOf.set(file, anchors = new Set(headingAnchors(fs.readFileSync(file, 'utf8'))));
+        checked++;
+        if (!anchors.has(decodeURIComponent(link.anchor))) dead.push(`${rel}:${link.line} -> ${link.target}`);
+      }
+    }
+    assert.ok(checked > 200, `only ${checked} links to a heading were checked — the scan is broken`);
+    assert.deepStrictEqual(dead, [], `${dead.length} link(s) to a heading that is not there:\n      ${dead.join('\n      ')}`);
   })) p++; else f++;
 
   console.log(`\n  ${p} passed, ${f} failed`);
