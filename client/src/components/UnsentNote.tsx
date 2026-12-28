@@ -9,7 +9,7 @@ import { copyText } from '../lib/clipboard';
 export default function UnsentNote({ texts, onDiscard }: { texts: readonly string[]; onDiscard: () => void }) {
   const text = texts.join('\n\n');
   const [note, setNote] = useState<'copied' | 'copy failed' | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout>>();
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
   const copy = async () => {
     const ok = await copyText(text);

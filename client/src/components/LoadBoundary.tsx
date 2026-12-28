@@ -15,7 +15,7 @@ interface State { failed: boolean }
 
 /**
  * Catches what a `lazy()` chunk throws when it cannot load — the usual cause a tab left open across a `pnpm build` and restart, which asks for a chunk hash
- * the new build no longer has — and offers a reload. Without it React 18 unmounts the whole root and the page goes white. Render errors below it land here
+ * the new build no longer has — and offers a reload. Without it React unmounts the whole root and the page goes white. Render errors below it land here
  * too, which is no worse than the white page they would otherwise give. Keyed or remounted by its caller to recover: once failed it stays failed.
  */
 export class LoadBoundary extends Component<Props, State> {

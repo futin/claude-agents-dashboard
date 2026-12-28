@@ -33,7 +33,7 @@ export function ContinueOn({ s, offer, prompt, disabled = false, onStart, onOpen
   const [copied, setCopied] = useState(false);
   // State alone lets a second click through before the first one has rendered.
   const busy = useRef(false);
-  const timer = useRef<ReturnType<typeof setTimeout>>();
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   // A start can be answered after the control has gone (the session woke), and a timer set then would have nobody to clear it.
   const gone = useRef(false);
   useEffect(() => { gone.current = false; return () => { gone.current = true; clearTimeout(timer.current); }; }, []);

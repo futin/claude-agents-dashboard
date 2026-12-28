@@ -42,7 +42,7 @@ export interface PinHandlers extends TipHandlers {
 }
 
 export function useFloatingTip(): {
-  tipRef: React.RefObject<HTMLDivElement>;
+  tipRef: React.RefObject<HTMLDivElement | null>;
   tipHandlers: (text: string) => TipHandlers;
   pinHandlers: (text: string) => PinHandlers;
   hide: () => void;

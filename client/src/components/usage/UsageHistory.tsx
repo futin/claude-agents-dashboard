@@ -52,7 +52,7 @@ function historyTiles(history: UsageHistoryResponse): StatTile[] {
 }
 
 /** Measured width of an element, following resizes. */
-function useWidth<T extends HTMLElement>(): [RefObject<T>, number] {
+function useWidth<T extends HTMLElement>(): [RefObject<T | null>, number] {
   const ref = useRef<T>(null);
   const [width, setWidth] = useState(0);
   useEffect(() => {
