@@ -677,6 +677,15 @@ export function run(): number {
     });
   })) p++; else f++;
 
+  if (test('pinnedProjects: a settings file holding more than 50 reads as its first 50 valid distinct pins, in order', () => {
+    inTmpCwd(dir => {
+      const pins = Array.from({ length: 60 }, (_, i) => `-p${i}`);
+      fs.writeFileSync(path.join(dir, SETTINGS_FILE), JSON.stringify({ pinnedProjects: ['-p0', 7, ...pins] }));
+      resetSettings();
+      assert.deepStrictEqual(getPinnedProjects(), pins.slice(0, 50));
+    });
+  })) p++; else f++;
+
   if (test('pinnedProjects: pin is idempotent, unpin removes, unpinning an absent dir changes nothing', () => {
     inTmpCwd(() => {
       setPinned('-a', true);

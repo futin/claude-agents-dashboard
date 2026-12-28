@@ -111,6 +111,20 @@ export function run(): number {
     assert.strictEqual(cw.sessionCompactWindow(s.project, s.home), 200000);
   })) p++; else f++;
 
+  if (test('a modelSettings key that carries [1m] is the 1M model\'s own window, and never the plain model\'s', () => {
+    const s = sandbox();
+    write(path.join(s.home, '.claude', 'settings.json'), {
+      autoCompactWindow: 200000,
+      modelSettings: {
+        'claude-opus-5-5[1m]': { autoCompactWindow: 500000 }, 'claude-opus-5-5': { autoCompactWindow: 300000 }, 'claude-fable-5-1[1m]': { autoCompactWindow: 600000 },
+      },
+    });
+    assert.strictEqual(cw.sessionCompactWindow(s.project, s.home, 'claude-opus-5-5[1m]'), 500000);
+    assert.strictEqual(cw.sessionCompactWindow(s.project, s.home, 'claude-opus-5-5'), 300000);
+    assert.strictEqual(cw.sessionCompactWindow(s.project, s.home, 'claude-fable-5-1[1m]'), 600000);
+    assert.strictEqual(cw.sessionCompactWindow(s.project, s.home, 'claude-fable-5-1'), 200000);
+  })) p++; else f++;
+
   if (test('modelSettings merge model by model across files; env and autoCompactEnabled still win', () => {
     const s = sandbox();
     write(path.join(s.home, '.claude', 'settings.json'), {

@@ -571,6 +571,15 @@ export async function run(): Promise<number> {
     assert.ok(r.tasks !== null);
   })) p++; else f++;
 
+  if (await testAsync('W2b. after a warm, an appended update changes the task the warm folded', async () => {
+    const file = transcript(create('1', 'A') + create('2', 'B'));
+    await warmSessionTasks([file]);
+    fs.appendFileSync(file, update({ taskId: '2', status: 'completed' }));
+    const t = rt(file);
+    assert.deepStrictEqual(subjects(t), ['A', 'B']);
+    assert.deepStrictEqual(statuses(t), ['pending', 'completed']);
+  })) p++; else f++;
+
   if (await testAsync('W3. two concurrent warms of one file read its bytes once in total', async () => {
     const root = planRoot({ w: ['One', 'Two'] });
     const file = transcript(warmBody(root));
@@ -584,6 +593,31 @@ export async function run(): Promise<number> {
     resetTaskCache();
     await warmSessionTasks([path.join(dir, 'no-such.jsonl')]);
     assert.strictEqual(taskCacheStats().entries, 0);
+  })) p++; else f++;
+
+  if (await testAsync('W5. a file rewritten shorter between two warms is warmed from the start: the read gives the new list and reads 0 bytes', async () => {
+    const file = transcript(create('1', 'A') + create('2', 'B'));
+    await warmSessionTasks([file]);
+    const shorter = create('1', 'C');
+    assert.ok(Buffer.byteLength(shorter) < fs.statSync(file).size);
+    fs.writeFileSync(file, shorter);
+    await warmSessionTasks([file]);
+    const before = taskCacheStats().bytesRead;
+    assert.deepStrictEqual(subjects(rt(file)), ['C']);
+    assert.strictEqual(taskCacheStats().bytesRead, before, 'the second warm had read it');
+  })) p++; else f++;
+
+  if (await testAsync('W6. a file rewritten shorter while it is being warmed leaves nothing behind: the read gives the new list', async () => {
+    const file = transcript(create('1', 'A') + create('2', 'B') + plain('x'.repeat(5000)));
+    const size = fs.statSync(file).size;
+    _setTaskWarmSliceBytes(256);
+    let warmed = false;
+    const warm = warmSessionTasks([file]).then(() => { warmed = true; });
+    while (!warmed && taskCacheStats().bytesRead < 1024) await new Promise(r => setImmediate(r));
+    assert.ok(!warmed && taskCacheStats().bytesRead < size, 'the rewrite lands while the warm is still reading');
+    fs.writeFileSync(file, create('1', 'C'));
+    await warm;
+    assert.deepStrictEqual(subjects(rt(file)), ['C']);
   })) p++; else f++;
 
   console.log('\nPassed: ' + p + '  Failed: ' + f + '\n');

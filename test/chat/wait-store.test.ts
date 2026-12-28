@@ -1,6 +1,7 @@
 /**
  * `wait-store.ts` on its own: the settle/supersede/cancel machine the three remote-answer stores share, and the one idle reaper across all of them. The
- * idle source is swapped with `setIdleReader`, so nothing here spawns `ioreg`; the reaper's tick is driven through `reapIdle`, never by waiting 5 s.
+ * idle source is swapped with `setIdleReader`, so nothing here spawns `ioreg`. The reaper's tick is driven through `reapIdle`, and its 5 s interval through a
+ * fake `setInterval` whose callback the case calls by hand; nothing here waits 5 s.
  */
 import assert from 'node:assert';
 import fs from 'node:fs';
@@ -160,6 +161,49 @@ export async function run(): Promise<number> {
       assert.strictEqual(await reapIdle(), 0);
       assert.deepStrictEqual(q.results, []);
       reset();
+    });
+  })) p++; else f++;
+
+  if (await testAsync('one unref\'d 5 s interval across the stores: it releases at the desk, stops once every store is empty, and starts again on the next hold', async () => {
+    interface FakeInterval { fn: () => void; ms: number | undefined; unrefs: number; unref: () => void }
+    const made: FakeInterval[] = [], cleared: unknown[] = [];
+    const { setInterval: realSet, clearInterval: realClear } = globalThis;
+    /** Call the interval's callback and let the idle reading and the stop check behind it finish. */
+    const fire = async (i: FakeInterval): Promise<void> => { i.fn(); await new Promise(r => setImmediate(r)); };
+    let idle = 9999;
+    await atDeskWith(() => idle, async () => {
+      reset(); // before the swap, so an interval an earlier case left is cleared for real
+      globalThis.setInterval = ((fn: () => void, ms?: number) => {
+        const i: FakeInterval = { fn, ms, unrefs: 0, unref: () => { i.unrefs++; } };
+        made.push(i);
+        return i;
+      }) as unknown as typeof setInterval;
+      globalThis.clearInterval = ((i: unknown) => { cleared.push(i); }) as typeof clearInterval;
+      try {
+        const q = entry(qs, 's1', 'q'), m = entry(ms, 's2', 'm');
+        qs.add(q.e);
+        ms.add(m.e);
+        assert.deepStrictEqual(made.map(i => [i.ms, i.unrefs]), [[5_000, 1]], 'one interval for both stores');
+
+        await fire(made[0]!);
+        assert.deepStrictEqual([q.results, m.results, cleared], [[], [], []], 'away: nothing settles, nothing stops');
+
+        idle = 3;
+        await fire(made[0]!);
+        assert.deepStrictEqual([q.results, m.results], [[{ status: 'released' }], [{ status: 'released' }]]);
+        assert.strictEqual(cleared.length, 1, 'stopped once, with every store empty');
+        assert.strictEqual(cleared[0], made[0]);
+
+        qs.add(entry(qs, 's3', 'next').e);
+        assert.strictEqual(made.length, 2, 'the next hold starts a new one');
+        reset();
+        assert.strictEqual(cleared.length, 2);
+        assert.strictEqual(cleared[1], made[1]);
+      } finally {
+        reset();
+        globalThis.setInterval = realSet;
+        globalThis.clearInterval = realClear;
+      }
     });
   })) p++; else f++;
 

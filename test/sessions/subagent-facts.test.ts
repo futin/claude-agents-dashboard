@@ -249,6 +249,28 @@ export async function run(): Promise<number> {
     assert.strictEqual((await reads(() => readSubagentFactsAsync(main, rows))).tails, 1);
   })) p++; else f++;
 
+  const readers: [string, (main: string) => Promise<{ background: boolean | null; model: string | null }>][] = [
+    ['readSubagentFacts', async main => readSubagentFacts(main, 'a1', true)],
+    ['readSubagentFactsAsync', async main => (await readSubagentFactsAsync(main, [{ agentId: 'a1', running: true }]))[0]!]
+  ];
+  for (const [name, read] of readers) {
+    if (await testAsync(`20: a meta file written or changed after the first read is read again, the transcript unchanged — ${name}`, async () => {
+      const { main, dir } = session();
+      const meta = path.join(dir, 'agent-a1.meta.json');
+      const facts = async () => { const { background, model } = await read(main); return { background, model }; };
+      const writeMeta = (body: unknown, at: string): void => {
+        fs.writeFileSync(meta, JSON.stringify(body));
+        fs.utimesSync(meta, new Date(at), new Date(at));
+      };
+      fs.writeFileSync(path.join(dir, 'agent-a1.jsonl'), jsonl([assistantText('hi')]));
+      assert.deepStrictEqual(await facts(), { background: null, model: null }, 'no meta file');
+      writeMeta({ requestShape: 'background', model: 'm1' }, '2026-11-27T10:00:00.000Z');
+      assert.deepStrictEqual(await facts(), { background: true, model: 'm1' }, 'meta file written');
+      writeMeta({ requestShape: 'foreground', model: 'm2' }, '2026-11-27T10:01:00.000Z');
+      assert.deepStrictEqual(await facts(), { background: false, model: 'm2' }, 'meta file changed');
+    })) p++; else f++;
+  }
+
   console.log('\nPassed: ' + p + '  Failed: ' + f + '\n');
   return f;
 }

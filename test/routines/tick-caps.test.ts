@@ -252,6 +252,22 @@ export function run(): number {
     }
   })) p++; else f++;
 
+  for (const damaged of ['{not json', 'null', '{}', '{"projects":null}', '{"projects":"x"}']) {
+    if (shell(`shell: a ledger file holding ${damaged} still pushes the episode once and is rewritten; damaged again, memory stops a repeat`, ({ sent, home, file }) => {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, damaged);
+      writeDecide(home, ROOT, decide(3));
+      foldTickCaps(conf(), NOW);
+      assert.strictEqual(sent.length, 1, 'cold start');
+      assert.deepStrictEqual(Object.keys((JSON.parse(fs.readFileSync(file, 'utf8')) as TickCapLedger).projects), [ROOT]);
+      fs.writeFileSync(file, damaged);
+      writeDecide(home, ROOT, decide(3, 3, new Date(NOW + MIN).toISOString()));
+      fs.utimesSync(path.join(home, encodeURIComponent(ROOT), 'last-decide.json'), new Date(NOW + MIN), new Date(NOW + MIN)); // changed, so the pass runs
+      foldTickCaps(conf(), NOW + 2 * MIN);
+      assert.strictEqual(sent.length, 1, 'damaged while this process holds the ledger');
+    })) p++; else f++;
+  }
+
   if (shell('shell: checkbox off records the episode unpushed', ({ sent, home }) => {
     setSettings({ notify: { events: { 'tick-capped': false } } });
     writeDecide(home, ROOT, decide(3));
