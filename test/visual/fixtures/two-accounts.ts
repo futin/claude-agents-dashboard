@@ -17,7 +17,7 @@ const window5h = (utilization: number, week: number): AccountInfo['usage'] => fi
 const full: AccountInfo = { ...first, name: 'Example Labs', nameSet: true, badge: 'EL', badgeSet: true, usage: window5h(100, 64), readAtMs: EPOCH - 4 * MIN };
 const roomy: AccountInfo = {
   ...first, accountUuid: '22222222-2222-4222-8222-222222222222', number: 2, name: 'Personal subscription', nameSet: true, badge: 'PS', badgeSet: true, color: 'a2',
-  plan: 'Max 20×', usage: window5h(12, 30), readAtMs: EPOCH - MIN, ownItems: ['CLAUDE.md']
+  plan: 'Max 20×', usage: window5h(12, 30), readAtMs: EPOCH - MIN, ownItems: ['CLAUDE.md'], removable: true
 };
 const third: AccountInfo = {
   ...roomy, accountUuid: '44444444-4444-4444-8444-444444444444', number: 4, name: 'Side projects', badge: 'SP', color: 'a4', usage: window5h(48, 71), ownItems: []
@@ -25,7 +25,7 @@ const third: AccountInfo = {
 // The others run out before the reset; this one lasts.
 if (third.usage) third.usage.sevenDay.projectedExhaustAt = null;
 const out: AccountInfo = {
-  ...first, accountUuid: '33333333-3333-4333-8333-333333333333', number: 3, name: 'Account 3', badge: '3', color: 'a3', plan: null, signedIn: false, usage: null,
+  ...first, accountUuid: '33333333-3333-4333-8333-333333333333', number: 3, name: 'Account 3', badge: '3', color: 'a3', plan: null, signedIn: false, removable: true, usage: null,
   readAtMs: null
 };
 

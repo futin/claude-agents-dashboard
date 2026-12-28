@@ -897,6 +897,16 @@ export interface AccountInfo {
   readAtMs: number | null;
   /** Parts of the main setup (`CLAUDE.md`, `skills`, …) this login has its own copy of, so changes to the main one do not reach it. */
   ownItems: string[];
+  /** Whether *Remove* is offered: not on the account plain `claude` or this server's own sessions run on. */
+  removable: boolean;
+}
+
+/** An account the user removed: what still names its old sessions and their usage. */
+export interface RemovedAccount {
+  accountUuid: string;
+  name: string;
+  badge: string;
+  color: AccountColor;
 }
 
 /** The sign-in that is open, or how the last one ended. */
@@ -922,7 +932,7 @@ export interface AccountTokensResponse extends UsageRecording {
   nowT: number;
   /** When counting began, where that was less than 7 days ago; null when the 7 days are whole, or their beginning cannot be proven. */
   fromT: number | null;
-  /** Every account of `GET /api/accounts`, in its order. */
+  /** Every account this machine knows, by number, removed ones included: their tokens are part of the total. */
   accounts: { accountUuid: string; tokens: number }[];
   /** Tokens of sessions no known account claims. */
   unknown: number;
@@ -932,8 +942,10 @@ export interface AccountTokensResponse extends UsageRecording {
 
 /** `GET /api/accounts`, and the answer of every `POST /api/accounts/…` that succeeds. */
 export interface AccountsResponse {
-  /** By `number`. */
+  /** By `number`, without the removed ones. */
   accounts: AccountInfo[];
+  /** By `number`. */
+  removed: RemovedAccount[];
   /** The account new sessions run on. */
   defaultAccountUuid: string | null;
   /** False when the file the names are kept in cannot be written. */

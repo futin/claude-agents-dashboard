@@ -21,11 +21,13 @@ export const accounts: AccountsResponse = {
       usage: account.usage ?? null,
       usageStatus: 'ok',
       readAtMs: EPOCH,
-      ownItems: []
+      ownItems: [],
+      removable: false
     }
   ],
   defaultAccountUuid: UUID,
   editable: true,
+  removed: [],
   usageShown: true,
   machine: 'example-mac',
   mac: true,

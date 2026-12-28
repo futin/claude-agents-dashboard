@@ -35,6 +35,7 @@ const SID = '11111111-1111-4111-8111-111111111111';
 const GATED_ROUTES: Record<string, [method: string, path: string]> = {
   serveAccountDefault: ['POST', '/api/accounts/default'],
   serveAccountPatch: ['POST', '/api/accounts/nobody'],
+  serveAccountRemove: ['POST', '/api/accounts/nobody/remove'],
   serveAccountSignIn: ['POST', '/api/accounts/sign-in'],
   serveAccountSignInCancel: ['POST', '/api/accounts/sign-in/cancel'],
   serveGitFetch: ['POST', '/api/git-fetch'],

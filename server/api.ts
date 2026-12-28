@@ -19,6 +19,7 @@ import { readSessionAnalyticsLog } from './lib/sessionAnalyticsLog.js';
 import { ownItems } from './lib/account-links.js';
 import { cancelSignIn, signInState, startSignIn } from './lib/account-login.js';
 import { machineAccounts, rowAccounts } from './lib/account-of.js';
+import { removable, removeAccount } from './lib/account-remove.js';
 import { patchAccount, setDefaultAccount } from './lib/account-store.js';
 import { desktopAccountUuids, desktopStoreIds, desktopStoreReady } from './lib/archived.js';
 import { lastSessionPermissionMode } from './lib/transcript.js';
@@ -767,13 +768,15 @@ export function serveAccount(config: Config, res: ServerResponse, homeDir?: stri
 function accountsBody(config: Config): AccountsResponse {
   const known = machineAccounts();
   return {
-    accounts: known.accounts.map(({ folder, accountUuid, number, name, badge, color, nameSet, badgeSet }): AccountInfo => {
+    accounts: known.accounts.filter(a => !a.removed).map(({ folder, accountUuid, number, name, badge, color, nameSet, badgeSet }): AccountInfo => {
       const { usage, status, readAtMs } = config.showUsage ? accountUsage(accountUuid) : { usage: null, status: 'unavailable' as const, readAtMs: null };
       return {
         accountUuid, number, name, badge, color, nameSet, badgeSet, usage, readAtMs, usageStatus: status, signedIn: folder !== null,
-        plan: (folder && readAccountProfile(undefined, folder)?.plan) || null, ownItems: folder ? ownItems(folder.dir) : []
+        plan: (folder && readAccountProfile(undefined, folder)?.plan) || null, ownItems: folder ? ownItems(folder.dir) : [],
+        removable: removable(accountUuid)
       };
     }),
+    removed: known.accounts.filter(a => a.removed).map(({ accountUuid, name, badge, color }) => ({ accountUuid, name, badge, color })),
     defaultAccountUuid: known.defaultUuid,
     editable: known.editable,
     usageShown: config.showUsage,
@@ -800,6 +803,15 @@ export async function serveAccountPatch(config: Config, uuid: string, req: Incom
   if (!patch) return sendBadBody(res, { error: 'expected {name?, badge?, color?}' });
   const done = patchAccount(uuid, patch, { desktopUuids: desktopAccountUuids() });
   if (!done.ok) return sendJson(res, 400, { error: done.error });
+  sendJson(res, 200, accountsBody(config));
+}
+
+/** `POST /api/accounts/:uuid/remove` — sign the account out here and take it off the list. A gate-only write; 409 with the reason. */
+export async function serveAccountRemove(config: Config, uuid: string, req: IncomingMessage, res: ServerResponse): Promise<void> {
+  if (refuseWrite(config, req, res)) return;
+  if (!objectBody(await readJsonBody(req))) return sendBadBody(res, { error: 'expected {}' });
+  const done = await removeAccount(uuid, { command: claudeCommand(config), probe: () => sharedProcProbe(config) });
+  if (!done.ok) return sendJson(res, 409, { error: done.error });
   sendJson(res, 200, accountsBody(config));
 }
 

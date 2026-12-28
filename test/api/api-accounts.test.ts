@@ -7,7 +7,9 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { cancelSignIn, resetSignIn, setSignInDeps, signInState, type SignInChild } from '../../server/lib/account-login.js';
-import type { AccountsResponse } from '../../shared/types.js';
+import { accountStateDir } from '../../server/lib/account-state.js';
+import { LEDGER_FILE } from '../../server/lib/usage-ledger.js';
+import type { AccountsResponse, AccountTokensResponse } from '../../shared/types.js';
 import { A, B, bed, settled, until, type Bed } from '../account-bed.js';
 import { testAsync, type Reply } from '../api-harness.js';
 
@@ -21,6 +23,30 @@ const list = async (b: Bed): Promise<AccountsResponse> => (await b.h.req('/api/a
 function assertPrivate(b: Bed, r: Reply): void {
   assert.ok(!r.raw.includes(b.h.home), `a path left: ${r.raw}`);
   assert.ok(!r.raw.includes('@'), `an address left: ${r.raw}`);
+}
+
+/**
+ * The bed with a `claude` that only signs the folder it is given out, named by its absolute path in `CLAUDE_BIN`. Removing runs `claude auth logout`: with the
+ * real program or the real home a mistake here would sign the user out, so both are checked before any case can ask for a removal.
+ */
+async function removalBed(fn: (b: Bed, calls: () => string[]) => Promise<void>): Promise<void> {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-fake-claude-'));
+  const program = path.join(dir, 'claude');
+  const log = path.join(dir, 'calls.log');
+  fs.writeFileSync(program, `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\necho '{}' > "\${CLAUDE_CONFIG_DIR:?}/.claude.json"\n`, { mode: 0o755 });
+  const saved = process.env.CLAUDE_BIN; // it beats the bed's file
+  delete process.env.CLAUDE_BIN;
+  try {
+    await bed(async b => {
+      assert.ok(b.h.home.startsWith(path.join(os.tmpdir(), 'cad-api-')), `not a temporary home: ${b.h.home}`);
+      assert.equal(os.homedir(), b.h.home);
+      assert.equal(b.h.cfg.claudeBin, program);
+      await fn(b, () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n') : []));
+    }, { env: `SHOW_USAGE=true\nSKIP_PROC_SCAN=true\nCLAUDE_BIN=${program}\n` });
+  } finally {
+    if (saved !== undefined) process.env.CLAUDE_BIN = saved;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 /** A `claude auth login` that waits until it is stopped, or one that cannot be started. */
@@ -229,11 +255,68 @@ export async function run(): Promise<number> {
     })) p++; else f++;
   }
 
+  if (await testAsync('GET says which account can be removed, and that none has been', () => removalBed(async b => {
+    const body = await list(b);
+    assert.deepEqual(body.accounts.map(a => [a.accountUuid, a.removable]), [[A, false], [B, true]]);
+    assert.deepEqual(body.removed, []);
+  }))) p++; else f++;
+
+  if (await testAsync('POST /:uuid/remove signs the account out and answers the list without it', () => removalBed(async (b, calls) => {
+    await settled(A, B);
+    await post(b, `/api/accounts/${B}`, { name: 'Work', badge: 'W', color: 'a5' });
+    const r = await post(b, `/api/accounts/${B}/remove`, {});
+    assert.equal(r.status, 200, r.raw);
+    assertPrivate(b, r);
+    const body = r.json as unknown as AccountsResponse;
+    assert.deepEqual(body.accounts.map(a => a.accountUuid), [A]);
+    assert.deepEqual(body.removed, [{ accountUuid: B, name: 'Work', badge: 'W', color: 'a5' }]);
+    assert.deepEqual(calls(), ['auth logout']);
+    assert.deepEqual(await list(b), body);
+  }))) p++; else f++;
+
+  if (await testAsync('removing the default account leaves the main one the default', () => removalBed(async b => {
+    assert.equal((await post(b, '/api/accounts/default', { accountUuid: B })).status, 200);
+    const r = await post(b, `/api/accounts/${B}/remove`, {});
+    assert.deepEqual([r.status, r.json!.defaultAccountUuid], [200, A]);
+  }))) p++; else f++;
+
+  if (await testAsync('POST /remove refuses with a 409 and the reason, signing nobody out', () => removalBed(async (b, calls) => {
+    for (const [at, error] of [
+      [A, 'the main account cannot be removed'], ['nobody', 'unknown account'], ['default', 'unknown account'], ['remove', 'unknown account'],
+      ['sign-in', 'unknown account']
+    ] as const) {
+      const r = await post(b, `/api/accounts/${at}/remove`, {});
+      assert.deepEqual([r.status, r.json], [409, { error }], at);
+    }
+    for (const bad of ['{not json', '[]', 'null', '"x"', undefined]) {
+      const r = await post(b, `/api/accounts/${B}/remove`, bad);
+      assert.deepEqual([r.status, r.json], [400, { error: 'expected {}' }], String(bad));
+    }
+    const outside = await b.h.req(`/api/accounts/${B}/remove`, { method: 'POST', body: '{}', headers: { 'X-Forwarded-For': '203.0.113.7' } });
+    assert.equal(outside.status, 403);
+    assert.deepEqual(calls(), []);
+    assert.deepEqual((await list(b)).accounts.map(a => a.accountUuid), [A, B]);
+  }))) p++; else f++;
+
+  if (await testAsync('a removed account cannot be renamed, and its tokens are still counted', () => removalBed(async b => {
+    await list(b);
+    const state = accountStateDir(B);
+    fs.mkdirSync(state, { recursive: true });
+    const tick = { t: Date.now() - 3_600_000, prevT: Date.now() - 3_660_000, tok: { 'claude-opus-5': { in: 0, out: 500, cc: 0, cr: 0 } } };
+    fs.writeFileSync(path.join(state, LEDGER_FILE), JSON.stringify(tick) + '\n');
+    assert.equal((await post(b, `/api/accounts/${B}/remove`, {})).status, 200);
+    const rename = await post(b, `/api/accounts/${B}`, { name: 'x' });
+    assert.deepEqual([rename.status, rename.json], [400, { error: 'unknown account' }]);
+    const tokens = (await b.h.req('/api/usage/accounts')).json as unknown as AccountTokensResponse;
+    assert.deepEqual(tokens.accounts, [{ accountUuid: A, tokens: 0 }, { accountUuid: B, tokens: 500 }]);
+  }))) p++; else f++;
+
   if (await testAsync('only POST writes, and an undecodable id is a 400', () => bed(async b => {
-    for (const at of [`/api/accounts/${A}`, '/api/accounts/default', '/api/accounts/sign-in', '/api/accounts/sign-in/cancel']) {
+    for (const at of [`/api/accounts/${A}`, '/api/accounts/default', '/api/accounts/sign-in', '/api/accounts/sign-in/cancel', `/api/accounts/${B}/remove`]) {
       assert.equal((await b.h.req(at)).status, 405, at);
     }
     assert.equal((await post(b, '/api/accounts/%ZZ', {})).status, 400);
+    assert.equal((await post(b, '/api/accounts/%ZZ/remove', {})).status, 400);
   }))) p++; else f++;
 
   console.log(`\n  ${p} passed, ${f} failed`);

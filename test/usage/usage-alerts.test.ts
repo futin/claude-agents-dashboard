@@ -10,7 +10,7 @@ import path from 'node:path';
 import type { UsageLimits } from '../../shared/types.js';
 import { clearAccountCache } from '../../server/lib/account.js';
 import { listLoginFolders, type LoginFolder } from '../../server/lib/account-folders.js';
-import { knownAccounts, patchAccount } from '../../server/lib/account-store.js';
+import { knownAccounts, markRemoved, patchAccount } from '../../server/lib/account-store.js';
 import type { Config } from '../../server/lib/config.js';
 import { resetEnvBaseline } from '../../server/lib/config.js';
 import { resetNotify, setLabelResolver, setSender } from '../../server/lib/notify.js';
@@ -366,6 +366,16 @@ export function run(): number {
 
   if (shell('shell: with one account the title stays as it was', ({ sent, home }) => {
     const [a] = logins(home, ['ann@x']);
+    onUsageReading(limits(100), T, a);
+    assert.deepStrictEqual(sent.map(x => x.title), ['5-hour limit reached']);
+  })) p++; else f++;
+
+  if (shell('shell: a removed account is not one to tell apart from', ({ sent, home }) => {
+    const [a, b] = logins(home, ['ann@x', 'bob@x']);
+    knownAccounts({ homeDir: home });
+    fs.rmSync(path.join(b.dir, '.claude.json'));
+    clearAccountCache();
+    assert.deepStrictEqual(markRemoved(b.accountUuid, { homeDir: home }), { ok: true });
     onUsageReading(limits(100), T, a);
     assert.deepStrictEqual(sent.map(x => x.title), ['5-hour limit reached']);
   })) p++; else f++;

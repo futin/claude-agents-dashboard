@@ -245,7 +245,7 @@ export function onUsageReading(limits: UsageLimits | null, now: number = Date.no
     if (!push) return;
 
     const { accounts } = knownAccounts({ homeDir: homeOverride ?? undefined });
-    const account = accounts.length > 1 ? accounts.find(a => a.accountUuid === folder?.accountUuid)?.name : undefined;
+    const account = accounts.filter(a => !a.removed).length > 1 ? accounts.find(a => a.accountUuid === folder?.accountUuid)?.name : undefined;
     const copy = usageAlertCopy(push, { resetsAt: reading.resetsAt, extraUsage: profile.extraUsage, now, account });
     sendUsageEvent({ kind: push === 'reached' ? 'usage-limit' : 'usage-reset', ...copy }, config);
   } catch {

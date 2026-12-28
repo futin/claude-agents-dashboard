@@ -19,7 +19,7 @@
  *   POST /api/git-fetch         → fetch every pinned repo's origin now (see lib/git-fetch.ts)
  *   POST /api/git-quick         → fast-forward pull or push of one pinned repo, no session (see lib/git-quick.ts)
  *   GET  /api/accounts          → every account with its limits (see lib/account-*.ts)
- *   POST /api/accounts/:uuid    → name, badge, colour; also …/default, …/sign-in and …/sign-in/cancel
+ *   POST /api/accounts/:uuid    → name, badge, colour; also …/:uuid/remove, …/default, …/sign-in and …/sign-in/cancel
  *   GET  /api/usage/{profile,rates,history} → the Usage pages, of ?account=<uuid> or the default account
  *   GET  /api/usage/accounts  → tokens of the last 7 days by account
  *   GET  /api/releases          → the dashboard's own releases from its local tags (see lib/releases.ts)
@@ -49,7 +49,7 @@ import {
   serveRemoteAnswerToggle, servePermissionNotify,
   servePlanWait, serveSessionPlan, serveSessionPlanAnswer, serveSessionPr,
   serveMessageWait, serveSessionMessage, serveSessionMessageAnswer,
-  serveAccounts, serveAccountPatch, serveAccountDefault, serveAccountSignIn, serveAccountSignInCancel,
+  serveAccounts, serveAccountPatch, serveAccountDefault, serveAccountSignIn, serveAccountSignInCancel, serveAccountRemove,
   serveSettingsRead, serveSettingsWrite, servePinsRead, servePinsWrite, servePinsOrder, serveGitStats, serveGitFetch, serveGitQuick,
   serveNotifyEvent, serveNotifyTest,
   serveTranscribe, serveSpawn, serveSpawnStop, serveSessionStop, serveUsageProfile, serveUsageRates, serveUsageHistory, serveAccountTokens, usageAccountParam,
@@ -379,6 +379,13 @@ export function createRequestListener(config: Config): http.RequestListener {
     if (u.pathname === '/api/accounts/sign-in/cancel') {
       if (req.method !== 'POST') return methodNotAllowed(res);
       return void serveAccountSignInCancel(config, req, res);
+    }
+    const accountRemove = u.pathname.match(/^\/api\/accounts\/([^/]+)\/remove$/);
+    if (accountRemove) {
+      if (req.method !== 'POST') return methodNotAllowed(res);
+      const uuid = decodePath(accountRemove[1]);
+      if (uuid === null) return badRequest(res);
+      return void serveAccountRemove(config, uuid, req, res);
     }
     const accountEdit = u.pathname.match(/^\/api\/accounts\/([^/]+)$/);
     if (accountEdit) {
