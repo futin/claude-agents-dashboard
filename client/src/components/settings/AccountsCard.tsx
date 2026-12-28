@@ -5,7 +5,7 @@ import { useAccounts } from '../../hooks/useAccounts';
 import { useAnswerToken } from '../../hooks/useAnswerToken';
 import { accountFill, hasLogin } from '../../lib/accounts';
 import { formatAgo } from '../../lib/format';
-import { NETWORK_TEXT, postWrite, replyError } from '../../lib/postWrite';
+import { LONG_WRITE_TIMEOUT_MS, NETWORK_TEXT, postWrite, replyError } from '../../lib/postWrite';
 import { documentVisibility, startVisiblePoll } from '../../lib/visiblePoll';
 import { READ_ONLY_TEXT, needsTokenText } from '../../lib/writeRefusal';
 import type {
@@ -19,7 +19,7 @@ const READ_POLLS = 15;
 const COLORS: readonly AccountColor[] = ['a1', 'a2', 'a3', 'a4', 'a5', 'a6'];
 
 /** One write under `/api/accounts/`; null when it went through, else why it did not. */
-type Send = (path: string, body: object) => Promise<string | null>;
+type Send = (path: string, body: object, timeoutMs?: number) => Promise<string | null>;
 
 /** A login that is here and no longer works, as far as the last read of it tells. */
 const loginEnded = (a: AccountInfo): boolean => a.signedIn && (a.usageStatus === 'token-expired' || a.usageStatus === 'signed-out');
@@ -37,8 +37,8 @@ function focusIsFree(): boolean {
 export function AccountsCard() {
   const { data, apply, reload } = useAccounts();
   const [token] = useAnswerToken();
-  const send: Send = async (path, body) => {
-    const r = await postWrite(`/api/accounts/${path}`, { token, body });
+  const send: Send = async (path, body, timeoutMs) => {
+    const r = await postWrite(`/api/accounts/${path}`, { token, body, timeoutMs });
     if (r.ok) { apply(r.body as AccountsResponse); return null; }
     if (r.refusal) return r.refusal === 'token' ? needsTokenText('Accounts', 'need') : READ_ONLY_TEXT;
     return r.status === 0 ? NETWORK_TEXT : replyError(r.body) ?? `The server answered ${r.status}.`;
@@ -70,7 +70,7 @@ function Card({ data, send: post, reload }: { data: AccountsResponse; send: Send
   const sendingRemoval = useRef(false);
   const addButton = useRef<HTMLButtonElement>(null);
   const nameInputs = useRef(new Map<string, HTMLInputElement>());
-  const send: Send = (path, body) => { setGone(null); return post(path, body); };
+  const send: Send = (path, body, timeoutMs) => { setGone(null); return post(path, body, timeoutMs); };
   const canRemove = editable && !waiting;
   // An account that left the list and comes back must not come back with its question open.
   const moot = asking !== null && !removing && !(canRemove && accounts.some(a => a.accountUuid === asking && a.removable));
@@ -123,7 +123,7 @@ function Card({ data, send: post, reload }: { data: AccountsResponse; send: Send
     if (sendingRemoval.current) return;
     sendingRemoval.current = true;
     setRemoving(true);
-    const why = await send(`${encodeURIComponent(a.accountUuid)}/remove`, {});
+    const why = await send(`${encodeURIComponent(a.accountUuid)}/remove`, {}, LONG_WRITE_TIMEOUT_MS);
     sendingRemoval.current = false;
     setRemoving(false);
     setAsking(null);

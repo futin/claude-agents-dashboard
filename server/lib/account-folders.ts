@@ -135,7 +135,7 @@ function listedIdentity(dir: string, homeDir?: string): string | null {
 }
 
 /** The folder in `CLAUDE_CONFIG_DIR`; null when that is unset. */
-function givenFolder(env: NodeJS.ProcessEnv): string | null {
+export function givenFolder(env: NodeJS.ProcessEnv = process.env): string | null {
   const given = env.CLAUDE_CONFIG_DIR?.trim();
   return given ? path.resolve(given) : null;
 }

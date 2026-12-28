@@ -102,7 +102,7 @@ function listedIdentity(dir, homeDir) {
     return uuid;
 }
 /** The folder in `CLAUDE_CONFIG_DIR`; null when that is unset. */
-function givenFolder(env) {
+export function givenFolder(env = process.env) {
     const given = env.CLAUDE_CONFIG_DIR?.trim();
     return given ? path.resolve(given) : null;
 }

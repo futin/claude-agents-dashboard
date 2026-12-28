@@ -5,6 +5,7 @@ import { act, createElement as h } from 'react';
 
 import { account, accountsOf } from '../accounts-fixture.js';
 import { $, blur, click, installDom, json, keyDown, render, settle, test, typeInto, type Dom, type Mounted } from '../client-dom.js';
+import { LONG_WRITE_TIMEOUT_MS, WRITE_TIMEOUT_MS } from '../../client/src/lib/postWrite.js';
 import type { AccountInfo, AccountSignIn, AccountsResponse } from '../../shared/types.js';
 
 const A = account(1);
@@ -553,6 +554,23 @@ export async function run(): Promise<number> {
       assert.deepStrictEqual([said.getAttribute('role'), said.textContent], ['status', 'Personal was removed. Its past sessions keep their badge.']);
       assert.ok(document.activeElement === button(m.container, 'Add account'));
       assert.strictEqual(remove(rows(m)[1])!.disabled, false, 'the next one can be removed');
+      await done(m);
+    }));
+
+    tally(await test('a removal may take minutes, as one sign-out per login folder does; any other write has the usual limit', async () => {
+      const m = await mount(accountsOf([A, B]));
+      const original = AbortSignal.timeout;
+      const asked: number[] = [];
+      try {
+        await click(remove(rows(m)[1])!);
+        AbortSignal.timeout = (ms: number) => { asked.push(ms); return original.call(AbortSignal, ms); };
+        await press(rows(m)[1], 'Remove account');
+        assert.deepStrictEqual(asked, [LONG_WRITE_TIMEOUT_MS]);
+        const badge = field(rows(m)[0], 'Badge');
+        await typeInto(badge, 'W');
+        await blur(badge);
+        assert.deepStrictEqual(asked, [LONG_WRITE_TIMEOUT_MS, WRITE_TIMEOUT_MS]);
+      } finally { AbortSignal.timeout = original; }
       await done(m);
     }));
 

@@ -188,19 +188,20 @@ const defaultName = (number: number): string => `Account ${number}`;
  */
 export function knownAccounts(opts: AccountStoreOptions = {}): KnownAccounts {
   const { homeDir, desktopUuids = [] } = opts;
-  const folders = listLoginFolders(homeDir);
-  const uuids = [...folders.map(f => f.accountUuid), ...desktopUuids];
+  let folders = listLoginFolders(homeDir);
+  const listed = (): string[] => [...folders.map(f => f.accountUuid), ...desktopUuids];
   let store = readAccountStore(homeDir);
   let editable = store !== null && writableHere(accountDataDir(homeDir));
 
-  if (editable && (uuids.some(u => !store!.accounts.some(a => a.accountUuid === u)) || store!.accounts.some(a => signedInAgain(a, folders)))) {
+  if (editable && (listed().some(u => !store!.accounts.some(a => a.accountUuid === u)) || store!.accounts.some(a => signedInAgain(a, folders)))) {
     try {
       withLock(homeDir, 0, () => {
         const fresh = readAccountStore(homeDir);
         if (!fresh) return;
-        const added = addMissing(fresh, uuids, folders, opts.nowMs ?? Date.now());
-        // Listed again under the lock: another server may have signed an account out and marked it since `folders` was read.
-        const back = bringBack(fresh, listLoginFolders(homeDir));
+        // Listed again under the lock, and the answer below goes by it too: another server may have signed an account out and marked it since the first look.
+        folders = listLoginFolders(homeDir);
+        const added = addMissing(fresh, listed(), folders, opts.nowMs ?? Date.now());
+        const back = bringBack(fresh, folders);
         if (added || back) write(fresh, homeDir);
         store = fresh;
       });
@@ -209,7 +210,7 @@ export function knownAccounts(opts: AccountStoreOptions = {}): KnownAccounts {
     }
   }
   const shown: StoredFile = store ?? { version: 1, defaultAccountUuid: null, accounts: [] };
-  addMissing(shown, uuids, folders, 0); // whatever could not be written down still lists
+  addMissing(shown, listed(), folders, 0); // whatever could not be written down still lists
 
   const accounts = shown.accounts.map((a): KnownAccount => ({
     accountUuid: a.accountUuid,
@@ -315,7 +316,9 @@ export function markRemoved(uuid: string, opts: AccountStoreOptions = {}): Accou
   return editStore(opts, store => {
     const entry = kept(store, uuid);
     if (!entry) return { ok: false, error: 'unknown account' };
-    if (listLoginFolders(opts.homeDir).some(f => f.accountUuid === uuid)) return { ok: false, error: 'account is signed in here' };
+    if (listLoginFolders(opts.homeDir).some(f => f.accountUuid === uuid)) {
+      return { ok: false, error: `${entry.name || defaultName(entry.number)} was signed in again meanwhile. Try again.` };
+    }
     entry.removedAtMs = opts.nowMs ?? Date.now();
     if (store.defaultAccountUuid === uuid) store.defaultAccountUuid = null;
     return { ok: true };

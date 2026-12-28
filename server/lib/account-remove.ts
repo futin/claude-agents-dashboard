@@ -2,13 +2,14 @@
  * account-remove.ts — remove an account from this machine: `claude auth logout` on every login folder that holds it, a look whether the login is gone, and only
  * then the mark in the store. In that order, so an account the user no longer sees is never one that is still signed in. Nothing in the folder is deleted here.
  *
- * The main login is refused: signing it out would sign out plain `claude`.
+ * The login plain `claude` runs on is refused, under whatever name its folder is found: signing that out is the one thing this must never do.
  */
 
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { folderAccountUuid, folderEnv, plainFolder, signedInFolders } from './account-folders.js';
+import { folderAccountUuid, folderEnv, givenFolder, plainFolder, signedInFolders } from './account-folders.js';
 import { launchesOf } from './account-launches.js';
 import { holdLogins } from './account-login.js';
 import { accountContext, machineAccounts } from './account-of.js';
@@ -41,9 +42,36 @@ const refused = (error: string): Removal => ({ ok: false, error });
 /** Every folder that holds the account, not only the one its sessions run in: a login left in the second one would bring the account back. */
 const foldersOf = (uuid: string): { dir: string; main: boolean }[] => signedInFolders().filter(f => f.accountUuid === uuid);
 
-/** Whether the account may be removed: not when plain `claude` or this server's own sessions run on it. */
+/**
+ * What tells one folder on disk from another: the same through a link, and in other letters where the disk ignores case, which a real path misses. Null when
+ * there is no such folder; throws when that cannot be told.
+ */
+function onDisk(dir: string): string | null {
+  try {
+    const { dev, ino } = fs.statSync(dir, { bigint: true });
+    return `${dev}:${ino}`;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw e;
+  }
+}
+
+/**
+ * Whether `dir` is a folder plain `claude` may run on: `~/.claude`, or the one in this server's own `CLAUDE_CONFIG_DIR`, which the shell that started it has
+ * set too. The main folder is always one of the two (`signedInFolders`). A folder that cannot be looked at may be either, so it counts.
+ */
+function plainClaudeRunsOn(dir: string): boolean {
+  try {
+    const it = onDisk(dir);
+    return it === null || [plainFolder(), givenFolder()].some(d => d !== null && onDisk(d) === it);
+  } catch {
+    return true;
+  }
+}
+
+/** Whether the account may be removed: not when one of its folders is one that plain `claude` may run on. */
 export function removable(uuid: string): boolean {
-  return !foldersOf(uuid).some(f => f.main || f.dir === plainFolder());
+  return !foldersOf(uuid).some(f => plainClaudeRunsOn(f.dir));
 }
 
 /**
@@ -72,17 +100,26 @@ function runningError(count: number, name: string): string {
     : `${count} sessions are running on ${name}. Stop them first, then remove it.`;
 }
 
-/** Sign one folder out, and say how that ended, for the log. Whether the login is gone is for the caller to look at: no exit code proves it. */
-async function signOut(command: string, dir: string, uuid: string): Promise<string> {
+/** How a sign-out ended: `how` is for the log. */
+interface SignedOut { how: string; notStarted?: true }
+
+/**
+ * Sign one folder out, or answer null without running anything when the account must stay after all. Whether the login is gone is for the caller to look at: no
+ * exit code proves it.
+ */
+async function signOut(command: string, dir: string, uuid: string): Promise<SignedOut | null> {
   // Read again right before: the folder may be gone, which `claude` would make anew, or somebody else may have signed in to it.
-  if (folderAccountUuid(dir) !== uuid) return 'not run, the login was gone before';
+  if (folderAccountUuid(dir) !== uuid) return { how: 'not run, the login was gone before' };
+  // And looked at again: the sign-out of the folder before this one took a while, in which this one may have become a link to `~/.claude`.
+  if (plainClaudeRunsOn(dir) || !removable(uuid)) return null;
   const r = await runChild(command, ['auth', 'logout'], {
     cwd: os.homedir(), env: folderEnv(withoutApiLogin(process.env), dir), input: '', signal: 'SIGTERM', ...deps
   });
   // Never what `claude` printed: it may name the login's e-mail address.
-  if (r.timedOut || r.code === SIGTERM_EXIT) return 'timed out';
-  if (r.error) return r.error.message;
-  return r.code === null ? `ended by ${r.signal}` : `exit code ${r.code}`;
+  if (r.timedOut || r.code === SIGTERM_EXIT) return { how: 'timed out' };
+  // The other error there can be is of a program that ran, and printed too much.
+  if (r.error) return { how: r.error.message, ...(r.error instanceof RangeError ? {} : { notStarted: true }) };
+  return { how: r.code === null ? `ended by ${r.signal}` : `exit code ${r.code}` };
 }
 
 /**
@@ -111,12 +148,18 @@ export async function removeAccount(uuid: string, opts: { command: string; probe
     const running = runningOn(uuid, probe);
     if (running > 0) return refused(runningError(running, account.name));
 
-    const ended = new Map<string, string>();
-    for (const { dir } of folders) ended.set(dir, await signOut(opts.command, dir, uuid));
+    const ended = new Map<string, SignedOut>();
+    for (const { dir } of folders) {
+      const end = await signOut(opts.command, dir, uuid);
+      if (!end) return main;
+      ended.set(dir, end);
+    }
     // All of them after the last one: a terminal may have signed in to the first again meanwhile.
     const still = [...ended].filter(([dir]) => folderAccountUuid(dir) === uuid);
-    for (const [dir, how] of still) console.error(`[dashboard] remove account: ${path.basename(dir)} still holds the login after claude auth logout: ${how}`);
-    return still.length === 0 ? markRemoved(uuid, { desktopUuids: desktopAccountUuids() }) : refused(`${account.name} could not be signed out`);
+    for (const [dir, { how }] of still) console.error(`[dashboard] remove account: ${path.basename(dir)} still holds the login after claude auth logout: ${how}`);
+    if (still.length === 0) return markRemoved(uuid, { desktopUuids: desktopAccountUuids() });
+    const why = still.some(([, end]) => end.notStarted) ? ': claude could not be started.' : '. Try again.';
+    return refused(`${account.name} could not be signed out${why}`);
   } finally {
     releaseRenewals();
     hold.release();

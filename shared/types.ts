@@ -897,7 +897,7 @@ export interface AccountInfo {
   readAtMs: number | null;
   /** Parts of the main setup (`CLAUDE.md`, `skills`, …) this login has its own copy of, so changes to the main one do not reach it. */
   ownItems: string[];
-  /** Whether *Remove* is offered: not on the account plain `claude` or this server's own sessions run on. */
+  /** Whether *Remove* is offered: not on an account signed in to `~/.claude` or to the server's own `CLAUDE_CONFIG_DIR`, one of which is the main login. */
   removable: boolean;
 }
 

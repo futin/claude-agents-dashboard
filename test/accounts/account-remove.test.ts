@@ -4,6 +4,7 @@
  */
 
 import assert from 'node:assert';
+import { execFileSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -32,7 +33,8 @@ const MAIN = no('the main account cannot be removed');
 const OPEN = no('a sign-in is already open');
 const REMOVING = no('an account is being removed');
 const RENEWING = no('the login of Account 2 is being renewed. Try again in a minute.');
-const STILL_IN = no('Account 2 could not be signed out');
+const STILL_IN = no('Account 2 could not be signed out. Try again.');
+const NOT_STARTED = no('Account 2 could not be signed out: claude could not be started.');
 const READ_ONLY = no('accounts cannot be edited here');
 
 /** What the fake does after it wrote its call down. `${CLAUDE_CONFIG_DIR:?}` ends the script rather than write to `/`. */
@@ -260,8 +262,21 @@ export async function run(): Promise<number> {
   }))) p++; else f++;
 
   if (await testAsync('a claude that is not there', () => bed(async b => {
-    const log = await logged(async () => assert.deepEqual(await b.remove(B, undefined, b.at('nowhere/claude')), STILL_IN));
+    const log = await logged(async () => assert.deepEqual(await b.remove(B, undefined, b.at('nowhere/claude')), NOT_STARTED));
     assert.match(log, /ENOENT/);
+    assert.equal(b.removed(B), false);
+  }))) p++; else f++;
+
+  if (await testAsync('a claude that ran and printed without end did start', () => bed(async b => {
+    b.claude('head -c 1200000 /dev/zero');
+    const log = await logged(async () => assert.deepEqual(await b.remove(B), STILL_IN));
+    assert.match(log, /maxBuffer/);
+  }))) p++; else f++;
+
+  if (await testAsync('an account that is signed in to a new folder during the sign-out is not marked, and the answer says so', () => bed(async b => {
+    patchAccount(B, { name: 'Work' });
+    b.claude(`mkdir "$HOME/.claude-new"\ncp "$CLAUDE_CONFIG_DIR/.claude.json" "$HOME/.claude-new/.claude.json"\n${SIGNS_OUT}`);
+    assert.deepEqual(await b.remove(B), no('Work was signed in again meanwhile. Try again.'));
     assert.equal(b.removed(B), false);
   }))) p++; else f++;
 
@@ -321,6 +336,104 @@ export async function run(): Promise<number> {
   if (await testAsync('an account that became the main one while the process list was read is not signed out', () => bed(async b => {
     assert.deepEqual(await b.remove(B, async () => { b.login(b.at('.claude'), B); return null; }), MAIN);
     assert.deepEqual([b.calls(), b.removed(B)], [[], false]);
+  }))) p++; else f++;
+
+  if (await testAsync('a link to ~/.claude is the main login under another name: its account stays', () => bed(async b => {
+    fs.writeFileSync(b.at('.claude/.claude.json'), JSON.stringify({ oauthAccount: { accountUuid: C } }));
+    fs.symlinkSync(b.at('.claude'), b.at('.claude-x'));
+    assert.deepEqual([removable(C), removable(B)], [false, true]);
+    assert.deepEqual(await b.remove(C), MAIN);
+    assert.deepEqual([b.calls(), b.removed(C)], [[], false]);
+  }))) p++; else f++;
+
+  if (await testAsync('~/.claude itself a link to the account\'s folder', () => bed(async b => {
+    fs.renameSync(b.at('.claude'), b.at('.claude-real'));
+    fs.symlinkSync(b.at('.claude-real'), b.at('.claude'));
+    fs.writeFileSync(b.at('.claude-real/.claude.json'), JSON.stringify({ oauthAccount: { accountUuid: C } }));
+    assert.equal(removable(C), false);
+    assert.deepEqual(await b.remove(C), MAIN);
+    assert.deepEqual(b.calls(), []);
+  }))) p++; else f++;
+
+  // `~/.claude` has a login too, so it is main and the variable's folder is not; plain `claude` still runs on it in the shell the server was started from.
+  const spellings: [string, (b: Bed) => string][] = [
+    ['as it is', b => b.at('.claude-b')],
+    ['with a slash at the end', b => `${b.at('.claude-b')}/`],
+    ['relative', b => path.relative(process.cwd(), b.at('.claude-b'))],
+    ['through a link', b => { fs.symlinkSync(b.at('.claude-b'), b.at('work')); return b.at('work'); }],
+    ['in other letters', b => (fs.existsSync(b.at('.CLAUDE-B')) ? b.at('.CLAUDE-B') : b.at('.claude-b'))]
+  ];
+  for (const [how, value] of spellings) {
+    if (await testAsync(`the account of this server's own CLAUDE_CONFIG_DIR stays, the variable given ${how}`, () => bed(async b => {
+      b.login(b.at('.claude-c'), C);
+      process.env.CLAUDE_CONFIG_DIR = value(b);
+      assert.equal(machineAccounts().mainUuid, A);
+      assert.deepEqual([removable(A), removable(B), removable(C)], [false, false, true]);
+      assert.deepEqual(await b.remove(B), MAIN);
+      assert.deepEqual([b.calls(), b.removed(B)], [[], false]);
+      assert.deepEqual(await b.remove(C), OK, 'any other one can go');
+    }))) p++; else f++;
+  }
+
+  if (await testAsync('a CLAUDE_CONFIG_DIR that is not there holds nobody', () => bed(async b => {
+    process.env.CLAUDE_CONFIG_DIR = b.at('nowhere');
+    assert.deepEqual([removable(A), removable(B)], [false, true]);
+  }))) p++; else f++;
+
+  if (await testAsync('a folder that cannot be looked at may be the main one, so its account stays', () => bed(async b => {
+    const real = fs.statSync;
+    for (const hidden of ['.claude-b', '.claude']) {
+      const statSync = (at: fs.PathLike, ...rest: []): unknown => {
+        if (at === b.at(hidden)) throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+        return real(at, ...rest);
+      };
+      Object.assign(fs, { statSync });
+      try {
+        assert.equal(removable(B), false, hidden);
+        assert.deepEqual(await b.remove(B), MAIN, hidden);
+      } finally {
+        Object.assign(fs, { statSync: real });
+      }
+    }
+    assert.deepEqual(b.calls(), []);
+    assert.equal(removable(B), true);
+  }))) p++; else f++;
+
+  /** What turns `name` into a link to `~/.claude` that still reads as signed in to B. */
+  const linksToMain = (home: string, name: string): string =>
+    `cp "${home}/${name}/.claude.json" "${home}/.claude/.claude.json" && rm -r "${home}/${name}" && ln -s "${home}/.claude" "${home}/${name}"`;
+
+  if (await testAsync('a folder that became a link to ~/.claude while the process list was read is not signed out', () => bed(async b => {
+    assert.deepEqual(await b.remove(B, async () => { execFileSync('/bin/sh', ['-c', linksToMain(b.home, '.claude-b')]); return null; }), MAIN);
+    assert.deepEqual([b.calls(), b.removed(B)], [[], false]);
+  }))) p++; else f++;
+
+  if (await testAsync('nor is a second folder that became one during the first sign-out', () => bed(async b => {
+    b.login(b.at('.claude-b2'), B);
+    b.claude(`${linksToMain(b.home, '.claude-b2')}\n${SIGNS_OUT}`);
+    assert.deepEqual(await b.remove(B), MAIN);
+    assert.deepEqual(b.calls().map(c => c.dir), [b.at('.claude-b')]);
+    assert.equal(JSON.parse(fs.readFileSync(b.at('.claude/.claude.json'), 'utf8')).oauthAccount.accountUuid, B);
+    assert.equal(b.removed(B), false);
+    const free = holdLogins();
+    assert.equal(free.ok, true, 'the hold was released');
+    if (free.ok) free.release();
+  }))) p++; else f++;
+
+  if (await testAsync('nor is a second folder of an account that became the main one during the first sign-out', () => bed(async b => {
+    b.login(b.at('.claude-b2'), B);
+    b.claude(`cp "$CLAUDE_CONFIG_DIR/.claude.json" "$HOME/.claude.json"\n${SIGNS_OUT}`);
+    assert.deepEqual(await b.remove(B), MAIN);
+    assert.deepEqual(b.calls().map(c => c.dir), [b.at('.claude-b')]);
+    assert.equal(b.removed(B), false);
+  }))) p++; else f++;
+
+  if (await testAsync('a link to another ordinary folder can go with it: one sign-out empties both', () => bed(async b => {
+    fs.symlinkSync(b.at('.claude-b'), b.at('.claude-b2'));
+    assert.equal(removable(B), true);
+    assert.deepEqual(await b.remove(B), OK);
+    assert.deepEqual(b.calls().map(c => c.dir), [b.at('.claude-b')]);
+    assert.equal(b.removed(B), true);
   }))) p++; else f++;
 
   if (await testAsync('an open sign-in refuses it, before a running session does, and goes on', () => bed(async b => {

@@ -422,7 +422,7 @@ export async function run(): Promise<number> {
     const home = twoAccounts();
     knownAccounts({ homeDir: home });
     const before = fs.readFileSync(fileOf(home), 'utf8');
-    assert.deepEqual(markRemoved(B, { homeDir: home }), { ok: false, error: 'account is signed in here' });
+    assert.deepEqual(markRemoved(B, { homeDir: home }), { ok: false, error: 'Account 2 was signed in again meanwhile. Try again.' });
     assert.equal(fs.readFileSync(fileOf(home), 'utf8'), before);
     assert.deepEqual(markRemoved(uuid('e'), { homeDir: home }), { ok: false, error: 'unknown account' });
     signOut(home, '.claude-b');
@@ -439,6 +439,36 @@ export async function run(): Promise<number> {
       signOut(home, folder);
       assert.equal(accountOf(home, B).removed, false, `${folder}: signing out again does not hide it`);
     }
+  })) p++; else f++;
+
+  /** {@link knownAccounts}, with `meanwhile` run by another process between its first look at the folders and the moment it has the lock. */
+  const racing = (home: string, meanwhile: () => void) => {
+    const real = fs.mkdirSync;
+    let due = true;
+    fs.mkdirSync = ((...a: Parameters<typeof fs.mkdirSync>) => {
+      if (due) { due = false; fs.mkdirSync = real; meanwhile(); }
+      return real(...a);
+    }) as typeof fs.mkdirSync;
+    try { return knownAccounts({ homeDir: home, nowMs: 9000 }); } finally { fs.mkdirSync = real; assert.equal(due, false, 'it took the lock'); }
+  };
+
+  if (await test('an account that another process signs out again before the lock is had reads as removed', () => {
+    const home = removedB();
+    plant(home, '.claude-b', B);
+    const known = racing(home, () => signOut(home, '.claude-b'));
+    assert.deepEqual(known.accounts.map(a => [a.accountUuid, a.removed, a.folder !== null]), [[A, false, true], [B, true, false]]);
+    assert.equal(storedOf(home, B).removedAtMs, 2000, 'as the file says');
+  })) p++; else f++;
+
+  if (await test('accounts that another process signs in before the lock is had are in the answer with their folders, and saved', () => {
+    const home = removedB();
+    const D = uuid('d');
+    plant(home, '.claude-c', C); // what makes this read take the lock
+    const known = racing(home, () => { plant(home, '.claude-b', B); plant(home, '.claude-d', D); });
+    assert.deepEqual(known.accounts.map(a => [a.accountUuid, a.removed, a.folder && path.basename(a.folder.dir)]),
+      [[A, false, '.claude'], [B, false, '.claude-b'], [C, false, '.claude-c'], [D, false, '.claude-d']]);
+    assert.ok(!('removedAtMs' in storedOf(home, B)));
+    assert.deepEqual([storedOf(home, D).number, storedOf(home, D).addedAtMs], [4, 9000]);
   })) p++; else f++;
 
   if (await test("a return that cannot be written down, for another's lock or a read-only folder, still reads as not removed", () => {

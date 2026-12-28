@@ -262,7 +262,7 @@ export async function run(): Promise<number> {
     }
   }));
 
-  tally(await test('the three writes whose routes chain subprocess timeouts pass LONG_WRITE_TIMEOUT_MS; useGitQuick hands the reply to the failure line', async () => {
+  tally(await test('the three hooks whose routes chain subprocess timeouts pass LONG_WRITE_TIMEOUT_MS; useGitQuick hands the reply to the failure line', async () => {
     const src = (hook: string) => fs.readFileSync(new URL(`../../client/src/hooks/${hook}.ts`, import.meta.url), 'utf8');
     assert.match(src('useDictation'), /postWrite\('\/api\/transcribe', \{[^}]*\}, timeoutMs: LONG_WRITE_TIMEOUT_MS, signal: \w+\.signal \}\)/);
     assert.match(src('useGitFetch'), /postWrite\('\/api\/git-fetch', \{ token, timeoutMs: LONG_WRITE_TIMEOUT_MS \}\)/);

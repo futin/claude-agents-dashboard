@@ -19,7 +19,7 @@ export const NETWORK_TEXT = 'Could not reach the server.';
  */
 export const WRITE_TIMEOUT_MS = 60_000;
 
-/** The bound for a write whose route chains subprocess timeouts — transcribe, git fetch, the Sync menu's git steps. */
+/** The bound for a write whose route chains subprocess timeouts — transcribe, git fetch, the Sync menu's git steps, removing an account. */
 export const LONG_WRITE_TIMEOUT_MS = 5 * 60_000;
 
 export interface WriteResult {
