@@ -69,7 +69,7 @@ interface Props {
  */
 
 /** One glyph per section id, so a new section fails to compile without one. */
-const ICONS: Record<Section, JSX.Element> = {
+const ICONS: Record<Section, React.JSX.Element> = {
   sessions: <><rect x="2.5" y="3" width="15" height="5.5" rx="1.8" /><rect x="2.5" y="11.5" width="15" height="5.5" rx="1.8" /></>,
   routines: <><circle cx="10" cy="10" r="7.5" /><path d="M10 5.5V10l3 2" /></>,
   usage: <path d="M3.5 16.5v-5M8.5 16.5v-13M13 16.5v-7.5M17 16.5v-10" />,

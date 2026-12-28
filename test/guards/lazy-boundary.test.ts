@@ -1,6 +1,6 @@
 /**
  * Guards that every `lazy()` chunk in the client renders under `LoadBoundary`. A chunk that fails to load — a tab left open across a rebuild asks for a hash
- * the new build no longer has — otherwise throws past every Suspense and React 18 unmounts the whole root, leaving a white page.
+ * the new build no longer has — otherwise throws past every Suspense and React unmounts the whole root, leaving a white page.
  */
 import assert from 'node:assert';
 import fs from 'node:fs';

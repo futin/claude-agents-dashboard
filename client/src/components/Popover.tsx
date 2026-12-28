@@ -7,7 +7,7 @@ import { useEffect, type ReactNode, type RefObject } from 'react';
  * The handling the old `MultiSelect` had, lifted out so every toolbar popover
  * — sessions and analytics — shares it.
  */
-export function useDismiss(ref: RefObject<HTMLElement>, open: boolean, onClose: () => void): void {
+export function useDismiss(ref: RefObject<HTMLElement | null>, open: boolean, onClose: () => void): void {
   useEffect(() => {
     if (!open) return;
     const onDown = (e: PointerEvent) => {

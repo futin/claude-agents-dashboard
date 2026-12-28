@@ -96,7 +96,7 @@ function Message({ m, folded }: { m: ChatMessage; folded?: string }) {
 /** The session id, shortened, as its own copy button: one tap puts the full id on the clipboard for `claude --resume` or another prompt. */
 function SessionIdCopy({ id }: { id: string }) {
   const [note, setNote] = useState<'copied' | 'copy failed' | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout>>();
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
   const copy = async () => {
     const ok = await copyText(id);

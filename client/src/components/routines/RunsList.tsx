@@ -76,7 +76,7 @@ export default function RunsList({ query, rows, ctl, focusRun, onClearFilters }:
 
 function RunRow({ run, row, ctl, open, manual, onFlip, focusRef }: {
   run: RoutineRun; row: RoutineJobRow | null; ctl: RoutineCtl; open: boolean; manual: boolean; onFlip(): void;
-  focusRef?: RefObject<HTMLDivElement>;
+  focusRef?: RefObject<HTMLDivElement | null>;
 }) {
   const pill = runPill(run);
   const fan = isFanOut(run);
