@@ -58,6 +58,12 @@ export const twoAccounts = {
   '/api/usage/accounts': tokens
 };
 
+/** The same accounts, one that can be removed under the longest name the server takes, in its widest letters. */
+export const longName = {
+  ...twoAccounts,
+  '/api/accounts': { ...accounts, accounts: [full, roomy, out, { ...third, name: 'W'.repeat(24) }] } satisfies AccountsResponse
+};
+
 /** The same accounts, the picked one so new that no hour of its week has been learned. */
 export const newAccount = {
   ...twoAccounts,

@@ -14,7 +14,7 @@ import { SECTIONS } from '../../client/src/lib/sections.js';
 import { contrastKey, diffContrast, type ContrastEntry } from './contrast-known.js';
 import { expect, test } from './harness.js';
 import { openSwitcher, stage, type StageOpts } from './stage.js';
-import { newAccount, SECOND_ACCOUNT, twoAccounts } from './fixtures/two-accounts.js';
+import { longName, newAccount, SECOND_ACCOUNT, twoAccounts } from './fixtures/two-accounts.js';
 import { DAYLIGHT_TIERS } from './tiers.js';
 
 const KNOWN_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'contrast-known.json');
@@ -63,7 +63,7 @@ function describe(e: ContrastEntry): string {
 
 type Staged = Pick<StageOpts, 'section' | 'layout' | 'settingsTab' | 'usageTab' | 'fixtures' | 'storage'> & { switcher?: true };
 /**
- * Each view on the shared fixtures, then what says more once there are several accounts: seven views, and the header's list with one picked. The name is
+ * Each view on the shared fixtures, then what says more once there are several accounts: eight views, and the header's list with one picked. The name is
  * the `view` key in `contrast-known.json`.
  */
 const STAGED: [string, Staged][] = [
@@ -71,6 +71,7 @@ const STAGED: [string, Staged][] = [
   ['sessions, several accounts', { section: 'sessions', fixtures: twoAccounts }],
   ['sessions list, several accounts', { section: 'sessions', layout: 'list', fixtures: twoAccounts }],
   ['settings shared, several accounts', { section: 'settings', settingsTab: 'shared', fixtures: twoAccounts }],
+  ['settings shared, a long account name', { section: 'settings', settingsTab: 'shared', fixtures: longName }],
   ['usage, several accounts', { section: 'usage', fixtures: twoAccounts }],
   ['usage token value, several accounts', { section: 'usage', usageTab: 'rates', fixtures: twoAccounts }],
   ['usage, one account picked', { section: 'usage', fixtures: twoAccounts, storage: { 'dashboard.account': SECOND_ACCOUNT } }],
