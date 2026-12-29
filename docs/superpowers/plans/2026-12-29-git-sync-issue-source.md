@@ -72,8 +72,8 @@ tests as code. Where the plan and the engine disagree, say so instead of followi
   - `export function issueNumberOf(name: string): number | null`
   - `export function issueLookup(repo, numbers: number[]): Map<number, null | { createdAt: number, closedAt: number }>`. A key that is missing got no answer.
     `null` is an answer that is not an issue closed as completed. An object is one that is, its times in whole epoch seconds.
-  - `runGhQuery(repo, args, read, { anyExit = false } = {})`, its result key renamed from `prs` to `answer` here and in its three readers, since it no longer
-    holds only PRs.
+  - `runGhQuery(repo, args, read, { anyExit = false } = {})`, its result key renamed from `prs` to `answer` here and in its two readers, `prList` and `prLists`,
+    since it no longer holds only PRs.
 - Produces, `world.mjs`:
   - on the world object, as today, `ghKnows(prs, { graphql = 'ok', prList = 'ok', issues = {}, issueCall = 'ok' } = {})`
   - module export `issueNode({ closedDaysAgo = 3, createdDaysAgo = 60, stateReason = 'COMPLETED' } = {})`: an `Issue` node as GitHub gives it, `state:
@@ -209,10 +209,11 @@ straight after the merged ones. A survey without the set plans as before.
   - IS12 `buildPlan` throws `bad-answers`, `why` `issueDone names a branch it was not offered`, for `issueDone: ['feat/x']` outside the set; and `bad-answers`
     for a branch of the set named under `superseded`, `asked` or `push`, or its worktree under `worktrees`.
   - IS13 downgraded: no `delete-remote`, the other two stay.
-  - IS14 through the CLI: a merged branch with a done issue, `survey --source github`, then `plan` with `{ "merged": "none" }`: no action. The same survey with
-    `{ "merged": "all" }`: basis `merged`. In the same world an `abandoned` branch, a local-only one and one with a clean worktree, all three with a done issue:
-    no question names them or the worktree, as an option label or a `worktree:` id, while the same `survey` without the flag asks about all three.
-- [ ] **Step 2: Run them.** Expected: IS11 to IS13 fail.
+  - IS14 through the CLI: a merged branch with a done issue, `survey --source github`, then `plan` with `{ "merged": "none" }`: no action on that branch. The
+    same survey with `{ "merged": "all" }`: its deletions carry the basis `merged`. In the same world an `abandoned` branch, a local-only one and one with a
+    clean worktree, all three with a done issue: no question names them or the worktree, as an option label or a `worktree:` id, while the same `survey` without
+    the flag, run last because it overwrites `survey.json`, asks about all three.
+- [ ] **Step 2: Run them.** Expected: IS11 to IS13 fail, and IS14 at its questions.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run `issue.test.mjs`, `auto.test.mjs`, `plan.test.mjs`, `superseded.test.mjs`, and the guards.** Expected: all pass.
 - [ ] **Step 5: Commit** `feat(git-sync): plan the deletion of branches whose issue is done`.
@@ -244,8 +245,8 @@ Behaviour:
 
 - [ ] **Step 1: Write the failing tests**, through the CLI
   - IS15 bad plans, one hand-written plan each through `apply --plan`: `delete-local` without `issue`, with `issue: 0`, with `issue: "864"`; `delete-remote`
-    without `localTip`; `remove-worktree` without `branch`. Each stops with `bad-plan`, its `why` naming the field, and deletes nothing. The same plan with
-    every field right passes the check and deletes the branch.
+    without `localTip`; `remove-worktree` without `branch`. Each stops with `bad-plan`, its `why` naming the field, and deletes nothing. The control: the
+    `delete-local` with `issue: 864`, in a world where 864 is done, deletes the branch.
   - IS16 `survey --source github`, `plan` with `{}`, `apply`, `report`, on `backlog/864` with a clean worktree and a copy on origin, and `backlog/865` with a
     worktree directory deleted by hand. All results are `done`; both branches, the worktree and the origin copy are gone; `deleted.log` has three lines. During
     `apply` `gh` got two issue calls and two `pr list` calls. The report has `- backlog/864 (issue #864 closed) — remote`, `- backlog/864 (issue #864 closed) —
@@ -303,8 +304,8 @@ why ignored files count, and the figures of the day: 26 of 66 branches in five r
     `push-trunk`, `apply`, `report`. Branches: one merged; one `active` with a done issue; one `abandoned` with a done issue and a clean worktree; one with a
     done issue and an uncommitted file in its worktree; one `active` with an open issue. The first three and the clean worktree go, the abandoned one's worktree
     by one action only; the last two stay, the file with them. A second run of the same phases plans no action, and its report has no issue warning. The same
-    start in a second world with `git config git-sync.push false`: the copies on origin stay, and a branch whose copy on origin has a later commit is kept
-    whole.
+    start in a second world with `git config git-sync.push false`: the copies on origin stay, and one branch more, added in this world only, whose copy on
+    origin has a later commit than its local tip, is kept whole.
   - T14.18 in `skill.test.mjs`: the Options section names `--source github`; the text says `survey.issueDoneSet`; the hard rule on destructive operations names
     `--source github`.
 - [ ] **Step 2: Run both files.** Expected: T14.18 fails. IS20 should pass at once: it is written after the parts, as a check that they work together.
