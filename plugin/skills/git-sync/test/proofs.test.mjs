@@ -3,7 +3,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import { git, mergeProof, netDiffContained, supersededProof } from '../tools/git-sync.mjs'
+import { git, GitError, mergeProof, netDiffContained, supersededProof } from '../tools/git-sync.mjs'
 import { world } from './world.mjs'
 
 const REF = 'origin/main'
@@ -130,6 +130,11 @@ test('T5.9 hostile diff and display config changes no proof', (t) => {
 })
 
 test('T5.10 a squash onto a trunk that changed the lines around the hunk misses M3 (the safe direction), whatever diff.context says', (t) => {
+  // One world per config: within a process a proof is kept for its commits (R63), so a second question in the same repo would be answered from memory.
+  for (const context of [null, 0]) assert.equal(missedSquash(t, context), null, `diff.context=${context}`)
+})
+
+function missedSquash(t, context) {
   const w = world(t)
   const lines = (edit) => Array.from({ length: 20 }, (_, i) => edit(i + 1) ?? String(i + 1)).join('\n') + '\n'
   w.commit(w.a, { file: 'shared.txt', content: lines(() => null), msg: 'shared file' })
@@ -144,11 +149,10 @@ test('T5.10 a squash onto a trunk that changed the lines around the hunk misses 
   w.git(w.a, 'commit', '-m', 'squash feat')
   pushAndFetch(w)
 
-  assert.equal(mergeProof(w.ctx(w.a), tip, REF), null)
   // A zero-context diff would make the two patches identical; patch ids must not follow the user's diff.context.
-  fs.appendFileSync(w.env.GIT_CONFIG_GLOBAL, '[diff]\n\tcontext = 0\n')
-  assert.equal(mergeProof(w.ctx(w.a), tip, REF), null)
-})
+  if (context !== null) fs.appendFileSync(w.env.GIT_CONFIG_GLOBAL, `[diff]\n\tcontext = ${context}\n`)
+  return mergeProof(w.ctx(w.a), tip, REF)
+}
 
 test('T5.11 a machine with no configured identity still proves M3', (t) => {
   const { w, tip } = squashWorld(t)
@@ -360,4 +364,119 @@ test('T5.21 a branch with no history in common with the trunk, such as gh-pages,
   assert.equal(git(w.a, ['merge-base', REF, tip], { env: ctx.env }).status, 1, 'precondition: no common ancestor')
   assert.equal(mergeProof(ctx, tip, REF), null)
   assert.equal(supersededProof(ctx, tip, REF), null)
+})
+
+// #1003, R63: `feat` changes every file of `files` (path to `[base, tip]`) and is squash-merged; `later` then puts each file's content on the trunk as it is
+// now. The files that differ from `feat` there are the ones the place check has to read.
+function squashedFiles(t, files, later) {
+  const w = world(t)
+  const write = (side) => {
+    for (const [name, content] of Object.entries(side)) fs.writeFileSync(`${w.a}/${name}`, content)
+    w.git(w.a, 'add', '-A')
+  }
+  const sideOf = (i) => Object.fromEntries(Object.entries(files).map(([name, sides]) => [name, sides[i]]))
+  write(sideOf(0))
+  w.git(w.a, 'commit', '-m', 'base')
+  w.git(w.a, 'checkout', '-b', 'feat')
+  w.commit(w.a, { file: 'feat.txt', content: 'feat\n', msg: 'feat, first commit' }) // a second commit, so the squash is M3 and not M2
+  write(sideOf(1))
+  w.git(w.a, 'commit', '-m', 'feat')
+  const tip = w.git(w.a, 'rev-parse', 'HEAD')
+  w.git(w.a, 'checkout', 'main')
+  w.commit(w.a, { file: 'other.txt', content: 'other\n', msg: 'unrelated main work' })
+  w.git(w.a, 'merge', '--squash', 'feat')
+  w.git(w.a, 'commit', '-m', 'squash feat')
+  write(later)
+  w.git(w.a, 'commit', '-m', 'later trunk work')
+  pushAndFetch(w)
+  return { w, tip }
+}
+
+const numbered = (edits = {}) => Array.from({ length: 20 }, (_, i) => edits[i + 1] ?? `line ${i + 1}`).join('\n') + '\n'
+
+test('T5.22 a squash of 200 files, each edited elsewhere on the trunk since, is M3 with at most 10 cat-file launches (R63)', (t) => {
+  const names = Array.from({ length: 200 }, (_, i) => `f${i}.txt`)
+  const files = Object.fromEntries(names.map((name) => [name, [numbered({ 1: name }), numbered({ 1: name, 4: `feat ${name}` })]]))
+  const later = Object.fromEntries(names.map((name) => [name, numbered({ 1: name, 4: `feat ${name}`, 18: 'trunk' })]))
+  const { w, tip } = squashedFiles(t, files, later)
+  const launches = w.logGit()
+  assert.equal(mergeProof(w.ctx(w.a), tip, REF), 'M3')
+  assert.equal(launches('merge-file'), 200, 'fixture: every file differs from the branch, so each one is compared')
+  assert.ok(launches('cat-file') > 0 && launches('cat-file') <= 10, `${launches('cat-file')} cat-file launches`)
+})
+
+test('T5.23 one file of many whose change is no longer in its own place makes the whole branch unproven (R63)', (t) => {
+  const names = Array.from({ length: 30 }, (_, i) => `f${String(i).padStart(2, '0')}.txt`)
+  const files = Object.fromEntries(names.map((name) => [name, [numbered(), numbered({ 4: 'feat' })]]))
+  const later = Object.fromEntries(names.map((name) => [name, numbered({ 4: 'feat', 18: 'trunk' })]))
+  files['f15.txt'] = [twoBlocks(''), twoBlocks('new\n')]
+  const inPlace = squashedFiles(t, files, { ...later, 'f15.txt': `${twoBlocks('new\n')}more\n` })
+  assert.equal(mergeProof(inPlace.w.ctx(inPlace.w.a), inPlace.tip, REF), 'M3')
+  const taken = squashedFiles(t, files, { ...later, 'f15.txt': twoBlocks('') })
+  assert.equal(mergeProof(taken.w.ctx(taken.w.a), taken.tip, REF), null)
+})
+
+test('T5.24 what a file holds never shifts the read of the next one: no final newline, no UTF-8, a batch header, an empty line at the end; a NUL byte is no proof', (t) => {
+  const header = `${'a'.repeat(40)} blob 5\nhello\n${'b'.repeat(40)} missing\n`
+  const wrap = (before, after = '') => (edits) => Buffer.concat([Buffer.from(before, 'latin1'), Buffer.from(numbered(edits)), Buffer.from(after, 'latin1')])
+  const kinds = {
+    'a-no-newline.txt': wrap('', 'the end'),
+    'b-latin1.txt': wrap('\xe9\n\xff\xfe\n'),
+    'c-header.txt': wrap(header, header),
+    'd-blank.txt': wrap('\n\n', '\n\n'),
+    'e-last.txt': wrap(''),
+  }
+  const build = (makers) => {
+    const each = (edits) => Object.fromEntries(Object.entries(makers).map(([name, make]) => [name, make(edits)]))
+    const [base, tip] = [each({}), each({ 4: 'feat' })]
+    const files = Object.fromEntries(Object.keys(makers).map((name) => [name, [base[name], tip[name]]]))
+    return squashedFiles(t, files, each({ 4: 'feat', 18: 'trunk' }))
+  }
+  const text = build(kinds)
+  assert.equal(mergeProof(text.w.ctx(text.w.a), text.tip, REF), 'M3')
+  const binary = build({ ...kinds, 'c-nul.bin': wrap('\0') })
+  assert.equal(mergeProof(binary.w.ctx(binary.w.a), binary.tip, REF), null)
+})
+
+test('T5.25 a branch that moves a submodule the trunk has moved on since is not proven', (t) => {
+  const w = world(t)
+  const link = (sha) => {
+    w.git(w.a, 'update-index', '--add', '--cacheinfo', `160000,${sha},sub`)
+    w.git(w.a, 'commit', '-m', `sub at ${sha.slice(0, 4)}`)
+    return w.git(w.a, 'rev-parse', 'HEAD')
+  }
+  link('1'.repeat(40))
+  w.git(w.a, 'checkout', '-b', 'feat')
+  const tip = link('2'.repeat(40))
+  w.git(w.a, 'checkout', 'main')
+  w.commit(w.a, { file: 'other.txt', content: 'other\n', msg: 'unrelated main work' })
+  w.git(w.a, 'cherry-pick', tip)
+  link('3'.repeat(40))
+  pushAndFetch(w)
+  assert.equal(w.git(w.a, 'cherry', REF, tip).slice(0, 1), '-', 'precondition: cherry calls it picked')
+  assert.equal(mergeProof(w.ctx(w.a), tip, REF), null)
+})
+
+test('T5.26 a proof is kept for its commits, not for the name of the ref, and a git error is not kept (R63)', (t) => {
+  const { w, tip } = squashWorld(t)
+  const ctx = w.ctx(w.a)
+  const launches = w.logGit()
+  assert.equal(mergeProof(ctx, tip, REF), 'M3')
+  const once = launches('cherry')
+  assert.equal(mergeProof(ctx, tip, REF), 'M3')
+  assert.equal(launches('cherry'), once, 'the second question starts no proof')
+
+  w.git(w.a, 'update-ref', 'refs/remotes/origin/main', w.git(w.a, 'rev-parse', `${tip}~3`))
+  assert.equal(mergeProof(ctx, tip, REF), null, 'the ref moved to a commit without the change')
+  w.git(w.a, 'update-ref', '-d', 'refs/remotes/origin/main')
+  assert.throws(() => mergeProof(ctx, tip, REF), GitError)
+  w.git(w.a, 'fetch', 'origin')
+  assert.equal(mergeProof(ctx, tip, REF), 'M3')
+})
+
+test('T5.27 a file whose three versions pass the size of one batch is still compared, beside a small one', (t) => {
+  const big = (edits) => `${numbered(edits)}${`${'x'.repeat(99)}\n`.repeat(120_000)}`
+  const files = { 'big.txt': [big(), big({ 4: 'feat' })], 'small.txt': [numbered(), numbered({ 4: 'feat' })] }
+  const { w, tip } = squashedFiles(t, files, { 'big.txt': big({ 4: 'feat', 18: 'trunk' }), 'small.txt': numbered({ 4: 'feat', 18: 'trunk' }) })
+  assert.equal(mergeProof(w.ctx(w.a), tip, REF), 'M3')
 })

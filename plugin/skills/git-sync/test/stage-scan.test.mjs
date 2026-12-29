@@ -948,3 +948,144 @@ test('T3.53 junk that is no directory keeps its own path: a .DS_Store, and a sym
     { path: 'node_modules', reason: 'junk-path' },
   ])
 })
+
+// #1003, R64: what `add -A` cannot change is judged before it runs, so a refused file is not compressed first. Mode 000 is how a test sees that git never
+// opened the file: `add -A` fails on one it cannot read.
+const MIB = 1024 * 1024
+function sparseFile(file, bytes, mode = 0o644) {
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.writeFileSync(file, '')
+  fs.truncateSync(file, bytes)
+  fs.chmodSync(file, mode)
+}
+
+test('T3.54 an untracked 25 MiB file is too-large without being read, and the other files are still scanned (R64)', (t) => {
+  const w = world(t)
+  sparseFile(path.join(w.a, 'dump.bin'), 25 * MIB, 0o000)
+  fs.writeFileSync(path.join(w.a, 'a.txt'), `key=${AWS_TOKEN}\n`)
+  fs.writeFileSync(path.join(w.a, 'z.txt'), 'plain\n')
+  const before = indexBytes(w)
+  assert.deepEqual(w.cli(w.a, ['stage-scan']).json.detail, {
+    hits: [{ path: 'a.txt', reason: 'secret-content:aws' }, { path: 'dump.bin', reason: 'too-large' }],
+  })
+  assert.equal(indexBytes(w), before)
+})
+
+test('T3.55 a 25 MiB file under a Git LFS filter is judged by its pointer and passes; an unset filter does not exempt it (R52, R64)', (t) => {
+  const w = world(t)
+  w.git(w.a, 'config', 'filter.lfs.clean', '/bin/cat >/dev/null; echo pointer')
+  fs.writeFileSync(path.join(w.a, '.gitattributes'), '*.bin filter=lfs\nraw.bin -filter\n')
+  sparseFile(path.join(w.a, 'model.bin'), 25 * MIB)
+  assert.deepEqual(w.cli(w.a, ['stage-scan']).json.staged, ['.gitattributes', 'model.bin'])
+  assert.equal(w.git(w.a, 'show', ':model.bin'), 'pointer')
+
+  sparseFile(path.join(w.a, 'raw.bin'), 25 * MIB, 0o000)
+  assert.deepEqual(w.cli(w.a, ['stage-scan']).json.detail?.hits, [{ path: 'raw.bin', reason: 'too-large' }])
+})
+
+test('T3.56 a committed 25 MiB file: touched is no hit, unstaged by hand is no hit, grown past twice its size is one (R64)', (t) => {
+  const w = world(t)
+  const file = path.join(w.a, 'data.bin')
+  sparseFile(file, 25 * MIB)
+  w.git(w.a, 'add', 'data.bin')
+  w.git(w.a, 'commit', '-m', 'data')
+  fs.utimesSync(file, new Date(), new Date(Date.now() + 5000))
+  assert.deepEqual(w.cli(w.a, ['stage-scan']).json.staged, [])
+
+  w.git(w.a, 'rm', '--cached', '-q', 'data.bin')
+  assert.deepEqual(w.cli(w.a, ['stage-scan']).json.staged, [], 'add -A puts the committed version back')
+
+  sparseFile(file, 51 * MIB, 0o000)
+  assert.deepEqual(w.cli(w.a, ['stage-scan']).json.detail?.hits, [{ path: 'data.bin', reason: 'too-large' }])
+})
+
+test('T3.57 between 10 and 20 MiB the size on disk proves nothing: CRLF text that shrinks below the limit passes, an 11 MiB file is too-large (R64)', (t) => {
+  const w = world(t)
+  fs.writeFileSync(path.join(w.a, '.gitattributes'), '*.txt text\n')
+  fs.writeFileSync(path.join(w.a, 'crlf.txt'), '\r\n'.repeat(9 * MIB))
+  assert.deepEqual(w.cli(w.a, ['stage-scan']).json.staged, ['.gitattributes', 'crlf.txt'])
+  sparseFile(path.join(w.a, 'mid.bin'), 11 * MIB)
+  assert.deepEqual(w.cli(w.a, ['stage-scan']).json.detail?.hits, [{ path: 'mid.bin', reason: 'too-large' }])
+})
+
+test('T3.58 an untracked junk directory is refused without being read: the secret in it, its count and the other files as before (R57, R64)', (t) => {
+  const w = world(t)
+  fs.rmSync(path.join(w.a, '.gitignore'))
+  for (let i = 0; i < 299; i++) sparseFile(path.join(w.a, 'node_modules', `p${i % 20}`, `f${i}.js`), 1, i === 7 ? 0o000 : 0o644)
+  fs.writeFileSync(path.join(w.a, 'node_modules', '.env'), 'X=1\n')
+  fs.symlinkSync('../p1/f1.js', path.join(w.a, 'node_modules', 'bin'))
+  fs.writeFileSync(path.join(w.a, 'b.txt'), `key=${AWS_TOKEN}\n`)
+  assert.deepEqual(w.cli(w.a, ['stage-scan']).json.detail, {
+    hits: [
+      { path: 'b.txt', reason: 'secret-content:aws' },
+      { path: 'node_modules/.env', reason: 'secret-path' },
+      { path: 'node_modules/', reason: 'junk-path', files: 301 },
+    ],
+  })
+})
+
+test('T3.59 a junk directory with a committed file goes through the add: a changed one and a new one are one entry of 2, an unchanged one is none (R64)', (t) => {
+  const w = world(t)
+  fs.rmSync(path.join(w.a, '.gitignore'))
+  sparseFile(path.join(w.a, 'node_modules', 'a'), 1)
+  w.git(w.a, 'add', '-A')
+  w.git(w.a, 'commit', '-m', 'junk')
+  w.git(w.a, 'rm', '--cached', '-q', 'node_modules/a')
+  assert.deepEqual(w.cli(w.a, ['stage-scan']).json.staged, [], 'in HEAD and unchanged, so the add brings nothing')
+
+  sparseFile(path.join(w.a, 'node_modules', 'a'), 2)
+  sparseFile(path.join(w.a, 'node_modules', 'b'), 1)
+  assert.deepEqual(w.cli(w.a, ['stage-scan']).json.detail?.hits, [{ path: 'node_modules/', reason: 'junk-path', files: 2 }])
+})
+
+test('T3.60 a large file staged earlier in a small version is judged by what is on disk now, and its name goes first (R64)', (t) => {
+  const w = world(t)
+  fs.writeFileSync(path.join(w.a, 'grown.txt'), `key=${AWS_TOKEN}\n`)
+  fs.writeFileSync(path.join(w.a, 'tls.key'), 'x\n')
+  w.git(w.a, 'add', '-A')
+  sparseFile(path.join(w.a, 'grown.txt'), 25 * MIB, 0o000)
+  sparseFile(path.join(w.a, 'tls.key'), 25 * MIB, 0o000)
+  assert.deepEqual(w.cli(w.a, ['stage-scan']).json.detail?.hits, [
+    { path: 'tls.key', reason: 'secret-path' },
+    { path: 'grown.txt', reason: 'too-large' },
+  ])
+})
+
+test('T3.61 names that are pathspec magic, hold a newline or sort by bytes: only the large file is left out, and a repo with no commit works (R64)', (t) => {
+  const w = world(t)
+  w.git(w.a, 'checkout', '--orphan', 'fresh')
+  w.git(w.a, 'rm', '-rfq', '.')
+  const large = [':(top)*', 'n\nl.bin', '\u{1F600}.bin', '\uFB01.bin']
+  for (const name of large) sparseFile(path.join(w.a, name), 25 * MIB, 0o000)
+  fs.writeFileSync(path.join(w.a, 'x.txt'), `key=${AWS_TOKEN}\n`)
+  assert.deepEqual(w.cli(w.a, ['stage-scan']).json.detail?.hits, [
+    { path: 'x.txt', reason: 'secret-content:aws' },
+    ...[':(top)*', 'n\nl.bin', '\uFB01.bin', '\u{1F600}.bin'].map((p) => ({ path: p, reason: 'too-large' })),
+  ])
+})
+
+test('T3.62 a nested repository in a junk directory still goes through the add, as one of its files, and one with no commit fails it (R64)', (t) => {
+  const w = world(t)
+  fs.rmSync(path.join(w.a, '.gitignore'))
+  sparseFile(path.join(w.a, 'node_modules', 'f.js'), 1)
+  const nested = path.join(w.a, 'node_modules', 'pkg')
+  w.git(w.root, 'init', '-q', nested)
+  w.commit(nested, { file: 'n.txt', content: 'n\n', msg: 'nested' })
+  assert.deepEqual(w.cli(w.a, ['stage-scan']).json.detail?.hits, [{ path: 'node_modules/', reason: 'junk-path', files: 2 }])
+  w.git(w.root, 'init', '-q', path.join(w.a, 'node_modules', 'empty'))
+  const { stop, detail } = w.cli(w.a, ['stage-scan']).json
+  assert.equal(stop, 'scan-failed')
+  assert.match(detail.message, /'node_modules\/empty\/' does not have a commit checked out/)
+})
+
+test('T3.63 when git refuses the narrowed add, the full one runs: a sparse checkout with no tracked file on disk (R64)', (t) => {
+  const w = world(t)
+  fs.writeFileSync(path.join(w.a, '.gitignore'), '# nothing\n')
+  w.git(w.a, 'commit', '-am', 'ignore nothing')
+  w.git(w.a, 'config', 'core.sparseCheckout', 'true')
+  fs.mkdirSync(path.join(w.a, '.git', 'info'), { recursive: true })
+  fs.writeFileSync(path.join(w.a, '.git', 'info', 'sparse-checkout'), '/node_modules/\n')
+  w.git(w.a, 'read-tree', '-mu', 'HEAD')
+  sparseFile(path.join(w.a, 'node_modules', 'f.js'), 1)
+  assert.deepEqual(w.cli(w.a, ['stage-scan']).json.detail, { hits: [{ path: 'node_modules/', reason: 'junk-path', files: 1 }] })
+})

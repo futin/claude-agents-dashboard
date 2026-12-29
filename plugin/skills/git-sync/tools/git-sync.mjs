@@ -62,10 +62,12 @@ const boundedArgs = (what, cmd, args, timeoutMs) => [BOUNDED_RUN, String(process
 //
 // The same group is why a signal to the engine's own group — a Ctrl-C, a routine's timeout, the dashboard's Stop — does not reach the command, and the
 // `timeout` here dies with the engine. The supervisor covers that: it kills the group once the engine is gone (R46).
-function runBounded(what, cmd, args, timeoutMs, opts) {
+//
+// `orderly` asks the group to end before it is killed: git removes its lock files on SIGTERM, and a lock it leaves behind fails every later call (R65).
+function runBounded(what, cmd, args, timeoutMs, { orderly = false, ...opts }) {
   const result = spawnSync(process.execPath, boundedArgs(what, cmd, args, timeoutMs), {
-    ...opts,
     encoding: 'utf8',
+    ...opts,
     maxBuffer: SPAWN_MAX_BUFFER,
     timeout: timeoutMs,
     killSignal: 'SIGKILL',
@@ -73,13 +75,72 @@ function runBounded(what, cmd, args, timeoutMs, opts) {
   })
   const timedOut = result.error?.code === 'ETIMEDOUT' || (result.signal === 'SIGKILL' && result.status === null)
   if (timedOut && result.pid) {
-    try {
-      process.kill(-result.pid, 'SIGKILL')
-    } catch {
-      // Nothing left in the group to clean up.
-    }
+    if (orderly) endGroup(result.pid)
+    signalGroup(result.pid, 'SIGKILL')
   }
   return { result, timedOut }
+}
+
+// False when nothing is left in the group to take the signal.
+function signalGroup(pgid, signal) {
+  try {
+    return process.kill(-pgid, signal)
+  } catch {
+    return false
+  }
+}
+
+// How long a group that was asked to end may take.
+const ORDERLY_END_MS = 2000
+
+function endGroup(pgid) {
+  const deadline = performance.now() + ORDERLY_END_MS
+  if (!signalGroup(pgid, 'SIGTERM')) return
+  const sleeper = new Int32Array(new SharedArrayBuffer(4))
+  while (performance.now() < deadline && signalGroup(pgid, 0)) Atomics.wait(sleeper, 0, 0, 20)
+}
+
+// R47, R55, R65: where a git call timed out on the network in this run, as the root it ran in and, for a partial clone, its common git directory. Each
+// further call may take the full network timeout too, so a PR-head fetch, a push and a remote deletion are not started there any more, and a local call
+// may not download.
+const stalledNetwork = new Set()
+
+// Root → the common git directory of a partial clone, or null for a full one. Asked once per root: in a full clone that is all R65 costs.
+const partialClones = new Map()
+
+// R65: git downloads what a partial clone lacks in the middle of any command that reads it, so there every local call is a network call. A clone is partial
+// with `extensions.partialClone`, or a `remote.<name>.promisor` that git reads as true.
+function partialCloneAt(root, env) {
+  if (partialClones.has(root)) return partialClones.get(root)
+  const ask = (...args) => {
+    const { error, stdout } = spawnSync('git', ['-C', root, ...args], { env, encoding: 'utf8', timeout: gitNetTimeoutMs(env) })
+    return error ? null : stdout
+  }
+  const settings = ask('config', '-z', '--get-regexp', '^(extensions\\.partialclone|remote\\..*\\.promisor)$')
+  // A git that did not run gave no answer, so nothing is remembered: the call that asked fails the same way and reports it.
+  if (settings === null) return null
+  const partial = settings
+    .split('\0')
+    .filter(Boolean)
+    .some((entry) => {
+      const [key, value = 'true'] = entry.split('\n')
+      return key === 'extensions.partialclone' || /^(true|yes|on|0*[1-9]\d*)$/i.test(value)
+    })
+  const clone = partial ? path.resolve(root, (ask('rev-parse', '--git-common-dir') ?? '').trim()) : null
+  partialClones.set(root, clone)
+  return clone
+}
+
+// The commands that may run a second time when the first try lacked a blob: they change neither the tree nor a ref. The limit costs two node processes per
+// call, which made a survey of 20 branches take 12 s in place of half a second.
+const READ_ONLY = new Set(['cat-file', 'cherry', 'commit-tree', 'config', 'diff', 'diff-tree', 'for-each-ref', 'log', 'ls-files', 'ls-tree', 'merge-base',
+  'rev-list', 'rev-parse', 'show-ref', 'status', 'symbolic-ref'])
+
+// The subcommand in `args`, which may start with git's own options.
+function commandOf(args) {
+  let i = 0
+  while (args[i]?.startsWith('-')) i += args[i] === '-c' ? 2 : 1
+  return args[i]
 }
 
 // Every git invocation goes through here so the whole engine shares one hardening pass:
@@ -106,16 +167,27 @@ export function git(root, args, opts = {}) {
   const argv = ['-C', root, '-c', 'color.ui=never', '-c', 'core.quotepath=off', ...args]
   // `opts.timeoutMs` is for the calls that talk to the network (gitNetTimeoutMs): GIT_TERMINAL_PROMPT stops a prompt, not a stalled transport. Under
   // `runBounded` an `ssh` or `git-remote-https` grandchild dies with git. `timedOut` is set on that one failure only.
+  //
+  // Any other call gets the same limit in a partial clone (R65), except where no transport is allowed, so that it cannot hang: once one has timed out, when git
+  // then fails on a missing blob at once, and on the first try of a command that only reads.
+  const clone = opts.timeoutMs > 0 ? null : partialCloneAt(root, env)
+  const stalled = clone !== null && (stalledNetwork.has(root) || stalledNetwork.has(clone))
+  const offline = stalled || (clone !== null && !opts.download && READ_ONLY.has(commandOf(args)))
+  if (offline) env.GIT_ALLOW_PROTOCOL = ''
+  const timeoutMs = clone === null || offline ? opts.timeoutMs : gitNetTimeoutMs(opts.env)
   let result
-  if (opts.timeoutMs > 0) {
-    const bounded = runBounded('git', 'git', argv, opts.timeoutMs, { env, input: opts.input })
-    if (bounded.timedOut) {
-      return { status: 1, stdout: '', stderr: `git ${args.join(' ')}: timed out after ${opts.timeoutMs} ms`, timedOut: true }
+  if (timeoutMs > 0) {
+    const bounded = runBounded('git', 'git', argv, timeoutMs, { env, input: opts.input, encoding: opts.encoding ?? 'utf8', orderly: clone !== null })
+    // More output than SPAWN_MAX_BUFFER ends in a SIGKILL too, and is no timeout.
+    if (bounded.timedOut && bounded.result.error?.code !== 'ENOBUFS') {
+      if (clone !== null) stalledNetwork.add(root).add(clone)
+      return { status: 1, stdout: '', stderr: `git ${args.join(' ')}: timed out after ${timeoutMs} ms`, timedOut: true }
     }
     result = bounded.result
   } else {
     result = spawnSync('git', argv, { env, encoding: opts.encoding ?? 'utf8', maxBuffer: SPAWN_MAX_BUFFER, input: opts.input })
   }
+  if (offline && !stalled && /transport '.*' not allowed/.test(result.stderr ?? '')) return git(root, args, { ...opts, download: true })
   // spawnSync sets `.error` (and leaves `.status` null) when the binary itself can't be
   // launched at all. Folding that into a synthetic failure keeps this function's contract —
   // never throws, always returns {status, stdout, stderr} — true for every caller.
@@ -123,8 +195,9 @@ export function git(root, args, opts = {}) {
   return { status: result.status, stdout: result.stdout ?? '', stderr: result.stderr ?? '' }
 }
 
-// The bound on a git call that talks to the network (fetch, push): 5 minutes, longer than any healthy fetch or push and shorter than a routine's own
-// timeout. `GIT_SYNC_GIT_NET_TIMEOUT_MS` is a test hook, like `GIT_SYNC_CHECK_TIMEOUT_MS`: the sandboxed env first, then `process.env` (the CLI path).
+// The bound on a git call that talks to the network (fetch, push, any call in a partial clone): 5 minutes, longer than any healthy fetch or push and
+// shorter than a routine's own timeout. `GIT_SYNC_GIT_NET_TIMEOUT_MS` is a test hook, like `GIT_SYNC_CHECK_TIMEOUT_MS`: the sandboxed env first, then
+// `process.env` (the CLI path).
 const DEFAULT_GIT_NET_TIMEOUT_MS = 300_000
 
 export function gitNetTimeoutMs(env) {
@@ -355,7 +428,10 @@ export function configOf(ctx) {
 // so a subcommand that runs after a sync (which can move the trunk) never works from stale data.
 // Never writes state — only `preflight`'s own payload does that, since this is a read.
 export function repo(cwd, opts = {}) {
-  const ctx = context(cwd, opts)
+  return repoOf(context(cwd, opts))
+}
+
+function repoOf(ctx) {
   if (stringConfig(ctx, 'remote.origin.url') === null) throw new Stop('no-origin', { root: ctx.root })
   const trunk = trunkOf(ctx)
   const remoteKind = remoteKindOf(ctx)
@@ -558,21 +634,27 @@ function stagedBlobs(ctx) {
   return blobs
 }
 
-// The size of each blob id, from one `cat-file` call. Staged blobs, never the working-tree files (§8), so a filter or a working-tree-only edit can never
-// change the verdict. A null id is 0 bytes. A blob git cannot find throws: its size is unknown, and the content read would not fail on it, because git diff
-// reads an unchanged working-tree file in its place.
-function blobSizes(ctx, ids) {
-  const sizes = new Map([[null, 0]])
-  const wanted = [...new Set(ids)].filter((id) => id !== null)
-  if (wanted.length === 0) return sizes
-  const out = gitOk(ctx.root, ['cat-file', '--batch-check'], { env: ctx.env, input: wanted.join('\n') + '\n' })
+// The size of each of `ids` that is a blob in the object store, from one `cat-file` call; any other id is missing from the map.
+function sizesOfBlobs(ctx, ids) {
+  const sizes = new Map()
+  if (ids.length === 0) return sizes
+  const out = gitOk(ctx.root, ['cat-file', '--batch-check'], { env: ctx.env, input: ids.join('\n') + '\n' })
   for (const line of out.split('\n')) {
     const [id, type, size] = line.split(' ')
     if (type === 'blob') sizes.set(id, Number(size))
   }
+  return sizes
+}
+
+// The sizes the scan judges by. Staged blobs, never the working-tree files (§8), so a filter or a working-tree-only edit can never
+// change the verdict. A null id is 0 bytes. A blob git cannot find throws: its size is unknown, and the content read would not fail on it, because git diff
+// reads an unchanged working-tree file in its place.
+function blobSizes(ctx, ids) {
+  const wanted = [...new Set(ids)].filter((id) => id !== null)
+  const sizes = sizesOfBlobs(ctx, wanted)
   const missing = wanted.find((id) => !sizes.has(id))
   if (missing) throw new Error(`blob ${missing} is staged or committed but cannot be read from the object store`)
-  return sizes
+  return sizes.set(null, 0)
 }
 
 // Every added line staged for `files`, in one list: the caller knows which paths it asked for, and no path is ever parsed out of a diff header, where
@@ -672,6 +754,73 @@ function boundedHits(hits) {
   return { hits: ordered.slice(0, MAX_LISTED_HITS), ...(more > 0 ? { more } : {}) }
 }
 
+// The attributes that let a file enter the repo at any size: a filter's output (Git LFS), another encoding, a collapsed `$Id$`.
+const SIZE_ATTRIBUTES = ['filter', 'working-tree-encoding', 'ident']
+
+// Those of `paths` with none of SIZE_ATTRIBUTES. The one conversion left is CRLF to LF, which at most halves a file.
+function storedAsTheyAre(scan, paths) {
+  if (paths.length === 0) return []
+  const out = gitRaw(scan.root, ['check-attr', '-z', '--stdin', ...SIZE_ATTRIBUTES], { env: scan.env, input: paths.join('\0') + '\0' })
+  const fields = out.split('\0')
+  const converted = new Set()
+  for (let i = 0; i + 2 < fields.length; i += 3) if (!['unspecified', 'unset'].includes(fields[i + 2])) converted.add(fields[i])
+  return paths.filter((p) => !converted.has(p))
+}
+
+const byBytes = (a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b))
+
+// R64: what `add -A` would only compress to have it refused, as the paths to leave out of the add and the hits they get, those the scan of the staged
+// blobs would give. Two kinds: a junk directory with nothing tracked in it, and a file too large whatever git does to it on the way in. Every path here has a
+// hit, so nothing is left out of a scan that ends clean. In doubt a path goes through the add: a name that is not valid UTF-8 cannot be passed back, a
+// nested repository (`dir/`) is one entry to git, and a directory with a tracked file needs git to say which of its files changed.
+function judgeBeforeAdd(scan) {
+  const list = (...args) => gitRaw(scan.root, ['ls-files', '-z', ...args], { env: scan.env }).split('\0').filter(Boolean)
+  const candidates = [...new Set(list('--others', '--modified', '--exclude-standard'))]
+  const addOnly = (p) => p.endsWith('/') || p.includes('\uFFFD')
+
+  const junk = Map.groupBy(candidates.filter((p) => junkDirOf(p) !== null), junkDirOf)
+  // `--modified` lists deleted files too, also one whose directory is a file now.
+  const sizeOnDisk = (p) => {
+    try {
+      const stat = fs.lstatSync(path.join(scan.root, p))
+      return stat.isFile() ? stat.size : 0
+    } catch {
+      return 0
+    }
+  }
+  const least = new Map(candidates.filter((p) => !addOnly(p) && !junk.has(junkDirOf(p))).map((p) => [p, sizeOnDisk(p) / 2]))
+  let large = storedAsTheyAre(scan, [...least.keys()].filter((p) => least.get(p) > TOO_LARGE_BYTES))
+  if (junk.size === 0 && large.length === 0) return { paths: [], hits: [] }
+
+  // An unborn HEAD has no tree and counts as an empty one.
+  const born = git(scan.root, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], { env: scan.env }).status === 0
+  const head = born ? treeEntries(scan, 'HEAD') : new Map()
+  const tracked = new Set([...head.keys(), ...(junk.size > 0 ? list('--cached') : [])].map(junkDirOf))
+  for (const [dir, files] of junk) if (tracked.has(dir) || files.some(addOnly)) junk.delete(dir)
+
+  // A file over twice its committed size has changed, so the add would bring it. One whose committed size is unknown goes through the add.
+  const headId = (p) => head.get(p)?.split(' ')[1]
+  const sizes = sizesOfBlobs(scan, large.map(headId).filter(Boolean))
+  large = large.filter((p) => headId(p) === undefined || least.get(p) > sizes.get(headId(p)))
+
+  const hits = [...junk.values()].flat().flatMap((p) => reasonsFor('path', p).map((reason) => ({ path: p, reason })))
+  for (const p of large) {
+    const refused = reasonsFor('path', p)
+    for (const reason of refused.length > 0 ? refused : reasonsFor('size', least.get(p))) hits.push({ path: p, reason })
+  }
+  return { paths: [...[...junk.keys()].map((dir) => dir.slice(0, -1)), ...large], hits }
+}
+
+// Stages everything but `leftOut` in the scan's index. Should git refuse the narrowed add (it does for `.` when a sparse checkout has no tracked file on
+// disk), the full one runs, so a failure is always that of a plain `add -A`.
+function addAll(scan, leftOut) {
+  if (leftOut.length > 0) {
+    const input = ['.', ...leftOut.map((p) => `:(exclude,top,literal)${p}`)].join('\0')
+    if (git(scan.root, ['add', '-A', '--pathspec-from-file=-', '--pathspec-file-nul'], { env: scan.env, input }).status === 0) return
+  }
+  gitOk(scan.root, ['add', '-A'], { env: scan.env })
+}
+
 // R44, R52: the index file that a clean scan replaces and the object store its objects move into. `--git-path` already honours `GIT_INDEX_FILE`,
 // `GIT_OBJECT_DIRECTORY` and a linked worktree's own index, and prints relative to the cwd git ran in — `-C root` — so both are resolved against `root`, as
 // `--git-common-dir` is in `context()`. One call for the two, since the scan's git launches are bounded (T3.26).
@@ -736,7 +885,7 @@ function objectQuarantine(store) {
   }
 }
 
-// Phase 1 (§4, §8). `repo()` is called for the same reason it backs preflight: no-origin/no-trunk
+// Phase 1 (§4, §8). `repoOf()` is called for the same reason it backs preflight: no-origin/no-trunk
 // must refuse here too, not just when preflight happened to run first in this invocation — even
 // though this phase's own payload never touches the Repo fields.
 //
@@ -749,8 +898,10 @@ function objectQuarantine(store) {
 // R52: objects first, index second, so a kill between the two leaves unreachable objects of a clean scan and never an index that names missing ones. What
 // moves is the list taken right after `add -A`: a second run can delete this one's quarantine, and the scan itself would not notice, for the reason
 // `blobSizes` gives.
+//
+// R64: what the add cannot change is judged before it and left out of it, and the refusal is the one a full add would give.
 function stageScan(ctx) {
-  repo(ctx.root, { env: ctx.env })
+  repoOf(ctx)
 
   const { index, store } = scanPaths(ctx)
   const copy = `${index}.git-sync-scan`
@@ -767,10 +918,13 @@ function stageScan(ctx) {
     if (fs.existsSync(index)) fs.copyFileSync(index, copy)
     const taken = fs.existsSync(copy) ? fs.readFileSync(copy) : null
     const scan = { ...ctx, env: { ...ctx.env, GIT_INDEX_FILE: copy, GIT_OBJECT_DIRECTORY: quarantine.dir } }
-    gitOk(scan.root, ['add', '-A'], { env: scan.env })
+    const early = judgeBeforeAdd(scan)
+    addAll(scan, early.paths)
     const written = quarantine.list()
 
-    const hits = scanStaged(scan)
+    // The index can still hold an older version of a path that was left out, or files under one that was a directory: the add would have replaced both.
+    const replaced = (hit) => early.paths.some((p) => hit.path === p || hit.path.startsWith(`${p}/`))
+    const hits = [...scanStaged(scan).filter((hit) => !replaced(hit)), ...early.hits].sort((a, b) => byBytes(a.path, b.path))
     if (hits.length > 0) throw new Stop('secret-or-junk-staged', boundedHits(hits))
 
     const staged = stagedNames(scan)
@@ -859,6 +1013,21 @@ function uncommittedPaths(ctx) {
   return raw.split('\0').filter(Boolean).map((entry) => entry.slice(3))
 }
 
+// R65: in a partial clone, downloads the file content that the checkout and the rebase of `sync` will read, before either starts. A checkout deletes files
+// before it downloads the new ones, so one cut off by a hung download leaves the tree half switched. A patch reads both sides of every changed file, and git
+// gets all of them in one download.
+function downloadAhead(ctx, trunk) {
+  if (partialCloneAt(ctx.root, { ...process.env, ...ctx.env }) === null) return
+  const stops = ['HEAD', `refs/heads/${trunk}`, `refs/remotes/origin/${trunk}`].filter(
+    (ref) => git(ctx.root, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], { env: ctx.env }).status === 0,
+  )
+  for (let i = 1; i < stops.length; i++) {
+    const args = ['diff-tree', '-r', '-p', '--binary', '--no-renames', '--no-ext-diff', '--no-textconv', '--output=/dev/null', stops[i - 1], stops[i]]
+    const read = git(ctx.root, args, { env: ctx.env })
+    if (read.status !== 0) throw new Stop('fetch-failed', { root: ctx.root, stderr: read.stderr.trim() })
+  }
+}
+
 // Phase 2 (§4): fetch with prune, get the trunk checked out and tracking `origin/<trunk>`, then
 // rebase it onto the fetched tip so the two-machine flow this skill exists for — commit here, sync
 // there — replays cleanly instead of merging. `git pull` is deliberately never used: it would let
@@ -896,6 +1065,7 @@ function sync(ctx) {
     return { trunk, switchedFrom: null, before: head, after: head, pulled: 0, lockfileChanged: false, held }
   }
 
+  downloadAhead(ctx, trunk)
   const own = runCommits(ctx, trunk)
 
   // A local trunk branch is reused as-is; when only the remote-tracking one survived (a fresh
@@ -945,6 +1115,8 @@ function sync(ctx) {
     const abort = git(ctx.root, [...SAFE_MUTATE_CONFIG, 'rebase', '--abort'], { env: ctx.env })
     // The tree is still in the rebase then, which `rebase-conflict` promises it is not.
     if (abort.status !== 0) throw new Stop('abort-failed', { files, switchedFrom, stderr: abort.stderr.trim() })
+    // R65: the limit of a partial clone ended it, so there is no conflict to resolve.
+    if (rebaseResult.timedOut) throw new Stop('rebase-refused', { trunk, switchedFrom, stderr: rebaseResult.stderr.trim() })
     throw new Stop('rebase-conflict', { files, switchedFrom })
   }
 
@@ -1020,6 +1192,17 @@ function cherrySigns(ctx, upstream, head) {
   return out === '' ? [] : out.split('\n').map((line) => line[0])
 }
 
+// R63: the merge proofs this process has made, by repo and the full shas they compare. A proof depends on those commits alone, so `apply` may use one for
+// the worktree, the remote copy and the local branch of one tip and still ask live for all that can change: the tip, the ref, the PR (R16). The names are
+// resolved on every call, because a push moves `origin/<trunk>` in the middle of a run. A `GitError` leaves here uncaught, so a failure is never kept.
+const proofsMade = new Map()
+function keptProof(ctx, kind, revs, prove) {
+  const shas = gitOk(ctx.root, ['rev-parse', ...revs.map((rev) => `${rev}^{commit}`)], { env: ctx.env }).split('\n')
+  const key = [kind, ctx.root, ...shas].join('\0')
+  if (!proofsMade.has(key)) proofsMade.set(key, prove(...shas))
+  return proofsMade.get(key)
+}
+
 // Ruling R11's containment gate: does `ref` already hold the branch's net change, exactly? Patch ids — all cherry compares — hash every diff line
 // with its whitespace stripped, and before git 2.39 without file modes, so M2 and M3 can call two patches equivalent while the trees differ in a
 // reindented Python block or a lost exec bit (T5.15–T5.17). This asks the exact question instead: the net `base..tip` diff must reverse-apply
@@ -1035,6 +1218,10 @@ function cherrySigns(ctx, upstream, head) {
 // again and `apply.whitespace=error` would fail it on the branch's own trailing spaces, so both are forced. apply only *warns* when a file's mode
 // differs from the patch's old mode (exit 0), so that warning is read as a failure: it is exactly the lost-exec-bit case (T5.17).
 export function netDiffContained(ctx, base, tip, ref) {
+  return keptProof(ctx, 'contained', [base, tip, ref], (...shas) => proveContained(ctx, ...shas))
+}
+
+function proveContained(ctx, base, tip, ref) {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'git-sync-gate-'))
   try {
     const patchFile = path.join(scratch, 'net.patch')
@@ -1067,27 +1254,59 @@ export function netDiffContained(ctx, base, tip, ref) {
 // The place check of `netDiffContained`: a three-way merge of `base..tip` into `ref` leaves every file of `ref` as it is. A merge lines the files up as a
 // whole, so a change missing from its own place is added there, whatever another part of the file holds. Modes are the caller's to check.
 // `merge-file` and not `apply --3way`: it reads no merge driver from the repo's attributes, and it writes nothing to the object store.
+//
+// R63: the blobs are read in batches, sizes first, because one process per blob made a squash of 1,000 files cost thousands of launches. Every file has to
+// pass, so a batch that disproves ends it.
 function mergeAddsNothing(ctx, base, tip, ref, scratch) {
   const tipSide = treeChanges(ctx, base, tip)
   const baseSide = treeChanges(ctx, tip, base)
   const refSide = treeChanges(ctx, tip, ref)
-  for (const [p, tipEntry] of tipSide) {
-    if (!refSide.has(p)) continue // `ref` has the very file of `tip`
-    const files = []
-    for (const [name, entry] of [['ref', refSide.get(p)], ['base', baseSide.get(p)], ['tip', tipEntry]]) {
-      if (entry === null) return false
-      // No blob (a submodule) or one too big to read is no proof.
-      const blob = git(ctx.root, ['cat-file', 'blob', entry.split(' ')[1]], { env: ctx.env, encoding: 'latin1' })
-      if (blob.status !== 0) return false
-      const file = path.join(scratch, name)
-      fs.writeFileSync(file, blob.stdout, 'latin1')
-      files.push({ file, content: blob.stdout })
+  const compared = [...tipSide.keys()].filter((p) => refSide.has(p)) // any other file of `ref` is the very file of `tip`
+  const entries = compared.map((p) => [refSide.get(p), baseSide.get(p), tipSide.get(p)])
+  if (entries.flat().includes(null)) return false
+
+  const files = entries.map((sides, i) => ({ path: compared[i], ids: sides.map((entry) => entry.split(' ')[1]) }))
+  const sizes = sizesOfBlobs(ctx, [...new Set(files.flatMap((file) => file.ids))])
+  // No blob (a submodule) or one too big to read is no proof.
+  if (files.some(({ ids }) => ids.some((id) => !(sizes.get(id) < SPAWN_MAX_BUFFER)))) return false
+
+  const measured = files.map((file) => ({ ...file, bytes: file.ids.reduce((sum, id) => sum + sizes.get(id), 0) }))
+  return contentBatches(measured).every((batch) => {
+    const contents = blobContents(ctx, batch)
+    return batch.every(({ ids }) => mergeKeepsFirst(ctx, ids.map((id) => contents.get(id)), scratch))
+  })
+}
+
+// Whether merging `base..tip` into `ref`, given as the contents `[ref, base, tip]`, gives `ref` back.
+function mergeKeepsFirst(ctx, sides, scratch) {
+  const files = ['ref', 'base', 'tip'].map((name) => path.join(scratch, name))
+  files.forEach((file, i) => fs.writeFileSync(file, sides[i], 'latin1'))
+  // A conflict is a positive exit status, a file git takes for binary an error.
+  const merged = git(ctx.root, ['merge-file', '-p', '-q', ...files], { env: ctx.env, encoding: 'latin1' })
+  return merged.status === 0 && merged.stdout === sides[0]
+}
+
+// The content of every blob in a batch from `contentBatches`, by id, one character per byte. A file over the batch bound is alone in its batch, and its
+// blobs are read one by one, since together they may pass SPAWN_MAX_BUFFER.
+function blobContents(ctx, batch) {
+  const ids = [...new Set(batch.flatMap((file) => file.ids))]
+  const oversized = batch.length === 1 && batch[0].bytes > CONTENT_BATCH.bytes
+  const contents = new Map()
+  for (const group of oversized ? ids.map((id) => [id]) : [ids]) {
+    const args = ['cat-file', '--batch']
+    const read = git(ctx.root, args, { env: ctx.env, encoding: 'latin1', input: group.join('\n') + '\n' })
+    if (read.status !== 0) throw new GitError(args, read.stderr)
+    // Each record is `<id> blob <size>`, a newline, the content, a newline. Only the size says where one ends: the content may hold anything.
+    let at = 0
+    for (const id of group) {
+      const headerEnd = read.stdout.indexOf('\n', at)
+      const [found, type, size] = read.stdout.slice(at, headerEnd).split(' ')
+      if (found !== id || type !== 'blob') throw new GitError(args, `no blob ${id}`)
+      contents.set(id, read.stdout.slice(headerEnd + 1, headerEnd + 1 + Number(size)))
+      at = headerEnd + 1 + Number(size) + 1
     }
-    // A conflict is a positive exit status, a file git takes for binary an error.
-    const merged = git(ctx.root, ['merge-file', '-p', '-q', ...files.map((f) => f.file)], { env: ctx.env, encoding: 'latin1' })
-    if (merged.status !== 0 || merged.stdout !== files[0].content) return false
   }
-  return true
+  return contents
 }
 
 // §5's merge proofs, cheapest first: which one shows `tip` is already in `ref` (`origin/<trunk>` after sync), or `null` when none does. `null` is
@@ -1114,6 +1333,10 @@ function mergeAddsNothing(ctx, base, tip, ref, scratch) {
 // `a/`/`b/` prefix, three context lines and no external driver — verified against `diff.context=0`, `diff.noprefix`, `diff.external`,
 // `diff.algorithm` and `core.quotePath` — so the user's diff config cannot move a proof either way (T5.9, T5.10).
 export function mergeProof(ctx, tip, ref) {
+  return keptProof(ctx, 'merged', [tip, ref], (...shas) => proveMerged(ctx, ...shas))
+}
+
+function proveMerged(ctx, tip, ref) {
   const ancestor = git(ctx.root, ['merge-base', '--is-ancestor', tip, ref], { env: ctx.env })
   if (ancestor.status === 0) return 'M1'
   // 1 is "not an ancestor"; anything else is a bad object name, a caller bug worth a loud failure rather than a quiet `null`.
@@ -1198,35 +1421,54 @@ function ghTimeoutMs(env) {
 // in the same test process — or two repos in one run — never see each other's status.
 const ghStatusCache = new Map()
 
-// R47: how many `gh pr list` calls in a row have timed out, per root. At the limit a stalled connection is taken to stay stalled, and `prList` asks no more
-// in this run: without that, 30 branches cost 10 minutes. Any call that ends by itself, a failed one included, starts the count again.
+// R47: how many `gh` calls about pull requests in a row have timed out, per root. At the limit a stalled connection is taken to stay stalled, and `prList` asks
+// no more in this run: without that, 30 branches cost 10 minutes. Any call that ends by itself, a failed one included, starts the count again.
 const GH_TIMEOUTS_IN_A_ROW = 3
 const ghTimeouts = new Map()
 
-// Runs `gh pr list`, classifying every way it can end up unusable onto the one axis both exported functions share: `'ok'` (ran, gave back a
-// JSON array), `'absent'` (`gh` isn't on PATH at all — spawnSync's `ENOENT`), or `'unavailable'` (found but unusable some other way: non-zero
-// exit, killed for running past the timeout, or exit 0 with output that isn't the array we asked for). `headArgs` is `[]` for `ghStatus`'s own
-// branch-less probe and `['--head', branch]` for `prLookup`'s real query — same command shape either way, so one classifier serves both, and
-// the branch never crosses a shell: it is one element of an argv array handed straight to `spawnSync`.
-function runGhPrList(repo, headArgs) {
+// Runs one `gh` query about pull requests, classifying every way it can end up unusable onto the one axis its callers share: `'ok'` (ran, and `read` made
+// `prs` of its parsed output), `'absent'` (`gh` isn't on PATH at all — spawnSync's `ENOENT`), or `'unavailable'` (found but unusable some other way:
+// non-zero exit, killed for running past the timeout, or exit 0 with output that is not JSON or that `read` answers null for).
+function runGhQuery(repo, args, read) {
   const env = { ...process.env, ...repo.env }
-  const result = spawnSync(
-    'gh',
-    ['pr', 'list', ...headArgs, '--state', 'all', '--json', 'number,state,headRefOid,baseRefName', '--limit', '20'],
-    { cwd: repo.root, env, encoding: 'utf8', timeout: ghTimeoutMs(repo.env), maxBuffer: SPAWN_MAX_BUFFER },
-  )
+  const result = spawnSync('gh', args, { cwd: repo.root, env, encoding: 'utf8', timeout: ghTimeoutMs(repo.env), maxBuffer: SPAWN_MAX_BUFFER })
   ghTimeouts.set(repo.root, result.error?.code === 'ETIMEDOUT' ? (ghTimeouts.get(repo.root) ?? 0) + 1 : 0)
   // `.error` is spawnSync's own signal that the child never ran at all (ENOENT) or was killed (a timeout sets `ETIMEDOUT`) — either way there is
   // no exit status to read, so this is checked before `.status`.
   if (result.error) return { status: result.error.code === 'ENOENT' ? 'absent' : 'unavailable', prs: null }
   if (result.status !== 0) return { status: 'unavailable', prs: null }
   try {
-    const prs = JSON.parse(result.stdout)
-    if (!Array.isArray(prs)) throw new Error('gh pr list did not return a JSON array')
-    return { status: 'ok', prs }
+    const prs = read(JSON.parse(result.stdout))
+    return { status: prs === null ? 'unavailable' : 'ok', prs }
   } catch {
     return { status: 'unavailable', prs: null }
   }
+}
+
+// `headArgs` is `[]` for `ghStatus`'s own branch-less probe and `['--head', branch]` for `prList`'s real query — same command shape either way — and
+// the branch never crosses a shell: it is one element of an argv array handed straight to `spawnSync`.
+function runGhPrList(repo, headArgs) {
+  const args = ['pr', 'list', ...headArgs, '--state', 'all', '--json', 'number,state,headRefOid,baseRefName', '--limit', '20']
+  return runGhQuery(repo, args, (prs) => (Array.isArray(prs) ? prs : null))
+}
+
+// R62: the same question for up to PR_GROUP branches in one call. It is the query behind `gh pr list --head`, one aliased field per branch, so each branch
+// has its own 20 newest PRs and no cut-off an open one could sit behind. `prs` holds one list per branch, in order, and only for an answer that is complete.
+// A name travels only as a raw `-f` variable: `-F` would read a file for `@x` and turn `true` or `12` into something that is no string. `owner` and `name`
+// need `-F`, where `gh` fills in the repo `gh pr list` picks — not the slug of `origin`, which in a fork is another repo.
+const PR_GROUP = 50
+function runGhPrGroup(repo, branches) {
+  const variables = branches.map((_, i) => `, $b${i}: String!`).join('')
+  const fields = branches.map(
+    (_, i) => `p${i}: pullRequests(headRefName: $b${i}, first: 20, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { number state headRefOid baseRefName } }`,
+  )
+  const query = `query($owner: String!, $name: String!${variables}) { repository(owner: $owner, name: $name) { ${fields.join(' ')} } }`
+  const names = branches.flatMap((branch, i) => ['-f', `b${i}=${branch}`])
+  return runGhQuery(repo, ['api', 'graphql', '-F', 'owner={owner}', '-F', 'name={repo}', ...names, '-f', `query=${query}`], (answer) => {
+    if (answer.errors) return null
+    const lists = branches.map((_, i) => answer.data.repository[`p${i}`].nodes)
+    return lists.every((nodes) => Array.isArray(nodes) && nodes.every(Boolean)) ? lists : null
+  })
 }
 
 // §5 M4 / §6: `gh`'s situation for this repo, resolved once per root and cached (see `ghStatusCache` above) with a probe identical in shape to
@@ -1242,10 +1484,6 @@ export function ghStatus(repo) {
 
 // R47, per root: the numbers of the PRs whose head fetch failed in this run.
 const failedHeadFetches = new Map()
-
-// R47, R55: the roots where a git network call timed out in this run. Each further one may take the full network timeout too, so a PR-head fetch, a push and a
-// remote deletion are not started there any more.
-const stalledNetwork = new Set()
 
 // R43, M5: is `tip` one of the commits inside merged PR `pr`, below its final head? The number of commits in `tip..head` when it is, `null` when
 // not. This is the branch whose PR got more commits after the local branch last moved — pushed from the other machine, or added on GitHub — and then
@@ -1275,9 +1513,9 @@ function belowPrHead(ctx, pr, tip) {
   return Number(gitOk(ctx.root, ['rev-list', '--count', `${tip}..${head}`], { env: ctx.env }))
 }
 
-// §5 M4/M5: the GitHub PRs for `branch`, asked once per branch. An `open` PR protects the branch from every deletion bucket regardless of what M1-M3
-// find (§5's bucket table), so `{ state: 'open' }` ends it there; otherwise `merged` holds the PRs merged into the trunk (R15: a stacked PR merged
-// into `feat/base` put the work in that branch, not in the trunk), which `prVerdict` judges against each tip on its own (R43).
+// §5 M4/M5: the GitHub PRs for `branch`, from one call of its own (the survey asks in groups first, `prLists`). An `open` PR protects the branch from every
+// deletion bucket regardless of what M1-M3 find (§5's bucket table), so `{ state: 'open' }` ends it there; otherwise `merged` holds the PRs merged into
+// the trunk (R15: a stacked PR merged into `feat/base` put the work in that branch, not in the trunk), which `prVerdict` judges against each tip on its own (R43).
 //
 // A root whose `gh` is `absent` is not asked again: ENOENT is deterministic, so it costs one spawn attempt per survey rather than one per branch.
 // Any other failure is this branch's alone (R17): an `unavailable` answer poisoning the cache would silently drop every later branch's open-PR
@@ -1287,19 +1525,43 @@ function belowPrHead(ctx, pr, tip) {
 // GitHub only: a GitLab or self-hosted remote has no such lookup, so `remoteKind` is checked before ever touching a child process, not after a
 // failed one — the brief's "otherwise none without spawning".
 function prList(repo, branch) {
-  const none = { state: 'none', number: null, merged: [] }
-  if (repo.remoteKind !== 'github') return none
-  if (ghStatusCache.get(repo.root) === 'absent') return { ...none, state: 'unavailable' }
-  if ((ghTimeouts.get(repo.root) ?? 0) >= GH_TIMEOUTS_IN_A_ROW) return { ...none, state: 'unavailable' }
+  if (repo.remoteKind !== 'github') return NO_PRS
+  if (!ghAnswers(repo)) return { ...NO_PRS, state: 'unavailable' }
 
   const { status, prs } = runGhPrList(repo, ['--head', branch])
-  if (status !== 'unavailable' || !ghStatusCache.has(repo.root)) ghStatusCache.set(repo.root, status)
-  if (status !== 'ok') return { ...none, state: 'unavailable' }
+  noteGhStatus(repo, status)
+  return status === 'ok' ? prAnswer(repo, prs) : { ...NO_PRS, state: 'unavailable' }
+}
 
+const NO_PRS = { state: 'none', number: null, merged: [] }
+
+// False once `gh` is known to be missing, or has timed out so often in a row that it is not asked again in this run (R47).
+const ghAnswers = (repo) => ghStatusCache.get(repo.root) !== 'absent' && (ghTimeouts.get(repo.root) ?? 0) < GH_TIMEOUTS_IN_A_ROW
+
+function noteGhStatus(repo, status) {
+  if (status !== 'unavailable' || !ghStatusCache.has(repo.root)) ghStatusCache.set(repo.root, status)
+}
+
+// What the PRs of one branch mean for it, whichever call listed them.
+function prAnswer(repo, prs) {
   const open = prs.find((pr) => pr.state === 'OPEN')
-  if (open) return { ...none, state: 'open', number: open.number }
+  if (open) return { ...NO_PRS, state: 'open', number: open.number }
   const merged = prs.filter((pr) => pr.state === 'MERGED' && pr.baseRefName === repo.trunk && typeof pr.headRefOid === 'string' && FULL_SHA.test(pr.headRefOid))
-  return { ...none, merged }
+  return { ...NO_PRS, merged }
+}
+
+// R62: `prList`'s answers for many branches, asked in groups. A branch whose group gave no answer is missing from the map, and the caller asks `prList` for
+// it, so a failed group costs time and never an answer (R17); the limit of R47 counts a group as one call. For the survey alone: `apply` asks live (R16).
+function prLists(repo, branches) {
+  const answers = new Map()
+  if (repo.remoteKind !== 'github') return answers
+  for (let i = 0; i < branches.length && ghAnswers(repo); i += PR_GROUP) {
+    const group = branches.slice(i, i + PR_GROUP)
+    const { status, prs } = runGhPrGroup(repo, group)
+    noteGhStatus(repo, status)
+    if (status === 'ok') group.forEach((branch, n) => answers.set(branch, prAnswer(repo, prs[n])))
+  }
+  return answers
 }
 
 // §5 M4/M5: does one of `list`'s merged PRs prove `tip`? `merged-at-tip` (M4) is one more way into the merged bucket for the case M1-M3 miss — a
@@ -1680,12 +1942,12 @@ export function branchRecords(repo, worktrees = listWorktrees(repo), trunkPrOnly
     }
   }
 
-  const names = [...new Set([...locals.keys(), ...remotes.keys()])].filter((n) => n !== repo.trunk).sort()
+  const names = [...new Set([...locals.keys(), ...remotes.keys()])].filter((n) => n !== repo.trunk && (!repo.downgraded || locals.has(n))).sort()
+  const prs = prLists(repo, names)
   const records = []
   for (const name of names) {
     const l = locals.get(name)
     const rm = remotes.get(name)
-    if (repo.downgraded && !l) continue
     const trackAhead = (track) => Number(/ahead (\d+)/.exec(track)?.[1] ?? 0)
     const gone = l?.track === '[gone]'
     let ahead = 0
@@ -1700,7 +1962,7 @@ export function branchRecords(repo, worktrees = listWorktrees(repo), trunkPrOnly
     const tips = [local?.sha, remote?.sha].filter(Boolean)
     const unproven = [...new Set(tips.filter((sha) => proofOf(sha) === null))]
 
-    const pr = prList(repo, name)
+    const pr = prs.get(name) ?? prList(repo, name)
     // R43: the PR lookup judges each tip M1–M3 left unproven on its own — a local tip behind the PR's head (M5) while the remote tip is that head (M4)
     // is the common shape — and the record is merged only when every one of them is proven. The record's proof is the local tip's (the remote's when
     // there is no local).

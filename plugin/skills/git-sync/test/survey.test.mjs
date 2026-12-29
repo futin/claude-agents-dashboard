@@ -901,3 +901,69 @@ test('B2.5 prTitleOk is the repo PR-title rule', () => {
   for (const ok of ['feat: a', 'fix(x-1): a', 'perf!: a', 'docs(y): a']) assert.equal(prTitleOk(ok), true, ok)
   for (const no of ['chore!: a', 'Feat: a', 'feat(X): a', 'feat a', 'revert: a']) assert.equal(prTitleOk(no), false, no)
 })
+
+// #1003, R62. Branches of every bucket among 120 names: `b040` is merged by its PR at the tip, `b119` (the third group) has an open one,
+// `b000` is the trunk's tip.
+test('T7.29 120 branches are 3 graphql calls and no pr list call, and every record equals the one-call-per-branch answer', (t) => {
+  const w = world(t)
+  const main = w.git(w.a, 'rev-parse', 'main')
+  const old = branch(w, 'tmp-old', { daysAgo: 40 })
+  const fresh = branch(w, 'tmp-fresh')
+  w.git(w.a, 'branch', '-D', 'tmp-old', 'tmp-fresh')
+  const names = Array.from({ length: 120 }, (_, i) => `b${String(i).padStart(3, '0')}`)
+  const tipOf = (i) => (i === 0 ? main : i % 2 ? old : fresh)
+  w.gitIn(w.a, names.map((name, i) => `create refs/heads/${name} ${tipOf(i)}\n`).join(''), 'update-ref', '--stdin')
+  const prs = {
+    b040: [{ number: 40, state: 'MERGED', headRefOid: fresh, baseRefName: 'main' }],
+    b042: [{ number: 42, state: 'MERGED', headRefOid: fresh, baseRefName: 'feat/base' }],
+    b119: [{ number: 118, state: 'MERGED', headRefOid: old, baseRefName: 'main' }, { number: 119, state: 'OPEN', headRefOid: old, baseRefName: 'main' }],
+  }
+  const count = (word) => w.calls().filter((c) => c.argv.includes(word)).length
+
+  w.ghKnows(prs)
+  const batched = branchRecords(repo(w.a, { env: w.env }))
+  assert.deepEqual([count('graphql'), count('list')], [3, 0])
+  const byName = new Map(batched.map((rec) => [rec.name, rec]))
+  assert.deepEqual(['b000', 'b001', 'b002', 'b040', 'b042', 'b119'].map((name) => byName.get(name).bucket), ['merged', 'abandoned', 'active', 'merged', 'active', 'protected'])
+  assert.equal(byName.get('b040').proof, 'M4')
+  assert.equal(byName.get('b119').openPr, 119)
+
+  w.ghKnows(prs, { graphql: 'exit' })
+  assert.deepEqual(branchRecords(repo(w.a, { env: w.env })), batched)
+  assert.deepEqual([count('graphql'), count('list')], [6, 120])
+})
+
+test('T7.30 a partial clone whose downloads hang waits for one timeout, not one per branch, and offers no unproven branch as merged (R65)', (t) => {
+  const w = world(t)
+  const lines = (n, edits = {}) => Array.from({ length: 20 }, (_, i) => `${n} ${i} ${edits[i] ?? ''}\n`).join('')
+  const names = ['s1', 's2', 's3', 's4', 's5']
+  for (const n of names) w.commit(w.b, { file: `${n}.txt`, content: lines(n), msg: `add ${n}` })
+  w.git(w.b, 'push', 'origin', 'main')
+  for (const n of names) {
+    w.git(w.b, 'checkout', '-q', '-b', n, 'origin/main')
+    w.commit(w.b, { file: `${n}.txt`, content: lines(n, { 2: 'x' }), msg: 'one' })
+    w.commit(w.b, { file: `${n}.txt`, content: lines(n, { 2: 'x', 3: 'y' }), msg: 'two' })
+    w.git(w.b, 'push', 'origin', n)
+  }
+  w.git(w.b, 'checkout', '-q', 'main')
+  for (const n of names) {
+    w.commit(w.b, { file: `${n}.txt`, content: lines(n, { 2: 'x', 3: 'y' }), msg: `squash ${n}` })
+    w.commit(w.b, { file: `${n}.txt`, content: lines(n, { 2: 'x', 3: 'y', 15: 'later' }), msg: `${n} later` })
+  }
+  w.git(w.b, 'push', 'origin', 'main')
+
+  const p = w.partialClone()
+  for (const n of names) w.git(p.dir, 'branch', '-q', n, `origin/${n}`)
+  const slow = path.join(w.root, 'slow')
+  fs.cpSync(p.dir, slow, { recursive: true })
+  const buckets = (json) => names.map((n) => json.branches.find((b) => b.name === n)?.bucket)
+  assert.deepEqual(buckets(w.cli(p.dir, ['survey']).json), names.map(() => 'merged'), 'with downloads that work')
+
+  p.serve(0)
+  const start = Date.now()
+  const { json } = w.cli(slow, ['survey'], { GIT_SYNC_GIT_NET_TIMEOUT_MS: '3000' })
+  const took = Date.now() - start
+  assert.deepEqual(buckets(json).filter((bucket) => bucket === 'merged'), [])
+  assert.equal(p.pids().length, 1)
+  assert.ok(took >= 3000 && took < 20_000, `${took} ms`)
+})
