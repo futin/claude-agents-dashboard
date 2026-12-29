@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import type { RoutineJobRow, RoutineRun, RoutineStep } from '../../../../shared/types';
 import { useRoutineRuns } from '../../hooks/useRoutineRuns';
 import {
-  canRunAgain, chipClass, foldRuns, formatStat, jobErrorsText, medianMs, runAgainOnly, runErrLine, runKicker, splitSteps, stepNote, stepName, stepPill, stepTook, successRate
+  canRunAgain, chipClass, foldRuns, formatStat, jobErrorsText, runAgainOnly, runErrLine, runKicker, splitSteps, stepNote, stepName, stepPill, stepTook, successRate
 } from '../../lib/routines';
 import type { RoutineCtl } from './ctl';
 import SessionLink from './SessionLink';
@@ -16,7 +16,7 @@ const OK_LINES = 4;
  * can be run again on its repo alone; a claude step opens its session.
  */
 export default function JobFold({ row, ctl, runBtn }: { row: RoutineJobRow; ctl: RoutineCtl; runBtn: ReactNode }) {
-  const { data, error } = useRoutineRuns({ days: ctl.days, job: row.name, outcome: '', runner: '' });
+  const { data, error } = useRoutineRuns({ days: ctl.days, job: row.name, outcome: '', runner: '', limit: RUNS_SHOWN, focus: '' });
   const s = data?.stats;
   const runs = foldRuns(row.running, data?.runs, RUNS_SHOWN);
   const path = `${ctl.dir.replace(/\/+$/, '')}/${row.name}.md`;
@@ -29,7 +29,7 @@ export default function JobFold({ row, ctl, runBtn }: { row: RoutineJobRow; ctl:
           <span><b>{formatStat(successRate(s), 'pct')}</b> ok</span>
           {s.costUsd > 0 && <span><b>{formatStat(s.costUsd, 'usd')}</b></span>}
           {s.tokensIn > 0 && <span className="rtn-hide"><b>{formatStat(s.tokensIn, 'tokens')}</b> in · {formatStat(s.tokensOut, 'tokens')} out</span>}
-          {data && data.runs.length > 0 && <span className="rtn-hide"><b>{formatStat(medianMs(data.runs), 'ms')}</b> median</span>}
+          {data && data.runs.length > 0 && <span className="rtn-hide"><b>{formatStat(data.stats.medianMs ?? Number.NaN, 'ms')}</b> median</span>}
           <span className="rtn-muted rtn-hide">file: <code>{path}</code></span>
         </div>
       ) : (

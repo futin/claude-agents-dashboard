@@ -19,12 +19,13 @@ import {
 } from '../../client/src/lib/textCaps.js';
 import { QUICK_TIMEOUT_SECS } from '../../client/src/lib/gitQuick.js';
 import { OLDER_PROJECTS_DAYS } from '../../client/src/lib/projectsView.js';
+import { RUNS_MAX, RUNS_PAGE } from '../../client/src/lib/routines.js';
 import { HOURS_PER_WEEK, TRUSTED_OK, TRUST_FLOOR_MIN } from '../../client/src/lib/usageProfile.js';
 import {
   BASELINE_DAYS, BASELINE_DAY_FLOOR, BOOST_DAYS, BOOST_MIN_RATIO, BOOST_MIN_RUN_DAYS, CURRENT_DAYS, CURRENT_DAY_FLOOR, CURRENT_MIN_WINDOWS,
   DAY_FLOOR_PTS, DOMINANCE_PCT, DRIFT_BAND_PCT, PEAK_END_HOUR_ET, PEAK_START_HOUR_ET, WEEKEND_MIN_RUN_DAYS
 } from '../../client/src/lib/usageRatesFormat.js';
-import { SCAN_CAPS } from '../../server/api.js';
+import { RUNS_LIMIT, SCAN_CAPS } from '../../server/api.js';
 import { MAX_BRANCHES } from '../../server/lib/git-stats.js';
 import { TEXT_CAP } from '../../server/lib/messages.js';
 import { SELECTED_CAP } from '../../server/lib/pending.js';
@@ -102,6 +103,8 @@ export function run(): number {
   pin(['LIMITS.lookbackHours.max', SETTINGS, LIMITS.lookbackHours.max], ['SCAN_CAPS.lookback', API, SCAN_CAPS.lookback]);
   pin(['LIMITS.activeWindowMin.max', SETTINGS, LIMITS.activeWindowMin.max], ['SCAN_CAPS.active', API, SCAN_CAPS.active]);
   pin(['SYNC_SCAN_LIMIT', 'client/src/lib/gitSync.ts', SYNC_SCAN_LIMIT], ['SCAN_CAPS.limit', API, SCAN_CAPS.limit]);
+  pin(['RUNS_PAGE', 'client/src/lib/routines.ts', RUNS_PAGE], ['RUNS_LIMIT.page', API, RUNS_LIMIT.page]);
+  pin(['RUNS_MAX', 'client/src/lib/routines.ts', RUNS_MAX], ['RUNS_LIMIT.max', API, RUNS_LIMIT.max]);
   pin(['MESSAGE_TEXT_CAP', 'client/src/lib/textCaps.ts', MESSAGE_TEXT_CAP], ['TEXT_CAP', 'server/lib/messages.ts', TEXT_CAP]);
   pin(['PLAN_FEEDBACK_CAP', 'client/src/lib/textCaps.ts', PLAN_FEEDBACK_CAP], ['FEEDBACK_CAP', 'server/lib/plans.ts', FEEDBACK_CAP]);
   pin(['PLAN_TEXT_CAP', 'client/src/lib/textCaps.ts', PLAN_TEXT_CAP], ['PLAN_CAP', 'server/lib/plans.ts', PLAN_CAP]);

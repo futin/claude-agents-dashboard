@@ -51,7 +51,7 @@ export default function RoutinesView() {
   const { pins } = usePins();
   const phone = useShellNarrow();
   const narrow = useNarrow();
-  const band = useRoutineRuns({ days, job: '', outcome: '', runner: '' }, page === 'jobs' && data !== null);
+  const band = useRoutineRuns({ days, job: '', outcome: '', runner: '', limit: 0, focus: '' }, page === 'jobs' && data !== null);
 
   const pageLabel = page === 'jobs' ? 'Jobs' : 'Runs';
   const owner = data?.owner === 'owner';

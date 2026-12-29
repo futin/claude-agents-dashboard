@@ -6,7 +6,7 @@ import assert from 'node:assert';
 import fs from 'node:fs';
 
 import {
-  busyAdd, busyRemove, canRunAgain, chipClass, costDelta, createPollSeq, focusRunNote, foldRuns, foreachLine, formatStat, groupRunsByDay, isFanOut, jobErrorText, jobErrorsText, jobTemplate, jobsSubtitle, launchdLabel, medianMs, nameProblem,
+  busyAdd, busyRemove, canRunAgain, chipClass, costDelta, createPollSeq, focusRunNote, foldRuns, foreachLine, formatStat, groupRunsByDay, isFanOut, jobErrorText, jobErrorsText, jobTemplate, jobsSubtitle, launchdLabel, nameProblem,
   readForeach, dayBars, failedCount, fanChip, nextFire, shellJobMs, nextText, reconcileChip, reconcilePreview, rowText, runClock, dotTone, topFailure, jobFansOut, jobPins, pinFailed, pinOutcome, runAgainOnly, stepErrLine, runErrLine, runKicker, runPill, runRowErr, runRowNote, runsQueryString, setRepos,
   pausedLook, permissionNote, routinePermission, splitNext, splitSteps, stepErrText, stepNote, stepOutLine, stepName, stepPill, stepTook, successRate, topTokenShare, withLate, writeFailureText
 } from '../../client/src/lib/routines.js';
@@ -248,9 +248,10 @@ export function run(): number {
     assert.strictEqual(formatStat(999_400, 'tokens'), '999k');
   });
 
-  t('runsQueryString: days always, filters only when set', () => {
-    assert.strictEqual(runsQueryString({ days: 30, job: '', outcome: '', runner: '' }), '?days=30');
-    assert.strictEqual(runsQueryString({ days: 7, job: 'git-sync-all', outcome: 'failed', runner: 'claude' }), '?days=7&job=git-sync-all&outcome=failed&runner=claude');
+  t('runsQueryString: days and limit always, filters and focus only when set', () => {
+    assert.strictEqual(runsQueryString({ days: 30, job: '', outcome: '', runner: '', limit: 0, focus: '' }), '?days=30&limit=0');
+    assert.strictEqual(runsQueryString({ days: 7, job: 'git-sync-all', outcome: 'failed', runner: 'claude', limit: 100, focus: 'r1' }),
+      '?days=7&limit=100&job=git-sync-all&outcome=failed&runner=claude&focus=r1');
   });
 
   t('readForeach: a trailing comment on the line is not the value (the spec example file reads as All pinned)', () => {
@@ -479,8 +480,10 @@ export function run(): number {
   });
 
   const stats = (over: Partial<RoutineStats> = {}): RoutineStats => ({
-    runs: 0, ok: 0, failed: 0, lost: 0, costUsd: 0, tokensIn: 0, tokensOut: 0, wallMs: 0, byDay: [], prev: { costUsd: 0, runs: 0 }, ...over
+    runs: 0, ok: 0, failed: 0, lost: 0, costUsd: 0, tokensIn: 0, tokensOut: 0, wallMs: 0, medianMs: null, byDay: [], byJob: [],
+    prev: { costUsd: 0, runs: 0 }, ...over
   });
+  const jobStat = (job: string, over: Partial<RoutineStats['byJob'][number]> = {}): RoutineStats['byJob'][number] => ({ job, failed: 0, tokens: 0, ms: 0, ...over });
 
   t('costDelta: up is red, down is green, a flat or empty previous window says so', () => {
     assert.deepStrictEqual(costDelta(stats({ costUsd: 24.1, prev: { costUsd: 20.7, runs: 50 } }), 30), { text: '↑ $3.40 vs previous 30d', dir: 'up' });
@@ -495,16 +498,11 @@ export function run(): number {
   });
 
   t('topTokenShare: the biggest job and its share; one job alone, or no tokens, is null', () => {
-    const r = (job: string, n: number) => mkRun({ job, steps: [step({ tokensIn: n, tokensOut: 0 })] });
-    assert.deepStrictEqual(topTokenShare([r('a', 71), r('b', 20), r('a', 0), r('c', 9)]), { job: 'a', share: 0.71 });
-    assert.strictEqual(topTokenShare([r('a', 5), r('a', 5)]), null);
+    const r = (job: string, tokens: number) => jobStat(job, { tokens });
+    assert.deepStrictEqual(topTokenShare([r('a', 71), r('b', 20), r('c', 9)]), { job: 'a', share: 0.71 });
+    assert.strictEqual(topTokenShare([r('a', 10), r('b', 0)]), null);
     assert.strictEqual(topTokenShare([r('a', 0), r('b', 0)]), null);
-  });
-
-  t('medianMs: odd and even counts, running runs skipped, NaN when none finished', () => {
-    assert.strictEqual(medianMs([mkRun({ ms: 3 }), mkRun({ ms: 1 }), mkRun({ ms: 2 })]), 2);
-    assert.strictEqual(medianMs([mkRun({ ms: 1 }), mkRun({ ms: 4 }), mkRun({ ms: null })]), 2.5);
-    assert.ok(Number.isNaN(medianMs([mkRun({ ms: null })])));
+    assert.strictEqual(topTokenShare([]), null);
   });
 
   t('runKicker: a finished fan-out, a late one, a by-hand run in flight, a plain run', () => {
@@ -606,11 +604,12 @@ export function run(): number {
     assert.strictEqual(dotTone({ text: 'never run', tone: 'dim' }, true), '');
   });
 
-  t('topFailure: counts failed and lost runs per job; null when nothing failed', () => {
-    const r = (job: string, state: 'ok' | 'failed' | 'lost') => mkRun({ job, state });
-    assert.strictEqual(topFailure([r('a', 'ok')]), null);
-    assert.strictEqual(topFailure([r('a', 'failed'), r('b', 'lost'), r('a', 'failed'), r('c', 'ok')]), '2 of 3 failures: a');
-    assert.strictEqual(topFailure([r('a', 'failed'), r('a', 'lost')]), 'all 2 from a');
+  t('topFailure: the job with the most failures against them all; null when nothing failed', () => {
+    const r = (job: string, failed: number) => jobStat(job, { failed });
+    assert.strictEqual(topFailure([r('a', 0)]), null);
+    assert.strictEqual(topFailure([r('a', 2), r('b', 1), r('c', 0)]), '2 of 3 failures: a');
+    assert.strictEqual(topFailure([r('a', 2)]), 'all 2 from a');
+    assert.strictEqual(topFailure([r('a', 1), r('b', 1)]), '1 of 2 failures: a', 'a tie goes to the job seen first');
   });
 
   const mkPin = (dirName: string, name: string, path: string | null = `/r/${name}`, listed = true) => ({ dirName, name, path, listed });
@@ -918,11 +917,11 @@ export function run(): number {
     assert.strictEqual(fanChip(null, null, []), null);
   })) p++; else f++;
 
-  if (test('shellJobMs: sums the shell jobs\' run time, a missing ms counting 0; no shell job sums to 0', () => {
+  if (test('shellJobMs: sums the shell jobs\' run time; no shell job sums to 0', () => {
     const jobs = [mkRow({ name: 'sh', job: mkJob({ name: 'sh', run: 'shell' }) }), mkRow({ name: 'cl', job: mkJob({ name: 'cl', run: 'claude' }) })];
-    const runs = [mkRun({ job: 'sh', ms: 1000 }), mkRun({ job: 'sh', ms: null }), mkRun({ job: 'cl', ms: 5000 })];
-    assert.strictEqual(shellJobMs(runs, jobs), 1000);
-    assert.strictEqual(shellJobMs(runs, [jobs[1]]), 0);
+    const byJob = [{ job: 'sh', failed: 0, tokens: 0, ms: 1000 }, { job: 'cl', failed: 0, tokens: 0, ms: 5000 }];
+    assert.strictEqual(shellJobMs(byJob, jobs), 1000);
+    assert.strictEqual(shellJobMs(byJob, [jobs[1]]), 0);
   })) p++; else f++;
 
   if (test('dayBars: empty days are none with no height; a failed run makes a bar bad; heights are shares of the peak, floored at 10%', () => {

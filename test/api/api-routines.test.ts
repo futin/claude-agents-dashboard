@@ -115,6 +115,11 @@ function logRun(c: Ctx, id: string, jobName: string, msAgo: number, failed = 0, 
   fs.appendFileSync(path.join(c.runs, 'mac.jsonl'), lines.map(l => JSON.stringify(l)).join('\n') + '\n');
 }
 
+/** `n` finished runs of `jobName`, a second apart and the newest a minute old: `<jobName>-0` is the newest, `<jobName>-<n-1>` the oldest. */
+function logRuns(c: Ctx, jobName: string, n: number): void {
+  for (let i = 0; i < n; i++) logRun(c, `${jobName}-${i}`, jobName, 60_000 + i * 1000);
+}
+
 function logStart(c: Ctx, id: string, jobName: string, msAgo: number, pid: number): void {
   const line = { kind: 'start', run: id, job: jobName, machine: 'mac', trigger: 'manual', at: iso(Date.now() - msAgo), late: false, steps: 1, pid };
   fs.appendFileSync(path.join(c.runs, 'mac.jsonl'), JSON.stringify(line) + '\n');
@@ -273,12 +278,77 @@ export async function run(): Promise<number> {
     await withRoutines('', true, async c => {
       writeJob(c, 'x', job());
       writeJob(c, 'y', job({ run: 'shell' }));
+      logRun(c, 'x-old', 'x', 3 * DAY, 1);
+      logRun(c, 'x-mid', 'x', 2.5 * DAY, 1);
       logRun(c, 'x-ok', 'x', 2 * DAY);
       logRun(c, 'x-fail', 'x', DAY, 1);
       logRun(c, 'y-fail', 'y', DAY / 2, 1);
-      const r = await send(c.h, 'GET', `/api/routines/runs${runsQueryString({ days: 7, job: 'x', outcome: 'failed', runner: 'claude' })}`);
+      const r = await send(c.h, 'GET', `/api/routines/runs${runsQueryString({ days: 7, job: 'x', outcome: 'failed', runner: 'claude', limit: 1, focus: 'x-old' })}`);
       assert.strictEqual(r.status, 200);
-      assert.deepStrictEqual((r.json as unknown as RoutineRunsResponse).runs.map(x => x.id), ['x-fail']);
+      const body = r.json as unknown as RoutineRunsResponse;
+      assert.deepStrictEqual(body.runs.map(x => x.id), ['x-fail', 'x-old'], 'a page of one, then the focused run');
+      assert.strictEqual(body.matched, 3);
+    });
+  }));
+
+  // #1007: the whole window used to go out on every 3 s poll.
+  const runsOf = async (c: Ctx, query: string): Promise<RoutineRunsResponse> => {
+    const r = await send(c.h, 'GET', `/api/routines/runs?${query}`);
+    assert.strictEqual(r.status, 200, query);
+    return r.json as unknown as RoutineRunsResponse;
+  };
+  const ids = (from: number, to: number): string[] => Array.from({ length: to - from }, (_, i) => `x-${from + i}`);
+
+  tally(await testAsync('GET /api/routines/runs sends the newest 100 by default, or `limit`; matched and stats cover the whole window', async () => {
+    await withRoutines('', true, async c => {
+      logRuns(c, 'x', 120);
+      const page = await runsOf(c, 'days=7');
+      assert.deepStrictEqual(page.runs.map(r => r.id), ids(0, 100), 'newest first');
+      assert.deepStrictEqual([page.matched, page.stats.runs], [120, 120]);
+      assert.deepStrictEqual((await runsOf(c, 'days=7&limit=3')).runs.map(r => r.id), ids(0, 3));
+      assert.strictEqual((await runsOf(c, 'days=7&limit=110')).runs.length, 110);
+      const none = await runsOf(c, 'days=7&limit=0');
+      assert.deepStrictEqual([none.runs, none.matched], [[], 120], 'limit=0 is the stats alone');
+      assert.deepStrictEqual(none.stats, page.stats);
+      for (const bad of ['-1', '1.5', 'abc', '']) assert.strictEqual((await runsOf(c, `days=7&limit=${bad}`)).runs.length, 100, `limit=${bad}`);
+    });
+  }));
+
+  tally(await testAsync('GET /api/routines/runs clamps `limit` at 1000', async () => {
+    await withRoutines('', true, async c => {
+      logRuns(c, 'x', 1005);
+      const body = await runsOf(c, 'days=7&limit=5000');
+      assert.deepStrictEqual([body.runs.length, body.matched], [1000, 1005]);
+    });
+  }));
+
+  tally(await testAsync('GET /api/routines/runs?focus= appends a matching run older than the page, and only that', async () => {
+    await withRoutines('', true, async c => {
+      logRuns(c, 'x', 20);
+      logRuns(c, 'y', 1);
+      const page = async (query: string): Promise<string[]> => (await runsOf(c, `days=7&job=x&limit=3${query}`)).runs.map(r => r.id);
+      assert.deepStrictEqual(await page('&focus=x-19'), [...ids(0, 3), 'x-19']);
+      assert.deepStrictEqual(await page('&focus=x-1'), ids(0, 3), 'already on the page');
+      assert.deepStrictEqual(await page('&focus=y-0'), ids(0, 3), 'another job, which the filter excludes');
+      assert.deepStrictEqual(await page('&focus=nope'), ids(0, 3), 'no such run');
+    });
+  }));
+
+  tally(await testAsync('a step\'s tail goes out as its last non-blank line, from /api/routines/runs and /api/routines alike', async () => {
+    await withRoutines('', true, async c => {
+      writeJob(c, 'x', job({ run: 'shell' }));
+      const at = Date.now() - 60_000;
+      fs.appendFileSync(path.join(c.runs, 'mac.jsonl'), [
+        { kind: 'start', run: 'x-0', job: 'x', machine: 'mac', trigger: 'schedule', at: iso(at), late: false, steps: 1, pid: 4242 },
+        { kind: 'step-start', run: 'x-0', step: 0, cwd: '/r', at: iso(at) },
+        { kind: 'step-end', run: 'x-0', step: 0, at: iso(at + 400), ms: 400, exit: 0, outcome: 'ok', tail: 'one\ntwo\n\n' },
+        { kind: 'end', run: 'x-0', at: iso(at + 500), ms: 500, ok: 1, failed: 0, skipped: 0, stopped: false }
+      ].map(l => JSON.stringify(l)).join('\n') + '\n');
+      const routes: Array<[string, (body: unknown) => string | null | undefined]> = [
+        ['/api/routines/runs', body => (body as RoutineRunsResponse).runs[0].steps[0].tail],
+        ['/api/routines', body => (body as RoutinesResponse).jobs[0].last?.steps[0].tail]
+      ];
+      for (const [url, tailOf] of routes) assert.strictEqual(tailOf((await send(c.h, 'GET', url)).json), 'two', url);
     });
   }));
 

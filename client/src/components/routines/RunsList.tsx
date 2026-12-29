@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 
-import type { RoutineJobRow, RoutineRun, RoutineRunsQuery, RoutineStep } from '../../../../shared/types';
+import type { RoutineJobRow, RoutineRun, RoutineRunsFilter, RoutineStep } from '../../../../shared/types';
 import { useRoutineRuns } from '../../hooks/useRoutineRuns';
 import {
-  canRunAgain, chipClass, dotTone, focusRunNote, formatStat, groupRunsByDay, isFanOut, runAgainOnly, runClock, runPill, runRowNote, splitSteps, stepNote, stepName,
+  RUNS_MAX, RUNS_PAGE, canRunAgain, chipClass, dotTone, focusRunNote, formatStat, groupRunsByDay, isFanOut, runAgainOnly, runClock, runPill, runRowNote, splitSteps, stepNote, stepName,
   stepPill, stepTook
 } from '../../lib/routines';
 import Chevron from '../Chevron';
@@ -11,14 +11,18 @@ import type { RoutineCtl } from './ctl';
 import SessionLink from './SessionLink';
 
 /**
- * The Runs page (spec §UI, screen 3): every run of the window, newest first, grouped by day. A fan-out run is one row with its steps folded; a run with a
+ * The Runs page (spec §UI, screen 3): the window's newest {@link RUNS_PAGE} runs, grouped by day, and a page more per `Show 100 more`. A fan-out run is one row with its steps folded; a run with a
  * failed step starts open with only the failures listed and the ok ones counted. `focusRun` (a deep link's `&run=`) starts open and is scrolled to once —
  * the first time it is in the list, so widening the window or clearing a filter still reaches it; until then a note says it is not in the list.
  */
 export default function RunsList({ query, rows, ctl, focusRun, onClearFilters }: {
-  query: RoutineRunsQuery; rows: RoutineJobRow[]; ctl: RoutineCtl; focusRun: string | null; onClearFilters: () => void;
+  query: RoutineRunsFilter; rows: RoutineJobRow[]; ctl: RoutineCtl; focusRun: string | null; onClearFilters: () => void;
 }) {
-  const { data, error } = useRoutineRuns(query);
+  // Tied to the filter in state rather than by a `key` on this component: a remount would forget the folds and scroll to the linked run again.
+  const filterKey = JSON.stringify([query.days, query.job, query.outcome, query.runner]);
+  const [page, setPage] = useState({ filterKey, limit: RUNS_PAGE });
+  if (page.filterKey !== filterKey) setPage({ filterKey, limit: RUNS_PAGE });
+  const { data, error } = useRoutineRuns({ ...query, limit: page.limit, focus: focusRun ?? '' });
   const [flip, setFlip] = useState<Record<string, boolean>>({});
   const focusRef = useRef<HTMLDivElement>(null);
   const scrolled = useRef(false);
@@ -69,6 +73,14 @@ export default function RunsList({ query, rows, ctl, focusRun, onClearFilters }:
       </div>
       <div className="rtn-legend">
         <span className="rtn-muted">{failedRuns} failed run{failedRuns === 1 ? '' : 's'} in {query.days}d · {data.stats.runs} total</span>
+        {data.matched > data.runs.length && (
+          <>
+            <span className="rtn-muted">showing {data.runs.length} of {data.matched}</span>
+            {page.limit < RUNS_MAX
+              ? <button type="button" className="git-link" onClick={() => setPage({ filterKey, limit: page.limit + RUNS_PAGE })}>Show {RUNS_PAGE} more</button>
+              : <span className="rtn-muted">pick a job or a shorter window to see older runs</span>}
+          </>
+        )}
       </div>
     </>
   );

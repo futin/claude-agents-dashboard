@@ -1955,7 +1955,16 @@ const ROUTINE_WINDOWS: readonly RoutineRunsWindow[] = [7, 30, 90];
 /** Keyed by the shared union, so a state added to `RoutineRunState` is a type error here until the filter accepts it. */
 const RUN_OUTCOMES: Record<RoutineRunState, true> = { running: true, ok: true, failed: true, lost: true, refused: true };
 /** The search params of `GET /api/routines/runs`, each name checked against `RoutineRunsQuery`'s keys. */
-const RUNS_PARAM: { [K in keyof RoutineRunsQuery]: K } = { days: 'days', job: 'job', outcome: 'outcome', runner: 'runner' };
+const RUNS_PARAM: { [K in keyof RoutineRunsQuery]: K } = {
+  days: 'days', job: 'job', outcome: 'outcome', runner: 'runner', limit: 'limit', focus: 'focus'
+};
+/** How many runs `GET /api/routines/runs` sends when `limit` is absent or unusable, and the most it sends whatever `limit` says (`SCAN_CAPS`' reason). */
+export const RUNS_LIMIT = { page: 100, max: 1000 } as const;
+
+/** `limit` as a whole number from 0 up — 0 is a valid ask, for the stats alone — clamped to {@link RUNS_LIMIT}. */
+function runsLimit(raw: string | null): number {
+  return raw !== null && /^\d+$/.test(raw) ? Math.min(Number(raw), RUNS_LIMIT.max) : RUNS_LIMIT.page;
+}
 
 /**
  * The checks every job-scoped routine write makes after the write gate: the name (400, nothing touched) and ownership (409 — only the owning server
@@ -2054,8 +2063,9 @@ export async function serveRoutines(config: Config, res: ServerResponse): Promis
 }
 
 /**
- * `GET /api/routines/runs?days=30&job=&outcome=&runner=` — the folded runs of the window, newest first, and the stats. `days` outside 7 | 30 | 90 reads
- * as 30. `runner` is looked up in the job's file (a run carries none), so a run of a job whose file is gone is excluded once that filter is set.
+ * `GET /api/routines/runs?days=30&limit=100&job=&outcome=&runner=&focus=` — the newest `limit` folded runs of the window, newest first, how many matched, and
+ * the stats of the whole window. `days` outside 7 | 30 | 90 reads as 30. `runner` is looked up in the job's file (a run carries none), so a run of a job whose
+ * file is gone is excluded once that filter is set. `focus` names one run to send although it is older than the page; it still has to match the filters.
  */
 export function serveRoutineRuns(config: Config, params: URLSearchParams, res: ServerResponse): void {
   try {
@@ -2071,11 +2081,15 @@ export function serveRoutineRuns(config: Config, params: URLSearchParams, res: S
     const scoped = all.filter(r => (job === null || r.job === job) && (runner === null || runnerOf.get(r.job) === runner));
     const now = new Date();
     const from = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (days - 1)).getTime();
-    const runs = scoped.filter(r => {
+    const matches = scoped.filter(r => {
       const t = Date.parse(r.startedAt);
       return Number.isFinite(t) && t >= from && (outcome === null || r.state === outcome);
     });
-    sendJson(res, 200, { runs, stats: computeStats(scoped, days, now) } satisfies RoutineRunsResponse);
+    const limit = runsLimit(params.get(RUNS_PARAM.limit));
+    const focus = params.get(RUNS_PARAM.focus) || null;
+    const older = focus === null ? undefined : matches.slice(limit).find(r => r.id === focus);
+    const runs = [...matches.slice(0, limit), ...(older ? [older] : [])];
+    sendJson(res, 200, { runs, matched: matches.length, stats: computeStats(scoped, days, now) } satisfies RoutineRunsResponse);
   } catch (e) {
     console.error('[dashboard] routine runs read failed:', (e as Error).message);
     sendJson(res, 500, { error: 'routine runs read failed' });

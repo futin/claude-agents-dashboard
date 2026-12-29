@@ -2591,7 +2591,7 @@ export interface RoutineStep {
   ms: number | null;
   exit: number | null;
   why: string | null;
-  /** Shell steps only: the last lines of combined output. */
+  /** The last non-blank line of a shell step's combined output, cut at 500 characters; the log file keeps the last 20 lines. */
   tail: string | null;
   /** Claude steps only; null for shell steps and steps still running. */
   costUsd: number | null;
@@ -2604,7 +2604,7 @@ export interface RoutineStep {
   sessionId: string | null;
 }
 
-/** Where a {@link RoutineRun} stands; also the `outcome` filter {@link RoutineRunsQuery} takes. */
+/** Where a {@link RoutineRun} stands; also the `outcome` filter {@link RoutineRunsFilter} takes. */
 export type RoutineRunState = 'running' | 'ok' | 'failed' | 'lost' | 'refused';
 
 /** One run of a routine, or a refusal, as the server folds them from `~/.claude/routines/runs/*.jsonl`. */
@@ -2644,8 +2644,12 @@ export interface RoutineStats {
   tokensIn: number;
   tokensOut: number;
   wallMs: number;
+  /** The median duration of the window's finished runs; null when none has one. */
+  medianMs: number | null;
   /** Exactly `days` local days, oldest first, `YYYY-MM-DD`; a lost run counts as failed here. */
   byDay: Array<{ day: string; ok: number; failed: number }>;
+  /** One entry per job with a run in the window, newest run first. `failed` counts failed and lost runs, `tokens` is in plus out, a missing `ms` adds 0. */
+  byJob: Array<{ job: string; failed: number; tokens: number; ms: number }>;
   prev: { costUsd: number; runs: number };
 }
 
@@ -2708,20 +2712,34 @@ export interface RoutinesResponse {
 /** The windows `GET /api/routines/runs` takes as `days`, in whole local days ending today; any other value reads as 30. */
 export type RoutineRunsWindow = 7 | 30 | 90;
 
-/**
- * The query of `GET /api/routines/runs`, one search param per key; an empty string is "no filter" and is left out of the query string
- * (`runsQueryString`, `client/src/lib/routines.ts`). The server reads each param by a key of this type, so renaming one fails the typecheck there.
- */
-export interface RoutineRunsQuery {
+/** Which runs `GET /api/routines/runs` matches; an empty string is "no filter". */
+export interface RoutineRunsFilter {
   days: RoutineRunsWindow;
   job: string;
   outcome: '' | RoutineRunState;
   runner: '' | RoutineJob['run'];
 }
 
-/** `GET /api/routines/runs`: the filtered runs of the window, newest first, and the stats for the window (job and runner filters applied, outcome not). */
+/**
+ * The query of `GET /api/routines/runs`, one search param per key; an empty string is left out of the query string (`runsQueryString`,
+ * `client/src/lib/routines.ts`). The server reads each param by a key of this type, so renaming one fails the typecheck there. `limit` is required so that
+ * every caller says how many runs it draws: the answer goes out again on each poll, and the window grows with the log.
+ */
+export interface RoutineRunsQuery extends RoutineRunsFilter {
+  /** The newest runs to send, 0 for the stats alone; the server clamps it (`RUNS_LIMIT`, `server/api.ts`). */
+  limit: number;
+  /** A run id to send even when it is older than `limit` reaches, if it matches the filter; `''` for none. */
+  focus: string;
+}
+
+/**
+ * `GET /api/routines/runs`: the newest `limit` runs that match the filter, newest first, then the `focus` run when it is older than those; and the stats for
+ * the whole window (job and runner filters applied, outcome and limit not).
+ */
 export interface RoutineRunsResponse {
   runs: RoutineRun[];
+  /** How many runs matched the filter before `limit` cut the list. */
+  matched: number;
   stats: RoutineStats;
 }
 

@@ -89,7 +89,7 @@ const weeklyRunning = run({
 const prTriageFailed = run({
   id: 'b1f0c2d3-0002-4a00-8000-000000000002', job: 'pr-triage', startedAt: agoIso(30 * MIN), endedAt: agoIso(25 * MIN), ms: 5 * MIN, state: 'failed', failed: 1,
   steps: [claudeStep(0, null, 25 * MIN, 5 * MIN, 'failed', {
-    why: 'max turns reached', tail: 'Reviewed 3 of 5 open PRs\nStopped: --max-turns 20 reached before the summary was written', sessionId: SESSION_IDS.idle
+    why: 'max turns reached', tail: 'Stopped: --max-turns 20 reached before the summary was written', sessionId: SESSION_IDS.idle
   })]
 });
 
@@ -118,7 +118,7 @@ const pruneOk = run({
   state: 'ok', ok: 1, trigger: 'manual',
   steps: [step({
     index: 0, cwd: PROJECTS.harbor.path, startedAt: agoIso(9 * DAY + 2 * MIN), endedAt: agoIso(9 * DAY), outcome: 'ok', ms: 2 * MIN, exit: 0,
-    tail: 'Deleted branch feat/old-sidebar (was 3c4d5e6).\nDeleted branch fix/flaky-ci (was 7a8b9c0).'
+    tail: 'Deleted branch fix/flaky-ci (was 7a8b9c0).'
   })]
 });
 
@@ -193,6 +193,7 @@ const days = byDay();
 
 export const routineRuns: RoutineRunsResponse = {
   runs: [weeklyRunning, prTriageFailed, nightlyOk, nightlyLost, pruneRefused, pruneOk],
+  matched: 6,
   stats: {
     runs: days.reduce((n, d) => n + d.ok + d.failed, 0),
     ok: days.reduce((n, d) => n + d.ok, 0),
@@ -202,7 +203,14 @@ export const routineRuns: RoutineRunsResponse = {
     tokensIn: 41_820_000,
     tokensOut: 1_264_000,
     wallMs: 14 * HOUR + 22 * MIN + 41 * SEC,
+    medianMs: 210_000,
     byDay: days,
+    byJob: [
+      { job: 'weekly-report', failed: 0, tokens: 0, ms: 0 },
+      { job: 'pr-triage', failed: 1, tokens: 190_600, ms: 5 * MIN },
+      { job: 'nightly-sync', failed: 1, tokens: 593_700, ms: 9 * MIN },
+      { job: 'prune-branches', failed: 0, tokens: 0, ms: 2 * MIN }
+    ],
     prev: { costUsd: 31.4, runs: 88 }
   }
 };
