@@ -220,20 +220,24 @@ fall-through to the first row makes one unnecessary. It is all client-side over 
   `missing`: a session where the dotted path resolves to no number is missing, never 0. `byTool.<tool>.<key>` (and `bySubagent.<type>.<key>`) address
   a keyed row. A path that resolves in no session is an error exit. It never reads or writes the log. Kaizen-only like `--trend`, tested in
   `plugin/skills/kaizen/test/compare.test.mjs`; a dir-name prefilter and a head read keep it to one full analysis per selected session.
-  The head is read in 64 KB chunks until it gives the first timestamp and the first `cwd`, with no cap: a first prompt with a big paste or a screenshot is
+  The head is read in 64 KB chunks (`sessionHead`, `server/lib/transcript-head.ts`, generated into the plugin) until it gives the first timestamp and the
+  first `cwd`, with no cap: a first prompt with a big paste or a screenshot is
   one longer line, and a 64 KB cap dropped 256 of this machine's 3,945 transcripts from their cohort unseen (2026-12-24, #869). `unplaced` counts the
   transcripts in the project's folders that no side can hold — no `cwd`, or no usable timestamp — and is 0 in the normal case; one whose `cwd` names
   another project is not in it. `split` lists, as `{ session, date }`, the project's sessions whose id has a transcript in more than one folder: a session that
   entered a git worktree midway can go on in a second file ([session scan](session-scan.md)), and one file alone measures half of it, so it is on neither side
   and takes no slot under the cap (#943). `date` is the start of its earliest copy.
-- **`kaizen.mjs --skill <name> [N] [--outcome <regex>]` backs `/kaizen skill`.** It picks the newest N (default 50) transcripts by mtime whose first
+- **`kaizen.mjs --skill <name> [N] [--outcome <regex>]` backs `/kaizen skill`.** It picks the newest N (default 50) sessions by mtime whose first
   typed prompt invokes the skill — a record that starts with `<command-message>`, or plain `/x` text (one that starts with `<command-name>` is
   the echo of a local command such as `/model`: no prompt, so it neither hides the run after it nor counts as a person continuing one, #943),
   `plugin:name` also matching the bare `/name` — or, when that
   prompt is plain words, whose reply calls the `Skill` tool for it within its first three turns (each row's `via` says which: `prompt` or
   `skill-tool`; most `/audit` runs start the second way), skipping any
-  written in the last five minutes as possibly live. A session whose transcript is in two project folders (it entered a worktree midway) is one run, read
-  from the newest copy that invokes the skill; `duplicates` counts the older copies passed over (#910). It runs `analyzeSession` on each plus one more
+  written in the last five minutes as possibly live. A session is judged by all its files, because one that entered a worktree midway can have a transcript in
+  two project folders. When every file has the same first invocation (its timestamp says so), they are copies: the newest is the row, and `duplicates` counts
+  the older ones (#910). When a file lacks the invocation or has another one, either file is part of the run and would put low figures in the medians, so the
+  session is in no row and takes no slot under N; `split` lists it as `{ session, date }`, as in `--compare`, with `date` null when no file has a
+  timestamp (#1005). The newest file decides whether the session is live, also when it lacks the invocation. It runs `analyzeSession` on each plus one more
   walk: the records before the first assistant turn
   sized by kind (the preload), typed prompts (keyed by uuid, else text, so one a compaction replays counts once, #751; more than one marks a
   session a person continued), `is_error` results grouped by tool and digit-folded

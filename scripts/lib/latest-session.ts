@@ -1,28 +1,20 @@
 /**
  * latest-session.ts — the resolver behind `pnpm session-analytics --latest`, the TS twin of kaizen.mjs's `resolveLatest`.
  *
- * A transcript matches when its first record carrying a `cwd` equals the given cwd (both through `normCwd`) — the `cwd` `analyzeSession` reports.
- * That first `cwd` comes from the head window `launchCwd` reads, which is a prefix of the file, so a `cwd` found there is the file's first. Only a file
- * larger than the window whose head yields no `cwd` is parsed in full; `fullParses` counts those, so a no-match run costs head reads, not the corpus.
+ * A transcript matches when its first non-empty `cwd` equals the given cwd (both through `normCwd`) — the `cwd` `analyzeSession` reports. It is read with
+ * `firstRecordedCwd`, which stops at the line that has it, so a candidate costs the head of one file, never a parse of the whole session (#1005).
  */
 
-import { analyzeSession } from '../../server/lib/analyze.js';
 import { normCwd } from '../../server/lib/paths.js';
 import { listTranscripts, type TranscriptRef } from '../../server/lib/scan.js';
-import { HEAD_BYTES, launchCwd } from '../../server/lib/transcript.js';
+import { firstRecordedCwd } from '../../server/lib/transcript-head.js';
 
-/** The newest transcript under `root` launched in `cwd`, and how many candidates it had to parse in full to decide. */
-export function resolveLatest({ root, cwd }: { root: string; cwd: string }): { match: TranscriptRef | null; fullParses: number } {
+/** The newest transcript under `root` launched in `cwd`. */
+export function resolveLatest({ root, cwd }: { root: string; cwd: string }): { match: TranscriptRef | null } {
   const here = normCwd(cwd);
-  let fullParses = 0;
   for (const ref of listTranscripts(root).sort((a, b) => b.mtimeMs - a.mtimeMs)) {
-    let first = launchCwd(ref.file, ref.size);
-    // analyzeSession skips an empty-string cwd and keeps looking, so an empty one from the head is not an answer either.
-    if (!first && (first === '' || ref.size > HEAD_BYTES)) {
-      fullParses++;
-      first = analyzeSession(ref.file, ref.id)?.cwd ?? null;
-    }
-    if (first && normCwd(first) === here) return { match: ref, fullParses };
+    const first = firstRecordedCwd(ref.file);
+    if (first && normCwd(first) === here) return { match: ref };
   }
-  return { match: null, fullParses };
+  return { match: null };
 }
