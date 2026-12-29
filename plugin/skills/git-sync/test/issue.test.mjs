@@ -12,11 +12,7 @@ const isIssueCall = (call) => call.name === 'gh' && call.argv[1] === 'graphql' &
 const issueCalls = (w) => w.calls().filter(isIssueCall)
 const askedNumbers = (call) => call.argv.map((arg) => /^n\d+=(\d+)$/.exec(arg)).filter(Boolean).map((m) => Number(m[1]))
 const at = (w, name) => path.join(w.root, 'wt', name)
-const survey = (w, ...flags) => {
-  const { status, stderr, json } = w.cli(w.a, ['survey', ...flags])
-  assert.equal(status, 0, stderr)
-  return json
-}
+const survey = (w, ...flags) => phase(w, 'survey', ...flags)
 
 // Commits in one git call, however many: ref (a branch name, or a full ref) to the age of its one commit in days. Each touches a file of its own and starts at
 // `from`. A branch made this way has no "Created from" in its reflog, which only a merged one needs (R50).
@@ -32,12 +28,22 @@ function plant(w, ages, { from = 'main' } = {}) {
   w.gitIn(w.a, stream.join('\n'), 'fast-import', '--quiet')
 }
 
+// One phase through the CLI; it must succeed.
+const phase = (w, ...args) => {
+  const { status, stderr, stdout, json } = w.cli(w.a, args)
+  assert.equal(status, 0, stderr + stdout)
+  return json
+}
+const outcomes = ({ results }) => results.map((r) => [r.kind, r.target, r.status, r.reason])
+const branches = (w, dir) => w.git(dir, 'for-each-ref', '--format=%(refname:short)', 'refs/heads/').split('\n')
+
 const openPr = (number) => [{ number, state: 'OPEN', headRefOid: 'a'.repeat(40), baseRefName: 'main' }]
 const range = (from, count) => Array.from({ length: count }, (_, i) => from + i)
 
 test('IS1 issueNumberOf: the number that starts the last segment of a branch name, and nothing that only looks like one', () => {
   const names = {
-    'backlog/864': 864, 'execute/628': 628, 'fix/127-probe-wildcard-keys': 127, 864: 864, '864-again': 864, 'a/b/12': 12, 'x/999999999': 999999999, 'release/2026-12': 2026,
+    'backlog/864': 864, 'execute/628': 628, 'fix/127-probe-wildcard-keys': 127, 864: 864, '864-again': 864, 'a/b/12': 12, 'x/999999999': 999999999,
+    'release/2026-12': 2026,
     'backlog/0864': null, 'backlog/0': null, 'x/1000000000': null, 'fix/2026-12-01-rerun': null, '2026-12-01': null, 'mongoose-9-upgrade': null,
     '864/feature': null, 'backlog/864x': null, 'backlog/864_x': null, 'feat/x': null,
   }
@@ -129,7 +135,7 @@ test('IS6 issueHold: a day after the closing, both ends of the issue included, t
   for (const [now, dates, want] of cases) assert.equal(issueHold(7, closed, dates, now), want, `${now} ${dates}`)
 })
 
-test('IS7 survey --source github: only a branch that passes every line is done, a kept one says why, and without the flag nothing is there', (t) => {
+test('IS7 survey --source github: only a branch that passes every line is done, a kept one says why, and no flag adds nothing', (t) => {
   const w = world(t)
   const { git, a } = w
   // Merged and unstarted are told apart by the reflog, so these two are made the way a user makes them.
@@ -334,4 +340,174 @@ test('IS14 through the CLI: a merged branch keeps its own question and basis wha
 
   const asked = named(survey(w))
   for (const name of ['old/830', 'solo/831', `worktree:${tree}`]) assert.ok(asked.includes(name), name)
+})
+
+test('IS15 apply refuses a plan whose issue-done action lacks what it is checked by, and deletes nothing', (t) => {
+  const w = world(t)
+  plant(w, { 'backlog/864': 10 })
+  w.git(w.a, 'push', 'origin', 'backlog/864')
+  w.ghKnows({}, { issues: { 864: issueNode() } })
+  const tip = w.git(w.a, 'rev-parse', 'backlog/864')
+  const file = path.join(w.root, 'plan.json')
+  const apply = (action) => {
+    fs.writeFileSync(file, JSON.stringify({ actions: [{ target: 'backlog/864', expectTip: tip, basis: 'issue-done', issue: 864, ...action }] }))
+    return w.cli(w.a, ['apply', '--plan', file])
+  }
+  const bad = [
+    [{ kind: 'delete-local', issue: undefined }, /\bissue\b/], [{ kind: 'delete-local', issue: 0 }, /\bissue\b/],
+    [{ kind: 'delete-local', issue: '864' }, /\bissue\b/],
+    [{ kind: 'delete-remote' }, /\blocalTip\b/], [{ kind: 'delete-remote', localTip: 'main' }, /\blocalTip\b/],
+    [{ kind: 'remove-worktree', target: at(w, '864') }, /\bbranch\b/], [{ kind: 'remove-worktree', branch: 'backlog/864', issue: 1.5 }, /\bissue\b/],
+  ]
+  for (const [action, why] of bad) {
+    const { status, json } = apply(action)
+    assert.deepEqual([status, json.stop], [2, 'bad-plan'], JSON.stringify(action))
+    assert.match(json.detail.why, why)
+  }
+  assert.deepEqual([branches(w, w.a), branches(w, w.origin)], [['backlog/864', 'main'], ['backlog/864', 'main']])
+
+  assert.deepEqual(outcomes(apply({ kind: 'delete-local' }).json), [['delete-local', 'backlog/864', 'done', null]])
+  assert.deepEqual(branches(w, w.a), ['main'])
+})
+
+test('IS16 the whole way: worktree, origin copy and branch go, each with its recovery line, for one issue call and one PR call per branch', (t) => {
+  const w = world(t)
+  const { git, a } = w
+  plant(w, { 'backlog/864': 10, 'backlog/865': 10 })
+  git(a, 'push', 'origin', 'backlog/864')
+  for (const n of ['864', '865']) git(a, 'worktree', 'add', at(w, n), `backlog/${n}`)
+  fs.rmSync(at(w, '865'), { recursive: true })
+  w.ghKnows({}, { issues: { 864: issueNode(), 865: issueNode() } })
+  const [tip, tip865] = ['backlog/864', 'backlog/865'].map((name) => git(a, 'rev-parse', name))
+  const tree = fs.realpathSync(at(w, '864'))
+
+  assert.deepEqual(survey(w, '--source', 'github').issueDoneSet, ['backlog/864', 'backlog/865'])
+  phase(w, 'plan')
+  const before = w.calls().length
+  const applied = phase(w, 'apply')
+  assert.deepEqual(outcomes(applied), [
+    ['remove-worktree', tree, 'done', null], ['delete-remote', 'backlog/864', 'done', null],
+    ['delete-local', 'backlog/864', 'done', null], ['delete-local', 'backlog/865', 'done', null],
+  ])
+  const calls = w.calls().slice(before)
+  assert.deepEqual(calls.filter(isIssueCall).map(askedNumbers), [[864], [865]])
+  assert.deepEqual(calls.filter((call) => !isIssueCall(call)).map((call) => call.argv.slice(0, 2)), [['pr', 'list'], ['pr', 'list']])
+  assert.equal(fs.existsSync(tree), false)
+  assert.deepEqual([branches(w, a), branches(w, w.origin)], [['main'], ['main']])
+  const log = fs.readFileSync(path.join(a, '.git/git-sync/deleted.log'), 'utf8').trim().split('\n').map((line) => line.split('\t').slice(2))
+  assert.deepEqual(log, [['backlog/864', 'remote', tip], ['backlog/864', 'local', tip], ['backlog/865', 'local', tip865]])
+
+  const { markdown } = phase(w, 'report')
+  for (const lines of [
+    `- backlog/864 (issue #864 closed) — remote\n  \`git push origin ${tip}:refs/heads/backlog/864\`\n`,
+    `- backlog/864 (issue #864 closed) — local\n  \`git branch backlog/864 ${tip}\`\n`,
+    `- backlog/865 (issue #865 closed) — local\n  \`git branch backlog/865 ${tip865}\`\n`,
+  ]) assert.ok(markdown.includes(lines), `${lines}\nis not in\n${markdown}`)
+})
+
+test('IS17 what changed since the plan keeps the branch, its worktree and its copy on origin, each with the reason', (t) => {
+  const w = world(t)
+  const { git, a, b } = w
+  const names = range(831, 10).map((n) => `a/${n}`)
+  plant(w, Object.fromEntries(names.map((name) => [name, 10])))
+  git(a, 'push', 'origin', ...names)
+  for (const n of ['836', '840']) git(a, 'worktree', 'add', at(w, n), `a/${n}`)
+  const issues = Object.fromEntries(range(831, 10).map((n) => [n, issueNode()]))
+  w.ghKnows({}, { issues })
+  assert.deepEqual(survey(w, '--source', 'github').issueDoneSet, names)
+  phase(w, 'plan')
+
+  w.ghKnows({ 'a/832': openPr(7) }, {
+    issues: {
+      ...issues, 831: { ...issueNode(), state: 'OPEN', stateReason: 'REOPENED', closedAt: null }, 833: issueNode({ closedDaysAgo: 1 / 24 }), 834: 'gap',
+    },
+  })
+  plant(w, { 'a/835': 5 }, { from: 'a/835' })
+  fs.writeFileSync(path.join(at(w, '836'), 'notes.txt'), 'notes\n')
+  git(a, 'switch', 'a/837')
+  git(b, 'fetch', 'origin')
+  git(b, 'switch', 'a/838')
+  w.commit(b, { file: 'more.txt', content: 'more\n', msg: 'more' })
+  git(b, 'push', 'origin', 'a/838')
+  git(a, 'branch', '-D', 'a/839')
+  git(at(w, '840'), 'checkout', '-b', 'other')
+
+  const applied = phase(w, 'apply')
+  const [tree836, tree840] = ['836', '840'].map((n) => fs.realpathSync(at(w, n)))
+  const result = (kind, target) => outcomes(applied).find((r) => r[0] === kind && r[1] === target).slice(2)
+  assert.deepEqual(result('remove-worktree', tree836), ['skipped', 'worktree-changed'])
+  assert.deepEqual(result('remove-worktree', tree840), ['skipped', 'head-moved'])
+  const unconfirmed = ['skipped', 'issue-not-confirmed']
+  const [DONE, MOVED, HELD, PROTECTED] = [['done', null], ['skipped', 'tip-moved'], ['skipped', 'checked-out-in-worktree'], ['skipped', 'protected']]
+  const want = {
+    'a/831': [unconfirmed, unconfirmed], 'a/832': [unconfirmed, unconfirmed], 'a/833': [unconfirmed, unconfirmed], 'a/834': [unconfirmed, unconfirmed],
+    'a/835': [MOVED, MOVED], 'a/836': [HELD, HELD], 'a/837': [PROTECTED, PROTECTED], 'a/838': [['skipped', 'lease-failed'], DONE],
+    'a/839': [DONE, ['skipped', 'branch-gone']], 'a/840': [DONE, DONE],
+  }
+  for (const [name, both] of Object.entries(want)) assert.deepEqual([result('delete-remote', name), result('delete-local', name)], both, name)
+  assert.deepEqual(branches(w, a), ['a/831', 'a/832', 'a/833', 'a/834', 'a/835', 'a/836', 'a/837', 'main', 'other'])
+  assert.deepEqual(branches(w, w.origin), ['a/831', 'a/832', 'a/833', 'a/834', 'a/835', 'a/836', 'a/837', 'a/838', 'main'])
+  assert.equal(fs.readFileSync(path.join(tree836, 'notes.txt'), 'utf8'), 'notes\n')
+  assert.equal(git(tree840, 'branch', '--show-current'), 'other')
+
+  const { markdown } = phase(w, 'report')
+  const line = '- a/831 (active): planned delete skipped: issue-not-confirmed (GitHub did not confirm again that its issue is done and no PR is open)\n'
+  assert.ok(markdown.includes(line), markdown)
+})
+
+test('IS17b apply sees what somebody does while it waits for GitHub: a new ignored file and a new commit both survive', (t) => {
+  const w = world(t)
+  const { git, a } = w
+  plant(w, { 'c/851': 10, 'c/852': 10 })
+  plant(w, { 'refs/tmp/852': 5 }, { from: 'c/852' })
+  const later = git(a, 'rev-parse', 'refs/tmp/852')
+  git(a, 'push', 'origin', 'c/851', 'c/852')
+  git(a, 'worktree', 'add', at(w, '851'), 'c/851')
+  fs.appendFileSync(path.join(a, '.git/info/exclude'), '.env\n')
+  w.ghKnows({}, { issues: { 851: issueNode(), 852: issueNode() } })
+  survey(w, '--source', 'github')
+  phase(w, 'plan')
+  // The stub itself is the somebody: it acts when `apply` asks about the issue, which is the only call still to come. git's own `worktree remove` would not
+  // stop at an ignored file.
+  const env = path.join(at(w, '851'), '.env')
+  const gh = path.join(w.root, 'stubs/gh')
+  const acts = `
+if (process.argv.includes('n0=851')) require('fs').writeFileSync(${JSON.stringify(env)}, 'KEY=1')
+if (process.argv.includes('n0=852')) require('child_process').execFileSync('git', ['-C', ${JSON.stringify(a)}, 'update-ref', 'refs/heads/c/852', '${later}'])
+`
+  fs.writeFileSync(gh, fs.readFileSync(gh, 'utf8').replace('\n', acts))
+
+  assert.deepEqual(outcomes(phase(w, 'apply')).map(([kind, , status, reason]) => [kind, status, reason]), [
+    ['remove-worktree', 'skipped', 'worktree-changed'], ['delete-remote', 'skipped', 'checked-out-in-worktree'], ['delete-remote', 'skipped', 'tip-moved'],
+    ['delete-local', 'skipped', 'checked-out-in-worktree'], ['delete-local', 'skipped', 'tip-moved'],
+  ])
+  assert.equal(fs.readFileSync(env, 'utf8'), 'KEY=1')
+  assert.equal(git(a, 'rev-parse', 'c/852'), later)
+})
+
+test('IS18 gh gone between plan and apply: nothing is confirmed, so nothing goes', (t) => {
+  const w = world(t)
+  plant(w, { 'backlog/864': 10 })
+  w.git(w.a, 'push', 'origin', 'backlog/864')
+  w.git(w.a, 'worktree', 'add', at(w, '864'), 'backlog/864')
+  w.ghKnows({}, { issues: { 864: issueNode() } })
+  survey(w, '--source', 'github')
+  phase(w, 'plan')
+  fs.rmSync(path.join(w.root, 'stubs/gh'))
+
+  assert.deepEqual(outcomes(phase(w, 'apply')).map(([kind, , status, reason]) => [kind, status, reason]), [
+    ['remove-worktree', 'skipped', 'issue-not-confirmed'], ['delete-remote', 'skipped', 'checked-out-in-worktree'],
+    ['delete-local', 'skipped', 'checked-out-in-worktree'],
+  ])
+  assert.deepEqual([branches(w, w.a), branches(w, w.origin)], [['backlog/864', 'main'], ['backlog/864', 'main']])
+  assert.ok(fs.existsSync(at(w, '864')))
+})
+
+test('IS19 the report warns about the issues that got no answer', (t) => {
+  const w = world(t)
+  plant(w, { 'backlog/864': 10 })
+  w.ghKnows({}, { issues: { 864: 'gap' } })
+  survey(w, '--source', 'github')
+  const warnings = phase(w, 'report').markdown.split('## Warnings\n')[1].split('\n## ')[0]
+  assert.ok(warnings.split('\n').includes('issue check gave no answer for 1 issue(s)'), warnings)
 })

@@ -2876,12 +2876,13 @@ function pushTrunk(ctx) {
 // would be resolved locally at push time — refused as a malformed plan instead.
 const FULL_SHA = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/
 const BRANCH_ACTIONS = new Set(['push-branch', 'delete-remote', 'delete-local', 'carry-trunk'])
-const DELETE_BASES = new Set(['merged', 'superseded', 'picked'])
+const DELETE_BASES = new Set(['merged', 'issue-done', 'superseded', 'picked'])
 
 // The plan to apply: `--plan <file>` when given (the SKILL layer's escape hatch, and the tests' hand-written plans), else the plan.json this run's
 // `plan` wrote. Validated in full before anything runs, as strictly as `buildPlan` validates answers: a malformed plan stops with `bad-plan`
 // rather than half-running. A branch target must be a valid branch name (`check-ref-format`), which also rules out the `:` that would split a
-// refspec; a deletion must say whether it rests on a proof (`merged`) or on the user's pick, since only the former is re-proved.
+// refspec; a deletion must say whether it rests on a proof (`merged`), a done issue or on the user's pick, since only the user's pick is not checked again.
+// On the basis `issue-done` an action must also name what that check needs (R66).
 function readPlan(ctx, planFile) {
   let planned
   if (planFile !== null) {
@@ -2902,9 +2903,14 @@ function readPlan(ctx, planFile) {
     if (!isPlainObject(a) || !Object.hasOwn(ACTION_RANK, a.kind)) bad('unknown action kind', a)
     if (typeof a.target !== 'string' || a.target === '') bad('an action needs a target', a)
     if (typeof a.expectTip !== 'string' || !FULL_SHA.test(a.expectTip)) bad('expectTip must be a full sha', a)
-    if (a.kind.startsWith('delete-') && !DELETE_BASES.has(a.basis)) bad('a deletion needs a basis of merged, superseded or picked', a)
+    if (a.kind.startsWith('delete-') && !DELETE_BASES.has(a.basis)) bad('a deletion needs a basis of merged, issue-done, superseded or picked', a)
     if (BRANCH_ACTIONS.has(a.kind) && git(ctx.root, ['check-ref-format', `refs/heads/${a.target}`], { env: ctx.env }).status !== 0) {
       bad('not a branch name', a)
+    }
+    if (a.basis === 'issue-done') {
+      if (!Number.isSafeInteger(a.issue) || a.issue <= 0) bad('issue must be the number of the issue', a)
+      if (a.kind === 'delete-remote' && (typeof a.localTip !== 'string' || !FULL_SHA.test(a.localTip))) bad('localTip must be a full sha', a)
+      if (a.kind === 'remove-worktree' && (typeof a.branch !== 'string' || a.branch === '')) bad('branch must name the branch the worktree is on', a)
     }
     if (a.kind === 'carry-trunk' && (typeof a.title !== 'string' || a.title === '')) bad('carry-trunk needs a title', a)
     // A stash is only ever named by its own SHA (§10.5); a `stash@{n}` or a short name would be resolved against whatever sits there now.
@@ -2952,6 +2958,28 @@ function supersededOnOrigin(r, sha) {
   }
 }
 
+// R66: what GitHub says now about the branch of an action on the basis `issue-done`: the times of its issue while that is closed as completed and the branch
+// has no open PR, else null, no answer included. Asked before the first action on a branch and kept in `ctx` for its other ones. Each step asks before its
+// live checks, not after them: the calls take seconds, in which somebody may commit to the branch or put a file into its worktree. Null on any other basis.
+function issueNow(ctx, r, a) {
+  if (a.basis !== 'issue-done') return null
+  const name = a.kind === 'remove-worktree' ? a.branch : a.target
+  const key = `${a.issue} ${name}`
+  if (!ctx.issuesNow.has(key)) {
+    const closed = issueLookup(r, [a.issue]).get(a.issue) ?? null
+    ctx.issuesNow.set(key, closed !== null && prList(r, name).state === 'none' ? closed : null)
+  }
+  return ctx.issuesNow.get(key)
+}
+
+// R66: may an action on the basis `issue-done` run, given what `issueNow` found? The commit it names is judged against those times again, since the issue may
+// have been reopened and closed a second time.
+function issueConfirmed(r, a, closed) {
+  if (closed === null) return false
+  const shown = git(r.root, ['-c', 'log.showSignature=false', 'log', '-1', '--format=%ct', a.expectTip], { env: r.env })
+  return shown.status === 0 && issueHold(a.issue, closed, [Number(shown.stdout.trim())], Math.floor(Date.now() / 1000)) === null
+}
+
 // Invariant 7: one line per deleted copy, `<ISO time>\t<hostname>\t<name>\t<local|remote>\t<sha>`, appended and never rewritten — it is the
 // recovery record (`git branch <name> <sha>`), kept across preflight's state reset and across runs, and the hostname says which box's objects
 // still hold the sha. Branch names cannot hold a tab or newline (`check-ref-format`), so the line always splits back into five fields.
@@ -2980,8 +3008,10 @@ function worktreeAt(r, target) {
 // itself refuses a dirty tree. A locked tree is never removed (the lock is someone's explicit "keep"), nor one mid-rebase/bisect (R18) — a new
 // reason, `in-progress`, the brief's list doesn't name. A prunable one the prune left behind is gone for this purpose. A removal on the `merged`
 // basis rests on its branch's proof, so it is re-proved like that branch's own deletion (R16): the worktree's HEAD must be merged on
-// `origin/<trunk>`, else `not-merged-on-origin`. The PR fallback needs the branch name, which a detached tree no longer carries.
-function removeWorktree(r, a) {
+// `origin/<trunk>`, else `not-merged-on-origin`. The PR fallback needs the branch name, which a detached tree no longer carries. On the basis `issue-done`
+// it is about one branch (R66), so a tree that somebody moved to another one, even at the same commit, stays.
+function removeWorktree(ctx, r, a) {
+  const closed = issueNow(ctx, r, a)
   const wt = worktreeAt(r, a.target)
   if (!wt) return ['skipped', 'worktree-gone']
   if (wt.locked) return ['skipped', 'locked']
@@ -2992,6 +3022,8 @@ function removeWorktree(r, a) {
   if (a.basis === 'merged' && !mergedOnOrigin(r, { target: wt.branch, proof: wt.branch ? a.proof : null }, wt.head)) {
     return ['skipped', 'not-merged-on-origin']
   }
+  if (a.basis === 'issue-done' && wt.branch !== a.branch) return ['skipped', 'head-moved']
+  if (a.basis === 'issue-done' && !issueConfirmed(r, a, closed)) return ['skipped', 'issue-not-confirmed']
   const force = a.force === true ? ['--force'] : []
   const res = git(r.root, [...SAFE_MUTATE_CONFIG, 'worktree', 'remove', ...force, '--', wt.path], { env: r.env })
   if (res.status !== 0) return ['failed', 'git-failed', res.stderr.trim()]
@@ -3028,11 +3060,20 @@ function pushWithUpstream(r, name) {
 // itself rather than against a tracking ref some later fetch may have moved. The other machine having pushed since (or deleted it already) makes
 // the remote disagree, and git answers `stale info` — a skip, since nothing is wrong except that this deletion no longer applies. Any other
 // failure (network, permissions) is `failed`.
+//
+// On the basis `issue-done` nothing proves that the work landed, so the copy on origin must not go while somebody still works on the local branch: that one is
+// held to the checks of its own deletion first, against the tip the survey saw (R66). A local branch that is already gone stops nothing.
 function deleteRemote(ctx, r, a) {
+  const closed = issueNow(ctx, r, a)
   if (a.target === r.trunk) return ['skipped', 'protected'] // R23: the trunk is never deleted, whatever the plan says
   if (r.downgraded) return ['skipped', 'downgraded']
   if (a.basis === 'merged' && !mergedOnOrigin(r, a, a.expectTip)) return ['skipped', 'not-merged-on-origin']
   if (a.basis === 'superseded' && !supersededOnOrigin(r, a.expectTip)) return ['skipped', 'not-superseded-on-origin']
+  if (a.basis === 'issue-done') {
+    const held = localHeld(r, a.target, a.localTip)
+    if (held !== null && held !== 'branch-gone') return ['skipped', held]
+    if (!issueConfirmed(r, a, closed)) return ['skipped', 'issue-not-confirmed']
+  }
   const ref = `refs/heads/${a.target}`
   const res = applyPush(r, [`--force-with-lease=${ref}:${a.expectTip}`, 'origin', `:${ref}`])
   if (res.status !== 0) return /stale info/.test(res.stderr) ? ['skipped', 'lease-failed'] : ['failed', 'rejected', res.stderr.trim()]
@@ -3042,18 +3083,27 @@ function deleteRemote(ctx, r, a) {
   return ['done', null, undefined, { sha: a.expectTip }]
 }
 
-// Invariants 1 and 2. The trunk and whatever this tree has checked out (or holds mid-rebase/bisect) are never deleted; nor is a branch any linked
-// worktree present at this moment still holds — which, by §10.9's order, means one whose removal earlier in this same run was skipped. The tip is
-// read live and must still be the one the survey saw, and a merged deletion re-proves that very tip (`mergedOnOrigin`).
-function deleteLocal(ctx, r, a) {
+// Invariants 1 and 2: why local branch `name` may not go right now, or null. The trunk and whatever this tree has checked out (or holds mid-rebase/bisect)
+// are never deleted; nor is a branch any linked worktree present at this moment still holds — which, by §10.9's order, means one whose removal earlier in this
+// same run was skipped. The tip is read live and must still be `expectTip`, the one the survey saw.
+function localHeld(r, name, expectTip) {
   const current = headBranch(r) ?? heldBranch(r, r.gitDir)?.branch
-  if (a.target === r.trunk || a.target === current) return ['skipped', 'protected']
-  if (listWorktrees(r, { dirty: false }).some((wt) => wt.branch === a.target)) return ['skipped', 'checked-out-in-worktree']
-  const tip = localTipNow(r, a.target)
-  if (tip === null) return ['skipped', 'branch-gone']
-  if (tip !== a.expectTip) return ['skipped', 'tip-moved']
+  if (name === r.trunk || name === current) return 'protected'
+  if (listWorktrees(r, { dirty: false }).some((wt) => wt.branch === name)) return 'checked-out-in-worktree'
+  const tip = localTipNow(r, name)
+  if (tip === null) return 'branch-gone'
+  return tip === expectTip ? null : 'tip-moved'
+}
+
+// A merged deletion also re-proves that very tip (`mergedOnOrigin`), and one for a done issue is confirmed on GitHub (R66).
+function deleteLocal(ctx, r, a) {
+  const closed = issueNow(ctx, r, a)
+  const held = localHeld(r, a.target, a.expectTip)
+  if (held !== null) return ['skipped', held]
+  const tip = a.expectTip
   if (a.basis === 'merged' && !mergedOnOrigin(r, a, tip)) return ['skipped', 'not-merged-on-origin']
   if (a.basis === 'superseded' && !supersededOnOrigin(r, tip)) return ['skipped', 'not-superseded-on-origin']
+  if (a.basis === 'issue-done' && !issueConfirmed(r, a, closed)) return ['skipped', 'issue-not-confirmed']
   const res = git(r.root, [...SAFE_MUTATE_CONFIG, 'branch', '-D', '--', a.target], { env: r.env })
   if (res.status !== 0) return ['failed', 'git-failed', res.stderr.trim()]
   logDeletion(ctx, a.target, 'local', tip)
@@ -3305,7 +3355,7 @@ function carryTrunk(r, a) {
 const APPLY_STEPS = {
   'stash-branch': (ctx, r, a) => stashBranch(r, a),
   'stash-drop': (ctx, r, a) => dropStash(r, a.target),
-  'remove-worktree': (ctx, r, a) => removeWorktree(r, a),
+  'remove-worktree': removeWorktree,
   'push-branch': (ctx, r, a) => pushBranch(r, a),
   'delete-remote': deleteRemote,
   'delete-local': deleteLocal,
@@ -3335,7 +3385,7 @@ function apply(ctx, planFile) {
   const actions = readPlan(ctx, planFile)
 
   const warnings = []
-  const actx = { ...ctx, warnings }
+  const actx = { ...ctx, warnings, issuesNow: new Map() }
   let pruned = []
   const results = []
   const savePartial = (why) => {
@@ -3386,6 +3436,7 @@ const REASON_TEXT = {
   'git-failed': 'the git command failed',
   'not-merged-on-origin': 'not provably merged into the trunk on origin',
   'not-superseded-on-origin': 'its changes are no longer all identical on the trunk on origin',
+  'issue-not-confirmed': 'GitHub did not confirm again that its issue is done and no PR is open',
   // R36: an error that is not git's own, caught per action so the rest of the plan still ran.
   internal: 'an unexpected engine error; see detail',
   // R25/R26/R45: these five reasons must say the stash itself was kept, except `stash-gone` —
@@ -3545,8 +3596,10 @@ function buildDeletedAndKept(surveyState, applyState) {
 
   const deleted = []
   for (const r of doneDeletes) {
-    let bucket = surveyState.branches.find((b) => b.name === r.target)?.bucket ?? 'unknown'
-    if (bucket === 'superseded') bucket = `superseded: its changes were already on ${surveyState.trunk}`
+    const rec = surveyState.branches.find((b) => b.name === r.target)
+    let bucket = rec?.bucket ?? 'unknown'
+    if (rec?.issue?.done) bucket = `issue #${rec.issue.number} closed`
+    else if (bucket === 'superseded') bucket = `superseded: its changes were already on ${surveyState.trunk}`
     const side = r.kind === 'delete-remote' ? 'remote' : 'local'
     const name = shQuote(r.target)
     const recovery = side === 'local' ? `git branch ${name} ${r.sha}` : `git push origin ${r.sha}:refs/heads/${name}`
@@ -3621,13 +3674,13 @@ function worktreeLines(applyState) {
   return lines
 }
 
-// §12 "Warnings": preflight's, verify's and apply's own warnings (R36), plus three the report adds itself from
+// §12 "Warnings": preflight's, verify's and apply's own warnings (R36), the survey's about its issue lookup (R66), plus three the report adds itself from
 // context those phases don't carry a dedicated warning for: a downgraded repo (R6, so a reader
 // isn't left wondering why nothing was pushed), an unverified run (no checks discovered at all,
 // distinct from a red one), and R17's open-PR blind spot when GitHub's own `gh` was unavailable —
 // every merged bucket this run trusted was proven by git alone, never by an open-PR check.
 function warningLines(preflightState, verifyState, surveyState, applyState) {
-  const lines = [...(preflightState?.warnings ?? []), ...(verifyState?.warnings ?? []), ...(applyState?.warnings ?? [])]
+  const lines = [preflightState?.warnings, surveyState?.issueWarnings, verifyState?.warnings, applyState?.warnings].flatMap((warnings) => warnings ?? [])
   const downgraded = preflightState?.downgraded ?? surveyState?.downgraded ?? false
   if (downgraded) lines.push('downgraded: trunk not pushed, remote branches untouched')
   if (verifyState?.status === 'unverified') lines.push('unverified: no checks found')
