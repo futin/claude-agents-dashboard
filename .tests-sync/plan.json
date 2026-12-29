@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "suites": [
+    {
+      "name": "all",
+      "command": "D=\"$(dirname {lcov})\" && pnpm exec c8 --reporter=lcovonly --report-dir=\"$D\" --temp-directory=\"$D/v8\" --check-coverage=false sh -c 'tsx test/run-all.ts & repo=$!; node --test plugin/skills/kaizen/test/*.test.mjs & kaizen=$!; node --test plugin/skills/git-sync/test/*.test.mjs & skills=$!; r=0; wait $repo || r=1; wait $kaizen || r=1; wait $skills || r=1; tsx scripts/coverage-transforms.ts \"$NODE_V8_COVERAGE\" || r=1; exit $r'",
+      "tests": [
+        "test/**/*.test.ts",
+        "plugin/skills/kaizen/test/*.test.mjs",
+        "plugin/skills/git-sync/test/*.test.mjs"
+      ],
+      "scoped": "r=0; for f in {files}; do case \"$f\" in test/*) pnpm exec tsx test/run-some.ts \"$f\" || r=1 ;; *) node --test \"$f\" || r=1 ;; esac; done; exit $r"
+    }
+  ],
+  "setup": "pnpm install --frozen-lockfile",
+  "timeoutMinutes": 60,
+  "sources": [
+    "server/**/*.ts",
+    "shared/**/*.ts",
+    "client/src/**/*.{ts,tsx}",
+    "scripts/**/*.ts",
+    "plugin/**/*.mjs"
+  ],
+  "exclude": [
+    "**/*.d.ts",
+    "shared/types.ts",
+    "client/src/components/management/gitLayoutProps.ts",
+    "client/src/components/routines/ctl.ts",
+    "client/src/components/sessions/views.ts"
+  ],
+  "config": [
+    "package.json",
+    "pnpm-lock.yaml",
+    ".c8rc.json",
+    "tsconfig.json",
+    "vite.config.ts"
+  ]
+}
