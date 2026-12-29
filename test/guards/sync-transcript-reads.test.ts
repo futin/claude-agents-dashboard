@@ -49,6 +49,8 @@ const ALLOWED: Record<string, Record<string, { uses: number; why: string }>> = {
     },
     readAgentsCached: { uses: 1, why: 'the row\'s running check, whose fold the poll and the row route warm first' },
   },
+  'server/lib/scan-snapshot.ts': { readTranscript: { uses: 1, why: 'warmPoll takes each candidate\'s cwd from the memo warmTranscripts has just filled' } },
+  'server/lib/session-row.ts': { readTranscript: { uses: 1, why: 'one file per call, from the memo warmTranscripts has just filled' } },
   'server/lib/management.ts': {
     readTranscript: { uses: 1, why: 'transcriptCwds: warmed at startup, later only the project folders written since the last read' },
   },

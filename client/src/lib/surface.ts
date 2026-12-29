@@ -68,7 +68,7 @@ export function folderPill(session: Pick<Session, 'surface' | 'folderGone'>): Su
   return {
     label: session.folderGone.worktree ? 'worktree gone' : 'folder gone',
     cls: 'gone',
-    title: 'The session’s folder no longer exists on this machine, so it can’t be resumed here. You can still read the conversation.'
+    title: 'The session’s folder can’t be found on this machine, so it can’t be resumed here. You can still read the conversation.'
   };
 }
 

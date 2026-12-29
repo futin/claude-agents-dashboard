@@ -516,7 +516,7 @@ export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAv
                       <span className="qp-hint">this session can’t be resumed here</span>
                     </div>
                     <div className="qp-note">
-                      Its folder <b>{goneFolderText(session.folderGone.path)}</b> was removed. You can still read the conversation.
+                      Its folder <b>{goneFolderText(session.folderGone.path)}</b> can’t be found. You can still read the conversation.
                     </div>
                   </div>
                 )}

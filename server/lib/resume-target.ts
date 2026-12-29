@@ -18,8 +18,8 @@ import { resolveTranscript } from './transcript-listing.js';
 import { readTranscript } from './transcript.js';
 import type { Session, SpawnError } from '../../shared/types.js';
 
-/** The 400 a headless resume answers when the session's recorded working folder no longer exists on disk. */
-export const FOLDER_GONE = 'the session’s working folder no longer exists, so it cannot be resumed here';
+/** The 400 a headless resume answers when the session's recorded working folder is not on disk. Not "removed": it can be on a drive that is unmounted. */
+export const FOLDER_GONE = 'the session’s working folder can’t be found, so it cannot be resumed here';
 
 /** The 409 every live-process check below answers; the client words it (`resumeErrorText`). */
 export const STILL_RUNNING: SpawnError = 'session is still running';

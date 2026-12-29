@@ -46,8 +46,10 @@ pool (#854); the check on the parsed row covers a renewal whose head holds no cw
 
 **A row whose folder is gone stays, and says so.** A transcript outlives the worktree it ran in, so `sessionFromRef` asks `folderGoneOf`
 (`server/lib/session-folder.ts`) about the transcript's newest `cwd` on every poll, uncached, and sets `Session.folderGone` (`path`, and `worktree` for the
-words) when it is no folder any more. The resume refusal asks the same `isFolder` about the same path ([spawn-resume](spawn-resume.md)), so the two cannot
-disagree. It is the newest `cwd` and not `projectPath`, because a session launched in the repo can move into a worktree and lose only that.
+words) when it is no folder any more. The resume refusal asks the same `isFolder` about the same path ([spawn-resume](spawn-resume.md)), pinned by
+`test/guards/session-folder-one-check.test.ts`. The poll asks it through `lookAtFolders`, before the synchronous scan: one stat at a time and 500 ms for all of
+them, because a `statSync` on a network drive that is mounted but dead never returns. A folder not heard about in that time reads as standing, so such a row has
+no mark and only the refusal speaks. It is the newest `cwd` and not `projectPath`, because a session launched in the repo can move into a worktree and lose only that.
 `worktree` is false when only a subfolder went and the worktree around it still stands: its branch is still there to work on.
 
 **Archived-session filter:** "delete" in the Claude Code desktop app's session list is an

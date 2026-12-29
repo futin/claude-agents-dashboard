@@ -582,7 +582,7 @@ export async function run(): Promise<number> {
 
     tally(await test('folder gone: the head says so, the facts keep the surface\'s name, and a note with the short path replaces the composer', async () => {
       const said = ['worktree gone', 'this session can’t be resumed here',
-        'Its folder .claude/worktrees/x/client was removed. You can still read the conversation.', '.claude/worktrees/x/client'];
+        'Its folder .claude/worktrees/x/client can’t be found. You can still read the conversation.', '.claude/worktrees/x/client'];
       for (const surface of ['dashboard', 'local'] as const) {
         const { m } = await mount(ended({ surface, folderGone: GONE }), { spawnAvailable: true });
         assert.deepStrictEqual(headPill(m.container), ['worktree gone'], surface);

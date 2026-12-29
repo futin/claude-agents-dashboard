@@ -120,6 +120,8 @@ export interface ScanOptions {
    * `handOverFailed`, unless the app holds it.
    */
   handOverFailedIds?: ReadonlySet<string> | null;
+  /** Whether a session's folder is there, as `lookAtFolders` heard it before this scan. Left out, the row stats it, which a dead network drive never ends. */
+  folderStands?: (cwd: string) => boolean;
   /**
    * Sessions this server spawned and still holds a live child handle for
    * (`spawn.ts` `stopStates()`), as `sessionId → StopState`, injected by the
@@ -867,7 +869,7 @@ export function liveSessionIds(): Set<string> | null {
 }
 
 /** What one row needs beyond its transcript: the clock, the activity window and the injected sets `scanSessions` documents on {@link ScanOptions}. */
-export interface RowOptions extends Pick<ScanOptions, 'homeDir' | 'claudeRoots' | 'pendingIds' | 'planIds' | 'messageIds' | 'permissionWaits' | 'stopStates' | 'stoppedAt' | 'desktopOwnedIds' | 'handOverFailedIds' | 'accountOf'> {
+export interface RowOptions extends Pick<ScanOptions, 'homeDir' | 'claudeRoots' | 'pendingIds' | 'planIds' | 'messageIds' | 'permissionWaits' | 'stopStates' | 'stoppedAt' | 'desktopOwnedIds' | 'handOverFailedIds' | 'accountOf' | 'folderStands'> {
   now: number;
   activeWindowMin: number;
   /** The live-cwd set; null fails open, as `skipProcScan` does. */
@@ -987,7 +989,7 @@ export function sessionFromRef(ref: TranscriptRef, opts: RowOptions): Session | 
   const handOverFailed = surface === 'dashboard' && !desktopOwned && !!opts.handOverFailedIds?.has(ref.id);
   const taskState = readSessionTasks(ref.file, projectPath);
   const repo = repoNameFor(projectPath);
-  const folderGone = folderGoneOf({ cwd: parsed.cwd, projectPath, repo });
+  const folderGone = folderGoneOf({ cwd: parsed.cwd, projectPath, repo }, opts.folderStands);
   return {
     id: ref.id,
     project,
@@ -1034,7 +1036,7 @@ export function sessionFromRef(ref: TranscriptRef, opts: RowOptions): Session | 
  * transcript appears after that listing is adopted on the next poll.
  */
 export function launchRowIds(ids: readonly string[], opts: { root: string; refs: readonly TranscriptRef[]; homeDir?: string }): string[] {
-  const rowOptions: RowOptions = { homeDir: opts.homeDir, now: Date.now(), activeWindowMin: 1, liveCwds: null, lessons: null, scanSkips: true };
+  const rowOptions: RowOptions = { homeDir: opts.homeDir, now: Date.now(), activeWindowMin: 1, liveCwds: null, lessons: null, scanSkips: true, folderStands: () => true };
   return ids.filter(id => {
     const ref = findTranscript(opts.root, id, opts.refs);
     return !!ref && sessionFromRef(ref, rowOptions) !== null;
@@ -1178,7 +1180,7 @@ export function scanSessions(config: Partial<Config>, options: ScanOptions = {})
     homeDir: options.homeDir, claudeRoots, now, activeWindowMin, liveCwds: live, liveSessionIds: liveIds, lessons, scanSkips: true,
     pendingIds: options.pendingIds, planIds: options.planIds, messageIds: options.messageIds,
     permissionWaits: options.permissionWaits, stopStates: options.stopStates, stoppedAt: options.stoppedAt, desktopOwnedIds: options.desktopOwnedIds,
-    handOverFailedIds: options.handOverFailedIds, accountOf: options.accountOf
+    handOverFailedIds: options.handOverFailedIds, accountOf: options.accountOf, folderStands: options.folderStands
   };
   const sessions: Session[] = [];
   for (const c of candidates) {

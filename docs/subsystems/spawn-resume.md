@@ -70,7 +70,8 @@ same permission ladder and ceiling, prompt still stdin-only — with these diffe
   `spawn claude ENOENT` on a red failed row. A hand-over carries no folder and skips it.
   The drawer says so before anything is typed: the scan asks the same function (`isFolder`, `server/lib/session-folder.ts`) and sends `Session.folderGone`, and the
   drawer then shows a note (`goneNote`) where the composer would be, on a terminal or app session too, with typed text kept in the unsent note. *Continue on another
-  account* goes as well. "Open in desktop app" stays. The refusal still answers a folder removed between two polls.
+  account* goes as well. "Open in desktop app" stays. The refusal still answers a folder removed between two polls,
+  or one on a drive that did not answer the poll in time.
 - **Alive sessions 409.** Three questions, because a held socket is only one way to be
   alive and none of the three answers the whole set (`session is still running` for all of
   them; a resume already in flight for that id is `already resuming` instead):

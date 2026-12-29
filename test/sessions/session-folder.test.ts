@@ -3,14 +3,31 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { folderGoneOf, isFolder } from '../../server/lib/session-folder.js';
+import { createFolderLook, folderGoneOf, isFolder } from '../../server/lib/session-folder.js';
 
 function test(name: string, fn: () => void): boolean {
   try { fn(); console.log('  ✓ ' + name); return true; }
   catch (e) { console.log('  ✗ ' + name); console.log('    ' + (e as Error).message); return false; }
 }
 
-export function run(): number {
+async function testAsync(name: string, fn: () => Promise<void>): Promise<boolean> {
+  try { await fn(); console.log('  ✓ ' + name); return true; }
+  catch (e) { console.log('  ✗ ' + name); console.log('    ' + (e as Error).message); return false; }
+}
+
+/** A `stat` whose answer for `hung` is held back until `release`; every other path answers at once. `asked` lists the calls in order. */
+function heldStat(hung: string) {
+  const asked: string[] = [];
+  let release: (answer: 'folder' | 'error') => void = () => {};
+  const stat = (p: string): Promise<{ isDirectory(): boolean }> => {
+    asked.push(p);
+    if (p !== hung) return p.endsWith('missing') ? Promise.reject(new Error('ENOENT')) : Promise.resolve({ isDirectory: () => true });
+    return new Promise((resolve, reject) => { release = a => (a === 'folder' ? resolve({ isDirectory: () => true }) : reject(new Error('ETIMEDOUT'))); });
+  };
+  return { asked, stat, release: (a: 'folder' | 'error') => release(a) };
+}
+
+export async function run(): Promise<number> {
   console.log('\n=== session-folder.ts ===\n');
   let p = 0, f = 0;
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-folder-'));
@@ -70,9 +87,47 @@ export function run(): number {
     assert.strictEqual(plain(dir), null);
   })) p++; else f++;
 
+  if (await testAsync('the look answers as isFolder does, and asks again each time', async () => {
+    const look = createFolderLook();
+    const dir = at('looked');
+    fs.writeFileSync(at('looked-file'), '');
+    const before = await look([tmp, dir, at('looked-file'), dir]);
+    assert.deepStrictEqual([tmp, dir, at('looked-file')].map(before), [true, false, false]);
+    fs.mkdirSync(dir);
+    assert.strictEqual((await look([dir]))(dir), true);
+    assert.deepStrictEqual(folderGoneOf({ cwd: dir, projectPath: dir, repo: null }, () => false), { path: dir, worktree: false }, 'the row takes the look\'s answer');
+  })) p++; else f++;
+
+  if (await testAsync('a drive that does not answer: the look gives up in its time, marks nothing it did not hear about, and holds one stat', async () => {
+    const s = heldStat('/dead/a');
+    const look = createFolderLook(s.stat, 40);
+    const started = Date.now();
+    const first = await look(['/ok/missing', '/dead/a', '/dead/b/missing']);
+    assert.ok(Date.now() - started < 1000, 'gave up');
+    assert.deepStrictEqual(['/ok/missing', '/dead/a', '/dead/b/missing'].map(first), [false, true, true]);
+    const again = Date.now();
+    await look(['/dead/a', '/dead/b/missing', '/ok/missing']);
+    assert.ok(Date.now() - again < 30, 'a look already known to hang is not waited for again');
+    assert.deepStrictEqual(s.asked, ['/ok/missing', '/dead/a'], 'one stat at a time, never a second for a path still asked about');
+    s.release('folder');
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.strictEqual((await look(['/ok/missing']))('/ok/missing'), false, 'it hears again once the drive answers');
+  })) p++; else f++;
+
+  if (await testAsync('a failure that comes after the time is up is a drive going away, not a folder that is gone', async () => {
+    const s = heldStat('/dead/a');
+    const look = createFolderLook(s.stat, 40);
+    setTimeout(() => s.release('error'), 70);
+    assert.strictEqual((await look(['/dead/a']))('/dead/a'), true);
+    await new Promise(resolve => setTimeout(resolve, 60));
+    const next = look(['/dead/a']);
+    setTimeout(() => s.release('error'), 5);
+    assert.strictEqual((await next)('/dead/a'), false, 'a quick failure is an answer');
+  })) p++; else f++;
+
   fs.rmSync(tmp, { recursive: true, force: true });
   console.log('\nPassed: ' + p + '  Failed: ' + f + '\n');
   return f;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) process.exit(run() > 0 ? 1 : 0);
+if (import.meta.url === `file://${process.argv[1]}`) process.exit(await run() > 0 ? 1 : 0);

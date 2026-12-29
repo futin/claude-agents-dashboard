@@ -199,7 +199,8 @@ turn ends, and used to get the resume composer, whose POST then met the `ps` sca
 The poll's shared process probe (`probeProcesses`, [sessions](sessions.md)) therefore runs the same `ps -Ao pid=,args=` scan beside its other two children
 (`skipProcScan` skips it, an injected `ScanOptions.liveSessionIds` replaces it) and `sessionFromRef` sets `Session.processLive` to `true` for a `dashboard` row with no `stopState` whose id is in it. Absent,
 never `false`, like `stopState`, and absent on a `null` probe: that fails open, so the server-side 409 stays the safety net. `resumeEligible` returns `false` for it, and
-`ChatDrawer` shows a `still running` note in the composer's place (`stillRunningNote`); the composer returns by itself on the first poll after the process exits. A session the desktop
+`ChatDrawer` shows a `still running` note in the composer's place (`stillRunningNote`); the composer returns by itself on the first poll after the process exits. A row whose folder is gone gets the
+folder's note instead ([spawn-resume](spawn-resume.md)): the exit would not bring its composer back. A session the desktop
 app holds (`desktopOwned`) gets no such note, because its composer does not return; the hand-over line says who has it. The
 409 itself reaches the user as the same plain sentence (`resumeErrorText`), for the up-to-3s gap between a poll and a click. There is no Stop control for these rows:
 signalling a pid read off `ps` is a new security surface (pid reuse, killing by pattern). A copy's argv also names its original (`--resume <original>

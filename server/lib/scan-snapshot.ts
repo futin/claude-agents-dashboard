@@ -18,9 +18,10 @@ import {
 } from './scan.js';
 import type { ProcProbe, ScanOptions, TranscriptRef } from './scan.js';
 import { buildSessionRowAsync } from './session-row.js';
+import { lookAtFolders } from './session-folder.js';
 import { stopStates, stoppedSessions } from './spawn.js';
 import { warmSessionTasks } from './tasks.js';
-import { warmLaunchCwds, warmTranscripts } from './transcript.js';
+import { readTranscript, warmLaunchCwds, warmTranscripts } from './transcript.js';
 import { resolveTranscript, sharedListing, warmListing } from './transcript-listing.js';
 import type { Session, SessionsResponse } from '../../shared/types.js';
 
@@ -103,9 +104,10 @@ export async function warmDefaultSessionTasks(config: Config): Promise<void> {
  * Everything the synchronous scan would otherwise read cold, read first in slices (#721): the lookback's heads (`scanCandidates`' project pre-filter),
  * then the candidate pool's task folds and tails (`scanSessions`' rows), then the agent fold of each candidate with a fresh subagent file (#790) and those
  * parents' subagent verdicts (#891) — what `subagentRunning` would otherwise fold and parse synchronously. The scan after it then reads only what was
- * appended since. An account filter picks its pool by the tails themselves, so under one the whole lookback's tails go first.
+ * appended since. An account filter picks its pool by the tails themselves, so under one the whole lookback's tails go first. Answers which of the
+ * candidates' folders stand, for the scan's `folderStands`.
  */
-async function warmPoll(config: Config, options: ScanOptions): Promise<void> {
+async function warmPoll(config: Config, options: ScanOptions): Promise<(cwd: string) => boolean> {
   const lookback = lookbackRefs(config, options);
   await warmLaunchCwds(lookback);
   if (options.account && options.accountOf) await warmTranscripts(lookback.map(t => t.file));
@@ -116,6 +118,7 @@ async function warmPoll(config: Config, options: ScanOptions): Promise<void> {
   const parents = parentsWithFreshSubagents(candidates, Date.now());
   for (const file of parents) await readAgentsCachedAsync(file);
   await warmSubagentVerdicts(parents, Date.now());
+  return lookAtFolders(files.flatMap(file => readTranscript(file)?.cwd ?? []));
 }
 
 /** Which sessions a caller wants, applied before the row limit. An `account` this machine does not list is ignored: it is another machine's. */
@@ -144,7 +147,7 @@ export async function scanSnapshot(config: Config, filter: ScanFilter = {}): Pro
   // whole files. Read exactly what it will read in slices first (#721).
   const accountOf = rowAccounts(desktop.accounts);
   const account = filter.account && machineAccounts().accounts.some(a => a.accountUuid === filter.account) ? filter.account : null;
-  await warmPoll(config, { archivedIds: desktop.archived, projects, accountOf, account, root, transcripts });
+  const folderStands = await warmPoll(config, { archivedIds: desktop.archived, projects, accountOf, account, root, transcripts });
   // pendingIds comes from the RAM store, not disk: a question held by the
   // AskUserQuestion hook is flagged on its row before the transcript knows
   // about it, so it's visible without opening the chat drawer. planIds and
@@ -168,6 +171,7 @@ export async function scanSnapshot(config: Config, filter: ScanFilter = {}): Pro
     accountOf,
     account,
     handOverFailedIds: handOverFailedIds(),
+    folderStands,
     // stopStates is the same injection again, and the only one that is not a
     // hint about a wait: it says which rows this server can actually signal,
     // so the Stop control is offered only where it would work.

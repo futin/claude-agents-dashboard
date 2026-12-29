@@ -392,6 +392,22 @@ export async function run(): Promise<number> {
     });
   }));
 
+  check(await testAsync('a poll marks a row whose folder is gone without a synchronous stat of it, so a drive that hangs cannot hold the loop', async () => {
+    await withServer(ENV, async h => {
+      const cwd = '/no-such-folder-of-a-session/app';
+      h.plant('gone-1', [userRecord('gone-1-u1', 'hello', cwd)]);
+      const real = fs.statSync;
+      const asked: string[] = [];
+      const patched = fs as { statSync: unknown };
+      patched.statSync = (p: fs.PathLike, o?: never) => { asked.push(String(p)); return real(p, o); };
+      try {
+        const [row] = (await scanSnapshot(h.cfg)).sessions;
+        assert.deepStrictEqual(row.folderGone, { path: cwd, worktree: false });
+        assert.deepStrictEqual(asked.filter(p => p === cwd), []);
+      } finally { patched.statSync = real; }
+    });
+  }));
+
   check(await testAsync('one poll sweeps the desktop store once, for both the archived and the live ids (#721)', async () => {
     await withServer(ENV, async h => {
       h.plant('sweep-1');
