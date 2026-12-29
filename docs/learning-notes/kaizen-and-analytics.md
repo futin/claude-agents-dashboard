@@ -33,8 +33,9 @@ model only does what math can't — judge whether the work was any good.
 The `.mjs` is deliberately zero-dep pure Node (not `tsx`, no repo) so the *global*
 skill runs in **any** project. Only part of it is hand-written now. The subagent parse (`readAgents`), the subagent totals helpers, the usage-line parse, the
 spend reducers (`onMainRecord`, `onSubagentRecord`), the record filter (`isConversationRecord`), the Claude root (`claudeHome`, which honours
-`CLAUDE_CONFIG_DIR`), `normCwd` and the transcript text helpers (`contentText`, `toolResultText`, `num`, `approxTokens`, `isErrorResult`, `userText`) are
-**generated** from `server/lib/{agents,subagent-usage,usage-line,spend-tally,transcript-record,paths,transcript-text}.ts`, and the fence reader from
+`CLAUDE_CONFIG_DIR`), `normCwd` and the transcript text helpers (`contentText`, `toolResultText`, `num`, `approxTokens`, `isErrorResult`, `userText`) and the
+readers of a transcript's head (`headLines`, `sessionHead`, `firstRecordedCwd`) are **generated** from
+`server/lib/{agents,subagent-usage,usage-line,spend-tally,transcript-record,paths,transcript-text,transcript-head}.ts`, and the fence reader from
 `shared/markdown-fence.ts`, into `plugin/lib/*.mjs` by
 `pnpm plugin:gen`, and `kaizen.mjs` imports them; `test/guards/plugin-manifest.test.ts` fails on a stale copy. The analysis fold (`analyze.ts`), the transcript
 enumeration (`scan.ts`) and the walk over the subagent transcripts are still a hand-port, kept in sync by the parity cases in `test/analytics/analyze.test.ts`
@@ -315,7 +316,8 @@ derived from the transcript (held in memory only, never written), so the dashboa
 
 - `plugin/skills/kaizen/SKILL.md` — the LLM instructions: 7-step loop, token-honesty rules, promotion policy, the status/review/capture modes.
 - `plugin/skills/kaizen/kaizen.mjs` — the zero-dep deterministic analyzer (`analyzeSession`); hand-port of `analyze.ts` and `scan.ts`, importing the
-  generated `plugin/lib/{agents,subagent-usage,usage-line,transcript-record,paths,transcript-text,markdown-fence}.mjs` (`readAgents` lives in `agents.mjs`).
+  generated `plugin/lib/{agents,subagent-usage,usage-line,spend-tally,transcript-record,paths,transcript-text,transcript-head,markdown-fence}.mjs`
+  (`readAgents` lives in `agents.mjs`).
 - `~/.claude/session-analytics-log.md` — the single append-only wire between producer and consumer (global; lesson, status, verdict and review lines).
 - `server/lib/sessionAnalyticsLog.ts` — parses the log (the four line regexes, `parseLogEvents`, `recentLessons`, `statusForSession`); fail-open.
 - `server/lib/analytics.ts` — `listReports`: prefix-resolve transcript, analyze through the `cachedAnalysis` memo, build `AnalyticsReport`;
