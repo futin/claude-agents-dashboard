@@ -523,3 +523,145 @@ test('T4.17 a second remote that cannot be reached does not stop the sync', (t) 
   assert.equal(json.pulled, 1)
   assert.equal(w.git(w.a, 'rev-parse', 'main'), theirs)
 })
+
+// #1003, R65: in a partial clone any git call that reads a blob may download it, so a local call can hang like a fetch.
+
+// `p` on a branch `feat` that has its own file, and a trunk on origin that changed one file, deleted one and added one since.
+function partialBehind(w) {
+  for (const file of ['a.txt', 'gone.txt']) w.commit(w.b, { file, content: `${file}\n`, msg: `add ${file}` })
+  w.git(w.b, 'push', 'origin', 'main')
+  const p = w.partialClone()
+  w.git(p.dir, 'checkout', '-q', '-b', 'feat')
+  w.commit(p.dir, { file: 'feat.txt', content: 'feat\n', msg: 'feat' })
+  w.commit(w.b, { file: 'a.txt', content: 'changed\n', msg: 'change a' })
+  w.git(w.b, 'rm', '-q', 'gone.txt')
+  w.commit(w.b, { file: 'new.txt', content: 'new\n', msg: 'new for gone' })
+  w.git(w.b, 'push', 'origin', 'main')
+  return p
+}
+
+const filesIn = (dir) => fs.readdirSync(dir).filter((name) => name !== '.git').sort()
+
+test('T4.26 a partial clone whose download hangs stops with fetch-failed before the tree is touched (R65)', async (t) => {
+  const w = world(t)
+  const p = partialBehind(w)
+  const before = [w.git(p.dir, 'rev-parse', 'HEAD'), filesIn(p.dir)]
+  p.serve(1) // the fetch itself
+  const start = Date.now()
+  const { json } = w.cli(p.dir, ['sync'], p.short)
+  assert.ok(Date.now() - start < 10_000, `sync took ${Date.now() - start} ms`)
+  assert.equal(json.stop, 'fetch-failed', JSON.stringify(json))
+  assert.match(json.detail.stderr, /timed out after 1000 ms/)
+  assert.equal(w.git(p.dir, 'symbolic-ref', 'HEAD'), 'refs/heads/feat')
+  assert.deepEqual([w.git(p.dir, 'rev-parse', 'HEAD'), filesIn(p.dir)], before)
+  assert.equal(w.git(p.dir, 'status', '--porcelain'), '')
+  assert.equal(fs.existsSync(path.join(p.dir, '.git', 'index.lock')), false)
+  assert.equal(p.pids().length, 1)
+  assert.ok(await until(() => !isAlive(p.pids()[0]), 5000), 'the transport is still running')
+})
+
+test('T4.27 a partial clone whose downloads work syncs as a full clone does (R65)', (t) => {
+  const w = world(t)
+  const p = partialBehind(w)
+  const { json } = w.cli(p.dir, ['sync'])
+  assert.deepEqual([json.ok, json.switchedFrom, json.pulled], [true, 'feat', 2], JSON.stringify(json))
+  assert.equal(json.after, w.git(w.b, 'rev-parse', 'HEAD'))
+  assert.deepEqual(filesIn(p.dir), ['.gitignore', 'a.txt', 'new.txt'])
+  assert.equal(fs.readFileSync(path.join(p.dir, 'a.txt'), 'utf8'), 'changed\n')
+})
+
+test('T4.28 a rebase that times out in a partial clone is undone and stops with rebase-refused, naming the timeout (R65)', (t) => {
+  const w = world(t)
+  w.commit(w.b, { file: '.gitattributes', content: '*.txt merge=slow\n', msg: 'attributes' })
+  w.commit(w.b, { file: 'a.txt', content: 'a\n', msg: 'a' })
+  w.git(w.b, 'push', 'origin', 'main')
+  const p = w.partialClone()
+  w.git(p.dir, 'config', 'merge.slow.driver', '/bin/sleep 20')
+  const mine = w.commit(p.dir, { file: 'a.txt', content: 'mine\n', msg: 'mine' })
+  w.commit(w.b, { file: 'a.txt', content: 'theirs\n', msg: 'theirs' })
+  w.git(w.b, 'push', 'origin', 'main')
+
+  const { json } = w.cli(p.dir, ['sync'], { GIT_SYNC_GIT_NET_TIMEOUT_MS: '1500' })
+  assert.equal(json.stop, 'rebase-refused', JSON.stringify(json))
+  assert.match(json.detail.stderr, /rebase.*timed out after 1500 ms/)
+  assert.equal(w.git(p.dir, 'rev-parse', 'refs/heads/main'), mine)
+  assert.equal(w.git(p.dir, 'symbolic-ref', 'HEAD'), 'refs/heads/main')
+  // Tracked files only: git leaves the temp files of a merge driver that was stopped.
+  assert.equal(w.git(p.dir, 'status', '--porcelain', '--untracked-files=no'), '')
+  assert.equal(fs.existsSync(path.join(p.dir, '.git', 'rebase-merge')), false)
+})
+
+test('T4.29 a local call that times out in a partial clone removes its lock, and the next one that needs a download fails at once (R65)', async (t) => {
+  const w = world(t)
+  const p = partialBehind(w)
+  w.git(p.dir, 'fetch', '-q', 'origin')
+  p.serve(0)
+  const env = { ...w.env, ...p.short }
+  const first = git(p.dir, ['checkout', '--detach', 'refs/remotes/origin/main'], { env })
+  assert.deepEqual([first.status, first.timedOut], [1, true], first.stderr)
+  assert.equal(fs.existsSync(path.join(p.dir, '.git', 'index.lock')), false)
+  assert.ok(await until(() => !isAlive(p.pids()[0]), 5000), 'the transport is still running')
+
+  const start = Date.now()
+  const second = git(p.dir, ['cat-file', 'blob', 'refs/remotes/origin/main:a.txt'], { env })
+  assert.notEqual(second.status, 0)
+  assert.equal(second.timedOut, undefined)
+  assert.ok(Date.now() - start < 1000, `${Date.now() - start} ms`)
+  const worktree = path.join(w.root, 'wt')
+  assert.equal(git(p.dir, ['worktree', 'add', '--no-checkout', '--detach', worktree, 'HEAD'], { env }).status, 0)
+  assert.equal(git(worktree, ['cat-file', 'blob', 'refs/remotes/origin/main:new.txt'], { env }).timedOut, undefined, 'a worktree of the same clone')
+  assert.equal(p.pids().length, 1)
+})
+
+test('T4.30 content that has to be downloaded arrives byte for byte, also for a read from stdin (R65)', (t) => {
+  const w = world(t)
+  const p = w.partialClone()
+  const bytes = Buffer.from([0xff, 0x00, 0xe9, 0x0a, 0xc3])
+  fs.writeFileSync(path.join(w.b, 'x.bin'), bytes)
+  w.git(w.b, 'add', 'x.bin')
+  w.git(w.b, 'commit', '-m', 'bytes')
+  w.git(w.b, 'push', 'origin', 'main')
+  w.git(p.dir, 'fetch', '-q', 'origin')
+  const id = w.git(w.b, 'rev-parse', 'HEAD:x.bin')
+  const read = git(p.dir, ['cat-file', '--batch'], { env: w.env, encoding: 'latin1', input: `${id}\n` })
+  assert.equal(read.stdout, `${id} blob 5\n${bytes.toString('latin1')}\n`)
+})
+
+test('T4.31 only a partial clone gets the limit: asked once, by the extension or a true promisor remote (R65)', (t) => {
+  const w = world(t)
+  const count = w.logGit()
+  const env = { ...w.env, GIT_SYNC_GIT_NET_TIMEOUT_MS: '300' }
+  w.git(w.a, 'config', 'alias.slow', '!/bin/sleep 1')
+  const clones = { full: [], 'a false promisor': ['remote.origin.promisor', 'false'], promisor: ['remote.origin.promisor', 'true'], extension: ['extensions.partialClone', 'origin'] }
+  const limited = Object.entries(clones).map(([name, setting]) => {
+    const dir = path.join(w.root, name)
+    fs.cpSync(w.a, dir, { recursive: true })
+    if (setting.length > 0) w.git(dir, 'config', ...setting)
+    const asked = count('--get-regexp')
+    const { timedOut } = git(dir, ['slow'], { env })
+    git(dir, ['rev-parse', 'HEAD'], { env })
+    assert.equal(count('--get-regexp') - asked, 1, name)
+    return [name, timedOut === true]
+  })
+  assert.deepEqual(limited, [['full', false], ['a false promisor', false], ['promisor', true], ['extension', true]])
+})
+
+test('T4.32 a call that only reads starts the supervisor in a partial clone only when it needs a download (R65)', (t) => {
+  const w = world(t)
+  const p = partialBehind(w)
+  w.git(p.dir, 'fetch', '-q', 'origin')
+  // Every supervisor is a node process, and each one writes a line here as it starts.
+  const starts = path.join(w.root, 'starts')
+  const hook = path.join(w.root, 'hook.cjs')
+  fs.writeFileSync(hook, `if (process.argv[1].endsWith('bounded-run.mjs') && process.argv[2] !== '--run') require('fs').appendFileSync(${JSON.stringify(starts)}, 'x')\n`)
+  const env = { ...w.env, NODE_OPTIONS: `--require "${hook}"` }
+  const started = () => (fs.existsSync(starts) ? fs.readFileSync(starts, 'utf8').length : 0)
+
+  assert.equal(git(p.dir, ['rev-list', '--count', 'HEAD'], { env }).stdout, '4\n')
+  assert.equal(git(p.dir, ['cat-file', 'blob', 'HEAD:a.txt'], { env }).stdout, 'a.txt\n')
+  assert.equal(started(), 0)
+  assert.equal(git(p.dir, ['-c', 'core.bare=false', 'cat-file', 'blob', 'origin/main:a.txt'], { env }).stdout, 'changed\n')
+  assert.equal(started(), 1)
+  assert.equal(git(p.dir, ['checkout', '-q', '--detach', 'HEAD'], { env }).status, 0)
+  assert.equal(started(), 2, 'a command that changes the tree has the limit from the start')
+})

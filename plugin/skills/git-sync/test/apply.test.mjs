@@ -1083,3 +1083,46 @@ test('T11.28 guard: carry-trunk never shares tip-moved with a branch action', ()
   assert.ok(steps['carry-trunk'].has('not-on-trunk'), 'fixture: the guard has to see a reason carry-trunk takes from a helper')
   assert.equal(steps['carry-trunk'].has('tip-moved'), false, 'tip-moved is about a branch; a trunk that moved is trunk-moved')
 })
+
+// #1003, R63: `sq` with three files, squash-merged, each file edited elsewhere on the trunk since, then pushed. A worktree and origin hold it too.
+function squashedEverywhere(t) {
+  const w = world(t)
+  w.rules([])
+  const files = ['s1.txt', 's2.txt', 's3.txt']
+  const text = (edits) => Array.from({ length: 20 }, (_, i) => edits[i + 1] ?? `line ${i + 1}`).join('\n') + '\n'
+  const commitAll = (edits, msg) => {
+    for (const file of files) fs.writeFileSync(path.join(w.a, file), text(edits))
+    w.git(w.a, 'add', '-A')
+    w.git(w.a, 'commit', '-m', msg)
+  }
+  commitAll({}, 'base')
+  w.git(w.a, 'checkout', '-b', 'sq')
+  commitAll({ 4: 'feat' }, 'feat')
+  w.git(w.a, 'push', '-u', 'origin', 'sq')
+  w.git(w.a, 'checkout', 'main')
+  w.commit(w.a, { file: 'other.txt', content: 'other\n', msg: 'unrelated' })
+  const without = w.git(w.a, 'rev-parse', 'HEAD')
+  w.git(w.a, 'merge', '--squash', 'sq')
+  w.git(w.a, 'commit', '-m', 'squash sq')
+  commitAll({ 4: 'feat', 18: 'trunk' }, 'later work')
+  w.git(w.a, 'push', 'origin', 'main')
+  w.git(w.a, 'worktree', 'add', path.join(w.root, 'wt sq'), 'sq')
+  surveyOf(w)
+  assert.deepEqual(planCli(w, { merged: 'all' }).map((a) => a.kind), ['remove-worktree', 'delete-remote', 'delete-local'])
+  return { w, without }
+}
+
+test('T11.30 one merge proof serves the worktree, the remote copy and the local branch of one tip (R63)', (t) => {
+  const { w } = squashedEverywhere(t)
+  const launches = w.logGit()
+  assert.deepEqual(outcomes(applied(w)), [['remove-worktree', 'done', null], ['delete-remote', 'done', null], ['delete-local', 'done', null]])
+  assert.equal(launches('merge-file'), 3, 'one per file, not one per file and action')
+})
+
+test('T11.31 a trunk on origin that moves between two actions is proven again: the local branch is kept when the change is gone from it (R16, R63)', (t) => {
+  const { w, without } = squashedEverywhere(t)
+  // The remote deletion's own push moves this clone's `origin/main` to a commit without the change, as another session's fetch could.
+  originHook(w, 'post-receive', ['unset GIT_DIR GIT_QUARANTINE_PATH', `git -C '${w.a}' update-ref refs/remotes/origin/main ${without}`])
+  assert.deepEqual(outcomes(applied(w)), [['remove-worktree', 'done', null], ['delete-remote', 'done', null], ['delete-local', 'skipped', 'not-merged-on-origin']])
+  assert.notEqual(localTip(w, 'sq'), '')
+})

@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
-import { repo, prLookup, ghStatus } from '../tools/git-sync.mjs'
+import { repo, branchRecords, prLookup, ghStatus } from '../tools/git-sync.mjs'
 import { world } from './world.mjs'
 
 const BRANCH = 'feat/a'
@@ -191,4 +191,83 @@ test('T6.14 quick failures never stop the lookups: 6 failing branches are 6 call
   const { states, calls } = lookups(t, ['bad1', 'bad2', 'bad3', 'bad4', 'bad5', 'bad6'])
   assert.equal(calls, 6)
   assert.deepEqual(states, Array(6).fill('unavailable'))
+})
+
+// #1003, R62: the survey asks for the pull requests of many branches in one call. `branches` makes `names` on `a`, all at `tip`.
+function branches(w, names, tip) {
+  w.gitIn(w.a, names.map((name) => `create refs/heads/${name} ${tip}\n`).join(''), 'update-ref', '--stdin')
+}
+
+const asked = (w, word) => w.calls().filter((c) => c.name === 'gh' && c.argv.includes(word)).length
+
+test('T6.15 a gh that always hangs, asked for 6 branches at once: 3 calls in all, the group call among them, and all 6 are unavailable (R47, R62)', (t) => {
+  const w = world(t)
+  const log = path.join(w.root, 'gh.log')
+  const file = path.join(w.root, 'stubs', 'gh')
+  fs.writeFileSync(file, `#!/bin/sh\n[ "$1" = warm ] && exit 0\necho "$1 $2" >> '${log}'\nexec /bin/sleep 60\n`, { mode: 0o755 })
+  fs.chmodSync(file, 0o755)
+  spawnSync(file, ['warm'])
+  branches(w, ['b1', 'b2', 'b3', 'b4', 'b5', 'b6'], w.git(w.a, 'rev-parse', 'HEAD'))
+
+  const recs = branchRecords(repo(w.a, { env: { ...w.env, GIT_SYNC_GH_TIMEOUT_MS: '500' } }))
+  assert.deepEqual(fs.readFileSync(log, 'utf8').trim().split('\n'), ['api graphql', 'pr list', 'pr list'])
+  assert.deepEqual(recs.map((r) => /PR status unknown \(gh failed\)/.test(r.reason)), Array(6).fill(true))
+})
+
+test('T6.16 a group call that fails, an answer with errors and an answer with a field missing all fall back to one call per branch (R17, R62)', (t) => {
+  for (const graphql of ['exit', 'errors', 'no-nodes']) {
+    const w = world(t)
+    const tip = w.git(w.a, 'rev-parse', 'HEAD')
+    const names = ['b1', 'b2', 'b3', 'b4', 'b5', 'b6']
+    branches(w, names, tip)
+    w.ghKnows({ b3: [{ number: 3, state: 'OPEN', headRefOid: tip, baseRefName: 'main' }] }, { graphql })
+    const recs = branchRecords(repo(w.a, { env: w.env }))
+    assert.deepEqual([asked(w, 'graphql'), asked(w, 'list')], [1, 6], graphql)
+    assert.deepEqual(recs.map((r) => r.openPr), [null, null, 3, null, null, null], graphql)
+    assert.ok(recs.every((r) => !/PR status unknown/.test(r.reason)), graphql)
+  }
+})
+
+test('T6.17 branch names reach gh only as raw string variables: "true", a number, a leading "@" and a quote arrive unchanged, none in the query', (t) => {
+  const w = world(t)
+  const tip = w.git(w.a, 'rev-parse', 'HEAD')
+  const names = ['true', '12', '@file', 'say-"hi"']
+  branches(w, names, tip)
+  w.ghKnows(Object.fromEntries(names.map((name, i) => [name, [{ number: i + 1, state: 'OPEN', headRefOid: tip, baseRefName: 'main' }]])))
+  const recs = branchRecords(repo(w.a, { env: w.env }))
+  assert.deepEqual(Object.fromEntries(recs.map((r) => [r.name, r.openPr])), { true: 1, 12: 2, '@file': 3, 'say-"hi"': 4 })
+
+  assert.equal(asked(w, 'list'), 0)
+  const [{ argv, cwd }] = w.calls()
+  assert.equal(cwd, fs.realpathSync(w.a))
+  for (const name of names) {
+    const i = argv.findIndex((arg) => /^b\d+=/.test(arg) && arg.slice(arg.indexOf('=') + 1) === name)
+    assert.equal(argv[i - 1], '-f', name) // `-F` would read a file for `@file` and send `true` and `12` as no string
+  }
+  const query = argv.find((arg) => arg.startsWith('query='))
+  assert.ok(!/say-|@file/.test(query), query)
+  // `gh` fills these from the repo `gh pr list` picks, which in a fork is not `origin`.
+  for (const arg of ['owner={owner}', 'name={repo}']) assert.equal(argv[argv.indexOf(arg) - 1], '-F', arg)
+})
+
+test('T6.18 no gh, or a remote that is not GitHub, starts nothing for a group; prLookup still asks live after one (R16)', (t) => {
+  const none = world(t)
+  branches(none, ['b1', 'b2'], none.git(none.a, 'rev-parse', 'HEAD'))
+  assert.ok(branchRecords(repo(none.a, { env: none.env })).every((r) => /gh absent/.test(r.reason) || r.proof !== null))
+  assert.equal(ghStatus(repo(none.a, { env: none.env })), 'absent')
+
+  const lab = world(t, { host: 'gitlab.com' })
+  branches(lab, ['b1', 'b2'], lab.git(lab.a, 'rev-parse', 'HEAD'))
+  lab.ghKnows({})
+  branchRecords(repo(lab.a, { env: lab.env }))
+  assert.deepEqual(lab.calls(), [])
+
+  const live = world(t)
+  const tip = live.git(live.a, 'rev-parse', 'HEAD')
+  branches(live, ['b1'], tip)
+  live.ghKnows({})
+  const r = repo(live.a, { env: live.env })
+  assert.equal(branchRecords(r)[0].openPr, null)
+  live.ghKnows({ b1: [{ number: 8, state: 'OPEN', headRefOid: tip, baseRefName: 'main' }] })
+  assert.deepEqual(prLookup(r, 'b1', tip), { state: 'open', number: 8 })
 })

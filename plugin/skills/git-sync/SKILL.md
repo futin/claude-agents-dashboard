@@ -58,6 +58,7 @@ hold only what the user chose in the round. `survey.autoModes` says which flags 
    junk-shaped hit stops with `secret-or-junk-staged`, whose `detail.hits` name each path and reason (never the secret), secrets first. A junk directory
    such as `node_modules/` is one hit with a `files` count, and past 50 hits `detail.more` counts the rest. The scan runs on a copy of the
    index, so a hit leaves the index as it was, and so does a killed run. Deleting a secret or junk file is no hit.
+   Large new files take long to stage: give the call an explicit long tool timeout.
    With `clean: true` there is nothing to commit; go to phase 2. Otherwise write one conventional-commit message (`type(scope): subject`, a short body
    only when the subject cannot carry the why) from its `staged` list and `stat` alone — never read the diff — ending with the session's attribution
    trailer, and commit on the current branch with `git -C <root> commit -F -`, `<root>` spelled out in full and the message on stdin through a
@@ -76,7 +77,8 @@ hold only what the user chose in the round. `survey.autoModes` says which flags 
    cleaned up as always, since `apply` never touches the main tree.
 
 3. **Survey.** `node "${CLAUDE_PLUGIN_ROOT}/skills/git-sync/tools/git-sync.mjs" survey`, plus `--auto-merged` and/or `--auto-clean` when the user invoked
-   `/git-sync` with them (see Options above). Read-only. It classifies every branch into `protected`, `merged`,
+   `/git-sync` with them (see Options above). Read-only. With many branches, or in a partial clone, it can take minutes: give the call an explicit long tool
+   timeout. It classifies every branch into `protected`, `merged`,
    `superseded` (every changed file already identical on `origin/<trunk>`, but no merge proof), `gone-unproven`, `abandoned` or `active`, lists
    stashes and worktrees, and hands back the decision round ready to ask: `rounds` (a list of calls,
    each a list of at most 4 questions), `followups.merged`, and `unattended`, the answers to use when there is no AskUserQuestion or nobody answers it. When
@@ -142,7 +144,8 @@ hold only what the user chose in the round. `survey.autoModes` says which flags 
 7. **Apply.** `node "${CLAUDE_PLUGIN_ROOT}/skills/git-sync/tools/git-sync.mjs" apply`. It prunes stale worktree metadata, then carries out `plan.json` in a
    fixed order, re-proving each action against the live repo first. Each result is `done`, `skipped` or `failed` with a reason; one refusal never
    stops the rest. Only a git network call that times out does, and only for the network: each push and remote deletion after it is skipped as
-   `network-timeout`, while local actions still run. Retry nothing it skipped. If the call is cut short, go on to the report: every action that finished is
+   `network-timeout`, while local actions still run. Retry nothing it skipped. One push may wait 5 minutes for the network: give the call an explicit long
+   tool timeout. If it is cut short all the same, go on to the report: every action that finished is
    saved. A stash skipped as `secret-or-junk` holds a secret- or junk-shaped file, named in `detail`, and is kept: the user cleans it by hand; never branch or
    push it another way.
 
@@ -172,11 +175,11 @@ For two others, relay their envelope directly and never run `report`.
 | `trunk-held` | preflight | The worktree at `detail.path` has the trunk checked out: switch it to another branch. When `detail.prunable`, its directory is gone or broken: run `git worktree prune` (after `git worktree unlock <path>` if it is locked). |
 | `secret-or-junk-staged` | stage-scan | Go on with phase 2; the user then removes, ignores or commits by hand each hit in `detail.hits`. The index is as it was. A hit with `files` is a whole junk directory holding that many files, and `detail.more` is how many hits are not listed: say that number too. |
 | `scan-failed` | stage-scan | The scan itself failed, or another git process wrote the index while it ran; stage-scan changed nothing. Report `detail.message`. |
-| `fetch-failed` | sync | Fix network or auth for `origin`; classifying against a stale origin is unsafe. |
+| `fetch-failed` | sync | Nothing was switched. Fix network or auth for `origin`; classifying against a stale origin is unsafe. |
 | `no-upstream` | sync | Set the trunk's upstream to `origin/<trunk>`. |
 | `checkout-failed` | sync | The trunk could not be checked out, and nothing was switched. `detail.stderr` names the cause: another worktree took the trunk, or an ignored file is in the way and has to be moved. |
 | `rebase-conflict` | sync | The rebase was aborted and the tree is clean; resolve `detail.files` by hand. |
-| `rebase-refused` | sync | Git refused to start the rebase, so nothing is in progress and the trunk has not moved. `detail.stderr` names the cause: usually a local edit hidden from `git status` by `--skip-worktree` or `--assume-unchanged` (keep a copy of the file, clear the flag, then commit or restore it), or `origin` has no `detail.trunk` branch. |
+| `rebase-refused` | sync | Git refused to start the rebase, or in a partial clone it ran into the network timeout and was undone, so nothing is in progress and the trunk has not moved. `detail.stderr` names the cause: usually a local edit hidden from `git status` by `--skip-worktree` or `--assume-unchanged` (keep a copy of the file, clear the flag, then commit or restore it), or `origin` has no `detail.trunk` branch. When it says `timed out`, fix the network for `origin` and run again. |
 | `abort-failed` | sync | The rebase conflicted and could not be aborted, so the repo is still in it: fix what `detail.stderr` names, then run `git rebase --abort`. |
 | `no-survey` | plan | Survey did not complete this run; start again. |
 | `bad-answers` | plan | The answers named something the survey did not offer, or have the wrong shape; rebuild them from the table above and re-run `plan`. |

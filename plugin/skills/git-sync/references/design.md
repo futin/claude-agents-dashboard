@@ -161,6 +161,9 @@ untouched, when it finds:
 The objects `git add` writes go into a quarantine, `<objects>/tmp_objdir-git-sync`, and are moved into the repo's object store only when the scan is clean
 (R52). So a refused file leaves no copy in `.git/objects`, and a refused secret cannot be read back by its blob id.
 
+What the add could only store to have it refused is judged before the add and left out of it: a junk directory with no tracked file, and a file over 20 MB that
+no attribute converts. The refusal is the one a full add gives (R64).
+
 A deletion is not judged: it adds nothing to a commit, and removing a committed `.env` or `node_modules/` is the cleanup these rules ask for. A rename is
 judged by its new name. A path refused by its name is not measured or read, and a file over 10 MB is not read.
 
@@ -309,13 +312,24 @@ stub returning canned JSON. Commit dates are fixed with `GIT_COMMITTER_DATE`. Ca
   pass; a rename to `.env` stops. A scan killed part-way leaves the index byte-identical, and so does the run after it. 1,000 small files take at most
   20 git launches. A path starting with `:` is still read. Quarantine (R52): three refused scans of a changing 11 MB file leave `git count-objects -v` as it
   was, and a refused token cannot be read by its blob id. A clean scan's loose object and pack both commit and read back, also in a repo whose path holds
-  `:` and in a `--shared` clone; an object the repo has is kept; objects that vanish mid-scan are `scan-failed`. A token is found in a file git calls binary, by NUL byte, `-diff`, `binary` or diff driver.
+  `:` and in a `--shared` clone; an object the repo has is kept; objects that vanish mid-scan are `scan-failed`.
+  Before the add (R64), with mode `000` as the sign that git never opened the file: a 25 MB file is `too-large`, with every other file still scanned; the same
+  size under a Git LFS filter passes; a committed one that was only touched is no hit; an 11 MB file is judged after the add; an untracked `node_modules/`
+  gives the hits, the counts and the order of a full add, and one with a tracked file goes through it. When git refuses the narrowed add, the full one runs. A
+  token is found in a file git calls binary, by NUL byte, `-diff`, `binary` or diff driver.
 - Checks: discovery and install command per lockfile type, the order typecheck → lint → test, `CI=1` present in the child environment, the config override,
   install triggered by a lockfile change and skipped without one, an install that failed, timed out or was never reached run again by the next run and
   only until it succeeds (R53), `push-trunk` refused after a red verify and after a verify for a different SHA.
 - One timeout (R55): four remote deletions with a hanging transport are one `failed` and three `skipped`, one transport is started, and a local deletion in the
   same plan is `done`; a stash is still branched, not pushed and kept. A push that is refused stops nothing. SIGKILL during the second action leaves an
   apply.json with one result, which `report` prints.
+- Partial clone (R65), with a limit of 1 s and a download that hangs: `sync` stops with `fetch-failed`, with HEAD, branch and files as before, no `index.lock`
+  and no transport left; a rebase that times out is undone and is `rebase-refused`; a survey of 5 branches starts one transport and offers none as merged. With
+  downloads that work, `sync` and the survey answer as in a full clone. A full clone gets no limit and one extra git call per directory.
+- Batches: 120 branches are 3 `graphql` calls and no `pr list`, with the records of one call per branch; a group that fails, reports `errors` or lacks an
+  answer is asked per branch (R62). A squash of 200 files is proven with at most 10 `cat-file` calls, and content with no final newline, a NUL byte, bytes that
+  are not UTF-8 or a line like a batch header gives the same verdict. A branch with a worktree, a remote and a local copy is proven once, and again when
+  `origin/<trunk>` moves (R63).
 - Unfinished verify (R56): SIGKILL during the second of three checks leaves a verify.json with one check, and `push-trunk` refuses it.
 - Bounded refusal (R57): 3,000 files under `node_modules/` and a `.env` are two hits, `.env` first, in under 2 KB; 60 secret files are 50 hits and `more: 10`.
 - Stopped engine (R46): SIGTERM or SIGKILL to git-sync's group while a check sleeps ends the check and its grandchild within 5 s; SIGKILL does the same
@@ -385,9 +399,11 @@ Rulings made while the tasks were implemented that change behaviour this spec de
   a worktree holding ignored work is not clean and not in the merged set.
 - R15 — M4 counts a merged PR only when its base is the trunk; a PR merged into another branch is not proof the work reached the trunk.
 - R16 — `apply` re-proves each tip it deletes on its own (local before `branch -D`, remote before `push --delete`) against `origin/<trunk>`, never
-  trusting survey's `proof` label. The label only decides whether the PR lookup may stand in (M4), and since R42 it names the tip the action deletes.
+  trusting survey's `proof` label. A proof already made in the same `apply` for the same commits is not made again (R63). The label only decides whether the PR
+  lookup may stand in (M4), and since R42 it names the tip the action deletes.
 - R17 — a failed `gh` lookup on a GitHub remote makes a record unmergeable ("PR status unknown"); `gh` absent leaves M1–M3 standing, and the report warns
-  that open-PR protection was off. One failure costs only its own branch, up to the limit in R47.
+  that open-PR protection was off. One failure costs only its own branch, up to the limit in R47; a group of branches that fails is asked again one by
+  one (R62).
 - R18 — a worktree mid-rebase or mid-bisect is never asked about and never acted on, like a locked one; its branch is `protected`.
 - R19 — every question has 2–4 options; multiSelect chunks are balanced (never a 1-option chunk), and a single candidate gets a sentinel option (`Keep all`,
   or `Push none` for pushes) that names no branch.
@@ -458,7 +474,8 @@ Rulings made while the tasks were implemented that change behaviour this spec de
   `refs/pull/<n>/head`, so every deleted commit stays fetchable and the recovery line still names it. When this repo lacks the head, `git fetch
   --no-tags --no-write-fetch-head origin refs/pull/<n>/head` brings its objects in and writes no ref and no FETCH_HEAD, so survey still changes no
   ref; a failed fetch proves nothing. The PR number reaches the refspec only as a positive integer and the head only as a full sha. `prLookup` now
-  asks `gh` once per branch (`prList`) and judges each tip M1–M3 left unproven on its own (`prVerdict`): `merged-at-tip` and `merged-below-tip` are M4,
+  asks `gh` once per branch (since R62 once per 50 branches) and judges each tip M1–M3 left unproven on its own (`prVerdict`): `merged-at-tip` and
+  `merged-below-tip` are M4,
   the new `merged-above-tip` is M5, and the record is merged only when every unproven tip is proven. Before this, M4 stood in for one unproven tip
   only, so a local tip below the PR head with the remote tip at that head was never merged. `apply` re-proves an action labelled M4 or M5 with the
   same lookup and accepts either answer. M5 branches join the merged set like any other, so `--auto-merged` and `unattended` delete them, and the
@@ -480,9 +497,10 @@ Rulings made while the tasks were implemented that change behaviour this spec de
   engine, and the child had its own process group, so a signal to the engine's group ended the timer and not the child: a hung test suite kept running
   with no limit. `bounded-run.mjs` sits in the child's group and kills it once the engine is gone. A signal handler in the engine was not an option: it
   waits in `spawnSync`, where no handler runs, and SIGKILL has none. `gh` calls are not detached, so a stop of the engine's group reaches them.
-- R47 — a stalled `gh` stops costing time (2026-12-24, #857, narrows R17). After 3 `gh pr list` calls in a row for one repo have timed out, no more start
-  in that run and every later branch reads `unavailable`, which keeps it from being offered for deletion (R48). A success or a quick failure sets the
-  count back to 0. A PR head whose fetch failed is not fetched again in the run, and after a fetch that timed out no other PR head is fetched.
+- R47 — a stalled `gh` stops costing time (2026-12-24, #857, narrows R17). After 3 calls in a row about the pull requests of one repo have timed out, whether
+  for a group (R62) or for one branch, no more start in that run and every later branch reads `unavailable`, which keeps it from being offered for deletion
+  (R48). A success or a quick failure sets the count back to 0. A PR head whose fetch failed is not fetched again in the run, and after a fetch that timed out
+  no other PR head is fetched.
 - R48 — no PR answer, no offer (2026-12-24, #857, widens R17). A failed lookup kept a branch out of the merged set but not out of the abandoned and
   gone-unproven question, whose picks `apply` runs with no PR lookup, so a stale branch with an open PR could be deleted. On a GitHub remote a branch
   that would be superseded, gone-unproven or abandoned is now `protected` when its lookup gave no answer: a timeout, the R47 limit, a failed call, bad
@@ -525,7 +543,8 @@ Rulings made while the tasks were implemented that change behaviour this spec de
   splits on `:`. The fixed name lets the next run delete a killed run's leftover, and `git prune` knows the prefix. A clean scan moves the objects first and
   replaces the index second: loose ones, then packs, a pack's `.idx` last. It moves exactly what `git add` had written, so an object that went away during
   the scan is `scan-failed` and never an index that names a missing blob. Checking path and size before the add was no fix: the size rule judges the blob,
-  which for a Git LFS file is a small pointer. Two limits: a clean scan that then fails on `index.lock` or on a changed index has already moved its objects,
+  which for a Git LFS file is a small pointer (R64 does check before the add, but only what no attribute converts). Two limits: a clean scan that then fails on
+  `index.lock` or on a changed index has already moved its objects,
   and `stash-branch` still adds straight into the store, where the stash's own content already is.
 - R53 — an install that is owed outlives the run (2026-12-27, #937, completes §9). "Is `node_modules` up to date" was read from "did the lockfile change
   during this run", which holds only when the run that pulled the change also installed it. After an install that failed, timed out or was never reached,
@@ -555,7 +574,7 @@ Rulings made while the tasks were implemented that change behaviour this spec de
   push is left out. That stash is kept, unlike one whose push was tried and failed, because nothing has tried to bring its content to `origin`; the cost is
   that the next run asks about it again. A quick failure, a refused push say, stops nothing. `apply.json` is saved after every action with `partial: true`
   and the `apply stopped early` warning, and once more without them at the end, so a kill loses only the action in flight. State files are renamed into
-  place, so none is ever half-written.
+  place, so none is ever half-written. In a partial clone a local call that times out counts too (R65).
 - R56 — `verify` saves as it goes (2026-12-27, #942). It may take 10 minutes per check with no limit on the whole, so the tool call that runs it can end
   first, and a killed verify left no `verify.json`: the report could not say which checks had passed. It is now written after the install and after each
   check, with `partial: true` and the status `unfinished` until the last one is done. `push-trunk` refuses a partial one as `verify-unfinished`, after the
@@ -590,6 +609,29 @@ Rulings made while the tasks were implemented that change behaviour this spec de
   `test/guards/git-sync-worktree-removal.test.ts` fails on a second site. A Remove the user picked is re-proven too: its question offers a merged branch deleted
   with its worktree, and keeping both costs one more question on the next run, while lost files cannot be brought back. A worktree on any other branch, or a
   detached one, carries no basis: nothing claims that its work landed, and the pick is the user's.
+- R62 — pull requests are asked for in groups (2026-12-29, #1003). The survey made one `gh pr list --head` call per branch, about a second each, so 120 branches
+  took two minutes. `prLists` now asks for 50 branches per `gh api graphql` call, one aliased field per branch, each with its own 20 newest PRs. One big
+  `gh pr list --state all` was not the fix: past its limit an open PR would go unseen and its branch would lose its protection. An answer counts only when it is
+  whole. A group that fails is asked per branch, so one bad name still costs only itself (R17). The answers belong to the one `survey` call: `apply` asks live,
+  once per deletion that rests on a PR (R16).
+- R63 — blobs are read in batches, and a proof is made once (2026-12-29, #1003). The containment gate read three blobs per file with one git process each, and
+  `apply` proves a worktree, a remote branch and a local branch on the same commits. `blobContents` now reads one batch per `CONTENT_BATCH`, cut by the size in
+  each header, as `latin1`, so no byte is lost. `keptProof` keeps a result in the process under the full shas it was made from. That does not weaken R16: a
+  proof depends on the commits alone, the tip and the PR are still read each time, and a moved `origin/<trunk>` is a new sha. An error is never kept.
+- R64 — `stage-scan` judges before the add what the add cannot change (2026-12-29, #1003, narrows R52). `git add` compressed a forgotten `node_modules/` or a
+  database dump in full, only for the scan to refuse it. Two kinds of path are now left out of the add and get their hits by name and size: a junk directory
+  with nothing tracked in it, and a file whose size on disk is over twice the limit and over twice its committed size, with no `filter`,
+  `working-tree-encoding` or `ident` attribute. Twice, because turning CRLF into LF can halve a file. Everything left out has a hit, so a clean scan has always
+  added everything. In doubt the old way is taken: a name that is not UTF-8, a nested repository, a tracked file in the junk directory. The refusal is the one
+  of a full add, with one difference: a refused file that git could not have added, unreadable or outside a sparse checkout, was `scan-failed` and is now named.
+- R65 — in a partial clone every git call has the network limit (2026-12-29, #1003, widens R55 to local calls). Such a clone downloads a missing blob in the
+  middle of any command that reads it, so a stalled network hung a checkout or a proof with no limit. A call there now gets the limit of a fetch, and its group
+  is asked to end before it is killed, because git removes its lock files on SIGTERM. After one timeout no local call may use a transport
+  (`GIT_ALLOW_PROTOCOL` is empty), so a missing blob fails at once and its branch is unproven, which keeps it. The supervisor costs two node processes per call,
+  so a command that only reads is first tried with no transport allowed, where it cannot hang, and runs again under the limit only when it lacked a
+  blob. `sync` downloads what the checkout and the rebase will read before it starts either, since a checkout deletes files before it fetches the new ones; a
+  download that fails is `fetch-failed`. Accepted cost: that download also covers changed files outside a sparse checkout. A full clone is asked once per
+  directory whether it is partial, and is otherwise untouched.
 - Phase B (2026-10-15): PR-only trunks — `main` of the dashboard repo accepts changes only through a pull request, so git-sync reads the trunk's rules
   (§6), never pushes a PR-only trunk, and offers to carry its local commits to a PR branch (`carry-trunk`, invariant 11). The design and the rest of the
   release pipeline are in `docs/superpowers/specs/2026-10-15-release-pipeline-design.md`.

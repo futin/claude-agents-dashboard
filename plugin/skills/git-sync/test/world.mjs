@@ -191,6 +191,33 @@ export function world(t, { host = 'github.com' } = {}) {
     stub('gh', { byArgs: { 'rules/branches': { stdout: JSON.stringify(list) }, 'pr list': { stdout: '[]' } } })
   }
 
+  // A `gh` that knows `prs` (branch name to its list of PRs) and answers both ways the engine asks: `gh api graphql` for a group of branches, from the
+  // variables on its argv, and `gh pr list --head` for one. Any branch it does not know has no PR. `graphql` is how the group call goes: `'ok'`, `'exit'`
+  // (it fails), `'errors'` (a full answer beside an `errors` list, exit 0) or `'no-nodes'` (the last branch's field is null, exit 0). Calls are logged as
+  // `stub` does.
+  function ghKnows(prs, { graphql = 'ok' } = {}) {
+    const body = [
+      `#!${process.execPath}`,
+      `const argv = process.argv.slice(2)`,
+      `require('fs').appendFileSync(${JSON.stringify(callsPath)}, JSON.stringify({ name: 'gh', argv, cwd: process.cwd(), ci: null }) + '\\n')`,
+      `const prs = new Map(${JSON.stringify(Object.entries(prs))})`,
+      `const mode = ${JSON.stringify(graphql)}`,
+      `const say = (value) => process.stdout.write(JSON.stringify(value) + '\\n')`,
+      `if (argv[0] === 'pr') say(prs.get(argv[argv.indexOf('--head') + 1]) ?? [])`,
+      `else if (argv[1] !== 'graphql') say([])`,
+      `else if (mode === 'exit') process.exitCode = 1`,
+      `else {`,
+      `  const fields = argv.map((arg) => /^b(\\d+)=([^]*)$/.exec(arg)).filter(Boolean).map(([, n, name]) => ['p' + n, { nodes: prs.get(name) ?? [] }])`,
+      `  if (mode === 'no-nodes') fields.at(-1)[1] = null`,
+      `  say({ data: { repository: Object.fromEntries(fields) }, ...(mode === 'errors' ? { errors: [{ message: 'planted' }] } : {}) })`,
+      `}`,
+      '',
+    ].join('\n')
+    const file = path.join(stubsDir, 'gh')
+    fs.writeFileSync(file, body, { mode: 0o755 })
+    fs.chmodSync(file, 0o755)
+  }
+
   function calls() {
     if (!fs.existsSync(callsPath)) return []
     return fs
@@ -238,6 +265,36 @@ export function world(t, { host = 'github.com' } = {}) {
     }
   }
 
+  // A third clone, `p`, that has no file content but what its checkout needed (`--filter=blob:none`), so git downloads a blob when something reads it.
+  // `serve(n)` lets the next `n` downloads work and makes every later one hang; until it is called all work. `pids` lists the hung transports.
+  function partialClone() {
+    const dir = path.join(root, 'p')
+    const log = path.join(root, 'upload.pids')
+    const left = path.join(root, 'upload.left')
+    const served = path.join(root, 'upload-pack')
+    const lines = [
+      '#!/bin/sh',
+      `if [ -e '${left}' ]; then`,
+      `  read -r n < '${left}'`,
+      `  if [ "$n" -le 0 ]; then echo $$ >> '${log}'; exec /bin/sleep 20; fi`,
+      `  echo $((n - 1)) > '${left}'`,
+      'fi',
+      `exec '${path.join(binDir, 'git')}' upload-pack "$@"`,
+      '',
+    ]
+    fs.writeFileSync(served, lines.join('\n'), { mode: 0o755 })
+    git(originPath, 'config', 'uploadpack.allowFilter', 'true')
+    git(originPath, 'config', 'uploadpack.allowAnySHA1InWant', 'true')
+    git(root, 'clone', '-q', '--filter=blob:none', '--upload-pack', `'${served}'`, `file://${originPath}`, dir)
+    git(dir, 'config', 'remote.origin.uploadpack', `'${served}'`)
+    return {
+      dir,
+      serve: (n) => fs.writeFileSync(left, `${n}\n`),
+      short: { GIT_SYNC_GIT_NET_TIMEOUT_MS: '1000' },
+      pids: () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map(Number) : []),
+    }
+  }
+
   // Puts a `git` in front of the real one that logs each call whose arguments contain `fetch`, and hangs on it when `hang` is set. Returns a reader of
   // the logged argument lines.
   function logFetches({ hang = false } = {}) {
@@ -248,6 +305,15 @@ export function world(t, { host = 'github.com' } = {}) {
     fs.chmodSync(file, 0o755)
     spawnSync(file, ['--version'], { env }) // macOS can take long over a new script's first exec; a short timeout must not meet that
     return () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n') : [])
+  }
+
+  // Puts a `git` in front of the real one that logs the arguments of every call. Returns a counter of the logged calls that contain `word`.
+  function logGit() {
+    const log = path.join(root, 'git.log')
+    const file = path.join(stubsDir, 'git')
+    fs.writeFileSync(file, `#!/bin/sh\nprintf '%s ' "$@" >> '${log}'\necho >> '${log}'\nexec '${path.join(binDir, 'git')}' "$@"\n`, { mode: 0o755 })
+    fs.chmodSync(file, 0o755)
+    return (word) => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').filter((line) => ` ${line} `.includes(` ${word} `)).length : 0)
   }
 
   // Puts a `git` in front of the real one that fails every call whose arguments end in `tail`, with a two-line stderr, and passes the rest through.
@@ -265,5 +331,5 @@ export function world(t, { host = 'github.com' } = {}) {
     return context(dir, { env })
   }
 
-  return { root, origin: originPath, a: aPath, b: bPath, env, git, gitIn, commit, stub, calls, cli, start, stallPush, logFetches, failGit, ctx, rules }
+  return { root, origin: originPath, a: aPath, b: bPath, env, git, gitIn, commit, stub, ghKnows, calls, cli, start, stallPush, partialClone, logFetches, logGit, failGit, ctx, rules }
 }
