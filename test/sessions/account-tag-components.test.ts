@@ -30,7 +30,7 @@ export async function run(): Promise<number> {
   /** Every place a view writes the session's name. */
   const places: [string, (s: Session) => ReactElement, string][] = [
     ['board', s => h(BoardView, { ...common, sessions: [s] }), '.bcard .sname'],
-    ['list', s => h(ListView, { ...common, sessions: [s] }), '.ledger .name'],
+    ['list', s => h(ListView, { ...common, sessions: [s] }), '.ledger .name .t'],
     ['tiles', s => h(TilesView, { ...common, sessions: [s] }), '.tile .nm'],
     ['split list', s => h(SplitView, { ...split, sessions: [s] }), '.lrow .t'],
     ['split inspector', s => h(SplitView, { ...split, sessions: [s] }), '.inspect .ct'],

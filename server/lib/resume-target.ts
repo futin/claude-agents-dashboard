@@ -7,13 +7,12 @@
  * `spawn.ts`, so folding it in would risk a runtime cycle and turn a near-leaf into a hub. See docs/subsystems/spawn.md.
  */
 
-import fs from 'node:fs';
-
 import { desktopLiveSessionIds } from './archived.js';
 import { getPendingMessage } from './messages.js';
 import { getPending } from './pending.js';
 import { getPendingPlan } from './plans.js';
 import { liveSessionIds, projectsRoot, sessionSurface } from './scan.js';
+import { isFolder } from './session-folder.js';
 import { hasLiveChild, listLaunching } from './spawn.js';
 import { resolveTranscript } from './transcript-listing.js';
 import { readTranscript } from './transcript.js';
@@ -21,10 +20,6 @@ import type { Session, SpawnError } from '../../shared/types.js';
 
 /** The 400 a headless resume answers when the session's recorded working folder no longer exists on disk. */
 export const FOLDER_GONE = 'the session’s working folder no longer exists, so it cannot be resumed here';
-
-function isDir(p: string): boolean {
-  try { return fs.statSync(p).isDirectory(); } catch { return false; }
-}
 
 /** The 409 every live-process check below answers; the client words it (`resumeErrorText`). */
 export const STILL_RUNNING: SpawnError = 'session is still running';
@@ -39,7 +34,7 @@ export type ResumeTarget = { t: NonNullable<ReturnType<typeof resolveTranscript>
  * ends. Spawning in it would fail as a misleading `spawn claude ENOENT` failed row, so refuse up front. */
 function folderRefusal(cwd: string | null | undefined): Refusal | null {
   if (!cwd) return refuse(400, 'session has no working directory');
-  return isDir(cwd) ? null : refuse(400, FOLDER_GONE);
+  return isFolder(cwd) ? null : refuse(400, FOLDER_GONE);
 }
 
 /** A held question, plan, or reply window means the process is alive. */

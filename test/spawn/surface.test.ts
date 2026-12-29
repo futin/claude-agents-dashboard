@@ -1,8 +1,16 @@
 import assert from 'node:assert';
 
 import { DESKTOP_HANDOVER_FAILED_TEXT } from '../../client/src/lib/launchSurface.js';
-import { surfacePill } from '../../client/src/lib/surface.js';
+import { folderPill, rowPill, surfacePill } from '../../client/src/lib/surface.js';
 import { sessionSurface } from '../../server/lib/scan.js';
+import type { Session } from '../../shared/types.js';
+
+type PillRow = Pick<Session, 'surface' | 'desktopOwned' | 'handOverFailed' | 'folderGone'>;
+const GONE_TITLE = 'The session’s folder no longer exists on this machine, so it can’t be resumed here. You can still read the conversation.';
+/** One row per answer `surfacePill` gives. */
+const LOCAL_ROWS: PillRow[] = [
+  { surface: 'dashboard' }, { surface: 'local' }, { surface: 'dashboard', desktopOwned: true }, { surface: 'dashboard', handOverFailed: true }
+];
 
 function test(name: string, fn: () => void): boolean {
   try { fn(); console.log('  ✓ ' + name); return true; }
@@ -47,6 +55,31 @@ export function run(): number {
     assert.ok(pill.title.includes('Open in desktop app'));
     assert.strictEqual(surfacePill({ surface: 'dashboard', handOverFailed: true, desktopOwned: true }), null);
     assert.strictEqual(surfacePill({ surface: 'dashboard' })!.label, 'dashboard');
+  })) p++; else f++;
+
+  if (test('rowPill: a gone folder takes the place of whatever the surface would say, and names a worktree as one', () => {
+    for (const row of LOCAL_ROWS) {
+      assert.deepStrictEqual(rowPill({ ...row, folderGone: { path: '/a/repo/.worktrees/x', worktree: true } }),
+        { label: 'worktree gone', title: GONE_TITLE, cls: 'gone' }, JSON.stringify(row));
+      assert.deepStrictEqual(rowPill({ ...row, folderGone: { path: '/a/plain', worktree: false } }),
+        { label: 'folder gone', title: GONE_TITLE, cls: 'gone' }, JSON.stringify(row));
+    }
+  })) p++; else f++;
+
+  if (test('rowPill: a cloud row stays cloud, since its folder was never on this machine; folderPill has nothing for it', () => {
+    const row: PillRow = { surface: 'cloud', folderGone: { path: '/a/plain', worktree: false } };
+    assert.strictEqual(folderPill(row), null);
+    assert.strictEqual(rowPill(row)!.label, 'cloud');
+    assert.strictEqual(rowPill(row)!.cls, 'cloud');
+  })) p++; else f++;
+
+  if (test('rowPill: with the folder there, every row answers as surfacePill does and folderPill is silent', () => {
+    for (const row of [...LOCAL_ROWS, { surface: 'cloud' } as PillRow]) {
+      assert.strictEqual(folderPill(row), null);
+      assert.deepStrictEqual(rowPill(row), surfacePill(row), JSON.stringify(row));
+    }
+    assert.strictEqual(rowPill({ surface: 'dashboard' })!.cls, 'dashboard');
+    assert.strictEqual(rowPill({ surface: 'dashboard', handOverFailed: true })!.cls, 'dashboard');
   })) p++; else f++;
 
   if (test('surfacePill covers every value the server can produce', () => {

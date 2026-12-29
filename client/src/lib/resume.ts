@@ -41,13 +41,14 @@ export function turnOver(session: Pick<Session, 'status'>): boolean {
  *    `working` (resuming would double-run it) or `question` (alive, waiting).
  *
  *  - not `desktopOwned`: the desktop app holds the session, and `claude -p --resume` beside it would put a second writer on its transcript.
+ *  - no `folderGone`: the server refuses a resume without the folder, and `goneNote` says so in the composer's place.
  *
  * The server re-checks liveness on POST (409) — the launch store for its own
  * children, a `ps` argv scan for everyone else's — so this gate is UX, not the
  * safety boundary.
  */
 export function resumeEligible(
-  session: Pick<Session, 'surface' | 'status' | 'stopState' | 'processLive' | 'desktopOwned'>,
+  session: Pick<Session, 'surface' | 'status' | 'stopState' | 'processLive' | 'desktopOwned' | 'folderGone'>,
   holds: { question: boolean; plan: boolean; message: boolean },
   spawnAvailable: boolean | undefined
 ): boolean {
@@ -56,6 +57,7 @@ export function resumeEligible(
   if (holds.question || holds.plan || holds.message) return false;
   if (session.stopState) return false;
   if (session.processLive) return false;
+  if (session.folderGone) return false;
   return turnOver(session);
 }
 
@@ -112,16 +114,34 @@ export function handOverNote(s: {
  * Should the drawer show the "still running" note where the resume composer would have been? True for the rows `resumeEligible` turns away only
  * because `processLive` says a process this server cannot stop still holds the session: `dashboard`, its turn over (`idle`/`incomplete`), nothing
  * held. Held panels and `working` already say the session is alive, so they get no second note. Nor does a session the desktop app holds: the composer
- * the note promises does not come back there, and the hand-over line already says who has it.
+ * the note promises does not come back there, and the hand-over line already says who has it. Nor one whose folder is gone, for the same reason.
  */
 export function stillRunningNote(
-  session: Pick<Session, 'surface' | 'status' | 'stopState' | 'processLive' | 'desktopOwned'>,
+  session: Pick<Session, 'surface' | 'status' | 'stopState' | 'processLive' | 'desktopOwned' | 'folderGone'>,
   holds: { question: boolean; plan: boolean; message: boolean }
 ): boolean {
-  if (!session.processLive || session.stopState) return false;
+  if (!session.processLive || session.stopState || session.folderGone) return false;
   if (!oursToDrive(session)) return false;
   if (holds.question || holds.plan || holds.message) return false;
   return turnOver(session);
+}
+
+/**
+ * Should the drawer say, where the composer would have been, that the session cannot be resumed here because its folder is gone? Asked of every session on
+ * this machine whose turn is over. A lingering process or the desktop app holding it changes nothing: neither brings the folder back.
+ */
+export function goneNote(
+  session: Pick<Session, 'surface' | 'status' | 'stopState' | 'folderGone'>,
+  holds: { question: boolean; plan: boolean; message: boolean }
+): boolean {
+  if (!session.folderGone || session.surface === 'cloud' || session.stopState) return false;
+  if (holds.question || holds.plan || holds.message) return false;
+  return turnOver(session);
+}
+
+/** The folder as the note prints it: a worktree from its worktrees folder on, since the repo is already in the drawer's head; any other path in full. */
+export function goneFolderText(path: string): string {
+  return /\/((?:\.claude\/worktrees|\.worktrees)\/.*)$/.exec(path)?.[1] ?? path;
 }
 
 /** What the drawer says about a session whose process is still alive: the note's own text and the plain form of the server's 409. */

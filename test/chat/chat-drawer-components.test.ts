@@ -572,6 +572,71 @@ export async function run(): Promise<number> {
       await done(m);
     }));
 
+    const GONE = { path: '/code/aurora-api/.claude/worktrees/x/client', worktree: true };
+    const headPill = (root: ParentNode) => texts(root, '.chat-head .ag-pill');
+    /** The note standing where the composer would, as badge, hint, body and the bold part of the body. */
+    const goneText = (root: ParentNode) => {
+      const at = root.querySelector('.qpanel.resume.no-folder');
+      return at && ['.qp-badge', '.qp-hint', '.qp-note', '.qp-note b'].map(sel => $(at, sel).textContent);
+    };
+
+    tally(await test('folder gone: the head says so, the facts keep the surface\'s name, and a note with the short path replaces the composer', async () => {
+      const said = ['worktree gone', 'this session can’t be resumed here',
+        'Its folder .claude/worktrees/x/client was removed. You can still read the conversation.', '.claude/worktrees/x/client'];
+      for (const surface of ['dashboard', 'local'] as const) {
+        const { m } = await mount(ended({ surface, folderGone: GONE }), { spawnAvailable: true });
+        assert.deepStrictEqual(headPill(m.container), ['worktree gone'], surface);
+        assert.deepStrictEqual(goneText(m.container), said, surface);
+        assert.ok(m.container.querySelector('.qp-send') === null, `${surface}: no resume button`);
+        const fact = [...m.container.querySelectorAll('.chat-side .f')].find(x => x.querySelector('span')?.textContent === 'Surface')?.querySelector('b');
+        assert.strictEqual(fact?.textContent, surface === 'dashboard' ? 'dashboard' : undefined);
+        if (fact) assert.ok(fact.title.includes('can’t be resumed here') && !fact.title.includes('Continue it here'), fact.title);
+        await done(m);
+      }
+    }));
+
+    tally(await test('folder gone, a plain folder: "folder gone" and the whole path; with the folder there neither pill nor note', async () => {
+      const plain = await mount(ended({ folderGone: { path: '/code/aurora-api', worktree: false } }), { spawnAvailable: true });
+      assert.deepStrictEqual(headPill(plain.m.container), ['folder gone']);
+      assert.deepStrictEqual([goneText(plain.m.container)![0], goneText(plain.m.container)![3]], ['folder gone', '/code/aurora-api']);
+      await done(plain.m);
+      const here = await mount(ended(), { spawnAvailable: true });
+      assert.deepStrictEqual([headPill(here.m.container), goneText(here.m.container)], [[], null]);
+      await done(here.m);
+    }));
+
+    tally(await test('folder gone while the session works: the head pill alone; a process still holding an ended one does not hide the note', async () => {
+      const busy = await mount(ended({ status: 'working', folderGone: GONE }), { spawnAvailable: true });
+      assert.deepStrictEqual([headPill(busy.m.container), goneText(busy.m.container)], [['worktree gone'], null]);
+      await done(busy.m);
+      const held = await mount(ended({ processLive: true, folderGone: GONE }), { spawnAvailable: true });
+      assert.deepStrictEqual(texts(held.m.container, '.chat-pinned .qp-badge'), ['worktree gone'], 'and no still-running note beside it');
+      await done(held.m);
+    }));
+
+    tally(await test('folder gone: the hand-over to the desktop app stays offered', async () => {
+      const { m } = await mount(ended({ folderGone: GONE }), { spawnAvailable: true, desktopAvailable: true });
+      assert.strictEqual($<HTMLButtonElement>(m.container, 'button.chat-desktop').disabled, false);
+      await done(m);
+    }));
+
+    tally(await test('the folder goes with text in the resume box: the note keeps the text and the drawer; the folder back, so is the box with it', async () => {
+      const { m } = await mount(ended(), { spawnAvailable: true });
+      const closes = { n: 0 };
+      const poll = (s: Session) => m.rerender(h(ChatDrawer, { session: s, onClose: () => { closes.n++; }, spawnAvailable: true }));
+      await typeInto(resumeBox(m.container), 'half a reply');
+      await poll(ended({ folderGone: GONE }));
+      assert.ok(m.container.querySelector('.qpanel textarea') === null, 'no box');
+      assert.ok(goneText(m.container), 'the note');
+      assert.strictEqual(unsentText(m.container), 'half a reply');
+      await escape();
+      assert.strictEqual(closes.n, 0);
+      await poll(ended());
+      assert.strictEqual(resumeBox(m.container).value, 'half a reply');
+      assert.deepStrictEqual([goneText(m.container), unsentText(m.container)], [null, null]);
+      await done(m);
+    }));
+
     tally(await test('hand-over with text in the resume box: the composer goes, the note keeps the text and holds the drawer open', async () => {
       api.spawn = () => ({ surface: 'desktop' });
       const { m, closes } = await mount(ended(), { spawnAvailable: true, desktopAvailable: true });

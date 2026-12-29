@@ -27,12 +27,14 @@ import { CHAT_FILTERS, filterMessages, isChatFilter, type ChatFilter } from '../
 import { fmtTok, fmtWindow } from '../lib/format';
 import { projectName } from '../lib/projectName';
 import { spendCard } from '../lib/sessionSpend';
-import { handOverNote, handOverState, resumeEligible, stillRunningNote, STILL_RUNNING_DETAIL, STILL_RUNNING_HINT } from '../lib/resume';
+import {
+  goneFolderText, goneNote, handOverNote, handOverState, resumeEligible, stillRunningNote, STILL_RUNNING_DETAIL, STILL_RUNNING_HINT,
+} from '../lib/resume';
 import { heldBodyUuid } from '../lib/heldBody';
 import { replyDraftHeld } from '../lib/pendingReply';
 import { latestNextStep, latestSuggestion } from '../lib/composer';
 import { formatInterval } from '../lib/settings';
-import { surfacePill } from '../lib/surface';
+import { folderPill, surfacePill } from '../lib/surface';
 import { ctxWarn } from '../lib/contextWarn';
 import { isAgentTool } from '../lib/agentTool';
 import { copyText } from '../lib/clipboard';
@@ -192,6 +194,7 @@ export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAv
     [messages, nextStep, message.pending, canResume]
   );
   const surfaceInfo = surfacePill(session);
+  const folderInfo = folderPill(session);
   // same 70% threshold the row uses — one context reading, two places.
   const ctxPct = session.contextPct || 0;
   const warn = ctxWarn(session);
@@ -324,6 +327,7 @@ export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAv
           <span className="chat-title">{session.sessionName || session.project}</span>
           {session.sessionName && <span className="proj-pill">{projectName(session)}</span>}
           <span className="spacer" />
+          {folderInfo && <span className={`ag-pill surface ${folderInfo.cls}`} title={folderInfo.title}>{folderInfo.label}</span>}
           {handOver !== 'hidden' && (
             <div className="chat-desktop-wrap">
               <button
@@ -395,7 +399,8 @@ export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAv
                   is the first place the reader learns the session lives only
                   here. */}
               {surfaceInfo && (
-                <div className="f"><span>Surface</span><b title={surfaceInfo.title}>{surfaceInfo.label}</b></div>
+                // The surface's own tooltip says how to continue the session, which a gone folder rules out.
+                <div className="f"><span>Surface</span><b title={(folderInfo ?? surfaceInfo).title}>{surfaceInfo.label}</b></div>
               )}
               <div className="f wide"><span>Messages</span><b>{messages.length} loaded</b></div>
               <div className="f wide">
@@ -500,6 +505,19 @@ export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAv
                       <span className="qp-hint">{STILL_RUNNING_HINT}</span>
                     </div>
                     <div className="qp-note">{STILL_RUNNING_DETAIL}</div>
+                  </div>
+                )}
+
+                {/* The folder is gone, so every resume from here is refused. Said before anything is typed; the composer returns if the folder does. */}
+                {folderInfo && session.folderGone && goneNote(session, holds) && (
+                  <div className="qpanel resume no-folder">
+                    <div className="qp-head">
+                      <span className="qp-badge">{folderInfo.label}</span>
+                      <span className="qp-hint">this session can’t be resumed here</span>
+                    </div>
+                    <div className="qp-note">
+                      Its folder <b>{goneFolderText(session.folderGone.path)}</b> was removed. You can still read the conversation.
+                    </div>
                   </div>
                 )}
               </div>

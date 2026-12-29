@@ -717,6 +717,23 @@ export async function run(): Promise<number> {
     assert.strictEqual(main.repo, null);
   })) p++; else f++;
 
+  if (test('folderGone: names the newest cwd once it is off disk, though the launch folder stands; absent on a row whose folder is there', () => {
+    const now = 1_700_000_000_000;
+    const ts = new Date(now - 10 * 1000).toISOString();
+    const here = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-cwd-'));
+    const wt = path.join(here, '.worktrees', 'gone');
+    const specs = [
+      { dirName: '-moved', id: 'moved', mtimeMs: now - 10 * 1000, records: [metaRec(here, 'main'), metaRec(wt, 'side'), at(assistantPending(), ts)] },
+      { dirName: '-here', id: 'here', mtimeMs: now - 20 * 1000, records: [metaRec(here, 'main'), at(assistantPending(), ts)] }
+    ];
+    const res = scan.scanSessions({ maxSessions: 5, activeWindowMin: 5, lookbackHours: 24 }, { root: makeRoot(specs), now });
+    const row = (id: string) => res.sessions.find(s => s.id === id)!;
+    assert.strictEqual(row('moved').projectPath, here);
+    assert.deepStrictEqual(row('moved').folderGone, { path: wt, worktree: true });
+    assert.strictEqual('folderGone' in row('here'), false);
+    fs.rmSync(here, { recursive: true, force: true });
+  })) p++; else f++;
+
   if (test('pendingIds: a held remote wait flags the row and turns it blue', () => {
     // The hook registers the wait during PreToolUse, so the transcript still ends
     // on a finished turn — only the store knows a question is open.

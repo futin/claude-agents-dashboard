@@ -71,6 +71,11 @@ The pill renders with the session in every board view and again in the chat moda
 straight from a tapped push (`?session=<id>`) never showed the list, so the sidecar is
 the first place that reader learns the session lives only here.
 
+**A gone folder speaks first.** When the folder a session would resume in was removed (`Session.folderGone`, [session-scan](session-scan.md)), a grey `worktree gone` or
+`folder gone` takes the surface pill's place in every list view (`rowPill`), also on a `local` or `desktopOwned` row, which print none otherwise: the `dashboard` tooltip
+says how to continue the session, and that no longer works. The drawer prints it in the head and keeps the surface's name in the facts, with the pill's tooltip. A `cloud`
+row keeps its own pill, because its folder was never on this machine.
+
 ## Why `cloud` stays empty, and what it would cost to fill (probed 2026-08-20)
 
 Probed against CLI 2.1.234 with **zero cloud sessions live on the account** — so

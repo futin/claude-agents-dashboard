@@ -7,7 +7,7 @@ import { projectName } from '../../lib/projectName';
 import { triageGroups } from '../../lib/triage';
 import { AccountTag } from '../AccountTag';
 import { ContinueRow } from '../ContinueOn';
-import { Act, ActLine, Bar, ChatButton, Dot, LaunchPill, Pct, Tags, TaskPill, Tok, launchState } from './atoms';
+import { Act, ActLine, Bar, ChatButton, Dot, GonePill, LaunchPill, Pct, Tags, TaskPill, Tok, launchState } from './atoms';
 import { SpentInline } from './Spent';
 
 /**
@@ -99,6 +99,7 @@ function QRow({ s, onOpenChat }: { s: Session; onOpenChat: () => void }) {
       <Dot status={s.status} />
       <span className="nm"><AccountTag s={s} />{s.sessionName || s.project}</span>
       {s.sessionName ? <span className="proj-pill">{projectName(s)}</span> : s.gitBranch && <span className="branch" title={s.gitBranch}>{s.gitBranch}</span>}
+      <GonePill s={s} />
       {/* Kept at every width, unlike the branch and gauge: progress is what a working row is scanned for, and `.nm` ellipsises to make room. */}
       <TaskPill s={s} />
       <ActLine s={s} ago={false} />
