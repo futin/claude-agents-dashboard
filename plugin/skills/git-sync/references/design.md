@@ -139,9 +139,10 @@ questions spread over consecutive calls, still asked back to back before anythin
 
 Choosing to delete a branch whose worktree the user keeps is skipped at apply time by invariant 1 and reported as such. An unanswered question means
 keep — no destructive or outward action happens without an answer. A session with no AskUserQuestion answers with `survey.unattended` instead (R37): the
-merged set goes (`"merged": "all"`), and so does every offered worktree on a merged branch, dirty or not, unless that branch is unstarted (R50). Nothing
-else is answered, so superseded, abandoned, gone-unproven and unpushed branches, stashes and unmerged or detached worktrees are kept and asked in prose
-after the report. A session whose questions nobody was there to answer does the same (R49); a question the user skipped keeps what it offered.
+merged set goes (`"merged": "all"`), and so does every offered worktree on a merged branch, dirty or not, unless that branch is unstarted (R50). `apply` still
+keeps one whose merge is not on `origin/<trunk>` (R61). Nothing else is answered, so superseded, abandoned, gone-unproven and unpushed branches, stashes and
+unmerged or detached worktrees are kept and asked in prose after the report. A session whose questions nobody was there to answer does the same (R49); a
+question the user skipped keeps what it offered.
 
 The `plan` subcommand turns the answers into `plan.json` (the model never writes it): a list of actions — `stash-branch`, `stash-drop`,
 `remove-worktree`, `push-branch`, `delete-remote`, `delete-local`, `carry-trunk` — each carrying the tip or stash SHA the survey saw (`expectTip`).
@@ -223,7 +224,9 @@ A `.nvmrc` that does not match the active node version is a report warning, neve
 
 1. Never delete a branch that is the trunk, the current HEAD, checked out in a worktree that is not being removed in the same action, or `protected`.
 2. `delete-local` of a `merged` branch re-proves M1–M5 at apply time; of a `superseded` one, re-proves M1–M3 or superseded on `origin/<trunk>`
-   (`not-superseded-on-origin` otherwise); of a user-picked branch, re-checks that the tip still equals `expectTip`. Any failing skips the action. A `remove-worktree` on the `merged` basis re-proves the worktree's HEAD the same way, on `origin/<trunk>`.
+   (`not-superseded-on-origin` otherwise); of a user-picked branch, re-checks that the tip still equals `expectTip`. Any failing skips the action. A
+   `remove-worktree` of any worktree on a merged branch, dirty or clean, picked or unattended, carries the `merged` basis and re-proves the worktree's HEAD the
+   same way, on `origin/<trunk>` (R61).
 3. `delete-remote` uses a lease on the expected remote tip, so a branch the other machine has since pushed to is not deleted.
 4. `push-branch` never forces; a non-fast-forward rejection is reported.
 5. Stashes are addressed by SHA, never by `stash@{n}`, because indexes shift as others are dropped. `stash-branch` builds the branch in a temporary detached
@@ -287,6 +290,8 @@ stub returning canned JSON. Commit dates are fixed with `GIT_COMMITTER_DATE`. Ca
   the threshold; a remote-only branch pushed from clone B is `active` and absent from any delete action.
 - Worktrees: a locked worktree is never offered; a dirty worktree is asked about; a clean worktree on a merged branch is removed with it; `prune` clears a
   worktree whose directory was deleted.
+- Unpublished merge (R61): with red checks a full unattended run keeps a dirty worktree merged only into the local trunk, with its file and its branch, and a
+  picked Remove does the same; once the trunk is on origin both go.
 - Unstarted (R50): a full unattended run over a fresh dirty worktree leaves its untracked file on disk, also when `sync` rebased the trunk commit it was cut
   from; a clean one is asked about under every standing answer; with no worktree the branch is in the merged set. A branch whose own commit was
   fast-forward merged is not unstarted; the same branch moved to a newer trunk, or without its reflog, is. So is a branch cut from a feature branch that
@@ -421,7 +426,8 @@ Rulings made while the tasks were implemented that change behaviour this spec de
   stays the durable record.
 - R37 — with no AskUserQuestion the survey's `unattended` answers are applied, not skipped (2026-10-02, the user's call: cleaning up merged work is the
   point of the skill and needs no answer). They are built from `offered`, so `buildPlan` accepts them by construction, and they hold merged work only;
-  a dirty worktree on a merged branch is removed and its changed or ignored files are lost. Narrowed by R50: not when that branch is unstarted.
+  a dirty worktree on a merged branch is removed and its changed or ignored files are lost. Narrowed by R50: not when that branch is unstarted; and by R61:
+  not while its merge is not on `origin/<trunk>`.
 - R38 — superseded (§5, 2026-11-04): a content-level bucket for branches whose every changed path is already identical on `origin/<trunk>`. A
   backlog-manager run on a squash-merge-only repo kept 7 such branches as `active` (all under the stale threshold) and offered two for a push; each had
   landed squashed, inside a bigger PR, or past its merged PR's head. Superseded branches get their own multiSelect, nothing deletes them unticked,
@@ -577,6 +583,13 @@ Rulings made while the tasks were implemented that change behaviour this spec de
   a stop, and in `report` the verdict, which is empty only when no phase stopped, `sync` was not held and `apply` finished. A held run is therefore a failed
   step although its cleanup ran, because the files wait for a person. Red checks and a refused push are not: the run did all it could and the report names them.
   `runCheck` drops the variable, or a repo whose tests run git-sync would overwrite the verdict.
+- R61 — a worktree on a merged branch goes only when its HEAD is proven on `origin/<trunk>` (2026-12-29, #1001, narrows R37). Where the trunk may be pushed, the
+  survey proves a merge against the local trunk, because phase 6 normally publishes it before `apply`. With red checks or a refused push it does not, and an
+  unattended run then removed a dirty worktree with its uncommitted files while the branch beside it was kept as `not-merged-on-origin`. `buildPlan` wrote the
+  action in two places, and only the one for clean worktrees carried the `merged` basis that `apply` re-proves. `worktreeRemoval` now writes both, and
+  `test/guards/git-sync-worktree-removal.test.ts` fails on a second site. A Remove the user picked is re-proven too: its question offers a merged branch deleted
+  with its worktree, and keeping both costs one more question on the next run, while lost files cannot be brought back. A worktree on any other branch, or a
+  detached one, carries no basis: nothing claims that its work landed, and the pick is the user's.
 - Phase B (2026-10-15): PR-only trunks — `main` of the dashboard repo accepts changes only through a pull request, so git-sync reads the trunk's rules
   (§6), never pushes a PR-only trunk, and offers to carry its local commits to a PR branch (`carry-trunk`, invariant 11). The design and the rest of the
   release pipeline are in `docs/superpowers/specs/2026-10-15-release-pipeline-design.md`.

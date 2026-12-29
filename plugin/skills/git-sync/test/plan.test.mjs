@@ -239,7 +239,7 @@ test('T8.7 removing a dirty worktree on a merged branch forces it and then delet
   const result = planCli(w, { worktrees: { [realWt(w, 'm2')]: 'remove' } })
   assert.equal(result.status, 0, result.stdout + result.stderr)
   assert.deepEqual(result.json.actions, [
-    { kind: 'remove-worktree', target: realWt(w, 'm2'), expectTip: tip, force: true, expectDirty: 1 },
+    { kind: 'remove-worktree', target: realWt(w, 'm2'), expectTip: tip, force: true, expectDirty: 1, basis: 'merged', proof: 'M1' },
     { kind: 'delete-remote', target: 'm2', expectTip: tip, basis: 'merged', proof: 'M1' },
     { kind: 'delete-local', target: 'm2', expectTip: tip, basis: 'merged', proof: 'M1' },
   ])
@@ -374,7 +374,7 @@ test('T8.12 unattended answers remove merged work only: the merged set, and ever
   const merged = { basis: 'merged', proof: 'M1' }
   assert.deepEqual(result.json.actions, [
     { kind: 'remove-worktree', target: realWt(w, 'm1'), expectTip: m1, force: false, expectDirty: 0, ...merged },
-    { kind: 'remove-worktree', target: realWt(w, 'm2'), expectTip: m2, force: true, expectDirty: 1 },
+    { kind: 'remove-worktree', target: realWt(w, 'm2'), expectTip: m2, force: true, expectDirty: 1, ...merged },
     { kind: 'delete-remote', target: 'm1', expectTip: m1, ...merged },
     { kind: 'delete-remote', target: 'm2', expectTip: m2, ...merged },
     { kind: 'delete-local', target: 'm1', expectTip: m1, ...merged },

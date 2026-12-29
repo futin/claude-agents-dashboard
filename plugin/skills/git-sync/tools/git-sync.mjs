@@ -2130,12 +2130,17 @@ export function buildPlan(survey, answers) {
     if (rec.remote && !survey.downgraded) actions.push({ kind: 'delete-remote', target: rec.name, expectTip: rec.remote.sha, ...why(rec.remote) })
     if (rec.local) actions.push({ kind: 'delete-local', target: rec.name, expectTip: rec.local.sha, ...why(rec.local) })
   }
+  // R61: the one place a worktree's removal is written. On a merged branch it carries the `merged` basis, dirty or clean, picked or not, so `apply` proves the
+  // merge on origin before the files go. On any other branch, or detached, it is the user's pick and claims nothing.
+  const worktreeRemoval = (wt) => {
+    const action = { kind: 'remove-worktree', target: wt.path, expectTip: wt.head, force: wt.dirty > 0, expectDirty: wt.dirty }
+    const rec = o.byName.get(wt.branch)
+    if (rec?.bucket !== 'merged') return action
+    return { ...action, basis: 'merged', proof: [rec.local, rec.remote].find((tip) => tip?.sha === wt.head)?.proof ?? rec.proof }
+  }
 
   for (const rec of merged) {
-    for (const wt of holdersOf(survey, rec.name)) {
-      const proof = [rec.local, rec.remote].find((tip) => tip?.sha === wt.head)?.proof ?? rec.proof
-      actions.push({ kind: 'remove-worktree', target: wt.path, expectTip: wt.head, force: false, expectDirty: 0, basis: 'merged', proof })
-    }
+    for (const wt of holdersOf(survey, rec.name)) actions.push(worktreeRemoval(wt))
     deleteBranch(rec, 'merged')
   }
   for (const rec of superseded) deleteBranch(rec, 'superseded')
@@ -2149,7 +2154,7 @@ export function buildPlan(survey, answers) {
   }
   const removed = new Set(o.worktrees.filter((wt) => wtAnswers[wt.path] === 'remove').map((wt) => wt.path))
   for (const wt of o.worktrees.filter((x) => removed.has(x.path))) {
-    actions.push({ kind: 'remove-worktree', target: wt.path, expectTip: wt.head, force: wt.dirty > 0, expectDirty: wt.dirty })
+    actions.push(worktreeRemoval(wt))
   }
   for (const wt of o.worktrees.filter((x) => removed.has(x.path) && x.branch)) {
     const rec = o.byName.get(wt.branch)

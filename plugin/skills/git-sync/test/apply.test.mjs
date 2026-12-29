@@ -720,6 +720,38 @@ test('T11.22 a merged-basis worktree removal is re-proved on origin: kept while 
   assert.equal(fs.existsSync(realWt(w, 'm1')), false)
 })
 
+// #1001, R61: the dirty copy of T11.22. Its worktree is a question of its own, so its removal comes from another loop of `buildPlan` than a clean one's, and it
+// is the removal that can lose files.
+for (const [name, answersOf] of [
+  ['the unattended answers', (w, s) => s.unattended],
+  ['a picked Remove', (w) => ({ worktrees: { [realWt(w, 'm1')]: 'remove' } })],
+]) {
+  test(`T11.29 a dirty worktree on a merged branch, removed by ${name}: kept with its files while the trunk is unpublished, removed once it is (R61)`, (t) => {
+    const w = world(t)
+    w.rules([]) // not about the trunk's ruleset: an unreadable one reads as PR-only and moves every proof to origin/main
+    const tip = branch(w, 'm1')
+    w.git(w.a, 'merge', '--ff-only', 'm1')
+    w.git(w.a, 'worktree', 'add', path.join(w.root, 'wt m1'), 'm1')
+    const notes = path.join(realWt(w, 'm1'), 'notes.txt')
+    fs.writeFileSync(notes, 'only copy\n')
+    planCli(w, answersOf(w, surveyOf(w)))
+
+    assert.deepEqual(outcomes(applied(w)), [
+      ['remove-worktree', 'skipped', 'not-merged-on-origin'],
+      ['delete-local', 'skipped', 'checked-out-in-worktree'],
+    ])
+    assert.equal(fs.readFileSync(notes, 'utf8'), 'only copy\n')
+    assert.equal(localTip(w, 'm1'), tip)
+
+    publishTrunk(w)
+    assert.deepEqual(outcomes(applied(w)), [
+      ['remove-worktree', 'done', null],
+      ['delete-local', 'done', null],
+    ])
+    assert.equal(fs.existsSync(realWt(w, 'm1')), false)
+  })
+}
+
 test('B2.9 a hand-written carry-trunk is validated by readPlan: a branch name, a full-sha expectTip and a title', (t) => {
   const w = world(t)
   w.rules([])
