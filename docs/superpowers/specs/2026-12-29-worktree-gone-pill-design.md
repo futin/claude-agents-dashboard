@@ -28,20 +28,29 @@ the user types a reply, and the refusal (`FOLDER_GONE`) comes after the send. Th
 - `path` is the transcript's newest cwd (`parsed.cwd`), the one the resume runs in and `folderRefusal` checks. It is not `projectPath`, the launch cwd: a session can
   start in the repo, move into a worktree and lose only that.
 - The is-it-a-folder check is one shared function, used by the scan and by `folderRefusal`. `resume-target.ts` imports `scan.ts`, so the function lives in a third module.
-- `worktree` is `repoNameFor(path) !== null`. A worktree outside the two known layouts reads as a plain folder after a server restart, as its repo name does today.
-- Absent for a session with no cwd, and for a `cloud` one, whose folder was never on this machine.
+- `worktree` is true when `path` lies inside a folder named `worktrees` or `.worktrees` (the path rule of `unlistedReason`, `server/lib/management.ts`), or when
+  `path` is `projectPath` or below it and the row's `repo` is not null. So a cwd below a worktree's root still reads as a worktree. A worktree elsewhere that the
+  session was not launched in reads as a plain folder.
+- Absent for a session with no cwd.
 - The folder coming back clears the field on the next poll: the answer is not cached.
 
-**Pill** (`surfacePill`). `worktree gone` or `folder gone`, class `ag-pill surface gone`, ink `--ink2` on `--strip-hi`. It wins over `dashboard`, `hand-over failed` and
-the silence of a `local` or `desktopOwned` row. `cloud` keeps its own. It shows in every list layout, the Triage queue row included, which draws no surface pill today
-and gains only this one. The drawer shows it in the head, and in the facts column where the surface pill already stands.
+**Pill.** `worktree gone` or `folder gone`, class `ag-pill surface gone`, ink `--ink2` on `--strip-hi`.
+- Tooltip, both labels: "The session’s folder no longer exists on this machine, so it can’t be resumed here. You can still read the conversation."
+- In a list it wins over `dashboard`, `hand-over failed` and the silence of a `local` or `desktopOwned` row. A `cloud` row keeps its own pill whatever the field says:
+  nothing produces `cloud` yet, and such a folder would never have been on this machine.
+- The pill carries its own class, and the render sites print that in place of `s.surface`, so a gone `dashboard` row does not keep the magenta ink.
+- It shows in every list layout, the Triage queue row included, which draws no surface pill today and gains only this one.
+- The drawer's head shows it, a new place for a pill. The facts column's "Surface" row keeps the surface's name, with the tooltip above.
 
 **Drawer.** `resumeEligible` is false with the field set, so the composer goes, and `continueOffer` is null, because the server refuses that resume and that copy too.
-In their place, once the turn is over and nothing is held, no `stopState` and no `processLive`: the badge (the pill's words), "this session can't be resumed here", and
-"Its folder `<path>` was removed. You can still read the conversation."
-- The note shows for terminal and desktop sessions as well.
+In their place stands a note, on any surface but `cloud` and also when `desktopOwned` or `processLive`, once the turn is over, nothing is held and there is no `stopState`:
+- Badge: the pill's label. Hint: "this session can’t be resumed here". Body: "Its folder **`<path>`** was removed. You can still read the conversation."
+- `<path>` starts at `.claude/worktrees/` or `.worktrees/` when the path has one, else it is the whole absolute path.
+- `stillRunningNote` is false with the field set: its text promises a resume once the process exits.
 - "Open in desktop app" stays as it is: a hand-over needs no folder, and the server allows it.
 - Text already typed shows in the existing `UnsentNote` (`strandedFollowUp`), so it can be copied.
+
+**Difference from the mockup:** the hint adds "here", because the desktop hand-over may still go on with the session.
 
 **Race.** A folder removed between two polls still meets the server's refusal, worded as today.
 
@@ -51,8 +60,9 @@ The shared module's name, the note's component, and how the path wraps on a phon
 
 ## Tests and docs
 
-- Scan: gone worktree, gone plain folder, present folder, launch folder present with the newest cwd gone, a file at the path, no cwd, cloud, folder coming back.
-- Client: the pill's precedence, `resumeEligible`, `continueOffer`, when the note shows, the drawer without a composer and with typed text kept, the Triage row.
+- Scan: gone worktree, gone plain folder, present folder, launch folder present with the newest cwd gone, a file at the path, no cwd, folder coming
+  back, a cwd below a worktree's root, a gone worktree outside the known layouts.
+- Client: the pill's precedence (`cloud` on a hand-built row) and class, `resumeEligible`, `stillRunningNote`, `continueOffer`, the shortened path, when the note shows, the drawer without a composer and with typed text kept, the Triage row.
 - `test/guards/pin-listed.test.ts` lists every file that may say a folder is gone: add the client file, with its check named.
-- Docs: `session-surfaces.md`, `sessions.md`, `spawn-resume.md`.
+- Docs: `session-scan.md`, `session-surfaces.md`, `sessions.md`, `spawn-resume.md`.
 - Last step: `/ui-verify` against the mockups, at desktop and phone width, light and dark.
