@@ -6,7 +6,7 @@ import { sessionSurface } from '../../server/lib/scan.js';
 import type { Session } from '../../shared/types.js';
 
 type PillRow = Pick<Session, 'surface' | 'desktopOwned' | 'handOverFailed' | 'folderGone'>;
-const GONE_TITLE = 'The session’s folder no longer exists on this machine, so it can’t be resumed here. You can still read the conversation.';
+const GONE_TITLE = 'The session’s folder can’t be found on this machine, so it can’t be resumed here. You can still read the conversation.';
 /** One row per answer `surfacePill` gives. */
 const LOCAL_ROWS: PillRow[] = [
   { surface: 'dashboard' }, { surface: 'local' }, { surface: 'dashboard', desktopOwned: true }, { surface: 'dashboard', handOverFailed: true }

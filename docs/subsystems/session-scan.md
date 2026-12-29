@@ -46,9 +46,23 @@ pool (#854); the check on the parsed row covers a renewal whose head holds no cw
 
 **A row whose folder is gone stays, and says so.** A transcript outlives the worktree it ran in, so `sessionFromRef` asks `folderGoneOf`
 (`server/lib/session-folder.ts`) about the transcript's newest `cwd` on every poll, uncached, and sets `Session.folderGone` (`path`, and `worktree` for the
-words) when it is no folder any more. The resume refusal asks the same `isFolder` about the same path ([spawn-resume](spawn-resume.md)), so the two cannot
-disagree. It is the newest `cwd` and not `projectPath`, because a session launched in the repo can move into a worktree and lose only that.
+words) when it is no folder any more. The resume refusal asks the same module about the same path ([spawn-resume](spawn-resume.md)), pinned by
+`test/guards/session-folder-one-check.test.ts`. A folder not heard about in time (below) reads as standing, so such a row has no mark and only the refusal
+speaks. It is the newest `cwd` and not `projectPath`, because a session launched in the repo can move into a worktree and lose only that.
 `worktree` is false when only a subfolder went and the worktree around it still stands: its branch is still there to work on.
+
+**The scan reads nothing on the user's own drives.** A synchronous call on a network drive that is mounted but dead never returns, and the whole server stops
+with it. So `warmPoll` and `buildSessionRowAsync` ask ahead of the synchronous scan, through one queue (`server/lib/drive-queue.ts`): one read at a time, because
+each that hangs keeps a thread every other file read needs, and 500 ms per step. While a read is known to hang, later polls do not wait for it. What was not heard
+has a harmless answer until the drive is back:
+
+| Read | Until it is heard |
+| --- | --- |
+| the folder (`lookAtFolders`) | no mark |
+| the launch folder's `.git` (`warmRepoNames`) | the repo's name off the path shape, else the folder's own; not remembered |
+| the project's settings (`hearProject`, from `warmTranscripts`) | the compact window without the project's own settings; not pinned |
+
+Because the queue is one, a dead drive also holds back what is new on a healthy one: a name or a mark already known stays only where it is remembered.
 
 **Archived-session filter:** "delete" in the Claude Code desktop app's session list is an
 **archive** — it flips `isArchived` in the app's own record and never touches the

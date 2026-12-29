@@ -32,10 +32,10 @@ the user types a reply, and the refusal (`FOLDER_GONE`) comes after the send. Th
   `path` is `projectPath` or below it and the row's `repo` is not null. So a cwd below a gone worktree's root still reads as a worktree. A worktree elsewhere that the
   session was not launched in reads as a plain folder, and so does a subfolder removed from a worktree that still stands (added after the final review).
 - Absent for a session with no cwd.
-- The folder coming back clears the field on the next poll: the answer is not cached.
+- The folder coming back clears the field on the next poll: the answer is not cached. A folder on a drive that does not answer in time gets no mark (added after the final review).
 
 **Pill.** `worktree gone` or `folder gone`, class `ag-pill surface gone`, ink `--ink2` on `--strip-hi`.
-- Tooltip, both labels: "The session’s folder no longer exists on this machine, so it can’t be resumed here. You can still read the conversation."
+- Tooltip, both labels: "The session’s folder can’t be found on this machine, so it can’t be resumed here. You can still read the conversation."
 - In a list it wins over `dashboard`, `hand-over failed` and the silence of a `local` or `desktopOwned` row. A `cloud` row keeps its own pill whatever the field says:
   nothing produces `cloud` yet, and such a folder would never have been on this machine.
 - The pill carries its own class, and the render sites print that in place of `s.surface`, so a gone `dashboard` row does not keep the magenta ink.
@@ -44,7 +44,7 @@ the user types a reply, and the refusal (`FOLDER_GONE`) comes after the send. Th
 
 **Drawer.** `resumeEligible` is false with the field set, so the composer goes, and `continueOffer` is null, because the server refuses that resume and that copy too.
 In their place stands a note, on any surface but `cloud` and also when `desktopOwned` or `processLive`, once the turn is over, nothing is held and there is no `stopState`:
-- Badge: the pill's label. Hint: "this session can’t be resumed here". Body: "Its folder **`<path>`** was removed. You can still read the conversation."
+- Badge: the pill's label. Hint: "this session can’t be resumed here". Body: "Its folder **`<path>`** can’t be found. You can still read the conversation."
 - `<path>` starts at `.claude/worktrees/` or `.worktrees/` when the path has one, else it is the whole absolute path.
 - `stillRunningNote` is false with the field set: its text promises a resume once the process exits.
 - "Open in desktop app" stays as it is: a hand-over needs no folder, and the server allows it.

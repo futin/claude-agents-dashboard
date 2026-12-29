@@ -2309,7 +2309,7 @@ export async function run(): Promise<number> {
       for (const [when, want] of [[now, 'incomplete'], [now + 6 * 60_000, 'idle']] as const) {
         const { status } = scan.scanSessions(okCfg, { root, now: when, skipProcScan: true }).sessions[0]!;
         assert.strictEqual(status, want);
-        assert.ok('t' in copyTarget(id, status), `copy refused while ${status}`);
+        assert.ok('t' in copyTarget(id, status, 'stands'), `copy refused while ${status}`);
       }
     } finally {
       if (prevHome === undefined) delete process.env.HOME; else process.env.HOME = prevHome;

@@ -45,6 +45,7 @@ import path from 'node:path';
 import { listLoginFolders } from './account-folders.js';
 import { launchesOf } from './account-launches.js';
 import { putNewest } from './bounded-map.js';
+import { LATE, hear, pollQueue } from './drive-queue.js';
 import { claudeHome } from './paths.js';
 
 /** Claude Code clamps an env-supplied window up to this floor. */
@@ -67,6 +68,8 @@ export const FROZEN_MAX = 4096;
 /** Insertion-ordered oldest first; a hit moves its entry to the newest end, so the first key is always the least recently read. */
 const frozen = new Map<string, { size: number; value: Snapshot; account: string | null; dir: string }>();
 let frozenMax = FROZEN_MAX;
+/** Project dirs asked about by {@link hearProject} and not heard: reading their settings synchronously could hold the server on a dead drive. */
+const unheard = new Set<string>();
 let reads = 0;
 let lookups = 0;
 let homeOverride: string | null = null;
@@ -190,11 +193,25 @@ export function frozenCompactWindow(
     frozen.set(filePath, kept);
     return windowFor(kept.value, modelId);
   }
+  // Not pinned: once the drive answers, the project's own settings count.
+  if (projectDir && unheard.has(projectDir)) return windowFor(snapshot(null, dir), modelId);
   const value = snapshot(projectDir, dir);
   frozen.delete(filePath);
   frozen.set(filePath, { size, value, account, dir });
   while (frozen.size > frozenMax) frozen.delete(frozen.keys().next().value as string);
   return windowFor(value, modelId);
+}
+
+/**
+ * Whether `projectDir`'s drive answers, asked through the poll's queue (`drive-queue.ts`) before {@link frozenCompactWindow} first reads the settings there for
+ * `filePath`. A pinned transcript reads them no more, so it asks nothing.
+ */
+export async function hearProject(filePath: string, projectDir: string): Promise<void> {
+  if (frozen.has(filePath)) return;
+  unheard.add(projectDir);
+  await pollQueue.settle(pollQueue.ask(`project:${projectDir}`, async () => {
+    if (await hear(() => fs.promises.stat(projectDir), pollQueue.waitMs) !== LATE) unheard.delete(projectDir);
+  }));
 }
 
 /** Drop `filePath`'s pin: `readTranscript` calls it when the transcript is gone, so a deleted session holds no memory. */
@@ -226,6 +243,7 @@ export function setManagedSettingsPath(file: string | null): void {
 export function resetCompactWindowCache(): void {
   cache.clear();
   frozen.clear();
+  unheard.clear();
   reads = 0;
   lookups = 0;
 }

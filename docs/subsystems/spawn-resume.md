@@ -68,9 +68,12 @@ same permission ladder and ceiling, prompt still stdin-only — with these diffe
 - **The folder must still exist** (headless only). A recorded `cwd` that is no longer a directory — an `/improve` round's worktree, removed when its
   loop ends, is the common case — is 400 `FOLDER_GONE` up front. Without the check the child spawned into it and Node reported the missing cwd as
   `spawn claude ENOENT` on a red failed row. A hand-over carries no folder and skips it.
-  The drawer says so before anything is typed: the scan asks the same function (`isFolder`, `server/lib/session-folder.ts`) and sends `Session.folderGone`, and the
+  The drawer says so before anything is typed: the scan asks the same module (`server/lib/session-folder.ts`) and sends `Session.folderGone`, and the
   drawer then shows a note (`goneNote`) where the composer would be, on a terminal or app session too, with typed text kept in the unsent note. *Continue on another
-  account* goes as well. "Open in desktop app" stays. The refusal still answers a folder removed between two polls.
+  account* goes as well. "Open in desktop app" stays. The refusal still answers a folder removed between two polls,
+  or one on a drive that did not answer the poll in time.
+  The ask is `askResumeFolder`, awaited before the cap is counted. It waits 3 s, outside the poll's queue, so a dead drive elsewhere cannot refuse this session. A
+  folder that does not answer is 503 `FOLDER_SILENT` and not tried: starting a process in it would hold the server until the drive answers.
 - **Alive sessions 409.** Three questions, because a held socket is only one way to be
   alive and none of the three answers the whole set (`session is still running` for all of
   them; a resume already in flight for that id is `already resuming` instead):
