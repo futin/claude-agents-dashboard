@@ -15,6 +15,8 @@ import path from 'node:path';
 import type { RoutineRun, RoutineStats, RoutineStep } from '../../shared/types.js';
 import { foldLines } from './jsonl-tail.js';
 
+/** The longest step tail kept, in characters: a row draws one ellipsized line of it. */
+const TAIL_MAX = 500;
 const AGE_SLACK_MS = 5 * 60_000;
 const WATCH_DEBOUNCE_MS = 100;
 const OUTCOMES = new Set(['ok', 'failed', 'skipped', 'timeout', 'stopped']);
@@ -51,6 +53,11 @@ interface FileState {
 
 const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+
+/** The one line of a step's tail that any screen draws: the last non-blank one, or null. Cut here, so no route sends the rest on every poll. */
+function lastLine(tail: string | null): string | null {
+  return tail?.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).pop()?.slice(0, TAIL_MAX) ?? null;
+}
 
 /** `<machine>.jsonl` and `<machine>.<yyyymmdd>[.<n>].jsonl` both belong to `<machine>`. */
 function machineOf(file: string): string {
@@ -138,7 +145,7 @@ export function createLogReader(
       s.ms = num(rec.ms);
       s.exit = num(rec.exit);
       s.why = str(rec.why);
-      s.tail = str(rec.tail);
+      s.tail = lastLine(str(rec.tail));
       s.costUsd = num(rec.cost);
       s.tokensIn = num(rec.tokensIn);
       s.tokensOut = num(rec.tokensOut);
@@ -400,6 +407,13 @@ function localDay(d: Date): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
+function median(values: number[]): number | null {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = sorted.length >> 1;
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
 /**
  * Totals over `days` whole local days ending today (the last entry of `byDay`), and `prev` for the same number of days just before. Built from calendar
  * arithmetic rather than 24 h multiples so a DST change cannot shift a run into the neighbouring day. Refusals are not runs.
@@ -415,7 +429,12 @@ export function computeStats(runs: RoutineRun[], days: 7 | 30 | 90, now: Date): 
     const day = localDay(dayStart(-i));
     byDay.set(day, { day, ok: 0, failed: 0 });
   }
-  const stats: RoutineStats = { runs: 0, ok: 0, failed: 0, lost: 0, costUsd: 0, tokensIn: 0, tokensOut: 0, wallMs: 0, byDay: [...byDay.values()], prev: { costUsd: 0, runs: 0 } };
+  const byJob = new Map<string, RoutineStats['byJob'][number]>();
+  const durations: number[] = [];
+  const stats: RoutineStats = {
+    runs: 0, ok: 0, failed: 0, lost: 0, costUsd: 0, tokensIn: 0, tokensOut: 0, wallMs: 0, medianMs: null, byDay: [...byDay.values()], byJob: [],
+    prev: { costUsd: 0, runs: 0 },
+  };
 
   for (const r of runs) {
     if (r.state === 'refused') continue;
@@ -430,16 +449,24 @@ export function computeStats(runs: RoutineRun[], days: 7 | 30 | 90, now: Date): 
     if (t < from || t >= to) continue;
     stats.runs++;
     stats.costUsd += cost;
+    let job = byJob.get(r.job);
+    if (!job) byJob.set(r.job, (job = { job: r.job, failed: 0, tokens: 0, ms: 0 }));
     for (const s of r.steps) {
       stats.tokensIn += s.tokensIn ?? 0;
       stats.tokensOut += s.tokensOut ?? 0;
+      job.tokens += (s.tokensIn ?? 0) + (s.tokensOut ?? 0);
     }
     stats.wallMs += r.ms ?? 0;
+    job.ms += r.ms ?? 0;
+    if (r.ms !== null) durations.push(r.ms);
+    if (r.state === 'failed' || r.state === 'lost') job.failed++;
     const bucket = byDay.get(localDay(new Date(t)));
     if (r.state === 'ok') { stats.ok++; if (bucket) bucket.ok++; }
     else if (r.state === 'failed') { stats.failed++; if (bucket) bucket.failed++; }
     else if (r.state === 'lost') { stats.lost++; if (bucket) bucket.failed++; }
   }
+  stats.byJob = [...byJob.values()];
+  stats.medianMs = median(durations);
   return stats;
 }
 

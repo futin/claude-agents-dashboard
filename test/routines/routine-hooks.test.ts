@@ -70,21 +70,37 @@ export async function run(): Promise<number> {
       if (url.includes('outcome=fail')) return json({}, 500);
       return json({ runs: [{ id: url }] });
     });
-    const r = await renderHook((q: { days: number; job?: string; outcome?: 'fail' }) => useRoutineRuns(q as never), { days: 7 });
-    assert.strictEqual(dom.calls.at(-1)?.url, '/api/routines/runs?days=7');
-    assert.deepStrictEqual(r.result.current.data, { runs: [{ id: '/api/routines/runs?days=7' }] });
+    const r = await renderHook((q: { days: number; job?: string; outcome?: 'fail' }) => useRoutineRuns({ limit: 3, ...q } as never), { days: 7 });
+    assert.strictEqual(dom.calls.at(-1)?.url, '/api/routines/runs?days=7&limit=3');
+    assert.deepStrictEqual(r.result.current.data, { runs: [{ id: '/api/routines/runs?days=7&limit=3' }] });
 
     await r.rerender({ days: 7, job: 'slow' });
     assert.strictEqual(r.result.current.data, null, 'the old query’s runs are not shown while the new one loads');
     assert.strictEqual(r.result.current.error, false);
 
     await r.rerender({ days: 7, outcome: 'fail' });
-    assert.strictEqual(dom.calls.at(-1)?.url, '/api/routines/runs?days=7&outcome=fail');
+    assert.strictEqual(dom.calls.at(-1)?.url, '/api/routines/runs?days=7&limit=3&outcome=fail');
     assert.strictEqual(r.result.current.error, true);
     assert.strictEqual(r.result.current.data, null);
     release!(json({ runs: [] }));
     await flush();
     assert.strictEqual(r.result.current.data, null, 'a late answer for an abandoned query is dropped');
+    await r.unmount();
+  }));
+
+  tally(await test('useRoutineRuns: a raised limit keeps the list until the longer one lands; another job blanks it at once (#1007)', async () => {
+    let release: ((v: unknown) => void) | null = null;
+    dom.onFetch(url => (url.includes('limit=100') ? json({ runs: [{ id: 'short' }] }) : new Promise(res => { release = res; })));
+    const r = await renderHook((q: { limit: number; job?: string }) => useRoutineRuns({ days: 7, ...q } as never), { limit: 100 });
+    assert.deepStrictEqual(r.result.current.data, { runs: [{ id: 'short' }] });
+    await r.rerender({ limit: 200 });
+    assert.strictEqual(dom.calls.at(-1)?.url, '/api/routines/runs?days=7&limit=200', 'asked for at once');
+    assert.deepStrictEqual(r.result.current.data, { runs: [{ id: 'short' }] }, 'the shorter list stays meanwhile');
+    release!(json({ runs: [{ id: 'long' }] }));
+    await flush();
+    assert.deepStrictEqual(r.result.current.data, { runs: [{ id: 'long' }] });
+    await r.rerender({ limit: 200, job: 'x' });
+    assert.strictEqual(r.result.current.data, null);
     await r.unmount();
   }));
 

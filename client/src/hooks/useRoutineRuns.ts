@@ -6,14 +6,17 @@ import { createPollSeq, runsQueryString } from '../lib/routines';
 import { useSettings } from './useSettings';
 
 export interface RoutineRunsState {
-  /** The last good payload for the current filters; kept through a later failure, and null while a changed filter has no answer yet so a stale list never shows under new ones. */
+  /**
+   * The last good payload for the current filters; kept through a later failure, and null while a changed filter has no answer yet so a stale list never
+   * shows under new ones. A changed `limit` keeps it until the new one lands: it is the same list, shorter or longer.
+   */
   data: RoutineRunsResponse | null;
   error: boolean;
   refresh(): void;
 }
 
 /**
- * `GET /api/routines/runs` for the Runs screen and a row's fold (`days` + `job`), polled like `useRoutines` (same gate: a tick is skipped while a fetch is
+ * `GET /api/routines/runs` for the Runs screen, the Jobs band and a row's fold, polled like `useRoutines` (same gate: a tick is skipped while a fetch is
  * out, `refresh()` supersedes). `enabled: false` — the Jobs page is showing and nothing reads the list — stops the timer and hides the payload, so the server
  * does not fold the whole log every 3s for a screen nobody is on.
  */
@@ -21,8 +24,10 @@ export function useRoutineRuns(q: RoutineRunsQuery, enabled = true): RoutineRuns
   const { settings } = useSettings();
   const { refreshMs } = settings;
   const query = runsQueryString(q);
-  // Keyed by the query it answers, so the render after a filter change already reads null instead of the old filter's list for one frame.
-  const [got, setGot] = useState<{ query: string; body: RoutineRunsResponse } | null>(null);
+  // Keyed by the query it answers, so the render after a filter change already reads null instead of the old filter's list for one frame. Without `limit`, so
+  // "Show 100 more" does not drop to the loading line and lose the scroll position.
+  const key = runsQueryString({ ...q, limit: 0 });
+  const [got, setGot] = useState<{ key: string; body: RoutineRunsResponse } | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const pollRef = useRef<() => void>(() => {});
 
@@ -40,9 +45,9 @@ export function useRoutineRuns(q: RoutineRunsQuery, enabled = true): RoutineRuns
         })
         .then(body => {
           if (!body || !Array.isArray(body.runs)) throw new Error('bad payload');
-          if (alive && seq.settle(mine)) { setGot({ query, body }); setFailed(null); }
+          if (alive && seq.settle(mine)) { setGot({ key, body }); setFailed(null); }
         })
-        .catch(() => { if (alive && seq.settle(mine)) setFailed(query); });
+        .catch(() => { if (alive && seq.settle(mine)) setFailed(key); });
     };
     const tick = () => { if (document.visibilityState === 'visible') poll(false); };
     pollRef.current = () => poll(true);
@@ -55,8 +60,8 @@ export function useRoutineRuns(q: RoutineRunsQuery, enabled = true): RoutineRuns
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', tick);
     };
-  }, [query, refreshMs, enabled]);
+  }, [query, key, refreshMs, enabled]);
 
   const refresh = useCallback(() => pollRef.current(), []);
-  return { data: enabled && got?.query === query ? got.body : null, error: enabled && failed === query, refresh };
+  return { data: enabled && got?.key === key ? got.body : null, error: enabled && failed === key, refresh };
 }

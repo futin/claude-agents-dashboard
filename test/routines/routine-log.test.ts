@@ -78,6 +78,18 @@ export function run(): number {
     assert.strictEqual(r.steps[1].why, 'exit 1');
   });
 
+  t('a step keeps only the last non-blank line of its tail, trimmed and cut at 500 characters; none reads null', () => {
+    const cases: Array<[string, unknown, string | null]> = [
+      ['last line', 'one\ntwo\n', 'two'], ['trimmed, CRLF, blank lines after', 'one\r\n  two  \r\n\r\n  \n', 'two'], ['only blank lines', '\n  \n\n', null],
+      ['empty', '', null], ['absent', undefined, null], ['long', `head\n${'x'.repeat(600)}`, 'x'.repeat(500)]
+    ];
+    for (const [name, tail, want] of cases) {
+      const dir = tmp();
+      fs.writeFileSync(path.join(dir, 'mac.jsonl'), complete('r1', { s1: { tail } }));
+      assert.strictEqual(createLogReader(dir, never, hour, later).read()[0].steps[1].tail, want, name);
+    }
+  });
+
   t('an end.error with no steps folds to failed and keeps the error', () => {
     const dir = tmp();
     fs.writeFileSync(path.join(dir, 'mac.jsonl'), [start('r1', { steps: 0 }), end('r1', { ok: 0, error: 'no pins snapshot' })].map(line).join(''));
@@ -601,6 +613,29 @@ export function run(): number {
     const s = computeStats(runs, 7, NOW);
     assert.strictEqual(s.runs, 2);
     assert.deepStrictEqual([s.byDay[5], s.byDay[6]].map((d) => [d.day, d.ok]), [['2026-10-18', 1], ['2026-10-19', 1]]);
+  });
+
+  t('computeStats byJob: failed and lost, tokens and ms per job, in the order first seen; refused and out-of-window runs count nowhere', () => {
+    const tokens = (tokensIn: number | null, tokensOut: number | null) => ({ steps: [step({ tokensIn, tokensOut })] });
+    const runs = [
+      mk('b1', 0, 'running', { job: 'b', ms: null, ...tokens(null, null) }),
+      mk('c1', 0, 'refused', { job: 'c', ms: 9 }),
+      mk('a1', 1, 'ok', { job: 'a', ms: 1, ...tokens(100, 10) }),
+      mk('b2', 2, 'failed', { job: 'b', ms: 4, steps: [step({ tokensIn: 5, tokensOut: null }), step({ tokensIn: 6, tokensOut: 1 })] }),
+      mk('b3', 3, 'lost', { job: 'b', ms: null, ...tokens(null, null) }),
+      mk('a2', 8, 'failed', { job: 'a', ms: 1000, ...tokens(1000, 1000) })
+    ];
+    const s = computeStats(runs, 7, NOW);
+    assert.deepStrictEqual(s.byJob, [{ job: 'b', failed: 2, tokens: 12, ms: 4 }, { job: 'a', failed: 0, tokens: 110, ms: 1 }]);
+    assert.strictEqual(s.medianMs, 2.5, 'of 1 and 4: a run with no ms is skipped');
+  });
+
+  t('computeStats medianMs: odd and even counts, whatever the order; null when nothing finished', () => {
+    const of = (...ms: Array<number | null>) => computeStats(ms.map((m, i) => mk(`m${i}`, 0, 'ok', { ms: m })), 7, NOW).medianMs;
+    assert.strictEqual(of(30, 1, 200), 30);
+    assert.strictEqual(of(1, 4, null), 2.5);
+    assert.strictEqual(of(null), null);
+    assert.strictEqual(of(), null);
   });
 
   // --- pushableEvents --------------------------------------------------------------------------------------------------------------------------------

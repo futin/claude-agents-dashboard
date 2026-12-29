@@ -171,12 +171,16 @@ while the job file has a `foreach`, whatever its last run looked like. `test/gua
 spellings of a lookup by name outside the functions it lists, and on a component's own `foreach` null test. Its cases show which spellings it catches; any other
 passes it, such as a destructured name or a lookup split over lines.
 
-**Runs:** `RunsList`, grouped by day, filtered by outcome, runner and job; a fan-out run is one row with its steps folded, failed steps open. `SessionLink`
+**Runs:** `RunsList`, grouped by day, filtered by outcome, runner and job; a fan-out run is one row with its steps folded, failed steps open. The page holds the
+newest 100 runs, because the list goes out again on every poll and the window grows with the log (#1007). When more match, the legend says
+`showing 100 of <matched>` beside `Show 100 more`, up to the server's 1000; from there it says to pick a job or a shorter window. A changed filter or window
+starts at 100 again, and a linked run older than the page is sent with it (`focus`). `SessionLink`
 fetches the row and opens the ChatDrawer, and its failure shows beside the link that was clicked. A run's error line, and a step's error line, duration,
 name and `run again` offer, read the same in Runs and in a job fold: both call `runErrLine`, `stepErrText`, `stepTook`, `stepName` and `canRunAgain` in
 `client/src/lib/routines.ts` (Runs adds `runRowErr`, a one-step run's fallback to its step's error). An ok step with output shows its last line
 instead, muted (`.rtn-out`, `stepOutLine`), so a shell routine's printed outcome reads without opening the log; `stepNote` and `runRowNote` pick
-between the two, and a one-step run's row (a fan-out of one included) carries its step's line.
+between the two, and a one-step run's row (a fan-out of one included) carries its step's line. That line is all of a `tail` the server sends: the fold
+(`server/lib/routine-log.ts`) cuts it to the last non-blank line, at most 500 characters, and the log file keeps the whole tail.
 
 <!-- docs-sync:
   sources:

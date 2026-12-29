@@ -196,7 +196,7 @@ export async function run(): Promise<number> {
     }));
 
     tally(await test('Runs list and job fold: run again on the second of two steps named api sends its dirName (#852)', async () => {
-      dom.onFetch(url => (url.startsWith('/api/routines/runs') ? { ...routineRuns, runs: [apiRow.last] } : new Response('{}', { status: 404 })));
+      dom.onFetch(url => (url.startsWith('/api/routines/runs') ? { ...routineRuns, matched: 1, runs: [apiRow.last] } : new Response('{}', { status: 404 })));
       const calls: Call[] = [];
       const ctl = mkCtl(calls, { pins: APIS });
       const query = { days: 7 as const, job: '', outcome: '' as const, runner: '' as const };
@@ -213,7 +213,7 @@ export async function run(): Promise<number> {
       const calls: Call[] = [];
       const [, oss] = APIS;
       const row: RoutineJobRow = { ...ROW, last: mkRun({ state: 'failed', failed: 1, steps: [step({ repo: 'api', cwd: '/w/api', outcome: 'failed', exit: 1 })] }) };
-      dom.onFetch(url => (url.startsWith('/api/routines/runs') ? { ...routineRuns, runs: [row.last] } : new Response('{}', { status: 404 })));
+      dom.onFetch(url => (url.startsWith('/api/routines/runs') ? { ...routineRuns, matched: 1, runs: [row.last] } : new Response('{}', { status: 404 })));
       const query = { days: 7 as const, job: '', outcome: '' as const, runner: '' as const };
       const ctl = mkCtl(calls, { pins: [oss] });
       for (const el of [h(RunsList, { query, rows: [row], ctl, focusRun: null, onClearFilters: () => {} }), h(JobFold, { row, ctl, runBtn: null })]) {
@@ -229,6 +229,66 @@ export async function run(): Promise<number> {
         assert.doesNotMatch(m.container.textContent ?? '', /Run the/);
         await m.unmount();
       }
+    }));
+
+    tally(await test('Runs list: a page of 100, `Show 100 more` up to 1000, and back to 100 when a filter changes (#1007)', async () => {
+      const wait = () => act(async () => { await new Promise(r => setTimeout(r, 20)); });
+      let matched = 250;
+      dom.onFetch(url => {
+        const limit = Number(new URL(url, 'http://x').searchParams.get('limit'));
+        return { ...routineRuns, matched, runs: Array.from({ length: Math.min(limit, matched) }, (_, i) => mkRun({ id: `r${i}` })) };
+      });
+      const lastUrl = () => dom.calls.at(-1)?.url;
+      const base = { days: 7 as const, job: '', outcome: '' as const, runner: '' as const };
+      const list = (over: object = {}, focusRun: string | null = null) =>
+        h(RunsList, { query: { ...base, ...over }, rows: [ROW], ctl: mkCtl([]), focusRun, onClearFilters: () => {} });
+      const legend = (m: Mounted) => $(m.container, '.rtn-legend').textContent ?? '';
+      const more = (m: Mounted) => buttons(m.container).some(b => b.textContent === 'Show 100 more');
+
+      const m = await render(list({}, 'r7'));
+      await wait();
+      assert.strictEqual(lastUrl(), '/api/routines/runs?days=7&limit=100&focus=r7', 'the linked run is asked for by name');
+      assert.match(legend(m), /showing 100 of 250/);
+      await click(byText(m.container, 'Show 100 more'));
+      await wait();
+      assert.strictEqual(lastUrl(), '/api/routines/runs?days=7&limit=200&focus=r7');
+      assert.match(legend(m), /showing 200 of 250/);
+      await click(byText(m.container, 'Show 100 more'));
+      await wait();
+      assert.doesNotMatch(legend(m), /showing/, 'every match is on the page');
+      assert.strictEqual(more(m), false);
+
+      matched = 1200;
+      await m.rerender(list({ outcome: 'failed' }, 'r7'));
+      await wait();
+      assert.strictEqual(lastUrl(), '/api/routines/runs?days=7&limit=100&outcome=failed&focus=r7', 'a changed filter starts at one page');
+      await m.rerender(list({}, 'r7'));
+      await wait();
+      assert.strictEqual(lastUrl(), '/api/routines/runs?days=7&limit=100&focus=r7', 'and so does going back to the first one');
+      for (let i = 0; i < 9; i++) {
+        await click(byText(m.container, 'Show 100 more'));
+        await wait();
+      }
+      assert.match(legend(m), /showing 1000 of 1200/);
+      assert.match(legend(m), /pick a job or a shorter window to see older runs/);
+      assert.strictEqual(more(m), false, 'the server sends no more than 1000');
+      await m.unmount();
+    }));
+
+    tally(await test('Runs list and job fold: no Show more when every match is on the page; the fold asks for limit=3 and draws the server\'s median (#1007)', async () => {
+      const stats = { ...routineRuns.stats, medianMs: 90_000 };
+      dom.onFetch(() => ({ stats, matched: 1, runs: [ROW.last] }));
+      const query = { days: 7 as const, job: '', outcome: '' as const, runner: '' as const };
+      const list = await render(h(RunsList, { query, rows: [ROW], ctl: mkCtl([]), focusRun: null, onClearFilters: () => {} }));
+      await act(async () => { await new Promise(r => setTimeout(r, 20)); });
+      assert.doesNotMatch(list.container.textContent ?? '', /showing|Show 100 more/);
+      await list.unmount();
+
+      const fold = await render(h(JobFold, { row: ROW, ctl: mkCtl([]), runBtn: null }));
+      await act(async () => { await new Promise(r => setTimeout(r, 20)); });
+      assert.strictEqual(dom.calls.at(-1)?.url, '/api/routines/runs?days=7&limit=3&job=j');
+      assert.match(fold.container.textContent ?? '', /1m 30s median/);
+      await fold.unmount();
     }));
 
     tally(await test('no pins: the popover and the phone sheet both say so (#852)', async () => {

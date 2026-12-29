@@ -7,11 +7,11 @@ import { costDelta, dayBars, failedCount, formatStat, shellJobMs, successRate, t
  */
 export default function StatsBand({ data, days, jobs }: { data: RoutineRunsResponse | null; days: number; jobs: RoutineJobRow[] }) {
   const s = data?.stats ?? null;
-  const runs = data?.runs ?? [];
+  const byJob = s?.byJob ?? [];
   const delta = s ? costDelta(s, days) : null;
-  const fail = topFailure(runs);
-  const share = topTokenShare(runs);
-  const shellMs = shellJobMs(runs, jobs);
+  const fail = topFailure(byJob);
+  const share = topTokenShare(byJob);
+  const shellMs = shellJobMs(byJob, jobs);
   const dash = '—';
 
   return (

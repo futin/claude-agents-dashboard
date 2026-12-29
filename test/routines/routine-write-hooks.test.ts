@@ -120,6 +120,8 @@ export async function run(): Promise<number> {
       return json({}, 404);
     });
     const m = await render(h(RoutinesView));
+    assert.deepStrictEqual(dom.calls.filter(c => c.url.startsWith('/api/routines/runs')).map(c => c.url), ['/api/routines/runs?days=30&limit=0'],
+      'the band reads the stats alone (#1007)');
     const press = async (): Promise<Element | null> => {
       await click($(m.container, '[aria-label="More for pr-triage"]'));
       const item = [...m.container.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(b => b.textContent === 'Run now');

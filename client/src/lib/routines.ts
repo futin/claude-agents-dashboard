@@ -10,7 +10,7 @@ import { isManualCron, nextAfter, parseCron } from '../../../shared/cron';
 import { frontmatterFence, writeFrontmatterLine } from '../../../shared/frontmatter';
 import { LABEL_PREFIX, NAME_RE, PERMISSION_MODES, RESERVED, clampPermission, inlineList, matchPin, readKey, type JobError, type PinSnapshot, type RoutineMode } from '../../../shared/routine-file';
 import type {
-  PermissionMode, ReconcileChange, RoutineJob, RoutineJobRow, RoutineRun, RoutineRunConflict, RoutineRunResponse, RoutineRunsQuery, RoutineStats, RoutineStep, RoutineWriteError,
+  PermissionMode, ReconcileChange, RoutineJob, RoutineJobRow, RoutineRun, RoutineRunConflict, RoutineRunResponse, RoutineRunsFilter, RoutineRunsQuery, RoutineStats, RoutineStep, RoutineWriteError,
   RoutinesResponse,
 } from '../../../shared/types';
 import { copyText } from './clipboard';
@@ -21,12 +21,18 @@ import { READ_ONLY_TEXT, guardRefusalText, needsTokenText, refusalKind } from '.
 export type PillTone = 'green' | 'amber' | 'red' | 'mustard' | 'run' | 'dim';
 export interface Pill { text: string; tone: PillTone }
 
-/** The query string for `GET /api/routines/runs`, empty filters left out. */
+/** The Runs page's first page, and how many more each `Show 100 more` asks for. */
+export const RUNS_PAGE = 100;
+/** The most runs the server sends (`RUNS_LIMIT.max`, `server/api.ts`; `test/guards/client-server-caps.test.ts` holds the two together). */
+export const RUNS_MAX = 1000;
+
+/** The query string for `GET /api/routines/runs`: `days` and `limit` always, an empty filter or focus left out. */
 export function runsQueryString(q: RoutineRunsQuery): string {
-  const params = new URLSearchParams({ days: String(q.days) });
+  const params = new URLSearchParams({ days: String(q.days), limit: String(q.limit) });
   if (q.job) params.set('job', q.job);
   if (q.outcome) params.set('outcome', q.outcome);
   if (q.runner) params.set('runner', q.runner);
+  if (q.focus) params.set('focus', q.focus);
   return `?${params.toString()}`;
 }
 
@@ -52,7 +58,7 @@ export function runNowNote(body: unknown): string | null {
 }
 
 /** The Runs page's note when a deep link's run is not in the list it loaded (outside the window, or filtered out); null when there is nothing to say. */
-export function focusRunNote(focusRun: string | null, runs: readonly Pick<RoutineRun, 'id'>[], q: RoutineRunsQuery): string | null {
+export function focusRunNote(focusRun: string | null, runs: readonly Pick<RoutineRun, 'id'>[], q: RoutineRunsFilter): string | null {
   if (!focusRun || runs.some(r => r.id === focusRun)) return null;
   const filtered = q.outcome !== '' || q.runner !== '' || q.job !== '';
   return `The linked run is not in the last ${q.days}d${filtered ? ' that match the filters' : ''}.`;
@@ -456,28 +462,11 @@ export function successRate(stats: RoutineStats): number {
 }
 
 /** The job whose runs used most of the window's tokens, and its share, when more than one job used any. */
-export function topTokenShare(runs: RoutineRun[]): { job: string; share: number } | null {
-  const byJob = new Map<string, number>();
-  for (const r of runs) {
-    const n = r.steps.reduce((sum, s) => sum + (s.tokensIn ?? 0) + (s.tokensOut ?? 0), 0);
-    if (n > 0) byJob.set(r.job, (byJob.get(r.job) ?? 0) + n);
-  }
-  if (byJob.size < 2) return null;
-  let total = 0;
-  let top: [string, number] = ['', 0];
-  for (const [job, n] of byJob) {
-    total += n;
-    if (n > top[1]) top = [job, n];
-  }
-  return { job: top[0], share: top[1] / total };
-}
-
-/** The median duration of the finished runs, or NaN when none has one. */
-export function medianMs(runs: RoutineRun[]): number {
-  const ms = runs.map(r => r.ms).filter((m): m is number => m !== null).sort((a, b) => a - b);
-  if (ms.length === 0) return Number.NaN;
-  const mid = ms.length >> 1;
-  return ms.length % 2 ? ms[mid] : (ms[mid - 1] + ms[mid]) / 2;
+export function topTokenShare(byJob: RoutineStats['byJob']): { job: string; share: number } | null {
+  const used = byJob.filter(j => j.tokens > 0);
+  if (used.length < 2) return null;
+  const top = used.reduce((a, b) => (b.tokens > a.tokens ? b : a));
+  return { job: top.job, share: top.tokens / used.reduce((sum, j) => sum + j.tokens, 0) };
 }
 
 /** A run fans out over repos when it planned more than one step or a step names a repo. */
@@ -645,18 +634,11 @@ export function foldRuns(running: RoutineRun | null, fetched: readonly RoutineRu
 }
 
 /** The Success tile's second line: the job behind most of the window's failed or lost runs, `7 of 9 failures: lookout`; null when none failed. */
-export function topFailure(runs: RoutineRun[]): string | null {
-  const byJob = new Map<string, number>();
-  let total = 0;
-  for (const r of runs) {
-    if (r.state !== 'failed' && r.state !== 'lost') continue;
-    total++;
-    byJob.set(r.job, (byJob.get(r.job) ?? 0) + 1);
-  }
+export function topFailure(byJob: RoutineStats['byJob']): string | null {
+  const total = byJob.reduce((sum, j) => sum + j.failed, 0);
   if (total === 0) return null;
-  let top: [string, number] = ['', 0];
-  for (const e of byJob) if (e[1] > top[1]) top = e;
-  return top[1] === total ? `all ${total} from ${top[0]}` : `${top[1]} of ${total} failures: ${top[0]}`;
+  const top = byJob.reduce((a, b) => (b.failed > a.failed ? b : a));
+  return top.failed === total ? `all ${total} from ${top.job}` : `${top.failed} of ${total} failures: ${top.job}`;
 }
 
 /** A pin as a list draws it: `where` is shown beside the name, and set only when another row of the list has the same name. */
@@ -711,10 +693,10 @@ export function fanChip(
   return null;
 }
 
-/** The Wall time tile's shell share: the summed `ms` (a missing one counts 0) of the runs whose job is a `run: 'shell'` job. */
-export function shellJobMs(runs: readonly RoutineRun[], jobs: readonly RoutineJobRow[]): number {
+/** The Wall time tile's shell share: the summed `ms` of the `run: 'shell'` jobs. */
+export function shellJobMs(byJob: RoutineStats['byJob'], jobs: readonly RoutineJobRow[]): number {
   const shell = new Set(jobs.filter(j => j.job?.run === 'shell').map(j => j.name));
-  return runs.reduce((sum, r) => sum + (shell.has(r.job) ? r.ms ?? 0 : 0), 0);
+  return byJob.reduce((sum, j) => sum + (shell.has(j.job) ? j.ms : 0), 0);
 }
 
 /**
