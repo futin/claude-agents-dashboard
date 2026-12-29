@@ -30,8 +30,9 @@ tests as code. Where the plan and the engine disagree, say so instead of followi
 - Report line, exactly: `- backlog/864 (issue #864 closed) — local`, and the same with `remote`.
 - `remove-worktree` is written only inside `worktreeRemoval` (`test/guards/git-sync-worktree-removal.test.ts`). The line `prs.get(name) ?? prList(repo, name)`
   stays as it is, once, and no loop asks `gh` about one branch (`test/guards/git-sync-bounds.test.ts`).
-- Run tests with `node --test plugin/skills/git-sync/test/<file>`. Never through `pnpm`: it rewrites `pnpm-lock.yaml` on this machine. The machine is slow under
-  load, so put many cases in one world and one `survey` call.
+- Run tests with `node --test plugin/skills/git-sync/test/<file>`. Never through `pnpm`, `pnpm exec` included: it rewrites `pnpm-lock.yaml` on this machine.
+  Call `node_modules/.bin/tsx` and `node_modules/.bin/tsc` directly. The machine is slow under load, so put many cases in one world and one `survey` call.
+- "The guards" below are `node_modules/.bin/tsx test/run-some.ts test/guards/git-sync-worktree-removal.test.ts test/guards/git-sync-bounds.test.ts`.
 - On macOS run the tests with `TMPDIR` set to its real path (`/private/var/…`). With the default symlinked one T4.29 fails on the untouched code too (3 of 3 runs,
   2026-12-29), because git names a worktree's clone by the real path.
 - Commit after each task, by path, with the trailer `Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>`.
@@ -71,11 +72,12 @@ tests as code. Where the plan and the engine disagree, say so instead of followi
   - `export function issueNumberOf(name: string): number | null`
   - `export function issueLookup(repo, numbers: number[]): Map<number, null | { createdAt: number, closedAt: number }>`. A key that is missing got no answer.
     `null` is an answer that is not an issue closed as completed. An object is one that is, its times in whole epoch seconds.
-  - `runGhQuery(repo, args, read, { anyExit = false } = {})`, its result key renamed from `prs` to `answer`, since it no longer holds only PRs.
+  - `runGhQuery(repo, args, read, { anyExit = false } = {})`, its result key renamed from `prs` to `answer` here and in its three readers, since it no longer
+    holds only PRs.
 - Produces, `world.mjs`:
-  - `ghKnows(prs, { graphql = 'ok', prList = 'ok', issues = {}, issueCall = 'ok' } = {})`
-  - `export const issueNode({ closedDaysAgo = 3, createdDaysAgo = 60, stateReason = 'COMPLETED' } = {})`: an `Issue` node as GitHub gives it, `state: 'CLOSED'`,
-    ISO times counted from now.
+  - on the world object, as today, `ghKnows(prs, { graphql = 'ok', prList = 'ok', issues = {}, issueCall = 'ok' } = {})`
+  - module export `issueNode({ closedDaysAgo = 3, createdDaysAgo = 60, stateReason = 'COMPLETED' } = {})`: an `Issue` node as GitHub gives it, `state:
+    'CLOSED'`, ISO times counted from now.
 
 Behaviour of `issueLookup`:
 - Not GitHub: an empty map and no call. Otherwise groups of 50 (`ISSUE_GROUP`), one `gh api graphql` call each, for as long as `ghAnswers(repo)` holds. A group
@@ -106,7 +108,7 @@ Behaviour of the stub: a graphql call with an `n<i>=<number>` argument is the is
     empty map (set the timeout the way T6.15 in `pr.test.mjs` does).
 - [ ] **Step 2: Run `node --test plugin/skills/git-sync/test/issue.test.mjs`.** Expected: it fails, `issueNumberOf` is not exported.
 - [ ] **Step 3: Implement `issueNumberOf`, `runGhIssueGroup` and `issueLookup`.**
-- [ ] **Step 4: Run `issue.test.mjs` and `pr.test.mjs`.** Expected: all pass, the PR lookup unchanged.
+- [ ] **Step 4: Run `issue.test.mjs`, `pr.test.mjs` and the guards.** Expected: all pass, the PR lookup unchanged.
 - [ ] **Step 5: Commit** `feat(git-sync): look up the issue a branch is named after`.
 
 ### Task 2: The flag and the survey
@@ -135,13 +137,14 @@ Behaviour:
   `protected`, its name is not in `prUnread`, and every worktree on it has `dirty` 0. `issueDoneSet` lists the done names in the order of the records.
 - `why`, and the same text after `; ` in `reason`, is set only when the issue is an object, the bucket is not `protected` and one of the four kept reasons
   applies: `issueHold` first, then the dirty worktree. A name in `prUnread` can have one too. Both dates count in a downgraded repo as well.
-- Warnings: not GitHub, or `gh` absent, gives that one line whatever the branches are called, with no issue call. Otherwise n counts the asked numbers with no
-  key in the map; at 0 there is no line.
+- Warnings: not GitHub, or `gh` absent, gives that one line whatever the branches are called, with no issue call. `gh` is absent when `ghStatus(repo)` says so,
+  which also covers a repo with no branch but the trunk, where nothing has asked `gh` yet. Otherwise n counts the asked numbers with no key in the map; at 0
+  there is no line.
 
 - [ ] **Step 1: Write the failing tests**
   - IS6 `issueHold(7, { createdAt: 500000, closedAt: 1000000 }, dates, now)`. With `now` 1086400: dates `[1000000]` and `[500000]` give `null`; `[1000001]` the
-    later-commit reason; `[499999]` the older one; `[600000, 1000001]` the later one. With `now` 1086399 and dates `[600000]`: the 24-hour reason, and the same
-    with `[1000001]`, since it comes first. With `now` 999000, a clock behind GitHub's: the 24-hour reason.
+    later-commit reason; `[499999]` the older one; `[600000, 1000001]` and `[499999, 1000001]` the later one. With `now` 1086399 and dates `[600000]`: the
+    24-hour reason, and the same with `[1000001]`, since it comes first. With `now` 999000, a clock behind GitHub's: the 24-hour reason.
   - IS7 one world, one `survey --source github`. Each branch has one commit of its own 10 days old and `issueNode()` as its issue, unless said otherwise.
     `issueDoneSet` is exactly the first five.
 
@@ -168,9 +171,9 @@ Behaviour:
     | `late/801-again` | tip 1 day old | the later-commit reason, for #801 |
     | `plain` | no number | no `issue` key |
 
-    Each kept reason ends `reason` after a `; `. One issue call, with 801 in it once and without 819, 820 and 821. `issueWarnings` is `[]`. No question names a
-    done branch or its worktree, as an option label or a `worktree:` id. In the same world `survey` with no flag has no `issueDoneSet`, no `issueWarnings` and
-    no `issue` on any record, its `autoModes` is `{ merged: false, clean: false }`, and it makes no issue call.
+    Each kept reason ends `reason` after a `; `. One issue call, with 801 in it once and without 819, 820 and 821. `issueWarnings` is `[]`. In the same world
+    `survey` with no flag has no `issueDoneSet`, no `issueWarnings` and no `issue` on any record, its `autoModes` is `{ merged: false, clean: false }`, and it
+    makes no issue call.
   - IS8 PR lookups fail (`graphql: 'exit'`, `prList: 'exit'`) and the issue call works: an `active` branch with a done issue is not done and its `reason` ends
     `PR status unknown (gh failed)`.
   - IS9 warnings: a GitLab world, and a world without `gh`, each give their one line and no `gh` call for issues; `issueCall: 'exit'` with four branches over
@@ -179,8 +182,7 @@ Behaviour:
     github`, `preflight --source=github`. `survey --source=github --auto-clean` exits 0 with `autoModes` `{ merged: false, clean: true, source: 'github' }`.
 - [ ] **Step 2: Run `issue.test.mjs`.** Expected: IS6 to IS10 fail.
 - [ ] **Step 3: Implement.** Put the check in a function of its own that `survey` calls between `branchRecords` and the payload, so `survey` stays readable.
-- [ ] **Step 4: Run `issue.test.mjs`, `survey.test.mjs`, `cli.test.mjs`, `auto.test.mjs`.** Expected: all pass. IS7's "no question names it" may still fail
-  here; it is Task 3's to turn green.
+- [ ] **Step 4: Run `issue.test.mjs`, `survey.test.mjs`, `cli.test.mjs`, `auto.test.mjs`.** Expected: all pass.
 - [ ] **Step 5: Commit** `feat(git-sync): survey --source github marks branches whose issue is done`.
 
 ### Task 3: The plan
@@ -201,17 +203,18 @@ straight after the merged ones. A survey without the set plans as before.
 - [ ] **Step 1: Write the failing tests**, pure ones on a hand-built survey as in `auto.test.mjs`
   - IS11 all three modes on; the set holds `backlog/864`, `abandoned`, clean worktree, copy on origin, local and remote sha different. `auto` is `{ issueDone:
     ['backlog/864'] }`, there is no question, and `buildPlan(survey, auto)` is exactly three actions: `remove-worktree` (`basis`, `issue: 864`, `branch`,
-    `force: false`, `expectDirty: 0`), `delete-remote` (`expectTip` the remote sha, `localTip` the local one) and `delete-local`, each once. The same with the
-    bucket `superseded`, `gone-unproven`, and `active` with `unpushed: 'local-only'`.
-  - IS12 `buildPlan` throws `bad-answers` for `issueDone: ['feat/x']` outside the set, and for a branch of the set named under `superseded`, `asked` or `push`,
-    or its worktree under `worktrees`.
+    `force: false`, `expectDirty: 0`), `delete-remote` (`expectTip` the remote sha, `localTip` the local one) and `delete-local`, each once. The same three for
+    `superseded` and for `active` with `unpushed: 'ahead'`. With no copy on origin, `gone-unproven` and `active` with `unpushed: 'local-only'` give two:
+    `remove-worktree` and `delete-local`.
+  - IS12 `buildPlan` throws `bad-answers`, `why` `issueDone names a branch it was not offered`, for `issueDone: ['feat/x']` outside the set; and `bad-answers`
+    for a branch of the set named under `superseded`, `asked` or `push`, or its worktree under `worktrees`.
   - IS13 downgraded: no `delete-remote`, the other two stay.
   - IS14 through the CLI: a merged branch with a done issue, `survey --source github`, then `plan` with `{ "merged": "none" }`: no action. The same survey with
-    `{ "merged": "all" }`: basis `merged`.
+    `{ "merged": "all" }`: basis `merged`. In the same world an `abandoned` branch, a local-only one and one with a clean worktree, all three with a done issue:
+    no question names them or the worktree, as an option label or a `worktree:` id, while the same `survey` without the flag asks about all three.
 - [ ] **Step 2: Run them.** Expected: IS11 to IS13 fail.
 - [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run `issue.test.mjs`, `auto.test.mjs`, `plan.test.mjs`, `superseded.test.mjs`, and the two guards with `pnpm exec tsx test/run-some.ts
-  test/guards/git-sync-worktree-removal.test.ts test/guards/git-sync-bounds.test.ts`.** Expected: all pass.
+- [ ] **Step 4: Run `issue.test.mjs`, `auto.test.mjs`, `plan.test.mjs`, `superseded.test.mjs`, and the guards.** Expected: all pass.
 - [ ] **Step 5: Commit** `feat(git-sync): plan the deletion of branches whose issue is done`.
 
 ### Task 4: Apply and report
@@ -241,7 +244,8 @@ Behaviour:
 
 - [ ] **Step 1: Write the failing tests**, through the CLI
   - IS15 bad plans, one hand-written plan each through `apply --plan`: `delete-local` without `issue`, with `issue: 0`, with `issue: "864"`; `delete-remote`
-    without `localTip`; `remove-worktree` without `branch`. Each stops with `bad-plan` and deletes nothing.
+    without `localTip`; `remove-worktree` without `branch`. Each stops with `bad-plan`, its `why` naming the field, and deletes nothing. The same plan with
+    every field right passes the check and deletes the branch.
   - IS16 `survey --source github`, `plan` with `{}`, `apply`, `report`, on `backlog/864` with a clean worktree and a copy on origin, and `backlog/865` with a
     worktree directory deleted by hand. All results are `done`; both branches, the worktree and the origin copy are gone; `deleted.log` has three lines. During
     `apply` `gh` got two issue calls and two `pr list` calls. The report has `- backlog/864 (issue #864 closed) — remote`, `- backlog/864 (issue #864 closed) —
@@ -267,7 +271,7 @@ Behaviour:
   - IS19 a flagged survey with one `'gap'` issue: the report's Warnings hold `issue check gave no answer for 1 issue(s)`.
 - [ ] **Step 2: Run them.** Expected: all fail.
 - [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run `issue.test.mjs`, `apply.test.mjs`, `report.test.mjs`, `m5.test.mjs`, `superseded.test.mjs`.** Expected: all pass.
+- [ ] **Step 4: Run `issue.test.mjs`, `apply.test.mjs`, `report.test.mjs`, `m5.test.mjs`, `superseded.test.mjs` and the guards.** Expected: all pass.
 - [ ] **Step 5: Commit** `feat(git-sync): confirm the issue again before each deletion`.
 
 ### Task 5: The procedure, the design and the whole run
@@ -299,15 +303,15 @@ why ignored files count, and the figures of the day: 26 of 66 branches in five r
     `push-trunk`, `apply`, `report`. Branches: one merged; one `active` with a done issue; one `abandoned` with a done issue and a clean worktree; one with a
     done issue and an uncommitted file in its worktree; one `active` with an open issue. The first three and the clean worktree go, the abandoned one's worktree
     by one action only; the last two stay, the file with them. A second run of the same phases plans no action, and its report has no issue warning. The same
-    start in a second world with `git config git-sync.push false`: the copies on origin stay.
-  - T14.13 in `skill.test.mjs`: the Options section names `--source github`; the text says `survey.issueDoneSet`; the hard rule on destructive operations names
+    start in a second world with `git config git-sync.push false`: the copies on origin stay, and a branch whose copy on origin has a later commit is kept
+    whole.
+  - T14.18 in `skill.test.mjs`: the Options section names `--source github`; the text says `survey.issueDoneSet`; the hard rule on destructive operations names
     `--source github`.
-- [ ] **Step 2: Run both files.** Expected: T14.13 fails. IS20 may pass at once: it checks that the parts work together.
+- [ ] **Step 2: Run both files.** Expected: T14.18 fails. IS20 should pass at once: it is written after the parts, as a check that they work together.
 - [ ] **Step 3: Write the docs.** Then read SKILL.md once as a session that has never seen it and does only what it says, and fix each place where that session
   would have to guess.
-- [ ] **Step 4: Run the whole suite,** `node --test plugin/skills/git-sync/test/*.test.mjs`, in the background, and `pnpm exec tsc --noEmit` only if a `.ts`
-  file changed. Expected: all pass. The baseline at `b1bd3b50`
-  had 537 of 538, T4.29 the only failure.
+- [ ] **Step 4: Run the whole suite,** `node --test plugin/skills/git-sync/test/*.test.mjs`, in the background, then the guards, and `node_modules/.bin/tsc
+  --noEmit` only if a `.ts` file changed. Expected: all pass. The baseline at `b1bd3b50` had 537 of 538 (2026-12-29), T4.29 the only failure.
 - [ ] **Step 5: Try the lookup on real data, read-only:** import `issueLookup` and `repo` in a scratch script and ask for the issue numbers of this repo's own
   branches. Expected: the answers of `gh issue view` for three of them. Do not run `survey` in the real checkout: the state dir belongs to the user's own runs.
 - [ ] **Step 6: Commit** `docs(git-sync): describe --source github`.
