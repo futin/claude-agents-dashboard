@@ -1,8 +1,8 @@
-// Tests for `kaizen.mjs --latest` and the CLI's session selection: which transcript `resolveLatest` picks for a cwd, how many candidates it had to
-// parse in full to decide (`fullParses`), and the path guard, session-id and usage errors the CLI prints. Each world is a synthetic projects root;
+// Tests for `kaizen.mjs --latest` and the CLI's session selection: which transcript `resolveLatest` picks for a cwd, how much of a file
+// it reads to decide (#1005), and the path guard, session-id and usage errors the CLI prints. Each world is a synthetic projects root;
 // the CLI cases spawn the file with HOME pointed at that root's parent and CLAUDE_CONFIG_DIR cleared, since the projects root is claudeHome()'s
 // (plugin/lib/paths.mjs: the variable when set, else $HOME/.claude). The same unit cases run against
-// the repo-side twin in test/analytics/session-latest.test.ts, with that side's 16 KiB window.
+// the repo-side twin in test/analytics/session-latest.test.ts.
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -10,11 +10,10 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { HEAD_CHUNK_BYTES as W } from '../../../lib/transcript-head.mjs'
 import { resolveLatest } from '../kaizen.mjs'
 
 const KAIZEN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../kaizen.mjs')
-/** kaizen's head window (HEAD_BYTES in kaizen.mjs). */
-const W = 65536
 
 const dirs = []
 after(() => { for (const d of dirs) fs.rmSync(d, { recursive: true, force: true }) })
@@ -50,11 +49,11 @@ function padding(bytes) {
 }
 const normal = (root, cwd, age) => transcript(root, cwd, [rec(cwd), rec(cwd)], age)
 
-test('1. an older match behind newer foreign sessions, with no full parse', () => {
+test('1. an older match behind newer foreign sessions', () => {
   const { root } = world()
   for (let i = 0; i < 3; i++) normal(root, '/w/a', 100 + i)
   const b = normal(root, '/w/b', 10)
-  assert.deepEqual(resolveLatest({ root, cwd: '/w/b' }), { match: { file: b.file, id: b.id }, fullParses: 0 })
+  assert.deepEqual(resolveLatest({ root, cwd: '/w/b' }), { match: { file: b.file, id: b.id } })
 })
 
 test('2. the newest of several transcripts in the same cwd', () => {
@@ -63,7 +62,6 @@ test('2. the newest of several transcripts in the same cwd', () => {
   const bNew = normal(root, '/w/b', 60)
   const r = resolveLatest({ root, cwd: '/w/b' })
   assert.equal(r.match.id, bNew.id)
-  assert.equal(r.fullParses, 0)
 })
 
 test('3. a trailing slash on either side still matches; / matches only /', () => {
@@ -82,29 +80,29 @@ test('3. a trailing slash on either side still matches; / matches only /', () =>
   assert.equal(resolveLatest({ root, cwd: '/' }).match, null)
 })
 
-test('4. no match reads heads only — never a full parse', () => {
+test('4. no match', () => {
   const { root } = world()
   for (let i = 0; i < 5; i++) normal(root, `/w/other${i}`, i)
-  assert.deepEqual(resolveLatest({ root, cwd: '/w/b' }), { match: null, fullParses: 0 })
+  assert.deepEqual(resolveLatest({ root, cwd: '/w/b' }), { match: null })
 })
 
 test('5. the first cwd decides, not any later one', () => {
   let { root } = world()
   transcript(root, '/w/a', [rec('/w/a'), rec('/w/b')], 100)
   const older = normal(root, '/w/b', 10)
-  assert.deepEqual(resolveLatest({ root, cwd: '/w/b' }), { match: { file: older.file, id: older.id }, fullParses: 0 })
+  assert.deepEqual(resolveLatest({ root, cwd: '/w/b' }), { match: { file: older.file, id: older.id } })
   ;({ root } = world())
   transcript(root, '/w/a', [rec('/w/a'), rec('/w/b')], 100)
-  assert.deepEqual(resolveLatest({ root, cwd: '/w/b' }), { match: null, fullParses: 0 })
+  assert.deepEqual(resolveLatest({ root, cwd: '/w/b' }), { match: null })
 })
 
-test('6. fallback: the first cwd sits past the window', () => {
+test('6. the first cwd sits past the first chunk', () => {
   const { root } = world()
   const t = transcript(root, '/w/b', [padding(W + 5000), rec('/w/b')], 0)
-  assert.deepEqual(resolveLatest({ root, cwd: '/w/b' }), { match: { file: t.file, id: t.id }, fullParses: 1 })
+  assert.deepEqual(resolveLatest({ root, cwd: '/w/b' }), { match: { file: t.file, id: t.id } })
 })
 
-test('7. fallback: the cwd record straddles the window edge', () => {
+test('7. the cwd record straddles the chunk edge', () => {
   const { root } = world()
   const pad = padding(W - 100 - 1) // its newline makes the cwd record start at byte W - 100
   const cwdRec = rec('/w/b', { message: { role: 'user', content: 'y'.repeat(300) } })
@@ -112,30 +110,30 @@ test('7. fallback: the cwd record straddles the window edge', () => {
   const text = fs.readFileSync(t.file, 'utf8')
   assert.equal(text.indexOf('{"type":"user","cwd"'), W - 100)
   assert.ok(W - 100 + JSON.stringify(cwdRec).length > W)
-  assert.deepEqual(resolveLatest({ root, cwd: '/w/b' }), { match: { file: t.file, id: t.id }, fullParses: 1 })
+  assert.deepEqual(resolveLatest({ root, cwd: '/w/b' }), { match: { file: t.file, id: t.id } })
 })
 
-test('8. a fallback on a foreign file costs one parse and does not match', () => {
+test('8. a foreign file whose cwd sits past the first chunk does not match', () => {
   const { root } = world()
   transcript(root, '/w/a', [padding(W + 5000), rec('/w/a')], 100)
   const b = normal(root, '/w/b', 10)
-  assert.deepEqual(resolveLatest({ root, cwd: '/w/b' }), { match: { file: b.file, id: b.id }, fullParses: 1 })
+  assert.deepEqual(resolveLatest({ root, cwd: '/w/b' }), { match: { file: b.file, id: b.id } })
 })
 
-test('9. no cwd anywhere: a small file costs no parse, a big one costs one', () => {
+test('9. a file with no cwd anywhere is passed over, smaller than a chunk or bigger', () => {
   let { root } = world()
   transcript(root, '/w/none', [rec(undefined), rec(undefined)], 100)
   let b = normal(root, '/w/b', 10)
-  assert.deepEqual(resolveLatest({ root, cwd: '/w/b' }), { match: { file: b.file, id: b.id }, fullParses: 0 })
+  assert.deepEqual(resolveLatest({ root, cwd: '/w/b' }), { match: { file: b.file, id: b.id } })
   ;({ root } = world())
   transcript(root, '/w/none', [padding(W + 5000), rec(undefined)], 100)
   b = normal(root, '/w/b', 10)
-  assert.deepEqual(resolveLatest({ root, cwd: '/w/b' }), { match: { file: b.file, id: b.id }, fullParses: 1 })
+  assert.deepEqual(resolveLatest({ root, cwd: '/w/b' }), { match: { file: b.file, id: b.id } })
   ;({ root } = world())
   transcript(root, '/w/none', [rec(undefined), rec(undefined)], 100)
   transcript(root, '/w/none2', [padding(W + 5000), rec(undefined)], 90)
   b = normal(root, '/w/b', 10)
-  assert.deepEqual(resolveLatest({ root, cwd: '/w/b' }), { match: { file: b.file, id: b.id }, fullParses: 1 })
+  assert.deepEqual(resolveLatest({ root, cwd: '/w/b' }), { match: { file: b.file, id: b.id } })
 })
 
 test('10. empty and unreadable files are skipped without throwing', () => {
@@ -145,7 +143,7 @@ test('10. empty and unreadable files are skipped without throwing', () => {
   if (locked) fs.chmodSync(locked.file, 0o000)
   const b = normal(root, '/w/b', 10)
   try {
-    assert.deepEqual(resolveLatest({ root, cwd: '/w/b' }), { match: { file: b.file, id: b.id }, fullParses: 0 })
+    assert.deepEqual(resolveLatest({ root, cwd: '/w/b' }), { match: { file: b.file, id: b.id } })
   } finally {
     if (locked) fs.chmodSync(locked.file, 0o644)
   }
@@ -153,8 +151,48 @@ test('10. empty and unreadable files are skipped without throwing', () => {
 
 test('11. an empty or missing root', () => {
   const { root } = world()
-  assert.deepEqual(resolveLatest({ root, cwd: '/w/b' }), { match: null, fullParses: 0 })
-  assert.deepEqual(resolveLatest({ root: path.join(root, 'nope'), cwd: '/w/b' }), { match: null, fullParses: 0 })
+  assert.deepEqual(resolveLatest({ root, cwd: '/w/b' }), { match: null })
+  assert.deepEqual(resolveLatest({ root: path.join(root, 'nope'), cwd: '/w/b' }), { match: null })
+})
+
+/** What `fn` read: the bytes `fs.readSync` returned, and how often it called `fs.readFileSync`. */
+function reads(fn) {
+  const { readSync, readFileSync } = fs
+  const seen = { bytes: 0, wholeFiles: 0 }
+  fs.readSync = (...args) => { const n = readSync(...args); seen.bytes += n; return n }
+  fs.readFileSync = (...args) => { seen.wholeFiles++; return readFileSync(...args) }
+  try { return { result: fn(), ...seen } } finally { Object.assign(fs, { readSync, readFileSync }) }
+}
+/** 2 MB of records after the head, so a read that does not stop there shows. */
+const bulk = (extra) => Array.from({ length: 40 }, () => ({ type: 'user', message: { role: 'user', content: 'z'.repeat(55_000) }, ...extra }))
+
+test('12. a first record longer than a chunk: the read stops at the cwd and opens no subagent transcript (#1005)', () => {
+  const { root } = world()
+  const t = transcript(root, '/w/b', [padding(70_000), rec('/w/b'), ...bulk({ cwd: '/w/b' })], 0)
+  assert.ok(fs.statSync(t.file).size > 70_000 + 2 * 1024 * 1024)
+  const sub = path.join(path.dirname(t.file), t.id, 'subagents')
+  fs.mkdirSync(sub, { recursive: true })
+  fs.writeFileSync(path.join(sub, 'agent-a.jsonl'), JSON.stringify(rec('/w/b', { isSidechain: true })) + '\n')
+  const r = reads(() => resolveLatest({ root, cwd: '/w/b' }))
+  assert.deepEqual(r.result, { match: { file: t.file, id: t.id } })
+  assert.equal(r.wholeFiles, 0)
+  assert.ok(r.bytes > 0 && r.bytes <= 3 * 65_536, `${r.bytes} bytes read`)
+})
+
+test('13. an empty cwd is not an answer: the next record that has one decides (#1005)', () => {
+  const { root } = world()
+  const t = transcript(root, '/w/b', [rec(''), rec('/w/b')], 0)
+  assert.deepEqual(resolveLatest({ root, cwd: '/w/b' }), { match: { file: t.file, id: t.id } })
+})
+
+test('14. a file with a cwd and no timestamp anywhere is not read past the chunk that holds the cwd (#1005)', () => {
+  const { root } = world()
+  const t = transcript(root, '/w/b', [{ ...rec('/w/b'), timestamp: undefined }, ...bulk()], 0)
+  assert.ok(!fs.readFileSync(t.file, 'utf8').includes('timestamp'))
+  const r = reads(() => resolveLatest({ root, cwd: '/w/b' }))
+  assert.equal(r.result.match?.id, t.id)
+  assert.equal(r.wholeFiles, 0)
+  assert.ok(r.bytes > 0 && r.bytes <= 65_536, `${r.bytes} bytes read`)
 })
 
 /* ------------------------------------------------ CLI, spawned */
@@ -178,7 +216,7 @@ function cliWorld() {
   return { home, root, cwd, t }
 }
 
-test('12. --latest from the project dir prints that session', () => {
+test('15. --latest from the project dir prints that session', () => {
   const { home, cwd, t } = cliWorld()
   const r = run(home, ['--latest'], cwd)
   assert.equal(r.code, 0, r.err)
@@ -188,7 +226,7 @@ test('12. --latest from the project dir prints that session', () => {
   assert.match(r.err, new RegExp(`\\[kaizen\\] --latest resolved to session ${t.id}`))
 })
 
-test('13. --latest from a dir with no transcripts exits 1', () => {
+test('16. --latest from a dir with no transcripts exits 1', () => {
   const { home } = cliWorld()
   const empty = path.join(home, 'work', 'empty')
   fs.mkdirSync(empty, { recursive: true })
@@ -198,7 +236,7 @@ test('13. --latest from a dir with no transcripts exits 1', () => {
   assert.equal(r.err.trim(), `no transcript found for cwd ${real}`)
 })
 
-test('14. the path guard', () => {
+test('17. the path guard', () => {
   const { home, t } = cliWorld()
   for (const p of [`${home}/../x.jsonl`, `${home}/x.json`]) {
     const r = run(home, [p])
@@ -214,7 +252,7 @@ test('14. the path guard', () => {
   assert.equal(JSON.parse(ok.out).file, t.file)
 })
 
-test('15. the session id', () => {
+test('18. the session id', () => {
   const { home, t } = cliWorld()
   for (const bad of ['bad/id', 'a b']) {
     const r = run(home, [bad])
@@ -229,14 +267,14 @@ test('15. the session id', () => {
   assert.equal(JSON.parse(ok.out).id, t.id)
 })
 
-test('16. no argument prints the usage', () => {
+test('19. no argument prints the usage', () => {
   const { home } = cliWorld()
   const r = run(home, [])
   assert.equal(r.code, 1)
   assert.ok(r.err.startsWith('usage: node kaizen.mjs'), r.err)
 })
 
-test('17. CLAUDE_CONFIG_DIR is the Claude root: an empty one finds nothing, one holding the projects dir finds the session (#617)', () => {
+test('20. CLAUDE_CONFIG_DIR is the Claude root: an empty one finds nothing, one holding the projects dir finds the session (#617)', () => {
   const { home, cwd, t } = cliWorld()
   const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'kaizen-cfg-'))
   dirs.push(empty)
@@ -254,7 +292,7 @@ test('17. CLAUDE_CONFIG_DIR is the Claude root: an empty one finds nothing, one 
   assert.equal(blank.code, 1, 'a whitespace-only value counts as unset, so $HOME/.claude (now empty) is read')
 })
 
-test('18. an id split across two project dirs resolves to the newer half, whichever dir readdir lists first (#635)', () => {
+test('21. an id split across two project dirs resolves to the newer half, whichever dir readdir lists first (#635)', () => {
   // A worktree session can leave `<id>.jsonl` under two project dirs; the server (`newestPerId`, server/lib/scan.ts) and `pnpm session-analytics`
   // both read the newer one. Both orderings run, so the case cannot pass on readdir order alone.
   for (const newerDir of ['/w/a', '/w/z']) {

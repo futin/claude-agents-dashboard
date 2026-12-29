@@ -24,7 +24,8 @@
  * `onSubagentRecord`, spend-tally.ts, #834, over usage-line.ts's parse), the conversation-record filter (`isConversationRecord`, transcript-record.ts), the
  * Claude root (`claudeHome`, which honours `CLAUDE_CONFIG_DIR`) and `normCwd` (paths.ts), and the transcript text helpers `contentText` / `toolResultText` /
  * `num` / `approxTokens` / `isErrorResult` / `userText` (transcript-text.ts) (#617), its correction rule, `createCorrectionCounter` (#869), and
- * who wrote a user turn, `turnKind` / `cutReminders` (#943).
+ * who wrote a user turn, `turnKind` / `cutReminders` (#943), and the readers of a transcript's head, `headLines` / `sessionHead` / `firstRecordedCwd`
+ * (transcript-head.ts, #1005).
  * Still hand-PORTED, and kept in sync by hand, because each TS twin's import closure reaches modules plain `node` cannot load (caches, tail followers,
  * title / model / compact-window): `analyzeSession`'s fold (analyze.ts — a superset of it here), `listTranscripts`' plain walk (scan.ts — the server's
  * runs through dir-cache.ts) and `readSubagentUsage` (session-spend.ts, which folds through agents-cache.ts and jsonl-tail.ts). Generating them needs
@@ -42,12 +43,12 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { StringDecoder } from 'node:string_decoder';
 import { fileURLToPath } from 'node:url';
 
 import { readAgents } from '../../lib/agents.mjs';
 import { combinedOf, createTally, onMainRecord, onSubagentRecord, totalsOf } from '../../lib/spend-tally.mjs';
 import { addTotals, emptyTotals, settleSubagentSpend, SUBAGENT_DIR, subagentDirOf } from '../../lib/subagent-usage.mjs';
+import { firstRecordedCwd, headLines, sessionHead } from '../../lib/transcript-head.mjs';
 import { isConversationRecord } from '../../lib/transcript-record.mjs';
 import { fenceScan } from '../../lib/markdown-fence.mjs';
 import { claudeHome, normCwd } from '../../lib/paths.mjs';
@@ -499,98 +500,44 @@ function contextTrend(text) {
 const COMPARE_CAP = 10;
 const COMPARE_MIN_BEFORE = 3;
 const DAY_MS = 86400000;
-const HEAD_BYTES = 64 * 1024;
 
 // Claude Code names a project dir after the cwd with every non-alphanumeric character turned into `-`; normalising both sides the same way keeps
 // the prefilter from depending on exactly which characters it replaces. It only narrows the candidates — the cwd basename still decides.
 const dirKey = (s) => s.replace(/[^A-Za-z0-9]/g, '-');
 
-/** The leading HEAD_BYTES of a file as UTF-8 (the whole file when it is smaller); null when it cannot be read. */
-function readHeadText(file) {
-  let fd;
-  try {
-    fd = fs.openSync(file, 'r');
-    const buf = Buffer.alloc(HEAD_BYTES);
-    return buf.toString('utf8', 0, fs.readSync(fd, buf, 0, HEAD_BYTES, 0));
-  } catch { return null; } finally { if (fd !== undefined) fs.closeSync(fd); }
+/* ------------------------------------------------ sessions in more than one file */
+
+// A session that entered a git worktree midway can go on in a second file, under the worktree's own project folder, with the same id (#943).
+
+/** The listed transcripts grouped by session id: one array per session, in the order the listing first names it. */
+function bySession(transcripts) {
+  const groups = new Map();
+  for (const t of transcripts) {
+    const group = groups.get(t.id);
+    if (group) group.push(t); else groups.set(t.id, [t]);
+  }
+  return [...groups.values()];
 }
 
-/**
- * The file's lines from its head on, read HEAD_BYTES at a time and never past `capBytes`, so a caller that stops early leaves the rest unread. The last
- * line may have no newline, or be cut by the cap. Throws when the file cannot be read.
- */
-function* headLines(file, capBytes = Infinity) {
-  const fd = fs.openSync(file, 'r');
-  try {
-    const decoder = new StringDecoder('utf8');
-    const buf = Buffer.alloc(HEAD_BYTES);
-    // The pieces of a line still open, joined only once its newline is found: a multi-MB line stays linear.
-    let pos = 0, open = [];
-    while (pos < capBytes) {
-      const n = fs.readSync(fd, buf, 0, buf.length, pos);
-      if (n <= 0) break;
-      pos += n;
-      const lines = decoder.write(buf.subarray(0, n)).split('\n');
-      const rest = lines.pop();
-      for (const line of lines) {
-        yield open.length ? open.join('') + line : line;
-        open = [];
-      }
-      open.push(rest);
-    }
-    yield open.join('') + decoder.end();
-  } finally { fs.closeSync(fd); }
-}
-
-/**
- * First timestamp and first cwd of a transcript, each null when it has none, reading no further than the line that gives the second. No cap: a first
- * prompt with a big paste or a screenshot is one line of any length, and a session dropped for it would move the medians unseen (#869).
- */
-function sessionHead(file) {
-  let ts = null, cwd = null;
-  try {
-    for (const line of headLines(file)) {
-      let rec;
-      try { rec = JSON.parse(line); } catch { continue; }
-      if (!ts && typeof rec?.timestamp === 'string') ts = rec.timestamp;
-      if (!cwd && typeof rec?.cwd === 'string') cwd = rec.cwd;
-      if (ts && cwd) break;
-    }
-  } catch { /* unreadable: whatever was found so far */ }
-  return { ts, cwd };
+/** The `split` entry of a session with these files; `date` is the start of the earliest one, null when none has a usable timestamp. */
+function splitEntry(copies) {
+  const starts = copies.map(t => sessionHead(t.file).ts).filter(ts => Number.isFinite(Date.parse(ts))).sort((a, b) => Date.parse(a) - Date.parse(b));
+  return { session: copies[0].id, date: starts.length ? starts[0].slice(0, 10) : null };
 }
 
 /* ------------------------------------------------ --latest */
 
 /**
- * The transcript `--latest` analyzes: the newest whose first `cwd` equals `cwd` (both through normCwd), which is the `cwd` analyzeSession reports.
- * Each candidate's first `cwd` comes from its head window — a prefix of the file, so a `cwd` found there is the file's first. Only a file larger than
- * the window whose complete head lines carry no `cwd` is parsed in full; `fullParses` counts those, so a no-match run costs head reads, not the corpus.
+ * The transcript `--latest` analyzes: the newest whose first non-empty `cwd` equals `cwd` (both through normCwd), which is the `cwd` analyzeSession reports.
+ * Each candidate is read with `firstRecordedCwd`, no further than the line that has it, so a no-match run costs head reads, not the corpus (#1005).
  */
 export function resolveLatest({ root, cwd }) {
   const here = normCwd(cwd);
-  let fullParses = 0;
   for (const t of listTranscripts(root).sort((a, b) => b.mtimeMs - a.mtimeMs)) {
-    const text = readHeadText(t.file);
-    if (text == null) continue;
-    let first = headCwd(text);
-    if (first == null && t.size > HEAD_BYTES) {
-      fullParses++;
-      first = analyzeSession(t.file, t.id)?.cwd ?? null;
-    }
-    if (first && normCwd(first) === here) return { match: { file: t.file, id: t.id }, fullParses };
+    const first = firstRecordedCwd(t.file);
+    if (first && normCwd(first) === here) return { match: { file: t.file, id: t.id } };
   }
-  return { match: null, fullParses };
-}
-
-/** The first non-empty string `cwd` among the window's parseable lines — analyzeSession's own rule — or null. A cut final line never parses. */
-function headCwd(text) {
-  for (const line of text.split('\n')) {
-    let rec;
-    try { rec = JSON.parse(line); } catch { continue; }
-    if (rec && typeof rec.cwd === 'string' && rec.cwd) return rec.cwd;
-  }
-  return null;
+  return { match: null };
 }
 
 /**
@@ -623,23 +570,22 @@ export function resolveField(obj, fieldPath) {
 export function compareSessions({ root, project, since, fieldPath }) {
   const sinceEnd = Date.parse(`${since}T00:00:00Z`) + DAY_MS;
   const key = '-' + dirKey(project);
-  const sessions = [], split = [], copies = new Map();
+  const sessions = [], split = [];
   let unplaced = 0;
-  for (const { id, file } of listTranscripts(root)) copies.set(id, [...(copies.get(id) ?? []), file]);
-  for (const [id, files] of copies) {
+  for (const copies of bySession(listTranscripts(root))) {
     let isSplit = false;
-    for (const file of files) {
+    for (const { id, file } of copies) {
       if (!dirKey(path.basename(path.dirname(file))).endsWith(key)) continue;
       const head = sessionHead(file);
       if (head.cwd && path.basename(normCwd(head.cwd)) !== project) continue;
-      if (head.cwd && files.length > 1) { isSplit = true; break; }
+      if (head.cwd && copies.length > 1) { isSplit = true; break; }
       const start = Date.parse(head.ts);
       if (!head.cwd || !Number.isFinite(start)) { unplaced++; continue; }
       sessions.push({ file, id, start, startedAt: head.ts });
     }
     if (!isSplit) continue;
-    const starts = files.map(f => sessionHead(f).ts).filter(ts => Number.isFinite(Date.parse(ts))).sort((a, b) => Date.parse(a) - Date.parse(b));
-    if (starts.length) split.push({ session: id, date: starts[0].slice(0, 10) });
+    const entry = splitEntry(copies);
+    if (entry.date) split.push(entry);
     else unplaced++;
   }
   split.sort((a, b) => a.date.localeCompare(b.date) || a.session.localeCompare(b.session));
@@ -753,9 +699,10 @@ function typedPrompt(rec) {
 }
 
 /**
- * How the session started the skill, read in chunks from the head: `{ via: 'prompt', args }` when the first typed prompt invokes it, `{ via:
- * 'skill-tool', args }` when that prompt is plain words and the reply's first SKILL_REPLY_TURNS turns call the Skill tool for it; null otherwise,
- * or when an assistant turn or the cap comes before any prompt. A typed slash command for another skill is that skill's run, whatever it loads next.
+ * How the session started the skill, read in chunks from the head: `{ via: 'prompt', args, at }` when the first typed prompt invokes it, `{ via:
+ * 'skill-tool', args, at }` when that prompt is plain words and the reply's first SKILL_REPLY_TURNS turns call the Skill tool for it; null otherwise,
+ * or when an assistant turn or the cap comes before any prompt. `at` is the invoking record's timestamp, or null. A typed slash command for another skill
+ * is that skill's run, whatever it loads next.
  */
 function skillInvocation(file, skill) {
   let prompted = false;
@@ -764,11 +711,12 @@ function skillInvocation(file, skill) {
     for (const line of headLines(file, SKILL_HEAD_CAP)) {
       let rec;
       try { rec = JSON.parse(line); } catch { continue; }
+      const at = typeof rec?.timestamp === 'string' ? rec.timestamp : null;
       const t = typedPrompt(rec);
       if (t != null) {
         if (prompted) return null;
         const inv = parseInvocation(t);
-        if (inv) return invokesSkill(inv.command, skill) ? { via: 'prompt', args: inv.args } : null;
+        if (inv) return invokesSkill(inv.command, skill) ? { via: 'prompt', args: inv.args, at } : null;
         prompted = true;
         continue;
       }
@@ -778,7 +726,7 @@ function skillInvocation(file, skill) {
       if (turns.size > SKILL_REPLY_TURNS) return null;
       for (const b of Array.isArray(rec.message.content) ? rec.message.content : []) {
         if (b && b.type === 'tool_use' && b.name === 'Skill' && typeof b.input?.skill === 'string' && invokesSkill(b.input.skill, skill)) {
-          return { via: 'skill-tool', args: typeof b.input.args === 'string' ? b.input.args.trim() : '' };
+          return { via: 'skill-tool', args: typeof b.input.args === 'string' ? b.input.args.trim() : '', at };
         }
       }
     }
@@ -1197,37 +1145,43 @@ function textHolding(file, needle) {
 function readText(file) { try { return fs.readFileSync(file, 'utf8'); } catch { return null; } }
 
 /**
- * The newest `limit` finished sessions under `root` whose first typed prompt invokes `skill`, by transcript mtime, newest first. A transcript written in
- * the last five minutes is left out as possibly live (`skippedActive`). `outcome` is a regex source: each row's `outcome` is its first capture group
- * (or the whole match) from the first tool result or assistant text that matches, and the summary tallies them.
- * A session that entered a worktree midway can have its transcript in two project folders: the newest copy that invokes the skill stands for the
- * session, live or not, and `duplicates` counts the older copies passed over.
+ * The newest `limit` finished sessions under `root` whose first typed prompt invokes `skill`, by the mtime of their newest transcript, newest first. A
+ * session written to in the last five minutes is left out as possibly live (`skippedActive`). `outcome` is a regex source: each row's `outcome` is its
+ * first capture group (or the whole match) from the first tool result or assistant text that matches, and the summary tallies them.
+ * A session is judged by all its files, since one that entered a worktree midway can have a transcript in two project folders. When every file starts the
+ * skill with the same first invocation they are copies: the newest is the row, and `duplicates` counts the older ones, live or not. Otherwise each file is
+ * a part of the run and its figures would be too low, so the session is no row and takes no slot; `split` lists it as `{ session, date }` (#1005).
  * `anywhere` widens the cohort to every session that invokes the skill at any point on the main chain, each costed from its first invocation on (the
  * slice) with the whole-session figure beside it. The whole file is read — there is no head cap — but only one that can hold an invocation is parsed
  * (`invocationPattern`). `progress`, when given, gets one line per ANYWHERE_PROGRESS_EVERY files read.
  */
 export function reviewSkill({ root, skill, limit = SKILL_DEFAULT_LIMIT, outcome = null, now = Date.now(), anywhere = false, progress = null }) {
   const outcomeRe = outcome == null ? null : new RegExp(outcome);
-  const cands = listTranscripts(root).sort((a, b) => b.mtimeMs - a.mtimeMs || a.id.localeCompare(b.id));
-  const picked = [], seen = new Set();
+  const listed = listTranscripts(root).sort((a, b) => b.mtimeMs - a.mtimeMs || a.id.localeCompare(b.id));
+  const picked = [], split = [];
   const bare = bareName(skill), pattern = invocationPattern(skill);
   let scanned = 0, skippedActive = 0, duplicates = 0;
-  for (const t of cands) {
-    if (picked.length >= limit) break;
+  const invocationIn = (t) => {
     if (anywhere && progress && scanned > 0 && scanned % ANYWHERE_PROGRESS_EVERY === 0) {
-      progress(`read ${scanned} of ${cands.length} transcripts, ${picked.length} ${picked.length === 1 ? 'run' : 'runs'} found`);
+      progress(`read ${scanned} of ${listed.length} transcripts, ${picked.length} ${picked.length === 1 ? 'run' : 'runs'} found`);
     }
     scanned++;
-    if (seen.has(t.id)) { duplicates++; continue; }
-    let inv;
-    if (anywhere) {
-      const text = textHolding(t.file, bare);
-      inv = text != null && pattern.test(text) ? skillInvocationAnywhere(text, skill) : null;
-    } else inv = skillInvocation(t.file, skill);
-    if (!inv) continue;
-    seen.add(t.id);
-    if (now - t.mtimeMs < SKILL_ACTIVE_MS) { skippedActive++; continue; }
-    picked.push({ ...t, ...inv });
+    if (!anywhere) return skillInvocation(t.file, skill);
+    const text = textHolding(t.file, bare);
+    return text != null && pattern.test(text) ? skillInvocationAnywhere(text, skill) : null;
+  };
+  // Each group is newest first, and so are the groups, by their newest file: both keep the order of `listed`.
+  for (const copies of bySession(listed)) {
+    if (picked.length >= limit) break;
+    const invs = copies.map(invocationIn);
+    if (!invs.some(Boolean)) continue;
+    const [newest] = copies, [inv] = invs;
+    // Without a timestamp nothing says that two invocations are the same one.
+    const whole = copies.length === 1 || invs.every(i => i?.at != null && i.at === inv?.at);
+    if (whole) duplicates += copies.length - 1;
+    if (now - newest.mtimeMs < SKILL_ACTIVE_MS) skippedActive++;
+    else if (whole) picked.push({ ...newest, ...inv });
+    else split.push(splitEntry(copies));
   }
   const runs = picked.map(t => skillRun(t, outcomeRe)).filter(Boolean);
   const notes = [
@@ -1236,7 +1190,7 @@ export function reviewSkill({ root, skill, limit = SKILL_DEFAULT_LIMIT, outcome 
     'via is how the run started: "prompt" (a typed /skill) or "skill-tool" (a request in plain words the reply answered by calling the Skill tool). A skill-tool run loads the skill body after the first turn, so its firstTurnCtx and preload carry no skill_body — compare preload within one via, not across.',
     'durationMs runs from the first to the last record, so a session a person continued (humanContinued) reads long; judge time on the others.',
     'sinks and topSinks size each tool result at chars ÷ 4; errors fold digits and hex runs to N and key on the first 100 characters.',
-    'A session whose transcript is in two project folders is one row, read from its newest copy; duplicates counts the older copies passed over.'
+    'A session whose transcript is in two project folders is one row when both files start with the same invocation: it is read from the newest copy, and duplicates counts the older ones. When they do not, each file holds a part of the run, so the session is in split and in no row or median.'
   ];
   if (anywhere) {
     notes[0] = 'tokens cover the slice from the first invocation to the end of the transcript: main-chain usage once per message.id, plus the subagents whose .meta.json toolUseId names a tool_use inside the slice. A subagent with no sidecar cannot be placed and is left out (subagentsUnattributed counts it). billableApprox = input + output + cacheCreation; combined adds cacheRead.';
@@ -1245,7 +1199,7 @@ export function reviewSkill({ root, skill, limit = SKILL_DEFAULT_LIMIT, outcome 
     notes[3] = 'startedAt and at are the invocation record\'s timestamp; durationMs runs from it to the last record, so a session a person continued (humanContinued) reads long; judge time on the others.';
   }
   return {
-    skill, limit, outcome, ...(anywhere ? { anywhere: true } : {}), scanned, skippedActive, duplicates,
+    skill, limit, outcome, ...(anywhere ? { anywhere: true } : {}), scanned, skippedActive, duplicates, split,
     summary: skillSummary(runs, outcomeRe != null, duplicates, anywhere),
     sessions: runs.map(r => r.row),
     notes

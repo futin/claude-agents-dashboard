@@ -145,6 +145,9 @@ test('newest N by mtime; a transcript written in the last five minutes is still 
   assert.equal(r.limit, 2)
 })
 
+/** The cwd of a session that entered a git worktree midway: its transcript goes on in a second project folder. */
+const WT = '/w/proj/.worktrees/x'
+
 for (const anywhere of [false, true]) {
   const flag = anywhere ? ' (--anywhere)' : ''
 
@@ -162,6 +165,7 @@ for (const anywhere of [false, true]) {
     assert.equal(r.duplicates, 1)
     assert.equal(r.summary.duplicates, 1)
     assert.equal(r.summary.sessions, 2)
+    assert.deepEqual(r.split, [])
     // The mirror: sessions under different ids are never duplicates of each other.
     assert.deepEqual(review(root, 'tick', { limit: 3, anywhere }).sessions.map(s => s.id), [id, second, third])
   })
@@ -176,16 +180,74 @@ for (const anywhere of [false, true]) {
     assert.deepEqual(r.sessions.map(s => s.id), [done])
     assert.equal(r.skippedActive, 1)
     assert.equal(r.duplicates, 1)
+    assert.deepEqual(r.split, [])
   })
 
-  test(`a copy without the invocation does not hide the copy that has it${flag} (#910)`, () => {
+  test(`a session that goes on in a second folder is no row: either file is half of it, so it is in split${flag} (#1005)`, () => {
     const { root } = world()
-    const id = tx(root, { cwd: '/w/proj/.worktrees/x' }).prompt('carry on').turn().write(1 * HOUR)
+    const id = tx(root, { cwd: WT, start: '2026-11-11T10:00:00Z' }).prompt('carry on').turn().turn().turn().write(1 * HOUR)
     tx(root, { id }).prompt(cmd('/tick')).turn().write(2 * HOUR)
 
     const r = review(root, 'tick', { anywhere })
-    assert.deepEqual(r.sessions.map(s => s.id), [id])
+    assert.deepEqual(r.sessions, [])
+    assert.deepEqual(r.split, [{ session: id, date: '2026-11-10' }])
+    assert.deepEqual([r.duplicates, r.skippedActive, r.summary.sessions, r.scanned], [0, 0, 0, 2])
+  })
+
+  test(`a session still running in its second folder is live, not a finished run${flag} (#1005)`, () => {
+    const { root } = world()
+    const id = tx(root, { cwd: WT }).prompt('carry on').turn().write(60_000)
+    tx(root, { id }).prompt(cmd('/tick')).turn().write(2 * HOUR)
+
+    const r = review(root, 'tick', { anywhere })
+    assert.deepEqual([r.sessions, r.split], [[], []])
+    assert.deepEqual([r.skippedActive, r.duplicates], [1, 0])
+  })
+
+  test(`two files that invoke the skill at different times are two halves, not copies${flag} (#1005)`, () => {
+    const { root } = world()
+    const id = tx(root, { cwd: WT, start: '2026-11-11T10:00:00Z' }).prompt(cmd('/tick')).turn().write(1 * HOUR)
+    tx(root, { id }).prompt(cmd('/tick')).turn().write(2 * HOUR)
+
+    const r = review(root, 'tick', { anywhere })
+    assert.deepEqual(r.sessions, [])
+    assert.deepEqual(r.split, [{ session: id, date: '2026-11-10' }])
     assert.equal(r.duplicates, 0)
+  })
+
+  test(`two files whose invocations carry no timestamp are not proven copies: split, with no date${flag} (#1005)`, () => {
+    const { root } = world()
+    const bare = { timestamp: undefined }
+    const id = tx(root, { cwd: WT }).prompt(cmd('/tick'), bare).write(1 * HOUR)
+    tx(root, { id }).prompt(cmd('/tick'), bare).write(2 * HOUR)
+    const alone = tx(root).prompt(cmd('/tick'), bare).turn().write(3 * HOUR)
+
+    const r = review(root, 'tick', { anywhere })
+    assert.deepEqual(r.split, [{ session: id, date: null }])
+    assert.deepEqual(r.sessions.map(s => s.id), [alone])
+  })
+
+  test(`a split session takes no slot under the limit${flag} (#1005)`, () => {
+    const { root } = world()
+    const id = tx(root, { cwd: WT }).prompt('carry on').turn().write(1 * HOUR)
+    tx(root, { id }).prompt(cmd('/tick')).turn().write(2 * HOUR)
+    const whole = [3, 4].map(h => tx(root).prompt(cmd('/tick')).turn().write(h * HOUR))
+
+    const r = review(root, 'tick', { limit: 2, anywhere })
+    assert.deepEqual(r.sessions.map(s => s.id), whole)
+    assert.deepEqual(r.split.map(s => s.session), [id])
+  })
+
+  test(`a session in two folders that never invokes the skill is in no count${flag} (#1005)`, () => {
+    const { root } = world()
+    // One finished, one live: neither ran the skill, so neither is live for it.
+    for (const age of [1 * HOUR, 60_000]) {
+      const id = tx(root, { cwd: WT }).prompt('carry on').turn().write(age)
+      tx(root, { id }).prompt(cmd('/other')).turn().write(2 * HOUR)
+    }
+
+    const r = review(root, 'tick', { anywhere })
+    assert.deepEqual([r.sessions, r.split, r.skippedActive, r.duplicates], [[], [], 0, 0])
   })
 }
 
