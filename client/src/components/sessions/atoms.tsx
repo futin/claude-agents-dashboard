@@ -9,7 +9,7 @@ import { projectName } from '../../lib/projectName';
 import { chatTab } from '../../lib/holds';
 import { serverNow } from '../../lib/serverClock';
 import { stopControl } from '../../lib/stopControl';
-import { surfacePill } from '../../lib/surface';
+import { folderPill, rowPill } from '../../lib/surface';
 import { taskProgress } from '../../lib/tasks';
 import { AccountTag } from '../AccountTag';
 import Chevron from '../Chevron';
@@ -51,18 +51,24 @@ export function Title({ s }: { s: Session }) {
  * handler of their own, so a click on them does what a click on the row does.
  */
 export function Tags({ s, withTitle = true }: { s: Session; withTitle?: boolean }) {
-  const surface = surfacePill(s);
+  const surface = rowPill(s);
   return (
     <>
       {withTitle && <Title s={s} />}
       {s.sessionName && <span className="proj-pill">{projectName(s)}</span>}
       {s.gitBranch && <span className="branch" title={s.gitBranch}>{s.gitBranch}</span>}
       <span className="model">{modelLabel(s.model)}</span>
-      {surface && <span className={`ag-pill surface ${s.surface}`} title={surface.title}>{surface.label}</span>}
+      {surface && <span className={`ag-pill surface ${surface.cls}`} title={surface.title}>{surface.label}</span>}
       {s.kaizenLesson && <span className="ag-pill kaizen" title={s.kaizenLesson}>kaizen</span>}
       <TaskPill s={s} />
     </>
   );
+}
+
+/** For the two narrow rows (Triage's queue, Split's list), which leave the surface out: a session that cannot be resumed is worth the width there too. */
+export function GonePill({ s }: { s: Session }) {
+  const gone = folderPill(s);
+  return gone && <span className={`ag-pill surface ${gone.cls}`} title={gone.title}>{gone.label}</span>;
 }
 
 /** Checklist progress, rendered last at both pill sites (Tags and ListView, which never uses Tags). No handler, like the other pills. */

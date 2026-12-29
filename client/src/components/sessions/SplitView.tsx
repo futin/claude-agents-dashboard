@@ -3,7 +3,7 @@ import { formatAgo } from '../../lib/format';
 import { projectName } from '../../lib/projectName';
 import { AccountTag } from '../AccountTag';
 import { ContinueRow } from '../ContinueOn';
-import { ActLine, Bar, ChatButton, Dot, LaunchPill, Pct, StatusPill, Tags, Tok, ToolChip, keyActivate, launchState } from './atoms';
+import { ActLine, Bar, ChatButton, Dot, GonePill, LaunchPill, Pct, StatusPill, Tags, Tok, ToolChip, keyActivate, launchState } from './atoms';
 import { Expanded } from './Expanded';
 import { SpentKv } from './Spent';
 
@@ -44,6 +44,7 @@ export function SplitView({ sessions, launching, selectedId, onSelect, onOpenCha
             <span className="nm">
               <span className="t"><AccountTag s={s} />{s.sessionName || s.project}</span>
               {s.sessionName && <span className="proj-pill">{projectName(s)}</span>}
+              <GonePill s={s} />
             </span>
             <Pct s={s} />
             <ActLine s={s} />

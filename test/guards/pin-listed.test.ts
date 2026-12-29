@@ -26,7 +26,8 @@ const WORDS: Record<string, string> = {
   'client/src/lib/gitChecks.ts': "said for a `missing` repo with a path, which the server stat'd",
   'client/src/lib/gitLevels.ts': "said for a `missing` repo with a path, which the server stat'd",
   'server/lib/hub-widgets.ts': "said for a `missing` repo with a path, which the server stat'd",
-  'server/lib/resume-target.ts': "checks the session's working folder itself",
+  'server/lib/resume-target.ts': "checks the session's working folder itself, through `isFolder`",
+  'client/src/lib/surface.ts': "said for `folderGone`, which the server stat'd",
 };
 
 const GONE = /folder (is )?(gone|missing)|folder no longer exists|moved or was deleted/i;

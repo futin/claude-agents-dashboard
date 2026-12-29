@@ -9,7 +9,7 @@ import { AccountTag } from '../AccountTag';
 import { ContinueOn } from '../ContinueOn';
 import { ApiErrBadge, Bar, ChatButton, Dot, LaunchPill, Pct, StatusPill, TaskPill, Tok, ToolChip, keyActivate, launchState } from './atoms';
 import { stopControl } from '../../lib/stopControl';
-import { surfacePill } from '../../lib/surface';
+import { rowPill } from '../../lib/surface';
 import { Expanded } from './Expanded';
 import { SpentCell } from './Spent';
 import type { ViewProps } from './views';
@@ -59,7 +59,7 @@ function ContinueLine({ s, open, spawnAvailable, onOpenChat }: { s: Session; ope
 }
 
 function Row({ s, open, onToggle, onOpenChat }: { s: Session; open: boolean; onToggle: () => void; onOpenChat: () => void }) {
-  const surface = surfacePill(s);
+  const surface = rowPill(s);
   const ctl = stopControl(s.stopState, false);
   const repo = projectName(s);
   // Shown only while the table is too narrow for the Project column. An unnamed main-checkout row is already titled with its repo.
@@ -70,7 +70,7 @@ function Row({ s, open, onToggle, onOpenChat }: { s: Session; open: boolean; onT
       <td>
         <div className="name">
           <AccountTag s={s} />{s.sessionName || s.project}
-          {surface && <span className={`ag-pill surface ${s.surface}`} title={surface.title}>{surface.label}</span>}
+          {surface && <span className={`ag-pill surface ${surface.cls}`} title={surface.title}>{surface.label}</span>}
           {s.kaizenLesson && <span className="ag-pill kaizen" title={s.kaizenLesson}>kaizen</span>}
           <TaskPill s={s} />
         </div>

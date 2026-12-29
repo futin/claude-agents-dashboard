@@ -14,7 +14,7 @@ export interface ContinueOffer {
 
 export interface Holds { question: boolean; plan: boolean; message: boolean }
 
-type Row = Pick<Session, 'surface' | 'status' | 'stopState' | 'processLive' | 'desktopOwned' | 'permissionWait' | 'apiError' | 'accountUuid'>;
+type Row = Pick<Session, 'surface' | 'status' | 'stopState' | 'processLive' | 'desktopOwned' | 'permissionWait' | 'apiError' | 'accountUuid' | 'folderGone'>;
 
 /** A terminal or app session, or one the app holds, whose turn is over. `processLive` says nothing here: on a handed-over session it is the app's process. */
 function copyable(s: Row): boolean {
@@ -39,6 +39,8 @@ export function continueOffer(
   // What is missing then is a sign-in, which "no room" would not say.
   if (!others.length) return null;
   if (s.apiError?.kind !== 'rate_limit' && own && hasLogin(own)) return null;
+  // A continue and a copy both run in the session's own folder.
+  if (s.folderGone) return null;
   if (s.permissionWait || holds.question || holds.plan || holds.message) return null;
   const here = resumeEligible(s, holds, spawnAvailable);
   if (!here && !copyable(s)) return null;

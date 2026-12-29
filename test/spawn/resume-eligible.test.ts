@@ -1,8 +1,8 @@
 import assert from 'node:assert';
 
 import {
-  HANDOVER_NEEDS_TOKEN_TEXT, handOverErrorText, handOverFailedText, handOverNote, handOverState, resumeEligible, resumeErrorText, stillRunningNote,
-  STILL_RUNNING_DETAIL,
+  goneFolderText, goneNote, HANDOVER_NEEDS_TOKEN_TEXT, handOverErrorText, handOverFailedText, handOverNote, handOverState, resumeEligible, resumeErrorText,
+  stillRunningNote, STILL_RUNNING_DETAIL,
 } from '../../client/src/lib/resume.js';
 import {
   DESKTOP_FAILED_TEXT, DESKTOP_HANDOVER_FAILED_TEXT, DESKTOP_OPENED_TEXT, DESKTOP_OWNED_TEXT, DESKTOP_STOP_FIRST_TEXT,
@@ -21,6 +21,7 @@ const NO_HOLDS = { question: false, plan: false, message: false };
 const SURFACES: Record<Session['surface'], true> = { dashboard: true, local: true, cloud: true };
 const STATUSES: Record<Session['status'], true> = { working: true, idle: true, question: true, incomplete: true };
 const STOP_STATES: Record<NonNullable<Session['stopState']>, true> = { ready: true, stopping: true };
+const NO_HOLDS_KEYS: Record<keyof typeof NO_HOLDS, true> = { question: true, plan: true, message: true };
 const keys = <K extends string>(r: Record<K, true>): K[] => Object.keys(r) as K[];
 
 export function run(): number {
@@ -94,6 +95,43 @@ export function run(): number {
     const s = { surface: 'dashboard', status: 'idle', processLive: true } as const;
     assert.strictEqual(stillRunningNote({ ...s, desktopOwned: true }, NO_HOLDS), false);
     assert.strictEqual(stillRunningNote(s, NO_HOLDS), true);
+  })) p++; else f++;
+
+  if (test('a row whose folder is gone offers no composer and no still-running note; the same row without the field offers each', () => {
+    const folderGone = { path: '/a/repo/.worktrees/x', worktree: true };
+    for (const status of ['idle', 'incomplete'] as const) {
+      const ended = { surface: 'dashboard', status } as const;
+      assert.strictEqual(resumeEligible(ended, NO_HOLDS, true), true, status);
+      assert.strictEqual(resumeEligible({ ...ended, folderGone }, NO_HOLDS, true), false, status);
+      const running = { ...ended, processLive: true } as const;
+      assert.strictEqual(stillRunningNote(running, NO_HOLDS), true, status);
+      assert.strictEqual(stillRunningNote({ ...running, folderGone }, NO_HOLDS), false, status);
+    }
+  })) p++; else f++;
+
+  if (test('goneNote: for a session on this machine whose turn is over, whoever still holds it', () => {
+    const folderGone = { path: '/a/plain', worktree: false };
+    for (const surface of ['dashboard', 'local'] as const) for (const status of ['idle', 'incomplete'] as const) {
+      for (const held of [{}, { processLive: true }, { desktopOwned: true }] as Partial<Session>[]) {
+        assert.strictEqual(goneNote({ surface, status, folderGone, ...held }, NO_HOLDS), true, `${surface} ${status} ${JSON.stringify(held)}`);
+      }
+    }
+  })) p++; else f++;
+
+  if (test('goneNote: not while the session is alive, not for cloud, not with the folder there', () => {
+    const s = { surface: 'dashboard', status: 'idle', folderGone: { path: '/a/plain', worktree: false } } as const;
+    assert.strictEqual(goneNote(s, NO_HOLDS), true);
+    for (const status of ['working', 'question'] as const) assert.strictEqual(goneNote({ ...s, status }, NO_HOLDS), false, status);
+    for (const held of keys(NO_HOLDS_KEYS)) assert.strictEqual(goneNote(s, { ...NO_HOLDS, [held]: true }), false, held);
+    for (const stopState of keys(STOP_STATES)) assert.strictEqual(goneNote({ ...s, stopState }, NO_HOLDS), false, stopState);
+    assert.strictEqual(goneNote({ ...s, surface: 'cloud' }, NO_HOLDS), false);
+    assert.strictEqual(goneNote({ ...s, folderGone: undefined }, NO_HOLDS), false);
+  })) p++; else f++;
+
+  if (test('goneFolderText: a worktree reads from its worktrees folder on, any other path in full', () => {
+    assert.strictEqual(goneFolderText('/a/repo/.claude/worktrees/x/client'), '.claude/worktrees/x/client');
+    assert.strictEqual(goneFolderText('/a/repo/.worktrees/x'), '.worktrees/x');
+    assert.strictEqual(goneFolderText('/a/plain'), '/a/plain');
   })) p++; else f++;
 
   if (test('every combination of row and held window: at most one of composer, still-running note and "owned by the app"', () => {
