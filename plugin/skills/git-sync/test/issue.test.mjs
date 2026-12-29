@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
-import { repo, ghStatus, issueNumberOf, issueLookup, issueHold } from '../tools/git-sync.mjs'
+import { repo, ghStatus, issueNumberOf, issueLookup, issueHold, rounds, buildPlan, Stop } from '../tools/git-sync.mjs'
 import { world, issueNode } from './world.mjs'
 
 const isIssueCall = (call) => call.name === 'gh' && call.argv[1] === 'graphql' && call.argv.some((arg) => /^n\d+=/.test(arg))
@@ -244,4 +244,94 @@ test('IS10 --source takes the one value github, spaced or with an equals sign, a
   }
   w.ghKnows({})
   assert.deepEqual(survey(w, '--source=github', '--auto-clean').autoModes, { merged: false, clean: true, source: 'github' })
+})
+
+const [LOCAL, REMOTE, HEAD] = ['1', '2', '3'].map((c) => c.repeat(40))
+const WT = '/wt/864'
+// One done branch in one clean worktree, as `survey` hands it to `rounds` and `buildPlan`; `rec` and `top` change the record and the survey around it.
+const doneSurvey = (rec = {}, top = {}) => ({
+  trunk: 'main', downgraded: false, carry: null, stashes: [], mergedSet: [], issueDoneSet: ['backlog/864'], issueWarnings: [],
+  branches: [{
+    name: 'backlog/864', bucket: 'abandoned', proof: null, reason: 'r', unpushed: null, superseded: null, offTrunk: 1,
+    local: { sha: LOCAL, date: 0, upstream: null, gone: false, ahead: 1 }, remote: { sha: REMOTE, date: 0 },
+    issue: { number: 864, done: true, why: null }, ...rec,
+  }],
+  worktrees: [{ path: WT, branch: 'backlog/864', head: HEAD, dirty: 0, locked: false, prunable: false, inProgress: null }],
+  ...top,
+})
+const ALL_MODES = { merged: true, clean: true, source: 'github' }
+const DONE_ACTIONS = [
+  { kind: 'remove-worktree', target: WT, expectTip: HEAD, force: false, expectDirty: 0, basis: 'issue-done', issue: 864, branch: 'backlog/864' },
+  { kind: 'delete-remote', target: 'backlog/864', expectTip: REMOTE, basis: 'issue-done', issue: 864, localTip: LOCAL },
+  { kind: 'delete-local', target: 'backlog/864', expectTip: LOCAL, basis: 'issue-done', issue: 864 },
+]
+
+test('IS11 a done branch is in no question whatever its bucket, and goes once: worktree, remote copy, local branch', () => {
+  const local = { sha: LOCAL, date: 0, upstream: null, gone: false, ahead: 0 }
+  const cases = [
+    [{}, DONE_ACTIONS],
+    [{ bucket: 'superseded', superseded: { files: 1 }, offTrunk: null }, DONE_ACTIONS],
+    [{ bucket: 'active', unpushed: 'ahead' }, DONE_ACTIONS],
+    [{ bucket: 'gone-unproven', local: { ...local, gone: true, ahead: null }, remote: null }, [DONE_ACTIONS[0], DONE_ACTIONS[2]]],
+    [{ bucket: 'active', unpushed: 'local-only', local, remote: null }, [DONE_ACTIONS[0], DONE_ACTIONS[2]]],
+  ]
+  for (const [rec, want] of cases) {
+    const sv = doneSurvey(rec)
+    const r = rounds(sv, ALL_MODES)
+    const label = JSON.stringify(rec)
+    assert.deepEqual(r.auto, { issueDone: ['backlog/864'] }, label)
+    assert.deepEqual([r.rounds, r.unattended], [[], {}], label)
+    assert.deepEqual(buildPlan(sv, r.auto), want, label)
+  }
+  assert.ok(!('issueDone' in rounds(doneSurvey({}, { issueDoneSet: [] }), ALL_MODES).auto))
+})
+
+test('IS12 bad-answers: issueDone names only the set, and no other answer may name a branch of the set or its worktree', () => {
+  const stopped = (why) => (err) => err instanceof Stop && err.stop === 'bad-answers' && err.detail.why === why
+  const other = { ...doneSurvey().branches[0], name: 'feat/x', issue: undefined }
+  const sv = doneSurvey({}, { branches: [...doneSurvey().branches, other] })
+  assert.throws(() => buildPlan(sv, { issueDone: ['feat/x'] }), stopped('issueDone names a branch it was not offered'))
+  const buckets = { superseded: { bucket: 'superseded' }, asked: { bucket: 'abandoned' }, push: { bucket: 'active', unpushed: 'ahead' } }
+  for (const [key, rec] of Object.entries(buckets)) {
+    assert.throws(() => buildPlan(doneSurvey(rec), { [key]: ['backlog/864'] }), stopped(`${key} names a branch it was not offered`), key)
+  }
+  assert.throws(() => buildPlan(doneSurvey(), { worktrees: { [WT]: 'remove' } }), stopped('worktrees names something it was not offered'))
+})
+
+test('IS13 a downgraded repo keeps the copy on origin', () => {
+  assert.deepEqual(buildPlan(doneSurvey({}, { downgraded: true }), { issueDone: ['backlog/864'] }), [DONE_ACTIONS[0], DONE_ACTIONS[2]])
+})
+
+test('IS14 through the CLI: a merged branch keeps its own question and basis whatever its issue says, and the done ones are in no question', (t) => {
+  const w = world(t)
+  const { git, a } = w
+  git(a, 'switch', '-c', 'landed/820')
+  w.commit(a, { file: 'landed.txt', content: 'landed\n', msg: 'landed', daysAgo: 10 })
+  git(a, 'switch', 'main')
+  git(a, 'merge', '--ff-only', 'landed/820')
+  plant(w, { 'old/830': 45, 'solo/831': 10, 'tree/832': 10 })
+  git(a, 'push', 'origin', 'main', 'tree/832')
+  git(a, 'worktree', 'add', at(w, '832'), 'tree/832')
+  w.ghKnows({}, { issues: { 820: issueNode(), 830: issueNode(), 831: issueNode(), 832: issueNode() } })
+  // Every branch and worktree the questions name, as an option label or in a `worktree:` id.
+  const named = (s) => s.rounds.flat().flatMap((q) => [...q.options.map((o) => o.label), q.id])
+  const plan = (answers) => {
+    const { status, json, stderr } = w.cli(a, ['plan', '--answers', '-'], {}, { input: JSON.stringify(answers) })
+    assert.equal(status, 0, stderr)
+    return json.actions
+  }
+  const tree = fs.realpathSync(at(w, '832'))
+
+  const s = survey(w, '--source', 'github')
+  assert.deepEqual([s.mergedSet, s.issueDoneSet], [['landed/820'], ['old/830', 'solo/831', 'tree/832']])
+  assert.deepEqual(named(s).filter((x) => /830|831|832/.test(x)), [])
+  const kept = plan({ merged: 'none' })
+  assert.deepEqual(kept.map((x) => [x.kind, x.target, x.basis]), [
+    ['remove-worktree', tree, 'issue-done'], ['delete-remote', 'tree/832', 'issue-done'],
+    ['delete-local', 'old/830', 'issue-done'], ['delete-local', 'solo/831', 'issue-done'], ['delete-local', 'tree/832', 'issue-done'],
+  ])
+  assert.deepEqual(plan({ merged: 'all' }).filter((x) => x.target === 'landed/820').map((x) => [x.kind, x.basis]), [['delete-local', 'merged']])
+
+  const asked = named(survey(w))
+  for (const name of ['old/830', 'solo/831', `worktree:${tree}`]) assert.ok(asked.includes(name), name)
 })

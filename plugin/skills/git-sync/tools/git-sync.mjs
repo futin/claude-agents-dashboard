@@ -2212,19 +2212,23 @@ function chunks(xs, n) {
 // offered for deletion (§5). Push: only
 // records the survey flagged `unpushed`, and none at all when downgraded (§6). Worktrees: one that is dirty, detached, or on a branch outside the
 // merged set — a clean one on a merged-set branch goes with its branch instead. Locked and mid-rebase/bisect ones are never touched (§5, R18), and a
-// prunable one only needs the metadata prune apply runs anyway.
+// prunable one only needs the metadata prune apply runs anyway. A branch whose issue is done (R66) is a pool of its own that no question offers, whatever its
+// bucket: it and its worktrees leave every other pool here, so no answer, standing or given, can name them a second time.
 function offered(survey) {
   const byName = new Map(survey.branches.map((b) => [b.name, b]))
   const inSet = new Set(survey.mergedSet)
+  const done = new Set(survey.issueDoneSet)
+  const open = survey.branches.filter((b) => !done.has(b.name))
   return {
     byName,
     merged: survey.mergedSet.map((n) => byName.get(n)).filter(Boolean),
-    superseded: survey.branches.filter((b) => b.bucket === 'superseded'),
-    asked: survey.branches.filter((b) => b.bucket === 'abandoned' || b.bucket === 'gone-unproven'),
-    push: survey.downgraded ? [] : survey.branches.filter((b) => b.unpushed && b.local),
+    issueDone: survey.branches.filter((b) => done.has(b.name)),
+    superseded: open.filter((b) => b.bucket === 'superseded'),
+    asked: open.filter((b) => b.bucket === 'abandoned' || b.bucket === 'gone-unproven'),
+    push: survey.downgraded ? [] : open.filter((b) => b.unpushed && b.local),
     stashes: survey.stashes,
     worktrees: survey.worktrees.filter(
-      (wt) => !wt.locked && !wt.prunable && !wt.inProgress && (wt.dirty > 0 || wt.branch === null || !inSet.has(wt.branch)),
+      (wt) => !wt.locked && !wt.prunable && !wt.inProgress && !done.has(wt.branch) && (wt.dirty > 0 || wt.branch === null || !inSet.has(wt.branch)),
     ),
   }
 }
@@ -2362,17 +2366,19 @@ export function rounds(survey, modes = {}) {
   return { rounds: chunks(questions, PER_CALL), followups: { merged: chunks(picks, PER_CALL) }, unattended: unattended(survey, full), auto, autoModes }
 }
 
-// The opt-in standing answers (`survey --auto-merged --auto-clean`), for a user who wants the safe cleanup done without being asked even when a question
-// tool exists. Unlike `unattended` they never lose uncommitted work: a dirty worktree is always left as a question.
+// The opt-in standing answers (`survey --auto-merged --auto-clean --source github`), for a user who wants the safe cleanup done without being asked even when
+// a question tool exists. Unlike `unattended` they never lose uncommitted work: a dirty worktree is always left as a question.
 //   merged: every branch proven merged goes (its clean worktrees with it, as in "Delete all"), bar an unstarted one in a worktree (R50).
 //   clean: a clean worktree on a branch that is superseded, abandoned or gone-unproven is removed, branch kept — never an active or protected branch's
 //   (a live run may be using it), never a detached one (its HEAD may be the only ref to its commits). A superseded branch whose worktrees are ALL
 //   clean is deleted too, since its changes are already on origin/<trunk> (apply re-proves that, `supersededOnOrigin`); abandoned and gone-unproven
 //   branches are never auto-deleted, because nothing proves their content is elsewhere.
+//   issueDone: every branch of `issueDoneSet`, which only `--source github` fills. That flag is the user's approval, so there is no mode to look at (R66).
 // Built from `offered` like the questions, so `buildPlan` accepts them by construction. `plan` folds them into the user's answers.
 function autoAnswers(survey, o, modes) {
   const auto = {}
   if (modes.merged === true && o.merged.length > 0) auto.merged = 'all'
+  if (o.issueDone.length > 0) auto.issueDone = o.issueDone.map((b) => b.name)
   if (modes.clean === true) {
     const eligible = new Set(['superseded', 'abandoned', 'gone-unproven'])
     const wts = o.worktrees.filter((wt) => wt.dirty === 0 && wt.branch && eligible.has(o.byName.get(wt.branch)?.bucket))
@@ -2422,7 +2428,7 @@ function unattended(survey, o) {
   return answers
 }
 
-const ANSWER_KEYS = new Set(['carry', 'merged', 'superseded', 'asked', 'push', 'stashes', 'worktrees'])
+const ANSWER_KEYS = new Set(['carry', 'merged', 'issueDone', 'superseded', 'asked', 'push', 'stashes', 'worktrees'])
 const STASH_CHOICES = new Set(['branch-push', 'branch-local', 'drop', 'keep'])
 const WORKTREE_CHOICES = new Set(['keep', 'remove'])
 // §10.9: stash actions, worktree removals, branch pushes, remote deletions, local deletions. Stash first so a stash's branch exists before anything
@@ -2475,6 +2481,7 @@ export function buildPlan(survey, answers) {
   if (answers.merged === 'all') merged = o.merged
   else if (answers.merged === 'none') merged = []
   else merged = pick('merged', o.merged, SENTINELS['merged-pick'].label)
+  const issueDone = pick('issueDone', o.issueDone)
   const superseded = pick('superseded', o.superseded, SENTINELS.superseded.label)
   const asked = pick('asked', o.asked, SENTINELS.asked.label)
   if (survey.downgraded && Array.isArray(answers.push) && answers.push.length > 0) bad('a downgraded repo pushes no branches', answers.push)
@@ -2491,15 +2498,24 @@ export function buildPlan(survey, answers) {
     if (deleting.has(rec.name)) return
     deleting.add(rec.name)
     // #598: each deletion carries its own tip's proof; `?? rec.proof` keeps a survey.json written before per-tip proofs planning as it did.
-    const why = (tip) => (basis === 'merged' ? { basis, proof: tip.proof ?? rec.proof } : { basis })
-    if (rec.remote && !survey.downgraded) actions.push({ kind: 'delete-remote', target: rec.name, expectTip: rec.remote.sha, ...why(rec.remote) })
+    const why = (tip) => {
+      if (basis === 'merged') return { basis, proof: tip.proof ?? rec.proof }
+      return basis === 'issue-done' ? { basis, issue: rec.issue.number } : { basis }
+    }
+    if (rec.remote && !survey.downgraded) {
+      // R66: with no proof that the work landed, the copy on origin may go only while the local branch is where the survey saw it.
+      const local = basis === 'issue-done' ? { localTip: rec.local.sha } : {}
+      actions.push({ kind: 'delete-remote', target: rec.name, expectTip: rec.remote.sha, ...why(rec.remote), ...local })
+    }
     if (rec.local) actions.push({ kind: 'delete-local', target: rec.name, expectTip: rec.local.sha, ...why(rec.local) })
   }
   // R61: the one place a worktree's removal is written. On a merged branch it carries the `merged` basis, dirty or clean, picked or not, so `apply` proves the
-  // merge on origin before the files go. On any other branch, or detached, it is the user's pick and claims nothing.
+  // merge on origin before the files go. On a branch whose issue is done it names the issue and the branch, which `apply` checks again (R66). On any other
+  // branch, or detached, it is the user's pick and claims nothing.
   const worktreeRemoval = (wt) => {
     const action = { kind: 'remove-worktree', target: wt.path, expectTip: wt.head, force: wt.dirty > 0, expectDirty: wt.dirty }
     const rec = o.byName.get(wt.branch)
+    if (o.issueDone.includes(rec)) return { ...action, basis: 'issue-done', issue: rec.issue.number, branch: rec.name }
     if (rec?.bucket !== 'merged') return action
     return { ...action, basis: 'merged', proof: [rec.local, rec.remote].find((tip) => tip?.sha === wt.head)?.proof ?? rec.proof }
   }
@@ -2507,6 +2523,10 @@ export function buildPlan(survey, answers) {
   for (const rec of merged) {
     for (const wt of holdersOf(survey, rec.name)) actions.push(worktreeRemoval(wt))
     deleteBranch(rec, 'merged')
+  }
+  for (const rec of issueDone) {
+    for (const wt of holdersOf(survey, rec.name)) actions.push(worktreeRemoval(wt))
+    deleteBranch(rec, 'issue-done')
   }
   for (const rec of superseded) deleteBranch(rec, 'superseded')
   for (const rec of asked) deleteBranch(rec, 'picked')
