@@ -156,6 +156,12 @@ export interface Session {
    */
   processLive?: true;
   /**
+   * Set when the folder a resume would run in is no longer on disk, so `POST /api/spawn` would refuse one. `path` is the transcript's newest cwd, not
+   * {@link projectPath}: a session launched in the repo can move into a worktree and lose only that. `worktree` picks the words. **Absent, never null**, while
+   * the folder stands and on a row whose transcript names no cwd.
+   */
+  folderGone?: { path: string; worktree: boolean };
+  /**
    * `true` on an `incomplete` row whose newest turn has not ended: it went silent in the middle of its work, which one long command is enough for. The status
    * alone does not say so, because a turn that ended and waits for the user reads `incomplete` too, so a reader that has to know whether the turn is over asks
    * this field. It says nothing about the process, which may be gone. **Absent, never `false`**, the encoding `processLive` uses, and on no other status.

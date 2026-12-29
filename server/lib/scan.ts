@@ -16,6 +16,7 @@ import { SUBAGENT_DIR, subagentDirOf } from './subagent-usage.js';
 import { refreshCwd } from './token-refresh.js';
 import { DASHBOARD_ENTRYPOINT, HEADLESS_ENTRYPOINT } from './entrypoint.js';
 import { readSessionTasks } from './tasks.js';
+import { folderGoneOf } from './session-folder.js';
 import { repoNameFor } from './worktree-repo.js';
 import { claudeHome, defaultClaudeRoots, isClaudeOwned, normCwd } from './paths.js';
 import { readSessionAnalyticsLog, lessonForSession } from './sessionAnalyticsLog.js';
@@ -985,11 +986,13 @@ export function sessionFromRef(ref: TranscriptRef, opts: RowOptions): Session | 
   // A mark outlives the failure until the user acts, and the app may have imported the session by then: it holds it, so nothing is left to report.
   const handOverFailed = surface === 'dashboard' && !desktopOwned && !!opts.handOverFailedIds?.has(ref.id);
   const taskState = readSessionTasks(ref.file, projectPath);
+  const repo = repoNameFor(projectPath);
+  const folderGone = folderGoneOf({ cwd: parsed.cwd, projectPath, repo });
   return {
     id: ref.id,
     project,
     projectPath,
-    repo: repoNameFor(projectPath),
+    repo,
     // A row with no launch cwd is named only by its parsed `project`, which stands in.
     pickerProject: projectPath === null ? project : pickerProjectOf(projectPath, opts.claudeRoots ?? defaultClaudeRoots(opts.homeDir)),
     sessionName: parsed.sessionName || null,
@@ -1007,6 +1010,7 @@ export function sessionFromRef(ref: TranscriptRef, opts: RowOptions): Session | 
     permissionWait,
     ...(stopState ? { stopState } : {}),
     ...(processLive ? { processLive: true as const } : {}),
+    ...(folderGone ? { folderGone } : {}),
     ...(turnOpen ? { turnOpen: true as const } : {}),
     ...(desktopOwned ? { desktopOwned: true as const } : {}),
     ...(handOverFailed ? { handOverFailed: true as const } : {}),
