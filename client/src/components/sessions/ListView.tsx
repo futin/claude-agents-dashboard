@@ -69,7 +69,7 @@ function Row({ s, open, onToggle, onOpenChat }: { s: Session; open: boolean; onT
       <td><Dot status={s.status} /></td>
       <td>
         <div className="name">
-          <AccountTag s={s} />{s.sessionName || s.project}
+          <span className="t"><AccountTag s={s} />{s.sessionName || s.project}</span>
           {surface && <span className={`ag-pill surface ${surface.cls}`} title={surface.title}>{surface.label}</span>}
           {s.kaizenLesson && <span className="ag-pill kaizen" title={s.kaizenLesson}>kaizen</span>}
           <TaskPill s={s} />

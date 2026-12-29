@@ -326,8 +326,8 @@ export default function ChatDrawer({ session, onClose, spawnAvailable, desktopAv
         <div className="chat-head">
           <span className="chat-title">{session.sessionName || session.project}</span>
           {session.sessionName && <span className="proj-pill">{projectName(session)}</span>}
-          {folderInfo && <span className={`ag-pill surface ${folderInfo.cls}`} title={folderInfo.title}>{folderInfo.label}</span>}
           <span className="spacer" />
+          {folderInfo && <span className={`ag-pill surface ${folderInfo.cls}`} title={folderInfo.title}>{folderInfo.label}</span>}
           {handOver !== 'hidden' && (
             <div className="chat-desktop-wrap">
               <button
