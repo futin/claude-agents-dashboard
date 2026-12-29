@@ -5,7 +5,7 @@ import { useAccounts } from '../../hooks/useAccounts';
 import { useAnswerToken } from '../../hooks/useAnswerToken';
 import { accountFill, hasLogin } from '../../lib/accounts';
 import { formatAgo } from '../../lib/format';
-import { NETWORK_TEXT, postWrite, replyError } from '../../lib/postWrite';
+import { LONG_WRITE_TIMEOUT_MS, NETWORK_TEXT, postWrite, replyError } from '../../lib/postWrite';
 import { documentVisibility, startVisiblePoll } from '../../lib/visiblePoll';
 import { READ_ONLY_TEXT, needsTokenText } from '../../lib/writeRefusal';
 import type {
@@ -19,17 +19,26 @@ const READ_POLLS = 15;
 const COLORS: readonly AccountColor[] = ['a1', 'a2', 'a3', 'a4', 'a5', 'a6'];
 
 /** One write under `/api/accounts/`; null when it went through, else why it did not. */
-type Send = (path: string, body: object) => Promise<string | null>;
+type Send = (path: string, body: object, timeoutMs?: number) => Promise<string | null>;
 
 /** A login that is here and no longer works, as far as the last read of it tells. */
 const loginEnded = (a: AccountInfo): boolean => a.signedIn && (a.usageStatus === 'token-expired' || a.usageStatus === 'signed-out');
 
-/** Settings › Shared › Accounts: which account new sessions run on, what each is called, and signing one in. See docs/subsystems/accounts.md. */
+/** Whether an answer may move the focus: it is on the question that was answered, or nowhere, as a button that is disabled or taken away can leave it. */
+function focusIsFree(): boolean {
+  const el = document.activeElement;
+  return !el || el === document.body || el.closest('.sacc-ask') !== null;
+}
+
+/**
+ * Settings › Shared › Accounts: which account new sessions run on, what each is called, signing one in and removing one. See
+ * docs/subsystems/accounts.md.
+ */
 export function AccountsCard() {
   const { data, apply, reload } = useAccounts();
   const [token] = useAnswerToken();
-  const send: Send = async (path, body) => {
-    const r = await postWrite(`/api/accounts/${path}`, { token, body });
+  const send: Send = async (path, body, timeoutMs) => {
+    const r = await postWrite(`/api/accounts/${path}`, { token, body, timeoutMs });
     if (r.ok) { apply(r.body as AccountsResponse); return null; }
     if (r.refusal) return r.refusal === 'token' ? needsTokenText('Accounts', 'need') : READ_ONLY_TEXT;
     return r.status === 0 ? NETWORK_TEXT : replyError(r.body) ?? `The server answered ${r.status}.`;
@@ -37,10 +46,11 @@ export function AccountsCard() {
   return data && <Card data={data} send={send} reload={reload} />;
 }
 
-function Card({ data, send, reload }: { data: AccountsResponse; send: Send; reload: () => void }) {
+function Card({ data, send: post, reload }: { data: AccountsResponse; send: Send; reload: () => void }) {
   const { accounts, editable, signIn } = data;
   const several = accounts.length > 1;
   const waiting = signIn?.state === 'waiting' ? signIn : null;
+  const place = data.mac ? 'Mac' : 'machine';
   const [adding, setAdding] = useState(false);
   const [signInError, setSignInError] = useState<string | null>(null);
   const [defaultError, setDefaultError] = useState<string | null>(null);
@@ -50,15 +60,30 @@ function Card({ data, send, reload }: { data: AccountsResponse; send: Send; relo
   // The server's word, not `watched`: the login may have come back while Settings was closed.
   const back = signIn?.state === 'done' && signIn.reading ? accounts.find(a => a.accountUuid === signIn.accountUuid) : undefined;
   const reading = !!back && loginEnded(back) && !gaveUp;
+  /** The account whose removal is being asked about, or sent. */
+  const [asking, setAsking] = useState<string | null>(null);
+  const [removing, setRemoving] = useState(false);
+  /** The name of the account just removed, until the next thing done here. */
+  const [gone, setGone] = useState<string | null>(null);
   // State alone lets a second click through before the first one has rendered.
   const sending = useRef(false);
+  const sendingRemoval = useRef(false);
+  const addButton = useRef<HTMLButtonElement>(null);
   const nameInputs = useRef(new Map<string, HTMLInputElement>());
+  const send: Send = (path, body, timeoutMs) => { setGone(null); return post(path, body, timeoutMs); };
+  const canRemove = editable && !waiting;
+  const main = accounts.find(a => a.accountUuid === data.mainAccountUuid);
+  // An account that left the list and comes back must not come back with its question open.
+  const moot = asking !== null && !removing && !(canRemove && accounts.some(a => a.accountUuid === asking && a.removable));
+
+  useEffect(() => { if (moot) setAsking(null); }, [moot]);
 
   useEffect(() => {
     if (!waiting) return;
     setWatched(w => w ?? { asked: waiting.accountUuid });
     setGaveUp(false);
     setAdding(false);
+    setGone(null);
     const stop = startVisiblePoll({ ...documentVisibility(), poll: reload, intervalMs: SIGN_IN_POLL_MS, pollOnStart: false });
     // Whatever went wrong with a click was about this sign-in, which is over.
     return () => { stop(); setSignInError(null); };
@@ -88,8 +113,29 @@ function Card({ data, send, reload }: { data: AccountsResponse; send: Send; relo
     sending.current = false;
   }
 
+  function askRemoval(accountUuid: string) {
+    setAsking(accountUuid);
+    setGone(null);
+    setAdding(false);
+    setSignInError(null);
+  }
+
+  async function remove(a: AccountInfo, onRefused: (why: string) => void) {
+    if (sendingRemoval.current) return;
+    sendingRemoval.current = true;
+    setRemoving(true);
+    const why = await send(`${encodeURIComponent(a.accountUuid)}/remove`, {}, LONG_WRITE_TIMEOUT_MS);
+    sendingRemoval.current = false;
+    setRemoving(false);
+    setAsking(null);
+    if (why !== null) { onRefused(why); return; }
+    setWatched(null);
+    setGone(a.name);
+    if (focusIsFree()) addButton.current?.focus();
+  }
+
   return (
-    <SettingsGroup className="accts" title="Accounts" sub={`Claude logins on this ${data.mac ? 'Mac' : 'machine'}`}>
+    <SettingsGroup className="accts" title="Accounts" sub={`Claude logins on this ${place}`}>
       {several && (
         <SettingsRow name="New sessions run on" hint="Also used by routines, backlog-manager and audit-manager">
           <DefaultSelect data={data} onPick={async uuid => setDefaultError(await send('default', { accountUuid: uuid } satisfies AccountDefaultRequest))} />
@@ -103,6 +149,13 @@ function Card({ data, send, reload }: { data: AccountsResponse; send: Send; relo
           a={a}
           editable={editable}
           usageShown={data.usageShown}
+          place={place}
+          thenOn={main && main !== a && a.accountUuid === data.defaultAccountUuid ? main.name : null}
+          asking={asking === a.accountUuid}
+          removing={removing}
+          onAsk={canRemove && !removing ? () => askRemoval(a.accountUuid) : null}
+          onKeep={() => setAsking(null)}
+          onRemove={onRefused => void remove(a, onRefused)}
           onPatch={patch => send(encodeURIComponent(a.accountUuid), patch)}
           onSignIn={waiting || (reading && a === back) ? null : () => void startSignIn(a.accountUuid)}
           nameRef={el => { if (el) nameInputs.current.set(a.accountUuid, el); else nameInputs.current.delete(a.accountUuid); }}
@@ -114,6 +167,7 @@ function Card({ data, send, reload }: { data: AccountsResponse; send: Send; relo
           <p className="sacc-note">Sessions you move between accounts in a terminal are counted for the first account.</p>
         </>
       )}
+      {gone !== null && <p className="sacc-said" role="status">{gone} was removed. Its past sessions keep their badge.</p>}
       {watched && !waiting && signIn && <Ended signIn={signIn} asked={accounts.find(a => a.accountUuid === watched.asked)?.name} />}
       {waiting || adding ? (
         <Steps
@@ -131,7 +185,12 @@ function Card({ data, send, reload }: { data: AccountsResponse; send: Send; relo
       ) : (
         <>
           {signInError && <div className="sacc-err" role="alert">{signInError}</div>}
-          <button type="button" className="addb" disabled={!editable} onClick={() => { setAdding(true); setWatched(null); setSignInError(null); }}>Add account</button>
+          <button
+            ref={addButton} type="button" className="addb" disabled={!editable}
+            onClick={() => { setAdding(true); setWatched(null); setGone(null); setSignInError(null); if (!removing) setAsking(null); }}
+          >
+            Add account
+          </button>
         </>
       )}
     </SettingsGroup>
@@ -150,8 +209,20 @@ function DefaultSelect({ data, onPick }: { data: AccountsResponse; onPick: (uuid
   );
 }
 
-function AccountRow({ a, editable, usageShown, onPatch, onSignIn, nameRef }: {
+function AccountRow({ a, editable, usageShown, place, thenOn, asking, removing, onAsk, onKeep, onRemove, onPatch, onSignIn, nameRef }: {
   a: AccountInfo; editable: boolean; usageShown: boolean;
+  /** What the reader calls the computer the logins are on. */
+  place: string;
+  /** The account new sessions run on instead once this one is removed; null when that changes nothing. */
+  thenOn: string | null;
+  /** This account's question is open. */
+  asking: boolean;
+  /** A removal is being sent, of this account or another. */
+  removing: boolean;
+  /** null while no account can be removed. */
+  onAsk: (() => void) | null;
+  onKeep: () => void;
+  onRemove: (onRefused: (why: string) => void) => void;
   onPatch: (patch: AccountPatch) => Promise<string | null>;
   /** null while a sign-in is open, or this one's login is still to be read: one runs at a time. */
   onSignIn: (() => void) | null;
@@ -159,6 +230,8 @@ function AccountRow({ a, editable, usageShown, onPatch, onSignIn, nameRef }: {
 }) {
   const [picking, setPicking] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** *Remove* takes the focus as it comes back, but not when the question closed because the user went on to something else. */
+  const [refocus, setRefocus] = useState(false);
   // With usage off no login is read, so a dead one looks like any other.
   const again = loginEnded(a) || (a.signedIn && !usageShown);
   const save = async (patch: AccountPatch): Promise<boolean> => {
@@ -183,6 +256,14 @@ function AccountRow({ a, editable, usageShown, onPatch, onSignIn, nameRef }: {
             {!usageShown ? 'Limits are turned off' : a.readAtMs === null ? 'Limits not read yet' : `Limits read ${formatAgo(a.readAtMs)} ago`}
           </>
         ) : 'Not signed in here'}
+        {a.removable && !asking && (
+          <button
+            type="button" className="sacc-rm" aria-label={`Remove ${a.name}`} autoFocus={refocus} disabled={!onAsk}
+            onClick={() => { setRefocus(false); setError(null); onAsk?.(); }}
+          >
+            Remove
+          </button>
+        )}
       </span>
       {(again || !a.signedIn) && (
         <button type="button" className="addb sacc-in" disabled={!onSignIn} onClick={() => onSignIn?.()}>{again ? 'Sign in again' : 'Sign in'}</button>
@@ -197,8 +278,43 @@ function AccountRow({ a, editable, usageShown, onPatch, onSignIn, nameRef }: {
           ))}
         </div>
       )}
+      {asking && (
+        <RemoveQuestion
+          a={a} place={place} thenOn={thenOn} removing={removing}
+          onKeep={() => { setRefocus(true); onKeep(); }}
+          onRemove={() => onRemove(why => { setRefocus(focusIsFree()); setError(why); })}
+        />
+      )}
       {error && <div className="sacc-err" role="alert">{error}</div>}
       {a.ownItems.map(item => <p key={item} className="sacc-own">{item} is this account's own copy. Changes to your main setup do not reach it.</p>)}
+    </div>
+  );
+}
+
+function RemoveQuestion({ a, place, thenOn, removing, onKeep, onRemove }: {
+  a: AccountInfo; place: string; thenOn: string | null; removing: boolean; onKeep: () => void; onRemove: () => void;
+}) {
+  return (
+    <div
+      className="sacc-ask" role="group" aria-label={`Remove ${a.name}`}
+      tabIndex={-1} // a click on the text keeps the focus in here, and Escape working
+      onKeyDown={e => {
+        if (e.key !== 'Escape') return;
+        e.stopPropagation(); // overlays and popovers listen on the document and the window
+        if (!removing) onKeep();
+      }}
+    >
+      <p>
+        <b>Remove {a.name}?</b>
+        {a.signedIn
+          ? `Its login on this ${place} is signed out. Past sessions and usage stay. To use it again, sign in again.`
+          : 'It leaves this list. Its past sessions stay.'}
+        {thenOn !== null && ` New sessions then run on ${thenOn}.`}
+      </p>
+      <div className="sacc-acts">
+        <button type="button" className="stop-go" disabled={removing} onClick={onRemove}>{removing ? 'Removing…' : 'Remove account'}</button>
+        <button type="button" className="stop-cancel" autoFocus disabled={removing} onClick={onKeep}>Cancel</button>
+      </div>
     </div>
   );
 }

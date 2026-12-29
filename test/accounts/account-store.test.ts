@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { knownAccounts, patchAccount, setDefaultAccount } from '../../server/lib/account-store.js';
+import { knownAccounts, markRemoved, patchAccount, setDefaultAccount } from '../../server/lib/account-store.js';
 import type { AccountPatch } from '../../shared/types.js';
 
 async function test(name: string, fn: () => void | Promise<void>): Promise<boolean> {
@@ -38,6 +38,23 @@ function twoAccounts(): string {
 }
 
 const fileOf = (home: string): string => path.join(home, '.claude', 'dashboard', 'accounts.json');
+
+/** What `claude auth logout` leaves behind: the folder and its identity file, with nobody named in it. */
+const signOut = (home: string, name: string): void => fs.writeFileSync(path.join(home, name, '.claude.json'), '{}');
+
+const accountOf = (home: string, id: string) => knownAccounts({ homeDir: home }).accounts.find(a => a.accountUuid === id)!;
+const storedOf = (home: string, id: string): Record<string, unknown> =>
+  (JSON.parse(fs.readFileSync(fileOf(home), 'utf8')) as { accounts: Record<string, unknown>[] }).accounts.find(a => a.accountUuid === id)!;
+const storedDefault = (home: string): unknown => (JSON.parse(fs.readFileSync(fileOf(home), 'utf8')) as { defaultAccountUuid: unknown }).defaultAccountUuid;
+
+/** {@link twoAccounts} with B signed out and removed. */
+function removedB(): string {
+  const home = twoAccounts();
+  signOut(home, '.claude-b');
+  knownAccounts({ homeDir: home, nowMs: 1000, desktopUuids: [B] });
+  assert.deepEqual(markRemoved(B, { homeDir: home, nowMs: 2000 }), { ok: true });
+  return home;
+}
 
 /** `accounts.json` as this machine's first run would write it, with whatever the case wants on top. */
 function brief(home: string, nowMs = 1000, desktopUuids: string[] = []): unknown[] {
@@ -362,6 +379,152 @@ export async function run(): Promise<number> {
     assert.deepEqual(flags(), [[B, false], [A, true]]);
     plant(home, '.claude-a', A);
     assert.deepEqual(flags(), [[B, false], [A, true]]);
+  })) p++; else f++;
+
+  if (await test('a removed account says so and keeps its number, date, name, badge and colour', () => {
+    const home = twoAccounts();
+    knownAccounts({ homeDir: home, nowMs: 1000 });
+    assert.deepEqual(patchAccount(B, { name: 'Work', badge: 'W', color: 'a5' }, { homeDir: home }), { ok: true });
+    signOut(home, '.claude-b');
+    assert.deepEqual(markRemoved(B, { homeDir: home, nowMs: 7000 }), { ok: true });
+    const [a, b] = knownAccounts({ homeDir: home }).accounts;
+    assert.deepEqual([b.removed, b.number, b.addedAtMs, b.name, b.badge, b.color, b.folder], [true, 2, 1000, 'Work', 'W', 'a5', null]);
+    assert.equal(a.removed, false);
+    assert.equal(storedOf(home, B).removedAtMs, 7000);
+  })) p++; else f++;
+
+  if (await test('removing the default leaves the main account as default, and removing another one leaves the choice', () => {
+    const home = twoAccounts();
+    assert.deepEqual(setDefaultAccount(B, { homeDir: home }), { ok: true });
+    signOut(home, '.claude-b');
+    assert.deepEqual(markRemoved(B, { homeDir: home }), { ok: true });
+    assert.equal(storedDefault(home), null);
+    assert.equal(knownAccounts({ homeDir: home }).defaultUuid, A);
+
+    const other = twoAccounts();
+    plant(other, '.claude-c', C);
+    assert.deepEqual(setDefaultAccount(C, { homeDir: other }), { ok: true });
+    signOut(other, '.claude-b');
+    assert.deepEqual(markRemoved(B, { homeDir: other }), { ok: true });
+    assert.equal(knownAccounts({ homeDir: other }).defaultUuid, C);
+  })) p++; else f++;
+
+  if (await test('removing the default with no main login leaves no default', () => {
+    const home = twoAccounts();
+    assert.deepEqual(setDefaultAccount(B, { homeDir: home }), { ok: true });
+    signOut(home, '.claude-b');
+    fs.rmSync(path.join(home, '.claude.json'));
+    assert.deepEqual(markRemoved(B, { homeDir: home }), { ok: true });
+    assert.equal(knownAccounts({ homeDir: home }).defaultUuid, null);
+  })) p++; else f++;
+
+  if (await test('an account still signed in, an unknown one and a removed one cannot be removed', () => {
+    const home = twoAccounts();
+    knownAccounts({ homeDir: home });
+    const before = fs.readFileSync(fileOf(home), 'utf8');
+    assert.deepEqual(markRemoved(B, { homeDir: home }), { ok: false, error: 'Account 2 was signed in again meanwhile. Try again.' });
+    assert.equal(fs.readFileSync(fileOf(home), 'utf8'), before);
+    assert.deepEqual(markRemoved(uuid('e'), { homeDir: home }), { ok: false, error: 'unknown account' });
+    signOut(home, '.claude-b');
+    assert.deepEqual(markRemoved(B, { homeDir: home }), { ok: true });
+    assert.deepEqual(markRemoved(B, { homeDir: home }), { ok: false, error: 'unknown account' });
+  })) p++; else f++;
+
+  if (await test('a new sign-in brings a removed account back for good, in its old folder or in another', () => {
+    for (const folder of ['.claude-b', '.claude-b2']) {
+      const home = removedB();
+      plant(home, folder, B);
+      assert.equal(accountOf(home, B).removed, false, folder);
+      assert.ok(!('removedAtMs' in storedOf(home, B)), `${folder}: the mark is gone from the file`);
+      signOut(home, folder);
+      assert.equal(accountOf(home, B).removed, false, `${folder}: signing out again does not hide it`);
+    }
+  })) p++; else f++;
+
+  /** {@link knownAccounts}, with `meanwhile` run by another process between its first look at the folders and the moment it has the lock. */
+  const racing = (home: string, meanwhile: () => void) => {
+    const real = fs.mkdirSync;
+    let due = true;
+    fs.mkdirSync = ((...a: Parameters<typeof fs.mkdirSync>) => {
+      if (due) { due = false; fs.mkdirSync = real; meanwhile(); }
+      return real(...a);
+    }) as typeof fs.mkdirSync;
+    try { return knownAccounts({ homeDir: home, nowMs: 9000 }); } finally { fs.mkdirSync = real; assert.equal(due, false, 'it took the lock'); }
+  };
+
+  if (await test('an account that another process signs out again before the lock is had reads as removed', () => {
+    const home = removedB();
+    plant(home, '.claude-b', B);
+    const known = racing(home, () => signOut(home, '.claude-b'));
+    assert.deepEqual(known.accounts.map(a => [a.accountUuid, a.removed, a.folder !== null]), [[A, false, true], [B, true, false]]);
+    assert.equal(storedOf(home, B).removedAtMs, 2000, 'as the file says');
+  })) p++; else f++;
+
+  if (await test('accounts that another process signs in before the lock is had are in the answer with their folders, and saved', () => {
+    const home = removedB();
+    const D = uuid('d');
+    plant(home, '.claude-c', C); // what makes this read take the lock
+    const known = racing(home, () => { plant(home, '.claude-b', B); plant(home, '.claude-d', D); });
+    assert.deepEqual(known.accounts.map(a => [a.accountUuid, a.removed, a.folder && path.basename(a.folder.dir)]),
+      [[A, false, '.claude'], [B, false, '.claude-b'], [C, false, '.claude-c'], [D, false, '.claude-d']]);
+    assert.ok(!('removedAtMs' in storedOf(home, B)));
+    assert.deepEqual([storedOf(home, D).number, storedOf(home, D).addedAtMs], [4, 9000]);
+  })) p++; else f++;
+
+  if (await test("a return that cannot be written down, for another's lock or a read-only folder, still reads as not removed", () => {
+    const home = removedB();
+    plant(home, '.claude-b', B);
+    const before = fs.readFileSync(fileOf(home), 'utf8');
+    const lock = `${fileOf(home)}.lock`;
+    fs.writeFileSync(lock, 'someone');
+    assert.equal(accountOf(home, B).removed, false);
+    assert.equal(fs.readFileSync(fileOf(home), 'utf8'), before);
+    fs.unlinkSync(lock);
+    const dir = path.dirname(fileOf(home));
+    fs.chmodSync(dir, 0o555);
+    try {
+      assert.equal(accountOf(home, B).removed, false);
+      assert.equal(fs.readFileSync(fileOf(home), 'utf8'), before);
+    } finally {
+      fs.chmodSync(dir, 0o755);
+    }
+  })) p++; else f++;
+
+  if (await test('the desktop app naming a removed account does not bring it back, and its number is not given out again', () => {
+    const home = removedB();
+    const before = fs.readFileSync(fileOf(home), 'utf8');
+    assert.equal(knownAccounts({ homeDir: home, desktopUuids: [B] }).accounts[1].removed, true);
+    assert.equal(fs.readFileSync(fileOf(home), 'utf8'), before);
+    plant(home, '.claude-c', C);
+    assert.equal(accountOf(home, C).number, 3);
+  })) p++; else f++;
+
+  if (await test('a removed account can be neither changed nor made the default', () => {
+    const home = removedB();
+    const unknown = { ok: false, error: 'unknown account' };
+    assert.deepEqual(patchAccount(B, { name: 'Back' }, { homeDir: home }), unknown);
+    assert.deepEqual(setDefaultAccount(B, { homeDir: home }), unknown);
+  })) p++; else f++;
+
+  if (await test("a removed account's names stay taken, and the refusal says by whom", () => {
+    const home = twoAccounts();
+    plant(home, '.claude-c', C);
+    const rename = (name: string): string => { const r = patchAccount(A, { name }, { homeDir: home }); return r.ok ? 'ok' : r.error; };
+    assert.deepEqual(patchAccount(B, { name: 'Work' }, { homeDir: home }), { ok: true });
+    assert.deepEqual(patchAccount(C, { name: 'Side' }, { homeDir: home }), { ok: true });
+    signOut(home, '.claude-b');
+    assert.deepEqual(markRemoved(B, { homeDir: home }), { ok: true });
+    assert.equal(rename('WORK'), 'name is taken by a removed account');
+    assert.equal(rename('Account 2'), 'name is taken by a removed account');
+    assert.equal(rename('side'), 'name is taken');
+  })) p++; else f++;
+
+  if (await test('a removal date that is not a number makes the file untrusted', () => {
+    const home = twoAccounts();
+    fs.mkdirSync(path.dirname(fileOf(home)), { recursive: true });
+    const entry = { accountUuid: A, number: 1, addedAtMs: 1, removedAtMs: '5' };
+    fs.writeFileSync(fileOf(home), JSON.stringify({ version: 1, defaultAccountUuid: null, accounts: [entry] }));
+    assert.equal(knownAccounts({ homeDir: home }).editable, false);
   })) p++; else f++;
 
   console.log(`\n  Passed: ${p}   Failed: ${f}`);

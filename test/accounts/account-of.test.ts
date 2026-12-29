@@ -8,11 +8,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { accountAt, accountContext, currentAccount, type AccountContext } from '../../server/lib/account-of.js';
+import { accountAt, accountContext, currentAccount, rowAccounts, type AccountContext } from '../../server/lib/account-of.js';
 import { recordLaunch, type LaunchRecord } from '../../server/lib/account-launches.js';
 import { takeOverUsageFiles } from '../../server/lib/account-state.js';
-import { knownAccounts } from '../../server/lib/account-store.js';
+import { knownAccounts, markRemoved } from '../../server/lib/account-store.js';
 import { resetArchivedCache } from '../../server/lib/archived.js';
+import { launchAccount } from '../../server/lib/launch-account.js';
 import { resetListingCache } from '../../server/lib/transcript-listing.js';
 
 function test(name: string, fn: () => void): boolean {
@@ -155,6 +156,61 @@ export function run(): number {
       assert.deepEqual(knownAccounts({}).accounts.map(a => [a.accountUuid, a.number, a.desktopOnly]), [[B, 1, true], [A, 2, false]]);
       assert.equal(late.firstUuid, A);
       assert.equal(accountAt(late, { sessionId: 'old', atMs: 1, desktop: false, owner: null }), A);
+    } finally {
+      if (prev === undefined) delete process.env.HOME; else process.env.HOME = prev;
+      if (prevState === undefined) delete process.env.DASHBOARD_STATE_DIR; else process.env.DASHBOARD_STATE_DIR = prevState;
+      resetArchivedCache();
+      resetListingCache();
+    }
+  })) p++; else f++;
+
+  if (test('removing an account moves no record to another one, and its sessions cannot be continued on it', () => {
+    const prev = process.env.HOME;
+    const prevState = process.env.DASHBOARD_STATE_DIR;
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'account-of-'));
+    process.env.HOME = home;
+    process.env.DASHBOARD_STATE_DIR = path.join(home, 'state');
+    resetArchivedCache();
+    resetListingCache();
+    try {
+      fs.mkdirSync(path.join(home, '.claude', 'projects', '-p'), { recursive: true });
+      fs.writeFileSync(path.join(home, '.claude.json'), JSON.stringify({ oauthAccount: { accountUuid: A } }));
+      fs.mkdirSync(path.join(home, '.claude-b'));
+      const identityB = path.join(home, '.claude-b', '.claude.json');
+      fs.writeFileSync(identityB, JSON.stringify({ oauthAccount: { accountUuid: B } }));
+      // A is older than B, so what has no evidence and predates B can only be A's.
+      fs.mkdirSync(path.join(home, '.claude', 'dashboard'), { recursive: true });
+      fs.writeFileSync(path.join(home, '.claude', 'dashboard', 'accounts.json'), JSON.stringify({
+        version: 1, defaultAccountUuid: null, accounts: [{ accountUuid: A, number: 1, addedAtMs: 500 }, { accountUuid: B, number: 2, addedAtMs: 1000 }]
+      }));
+      const store = path.join(home, 'Library', 'Application Support', 'Claude', 'claude-code-sessions', B, 'org-1');
+      fs.mkdirSync(store, { recursive: true });
+      fs.writeFileSync(path.join(store, 'local_1.json'), JSON.stringify({ isArchived: false, cliSessionId: 'desk' }));
+      fs.writeFileSync(path.join(home, '.claude', 'projects', '-p', 'owned.jsonl'),
+        `${JSON.stringify({ type: 'session-owner', accountUuid: B })}\n${JSON.stringify({ type: 'user', timestamp: new Date(3000).toISOString(), cwd: home,
+          message: { role: 'user', content: 'hi' } })}\n`);
+      recordLaunch({ sessionId: 'moved', accountUuid: B, atMs: 2000 });
+
+      const records: [string, number, boolean, string | null, string | null][] = [
+        ['old', 999, false, null, A], ['on-a', 2500, false, A, A], ['on-b', 2500, false, B, B],
+        ['moved', 2500, false, A, B], ['owned', 2500, false, B, B], ['desk', 2500, true, null, B]
+      ];
+      const answers = (): unknown[] => {
+        const c = accountContext()!;
+        const row = rowAccounts()!;
+        return records.map(([sessionId, atMs, desktop, owner]) => [
+          accountAt(c, { sessionId, atMs, desktop, owner }),
+          currentAccount(c, { sessionId, lastRecordMs: atMs, desktop, owner }),
+          row({ sessionId, lastRecordMs: atMs, desktop, owner })
+        ]);
+      };
+      const expected = records.map(r => [r[4], r[4], r[4]]);
+      assert.deepEqual(answers(), expected, 'before');
+      fs.writeFileSync(identityB, '{}');
+      assert.deepEqual(markRemoved(B), { ok: true });
+      assert.deepEqual(knownAccounts().accounts.filter(a => !a.removed).map(a => a.accountUuid), [A]);
+      assert.deepEqual(answers(), expected, 'after');
+      assert.deepEqual(launchAccount({ resumeId: 'owned' }), { refuse: { status: 409, error: 'account is not signed in' } });
     } finally {
       if (prev === undefined) delete process.env.HOME; else process.env.HOME = prev;
       if (prevState === undefined) delete process.env.DASHBOARD_STATE_DIR; else process.env.DASHBOARD_STATE_DIR = prevState;

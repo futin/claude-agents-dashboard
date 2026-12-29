@@ -4,7 +4,8 @@ Several Claude logins on one machine, each in its own config folder. The dashboa
 one a session belongs to. The user picks the account; nothing switches by itself, not even at a usage limit.
 
 With one known account the dashboard looks and works as it did before there were accounts: no badge, no field in the start panel, nothing to continue on, no
-[switcher in the header](account-header.md#several-accounts-the-switcher). Only the Accounts card in Settings is there. With no account at all (a container that
+[switcher in the header](account-header.md#several-accounts-the-switcher). Only the Accounts card in Settings is there. A [removed](#removing) account does
+not count as known here; what stays is the badge on its own sessions, and *Continue on …* where a reply cannot run. With no account at all (a container that
 sees no `~/.claude.json`) the limits come from `CLAUDE_CREDENTIALS_JSON`, a
 launch gets the environment it always got, and the usage files stay in the state folder itself. The same holds for a launch on a machine whose `~/.claude` has
 no login while another `~/.claude-*` folder has one: until a default is picked, a new session runs on what plain `claude` finds (an API key, Bedrock).
@@ -52,8 +53,9 @@ each account.
 far, never reused), the time it was first seen, and the name, badge and colour the user gave it. Until named it is "Account N" with badge "N". An e-mail address
 is never used as a name, and only the default account's address reaches the client, in `AccountResponse.profile.email`.
 
-The file is per machine, not per checkout or login, so a production and a dev dashboard agree. It is never resolved through `CLAUDE_CONFIG_DIR`. The server only
-adds entries; everything else changes by the user's edit, and an account whose folder disappears stays listed. Several servers write it, so a write takes a lock
+The file is per machine, not per checkout or login, so a production and a dev dashboard agree. It is never resolved through `CLAUDE_CONFIG_DIR`. The server
+adds entries and takes the [removal](#removing) mark off an account that is signed in again; everything else changes by the user's edit. No entry is ever
+dropped, and an account whose folder disappears stays listed. Several servers write it, so a write takes a lock
 file and starts from a fresh read. Only an edit waits for that lock, for up to 1 s, and it blocks the server meanwhile. Reading the accounts, which every poll
 does, tries it once and never waits: when another server holds it, the accounts are listed as they are and a new one is added by a later read (#862). Neither of two faults is ever "repaired", and in both the accounts cannot be edited:
 
@@ -63,15 +65,16 @@ does, tries it once and never waits: when another server holds it, the accounts 
   works, and so does a reply to a session whose account can be told; an older one that only rule 5 below could place reads *Unknown* and its replies are
   refused, because the file also held when each account was first seen. With one login here nothing is refused: the choice can only mean that one.
 - **A folder that cannot be written:** a launch on any account but the main one is refused, because it could not be recorded. So is a reply on the main account
-  to a session that would then go on reading as another account's.
+  to a session that would then go on reading as another account's. One that would go on reading as *Unknown* is refused only while two or more are listed.
 
 **New sessions run on** is the default account, the main one until the user picks another. backlog-manager, audit-manager and every other caller that names no
 account get it. So do [routines](routine-runs.md#the-account), and the readers that know only one account: `/api/sessions`, `/api/account`,
 `/api/usage/profile` and `/api/hub/widgets` report its limits, because a caller that holds work back on those numbers needs the ones its sessions will use.
 A Lookout tile can [name another account](hub-widgets.md#the-account-choice).
 
-`GET /api/accounts` lists the accounts with their limits. `POST /api/accounts/:uuid` changes a name, badge or colour (400 with the reason), and
-`POST /api/accounts/default` picks the default (409). Every write that succeeds answers with the whole list.
+`GET /api/accounts` lists the accounts with their limits, and apart from them, in `removed`, the [removed](#removing) ones. `POST /api/accounts/:uuid`
+changes a name, badge or colour (400 with the reason), `POST /api/accounts/default` picks the default (409), and `POST /api/accounts/:uuid/remove` removes
+one (409). Every write that succeeds answers with the whole list.
 
 ## Starting and continuing
 
@@ -85,7 +88,9 @@ A Lookout tile can [name another account](hub-widgets.md#the-account-choice).
 | Continue (`resume` and `account`) | that one, same session id |
 | Copy (`resume`, `account` and `copy`) | that one, as a new session; the original is only read |
 
-On a machine that knows one account, a session of that account runs on its folder, and any other session where a new one would.
+On a machine that knows one account, a session of that account runs on its folder, and any other session where a new one would. With one account listed beside
+[removed](#removing) ones it is the same for a session that no account can be named for, or only one this machine never held; the session of a removed account is
+refused. With two or more listed, every one of these is refused, because nothing says whose limit the reply should spend.
 
 An account that cannot be used is a 409 with its reason: `unknown account`, `account is not signed in`, `account folder holds another account`,
 `account does not share its sessions` or `launches cannot be recorded`. A new session without `account` is also refused while the default
@@ -94,11 +99,13 @@ An account that cannot be used is a 409 with its reason: `unknown account`, `acc
 **Claude itself refuses to resume a session on another login than the one it began on**, because the history would go through an account whose organisation's
 admins may be able to read it (2.1.354, exit 1 before anything is written). `--allow-account-switch` answers that refusal, and the dashboard passes it only on
 the user's say-so: when the request names the account, and on later replies to a session moved that way. The launch they moved it with says so in the log
-(`switched`); merely being in the log is no consent, as every launch is. With one account it is never passed. Every other resume goes without it and is refused
+(`switched`); merely being in the log is no consent, as every launch is. With one known account it is never passed. Every other resume goes without it and is refused
 by the CLI as before. The control says under the button that the account gets the whole conversation. A copy needs no flag.
 
 **Continue on …** (`client/src/lib/continueOn.ts`) shows on a session that stopped at a usage limit, and on one whose own account is unknown or signed out,
-where a plain reply is refused, as long as another account has a login here. It offers the signed-in account with the most room, meaning the lowest value of its
+where a plain reply is refused, as long as another account has a login here. With only one account left listed beside a [removed](#removing) one it shows on the
+sessions of the removed account, and on those of an account this machine never held, whose plain reply Claude itself refuses. On a session nobody can be named
+for it does not show then, because a plain reply runs. It offers the signed-in account with the most room, meaning the lowest value of its
 fuller limit; the default account wins a tie, then the lowest number. An account at 100% is not offered, and one without a reading comes last as "limits
 unknown". A spend limit looks the same on disk and gets the same button, though an organisation's limit will probably stop the second account too.
 
@@ -165,16 +172,17 @@ state folder. `accounts/unknown/` takes the tokens nobody here can place, and th
 - **The ledger ticks once per round for all accounts**, after the fetches but at most 10 s later. The transcripts are walked once however many accounts there
   are, and also when no login is usable, because the tokens were still spent. Each record goes to its account's ledger by the order above. The records a copy
   brought along are skipped, so nothing counts twice.
-- The [5-hour alerts](push-delivery.md#the-usage-events-usage-limit-and-usage-reset) watch every login, and name the account once there are two.
+- The [5-hour alerts](push-delivery.md#the-usage-events-usage-limit-and-usage-reset) watch every login, and name the account once two are listed.
 
 ### The Usage pages
 
 `/api/usage/profile`, `/api/usage/rates` and `/api/usage/history` answer for `?account=<accountUuid>`, and without the parameter for the default account, so
-callers from before accounts read what they did. An id this machine does not list is a 404 `unknown account`, never the default's numbers under another name
+callers from before accounts read what they did. An id this machine does not know is a 404 `unknown account`, never the default's numbers under another name
 (`usageAccountParam` in `server/api.ts`).
 
-`GET /api/usage/accounts` adds up each account's ledger over the last 7 days (`accountTokens` in `server/lib/account-usage.ts`): a count per listed account,
-and `unknown` for the sessions nobody can be named for. The counts come from the transcripts of this machine, so neither claude.ai nor another machine is in
+`GET /api/usage/accounts` adds up each account's ledger over the last 7 days (`accountTokens` in `server/lib/account-usage.ts`): a count per known account,
+removed ones included, and `unknown` for the sessions nobody can be named for. The counts come from the transcripts of this machine, so neither claude.ai nor
+another machine is in
 them. `fromT` is set where counting began less than 7 days ago, and the page then says since when. What the pages show is in
 [usage-tab](usage-tab.md#several-accounts).
 
@@ -199,3 +207,72 @@ command. *Cancel* undoes a sign-in only where the folder was made for it: a logi
 reported. Signing in to an account that has a folder already reports `already`; signing in again as somebody else reports `changed`, and the folder then belongs
 to the new account. `other` is a sign-in for a listed account without a folder that brought a different, new one: that one is added. `reading` stands beside the
 outcome until the new login's limits have been read once; the card keeps that row's button shut for as long, half a minute at most.
+
+## Removing
+
+*Remove* in the account's row in Settings › Shared › Accounts asks in the same row, then `POST /api/accounts/:uuid/remove` (body `{}`, behind the write gate)
+runs `server/lib/account-remove.ts`. It takes an account off this machine's lists and signs its login out. It is not offered for an account that plain `claude`
+may run on, because signing that out would sign out plain `claude`. That is every account with a login in one of these folders, one of which is always the
+[main](#login-folders) one:
+
+- `~/.claude`;
+- the folder in the server's own `CLAUDE_CONFIG_DIR`, also when it is not the main one: the shell that started the server has the variable set as well. A
+  server started without it can remove that account.
+
+A folder counts as one of them when it is the same directory on disk, so a link to `~/.claude` or another spelling of its path is no way around it, and so does
+one that cannot be looked at. This is checked again right before each sign-out.
+
+In this order:
+
+1. **Refuse**, with a 409 and the first reason that holds: `accounts cannot be edited here`; `unknown account` (not listed, or removed already); `the main
+   account cannot be removed` (one of the accounts above); `a sign-in is already open`, or `an account is being removed` while another removal runs; a token
+   renewal running in one of the account's folders, which could write the login back; and sessions running on the account.
+2. **Sign out** every folder that holds the account (two can): `claude auth logout`, the program of `claudeCommand`, in the environment a sign-in gets, with
+   20 s and then 3 s after its SIGTERM. An account without a folder skips this.
+3. **Check** that each folder no longer names the account. That is what counts, not the exit code, which is 0 also where there was no login. One that still does
+   is a 409 `<name> could not be signed out. Try again.`, or `<name> could not be signed out: claude could not be started.`; nothing is marked, and the server
+   log says how the command ended.
+4. **Mark** the entry in `accounts.json` with `removedAtMs`. A default choice naming it goes back to the main account,
+   which the question says in that case (`mainAccountUuid`). Where the mark cannot be written, the
+   answer is the store's reason, the account reads *Not signed in here*, and a second *Remove* only has to mark it. An account that has a login in a new folder
+   by then is not marked: `<name> was signed in again meanwhile. Try again.`
+
+While a removal runs, no sign-in starts, and **no token renewal** starts in any folder. An account can have two: signing the first one out makes the second the
+account's, whose expired token would be renewed at once, and that could sign the account in again.
+
+**Running sessions** are live processes, idle ones too, since they hold the login. One counts when it is in the `sessions/` registry of one of the account's
+folders, or when the process list names it and its newest launch in the [launch log](#the-launch-log) names this account; a session with no launch goes by the
+owner its transcript names. Each counts once. Sessions of the desktop app are not counted: they run on the app's own login, which removing does not touch. A
+process list that cannot be read holds nothing up.
+
+**What stays.** The dashboard deletes nothing in the login folder. `claude auth logout` takes the login out of it; what that does to the macOS Keychain entry
+has not been tried with a real login. The entry in `accounts.json` keeps its number, date, name, badge and colour, so older records are still charged to this
+account. Its usage history and learned week stay on disk, out of reach of the pages until it is back.
+
+**Who still sees it.** `AccountsResponse.accounts` leaves it out, so Settings, the start panel, the header switcher and the Usage rows do not show it, and
+nothing can be started on it. Besides:
+
+- Its sessions keep their badge, also with one listed account, where the others show none. Where no other account is known, no session has one.
+- A plain reply to them is refused (`account is not signed in`) while another account has a login here, and *Continue on …* is offered instead. With one account
+  listed, a session nobody can be named for runs on that one ([Starting and continuing](#starting-and-continuing)).
+- With two or more accounts listed, its tokens are a *<name> (removed)* share on [Usage](usage-tab.md#several-accounts) while it has any, or the other shares
+  would be wrong. With one left, Usage is the ordinary one-account page, so they are shown nowhere.
+- A [Lookout tile](hub-widgets.md#the-account-choice) is no longer offered it; one that names it already keeps its sessions.
+- Renaming another account to its name is refused (`name is taken by a removed account`), and renaming it or making it the default answers `unknown account`.
+
+**It comes back** by being signed in to again, in the dashboard or in a terminal, with its name, badge and history: an account is removed only while its entry
+is marked *and* no login folder holds it, and the next read that finds such a folder deletes the mark. The desktop app naming it does not bring it back. *Add
+account* makes a new folder even then; plans and file history of the old one stay where they are.
+
+**Known limits.**
+
+- Removal is per machine. Sessions of a terminal on another machine are not counted, and neither other machines nor claude.ai are touched.
+- A second server on this machine is not held back: it may start a sign-in or a renewal meanwhile, or remove the same account, and then finds it gone.
+- A session that starts between the count and the sign-out, or a later step of a routine that is between two steps, fails with a login error. It can be
+  continued on another account. A session launched here and since resumed elsewhere on another login may be counted too.
+- The page waits 5 minutes for the answer; a sign-out that hangs takes 23 s per login folder. A removal that takes longer still reads *Could not
+  reach the server.* while it goes on; the list shows how it ended once it is read again.
+
+Tests: `test/accounts/account-remove.test.ts` (with a fake `claude`), `account-store.test.ts`, `account-of.test.ts`, `test/api/api-accounts.test.ts` and
+`test/settings/accounts-card-components.test.ts`.
+

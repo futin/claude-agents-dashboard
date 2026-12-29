@@ -93,6 +93,24 @@ export async function run(): Promise<number> {
       await m.unmount();
     }));
 
+    tally(await test('a removed account\'s tokens have a segment and a key of their own, and no row', async () => {
+      const accounts = { ...LIST, removed: [{ accountUuid: 'acct-7', name: 'Old work', badge: 'OW', color: 'a4' as const }] };
+      const m = await mount({ accounts, tokens: () => json({ ...TOKENS, accounts: [...TOKENS.accounts, { accountUuid: 'acct-7', tokens: 5_000_000 }] }) });
+      assert.strictEqual(rows(m).length, 3);
+      assert.deepStrictEqual([...$(m.container, '.share').children].map(e => (e as HTMLElement).style.background),
+        ['var(--a1)', 'var(--a2)', 'var(--a4)', 'var(--ink3)']);
+      assert.deepStrictEqual(texts(m.container, '.skey > span'),
+        ['T1Timify 1 312.00M', 'T2Personal 41.00M', 'T3Timify 3 0', 'OWOld work (removed) 5.00M', 'Unknown 3.00M']);
+      await m.unmount();
+    }));
+
+    tally(await test('a token answer drawn from a server that sends no removed accounts has the listed ones', async () => {
+      const { removed: _, ...older } = LIST;
+      const m = await mount({ accounts: older as AccountsResponse });
+      assert.deepStrictEqual(texts(m.container, '.skey > span'), ['T1Timify 1 312.00M', 'T2Personal 41.00M', 'T3Timify 3 0', 'Unknown 3.00M']);
+      await m.unmount();
+    }));
+
     tally(await test('what the token sheet says when the count is short, off, empty, failed or on its way', async () => {
       const fromT = Date.now() - 30 * 3_600_000;
       const none = { ...TOKENS, accounts: [], unknown: 0 };

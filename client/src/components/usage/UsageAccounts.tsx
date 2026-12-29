@@ -1,9 +1,9 @@
 /** The Usage pages while *All accounts* is shown: the accounts with their own limits and forecast, and on Forecast what each spent. There is no figure for
  * all of them together, since every account has its own limit. */
-import type { AccountInfo, AccountsResponse } from '../../../../shared/types';
+import type { AccountInfo, AccountsResponse, RemovedAccount } from '../../../../shared/types';
 import { useAccounts } from '../../hooks/useAccounts';
 import { useUsageByAccount } from '../../hooks/useUsageByAccount';
-import { accountFill, accountLine, limitsOf } from '../../lib/accounts';
+import { accountFill, accountLine, limitsOf, removedAccounts } from '../../lib/accounts';
 import { fmtTok, formatResetTime } from '../../lib/format';
 import { serverNow } from '../../lib/serverClock';
 import type { UsageTab } from '../../lib/settings';
@@ -30,7 +30,7 @@ export function UsageAccounts({ data, tab }: { data: AccountsResponse; tab: Usag
           {data.accounts.map(a => <Row key={a.accountUuid} account={a} usageShown={data.usageShown} nowMs={nowMs} onPick={() => pick(a.accountUuid)} />)}
         </div>
       </Sheet>
-      {tab === 'forecast' && <Tokens accounts={data.accounts} />}
+      {tab === 'forecast' && <Tokens accounts={data.accounts} removed={removedAccounts(data)} />}
     </div>
   );
 }
@@ -61,9 +61,9 @@ function Gauge({ label, pct }: { label: string; pct: number | null }) {
   );
 }
 
-function Tokens({ accounts }: { accounts: AccountInfo[] }) {
+function Tokens({ accounts, removed }: { accounts: AccountInfo[]; removed: RemovedAccount[] }) {
   const { tokens, loading } = useUsageByAccount();
-  const shares = tokens ? tokenShare(tokens, accounts) : [];
+  const shares = tokens ? tokenShare(tokens, accounts, removed) : [];
   const notice = tokens && notRecording(tokens);
   const spent = shares.filter(s => s.tokens > 0);
   return (
@@ -74,12 +74,12 @@ function Tokens({ accounts }: { accounts: AccountInfo[] }) {
       {spent.length > 0 && (
         <>
           <div className="share" aria-hidden="true">
-            {spent.map(s => <i key={s.key} style={{ width: `${s.pct}%`, background: s.account ? accountFill(s.account.color) : 'var(--ink3)' }} />)}
+            {spent.map(s => <i key={s.key} style={{ width: `${s.pct}%`, background: s.tag ? accountFill(s.tag.color) : 'var(--ink3)' }} />)}
           </div>
           <div className="skey">
             {shares.map(s => (
               <span key={s.key}>
-                {s.account && <span className="atag" aria-hidden="true"><i style={{ background: accountFill(s.account.color) }}>{s.account.badge}</i></span>}
+                {s.tag && <span className="atag" aria-hidden="true"><i style={{ background: accountFill(s.tag.color) }}>{s.tag.badge}</i></span>}
                 {s.name} <b>{fmtTok(s.tokens)}</b>
               </span>
             ))}

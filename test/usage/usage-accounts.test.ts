@@ -59,17 +59,35 @@ export function run(): number {
   const two = [account(1), account(2, { name: 'Personal' })];
 
   tally(test('the shares add up to the whole, in the list\'s order, Unknown last', () => {
-    const shares = tokenShare(tokens({ 'acct-2': 30, 'acct-1': 60 }, 10), two);
-    assert.deepStrictEqual(shares.map(s => [s.name, s.account?.accountUuid ?? null, s.tokens, Math.round(s.pct)]),
-      [['Timify 1', 'acct-1', 60, 60], ['Personal', 'acct-2', 30, 30], ['Unknown', null, 10, 10]]);
+    const shares = tokenShare(tokens({ 'acct-2': 30, 'acct-1': 60 }, 10), two, []);
+    assert.deepStrictEqual(shares.map(s => [s.name, s.tag?.badge ?? null, s.tokens, Math.round(s.pct)]),
+      [['Timify 1', 'T1', 60, 60], ['Personal', 'T2', 30, 30], ['Unknown', null, 10, 10]]);
     assert.strictEqual(new Set(shares.map(s => s.key)).size, 3);
-    const thirds = tokenShare(tokens({ 'acct-1': 1, 'acct-2': 1 }, 1), two);
+    const thirds = tokenShare(tokens({ 'acct-1': 1, 'acct-2': 1 }, 1), two, []);
     assert.ok(Math.abs(thirds.reduce((sum, s) => sum + s.pct, 0) - 100) < 1e-9);
   }));
 
   tally(test('Unknown is left out at 0, an account the answer does not hold has 0, and nothing at all divides nothing', () => {
-    assert.deepStrictEqual(tokenShare(tokens({ 'acct-1': 5 }, 0), two).map(s => [s.name, s.tokens, s.pct]), [['Timify 1', 5, 100], ['Personal', 0, 0]]);
-    assert.deepStrictEqual(tokenShare(tokens({ 'acct-1': 0, 'acct-2': 0 }, 0), two).map(s => s.pct), [0, 0]);
+    assert.deepStrictEqual(tokenShare(tokens({ 'acct-1': 5 }, 0), two, []).map(s => [s.name, s.tokens, s.pct]), [['Timify 1', 5, 100], ['Personal', 0, 0]]);
+    assert.deepStrictEqual(tokenShare(tokens({ 'acct-1': 0, 'acct-2': 0 }, 0), two, []).map(s => s.pct), [0, 0]);
+  }));
+
+  const gone = { accountUuid: 'acct-7', name: 'Personal', badge: 'OW', color: 'a4' as const };
+  const older = { accountUuid: 'acct-8', name: 'Older', badge: 'OL', color: 'a3' as const };
+
+  tally(test('a removed account\'s tokens keep their share, after the listed ones and before Unknown', () => {
+    const shares = tokenShare(tokens({ 'acct-7': 30, 'acct-1': 60 }, 10), [account(1, { name: 'A' })], [gone]);
+    assert.deepStrictEqual(shares.map(s => [s.key, s.name, s.tag, s.tokens, Math.round(s.pct)]), [
+      ['acct-1', 'A', { badge: 'T1', color: 'a1' }, 60, 60],
+      ['acct-7', 'Personal (removed)', { badge: 'OW', color: 'a4' }, 30, 30],
+      ['unknown', 'Unknown', null, 10, 10]
+    ]);
+  }));
+
+  tally(test('a removed account without tokens is left out, and each one with tokens is there', () => {
+    assert.deepStrictEqual(tokenShare(tokens({ 'acct-1': 5, 'acct-7': 0 }, 0), two, [gone, older]).map(s => s.name), ['Timify 1', 'Personal']);
+    assert.deepStrictEqual(tokenShare(tokens({ 'acct-7': 3, 'acct-8': 1 }, 0), [], [gone, older]).map(s => [s.name, s.pct]),
+      [['Personal (removed)', 75], ['Older (removed)', 25]]);
   }));
 
   console.log(`\n  ${p} passed, ${f} failed`);

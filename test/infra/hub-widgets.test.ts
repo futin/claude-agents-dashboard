@@ -236,6 +236,24 @@ export async function run(): Promise<number> {
     assert.deepStrictEqual(wanted, []);
   }));
 
+  const oneRemoved = () => [two()[0]!, { ...two()[1]!, removed: true }];
+
+  check(await testAsync('the options leave a removed account out', async () => {
+    const { ask } = accountsHub({ accounts: oneRemoved });
+    for (const widget of ['usage', 'sessions']) {
+      assert.deepStrictEqual((await ask(`/${widget}/params/account/options`))?.json, { options: [{ value: 'u-a', label: 'Main' }] });
+    }
+  }));
+
+  check(await testAsync('a tile that names a removed account keeps its sessions, and its usage reads as signed out', async () => {
+    const { wanted, subtitles } = sessionsHub([session({ accountUuid: 'u-b' })], { accounts: oneRemoved });
+    assert.deepStrictEqual(await subtitles('account=u-b'), ['opus · ctx 42%']);
+    assert.deepStrictEqual(await subtitles(), ['Spare · opus · ctx 42%']);
+    assert.deepStrictEqual(wanted, ['u-b', null]);
+    const { ask } = accountsHub({ accounts: oneRemoved, usage: () => ({ usage: null, status: 'signed-out' }) });
+    assert.deepStrictEqual(await ask('/usage', 'account=u-b'), { status: 500, json: { error: 'usage signed-out' } });
+  }));
+
   check(await testAsync('checkWidgets finds nothing wrong with and without an account', async () => {
     const cases = ['usage', 'sessions'].flatMap((widget): NonNullable<Parameters<typeof checkWidgets>[1]> => [{ widget, params: {} }, { widget, params: { account: 'u-b' } }]);
     assert.deepStrictEqual(await checkWidgets(accountsHub().hub, cases), []);

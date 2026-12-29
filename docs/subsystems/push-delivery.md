@@ -75,7 +75,8 @@ through the same master switch, per-event checkbox, desk/phone routing and trans
 - **Stale resets are retired silently.** A reset first noticed more than 60 minutes after it happened (server down, recording off) is marked done without a
   push (`RESET_STALE_MS`). A hit with no `resetsAt` measures that hour from the last reading that still saw 100%.
 - **Per account.** Every login folder is watched, and the claim file keeps one window per `accountUuid`, so two accounts at their limit push twice and each gets
-  its own reset. On a machine that lists two or more accounts the title starts with the account's name: *Personal: 5-hour limit reached*.
+  its own reset. On a machine that lists two or more accounts the title starts with the account's name: *Personal: 5-hour limit reached*. A
+  [removed](accounts.md#removing) account is not listed.
 - **An older server beside this one** keeps its claim in `usage-alerts.json`, by e-mail address, and drops every record but its own account's each minute. That
   is why this one has a file of its own. It only reads the old one (`olderRecord`), so a window pushed there is not pushed again after an update; until the
   older server is restarted on this version, a hit or a reset can still arrive twice, once from each.

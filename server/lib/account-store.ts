@@ -1,6 +1,7 @@
 /**
  * account-store.ts — `~/.claude/dashboard/accounts.json`: every account this machine has seen, with its number, and the name, badge, colour and default the
- * user chose. The server only ever adds an entry; everything else in the file changes by the user's edit (`docs/subsystems/accounts.md`).
+ * user chose. The server only ever adds an entry, and takes the removal mark off one that is signed in again; everything else in the file changes by the
+ * user's edit (`docs/subsystems/accounts.md`). No entry is ever dropped: a removed account is one carrying a mark.
  *
  * Several servers share the file (production, a dev server, another checkout), so a write takes a lock file and starts from a fresh read: an atomic rename
  * alone would let two servers each write back the other's old copy. A file that does not parse, or a folder that cannot be written, is never "repaired":
@@ -36,6 +37,8 @@ export interface KnownAccount {
   badgeSet: boolean;
   /** First seen in the desktop app's store, with no login here then: never the account that ran what is older than the list. */
   desktopOnly: boolean;
+  /** The user removed it and no folder here is signed in to it since. Still listed, so that older records stay its own. */
+  removed: boolean;
   /** null: known, but no folder on this machine is signed in to it. */
   folder: LoginFolder | null;
 }
@@ -167,25 +170,39 @@ function addMissing(store: StoredFile, uuids: readonly string[], folders: readon
   return store.accounts.length > before;
 }
 
+const signedInAgain = (a: StoredAccount, folders: readonly LoginFolder[]): boolean =>
+  a.removedAtMs !== undefined && folders.some(f => f.accountUuid === a.accountUuid);
+
+/** A new sign-in undoes a removal for good, or a later sign-out in a terminal would hide the account again. Returns whether anything changed. */
+function bringBack(store: StoredFile, folders: readonly LoginFolder[]): boolean {
+  const back = store.accounts.filter(a => signedInAgain(a, folders));
+  for (const a of back) delete a.removedAtMs;
+  return back.length > 0;
+}
+
 const defaultName = (number: number): string => `Account ${number}`;
 
 /**
- * Every account this machine knows, by number, adding an entry for any it sees for the first time. Never throws and never waits: while another process has the
- * lock, a new account is listed unsaved, and a later call saves it.
+ * Every account this machine knows, by number, adding an entry for any it sees for the first time and unmarking any removed one that is signed in again. Never
+ * throws and never waits: while another process has the lock, a new account is listed unsaved, and a later call saves it.
  */
 export function knownAccounts(opts: AccountStoreOptions = {}): KnownAccounts {
   const { homeDir, desktopUuids = [] } = opts;
-  const folders = listLoginFolders(homeDir);
-  const uuids = [...folders.map(f => f.accountUuid), ...desktopUuids];
+  let folders = listLoginFolders(homeDir);
+  const listed = (): string[] => [...folders.map(f => f.accountUuid), ...desktopUuids];
   let store = readAccountStore(homeDir);
   let editable = store !== null && writableHere(accountDataDir(homeDir));
 
-  if (editable && uuids.some(u => !store!.accounts.some(a => a.accountUuid === u))) {
+  if (editable && (listed().some(u => !store!.accounts.some(a => a.accountUuid === u)) || store!.accounts.some(a => signedInAgain(a, folders)))) {
     try {
       withLock(homeDir, 0, () => {
         const fresh = readAccountStore(homeDir);
         if (!fresh) return;
-        if (addMissing(fresh, uuids, folders, opts.nowMs ?? Date.now())) write(fresh, homeDir);
+        // Listed again under the lock, and the answer below goes by it too: another server may have signed an account out and marked it since the first look.
+        folders = listLoginFolders(homeDir);
+        const added = addMissing(fresh, listed(), folders, opts.nowMs ?? Date.now());
+        const back = bringBack(fresh, folders);
+        if (added || back) write(fresh, homeDir);
         store = fresh;
       });
     } catch {
@@ -193,7 +210,7 @@ export function knownAccounts(opts: AccountStoreOptions = {}): KnownAccounts {
     }
   }
   const shown: StoredFile = store ?? { version: 1, defaultAccountUuid: null, accounts: [] };
-  addMissing(shown, uuids, folders, 0); // whatever could not be written down still lists
+  addMissing(shown, listed(), folders, 0); // whatever could not be written down still lists
 
   const accounts = shown.accounts.map((a): KnownAccount => ({
     accountUuid: a.accountUuid,
@@ -205,6 +222,7 @@ export function knownAccounts(opts: AccountStoreOptions = {}): KnownAccounts {
     nameSet: !!a.name,
     badgeSet: !!a.badge,
     desktopOnly: a.desktopOnly === true,
+    removed: a.removedAtMs !== undefined && !folders.some(f => f.accountUuid === a.accountUuid),
     folder: folders.find(f => f.accountUuid === a.accountUuid) ?? null
   })).sort((x, y) => x.number - y.number);
   const mainUuid = folders.find(f => f.main)?.accountUuid ?? null;
@@ -231,8 +249,9 @@ function applyPatch(store: StoredFile, entry: StoredAccount, patch: AccountPatch
     const name = cleaned(patch.name);
     if (!name || length(name) > 24) return { ok: false, error: 'name must be 1 to 24 characters' };
     const wanted = name.toLowerCase();
-    const others = store.accounts.filter(a => a !== entry).flatMap(a => [a.name ?? '', defaultName(a.number)]);
-    if (others.some(n => n.toLowerCase() === wanted)) return { ok: false, error: 'name is taken' };
+    const holders = store.accounts.filter(a => a !== entry && [a.name ?? '', defaultName(a.number)].some(n => n.toLowerCase() === wanted));
+    // A removed account is on no list, so the user has to be told where the name went.
+    if (holders.length) return { ok: false, error: holders.every(a => a.removedAtMs !== undefined) ? 'name is taken by a removed account' : 'name is taken' };
     next.name = name;
   }
   if (patch.badge === null) delete next.badge;
@@ -260,6 +279,7 @@ function editStore(opts: AccountStoreOptions, edit: (store: StoredFile) => Accou
       if (!store) return;
       const folders = listLoginFolders(opts.homeDir);
       addMissing(store, [...folders.map(f => f.accountUuid), ...opts.desktopUuids ?? []], folders, opts.nowMs ?? Date.now());
+      bringBack(store, folders);
       result = edit(store);
       if (result.ok) write(store, opts.homeDir);
     });
@@ -269,10 +289,14 @@ function editStore(opts: AccountStoreOptions, edit: (store: StoredFile) => Accou
   }
 }
 
+/** The entry of an account the user still has. In an edit a mark means removed, for {@link editStore} has taken off the stale ones. */
+const kept = (store: StoredFile, uuid: string): StoredAccount | undefined =>
+  store.accounts.find(a => a.accountUuid === uuid && a.removedAtMs === undefined);
+
 /** Change an account's name, badge or colour. */
 export function patchAccount(uuid: string, patch: AccountPatch, opts: AccountStoreOptions = {}): AccountEdit {
   return editStore(opts, store => {
-    const entry = store.accounts.find(a => a.accountUuid === uuid);
+    const entry = kept(store, uuid);
     return entry ? applyPatch(store, entry, patch) : { ok: false, error: 'unknown account' };
   });
 }
@@ -280,9 +304,23 @@ export function patchAccount(uuid: string, patch: AccountPatch, opts: AccountSto
 /** Choose the account new sessions run on. It has to be signed in here now; it stays the choice if that login later goes away. */
 export function setDefaultAccount(uuid: string, opts: AccountStoreOptions = {}): AccountEdit {
   return editStore(opts, store => {
-    if (!store.accounts.some(a => a.accountUuid === uuid)) return { ok: false, error: 'unknown account' };
+    if (!kept(store, uuid)) return { ok: false, error: 'unknown account' };
     if (!listLoginFolders(opts.homeDir).some(f => f.accountUuid === uuid)) return { ok: false, error: 'account is not signed in' };
     store.defaultAccountUuid = uuid;
+    return { ok: true };
+  });
+}
+
+/** Mark a signed-out account as removed. A default choice naming it goes back to "the main account". */
+export function markRemoved(uuid: string, opts: AccountStoreOptions = {}): AccountEdit {
+  return editStore(opts, store => {
+    const entry = kept(store, uuid);
+    if (!entry) return { ok: false, error: 'unknown account' };
+    if (listLoginFolders(opts.homeDir).some(f => f.accountUuid === uuid)) {
+      return { ok: false, error: `${entry.name || defaultName(entry.number)} was signed in again meanwhile. Try again.` };
+    }
+    entry.removedAtMs = opts.nowMs ?? Date.now();
+    if (store.defaultAccountUuid === uuid) store.defaultAccountUuid = null;
     return { ok: true };
   });
 }

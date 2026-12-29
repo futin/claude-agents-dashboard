@@ -69,7 +69,8 @@ are ordered pull, then push, then unreadable, each group in pin order, so a smal
 ## The account choice
 
 `usage` and `sessions` each declare one optional param, `account` ("Account", a `choice`), so Lookout's Tile settings can bind a tile to one of this machine's
-[accounts](accounts.md); two usage tiles then show two accounts side by side. The options are `machineAccounts()` in number order, `accountUuid` as the value, so a
+[accounts](accounts.md); two usage tiles then show two accounts side by side. The options are `machineAccounts()` without the
+[removed](accounts.md#removing) ones, in number order, `accountUuid` as the value, so a
 rename does not break a tile, and the name as the label. They are loaded on request because the catalog is built once, at server start: an account added or
 renamed later is offered without a restart. The choice is therefore declared on a machine with one account too, where leaving it empty is right.
 
@@ -82,6 +83,9 @@ renamed later is offered without a restart. The choice is therefore declared on 
 `createDashboardHub` checks the value itself: the package lets any value of a loaded choice through, and `scanSnapshot` ignores an account it does not know and
 returns every session, which would put other accounts' sessions under one account's title. The scan's filter is the only one on the rows. On a machine with one
 account they carry no `accountUuid`, so a second filter here would empty the tile.
+
+A [removed](accounts.md#removing) account passes the check, though it is no longer offered: a tile placed before the removal keeps showing its sessions, and its
+usage reads signed out.
 
 ## Why a usage failure is a 500, not a 0 % bar
 

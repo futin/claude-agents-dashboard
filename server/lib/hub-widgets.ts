@@ -13,7 +13,7 @@ import type { KnownAccount } from './account-store.js';
 import { accountUsage, defaultUsage } from './account-usage.js';
 import type { UsageState } from './usage.js';
 
-type HubAccount = Pick<KnownAccount, 'accountUuid' | 'name'>;
+type HubAccount = Pick<KnownAccount, 'accountUuid' | 'name'> & Partial<Pick<KnownAccount, 'removed'>>;
 
 /** `account` is an `accountUuid` the list holds, or null for a tile that names none. */
 export interface HubSources {
@@ -95,9 +95,12 @@ export function createDashboardHub(config: Config, sources: HubSources = {}): Hu
   // Loaded, not static: the catalog is built once, and an account added or renamed later has to be offered without a restart.
   const params: WidgetDecl['params'] = [{
     id: 'account', label: 'Account', type: 'choice', optional: true,
-    loadOptions: () => accounts().map(a => ({ value: a.accountUuid, label: a.name }))
+    loadOptions: () => accounts().filter(a => !a.removed).map(a => ({ value: a.accountUuid, label: a.name }))
   }];
-  /** The account a tile names, checked here because the package lets any value of a loaded choice through and `scanSnapshot` drops one it does not know. */
+  /**
+   * The account a tile names, checked here because the package lets any value of a loaded choice through and `scanSnapshot` drops one it does not know. A
+   * removed one passes, though it is no longer offered: a tile placed before the removal goes on showing its sessions.
+   */
   const chosen = ({ account }: Record<string, string>): string | null => {
     if (!account) return null;
     if (!accounts().some(a => a.accountUuid === account)) throw new Error('unknown account');

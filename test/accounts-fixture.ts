@@ -16,12 +16,15 @@ export function limits(fiveHour: number | null, week: number | null, over: { fiv
 export function account(number: number, over: Partial<AccountInfo> = {}): AccountInfo {
   return {
     accountUuid: `acct-${number}`, number, name: `Timify ${number}`, badge: `T${number}`, color: `a${number}` as AccountInfo['color'], nameSet: false,
-    badgeSet: false, plan: 'Team', signedIn: true, usage: limits(1, 0), usageStatus: 'ok', readAtMs: Date.now() - 4 * 60_000, ownItems: [], ...over
+    badgeSet: false, plan: 'Team', signedIn: true, usage: limits(1, 0), usageStatus: 'ok', readAtMs: Date.now() - 4 * 60_000, ownItems: [],
+    removable: number !== 1, ...over
   };
 }
 
 export function accountsOf(accounts: AccountInfo[], over: Partial<AccountsResponse> = {}): AccountsResponse {
   return {
-    accounts, defaultAccountUuid: accounts[0]?.accountUuid ?? null, editable: true, usageShown: true, machine: 'Studio', mac: true, signIn: null, ...over
+    accounts, removed: [], defaultAccountUuid: accounts[0]?.accountUuid ?? null, mainAccountUuid: accounts[0]?.accountUuid ?? null,
+    editable: true, usageShown: true, machine: 'Studio', mac: true, signIn: null,
+    ...over
   };
 }

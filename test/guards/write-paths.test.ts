@@ -44,7 +44,8 @@ export const SESSION_WRITE_PATHS = [
 ];
 
 export const GATE_ONLY_WRITES = [
-  'serveAccountDefault', 'serveAccountPatch', 'serveAccountSignIn', 'serveAccountSignInCancel', 'serveGitFetch', 'serveGitQuick', 'serveHub', 'serveNotifyEvent', 'serveNotifyTest', 'serveOpenFolder',
+  'serveAccountDefault', 'serveAccountPatch', 'serveAccountRemove', 'serveAccountSignIn', 'serveAccountSignInCancel', 'serveGitFetch', 'serveGitQuick',
+  'serveHub', 'serveNotifyEvent', 'serveNotifyTest', 'serveOpenFolder',
   'servePermissionNotify', 'servePinsOrder', 'servePinsWrite', 'serveRemoteAnswerToggle', 'serveRoutineCreate', 'serveRoutineDelete',
   'serveRoutinePatch', 'serveRoutineReconcile', 'serveRoutineReveal', 'serveRoutineRun', 'serveRoutineStop', 'serveRoutineWrite',
   'serveSettingsWrite',
