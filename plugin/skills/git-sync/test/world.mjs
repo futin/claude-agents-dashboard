@@ -43,6 +43,12 @@ export async function until(done, ms) {
   return true
 }
 
+// An issue closed as completed, as GitHub's GraphQL gives it: ISO times in whole seconds, counted back from now.
+export function issueNode({ closedDaysAgo = 3, createdDaysAgo = 60, stateReason = 'COMPLETED' } = {}) {
+  const ago = (days) => new Date(Date.now() - days * 86_400_000).toISOString().replace(/\.\d+Z$/, 'Z')
+  return { __typename: 'Issue', state: 'CLOSED', stateReason, createdAt: ago(createdDaysAgo), closedAt: ago(closedDaysAgo) }
+}
+
 function run(bin, args, opts) {
   const result = spawnSync(bin, args, { encoding: 'utf8', ...opts })
   if (result.status !== 0) {
@@ -193,19 +199,34 @@ export function world(t, { host = 'github.com' } = {}) {
 
   // A `gh` that knows `prs` (branch name to its list of PRs) and answers both ways the engine asks: `gh api graphql` for a group of branches, from the
   // variables on its argv, and `gh pr list --head` for one. Any branch it does not know has no PR. `graphql` is how the group call goes: `'ok'`, `'exit'`
-  // (it fails), `'errors'` (a full answer beside an `errors` list, exit 0) or `'no-nodes'` (the last branch's field is null, exit 0). Calls are logged as
-  // `stub` does.
-  function ghKnows(prs, { graphql = 'ok' } = {}) {
+  // (it fails), `'errors'` (a full answer beside an `errors` list, exit 0) or `'no-nodes'` (the last branch's field is null, exit 0). `prList: 'exit'` makes
+  // `gh pr list` fail. Calls are logged as `stub` does.
+  // A graphql call with an `n<i>=<number>` argument asks about issues instead: `issues` maps a number to its node (`issueNode`), or to `'gap'` for a null field
+  // with no error. A number it does not know is a null field with a NOT_FOUND error, and then it exits 1 after printing, as `gh` does. `issueCall: 'exit'`
+  // prints nothing and exits 1.
+  function ghKnows(prs, { graphql = 'ok', prList = 'ok', issues = {}, issueCall = 'ok' } = {}) {
     const body = [
       `#!${process.execPath}`,
       `const argv = process.argv.slice(2)`,
       `require('fs').appendFileSync(${JSON.stringify(callsPath)}, JSON.stringify({ name: 'gh', argv, cwd: process.cwd(), ci: null }) + '\\n')`,
       `const prs = new Map(${JSON.stringify(Object.entries(prs))})`,
+      `const issues = new Map(${JSON.stringify(Object.entries(issues))})`,
       `const mode = ${JSON.stringify(graphql)}`,
       `const say = (value) => process.stdout.write(JSON.stringify(value) + '\\n')`,
-      `if (argv[0] === 'pr') say(prs.get(argv[argv.indexOf('--head') + 1]) ?? [])`,
-      `else if (argv[1] !== 'graphql') say([])`,
-      `else if (mode === 'exit') process.exitCode = 1`,
+      `const numbers = argv.map((arg) => /^n(\\d+)=(\\d+)$/.exec(arg)).filter(Boolean)`,
+      `if (argv[0] === 'pr') {`,
+      `  if (${JSON.stringify(prList)} === 'exit') process.exitCode = 1`,
+      `  else say(prs.get(argv[argv.indexOf('--head') + 1]) ?? [])`,
+      `} else if (argv[1] !== 'graphql') say([])`,
+      `else if (numbers.length > 0) {`,
+      `  if (${JSON.stringify(issueCall)} === 'exit') process.exitCode = 1`,
+      `  else {`,
+      `    const known = (number) => (issues.get(number) === 'gap' ? null : (issues.get(number) ?? null))`,
+      `    const errors = numbers.filter(([, , number]) => !issues.has(number)).map(([, n]) => ({ type: 'NOT_FOUND', path: ['repository', 'i' + n], message: 'planted' }))`,
+      `    say({ data: { repository: Object.fromEntries(numbers.map(([, n, number]) => ['i' + n, known(number)])) }, ...(errors.length ? { errors } : {}) })`,
+      `    if (errors.length) process.exitCode = 1`,
+      `  }`,
+      `} else if (mode === 'exit') process.exitCode = 1`,
       `else {`,
       `  const fields = argv.map((arg) => /^b(\\d+)=([^]*)$/.exec(arg)).filter(Boolean).map(([, n, name]) => ['p' + n, { nodes: prs.get(name) ?? [] }])`,
       `  if (mode === 'no-nodes') fields.at(-1)[1] = null`,

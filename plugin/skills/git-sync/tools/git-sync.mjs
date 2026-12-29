@@ -1421,27 +1421,29 @@ function ghTimeoutMs(env) {
 // in the same test process — or two repos in one run — never see each other's status.
 const ghStatusCache = new Map()
 
-// R47: how many `gh` calls about pull requests in a row have timed out, per root. At the limit a stalled connection is taken to stay stalled, and `prList` asks
-// no more in this run: without that, 30 branches cost 10 minutes. Any call that ends by itself, a failed one included, starts the count again.
+// R47: how many `gh` calls about pull requests or issues in a row have timed out, per root. At the limit a stalled connection is taken to stay stalled, and
+// neither lookup asks any more in this run: without that, 30 branches cost 10 minutes. Any call that ends by itself, a failed one included, starts the count
+// again.
 const GH_TIMEOUTS_IN_A_ROW = 3
 const ghTimeouts = new Map()
 
-// Runs one `gh` query about pull requests, classifying every way it can end up unusable onto the one axis its callers share: `'ok'` (ran, and `read` made
-// `prs` of its parsed output), `'absent'` (`gh` isn't on PATH at all — spawnSync's `ENOENT`), or `'unavailable'` (found but unusable some other way:
-// non-zero exit, killed for running past the timeout, or exit 0 with output that is not JSON or that `read` answers null for).
-function runGhQuery(repo, args, read) {
+// Runs one `gh` query about pull requests or issues, classifying every way it can end up unusable onto the one axis its callers share: `'ok'` (ran, and `read`
+// made `answer` of its parsed output), `'absent'` (`gh` isn't on PATH at all — spawnSync's `ENOENT`), or `'unavailable'` (found but unusable some other way:
+// non-zero exit, killed for running past the timeout, or output that is not JSON or that `read` answers null for). With `anyExit` the exit code decides
+// nothing and `read` judges whatever was printed.
+function runGhQuery(repo, args, read, { anyExit = false } = {}) {
   const env = { ...process.env, ...repo.env }
   const result = spawnSync('gh', args, { cwd: repo.root, env, encoding: 'utf8', timeout: ghTimeoutMs(repo.env), maxBuffer: SPAWN_MAX_BUFFER })
   ghTimeouts.set(repo.root, result.error?.code === 'ETIMEDOUT' ? (ghTimeouts.get(repo.root) ?? 0) + 1 : 0)
   // `.error` is spawnSync's own signal that the child never ran at all (ENOENT) or was killed (a timeout sets `ETIMEDOUT`) — either way there is
   // no exit status to read, so this is checked before `.status`.
-  if (result.error) return { status: result.error.code === 'ENOENT' ? 'absent' : 'unavailable', prs: null }
-  if (result.status !== 0) return { status: 'unavailable', prs: null }
+  if (result.error) return { status: result.error.code === 'ENOENT' ? 'absent' : 'unavailable', answer: null }
+  if (result.status !== 0 && !anyExit) return { status: 'unavailable', answer: null }
   try {
-    const prs = read(JSON.parse(result.stdout))
-    return { status: prs === null ? 'unavailable' : 'ok', prs }
+    const answer = read(JSON.parse(result.stdout))
+    return { status: answer === null ? 'unavailable' : 'ok', answer }
   } catch {
-    return { status: 'unavailable', prs: null }
+    return { status: 'unavailable', answer: null }
   }
 }
 
@@ -1528,9 +1530,9 @@ function prList(repo, branch) {
   if (repo.remoteKind !== 'github') return NO_PRS
   if (!ghAnswers(repo)) return { ...NO_PRS, state: 'unavailable' }
 
-  const { status, prs } = runGhPrList(repo, ['--head', branch])
+  const { status, answer } = runGhPrList(repo, ['--head', branch])
   noteGhStatus(repo, status)
-  return status === 'ok' ? prAnswer(repo, prs) : { ...NO_PRS, state: 'unavailable' }
+  return status === 'ok' ? prAnswer(repo, answer) : { ...NO_PRS, state: 'unavailable' }
 }
 
 const NO_PRS = { state: 'none', number: null, merged: [] }
@@ -1557,9 +1559,61 @@ function prLists(repo, branches) {
   if (repo.remoteKind !== 'github') return answers
   for (let i = 0; i < branches.length && ghAnswers(repo); i += PR_GROUP) {
     const group = branches.slice(i, i + PR_GROUP)
-    const { status, prs } = runGhPrGroup(repo, group)
+    const { status, answer } = runGhPrGroup(repo, group)
     noteGhStatus(repo, status)
-    if (status === 'ok') group.forEach((branch, n) => answers.set(branch, prAnswer(repo, prs[n])))
+    if (status === 'ok') group.forEach((branch, n) => answers.set(branch, prAnswer(repo, answer[n])))
+  }
+  return answers
+}
+
+// R66: the GitHub issue a branch is named after, or null: the number that starts the last `/` segment of the name, alone or followed by `-`. No leading zero
+// and at most nine digits, so a timestamp names no issue, and neither does a segment that starts with a date.
+export function issueNumberOf(name) {
+  const segment = name.slice(name.lastIndexOf('/') + 1)
+  if (/^\d{4}-\d{2}-\d{2}/.test(segment)) return null
+  const found = /^([1-9]\d{0,8})(?:-|$)/.exec(segment)
+  return found === null ? null : Number(found[1])
+}
+
+// R66: up to ISSUE_GROUP issues in one call, one aliased field each. A number may be a PR's or nobody's, which `issueOrPullRequest` answers instead of failing
+// on. `gh` exits 1 when one number is unknown and still prints the rest, hence `anyExit`. The numbers come from `issueNumberOf`, so digits are all that `-F`,
+// which an `Int!` variable needs, can meet. `answer` holds per number what `issueAnswer` makes of its field.
+const ISSUE_GROUP = 50
+function runGhIssueGroup(repo, numbers) {
+  const variables = numbers.map((_, i) => `, $n${i}: Int!`).join('')
+  const fields = numbers.map((_, i) => `i${i}: issueOrPullRequest(number: $n${i}) { __typename ... on Issue { state stateReason createdAt closedAt } }`)
+  const query = `query($owner: String!, $name: String!${variables}) { repository(owner: $owner, name: $name) { ${fields.join(' ')} } }`
+  const values = numbers.flatMap((number, i) => ['-F', `n${i}=${number}`])
+  const args = ['api', 'graphql', '-F', 'owner={owner}', '-F', 'name={repo}', ...values, '-f', `query=${query}`]
+  const read = ({ data, errors }) => (data?.repository ? numbers.map((_, i) => issueAnswer(data.repository[`i${i}`], errors, `i${i}`)) : null)
+  return runGhQuery(repo, args, read, { anyExit: true })
+}
+
+// One field of `runGhIssueGroup`: the times of an issue closed as completed, in epoch seconds like git's dates; null for anything else that is an answer, an
+// unknown number included; undefined for no answer, which is every other gap, and times that cannot be read.
+function issueAnswer(node, errors, field) {
+  if (!node) {
+    const unknown = Array.isArray(errors) && errors.some((err) => err?.type === 'NOT_FOUND' && err.path?.join('/') === `repository/${field}`)
+    return unknown ? null : undefined
+  }
+  if (node.__typename !== 'Issue' || node.state !== 'CLOSED' || node.stateReason !== 'COMPLETED') return null
+  const [createdAt, closedAt] = [node.createdAt, node.closedAt].map((iso) => Math.floor(Date.parse(iso) / 1000))
+  return Number.isFinite(createdAt) && Number.isFinite(closedAt) ? { createdAt, closedAt } : undefined
+}
+
+// R66: what GitHub says about each issue of `numbers`: `{ createdAt, closedAt }` for one closed as completed, null for a number that is anything else. A number
+// with no answer has no key, and is not asked again. The limits are those of the PR lookup (R47), counted together with it.
+export function issueLookup(repo, numbers) {
+  const answers = new Map()
+  if (repo.remoteKind !== 'github') return answers
+  for (let i = 0; i < numbers.length && ghAnswers(repo); i += ISSUE_GROUP) {
+    const group = numbers.slice(i, i + ISSUE_GROUP)
+    const { status, answer } = runGhIssueGroup(repo, group)
+    noteGhStatus(repo, status)
+    if (status !== 'ok') continue
+    group.forEach((number, n) => {
+      if (answer[n] !== undefined) answers.set(number, answer[n])
+    })
   }
   return answers
 }
