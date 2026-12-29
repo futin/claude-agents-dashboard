@@ -374,3 +374,25 @@ test('T14.16 a check never sees ROUTINE_INCOMPLETE_FILE, and a file that cannot 
   assert.equal(fs.readFileSync(seen, 'utf8'), '[]')
   assert.equal(w.cli(w.a, ['preflight'], { ROUTINE_INCOMPLETE_FILE: path.join(w.root, 'no such dir', 'f') }).status, 0)
 })
+
+// #1001: red checks keep the trunk unpublished, so nothing on origin holds the branch the worktree is on, and `apply` is the only phase left to notice.
+test('T14.17 red checks: an unattended run keeps a dirty worktree merged only into the unpushed trunk, with its file and its branch (R61)', (t) => {
+  const w = world(t)
+  w.rules([]) // the trunk may be pushed, so the survey proves merges against the local one
+  w.commit(w.a, { file: 'package.json', content: `${JSON.stringify({ scripts: { test: 'x' } })}\n`, msg: 'add package.json' })
+  w.git(w.a, 'push', 'origin', 'main')
+  fs.mkdirSync(path.join(w.a, 'node_modules'), { recursive: true })
+  w.stub('npm', { stdout: 'ok\n', byArgs: { 'run test': { exit: 1, stderr: 'boom\n' } } })
+  const tip = branch(w, 'feat')
+  w.git(w.a, 'merge', '--ff-only', 'feat')
+  const wt = path.join(w.root, 'wt feat')
+  w.git(w.a, 'worktree', 'add', wt, 'feat')
+  fs.writeFileSync(path.join(wt, 'notes.txt'), 'only copy\n')
+
+  const out = run(w, 'unattended')
+  assert.equal(out.pushTrunk.pushed, false)
+  assert.equal(out.pushTrunk.reason, 'red')
+  assert.equal(fs.readFileSync(path.join(wt, 'notes.txt'), 'utf8'), 'only copy\n')
+  assert.equal(w.git(w.a, 'rev-parse', 'refs/heads/feat'), tip)
+  assert.match(out.report.markdown, /## Worktrees\n- .*wt feat: skipped \(not-merged-on-origin/)
+})

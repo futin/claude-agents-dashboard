@@ -92,7 +92,8 @@ hold only what the user chose in the round. `survey.autoModes` says which flags 
    AskUserQuestion, follow the hard rule instead: run `node "${CLAUDE_PLUGIN_ROOT}/skills/git-sync/tools/git-sync.mjs" plan --unattended`, which
    plans `survey.unattended` as it stands, and run every phase after it. Those answers remove merged branches and every worktree on a merged branch,
    dirty ones included, except a worktree whose branch has no commits of its own yet (another session may have just made it) or whose own work cannot be
-   shown to have landed, and keep everything else; list the questions they left unanswered in prose after the report.
+   shown to have landed, and keep everything else; list the questions they left unanswered in prose after the report. `apply` still keeps a worktree,
+   picked or not, whose branch's merge is not on origin yet, as after a refused trunk push.
 
    A call can also come back with no choice in it. Which words it comes back with decides what happens:
 
