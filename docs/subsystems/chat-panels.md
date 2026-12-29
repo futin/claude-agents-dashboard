@@ -83,7 +83,7 @@ and plan panels' note, [remote-message](remote-message.md) for the follow-up the
   dismissed, window gone; `replyDraftHeld` in `pendingReply.ts` for `MessagePanel` and `PlanPanel`) or the panel unmounts; the note for text
   that was never sent, left by a plan, a question or a next-step tap, counts too, until its **discard** (#889, [remote-answer](remote-answer.md)); `ChatDrawer` ORs one flag per panel into a `keepOpen` ref, so one panel clearing never releases another's.
   The follow-up counts by itself, whether a box shows it or not: with neither the reply window nor the resume box on screen (the window of a terminal session
-  ended, the desktop app took the session, the session is at work) the drawer shows it in the same `UnsentNote`, until its **discard** or until a box is back
+  ended, the desktop app took the session, the session is at work, its folder is gone) the drawer shows it in the same `UnsentNote`, until its **discard** or until a box is back
   with the text in it (#945). A dictated take counts as well while it is recorded or transcribed, over a blank box too: `MicButton` reports it through `onTake`
   and the panel adds it to its draft, so a take that ends with no text, fails, or loses its box lets the drawer go. The three exits are `useOverlayExit`'s
   (`client/src/hooks/useOverlayExit.ts`), the one copy of the rule for every overlay: it asks the overlay whether it must stay at the moment of the gesture, and

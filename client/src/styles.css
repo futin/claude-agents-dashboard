@@ -861,7 +861,8 @@ code,kbd,samp,pre{font-family:inherit}
    accent so a launched session stands apart from the pills around it; a future
    cloud session is deliberately the quieter tint */
 .ag-pill.surface.dashboard{color:var(--magenta);background:color-mix(in srgb,var(--magenta) 14%,transparent)}
-.ag-pill.surface.cloud{color:var(--ink2);background:var(--strip-hi)}
+.ag-pill.surface.cloud,
+.ag-pill.surface.gone{color:var(--ink2);background:var(--strip-hi)}
 .r1{display:flex;align-items:center;gap:10px;min-width:0;flex-wrap:wrap;row-gap:6px}
 /* Dot + name are one flex item so they can never land on separate rows: a
    100% basis claims the whole first row (the pills wrap under it, where they
@@ -1052,6 +1053,11 @@ code,kbd,samp,pre{font-family:inherit}
 .ledger tr.expand .expanded{margin-top:0;padding-top:14px;border-top:1px solid var(--hairline2)}
 .ledger .name{font-size:14px;font-weight:500;letter-spacing:-.01em;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ledger .name .ag-pill{margin-left:6px;vertical-align:1px}
+/* Clipped behind a long name, the gone pill would say nothing, so where it does not fit it takes a line of its own and the name keeps its width.
+   The same in Split's list below. Only on these rows: the other pills may go unread. */
+.ledger .name:has(>.ag-pill.gone){display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px}
+.ledger .name:has(>.ag-pill.gone) .ag-pill{margin-left:0}
+.ledger .name:has(>.ag-pill.gone) .t{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .ledger .sub{font-size:12px;color:var(--ink2);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ledger td.proj .pn{font-size:13px;font-weight:500;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ledger td.model{font-size:13px;font-weight:500;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -1091,6 +1097,7 @@ code,kbd,samp,pre{font-family:inherit}
 .lrow.launching{cursor:default}
 .lrow .nm{display:flex;align-items:center;gap:8px;min-width:0;font-size:14px;font-weight:500;letter-spacing:-.01em;color:var(--ink)}
 .lrow .nm .t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lrow .nm:has(>.ag-pill.gone){flex-wrap:wrap;row-gap:4px}
 .lrow .pct{font-size:13px}
 .lrow .act-line{grid-column:2/4;margin-top:6px}
 .lrow .act-line .spill{padding:1px 7px}
@@ -1850,6 +1857,8 @@ code,kbd,samp,pre{font-family:inherit}
 .qp-hint{font-size:12px;color:var(--ink2)}
 .qp-note{font-size:13px;color:var(--ink2)}
 .qpanel.sent .qp-note{color:var(--green)}
+/* a path has no spaces to break at, and a long one must not widen the drawer on a phone */
+.qpanel.no-folder .qp-note b{font-weight:500;color:var(--ink);overflow-wrap:anywhere}
 /* Typed text whose question or plan went away (UnsentNote): scrolls on its own, so a long one never pushes the live panel under it off the screen. */
 .qp-unsent{font-size:13px;line-height:1.5;color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere;max-height:120px;overflow-y:auto}
 .qp-min{width:28px;height:28px;flex:none;display:grid;place-items:center;font-family:var(--font);font-size:11px;line-height:1;color:var(--ink2);background:var(--strip);border:1px solid var(--hairline2);border-radius:8px;cursor:pointer;transition:color .15s,border-color .15s}
@@ -2164,6 +2173,11 @@ body.pj-dragging,body.pj-dragging *{cursor:grabbing!important;user-select:none}
 .chat{width:100%;max-width:none;height:100%;max-height:100%;border-radius:0;box-shadow:none}
 .chat-head{padding:13px 14px;gap:8px}
 .chat-title{font-size:15px}
+/* the gone pill does not fit beside the title and the buttons here: the spacer becomes a line break, and it and the project pill go below */
+.chat-head:has(>.ag-pill.gone){flex-wrap:wrap;row-gap:4px}
+.chat-head:has(>.ag-pill.gone)>.chat-title{flex:1 1 0}
+.chat-head:has(>.ag-pill.gone)>.spacer{order:1;flex:0 0 100%}
+.chat-head:has(>.ag-pill.gone)>.proj-pill,.chat-head>.ag-pill.gone{order:2}
 /* the only exit left once the scrim is gone — give it a thumb, not a pointer */
 .chat-x{width:40px;height:40px}
 .chat-desktop{height:40px}
@@ -2286,6 +2300,10 @@ body.pj-dragging,body.pj-dragging *{cursor:grabbing!important;user-select:none}
   .chat{width:1080px;max-width:100%;height:auto;max-height:min(820px,100%);border-radius:24px;box-shadow:0 24px 64px var(--shadow2)}
   .chat-head{padding:20px 24px;gap:10px}
   .chat-title{font-size:17px}
+  .chat-head:has(>.ag-pill.gone){flex-wrap:nowrap}
+  .chat-head:has(>.ag-pill.gone)>.chat-title{flex:0 1 auto}
+  .chat-head:has(>.ag-pill.gone)>.spacer{order:0;flex:1}
+  .chat-head:has(>.ag-pill.gone)>.proj-pill,.chat-head>.ag-pill.gone{order:0}
   .chat-x{width:32px;height:32px}
   .chat-desktop{height:32px}
   /* rebuild the two-pane sidecar: fixed rail beside the fluid transcript,

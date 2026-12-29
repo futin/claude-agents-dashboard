@@ -187,7 +187,8 @@ What it counts is narrow on both axes, and both are deliberate:
 pure — it decides fresh-vs-resume *and* headless-vs-desktop) → then, per surface:
 
 - **Headless:** is the feature configured (`probeSpawn`, 404 `spawn unavailable`) → for a trimmed fresh launch only, resolve the project and the account and
-  await the plugin inventory ([§Plugin trim](spawn-options.md#plugin-trim-trimplugins)) → for a copy only, await the original's `sessionStatus` → is anything already in
+  await the plugin inventory ([§Plugin trim](spawn-options.md#plugin-trim-trimplugins)) → for a copy only, await the original's `sessionStatus` → for a resume or a copy, await the answer
+  about its folder (`askResumeFolder`) → is anything already in
   flight (`MAX_LAUNCHING`, 429) → the filesystem
   step for the chosen shape: `resolveSpawnProject` (`resolveProject`) for a fresh launch, `resumeTarget` (the transcript hunt plus liveness checks) for a
   resume, `copyTarget` for a copy → which login it runs on (`launchAccount`, 409, [accounts](accounts.md#starting-and-continuing)).

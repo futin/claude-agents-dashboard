@@ -103,7 +103,9 @@ The atoms in `sessions/atoms.tsx`, in every view that has room for them:
   session stopped being true at the import, and a `handOverFailed` row reads `hand-over failed` instead.
   `lib/surface.ts` supplies the label and tooltip, and the pill has
   no handler of its own — clicking it toggles the row like the rest of `.r1`. Which surface
-  can continue what is mapped in [session surfaces](session-surfaces.md).
+  can continue what is mapped in [session surfaces](session-surfaces.md). A row whose folder was removed reads `worktree gone` or `folder gone` in its place
+  ([§What the dashboard says about it](session-surfaces.md#what-the-dashboard-says-about-it-the-dashboard-pill)). Triage's Working and Idle rows and Split's list
+  print no surface, but they do print this one (`GonePill`).
 - **Context bar + %** — current context tokens ([an estimate right after a compaction](session-status.md#the-context-figure-after-a-compaction-is-an-estimate)) vs. the session's window. No record on disk names that window, so it is inferred (#159). The model
   maximum is 1M once context has passed 200k — live, or at the session's newest compaction, whose `compact_boundary` `preTokens` `compact-history.ts`
   finds as it finds [the title](session-detail.md#custom-session-titles) — or when the model id carries `[1m]`. Otherwise it is the model's native window: 1M

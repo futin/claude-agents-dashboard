@@ -10,6 +10,7 @@ import type { ThemeId } from '../../client/src/lib/settings.js';
 
 import { FIXTURE_SESSION_ID } from './fixtures/index.js';
 import { gitSessions } from './fixtures/git-sessions.js';
+import { GONE_FOLDER_ID, goneSessions } from './fixtures/gone-sessions.js';
 import { pinsWithGone } from './fixtures/pins.js';
 import { expect, test } from './harness.js';
 import { isReady, openSwitcher, stage, type StageOpts } from './stage.js';
@@ -17,7 +18,7 @@ import { DAYLIGHT_TIERS } from './tiers.js';
 import { newAccount, SECOND_ACCOUNT, twoAccounts } from './fixtures/two-accounts.js';
 
 interface ShotCase extends StageOpts {
-  kind: 'shot' | 'detail' | 'triage' | 'git-matrix' | 'git-inspector' | 'git-branches' | 'projects-tiles' | 'projects-columns' | 'projects-lists' | 'routines-runs' | 'releases' | 'accounts' | 'accounts-list' | 'accounts-spawn' | 'accounts-switcher' | 'accounts-picked' | 'accounts-new';
+  kind: 'shot' | 'detail' | 'triage' | 'git-matrix' | 'git-inspector' | 'git-branches' | 'projects-tiles' | 'projects-columns' | 'projects-lists' | 'routines-runs' | 'releases' | 'accounts' | 'accounts-list' | 'accounts-spawn' | 'accounts-switcher' | 'accounts-picked' | 'accounts-new' | 'gone-list' | 'gone-split' | 'gone-detail';
   /** Per-pixel colour tolerance overriding the config's `0`; `maxDiffPixels` stays `0`, so a pixel that really changes colour still fails the shot. */
   threshold?: number;
   /** Selectors painted over before the comparison, for a native control whose glyphs Chromium places a pixel apart at random. */
@@ -79,6 +80,12 @@ const PROJ = {
   managementTab: 'projects' as const,
   fixtures: { '/api/pins': pinsWithGone }
 };
+const GONE = {
+  section: 'sessions' as Section,
+  theme: 'daylight' as ThemeId,
+  contentWidth: 'fixed' as const,
+  fixtures: { '/api/sessions': goneSessions }
+};
 const ACCOUNTS = { theme: 'daylight' as ThemeId, contentWidth: 'fixed' as const, fixtures: twoAccounts };
 
 const CASES: ShotCase[] = [
@@ -89,6 +96,12 @@ const CASES: ShotCase[] = [
   // Triage draws its Working and Idle rows without `Tags`, so the task pill there has its own render site to pin.
   { section: 'sessions', theme: 'daylight', width: 375, contentWidth: 'fixed', layout: 'triage', kind: 'triage' },
   { section: 'sessions', theme: 'daylight', width: 1280, contentWidth: 'fixed', layout: 'triage', kind: 'triage' },
+  // A gone folder's pill beside a name too long for its row: it takes its own line in List and Split, and a second head line in the phone drawer, whose note
+  // must also break a path that has no place to; from `md` that head is one line again. jsdom sees none of it.
+  { ...GONE, width: 1280, layout: 'list', kind: 'gone-list' },
+  { ...GONE, width: 1280, layout: 'split', kind: 'gone-split' },
+  { ...GONE, width: 375, query: '?session=' + GONE_FOLDER_ID, kind: 'gone-detail' },
+  { ...GONE, width: 1280, query: '?session=' + GONE_FOLDER_ID, kind: 'gone-detail' },
   // Git's default layout (Inbox) is what the management shots above show; the other layouts are seeded through the persisted key. The sessions fixture adds
   // an idle session on lumen-cli so the join draws all three chips.
   { ...GIT, width: 1280, storage: { 'management.gitLayout': 'matrix' }, kind: 'git-matrix', threshold: AA_NOISE_WIDE },
@@ -131,11 +144,11 @@ const viewportOnly = (c: ShotCase): boolean =>
   ['releases', 'accounts-spawn', 'accounts-switcher'].includes(c.kind) || (c.kind === 'accounts-picked' && c.section === 'sessions');
 
 /**
- * 12 per view × 7 views + 2 drawer details + 2 triage + 5 git layouts + 3 projects layouts + 2 routines runs + 2 What's new drawers + 14 with several
+ * 12 per view × 7 views + 2 drawer details + 2 triage + 4 gone folders + 5 git layouts + 3 projects layouts + 2 routines runs + 2 What's new drawers + 14 with several
  * accounts. A changed `SECTIONS` fails here until the
  * matrix (and its baselines) are reconsidered.
  */
-const EXPECTED_SHOTS = 114;
+const EXPECTED_SHOTS = 118;
 
 /** Click the version chip — through the phone menu below `md`, where the rail is folded away — and wait until the drawer is drawn and settled. */
 async function openReleases(page: Page): Promise<void> {
@@ -163,7 +176,7 @@ for (const c of CASES) {
     }
     if (c.kind === 'accounts-switcher' || (c.kind === 'accounts-picked' && c.section === 'sessions')) await openSwitcher(page);
     // `isReady` can hold while the board still shows, before the drawer has opened (#695): wait for the thing the shot photographs.
-    if (c.kind === 'detail') {
+    if (c.kind === 'detail' || c.kind === 'gone-detail') {
       await expect(page.locator('.chat-body')).toBeVisible();
       await expect.poll(() => isReady(page), { timeout: 5000, message: 'the chat drawer never settled' }).toBe(true);
     }

@@ -119,6 +119,13 @@ export async function run(): Promise<number> {
     assert.strictEqual(offer(s, accountsOf([], { removed: [gone] })), null);
     assert.strictEqual(offer(s, accountsOf([account(2, { signedIn: false })], { removed: [gone] })), null);
   }));
+  tally(await test('a session whose folder is gone goes on nowhere, neither as a continue nor as a copy', () => {
+    const folderGone = { path: '/a/repo/.worktrees/x', worktree: true };
+    assert.strictEqual(offer(limited())!.copy, false);
+    assert.strictEqual(offer(limited({ folderGone })), null);
+    assert.strictEqual(offer(limited({ surface: 'local' }))!.copy, true);
+    assert.strictEqual(offer(limited({ surface: 'local', folderGone })), null);
+  }));
   tally(await test('an answer from a server that sends no removed accounts offers as before', () => {
     const { removed: _, ...older } = ALL;
     assert.deepStrictEqual(names(limited(), older as AccountsResponse), ['B', 'C', 'D']);

@@ -1,0 +1,157 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Worktree gone mockups</title><meta name="claude:search" content="Side-by-side mockups of how a dashboard marks a session whose git worktree was removed: the current look and three variants, in a session list, a chat drawer and at phone width."><link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet"><style>:root,.midnight{
+  color-scheme:dark; 
+  
+  --board:#0c1220;            
+  --steel:#131a2b;            
+  --strip:#182238;            
+  --strip-hi:#1e2a44;         
+  --tile-hover:#1e2a44;       
+  --edge:rgba(255,255,255,.05);
+  --hairline:#2a3752;         
+  --hairline2:#354463;        
+  --ink:#dde6f4;--ink2:#9fadc6;--ink3:#66738c;
+  --green:#46d48c;            
+  --amber:#ffb03a;            
+  --mustard:#d1ba52;          
+  --cyan:#55d0dd;             
+  --red:#e0533f;              
+  --magenta:#cf6f9e;          
+  
+  --a1:#8fb0ff;--a2:#c3a1f5;--a3:#5cc6cf;--a4:#f08bb8;--a5:#dfae62;--a6:#a5c96d;
+  --on-accent:#0c1220;        
+  --scrim:rgba(4,8,16,.66);   
+  --shadow:rgba(0,0,0,.4);    
+  --shadow2:rgba(0,0,0,.5);   
+  
+  --font:'Hanken Grotesk','Plus Jakarta Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;
+  
+  --bg:var(--board);--surface:var(--strip);--surface2:var(--steel);
+  --border:var(--hairline);--border2:var(--hairline2);
+  --text:var(--ink);--text2:var(--ink2);--text3:var(--ink3);
+  --accent:var(--cyan);--blue:var(--amber-solid);--orange:var(--amber-solid);
+  --yellow:var(--mustard);--pink:var(--magenta);
+  
+  --green-fill:color-mix(in oklab,var(--green) 70%,var(--strip));
+  --green-fill2:color-mix(in oklab,var(--green) 45%,var(--strip));
+  
+  --green-solid:var(--green);
+  --green-tint:color-mix(in srgb,var(--green) 18%,transparent);
+  
+  --amber-tint:color-mix(in srgb,var(--amber) 11%,transparent);--amber-ink:var(--amber);
+  
+  --amber-solid:var(--amber);--amber-text:var(--amber);
+  --mustard-tint:color-mix(in srgb,var(--mustard) 13%,transparent);--mustard-ink:var(--mustard);
+  
+  --red-tint:color-mix(in srgb,var(--red) 14%,transparent);--magenta-tint:color-mix(in srgb,var(--magenta) 14%,transparent);
+}
+
+:root,.daylight{
+  color-scheme:light;
+  --board:#f4f4f3;--steel:#ededec;--strip:#ffffff;--strip-hi:#f2f2f1;
+  
+  --tile-hover:#e8e8e6;
+  --edge:rgba(0,0,0,.03);--hairline:#eaeae8;--hairline2:#dcdcda;
+  --ink:#131313;--ink2:#525252;--ink3:#6b6b6b;
+  --green:#38631a;--mustard:#5f530b;--cyan:#306c0f;
+  --red:#aa3927;--magenta:#6950a5;
+  --green-fill:#7dc242;--green-fill2:#9bd25c;  
+  --green-solid:#7dc242;--green-tint:#cde8a8;   
+  
+  --amber-solid:#c4761f;--amber-text:var(--ink);  
+  --amber-tint:color-mix(in srgb,#c4761f 11%,transparent);--amber-ink:#945917;
+  --mustard-tint:color-mix(in srgb,#9a8712 13%,transparent);--mustard-ink:#74660e;
+  --red-tint:color-mix(in srgb,#aa3927 14%,transparent);--magenta-tint:color-mix(in srgb,#6950a5 14%,transparent);
+  --a1:#2f5fd0;--a2:#7a4bc2;--a3:#0f7780;--a4:#ad3671;--a5:#8a5a12;--a6:#4a6b1f;
+  --on-accent:#ffffff;--scrim:rgba(19,19,19,.28);
+  --shadow:rgba(0,0,0,.06);--shadow2:rgba(0,0,0,.1);
+}
+.seg{display:inline-flex;align-items:center;background:var(--hairline2);border-radius:12px;padding:3px}
+.seg>button{font-family:var(--font);font-size:13px;font-weight:500;white-space:nowrap;color:var(--ink2);background:none;border:0;border-radius:9px;padding:7px 12px;cursor:pointer;transition:color .15s,background .15s}
+.seg>button:hover{color:var(--ink)}
+.seg>button.on{color:var(--ink);background:var(--strip);box-shadow:0 1px 2px var(--shadow)}
+.sdot{width:9px;height:9px;border-radius:50%;background:var(--hairline2);display:inline-block;flex:none}
+.sdot.working{background:var(--green-solid);box-shadow:0 0 0 0 color-mix(in srgb,var(--green-solid) 50%,transparent);animation:pulse 1.8s infinite}
+.sdot.question{background:var(--amber-solid);box-shadow:0 0 0 0 color-mix(in srgb,var(--amber-solid) 50%,transparent);animation:pulse-amber 1.8s infinite}
+.sdot.incomplete{background:var(--mustard);box-shadow:0 0 0 0 color-mix(in srgb,var(--mustard) 50%,transparent);animation:pulse-mustard 1.8s infinite}
+.sdot.launching{background:var(--ink);box-shadow:0 0 0 0 color-mix(in srgb,var(--ink) 35%,transparent);animation:pulse-ink 1.8s infinite}
+.sdot.failed{background:var(--red)}
+.spill{font-size:11px;font-weight:500;padding:2px 8px;border-radius:12px;background:var(--strip-hi);color:var(--ink2);white-space:nowrap;flex:none}
+.spill.working{background:var(--green-tint);color:var(--green)}
+.spill.question{background:var(--amber-tint);color:var(--amber-ink)}
+.spill.incomplete{background:var(--mustard-tint);color:var(--mustard-ink)}
+.spill.launching{background:var(--ink);color:var(--strip)}
+.spill.failed{background:color-mix(in srgb,var(--red) 14%,transparent);color:var(--red)}
+.proj-pill{font-size:11px;font-weight:500;padding:3px 9px;border-radius:12px;background:var(--strip-hi);color:var(--ink2);white-space:nowrap}
+.branch{font-size:11px;font-weight:500;padding:2px 8px;border-radius:12px;border:1px solid var(--hairline2);color:var(--ink2);white-space:nowrap;max-width:220px;overflow:hidden;text-overflow:ellipsis}
+.ag-pill{flex-shrink:0;font-size:11px;font-weight:500;padding:3px 9px;border-radius:12px;white-space:nowrap}
+.ag-pill.running{color:var(--green);background:var(--green-tint)}
+.ag-pill.done{color:var(--ink2);background:var(--strip-hi)}
+.ag-pill.kaizen{color:var(--green);background:var(--green-tint)}
+.ag-pill.tasks{display:inline-flex;align-items:center;gap:5px;font-variant-numeric:tabular-nums;color:var(--green);background:var(--green-tint)}
+.ag-pill.tasks .mini{width:28px;height:4px;border-radius:3px;background:color-mix(in srgb,var(--green-solid) 25%,transparent);overflow:hidden}
+.ag-pill.tasks .mini i{display:block;height:100%;background:var(--green-solid)}
+
+.ag-pill.tasks.all-done{color:var(--ink2);background:var(--steel)}
+
+.ag-pill.surface.dashboard{color:var(--magenta);background:color-mix(in srgb,var(--magenta) 14%,transparent)}
+.ag-pill.surface.cloud{color:var(--ink2);background:var(--strip-hi)}
+.tok{font-size:13px;color:var(--ink2);font-variant-numeric:tabular-nums;white-space:nowrap}
+.pct{font-size:14px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--ink);white-space:nowrap}
+.bar{height:8px;border-radius:8px;background:var(--steel);overflow:hidden}
+.track{height:10px;border-radius:8px;background:var(--steel);overflow:hidden}
+.bar .fill,.track .fill{height:100%;border-radius:8px;background:var(--green-solid);transition:width .5s ease}
+.bar .fill.warn,.track .fill.warn{background:var(--amber-solid)}
+.ledger table{width:100%;border-collapse:collapse;font-size:13px;table-layout:fixed}
+.ledger th{font-size:12px;font-weight:400;color:var(--ink2);text-align:left;padding:14px 12px;border-bottom:1px solid var(--hairline);white-space:nowrap}
+.ledger td{padding:14px 12px;border-top:1px solid var(--hairline);vertical-align:middle;overflow:hidden}
+.ledger tbody tr:first-child td{border-top:0}
+.ledger th:first-child,.ledger td:first-child{padding-left:20px}
+.ledger th:last-child,.ledger td:last-child{padding-right:20px}
+.ledger .name{font-size:14px;font-weight:500;letter-spacing:-.01em;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ledger .name .ag-pill{margin-left:6px;vertical-align:1px}
+.ledger .sub{font-size:12px;color:var(--ink2);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ledger td.proj .pn{font-size:13px;font-weight:500;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ledger td.model{font-size:13px;font-weight:500;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ledger .ctx{display:flex;align-items:center;gap:10px}
+.ledger .ctx .bar{flex:1}
+.ledger .ctx .pct{min-width:38px;text-align:right}
+.ledger .ctx+.tok{display:block;font-size:11px;color:var(--ink3);margin-top:5px}
+.ledger .when{color:var(--ink3);font-size:12px;white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums}
+.ledger td.do{text-align:right;white-space:nowrap}
+.qrow{display:flex;align-items:center;gap:10px;padding:14px 20px;border-top:1px solid var(--hairline);font-size:13px;min-width:0}
+.qrow:first-child{border-top:0}
+.qrow .nm{font-weight:500;font-size:14px;letter-spacing:-.01em;color:var(--ink);white-space:nowrap}
+.chat-head{display:flex;align-items:center;gap:10px;padding:20px 24px;border-bottom:1px solid var(--hairline);flex:none;min-width:0}
+.chat-title{flex:0 1 auto;min-width:0;font-size:17px;font-weight:600;letter-spacing:-.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+.chat-head .proj-pill{flex-shrink:1;min-width:0;max-width:38%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chat-x{width:32px;height:32px;flex:none;display:grid;place-items:center;font-family:var(--font);font-size:12px;line-height:1;color:var(--ink2);background:var(--strip);border:1px solid var(--hairline2);border-radius:12px;cursor:pointer;transition:color .15s,border-color .15s}
+.qpanel{display:flex;flex-direction:column;gap:12px;padding:18px 24px;background:var(--strip);border-top:1px solid var(--hairline)}
+.qp-head{display:flex;align-items:center;gap:10px}
+.qp-badge{flex:none;font-size:11px;font-weight:500;padding:3px 9px;border-radius:12px;background:var(--amber-tint);color:var(--amber-ink)}
+.qpanel.resume .qp-badge{background:var(--strip-hi);color:var(--ink2)}
+.qp-hint{font-size:12px;color:var(--ink2)}
+.qp-note{font-size:13px;color:var(--ink2)}
+.qp-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.qp-actions.right{justify-content:flex-end}
+.qp-send{height:36px;padding:0 16px;font-family:var(--font);font-size:13px;font-weight:500;color:var(--strip);background:var(--ink);border:0;border-radius:12px;cursor:pointer;transition:opacity .15s}
+.qp-send:disabled{cursor:default;background:var(--hairline2);color:var(--ink3)}
+.chat-foot{display:flex;align-items:center;gap:12px;padding:10px 24px;border-top:1px solid var(--hairline);font-size:12px;color:var(--ink2);flex:none}
+.chat-live{display:flex;align-items:center;gap:8px}
+.chat-live i{width:7px;height:7px;flex:none;border-radius:999px;background:var(--green-solid)}
+.chat-count{margin-left:auto;font-variant-numeric:tabular-nums}
+.chat-foot .seg{flex:none}
+.chat-foot .seg>button{padding:4px 10px;font-size:11px}
+.cbtn{height:30px;padding:0 10px;border:1px solid var(--hairline2);background:var(--strip);border-radius:12px;font-family:var(--font);font-size:12px;font-weight:500;color:var(--ink2);display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap;flex:none;cursor:pointer;transition:color .15s,border-color .15s}
+
+*{box-sizing:border-box;margin:0;padding:0;min-width:0}body{font-family:var(--font);background:var(--board);color:var(--ink);line-height:1.4;font-variant-numeric:tabular-nums;overflow-x:clip}
+main{max-width:1160px;margin:auto;padding:32px 16px 64px}h1{font-size:32px;line-height:1.1;letter-spacing:-.02em}h1+p{margin-top:8px;color:var(--ink2);max-width:66ch}
+section{margin-top:44px}h2{font-size:21px;letter-spacing:-.01em}h2+p{margin:6px 0 4px;color:var(--ink2);max-width:75ch}h3{font-size:13px;font-weight:500;color:var(--ink2);margin:16px 0 8px}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) 343px;gap:24px}.card{background:var(--strip);border-radius:16px;box-shadow:0 1px 3px var(--shadow);overflow:hidden}.card+.card{margin-top:16px}
+button{pointer-events:none}.phone .nm{flex:1;overflow:hidden;text-overflow:ellipsis}.phone .qrow{padding:14px}.phone .cbtn{margin-left:auto;flex:none}
+.ledger .state{text-align:center}.fake{min-height:64px;padding:12px;border:1px solid var(--hairline2);border-radius:12px;font-size:13px}.sdot{animation:none!important}
+.ag-pill.gone{color:var(--ink2);background:var(--strip-hi)}.qpanel.resume .qp-badge.red{background:var(--red-tint);color:var(--red)}
+tr.dim td:not(.state):not(.do),.qrow.dim .nm{opacity:.5}.qp-note b{font-weight:500;color:var(--ink);overflow-wrap:anywhere}.chat-head .gone{margin-left:auto}
+.dark{background:var(--board);color:var(--ink);padding:16px;border-radius:16px;margin-top:12px}
+@media(max-width:900px){.grid{grid-template-columns:minmax(0,1fr)}}@media(max-width:640px){.ledger{overflow-x:auto}.ledger table{min-width:640px}.chat-foot{flex-wrap:wrap}}
+</style></head><body><main><h1>Marking a session whose worktree is gone</h1><p>Pick A, B or C. Sample sessions, drawn with the dashboard’s own styles.</p><section><h2>Now</h2><p>Nothing marks the row. The composer invites a reply, and only refuses after you send it.</p><div class="grid"><div><h3>Session list</h3><div class="card ledger"><table><colgroup><col style="width:41px"><col><col style="width:130px"><col style="width:112px"><col style="width:80px"><col style="width:100px"></colgroup><thead><tr><th></th><th>Session</th><th>Context</th><th class="state">State</th><th></th><th></th></tr></thead><tbody><tr class=""><td><span class="sdot working"></span></td><td><div class="name">Accounts settings page<span class="ag-pill surface dashboard">dashboard</span></div><div class="sub">claude-agents-dashboard · feat/accounts</div></td><td><div class="ctx"><div class="bar"><div class="fill" style="width:62%"></div></div><span class="pct">62%</span></div></td><td class="state"><span class="spill working">working</span></td><td class="when">4s ago</td><td class="do"><button class="cbtn" tabindex="-1">Chat ›</button></td></tr><tr class=""><td><span class="sdot idle"></span></td><td><div class="name">Fix the git-sync timeout<span class="ag-pill surface dashboard">dashboard</span></div><div class="sub">claude-agents-dashboard · claude/clever-newton-70d3c9</div></td><td><div class="ctx"><div class="bar"><div class="fill" style="width:41%"></div></div><span class="pct">41%</span></div></td><td class="state"><span class="spill idle">idle</span></td><td class="when">3h ago</td><td class="do"><button class="cbtn" tabindex="-1">Chat ›</button></td></tr><tr class=""><td><span class="sdot idle"></span></td><td><div class="name">Weekly report<span class="ag-pill surface dashboard">dashboard</span></div><div class="sub">claude-agents-dashboard · main</div></td><td><div class="ctx"><div class="bar"><div class="fill" style="width:18%"></div></div><span class="pct">18%</span></div></td><td class="state"><span class="spill idle">idle</span></td><td class="when">5h ago</td><td class="do"><button class="cbtn" tabindex="-1">Chat ›</button></td></tr></tbody></table></div><h3>Chat drawer</h3><div class="card drawer"><div class="chat-head"><span class="chat-title">Fix the git-sync timeout</span><span class="proj-pill">claude-agents-dashboard</span></div><div class="qpanel resume"><div class="qp-head"><span class="qp-badge">session ended</span><span class="qp-hint">send a follow-up to resume it</span></div><div class="qp-note">the session’s working folder no longer exists, so it cannot be resumed here</div><div class="qp-feedback fake">aa</div><div class="qp-actions"><button class="qp-send" tabindex="-1">resume session</button></div></div><div class="chat-foot"><span class="chat-live"><i></i> live · refreshing every 3s</span><span class="chat-count">31 shown</span><div class="seg"><button class="on" tabindex="-1">All</button><button tabindex="-1">Text</button><button tabindex="-1">You</button></div></div></div></div><div><h3>Phone</h3><div class="phone"><div class="card"><div class="qrow "><span class="sdot working"></span><span class="nm">Accounts settings page</span><span class="ag-pill surface dashboard">dashboard</span><button class="cbtn" tabindex="-1">Chat ›</button></div><div class="qrow "><span class="sdot idle"></span><span class="nm">Fix the git-sync timeout</span><span class="ag-pill surface dashboard">dashboard</span><button class="cbtn" tabindex="-1">Chat ›</button></div><div class="qrow "><span class="sdot idle"></span><span class="nm">Weekly report</span><span class="ag-pill surface dashboard">dashboard</span><button class="cbtn" tabindex="-1">Chat ›</button></div></div></div></div></div></section><section><h2>A. Pill beside the name (my pick)</h2><p>A quiet grey pill takes the place of “dashboard”, whose tooltip tells you to continue the session here, which is no longer true. The composer is gone, and a note says why. Grey, because a removed worktree is normal after a merge.</p><div class="grid"><div><h3>Session list</h3><div class="card ledger"><table><colgroup><col style="width:41px"><col><col style="width:130px"><col style="width:112px"><col style="width:80px"><col style="width:100px"></colgroup><thead><tr><th></th><th>Session</th><th>Context</th><th class="state">State</th><th></th><th></th></tr></thead><tbody><tr class=""><td><span class="sdot working"></span></td><td><div class="name">Accounts settings page<span class="ag-pill surface dashboard">dashboard</span></div><div class="sub">claude-agents-dashboard · feat/accounts</div></td><td><div class="ctx"><div class="bar"><div class="fill" style="width:62%"></div></div><span class="pct">62%</span></div></td><td class="state"><span class="spill working">working</span></td><td class="when">4s ago</td><td class="do"><button class="cbtn" tabindex="-1">Chat ›</button></td></tr><tr class=""><td><span class="sdot idle"></span></td><td><div class="name">Fix the git-sync timeout<span class="ag-pill gone">worktree gone</span></div><div class="sub">claude-agents-dashboard · claude/clever-newton-70d3c9</div></td><td><div class="ctx"><div class="bar"><div class="fill" style="width:41%"></div></div><span class="pct">41%</span></div></td><td class="state"><span class="spill idle">idle</span></td><td class="when">3h ago</td><td class="do"><button class="cbtn" tabindex="-1">Chat ›</button></td></tr><tr class=""><td><span class="sdot idle"></span></td><td><div class="name">Weekly report<span class="ag-pill surface dashboard">dashboard</span></div><div class="sub">claude-agents-dashboard · main</div></td><td><div class="ctx"><div class="bar"><div class="fill" style="width:18%"></div></div><span class="pct">18%</span></div></td><td class="state"><span class="spill idle">idle</span></td><td class="when">5h ago</td><td class="do"><button class="cbtn" tabindex="-1">Chat ›</button></td></tr></tbody></table></div><h3>Chat drawer</h3><div class="card drawer"><div class="chat-head"><span class="chat-title">Fix the git-sync timeout</span><span class="proj-pill">claude-agents-dashboard</span><span class="ag-pill gone">worktree gone</span></div><div class="qpanel resume"><div class="qp-head"><span class="qp-badge">worktree gone</span><span class="qp-hint">this session can’t be resumed</span></div><div class="qp-note">Its folder <b>.claude/worktrees/clever-newton-70d3c9</b> was removed. You can still read the conversation.</div></div><div class="chat-foot"><span class="chat-live"><i></i> live · refreshing every 3s</span><span class="chat-count">31 shown</span><div class="seg"><button class="on" tabindex="-1">All</button><button tabindex="-1">Text</button><button tabindex="-1">You</button></div></div></div></div><div><h3>Phone</h3><div class="phone"><div class="card"><div class="qrow "><span class="sdot working"></span><span class="nm">Accounts settings page</span><span class="ag-pill surface dashboard">dashboard</span><button class="cbtn" tabindex="-1">Chat ›</button></div><div class="qrow "><span class="sdot idle"></span><span class="nm">Fix the git-sync timeout</span><span class="ag-pill gone">worktree gone</span><button class="cbtn" tabindex="-1">Chat ›</button></div><div class="qrow "><span class="sdot idle"></span><span class="nm">Weekly report</span><span class="ag-pill surface dashboard">dashboard</span><button class="cbtn" tabindex="-1">Chat ›</button></div></div></div></div></div></section><section><h2>B. State changes, row fades</h2><p>The State column says “can’t resume” in red and the row is dimmed. Easiest to spot in a long list, but it hides whether the last turn finished, and the phone list has no State column, so the pill must move there.</p><div class="grid"><div><h3>Session list</h3><div class="card ledger"><table><colgroup><col style="width:41px"><col><col style="width:130px"><col style="width:112px"><col style="width:80px"><col style="width:100px"></colgroup><thead><tr><th></th><th>Session</th><th>Context</th><th class="state">State</th><th></th><th></th></tr></thead><tbody><tr class=""><td><span class="sdot working"></span></td><td><div class="name">Accounts settings page<span class="ag-pill surface dashboard">dashboard</span></div><div class="sub">claude-agents-dashboard · feat/accounts</div></td><td><div class="ctx"><div class="bar"><div class="fill" style="width:62%"></div></div><span class="pct">62%</span></div></td><td class="state"><span class="spill working">working</span></td><td class="when">4s ago</td><td class="do"><button class="cbtn" tabindex="-1">Chat ›</button></td></tr><tr class="dim"><td><span class="sdot failed"></span></td><td><div class="name">Fix the git-sync timeout<span class="ag-pill surface dashboard">dashboard</span></div><div class="sub">claude-agents-dashboard · claude/clever-newton-70d3c9</div></td><td><div class="ctx"><div class="bar"><div class="fill" style="width:41%"></div></div><span class="pct">41%</span></div></td><td class="state"><span class="spill failed">can’t resume</span></td><td class="when">3h ago</td><td class="do"><button class="cbtn" tabindex="-1">Chat ›</button></td></tr><tr class=""><td><span class="sdot idle"></span></td><td><div class="name">Weekly report<span class="ag-pill surface dashboard">dashboard</span></div><div class="sub">claude-agents-dashboard · main</div></td><td><div class="ctx"><div class="bar"><div class="fill" style="width:18%"></div></div><span class="pct">18%</span></div></td><td class="state"><span class="spill idle">idle</span></td><td class="when">5h ago</td><td class="do"><button class="cbtn" tabindex="-1">Chat ›</button></td></tr></tbody></table></div><h3>Chat drawer</h3><div class="card drawer"><div class="chat-head"><span class="chat-title">Fix the git-sync timeout</span><span class="proj-pill">claude-agents-dashboard</span></div><div class="qpanel resume"><div class="qp-head"><span class="qp-badge red">can’t resume</span><span class="qp-hint">this session can’t be resumed</span></div><div class="qp-note">Its folder <b>.claude/worktrees/clever-newton-70d3c9</b> was removed. You can still read the conversation.</div></div><div class="chat-foot"><span class="chat-live"><i></i> live · refreshing every 3s</span><span class="chat-count">31 shown</span><div class="seg"><button class="on" tabindex="-1">All</button><button tabindex="-1">Text</button><button tabindex="-1">You</button></div></div></div></div><div><h3>Phone</h3><div class="phone"><div class="card"><div class="qrow "><span class="sdot working"></span><span class="nm">Accounts settings page</span><span class="ag-pill surface dashboard">dashboard</span><button class="cbtn" tabindex="-1">Chat ›</button></div><div class="qrow dim"><span class="sdot failed"></span><span class="nm">Fix the git-sync timeout</span><span class="spill failed">can’t resume</span><button class="cbtn" tabindex="-1">Chat ›</button></div><div class="qrow "><span class="sdot idle"></span><span class="nm">Weekly report</span><span class="ag-pill surface dashboard">dashboard</span><button class="cbtn" tabindex="-1">Chat ›</button></div></div></div></div></div></section><section><h2>C. Pill plus “Restore worktree”</h2><p>A, with a button that recreates the worktree from its branch so you can go on. Much bigger: the branch may be deleted or merged, uncommitted work is lost either way, and the server would start changing your repos. I would leave this out for now.</p><div class="grid"><div><h3>Session list</h3><div class="card ledger"><table><colgroup><col style="width:41px"><col><col style="width:130px"><col style="width:112px"><col style="width:80px"><col style="width:100px"></colgroup><thead><tr><th></th><th>Session</th><th>Context</th><th class="state">State</th><th></th><th></th></tr></thead><tbody><tr class=""><td><span class="sdot working"></span></td><td><div class="name">Accounts settings page<span class="ag-pill surface dashboard">dashboard</span></div><div class="sub">claude-agents-dashboard · feat/accounts</div></td><td><div class="ctx"><div class="bar"><div class="fill" style="width:62%"></div></div><span class="pct">62%</span></div></td><td class="state"><span class="spill working">working</span></td><td class="when">4s ago</td><td class="do"><button class="cbtn" tabindex="-1">Chat ›</button></td></tr><tr class=""><td><span class="sdot idle"></span></td><td><div class="name">Fix the git-sync timeout<span class="ag-pill gone">worktree gone</span></div><div class="sub">claude-agents-dashboard · claude/clever-newton-70d3c9</div></td><td><div class="ctx"><div class="bar"><div class="fill" style="width:41%"></div></div><span class="pct">41%</span></div></td><td class="state"><span class="spill idle">idle</span></td><td class="when">3h ago</td><td class="do"><button class="cbtn" tabindex="-1">Chat ›</button></td></tr><tr class=""><td><span class="sdot idle"></span></td><td><div class="name">Weekly report<span class="ag-pill surface dashboard">dashboard</span></div><div class="sub">claude-agents-dashboard · main</div></td><td><div class="ctx"><div class="bar"><div class="fill" style="width:18%"></div></div><span class="pct">18%</span></div></td><td class="state"><span class="spill idle">idle</span></td><td class="when">5h ago</td><td class="do"><button class="cbtn" tabindex="-1">Chat ›</button></td></tr></tbody></table></div><h3>Chat drawer</h3><div class="card drawer"><div class="chat-head"><span class="chat-title">Fix the git-sync timeout</span><span class="proj-pill">claude-agents-dashboard</span><span class="ag-pill gone">worktree gone</span></div><div class="qpanel resume"><div class="qp-head"><span class="qp-badge">worktree gone</span><span class="qp-hint">this session can’t be resumed</span></div><div class="qp-note">Its folder <b>.claude/worktrees/clever-newton-70d3c9</b> was removed. You can still read the conversation.</div><div class="qp-actions"><button class="qp-send" tabindex="-1">Restore worktree</button></div></div><div class="chat-foot"><span class="chat-live"><i></i> live · refreshing every 3s</span><span class="chat-count">31 shown</span><div class="seg"><button class="on" tabindex="-1">All</button><button tabindex="-1">Text</button><button tabindex="-1">You</button></div></div></div></div><div><h3>Phone</h3><div class="phone"><div class="card"><div class="qrow "><span class="sdot working"></span><span class="nm">Accounts settings page</span><span class="ag-pill surface dashboard">dashboard</span><button class="cbtn" tabindex="-1">Chat ›</button></div><div class="qrow "><span class="sdot idle"></span><span class="nm">Fix the git-sync timeout</span><span class="ag-pill gone">worktree gone</span><button class="cbtn" tabindex="-1">Chat ›</button></div><div class="qrow "><span class="sdot idle"></span><span class="nm">Weekly report</span><span class="ag-pill surface dashboard">dashboard</span><button class="cbtn" tabindex="-1">Chat ›</button></div></div></div></div></div></section><section><h2>A in the dark theme</h2><p>The pill uses the theme’s own colours, so it follows all five themes.</p><div class="midnight dark"><div class="card ledger"><table><colgroup><col style="width:41px"><col><col style="width:130px"><col style="width:112px"><col style="width:80px"><col style="width:100px"></colgroup><thead><tr><th></th><th>Session</th><th>Context</th><th class="state">State</th><th></th><th></th></tr></thead><tbody><tr class=""><td><span class="sdot working"></span></td><td><div class="name">Accounts settings page<span class="ag-pill surface dashboard">dashboard</span></div><div class="sub">claude-agents-dashboard · feat/accounts</div></td><td><div class="ctx"><div class="bar"><div class="fill" style="width:62%"></div></div><span class="pct">62%</span></div></td><td class="state"><span class="spill working">working</span></td><td class="when">4s ago</td><td class="do"><button class="cbtn" tabindex="-1">Chat ›</button></td></tr><tr class=""><td><span class="sdot idle"></span></td><td><div class="name">Fix the git-sync timeout<span class="ag-pill gone">worktree gone</span></div><div class="sub">claude-agents-dashboard · claude/clever-newton-70d3c9</div></td><td><div class="ctx"><div class="bar"><div class="fill" style="width:41%"></div></div><span class="pct">41%</span></div></td><td class="state"><span class="spill idle">idle</span></td><td class="when">3h ago</td><td class="do"><button class="cbtn" tabindex="-1">Chat ›</button></td></tr><tr class=""><td><span class="sdot idle"></span></td><td><div class="name">Weekly report<span class="ag-pill surface dashboard">dashboard</span></div><div class="sub">claude-agents-dashboard · main</div></td><td><div class="ctx"><div class="bar"><div class="fill" style="width:18%"></div></div><span class="pct">18%</span></div></td><td class="state"><span class="spill idle">idle</span></td><td class="when">5h ago</td><td class="do"><button class="cbtn" tabindex="-1">Chat ›</button></td></tr></tbody></table></div><div class="card drawer"><div class="chat-head"><span class="chat-title">Fix the git-sync timeout</span><span class="proj-pill">claude-agents-dashboard</span><span class="ag-pill gone">worktree gone</span></div><div class="qpanel resume"><div class="qp-head"><span class="qp-badge">worktree gone</span><span class="qp-hint">this session can’t be resumed</span></div><div class="qp-note">Its folder <b>.claude/worktrees/clever-newton-70d3c9</b> was removed. You can still read the conversation.</div></div><div class="chat-foot"><span class="chat-live"><i></i> live · refreshing every 3s</span><span class="chat-count">31 shown</span><div class="seg"><button class="on" tabindex="-1">All</button><button tabindex="-1">Text</button><button tabindex="-1">You</button></div></div></div></div></section></main></body></html>

@@ -16,6 +16,8 @@ export interface SurfacePill {
   label: string;
   /** `title` attribute: what the pill means, and where you can continue the session. */
   title: string;
+  /** The class beside `.ag-pill.surface`, which colours it. */
+  cls: 'dashboard' | 'cloud' | 'gone';
 }
 
 /**
@@ -39,11 +41,13 @@ export function surfacePill(session: Pick<Session, 'surface' | 'desktopOwned' | 
     if (session.handOverFailed) {
       return {
         label: 'hand-over failed',
+        cls: 'dashboard',
         title: `${DESKTOP_HANDOVER_FAILED_TEXT} Retry with Open in desktop app in the chat drawer.`
       };
     }
     return {
       label: 'dashboard',
+      cls: 'dashboard',
       title: 'Headless spawn — this dashboard is the only list it appears in. '
         + 'Continue it here with the reply window, or run `claude --resume <id>` in a terminal.'
     };
@@ -51,8 +55,24 @@ export function surfacePill(session: Pick<Session, 'surface' | 'desktopOwned' | 
   if (surface === 'cloud') {
     return {
       label: 'cloud',
+      cls: 'cloud',
       title: 'Runs in Anthropic’s sandbox, not on this machine — no local skills, memory, or files.'
     };
   }
   return null;
+}
+
+/** Said for a row whose folder was removed. None for `cloud`: that session's folder was never on this machine, so its absence is no news. */
+export function folderPill(session: Pick<Session, 'surface' | 'folderGone'>): SurfacePill | null {
+  if (!session.folderGone || session.surface === 'cloud') return null;
+  return {
+    label: session.folderGone.worktree ? 'worktree gone' : 'folder gone',
+    cls: 'gone',
+    title: 'The session’s folder can’t be found on this machine, so it can’t be resumed here. You can still read the conversation.'
+  };
+}
+
+/** The one pill a row has room for. A gone folder wins: the surface pill's tooltip says how to continue the session, which no longer works. */
+export function rowPill(session: Parameters<typeof surfacePill>[0] & Parameters<typeof folderPill>[0]): SurfacePill | null {
+  return folderPill(session) ?? surfacePill(session);
 }

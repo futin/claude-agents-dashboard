@@ -348,6 +348,34 @@ export async function run(): Promise<number> {
       await m.unmount();
     }));
 
+    tally(await test('a session whose folder is gone wears one grey pill in every shape, in place of "dashboard"', async () => {
+      const folderGone = { path: '/home/me/alpha/.worktrees/x', worktree: true };
+      const row = (over: Partial<Session>): Session => ({ ...rowFor('gone-1'), surface: 'dashboard', stopState: undefined, desktopOwned: undefined, handOverFailed: undefined, ...over });
+      /** The surface pills under `sel`, as `label/class`. */
+      const pills = async (s: Session, label: string, sel: string): Promise<string[]> => {
+        fresh();
+        serve({ payload: () => copy({ sessions: [s], launching: [] }) });
+        const m = await mount();
+        await click(tab(m, label));
+        const at = $(m.container, sel);
+        const out = [...at.querySelectorAll<HTMLElement>('.ag-pill.surface')].map(x => `${x.textContent}/${x.className}`);
+        await m.unmount();
+        return out;
+      };
+      const GONE = ['worktree gone/ag-pill surface gone'];
+      const HERE = ['dashboard/ag-pill surface dashboard'];
+      // `question` puts the row on a Triage need card, `idle` in its queue.
+      for (const [label, sel] of [['List', '.ledger'], ['Tiles', '.tiles'], ['Board', '.board'], ['Triage', '.need'], ['Split', '.inspect']]) {
+        assert.deepStrictEqual(await pills(row({ status: 'question', folderGone }), label, sel), GONE, `${label}, gone`);
+        assert.deepStrictEqual(await pills(row({ status: 'question' }), label, sel), HERE, `${label}, present`);
+      }
+      // The two narrow rows say nothing about the surface, so only the gone pill is news there.
+      for (const [label, sel] of [['Triage', '.qrow'], ['Split', '.lrow']]) {
+        assert.deepStrictEqual(await pills(row({ status: 'idle', folderGone }), label, sel), GONE, `${label} row, gone`);
+        assert.deepStrictEqual(await pills(row({ status: 'idle' }), label, sel), [], `${label} row, present`);
+      }
+    }));
+
     tally(await test('two accounts: every shape offers to continue, and the copy\'s chat opens from the card and from the drawer', async () => {
       fresh();
       const accounts = accountsOf([account(1, { usage: limits(100, 40) }), account(2)]);

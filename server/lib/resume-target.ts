@@ -7,24 +7,22 @@
  * `spawn.ts`, so folding it in would risk a runtime cycle and turn a near-leaf into a hub. See docs/subsystems/spawn.md.
  */
 
-import fs from 'node:fs';
-
 import { desktopLiveSessionIds } from './archived.js';
 import { getPendingMessage } from './messages.js';
 import { getPending } from './pending.js';
 import { getPendingPlan } from './plans.js';
 import { liveSessionIds, projectsRoot, sessionSurface } from './scan.js';
+import { askFolder, type FolderAnswer } from './session-folder.js';
 import { hasLiveChild, listLaunching } from './spawn.js';
 import { resolveTranscript } from './transcript-listing.js';
-import { readTranscript } from './transcript.js';
+import { readTranscript, warmTranscripts } from './transcript.js';
 import type { Session, SpawnError } from '../../shared/types.js';
 
-/** The 400 a headless resume answers when the session's recorded working folder no longer exists on disk. */
-export const FOLDER_GONE = 'the session’s working folder no longer exists, so it cannot be resumed here';
+/** The 400 a headless resume answers when the session's recorded working folder is not on disk. Not "removed": it can be on a drive that is unmounted. */
+export const FOLDER_GONE = 'the session’s working folder can’t be found, so it cannot be resumed here';
 
-function isDir(p: string): boolean {
-  try { return fs.statSync(p).isDirectory(); } catch { return false; }
-}
+/** The 503 for a folder whose drive did not answer. Refused, not tried: starting a process in it would hold this server until the drive answers. */
+export const FOLDER_SILENT = 'the session’s working folder did not answer, so it cannot be resumed right now';
 
 /** The 409 every live-process check below answers; the client words it (`resumeErrorText`). */
 export const STILL_RUNNING: SpawnError = 'session is still running';
@@ -37,9 +35,27 @@ export type ResumeTarget = { t: NonNullable<ReturnType<typeof resolveTranscript>
 
 /** The session needs a folder to run in, and the folder can be gone while the transcript stays: an /improve round's worktree is removed when its loop
  * ends. Spawning in it would fail as a misleading `spawn claude ENOENT` failed row, so refuse up front. */
-function folderRefusal(cwd: string | null | undefined): Refusal | null {
+function folderRefusal(cwd: string | null | undefined, folder: FolderAnswer): Refusal | null {
   if (!cwd) return refuse(400, 'session has no working directory');
-  return isDir(cwd) ? null : refuse(400, FOLDER_GONE);
+  if (folder === 'silent') return refuse(503, FOLDER_SILENT);
+  return folder === 'stands' ? null : refuse(400, FOLDER_GONE);
+}
+
+/** The transcript {@link resumeTarget} will read, read ahead of it: a first read asks the project's drive for its settings (`warmTranscripts`). */
+export async function warmResumeTarget(rid: string): Promise<string | null> {
+  const t = resolveTranscript(projectsRoot(), rid);
+  if (t) await warmTranscripts([t.file]);
+  return t?.file ?? null;
+}
+
+/**
+ * The answer {@link resumeTarget} and {@link copyTarget} need, asked before them because it is an await and they are not. A session with no transcript or no
+ * folder reads `gone`; both refuse it by its own reason first.
+ */
+export async function askResumeFolder(rid: string): Promise<FolderAnswer> {
+  const file = await warmResumeTarget(rid);
+  const cwd = file && readTranscript(file)?.cwd;
+  return cwd ? askFolder(cwd) : 'gone';
 }
 
 /** A held question, plan, or reply window means the process is alive. */
@@ -48,11 +64,11 @@ function holdsWait(rid: string): boolean {
 }
 
 /**
- * The checks a headless resume and a hand-over share, in order, ending at the first refusal; otherwise the transcript to resume. `requireCwd` is the
- * headless resume's: its child runs in the session's cwd, while a hand-over's link carries no folder. Synchronous on purpose: its caller,
- * `serveSpawn` (server/api.ts), has already awaited the desktop-store warm (through `pinResolveOptions`) before any check here sweeps that store (#662).
+ * The checks a headless resume and a hand-over share, in order, ending at the first refusal; otherwise the transcript to resume. `folder` is
+ * {@link askResumeFolder}'s answer for a headless resume, whose child runs in the session's cwd, and null for a hand-over, whose link carries no folder.
+ * Synchronous on purpose: its caller, `serveSpawn` (server/api.ts), has already awaited the desktop-store warm (through `pinResolveOptions`) before any check here sweeps that store (#662).
  */
-export function resumeTarget(rid: string, requireCwd: boolean): Refusal | ResumeTarget {
+export function resumeTarget(rid: string, folder: FolderAnswer | null): Refusal | ResumeTarget {
   // Membership check against the enumerated transcripts, same posture as
   // resolveProject: the id never becomes a path by joining.
   const t = resolveTranscript(projectsRoot(), rid);
@@ -63,7 +79,7 @@ export function resumeTarget(rid: string, requireCwd: boolean): Refusal | Resume
   // open interactive session on the same transcript.
   if (!tr || sessionSurface(tr.entrypoint) !== 'dashboard') return refuse(400, 'only dashboard sessions can be resumed');
   // A hand-over needs no folder and is not refused for one.
-  const noFolder = requireCwd ? folderRefusal(tr.cwd) : null;
+  const noFolder = folder ? folderRefusal(tr.cwd, folder) : null;
   if (noFolder) return noFolder;
   // Resuming a live process would put a second writer on the same session.
   if (holdsWait(rid)) return refuse(409, STILL_RUNNING);
@@ -96,11 +112,11 @@ export function resumeTarget(rid: string, requireCwd: boolean): Refusal | Resume
  * and a live process matters only while it is mid-turn: the copy would then start from half an answer. `status` is the server's own reading of the session
  * (`sessionStatus`, `scan-snapshot.ts`), null when it has none.
  */
-export function copyTarget(rid: string, status: Session['status'] | null): Refusal | ResumeTarget {
+export function copyTarget(rid: string, status: Session['status'] | null, folder: FolderAnswer): Refusal | ResumeTarget {
   const t = resolveTranscript(projectsRoot(), rid);
   const tr = t ? readTranscript(t.file) : null;
   if (!t || !tr) return refuse(400, 'unknown session');
-  const noFolder = folderRefusal(tr.cwd);
+  const noFolder = folderRefusal(tr.cwd, folder);
   if (noFolder) return noFolder;
   if (holdsWait(rid) || (status !== 'idle' && status !== 'incomplete')) return refuse(409, STILL_RUNNING);
   return { t, tr };

@@ -3,10 +3,16 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { REPO_NAMES_MAX, clearRepoNameMemo, linkedWorktreeGitdir, repoNameFor } from '../../server/lib/worktree-repo.js';
+import { createDriveQueue } from '../../server/lib/drive-queue.js';
+import { REPO_NAMES_MAX, clearRepoNameMemo, linkedWorktreeGitdir, repoNameFor, warmRepoNames } from '../../server/lib/worktree-repo.js';
 
 function test(name: string, fn: () => void): boolean {
   try { clearRepoNameMemo(); fn(); console.log('  ✓ ' + name); return true; }
+  catch (e) { console.log('  ✗ ' + name); console.log('    ' + (e as Error).message); return false; }
+}
+
+async function testAsync(name: string, fn: () => Promise<void>): Promise<boolean> {
+  try { clearRepoNameMemo(); await fn(); console.log('  ✓ ' + name); return true; }
   catch (e) { console.log('  ✗ ' + name); console.log('    ' + (e as Error).message); return false; }
 }
 
@@ -21,7 +27,7 @@ function layout(gitdirFor: (repoGit: string, wt: string) => string): string {
   return wt;
 }
 
-export function run(): number {
+export async function run(): Promise<number> {
   console.log('\n=== worktree-repo.ts ===\n');
   let p = 0, f = 0;
 
@@ -145,6 +151,43 @@ export function run(): number {
       repoNameFor(`/nowhere/r/.worktrees/${i}`);
       if (i % 1000 === 0) assert.strictEqual(repoNameFor(wt), 'my-repo');
     }
+    assert.strictEqual(repoNameFor(wt), 'my-repo');
+  })) p++; else f++;
+
+  if (await testAsync('the warm answers as the read does, and what it has read is not read again', async () => {
+    const wt = layout(repoGit => path.join(repoGit, 'worktrees', 'zen'));
+    const main = path.join(path.dirname(path.dirname(wt)), 'my-repo');
+    const deleted = '/nowhere/r/.worktrees/x';
+    await warmRepoNames([wt, main, deleted, wt]);
+    fs.writeFileSync(path.join(wt, '.git'), 'gitdir: /nowhere/moved/.git/worktrees/zen\n');
+    assert.deepStrictEqual([wt, main, deleted].map(repoNameFor), ['my-repo', null, 'r']);
+  })) p++; else f++;
+
+  if (await testAsync('a drive that does not answer: the name comes from the path, nothing reads it, and the real one replaces it once heard', async () => {
+    // Real folders with a name to read, so a synchronous read of either would show as `my-repo`.
+    const wt = layout(repoGit => path.join(repoGit, 'worktrees', 'zen'));
+    const inShape = path.join(path.dirname(wt), '.worktrees', 'zen');
+    fs.mkdirSync(inShape, { recursive: true });
+    fs.copyFileSync(path.join(wt, '.git'), path.join(inShape, '.git'));
+    const answers: ((text: string | null) => void)[] = [];
+    const queue = createDriveQueue(40);
+    const started = Date.now();
+    await warmRepoNames([wt, inShape], queue, () => new Promise(resolve => { answers.push(resolve); }));
+    assert.ok(Date.now() - started < 1000, 'gave up');
+    assert.deepStrictEqual([wt, inShape].map(repoNameFor), [null, 'elsewhere']);
+    assert.strictEqual(answers.length, 1, 'one read at a time');
+    answers[0]('gitdir: /nowhere/heard/.git/worktrees/zen\n');
+    await new Promise(resolve => setTimeout(resolve, 5));
+    assert.strictEqual(repoNameFor(wt), 'heard');
+  })) p++; else f++;
+
+  if (await testAsync('a read that fails only after the time is up is not remembered: the next warm asks again', async () => {
+    const wt = layout(repoGit => path.join(repoGit, 'worktrees', 'zen'));
+    const queue = createDriveQueue(40);
+    await warmRepoNames([wt], queue, () => new Promise((_, reject) => { setTimeout(() => reject(new Error('ETIMEDOUT')), 60); }));
+    await new Promise(resolve => setTimeout(resolve, 40));
+    assert.strictEqual(repoNameFor(wt), null, 'still not read synchronously');
+    await warmRepoNames([wt], queue);
     assert.strictEqual(repoNameFor(wt), 'my-repo');
   })) p++; else f++;
 

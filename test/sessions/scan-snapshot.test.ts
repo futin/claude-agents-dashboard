@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { ChildProcess } from 'node:child_process';
 
+import { hangDrive } from '../hung-drive.js';
 import { PROJECT_DIR, testAsync, userRecord, withServer } from '../api-harness.js';
 import { endSubagent, parkedParent, plantSubagents } from '../parked-parent.js';
 import { appSessionsRoot, desktopSweeps, resetArchivedCache, warmDesktopStore } from '../../server/lib/archived.js';
@@ -389,6 +390,50 @@ export async function run(): Promise<number> {
       const total = files.reduce((n, f) => n + fs.statSync(f).size, 0);
       assert.equal(taskCacheStats().warmBytesRead, total);
       assert.equal(taskCacheStats().bytesRead, total);
+    });
+  }));
+
+  check(await testAsync('a poll and a row by id mark a gone folder with no synchronous stat of it or its .git, so a drive that hangs cannot hold the loop', async () => {
+    await withServer(ENV, async h => {
+      const cwd = '/no-such-folder-of-a-session/app';
+      h.plant('gone-1', [userRecord('gone-1-u1', 'hello', cwd)]);
+      const second = '/no-such-folder-of-a-session/by-id';
+      const real = fs.statSync;
+      const asked: string[] = [];
+      const patched = fs as { statSync: unknown };
+      patched.statSync = (p: fs.PathLike, o?: never) => { asked.push(String(p)); return real(p, o); };
+      try {
+        const [row] = (await scanSnapshot(h.cfg)).sessions;
+        assert.deepStrictEqual(row.folderGone, { path: cwd, worktree: false });
+        h.plant('gone-2', [userRecord('gone-2-u1', 'hello', second)]);
+        resetListingCache();
+        assert.ok(await sessionStatus(h.cfg, 'gone-2'));
+        assert.deepStrictEqual(asked.filter(p => [cwd, second].some(dir => p === dir || p === path.join(dir, '.git'))), []);
+      } finally { patched.statSync = real; }
+    });
+  }));
+
+  check(await testAsync('a drive that hangs: the poll and the row answer, with no synchronous read of anything on it, and its settings count once it answers', async () => {
+    await withServer(ENV, async h => {
+      const dead = path.join(path.dirname(h.plant('dead-0')), 'dead-drive');
+      const project = path.join(dead, 'app');
+      fs.mkdirSync(path.join(project, '.claude'), { recursive: true });
+      fs.writeFileSync(path.join(project, '.claude', 'settings.json'), JSON.stringify({ autoCompactWindow: 123_000 }));
+      const drive = hangDrive(dead);
+      try {
+        const mine = async () => (await scanSnapshot(h.cfg)).sessions.find(s => s.id === 'dead-1')!;
+        h.plant('dead-1', [userRecord('dead-1-u1', 'hello', project)]);
+        resetListingCache();
+        const started = Date.now();
+        const row = await mine();
+        assert.ok(await sessionStatus(h.cfg, 'dead-1'));
+        assert.ok(Date.now() - started < 3000, 'answered');
+        assert.strictEqual(row.folderGone, undefined);
+        assert.notStrictEqual(row.contextWindow, 123_000);
+        assert.deepStrictEqual(drive.touched, []);
+        await drive.answer();
+        assert.strictEqual((await mine()).contextWindow, 123_000);
+      } finally { await drive.answer(); drive.restore(); }
     });
   }));
 

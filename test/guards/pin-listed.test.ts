@@ -26,10 +26,12 @@ const WORDS: Record<string, string> = {
   'client/src/lib/gitChecks.ts': "said for a `missing` repo with a path, which the server stat'd",
   'client/src/lib/gitLevels.ts': "said for a `missing` repo with a path, which the server stat'd",
   'server/lib/hub-widgets.ts': "said for a `missing` repo with a path, which the server stat'd",
-  'server/lib/resume-target.ts': "checks the session's working folder itself",
+  'server/lib/resume-target.ts': "checks the session's working folder itself, through `isFolder`",
+  'client/src/lib/surface.ts': "said for `folderGone`, which the server stat'd",
+  'client/src/components/ChatDrawer.tsx': "said for `folderGone`, which the server stat'd",
 };
 
-const GONE = /folder (is )?(gone|missing)|folder no longer exists|moved or was deleted/i;
+const GONE = /(folder|worktree) (is )?(gone|missing)|folder no longer exists|moved or was deleted|folder\b.*can.t be found/i;
 
 /** Blanks `/* … *\/` and `// …` comments, newlines kept so a line number still points at the source; `://` inside a URL string is left alone. One pass, so a `/*` inside a line comment opens nothing. */
 function stripComments(src: string): string {
@@ -83,9 +85,10 @@ export function run(): number {
     assert.deepStrictEqual(scanGoneWords({
       'a.ts': "const a = 'Folder gone';\n// folder gone\nconst b = 'the folder is gone';\nconst c = 'folder missing';\nconst d = 'Folder no longer exists.';",
       'b.ts': "'The folder moved or was deleted.'",
+      'b2.tsx': "label: 'worktree gone'\nIts folder <b>{path}</b> can’t be found.\nIts sandbox can’t be found.",
       'c.ts': "// memory/*.md\nconst a = 'Folder gone';\n/* folder gone */\n",
       'client/src/lib/projectsView.ts': "'Folder gone'",
-    }), ['a.ts:1', 'a.ts:3', 'a.ts:4', 'a.ts:5', 'b.ts:1', 'c.ts:2']);
+    }), ['a.ts:1', 'a.ts:3', 'a.ts:4', 'a.ts:5', 'b.ts:1', 'b2.tsx:1', 'b2.tsx:2', 'c.ts:2']);
   })) p++; else f++;
 
   if (test('server/api.ts reads .listed only in pinSnapshot', () => {
