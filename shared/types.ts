@@ -948,6 +948,8 @@ export interface AccountsResponse {
   removed: RemovedAccount[];
   /** The account new sessions run on. */
   defaultAccountUuid: string | null;
+  /** The account of the main login, which new sessions run on once the default is removed; null when nobody is signed in to it. */
+  mainAccountUuid: string | null;
   /** False when the file the names are kept in cannot be written. */
   editable: boolean;
   /** False with `SHOW_USAGE=false`: no login is read then, so an account's `usageStatus` says nothing about it. */

@@ -464,6 +464,22 @@ export async function run(): Promise<number> {
       }
     }));
 
+    tally(await test('the question says where new sessions go, only for the account they run on now', async () => {
+      const tail = ` New sessions then run on ${A.name}.`;
+      const text = async (i: number, over: Partial<AccountsResponse>) => {
+        const m = await mount(accountsOf([A, B, OUT], over));
+        await click(remove(rows(m)[i])!);
+        const said = $(rows(m)[i], '.sacc-ask p').textContent!;
+        await done(m);
+        return said;
+      };
+      assert.ok((await text(1, { defaultAccountUuid: B.accountUuid })).endsWith(`To use it again, sign in again.${tail}`));
+      assert.ok((await text(2, { defaultAccountUuid: OUT.accountUuid })).endsWith(`Its past sessions stay.${tail}`));
+      assert.ok(!(await text(2, { defaultAccountUuid: B.accountUuid })).includes('New sessions'), 'another account is the default');
+      assert.ok(!(await text(1, { defaultAccountUuid: B.accountUuid, mainAccountUuid: null })).includes('New sessions'), 'no main login to name');
+      assert.ok(!(await text(1, { defaultAccountUuid: B.accountUuid, mainAccountUuid: undefined })).includes('New sessions'), 'a server from before the field');
+    }));
+
     tally(await test('Remove asks in its row, with the cursor on Cancel; what it says depends on the machine and on the login', async () => {
       for (const [mac, place] of [[true, 'Mac'], [false, 'machine']] as const) {
         const m = await mount(accountsOf([A, B, OUT], { mac }));

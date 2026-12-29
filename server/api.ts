@@ -778,6 +778,7 @@ function accountsBody(config: Config): AccountsResponse {
     }),
     removed: known.accounts.filter(a => a.removed).map(({ accountUuid, name, badge, color }) => ({ accountUuid, name, badge, color })),
     defaultAccountUuid: known.defaultUuid,
+    mainAccountUuid: known.mainUuid,
     editable: known.editable,
     usageShown: config.showUsage,
     machine: os.hostname().replace(/\.local$/, ''),

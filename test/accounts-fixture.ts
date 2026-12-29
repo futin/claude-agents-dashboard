@@ -23,7 +23,8 @@ export function account(number: number, over: Partial<AccountInfo> = {}): Accoun
 
 export function accountsOf(accounts: AccountInfo[], over: Partial<AccountsResponse> = {}): AccountsResponse {
   return {
-    accounts, removed: [], defaultAccountUuid: accounts[0]?.accountUuid ?? null, editable: true, usageShown: true, machine: 'Studio', mac: true, signIn: null,
+    accounts, removed: [], defaultAccountUuid: accounts[0]?.accountUuid ?? null, mainAccountUuid: accounts[0]?.accountUuid ?? null,
+    editable: true, usageShown: true, machine: 'Studio', mac: true, signIn: null,
     ...over
   };
 }

@@ -26,6 +26,7 @@ export const accounts: AccountsResponse = {
     }
   ],
   defaultAccountUuid: UUID,
+  mainAccountUuid: UUID,
   editable: true,
   removed: [],
   usageShown: true,

@@ -160,7 +160,7 @@ export async function run(): Promise<number> {
 
   if (await testAsync('POST /default changes the default, and refuses an account that cannot be one', () => bed(async b => {
     const ok = await post(b, '/api/accounts/default', { accountUuid: B });
-    assert.deepEqual([ok.status, ok.json!.defaultAccountUuid], [200, B]);
+    assert.deepEqual([ok.status, ok.json!.defaultAccountUuid, ok.json!.mainAccountUuid], [200, B, A]);
     assertPrivate(b, ok);
     assert.equal((await post(b, '/api/accounts/default', {})).status, 400);
     assert.deepEqual((await post(b, '/api/accounts/default', { accountUuid: 'nobody' })).json, { error: 'unknown account' });

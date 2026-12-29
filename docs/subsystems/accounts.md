@@ -232,7 +232,8 @@ In this order:
 3. **Check** that each folder no longer names the account. That is what counts, not the exit code, which is 0 also where there was no login. One that still does
    is a 409 `<name> could not be signed out. Try again.`, or `<name> could not be signed out: claude could not be started.`; nothing is marked, and the server
    log says how the command ended.
-4. **Mark** the entry in `accounts.json` with `removedAtMs`. A default choice naming it goes back to the main account. Where the mark cannot be written, the
+4. **Mark** the entry in `accounts.json` with `removedAtMs`. A default choice naming it goes back to the main account,
+   which the question says in that case (`mainAccountUuid`). Where the mark cannot be written, the
    answer is the store's reason, the account reads *Not signed in here*, and a second *Remove* only has to mark it. An account that has a login in a new folder
    by then is not marked: `<name> was signed in again meanwhile. Try again.`
 

@@ -72,6 +72,7 @@ function Card({ data, send: post, reload }: { data: AccountsResponse; send: Send
   const nameInputs = useRef(new Map<string, HTMLInputElement>());
   const send: Send = (path, body, timeoutMs) => { setGone(null); return post(path, body, timeoutMs); };
   const canRemove = editable && !waiting;
+  const main = accounts.find(a => a.accountUuid === data.mainAccountUuid);
   // An account that left the list and comes back must not come back with its question open.
   const moot = asking !== null && !removing && !(canRemove && accounts.some(a => a.accountUuid === asking && a.removable));
 
@@ -149,6 +150,7 @@ function Card({ data, send: post, reload }: { data: AccountsResponse; send: Send
           editable={editable}
           usageShown={data.usageShown}
           place={place}
+          thenOn={main && main !== a && a.accountUuid === data.defaultAccountUuid ? main.name : null}
           asking={asking === a.accountUuid}
           removing={removing}
           onAsk={canRemove && !removing ? () => askRemoval(a.accountUuid) : null}
@@ -207,10 +209,12 @@ function DefaultSelect({ data, onPick }: { data: AccountsResponse; onPick: (uuid
   );
 }
 
-function AccountRow({ a, editable, usageShown, place, asking, removing, onAsk, onKeep, onRemove, onPatch, onSignIn, nameRef }: {
+function AccountRow({ a, editable, usageShown, place, thenOn, asking, removing, onAsk, onKeep, onRemove, onPatch, onSignIn, nameRef }: {
   a: AccountInfo; editable: boolean; usageShown: boolean;
   /** What the reader calls the computer the logins are on. */
   place: string;
+  /** The account new sessions run on instead once this one is removed; null when that changes nothing. */
+  thenOn: string | null;
   /** This account's question is open. */
   asking: boolean;
   /** A removal is being sent, of this account or another. */
@@ -276,7 +280,7 @@ function AccountRow({ a, editable, usageShown, place, asking, removing, onAsk, o
       )}
       {asking && (
         <RemoveQuestion
-          a={a} place={place} removing={removing}
+          a={a} place={place} thenOn={thenOn} removing={removing}
           onKeep={() => { setRefocus(true); onKeep(); }}
           onRemove={() => onRemove(why => { setRefocus(focusIsFree()); setError(why); })}
         />
@@ -287,8 +291,8 @@ function AccountRow({ a, editable, usageShown, place, asking, removing, onAsk, o
   );
 }
 
-function RemoveQuestion({ a, place, removing, onKeep, onRemove }: {
-  a: AccountInfo; place: string; removing: boolean; onKeep: () => void; onRemove: () => void;
+function RemoveQuestion({ a, place, thenOn, removing, onKeep, onRemove }: {
+  a: AccountInfo; place: string; thenOn: string | null; removing: boolean; onKeep: () => void; onRemove: () => void;
 }) {
   return (
     <div
@@ -305,6 +309,7 @@ function RemoveQuestion({ a, place, removing, onKeep, onRemove }: {
         {a.signedIn
           ? `Its login on this ${place} is signed out. Past sessions and usage stay. To use it again, sign in again.`
           : 'It leaves this list. Its past sessions stay.'}
+        {thenOn !== null && ` New sessions then run on ${thenOn}.`}
       </p>
       <div className="sacc-acts">
         <button type="button" className="stop-go" disabled={removing} onClick={onRemove}>{removing ? 'Removing…' : 'Remove account'}</button>
