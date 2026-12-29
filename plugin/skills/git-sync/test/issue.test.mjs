@@ -145,8 +145,8 @@ test('IS7 survey --source github: only a branch that passes every line is done, 
   git(a, 'merge', '--ff-only', 'landed/820')
   git(a, 'worktree', 'add', '-b', 'new/821', at(w, '821'), 'main')
   plant(w, {
-    'done/801': 10, 'done/802': 10, 'done/803': 10, 'done/804': 45, 'done/805': 10, 'open/811': 10, 'gone/812': 10, 'fresh/813': 10, 'late/814': 1, 'late/815': 10,
-    'early/816': 100, 'review/817': 10, 'lock/818': 10, 'refs/tmp/819': 10, 'dirty/822': 10, 'twice/823': 10, 'late/801-again': 1, plain: 10,
+    'done/801': 10, 'done/802': 10, 'done/803': 10, 'done/804': 45, 'done/805': 10, 'open/811': 10, 'gone/812': 10, 'fresh/813': 10, 'late/814': 1,
+    'late/815': 10, 'early/816': 100, 'review/817': 10, 'lock/818': 10, 'refs/tmp/819': 10, 'dirty/822': 10, 'twice/823': 10, 'late/801-again': 1, plain: 10,
   })
   plant(w, { 'refs/tmp/815': 1 }, { from: 'late/815' })
   git(a, 'push', 'origin', 'main', 'done/803', 'refs/tmp/819:refs/heads/other/819', 'refs/tmp/815:refs/heads/late/815')
@@ -510,4 +510,68 @@ test('IS19 the report warns about the issues that got no answer', (t) => {
   survey(w, '--source', 'github')
   const warnings = phase(w, 'report').markdown.split('## Warnings\n')[1].split('\n## ')[0]
   assert.ok(warnings.split('\n').includes('issue check gave no answer for 1 issue(s)'), warnings)
+})
+
+// SKILL.md's phases as the nightly routine runs them, with nobody there to answer.
+const nightly = (w) => {
+  phase(w, 'preflight')
+  assert.equal(phase(w, 'stage-scan').clean, true)
+  phase(w, 'sync')
+  phase(w, 'survey', '--auto-merged', '--auto-clean', '--source', 'github')
+  const { actions } = phase(w, 'plan', '--unattended')
+  for (const name of ['verify', 'push-trunk']) phase(w, name)
+  return { actions, outcomes: outcomes(phase(w, 'apply')).sort(), markdown: phase(w, 'report').markdown }
+}
+
+// `landed` is merged, 801 is active and 802 abandoned with a clean worktree, 803 has a file nobody committed, and the issue of 804 is open.
+function nightWorld(t) {
+  const w = world(t)
+  const { git, a } = w
+  w.rules([])
+  git(a, 'switch', '-c', 'landed')
+  w.commit(a, { file: 'landed.txt', content: 'landed\n', msg: 'landed', daysAgo: 10 })
+  git(a, 'switch', 'main')
+  git(a, 'merge', '--ff-only', 'landed')
+  plant(w, { 'feat/801': 10, 'feat/802': 45, 'feat/803': 10, 'feat/804': 10 })
+  git(a, 'push', 'origin', 'main', 'feat/801', 'feat/802')
+  for (const n of ['802', '803']) git(a, 'worktree', 'add', at(w, n), `feat/${n}`)
+  fs.writeFileSync(path.join(at(w, '803'), 'notes.txt'), 'only copy\n')
+  const open = { ...issueNode(), state: 'OPEN', stateReason: null, closedAt: null }
+  w.ghKnows({}, { issues: { 801: issueNode(), 802: issueNode(), 803: issueNode(), 804: open, 805: issueNode() } })
+  return { w, tree: fs.realpathSync(at(w, '802')) }
+}
+
+test('IS20 a whole nightly run: what is merged or done goes, once, and a second run has nothing to do', (t) => {
+  const { w, tree } = nightWorld(t)
+  const first = nightly(w)
+  assert.deepEqual(first.outcomes, [
+    ['delete-local', 'feat/801', 'done', null], ['delete-local', 'feat/802', 'done', null], ['delete-local', 'landed', 'done', null],
+    ['delete-remote', 'feat/801', 'done', null], ['delete-remote', 'feat/802', 'done', null], ['remove-worktree', tree, 'done', null],
+  ])
+  assert.equal(first.actions.length, first.outcomes.length)
+  assert.deepEqual([branches(w, w.a), branches(w, w.origin)], [['feat/803', 'feat/804', 'main'], ['main']])
+  assert.equal(fs.existsSync(tree), false)
+  assert.equal(fs.readFileSync(path.join(at(w, '803'), 'notes.txt'), 'utf8'), 'only copy\n')
+
+  const second = nightly(w)
+  assert.deepEqual([second.actions, second.outcomes], [[], []])
+  assert.doesNotMatch(second.markdown, /issue check/)
+})
+
+test('IS20b the same night where nothing may be pushed: origin keeps its copies, and a later commit there keeps the branch', (t) => {
+  const { w, tree } = nightWorld(t)
+  w.git(w.a, 'config', 'git-sync.push', 'false')
+  plant(w, { 'feat/805': 10 })
+  plant(w, { 'refs/tmp/805': 1 }, { from: 'feat/805' })
+  w.git(w.a, 'push', 'origin', 'refs/tmp/805:refs/heads/feat/805')
+  assert.deepEqual(nightly(w).outcomes, [
+    ['delete-local', 'feat/801', 'done', null], ['delete-local', 'feat/802', 'done', null], ['delete-local', 'landed', 'done', null],
+    ['remove-worktree', tree, 'done', null],
+  ])
+  assert.deepEqual(branches(w, w.a), ['feat/803', 'feat/804', 'feat/805', 'main'])
+  assert.deepEqual(branches(w, w.origin), ['feat/801', 'feat/802', 'feat/805', 'main'])
+
+  // The copies left on origin come back every night, so they must not turn into actions that can never run.
+  survey(w, '--auto-merged', '--auto-clean', '--source', 'github')
+  assert.deepEqual(phase(w, 'plan', '--unattended').actions, [])
 })

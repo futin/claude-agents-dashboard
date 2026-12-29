@@ -16,7 +16,8 @@ linger forever, and worktrees left by `backlog-orchestrate` pin branches that ca
 Goals:
 
 - One command, `/git-sync`, run inside one repo, that ends with: the trunk checked out, synced with origin, verified, and pushed when allowed; every
-  branch that is not provably merged still present unless the user chose to drop it; nothing lost silently.
+  branch that is not provably merged still present unless the user chose to drop it, one by one or with `--source github`, which drops every branch whose
+  GitHub issue is done (§5, R66); nothing lost silently.
 - The user is interrupted once — a single decision round asked through AskUserQuestion, answerable from a phone — and everything after it runs unattended.
 - Every destructive action is proven safe twice: when the survey classifies it, and again immediately before it runs.
 - Works identically on both machines: paths from `os.homedir()` where needed, run state kept in `.git/`, nothing machine-specific committed.
@@ -27,7 +28,7 @@ Non-goals (each weighed and set aside):
 - Sweeping several repos in one run. Scope is the current repo; a sweep can later be a loop over the same script.
 - Syncing `~/claude-global`. `sync.sh push|pull` stays the tool for that; run inside `claude-global`, this skill treats it like any other repo.
 - Fixing red checks, resolving rebase conflicts, or force-pushing anything. Each of those stops the run and is reported.
-- GitLab MR state (`glab`), tags, submodules, `git gc`. Downgraded repos (§6) get local-only triage instead.
+- GitLab MR state (`glab`), issue trackers other than GitHub's, tags, submodules, `git gc`. Downgraded repos (§6) get local-only triage instead.
 
 ## 3. Home and layout
 
@@ -104,6 +105,22 @@ A clean worktree on a `merged` branch is removed as part of that branch's deleti
 worktree is never touched. A merged branch checked out in a dirty worktree leaves the merged set: it is deleted only if the user chooses to remove that
 worktree, and kept otherwise. So does an unstarted branch (R50) in any worktree, clean or dirty, unless only the worktree's metadata is left.
 
+**Issue done** (R66) is a fact beside the bucket, looked up only with `survey --source github`. It is no merge proof: the branch keeps its bucket, and the
+report never calls it merged. The issue is the number that is the last `/` segment of the branch name, alone or followed by `-`: `backlog/864`,
+`fix/127-probe`, `864`. It has no leading zero and at most nine digits. A segment that starts like a date (`2026-12-01-rerun`) names no issue, and neither does
+a number further in (`mongoose-9-upgrade`). A branch is in `issueDoneSet` when all of these hold:
+
+1. The number is an issue, not a pull request, and it is closed as completed; not planned and duplicate do not count.
+2. It was closed at least 24 hours ago.
+3. The committer date of each present tip, local and remote, lies between the issue's creation and its closing, both ends included.
+4. The branch is not `protected`, and GitHub answered whether it has an open PR.
+5. It exists locally. A remote-only branch is presumed to be the other machine's.
+6. Its bucket is not `merged`: those have their own question, and `Keep all` there keeps them. That leaves out an unstarted branch too (R50).
+7. Every worktree that holds it is clean, ignored files counted.
+
+When the issue is closed as completed but line 2, 3 or 7 fails, the record's `reason` says which. A branch in the set goes with its clean worktrees and its
+copy on `origin`, which stays in a downgraded repo (§6).
+
 ## 6. Trunk, push and downgraded repos
 
 - Trunk = the branch `origin/HEAD` points at; when that ref is unset, `main`, then `master`; neither → stop.
@@ -147,6 +164,11 @@ question the user skipped keeps what it offered.
 The `plan` subcommand turns the answers into `plan.json` (the model never writes it): a list of actions — `stash-branch`, `stash-drop`,
 `remove-worktree`, `push-branch`, `delete-remote`, `delete-local`, `carry-trunk` — each carrying the tip or stash SHA the survey saw (`expectTip`).
 An action on the `merged` basis also carries `proof`, the survey's proof of the very tip it acts on, read from that tip's own `proof` in the record (R42).
+
+With `--source github` the branches of `issueDoneSet`, and their worktrees, are in no question. `survey.auto.issueDone` names them and `plan` folds that answer
+in, so the model never writes the key; a name outside the set, or one of the set under another key, is `bad-answers`. Their actions are on the basis
+`issue-done` and carry `issue`, the number `apply` asks about again. `buildPlan` adds two more fields: `branch` on `remove-worktree`, whose target is a path,
+and `localTip` on `delete-remote`, the surveyed local tip, or `null` when there is none (R66).
 
 ## 8. Stage and scan
 
@@ -229,8 +251,11 @@ A `.nvmrc` that does not match the active node version is a report warning, neve
 2. `delete-local` of a `merged` branch re-proves M1–M5 at apply time; of a `superseded` one, re-proves M1–M3 or superseded on `origin/<trunk>`
    (`not-superseded-on-origin` otherwise); of a user-picked branch, re-checks that the tip still equals `expectTip`. Any failing skips the action. A
    `remove-worktree` of any worktree on a merged branch, dirty or clean, picked or unattended, carries the `merged` basis and re-proves the worktree's HEAD the
-   same way, on `origin/<trunk>` (R61).
-3. `delete-remote` uses a lease on the expected remote tip, so a branch the other machine has since pushed to is not deleted.
+   same way, on `origin/<trunk>` (R61). Every action on the `issue-done` basis confirms the issue and the open PR with GitHub again, and the commit date of the
+   tip it acts on; without that it is skipped as `issue-not-confirmed` (R66).
+3. `delete-remote` uses a lease on the expected remote tip, so a branch the other machine has since pushed to is not deleted. On the `issue-done` basis, where
+   nothing proves the commits landed, it first makes the live checks of `delete-local`: the copy on `origin` stays while the main tree or a worktree has the
+   branch checked out, or when the local tip moved (R66).
 4. `push-branch` never forces; a non-fast-forward rejection is reported.
 5. Stashes are addressed by SHA, never by `stash@{n}`, because indexes shift as others are dropped. `stash-branch` builds the branch in a temporary detached
    worktree at the stash's base, applies the stash there, scans the result (§8), commits, and drops the stash only after the branch commit exists; a
@@ -254,10 +279,11 @@ never works around a stop. One stop ends its phase and not the run: `secret-or-j
 `no-survey`, `bad-answers`, `no-plan`, `bad-plan`, `bad-state`, `trunk-held`, `checkout-failed`, `rebase-refused` and `abort-failed` (§15, §16). A rejected
 trunk push is reported with its `detail` and not retried; "re-run /git-sync" is suggested only when that `detail` is a non-fast-forward (the other machine
 pushed in between), since auth, a protected trunk or a missing `origin/<trunk>` would fail again.
-A result that is not a stop carries a `reason` code, which `report` words from the engine's `REASON_TEXT` (R24, R25). Three of them name one case each:
+A result that is not a stop carries a `reason` code, which `report` words from the engine's `REASON_TEXT` (R24, R25). Some of them name one case each:
 `trunk-moved` is a trunk that moved after the survey, while `tip-moved` is said of a branch only; `network-timeout` is an action not tried because an earlier
 network call timed out (R55); `dirty-tree` is `push-trunk` refusing after a held sync (R59); `verify-unfinished` is `push-trunk` refusing a verify that was cut
-short (R56).
+short (R56); `issue-not-confirmed` is an action on the `issue-done` basis that GitHub did not confirm again: the issue was reopened or closed again too
+recently, the tip is outside its time, a PR is open, or there was no answer (R66).
 Exit code 1 is not a stop: with `Usage:` on stderr it is a malformed call, and anything else is an engine failure the skill stops on (R33),
 recorded in the phase's state file as `engine-failure` (R51).
 
@@ -268,7 +294,9 @@ its command and log, each check's status, a verify that did not finish, pushed o
 deleted (branch, bucket, local/remote, recovery line) · kept (branch, bucket, reason) · pushed branches · stashes · worktrees · warnings (node version,
 unverified, downgraded repo, a PR-only trunk read by the safe default, local trunk commits left unpushed). A PR-only trunk shows in the trunk line as
 not pushed; a carry adds the branch and PR URL (or the exact `gh pr create` line to open it by hand) and the `git reset --keep <tip>` that undoes the
-trunk move. The committed list is the one `sync` recorded before and after its rebase, never the pulled commits (R54); a commit of the run whose change
+trunk move. A branch deleted because its issue is done has `issue #N closed` in the place of the bucket, and the warnings say when the issue check was off and
+how many issues got no answer (R66).
+The committed list is the one `sync` recorded before and after its rebase, never the pulled commits (R54); a commit of the run whose change
 was already on the trunk is marked `already on origin/<trunk>`, and one the rebase dropped whose change is not found there is marked as that.
 
 ## 13. Testing
@@ -341,6 +369,10 @@ stub returning canned JSON. Commit dates are fixed with `GIT_COMMITTER_DATE`. Ca
 - Committed (R54), on a start on the trunk with commits to pull: the pulled ones and an older unpushed one are not listed; the run's own is, by a sha that
   is on the trunk, also after a carry reset the trunk, after `rebase-conflict`, and when its change was already on origin.
   One dropped for a change that origin has reverted since is not marked as on origin, also when an identical block elsewhere in the file still holds it.
+- Issue done (R66): each line of §5 has a branch that fails only that line and is kept. 51 numbers are 2 calls, an unknown number leaves the answers beside it
+  whole, a failed group is not asked again, and a run without the flag makes no issue call and has none of the new keys. An issue reopened, a PR opened, a
+  commit, a checkout or an ignored file added between `survey` and `apply`, or while `apply` waits for GitHub, keeps the branch, its worktree and its copy on
+  `origin`. One nightly run with all three flags removes an abandoned branch's worktree once, and the run after it plans nothing.
 - Idempotence: a second full run on the result of the first yields an empty plan and no writes.
 
 ## 14. Decisions log
@@ -632,6 +664,15 @@ Rulings made while the tasks were implemented that change behaviour this spec de
   blob. `sync` downloads what the checkout and the rebase will read before it starts either, since a checkout deletes files before it fetches the new ones; a
   download that fails is `fetch-failed`. Accepted cost: that download also covers changed files outside a sparse checkout. A full clone is asked once per
   directory whether it is partial, and is otherwise untouched.
+- R66 — a branch whose GitHub issue is done goes without a question, with `--source github` (2026-12-29, the user's call). On that day 26 of the 66 branches in
+  the five repos of the nightly run had an issue closed as completed and no merge proof, usually because the PR came from a rebased or second copy. It is a
+  fact of its own and not a sixth proof: a merge proof would let an unattended run remove dirty worktrees (R37), and the report would call work merged that is
+  on no trunk. The day after the closing leaves a session that is still finishing up its worktree. The committer date is judged, because an amend and a
+  rebase keep the author date; it also stops a number that matches an issue by accident. Ignored files count as dirty, since a `.env` is in
+  no commit and no recovery line brings it back. `apply` asks GitHub before the live checks of each action and judges the answer after them, because the
+  call can take many seconds in which somebody may commit or save a file. The answers are kept for the branch's other actions, by branch and issue number. A
+  failed group is not asked per issue, unlike R62: no answer keeps the branch. Accepted cost: the commits of such a branch are usually on no other branch, so
+  the recovery line works only until git drops them.
 - Phase B (2026-10-15): PR-only trunks — `main` of the dashboard repo accepts changes only through a pull request, so git-sync reads the trunk's rules
   (§6), never pushes a PR-only trunk, and offers to carry its local commits to a PR branch (`carry-trunk`, invariant 11). The design and the rest of the
   release pipeline are in `docs/superpowers/specs/2026-10-15-release-pipeline-design.md`.

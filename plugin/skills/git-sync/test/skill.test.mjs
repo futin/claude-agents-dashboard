@@ -158,3 +158,14 @@ test('T14.12 a commit that was not made goes on to sync, and skips only verify a
   assert.ok(text.includes('skip phases 5 and 6'))
   assert.ok(!text.includes('`dirty-tree` | sync'), 'a dirty tree is not a stop any more')
 })
+
+// R66: the one deletion that no merge proof backs. The flag is the user's approval for it, so the text has to name the flag wherever it says what may go.
+test('T14.18 --source github is an option, its branches are named, and the hard rule on destructive operations covers it (R66)', () => {
+  const text = skill()
+  const section = (from, to) => text.slice(text.indexOf(from), text.indexOf(to))
+  assert.ok(section('\n## Options\n', '\n## Procedure\n').includes('`--source github`'), 'the Options section names the flag')
+  assert.ok(section('3. **Survey.**', '4. **Decision round.**').includes('`--source github`'), 'phase 3 passes it')
+  assert.ok(text.includes('`survey.issueDoneSet`'), 'the text names where the branches are')
+  const rule = section('- **Destructive operations happen only in `apply`', '- **Ask the survey')
+  assert.ok(rule.length > 0 && rule.includes('`--source github`'), 'the hard rule names the flag')
+})

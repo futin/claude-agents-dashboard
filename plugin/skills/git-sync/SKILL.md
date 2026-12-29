@@ -5,7 +5,8 @@ description: >
   secret/junk scan, syncs the trunk with origin, runs the repo's checks, pushes the trunk when they are green, and prunes branches proven merged
   (squash and rebase merges included), stale branches, leftover worktrees and stashes. Use on /git-sync, "sync the repo", "clean up the repo", "tidy branches",
   "do the git chores", or "prune merged branches". Every deletion, push of a branch and stash change is asked first, in one decision round,
-  and re-proven right before it runs; anything the user did not choose is kept. With nobody there to answer, only merged work is cleaned up.
+  and re-proven right before it runs; anything the user did not choose is kept. With nobody there to answer, only merged work is cleaned up, and with
+  `--source github` also branches whose GitHub issue is done.
 trigger: /git-sync
 ---
 
@@ -34,17 +35,24 @@ build it yourself: it sits under the git common dir, which is not always `<root>
 
 ## Options
 
-`/git-sync` takes two opt-in flags. Pass each one, as typed, to `survey` (phase 3) and nowhere else. Neither lowers any safety check: `apply` re-proves
-every deletion they name, exactly as it does for one the user ticked.
+`/git-sync` takes three opt-in flags. Pass each one, as typed, to `survey` (phase 3) and nowhere else. None of them lowers a safety check: `apply` checks
+every deletion they name again right before it runs, exactly as it does for one the user ticked.
 
 - `--auto-merged`: delete every branch proven merged, with its clean worktrees, without asking the `merged` question. A worktree whose branch has no
   commits of its own yet, or whose own work cannot be shown to have landed, is still asked about.
 - `--auto-clean`: remove every clean worktree on a superseded, abandoned or gone-unproven branch (the branch is kept), and delete a superseded branch
   when all its worktrees are clean. Without asking those questions. Never touches a dirty worktree, a detached one, an active or protected branch,
   or an abandoned or gone-unproven branch itself.
+- `--source github`: delete every branch whose GitHub issue is done, with its clean worktrees and its copy on `origin`, without asking. `github` is the only
+  value: when the user typed another one, or none, leave the flag out and say so; never put `github` there for them. The issue is the number that starts the
+  last part of the branch name, as in `backlog/864` or `fix/127-probe`. It is done when it was closed as completed at least 24 hours ago, and the branch's
+  last commit lies between the issue's creation and its closing. This is no merge proof: the commits are usually on no other branch. The recovery line in the
+  report brings them back, but only for some weeks, until git drops commits that no branch holds. A branch is always kept when it has an open PR, when a
+  worktree on it has uncommitted or ignored files, when it has a commit newer than the closing, and when GitHub gave no answer.
 
 The answered items are missing from `survey.rounds`; `survey.auto` holds their answers and `plan` folds them in by itself, so the answers you pass
-hold only what the user chose in the round. `survey.autoModes` says which flags were on. Name them in one line before the decision round.
+hold only what the user chose in the round. `survey.autoModes` says which flags were on (`merged`, `clean`, and `source` for `--source github`). Name them in
+one line before the decision round.
 
 ## Procedure
 
@@ -76,9 +84,9 @@ hold only what the user chose in the round. `survey.autoModes` says which flags 
    rebased. Say in one line that the trunk is not synced and why, run phases 3 and 4, skip phases 5 and 6, and run phases 7 and 8: merged work is
    cleaned up as always, since `apply` never touches the main tree.
 
-3. **Survey.** `node "${CLAUDE_PLUGIN_ROOT}/skills/git-sync/tools/git-sync.mjs" survey`, plus `--auto-merged` and/or `--auto-clean` when the user invoked
-   `/git-sync` with them (see Options above). Read-only. With many branches, or in a partial clone, it can take minutes: give the call an explicit long tool
-   timeout. It classifies every branch into `protected`, `merged`,
+3. **Survey.** `node "${CLAUDE_PLUGIN_ROOT}/skills/git-sync/tools/git-sync.mjs" survey`, plus each of `--auto-merged`, `--auto-clean` and `--source github`
+   that the user invoked `/git-sync` with, as typed (see Options above). Read-only. With many branches, or in a partial clone, it can take minutes: give the
+   call an explicit long tool timeout. It classifies every branch into `protected`, `merged`,
    `superseded` (every changed file already identical on `origin/<trunk>`, but no merge proof), `gone-unproven`, `abandoned` or `active`, lists
    stashes and worktrees, and hands back the decision round ready to ask: `rounds` (a list of calls,
    each a list of at most 4 questions), `followups.merged`, and `unattended`, the answers to use when there is no AskUserQuestion or nobody answers it. When
@@ -87,6 +95,9 @@ hold only what the user chose in the round. `survey.autoModes` says which flags 
    delete one yourself.
    Likewise when `trunkPrOnlyReason` is `gh-absent` or `gh-failed`: the survey could not read the trunk's rules, so it treats the trunk as PR-only, and
    one line right before the decision round says that and why.
+   With `--source github`, `survey.issueDoneSet` holds the branches whose issue is done. They are in no question, whatever their bucket; say in one line right
+   before the decision round how many there are and that they go without a question. When `survey.issueWarnings` is not empty, the issue check was off or
+   some issues got no answer: those branches are not in the set, and the report says so.
 
 4. **Decision round.** Ask every call in `survey.rounds`, in order, back to back, with nothing else in between. Pass each call to AskUserQuestion as
    given: each question's `header`, `question`, `multiSelect` and `options` (labels and descriptions) unchanged, and its `id` kept aside to map the
@@ -94,7 +105,8 @@ hold only what the user chose in the round. `survey.autoModes` says which flags 
    AskUserQuestion, follow the hard rule instead: run `node "${CLAUDE_PLUGIN_ROOT}/skills/git-sync/tools/git-sync.mjs" plan --unattended`, which
    plans `survey.unattended` as it stands, and run every phase after it. Those answers remove merged branches and every worktree on a merged branch,
    dirty ones included, except a worktree whose branch has no commits of its own yet (another session may have just made it) or whose own work cannot be
-   shown to have landed, and keep everything else; list the questions they left unanswered in prose after the report. `apply` still keeps a worktree,
+   shown to have landed, and keep everything else; with `--source github` they also remove the branches of `survey.issueDoneSet`, with their clean worktrees
+   and their copies on `origin`. List the questions they left unanswered in prose after the report. `apply` still keeps a worktree,
    picked or not, whose branch's merge is not on origin yet, as after a refused trunk push.
 
    A call can also come back with no choice in it. Which words it comes back with decides what happens:
@@ -125,6 +137,9 @@ hold only what the user chose in the round. `survey.autoModes` says which flags 
    `node "${CLAUDE_PLUGIN_ROOT}/skills/git-sync/tools/git-sync.mjs" plan --answers -` with the JSON on stdin through a quoted heredoc (`<<'EOF'`),
    never a file: Claude Code guards `.git/`, where `<stateDir>` sits. It validates every name against what was offered and writes `plan.json`;
    never write or edit `plan.json` yourself.
+
+   With `--source github`, `plan` adds the branches of `survey.issueDoneSet` by itself, whatever the answers hold, `{}` included. Never write an `issueDone`
+   key yourself, and never name one of those branches in another answer.
 
 5. **Verify.** `node "${CLAUDE_PLUGIN_ROOT}/skills/git-sync/tools/git-sync.mjs" verify`. It installs dependencies when needed, runs every discovered check
    even after one fails, and reports `status`: `green`, `red` or `unverified` (no checks found). On `red`, read only the last 40 lines of each failing
@@ -199,7 +214,8 @@ add a choice they did not make — and run `plan` again, once. Correcting your o
 - Never kill a process by pattern.
 - **Destructive operations happen only in `apply`, and only for what the user chose.** Deleting a branch, removing a worktree, dropping a stash,
   pushing a branch and moving the trunk's local commits onto a PR branch all go through the plan built from the user's answers — or, with no
-  AskUserQuestion or nobody there to answer it (phase 4), from `survey.unattended`, the merged-work cleanup the user approved in advance; nothing is
-  removed on inference.
+  AskUserQuestion or nobody there to answer it (phase 4), from `survey.unattended`, the merged-work cleanup the user approved in advance. A
+  `--source github` in the user's own `/git-sync` call is their approval for the branches of `survey.issueDoneSet`, and for nothing beyond them. Nothing else
+  is removed on inference.
 - **Ask the survey's questions, not your own.** Never add, merge, reword or reorder questions or options: `buildPlan` accepts only what `rounds`
   offered, and the counts in the `merged` question are exactly what `Delete all` does.
