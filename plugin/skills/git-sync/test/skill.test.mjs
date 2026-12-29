@@ -169,3 +169,13 @@ test('T14.18 --source github is an option, its branches are named, and the hard 
   const rule = section('- **Destructive operations happen only in `apply`', '- **Ask the survey')
   assert.ok(rule.length > 0 && rule.includes('`--source github`'), 'the hard rule names the flag')
 })
+
+// R66: `plan` takes these branches whatever the answers hold, so a user who wants to keep one has no answer to give. Without a stated way, a session goes on.
+test('T14.19 the branches of issueDoneSet are named to the user, and keeping one has a stated way (R66)', () => {
+  const text = skill().replace(/\s+/g, ' ')
+  const survey = text.slice(text.indexOf('3. **Survey.**'), text.indexOf('4. **Decision round.**'))
+  assert.ok(survey.includes('name every one of them'), 'phase 3 names the branches, not only their number')
+  const round = text.slice(text.indexOf('4. **Decision round.**'), text.indexOf('5. **Verify.**'))
+  assert.ok(round.includes('run `survey` again without `--source github`'), 'phase 4 says how a branch is kept')
+  assert.ok(round.includes('never go on to `apply`'), 'and that an objection stops the run before the deletion')
+})

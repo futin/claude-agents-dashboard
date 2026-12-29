@@ -48,7 +48,8 @@ every deletion they name again right before it runs, exactly as it does for one 
   last part of the branch name, as in `backlog/864` or `fix/127-probe`. It is done when it was closed as completed at least 24 hours ago, and the branch's
   last commit lies between the issue's creation and its closing. This is no merge proof: the commits are usually on no other branch. The recovery line in the
   report brings them back, but only for some weeks, until git drops commits that no branch holds. A branch is always kept when it has an open PR, when a
-  worktree on it has uncommitted or ignored files, when it has a commit newer than the closing, and when GitHub gave no answer.
+  worktree on it has uncommitted or ignored files (a folder that tools make again, such as `node_modules` or `dist`, does not count), when it has a commit
+  newer than the closing, and when GitHub gave no answer. Nothing checks whether a server or another session still runs in a clean worktree.
 
 The answered items are missing from `survey.rounds`; `survey.auto` holds their answers and `plan` folds them in by itself, so the answers you pass
 hold only what the user chose in the round. `survey.autoModes` says which flags were on (`merged`, `clean`, and `source` for `--source github`). Name them in
@@ -95,9 +96,9 @@ one line before the decision round.
    delete one yourself.
    Likewise when `trunkPrOnlyReason` is `gh-absent` or `gh-failed`: the survey could not read the trunk's rules, so it treats the trunk as PR-only, and
    one line right before the decision round says that and why.
-   With `--source github`, `survey.issueDoneSet` holds the branches whose issue is done. They are in no question, whatever their bucket; say in one line right
-   before the decision round how many there are and that they go without a question. When `survey.issueWarnings` is not empty, the issue check was off or
-   some issues got no answer: those branches are not in the set, and the report says so.
+   With `--source github`, `survey.issueDoneSet` holds the branches whose issue is done. They are in no question, whatever their bucket: right before the
+   decision round, name every one of them, and say that they go without a question and that the user can still say no. When `survey.issueWarnings` is not
+   empty, the issue check was off or some issues got no answer: those branches are not in the set, and the report says so.
 
 4. **Decision round.** Ask every call in `survey.rounds`, in order, back to back, with nothing else in between. Pass each call to AskUserQuestion as
    given: each question's `header`, `question`, `multiSelect` and `options` (labels and descriptions) unchanged, and its `id` kept aside to map the
@@ -139,7 +140,9 @@ one line before the decision round.
    never write or edit `plan.json` yourself.
 
    With `--source github`, `plan` adds the branches of `survey.issueDoneSet` by itself, whatever the answers hold, `{}` included. Never write an `issueDone`
-   key yourself, and never name one of those branches in another answer.
+   key yourself, and never name one of those branches in another answer. When the user wants to keep one of them, at any point before `apply` has run, never
+   go on to `apply` with that plan: run `survey` again without `--source github`, which takes none of them, and do phase 4 again from its answer. There is no
+   way to keep only some.
 
 5. **Verify.** `node "${CLAUDE_PLUGIN_ROOT}/skills/git-sync/tools/git-sync.mjs" verify`. It installs dependencies when needed, runs every discovered check
    even after one fails, and reports `status`: `green`, `red` or `unverified` (no checks found). On `red`, read only the last 40 lines of each failing

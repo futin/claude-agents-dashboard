@@ -575,3 +575,16 @@ test('IS20b the same night where nothing may be pushed: origin keeps its copies,
   survey(w, '--auto-merged', '--auto-clean', '--source', 'github')
   assert.deepEqual(phase(w, 'plan', '--unattended').actions, [])
 })
+
+// The way SKILL.md phase 4 gives to a user who wants to keep one of these branches after the plan was written.
+test('IS21 survey without the flag and plan again: the done branch is kept', (t) => {
+  const w = world(t)
+  plant(w, { 'backlog/864': 10 })
+  w.ghKnows({}, { issues: { 864: issueNode() } })
+  survey(w, '--source', 'github')
+  assert.deepEqual(phase(w, 'plan').actions.map((a) => [a.kind, a.target]), [['delete-local', 'backlog/864']])
+  survey(w)
+  assert.deepEqual(phase(w, 'plan').actions, [])
+  phase(w, 'apply')
+  assert.deepEqual(branches(w, w.a), ['backlog/864', 'main'])
+})

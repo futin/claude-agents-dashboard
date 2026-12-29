@@ -116,7 +116,7 @@ a number further in (`mongoose-9-upgrade`). A branch is in `issueDoneSet` when a
 4. The branch is not `protected`, and GitHub answered whether it has an open PR.
 5. It exists locally. A remote-only branch is presumed to be the other machine's.
 6. Its bucket is not `merged`: those have their own question, and `Keep all` there keeps them. That leaves out an unstarted branch too (R50).
-7. Every worktree that holds it is clean, ignored files counted.
+7. Every worktree that holds it is clean, ignored files counted except the fixed junk list (R14).
 
 When the issue is closed as completed but line 2, 3 or 7 fails, the record's `reason` says which. A branch in the set goes with its clean worktrees and its
 copy on `origin`, which stays in a downgraded repo (§6).
@@ -168,7 +168,7 @@ An action on the `merged` basis also carries `proof`, the survey's proof of the 
 With `--source github` the branches of `issueDoneSet`, and their worktrees, are in no question. `survey.auto.issueDone` names them and `plan` folds that answer
 in, so the model never writes the key; a name outside the set, or one of the set under another key, is `bad-answers`. Their actions are on the basis
 `issue-done` and carry `issue`, the number `apply` asks about again. `buildPlan` adds two more fields: `branch` on `remove-worktree`, whose target is a path,
-and `localTip` on `delete-remote`, the surveyed local tip, or `null` when there is none (R66).
+and `localTip` on `delete-remote`, the surveyed local tip (R66).
 
 ## 8. Stage and scan
 
