@@ -21,7 +21,8 @@ import { buildSessionRowAsync } from './session-row.js';
 import { lookAtFolders } from './session-folder.js';
 import { stopStates, stoppedSessions } from './spawn.js';
 import { warmSessionTasks } from './tasks.js';
-import { readTranscript, warmLaunchCwds, warmTranscripts } from './transcript.js';
+import { launchCwd, readTranscript, warmLaunchCwds, warmTranscripts } from './transcript.js';
+import { warmRepoNames } from './worktree-repo.js';
 import { resolveTranscript, sharedListing, warmListing } from './transcript-listing.js';
 import type { Session, SessionsResponse } from '../../shared/types.js';
 
@@ -110,6 +111,8 @@ export async function warmDefaultSessionTasks(config: Config): Promise<void> {
 async function warmPoll(config: Config, options: ScanOptions): Promise<(cwd: string) => boolean> {
   const lookback = lookbackRefs(config, options);
   await warmLaunchCwds(lookback);
+  // Before `scanCandidates`, whose project filter names each one by its repo.
+  await warmRepoNames(lookback.flatMap(t => launchCwd(t.file, t.size) ?? []));
   if (options.account && options.accountOf) await warmTranscripts(lookback.map(t => t.file));
   const candidates = scanCandidates(config, options).candidates;
   const files = candidates.map(t => t.file);
@@ -118,7 +121,10 @@ async function warmPoll(config: Config, options: ScanOptions): Promise<(cwd: str
   const parents = parentsWithFreshSubagents(candidates, Date.now());
   for (const file of parents) await readAgentsCachedAsync(file);
   await warmSubagentVerdicts(parents, Date.now());
-  return lookAtFolders(files.flatMap(file => readTranscript(file)?.cwd ?? []));
+  const parsed = files.flatMap(file => readTranscript(file) ?? []);
+  // Again for the few whose head held no cwd; every other name is already known.
+  await warmRepoNames(parsed.flatMap(t => t.originCwd || t.cwd || []));
+  return lookAtFolders(parsed.flatMap(t => t.cwd ?? []));
 }
 
 /** Which sessions a caller wants, applied before the row limit. An `account` this machine does not list is ignored: it is another machine's. */

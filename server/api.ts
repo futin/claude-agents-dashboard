@@ -74,7 +74,7 @@ import { canOpenFolder, openFolder, revealFile } from './lib/open-folder.js';
 import { runQuickOp } from './lib/git-quick.js';
 import { launchesOf } from './lib/account-launches.js';
 import { launchAccount } from './lib/launch-account.js';
-import { copyTarget, resumeTarget } from './lib/resume-target.js';
+import { askResumeFolder, copyTarget, resumeTarget, warmResumeTarget } from './lib/resume-target.js';
 import { ANY_PR_RE, readSessionPrAsync } from './lib/pr-detect.js';
 import { readPrStatus } from './lib/pr-status.js';
 import { invalidateGitStatsWindow, readGitStats, readGitStatsOrLast } from './lib/git-stats.js';
@@ -1386,7 +1386,7 @@ export async function serveSpawn(config: Config, req: IncomingMessage, res: Serv
   if (parsed.surface === 'desktop') return spawnDesktop(config, body, parsed, options, res);
 
   if (!(await probeSpawn(config))) return sendJson(res, 404, { error: 'spawn unavailable' });
-  // A trimmed fresh launch lists the project's plugins. Like every await here — the warms and `probeSpawn` above, a copy's `sessionStatus` below — it runs
+  // A trimmed fresh launch lists the project's plugins. Like every await here — the warms and `probeSpawn` above, a copy's `sessionStatus` and a resume's folder below — it runs
   // before the cap is counted, so the count and `launch()` stay one synchronous step: two concurrent POSTs can never both pass the rail while one waits on
   // the inventory (§Plugin trim).
   let fresh: ProjectRef | { refuse: string } | undefined;
@@ -1410,6 +1410,10 @@ export async function serveSpawn(config: Config, req: IncomingMessage, res: Serv
     console.error('[dashboard] session status failed:', (e as Error).message);
     return null;
   }) : null;
+  const folder = parsed.resumeId ? await askResumeFolder(parsed.resumeId).catch(e => {
+    console.error('[dashboard] session folder failed:', (e as Error).message);
+    return 'silent' as const;
+  }) : 'gone';
   // The accident rail (`launchRailFull`, server/lib/spawn.ts).
   if (launchRailFull()) {
     return sendJson(res, 429, { error: 'too many launches in flight' });
@@ -1426,7 +1430,7 @@ export async function serveSpawn(config: Config, req: IncomingMessage, res: Serv
   try {
     if (parsed.resumeId) {
       const rid = parsed.resumeId;
-      const target = parsed.copy ? copyTarget(rid, copyStatus) : resumeTarget(rid, true);
+      const target = parsed.copy ? copyTarget(rid, copyStatus, folder) : resumeTarget(rid, folder);
       if ('refuse' in target) return sendJson(res, target.refuse.status, { error: target.refuse.error });
       // A hand-over leaves no trace in the launch store, and until the app writes its registry record nothing above can see it.
       if (!parsed.copy && handOverInFlight(rid)) return sendJson(res, 409, { error: 'already resuming' });
@@ -1487,8 +1491,9 @@ async function spawnDesktop(
   if (!rid) return launchForDesktop(config, body, parsed, options, res);
 
   try {
+    await warmResumeTarget(rid);
     // No cwd needed: the resume link names the session, not a folder.
-    const target = resumeTarget(rid, false);
+    const target = resumeTarget(rid, null);
     if ('refuse' in target) return sendJson(res, target.refuse.status, { error: target.refuse.error });
   } catch (e) {
     console.error('[dashboard] spawn failed:', (e as Error).message);

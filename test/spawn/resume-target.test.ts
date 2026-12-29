@@ -16,7 +16,7 @@ import { loadConfig } from '../../server/lib/config.js';
 import { register as registerMessage, resetStore as resetMessages } from '../../server/lib/messages.js';
 import { register as registerQuestion, resetStore as resetQuestions } from '../../server/lib/pending.js';
 import { register as registerPlan, resetStore as resetPlans } from '../../server/lib/plans.js';
-import { copyTarget, FOLDER_GONE, resumeTarget, STILL_RUNNING } from '../../server/lib/resume-target.js';
+import { copyTarget, FOLDER_GONE, FOLDER_SILENT, resumeTarget, STILL_RUNNING } from '../../server/lib/resume-target.js';
 import { setPsRunner } from '../../server/lib/scan.js';
 import { MAX_LAUNCHING, RESUME_RAIL_MS, launch, launchRailFull, listLaunching, resetLaunches, setSpawner } from '../../server/lib/spawn.js';
 import type { Spawner } from '../../server/lib/spawn.js';
@@ -104,28 +104,28 @@ export function run(): number {
   let p = 0, f = 0;
 
   if (test('unknown id → 400 unknown session', () => withHome(() => {
-    assert.deepEqual(refusal(resumeTarget(UNKNOWN_ID, true)), { status: 400, error: 'unknown session' });
+    assert.deepEqual(refusal(resumeTarget(UNKNOWN_ID, 'stands')), { status: 400, error: 'unknown session' });
   }))) p++; else f++;
 
   if (test('a terminal-surface transcript → 400 only dashboard sessions can be resumed', () => withHome(() => {
-    assert.deepEqual(refusal(resumeTarget(LOCAL_ID, true)), { status: 400, error: 'only dashboard sessions can be resumed' });
+    assert.deepEqual(refusal(resumeTarget(LOCAL_ID, 'stands')), { status: 400, error: 'only dashboard sessions can be resumed' });
   }))) p++; else f++;
 
   if (test('no cwd: refused under requireCwd, not refused for it without', () => withHome(({ file }) => {
-    assert.deepEqual(refusal(resumeTarget(NOCWD_ID, true)), { status: 400, error: 'session has no working directory' });
-    const r = resumeTarget(NOCWD_ID, false);
+    assert.deepEqual(refusal(resumeTarget(NOCWD_ID, 'stands')), { status: 400, error: 'session has no working directory' });
+    const r = resumeTarget(NOCWD_ID, null);
     assert.equal(refusal(r), null, JSON.stringify(refusal(r)));
     if (!('refuse' in r)) assert.equal(r.t.file, file(NOCWD_ID));
   }))) p++; else f++;
 
   if (test('cwd recorded but gone from disk: refused under requireCwd, not refused for it without (a hand-over needs no folder)', () => withHome(({ file, home }) => {
-    assert.deepEqual(refusal(resumeTarget(GONE_ID, true)), { status: 400, error: FOLDER_GONE });
-    const r = resumeTarget(GONE_ID, false);
+    assert.deepEqual(refusal(resumeTarget(GONE_ID, 'gone')), { status: 400, error: FOLDER_GONE });
+    const r = resumeTarget(GONE_ID, null);
     assert.equal(refusal(r), null, JSON.stringify(refusal(r)));
     if (!('refuse' in r)) assert.equal(r.t.file, file(GONE_ID));
     // The mirror case: the same transcript resumes once its folder is back.
     fs.mkdirSync(path.join(home, 'deleted-worktree'));
-    assert.equal(refusal(resumeTarget(GONE_ID, true)), null);
+    assert.equal(refusal(resumeTarget(GONE_ID, 'stands')), null);
   }))) p++; else f++;
 
   for (const [what, hold] of [
@@ -135,23 +135,23 @@ export function run(): number {
   ] as const) {
     if (test(`a held ${what} → 409 ${STILL_RUNNING}`, () => withHome(() => {
       hold();
-      assert.deepEqual(refusal(resumeTarget(RES_ID, true)), { status: 409, error: 'session is still running' });
+      assert.deepEqual(refusal(resumeTarget(RES_ID, 'stands')), { status: 409, error: 'session is still running' });
     }))) p++; else f++;
   }
 
   if (test(`a session another process resumed with -r → 409 ${STILL_RUNNING}; another id on that line does not refuse it`, () => withHome(() => {
     setPsRunner(() => `1 claude -p -r ${RES_ID}`);
-    assert.deepEqual(refusal(resumeTarget(RES_ID, true)), { status: 409, error: STILL_RUNNING });
+    assert.deepEqual(refusal(resumeTarget(RES_ID, 'stands')), { status: 409, error: STILL_RUNNING });
     setPsRunner(() => `1 claude -p -r ${UNKNOWN_ID}`);
-    assert.equal(refusal(resumeTarget(RES_ID, true)), null);
+    assert.equal(refusal(resumeTarget(RES_ID, 'stands')), null);
   }))) p++; else f++;
 
   if (test('a launching entry for the id → 409 already resuming; a failed one → not refused', () => withHome(({ cfg, children }) => {
     // A resume launch reaches `running` (and `hasLiveChild`) only via the TTL; before that it is the store's `launching` row the chain reads.
     launch(cfg, REF, { prompt: 'continue', permissionMode: 'auto' }, RES_ID);
-    assert.deepEqual(refusal(resumeTarget(RES_ID, true)), { status: 409, error: 'already resuming' });
+    assert.deepEqual(refusal(resumeTarget(RES_ID, 'stands')), { status: 409, error: 'already resuming' });
     children[0].emit('exit', 1, null);
-    assert.equal(refusal(resumeTarget(RES_ID, true)), null, 'a failed row holds no process and must not refuse a retry');
+    assert.equal(refusal(resumeTarget(RES_ID, 'stands')), null, 'a failed row holds no process and must not refuse a retry');
   }))) p++; else f++;
 
   // #764: the rail lets a resume go after RESUME_RAIL_MS, but its entry stays 'launching', so a second resume of the same id is still refused.
@@ -162,14 +162,14 @@ export function run(): number {
     Date.now = (): number => startedAtMs + RESUME_RAIL_MS + 1;
     try {
       assert.equal(launchRailFull(), false);
-      assert.deepEqual(refusal(resumeTarget(RES_ID, true)), { status: 409, error: 'already resuming' });
+      assert.deepEqual(refusal(resumeTarget(RES_ID, 'stands')), { status: 409, error: 'already resuming' });
     } finally {
       Date.now = realNow;
     }
   }))) p++; else f++;
 
   if (test('a clean dashboard transcript → { t, tr } with t.file the planted path', () => withHome(({ home, file }) => {
-    const r = resumeTarget(RES_ID, true);
+    const r = resumeTarget(RES_ID, 'stands');
     assert.ok(!('refuse' in r), JSON.stringify(r));
     assert.equal(r.t.file, file(RES_ID));
     assert.equal(r.tr.cwd, home);
@@ -178,24 +178,30 @@ export function run(): number {
   const railName = `launchRailFull: false at ${MAX_LAUNCHING - 1} launching, true at ${MAX_LAUNCHING}, false when the extra entries failed`;
   if (test('copyTarget: an idle or finished session of any surface is copyable, launched here or not', () => withHome(({ cfg, file, home }) => {
     for (const status of ['idle', 'incomplete'] as const) {
-      const got = copyTarget(LOCAL_ID, status);
+      const got = copyTarget(LOCAL_ID, status, 'stands');
       assert.ok('t' in got, JSON.stringify(got));
       assert.equal(got.t.file, file(LOCAL_ID));
     }
     launch(cfg, { dirName: 'd', name: 'n', path: home, lastActiveMs: 0 }, { prompt: 'x', permissionMode: 'auto', resume: true }, RES_ID);
-    assert.ok('t' in copyTarget(RES_ID, 'incomplete'), 'the checks of the live process are the status alone');
+    assert.ok('t' in copyTarget(RES_ID, 'incomplete', 'stands'), 'the checks of the live process are the status alone');
   }))) p++; else f++;
 
   if (test('copyTarget: refused while the session works or asks, or its status is not known', () => withHome(() => {
     for (const status of ['working', 'question', null] as const) {
-      assert.deepEqual(copyTarget(LOCAL_ID, status), { refuse: { status: 409, error: STILL_RUNNING } }, String(status));
+      assert.deepEqual(copyTarget(LOCAL_ID, status, 'stands'), { refuse: { status: 409, error: STILL_RUNNING } }, String(status));
     }
   }))) p++; else f++;
 
+  if (test('a folder that did not answer: refused for a reply and a copy, since starting in it would block, and in words that do not say it is gone', () => withHome(() => {
+    assert.deepEqual(refusal(resumeTarget(RES_ID, 'silent')), { status: 503, error: FOLDER_SILENT });
+    assert.deepEqual(copyTarget(LOCAL_ID, 'idle', 'silent'), { refuse: { status: 503, error: FOLDER_SILENT } });
+    assert.notEqual(FOLDER_SILENT, FOLDER_GONE);
+  }))) p++; else f++;
+
   if (test('copyTarget: unknown session, no working directory, folder gone and a held wait refuse as for a reply', () => withHome(() => {
-    assert.deepEqual(copyTarget(UNKNOWN_ID, null), { refuse: { status: 400, error: 'unknown session' } });
-    assert.deepEqual(copyTarget(NOCWD_ID, 'idle'), { refuse: { status: 400, error: 'session has no working directory' } });
-    assert.deepEqual(copyTarget(GONE_ID, 'idle'), { refuse: { status: 400, error: FOLDER_GONE } });
+    assert.deepEqual(copyTarget(UNKNOWN_ID, null, 'gone'), { refuse: { status: 400, error: 'unknown session' } });
+    assert.deepEqual(copyTarget(NOCWD_ID, 'idle', 'gone'), { refuse: { status: 400, error: 'session has no working directory' } });
+    assert.deepEqual(copyTarget(GONE_ID, 'idle', 'gone'), { refuse: { status: 400, error: FOLDER_GONE } });
     const holds: Array<() => unknown> = [
       () => registerQuestion(LOCAL_ID, [], 60_000, () => undefined),
       () => registerPlan(LOCAL_ID, 'the plan', 60_000, () => undefined),
@@ -203,7 +209,7 @@ export function run(): number {
     ];
     for (const hold of holds) {
       hold();
-      assert.deepEqual(copyTarget(LOCAL_ID, 'idle'), { refuse: { status: 409, error: STILL_RUNNING } });
+      assert.deepEqual(copyTarget(LOCAL_ID, 'idle', 'stands'), { refuse: { status: 409, error: STILL_RUNNING } });
       resetQuestions(); resetPlans(); resetMessages();
     }
   }))) p++; else f++;

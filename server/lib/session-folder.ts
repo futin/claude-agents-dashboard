@@ -1,12 +1,14 @@
 /**
  * session-folder.ts — whether the folder a session would resume in is still there. A transcript outlives its folder: a worktree is removed after its merge.
  *
- * Its own module, because the refusal (`resume-target.ts`) and the row that warns of it (`scan.ts`) must ask the same function, and the first imports the second.
+ * Its own module, because the refusal (`resume-target.ts`) and the row that warns of it (`scan.ts`) must ask the same thing, and the first imports the second.
  */
 
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { LATE, createDriveQueue, hear, inTime, pollQueue } from './drive-queue.js';
+import type { DriveQueue } from './drive-queue.js';
 import type { Session } from '../../shared/types.js';
 
 /** Any failure to look reads as "no folder": a resume there would fail the same way. */
@@ -14,53 +16,50 @@ export function isFolder(p: string): boolean {
   try { return fs.statSync(p).isDirectory(); } catch { return false; }
 }
 
-/** How long a poll waits for its folders. A local disk answers in microseconds; past this the drive is not answering. */
-const LOOK_MS = 500;
+/** `silent`: the drive did not answer in time, so the folder may be there or not. */
+export type FolderAnswer = 'stands' | 'gone' | 'silent';
+type Stat = (p: string) => Promise<{ isDirectory(): boolean }>;
+const statOf: Stat = p => fs.promises.stat(p);
 
-/**
- * {@link isFolder} for a poll: many folders, asked without holding the event loop, answered within `waitMs`. A `statSync` on a network drive that is mounted
- * but dead does not return, and with it the whole server stops.
- *
- * One stat at a time, because each that hangs keeps one of the few threads every other async file read needs. What was not heard in time, or failed only after
- * that time, stands: no mark is the safe answer, since the resume itself still checks.
- */
-export function createFolderLook(stat: (p: string) => Promise<{ isDirectory(): boolean }> = p => fs.promises.stat(p), waitMs = LOOK_MS) {
-  const asking = new Map<string, Promise<boolean>>();
-  let last: Promise<unknown> = Promise.resolve();
-  // Set while a stat is known to hang, so that later polls do not each wait out the time for it.
-  let stuck = false;
+/** {@link isFolder} without holding the event loop. A failure that comes only after `waitMs` is a drive going away, not a folder that is gone. */
+async function hearFolder(stat: Stat, p: string, waitMs: number): Promise<FolderAnswer> {
+  const st = await hear(() => stat(p), waitMs);
+  return st === LATE ? 'silent' : st?.isDirectory() ? 'stands' : 'gone';
+}
 
-  const ask = (p: string): Promise<boolean> => {
-    const running = asking.get(p);
-    if (running) return running;
-    const run = last.then(async () => {
-      const started = performance.now();
-      let stands: boolean;
-      try { stands = (await stat(p)).isDirectory(); } catch { stands = performance.now() - started > waitMs; }
-      stuck = false;
-      asking.delete(p);
-      return stands;
-    });
-    asking.set(p, run);
-    last = run;
-    return run;
-  };
-
+/** The folders of a poll, asked through its queue (`drive-queue.ts`). A silent one stands: no mark is the safe answer, since the resume itself still asks. */
+export function createFolderLook(stat: Stat = statOf, waitMs?: number, queue: DriveQueue = createDriveQueue(waitMs)) {
   return async (cwds: Iterable<string>): Promise<(cwd: string) => boolean> => {
     const gone = new Set<string>();
-    const all = Promise.all(Array.from(new Set(cwds), async p => { if (!await ask(p)) gone.add(p); }));
-    if (!stuck) {
-      let timer: NodeJS.Timeout | undefined;
-      await Promise.race([all, new Promise<void>(resolve => { timer = setTimeout(() => { stuck = true; resolve(); }, waitMs); })]);
-      clearTimeout(timer);
-    }
+    await queue.settle(Promise.all(Array.from(new Set(cwds), async p => {
+      if (await queue.ask(`folder:${p}`, () => hearFolder(stat, p, queue.waitMs)) === 'gone') gone.add(p);
+    })));
+    // A copy, because a look given up on still fills the set, and one scan must not get two answers.
     const heard = new Set(gone);
     return cwd => !heard.has(cwd);
   };
 }
 
-/** The one look every reader shares, so that two tabs do not each hang a thread on the same drive. */
-export const lookAtFolders = createFolderLook();
+/** The look of the sessions poll and the row route. */
+export const lookAtFolders = createFolderLook(statOf, undefined, pollQueue);
+
+/** How long a resume waits: longer than a poll, because a person asked once and a sleeping disk takes seconds to wake. */
+const ASK_MS = 3000;
+
+/** The one folder of a resume. Outside the poll's queue: a dead drive another session ran on must not refuse this one. Asking again shares a stat still out. */
+export function createFolderAsk(stat: Stat = statOf, waitMs = ASK_MS) {
+  const asking = new Map<string, Promise<FolderAnswer>>();
+  return async (p: string): Promise<FolderAnswer> => {
+    let run = asking.get(p);
+    if (!run) {
+      run = hearFolder(stat, p, waitMs).finally(() => asking.delete(p));
+      asking.set(p, run);
+    }
+    return await inTime(run, waitMs) ? run : 'silent';
+  };
+}
+
+export const askFolder = createFolderAsk();
 
 /** Whether a missing `cwd` was in a worktree that is gone too. A subfolder removed from a standing worktree is only a folder: its branch is still there. */
 function wasWorktree(cwd: string, projectPath: string | null, repo: string | null): boolean {

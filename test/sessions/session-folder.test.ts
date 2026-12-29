@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { createFolderLook, folderGoneOf, isFolder } from '../../server/lib/session-folder.js';
+import { createFolderAsk, createFolderLook, folderGoneOf, isFolder } from '../../server/lib/session-folder.js';
 
 function test(name: string, fn: () => void): boolean {
   try { fn(); console.log('  ✓ ' + name); return true; }
@@ -123,6 +123,23 @@ export async function run(): Promise<number> {
     const next = look(['/dead/a']);
     setTimeout(() => s.release('error'), 5);
     assert.strictEqual((await next)('/dead/a'), false, 'a quick failure is an answer');
+  })) p++; else f++;
+
+  if (await testAsync('a resume\'s ask: there, gone or silent, and a hung folder keeps no other one waiting', async () => {
+    const s = heldStat('/dead/a');
+    const ask = createFolderAsk(s.stat, 40);
+    const hung = ask('/dead/a');
+    const started = Date.now();
+    assert.deepStrictEqual([await ask('/ok'), await ask('/ok/missing')], ['stands', 'gone']);
+    assert.ok(Date.now() - started < 30, 'the others are not queued behind it');
+    assert.strictEqual(await hung, 'silent');
+    assert.strictEqual(await ask('/dead/a'), 'silent');
+    assert.deepStrictEqual(s.asked.filter(p => p === '/dead/a').length, 1, 'pressing again starts no second stat');
+    s.release('folder');
+    await new Promise(resolve => setTimeout(resolve, 5));
+    const again = ask('/dead/a');
+    s.release('folder');
+    assert.strictEqual(await again, 'stands', 'asked anew once the first has ended');
   })) p++; else f++;
 
   fs.rmSync(tmp, { recursive: true, force: true });

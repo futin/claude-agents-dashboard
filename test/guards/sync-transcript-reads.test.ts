@@ -39,7 +39,7 @@ const SLICED: Record<string, string> = {
 const ALLOWED: Record<string, Record<string, { uses: number; why: string }>> = {
   'server/lib/launch-account.ts': { readTranscript: { uses: 1, why: 'one file per call: the session being resumed' } },
   'server/lib/handover.ts': { readTranscript: { uses: 1, why: 'one file per hand-over poll step' } },
-  'server/lib/resume-target.ts': { readTranscript: { uses: 2, why: 'one file per call: the session being resumed, or the original of a copy' } },
+  'server/lib/resume-target.ts': { readTranscript: { uses: 3, why: 'one file per call: the session being resumed, or the original of a copy' } },
   'server/lib/account-of.ts': { readTranscript: { uses: 1, why: 'one file per call: the original of a copy' } },
   'server/lib/scan.ts': {
     readTranscript: {

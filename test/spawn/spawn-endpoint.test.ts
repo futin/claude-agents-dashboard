@@ -32,6 +32,7 @@ import {
   LAUNCH_TTL_MS, MAX_LAUNCHING, RESUME_RAIL_MS, adoptLaunched, launch, listLaunching, probeSpawn, resetLaunches,
   SUGGEST_MARKER_PROMPT, resetSpawnProbe, setGroupKiller, setSpawner, stopSession
 } from '../../server/lib/spawn.js';
+import { FOLDER_GONE, FOLDER_SILENT } from '../../server/lib/resume-target.js';
 import { setPsRunner } from '../../server/lib/scan.js';
 import { resetArchivedCache } from '../../server/lib/archived.js';
 import { DESKTOP_RAIL_MAX, handOverInFlight, overrideDesktop, reserveDesktopLaunch, resetDesktopProbe, resetDesktopRail } from '../../server/lib/desktop.js';
@@ -40,6 +41,7 @@ import { resetSettings, setSettings } from '../../server/lib/settings.js';
 import { overrideClaudeRoots } from '../../server/lib/paths.js';
 import { setPluginLister, trimDir, writeTrimFile } from '../../server/lib/plugin-trim.js';
 import { withServer } from '../api-harness.js';
+import { hangDrive } from '../hung-drive.js';
 import type { Spawner } from '../../server/lib/spawn.js';
 import type { ChildProcess } from 'node:child_process';
 import type { ProjectRef } from '../../shared/types.js';
@@ -446,6 +448,28 @@ export async function run(): Promise<number> {
       assert.equal(reply.json?.error, 'session has no working directory');
       assert.equal(calls.length, 0, 'no child may be spawned without a folder to run it in');
       assert.equal(listLaunching().length, 0);
+    });
+  }));
+
+  check(await testAsync('a resume into a folder that is gone is 400 and launches nothing; on a drive that hangs it is 503, with nothing on it read synchronously; once back it launches', async () => {
+    await withResumeHome('CLAUDE_BIN=/bin/echo\n', async cfg => {
+      setSpawner(fakeSpawner());
+      const gone = path.join(process.cwd(), 'deleted-worktree');
+      const file = path.join(process.cwd(), '.claude', 'projects', '-fake-proj', `${RES_ID}.jsonl`);
+      fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/"cwd":"[^"]*"/, `"cwd":${JSON.stringify(gone)}`));
+      const send = () => post((req, res) => void serveSpawn(cfg, req, res), JSON.stringify({ prompt: 'continue', resume: RES_ID }));
+      const drive = hangDrive(gone);
+      try {
+        const silent = await send();
+        assert.deepEqual([silent.status, silent.json?.error], [503, FOLDER_SILENT]);
+        assert.deepEqual(drive.touched, []);
+        await drive.answer();
+        const missing = await send();
+        assert.deepEqual([missing.status, missing.json?.error], [400, FOLDER_GONE]);
+        assert.equal(listLaunching().length, 0, 'nothing may have spawned');
+        fs.mkdirSync(gone);
+        assert.equal((await send()).status, 200);
+      } finally { await drive.answer(); drive.restore(); }
     });
   }));
 
