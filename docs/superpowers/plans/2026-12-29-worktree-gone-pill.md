@@ -12,7 +12,8 @@ from that field: a pill, three gates (`resumeEligible`, `stillRunningNote`, `con
 
 **Spec:** [2026-12-29-worktree-gone-pill-design.md](../specs/2026-12-29-worktree-gone-pill-design.md)
 
-**Mockup:** [mockups](../specs/2026-12-29-worktree-gone-pill-mockups.html), section **A**. Every task that draws a view follows it.
+**Mockup:** [mockups](../specs/2026-12-29-worktree-gone-pill-mockups.html), section **A**. Every task that draws a view follows it. Two differences are deliberate: the hint
+adds "here", and the class is `ag-pill surface gone`.
 
 **Conventions of this plan** (they override the skill's "assertions as code"): behaviour, signatures and exact test cases, never literal code. The implementer writes the
 bodies and may disagree with a detail, saying so in the commit body. Size hints are soft.
@@ -67,7 +68,8 @@ bodies and may disagree with a detail, saying so in the commit body. Size hints 
 
 **Files:**
 - Modify: `client/src/lib/surface.ts`, `client/src/lib/resume.ts`, `client/src/lib/continueOn.ts`, `client/src/components/sessions/atoms.tsx` (`Tags`),
-  `client/src/components/sessions/ListView.tsx` (`Row`), `client/src/components/sessions/TriageView.tsx` (`QRow`), `client/src/styles.css` (beside
+  `client/src/components/sessions/ListView.tsx` (`Row`), `client/src/components/sessions/TriageView.tsx` (`QRow`), `client/src/components/sessions/SplitView.tsx` (the `.lrow`),
+  `client/src/styles.css` (beside
   `.ag-pill.surface.cloud`), `test/guards/pin-listed.test.ts` (`WORDS`)
 - Test: `test/spawn/surface.test.ts`, `test/spawn/resume-eligible.test.ts`, `test/sessions/continue-on.test.ts`, `test/sessions/sessions-view-components.test.ts`
 
@@ -85,7 +87,8 @@ bodies and may disagree with a detail, saying so in the commit body. Size hints 
   - `goneNote`: true for `idle` and `incomplete`, and with `processLive` or `desktopOwned`; false for `working`, `question`, each held kind, a `stopState`, `cloud`, and no field
   - `continueOffer`: a resume offer and a copy offer, each null once the field is set
   - `goneFolderText`: `/a/repo/.claude/worktrees/x/client` → `.claude/worktrees/x/client`; `/a/repo/.worktrees/x` → `.worktrees/x`; `/a/plain` → `/a/plain`
-  - Components: in every layout a gone `dashboard` row shows one `.ag-pill.gone`, no `.ag-pill.dashboard`; a present one the reverse; the Triage queue row shows it too
+  - Components: a gone `dashboard` row shows one `.ag-pill.gone` and no `.ag-pill.dashboard` in List, Tiles, Board, the Triage need card and the Split inspector; a present
+    one the reverse. The Triage queue row (`idle`) and the Split list row draw no surface pill today: they show the gone pill, and nothing for a present row
 - [ ] **Step 2:** Run the four suites. Expected: the new cases fail.
 - [ ] **Step 3:** Implement. List sites print `ag-pill surface ${pill.cls}`. The guard gets an entry for each client file that says the words, naming the server's check.
 - [ ] **Step 4:** Run the four suites, `test/guards/pin-listed.test.ts` and `pnpm typecheck`. Expected: all pass.
@@ -109,4 +112,5 @@ bodies and may disagree with a detail, saying so in the commit body. Size hints 
 - [ ] **Step 3:** Implement. The note reuses `.qpanel.resume`, `.qp-head`, `.qp-badge`, `.qp-hint` and `.qp-note`; the path breaks anywhere.
 - [ ] **Step 4:** Run the suite, `pnpm typecheck` and `pnpm build`. Expected: all pass.
 - [ ] **Step 5:** Update the three docs, run `test/guards/` suites that read docs, commit `feat(chat): say a session cannot be resumed once its folder is gone`.
-- [ ] **Step 6:** Run `/ui-verify` against section A of the mockup: List, Triage and the drawer, at desktop and 375px, daylight and midnight. Fix what it finds.
+- [ ] **Step 6:** Run `/ui-verify` against section A of the mockup: List, Triage and the drawer, at desktop and 375px, daylight and midnight. Include a
+  plain-folder row with an absolute path over 120 characters: at 375px the drawer has no horizontal scroll. Fix what it finds.

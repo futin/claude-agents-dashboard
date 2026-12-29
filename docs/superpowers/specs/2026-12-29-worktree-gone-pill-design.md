@@ -39,7 +39,7 @@ the user types a reply, and the refusal (`FOLDER_GONE`) comes after the send. Th
 - In a list it wins over `dashboard`, `hand-over failed` and the silence of a `local` or `desktopOwned` row. A `cloud` row keeps its own pill whatever the field says:
   nothing produces `cloud` yet, and such a folder would never have been on this machine.
 - The pill carries its own class, and the render sites print that in place of `s.surface`, so a gone `dashboard` row does not keep the magenta ink.
-- It shows in every list layout, the Triage queue row included, which draws no surface pill today and gains only this one.
+- It shows in every list layout, the Triage queue row and the Split list row included: they draw no surface pill today and gain only this one.
 - The drawer's head shows it, a new place for a pill. The facts column's "Surface" row keeps the surface's name, with the tooltip above.
 
 **Drawer.** `resumeEligible` is false with the field set, so the composer goes, and `continueOffer` is null, because the server refuses that resume and that copy too.
