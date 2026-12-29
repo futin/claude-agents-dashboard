@@ -41,7 +41,7 @@ export const SUBCOMMANDS = [
   'report',
 ]
 
-export const USAGE = `Usage: git-sync <command> [--cwd <dir>] [--answers <file>|-] [--unattended] [--plan <file>] [--auto-merged] [--auto-clean]\n\nCommands:\n  ${SUBCOMMANDS.join('\n  ')}\n`
+export const USAGE = `Usage: git-sync <command> [--cwd <dir>] [--answers <file>|-] [--unattended] [--plan <file>] [--auto-merged] [--auto-clean] [--source github]\n\nCommands:\n  ${SUBCOMMANDS.join('\n  ')}\n`
 
 // spawnSync kills a child whose captured stdout or stderr passes `maxBuffer` (1 MB by default) and reports ENOBUFS, so a staged diff, a staged name
 // list or a check's log over 1 MB failed the run (#464). Every spawn that captures output passes this ceiling instead.
@@ -1900,7 +1900,9 @@ function branchReflog(repo, name) {
 // `ahead` says what a push would send; `offTrunk` says what a deletion would lose (#935): the commits on the tips a tick deletes (never the remote one in a
 // downgraded repo) that `origin/<trunk>` does not hold. An unpushed trunk commit the branch was cut from counts too, so it can overstate the loss but never
 // hides one. Only a record from `UNPROVEN_DELETABLE` has it. It is null on any other, and when it cannot be counted.
-export function branchRecords(repo, worktrees = listWorktrees(repo), trunkPrOnly = false) {
+//
+// `prUnread` collects the names whose PR lookup gave no answer, for `issueCheck`: an `active` record says so only in the words of its reason.
+export function branchRecords(repo, worktrees = listWorktrees(repo), trunkPrOnly = false, prUnread = new Set()) {
   const opts = { env: repo.env }
   const locals = refsUnder(repo, 'refs/heads/')
   const remotes = refsUnder(repo, 'refs/remotes/origin/')
@@ -2017,6 +2019,7 @@ export function branchRecords(repo, worktrees = listWorktrees(repo), trunkPrOnly
     const unproven = [...new Set(tips.filter((sha) => proofOf(sha) === null))]
 
     const pr = prs.get(name) ?? prList(repo, name)
+    if (pr.state === 'unavailable') prUnread.add(name)
     // R43: the PR lookup judges each tip M1–M3 left unproven on its own — a local tip behind the PR's head (M5) while the remote tip is that head (M4)
     // is the common shape — and the record is merged only when every one of them is proven. The record's proof is the local tip's (the remote's when
     // there is no local).
@@ -2104,6 +2107,46 @@ function carryOf(r, trunkAhead) {
   return { branch, tip: gitOk(r.root, ['rev-parse', trunkRef], { env: r.env }), ahead: trunkAhead, commits, title }
 }
 
+// How long an issue must have been closed before its branch may go: a session that has just closed it may still be finishing up in the worktree (R66).
+const ISSUE_REST_SECS = 86_400
+
+// R66: what keeps a branch although its issue is closed as completed, or null: the closing is too recent, or a tip is not work on that issue: made after the
+// closing, or before the issue existed, when the number matches by accident. `tipDates` are committer dates, since an amend and a rebase keep the author's.
+// All times are epoch seconds. A closing in the future is a clock behind GitHub's, and too recent as well.
+export function issueHold(number, { createdAt, closedAt }, tipDates, now) {
+  if (now - closedAt < ISSUE_REST_SECS) return `issue #${number} closed less than 24 hours ago`
+  if (tipDates.some((date) => date > closedAt)) return `issue #${number} closed, but the branch has a later commit`
+  if (tipDates.some((date) => date < createdAt)) return `issue #${number} closed, but the branch is older than the issue`
+  return null
+}
+
+// R66, `survey --source github`: which branches are finished because the issue they are named after is. It is no merge proof, so a branch keeps its bucket, and
+// the done ones are listed in `issueDoneSet` as the merged ones are in `mergedSet`. A merged branch is never done: it has its own question, and a user who
+// keeps it there keeps it. Neither is a remote-only one, presumed to be the other machine's, nor one whose open PR could not be ruled out (`prUnread`). Every
+// worktree on a done branch is clean, ignored files counted. Returns the records with their `issue`, and what `report` says about the lookup itself.
+function issueCheck(repo, records, worktrees, prUnread) {
+  const off = repo.remoteKind !== 'github' ? 'origin is not on GitHub' : ghStatus(repo) === 'absent' ? 'gh absent' : null
+  const asks = (rec) => rec.local !== null && rec.bucket !== 'merged' && issueNumberOf(rec.name) !== null
+  const numbers = off === null ? [...new Set(records.filter(asks).map((rec) => issueNumberOf(rec.name)))] : []
+  const answers = issueLookup(repo, numbers)
+  const now = Math.floor(Date.now() / 1000)
+  const branches = records.map((rec) => {
+    const number = issueNumberOf(rec.name)
+    if (number === null) return rec
+    const closed = asks(rec) && rec.bucket !== 'protected' ? answers.get(number) : null
+    if (!closed) return { ...rec, issue: { number, done: false, why: null } }
+    const dirty = worktrees.some((wt) => wt.branch === rec.name && wt.dirty !== 0)
+    const why =
+      issueHold(number, closed, [rec.local, rec.remote].filter(Boolean).map((tip) => tip.date), now) ??
+      (dirty ? `issue #${number} closed, but its worktree has uncommitted or ignored files` : null)
+    const reason = why === null ? rec.reason : `${rec.reason}; ${why}`
+    return { ...rec, reason, issue: { number, done: why === null && !prUnread.has(rec.name), why } }
+  })
+  const unanswered = numbers.filter((number) => !answers.has(number)).length
+  const issueWarnings = off !== null ? [`issue check was off: ${off}`] : unanswered > 0 ? [`issue check gave no answer for ${unanswered} issue(s)`] : []
+  return { branches, issueDoneSet: branches.filter((rec) => rec.issue?.done).map((rec) => rec.name), issueWarnings }
+}
+
 // Phase 3 (§4): the read-only picture the decision round is built from. Writes nothing itself — `main` mirrors the envelope into survey.json, the
 // only state this phase leaves (T7.10). `gh` is read after the branch loop so its cached answer is the loop's own (R13); a remote that isn't GitHub
 // never had a PR lookup to run, so it reports `unavailable` without spawning `gh` just to learn that. A merged branch joins `mergedSet` only when
@@ -2114,7 +2157,11 @@ function survey(ctx, modes = {}) {
   const r = repo(ctx.root, { env: ctx.env })
   const worktrees = listWorktrees(r)
   const rules = trunkRules(r)
-  const branches = branchRecords(r, worktrees, rules.prOnly)
+  const prUnread = new Set()
+  const records = branchRecords(r, worktrees, rules.prOnly, prUnread)
+  // Spread into the payload, so that without the flag none of its keys is there.
+  const issues = modes.source === 'github' ? issueCheck(r, records, worktrees, prUnread) : { branches: records }
+  const { branches } = issues
   const stashes = listStashes(r)
   const trunkAhead =
     refExists(r, `refs/heads/${r.trunk}`) && refExists(r, `refs/remotes/origin/${r.trunk}`)
@@ -2142,6 +2189,7 @@ function survey(ctx, modes = {}) {
     worktrees,
     stashes,
     mergedSet,
+    ...issues,
   }
   return { ...payload, ...rounds(payload, modes) }
 }
@@ -2310,7 +2358,8 @@ export function rounds(survey, modes = {}) {
   questions.push(...o.stashes.map((s) => stashQuestion(survey, s)))
   questions.push(...o.worktrees.map((wt) => worktreeQuestion(survey, wt)))
   const picks = branchChunks(survey, o.merged, 'merged-pick', 'Merged', 'Delete which merged branches? Ticked ones are deleted, with their clean worktrees.')
-  return { rounds: chunks(questions, PER_CALL), followups: { merged: chunks(picks, PER_CALL) }, unattended: unattended(survey, full), auto, autoModes: { merged: modes.merged === true, clean: modes.clean === true } }
+  const autoModes = { merged: modes.merged === true, clean: modes.clean === true, ...(modes.source ? { source: modes.source } : {}) }
+  return { rounds: chunks(questions, PER_CALL), followups: { merged: chunks(picks, PER_CALL) }, unattended: unattended(survey, full), auto, autoModes }
 }
 
 // The opt-in standing answers (`survey --auto-merged --auto-clean`), for a user who wants the safe cleanup done without being asked even when a question
@@ -3704,6 +3753,14 @@ function parseArgv(argv) {
       modes.merged = true
     } else if (argv[i] === '--auto-clean') {
       modes.clean = true
+    } else if (argv[i] === '--source') {
+      const value = argv[i + 1]
+      const missing = !value || value.startsWith('--')
+      if (!missing) i++
+      modes.source = missing ? null : value
+    } else if (argv[i].startsWith('--source=')) {
+      // The one flag that takes a word people also type with an equals sign. Dropped as an unknown word, it would run with no issue check and no hint.
+      modes.source = argv[i].slice('--source='.length) || null
     } else if (cmd === null) {
       cmd = argv[i]
     }
@@ -3723,6 +3780,10 @@ export function main(argv) {
   }
   if ((modes.merged || modes.clean) && cmd !== 'survey') {
     process.stderr.write(`${USAGE}--auto-merged and --auto-clean belong to survey\n`)
+    return 1
+  }
+  if (modes.source !== undefined && (cmd !== 'survey' || modes.source !== 'github')) {
+    process.stderr.write(`${USAGE}--source belongs to survey and takes one value: github\n`)
     return 1
   }
   if (answers !== null && (cmd !== 'plan' || answers === undefined)) {
