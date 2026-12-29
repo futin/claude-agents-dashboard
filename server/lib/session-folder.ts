@@ -14,6 +14,22 @@ export function isFolder(p: string): boolean {
   try { return fs.statSync(p).isDirectory(); } catch { return false; }
 }
 
+/** Whether a missing `cwd` was in a worktree that is gone too. A subfolder removed from a standing worktree is only a folder: its branch is still there. */
+function wasWorktree(cwd: string, projectPath: string | null, repo: string | null): boolean {
+  const parts = path.resolve(cwd).split(path.sep);
+  const parents = parts.slice(0, -1);
+  const kept = Math.max(parents.lastIndexOf('worktrees'), parents.lastIndexOf('.worktrees'));
+  if (kept >= 0) {
+    // `.git` and not the folder itself: in `worktrees/<version>/<repo>` the version folder can outlive the worktree. Never above `kept`, where the repo's own is.
+    for (let end = parts.length - 1; end > kept + 1; end--) {
+      if (fs.existsSync(path.join(parts.slice(0, end).join(path.sep), '.git'))) return false;
+    }
+    return true;
+  }
+  if (projectPath === null || repo === null) return false;
+  return (cwd === projectPath || cwd.startsWith(projectPath + path.sep)) && !isFolder(projectPath);
+}
+
 /**
  * {@link Session.folderGone} for a transcript, or null while its folder stands. Never cached: a folder can come back.
  *
@@ -21,7 +37,5 @@ export function isFolder(p: string): boolean {
  */
 export function folderGoneOf({ cwd, projectPath, repo }: Pick<Session, 'projectPath' | 'repo'> & { cwd: string | null }): NonNullable<Session['folderGone']> | null {
   if (!cwd || isFolder(cwd)) return null;
-  const parents = path.resolve(cwd).split(path.sep).slice(0, -1);
-  const inLaunchFolder = projectPath !== null && (cwd === projectPath || cwd.startsWith(projectPath + path.sep));
-  return { path: cwd, worktree: parents.some(seg => seg === 'worktrees' || seg === '.worktrees') || (inLaunchFolder && repo !== null) };
+  return { path: cwd, worktree: wasWorktree(cwd, projectPath, repo) };
 }

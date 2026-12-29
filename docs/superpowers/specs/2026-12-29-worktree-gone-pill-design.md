@@ -29,8 +29,8 @@ the user types a reply, and the refusal (`FOLDER_GONE`) comes after the send. Th
   start in the repo, move into a worktree and lose only that.
 - The is-it-a-folder check is one shared function, used by the scan and by `folderRefusal`. `resume-target.ts` imports `scan.ts`, so the function lives in a third module.
 - `worktree` is true when `path` lies inside a folder named `worktrees` or `.worktrees` (the path rule of `unlistedReason`, `server/lib/management.ts`), or when
-  `path` is `projectPath` or below it and the row's `repo` is not null. So a cwd below a worktree's root still reads as a worktree. A worktree elsewhere that the
-  session was not launched in reads as a plain folder.
+  `path` is `projectPath` or below it and the row's `repo` is not null. So a cwd below a gone worktree's root still reads as a worktree. A worktree elsewhere that the
+  session was not launched in reads as a plain folder, and so does a subfolder removed from a worktree that still stands (added after the final review).
 - Absent for a session with no cwd.
 - The folder coming back clears the field on the next poll: the answer is not cached.
 

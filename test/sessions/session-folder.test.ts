@@ -46,6 +46,23 @@ export function run(): number {
     assert.strictEqual(folderGoneOf({ cwd: at('side'), projectPath: at('side'), repo: null })!.worktree, false);
   })) p++; else f++;
 
+  if (test('a subfolder removed from a worktree that still stands is a folder, not a worktree', () => {
+    fs.mkdirSync(at('repo', '.worktrees', 'alive'), { recursive: true });
+    fs.writeFileSync(at('repo', '.worktrees', 'alive', '.git'), 'gitdir: elsewhere');
+    fs.mkdirSync(at('side-alive'));
+    const inside = at('repo', '.worktrees', 'alive', 'build', 'out');
+    assert.deepStrictEqual(plain(inside), { path: inside, worktree: false });
+    assert.strictEqual(folderGoneOf({ cwd: at('side-alive', 'build'), projectPath: at('side-alive'), repo: 'main-repo' })!.worktree, false);
+    // Launched one level down, with that level gone too: the worktree above still decides.
+    assert.strictEqual(folderGoneOf({ cwd: inside, projectPath: at('repo', '.worktrees', 'alive', 'build'), repo: 'repo' })!.worktree, false);
+  })) p++; else f++;
+
+  if (test('an emptied parent that outlives its worktree does not hide that the worktree is gone', () => {
+    fs.mkdirSync(at('repo', '.git'), { recursive: true });
+    fs.mkdirSync(at('repo', 'worktrees', 'v1'), { recursive: true });
+    assert.strictEqual(plain(at('repo', 'worktrees', 'v1', 'app'))!.worktree, true);
+  })) p++; else f++;
+
   if (test('a folder that comes back clears the answer: nothing is cached', () => {
     const dir = at('.worktrees', 'back');
     assert.deepStrictEqual(plain(dir), { path: dir, worktree: true });
