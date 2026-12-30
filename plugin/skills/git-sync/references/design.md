@@ -96,6 +96,8 @@ Buckets, first match wins:
 | `abandoned` | unmerged, and the newer of its local and remote tip committer dates is older than the stale threshold (default 30 days) | asked; the user picks which to delete |
 | `active` | everything else | kept; if local-only or ahead of its upstream, offered for pushing |
 
+The report calls the last three `unmerged` and lets the reason say which one it is (R70): `active` says nothing about anybody working on the branch.
+
 Remote-only branches (on origin, absent locally) go through the same buckets. An `active` remote-only branch is presumed to be the other machine's work and
 is never touched and never fetched into a local branch.
 
@@ -171,6 +173,9 @@ With `--source github` the branches of `issueDoneSet`, and their worktrees, are 
 in, so the model never writes the key; a name outside the set, or one of the set under another key, is `bad-answers`. Their actions are on the basis
 `issue-done` and carry `issue`, the number `apply` asks about again. `buildPlan` adds two more fields: `branch` on `remove-worktree`, whose target is a path,
 and `localTip` on `delete-remote`, the surveyed local tip (R66).
+
+With `--no-questions` (R70) `rounds` and `followups.merged` are empty, `unattended` is `{}`, and `unasked` holds one line per question left out, which the report
+prints under `## Not asked`. The other flags' answers in `survey.auto` are unchanged, and `plan` folds them into `{}`.
 
 ## 8. Stage and scan
 
@@ -293,7 +298,7 @@ recorded in the phase's state file as `engine-failure` (R51).
 
 Printed in chat and written to `last-report.md`: committed (SHA, message, branch) · trunk (commits pulled, an install that failed or timed out with
 its command and log, each check's status, a verify that did not finish, pushed or why not) ·
-deleted (branch, bucket, local/remote, recovery line) · kept (branch, bucket, reason) · pushed branches · stashes · worktrees · warnings (node version,
+deleted (branch, bucket, local/remote, recovery line) · kept (branch, bucket, reason) · pushed branches · stashes · not asked (R70) · worktrees · warnings (node version,
 unverified, downgraded repo, a PR-only trunk read by the safe default, local trunk commits left unpushed). A PR-only trunk shows in the trunk line as
 not pushed; a carry adds the branch and PR URL (or the exact `gh pr create` line to open it by hand) and the `git reset --keep <tip>` that undoes the
 trunk move. A branch deleted because its issue is done has `issue #N closed` in the place of the bucket, and the warnings say when the issue check was off and
@@ -694,6 +699,11 @@ Rulings made while the tasks were implemented that change behaviour this spec de
   git would write to the hook. A failed upload stops that push and is reported as the push's own failure, and one that times out counts as a stalled network
   (R55). Without git-lfs installed, which only git's own line about `lfs` proves, the push goes out as before. A deletion uploads nothing. No other `pre-push`
   hook is replaced. One limit: a filter set only in the user's own `core.attributesFile` is not seen.
+- R70 — `survey --no-questions`, and labels that say what they mean (2026-12-30, the user's call). A run with all three flags still asked nine questions, three
+  of them about pushing old local branches, so it could not run in the background. The flag asks nothing and approves nothing: whatever the other flags do not
+  take is kept and listed. It is not the `unattended` preset (R37), which removes a dirty worktree on a merged branch; `unattended` is empty in this mode, so a
+  session that plans it by mistake cannot do that. The report also printed `(active): recent` for a branch nobody had touched in 28 days. `active`, `abandoned`
+  and `gone-unproven` now read `unmerged` there, with `last commit 28 days ago` as the reason; the bucket ids in the state files are unchanged.
 - Phase B (2026-10-15): PR-only trunks — `main` of the dashboard repo accepts changes only through a pull request, so git-sync reads the trunk's rules
   (§6), never pushes a PR-only trunk, and offers to carry its local commits to a PR branch (`carry-trunk`, invariant 11). The design and the rest of the
   release pipeline are in `docs/superpowers/specs/2026-10-15-release-pipeline-design.md`.

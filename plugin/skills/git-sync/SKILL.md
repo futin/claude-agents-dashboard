@@ -6,7 +6,7 @@ description: >
   (squash and rebase merges included), stale branches, leftover worktrees and stashes. Use on /git-sync, "sync the repo", "clean up the repo", "tidy branches",
   "do the git chores", or "prune merged branches". Every deletion, push of a branch and stash change is asked first, in one decision round,
   and re-proven right before it runs; anything the user did not choose is kept. With nobody there to answer, only merged work is cleaned up, and with
-  `--source github` also branches whose GitHub issue is done.
+  `--source github` also branches whose GitHub issue is done; `--no-questions` asks nothing.
 trigger: /git-sync
 ---
 
@@ -35,7 +35,7 @@ build it yourself: it sits under the git common dir, which is not always `<root>
 
 ## Options
 
-`/git-sync` takes three opt-in flags. Pass each one, as typed, to `survey` (phase 3) and nowhere else. None of them lowers a safety check: `apply` checks
+`/git-sync` takes four opt-in flags. Pass each one, as typed, to `survey` (phase 3) and nowhere else. None of them lowers a safety check: `apply` checks
 every deletion they name again right before it runs, exactly as it does for one the user ticked.
 
 - `--auto-merged`: delete every branch proven merged, with its clean worktrees, without asking the `merged` question. A worktree whose branch has no
@@ -50,10 +50,13 @@ every deletion they name again right before it runs, exactly as it does for one 
   report brings them back, but only for some weeks, until git drops commits that no branch holds. A branch is always kept when it has an open PR, when a
   worktree on it has uncommitted or ignored files (a folder that tools make again, such as `node_modules` or `dist`, does not count), when it has a commit
   newer than the closing, and when GitHub gave no answer. Nothing checks whether a server or another session still runs in a clean worktree.
+- `--no-questions`: ask nothing. The other flags still do what they say; everything they do not cover is kept: no other branch is deleted, none is pushed, no
+  stash is touched, no other worktree is removed, and no PR is opened for the trunk's local commits. Alone it cleans up nothing. A worktree with uncommitted
+  files always stays, also on a merged branch. The report lists what was left out under `## Not asked`.
 
 The answered items are missing from `survey.rounds`; `survey.auto` holds their answers and `plan` folds them in by itself, so the answers you pass
-hold only what the user chose in the round. `survey.autoModes` says which flags were on (`merged`, `clean`, and `source` for `--source github`). Name them in
-one line before the decision round.
+hold only what the user chose in the round. `survey.autoModes` says which flags were on (`merged`, `clean`, `source` for `--source github`, and
+`noQuestions`). Name them in one line before the decision round.
 
 ## Procedure
 
@@ -85,8 +88,8 @@ one line before the decision round.
    rebased. Say in one line that the trunk is not synced and why, run phases 3 and 4, skip phases 5 and 6, and run phases 7 and 8: merged work is
    cleaned up as always, since `apply` never touches the main tree.
 
-3. **Survey.** `node "${CLAUDE_PLUGIN_ROOT}/skills/git-sync/tools/git-sync.mjs" survey`, plus each of `--auto-merged`, `--auto-clean` and `--source github`
-   that the user invoked `/git-sync` with, as typed (see Options above). Read-only. With many branches, or in a partial clone, it can take minutes: give the
+3. **Survey.** `node "${CLAUDE_PLUGIN_ROOT}/skills/git-sync/tools/git-sync.mjs" survey`, plus each of `--auto-merged`, `--auto-clean`, `--source github`
+   and `--no-questions` that the user invoked `/git-sync` with, as typed (see Options above). Read-only. With many branches, or in a partial clone, it can take minutes: give the
    call an explicit long tool timeout. It classifies every branch into `protected`, `merged`,
    `superseded` (every changed file already identical on `origin/<trunk>`, but no merge proof), `gone-unproven`, `abandoned` or `active`, lists
    stashes and worktrees, and hands back the decision round ready to ask: `rounds` (a list of calls,
@@ -100,7 +103,9 @@ one line before the decision round.
    decision round, name every one of them, and say that they go without a question and that the user can still say no. When `survey.issueWarnings` is not
    empty, the issue check was off or some issues got no answer: those branches are not in the set, and the report says so.
 
-4. **Decision round.** Ask every call in `survey.rounds`, in order, back to back, with nothing else in between. Pass each call to AskUserQuestion as
+4. **Decision round.** With `--no-questions`, never call AskUserQuestion and ask nothing in prose either, before or after the report: `rounds` is empty, so run
+   `plan --answers -` with `{}`, also when there is no AskUserQuestion, and go on with phase 5. The rest of this phase is for a run without that flag.
+   Ask every call in `survey.rounds`, in order, back to back, with nothing else in between. Pass each call to AskUserQuestion as
    given: each question's `header`, `question`, `multiSelect` and `options` (labels and descriptions) unchanged, and its `id` kept aside to map the
    answer back. Ask `followups.merged` only when the user chose `Let me pick` on the `merged` question, right after the call that held it. Without
    AskUserQuestion, follow the hard rule instead: run `node "${CLAUDE_PLUGIN_ROOT}/skills/git-sync/tools/git-sync.mjs" plan --unattended`, which
@@ -213,6 +218,7 @@ add a choice they did not make — and run `plan` again, once. Correcting your o
 - Never work around a stop.
 - The only git command you run yourself is git commit -F -, in phase 1, with the message on stdin.
 - Without AskUserQuestion, plan with survey.unattended unchanged, run every phase, and ask the rest in prose after the report.
+  With `--no-questions`, phase 4 says what to do instead.
   Every phase means every one this procedure does not skip: a held sync still leaves out phases 5 and 6.
 - Never kill a process by pattern.
 - **Destructive operations happen only in `apply`, and only for what the user chose.** Deleting a branch, removing a worktree, dropping a stash,

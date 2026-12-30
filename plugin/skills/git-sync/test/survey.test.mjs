@@ -51,9 +51,9 @@ test('T7.1 buckets: merged, active, abandoned, gone-unproven, protected; the tru
   assert.equal(done.unpushed, null)
 
   assert.equal(recs.get('wip').bucket, 'active')
-  assert.equal(recs.get('wip').reason, 'recent')
+  assert.match(recs.get('wip').reason, /^last commit 1 day ago$/)
   assert.equal(recs.get('old').bucket, 'abandoned')
-  assert.equal(recs.get('old').reason, '31d without commits')
+  assert.equal(recs.get('old').reason, 'last commit 31 days ago, over the 30-day limit')
   assert.equal(recs.get('old').unpushed, null)
   assert.equal(recs.get('young').bucket, 'active')
 
@@ -81,7 +81,7 @@ test('T7.2 git-sync.staleDays=7 makes a 10-day-old branch abandoned', (t) => {
   branch(w, 'tenday', { daysAgo: 10 })
   const rec = records(w).get('tenday')
   assert.equal(rec.bucket, 'abandoned')
-  assert.equal(rec.reason, '10d without commits')
+  assert.equal(rec.reason, 'last commit 10 days ago, over the 7-day limit')
 })
 
 test('T7.3 a branch only the other box pushed is a remote-only active record', (t) => {
