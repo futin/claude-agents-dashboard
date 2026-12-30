@@ -12,16 +12,20 @@ export type DictationPhase = 'idle' | 'requesting' | 'recording' | 'transcribing
 
 export interface DictationState {
   phase: DictationPhase;
+  /** A take is being recorded or transcribed. Not while the permission prompt is up: nothing has been said yet. */
+  live: boolean;
   elapsed: number;
   error: string;
   toggle: () => void;
+  clearError: () => void;
 }
 
 /**
  * Tap to record, tap to stop, upload, hand the text back.
  *
  * Owns MediaRecorder and nothing else — the transcript leaves through
- * `onText`, so the hook never knows a textarea exists. Every exit path stops
+ * `onText`, so the hook never knows a textarea exists. Called by the component that holds that text, never by a composer: an unmount drops the take, and a
+ * composer leaves the screen while its text lives on (#1013). Every exit path stops
  * the MediaStream's tracks: a mic indicator still lit after you stopped reads
  * as a bug, and on iOS it is one.
  */
@@ -71,7 +75,7 @@ export function useDictation(onText: (text: string) => void): DictationState {
   }, [stopTracks]);
 
   const upload = useCallback(async (blob: Blob) => {
-    // `rec.onstop` can still call this after the panel that started the
+    // `rec.onstop` can still call this after the drawer that started the
     // recording is gone: ending a stream's tracks (the unmount cleanup above)
     // makes the stream inactive, which per the MediaStream Recording spec
     // stops the recorder and fires `stop` on its way out. The mic is already
@@ -104,8 +108,7 @@ export function useDictation(onText: (text: string) => void): DictationState {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       if (!liveRef.current) {
-        // The panel closed while the permission prompt was still open (the
-        // idle sweep tears it down mid-prompt on its own) — the mount that
+        // The drawer closed while the permission prompt was still open — the mount that
         // asked for this stream is gone, so arm nothing and release it now;
         // nothing will ever call stopTracks() for it again otherwise.
         stream.getTracks().forEach(t => t.stop());
@@ -135,5 +138,7 @@ export function useDictation(onText: (text: string) => void): DictationState {
     else if (phase === 'idle') void start();
   }, [phase, start]);
 
-  return { phase, elapsed, error, toggle };
+  const clearError = useCallback(() => setError(''), []);
+
+  return { phase, live: phase === 'recording' || phase === 'transcribing', elapsed, error, toggle, clearError };
 }

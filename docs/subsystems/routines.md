@@ -257,7 +257,9 @@ The drawer guards unsaved edits: while it is dirty, Escape, the backdrop and the
 Cancel leave. A New job drawer counts as dirty from the start. Its Kind cards never erase text: each kind keeps its own while the drawer is
 open (its template the first time), a tap on the selected card does nothing, and Save writes the selected kind's alone (#889). The exits are `useOverlayExit`'s ([chat-panels](chat-panels.md#the-pinned-panels-own-shapes)), so Back arms itself again after a refusal.
 While a save is out the name, the Kind cards, the form rows and the File box take no input, because an accepted save closes the drawer; a failed one opens
-them again with the text as it was (#945). Save is also off over what the form holds and the text does not: a tool name typed but not added, and Weekly with
+them again with the text as it was (#945). Cancel, and Keep over a delete, stay on during the write, so a slow server holds nobody in the drawer. An answer
+that comes after the drawer was left closes nothing, since the page may show another job's drawer by then (`useGone`, #1013), and a failure goes to the
+page's note with the job's name before it. `test/guards/late-close.test.ts` finds a component that closes an overlay after a wait without asking. Save is also off over what the form holds and the text does not: a tool name typed but not added, and Weekly with
 no day picked. A sentence above the buttons names it (`unfinishedText`, `lib/routineDrawer.ts`), and the drawer stays open on Escape, the backdrop and Back
 even when the text itself has no edit. The typed name is the drawer's, so it outlives its closed row and a look at the File view; it counts only while the
 form has a Tools box for it. Weekly counts only while the Schedule row is open, because the closed row shows the file's value again.

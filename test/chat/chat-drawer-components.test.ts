@@ -507,24 +507,170 @@ export async function run(): Promise<number> {
       }));
     }
 
-    tally(await test('a take whose mic leaves the screen, by minimising the reply window or by its end, lets the drawer go', async () => {
-      api.transcribe = () => ({ text: 'unused' });
+    const mics = (root: ParentNode) => [...root.querySelectorAll<HTMLButtonElement>('.qp-mic')];
+    const minimise = (root: ParentNode) => click($(root, '[aria-label="Minimise this panel"]'));
+    const expand = (root: ParentNode) => click($(root, '.qpanel.min .qp-minrow'));
+    /** The one mic on screen, which must be recording. */
+    const recMic = (root: ParentNode, why: string) => {
+      assert.deepStrictEqual(mics(root).map(b => b.className), ['qp-mic rec'], why);
+      return mics(root)[0];
+    };
+
+    tally(await test('a take goes on when the reply window is minimised: one stop button stays, the drawer is held, and the text is in the box on expanding', async () => {
+      api.transcribe = () => ({ text: 'spoken words' });
       api.message = replyWindow('m1');
       const { m, closes } = await mount(session());
       await click(mic(m.container));
-      await click($(m.container, '[aria-label="Minimise this panel"]'));
-      await escape();
-      assert.strictEqual(closes.n, 1, 'minimised');
-      await click($(m.container, '.qpanel.min .qp-minrow'));
+      await minimise(m.container);
+      recMic(m.container, 'minimised');
+      await strayExits(m);
+      assert.strictEqual(closes.n, 0, 'the take holds the drawer');
+      await expand(m.container);
+      recMic(m.container, 'expanded again');
+      assert.ok(m.container.querySelector('.qpanel.msg .qp-mic.rec'), 'back in the composer');
+      await minimise(m.container);
+      await click(recMic(m.container, 'minimised again'));
+      await settle();
+      assert.strictEqual(mics(m.container).length, 0, 'the row goes with the take');
+      await expand(m.container);
+      assert.strictEqual(windowBox(m.container).value, 'spoken words');
+      await done(m);
+    }));
+
+    tally(await test('a take goes on when its reply window ends on a session at work: one stop button, and the text is in the unsent note', async () => {
+      let answer!: (v: unknown) => void;
+      api.transcribe = () => new Promise(r => { answer = r; });
+      api.message = replyWindow('m1');
+      const { m, closes } = await mount(session());
       await click(mic(m.container));
-      await escape();
-      assert.strictEqual(closes.n, 1, 'a new take holds it again');
       api.message = null;
       await dom.tick();
-      assert.ok(m.container.querySelector('.chat-pinned .qp-mic') === null, 'the window is gone');
+      assert.ok(m.container.querySelector('.chat-pinned textarea') === null, 'no box is left');
+      await click(recMic(m.container, 'ended'));
+      assert.deepStrictEqual(mics(m.container).map(b => b.textContent), ['…'], 'transcribing shows too');
       await escape();
-      assert.strictEqual(closes.n, 2, 'ended');
+      assert.strictEqual(closes.n, 0);
+      answer({ text: 'spoken words' });
+      await settle();
+      assert.strictEqual(unsentText(m.container), 'spoken words');
+      assert.strictEqual(mics(m.container).length, 0);
       await done(m);
+    }));
+
+    tally(await test('a take goes on in the resume box when its reply window ends on a session that can be resumed', async () => {
+      api.transcribe = () => ({ text: 'spoken words' });
+      api.message = replyWindow('m1');
+      const { m } = await mount(ended(), { spawnAvailable: true });
+      await click(mic(m.container));
+      api.message = null;
+      await dom.tick();
+      const stop = recMic(m.container, 'one mic');
+      assert.ok(stop.closest('.qpanel.resume'), 'the resume box has it');
+      await click(stop);
+      await settle();
+      assert.strictEqual(resumeBox(m.container).value, 'spoken words');
+      await done(m);
+    }));
+
+    tally(await test('a take goes on when the resume box goes, and beside the sent line of a reply', async () => {
+      api.transcribe = () => ({ text: 'spoken words' });
+      const { m } = await mount(ended(), { spawnAvailable: true });
+      await click(mic(m.container));
+      await m.rerender(h(ChatDrawer, { session: ended({ status: 'working' }), onClose: () => {}, spawnAvailable: true }));
+      await click(recMic(m.container, 'the session woke'));
+      await settle();
+      assert.strictEqual(unsentText(m.container), 'spoken words');
+      await done(m);
+
+      api.transcribe = () => ({ text: 'and more' });
+      api.message = replyWindow('m1');
+      const sent = await mount(session());
+      await typeInto(windowBox(sent.m.container), 'a reply');
+      await click(mic(sent.m.container));
+      await click($(sent.m.container, '.qpanel.msg .qp-send'));
+      assert.ok(sent.m.container.querySelector('.qpanel.sent'), 'accepted');
+      await click(recMic(sent.m.container, 'sent'));
+      await settle();
+      assert.strictEqual(unsentText(sent.m.container), 'and more');
+      await done(sent.m);
+    }));
+
+    tally(await test('a take that ends while the window is minimised is added to the typed text', async () => {
+      api.transcribe = () => ({ text: 'spoken words' });
+      api.message = replyWindow('m1');
+      const { m } = await mount(session());
+      await typeInto(windowBox(m.container), 'abc');
+      await click(mic(m.container));
+      await minimise(m.container);
+      await click(recMic(m.container, 'minimised'));
+      await settle();
+      await expand(m.container);
+      assert.strictEqual(windowBox(m.container).value, 'abc spoken words');
+      await done(m);
+    }));
+
+    tally(await test('a take that fails with no composer on screen says why until discard; an error the composer showed does not follow it off the screen', async () => {
+      api.transcribe = () => ({ text: '' });
+      api.message = replyWindow('m1');
+      const { m, closes } = await mount(session());
+      const saysNothingHeard = () => texts(m.container, '.chat-pinned .qp-note').includes('nothing heard');
+      const discardTake = () => [...m.container.querySelectorAll<HTMLButtonElement>('.chat-pinned .qp-term')].find(b => b.textContent === 'discard');
+      await click(mic(m.container));
+      await minimise(m.container);
+      assert.ok(discardTake() === undefined, 'nothing to discard while it records');
+      await click(recMic(m.container, 'minimised'));
+      await settle();
+      assert.ok(saysNothingHeard(), 'the row says why');
+      await click(discardTake()!);
+      assert.deepStrictEqual([mics(m.container).length, saysNothingHeard()], [0, false]);
+      await escape();
+      assert.strictEqual(closes.n, 1);
+
+      await expand(m.container);
+      await click(mic(m.container));
+      await click(mic(m.container));
+      await settle();
+      assert.ok(saysNothingHeard(), 'in the composer');
+      await minimise(m.container);
+      assert.deepStrictEqual([mics(m.container).length, saysNothingHeard()], [0, false], 'already read');
+      await done(m);
+    }));
+
+    tally(await test('✕ during a take, minimised or not, stops every track and aborts an upload that is out; no text arrives', async () => {
+      const devices = navigator.mediaDevices;
+      let opened = 0, stopped = 0;
+      Object.defineProperty(navigator, 'mediaDevices', {
+        configurable: true, value: { getUserMedia: async () => { opened++; return { getTracks: () => [{ stop() { stopped++; } }] }; } }
+      });
+      try {
+        for (const small of [false, true]) {
+          for (const uploading of [false, true]) {
+            const label = `minimised ${small}, uploading ${uploading}`;
+            opened = stopped = 0;
+            let answer: (v: unknown) => void = () => {};
+            api.transcribe = () => new Promise(r => { answer = r; });
+            api.message = replyWindow('m1');
+            const { m, closes } = await mount(session());
+            await click(mic(m.container));
+            if (small) await minimise(m.container);
+            if (uploading) await click(recMic(m.container, label));
+            await click($(m.container, '.chat-x'));
+            assert.strictEqual(closes.n, 1, label);
+            const upload = dom.calls.find(c => c.url === '/api/transcribe');
+            assert.strictEqual(!!upload, uploading, label);
+            // What the owner does on `onClose`.
+            await m.unmount();
+            assert.deepStrictEqual([opened, stopped], [1, 1], label);
+            if (upload) assert.strictEqual(upload.init?.signal?.aborted, true, label);
+            answer({ text: 'too late' });
+            await settle();
+            assert.strictEqual(m.container.textContent, '', label);
+            await done({ unmount: async () => {} });
+          }
+        }
+      } finally {
+        Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: devices });
+      }
     }));
 
     tally(await test('a refused microphone holds nothing: Escape closes', async () => {

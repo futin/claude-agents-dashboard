@@ -34,8 +34,8 @@ export function run(): number {
   const drawer = read('ChatDrawer.tsx');
 
   // What the exits do is tested mounted, in chat-drawer-components.test.ts; that no overlay wires them by hand is test/guards/overlay-exit.test.ts.
-  t('ChatDrawer: the stray exits are useOverlayExit\'s, held by a draft in any panel or by a follow-up, with a box or without', () => {
-    assert.match(drawer, /const holdsText = \(\): boolean => keepOpen\.current \|\| followUpNow\.current\.trim\(\) !== '';/);
+  t('ChatDrawer: the stray exits are useOverlayExit\'s, held by a draft in any panel, by a live take or by a follow-up, with a box or without', () => {
+    assert.match(drawer, /const holdsText = \(\): boolean => keepOpen\.current \|\| takeNow\.current \|\| followUpNow\.current\.trim\(\) !== '';/);
     assert.match(drawer, /const strayExit = useOverlayExit\(onClose, holdsText\);/);
     assert.match(drawer, /<div className="chat-back" onClick=\{strayExit\}>/);
   });
@@ -54,17 +54,17 @@ export function run(): number {
     assert.match(drawer, /useEffect\(\(\) => \{ onDraft\.aside\(asides\.length > 0\); \}, \[asides, onDraft\]\);/);
   });
 
-  t('ResumePanel reports a trimmed non-empty draft or a live take, and false on unmount', () => {
+  t('ResumePanel reports a trimmed non-empty draft, and false on unmount', () => {
     const src = read('ResumePanel.tsx');
-    assert.match(src, /const draft = text\.trim\(\) !== '' \|\| taking;/);
+    assert.match(src, /const draft = text\.trim\(\) !== '';/);
     assert.match(src, /useEffect\(\(\) => \{ onDraft\?\.\(draft\); return \(\) => onDraft\?\.\(false\); \}, \[draft, onDraft\]\);/);
   });
 
   // MessagePanel and PlanPanel stay mounted after a send, a dismiss or an expiry (they render a note, or nothing), so text no composer shows must stop
   // counting — `replyDraftHeld`, whose cases are in test/chat/pending-reply.test.ts. A plan's or a question's note of unsent text counts until Discard.
-  t('MessagePanel reports a draft only while its composer shows, or a live take, and false on unmount', () => {
+  t('MessagePanel reports a draft only while its composer shows, and false on unmount', () => {
     const src = read('MessagePanel.tsx');
-    assert.match(src, /const draft = replyDraftHeld\(pending, phase, text\) \|\| taking;/);
+    assert.match(src, /const draft = replyDraftHeld\(pending, phase, text\);/);
     assert.match(src, /useEffect\(\(\) => \{ onDraft\?\.\(draft\); return \(\) => onDraft\?\.\(false\); \}, \[draft, onDraft\]\);/);
   });
 

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 
 import TokenPrompt from './TokenPrompt';
 import type { WrapUpNextStep } from '../../../shared/types';
@@ -6,11 +6,11 @@ import { NextStepChoices, OWN_REPLY_PLACEHOLDER, SuggestionChip, composerKeyDown
 import MicButton from './MicButton';
 import { MinimisedPanel, PanelHead } from './PanelChrome';
 import { visibleSuggestion } from '../lib/composer';
-import { appendTranscript } from '../lib/dictation';
 import { collapsedSummary, fmtLeft, replyDeadlineMs, secsLeftAt } from '../lib/panelCollapse';
 import { replyDraftHeld } from '../lib/pendingReply';
 import { MESSAGE_TEXT_CAP } from '../lib/textCaps';
 import { READ_ONLY_TEXT } from '../lib/writeRefusal';
+import type { DictationState } from '../hooks/useDictation';
 import type { PendingMessageState } from '../hooks/usePendingMessage';
 
 /**
@@ -23,32 +23,39 @@ import type { PendingMessageState } from '../hooks/usePendingMessage';
  * a bug. The window carries no content: the turn's final message is already the
  * last message in the transcript above.
  */
-export default function MessagePanel({ state, text, setText, onAside, suggestion, nextStep = null, onDraft }: {
+export default function MessagePanel({ state, text, setText, dictation, onComposer, onAside, suggestion, nextStep = null, onDraft }: {
   state: PendingMessageState;
   /** The follow-up typed so far. ChatDrawer holds it, so it outlives the window and is in the resume box, or the next window, afterwards. */
   text: string;
   setText: Dispatch<SetStateAction<string>>;
+  /** The take that fills `text`, held beside it for the same reason. */
+  dictation: DictationState;
+  /** Told whether the composer, and so its mic, is on screen; `false` on unmount. Required: ChatDrawer draws a live take's stop button when no composer does. */
+  onComposer: (shown: boolean) => void;
   /** Takes the typed text a next-step tap is about to replace. */
   onAside: (text: string) => void;
   /** The finished turn's suggested reply (`latestSuggestion`), offered on Tab only where `visibleSuggestion` says the panel shows it. */
   suggestion: string | null;
   /** The waiting turn's next-step box (`latestNextStep`): drawn above the composer as a choice list. */
   nextStep?: WrapUpNextStep | null;
-  /** Told whether this panel holds unsent text or a dictated take on its way, and `false` on unmount: ChatDrawer's stray exits stay shut while it does. */
+  /** Told whether this panel holds unsent text, and `false` on unmount: ChatDrawer's stray exits stay shut while it does. */
   onDraft?: (held: boolean) => void;
 }) {
   const { pending, phase, needsToken, readOnly, refused, send, dismiss, setToken } = state;
   const boxRef = useRef<HTMLTextAreaElement>(null);
   const [left, setLeft] = useState(0);
   const [minimised, setMinimised] = useState(false);
-  const [taking, setTaking] = useState(false);
-  const draft = replyDraftHeld(pending, phase, text) || taking;
+  const draft = replyDraftHeld(pending, phase, text);
   useEffect(() => { onDraft?.(draft); return () => onDraft?.(false); }, [draft, onDraft]);
 
   // A new window (or a fresh drawer) starts expanded, so it is never hidden
   // behind an old stub.
   const messageId = pending?.messageId ?? null;
   useEffect(() => { setMinimised(false); }, [messageId]);
+
+  // Before paint, so the mic never shows twice or not at all.
+  const composing = !!pending && phase !== 'gone' && phase !== 'sent' && !minimised;
+  useLayoutEffect(() => { onComposer(composing); return () => onComposer(false); }, [composing, onComposer]);
 
   // 1s countdown while a window is open — typing against an invisible
   // deadline is worse than watching it tick. Each poll's `remainingMs` re-anchors
@@ -135,7 +142,7 @@ export default function MessagePanel({ state, text, setText, onAside, suggestion
       {offered && !text && !nextStep?.choices.length && <SuggestionChip suggestion={offered} disabled={busy} onAccept={accept} />}
 
       <div className="qp-actions">
-        <MicButton disabled={busy} onTake={setTaking} onText={t => setText(cur => appendTranscript(cur, t, MESSAGE_TEXT_CAP))} />
+        <MicButton dictation={dictation} disabled={busy} />
         <button
           type="button"
           className="qp-send"

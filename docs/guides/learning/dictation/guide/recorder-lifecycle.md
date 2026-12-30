@@ -4,7 +4,7 @@
 
 **The mental model for this file:** `useDictation` is a small state machine wrapped around
 one browser object that has its own, *different* state machine — and the two can be torn
-down by a third party (the panel unmounting) at any moment. Most of what looks like extra
+down by a third party (the drawer unmounting) at any moment. Most of what looks like extra
 code is there because those three clocks do not agree.
 
 ```mermaid
@@ -21,7 +21,7 @@ stateDiagram-v2
 ## State vs. refs
 
 ```ts
-// client/src/hooks/useDictation.ts:29-38  (comment elided)
+// client/src/hooks/useDictation.ts:33-42  (comment elided)
   const [phase, setPhase] = useState<DictationPhase>('idle');
   const [elapsed, setElapsed] = useState(0);
   const [error, setError] = useState('');
@@ -47,7 +47,7 @@ obtain an object nobody displays; and worse, an unmount cleanup that closes over
 ## One interval drives two features
 
 ```ts
-// client/src/hooks/useDictation.ts:47-57
+// client/src/hooks/useDictation.ts:51-61
   useEffect(() => {
     if (phase !== 'recording') return;
     setElapsed(0);
@@ -77,17 +77,16 @@ displayed number hit 120. There is one clock, and it is the one you can see. Not
 that `started` is captured once rather than counting ticks: throttled or dropped ticks make
 the counter jump, but never make it lie.
 
-## Race one: the panel closes while the permission prompt is open
+## Race one: the drawer closes while the permission prompt is open
 
-This hook lives inside `MicButton`, which three panels mount: `ResumePanel` and `SpawnPanel` (each composing a prompt) and `MessagePanel`, the
-turn-end reply window. The race below is `MessagePanel`'s, because per
-[`docs/subsystems/remote-message.md`](../../../../subsystems/remote-message.md) that panel has
-an **idle sweep that tears it down on its own**, with nobody clicking anything. So: you tap
-the mic, iOS puts up "Allow microphone?", you hesitate, and the panel dies underneath the
-dialog.
+This hook is called by the two components that hold the text a take fills: `ChatDrawer` (the follow-up its `MessagePanel` and `ResumePanel` both show) and
+`SpawnPanel` (the prompt). `MicButton` only draws it, so a panel that goes away leaves the take running. The drawer going away does not, and the permission
+prompt alone does not hold the drawer open, since nothing has been said yet. So: you tap
+the mic, iOS puts up "Allow microphone?", you hesitate, and go Back out of the chat with the
+dialog still up.
 
 ```ts
-// client/src/hooks/useDictation.ts:104-116  (comment elided)
+// client/src/hooks/useDictation.ts:108-119  (comment elided)
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       if (!liveRef.current) {
@@ -108,7 +107,7 @@ nothing.
 ### Why a ref, and not the usual `let live`
 
 ```ts
-// client/src/hooks/useDictation.ts:35-37
+// client/src/hooks/useDictation.ts:39-41
   // Same liveness idiom as useRemoteAnswer.ts's `let live`, adapted to a ref:
   // `start` is a memoized callback that outlives any one effect run, so the
   // flag has to survive in something a later effect can still flip off.
@@ -129,7 +128,7 @@ effect; a ref when the async work is started by something that outlives the effe
 This one is genuinely surprising the first time.
 
 ```ts
-// client/src/hooks/useDictation.ts:64-70
+// client/src/hooks/useDictation.ts:68-74
   useEffect(() => {
     liveRef.current = true;
     return () => {
@@ -146,7 +145,7 @@ does not merely release the mic — it triggers the recorder's own stop handler 
 out:
 
 ```ts
-// client/src/hooks/useDictation.ts:119-122
+// client/src/hooks/useDictation.ts:122-125
       rec.onstop = () => {
         stopTracks();
         void upload(new Blob(chunks, { type: rec.mimeType || mimeType || 'audio/mp4' }));
@@ -156,18 +155,18 @@ out:
 Which calls `upload`. Which is why `upload` opens with the second liveness check:
 
 ```ts
-// client/src/hooks/useDictation.ts:80-81
+// client/src/hooks/useDictation.ts:84-85
     if (!liveRef.current) return;
     setPhase('transcribing');
 ```
 
 ```mermaid
 sequenceDiagram
-  participant P as MessagePanel
+  participant P as ChatDrawer
   participant H as useDictation
   participant S as MediaStream
   participant R as MediaRecorder
-  P->>H: unmount, idle sweep
+  P->>H: unmount, drawer closed
   H->>H: liveRef = false
   H->>S: stopTracks
   S-->>R: stream inactive
@@ -179,7 +178,7 @@ Without that check the app would POST a clip of up to 8MB, occupy the server's
 **single-flight transcription slot** — only one whisper run exists at a time, and everyone
 else gets a 429 — burn several seconds of CPU, and hand the transcript to a `setPhase` on
 a component nobody is looking at. You would be starving a real user's dictation to
-transcribe audio for a dead panel.
+transcribe audio for a closed drawer.
 
 **The bad alternative** here is not "no check". It is the tempting-looking fix of *not
 stopping tracks in the cleanup*, since that is what sets the cascade off. Do not. On iOS a
@@ -194,14 +193,14 @@ resolving**, `upload`'s covers a recording **already running**. Neither subsumes
 ## The hook does not know a textarea exists
 
 ```ts
-// client/src/hooks/useDictation.ts:28
+// client/src/hooks/useDictation.ts:32
 export function useDictation(onText: (text: string) => void): DictationState {
 ```
 
-The transcript leaves through a callback. `useDictation` never imports `MessagePanel`,
+The transcript leaves through a callback. `useDictation` never imports `ChatDrawer`,
 never touches a value or a setter, and never learns that the text becomes a Claude Code
-reply. `MessagePanel` folds it in with `appendTranscript`, and so do `ResumePanel` and `SpawnPanel`. `MicButton` is equally ignorant
-— it hands text to `onText` and knows nothing about what the text is for.
+reply. `ChatDrawer` folds it in with `appendTranscript`, and so does `SpawnPanel`. `MicButton` is equally ignorant
+— it draws the take and knows nothing about what the text is for.
 
 **The bad alternative** is passing the textarea's `value`/`setValue` pair into the hook.
 Fewer moving parts today. But then the hook owns the append-versus-replace policy, the
