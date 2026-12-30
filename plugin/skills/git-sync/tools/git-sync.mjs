@@ -41,7 +41,7 @@ export const SUBCOMMANDS = [
   'report',
 ]
 
-export const USAGE = `Usage: git-sync <command> [--cwd <dir>] [--answers <file>|-] [--unattended] [--plan <file>] [--auto-merged] [--auto-clean] [--source github]\n\nCommands:\n  ${SUBCOMMANDS.join('\n  ')}\n`
+export const USAGE = `Usage: git-sync <command> [--cwd <dir>] [--answers <file>|-] [--unattended] [--plan <file>] [--auto-merged] [--auto-clean] [--source github] [--no-questions]\n\nCommands:\n  ${SUBCOMMANDS.join('\n  ')}\n`
 
 // spawnSync kills a child whose captured stdout or stderr passes `maxBuffer` (1 MB by default) and reports ENOBUFS, so a staged diff, a staged name
 // list or a check's log over 1 MB failed the run (#464). Every spawn that captures output passes this ceiling instead.
@@ -2068,8 +2068,8 @@ export function branchRecords(repo, worktrees = listWorktrees(repo), trunkPrOnly
     else if (proof) bucket = 'merged'
     else if (superseded) [bucket, reason] = ['superseded', supersededReason(superseded.files, repo.trunk)]
     else if (local?.gone) [bucket, reason] = ['gone-unproven', 'remote deleted, not provably merged']
-    else if (now - newest > staleSecs) [bucket, reason] = ['abandoned', `${Math.floor((now - newest) / 86400)}d without commits`]
-    else [bucket, reason] = ['active', 'recent']
+    else if (now - newest > staleSecs) [bucket, reason] = ['abandoned', `${lastCommit(newest)}, over the ${repo.config.staleDays}-day limit`]
+    else [bucket, reason] = ['active', lastCommit(newest)]
     const unstarted = bucket === 'merged' && local !== null && !ownWork(name, local.sha)
     if (unstarted) reason = `merged, but may have no commits of its own yet (${local.proof})`
     const held = unread !== null && UNPROVEN_DELETABLE.has(bucket)
@@ -2217,6 +2217,12 @@ const PER_QUESTION = 4
 
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 const daysOld = (epoch) => Math.max(0, Math.floor((Date.now() / 1000 - epoch) / 86400))
+const lastCommit = (epoch) => `last commit ${daysOld(epoch) === 0 ? 'today' : `${plural(daysOld(epoch), 'day')} ago`}`
+
+// What a bucket is called where the user reads it (R70). `active` only ever meant "not merged, and not old yet", but it read as "somebody works on this",
+// so the three unproven buckets are all `unmerged` and the reason beside it says which one. The ids in the state files stay as they are.
+const BUCKET_LABELS = { active: 'unmerged', abandoned: 'unmerged', 'gone-unproven': 'unmerged' }
+const bucketLabel = (bucket) => BUCKET_LABELS[bucket] ?? bucket
 
 function chunks(xs, n) {
   const out = []
@@ -2310,11 +2316,13 @@ function stashQuestion(survey, s) {
   }
 }
 
+const worktreeText = (wt) =>
+  `${wt.path} (${wt.branch ? `on ${wt.branch}` : `detached at ${wt.head?.slice(0, 7)}`}, ${wt.dirty > 0 ? plural(wt.dirty, 'changed file') : 'clean'})`
+
 // Remove names what goes with the worktree (R14: ignored files count, so the wording says so). A clean detached one can still hold the only ref
 // to commits made there — its HEAD reflog is deleted with it — so that case says as much rather than "nothing is lost".
 function worktreeQuestion(survey, wt) {
   const rec = wt.branch ? survey.branches.find((b) => b.name === wt.branch) : null
-  const on = wt.branch ? `on ${wt.branch}` : `detached at ${wt.head?.slice(0, 7)}`
   let remove
   if (wt.dirty > 0) remove = `${plural(wt.dirty, 'changed or ignored file')} will be lost`
   else if (wt.branch) remove = `Clean; nothing is lost`
@@ -2325,7 +2333,7 @@ function worktreeQuestion(survey, wt) {
   return {
     id: `worktree:${wt.path}`,
     header: 'Worktree',
-    question: `Worktree ${wt.path} (${on}, ${wt.dirty > 0 ? plural(wt.dirty, 'changed file') : 'clean'}): keep or remove it?`,
+    question: `Worktree ${worktreeText(wt)}: keep or remove it?`,
     multiSelect: false,
     options: [
       { label: 'Keep', description: 'Leave the worktree as it is' },
@@ -2374,13 +2382,31 @@ export function rounds(survey, modes = {}) {
   }
   const supersededAsk = `Delete which branches whose changes are already on origin/${survey.trunk}? Ticked ones are deleted.`
   questions.push(...branchChunks(survey, o.superseded, 'superseded', 'Superseded', supersededAsk))
-  questions.push(...branchChunks(survey, o.asked, 'asked', 'Abandoned', 'Delete which unmerged branches? Ticked ones are deleted.'))
+  questions.push(...branchChunks(survey, o.asked, 'asked', 'Unmerged', 'Delete which unmerged branches? Ticked ones are deleted.'))
   questions.push(...branchChunks(survey, o.push, 'push', 'Push', 'Push which branches to origin with an upstream? Ticked ones are pushed.'))
   questions.push(...o.stashes.map((s) => stashQuestion(survey, s)))
   questions.push(...o.worktrees.map((wt) => worktreeQuestion(survey, wt)))
   const picks = branchChunks(survey, o.merged, 'merged-pick', 'Merged', 'Delete which merged branches? Ticked ones are deleted, with their clean worktrees.')
   const autoModes = { merged: modes.merged === true, clean: modes.clean === true, ...(modes.source ? { source: modes.source } : {}) }
+  if (modes.noQuestions === true) {
+    return { rounds: [], followups: { merged: [] }, unattended: {}, auto, autoModes: { ...autoModes, noQuestions: true }, unasked: unaskedLines(survey, o) }
+  }
   return { rounds: chunks(questions, PER_CALL), followups: { merged: chunks(picks, PER_CALL) }, unattended: unattended(survey, full), auto, autoModes }
+}
+
+// R70: with `--no-questions` nobody is asked, so whatever the auto answers did not take is kept, and these lines tell the user so in the report's
+// "Not asked": one per question left out, in the order of the round. `unattended` is empty in this mode, since its preset takes dirty worktrees with it.
+function unaskedLines(survey, o) {
+  const names = (what, recs) => (recs.length > 0 ? [`${what}: ${recs.map((b) => b.name).join(', ')}`] : [])
+  return [
+    ...(survey.carry ? [`${plural(survey.carry.ahead, 'local commit')} on ${survey.trunk} kept local: no PR opened`] : []),
+    ...names(`merged into ${survey.trunk}, not deleted`, o.merged),
+    ...names(`changes already on origin/${survey.trunk}, not deleted`, o.superseded),
+    ...names('unmerged, not deleted', o.asked),
+    ...names('unmerged, not pushed', o.push),
+    ...o.stashes.map((s) => `stash kept: ${s.sha.slice(0, 7)} (on ${s.base ?? 'a detached HEAD'}, ${plural(s.files, 'changed file')})`),
+    ...o.worktrees.map((wt) => `worktree kept: ${worktreeText(wt)}`),
+  ]
 }
 
 // The opt-in standing answers (`survey --auto-merged --auto-clean --source github`), for a user who wants the safe cleanup done without being asked even when
@@ -3651,7 +3677,7 @@ function buildDeletedAndKept(surveyState, applyState) {
   const deleted = []
   for (const r of doneDeletes) {
     const rec = surveyState.branches.find((b) => b.name === r.target)
-    let bucket = rec?.bucket ?? 'unknown'
+    let bucket = bucketLabel(rec?.bucket ?? 'unknown')
     if (rec?.issue?.done) bucket = `issue #${rec.issue.number} closed`
     else if (bucket === 'superseded') bucket = `superseded: its changes were already on ${surveyState.trunk}`
     const side = r.kind === 'delete-remote' ? 'remote' : 'local'
@@ -3670,7 +3696,7 @@ function buildDeletedAndKept(surveyState, applyState) {
     if (attempted.length > 0 && attempted.length === sides.length && attempted.every(resolved)) continue
     const skipped = [...new Set(attempted.filter((r) => !resolved(r)).map((r) => r.reason))]
     const reason = skipped.length > 0 ? `planned delete skipped: ${skipped.map(describeReason).join(', ')}` : rec.reason
-    kept.push(`- ${rec.name} (${rec.bucket}): ${reason}`)
+    kept.push(`- ${rec.name} (${bucketLabel(rec.bucket)}): ${reason}`)
   }
   return { deleted, kept }
 }
@@ -3805,6 +3831,7 @@ function report(ctx) {
     ['Kept', kept],
     ['Pushed branches', pushedBranchLines(applyState)],
     ['Stashes', stashLines(applyState)],
+    ['Not asked', (surveyState?.unasked ?? []).map((line) => `- ${line}`)],
     ['Worktrees', worktreeLines(applyState)],
     ['Warnings', warnings],
   ]
@@ -3880,6 +3907,8 @@ function parseArgv(argv) {
       modes.merged = true
     } else if (argv[i] === '--auto-clean') {
       modes.clean = true
+    } else if (argv[i] === '--no-questions') {
+      modes.noQuestions = true
     } else if (argv[i] === '--source') {
       const value = argv[i + 1]
       const missing = !value || value.startsWith('--')
@@ -3907,6 +3936,10 @@ export function main(argv) {
   }
   if ((modes.merged || modes.clean) && cmd !== 'survey') {
     process.stderr.write(`${USAGE}--auto-merged and --auto-clean belong to survey\n`)
+    return 1
+  }
+  if (modes.noQuestions && cmd !== 'survey') {
+    process.stderr.write(`${USAGE}--no-questions belongs to survey\n`)
     return 1
   }
   if (modes.source !== undefined && (cmd !== 'survey' || modes.source !== 'github')) {

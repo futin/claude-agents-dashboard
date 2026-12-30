@@ -70,3 +70,44 @@ test('A6 foldAuto: lists unite, maps fill the unanswered, the user wins on a sca
   assert.deepEqual(foldAuto({ merged: 'none' }, { merged: 'all' }), { merged: 'none' })
   assert.deepEqual(foldAuto({}, { merged: 'all' }), { merged: 'all' })
 })
+
+// R70: `--no-questions`. One survey with an open question of every kind.
+const everyKind = () => ({
+  ...survey(
+    [branch('m', 'merged'), branch('dirty', 'merged'), branch('sup', 'superseded'), branch('gone', 'gone-unproven'), branch('old', 'abandoned'), branch('wip', 'active', { unpushed: 'local-only' })],
+    [tree('dirty', 1), tree('x', 0, { branch: null, path: '/wt/det' })],
+  ),
+  carry: { branch: 'sync/main-1', ahead: 2, title: 'chore: x' },
+  stashes: [{ sha: sha('b'), base: 'main', files: 3, date: 0 }],
+})
+
+test('A7 --no-questions asks nothing, answers nothing, and lists every question it left out', () => {
+  const r = rounds(everyKind(), { noQuestions: true })
+  assert.deepEqual([r.rounds, r.followups, r.auto, r.unattended], [[], { merged: [] }, {}, {}])
+  assert.deepEqual(r.autoModes, { merged: false, clean: false, noQuestions: true })
+  assert.deepEqual(r.unasked, [
+    '2 local commits on main kept local: no PR opened',
+    'merged into main, not deleted: m',
+    'changes already on origin/main, not deleted: sup',
+    'unmerged, not deleted: gone, old',
+    'unmerged, not pushed: wip',
+    'stash kept: bbbbbbb (on main, 3 changed files)',
+    'worktree kept: /wt/dirty (on dirty, 1 changed file)',
+    'worktree kept: /wt/det (detached at aaaaaaa, clean)',
+  ])
+})
+
+test('A8 --no-questions with the auto flags takes exactly what they name, and does not list it as left out', () => {
+  const sv = everyKind()
+  const r = rounds(sv, { merged: true, clean: true, noQuestions: true })
+  assert.deepEqual(r.rounds, [])
+  assert.deepEqual(buildPlan(sv, foldAuto({}, r.auto)).map((a) => `${a.kind}:${a.target}`), ['delete-local:m', 'delete-local:sup'])
+  assert.ok(!r.unasked.some((line) => /: (m|sup)$/.test(line)), r.unasked.join('\n'))
+})
+
+test('A9 without --no-questions there is no unasked list and no mode of that name', () => {
+  const r = rounds(everyKind())
+  assert.equal(r.unasked, undefined)
+  assert.deepEqual(r.autoModes, { merged: false, clean: false })
+  assert.ok(ids(r).length > 0)
+})

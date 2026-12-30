@@ -131,9 +131,9 @@ test('T13.2 ## Kept lists an active, a protected and an abandoned branch nobody 
 
   const { markdown } = reportOf(w)
   assert.ok(markdown.includes('## Kept'), markdown)
-  assert.ok(markdown.includes('- wip (active): recent'), markdown)
+  assert.match(markdown, /^- wip \(unmerged\): last commit 1 day ago$/m)
   assert.ok(markdown.includes('- open-pr (protected): open PR #9'), markdown)
-  assert.ok(markdown.includes('- old (abandoned): 31d without commits'), markdown)
+  assert.ok(markdown.includes('- old (unmerged): last commit 31 days ago, over the 30-day limit'), markdown)
   assert.ok(!markdown.includes('## Deleted'), markdown)
 })
 
@@ -755,4 +755,36 @@ test('T13.26 a signed commit under log.showSignature=true is one line under ## C
   const { markdown } = reportOf(w)
   assert.deepEqual(sectionOf(markdown, 'Committed'), [`- ${short(w, tip)} fix: signed one`])
   assert.doesNotMatch(markdown, /gpg:/)
+})
+
+// R70: a run nobody is asked anything in still owes the user what it would have asked, or work left lying around is never heard of again.
+test('T13.27 survey --no-questions asks nothing, keeps the uncommitted file, and the report lists what it left alone', (t) => {
+  const w = world(t)
+  w.rules([])
+  branch(w, 'wip', { daysAgo: 3 })
+  branch(w, 'old', { push: true, daysAgo: 31 })
+  mergedInWorktree(w, 'dirty')
+  const file = path.join(w.root, 'wt dirty', 'only-copy.txt')
+  fs.writeFileSync(file, 'only copy\n')
+  mergedInWorktree(w, 'clean')
+
+  const survey = w.cli(w.a, ['survey', '--auto-merged', '--auto-clean', '--no-questions'])
+  assert.equal(survey.status, 0, survey.stdout + survey.stderr)
+  assert.deepEqual(survey.json.rounds, [])
+  // `--unattended` is what a session without AskUserQuestion runs: in this mode it must not take the dirty worktree either.
+  const plan = w.cli(w.a, ['plan', '--unattended'])
+  assert.equal(plan.status, 0, plan.stdout + plan.stderr)
+  publishTrunk(w)
+  applied(w)
+
+  const { markdown } = reportOf(w)
+  assert.equal(fs.readFileSync(file, 'utf8'), 'only copy\n')
+  assert.ok(markdown.includes('git branch clean '), markdown)
+  const section = markdown.slice(markdown.indexOf('## Not asked'), markdown.indexOf('## Worktrees'))
+  assert.equal(section.trim(), [
+    '## Not asked',
+    '- unmerged, not deleted: old',
+    '- unmerged, not pushed: wip',
+    `- worktree kept: ${realWt(w, 'dirty')} (on dirty, 1 changed file)`,
+  ].join('\n'))
 })

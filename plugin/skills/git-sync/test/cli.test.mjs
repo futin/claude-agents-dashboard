@@ -182,3 +182,13 @@ test('T1.10 a state write that fails too never hides the engine failure behind i
     assert.doesNotMatch(result.stderr, /EEXIST|ENOTDIR/, cmd)
   }
 })
+
+test('T1.11 --no-questions belongs to survey alone (R70)', (t) => {
+  const w = world(t)
+  for (const cmd of ['preflight', 'plan', 'apply']) {
+    const { status, stdout, stderr } = w.cli(w.a, [cmd, '--no-questions'])
+    assert.deepEqual([status, stdout], [1, ''], cmd)
+    assert.match(stderr, /^Usage: .*\[--no-questions\]/, cmd)
+    assert.match(stderr, /--no-questions belongs to survey\n$/, cmd)
+  }
+})

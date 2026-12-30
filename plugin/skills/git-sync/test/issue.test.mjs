@@ -206,8 +206,8 @@ test('IS8 a branch whose pull requests could not be read is not done, whatever i
   const s = survey(w, '--source', 'github')
   assert.deepEqual(s.issueDoneSet, [])
   assert.deepEqual(s.branches.map(({ bucket, reason, issue }) => ({ bucket, reason, issue })), [
-    { bucket: 'active', reason: 'recent; PR status unknown (gh failed)', issue: { number: 801, done: false, why: null } },
-    { bucket: 'active', reason: `recent; PR status unknown (gh failed); ${LATE(802)}`, issue: { number: 802, done: false, why: LATE(802) } },
+    { bucket: 'active', reason: 'last commit 10 days ago; PR status unknown (gh failed)', issue: { number: 801, done: false, why: null } },
+    { bucket: 'active', reason: `last commit 1 day ago; PR status unknown (gh failed); ${LATE(802)}`, issue: { number: 802, done: false, why: LATE(802) } },
   ])
 })
 
@@ -451,7 +451,7 @@ test('IS17 what changed since the plan keeps the branch, its worktree and its co
   assert.equal(git(tree840, 'branch', '--show-current'), 'other')
 
   const { markdown } = phase(w, 'report')
-  const line = '- a/831 (active): planned delete skipped: issue-not-confirmed (GitHub did not confirm again that its issue is done and no PR is open)\n'
+  const line = '- a/831 (unmerged): planned delete skipped: issue-not-confirmed (GitHub did not confirm again that its issue is done and no PR is open)\n'
   assert.ok(markdown.includes(line), markdown)
 })
 
