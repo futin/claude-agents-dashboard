@@ -49,7 +49,7 @@ const BLANK_RE = /^[([](?:blank_audio|silence|inaudible)[)\]]$/i;
 /**
  * whisper stdout → one line of text. `-nt` should already suppress timestamps,
  * but stripping them here means a build that ignores the flag still yields
- * clean text rather than bracketed noise in the composer.
+ * clean text rather than bracketed noise in the composer. The trims count on every run: real `-nt` output starts with a newline and a space.
  */
 export function parseOutput(stdout: string): string {
   return String(stdout || '')
@@ -101,8 +101,8 @@ async function computeProbe(config: Config): Promise<ProbeResult> {
     return { ok: false, reason: `model file missing: ${config.whisperModel}` };
   }
   // The question is "is the binary there and executable", not "does this build agree about -h", so the exit status is ignored. A missing or
-  // non-executable binary fails at once (ENOENT, EACCES, as an `error` event); a timeout means it was exec'd and ran, just slowly — a cold start, so
-  // present. An async child (#721), so a slow cold start holds the request that asked, never the event loop.
+  // non-executable binary fails at once (ENOENT, EACCES, as an `error` event); a timeout means it was exec'd and ran, just slowly — a cold start (one took
+  // 12.2 s on a loaded machine, 2026-12-01, #692), so present. An async child (#721), so a slow cold start holds the request that asked, never the event loop.
   const failed = (e: unknown): ProbeResult =>
     ({ ok: false, reason: `binary spawn failed: ${config.whisperBin} (${(e as NodeJS.ErrnoException).code ?? (e as Error).message})` });
   return new Promise(resolve => {
@@ -149,7 +149,7 @@ export function probeTranscribe(config: Config): Promise<boolean> {
   return run;
 }
 
-/** Per-spawn wall-clock ceiling. A 120s clip transcribes in seconds. */
+/** Per-spawn wall-clock ceiling. A 120s clip transcribes in seconds: a 3.2 s one took 1.3 s with `ggml-base.en.bin` (2026-08-16). */
 const SPAWN_TIMEOUT_MS = 30_000;
 
 let spawnTimeoutMs = SPAWN_TIMEOUT_MS;
@@ -190,7 +190,7 @@ export function isTranscribing(): boolean {
 }
 
 /**
- * Browser audio → text. Writes the clip to a private temp directory, normalises
+ * Browser audio → text. Writes the clip to a private temp directory (files, not a pipe: whisper.cpp wants a seekable WAV), normalises
  * it with ffmpeg, transcribes the WAV, and removes the directory on every path.
  * Failures are typed, never raw stderr: that would leak absolute paths. `signal` is the caller going away: it kills whichever engine is running and frees
  * the slot at once, rather than holding every other dictation at `busy` until both spawns run out their timeouts.

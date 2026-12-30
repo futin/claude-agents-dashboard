@@ -12,6 +12,7 @@ export const HEADLESS_ENTRYPOINT = 'sdk-cli';
  * knows the one extra label to read as `dashboard` — including in transcripts written while the switch was on, after it is turned off again.
  *
  * Why the switch exists: anthropics/claude-code#97074, `sdk-*` labels draw on the 5-hour window ~1.7–2.9× faster per token than interactive ones, and a
- * label of a tool's own reportedly bills at the interactive rate. Unsupported and undocumented by Anthropic; see `docs/subsystems/spawn.md`.
+ * label of a tool's own reportedly bills at the interactive rate. Unsupported and undocumented by Anthropic; see
+ * `docs/subsystems/spawn-options.md` §Own entrypoint label.
  */
 export const DASHBOARD_ENTRYPOINT = 'claude-agents-dashboard';

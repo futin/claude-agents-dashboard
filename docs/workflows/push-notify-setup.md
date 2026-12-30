@@ -116,7 +116,8 @@ hook installed produces silence, not an error.
 ⚠️ **The question and plan events carry their own away-check**, independent of the
 *Only when I'm away* switch. Both hooks run an idle check before the POST that would reach
 the notifier, so at the keyboard they hand the question to the terminal dialog and the
-dashboard never learns there was anything to push about. Turning that switch off makes
+dashboard never learns there was anything to push about. (A question from a session this
+server started is the exception: it has no terminal dialog, so it is pushed at the desk too.) Turning that switch off makes
 *permission* and *task finished* unconditional, but not those two. The Settings page says
 so in a callout; the full layering is in
 [push-notify](../subsystems/push-notify.md#the-predicate-is-not-the-only-afk-gate).
