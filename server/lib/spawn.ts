@@ -50,6 +50,7 @@
 import { spawn as nodeSpawn } from 'node:child_process';
 import type { ChildProcess, SpawnOptions } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { StringDecoder } from 'node:string_decoder';
 
 import { folderEnv, type LoginFolder } from './account-folders.js';
 import type { Config } from './config.js';
@@ -935,8 +936,10 @@ export function launch(
   child.stdin?.end();
 
   let stderrTail = '';
+  // A read can end inside a character (#1008).
+  const decoder = new StringDecoder('utf8');
   child.stderr?.on('data', (chunk: Buffer | string) => {
-    stderrTail = (stderrTail + chunk.toString()).slice(-STDERR_TAIL_CAP);
+    stderrTail = (stderrTail + decoder.write(chunk)).slice(-STDERR_TAIL_CAP);
   });
   child.stderr?.on('error', err => {
     fail(sessionId, undefined, errMessage(err), child);

@@ -831,6 +831,19 @@ export async function run(): Promise<number> {
     } finally { setSpawner(null); }
   })) p++; else f++;
 
+  if (test('a character split across two reads of stderr is whole in the error (#1008)', () => {
+    resetLaunches();
+    const children: FakeChild[] = [];
+    setSpawner(fakeSpawner([], children));
+    try {
+      const id = launch(cfg(), REF, baseInput());
+      children[0].stderr.emit('data', Buffer.from([0xe2, 0x9c]));
+      children[0].stderr.emit('data', Buffer.from([0x93]));
+      children[0].emit('exit', 1, null);
+      assert.strictEqual(listLaunching().find(e => e.sessionId === id)!.error, '✓');
+    } finally { setSpawner(null); }
+  })) p++; else f++;
+
   if (test('an exit that arrives after adoption does not resurrect the entry', () => {
     resetLaunches();
     const children: FakeChild[] = [];

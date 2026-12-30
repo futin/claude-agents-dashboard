@@ -79,9 +79,9 @@ and `pnpm build`, and the item adds the ones in its `## Done when` code block. T
 
 - **`@types/node` follows `engines.node`** in `package.json`: same major as the lowest supported Node, 22. With the types of a newer Node the type check would
   accept calls that do not exist on 22. It moves when the floor moves. The CI jobs run on 22 for the same reason: the lowest supported major is the one tested.
-- **`typescript` stays on 6.** Version 7 no longer exports the compiler API from `typescript`, and eight files parse source with it: `scripts/gen-plugin-lib.ts`
-  and seven guards in `test/guards/` (`incomplete-status`, `map-bounds`, `sync-transcript-reads`, `correction-counter`, `exec-timeout`, `element-asserts`,
-  `turn-end`). It waits until those eight have another way to parse. The caret range (`^6.0.3`) already keeps 7 out.
+- **`typescript` stays on 6.** Version 7 no longer exports the compiler API from `typescript`, and `scripts/gen-plugin-lib.ts` and a growing number of guards in
+  `test/guards/` parse source with it (`git grep -l "from 'typescript'"` lists them). It waits until those have another way to parse. The caret range
+  (`^6.0.3`) already keeps 7 out.
 
 ## Why the names look like `ci / …`
 
