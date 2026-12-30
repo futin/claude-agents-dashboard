@@ -115,6 +115,20 @@ test('T13.1 after a merged branch is fully deleted, ## Deleted carries both reco
   assert.ok(!markdown.includes('## Kept'), markdown)
 })
 
+test('T13.1b a downgraded repo deletes only the local side: the branch is under ## Deleted and ## Kept', (t) => {
+  const w = world(t, { host: 'gitlab.com' })
+  const tip = branch(w, 'm1', { push: true })
+  w.git(w.a, 'merge', '--ff-only', 'm1')
+  w.git(w.a, 'push', 'origin', 'main')
+  surveyOf(w)
+  assert.deepEqual(planCli(w, { merged: 'all' }).map((a) => [a.kind, a.target]), [['delete-local', 'm1']])
+  applied(w)
+
+  const { markdown } = reportOf(w)
+  assert.deepEqual(sectionOf(markdown, 'Deleted'), ['- m1 (merged) — local', `  \`git branch m1 ${tip}\``], markdown)
+  assert.deepEqual(sectionOf(markdown, 'Kept'), ['- m1 (merged): merged: merge or fast-forward (M1)'], markdown)
+})
+
 test('T13.2 ## Kept lists an active, a protected and an abandoned branch nobody picked', (t) => {
   const w = world(t)
   branch(w, 'wip', { push: true, daysAgo: 1 })
@@ -336,6 +350,37 @@ test('T13.13b a stash refused by the scan prints its glossed reason and which fi
   const line = `- ${sha.slice(0, 7)}: skipped (secret-or-junk (the stash holds a secret- or junk-shaped file; stash kept)): .env (secret-path)`
   assert.ok(markdown.includes(line), markdown)
 })
+
+for (const [name, host, pushNote] of [
+  ['a pushed branch', 'github.com', ' (pushed)'],
+  ['a push the downgraded repo skipped', 'gitlab.com', ' (push skipped: repo downgraded)'],
+]) {
+  test(`T13.13c ## Stashes: ${name}, a branch nobody asked to push, and a dropped stash`, (t) => {
+    const w = world(t, { host })
+    const base = w.git(w.a, 'rev-parse', 'HEAD')
+    const [pushed, local, dropped] = ['one', 'two', 'three'].map((n) => stash(w, [[`${n}.txt`, `${n}\n`]], ['-u']))
+    const json = appliedPlan(w, [
+      branchAction(pushed, base, true),
+      branchAction(local, base, false),
+      { kind: 'stash-drop', target: dropped, expectTip: dropped },
+    ])
+    assert.deepEqual(json.results.map((r) => r.status), ['done', 'done', 'done'], JSON.stringify(json.results))
+    const [first, second] = json.results.map((r) => r.reason)
+    assert.notEqual(first, second)
+    assert.deepEqual([first, second].map((n) => w.git(w.a, 'show', '--format=', '--name-only', n)), ['one.txt', 'two.txt'])
+
+    const { markdown } = reportOf(w)
+    assert.deepEqual(
+      sectionOf(markdown, 'Stashes'),
+      [
+        `- ${pushed.slice(0, 7)}: branched as ${first}${pushNote}`,
+        `- ${local.slice(0, 7)}: branched as ${second}`,
+        `- ${dropped.slice(0, 7)}: dropped`,
+      ],
+      markdown,
+    )
+  })
+}
 
 test('T13.14 I3: ## Worktrees lists a removed worktree and a pruned path together', (t) => {
   const w = world(t)

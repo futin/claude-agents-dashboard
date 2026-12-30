@@ -44,6 +44,22 @@ test('T4.2 a hostile pull.rebase/pull.ff never steers the rebase (Review Focus 4
   assert.equal(parentSha, bSha)
 })
 
+test('T4.2b a hostile rebase.updateRefs never moves another branch along with the trunk (Review Focus 4)', (t) => {
+  const w = world(t)
+  fs.appendFileSync(w.env.GIT_CONFIG_GLOBAL, '[rebase]\n\tupdateRefs = true\n')
+  w.commit(w.b, { file: 'b.txt', content: 'from b\n', msg: 'b commit' })
+  w.git(w.b, 'push', 'origin', 'main')
+  const first = w.commit(w.a, { file: 'a1.txt', content: '1\n', msg: 'a one' })
+  w.git(w.a, 'branch', 'marker')
+  w.commit(w.a, { file: 'a2.txt', content: '2\n', msg: 'a two' })
+
+  const result = w.cli(w.a, ['sync'])
+  assert.equal(result.json.ok, true)
+  assert.equal(result.json.pulled, 1)
+  assert.notEqual(w.git(w.a, 'rev-parse', 'main~1'), first, 'the trunk was rebased')
+  assert.equal(w.git(w.a, 'rev-parse', 'marker'), first)
+})
+
 test('T4.3 a conflicting rebase is aborted and the tree is left exactly as it was', (t) => {
   const w = world(t)
   w.commit(w.b, { file: 'f.txt', content: 'from b\n', msg: 'b edits f' })

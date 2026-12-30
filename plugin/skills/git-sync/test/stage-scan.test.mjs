@@ -383,6 +383,31 @@ test('T3.15 every GitHub token shape is refused: gho_, ghp_, ghr_, ghs_, ghu_ an
   for (const token of Object.values(tokens)) assert.ok(!result.stdout.includes(token))
 })
 
+// Every label a private-key header is written with, and none. Headers are built at runtime for the reason T3.3 gives (R10).
+test('T3.15b every private-key header is refused: no label, EC, OPENSSH, ENCRYPTED, DSA and RSA; a public key is not', (t) => {
+  const w = world(t)
+  const header = (label, kind) => '-----BEGIN ' + label + kind + ' KEY-----'
+  const files = {
+    'dsa.txt': header('DSA ', 'PRIVATE'),
+    'ec.txt': header('EC ', 'PRIVATE'),
+    'encrypted.txt': header('ENCRYPTED ', 'PRIVATE'),
+    'openssh.txt': header('OPENSSH ', 'PRIVATE'),
+    'rsa.txt': header('RSA ', 'PRIVATE'),
+    'service-account.json': header('', 'PRIVATE'),
+  }
+  for (const [file, line] of Object.entries(files)) {
+    fs.writeFileSync(path.join(w.a, file), file.endsWith('.json') ? `${JSON.stringify({ private_key: `${line}\nMII=\n` })}\n` : `${line}\nMII=\n`)
+  }
+  fs.writeFileSync(path.join(w.a, 'public.txt'), `${header('', 'PUBLIC')}\nMII=\n`)
+  const result = w.cli(w.a, ['stage-scan'])
+  assert.equal(result.json.ok, false)
+  assert.deepEqual(
+    result.json.detail.hits,
+    Object.keys(files).map((p) => ({ path: p, reason: 'secret-content:private-key' })),
+  )
+  for (const line of Object.values(files)) assert.ok(!result.stdout.includes(line))
+})
+
 // #766: `-z` output read through `gitOk`'s trim lost the FIRST record's leading whitespace, so a first staged path ` creds.env` was scanned as
 // `creds.env` — no diff lines, a 0-byte blob, and the secret went through. A leading space sorts ahead of every letter, so each path here is first.
 test('T3.16 a first staged path with a leading space is still scanned for content under its real name', (t) => {
