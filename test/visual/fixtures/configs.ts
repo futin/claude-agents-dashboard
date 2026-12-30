@@ -38,8 +38,8 @@ export const configs: ManagementIndex = {
     commands: [item(`${ROOT}/commands`, 'standup', 'Summarise yesterday’s commits for a standup.')],
     rules: [item(`${ROOT}/rules`, 'typescript', 'House TypeScript conventions.')],
     hooks: [
-      { event: 'PreToolUse', matcher: 'Bash', command: `${ROOT}/hooks/guard-rm.sh`, source: 'user', declaredIn: `${ROOT}/settings.json`, scriptPath: `${ROOT}/hooks/guard-rm.sh` },
-      { event: 'Stop', matcher: null, command: 'node ${CLAUDE_PLUGIN_ROOT}/hooks/notify.js', source: 'plugin:devkit', declaredIn: `${PLUGIN}/hooks/hooks.json`, scriptPath: null }
+      { event: 'PreToolUse', matcher: 'Bash', type: 'command', command: `${ROOT}/hooks/guard-rm.sh`, source: 'user', declaredIn: `${ROOT}/settings.json`, scriptPath: `${ROOT}/hooks/guard-rm.sh` },
+      { event: 'Stop', matcher: null, type: 'command', command: 'node ${CLAUDE_PLUGIN_ROOT}/hooks/notify.js', source: 'plugin:devkit', declaredIn: `${PLUGIN}/hooks/hooks.json`, scriptPath: null }
     ],
     memory: [{ name: 'CLAUDE.md', description: null, path: `${ROOT}/CLAUDE.md`, source: 'user' }],
     settings: [
@@ -54,6 +54,8 @@ export const configs: ManagementIndex = {
         version: '1.4.0',
         description: 'Everyday lint, test and notify helpers.',
         installPath: PLUGIN,
+        scope: 'user',
+        projectPath: null,
         enabled: true,
         manifestPath: `${PLUGIN}/.claude-plugin/plugin.json`,
         counts: { skills: 1, agents: 1, commands: 0, rules: 0, hooks: 1 }

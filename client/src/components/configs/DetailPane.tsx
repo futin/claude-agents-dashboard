@@ -66,6 +66,12 @@ export function DetailPane({ entry, groupTitle }: Props) {
         <span className={entry.badge.startsWith('plugin:') ? 'msrc plugin' : 'msrc'}>{entry.badge}</span>
       </div>
       {entry.sublabel !== null ? <div className="mitem-desc">{entry.sublabel}</div> : null}
+      {entry.projectPath !== undefined ? (
+        <>
+          <div className="mdetail-label">project</div>
+          <div className="mitem-desc">{entry.projectPath}</div>
+        </>
+      ) : null}
       {shownPath === null ? (
         <div className="mgmt-empty">no file to show for this item</div>
       ) : files === undefined ? (

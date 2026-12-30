@@ -15,6 +15,7 @@ import type { ReconcileChange, ReconcileReport, ReconcileState, RoutineJob } fro
 import type { Config } from './config.js';
 import { writeFileAtomic } from './atomic-write.js';
 import { runChild } from './child-run.js';
+import { pickInstallRecord } from './install-record.js';
 import { claudeHome } from './paths.js';
 import { machineName, routineDirs, routineEnv } from './routine-config.js';
 import { bootId, createProbe, isOwner, readJobs } from './routine-store.js';
@@ -75,12 +76,11 @@ const launchAgentsDir = (): string => path.join(home(), 'Library', 'LaunchAgents
 const installedPluginsPath = (): string => path.join(claudeHome(), 'plugins', 'installed_plugins.json');
 const plistPath = (name: string): string => path.join(launchAgentsDir(), `${LABEL_PREFIX}${name}.plist`);
 
-/** The installed copy's wrapper — the user-scope record, else the first, as `readInstall` picks — or null when the plugin or its `lib/` is absent. */
+/** The installed copy's wrapper — of the record `pickInstallRecord` picks — or null when the plugin or its `lib/` is absent. */
 export function installedWrapper(): string | null {
   try {
     const entries: unknown = JSON.parse(fs.readFileSync(installedPluginsPath(), 'utf8'))?.plugins?.[PLUGIN_ID];
-    if (!Array.isArray(entries) || entries.length === 0) return null;
-    const rec = (entries.find((e) => e?.scope === 'user') ?? entries[0]) as { installPath?: unknown };
+    const rec = pickInstallRecord(entries);
     if (typeof rec?.installPath !== 'string') return null;
     const wrapper = path.join(rec.installPath, 'lib', 'run-routine.mjs');
     return fs.existsSync(wrapper) ? wrapper : null;
