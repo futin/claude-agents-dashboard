@@ -603,6 +603,52 @@ export async function run(): Promise<number> {
     assert.equal(knownAccounts(other.opts).accounts.find(a => a.accountUuid === B)?.desktopOnly, true, 'the folder held another login, so this one is new');
   })) p++; else f++;
 
+  if (await test('the login that made an account "desktop only" is still looked for when the home or its folder can be seen one after the other (#949)', () => {
+    const entryOf = (home: string): any => JSON.parse(fs.readFileSync(fileOf(home), 'utf8')).accounts.find((a: any) => a.accountUuid === B);
+    const start = (homeLocked: boolean): { home: string; dir: string; identity: string; opts: { homeDir: string; nowMs: number; desktopUuids: string[] } } => {
+      const home = twoAccounts();
+      const dir = path.join(home, '.claude-b');
+      const identity = path.join(dir, '.claude.json');
+      const opts = { homeDir: home, nowMs: 1000, desktopUuids: [B] };
+      fs.chmodSync(identity, 0);
+      if (homeLocked) fs.chmodSync(home, 0o311);
+      try { knownAccounts(opts); } finally { fs.chmodSync(home, 0o755); }
+      assert.deepEqual([entryOf(home).desktopOnly, entryOf(home).mayBeIn], [true, [homeLocked ? home : dir]]);
+      return { home, dir, identity, opts };
+    };
+
+    // The home can be listed again, and the folder in it turns up unread: refused, or by a failure that passes.
+    for (const how of ['refused', 'passing']) {
+      const { home, dir, identity, opts } = start(true);
+      if (how === 'passing') fs.chmodSync(identity, 0o644);
+      const broken = failReads(q => how === 'passing' && q === identity);
+      try { knownAccounts(opts); } finally { broken.restore(); }
+      assert.deepEqual([entryOf(home).desktopOnly, entryOf(home).mayBeIn], [true, [dir]], how);
+      fs.chmodSync(identity, 0o644);
+      assert.equal(knownAccounts(opts).accounts.find(a => a.accountUuid === B)?.desktopOnly, false, how);
+      assert.equal(entryOf(home).mayBeIn, undefined, how);
+    }
+
+    // The folder is named, and one listing of the home fails: nobody looked at the folder, so it stays.
+    const { home, dir, identity, opts } = start(false);
+    const unlisted = failListings(q => q === home);
+    try { knownAccounts(opts); } finally { unlisted.restore(); }
+    assert.ok(unlisted.failures() > 0);
+    assert.deepEqual(entryOf(home).mayBeIn, [dir]);
+    fs.chmodSync(identity, 0o644);
+    assert.equal(knownAccounts(opts).accounts.find(a => a.accountUuid === B)?.desktopOnly, false);
+  })) p++; else f++;
+
+  if (await test('a home that may not be listed and turns out to hold another login leaves the account "desktop only" (#949)', () => {
+    const home = twoAccounts();
+    const opts = { homeDir: home, nowMs: 1000, desktopUuids: [C] };
+    fs.chmodSync(home, 0o311);
+    try { knownAccounts(opts); } finally { fs.chmodSync(home, 0o755); }
+    knownAccounts(opts);
+    const entry = JSON.parse(fs.readFileSync(fileOf(home), 'utf8')).accounts.find((a: any) => a.accountUuid === C);
+    assert.deepEqual([entry.desktopOnly, entry.mayBeIn], [true, undefined]);
+  })) p++; else f++;
+
   if (await test('an account already in the file can be edited while another login folder cannot be read (#949)', () => {
     const home = twoAccounts();
     knownAccounts({ homeDir: home });

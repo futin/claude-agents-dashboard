@@ -32,6 +32,7 @@
  * transcript `readTranscript` finds gone drops its pin, and past `FROZEN_MAX`
  * the least recently read pin is evicted — an evicted transcript re-resolves on
  * its next read exactly as one first seen after a restart does. An answer that rests on a failed read makes no pin (#949): the next poll resolves again.
+ * A file refused for want of permission stops no pin, because waiting does not help there: it contributes nothing.
  *
  * Every file is cached by `mtimeMs` + `size`: one `stat` per file per poll in
  * the steady state. Past `SETTINGS_FILES_MAX` the least recently used file is
@@ -47,7 +48,7 @@ import { launchesPending, readLaunches } from './account-launches.js';
 import { putNewest } from './bounded-map.js';
 import { LATE, hear, pollQueue } from './drive-queue.js';
 import { claudeHome } from './paths.js';
-import { readFault } from './read-fault.js';
+import { readFault, readRefused } from './read-fault.js';
 
 /** Claude Code clamps an env-supplied window up to this floor. */
 export const ENV_WINDOW_FLOOR = 100000;
@@ -76,10 +77,13 @@ let lookups = 0;
 let homeOverride: string | null = null;
 let managedOverride: string | null = null;
 
-/** Parsed JSON object at `file`, null when it has none, undefined when it could not be read — re-read only when its stat changes. */
+/**
+ * Parsed JSON object at `file`, null when it has none or we have no permission to read it, undefined when the read failed and may work next time — re-read only
+ * when its stat changes.
+ */
 function readSettings(file: string): Record<string, any> | null | undefined {
   let st: fs.Stats;
-  try { st = fs.statSync(file); } catch (e) { cache.delete(file); return readFault(e) === 'missing' ? null : undefined; }
+  try { st = fs.statSync(file); } catch (e) { cache.delete(file); return readFault(e) === 'missing' || readRefused(e) ? null : undefined; }
   const hit = cache.get(file);
   if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) {
     putNewest(cache, file, hit, settingsFilesMax);
@@ -91,6 +95,7 @@ function readSettings(file: string): Record<string, any> | null | undefined {
     const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) value = parsed;
   } catch (e) {
+    if (readRefused(e)) return null; // not kept: a permission changes without the mtime
     if (readFault(e) !== 'unusable') return undefined;
     /* malformed — contributes nothing */
   }
@@ -103,7 +108,7 @@ function positiveInt(v: unknown): number | null {
   return Number.isInteger(n) && n > 0 ? n : null;
 }
 
-/** What a session's settings files say about compaction, before a model is known. `failed`: one of them could not be read. */
+/** What a session's settings files say about compaction, before a model is known. `failed`: the read of one of them may work next time. */
 interface Snapshot { disabled: boolean; env: number | null; top: number | null; perModel: Record<string, number>; failed: boolean }
 
 /** The folder the server itself reads. */
@@ -113,14 +118,15 @@ function ownFolder(homeDir?: string): string {
 
 /**
  * The login folder a session on `account` runs in; without an account there is nothing to look up. Not `sure` when a login folder could not be read: it may hold
- * this account too, and come first. One we may not enter counts only while no other folder has the account, or nothing would ever be pinned.
+ * this account too, and come first. One we may not enter, or whose identity is no JSON (half-written, or damaged for good), counts only while no other
+ * folder has the account, or nothing would ever be pinned.
  */
 function folderOf(account: string | null): { dir: string; sure: boolean } {
   if (account === null) return { dir: ownFolder(), sure: true };
   lookups++;
-  const { folders, complete, passing } = scanLoginFolders(homeOverride ?? undefined);
+  const { folders, complete, passing, malformed } = scanLoginFolders(homeOverride ?? undefined);
   const dir = folders.find(f => f.accountUuid === account)?.dir;
-  return { dir: dir ?? ownFolder(), sure: complete || (dir !== undefined && !passing.length) };
+  return dir === undefined ? { dir: ownFolder(), sure: complete && !malformed.length } : { dir, sure: !passing.length };
 }
 
 function snapshot(projectDir: string | null, folder: string): Snapshot {

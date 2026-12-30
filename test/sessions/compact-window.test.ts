@@ -422,6 +422,53 @@ export function run(): number {
     });
   })) p++; else f++;
 
+  if (test('a settings file we may not read counts as empty and does not stop the pin (#949)', () => {
+    for (const locked of ['settings.local.json', 'managed', 'the folder']) {
+      const s = sandbox();
+      write(path.join(s.home, '.claude', 'settings.json'), { autoCompactWindow: 200000 });
+      const local = path.join(s.project, '.claude', 'settings.local.json');
+      const target = { 'settings.local.json': local, managed: s.managed, 'the folder': path.dirname(local) }[locked]!;
+      write(local, {});
+      write(s.managed, {});
+      write(locked === 'managed' ? s.managed : local, { autoCompactWindow: 300000 });
+      const { mode } = fs.statSync(target);
+      fs.chmodSync(target, 0);
+      const file = path.join(s.project, 's1.jsonl');
+      onHome(s.home, () => {
+        try {
+          assert.strictEqual(cw.frozenCompactWindow(file, 10, s.project), 200000, locked);
+          assert.strictEqual(cw.compactWindowStats().frozen, 1, locked);
+        } finally {
+          fs.chmodSync(target, mode);
+        }
+        write(path.join(s.home, '.claude', 'settings.json'), { autoCompactWindow: 250000, edited: true });
+        assert.strictEqual(cw.frozenCompactWindow(file, 20, s.project), 200000, `${locked}: a later edit moves no running session`);
+        assert.strictEqual(cw.sessionCompactWindow(s.project, s.home), 300000, `${locked}: the refusal was not kept`);
+      });
+    }
+  })) p++; else f++;
+
+  if (test('an identity caught half-written stops the pin of an account found nowhere else, until the file is whole (#949)', () => {
+    const s = twoLogins();
+    const identity = path.join(s.second, '.claude.json');
+    const whole = fs.readFileSync(identity, 'utf8');
+    write(identity, whole.slice(0, 20));
+    onHome(s.home, () => {
+      const file = s.transcript('s1', SECOND);
+      assert.strictEqual(cw.frozenCompactWindow(file, 10, s.project, null, SECOND), 400000);
+      assert.strictEqual(cw.frozenCompactWindow(file, 10, s.project, null, SECOND), 400000, 'the same from the identity held under its stat');
+      assert.strictEqual(cw.compactWindowStats().frozen, 0);
+      cw.frozenCompactWindow(s.transcript('s2', MAIN), 10, s.project, null, MAIN);
+      assert.strictEqual(cw.compactWindowStats().frozen, 1, 'the main account was found, so a damaged file elsewhere does not matter');
+      write(identity, whole);
+      assert.strictEqual(cw.frozenCompactWindow(file, 10, s.project, null, SECOND), 200000);
+      assert.strictEqual(cw.compactWindowStats().frozen, 2);
+      write(identity, '{}'); // signed out is an answer
+      cw.frozenCompactWindow(s.transcript('s3', GONE), 10, s.project, null, GONE);
+      assert.strictEqual(cw.compactWindowStats().frozen, 3);
+    });
+  })) p++; else f++;
+
   if (test('a transcript that was not read whole makes no pin and moves none (#949)', () => {
     const s = twoLogins();
     write(path.join(s.project, '.claude', 'settings.json'), { autoCompactWindow: 250000 });

@@ -54,16 +54,18 @@ far, never reused), the time it was first seen, and the name, badge and colour t
 is never used as a name, and only the default account's address reaches the client, in `AccountResponse.profile.email`.
 
 The file is per machine, not per checkout or login, so a production and a dev dashboard agree. It is never resolved through `CLAUDE_CONFIG_DIR`. The server
-adds entries and takes the [removal](#removing) mark off an account that is signed in again; everything else changes by the user's edit. No entry is ever
-dropped, and an account whose folder disappears stays listed. Several servers write it, so a write takes a lock
-file and starts from a fresh read. Only an edit waits for that lock, for up to 1 s, and it blocks the server meanwhile. Reading the accounts, which every poll
+adds entries, takes the [removal](#removing) mark off an account that is signed in again, and by itself removes `desktopOnly` and shortens or removes `mayBeIn`
+(both below); everything else changes by the user's edit. No entry is ever dropped, and an account whose folder disappears stays listed. Several servers write
+it, so a write takes a lock file and starts from a fresh read. Only an edit waits for that lock, for up to 1 s, and it blocks the server meanwhile. Reading the accounts, which every poll
 does, tries it once and never waits: when another server holds it, the accounts are listed as they are and a new one is added by a later read (#862).
 
 The same goes for a home or login folder whose read failed: no new account is saved until all of them can be read, and an edit of one that is not saved yet is
-refused with the folder's name. Its number and `desktopOnly` are for good, and both would come from a list that lacks a login (#949). A folder the server has no
+refused with the folder's name. Its number is for good, and so is `desktopOnly` but for the one case below, and both would come from a list that lacks a login
+(#949). A folder the server has no
 permission to read (`EACCES`, `EPERM`) holds nothing back, because that does not pass by itself: it counts as a folder without a login, and its account gets the next
 number once it can be read. When the desktop app knows that account, it is listed and numbered at once, as `desktopOnly`. The entry then keeps the unread folders
-in `mayBeIn`, and `desktopOnly` goes when the login turns up in one of them.
+in `mayBeIn`, and `desktopOnly` goes when the login turns up in one of them. A home that could not be listed stands there for the folders in it: one that is
+still unread once the home can be listed takes its place. A folder leaves `mayBeIn` when it has been looked at and holds another login or none.
 
 Neither of two faults is ever "repaired", and in both the accounts cannot be edited:
 
@@ -175,8 +177,9 @@ state folder. `accounts/unknown/` takes the tokens nobody here can place, and th
 
 - **Takeover:** the files recorded before there were accounts move to the main account once, at the first start that knows an account.
   `accounts/taken-over.json` is written first, so a start cut short is finished by the next one, and files an older server writes again later are left alone.
-  While the main login cannot be read, in `~/.claude` or in a `CLAUDE_CONFIG_DIR` folder that would be the main one, when neither the marker nor `accounts/` can be read, or when the move fails (a full disk), the
-  move waits: the main login and the ledger go on in the old files, all of them, and move with them later (#949). `takeOverUsageFiles` alone decides it, and is
+  While the main login cannot be read, in `~/.claude` or in a `CLAUDE_CONFIG_DIR` folder that would be the main one, when the marker cannot be read
+  and not every account's folder is seen to have the files that are still in the old place, or when the move fails (a full disk), the move waits: the main login
+  and the ledger go on in the old files, all of them, and move with them later (#949). `takeOverUsageFiles` alone decides it, and is
   asked at each use, because any call may finish the move. Another folder that cannot be read holds nothing up.
 - **Signed out without a chosen default**, the readers of the past still find it: the folder the takeover went to stands in for the default account's. Where
   there never was a main login it is the only account's folder; with several and none chosen there is no past to show.

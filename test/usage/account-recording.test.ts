@@ -236,6 +236,32 @@ export async function run(): Promise<number> {
     for (const f of FILES) assert.deepEqual([readIn(accountStateDir(A), f), readIn(dir, f)], [`old ${f}`, null]);
   })));
 
+  check(await testAsync('takeover: with an unread marker, files of the same names in another account’s folder do not count as the moved ones (#949)', () => stateDir(dir => {
+    plant(dir, 'old');
+    const real = fs.renameSync;
+    (fs as any).renameSync = (from: string, to: string) => {
+      if (from === path.join(dir, PROFILE_FILE)) throw Object.assign(new Error('EIO'), { code: 'EIO' });
+      return real(from, to);
+    };
+    try { assert.equal(takeOverUsageFiles(A), false); } finally { (fs as any).renameSync = real; }
+    for (const id of [B, null]) { fs.mkdirSync(accountStateDir(id), { recursive: true }); plant(accountStateDir(id), 'own'); }
+
+    const unread = (main: string): boolean => {
+      const broken = failReads(q => q.endsWith('taken-over.json'));
+      try { return takeOverUsageFiles(main); } finally { broken.restore(); assert.ok(broken.failures() > 0); }
+    };
+    assert.deepEqual([unread(A), unread(B)], [false, false], 'the folder of A has none of them');
+    fs.rmdirSync(accountStateDir(A));
+    fs.renameSync(accountStateDir(B), path.join(dir, 'aside'));
+    assert.equal(unread(A), false, 'no account at all, and `unknown` is none');
+    fs.renameSync(path.join(dir, 'aside'), accountStateDir(B));
+
+    assert.equal(takeOverUsageFiles(A), true);
+    for (const f of FILES) assert.deepEqual([readIn(accountStateDir(A), f), readIn(accountStateDir(B), f), readIn(dir, f)], [`old ${f}`, `own ${f}`, null]);
+    plant(dir, 'again');
+    assert.equal(unread(A), true, 'every account has them, so the one that took them over does');
+  })));
+
   check(await testAsync('takeover: waits too while the folder in CLAUDE_CONFIG_DIR cannot be read and may be the main one, but not beside a login in ~/.claude (#949)', () => stateDir(dir => {
     const own = path.join(dir, 'elsewhere');
     const identity = path.join(own, '.claude.json');

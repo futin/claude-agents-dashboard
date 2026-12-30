@@ -49,9 +49,16 @@ export function takenOverBy(stateDir?: string): string | null {
 /** The one-account files still in the state folder. */
 const inOldPlace = (): string[] => FILES.filter(name => fs.existsSync(path.join(dashboardStateDir(), name)));
 
-/** Whether some account has the file already. */
-function takenByAny(name: string): boolean {
-  return fs.readdirSync(accountsDir()).some(account => fs.existsSync(path.join(accountsDir(), account, name)));
+/**
+ * Whether the files have moved, or none is left to move, when the marker cannot say to whom. That account's folder was made before the marker, so it is one of
+ * those here; each records under the same names, so a file in another account's folder proves nothing, and only all of them having every file does. Throws when
+ * `accounts/` cannot be looked through. `unknown` is nobody's, and never took anything over.
+ */
+function movedToSomebody(): boolean {
+  const waiting = inOldPlace();
+  if (waiting.length === 0) return true;
+  const folders = fs.readdirSync(accountsDir()).filter(n => n !== 'unknown').map(n => path.join(accountsDir(), n)).filter(p => fs.statSync(p).isDirectory());
+  return folders.length > 0 && folders.every(dir => waiting.every(name => fs.existsSync(path.join(dir, name))));
 }
 
 /** Move the old files to `to`, all or none: half of them there and half here would leave whoever records without a right place. A file `to` has already stays. */
@@ -84,9 +91,9 @@ export function takeOverUsageFiles(mainUuid: string | null): boolean {
   try {
     before = readMarker(marker);
   } catch {
-    // There is a marker, so the files have gone, unless that move is the one that failed: then no account has them yet. Files that are still here and accounts
-    // that cannot be listed either, as with no descriptor left, prove no move.
-    try { return inOldPlace().every(takenByAny); } catch { return false; }
+    // There is a marker, so the files have gone, unless that move is the one that failed. Files that are still here and accounts that cannot be listed either,
+    // as with no descriptor left, prove no move.
+    try { return movedToSomebody(); } catch { return false; }
   }
   if (before?.done) return true;
   if (!before) {

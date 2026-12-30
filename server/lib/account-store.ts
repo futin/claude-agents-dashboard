@@ -1,7 +1,8 @@
 /**
  * account-store.ts — `~/.claude/dashboard/accounts.json`: every account this machine has seen, with its number, and the name, badge, colour and default the
- * user chose. The server only ever adds an entry, and takes the removal mark off one that is signed in again; everything else in the file changes by the
- * user's edit (`docs/subsystems/accounts.md`). No entry is ever dropped: a removed account is one carrying a mark.
+ * user chose. The server only ever adds an entry, takes the removal mark off one that is signed in again, and takes back `desktopOnly` and `mayBeIn`
+ * ({@link renewed}); everything else in the file changes by the user's edit (`docs/subsystems/accounts.md`). No entry is ever dropped: a removed account is one
+ * carrying a mark.
  *
  * Several servers share the file (production, a dev server, another checkout), so a write takes a lock file and starts from a fresh read: an atomic rename
  * alone would let two servers each write back the other's old copy. A file that does not parse, or a folder that cannot be written, is never "repaired":
@@ -181,7 +182,8 @@ const signedInAgain = (a: StoredAccount, { folders }: Logins): boolean => a.remo
 /**
  * `a` by what the login folders say now; `a` itself when nothing changed. A new sign-in undoes a removal for good, or a later sign-out in a terminal would hide
  * the account again. `desktopOnly` goes once the login turns up in a folder that could not be read when it was set, or in one of a home that could not be
- * listed; a folder that has been read since and holds another login is no longer one to look in.
+ * listed; a folder that has been read since and holds another login is no longer one to look in. One that nobody could look at stays: the home may be listed by
+ * now and the folder in it still unread, or the other way round.
  */
 function renewed(a: StoredAccount, logins: Logins): StoredAccount {
   const next = { ...a };
@@ -189,7 +191,10 @@ function renewed(a: StoredAccount, logins: Logins): StoredAccount {
   if (a.mayBeIn) {
     const { folders, passing, refused } = logins;
     const there = (f: LoginFolder): boolean => f.accountUuid === a.accountUuid && [f.dir, path.dirname(f.dir)].some(d => a.mayBeIn!.includes(d));
-    const left = a.mayBeIn.filter(d => passing.includes(d) || refused.includes(d));
+    const unread = [...passing, ...refused];
+    const unseen = (d: string): boolean => unread.includes(d) || (unread.includes(path.dirname(d)) && !folders.some(f => f.dir === d));
+    const found = unread.filter(d => !a.mayBeIn!.includes(d) && a.mayBeIn!.includes(path.dirname(d)));
+    const left = [...a.mayBeIn.filter(unseen), ...found];
     if (folders.some(there)) delete next.desktopOnly;
     if (folders.some(there) || left.length === 0) delete next.mayBeIn;
     else next.mayBeIn = left;
