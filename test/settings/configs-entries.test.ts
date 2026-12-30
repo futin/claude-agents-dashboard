@@ -94,8 +94,8 @@ export function run(): number {
   if (test('hooks: kind hook with payload, sorted+subgrouped by event, filePath prefers scriptPath', () => {
     const g = buildEntries(scope({
       hooks: [
-        { event: 'Stop', matcher: null, command: 'x.sh', source: 'user', declaredIn: '/s.json', scriptPath: '/x.sh' },
-        { event: 'PreToolUse', matcher: 'Ask', command: 'beep', source: 'user', declaredIn: '/s.json', scriptPath: null }
+        { event: 'Stop', matcher: null, type: 'command', command: 'x.sh', source: 'user', declaredIn: '/s.json', scriptPath: '/x.sh' },
+        { event: 'PreToolUse', matcher: 'Ask', type: 'command', command: 'beep', source: 'user', declaredIn: '/s.json', scriptPath: null }
       ]
     }));
     const [a, b] = g.find(x => x.title === 'Hooks')!.entries;
@@ -114,10 +114,10 @@ export function run(): number {
 
   if (test('hooks: a hook keeps its key when a hook that sorts earlier is added', () => {
     const late = [
-      { event: 'Stop', matcher: null, command: 'a.sh', source: 'user' as const, declaredIn: '/s.json', scriptPath: null },
-      { event: 'Stop', matcher: null, command: 'b.sh', source: 'user' as const, declaredIn: '/s.json', scriptPath: null }
+      { event: 'Stop', matcher: null, type: 'command', command: 'a.sh', source: 'user' as const, declaredIn: '/s.json', scriptPath: null },
+      { event: 'Stop', matcher: null, type: 'command', command: 'b.sh', source: 'user' as const, declaredIn: '/s.json', scriptPath: null }
     ];
-    const early = { event: 'PreToolUse', matcher: null, command: 'c.sh', source: 'user' as const, declaredIn: '/s.json', scriptPath: null };
+    const early = { event: 'PreToolUse', matcher: null, type: 'command', command: 'c.sh', source: 'user' as const, declaredIn: '/s.json', scriptPath: null };
     const keysByCommand = (hooks: typeof late): Map<string, string> => new Map(
       buildEntries(scope({ hooks })).find(x => x.title === 'Hooks')!.entries.map(e => [e.kind === 'hook' ? e.hook.command : '', e.key])
     );
@@ -128,13 +128,31 @@ export function run(): number {
   })) p++; else f++;
 
   if (test('hooks: two identical hooks get distinct keys, and every hook key in a build is unique', () => {
-    const same = { event: 'Stop', matcher: 'x', command: 'a.sh', source: 'user' as const, declaredIn: '/s.json', scriptPath: null };
+    const same = { event: 'Stop', matcher: 'x', type: 'command', command: 'a.sh', source: 'user' as const, declaredIn: '/s.json', scriptPath: null };
     const entries = buildEntries(scope({
       hooks: [same, { ...same }, { ...same, command: 'b.sh' }, { ...same, event: 'PreToolUse' }]
     })).find(x => x.title === 'Hooks')!.entries;
     const keys = entries.map(e => e.key);
     assert.strictEqual(keys.length, 4);
     assert.strictEqual(new Set(keys).size, 4);
+  })) p++; else f++;
+
+  if (test('hooks: type — two hooks that differ only in type get different keys', () => {
+    const base = { event: 'Stop', matcher: null, command: 'Check it', source: 'user' as const, declaredIn: '/s.json', scriptPath: null };
+    const keys = buildEntries(scope({ hooks: [{ ...base, type: 'prompt' }, { ...base, type: 'agent' }] })).find(x => x.title === 'Hooks')!.entries.map(e => e.key);
+    assert.strictEqual(new Set(keys).size, 2);
+    // Not told apart by the occurrence suffix, which moves with the order.
+    assert.ok(keys.every(k => !/#\d+$/.test(k)), keys.join(' | '));
+  })) p++; else f++;
+
+  if (test('hooks: type — sublabel is the first line of what runs, or the type when there is none', () => {
+    const base = { event: 'Stop', matcher: null, source: 'user' as const, declaredIn: '/s.json', scriptPath: null };
+    const sublabels = buildEntries(scope({ hooks: [
+      { ...base, type: 'prompt', command: 'Is it done?\nLook twice.\nThen answer.' },
+      { ...base, type: 'agent', command: '\n  Check the tests\nall of them' },
+      { ...base, type: 'later', command: '' }
+    ] })).find(x => x.title === 'Hooks')!.entries.map(e => e.sublabel);
+    assert.deepStrictEqual(sublabels, ['Is it done?', 'Check the tests', 'later']);
   })) p++; else f++;
 
   if (test('settings: only existing files become entries, fileKind json', () => {
@@ -154,8 +172,8 @@ export function run(): number {
   if (test('plugins: label name, badge shows disabled, filePath = manifest (null when absent)', () => {
     const g = buildEntries(scope({
       plugins: [
-        { key: 'a@m', name: 'a', marketplace: 'm', version: '1.0', description: 'd', installPath: '/i', enabled: true, manifestPath: '/i/p.json', counts: { skills: 1, agents: 0, commands: 0, rules: 0, hooks: 0 } },
-        { key: 'b@m', name: 'b', marketplace: 'm', version: null, description: null, installPath: '/j', enabled: false, manifestPath: null, counts: { skills: 0, agents: 0, commands: 0, rules: 0, hooks: 0 } }
+        { key: 'a@m', name: 'a', marketplace: 'm', version: '1.0', description: 'd', installPath: '/i', scope: 'user', projectPath: null, enabled: true, manifestPath: '/i/p.json', counts: { skills: 1, agents: 0, commands: 0, rules: 0, hooks: 0 } },
+        { key: 'b@m', name: 'b', marketplace: 'm', version: null, description: null, installPath: '/j', scope: null, projectPath: null, enabled: false, manifestPath: null, counts: { skills: 0, agents: 0, commands: 0, rules: 0, hooks: 0 } }
       ]
     }));
     const [a, b] = g.find(x => x.title === 'Plugins')!.entries;
@@ -165,6 +183,21 @@ export function run(): number {
     assert.strictEqual(a.subgroup, null);
     assert.strictEqual(b.badge, 'disabled');
     assert.strictEqual(b.filePath, null);
+  })) p++; else f++;
+
+  if (test('plugins: scope — the badge names any scope but user, and the entry carries the project path', () => {
+    const base = { name: 'a', marketplace: 'm', description: null, installPath: '/i', manifestPath: null, counts: { skills: 0, agents: 0, commands: 0, rules: 0, hooks: 0 } };
+    const entries = buildEntries(scope({
+      plugins: [
+        { ...base, key: 'a@m', version: '1.0', enabled: true, scope: 'project', projectPath: '/p' },
+        { ...base, key: 'b@m', version: null, enabled: true, scope: 'local', projectPath: null },
+        { ...base, key: 'c@m', version: '1.0', enabled: false, scope: 'project', projectPath: null },
+        { ...base, key: 'd@m', version: '1.0', enabled: true, scope: 'user', projectPath: null },
+        { ...base, key: 'e@m', version: '1.0', enabled: true, scope: null, projectPath: null }
+      ]
+    })).find(x => x.title === 'Plugins')!.entries;
+    assert.deepStrictEqual(entries.map(e => e.badge), ['v1.0 · project', 'enabled · local', 'disabled · project', 'v1.0', 'v1.0']);
+    assert.deepStrictEqual(entries.map(e => (e.kind === 'file' ? e.projectPath : undefined)), ['/p', undefined, undefined, undefined, undefined]);
   })) p++; else f++;
 
   if (test('filterEntries matches label+sublabel case-insensitively, drops empty groups, keeps subgroup', () => {
@@ -218,7 +251,7 @@ export function run(): number {
   });
 
   if (test('MCP servers group sits right after Plugins (global) and first (project); absent when empty', () => {
-    const plugin = { key: 'p@m', name: 'p', marketplace: 'm', version: '1', description: null, installPath: '/p', enabled: true, manifestPath: null,
+    const plugin = { key: 'p@m', name: 'p', marketplace: 'm', version: '1', description: null, installPath: '/p', scope: 'user', projectPath: null, enabled: true, manifestPath: null,
       counts: { skills: 0, agents: 0, commands: 0, rules: 0, hooks: 0 } };
     const g = buildEntries(scope({ plugins: [plugin], mcpServers: [mcp({})] }));
     assert.deepStrictEqual(g.map(x => x.title).slice(0, 3), ['Plugins', 'MCP servers', 'Skills']);

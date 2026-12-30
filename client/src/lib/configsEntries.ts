@@ -3,7 +3,7 @@
  * entry groups the middle pane renders. Pure (unit-tested server-side).
  */
 
-import type { ConfigItem, HookInfo, ManagementIndex, McpServerInfo, ProjectRef, ScopeConfig } from '../../../shared/types';
+import type { ConfigItem, HookInfo, ManagementIndex, McpServerInfo, PluginInfo, ProjectRef, ScopeConfig } from '../../../shared/types';
 
 export type FileKind = 'markdown' | 'json' | 'text';
 
@@ -22,7 +22,7 @@ interface EntryBase {
   key: string;
   label: string;
   sublabel: string | null;
-  /** Source badge: 'user' | 'project' | 'plugin:<name>' | 'v1.0' | 'disabled'. */
+  /** Source badge: 'user' | 'project' | 'plugin:<name>' | 'v1.0' | 'v1.0 · project' | 'disabled'. */
   badge: string;
   /** File shown in the detail pane; null → metadata only. */
   filePath: string | null;
@@ -32,7 +32,7 @@ interface EntryBase {
 
 /** One selectable row in the item list. */
 export type Entry =
-  | (EntryBase & { kind: 'file'; fileKind: FileKind; files?: EntryFile[] })
+  | (EntryBase & { kind: 'file'; fileKind: FileKind; files?: EntryFile[]; /** The one project a plugin is installed for. */ projectPath?: string })
   | (EntryBase & { kind: 'hook'; hook: HookInfo })
   | (EntryBase & { kind: 'mcp'; mcp: McpServerInfo });
 
@@ -106,7 +106,7 @@ function fromHooks(hooks: HookInfo[]): Entry[] {
   // the selected or expanded row would silently become another hook. Only exact duplicates take an occurrence suffix.
   const seen = new Map<string, number>();
   return sorted.map(h => {
-    const id = `hook:${h.declaredIn}:${h.event}:${h.matcher ?? ''}:${h.command}`;
+    const id = `hook:${h.declaredIn}:${h.event}:${h.matcher ?? ''}:${h.type}:${h.command}`;
     const n = seen.get(id) ?? 0;
     seen.set(id, n + 1);
     return {
@@ -114,7 +114,8 @@ function fromHooks(hooks: HookInfo[]): Entry[] {
       hook: h,
       key: n ? `${id}#${n}` : id,
       label: h.matcher ? `${h.event} · ${h.matcher}` : h.event,
-      sublabel: h.command,
+      // First line only: a prompt runs to paragraphs.
+      sublabel: h.command.trim().split('\n')[0] || h.type,
       badge: h.source,
       filePath: h.scriptPath ?? h.declaredIn,
       subgroup: h.event
@@ -170,6 +171,12 @@ export function projectScopeOf(ok: boolean, body: unknown): ScopeConfig {
   };
 }
 
+/** Version or state, plus the install's scope when it is not `user`: a plugin installed for one project is listed under Global and must not read as global. */
+function pluginBadge(p: PluginInfo): string {
+  const state = p.enabled ? (p.version ? `v${p.version}` : 'enabled') : 'disabled';
+  return p.scope !== null && p.scope !== 'user' ? `${state} · ${p.scope}` : state;
+}
+
 /**
  * Group order is fixed; Plugins appears for the global scope only. MCP servers sits beside Plugins (first in a
  * project scope) and is left out when the scope declares none.
@@ -187,9 +194,10 @@ export function buildEntries(scope: ScopeConfig): EntryGroup[] {
         key: `plugin:${p.key}`,
         label: p.name,
         sublabel: p.description,
-        badge: p.enabled ? (p.version ? `v${p.version}` : 'enabled') : 'disabled',
+        badge: pluginBadge(p),
         filePath: p.manifestPath,
-        subgroup: null
+        subgroup: null,
+        ...(p.projectPath !== null ? { projectPath: p.projectPath } : {})
       }))
     });
   }
