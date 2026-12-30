@@ -50,6 +50,9 @@ export function run(): number {
     assert.deepStrictEqual(parseInline('[x](https://a.dev/b)')[0], {
       t: 'link', kids: [{ t: 'text', v: 'x' }], href: 'https://a.dev/b'
     });
+    for (const href of ['http://a.dev', 'mailto:a@b.dev', '#part']) {
+      assert.deepStrictEqual(parseInline(`[x](${href})`), [{ t: 'link', kids: [{ t: 'text', v: 'x' }], href }]);
+    }
     // repo-relative: nothing to navigate to, so label + target-on-hover
     assert.deepStrictEqual(parseInline('[api.ts](server/api.ts)'), [
       { t: 'path', kids: [{ t: 'text', v: 'api.ts' }], target: 'server/api.ts' }
