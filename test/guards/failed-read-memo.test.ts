@@ -102,6 +102,7 @@ export function memoFaults(files: Record<string, string>, cased: ReadonlySet<str
 /** Files that remember something and are right as they are. */
 const RIGHT_AS_IS: Record<string, string> = {
   'server/api.ts': 'rejectLogged holds when a refusal was last logged; nothing is read',
+  'server/index.ts': 'a packed file whose read or gzip failed is deleted from the map',
   'server/lib/account-launches.ts': 'the read throws before the cache is assigned',
   'server/lib/dir-cache.ts': 'a directory that cannot be stat-ed or read answers [] and holds nothing',
   'server/lib/permissions.ts': 'handoffs holds when a dialog was handed over; nothing is read',

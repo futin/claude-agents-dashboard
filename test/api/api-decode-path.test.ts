@@ -2,13 +2,11 @@
  * Every id-scoped route in `server/index.ts`, sent a malformed percent-encoded id over a real socket.
  *
  * `decode-path.test.ts` proves `decodePath` itself returns null; this proves each route actually calls it. A site that went back to a bare
- * `decodeURIComponent` throws a `URIError` synchronously inside the request listener, and with no `uncaughtException` handler that takes the
- * dashboard down (see `decodePath`'s comment). Here the listener is wrapped so that throw comes back as a 500 and fails one case instead of the run.
+ * `decodeURIComponent` throws a `URIError`, which the error floor answers with a 500 (see `decodePath`'s comment), and its case fails.
  */
 
 import assert from 'node:assert';
 import fs from 'node:fs';
-import type http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -69,26 +67,14 @@ export async function run(): Promise<number> {
     assert.strictEqual(calls(rest), 0, 'server/index.ts calls decodeURIComponent outside decodePath');
   }));
 
-  const threw: string[] = [];
-  const guard = (listener: http.RequestListener): http.RequestListener => (req, res) => {
-    try { listener(req, res); }
-    catch (e) {
-      threw.push(`${req.method} ${req.url}: ${(e as Error).message}`);
-      res.writeHead(500, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ error: 'listener threw' }));
-    }
-  };
-
   for (const [method, pathname] of ROUTES) {
     check(await testAsync(`${method} ${pathname} answers 400 "bad path encoding" and the server keeps answering`, async () => {
-      threw.length = 0;
       await withServer(ENV, async h => {
         const reply = await h.req(pathname, method === 'POST' ? { method, body: '' } : { method });
-        assert.deepStrictEqual(threw, [], 'the listener threw instead of answering');
         assert.strictEqual(reply.status, 400);
         assert.strictEqual(reply.json?.error, 'bad path encoding');
         assert.strictEqual((await h.req('/api/sessions')).status, 200);
-      }, guard);
+      });
     }));
   }
 

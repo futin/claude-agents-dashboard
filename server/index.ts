@@ -37,9 +37,11 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { spawn } from 'node:child_process';
 
 import { linkLoginFolders } from './lib/account-links.js';
+import { putNewest } from './lib/bounded-map.js';
 import { allowedHostsWarning, claudeCommand, loadConfig } from './lib/config.js';
 import type { Config } from './lib/config.js';
 import {
@@ -84,21 +86,13 @@ const clientDist = path.join(process.cwd(), 'client', 'dist');
  * A rejected promise nobody awaited must not end a dashboard that a dozen
  * sessions are being watched through.
  *
- * Almost every handler below is dispatched with `void serveX(...)` — the
- * request listener is sync, the handlers are async, and nothing awaits them. On
- * Node's default `unhandledRejection: throw`, one throw inside any of them (a
- * `res.writeHead` on an already-ended response, an `fs` call losing a race with
- * a rotated transcript) takes the whole process down. Each handler owns a
- * try/catch where it has a meaningful fallback; this is the floor under all of
- * them, and it deliberately only **logs**: an unhandled rejection is a bug to
- * fix, not a reason to stop serving the other 20 routes. Same log prefix as
- * `api.ts`'s own catch blocks, so it lands in one grep.
+ * A request's own failure does not come here: `createRequestListener` hands every handler's promise to `answerFailure`, which answers the client. This is
+ * the floor for the promises no request owns — a warm or a probe started below, a timer's work, an async callback that runs after its handler has returned. On
+ * Node's default `unhandledRejection: throw`, one of them would take the whole process down. It deliberately only **logs**: an unhandled rejection is a bug
+ * to fix, not a reason to stop serving. Same log prefix as `api.ts`'s own catch blocks, so it lands in one grep.
  *
- * Not an `uncaughtException` handler, and `decodePath` below is not made
- * redundant by this: a `URIError` from `decodeURIComponent` is thrown
- * *synchronously* inside the request listener, so it never becomes a rejection.
- * Swallowing genuine synchronous throws process-wide would keep a
- * possibly-broken process alive, which is a different and worse trade.
+ * Not an `uncaughtException` handler: swallowing genuine synchronous throws process-wide would keep a possibly-broken process alive, which is a different
+ * and worse trade.
  */
 process.on('unhandledRejection', (reason: unknown) => {
   console.error('[dashboard] unhandled rejection:', reason instanceof Error ? reason.stack || reason.message : reason);
@@ -128,10 +122,10 @@ const MIME: Record<string, string> = {
  *    A `client/dist-old` or `client/dist.bak` left behind by a build is all it
  *    takes, and this listener binds every interface.
  * 2. Decoding goes through `decodePath`, never `decodeURIComponent` directly.
- *    A raw call throws `URIError` on `%ZZ` synchronously inside the request
- *    listener and takes the process down — the exact failure `decodePath`
- *    exists to prevent. Undecoded is not an option either: without decoding,
- *    an asset named `my app.css` is looked up as the literal `my%20app.css`.
+ *    A raw call throws `URIError` on `%ZZ`, a 500 for what is only a path
+ *    nothing has — the failure `decodePath` exists to prevent. Undecoded is
+ *    not an option either: without decoding, an asset named `my app.css` is
+ *    looked up as the literal `my%20app.css`.
  *
  * Split out of `serveStatic` so both halves are testable without a socket.
  */
@@ -145,31 +139,104 @@ export function resolveStaticPath(urlPath: string, root: string = clientDist): s
   return filePath;
 }
 
+/** The types worth packing; pictures and fonts are packed already. */
+const GZIP_TYPES = new Set(['.html', '.js', '.css', '.json', '.svg']);
+
+/** Whether an `Accept-Encoding` value takes gzip: named, or under `*`, and not at `q=0`. A named entry outranks `*`. */
+function acceptsGzip(accept: string | string[] | undefined): boolean {
+  const q = new Map<string, number>();
+  for (const entry of String(accept ?? '').toLowerCase().split(',')) {
+    const [name, ...params] = entry.split(';').map(s => s.trim());
+    const weight = params.find(p => p.startsWith('q='));
+    q.set(name, weight === undefined ? 1 : Number(weight.slice(2)));
+  }
+  return (q.get('gzip') ?? q.get('*') ?? 0) > 0;
+}
+
+/** Whether an `If-None-Match` value holds `etag`, compared weakly. Ours holds no comma, so the list splits on them. */
+function holdsEtag(ifNoneMatch: string | undefined, etag: string): boolean {
+  const opaque = (tag: string): string => tag.trim().replace(/^W\//, '');
+  return (ifNoneMatch ?? '').split(',').some(tag => tag.trim() === '*' || opaque(tag) === opaque(etag));
+}
+
+/** How many packed files are held: a few builds' worth, since a rebuild under a running server gives every changed asset a new name. */
+const PACKED_MAX = 128;
+/** Each packed file's latest bytes, or the packing under way, by path: packing them again on every load would be waste. */
+const packed = new Map<string, { size: number; mtimeMs: number; body: Promise<Buffer> }>();
+
+/** `file` gzipped, packed once per size and mtime. Rejects when the file cannot be read or packed, and then holds nothing. */
+function gzipped(file: string, st: fs.Stats): Promise<Buffer> {
+  const held = packed.get(file);
+  if (held && held.size === st.size && held.mtimeMs === st.mtimeMs) {
+    putNewest(packed, file, held, PACKED_MAX);
+    return held.body;
+  }
+  const body = fs.promises.readFile(file).then(buf => new Promise<Buffer>((resolve, reject) => {
+    zlib.gzip(buf, (e, out) => { if (e) reject(e); else resolve(out); });
+  }));
+  const entry = { size: st.size, mtimeMs: st.mtimeMs, body };
+  putNewest(packed, file, entry, PACKED_MAX);
+  body.catch(() => { if (packed.get(file) === entry) packed.delete(file); });
+  return body;
+}
+
+/** The stat of a regular file, or null for anything this server cannot serve: nothing there, a directory, EACCES, ENOTDIR, ELOOP. */
+function statFile(file: string): fs.Stats | null {
+  try {
+    const st = fs.statSync(file, { throwIfNoEntry: false });
+    return st?.isFile() ? st : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Serve a file from client/dist, falling back to index.html (SPA-style).
  *
- * One stat, never an `existsSync` then a `statSync`: a `pnpm build` under a running `pnpm start` deletes assets between the two, and a stat that
- * throws here is synchronous inside the request listener, where nothing catches it (there is no `uncaughtException` handler, see above). A file
- * that vanishes after the stat is `readFile`'s error, answered 404 below.
+ * One stat per file, never an `existsSync` then a `statSync`: a `pnpm build` under a running `pnpm start` deletes assets between the two. A file that
+ * vanishes after the stat is the read's error, answered 404 below.
+ *
+ * What the browser may keep follows the file that is served, never the URL asked for. Names under `assets/` carry a content hash, so those are kept for good;
+ * a missing asset gets the page, and must not be kept under the asset's name. Everything else is asked for again each time, and the ETag makes that a 304.
  */
-export function serveStatic(urlPath: string, res: http.ServerResponse, root: string = clientDist): void {
+export async function serveStatic(
+  urlPath: string, res: http.ServerResponse, root: string = clientDist, headers: http.IncomingHttpHeaders = {}
+): Promise<void> {
   let filePath = resolveStaticPath(urlPath, root);
-  let isFile = false;
-  try {
-    isFile = fs.statSync(filePath, { throwIfNoEntry: false })?.isFile() ?? false;
-  } catch {
-    // EACCES, ENOTDIR, ELOOP — none of them a file this server can serve.
+  let st = statFile(filePath);
+  if (!st) {
+    filePath = path.join(root, 'index.html');
+    st = statFile(filePath);
   }
-  if (!isFile) filePath = path.join(root, 'index.html');
-  fs.readFile(filePath, (err, buf) => {
-    if (err) {
-      res.writeHead(404, { 'Content-Type': 'text/plain' });
-      res.end('Not found. Run `pnpm build` first, or use `pnpm dev`.');
-      return;
-    }
-    res.writeHead(200, { 'Content-Type': MIME[path.extname(filePath)] || 'application/octet-stream' });
-    res.end(buf);
+  if (!st) return noBuild(res);
+
+  const ext = path.extname(filePath);
+  const packs = GZIP_TYPES.has(ext);
+  const etag = `W/"${st.size.toString(16)}-${st.mtimeMs.toString(16)}"`;
+  const caching = {
+    'Cache-Control': filePath.startsWith(path.join(root, 'assets') + path.sep) ? 'public, max-age=31536000, immutable' : 'no-cache',
+    'ETag': etag,
+    ...(packs ? { 'Vary': 'Accept-Encoding' } : {})
+  };
+  if (holdsEtag(headers['if-none-match'], etag)) {
+    res.writeHead(304, caching);
+    res.end();
+    return;
+  }
+
+  const zipped = packs && acceptsGzip(headers['accept-encoding']) ? await gzipped(filePath, st).catch(() => null) : null;
+  const body = zipped ?? await fs.promises.readFile(filePath).catch(() => null);
+  if (!body) return noBuild(res);
+  res.writeHead(200, {
+    'Content-Type': MIME[ext] || 'application/octet-stream', ...caching, ...(zipped ? { 'Content-Encoding': 'gzip' } : {})
   });
+  res.end(body);
+}
+
+/** No file to serve, not even the page. */
+function noBuild(res: http.ServerResponse): void {
+  res.writeHead(404, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' });
+  res.end('Not found. Run `pnpm build` first, or use `pnpm dev`.');
 }
 
 /** The write endpoints are POST-only; everything else here is method-agnostic, bar `/api/routines/:name`, which names its own `allow`. */
@@ -179,14 +246,9 @@ function methodNotAllowed(res: http.ServerResponse, allow = 'POST'): void {
 }
 
 /**
- * `decodeURIComponent` throws a `URIError` on malformed percent-encoding
- * (e.g. a lone `%ZZ`) — synchronously, inside this request listener, with no
- * `uncaughtException` handler anywhere in this process. Left unguarded, one
- * unauthenticated request (`POST /api/spawn/%ZZ/stop`, or the same against
- * any other id-scoped route below) throws before any handler — before even
- * `refuseWrite` — and takes the whole dashboard process down for every session
- * it was watching. Every site that pulls an id out of the URL below goes
- * through this instead of calling `decodeURIComponent` directly.
+ * `decodeURIComponent` throws a `URIError` on malformed percent-encoding (e.g. a lone `%ZZ`), before any handler and before even `refuseWrite`. That is the
+ * client's mistake, so every site that pulls an id out of the URL below goes through this and answers 400, instead of calling `decodeURIComponent`
+ * directly and leaving the throw to `answerFailure`, which would report a server fault. Before that floor, one such request ended the process.
  */
 export function decodePath(raw: string): string | null {
   try {
@@ -224,6 +286,25 @@ function refuse(res: http.ServerResponse, error: RequestGuardError): void {
 }
 
 /**
+ * Answer for a handler that threw, before its first await or after it, so that no request is left waiting. A handler keeps its own `try` where it has a
+ * better answer than this one. The error's text stays in the log, because it can hold a path; the query string is not logged. An answer already begun
+ * cannot become a 500, so its connection is cut and the client sees a broken answer, not half a one. Never throws.
+ *
+ * Not covered: a throw in a callback that runs after the handler has returned, such as a `close` listener.
+ */
+export function answerFailure(req: http.IncomingMessage, res: http.ServerResponse, e: unknown): void {
+  try {
+    console.error(`[dashboard] ${req.method} ${(req.url || '/').split('?')[0]} failed:`, e instanceof Error ? e.stack || e.message : e);
+    if (res.writableEnded) return;
+    if (res.headersSent) { res.destroy(); return; }
+    res.writeHead(500, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify({ error: 'internal error' }));
+  } catch {
+    res.destroy();
+  }
+}
+
+/**
  * The route table, as a request listener bound to one {@link Config}.
  *
  * A factory rather than a bare listener so the routes can be driven over a real
@@ -234,9 +315,10 @@ function refuse(res: http.ServerResponse, error: RequestGuardError): void {
  */
 export function createRequestListener(config: Config): http.RequestListener {
   const hub = createDashboardHub(config);
-  // A request the hub declined re-enters the listener once, marked, and takes the table below exactly as it would have.
+  // A request the hub declined goes through the table once more, marked, and takes the routes below exactly as it would have.
   const declined = new WeakSet<http.IncomingMessage>();
-  const listener: http.RequestListener = (req, res) => {
+  // Every handler's promise is returned, never dropped with `void`: that is how the floor below learns that one failed (test/guards/request-floor.test.ts).
+  const route = (req: http.IncomingMessage, res: http.ServerResponse): void | Promise<void> => {
     // First, so the refusals below carry them too; a handler's own `writeHead` adds to these and never drops them.
     for (const [name, value] of Object.entries(FRAME_HEADERS)) res.setHeader(name, value);
     // Rebinding and CSRF refusals come before routing, so no handler — hub included — can be reached around them (lib/request-guard.ts).
@@ -244,16 +326,13 @@ export function createRequestListener(config: Config): http.RequestListener {
       return refuse(res, 'host not allowed — add it to ALLOWED_HOSTS (docs/subsystems/remote-access.md)');
     }
     if (crossSiteWrite(req.method, req.headers)) return refuse(res, 'cross-site request refused');
-    // Configs routes take query params — parse once. Handlers are async but
-    // self-contained (they always end the response), so `void` keeps the
-    // callback signature. A target starting `//` parses as an authority and can
-    // throw here (`//`, `//%zz`, `//[`) — the same synchronous, process-killing
-    // class as `decodePath`, so it gets the same 400.
+    // Configs routes take query params — parse once. A target starting `//` parses as an authority and can throw here (`//`, `//%zz`, `//[`): the
+    // client's mistake, like an id `decodePath` refuses, so it gets the same 400 and not the floor's 500.
     const u = parseRequestUrl(req.url);
     if (!u) return badRequest(res);
     if (u.pathname.startsWith('/api/hub/') && !declined.has(req)) {
-      return void serveHub(config, hub, u, req, res).then(
-        served => { if (!served) { declined.add(req); listener(req, res); } },
+      return serveHub(config, hub, u, req, res).then(
+        served => { if (!served) { declined.add(req); return route(req, res); } },
         (e: unknown) => {
           console.error('[dashboard] hub failed:', e instanceof Error ? e.message : String(e));
           res.writeHead(500, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
@@ -262,54 +341,51 @@ export function createRequestListener(config: Config): http.RequestListener {
       );
     }
     if (u.pathname === '/api/configs/file') {
-      return void serveConfigsFile(config, u.searchParams.get('path') || '', res);
+      return serveConfigsFile(config, u.searchParams.get('path') || '', res);
     }
     if (u.pathname === '/api/configs/project') {
-      return void serveConfigsProject(config, u.searchParams.get('dir') || '', res);
+      return serveConfigsProject(config, u.searchParams.get('dir') || '', res);
     }
     if (u.pathname === '/api/configs') {
-      return void serveConfigsIndex(config, res);
+      return serveConfigsIndex(config, res);
     }
     if (u.pathname === '/api/analytics') {
-      return void serveAnalytics(config, res);
+      return serveAnalytics(config, res);
     }
     if (u.pathname === '/api/health') {
-      return void serveHealth(config, res, req).catch(e => {
-        console.error('[dashboard] health failed:', (e as Error).message);
-        if (!res.headersSent) { res.writeHead(500); res.end(); }
-      });
+      return serveHealth(config, res, req);
     }
     // Where a tapped desk notification lands, to be dismissed (see api.ts).
     if (u.pathname === '/api/dismiss') {
-      return void serveDismiss(res);
+      return serveDismiss(res);
     }
     // Read on GET, write on POST — the write is guarded like the others below.
     // Only holds settings a separate process must agree on (see lib/settings.ts);
     // the rest of the Settings page is per-device localStorage.
     if (u.pathname === '/api/settings') {
-      if (req.method === 'POST') return void serveSettingsWrite(config, req, res);
-      return void serveSettingsRead(config, res);
+      if (req.method === 'POST') return serveSettingsWrite(config, req, res);
+      return serveSettingsRead(config, res);
     }
     // Same read/write split and token guard as /api/settings; the pins are a key
     // of the same store with a route of their own (#161).
     if (u.pathname === '/api/pins') {
-      if (req.method === 'POST') return void servePinsWrite(config, req, res);
-      return void servePinsRead(config, res);
+      if (req.method === 'POST') return servePinsWrite(config, req, res);
+      return servePinsRead(config, res);
     }
     if (u.pathname === '/api/pins/order') {
       if (req.method !== 'POST') return methodNotAllowed(res);
-      return void servePinsOrder(config, req, res);
+      return servePinsOrder(config, req, res);
     }
     if (u.pathname === '/api/open-folder') {
       if (req.method !== 'POST') return methodNotAllowed(res);
-      return void serveOpenFolder(config, req, res);
+      return serveOpenFolder(config, req, res);
     }
     // Routines. The fixed paths come before the `:name` regex, so `runs`, `validate`, `reconcile` and `reveal` are never read as a job name
     // (the validator reserves them too). Every write is gated inside its handler; `/validate` is read-only and is not.
     if (u.pathname === '/api/routines') {
-      if (req.method === 'POST') return void serveRoutineCreate(config, req, res);
+      if (req.method === 'POST') return serveRoutineCreate(config, req, res);
       if (req.method !== 'GET' && req.method !== 'HEAD') return methodNotAllowed(res, 'GET, POST');
-      return void serveRoutines(config, res);
+      return serveRoutines(config, res);
     }
     if (u.pathname === '/api/routines/runs') {
       if (req.method !== 'GET' && req.method !== 'HEAD') return methodNotAllowed(res, 'GET');
@@ -317,51 +393,51 @@ export function createRequestListener(config: Config): http.RequestListener {
     }
     if (u.pathname === '/api/routines/validate') {
       if (req.method !== 'POST') return methodNotAllowed(res);
-      return void serveRoutineValidate(config, req, res);
+      return serveRoutineValidate(config, req, res);
     }
     if (u.pathname === '/api/routines/reconcile') {
       if (req.method !== 'POST') return methodNotAllowed(res);
-      return void serveRoutineReconcile(config, req, res);
+      return serveRoutineReconcile(config, req, res);
     }
     if (u.pathname === '/api/routines/reveal') {
       if (req.method !== 'POST') return methodNotAllowed(res);
-      return void serveRoutineReveal(config, req, res);
+      return serveRoutineReveal(config, req, res);
     }
     const routineAction = u.pathname.match(/^\/api\/routines\/([^/]+)\/(run|stop)$/);
     if (routineAction) {
       if (req.method !== 'POST') return methodNotAllowed(res);
       const name = decodePath(routineAction[1]);
       if (name === null) return badRequest(res);
-      return void (routineAction[2] === 'run' ? serveRoutineRun(config, name, req, res) : serveRoutineStop(config, name, req, res));
+      return routineAction[2] === 'run' ? serveRoutineRun(config, name, req, res) : serveRoutineStop(config, name, req, res);
     }
     const routineJob = u.pathname.match(/^\/api\/routines\/([^/]+)$/);
     if (routineJob) {
       const name = decodePath(routineJob[1]);
       if (name === null) return badRequest(res);
       if (req.method === 'GET' || req.method === 'HEAD') return serveRoutineRead(config, name, res);
-      if (req.method === 'PUT') return void serveRoutineWrite(config, name, req, res);
-      if (req.method === 'PATCH') return void serveRoutinePatch(config, name, req, res);
-      if (req.method === 'DELETE') return void serveRoutineDelete(config, name, req, res);
+      if (req.method === 'PUT') return serveRoutineWrite(config, name, req, res);
+      if (req.method === 'PATCH') return serveRoutinePatch(config, name, req, res);
+      if (req.method === 'DELETE') return serveRoutineDelete(config, name, req, res);
       return methodNotAllowed(res, 'GET, PUT, PATCH, DELETE');
     }
     // Read-only git state of the pinned repos; the pins are the only input.
     if (u.pathname === '/api/git-stats') {
-      return void serveGitStats(config, u.searchParams, res);
+      return serveGitStats(config, u.searchParams, res);
     }
     // The one route that makes git reach the network, so POST-only and behind the write gate inside the handler.
     if (u.pathname === '/api/git-fetch') {
       if (req.method !== 'POST') return methodNotAllowed(res);
-      return void serveGitFetch(config, req, res);
+      return serveGitFetch(config, req, res);
     }
     // Pull or Push one pinned repo without a session: POST-only and behind the write gate inside the handler, like git-fetch.
     if (u.pathname === '/api/git-quick') {
       if (req.method !== 'POST') return methodNotAllowed(res);
-      return void serveGitQuick(config, req, res);
+      return serveGitQuick(config, req, res);
     }
     // Who the default account is + its two rate windows, on one small body the
     // header account chip polls on its own 30s clock from every section.
     if (u.pathname === '/api/account') {
-      return void serveAccount(config, res);
+      return serveAccount(config, res);
     }
     // Every account, and the writes on them. The fixed words come before `:uuid`, which would take them for an account.
     if (u.pathname === '/api/accounts') {
@@ -370,87 +446,87 @@ export function createRequestListener(config: Config): http.RequestListener {
     }
     if (u.pathname === '/api/accounts/default') {
       if (req.method !== 'POST') return methodNotAllowed(res);
-      return void serveAccountDefault(config, req, res);
+      return serveAccountDefault(config, req, res);
     }
     if (u.pathname === '/api/accounts/sign-in') {
       if (req.method !== 'POST') return methodNotAllowed(res);
-      return void serveAccountSignIn(config, req, res);
+      return serveAccountSignIn(config, req, res);
     }
     if (u.pathname === '/api/accounts/sign-in/cancel') {
       if (req.method !== 'POST') return methodNotAllowed(res);
-      return void serveAccountSignInCancel(config, req, res);
+      return serveAccountSignInCancel(config, req, res);
     }
     const accountRemove = u.pathname.match(/^\/api\/accounts\/([^/]+)\/remove$/);
     if (accountRemove) {
       if (req.method !== 'POST') return methodNotAllowed(res);
       const uuid = decodePath(accountRemove[1]);
       if (uuid === null) return badRequest(res);
-      return void serveAccountRemove(config, uuid, req, res);
+      return serveAccountRemove(config, uuid, req, res);
     }
     const accountEdit = u.pathname.match(/^\/api\/accounts\/([^/]+)$/);
     if (accountEdit) {
       if (req.method !== 'POST') return methodNotAllowed(res);
       const uuid = decodePath(accountEdit[1]);
       if (uuid === null) return badRequest(res);
-      return void serveAccountPatch(config, uuid, req, res);
+      return serveAccountPatch(config, uuid, req, res);
     }
     // The version chip and What's new drawer: fetched on load and on each open, memoised on HEAD + the tag refs.
     if (u.pathname === '/api/releases') {
-      return void serveReleases(res);
+      return serveReleases(res);
     }
     // The tokens of the last 7 days, split by account. Read-only, unpolled.
     if (u.pathname === '/api/usage/accounts') {
-      return void serveAccountTokens(config, res);
+      return serveAccountTokens(config, res);
     }
     // The Usage pages, all read-only and unpolled: of the account in `?account=`, or of the default one.
     if (u.pathname === '/api/usage/profile' || u.pathname === '/api/usage/rates' || u.pathname === '/api/usage/history') {
       const asked = usageAccountParam(u.searchParams);
       if (!asked.ok) return notFound(res, 'unknown account');
       // The duty-cycle profile behind the weekly forecast, never carrying raw samples (see docs/subsystems/usage-limits.md).
-      if (u.pathname === '/api/usage/profile') return void serveUsageProfile(config, res, asked.account);
+      if (u.pathname === '/api/usage/profile') return serveUsageProfile(config, res, asked.account);
       // What a percent of the 5h window costs in tokens, per model, and whether that rate has drifted. Empty-honest.
-      if (u.pathname === '/api/usage/rates') return void serveUsageRates(config, res, servedUsageDir(asked.account));
+      if (u.pathname === '/api/usage/rates') return serveUsageRates(config, res, servedUsageDir(asked.account));
       // Recorded 5h and weekly utilization over the last N days, with recording gaps. Served with recording off too.
-      return void serveUsageHistory(config, res, u.searchParams, servedUsageDir(asked.account));
+      return serveUsageHistory(config, res, u.searchParams, servedUsageDir(asked.account));
     }
     // The other write endpoints in the app, beside `/api/git-fetch` above (see docs/subsystems/remote-answer.md).
     // `wait` holds its response open for minutes — that is by design.
     if (u.pathname === '/api/questions/wait') {
       if (req.method !== 'POST') return methodNotAllowed(res);
-      return void serveQuestionWait(config, req, res);
+      return serveQuestionWait(config, req, res);
     }
     if (u.pathname === '/api/plans/wait') {
       if (req.method !== 'POST') return methodNotAllowed(res);
-      return void servePlanWait(config, req, res);
+      return servePlanWait(config, req, res);
     }
     if (u.pathname === '/api/messages/wait') {
       if (req.method !== 'POST') return methodNotAllowed(res);
-      return void serveMessageWait(config, req, res);
+      return serveMessageWait(config, req, res);
     }
     if (u.pathname === '/api/remote-answer') {
       if (req.method !== 'POST') return methodNotAllowed(res);
-      return void serveRemoteAnswerToggle(config, req, res);
+      return serveRemoteAnswerToggle(config, req, res);
     }
     // Fire-and-forget flag from the PermissionRequest hook: a session is showing a
     // permission dialog (see docs/subsystems/permission-notify.md). Display-only.
     if (u.pathname === '/api/permissions/notify') {
       if (req.method !== 'POST') return methodNotAllowed(res);
-      return void servePermissionNotify(config, req, res);
+      return servePermissionNotify(config, req, res);
     }
     // Push trigger for the Stop hook — the other three session events notify from the
     // endpoint they were already POSTing to (see docs/subsystems/push-notify.md).
     if (u.pathname === '/api/notify/event') {
       if (req.method !== 'POST') return methodNotAllowed(res);
-      return void serveNotifyEvent(config, req, res);
+      return serveNotifyEvent(config, req, res);
     }
     if (u.pathname === '/api/notify/test') {
       if (req.method !== 'POST') return methodNotAllowed(res);
-      return void serveNotifyTest(config, req, res);
+      return serveNotifyTest(config, req, res);
     }
     // Dictation: a recorded clip in, text out (see docs/subsystems/dictation.md).
     if (u.pathname === '/api/transcribe') {
       if (req.method !== 'POST') return methodNotAllowed(res);
-      return void serveTranscribe(config, req, res);
+      return serveTranscribe(config, req, res);
     }
     // Spawn a new headless session (see server/lib/spawn.ts). The id-scoped stop
     // route is anchored (`$`), like every id-scoped route below.
@@ -459,50 +535,50 @@ export function createRequestListener(config: Config): http.RequestListener {
       if (req.method !== 'POST') return methodNotAllowed(res);
       const id = decodePath(spawnStop[1]);
       if (id === null) return badRequest(res);
-      return void serveSpawnStop(config, id, req, res);
+      return serveSpawnStop(config, id, req, res);
     }
     if (u.pathname === '/api/spawn') {
       if (req.method !== 'POST') return methodNotAllowed(res);
-      return void serveSpawn(config, req, res);
+      return serveSpawn(config, req, res);
     }
     // A routine run's `session →`: any transcript, whatever its age.
     const row = u.pathname.match(/^\/api\/sessions\/([^/]+)\/row$/);
     if (row) {
       const id = decodePath(row[1]);
       if (id === null) return badRequest(res);
-      return void serveSessionRow(config, id, res);
+      return serveSessionRow(config, id, res);
     }
     const question = u.pathname.match(/^\/api\/sessions\/([^/]+)\/question$/);
     if (question) {
       const id = decodePath(question[1]);
       if (id === null) return badRequest(res);
-      return void serveSessionQuestion(id, res);
+      return serveSessionQuestion(id, res);
     }
     const answer = u.pathname.match(/^\/api\/sessions\/([^/]+)\/answer$/);
     if (answer) {
       if (req.method !== 'POST') return methodNotAllowed(res);
       const id = decodePath(answer[1]);
       if (id === null) return badRequest(res);
-      return void serveSessionAnswer(config, id, req, res);
+      return serveSessionAnswer(config, id, req, res);
     }
     const plan = u.pathname.match(/^\/api\/sessions\/([^/]+)\/plan$/);
     if (plan) {
       const id = decodePath(plan[1]);
       if (id === null) return badRequest(res);
-      return void serveSessionPlan(id, res);
+      return serveSessionPlan(id, res);
     }
     const pr = u.pathname.match(/^\/api\/sessions\/([^/]+)\/pr$/);
     if (pr) {
       const id = decodePath(pr[1]);
       if (id === null) return badRequest(res);
-      return void serveSessionPr(id, res);
+      return serveSessionPr(id, res);
     }
     const planAnswer = u.pathname.match(/^\/api\/sessions\/([^/]+)\/plan-answer$/);
     if (planAnswer) {
       if (req.method !== 'POST') return methodNotAllowed(res);
       const id = decodePath(planAnswer[1]);
       if (id === null) return badRequest(res);
-      return void serveSessionPlanAnswer(config, id, req, res);
+      return serveSessionPlanAnswer(config, id, req, res);
     }
     // Stop a session this dashboard spawned (server/lib/spawn.ts).
     const stop = u.pathname.match(/^\/api\/sessions\/([^/]+)\/stop$/);
@@ -510,20 +586,20 @@ export function createRequestListener(config: Config): http.RequestListener {
       if (req.method !== 'POST') return methodNotAllowed(res);
       const id = decodePath(stop[1]);
       if (id === null) return badRequest(res);
-      return void serveSessionStop(config, id, req, res);
+      return serveSessionStop(config, id, req, res);
     }
     const message = u.pathname.match(/^\/api\/sessions\/([^/]+)\/message$/);
     if (message) {
       const id = decodePath(message[1]);
       if (id === null) return badRequest(res);
-      return void serveSessionMessage(id, res);
+      return serveSessionMessage(id, res);
     }
     const messageAnswer = u.pathname.match(/^\/api\/sessions\/([^/]+)\/message-answer$/);
     if (messageAnswer) {
       if (req.method !== 'POST') return methodNotAllowed(res);
       const id = decodePath(messageAnswer[1]);
       if (id === null) return badRequest(res);
-      return void serveSessionMessageAnswer(config, id, req, res);
+      return serveSessionMessageAnswer(config, id, req, res);
     }
     const chat = req.url && req.url.match(/^\/api\/sessions\/([^/?]+)\/chat(?:[?#]|$)/);
     if (chat) {
@@ -535,7 +611,7 @@ export function createRequestListener(config: Config): http.RequestListener {
     if (spend) {
       const id = decodePath(spend[1]);
       if (id === null) return badRequest(res);
-      return void serveSessionSpend(id, res);
+      return serveSessionSpend(id, res);
     }
     // Anchored on the pathname: an unknown `/api/sessions/:id/<sub>`, under any
     // method, falls to the 404 below instead of answering 200 with detail.
@@ -543,19 +619,20 @@ export function createRequestListener(config: Config): http.RequestListener {
     if (detail) {
       const id = decodePath(detail[1]);
       if (id === null) return badRequest(res);
-      return void serveSessionDetail(config, id, res);
+      return serveSessionDetail(config, id, res);
     }
-    if (u.pathname === '/api/spend') return void serveSpendBatch(u.searchParams, res);
+    if (u.pathname === '/api/spend') return serveSpendBatch(u.searchParams, res);
     if (u.pathname === '/api/sessions') {
       // Query params carry the Settings page's per-device scan knobs (limit /
       // lookback / active), read from the search params, never the path.
-      return void serveSessions(config, res, u.searchParams);
+      return serveSessions(config, res, u.searchParams);
     }
     // No route matched: an /api path is a 404, never the SPA shell — a 200 index.html reads as success to a write under version skew.
     if (u.pathname === '/api' || u.pathname.startsWith('/api/')) return notFound(res);
-    return serveStatic(req.url || '/', res);
+    return serveStatic(req.url || '/', res, clientDist, req.headers);
   };
-  return listener;
+  // The one floor under all of them. The async wrapper makes a handler's synchronous throw a rejection too.
+  return (req, res) => { (async () => route(req, res))().catch((e: unknown) => answerFailure(req, res, e)); };
 }
 
 const server = http.createServer(createRequestListener(config));

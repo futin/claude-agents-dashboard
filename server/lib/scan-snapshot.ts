@@ -14,7 +14,7 @@ import { pendingSessionIds, sweepDecided as sweepDecidedPending } from './pendin
 import { permissionWaits } from './permissions.js';
 import { planSessionIds, sweepDecided as sweepDecidedPlans } from './plans.js';
 import {
-  lastMessageMs, lookbackRefs, parentsWithFreshSubagents, probeProcesses, projectsRoot, scanCandidates, scanSessions, warmSubagentVerdicts
+  findTranscript, lastMessageMs, lookbackRefs, parentsWithFreshSubagents, probeProcesses, projectsRoot, scanCandidates, scanSessions, warmSubagentVerdicts
 } from './scan.js';
 import type { ProcProbe, ScanOptions, TranscriptRef } from './scan.js';
 import { buildSessionRowAsync } from './session-row.js';
@@ -37,10 +37,13 @@ import type { Session, SessionsResponse } from '../../shared/types.js';
  * Runs off the scan tick and only while holds exist, so an idle server does no
  * extra IO — the same shape as the stores' idle reaper in `wait-store.ts`. One transcript read
  * per held wait, and there is at most one per session; the ids resolve from the
- * scan's own listing, so a held wait costs no directory walk.
+ * scan's own listing, so a held wait costs no directory walk. It runs before the poll's own warm, so it warms the files it reads first: cold, a long
+ * transcript would be searched whole in one turn (#1018). The stores are read again after that await, so a wait answered meanwhile is not touched.
  */
-function sweepTerminalDecisions(root: string, transcripts: readonly TranscriptRef[]): void {
-  if (pendingSessionIds().size === 0 && planSessionIds().size === 0) return;
+async function sweepTerminalDecisions(root: string, transcripts: readonly TranscriptRef[]): Promise<void> {
+  const held = new Set([...pendingSessionIds(), ...planSessionIds()]);
+  if (held.size === 0) return;
+  await warmTranscripts([...held].flatMap(id => findTranscript(root, id, transcripts)?.file ?? []));
   const movedOn = (sessionId: string, askedAtMs: number): boolean => {
     const ms = lastMessageMs(root, sessionId, transcripts);
     return ms !== null && ms > askedAtMs;
@@ -146,7 +149,7 @@ export async function scanSnapshot(config: Config, filter: ScanFilter = {}): Pro
   const transcripts = sharedListing(root, probeClock(), POLL_LISTING_MAX_AGE_MS);
   // Before the scan, not after: a wait the terminal already decided must not
   // colour this tick's row blue either.
-  sweepTerminalDecisions(root, transcripts);
+  await sweepTerminalDecisions(root, transcripts);
   // One sweep of the desktop app's store for all it answers (#721): two readers each re-stat every record.
   const desktop = desktopStoreIds();
   // The scan below reads heads, task folds and tails synchronously; cold (the first poll after a restart, a newly listed session) that held the loop for

@@ -156,8 +156,7 @@ export async function run(): Promise<number> {
 
   check(await testAsync('GET /api/sessions/%ZZ is 400 "bad path encoding", not a dead process', async () => {
     await withServer(ENV, async h => {
-      // A bare `decodeURIComponent` here throws synchronously in the request
-      // listener, with no uncaughtException handler — see `decodePath`.
+      // A bare `decodeURIComponent` here would be a 500 from the floor — see `decodePath`.
       const reply = await h.req('/api/sessions/%ZZ');
       assert.equal(reply.status, 400);
       assert.equal(reply.json?.error, 'bad path encoding');
