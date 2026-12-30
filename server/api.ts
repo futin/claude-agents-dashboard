@@ -908,7 +908,10 @@ export function serveUsageHistory(
   const head = { days, sinceT: sinceMs, nowT: nowMs };
   try {
     const series = buildUsageHistory(readSamplesSince(sinceMs, dir), { sinceMs, nowMs });
-    const body: UsageHistoryResponse = { ...recordingState(config.showUsage), ...head, ...series };
+    // An empty range alone cannot tell an empty log from one that ends before it.
+    const newest = series.fiveHour.length === 0 && series.weekly.length === 0 ? readRecentSamples(dir).at(-1) : undefined;
+    const lastT = newest !== undefined && newest.t < sinceMs ? { lastT: newest.t } : {};
+    const body: UsageHistoryResponse = { ...recordingState(config.showUsage), ...head, ...series, ...lastT };
     sendJson(res, 200, body);
   } catch {
     sendJson(res, 200, emptyHistory(days, sinceMs, nowMs, true));

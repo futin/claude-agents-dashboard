@@ -297,7 +297,8 @@ export function thinNotes(models: ModelRateRow[]): { floors: boolean; separation
 }
 
 /** The one line for rows thin on a separation reason, whichever it was. */
-export const SEPARATION_THIN_NOTE = "Rows marked mixed, repriced or unpriced wait until their neighbours' share of the same windows can be priced out.";
+export const SEPARATION_THIN_NOTE = `A row still ${verdictText('thin').label} because it shares its windows with another model waits until that model's share can be priced out`
+  + ' — the Reading column below says why.';
 
 /**
  * The caveat that qualifies every row above rather than adding to them: with the

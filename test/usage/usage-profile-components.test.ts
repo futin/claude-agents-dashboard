@@ -5,13 +5,15 @@ import assert from 'node:assert';
 import { createElement as h } from 'react';
 
 import { $, click, installDom, render, test, type Dom } from '../client-dom.js';
+import type { UsageProfileResponse } from '../../shared/types.js';
 import { usageProfile } from '../visual/fixtures/usage-profile.js';
 
 // Elements are compared as booleans, never handed to `strictEqual`: inspecting a happy-dom node on failure hangs the case.
 export async function run(): Promise<number> {
   console.log('\n=== usage profile component ===\n');
   const dom: Dom = installDom();
-  dom.onFetch(url => (url.includes('/api/usage/profile') ? usageProfile : {}));
+  let profile: UsageProfileResponse = usageProfile;
+  dom.onFetch(url => (url.includes('/api/usage/profile') ? profile : {}));
   const { UsageProfile } = await import('../../client/src/components/usage/UsageProfile.js');
   let p = 0, f = 0;
   const tally = (ok: boolean) => { if (ok) p++; else f++; };
@@ -35,6 +37,23 @@ export async function run(): Promise<number> {
       assert.ok(after === dot, 'the same ⓘ node');
       assert.deepStrictEqual([after.getAttribute('aria-expanded'), tip.style.opacity], ['true', '1']);
       await m.unmount();
+    }));
+
+    tally(await test('the crossing is marked on the chart only when it is still ahead, never on a week already spent', async () => {
+      const walkFrom = (used: number): UsageProfileResponse => ({
+        ...usageProfile,
+        utilizationPct: used,
+        exhaustAt: usageProfile.walk[1].t,
+        walk: usageProfile.walk.map((s, i) => ({ ...s, gain: 2, cum: used + 2 * (i + 1) }))
+      });
+      for (const [used, marks] of [[97, 1], [100, 0]]) {
+        profile = walkFrom(used);
+        const m = await render(h(UsageProfile));
+        assert.ok(m.container.querySelector('.hrchart'), `the chart is drawn at ${used}%`);
+        assert.strictEqual(m.container.querySelectorAll('.crossdot').length, marks, `dots at ${used}%`);
+        assert.strictEqual(m.container.querySelectorAll('.crosstag').length, marks, `tags at ${used}%`);
+        await m.unmount();
+      }
     }));
   } finally {
     await dom.restore();

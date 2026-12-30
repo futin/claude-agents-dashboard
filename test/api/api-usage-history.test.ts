@@ -44,6 +44,12 @@ function call(query: string, dir: string, failFirst = false, showUsage = true): 
   return { status, raw, body: JSON.parse(raw) as UsageHistoryResponse };
 }
 
+/** A log whose only two readings are 11 and 10 days old. */
+function writeOldLog(dir: string): void {
+  const line = (t: number): string => JSON.stringify({ t, utilization: 30, resetsAt: new Date(t + 3_600_000).toISOString() });
+  fs.writeFileSync(path.join(dir, HISTORY_FILE), [line(NOW - 11 * DAY), line(NOW - 10 * DAY)].join('\n') + '\n', 'utf8');
+}
+
 /** A log of one 5-hour window with a weekly reading, an hour of one-minute samples ending at NOW. */
 function writeLog(dir: string): void {
   const lines: string[] = [];
@@ -71,6 +77,8 @@ export function run(): number {
   const empty = fs.mkdtempSync(path.join(tmp, 'empty-'));
   const logged = fs.mkdtempSync(path.join(tmp, 'logged-'));
   writeLog(logged);
+  const old = fs.mkdtempSync(path.join(tmp, 'old-'));
+  writeOldLog(old);
 
   try {
     if (test('days: digits only, clamped to [1, 365], anything else is 7', () => {
@@ -96,6 +104,18 @@ export function run(): number {
       assert.deepStrictEqual(reply.body.weekly, []);
       assert.deepStrictEqual(reply.body.gaps, [{ fromT: reply.body.sinceT, toT: reply.body.nowT }]);
       assert.ok(!('error' in reply.body));
+    })) p++; else f++;
+
+    if (test('lastT present: the range is empty and the log holds an older reading — the newest one', () => {
+      const { body } = call('days=7', old);
+      assert.deepStrictEqual([body.fiveHour, body.weekly], [[], []]);
+      assert.strictEqual(body.lastT, NOW - 10 * DAY);
+    })) p++; else f++;
+
+    if (test('lastT absent: the range holds a reading, there is no log, or the body is the error one', () => {
+      assert.ok(!('lastT' in call('days=30', old).body), 'the readings themselves say it');
+      assert.ok(!('lastT' in call('days=7', empty).body), 'nothing was ever recorded');
+      assert.ok(!('lastT' in call('days=7', old, true).body), 'a failed read knows nothing');
     })) p++; else f++;
 
     if (test('recording switched off: the history is still served, recording false', () => {

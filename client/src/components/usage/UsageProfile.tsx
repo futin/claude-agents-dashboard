@@ -179,7 +179,9 @@ function HeadroomChart({ walk, exhaustAt, startHead, cells, scale, tipHandlers, 
             −{Math.round(-scale.lo)}
           </span>
         )}
-        {cross !== null && (
+        {/* A week already spent has no crossing ahead to mark: its walk starts
+            on the rule, and the server's `exhaustAt` is then only `now`. */}
+        {cross !== null && startHead > 0 && (
           <>
             <span
               className="crossdot"
