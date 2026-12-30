@@ -146,7 +146,8 @@ function commandOf(args) {
 // Every git invocation goes through here so the whole engine shares one hardening pass:
 // `-C <root>` instead of relying on process.cwd, colour and quoting forced off so stdout stays
 // script-safe no matter the user's own config (a hostile `color.ui=always` must not leak escape
-// codes into JSON we parse downstream), and a child env that never opens a prompt, an editor, or
+// codes into JSON we parse downstream), no signature check in a log (R67: `log.showSignature=true` prints the verifier's lines on stdout before each signed
+// commit, `stash list` and `reflog show` included, and each would be read as a commit), and a child env that never opens a prompt, an editor, or
 // an auto-continuing merge. `opts.env` layers on top of `process.env` rather than replacing it —
 // production callers omit it and get the real environment; the test suite passes a fully
 // sandboxed env to run this exact function inside a disposable world. `GIT_EXTERNAL_DIFF` is
@@ -164,7 +165,7 @@ export function git(root, args, opts = {}) {
     GIT_MERGE_AUTOEDIT: 'no',
   }
   delete env.GIT_EXTERNAL_DIFF
-  const argv = ['-C', root, '-c', 'color.ui=never', '-c', 'core.quotepath=off', ...args]
+  const argv = ['-C', root, '-c', 'color.ui=never', '-c', 'core.quotepath=off', '-c', 'log.showSignature=false', ...args]
   // `opts.timeoutMs` is for the calls that talk to the network (gitNetTimeoutMs): GIT_TERMINAL_PROMPT stops a prompt, not a stalled transport. Under
   // `runBounded` an `ssh` or `git-remote-https` grandchild dies with git. `timedOut` is set on that one failure only.
   //
@@ -340,18 +341,23 @@ function refExists(ctx, ref) {
   return git(ctx.root, ['show-ref', '--verify', '--quiet', ref], { env: ctx.env }).status === 0
 }
 
+// The branch `origin/HEAD` names, whether or not `origin/<branch>` exists, or `null` when it is unset or points outside `refs/remotes/origin/`.
+function originHeadBranch(ctx) {
+  const symbolic = git(ctx.root, ['symbolic-ref', 'refs/remotes/origin/HEAD'], { env: ctx.env })
+  if (symbolic.status !== 0) return null
+  // The whole name after the prefix, never the last segment: a trunk may be `release/x`.
+  const ref = symbolic.stdout.trim() // refs/remotes/origin/<branch>
+  const prefix = 'refs/remotes/origin/'
+  return ref.startsWith(prefix) && ref.length > prefix.length ? ref.slice(prefix.length) : null
+}
+
 // §6: the branch `origin/HEAD` points at, else `main`, else `master` — checking each candidate's
 // remote-tracking ref before its local one, since a fresh clone always has the former and a
 // pre-existing local repo being pointed at may only have the latter. Throws `no-trunk` rather
 // than returning a sentinel so every caller gets the refusal for free instead of re-checking.
 export function trunkOf(ctx) {
-  const symbolic = git(ctx.root, ['symbolic-ref', 'refs/remotes/origin/HEAD'], { env: ctx.env })
-  if (symbolic.status === 0) {
-    // The whole name after the prefix, never the last segment: a trunk may be `release/x`.
-    const ref = symbolic.stdout.trim() // refs/remotes/origin/<branch>
-    const prefix = 'refs/remotes/origin/'
-    if (ref.startsWith(prefix) && ref.length > prefix.length) return ref.slice(prefix.length)
-  }
+  const named = originHeadBranch(ctx)
+  if (named !== null) return named
   for (const name of ['main', 'master']) {
     if (refExists(ctx, `refs/remotes/origin/${name}`) || refExists(ctx, `refs/heads/${name}`)) return name
   }
@@ -960,7 +966,7 @@ const SAFE_MUTATE_CONFIG = [
 
 // The commits `revs` selects, newest first. `key` is what a rebase keeps of a commit: its author, author date and subject.
 function commitList(ctx, revs) {
-  const out = gitOk(ctx.root, ['-c', 'log.showSignature=false', 'log', '--format=%H%x00%P%x00%s%x00%an%x00%ae%x00%aI', ...revs, '--'], { env: ctx.env })
+  const out = gitOk(ctx.root, ['log', '--format=%H%x00%P%x00%s%x00%an%x00%ae%x00%aI', ...revs, '--'], { env: ctx.env })
   if (out === '') return []
   return out.split('\n').map((line) => {
     const [sha, parents, subject, ...author] = line.split('\0')
@@ -1028,6 +1034,15 @@ function downloadAhead(ctx, trunk) {
   }
 }
 
+// R68: after origin renamed its default branch, the fetch prunes `origin/<old>` and leaves `origin/HEAD` naming it, so each run would stop on a trunk that is
+// gone. Origin is asked for its default branch, never guessed at: where the trunk is `develop`, a `main` can be a release branch. An `origin/HEAD` that is
+// unset, or whose branch exists, is not touched here. When git cannot set it, `sync` goes on with the old name and stops on it.
+function repairOriginHead(ctx) {
+  const named = originHeadBranch(ctx)
+  if (named === null || refExists(ctx, `refs/remotes/origin/${named}`)) return
+  git(ctx.root, [...SAFE_MUTATE_CONFIG, 'remote', 'set-head', 'origin', '--auto'], { env: ctx.env, timeoutMs: gitNetTimeoutMs(ctx.env) })
+}
+
 // Phase 2 (§4): fetch with prune, get the trunk checked out and tracking `origin/<trunk>`, then
 // rebase it onto the fetched tip so the two-machine flow this skill exists for — commit here, sync
 // there — replays cleanly instead of merging. `git pull` is deliberately never used: it would let
@@ -1042,12 +1057,7 @@ function sync(ctx) {
 
   // Resolved the same way preflight's no-origin/no-trunk checks are, and for the same reason: this
   // must refuse before the fetch below touches anything, rather than fail later with a git error.
-  const { trunk } = repo(ctx.root, { env: ctx.env })
-
-  // Captured before the checkout below can move HEAD, so the payload can name the branch the user
-  // was actually switched off of — `null` covers already being on the trunk, or a detached HEAD.
-  const startBranch = headBranch(ctx)
-  const switchedFrom = startBranch && startBranch !== trunk ? startBranch : null
+  let { trunk } = repo(ctx.root, { env: ctx.env })
 
   // `fetch` writes refs too — it moves every remote-tracking branch it touches — so a hostile
   // `reference-transaction` hook can fail it exactly the way it fails a checkout or a rebase, and
@@ -1058,6 +1068,14 @@ function sync(ctx) {
   if (fetchResult.status !== 0) {
     throw new Stop('fetch-failed', { root: ctx.root, stderr: fetchResult.stderr.trim() })
   }
+  repairOriginHead(ctx)
+  // Read again whether or not that did anything: the fetch itself can bring a renamed branch, and from git 2.48 on it creates an `origin/HEAD` that is unset.
+  trunk = trunkOf(ctx)
+
+  // Captured before the checkout below can move HEAD, so the payload can name the branch the user
+  // was actually switched off of — `null` covers already being on the trunk, or a detached HEAD.
+  const startBranch = headBranch(ctx)
+  const switchedFrom = startBranch && startBranch !== trunk ? startBranch : null
 
   if (uncommitted.length > 0) {
     const head = gitOk(ctx.root, ['rev-parse', 'HEAD'], { env: ctx.env })
@@ -1797,12 +1815,11 @@ function changedPaths(repo, from, to) {
 
 // §5 Stashes, newest first (stash list's own order). A stash commit W has the base as `^1`, the index as `^2` and, for `-u`/`-a`, the untracked
 // files as a root commit `^3`; `files` is the union over all three, so a change that is only staged, or only untracked, still counts.
-// `log.showSignature` is forced off because `stash list` is `log -g` underneath, and a signed base would otherwise splice gpg lines into the parse.
 // The base comes from the reflog subject git writes (`WIP on <b>: …`, or `On <b>: …` with `-m`); branch names cannot hold `:`, so the first colon
 // ends the name, and `(no branch)` is a detached HEAD.
 export function listStashes(repo) {
   const opts = { env: repo.env }
-  const out = gitOk(repo.root, ['-c', 'log.showSignature=false', 'stash', 'list', '--format=%H %ct %gs'], opts)
+  const out = gitOk(repo.root, ['stash', 'list', '--format=%H %ct %gs'], opts)
   if (out === '') return []
   return out.split('\n').map((line) => {
     const [sha, ct] = line.split(' ', 2)
@@ -1858,7 +1875,7 @@ const REBASED_ONTO = /\(finish\): \S+ onto ([0-9a-f]+)$/
 // Local branch `name`'s reflog as `{ sha, action }`, newest first: where each entry put the branch, and git's subject for it. Empty when there is none, it
 // expired, or the read failed.
 function branchReflog(repo, name) {
-  const log = git(repo.root, ['reflog', 'show', '--no-show-signature', '--format=%H %gs', `refs/heads/${name}`, '--'], { env: repo.env })
+  const log = git(repo.root, ['reflog', 'show', '--format=%H %gs', `refs/heads/${name}`, '--'], { env: repo.env })
   if (log.status !== 0) return []
   return log.stdout.split('\n').filter(Boolean).map((line) => ({ sha: line.slice(0, line.indexOf(' ')), action: line.slice(line.indexOf(' ') + 1) }))
 }
@@ -2054,7 +2071,7 @@ export function branchRecords(repo, worktrees = listWorktrees(repo), trunkPrOnly
     else if (now - newest > staleSecs) [bucket, reason] = ['abandoned', `${Math.floor((now - newest) / 86400)}d without commits`]
     else [bucket, reason] = ['active', 'recent']
     const unstarted = bucket === 'merged' && local !== null && !ownWork(name, local.sha)
-    if (unstarted) reason = `no commits of its own yet (${local.proof})`
+    if (unstarted) reason = `merged, but may have no commits of its own yet (${local.proof})`
     const held = unread !== null && UNPROVEN_DELETABLE.has(bucket)
     if (held) bucket = 'protected'
     if (prUnknown || held) reason = `${reason}; PR status unknown (${unread})`
@@ -2302,7 +2319,7 @@ function worktreeQuestion(survey, wt) {
   if (wt.dirty > 0) remove = `${plural(wt.dirty, 'changed or ignored file')} will be lost`
   else if (wt.branch) remove = `Clean; nothing is lost`
   else remove = 'Clean, but commits reachable only from its HEAD become unreachable'
-  if (rec?.unstarted) remove += `; branch ${wt.branch}, which has no commits yet, is deleted with it`
+  if (rec?.unstarted) remove += `; branch ${wt.branch}, which is merged but may have no commits of its own yet, is deleted with it`
   else if (rec?.bucket === 'merged') remove += `; merged branch ${wt.branch} is deleted with it`
   else if (wt.branch) remove += `; branch ${wt.branch} is kept`
   return {
@@ -2852,16 +2869,10 @@ function pushTrunk(ctx) {
   const ahead = Number(gitOk(ctx.root, ['rev-list', '--count', `${trackingRef}..refs/heads/${r.trunk}`], { env: ctx.env }))
   if (ahead === 0) return { pushed: false, reason: 'nothing-to-push', ahead }
 
-  // An explicit `<src>:<dst>` refspec, both full refnames, so this never depends on which branch
-  // happens to be checked out or on the user's own `push.default`. Never `--force`/`+refspec`
-  // (§10 invariant 4/6): a non-fast-forward rejection — the other machine got there first — is
+  // Never `--force`/`+refspec` (§10 invariant 4/6): a non-fast-forward rejection — the other machine got there first — is
   // folded into the same `rejected` outcome as any other non-zero exit (a missing remote, a
   // network failure); §10.6 only needs "did the push land", not why it didn't.
-  const pushResult = git(
-    ctx.root,
-    [...SAFE_MUTATE_CONFIG, 'push', 'origin', `refs/heads/${r.trunk}:refs/heads/${r.trunk}`],
-    { env: ctx.env, timeoutMs: gitNetTimeoutMs(ctx.env) },
-  )
+  const pushResult = pushHead(r, r.trunk)
   if (pushResult.status !== 0) return { pushed: false, reason: 'rejected', ahead, detail: pushResult.stderr.trim() }
 
   return { pushed: true, reason: 'pushed', ahead }
@@ -2976,7 +2987,7 @@ function issueNow(ctx, r, a) {
 // have been reopened and closed a second time.
 function issueConfirmed(r, a, closed) {
   if (closed === null) return false
-  const shown = git(r.root, ['-c', 'log.showSignature=false', 'log', '-1', '--format=%ct', a.expectTip], { env: r.env })
+  const shown = git(r.root, ['log', '-1', '--format=%ct', a.expectTip], { env: r.env })
   return shown.status === 0 && issueHold(a.issue, closed, [Number(shown.stdout.trim())], Math.floor(Date.now() / 1000)) === null
 }
 
@@ -3030,9 +3041,8 @@ function removeWorktree(ctx, r, a) {
   return ['done', null]
 }
 
-// Invariant 4: never forced, so a branch the other machine already pushed under the same name is a rejection to report, not work to overwrite.
-// Explicit full refnames on both sides keep the user's `push.default` and `remote.origin.push` out of it; `-u` is what makes the pushed branch
-// track `origin/<b>`. `--no-follow-tags` because a `push.followTags` config would otherwise publish tags nobody chose to push.
+// Invariant 4: never forced, so a branch the other machine already pushed under the same name is a rejection to report, not work to overwrite. `-u` is what
+// makes the pushed branch track `origin/<b>`. `--no-follow-tags` because a `push.followTags` config would otherwise publish tags nobody chose to push.
 function pushBranch(r, a) {
   if (a.target === r.trunk) return ['skipped', 'protected'] // R23: the trunk is published by push-trunk alone, behind verify
   if (r.downgraded) return ['skipped', 'downgraded']
@@ -3044,7 +3054,52 @@ function pushBranch(r, a) {
   return ['done', null]
 }
 
-// Every push `apply` makes, a deletion included: one that times out ends the network part of this run (R55).
+// Whether pushing `ref` can send a file that Git LFS stores: `filter=lfs` stands in a `.gitattributes` of its tip, in one that a commit origin does not have
+// yet added or dropped (that commit's pointers go out too), or in `.git/info/attributes`. A check that fails counts as yes: git-lfs then finds the objects
+// itself, and sends nothing when there are none.
+function usesLfs(r, ref) {
+  const opts = { env: r.env }
+  const inTip = git(r.root, ['grep', '-q', '-F', '--no-recurse-submodules', 'filter=lfs', ref, '--', '*.gitattributes'], opts)
+  if (inTip.status !== 1) return true
+  // Every commit is read, a merged side branch and the merges themselves included, whatever the user's `log.diffMerges` says.
+  const every = ['--full-history', '--diff-merges=separate', '--no-ext-diff', '--no-textconv', '-Gfilter=lfs']
+  const inHistory = git(r.root, ['log', '-1', '--format=%H', ...every, ref, '--not', '--remotes=origin', '--', '*.gitattributes'], opts)
+  if (inHistory.status !== 0 || inHistory.stdout.trim() !== '') return true
+  try {
+    return fs.readFileSync(path.join(r.commonDir, 'info', 'attributes'), 'utf8').includes('filter=lfs')
+  } catch (err) {
+    return err.code !== 'ENOENT'
+  }
+}
+
+// R69: every push runs with hooks off, and Git LFS uploads its objects from the `pre-push` hook, so without this only the pointers would go out and GitHub
+// refuses a push whose objects it does not have. When the push may carry LFS files (`usesLfs`), git-lfs gets the line git would write to that hook.
+// `null` means push on: nothing to upload, all of it uploaded, or no git-lfs on this machine, where the push is what it always was. Any other result is the
+// failed upload, to be returned as the push's own. `help.autocorrect` is off because it would have git run some other command in place of a missing `lfs`. Only
+// the line that names `lfs` means not installed: a failed upload can carry git's same words about a credential helper that is gone.
+function uploadLfs(r, ref) {
+  const opts = { env: r.env }
+  if (!usesLfs(r, ref)) return null
+  const sha = gitOk(r.root, ['rev-parse', ref], opts)
+  const known = git(r.root, ['rev-parse', '--verify', '-q', ref.replace('refs/heads/', 'refs/remotes/origin/')], opts)
+  const remoteSha = known.status === 0 ? known.stdout.trim() : '0'.repeat(sha.length)
+  const res = git(r.root, [...SAFE_MUTATE_CONFIG, '-c', 'help.autocorrect=0', 'lfs', 'pre-push', 'origin'], {
+    ...opts,
+    input: `${ref} ${sha} ${ref} ${remoteSha}\n`,
+    timeoutMs: gitNetTimeoutMs(r.env),
+  })
+  if (res.timedOut) stalledNetwork.add(r.root)
+  return res.status === 0 || /^git: 'lfs' is not a git command/m.test(res.stderr) ? null : res
+}
+
+// The one push of a branch, the trunk included; `test/guards/git-sync-git-calls.test.ts` holds that, so none can go out without its LFS objects. An explicit
+// `<src>:<dst>` refspec, both full refnames, so it never depends on the checked-out branch or on the user's `push.default` and `remote.origin.push`.
+function pushHead(r, name, flags = []) {
+  const ref = `refs/heads/${name}`
+  return uploadLfs(r, ref) ?? applyPush(r, [...flags, 'origin', `${ref}:${ref}`])
+}
+
+// Every push, a deletion included: one that times out ends the network part of this run (R55).
 function applyPush(r, args) {
   const res = git(r.root, [...SAFE_MUTATE_CONFIG, 'push', ...args], { env: r.env, timeoutMs: gitNetTimeoutMs(r.env) })
   if (res.timedOut) stalledNetwork.add(r.root)
@@ -3052,8 +3107,7 @@ function applyPush(r, args) {
 }
 
 function pushWithUpstream(r, name) {
-  const ref = `refs/heads/${name}`
-  return applyPush(r, ['--no-follow-tags', '-u', 'origin', `${ref}:${ref}`])
+  return pushHead(r, name, ['--no-follow-tags', '-u'])
 }
 
 // Invariant 3: the delete carries a lease on the remote tip the survey saw, with the expected value spelled out so it is checked against origin
@@ -3112,9 +3166,9 @@ function deleteLocal(ctx, r, a) {
 
 // §10.5: where a stash sits in `stash list` right now, or null when it is no longer there. Indexes shift whenever an earlier stash is dropped or
 // branched — by this very run, or by hand between survey and apply — so a drop resolves its index here, immediately before it runs, and never
-// from one remembered earlier. `log.showSignature` off for the same reason as `listStashes`: `stash list` is `log -g` underneath.
+// from one remembered earlier.
 export function stashIndexOf(ctx, sha) {
-  const out = gitOk(ctx.root, ['-c', 'log.showSignature=false', 'stash', 'list', '--format=%H'], { env: ctx.env })
+  const out = gitOk(ctx.root, ['stash', 'list', '--format=%H'], { env: ctx.env })
   const i = out === '' ? -1 : out.split('\n').indexOf(sha)
   return i === -1 ? null : i
 }

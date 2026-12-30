@@ -967,3 +967,26 @@ test('T7.30 a partial clone whose downloads hang waits for one timeout, not one 
   assert.equal(p.pids().length, 1)
   assert.ok(took >= 3000 && took < 20_000, `${took} ms`)
 })
+
+// #1002, R67: with `log.showSignature` on, git prints the verifier's lines on stdout before each signed commit, and each one read as a commit of its own.
+test('B2.10 a signed commit under log.showSignature=true is carried as one commit, with its own subject as the title', (t) => {
+  const w = world(t)
+  w.rules(PR_ONLY)
+  w.signCommits()
+  const sha = w.commit(w.a, { file: 'signed.txt', content: 'x\n', msg: 'fix: signed one' })
+  assert.match(w.git(w.a, 'log', '-1'), /^gpg: Signature made/m, 'precondition: git prints the signature lines')
+  const { carry } = surveyOf(w)
+  assert.deepEqual(carry.commits, [{ sha, subject: 'fix: signed one' }])
+  assert.equal(carry.title, 'fix: signed one')
+})
+
+test('T7.31 a signed commit under log.showSignature=true still reads in the reflog as the branch\'s own landed work (R50, R67)', (t) => {
+  const w = world(t)
+  w.rules([])
+  w.signCommits()
+  branch(w, 'feat')
+  w.git(w.a, 'merge', '--ff-only', 'feat')
+  const feat = surveyOf(w).branches.find((b) => b.name === 'feat')
+  assert.equal(feat.bucket, 'merged')
+  assert.equal(feat.unstarted, false)
+})

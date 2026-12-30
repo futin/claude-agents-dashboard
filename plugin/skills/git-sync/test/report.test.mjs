@@ -745,3 +745,14 @@ test('T13.25 after a real verify, a red check prints FAIL and a green one pass',
     assert.deepEqual(sectionOf(markdown, 'Trunk'), [line], markdown)
   }
 })
+
+// #1002, R67: the same lines used to be printed as commits of the run when no `sync` had saved the list.
+test('T13.26 a signed commit under log.showSignature=true is one line under ## Committed, before a sync', (t) => {
+  const w = world(t)
+  w.signCommits()
+  ok(w, 'preflight')
+  const tip = w.commit(w.a, { file: 'signed.txt', content: 'x\n', msg: 'fix: signed one' })
+  const { markdown } = reportOf(w)
+  assert.deepEqual(sectionOf(markdown, 'Committed'), [`- ${short(w, tip)} fix: signed one`])
+  assert.doesNotMatch(markdown, /gpg:/)
+})
