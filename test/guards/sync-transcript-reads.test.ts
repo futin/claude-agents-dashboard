@@ -45,7 +45,7 @@ const ALLOWED: Record<string, Record<string, { uses: number; why: string }>> = {
     readTranscript: {
       uses: 4,
       why: 'the row and the account filter, whose tails the poll warms first; a subagent verdict, which warmSubagentVerdicts fills first; '
-        + 'and lastMessageMs, one file per open question or plan',
+        + 'and lastMessageMs, one file per open question or plan, which the sweep warms first',
     },
     readAgentsCached: { uses: 1, why: 'the row\'s running check, whose fold the poll and the row route warm first' },
   },

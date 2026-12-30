@@ -117,8 +117,8 @@ function resetStores(): void {
 }
 
 /**
- * Run `fn` against a live server built from `envBody`. `wrap`, when given, wraps the route table's listener — how a test turns a synchronous throw,
- * which would otherwise kill this whole process, into a failed case. Every state file (settings, remote state, plugin-trim) lands in the case's temp
+ * Run `fn` against a live server built from `envBody`. `wrap`, when given, wraps the route table's listener — how a test breaks a response before a
+ * handler sees it (`api-floor.test.ts`). Every state file (settings, remote state, plugin-trim) lands in the case's temp
  * home through DASHBOARD_STATE_DIR — or in `opts.stateDir` when given, for a case that seeds a state dir of its own.
  *
  * The server is closed with `closeAllConnections()` first: a held wait keeps a
