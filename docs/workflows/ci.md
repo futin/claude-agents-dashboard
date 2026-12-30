@@ -170,5 +170,5 @@ A dispatch `sha` must be a commit on `main`; any other commit fails with `target
     - .github/workflows/release.yml
     - .github/pull_request_template.md
   kind: workflow
-  verified: 7b75ae1917c8e25249c5d0ab4e16f13da9a22b82
+  verified: c0c2e1f437daec630b4a2e5bf457372e380224be
 -->
