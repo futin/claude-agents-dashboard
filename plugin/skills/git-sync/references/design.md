@@ -75,12 +75,15 @@ A branch is **merged** when any one proof holds:
 | M3 | squash merge | a synthetic commit carrying the tip's tree with the merge-base as its only parent is patch-equivalent to something in `<ref>` (the `git cherry` check again) |
 | M4 | merged PR | GitHub only, when `gh` is installed and authenticated: a merged PR whose base is the trunk and whose head SHA equals the current tip, or is an ancestor of it with every commit from head to tip already on `origin/<trunk>` (R39). A tip that diverged from the PR head is not proof. |
 | M5 | merged PR that grew after the tip | GitHub only, as M4: a merged PR whose base is the trunk and whose final head has the tip as an ancestor — the PR got more commits after the branch last moved here (R43). The head is fetched from `refs/pull/<n>/head` when this repo lacks it. |
+| M6 | work merged through another branch's PR | GitHub only: no PR of the branch's own name proves the tip, but GitHub links the tip itself to a merged PR whose base is the trunk and whose final head is the tip or has it as an ancestor (R74). |
 
 A `[gone]` upstream is never proof on its own. Each present tip (local, remote) needs its own proof; M4 and M5 judge each tip against the branch's
-merged PRs separately, so a local tip M5 proves and a remote tip at the PR head that M3 or M4 proves make a merged branch (R42, R43).
+merged PRs separately, and M6 is asked only for a tip they leave unproven, so a local tip M5 proves and a remote tip at the PR head that M3 or M4 proves make a
+merged branch (R42, R43).
 
 A branch no proof holds for is **superseded** (R38) when its work reached the trunk by content alone: every path it changed since its merge-base with
-`origin/<trunk>` is identical there (same mode and blob, or absent on both sides for a deletion). A branch with no changed paths at all — an empty
+`origin/<trunk>` is identical there (same mode and blob, or absent on both sides for a deletion), or was so in one earlier commit on the trunk's own line that
+no later commit says it reverts (R73). A branch with no changed paths at all — an empty
 "verification only" commit — counts. This catches a squash that also carried other files (M3 misses it) and a tip rebased or amended after its PR merged
 (M4 misses it). It is not a merge proof: the branch's commits and messages are not on the trunk, only their end state, so it never joins the merged set.
 It is always judged on `origin/<trunk>`, whichever ref the merge proofs use, and offered only when the PR lookup answered (R17, R48).
@@ -89,8 +92,8 @@ Buckets, first match wins:
 
 | Bucket | Condition | Outcome |
 | --- | --- | --- |
-| `protected` | has an open PR (the PR lookup of M4 and M5), is checked out in a locked worktree, or is the current HEAD; or would be one of the three unproven buckets below, on a GitHub remote whose PR lookup gave no answer (R48) | never offered for deletion |
-| `merged` | any of M1–M5 | offered for deletion in one confirmation; an unstarted one (it may have no commit of its own yet, R50) that a worktree holds is left out, and that worktree is asked about |
+| `protected` | has an open PR (the PR lookup by branch name), is checked out in a locked worktree, or is the current HEAD; or would be one of the three unproven buckets below, on a GitHub remote whose PR lookup gave no answer (R48) | never offered for deletion |
+| `merged` | any of M1–M6 | offered for deletion in one confirmation; one whose worktree is not clean, not idle or, when unstarted (R50), holds a commit found nowhere else is left out, and that worktree is asked about (R75) |
 | `superseded` | no merge proof, every unproven tip superseded | asked on its own; the user ticks which to delete; never pushed, never deleted unattended |
 | `gone-unproven` | upstream is gone, no proof | asked, whatever its age, labelled "remote deleted, not provably merged" |
 | `abandoned` | unmerged, and the newer of its local and remote tip committer dates is older than the stale threshold (default 30 days) | asked; the user picks which to delete |
@@ -105,7 +108,14 @@ Stashes are listed by SHA with age, base branch and changed-file count. Worktree
 runs automatically at the start of `apply` (survey stays read-only) because it only clears metadata for worktrees whose directory is already gone.
 A clean worktree on a `merged` branch is removed as part of that branch's deletion. A dirty worktree, or one on an unmerged branch, is asked about. A locked
 worktree is never touched. A merged branch checked out in a dirty worktree leaves the merged set: it is deleted only if the user chooses to remove that
-worktree, and kept otherwise. So does an unstarted branch (R50) in any worktree, clean or dirty, unless only the worktree's metadata is left.
+worktree, and kept otherwise. So does an unstarted branch (R50) in a worktree when the two hold a commit found nowhere else.
+
+A worktree is **idle** when nobody made it, committed, switched or reset in it for 24 hours. No standing answer takes one that is not (R75): it is asked about.
+A worktree that a process of this user has its working directory in is never removed and never offered, and `apply` looks again right before each removal. When
+the process check gives no answer, every worktree counts as in use.
+
+An ignored file counts as a change unless it is under a junk directory (R14), is a file the main tree has at the same path byte for byte, or is at or under a
+path in `git-sync.disposable` (R72). An untracked or modified file always counts.
 
 **Issue done** (R66) is a fact beside the bucket, looked up only with `survey --source github`. It is no merge proof: the branch keeps its bucket, and the
 report never calls it merged. The issue is the number that is the last `/` segment of the branch name, alone or followed by `-`: `backlog/864`,
@@ -118,7 +128,7 @@ a number further in (`mongoose-9-upgrade`). A branch is in `issueDoneSet` when a
 4. The branch is not `protected`, and GitHub answered whether it has an open PR.
 5. It exists locally. A remote-only branch is presumed to be the other machine's.
 6. Its bucket is not `merged`: those have their own question, and `Keep all` there keeps them. That leaves out an unstarted branch too (R50).
-7. Every worktree that holds it is clean, ignored files counted except the fixed junk list (R14).
+7. Every worktree that holds it is clean, ignored files counted as above, and no process runs in it (R75).
 
 When the issue is closed as completed but line 2, 3 or 7 fails, the record's `reason` says which. A branch in the set goes with its clean worktrees and its
 copy on `origin`, which stays in a downgraded repo (§6).
@@ -141,7 +151,8 @@ copy on `origin`, which stays in a downgraded repo (§6).
   the proof ref for every merged-ness check is `origin/<trunk>` rather than the local trunk, since the local commits ahead of origin can never land
   directly: a branch merged only into those is not merged. Local trunk commits ahead of origin are instead offered to the user as a carry (§7).
 - Per-repo overrides are local git config, deliberately not a committed file, so a shared repo stays untouched: `git-sync.push`, `git-sync.checks`
-  (a shell command replacing discovery), `git-sync.staleDays`. They are per machine and must be set on each box.
+  (a shell command replacing discovery), `git-sync.staleDays`, and `git-sync.disposable`, an ignored path from the repo root whose files may go with a removed
+  worktree (R72), added once per path with `git config --add`. They are per machine and must be set on each box.
 
 ## 7. Decision round
 
@@ -160,7 +171,8 @@ questions spread over consecutive calls, still asked back to back before anythin
 
 Choosing to delete a branch whose worktree the user keeps is skipped at apply time by invariant 1 and reported as such. An unanswered question means
 keep — no destructive or outward action happens without an answer. A session with no AskUserQuestion answers with `survey.unattended` instead (R37): the
-merged set goes (`"merged": "all"`), and so does every offered worktree on a merged branch, dirty or not, unless that branch is unstarted (R50). `apply` still
+merged set goes (`"merged": "all"`), and so does every offered worktree on a merged branch, dirty or not, unless that branch is unstarted (R50) or the
+worktree is not idle (R75). `apply` still
 keeps one whose merge is not on `origin/<trunk>` (R61). Nothing else is answered, so superseded, abandoned, gone-unproven and unpushed branches, stashes and
 unmerged or detached worktrees are kept and asked in prose after the report. A session whose questions nobody was there to answer does the same (R49); a
 question the user skipped keeps what it offered.
@@ -331,10 +343,15 @@ stub returning canned JSON. Commit dates are fixed with `GIT_COMMITTER_DATE`. Ca
 - Unpublished merge (R61): with red checks a full unattended run keeps a dirty worktree merged only into the local trunk, with its file and its branch, and a
   picked Remove does the same; once the trunk is on origin both go.
 - Unstarted (R50): a full unattended run over a fresh dirty worktree leaves its untracked file on disk, also when `sync` rebased the trunk commit it was cut
-  from; a clean one is asked about under every standing answer; with no worktree the branch is in the merged set. A branch whose own commit was
-  fast-forward merged is not unstarted; the same branch moved to a newer trunk, or without its reflog, is. So is a branch cut from a feature branch that
-  was then squash- or rebase-merged, one whose own commit was dropped, reset, reverted or landed earlier, and one checked out from origin. A squash-merged
+  from; a clean one made in the last 24 hours is asked about under every standing answer; with no worktree the branch is in the merged set. A branch whose own
+  commit was fast-forward merged is not unstarted; the same branch moved to a newer trunk, or without its reflog, is. So is a branch cut from a feature branch
+  that was then squash- or rebase-merged, one whose own commit was dropped, reset, reverted or landed earlier, and one checked out from origin. A squash-merged
   branch whose own commit was amended, rebased, folded into another or had the trunk merged in after it is not.
+- Landed work and idle worktrees (`landed.test.mjs`, R71–R75): a merged PR of the branch's own name beats a reflog without its first entry, but not for a tip on
+  the trunk; identical and listed ignored files are no changes, an untracked file under a listed path is; content that landed once counts after the trunk moved
+  on, not when a later commit reverts it nor when its files never stood there together; a tip in another branch's merged PR goes, local, remote or both, and an
+  open, closed or otherwise based PR, a head without the tip and a failed call prove nothing; an unused worktree goes after 24 hours and not at 23, unless a
+  file, a reset-away commit or a detached one is in it; a process in the worktree holds it in the survey and in `apply`.
 - Stashes: `stash-branch` produces base + one commit with the stash's changes and drops the stash; a conflicting stash is kept; dropping one stash does not
   retarget an action aimed at another. A stash with a `.env` or a token is kept with no branch here or on origin, for both branch answers, and the other
   actions still run; a stash that deletes a committed `.env` is branched.
@@ -704,6 +721,24 @@ Rulings made while the tasks were implemented that change behaviour this spec de
   take is kept and listed. It is not the `unattended` preset (R37), which removes a dirty worktree on a merged branch; `unattended` is empty in this mode, so a
   session that plans it by mistake cannot do that. The report also printed `(active): recent` for a branch nobody had touched in 28 days. `active`, `abandoned`
   and `gone-unproven` now read `unmerged` there, with `last commit 28 days ago` as the reason; the bucket ids in the state files are unchanged.
+- R71 — a merged PR of the branch's own name shows that the branch was started (2026-12-30, the user's call, as R72–R75; narrows R50). A rebase that brought in
+  other changes to the same file, a reflog without its first entry and work taken back out each made `ownWork` say no, although GitHub had merged that very
+  branch. The PR settles it, for a tip that is not on the trunk: one that is can be a branch made anew under an old name.
+- R72 — disposable ignored files. R14 keeps a worktree for any ignored file, which kept every worktree that a tool had copied its settings file into. A file the
+  main tree has byte for byte is no loss. For scratch folders the user lists the paths in `git-sync.disposable`; none is built in, since the engine cannot tell
+  one repo's scratch from another's only copy. Only ignored files are ever left out, so a listed path never hides work that could be committed.
+- R73 — superseded looks at the trunk's history (widens R38). The trunk usually edits the same files again, and from then on R38 never held. `landedAt` walks
+  the first-parent line from the merge-base once and stops at the first commit where all the changed paths read as in the tip. The landing must be whole: files
+  that landed one by one with others already changed in between do not count. A later commit that names the landing in `This reverts commit` or by the
+  `Revert "<subject>` title GitHub writes cancels it. It stays a content match and no merge proof, so its buckets, questions and `--auto-clean` rule are R38's.
+- R74 — M6, a merged PR of another branch. A branch merged into a run branch, or renamed before its PR, has no PR under its own name. The survey asks GitHub for
+  the PRs linked to each tip still unproven, 50 per call. GitHub links more than the commits a PR holds, so git must confirm that the PR's head holds the tip.
+  A commit GitHub does not have is linked to none. Following a stacked PR whose base is another branch was left out: only a PR based on the trunk counts.
+- R75 — worktrees nobody uses (narrows R50). An unused worktree was kept forever, since a fresh one looks the same. Its age tells them apart: the newest of
+  `gitdir`, `HEAD`, `logs/HEAD`, `ORIG_HEAD` and `COMMIT_EDITMSG` in its git dir, not the index, which any `git status` rewrites. After 24 hours it goes when it
+  is clean and every commit in its reflogs is on the trunk or below the tip. The same wait now holds for every standing answer, so a session that has just
+  merged its PR is not cut off. A process with its working directory inside, read from `/proc` or `lsof`, holds the worktree against any answer, the user's own
+  too. A process that only has files open there is not seen.
 - Phase B (2026-10-15): PR-only trunks — `main` of the dashboard repo accepts changes only through a pull request, so git-sync reads the trunk's rules
   (§6), never pushes a PR-only trunk, and offers to carry its local commits to a PR branch (`carry-trunk`, invariant 11). The design and the rest of the
   release pipeline are in `docs/superpowers/specs/2026-10-15-release-pipeline-design.md`.

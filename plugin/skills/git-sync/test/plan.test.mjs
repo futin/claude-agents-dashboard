@@ -17,8 +17,10 @@ function branch(w, name, { daysAgo, push = false, dir = w.a } = {}) {
   return tip
 }
 
-function surveyOf(w) {
-  const result = w.cli(w.a, ['survey'])
+// The real wait of R75, which `world` turns off: with it, a worktree the test has just made is one somebody may still be using.
+const REST = { GIT_SYNC_WORKTREE_REST_SECS: '86400' }
+function surveyOf(w, env) {
+  const result = w.cli(w.a, ['survey'], env)
   assert.equal(result.status, 0, result.stdout + result.stderr)
   return result.json
 }
@@ -395,15 +397,15 @@ test('T8.12b an unstarted branch in a clean worktree is out of the merged set, a
   const w = world(t)
   w.rules([])
   freshWorktree(w)
-  const s = surveyOf(w)
+  const s = surveyOf(w, REST)
   assert.equal(recordOf(s, 'fresh').bucket, 'merged')
   assert.equal(recordOf(s, 'fresh').unstarted, true)
-  assert.equal(recordOf(s, 'fresh').reason, 'merged, but may have no commits of its own yet (M1)')
+  assert.equal(recordOf(s, 'fresh').reason, 'merged, but may have no commits of its own yet (M1); its worktree was used in the last 24 hours')
   assert.deepEqual(s.mergedSet, [])
   assert.ok(byId(s, `worktree:${realWt(w, 'fresh')}`))
   assert.deepEqual(s.unattended, {})
 
-  const auto = w.cli(w.a, ['survey', '--auto-merged', '--auto-clean'])
+  const auto = w.cli(w.a, ['survey', '--auto-merged', '--auto-clean'], REST)
   assert.equal(auto.status, 0, auto.stdout + auto.stderr)
   assert.deepEqual(auto.json.auto, {})
   assert.ok(byId(auto.json, `worktree:${realWt(w, 'fresh')}`))
@@ -477,7 +479,7 @@ for (const own of [true, false]) {
     w.git(w.b, 'push', 'origin', 'main')
     w.git(w.a, 'pull', '--ff-only')
     w.git(w.a, 'worktree', 'add', path.join(w.root, 'wt theirs'), 'theirs')
-    const s = surveyOf(w)
+    const s = surveyOf(w, REST)
     assert.equal(recordOf(s, 'theirs').local.proof, 'M2')
     assert.equal(recordOf(s, 'theirs').unstarted, true)
     assert.deepEqual(s.mergedSet, [])
@@ -544,7 +546,7 @@ for (const [proof, land] of Object.entries(LANDINGS)) {
     const w = world(t)
     w.rules([])
     const wt = nextWorktree(w, { land })
-    const auto = w.cli(w.a, ['survey', '--auto-merged', '--auto-clean'])
+    const auto = w.cli(w.a, ['survey', '--auto-merged', '--auto-clean'], REST)
     assert.equal(auto.status, 0, auto.stdout + auto.stderr)
     assert.equal(recordOf(auto.json, 'next').local.proof, proof)
     assert.equal(recordOf(auto.json, 'next').unstarted, true)
@@ -725,7 +727,7 @@ test('T8.12j a branch pushed with no commits and checked out from origin is unst
   w.git(w.b, 'push', 'origin', 'main', 'main~1:refs/heads/fresh')
   w.git(w.a, 'pull', '--ff-only')
   w.git(w.a, 'worktree', 'add', path.join(w.root, 'wt fresh'), 'fresh')
-  const s = surveyOf(w)
+  const s = surveyOf(w, REST)
   assert.equal(recordOf(s, 'fresh').local.proof, 'M1')
   assert.equal(recordOf(s, 'fresh').unstarted, true)
   assert.deepEqual(s.mergedSet, [])
