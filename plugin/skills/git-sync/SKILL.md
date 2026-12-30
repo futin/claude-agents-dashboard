@@ -38,8 +38,8 @@ build it yourself: it sits under the git common dir, which is not always `<root>
 `/git-sync` takes four opt-in flags. Pass each one, as typed, to `survey` (phase 3) and nowhere else. None of them lowers a safety check: `apply` checks
 every deletion they name again right before it runs, exactly as it does for one the user ticked.
 
-- `--auto-merged`: delete every branch proven merged, with its clean worktrees, without asking the `merged` question. A worktree whose branch has no
-  commits of its own yet, or whose own work cannot be shown to have landed, is still asked about.
+- `--auto-merged`: delete every branch proven merged, with its clean worktrees, without asking the `merged` question. That includes a worktree somebody made and
+  never used. A worktree used in the last 24 hours is still asked about, and so is one that holds a commit found nowhere else.
 - `--auto-clean`: remove every clean worktree on a superseded, abandoned or gone-unproven branch (the branch is kept), and delete a superseded branch
   when all its worktrees are clean. Without asking those questions. Never touches a dirty worktree, a detached one, an active or protected branch,
   or an abandoned or gone-unproven branch itself.
@@ -49,10 +49,15 @@ every deletion they name again right before it runs, exactly as it does for one 
   last commit lies between the issue's creation and its closing. This is no merge proof: the commits are usually on no other branch. The recovery line in the
   report brings them back, but only for some weeks, until git drops commits that no branch holds. A branch is always kept when it has an open PR, when a
   worktree on it has uncommitted or ignored files (a folder that tools make again, such as `node_modules` or `dist`, does not count), when it has a commit
-  newer than the closing, and when GitHub gave no answer. Nothing checks whether a server or another session still runs in a clean worktree.
+  newer than the closing, and when GitHub gave no answer.
 - `--no-questions`: ask nothing. The other flags still do what they say; everything they do not cover is kept: no other branch is deleted, none is pushed, no
   stash is touched, no other worktree is removed, and no PR is opened for the trunk's local commits. Alone it cleans up nothing. A worktree with uncommitted
   files always stays, also on a merged branch. The report lists what was left out under `## Not asked`.
+
+No flag, and no answer, removes a worktree that a process of this user runs in, such as a server or another session. Ignored files count as changes, bar three
+kinds: folders that tools make again, a file the main tree has with the very same content, and the paths the user listed with
+`git config --add git-sync.disposable <path>`, from the repo root and once per path. Never set that yourself: suggest it when a worktree stays only for such
+files.
 
 The answered items are missing from `survey.rounds`; `survey.auto` holds their answers and `plan` folds them in by itself, so the answers you pass
 hold only what the user chose in the round. `survey.autoModes` says which flags were on (`merged`, `clean`, `source` for `--source github`, and
@@ -91,7 +96,8 @@ hold only what the user chose in the round. `survey.autoModes` says which flags 
 3. **Survey.** `node "${CLAUDE_PLUGIN_ROOT}/skills/git-sync/tools/git-sync.mjs" survey`, plus each of `--auto-merged`, `--auto-clean`, `--source github`
    and `--no-questions` that the user invoked `/git-sync` with, as typed (see Options above). Read-only. With many branches, or in a partial clone, it can take minutes: give the
    call an explicit long tool timeout. It classifies every branch into `protected`, `merged`,
-   `superseded` (every changed file already identical on `origin/<trunk>`, but no merge proof), `gone-unproven`, `abandoned` or `active`, lists
+   `superseded` (every changed file is on `origin/<trunk>` as the branch has it, or was in one of its commits, but no merge proof),
+   `gone-unproven`, `abandoned` or `active`, lists
    stashes and worktrees, and hands back the decision round ready to ask: `rounds` (a list of calls,
    each a list of at most 4 questions), `followups.merged`, and `unattended`, the answers to use when there is no AskUserQuestion or nobody answers it. When
    `remoteKind` is `github` and `gh` is `absent`, open-PR protection was off for this run — a branch with an open PR can be offered as merged — so say that in one line right before the decision round, not only at the end.
@@ -110,7 +116,7 @@ hold only what the user chose in the round. `survey.autoModes` says which flags 
    answer back. Ask `followups.merged` only when the user chose `Let me pick` on the `merged` question, right after the call that held it. Without
    AskUserQuestion, follow the hard rule instead: run `node "${CLAUDE_PLUGIN_ROOT}/skills/git-sync/tools/git-sync.mjs" plan --unattended`, which
    plans `survey.unattended` as it stands, and run every phase after it. Those answers remove merged branches and every worktree on a merged branch,
-   dirty ones included, except a worktree whose branch has no commits of its own yet (another session may have just made it) or whose own work cannot be
+   dirty ones included, except a worktree used in the last 24 hours, and a dirty one whose branch has no commits of its own yet or whose own work cannot be
    shown to have landed, and keep everything else; with `--source github` they also remove the branches of `survey.issueDoneSet`, with their clean worktrees
    and their copies on `origin`. List the questions they left unanswered in prose after the report. `apply` still keeps a worktree,
    picked or not, whose branch's merge is not on origin yet, as after a refused trunk push.
