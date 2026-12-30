@@ -11,7 +11,7 @@ pace, do I run dry before the window resets?*
 ## Mechanism
 
 One fetch cycle runs per signed-in [account](accounts.md#limits-and-recording), each as described here with its own token, cache and pace samples. The chip and
-the readers that know only one account get the default one's; [the Usage pages](usage-tab.md#several-accounts) can ask for any. What follows names the main login's files; another folder has its own Keychain entry and
+the readers that know only one account get the default one's; [the Usage pages](accounts.md#the-usage-pages) can ask for any. What follows names the main login's files; another folder has its own Keychain entry and
 `.credentials.json`.
 
 - **Endpoint:** `GET https://api.anthropic.com/api/oauth/usage`, headers
@@ -198,7 +198,7 @@ boundary the record saw and the gap between them, which is how to settle this fr
 recorded data rather than by report.
 
 A third dependency on the assumption was **considered and deliberately not added**: the
-weekly token rate ([usage-weekly-rate](usage-weekly-rate.md)) reads only the *stamp*, never a length.
+weekly token rate ([usage-rates](usage-rates.md#the-weekly-rate)) reads only the *stamp*, never a length.
 
 A **second** thing now depends on that assumption: the duty-cycle walk's horizon. It steps
 from now to `resetsAt`, so if the weekly window is not 7 days the walk covers the wrong
@@ -208,14 +208,10 @@ entries, and why nothing may assume 168.
 
 ## Where the rest lives
 
-- The weekly duty-cycle forecast — interval classification, the idle sub-span, storage and the opt-in — is in [usage-forecast](usage-forecast.md).
-- The Usage tab's Forecast inspector and History view are in [usage-tab](usage-tab.md).
-- Token value per model — why ratios and not dollars, what the weights are, and the ledger — is in [usage-ledger](usage-ledger.md).
-- The fitter, its coverage breakdown and the separated rate are in [usage-rate-fit](usage-rate-fit.md).
-- The two-term and one-term joint fits are in [usage-rate-splits](usage-rate-splits.md).
-- What a point of the week costs — tick-to-tick pairing and the weekly constants — is in [usage-weekly-rate](usage-weekly-rate.md).
-- `GET /api/usage/rates`, the Token value card and its day strip are in [usage-rates-card](usage-rates-card.md).
-- The off-peak boost detector and its two controls are in [usage-boost](usage-boost.md).
+- What a point of the 5-hour or weekly limit is worth in tokens, the off-peak boost detector, the duty-cycle forecast, and the recording files with their opt-in
+  are in [usage-rates](usage-rates.md).
+- What each field of `GET /api/usage/rates` means is in `shared/types.ts` (`UsageRatesResponse`); why the Token value page is drawn as it is, in the header of
+  `client/src/components/usage/UsageRates.tsx`.
 
 ## Invariants
 

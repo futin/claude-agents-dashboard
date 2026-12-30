@@ -482,7 +482,7 @@ export function createRequestListener(config: Config): http.RequestListener {
     if (u.pathname === '/api/usage/profile' || u.pathname === '/api/usage/rates' || u.pathname === '/api/usage/history') {
       const asked = usageAccountParam(u.searchParams);
       if (!asked.ok) return notFound(res, 'unknown account');
-      // The duty-cycle profile behind the weekly forecast, never carrying raw samples (see docs/subsystems/usage-limits.md).
+      // The duty-cycle profile behind the weekly forecast, never carrying raw samples (see docs/subsystems/usage-rates.md).
       if (u.pathname === '/api/usage/profile') return serveUsageProfile(config, res, asked.account);
       // What a percent of the 5h window costs in tokens, per model, and whether that rate has drifted. Empty-honest.
       if (u.pathname === '/api/usage/rates') return serveUsageRates(config, res, servedUsageDir(asked.account));
@@ -663,7 +663,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     // the 5h pace ring from disk, then samples on our own interval — the
     // /api/sessions poll only fires while a browser is open, which would make
     // the recorded history describe when the dashboard was watched rather than
-    // when work happened. See docs/subsystems/usage-limits.md.
+    // when work happened. See docs/subsystems/usage-rates.md.
     if (config.showUsage) {
       startAccountRecording();
       // The 5-hour limit alerts ride the recorder's ticks; arming hands them this config so they never call `loadConfig()` again.

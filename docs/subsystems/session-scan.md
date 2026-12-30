@@ -113,7 +113,7 @@ behind the transcript and chat panels through `resolveTranscript` (a panel alrea
 by a delete — but it no longer calls `listTranscripts` at all: it reads `scan.ts`
 `listUsageTranscriptsInSlices` (the yielding form; the sync `listUsageTranscripts` is left to scripts), the top-level files *plus* each session's
 `<sessionId>/subagents/*.jsonl`, which is where subagent spend now lives (see
-[usage ledger](usage-ledger.md#the-ledger-libusage-ledgerts)). That enumeration walks the tree itself and takes no
+[usage rates](usage-rates.md#recording-files-and-the-opt-in)). That enumeration walks the tree itself and takes no
 `archivedIds` either.
 
 **Candidate pool vs. row cap:** the empty and slash-command filters can only be decided *after* parsing, so
@@ -196,7 +196,7 @@ roots included, so a pin reads the same `listed` in all of them (#580). One pin 
 `analytics.ts` reads the held listing and stats again only the
 refs its reports use, so a report never keys its cache on a lagged size. The usage ledger is the one reader that must not take the held listing: its
 window sum drops any event at or before the previous tick, so bytes a lagged listing hides past a tick are lost, not counted late — it keeps its own
-untiered walk, once a tick ([usage ledger](usage-ledger.md#the-ledger-libusage-ledgerts)).
+untiered walk, once a tick ([usage rates](usage-rates.md#recording-files-and-the-opt-in)).
 
 **The held listing tiers its stats** (`StatTiers` in `scan.ts`, owned by `transcript-listing.ts`, #662). A file never seen, or last seen with an mtime
 within `HOT_AFTER_MS` (7 days) of the walk's clock, is stat-ed on every walk. The rest — the cold tier — is re-stat-ed round-robin: each walk stats

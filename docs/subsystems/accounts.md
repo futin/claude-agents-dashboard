@@ -201,8 +201,7 @@ callers from before accounts read what they did. An id this machine does not kno
 `GET /api/usage/accounts` adds up each account's ledger over the last 7 days (`accountTokens` in `server/lib/account-usage.ts`): a count per known account,
 removed ones included, and `unknown` for the sessions nobody can be named for. The counts come from the transcripts of this machine, so neither claude.ai nor
 another machine is in
-them. `fromT` is set where counting began less than 7 days ago, and the page then says since when. What the pages show is in
-[usage-tab](usage-tab.md#several-accounts).
+them. `fromT` is set where counting began less than 7 days ago, and the page then says since when.
 
 ## Signing in
 
@@ -273,7 +272,7 @@ nothing can be started on it. Besides:
 - Its sessions keep their badge, also with one listed account, where the others show none. Where no other account is known, no session has one.
 - A plain reply to them is refused (`account is not signed in`) while another account has a login here, and *Continue on …* is offered instead. With one account
   listed, a session nobody can be named for runs on that one ([Starting and continuing](#starting-and-continuing)).
-- With two or more accounts listed, its tokens are a *<name> (removed)* share on [Usage](usage-tab.md#several-accounts) while it has any, or the other shares
+- With two or more accounts listed, its tokens are a *<name> (removed)* share on Usage while it has any, or the other shares
   would be wrong. With one left, Usage is the ordinary one-account page, so they are shown nowhere.
 - A Lookout tile is no longer offered it; one that names it already keeps its sessions.
 - Renaming another account to its name is refused (`name is taken by a removed account`), and renaming it or making it the default answers `unknown account`.

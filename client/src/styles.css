@@ -2599,7 +2599,7 @@ body.pj-dragging,body.pj-dragging *{cursor:grabbing!important;user-select:none}
 .usg-warn{margin:0;font-size:13px;line-height:1.45;color:var(--ink);max-width:92ch}
 .usg-none{padding:34px 0;text-align:center;font-size:13px;line-height:1.45;color:var(--ink2)}
 .usg-none b{display:block;margin-bottom:4px;font-size:15px;font-weight:600;color:var(--ink)}
-/* Usage with All accounts shown: one row per account, and how the week's tokens are split. See docs/subsystems/usage-tab.md, Several accounts. */
+/* Usage with All accounts shown: one row per account, and how the week's tokens are split. */
 .urows{margin-top:14px}
 .urow{display:grid;grid-template-columns:1fr 1fr;gap:12px 18px;align-items:center;width:100%;padding:16px 8px;border:0;border-top:1px solid var(--hairline);background:none;font-family:var(--font);color:var(--ink);text-align:left;cursor:pointer}
 .urow:hover{background:var(--board)}
@@ -2761,7 +2761,9 @@ button.chip[aria-pressed="true"]{color:var(--ink);background:var(--strip-hi)}
    model's baseline that day landed on. Two hues and a neutral middle —
    polarity, not magnitude — stepped at the verdict's ±20% band and twice it.
    Every fill is a `color-mix` over a theme token, like the learned-week grid
-   it borrows its geometry from, so the five themes hold.
+   it borrows its geometry from, so the five themes hold. The two poles passed
+   the dataviz palette validator on the midnight and daylight surfaces (ΔE 14.5
+   protan, 24.5 normal vision; 2026-09-10): run it again before changing a mix.
 
    It rides in the rates table as a sub-row spanning every column: the strip
    is one model's series, and a series does not fit a column that every other

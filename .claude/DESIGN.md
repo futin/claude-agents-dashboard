@@ -300,10 +300,10 @@ Three shapes this section adds, which a later one should copy rather than re-der
   `aria-pressed` and a raised `--strip-hi` fill; a label chip stays flat and
   `cursor: default`. The chip's own border is `--hairline2`, never `--strip-hi`: on the
   ground those two are two points apart (the §8.2 scope-pill lesson, met a third time).
-- **Every table scrolls inside its own sheet.** Under `md` (768px) `.dt` becomes an
-  `overflow-x` box rather than letting the page body scroll sideways. That is what makes a wide ledger
-  admissible on a board that is mostly read from a phone — the objection that rejected a
-  one-table layout in 2026-09 is answered by the box, not overruled.
+- **No table scrolls the page body sideways.** Under `md` (768px) a plain `.dt` becomes an
+  `overflow-x` box, and a ledger (`.dt.stack`) unrolls into one block per row, each cell with its
+  label from `data-l`. That is what makes a wide ledger admissible on a board that is mostly read
+  from a phone: the one-table layout was rejected in 2026-09 because the verdict column scrolled off first.
 
 Two colour rules are meaning, not palette. On the forecast page the **ramp is the weight's
 scale**, so a reading aid never borrows a data colour — the ⓘ is `--ink2` on `--hairline2`
