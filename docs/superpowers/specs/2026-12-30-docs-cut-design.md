@@ -18,7 +18,9 @@ is `.claude/CLAUDE.md`, which tells every session to read the overview and the s
 
 ## The rule
 
-A section stays when it holds at least one of these. It is docs-sync's own rule (`references/trim.md` in audit-manager's copy).
+A section stays when it holds at least one of these. The three tests are docs-sync's own (`references/trim.md` in audit-manager's copy); its procedure is
+not followed here where it says to edit only the doc and never to merge docs. The move pass writes comments and section 3 merges on purpose, and the stale
+stamps this makes are redone in PR 7.
 
 1. **Contract** — the shape of something that crosses a boundary the code on one side does not show: a file one program writes and another reads, a hook
    payload, an HTTP route another program calls.
@@ -38,8 +40,9 @@ Everything else restates code: what a screen shows, which component draws it, ca
 ## Non-goals
 
 - Behaviour changes. Code edits are comments and doc paths only.
+- The workflow docs, beyond repairing links and taking in a fact that moves there.
 - `docs/superpowers/`, `docs/guides/`, `docs/learning-notes/`, `audits/` and `.claude/DESIGN.md`, beyond repairing links into what was cut.
-- New docs-sync features. Its rule and size caps are used as they are.
+- New docs-sync features. Its three tests and size caps are used as they are.
 
 ## Anti-goals
 
@@ -67,7 +70,7 @@ comment at the enforcing code, a kept doc, or `DESIGN.md`. If it has no home, it
 enforces it, then a line in the kept doc that owns the contract.
 
 - **Check each claim against the code before moving it.** 53 docs are stale, so some claims will be false. A false description is dropped and listed. A false
-  **rule** ("never X", "must Y") may mean that the code broke it, so it is not dropped: it gets a backlog item with the doc's text and the code's `file:line`,
+  **rule** ("never X", "must Y") may mean that the code broke it, so it is not dropped: it gets a backlog item (`/backlog-capture`) with the doc's text and the code's `file:line`,
   and the PR names the item.
 - **Each PR body carries the move table:** the fact, its home (`file:line`, test or doc), and whether it was already there, moved, dropped as false, or filed as
   an item. That table is what a reviewer checks, since a lost reason is invisible in a diff that only deletes.
@@ -117,13 +120,16 @@ for the user (see *Order*). The groups were made from a sample of 19 docs and th
 ### 5. The entry points
 
 - **`docs/overview.md`** keeps the opening, the principles (the read-only charter and its list of writes above all) and the map, now shorter. *Repo layout*
-  goes, since `CLAUDE.md` §Orientation has it, and so does *HTTP server*, which only links to a deleted doc. *Data flow* shrinks to what no single file says: no
+  goes, since `CLAUDE.md` §Orientation has it (its `scripts/` line moves there in PR 1), and so does *HTTP server*, in PR 2, since it only links to a doc
+  that PR 2 deletes. *Data flow* shrinks to what no single file says: no
   database, no cache beyond memory, no server build, and only the last 256 KB of a transcript read on each poll.
 - **`.claude/CLAUDE.md`** states the rule in one line under *Where things go*, so that new docs follow it, and says that anything with no doc is read from the
   code. "Read the subsystem doc before changing an area" stays, for the areas that have one.
 - **`README.md`** keeps its feature list; an entry whose doc is gone loses its link, not its text.
 - **`.github/pull_request_template.md`** drops the *Subsystem doc* slot in the `Spec:` line, which asks for one on every PR.
-- **`docs/.docs-sync.yml`** drops the deleted docs and gains `usage-rates` and `accounts`; `accounts` is missing from it today.
+- **`docs/.docs-sync.yml`** drops the deleted and the merged docs and gains `usage-rates` and `accounts`. `accounts` is missing from it today, which makes the
+  checker exit 1, so PR 1 adds it. The file says to edit it only through docs-sync's bootstrap, whose point is the user's sign-off on the layout. The user's
+  pick of this cut is that sign-off, so its `docs:` entries are edited by hand; no `budget:` exemption is written.
 - **Links from kept records** (`docs/superpowers/`, `docs/guides/`, `docs/learning-notes/`) to a cut doc become GitHub links pinned to the last commit that has
   it, as `docs/superpowers/README.md` already does for pruned plans. That covers real markdown links only; a path in backticks or plain text stays, as a record
   of its moment, in the tutor decks too. A guide's stamp does not move.
@@ -133,7 +139,9 @@ for the user (see *Order*). The groups were made from a sample of 19 docs and th
 
 `test/guards/docs-links.test.ts` checks links between markdown files only. A path in a comment or a string is unchecked, and 106 files under `server/`,
 `client/`, `shared/`, `scripts/`, `plugin/` and `test/` name a reference doc. A new guard fails on any `docs/subsystems/`, `docs/workflows/` or
-`docs/overview.md` path in those folders that does not exist. It passes today except for the made-up `docs/subsystems/x.md` in `test/infra/ci-scope.test.ts`,
+`docs/overview.md` path in those folders that does not exist. A path counts only when it ends in a literal file name (`<name>.md`): a glob
+(`docs/subsystems/*.md`), a template (`docs/subsystems/${name}`) and a bare folder name no file and are skipped. The guard's own fixtures build their paths
+from parts, so that its scan does not read them. It passes today except for the made-up `docs/subsystems/x.md` in `test/infra/ci-scope.test.ts`,
 its one exception.
 
 It also reads `.claude/*.md`, and it checks the section a path names (`docs/workflows/ci.md §Scoped checks`): about 25 such references exist, most into docs
@@ -144,7 +152,7 @@ The same PR lowers the floor in `docs-links.test.ts` that proves its scan works.
 would be left after the merge, before any trim. The new floor is 50, which still catches a broken scan.
 
 Cases: an existing path passes; a missing one fails and names file and line; a path in a comment, in a string and before a `§` or `#` are all read; a section
-that exists passes, one that does not fails; the exception holds only for that file and that path.
+that exists passes, one that does not fails; the exception holds only for that file and that path; a glob, a template and a bare folder are skipped.
 
 ### 7. docs-sync itself
 
@@ -164,16 +172,18 @@ These are two PRs in two other repos, independent of the ones below. Both machin
 
 | PR | Holds |
 |---|---|
-| 1 | The guard and the lower link floor (section 6), the rule in `CLAUDE.md`, the PR template line |
+| 1 | The guard and the lower link floor (section 6), the rule in `CLAUDE.md`, the PR template line, `accounts` in `.docs-sync.yml` |
 | 2 | Delete `account-header`, `appearance`, `breakpoints`, `http-server`, `hub-widgets`, `releases`, `view-persistence` |
 | 3 | Delete `chat-panels`, `configs`, `git-view`, `session-detail`, `sessions`, `settings` |
 | 4 | Delete `usage-tab` and `usage-rates-card`; the usage merge |
 | 5 | Trim the write paths: `remote-*`, `spawn*`, `permission-notify`, `push-*`, `dictation` |
-| 6 | Trim the other kept docs; the overview |
+| 6 | Trim the other kept docs; the rest of the overview |
 | 7 | After 6 merges: restamp every kept doc that was read in full, in one `docs:` PR |
 
 Each PR repairs its own links, in `README.md`, the overview, the kept docs, the records and `.docs-sync.yml`, because `docs-links` or the docs-sync checker
-fails otherwise. No CI job runs that checker, so each PR runs it locally. Stamps wait for PR 7 because a squash merge orphans any stamp set on a branch. PRs 2
+fails otherwise. No CI job runs that checker, so each PR runs it locally and wants exit 0; `stale` and
+`budget` lines do not fail it and are expected until PR 7. `README.md` may stay over its line cap. Stamps wait for PR 7 because a squash merge orphans any
+stamp set on a branch: PR 7 is cut from `main` after PR 6 and stamps that commit. PRs 2
 to 6 run one after another: they share the overview, `.docs-sync.yml` and links in kept docs. Titles are `docs:` or `test:`, so none of them cuts a release.
 
 The user merges each PR, or turns on auto-merge for it. A doc whose group is in question stays as it is and is left out of that PR, so it never holds up the
@@ -184,7 +194,8 @@ rest; such docs are listed for the user and handled in one PR before the restamp
 - Every PR: `pnpm typecheck`, the `docs-links` suite and the new guard locally; the full suite in CI.
 - PRs 2 to 6: `guide-tools` locally, since a comment added above code that a guide quotes moves its line numbers (`tools/citations.mjs --fix`, then
   `tools/build.mjs`), and `pnpm plugin:gen` when a moved comment lands in a file that has a generated copy in `plugin/lib/`.
-- PRs 2 to 6: a check that the diff outside `docs/` and markdown files changes only comments and doc-path strings. PR 1 is the only one that changes test code.
+- PRs 2 to 6: a check that the diff outside `docs/` and markdown files changes only comments and doc-path strings. PR 1 is the only one that changes
+  what a test does; three test files that name a deleted doc get a new path or comment.
 - PRs 2 to 6: one fresh reviewer per PR gets the deleted text and the move table, and looks for a decision that is in neither the table nor the kept docs.
 - At the end: docs-sync reports no dead link and no plan drift, and the word and doc counts are printed beside the ones above.
 
@@ -200,7 +211,7 @@ What this cannot prove is that no reason was lost. The move table and the review
   belongs to the `lookout-widgets` package.
 - `overview` stays, unlike in audit-manager. It is the most-read doc here, and it holds the read-only charter.
 - The merged doc is named `usage-rates.md`.
-- Workflow docs are left alone: they are setup steps and CI facts.
+- Workflow docs are not trimmed: they are setup steps and CI facts. They only take in moved facts and link repairs.
 - The two docs-sync PRs touch `ixray` and `claude-global`. `ixray` is included because deleting the old copy breaks the command its docs give.
 - A false rule becomes a backlog item rather than being dropped.
 
