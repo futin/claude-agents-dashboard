@@ -2537,11 +2537,12 @@ export function issueHold(number, { createdAt, closedAt }, tipDates, now) {
 
 // R66, `survey --source github`: which branches are finished because the issue they are named after is. It is no merge proof, so a branch keeps its bucket, and
 // the done ones are listed in `issueDoneSet` as the merged ones are in `mergedSet`. A merged branch is never done: it has its own question, and a user who
-// keeps it there keeps it. Neither is a remote-only one, presumed to be the other machine's, nor one whose open PR could not be ruled out (`prUnread`). Every
-// worktree on a done branch is clean, ignored files counted. Returns the records with their `issue`, and what `report` says about the lookup itself.
+// keeps it there keeps it. Neither is one whose open PR could not be ruled out (`prUnread`). A branch that is only on `origin` is judged on that tip (R77); a
+// protected one of those is not even asked about. Every worktree on a done branch is clean, ignored files counted. Returns the records with their `issue`, and
+// what `report` says about the lookup itself.
 function issueCheck(repo, records, worktrees, prUnread) {
   const off = repo.remoteKind !== 'github' ? 'origin is not on GitHub' : ghStatus(repo) === 'absent' ? 'gh absent' : null
-  const asks = (rec) => rec.local !== null && rec.bucket !== 'merged' && issueNumberOf(rec.name) !== null
+  const asks = (rec) => rec.bucket !== 'merged' && (rec.local !== null || rec.bucket !== 'protected') && issueNumberOf(rec.name) !== null
   const numbers = off === null ? [...new Set(records.filter(asks).map((rec) => issueNumberOf(rec.name)))] : []
   const answers = issueLookup(repo, numbers)
   const now = Math.floor(Date.now() / 1000)
@@ -2971,8 +2972,8 @@ export function buildPlan(survey, answers) {
       return basis === 'issue-done' ? { basis, issue: rec.issue.number } : { basis }
     }
     if (rec.remote && !survey.downgraded) {
-      // R66: with no proof that the work landed, the copy on origin may go only while the local branch is where the survey saw it.
-      const local = basis === 'issue-done' ? { localTip: rec.local.sha } : {}
+      // R66: with no proof that the work landed, the copy on origin may go only while the local branch is where the survey saw it. Null: there was none (R77).
+      const local = basis === 'issue-done' ? { localTip: rec.local?.sha ?? null } : {}
       actions.push({ kind: 'delete-remote', target: rec.name, expectTip: rec.remote.sha, ...why(rec.remote), ...local })
     }
     if (rec.local) actions.push({ kind: 'delete-local', target: rec.name, expectTip: rec.local.sha, ...why(rec.local) })
@@ -3344,7 +3345,8 @@ const DELETE_BASES = new Set(['merged', 'issue-done', 'superseded', 'picked'])
 // `plan` wrote. Validated in full before anything runs, as strictly as `buildPlan` validates answers: a malformed plan stops with `bad-plan`
 // rather than half-running. A branch target must be a valid branch name (`check-ref-format`), which also rules out the `:` that would split a
 // refspec; a deletion must say whether it rests on a proof (`merged`), a done issue or on the user's pick, since only the user's pick is not checked again.
-// On the basis `issue-done` an action must also name what that check needs (R66).
+// On the basis `issue-done` an action must also name what that check needs (R66). A `localTip` is checked wherever a `delete-remote` carries one, since it
+// decides what `apply` demands of the local branch: a sha, or null for none (R77).
 function readPlan(ctx, planFile) {
   let planned
   if (planFile !== null) {
@@ -3371,8 +3373,10 @@ function readPlan(ctx, planFile) {
     }
     if (a.basis === 'issue-done') {
       if (!Number.isSafeInteger(a.issue) || a.issue <= 0) bad('issue must be the number of the issue', a)
-      if (a.kind === 'delete-remote' && (typeof a.localTip !== 'string' || !FULL_SHA.test(a.localTip))) bad('localTip must be a full sha', a)
       if (a.kind === 'remove-worktree' && (typeof a.branch !== 'string' || a.branch === '')) bad('branch must name the branch the worktree is on', a)
+    }
+    if (a.kind === 'delete-remote' && (a.basis === 'issue-done' || a.localTip !== undefined)) {
+      if (a.localTip !== null && (typeof a.localTip !== 'string' || !FULL_SHA.test(a.localTip))) bad('localTip must be null or a full sha', a)
     }
     if (a.kind === 'carry-trunk' && (typeof a.title !== 'string' || a.title === '')) bad('carry-trunk needs a title', a)
     // A stash is only ever named by its own SHA (§10.5); a `stash@{n}` or a short name would be resolved against whatever sits there now.
@@ -3581,7 +3585,8 @@ function pushWithUpstream(r, name) {
 // failure (network, permissions) is `failed`.
 //
 // On the basis `issue-done` nothing proves that the work landed, so the copy on origin must not go while somebody still works on the local branch: that one is
-// held to the checks of its own deletion first, against the tip the survey saw (R66). A local branch that is already gone stops nothing.
+// held to the checks of its own deletion first, against the tip the survey saw (R66). A local branch that is already gone stops nothing. Where the survey saw
+// none (`localTip` null), one that exists now is somebody's new work, so the copy stays (R77).
 function deleteRemote(ctx, r, a) {
   const closed = issueNow(ctx, r, a)
   if (a.target === r.trunk) return ['skipped', 'protected'] // R23: the trunk is never deleted, whatever the plan says
@@ -3589,6 +3594,7 @@ function deleteRemote(ctx, r, a) {
   if (a.basis === 'merged' && !mergedOnOrigin(r, a, a.expectTip)) return ['skipped', 'not-merged-on-origin']
   if (a.basis === 'superseded' && !supersededOnOrigin(r, a.expectTip)) return ['skipped', 'not-superseded-on-origin']
   if (a.basis === 'issue-done') {
+    if (a.localTip === null && refExists(r, `refs/heads/${a.target}`)) return ['skipped', 'local-branch-appeared']
     const held = localHeld(r, a.target, a.localTip)
     if (held !== null && held !== 'branch-gone') return ['skipped', held]
     if (!issueConfirmed(r, a, closed)) return ['skipped', 'issue-not-confirmed']
@@ -3957,6 +3963,7 @@ const REASON_TEXT = {
   'not-superseded-on-origin': 'its changes are not shown to have landed on the trunk on origin',
   'worktree-in-use': 'a process runs in it, or that could not be told',
   'issue-not-confirmed': 'GitHub did not confirm again that its issue is done and no PR is open',
+  'local-branch-appeared': 'a local branch of that name has appeared since the survey',
   // R36: an error that is not git's own, caught per action so the rest of the plan still ran.
   internal: 'an unexpected engine error; see detail',
   // R25/R26/R45: these five reasons must say the stash itself was kept, except `stash-gone` —

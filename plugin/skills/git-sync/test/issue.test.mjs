@@ -165,12 +165,12 @@ test('IS7 survey --source github: only a branch that passes every line is done, 
 
   const s = survey(w, '--source', 'github')
   const recs = new Map(s.branches.map((b) => [b.name, b]))
-  assert.deepEqual(s.issueDoneSet, ['done/801', 'done/802', 'done/803', 'done/804', 'done/805'])
+  assert.deepEqual(s.issueDoneSet, ['done/801', 'done/802', 'done/803', 'done/804', 'done/805', 'other/819'])
   assert.deepEqual(s.issueWarnings, [])
   assert.deepEqual(s.autoModes, { merged: false, clean: false, source: 'github' })
   const kept = {
     'open/811': null, 'gone/812': null, 'fresh/813': FRESH(813), 'late/814': LATE(814), 'late/815': LATE(815), 'early/816': EARLY(816), 'review/817': null,
-    'lock/818': null, 'other/819': null, 'landed/820': null, 'new/821': null, 'dirty/822': DIRTY(822), 'twice/823': DIRTY(823), 'late/801-again': LATE(801),
+    'lock/818': null, 'landed/820': null, 'new/821': null, 'dirty/822': DIRTY(822), 'twice/823': DIRTY(823), 'late/801-again': LATE(801),
   }
   for (const [name, why] of Object.entries(kept)) {
     const rec = recs.get(name)
@@ -179,7 +179,7 @@ test('IS7 survey --source github: only a branch that passes every line is done, 
     else assert.ok(rec.reason.endsWith(`; ${why}`), `${name}: ${rec.reason}`)
   }
   for (const name of s.issueDoneSet) {
-    assert.deepEqual(recs.get(name).issue, { number: Number(name.slice(5)), done: true, why: null }, name)
+    assert.deepEqual(recs.get(name).issue, { number: Number(/\d+/.exec(name)[0]), done: true, why: null }, name)
     assert.doesNotMatch(recs.get(name).reason, /issue #/, name)
   }
   assert.ok(!('issue' in recs.get('plain')))
@@ -189,7 +189,10 @@ test('IS7 survey --source github: only a branch that passes every line is done, 
   for (const [name, bucket] of Object.entries(buckets)) assert.equal(recs.get(name).bucket, bucket, name)
   assert.ok(s.mergedSet.includes('landed/820'))
   assert.equal(recs.get('new/821').unstarted, true)
-  assert.deepEqual(issueCalls(w).map((call) => askedNumbers(call).sort()), [[...range(801, 5), ...range(811, 8), 822, 823]], '819, 820 and 821 are not asked')
+  assert.deepEqual(issueCalls(w).map((call) => askedNumbers(call).sort()), [[...range(801, 5), ...range(811, 9), 822, 823]], '820 and 821 are not asked')
+  const onOrigin = phase(w, 'plan').actions.filter((x) => x.target === 'other/819')
+  const tip819 = git(a, 'rev-parse', 'refs/tmp/819')
+  assert.deepEqual(onOrigin, [{ kind: 'delete-remote', target: 'other/819', expectTip: tip819, basis: 'issue-done', issue: 819, localTip: null }])
 
   const plain = survey(w)
   assert.ok(!('issueDoneSet' in plain) && !('issueWarnings' in plain))
@@ -357,6 +360,7 @@ test('IS15 apply refuses a plan whose issue-done action lacks what it is checked
     [{ kind: 'delete-local', issue: undefined }, /\bissue\b/], [{ kind: 'delete-local', issue: 0 }, /\bissue\b/],
     [{ kind: 'delete-local', issue: '864' }, /\bissue\b/],
     [{ kind: 'delete-remote' }, /\blocalTip\b/], [{ kind: 'delete-remote', localTip: 'main' }, /\blocalTip\b/],
+    [{ kind: 'delete-remote', basis: 'merged', localTip: 'main' }, /\blocalTip\b/], [{ kind: 'delete-remote', basis: 'picked', localTip: 7 }, /\blocalTip\b/],
     [{ kind: 'remove-worktree', target: at(w, '864') }, /\bbranch\b/], [{ kind: 'remove-worktree', branch: 'backlog/864', issue: 1.5 }, /\bissue\b/],
   ]
   for (const [action, why] of bad) {
@@ -587,4 +591,106 @@ test('IS21 survey without the flag and plan again: the done branch is kept', (t)
   assert.deepEqual(phase(w, 'plan').actions, [])
   phase(w, 'apply')
   assert.deepEqual(branches(w, w.a), ['backlog/864', 'main'])
+})
+
+// A branch that is on origin and nowhere else here: planted, pushed, and the local ref dropped. Returns name to sha.
+function onlyOnOrigin(w, ages) {
+  plant(w, ages)
+  const names = Object.keys(ages)
+  const tips = Object.fromEntries(names.map((name) => [name, w.git(w.a, 'rev-parse', name)]))
+  w.git(w.a, 'push', 'origin', ...names)
+  w.git(w.a, 'branch', '-D', ...names)
+  return tips
+}
+
+test('IS22 a done branch only on origin goes, with its recovery line', (t) => {
+  const w = world(t)
+  const { git, a } = w
+  const { 'backlog/901': tip } = onlyOnOrigin(w, { 'backlog/901': 10 })
+  w.ghKnows({}, { issues: { 901: issueNode() } })
+
+  assert.deepEqual(survey(w, '--source', 'github').issueDoneSet, ['backlog/901'])
+  assert.deepEqual(phase(w, 'plan').actions, [
+    { kind: 'delete-remote', target: 'backlog/901', expectTip: tip, basis: 'issue-done', issue: 901, localTip: null },
+  ])
+  assert.deepEqual(outcomes(phase(w, 'apply')), [['delete-remote', 'backlog/901', 'done', null]])
+  assert.deepEqual(branches(w, w.origin), ['main'])
+
+  const { markdown } = phase(w, 'report')
+  const lines = `- backlog/901 (issue #901 closed) — remote\n  \`git push origin ${tip}:refs/heads/backlog/901\`\n`
+  assert.ok(markdown.includes(lines), markdown)
+  const log = fs.readFileSync(path.join(a, '.git/git-sync/deleted.log'), 'utf8').trim().split('\n').map((line) => line.split('\t').slice(2))
+  assert.deepEqual(log, [['backlog/901', 'remote', tip]])
+  assert.equal(git(w.origin, 'for-each-ref', 'refs/heads/backlog/901'), '')
+})
+
+test('IS23 every other line keeps it', (t) => {
+  const w = world(t)
+  const { git, a } = w
+  // Merged: on the trunk, so it is the merged question's, whatever its issue says.
+  git(a, 'switch', '-c', 'landed/907')
+  w.commit(a, { file: 'landed.txt', content: 'landed\n', msg: 'landed', daysAgo: 10 })
+  git(a, 'switch', 'main')
+  git(a, 'merge', '--ff-only', 'landed/907')
+  git(a, 'push', 'origin', 'main', 'landed/907')
+  git(a, 'branch', '-D', 'landed/907')
+  onlyOnOrigin(w, { 'open/902': 10, 'fresh/903': 10, 'late/904': 1, 'review/905': 10, 'gap/906': 10 })
+  const kept = ['fresh/903', 'gap/906', 'landed/907', 'late/904', 'open/902', 'review/905']
+  const open = { ...issueNode(), state: 'OPEN', stateReason: null, closedAt: null }
+  const issues = { 902: open, 903: issueNode({ closedDaysAgo: 2 / 24 }), 904: issueNode(), 905: issueNode(), 906: 'gap', 907: issueNode() }
+  w.ghKnows({ 'review/905': openPr(5) }, { issues })
+  const stays = (label) => {
+    assert.deepEqual(phase(w, 'plan').actions, [], label)
+    phase(w, 'apply')
+    assert.deepEqual(branches(w, w.origin), [...kept, 'main'].sort(), label)
+  }
+
+  const s = survey(w, '--source', 'github')
+  assert.deepEqual(s.issueDoneSet, [])
+  const recs = new Map(s.branches.map((b) => [b.name, b]))
+  const why = { 'fresh/903': FRESH(903), 'late/904': LATE(904), 'open/902': null, 'review/905': null, 'gap/906': null, 'landed/907': null }
+  for (const [name, reason] of Object.entries(why)) assert.deepEqual(recs.get(name).issue, { number: Number(name.slice(-3)), done: false, why: reason }, name)
+  assert.equal(recs.get('review/905').bucket, 'protected')
+  assert.equal(recs.get('landed/907').bucket, 'merged')
+  assert.deepEqual(issueCalls(w).map((call) => askedNumbers(call).sort()), [[902, 903, 904, 906]], 'a protected or merged one is not asked')
+  stays('by its own line')
+  const merged = w.cli(a, ['plan', '--answers', '-'], {}, { input: JSON.stringify({ merged: 'all' }) })
+  assert.deepEqual(merged.json.actions.map((x) => [x.kind, x.target, x.basis]), [['delete-remote', 'landed/907', 'merged']])
+
+  // No answer about the PRs: every issue answers as done, and still nothing goes.
+  w.ghKnows({}, { graphql: 'exit', prList: 'exit', issues: { ...issues, 902: issueNode(), 903: issueNode() } })
+  assert.deepEqual(survey(w, '--source', 'github').issueDoneSet, [])
+  stays('no PR answer')
+
+  w.ghKnows({}, { issues: { ...issues, 902: issueNode(), 903: issueNode(), 905: issueNode() } })
+  assert.ok(!('issueDoneSet' in survey(w)))
+  stays('no --source github')
+})
+
+test('IS24 a local branch made since the survey keeps the remote one', (t) => {
+  const w = world(t)
+  const { git, a } = w
+  const { 'backlog/901': tip } = onlyOnOrigin(w, { 'backlog/901': 10 })
+  w.ghKnows({}, { issues: { 901: issueNode() } })
+  survey(w, '--source', 'github')
+  phase(w, 'plan')
+  git(a, 'branch', 'backlog/901', tip)
+
+  assert.deepEqual(outcomes(phase(w, 'apply')), [['delete-remote', 'backlog/901', 'skipped', 'local-branch-appeared']])
+  assert.deepEqual(branches(w, w.origin), ['backlog/901', 'main'])
+  const { markdown } = phase(w, 'report')
+  const line = 'planned delete skipped: local-branch-appeared (a local branch of that name has appeared since the survey)\n'
+  assert.ok(markdown.includes(line), markdown)
+})
+
+test('IS25 a downgraded repo keeps it', (t) => {
+  const w = world(t)
+  onlyOnOrigin(w, { 'backlog/901': 10 })
+  w.git(w.a, 'config', 'git-sync.push', 'false')
+  w.ghKnows({}, { issues: { 901: issueNode() } })
+
+  assert.deepEqual(survey(w, '--source', 'github').issueDoneSet, [])
+  assert.deepEqual(phase(w, 'plan').actions, [])
+  phase(w, 'apply')
+  assert.deepEqual(branches(w, w.origin), ['backlog/901', 'main'])
 })
