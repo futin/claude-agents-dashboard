@@ -1,5 +1,6 @@
 import assert from 'node:assert';
 
+import type { ChildRunResult } from '../../server/lib/child-run.js';
 import * as usage from '../../server/lib/usage.js';
 
 function test(name: string, fn: () => void): boolean {
@@ -119,6 +120,27 @@ export function run(): number {
     // credential that cannot be renewed. This assertion is that guard.
     assert.strictEqual(usage.statusForToken('signed-out'), 'signed-out');
     assert.strictEqual(usage.statusForToken('missing'), 'unavailable');
+  })) p++; else f++;
+
+  const ran = (over: Partial<ChildRunResult>): ChildRunResult => ({ code: null, signal: null, stdout: '', stderr: '', timedOut: false, error: null, ...over });
+
+  if (test('judgeKeychain: exit 0 gives the trimmed text', () => {
+    assert.deepStrictEqual(usage.judgeKeychain(ran({ code: 0, stdout: '{"a":1}\n' })), { state: 'item', text: '{"a":1}' });
+  })) p++; else f++;
+
+  if (test('judgeKeychain: exit code 44 (errSecItemNotFound) and a host without `security` → no item', () => {
+    assert.deepStrictEqual(usage.judgeKeychain(ran({ code: 44 })), { state: 'no-item' });
+    // EACCES is what a missing program gives when a PATH folder may not be searched, as on WSL.
+    for (const code of ['ENOENT', 'EACCES']) {
+      assert.deepStrictEqual(usage.judgeKeychain(ran({ error: Object.assign(new Error(`spawn security ${code}`), { code }) })), { state: 'no-item' }, code);
+    }
+  })) p++; else f++;
+
+  if (test('judgeKeychain: every other exit code, a timeout, a killed child and any other start error → unreadable', () => {
+    for (const code of [36, 128, 1]) assert.deepStrictEqual(usage.judgeKeychain(ran({ code, stdout: 'x' })), { state: 'unreadable' }, `exit ${code}`);
+    assert.deepStrictEqual(usage.judgeKeychain(ran({ timedOut: true })), { state: 'unreadable' }, 'timeout');
+    assert.deepStrictEqual(usage.judgeKeychain(ran({ signal: 'SIGKILL' })), { state: 'unreadable' }, 'killed');
+    assert.deepStrictEqual(usage.judgeKeychain(ran({ error: Object.assign(new Error('spawn security EAGAIN'), { code: 'EAGAIN' }) })), { state: 'unreadable' }, 'EAGAIN');
   })) p++; else f++;
 
   if (test('requestHeaders: carries the token + a claude-code User-Agent', () => {

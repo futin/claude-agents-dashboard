@@ -10,7 +10,7 @@ import { accountStateDir, takeOverUsageFiles } from '../../server/lib/account-st
 import { knownAccounts, setDefaultAccount } from '../../server/lib/account-store.js';
 import { accountUsage, defaultAccount, defaultProfile, defaultUsage, defaultUsageDir, refreshAllAccounts } from '../../server/lib/account-usage.js';
 import { setSettings } from '../../server/lib/settings.js';
-import { readToken, STALE_MAX_MS } from '../../server/lib/usage.js';
+import { readToken, STALE_MAX_MS, type KeychainRead } from '../../server/lib/usage.js';
 import { PROFILE_FILE } from '../../server/lib/usage-history.js';
 import { A, B, bed, read, settled, until, type Bed } from '../account-bed.js';
 import { testAsync } from '../api-harness.js';
@@ -58,7 +58,7 @@ export async function run(): Promise<number> {
   check(await testAsync('each folder reads its own Keychain entry, then its own file; the container variable is the main account\'s', () => bed(async b => {
     const [main, other] = listLoginFolders();
     const asked: string[] = [];
-    const nothing = async (service: string): Promise<null> => { asked.push(service); return null; };
+    const nothing = async (service: string): Promise<KeychainRead> => { asked.push(service); return { state: 'no-item' }; };
     const blob = (token: string): string => JSON.stringify({ claudeAiOauth: { accessToken: token, expiresAt: Date.now() + 60_000 } });
     fs.writeFileSync(path.join(plainFolder(), '.credentials.json'), blob('file-a'));
     fs.writeFileSync(path.join(b.folderB, '.credentials.json'), blob('file-b'));
@@ -67,7 +67,7 @@ export async function run(): Promise<number> {
     assert.deepEqual(await readToken(null, nothing), { state: 'ok', token: 'file-a' });
     assert.deepEqual(asked, ['Claude Code-credentials', keychainService(b.folderB), 'Claude Code-credentials']);
     assert.match(asked[1]!, /^Claude Code-credentials-[0-9a-f]{8}$/);
-    assert.deepEqual(await readToken(other, async () => blob('chain-b')), { state: 'ok', token: 'chain-b' });
+    assert.deepEqual(await readToken(other, async () => ({ state: 'item', text: blob('chain-b') })), { state: 'ok', token: 'chain-b' });
     const prev = process.env.CLAUDE_CREDENTIALS_JSON;
     process.env.CLAUDE_CREDENTIALS_JSON = blob('container');
     try {
@@ -77,6 +77,22 @@ export async function run(): Promise<number> {
     } finally {
       if (prev === undefined) delete process.env.CLAUDE_CREDENTIALS_JSON; else process.env.CLAUDE_CREDENTIALS_JSON = prev;
     }
+  })));
+
+  check(await testAsync('a Keychain that could not be read: a good file still answers, anything else is unread, with what the file said', () => bed(async b => {
+    const other = listLoginFolders()[1]!;
+    const file = path.join(b.folderB, '.credentials.json');
+    const store = (token: string, expiresAt: number): void => fs.writeFileSync(file, JSON.stringify({ claudeAiOauth: { accessToken: token, expiresAt } }));
+    const unreadable = async (): Promise<KeychainRead> => ({ state: 'unreadable' });
+    store('file-b', Date.now() + 60_000);
+    assert.deepEqual(await readToken(other, unreadable), { state: 'ok', token: 'file-b' });
+    store('file-b', 1);
+    assert.deepEqual(await readToken(other, unreadable), { state: 'unread', otherwise: { state: 'expired' } });
+    store('', 0);
+    assert.deepEqual(await readToken(other, unreadable), { state: 'unread', otherwise: { state: 'signed-out' } });
+    fs.rmSync(file);
+    assert.deepEqual(await readToken(other, unreadable), { state: 'unread', otherwise: { state: 'missing' } });
+    assert.deepEqual(await readToken(other, async () => ({ state: 'no-item' })), { state: 'missing' });
   })));
 
   check(await testAsync('an expired login is renewed on its own folder, and probed there', () => bed(async b => {
