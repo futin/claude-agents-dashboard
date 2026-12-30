@@ -74,7 +74,6 @@ export type ChatPage = Omit<SessionChat, 'id'>;
 
 /** The Desktop app's end-of-turn tool; its `actions` are the next-step buttons. */
 const WRAP_UP_TOOL = 'mcp__ccd_turn__wrap_up';
-/** A button's text is ≤300 chars by the tool's own schema; this only bounds a malformed one. */
 
 /**
  * The reply a wrap_up recommends: `actions[0]`, the primary button, and only when it is a reply. An app action (`action: 'commit'` …) has no text to

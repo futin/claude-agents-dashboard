@@ -5,7 +5,10 @@
 
 import { fenceScan, maskCodeSpans } from '../../shared/markdown-fence.js';
 
-/** A suggestion is a short reply; this only bounds a malformed or hostile one. */
+/**
+ * Bounds a malformed or hostile text in three places: the marker, the echo, and in `chat.ts` the texts of a wrap_up (its question, its buttons and the
+ * recommended reply). The wrap_up tool's own schema already holds a button to 300 characters.
+ */
 export const SUGGESTION_CAP = 1000;
 
 const MARKER = '<!--[ \\t]*suggest[ \\t]*:([^\\n]*?)-->';
