@@ -54,7 +54,8 @@ a `pr-link` record never counts, because it also names PRs the session only look
 fold in 1 MB slices with a yield between them, so a cold read of a long transcript never holds the event loop (#721). `server/lib/pr-status.ts` then reads the live state with
 `gh pr view --json …` (10s timeout, `GH_NO_UPDATE_NOTIFIER=1`, `GH_PROMPT_DISABLED=1`) and caches it per URL: 20s while a check runs, mergeability is
 still being computed or `gh` failed, 60s once settled, for good once merged (the 256 PRs asked for last are held, `PR_STATUS_MAX`, #948); 60s once closed, since a closed PR can be reopened; with one shared
-launch per URL in flight. `usePullRequest` polls at
+launch per URL in flight. GitHub lists every run of a check, so only the newest run of each one counts: a run that a re-run replaced is not a failed check.
+`usePullRequest` polls at
 the board's refresh rate, keeps the last card on a network error or an `error` answer, and drops an answer whose `id` is no longer the open session.
 When `gh` cannot answer (not installed, not signed in, timed out) the card keeps the
 transcript's number and title and shows one `Status: unavailable · <reason>` row instead.
@@ -192,7 +193,7 @@ request for it and `/api/sessions/:id/chat` knows nothing of it. Three behaviour
   next run of exactly its length, and one without a closer is literal text as a whole. `parseInline` looks for every other mark in a copy with the spans masked
   (`maskCodeSpans`), so code wins over bold, italic, links and table pipes; `suggest.ts` and the docs link guard use the same functions, and the same guard
   fails on a file that pairs backticks by itself. A table row splits only on a `|` that is not
-  escaped (`\|` is a literal pipe) and not inside a code span. One column makes a table too, when its delimiter row has a pipe (`| --- |`; `---` alone is a
+  escaped (`\|` is a literal pipe, inside a code span too) and not inside a code span. One column makes a table too, when its delimiter row has a pipe (`| --- |`; `---` alone is a
   rule) and its header has one cell. Paragraphs keep hard line breaks via
   `white-space:pre-wrap` on `.md-p`; wide tables and code blocks scroll inside their own
   box so the drawer never scrolls sideways.

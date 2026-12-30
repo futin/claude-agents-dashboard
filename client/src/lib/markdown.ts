@@ -215,7 +215,10 @@ function tableDelimiters(line: string, next: string | undefined): string[] | nul
   return cells.length > 1 || splitRow(line).length === 1 ? cells : null;
 }
 
-/** Split a table row on unescaped pipes outside code spans, dropping the leading/trailing ones. `\|` becomes a literal `|`. */
+/**
+ * Split a table row on unescaped pipes outside code spans, dropping the leading/trailing ones. `\|` becomes a literal `|`, inside a code span too:
+ * the escape belongs to the table, so it is read from the row, while the splits are read from the mask.
+ */
 function splitRow(line: string): string[] {
   const s = line.trim();
   const mask = maskCodeSpans(s, MASK);
@@ -224,7 +227,7 @@ function splitRow(line: string): string[] {
   let endedOnPipe = false;
   for (let i = 0; i < s.length; i++) {
     endedOnPipe = false;
-    if (mask[i] === '\\' && mask[i + 1] === '|') { cur += '|'; i++; continue; }
+    if (s[i] === '\\' && s[i + 1] === '|') { cur += '|'; i++; continue; }
     if (mask[i] === '|') { cells.push(cur); cur = ''; endedOnPipe = true; continue; }
     cur += s[i];
   }

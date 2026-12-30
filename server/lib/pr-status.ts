@@ -42,11 +42,40 @@ const inFlight = new Map<string, Promise<Status>>();
 const isObject = (v: unknown): v is Record<string, any> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
 
+/** Which check a rollup entry is a run of; null when it has no usable name. */
+function checkKey(item: Record<string, any>): string | null {
+  if (item.__typename === 'CheckRun') return str(item.name) ? JSON.stringify(['run', str(item.workflowName) ?? '', item.name]) : null;
+  if (item.__typename === 'StatusContext') return str(item.context) ? JSON.stringify(['context', item.context]) : null;
+  return null;
+}
+
+/** When an entry started, in ms. Infinity while it has not: `gh` prints a queued run's start as Go's zero time, `0001-01-01T00:00:00Z`. */
+function startedMs(item: Record<string, any>): number {
+  const ms = Date.parse(str(item.startedAt) ?? '');
+  return ms > 0 ? ms : Infinity;
+}
+
+/**
+ * The newest entry of each check, as GitHub's own page shows them: the rollup keeps every run, so a re-run or a cancelled one leaves its old result in the
+ * list. On a tie the later in the list wins; an entry without a usable name is kept as it is.
+ */
+function newestRuns(rollup: unknown[]): Record<string, any>[] {
+  const newest = new Map<string, Record<string, any>>();
+  const unnamed: Record<string, any>[] = [];
+  for (const item of rollup) {
+    if (!isObject(item)) continue;
+    const key = checkKey(item);
+    if (key === null) { unnamed.push(item); continue; }
+    const held = newest.get(key);
+    if (!held || startedMs(item) >= startedMs(held)) newest.set(key, item);
+  }
+  return [...newest.values(), ...unnamed];
+}
+
 function foldChecks(rollup: unknown): PrChecks | null {
   if (!Array.isArray(rollup)) return null;
   const c: PrChecks = { passed: 0, failed: 0, running: 0, total: 0 };
-  for (const item of rollup) {
-    if (!isObject(item)) continue;
+  for (const item of newestRuns(rollup)) {
     if (item.__typename === 'CheckRun') {
       if (item.status !== 'COMPLETED') c.running++;
       else if (item.conclusion === 'SUCCESS') c.passed++;
