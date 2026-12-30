@@ -639,6 +639,50 @@ export async function run(): Promise<number> {
     assert.equal(knownAccounts(opts).accounts.find(a => a.accountUuid === B)?.desktopOnly, false);
   })) p++; else f++;
 
+  if (await test('a folder another server was given in CLAUDE_CONFIG_DIR stays one to look in for a server that does not know of it (#949)', () => {
+    const prev = process.env.CLAUDE_CONFIG_DIR;
+    try {
+      // Outside the home, and in it under a name the listing does not take for a login folder.
+      for (const outside of [true, false]) {
+        const home = fs.mkdtempSync(path.join(os.tmpdir(), 'account-store-'));
+        plant(home, '.claude', A);
+        const own = plant(outside ? fs.mkdtempSync(path.join(os.tmpdir(), 'account-ext-')) : home, 'claude', B);
+        const identity = path.join(own, '.claude.json');
+        const opts = { homeDir: home, nowMs: 1000, desktopUuids: [B] };
+        const entry = (): any => storedOf(home, B);
+        fs.chmodSync(identity, 0);
+        process.env.CLAUDE_CONFIG_DIR = own;
+        knownAccounts(opts);
+        assert.deepEqual([entry().desktopOnly, entry().mayBeIn], [true, [own]]);
+        delete process.env.CLAUDE_CONFIG_DIR;
+        knownAccounts(opts);
+        assert.deepEqual([entry().desktopOnly, entry().mayBeIn], [true, [own]], 'this server never looked at it');
+        fs.chmodSync(identity, 0o644);
+        process.env.CLAUDE_CONFIG_DIR = own;
+        knownAccounts(opts);
+        assert.deepEqual([entry().desktopOnly, entry().mayBeIn], [undefined, undefined]);
+      }
+    } finally {
+      if (prev === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = prev;
+    }
+  })) p++; else f++;
+
+  if (await test('a folder to look in stays while its identity is half-written, and goes when the folder is gone (#949)', () => {
+    const home = twoAccounts();
+    const dir = path.join(home, '.claude-b');
+    const identity = path.join(dir, '.claude.json');
+    const opts = { homeDir: home, nowMs: 1000, desktopUuids: [B] };
+    fs.chmodSync(identity, 0);
+    knownAccounts(opts);
+    fs.chmodSync(identity, 0o644);
+    fs.writeFileSync(identity, '{"oauthAccount":');
+    knownAccounts(opts);
+    assert.deepEqual(storedOf(home, B).mayBeIn, [dir]);
+    fs.rmSync(dir, { recursive: true });
+    knownAccounts(opts);
+    assert.deepEqual([storedOf(home, B).desktopOnly, storedOf(home, B).mayBeIn], [true, undefined]);
+  })) p++; else f++;
+
   if (await test('a home that may not be listed and turns out to hold another login leaves the account "desktop only" (#949)', () => {
     const home = twoAccounts();
     const opts = { homeDir: home, nowMs: 1000, desktopUuids: [C] };

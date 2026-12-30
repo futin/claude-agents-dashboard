@@ -141,20 +141,26 @@ export function signedInFolders(homeDir, env = process.env) {
  * same, so a caller that keeps what it concludes from an absence must not keep it. `passing` names those of them that may be readable at the next call, `refused`
  * those there was no permission for: a caller that waits for these waits for good. `mainSure` is the narrower question, whether the main one is right: only the
  * folders it is chosen from can hide it, `~/.claude` and, where that holds no login or the sessions are kept apart, the one in `CLAUDE_CONFIG_DIR`.
- * `malformed` names the folders whose identity was read and is no JSON. They count as signed out, also in `complete`, until the file changes.
+ * `malformed` names the folders whose identity was read and is no JSON. They count as signed out, also in `complete`, until the file changes; only `mainSure`
+ * takes one for a login that may be there, because a half-written `~/.claude.json` would make another login the main one. `lookedAt` says whether this scan can
+ * tell what is in a folder: its identity was read, or the listing of the home shows that it is gone. For the home itself: whether it was listed. False for a
+ * folder this process does not know of, such as another server's `CLAUDE_CONFIG_DIR`.
  */
 export function scanLoginFolders(homeDir, env = process.env) {
     const home = homeDir || os.homedir();
     const plain = plainFolder(homeDir);
     const own = givenFolder(env);
     let names = [];
+    let listed = true;
     const passing = [], refused = [], malformed = [];
     try {
         names = fs.readdirSync(home).filter(n => n.startsWith('.claude-'));
     }
     catch (e) {
-        if (readFault(e) !== 'missing')
+        if (readFault(e) !== 'missing') {
+            listed = false;
             (readRefused(e) ? refused : passing).push(home);
+        }
         /* no home to list — the two named folders are still worth a look */
     }
     const dirs = new Set([plain, ...names.map(n => path.join(home, n)), ...(own ? [own] : [])]);
@@ -165,8 +171,7 @@ export function scanLoginFolders(homeDir, env = process.env) {
             return [];
         if (typeof read === 'string')
             return [{ dir, accountUuid: read }];
-        if (read.why !== 'malformed')
-            unread.add(dir);
+        unread.add(dir);
         ({ passing, refused, malformed })[read.why].push(dir);
         return [];
     });
@@ -178,7 +183,14 @@ export function scanLoginFolders(homeDir, env = process.env) {
     const order = (dir) => `${path.basename(dir)}\0${dir}`;
     signedIn.sort((x, y) => Number(y.dir === mainDir) - Number(x.dir === mainDir) || (order(x.dir) < order(y.dir) ? -1 : 1));
     const folders = signedIn.map(({ dir, accountUuid }) => ({ dir, main: dir === mainDir, accountUuid }));
-    return { folders, complete: passing.length + refused.length === 0, passing, refused, malformed, mainSure: first === mainDir };
+    const lookedAt = (dir) => {
+        if (dir === home)
+            return listed;
+        if (dirs.has(dir))
+            return !unread.has(dir);
+        return listed && path.dirname(dir) === home && path.basename(dir).startsWith('.claude-');
+    };
+    return { folders, complete: passing.length + refused.length === 0, passing, refused, malformed, mainSure: first === mainDir, lookedAt };
 }
 /** The first of `folders` for each account: the one a session on that account runs in. */
 export function onePerAccount(folders) {

@@ -142,6 +142,29 @@ export async function run(): Promise<number> {
     assert.deepEqual([fs.existsSync(accountStateDir(B)), readIn(dir, LEDGER_FILE), takenOverBy()], [false, `again ${LEDGER_FILE}`, A]);
   })));
 
+  check(await testAsync('takeover: waits while the identity of the main login is half-written, also beside another login in CLAUDE_CONFIG_DIR (#949)', () => stateDir(dir => {
+    const identity = path.join(dir, '.claude.json');
+    const own = path.join(dir, 'elsewhere');
+    const whole = JSON.stringify({ oauthAccount: { accountUuid: A } });
+    fs.writeFileSync(identity, whole.slice(0, 20));
+    fs.mkdirSync(own);
+    fs.writeFileSync(path.join(own, '.claude.json'), JSON.stringify({ oauthAccount: { accountUuid: B } }));
+    plant(dir, 'old');
+    assert.equal(takeOverUsageFiles(null), false, 'nobody is signed in, or so it looks');
+    const prev = process.env.CLAUDE_CONFIG_DIR;
+    process.env.CLAUDE_CONFIG_DIR = own;
+    try {
+      assert.equal(knownAccounts().mainUuid, B, 'the other login passes for the main one');
+      assert.equal(takeOverUsageFiles(B), false);
+      assert.deepEqual([fs.existsSync(path.join(dir, 'accounts')), readIn(dir, LEDGER_FILE)], [false, `old ${LEDGER_FILE}`]);
+      fs.writeFileSync(identity, whole);
+      assert.equal(takeOverUsageFiles(A), true);
+      assert.equal(readIn(accountStateDir(A), LEDGER_FILE), `old ${LEDGER_FILE}`);
+    } finally {
+      if (prev === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = prev;
+    }
+  })));
+
   check(await testAsync('takeover: a login folder that is not the main one holds nothing up, and with nothing to move nothing waits (#949)', () => stateDir(dir => {
     const identity = path.join(dir, '.claude.json');
     const other = path.join(dir, '.claude-x', '.claude.json');

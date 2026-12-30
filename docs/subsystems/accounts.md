@@ -66,6 +66,7 @@ permission to read (`EACCES`, `EPERM`) holds nothing back, because that does not
 number once it can be read. When the desktop app knows that account, it is listed and numbered at once, as `desktopOnly`. The entry then keeps the unread folders
 in `mayBeIn`, and `desktopOnly` goes when the login turns up in one of them. A home that could not be listed stands there for the folders in it: one that is
 still unread once the home can be listed takes its place. A folder leaves `mayBeIn` when it has been looked at and holds another login or none.
+One whose `.claude.json` is no JSON has not been looked at, and neither has another server's `CLAUDE_CONFIG_DIR` folder that this one does not know of.
 
 Neither of two faults is ever "repaired", and in both the accounts cannot be edited:
 
@@ -177,7 +178,8 @@ state folder. `accounts/unknown/` takes the tokens nobody here can place, and th
 
 - **Takeover:** the files recorded before there were accounts move to the main account once, at the first start that knows an account.
   `accounts/taken-over.json` is written first, so a start cut short is finished by the next one, and files an older server writes again later are left alone.
-  While the main login cannot be read, in `~/.claude` or in a `CLAUDE_CONFIG_DIR` folder that would be the main one, when the marker cannot be read
+  While the main login cannot be read or its `.claude.json` is no JSON (half-written), in `~/.claude` or in a `CLAUDE_CONFIG_DIR` folder that would be the
+  main one, when the marker cannot be read
   and not every account's folder is seen to have the files that are still in the old place, or when the move fails (a full disk), the move waits: the main login
   and the ledger go on in the old files, all of them, and move with them later (#949). `takeOverUsageFiles` alone decides it, and is
   asked at each use, because any call may finish the move. Another folder that cannot be read holds nothing up.

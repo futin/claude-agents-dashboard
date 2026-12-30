@@ -17,6 +17,7 @@ import { writeFileAtomic } from './atomic-write.js';
 import type { Config } from './config.js';
 import { readReadyPinRows } from './pin-rows.js';
 import { routineDirs, routineStateRoot } from './routine-config.js';
+import { readPinnedProjects } from './settings.js';
 
 export class RoutineStoreError extends Error {
   constructor(readonly code: 'exists' | 'bad-name' | 'gone' | 'changed', message: string) {
@@ -106,10 +107,14 @@ export function writePinsSnapshot(config: Config, rows: readonly PinRow[]): void
 
 /**
  * {@link writePinsSnapshot} over the rows `GET /api/pins` builds, so a pin resolves to the same path here as everywhere else — read once the startup warms
- * have settled, so a snapshot taken at boot never parses project dirs or classifies the desktop store inline (#662). Rejects when the read or the write throws.
+ * have settled, so a snapshot taken at boot never parses project dirs or classifies the desktop store inline (#662). Rejects when the listing or the write throws.
+ * False, with the file left as it is, while the settings file cannot be read: a snapshot of "no pins" would outlive that moment (#949). The caller asks again.
  */
-export async function writePinsSnapshotWhenReady(config: Config): Promise<void> {
-  writePinsSnapshot(config, await readReadyPinRows(config));
+export async function writePinsSnapshotWhenReady(config: Config): Promise<boolean> {
+  const pins = readPinnedProjects();
+  if (pins === null) return false;
+  writePinsSnapshot(config, await readReadyPinRows(config, pins));
+  return true;
 }
 
 /** The boot id as the OS reports it, read fresh: `sysctl` bounded by a 2 s timeout, which throws like any other failure and so reads as null. */

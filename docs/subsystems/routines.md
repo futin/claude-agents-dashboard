@@ -154,7 +154,8 @@ A non-owner serves jobs, runs and stats, the client hides every write control, a
 on clean exit and on SIGINT, SIGTERM or SIGHUP (`stopRoutines`); a crash leaves a dead pid the next start takes over. `startRoutines` (`routine-boot.ts`) does,
 in order and each step failing on its own without taking `listen` down: job import, lock sweep, pins snapshot, log rotation (rotate, then prune archives), first reconcile, reconcile watchers, then
 the runs watcher that seeds and folds the log for pushes. The pins snapshot is started, not awaited: `writePinsSnapshotWhenReady` reads the pin rows only
-once the startup warms `server/index.ts` kicks first have settled (#662), so the steps after it do not wait on them. The wrapper never rotates, so on every write to `runs/` the watcher runs log rotation again before it
+once the startup warms `server/index.ts` kicks first have settled (#662), so the steps after it do not wait on them. While `.dashboard-settings.json` cannot be read it
+writes nothing, so the old `pins.json` stays, and it tries again every 10 s until it can: an empty list would outlive the failed read (#949). The wrapper never rotates, so on every write to `runs/` the watcher runs log rotation again before it
 folds: a server that stays up does not let the live file grow past 20 MB until its next restart.
 
 ## Reconcile: files in, OS jobs out

@@ -23,6 +23,8 @@ export interface RoutineDeps {
   importSharedJobs: typeof importSharedJobs;
   sweepLocks: typeof sweepLocks;
   writePinsSnapshot: typeof writePinsSnapshotWhenReady;
+  /** How long until a pins snapshot that could not read the settings file is tried again. */
+  pinsRetryMs: number;
   rotateIfLarge: typeof rotateIfLarge;
   pruneArchives: typeof pruneArchives;
   applyReconcile: typeof applyReconcile;
@@ -40,7 +42,7 @@ export const defaultDeps: RoutineDeps = {
   // Only once the installed plugin has `run-routine.mjs`: until then the old wrapper still fires and writes to `~/.claude/schedules`, so moving that
   // folder would split the run log in two. Both sides read the old folder while it is the only one, so waiting costs nothing.
   migrateLegacyState: (config) => installedWrapper() !== null && migrateLegacyState(config),
-  claimOwner, importSharedJobs, sweepLocks, writePinsSnapshot: writePinsSnapshotWhenReady, rotateIfLarge, pruneArchives, applyReconcile, startReconcileWatchers, stopReconcileWatchers,
+  claimOwner, importSharedJobs, sweepLocks, writePinsSnapshot: writePinsSnapshotWhenReady, pinsRetryMs: 10_000, rotateIfLarge, pruneArchives, applyReconcile, startReconcileWatchers, stopReconcileWatchers,
   createLogReader, seedRoutineNotify, notifyRoutineRuns, sendRoutineEvent, foldTickCaps, releaseOwner
 };
 
@@ -52,7 +54,8 @@ let probe: Probe = createProbe();
 let reader: { dir: string; reader: LogReader } | null = null;
 let timeouts: { dir: string; at: number; byJob: Map<string, number> } | null = null;
 let claim: 'owner' | { ownedBy: string } | null = null;
-let started: { deps: RoutineDeps; unwatch: (() => void) | null } | null = null;
+interface Started { deps: RoutineDeps; unwatch: (() => void) | null; pinsRetry: NodeJS.Timeout | null }
+let started: Started | null = null;
 
 /** Test seam: the probe the run log's liveness check uses (a `start` with no `end` is `running` only while its wrapper is). `null` restores the real one. */
 export function setRoutineProbe(p: Probe | null): void {
@@ -109,6 +112,19 @@ export function foldForPush(config: Config, runs: RoutineRun[], deps: RoutineDep
   }
 }
 
+/** Take the pins snapshot, again every `pinsRetryMs` while the settings file cannot be read, until it is taken or the routines stop. Says so once. */
+async function snapshotPins(config: Config, run: Started, first = true): Promise<void> {
+  try {
+    if (await run.deps.writePinsSnapshot(config) || started !== run) return;
+  } catch (e) {
+    console.error('[dashboard] routines pins snapshot failed:', (e as Error).message);
+    return;
+  }
+  if (first) console.error('[dashboard] routines pins snapshot waits: cannot read the settings file');
+  run.pinsRetry = setTimeout(() => { void snapshotPins(config, run, false); }, run.deps.pinsRetryMs);
+  run.pinsRetry.unref();
+}
+
 /**
  * On listen. Without `ROUTINES_OWNER` nothing is called at all; with it, a lost claim stops right there. The owner sweeps dead wrappers' locks, writes
  * `pins.json` before the first reconcile (a fan-out job firing straight after reads it), rotates an oversized log and prunes archives past retention,
@@ -131,7 +147,8 @@ export function startRoutines(config: Config, deps: RoutineDeps = defaultDeps): 
     return;
   }
   if (claim !== 'owner') return;
-  started = { deps, unwatch: null };
+  const run: Started = { deps, unwatch: null, pinsRetry: null };
+  started = run;
   const step = (what: string, fn: () => void): void => {
     try { fn(); } catch (e) { console.error(`[dashboard] routines ${what} failed:`, (e as Error).message); }
   };
@@ -146,9 +163,7 @@ export function startRoutines(config: Config, deps: RoutineDeps = defaultDeps): 
   });
   step('lock sweep', () => { deps.sweepLocks(config); });
   // Fire-and-forget: the snapshot waits for the startup warms, which `server/index.ts` starts before this runs (#662).
-  step('pins snapshot', () => {
-    void deps.writePinsSnapshot(config).catch((e: unknown) => { console.error('[dashboard] routines pins snapshot failed:', (e as Error).message); });
-  });
+  step('pins snapshot', () => { void snapshotPins(config, run); });
   const rotate = (): void => {
     const dir = routineDirs(config).runs;
     deps.rotateIfLarge(dir);
@@ -180,6 +195,7 @@ export function stopRoutines(): void {
   started = null;
   if (!s) return;
   s.unwatch?.();
+  if (s.pinsRetry) clearTimeout(s.pinsRetry);
   try { s.deps.stopReconcileWatchers(); } catch { /* exiting anyway */ }
   try { s.deps.releaseOwner(); } catch { /* exiting anyway */ }
 }

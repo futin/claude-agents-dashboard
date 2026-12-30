@@ -159,8 +159,11 @@ function write(store: StoredFile, homeDir?: string): void {
   writeFileAtomic(accountStoreFile(homeDir), `${JSON.stringify(store, null, 2)}\n`);
 }
 
-/** Every login folder; those whose read failed and may work at the next call (`passing`); and those this server has no permission to read (`refused`). */
-type Logins = Pick<ReturnType<typeof scanLoginFolders>, 'folders' | 'passing' | 'refused'>;
+/**
+ * Every login folder; those whose read failed and may work at the next call (`passing`); those this server has no permission to read (`refused`); those whose
+ * identity is no JSON (`malformed`); and whether a given folder was looked at.
+ */
+type Logins = Pick<ReturnType<typeof scanLoginFolders>, 'folders' | 'passing' | 'refused' | 'malformed' | 'lookedAt'>;
 
 /**
  * Append an entry for each uuid the store lacks, numbered one above the highest there is. Returns whether anything was added. Not to be written down while a
@@ -182,19 +185,17 @@ const signedInAgain = (a: StoredAccount, { folders }: Logins): boolean => a.remo
 /**
  * `a` by what the login folders say now; `a` itself when nothing changed. A new sign-in undoes a removal for good, or a later sign-out in a terminal would hide
  * the account again. `desktopOnly` goes once the login turns up in a folder that could not be read when it was set, or in one of a home that could not be
- * listed; a folder that has been read since and holds another login is no longer one to look in. One that nobody could look at stays: the home may be listed by
- * now and the folder in it still unread, or the other way round.
+ * listed; a folder that has been read since and holds another login is no longer one to look in. One that this scan did not look at stays: the home may be listed
+ * by now and the folder in it still unread, or the other way round, or the folder is the `CLAUDE_CONFIG_DIR` of another server.
  */
 function renewed(a: StoredAccount, logins: Logins): StoredAccount {
   const next = { ...a };
   if (signedInAgain(a, logins)) delete next.removedAtMs;
   if (a.mayBeIn) {
-    const { folders, passing, refused } = logins;
+    const { folders, passing, refused, malformed, lookedAt } = logins;
     const there = (f: LoginFolder): boolean => f.accountUuid === a.accountUuid && [f.dir, path.dirname(f.dir)].some(d => a.mayBeIn!.includes(d));
-    const unread = [...passing, ...refused];
-    const unseen = (d: string): boolean => unread.includes(d) || (unread.includes(path.dirname(d)) && !folders.some(f => f.dir === d));
-    const found = unread.filter(d => !a.mayBeIn!.includes(d) && a.mayBeIn!.includes(path.dirname(d)));
-    const left = [...a.mayBeIn.filter(unseen), ...found];
+    const found = [...passing, ...refused, ...malformed].filter(d => !a.mayBeIn!.includes(d) && a.mayBeIn!.includes(path.dirname(d)));
+    const left = [...a.mayBeIn.filter(d => !lookedAt(d)), ...found];
     if (folders.some(there)) delete next.desktopOnly;
     if (folders.some(there) || left.length === 0) delete next.mayBeIn;
     else next.mayBeIn = left;

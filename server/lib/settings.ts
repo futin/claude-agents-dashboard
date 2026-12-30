@@ -433,6 +433,12 @@ export function getPinnedProjects(): string[] {
   return [...current().pinnedProjects];
 }
 
+/** {@link getPinnedProjects} for a caller that stores what it gets: null while the file cannot be read, when "no pins" would be a guess. */
+export function readPinnedProjects(): string[] | null {
+  const stored = load();
+  return stored && [...stored.pinnedProjects];
+}
+
 /**
  * Pin or unpin one dir name and return the new list — or null when a new pin
  * would pass {@link MAX_PINNED_PROJECTS}, which the route answers with a 409.
