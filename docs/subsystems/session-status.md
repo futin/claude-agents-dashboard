@@ -1,7 +1,7 @@
 # Session status
 
 How a row's status dot is computed — the 2×2 of recency and turn state, the overrides, the process-liveness gate — and the transcript signals it reads.
-Which files become rows at all is in [session-scan.md](session-scan.md). Part of [sessions.md](sessions.md).
+Which files become rows at all is in [session-scan.md](session-scan.md).
 
 ## The status machine (the left dot)
 
@@ -69,8 +69,8 @@ message timestamp exists (and still the coarse `lookbackHours` enumeration filte
   hold: an `agent-*.jsonl` written within `SUBAGENT_STALL_MS` (**15 minutes** — longer than the
   Bash tool's 10-minute maximum timeout, so a subagent inside its longest single tool call
   still counts); its newest message mid-turn (a finished subagent ends `end_turn`, on an API-error record or on an interrupt); and the
-  parent still showing a launch `running` in `readAgentsCached` (a `SendMessage` resume counts — see
-  [Expandable subagent detail](session-detail.md#expandable-subagent-detail)) — the veto for Esc, which
+  parent still showing a launch `running` in `readAgentsCached` (a `SendMessage` resume counts: it is
+  a row of its own, `server/lib/agents.ts`) — the veto for Esc, which
   records the launch's `tool_result` but leaves the subagent file fresh and mid-turn. A dead
   process still reads `idle`, and a question still wins. Out of scope: a parent parked on a
   background `Bash`/`Monitor` task has the same `end_turn` shape and still reads `idle` — it
@@ -81,7 +81,7 @@ message timestamp exists (and still the coarse `lookbackHours` enumeration filte
 
 **`Session.turnOpen` tells the two `incomplete` states apart.** It is `true` on the stale + unfinished one, and absent (never `false`) on every other row. A turn
 goes silent without being stuck: a command that runs longer than the active window writes no record until it returns. So `incomplete` does not mean "the turn is
-over", and a reader that has to know asks this field. Git Sync does, together with a live process, to keep a run going ([git-view](git-view.md)); forgetting the
+over", and a reader that has to know asks this field. Git Sync does, together with a live process, to keep a run going (`syncPhase`); forgetting the
 run offered a second sync beside the first (#940). The Git view's session join does the same, to count the agent as working on its
 branch (#971). `test/guards/incomplete-status.test.ts` fails for a comparison with `incomplete` that does not name
 `turnOpen` in the same function. Its exceptions, each with its reason, are the resume, hand-over and copy rules.

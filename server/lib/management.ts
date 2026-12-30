@@ -174,7 +174,8 @@ async function entryKind(dir: string, e: fs.Dirent, followLinks: boolean): Promi
  * Skill dirs: each subdir containing a SKILL.md. `files` is the whole skill
  * directory (see readSkillFiles), set only when there is more than SKILL.md —
  * a single-file skill stays exactly as it was. `followLinks` lists a skill dir
- * that is itself a symlink (see unlinkedUnder for who may pass it).
+ * that is itself a symlink (see unlinkedUnder for who may pass it), under its lexical path, never its realpath: the servable set must hold
+ * exactly the path the client asks for. A linked SKILL.md in a real skill dir is read in any case; {@link linkFilter} drops it from a project or a plugin.
  */
 export async function readSkillsDir(dir: string, source: string, followLinks = false): Promise<ConfigItem[]> {
   let entries: fs.Dirent[];
@@ -266,8 +267,8 @@ function resolveScriptPath(command: string, allowedRoots: string[]): string | nu
 /**
  * What one hook handler runs, by its `type` (the types and their fields: https://code.claude.com/docs/en/hooks), as {@link HookInfo} words it. Null for a
  * handler that gets no row: one with neither a type nor a command, or a `command` hook without its command line. A type this does not know, or a known one
- * whose own field is missing, still gets a row, with an empty `command`: a hook that is there must not look absent (#1011). A handler's `headers`, `input`
- * and `allowedEnvVars` are never read.
+ * whose own field is missing, still gets a row, with an empty `command`: a hook that is there must not look absent (#1011). A handler's `headers`, `input`,
+ * `allowedEnvVars` and `args` are never read, so none reaches the payload; the "declared in" file shows them, redacted.
  */
 function hookAction(h: Record<string, unknown>): Pick<HookInfo, 'type' | 'command'> | null {
   const text = (v: unknown): string => (typeof v === 'string' ? scrubSecretText(v) : '');
@@ -428,7 +429,8 @@ interface PluginDeclaration {
  * array of both. The one reader of these shapes, for `mcpServers` and `hooks` alike, so that a shape cannot be known for one and not for the other (#955).
  *
  * A path must end in `.json`, as Claude Code requires; {@link readServableFile} relies on it to redact a declared hooks file by key. It must also stay inside
- * installPath and be reached through no link. A file named twice counts once, at its last place. Anything else is skipped, a bundle or a URL included.
+ * installPath and be reached through no link. A file named twice counts once, at its last place. Anything else is skipped, a bundle or a URL included, and so
+ * is a hooks file without a `hooks` key, which Claude Code refuses too. The manifest's `skills`, `agents` and `commands` are not read, an accepted limit.
  */
 async function pluginDeclarations(
   plugin: { installPath: string; links: LinkFilter; manifestPath: string }, defaultFile: string, declared: unknown, mapOf: (json: JsonObject) => unknown
@@ -1057,8 +1059,8 @@ export async function readyPinListOptions(pins: readonly string[]): Promise<Proj
 
 /**
  * The options the by-name resolvers — {@link resolveProject} and {@link servablePathsFor} — take: the pin-row options minus the archive filter, since a
- * project whose last session was archived in the desktop app can still be opened and spawned in. Builds `archivedIds: null` without sweeping the desktop
- * store at all, rather than sweeping it and discarding the result (#662). Waits for the same warms.
+ * project whose last session was archived in the desktop app can still be opened and spawned in, and a file already listed in an open panel must keep serving.
+ * Builds `archivedIds: null` without sweeping the desktop store at all, rather than sweeping it and discarding the result (#662). Waits for the same warms.
  */
 export async function pinResolveOptions(pins: readonly string[]): Promise<ProjectsOptions> {
   await pinWarmsReady();
@@ -1210,6 +1212,10 @@ export async function servablePathsFor(
  * survivor, non-member, unreadable, a settings file, plugin manifest or plugin hooks file that does not parse) — the
  * API layer distinguishes 403 vs 404 by re-checking membership itself. Every body is scrubbed: settings-shaped JSON through {@link redactSettings},
  * everything else through {@link scrubSecretText} (#628). `homeDir` is the one `allowed` was built with, a test seam.
+ *
+ * Every peer gets the same redacted text, the owner included: `resolvePeer` reads a tunnel that sends no `X-Forwarded-For` as `local`, so an answer by peer
+ * would rest the secret on that header. Redacting too much (`## Basic [redacted]` in prose) costs little, since no route writes the text back and the owner
+ * can open the file in an editor; a narrower rule would hand a short secret (`password: hunter`) to a peer with no token.
  */
 export async function readServableFile(p: string, allowed: Set<string>, cap = FILE_CONTENT_CAP, homeDir?: string): Promise<FileContent | null> {
   if (!path.isAbsolute(p) || path.normalize(p) !== p) return null;

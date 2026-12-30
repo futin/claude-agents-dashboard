@@ -24,7 +24,7 @@ mkdir -p ~/.claude/hooks && ln -s "$PWD/scripts/ask-remote-hook.sh" ~/.claude/ho
 
 > The symlink matters more than it used to: the hook now reads **both** its idle threshold
 > and its wait window off `/api/health` (`idleSecs` and `answerSecs`, on the probe it was
-> already making) so the [Settings tab](../subsystems/settings.md) can drive them. A hook
+> already making) so the Settings tab can drive them. A hook
 > you *copied* instead keeps the old hardcoded defaults until you re-copy it.
 > A copy of today's script does nothing at all: it sources `scripts/hook-common.sh` from beside its own real path (one `readlink` of the link), and
 > a copy that finds none exits 0.

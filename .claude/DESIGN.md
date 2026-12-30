@@ -390,7 +390,6 @@ three levels, and saying so out loud beats nesting two of them inside one scroll
   shadow into a crescent.
 
 Mock: `docs/guides/mockups/redesign-mock.html` `#mgmt`.
-Reference: `docs/subsystems/configs.md`.
 
 ### 8.6 The chat modal — the sidecar, and how a wait panel arrives
 

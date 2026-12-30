@@ -32,7 +32,8 @@ export function useGitFetch(tokenRequired: boolean | undefined, writeAccess: Wri
   const nowRef = useRef({ token, writeAccess });
   nowRef.current = { token, writeAccess };
 
-  // A refusal is about the token and the network the press was sent with; once either changes, nothing has been refused.
+  // A refusal is about the token and the network the press was sent with; once either changes, nothing has been refused. It lives in this mount alone, so
+  // opening the Git view anew forgets it too (#436).
   useEffect(() => setFailure(f => (f === 'refused' || f === 'read-only' ? null : f)), [token, writeAccess]);
 
   const start = useCallback((): void => {

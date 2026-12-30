@@ -1,7 +1,7 @@
 # Session scan
 
 Which transcript files become rows — the empty, slash-command-only and archived filters, the candidate pool against the row cap, one row per id — and the
-listing, stat and tail caches that keep a 3s poll cheap. Part of [sessions.md](sessions.md); the status a row then shows is in
+listing, stat and tail caches that keep a 3s poll cheap. The status a row then shows is in
 [session-status.md](session-status.md).
 
 **Empty-session filter:** `/clear` (and opening a new session) starts a fresh UUID
@@ -105,7 +105,7 @@ Two properties make it affordable and safe:
 
 The filter is applied at the **call sites**, not inside `listTranscripts()`: `scan-snapshot.ts` passes
 `desktopStoreIds().archived` into `scanSessions`, and `management.ts` passes `archivedSessionIds()` into `listRecentProjects`
-([configs](configs.md)), the same injected-Set pattern as `pendingIds`. Two other readers
+(Claude Configs' projects), the same injected-Set pattern as `pendingIds`. Two other readers
 deliberately keep seeing archived transcripts — `analytics.ts` `listReports` through
 the held listing (`sharedListing`, each ref it uses stat-ed again; a kaizen entry must still resolve its transcript), and the `api.ts` id lookups
 behind the transcript and chat panels through `resolveTranscript` (a panel already open would 404 for no gain).

@@ -205,8 +205,7 @@ like any context, and the hard gates (the plan card, permission dialogs) sit exa
 they did.
 
 `PlanPanel` minimises to a one-line stub through the same shared chrome the question panel
-uses (`PanelHead` / `MinimisedPanel`, text from `lib/panelCollapse.ts`) — see
-[chat-panels](chat-panels.md#the-pinned-panels-own-shapes). Per-panel state, reset on a new `planId`, never
+uses (`PanelHead` / `MinimisedPanel`, text from `lib/panelCollapse.ts`). Per-panel state, reset on a new `planId`, never
 persisted: a re-proposed plan always arrives expanded.
 
 Feedback typed for a plan that goes away unsent (decided on the card, expired, revised, or refused with 404 or 409) moves to a note above the panel with

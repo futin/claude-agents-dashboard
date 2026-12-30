@@ -34,7 +34,7 @@ via `tsx`, dev and prod alike).
 ## Principles
 
 - **Read-only charter.** The app never writes to the transcripts. Outside them and its own state it also reads these, and itself writes none of them:
-  - for the [config browser](subsystems/configs.md), the settings, skills, agents, commands, rules, hooks, plugins, memory and `CLAUDE.md` of the Claude home,
+  - for the config browser, the settings, skills, agents, commands, rules, hooks, plugins, memory and `CLAUDE.md` of the Claude home,
     and each project's `.claude/`, `CLAUDE.md` and `.mcp.json`; for [Analytics](subsystems/analytics.md), `~/.claude/session-analytics-log.md`;
   - of each [login folder](subsystems/accounts.md#login-folders), its `.claude.json` (`~/.claude.json` for the main one: `oauthAccount`, MCP servers), its
     token in the keychain or `.credentials.json` ([usage limits](subsystems/usage-limits.md)), and `sessions/<pid>.json`, Claude Code's running sessions;
@@ -44,7 +44,7 @@ via `tsx`, dev and prod alike).
   The exceptions, where it does write:
   - the answer POST endpoints, into RAM-only stores ([remote answers](subsystems/remote-answer.md));
   - six gitignored state files at the repo root, found by walking up for `package.json` (`dashboardStateDir()`; under `DASHBOARD_STATE_DIR` when set,
-    [docker](workflows/docker.md)): `.remote-answer.json`, `.dashboard-settings.json` ([settings](subsystems/settings.md)), the three usage-recording files, in
+    [docker](workflows/docker.md)): `.remote-answer.json`, `.dashboard-settings.json` (`server/lib/settings.ts`), the three usage-recording files, in
     `accounts/<accountUuid>/` there once an [account](subsystems/accounts.md#limits-and-recording) is known (beside `accounts/taken-over.json`, the
     note that the older files moved), written only while recording is on (off by default,
     [usage forecast](subsystems/usage-forecast.md#storage-and-the-opt-in)), and `.plugin-trim/` ([spawn options](subsystems/spawn-options.md#plugin-trim-trimplugins));
@@ -88,12 +88,9 @@ read the module's header, then the owning doc from §Map.
 Every subsystem and workflow doc, one line each — read the relevant one before changing
 that area:
 
-- [sessions](subsystems/sessions.md) — session rows and their poll; the status machine, the scan and the detail views are in the three docs below
 - [session-status](subsystems/session-status.md) — the status machine: how a row's status is derived, and the signals it reads
 - [session-scan](subsystems/session-scan.md) — which files become rows, and the listing, stat and tail caches behind the scan
-- [session-detail](subsystems/session-detail.md) — the task list, custom session titles and the expandable subagent detail
 - [chat](subsystems/chat.md) — the chat drawer + byte-offset transcript tail
-- [chat-panels](subsystems/chat-panels.md) — the pinned question, plan and message panels that float over the transcript, and their own shapes
 - [remote-answer](subsystems/remote-answer.md) — answering `AskUserQuestion` remotely (the first session write path)
 - [remote-plan](subsystems/remote-plan.md) — sending an `ExitPlanMode` plan back for revision (reject-only, by upstream design)
 - [remote-message](subsystems/remote-message.md) — replying into a finished, away-from-keyboard turn (the third session write path)
@@ -104,9 +101,7 @@ that area:
 - [spawn-lifecycle](subsystems/spawn-lifecycle.md) — the spawn store's charter, and stopping a spawned session
 - [session-surfaces](subsystems/session-surfaces.md) — where a session lives, and where you can continue it (also where `Session.surface` is specified)
 - [remote-access](subsystems/remote-access.md) — the ways in, who may write, the guards every request passes first, and the origin badge
-- [configs](subsystems/configs.md) — read-only config browser
 - [git-stats](subsystems/git-stats.md) — `GET /api/git-stats`: read-only local git state of each pinned project — unmerged branches, ahead/behind the trunk, the merged proof, and the watched-only background fetch
-- [git-view](subsystems/git-view.md) — Management › Git, the client: the layouts, the clock chip, Open folder and the Sync menu
 - [analytics](subsystems/analytics.md) — kaizen-fed session post-mortems
 - [accounts](subsystems/accounts.md) — several Claude logins: their folders, the shared setup, starting and continuing on one, and whose a session is
 - [usage-limits](subsystems/usage-limits.md) — the rate-limit gauges the account chip draws, where their numbers come from, token renewal, pace and the time strip
@@ -118,7 +113,6 @@ that area:
 - [usage-weekly-rate](subsystems/usage-weekly-rate.md) — the weekly window, tick-to-tick pairing and the weekly constants
 - [usage-rates-card](subsystems/usage-rates-card.md) — `GET /api/usage/rates` and the Token value card, with its day strip
 - [usage-boost](subsystems/usage-boost.md) — the off-peak boost detector and its two controls
-- [settings](subsystems/settings.md) — the Settings tab: themes, refresh rate, scan knobs, idle threshold, answer window, push policy
 - [permission-notify](subsystems/permission-notify.md) — the `Allow?` tab for terminal permission dialogs
 - [push-notify](subsystems/push-notify.md) — server-sent ntfy pushes: the layered policy, and the one narrow browser layer that came back for headless sessions
 - [push-delivery](subsystems/push-delivery.md) — what a push says, the server-side events, tapping one, and which desk device rings

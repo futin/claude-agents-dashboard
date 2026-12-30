@@ -155,8 +155,8 @@ Both files are per [account](accounts.md#limits-and-recording), in its folder un
   weeks of learning silently replaced by an empty one, with no error. Every other state file resolves the same way since #643. `DASHBOARD_STATE_DIR`,
   when set, replaces the repo root for both and for the [ledger](usage-ledger.md) (the Docker image sets it — `/app` there is thrown away on a recreate);
   an explicit `dir` argument, the test seam, still wins.
-- Recording is **opt-in, default off** (`recordUsageHistory`, see
-  [settings](./settings.md)). Switching it on makes the server call Anthropic about once a
+- Recording is **opt-in, default off** (`recordUsageHistory`,
+  Settings › Shared). Switching it on makes the server call Anthropic about once a
   minute for as long as the process lives, with nobody necessarily watching — that should
   be a choice, not a surprise. The timer exists because sampling is otherwise
   request-driven: the limits are only read when a handler asks for them (`defaultUsage`, `accountUsage`), so

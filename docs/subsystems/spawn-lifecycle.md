@@ -167,7 +167,7 @@ not work would be worse than offering none.
 
 ### Stop marks: a stopped row reads dead even in a shared cwd
 
-A Stop mid-turn leaves the transcript recent and unfinished, and the scan's liveness gate is per cwd ([sessions](sessions.md)), so when another `claude`
+A Stop mid-turn leaves the transcript recent and unfinished, and the scan's liveness gate is per cwd ([session-status](session-status.md)), so when another `claude`
 runs in the same folder the row read `working` until `ACTIVE_WINDOW_MIN` passed, and the drawer offers resume only to `idle`/`incomplete`. So the store
 keeps `stopped: Map<sessionId, ms>`: `dropIfRunning` stamps the exit time when the entry had a graceful (`stopRequestedAtMs`) or force (`forceStopped`)
 stop behind it, and a stop of a still-`launching` entry stamps the stop time, since no exit handler sees that entry again. `stoppedSessions(now, ttlMs)`
@@ -196,7 +196,7 @@ is no longer held for a reply, because a headless hold needs a child this server
 or **anything spawned before the last restart** (`tsx watch` restarts the dev API on every server-side edit) — carries no `stopState`, reads `idle`/`incomplete` once its
 turn ends, and used to get the resume composer, whose POST then met the `ps` scan's 409. A pending background `Monitor` is the usual reason the process outlives its turn.
 
-The poll's shared process probe (`probeProcesses`, [sessions](sessions.md)) therefore runs the same `ps -Ao pid=,args=` scan beside its other two children
+The poll's shared process probe (`probeProcesses`, [session-status](session-status.md)) therefore runs the same `ps -Ao pid=,args=` scan beside its other two children
 (`skipProcScan` skips it, an injected `ScanOptions.liveSessionIds` replaces it) and `sessionFromRef` sets `Session.processLive` to `true` for a `dashboard` row with no `stopState` whose id is in it. Absent,
 never `false`, like `stopState`, and absent on a `null` probe: that fails open, so the server-side 409 stays the safety net. `resumeEligible` returns `false` for it, and
 `ChatDrawer` shows a `still running` note in the composer's place (`stillRunningNote`); the composer returns by itself on the first poll after the process exits. A row whose folder is gone gets the

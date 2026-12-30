@@ -96,6 +96,7 @@ function buttonText(v: unknown): string | null {
 /**
  * A wrap_up's whole next-step box: its question and every reply button (#794). App-action buttons are skipped, not stopped at — unlike
  * `wrapUpSuggestion`, which recommends only the first button, a choice list offers every reply. Null when there is neither a question nor a reply.
+ * The question is read from here because it is nowhere else: the tool's result tells the model not to repeat it in prose.
  */
 function wrapUpNextStep(b: any): WrapUpNextStep | null {
   if (b.name !== WRAP_UP_TOOL || !b.input || typeof b.input !== 'object') return null;
@@ -215,6 +216,7 @@ export function parseChatRecord(rec: any, caps: ChatCaps = DEFAULT_CAPS): ChatMe
   // Both suggestions read the whole text, so they run before the cap cuts a closing question off.
   let suggestions: ChatMessage['suggestions'];
   if (role === 'assistant') {
+    // Whatever `suggestionSource` says, so a session launched under `marker` never shows the comment once the setting changes.
     const lifted = extractMarker(text);
     text = lifted.text;
     const echo = echoSuggestion(text);

@@ -9,8 +9,8 @@ path — see [remote-message](remote-message.md). Per-machine hook installation 
 [remote-answer-setup](../workflows/remote-answer-setup.md).
 
 **This doc is the home of the hold machinery all three holds share** — question, plan and reply. It owns the `lib/idle.ts` `backAtDesk()` policy, the
-`holdKind` precedence in `lib/holds.ts`, and the `$`-anchored route matching in `server/index.ts`; the panels' shared chrome is in
-[chat-panels](chat-panels.md). [remote-plan](remote-plan.md) and [remote-message](remote-message.md) document only their own deltas and link here for the rest.
+`holdKind` precedence in `lib/holds.ts`, and the `$`-anchored route matching in `server/index.ts`; the panels' shared chrome is
+`PanelChrome.tsx`. [remote-plan](remote-plan.md) and [remote-message](remote-message.md) document only their own deltas and link here for the rest.
 
 ## How it works
 
@@ -29,7 +29,7 @@ A session the dashboard started has no such dialog, and works differently at thr
   1. `REMOTE_ANSWER` env (`config.remoteAnswer` → `state.available`) — is the feature
      there at all? A hard kill switch; the toggle endpoint 409s while it's false.
   2. The **toggle** (`lib/remoteState.ts` → `state.enabled`) — accepting remote answers
-     right now? Flipped from the status-plate switch or the [Settings tab](settings.md) (both read
+     right now? Flipped from the status-plate switch or the Settings tab (both read
      the same `/api/health` poll, so they never disagree). Switching it off also releases
      every hold in all three stores — `dismissAll() + dismissAllPlans() +
      dismissAllMessages()` — so waits already held are handed back instead of parked until
@@ -43,7 +43,7 @@ A session the dashboard started has no such dialog, and works differently at thr
      The threshold resolves as `${CLAUDE_DASHBOARD_IDLE_SECS:-<idleSecs from /api/health>}`,
      falling back to 60 — so Settings → Away after drives it, an explicitly exported env var
      still wins, and an unreachable or older server behaves exactly as before. See
-     [settings](settings.md) for the override trap that comes with that ordering.
+     [configuration](../workflows/configuration.md#hook-side-remote-answers) for the override trap that comes with that ordering.
 
   `state.remoteAnswer` (= `available && enabled`) is the only field the hook *acts* on from
   `/api/health`; the rest exists so the pill can explain *why* it's off, while `idleSecs` rides
@@ -55,7 +55,7 @@ A session the dashboard started has no such dialog, and works differently at thr
   here before the hook gives up and the terminal dialog appears. Same three-fallback resolution
   as the threshold (`${CLAUDE_DASHBOARD_ANSWER_TIMEOUT:-<answerSecs from /api/health>}`, then
   600), so it is Settings → **Answer window**, and it drives `curl --max-time` *and* the
-  `timeoutMs` the server arms its own deadline with. See [settings](settings.md) for the hook
+  `timeoutMs` the server arms its own deadline with. See [configuration](../workflows/configuration.md#hook-side-remote-answers) for the hook
   `timeout` ceiling the UI warns about above 615s.
 - The POST body also carries **`permissionMode`**, which this feature never reads. It exists
   for the [push notifier](push-notify.md)'s auto-mode layer — the mode is visible only inside
@@ -94,7 +94,7 @@ A session the dashboard started has no such dialog, and works differently at thr
 
 | Method | Path | Codes |
 |---|---|---|
-| `GET` | `/api/health` | 200 `HealthResponse` = `{ok, ...RemoteAnswerState, origin?, writeAccess?, idleSecs?, answerSecs?, tokenRequired?, desktopAvailable?, launchSurfaceDefault?, suggestionSource?, transcribe?, spawnAvailable?, spawnMaxPermission?, syncPermissionMode?}` (`transcribe` is [dictation](dictation.md)'s engine-availability flag, `desktopAvailable` and the `spawn*`/`sync*` fields are [spawn](spawn.md)'s and `launchSurfaceDefault` and `suggestionSource` are [settings](settings.md) values, all unrelated to the gates) — the hook's probe (all three gates *and* the wait window off one round trip), the pill's read, and the origin badge's source |
+| `GET` | `/api/health` | 200 `HealthResponse` = `{ok, ...RemoteAnswerState, origin?, writeAccess?, idleSecs?, answerSecs?, tokenRequired?, desktopAvailable?, launchSurfaceDefault?, suggestionSource?, transcribe?, spawnAvailable?, spawnMaxPermission?, syncPermissionMode?}` (`transcribe` is [dictation](dictation.md)'s engine-availability flag, `desktopAvailable` and the `spawn*`/`sync*` fields are [spawn](spawn.md)'s and `launchSurfaceDefault` and `suggestionSource` are Shared settings, all unrelated to the gates) — the hook's probe (all three gates *and* the wait window off one round trip), the pill's read, and the origin badge's source |
 | `POST` | `/api/remote-answer` | `{enabled}` → 200 `{...state, released}`; 400 non-boolean; 403 refused by the write gate (`bad token`, or `read-only from this network`); 409 `REMOTE_ANSWER=false`; 405 non-POST |
 | `POST` | `/api/questions/wait` | held → 200 `WaitResult`; 400 malformed / no usable questions; 403 refused by the write gate (`bad token`, or `read-only from this network`); 404 unknown session or feature off; 405 non-POST |
 | `GET` | `/api/sessions/:id/question` | 200 `SessionQuestion` (`pending: null` when idle); 400 bad id |
@@ -218,7 +218,7 @@ question fails with "Stream closed" and it goes on. A resume from the drawer bri
   `"timeout": 630` ≥ curl's `--max-time` (window + 15) ≥ the server clamp (600s default,
   range 5s–30min). Each layer fails inward; a mis-set timeout degrades to the terminal
   dialog. Because the window is now editable from Settings, that ceiling is surfaced in the
-  UI too: the field offers the server's 5–1800s and warns above 615 (see [settings](settings.md)).
+  UI too: the field offers the server's 5–1800s and warns above 615.
 - **The toggle persists to `.remote-answer.json`** (gitignored,
   at the repo root) — needed because `tsx watch` restarts on every edit and a
   switch flipped before walking away must survive that. Deliberately **not** under
@@ -281,7 +281,7 @@ then turn tailnet trust off and use the token; behind a *public* tunnel it is th
   sends desk-time questions to the terminal.
   A flip that does not happen leaves the switch where it was and says why, with one mark at a time and its reason as the tooltip: `failed` (the hook's `error`,
   worded by `failedWriteText`), then `read-only`, then `token?`. Polls do not clear `error`; the next toggle does. Settings › Shared draws the same three
-  from its own `useRemoteAnswer`, as a warning under its Remote answers row ([settings](settings.md)).
+  from its own `useRemoteAnswer`, as a warning under its Remote answers row.
 - **`usePendingQuestion`** — like `usePendingPlan` and `usePendingMessage`, a thin wrapper over `usePendingReply` (`client/src/hooks/usePendingReply.ts`),
   whose every transition is a pure function in `client/src/lib/pendingReply.ts` — polls the question endpoint at the configured refresh rate
   (`useSettings().settings.refreshMs`, same cadence as `useSessionChat`; the response is a
@@ -293,13 +293,13 @@ then turn tailnet trust off and use the token; behind a *public* tunnel it is th
   404/409 → `gone` ("answered in the terminal, or it expired"), 403 `bad token` → the token prompt (`components/TokenPrompt.tsx`, the one copy every write panel
   shows). A 403 from the request guard (host not allowed, or a cross-site request) shows its own text and no prompt
   (`refusalKind`, `client/src/lib/writeRefusal.ts`).
-  A 403 `read-only from this network` shows `READ_ONLY_TEXT` in place of the prompt, as every write panel does ([chat](chat-panels.md#the-pinned-panels-own-shapes));
+  A 403 `read-only from this network` shows `READ_ONLY_TEXT` in place of the prompt, as every write panel does;
   the switch shows a `read-only` mark.
 - **Visible without the drawer.** `QuestionPanel` only exists inside `ChatDrawer`, so a held question flags its row instead: `pendingIds` gives it
   `status: 'question'` and `Session.remoteQuestion` ([session-status](session-status.md)), and the row's chat button (`sessions/atoms.tsx`) pulses amber
-  `Answer` — first in the `holdKind` precedence (`lib/holds.ts`) that `chatTab()` reads, so a question outranks every other hold (see
-  [sessions](sessions.md#the-chat-button-is-also-where-a-session-says-it-needs-a-human)). The scan reads only a copied key `Set`, never the store's own.
-- **`QuestionPanel` is the one full rendering of a held question**, pinned over the transcript ([chat-panels](chat-panels.md)). The `AskUserQuestion` tool_use
+  `Answer` — first in the `holdKind` precedence (`lib/holds.ts`) that `chatTab()` reads, so a question outranks every other hold.
+  The scan reads only a copied key `Set`, never the store's own.
+- **`QuestionPanel` is the one full rendering of a held question**, pinned over the transcript. The `AskUserQuestion` tool_use
   lands in the transcript about 1s into the hold (probe, Claude Code 2.1.302, 2026-10-19); the drawer folds that copy until the hold ends, and a held
   `ExitPlanMode`'s the same way (`client/src/lib/heldBody.ts`). The panel is fed **only** by the pending store's
   structured options, never by re-parsing that markdown. Submit is gated until every
@@ -307,12 +307,11 @@ then turn tailnet trust off and use the token; behind a *public* tunnel it is th
   will **not** appear as a chat message — `parseChatRecord` drops `tool_result` blocks by
   design — so the banner bridges the gap until the model's follow-up arrives on the
   normal 3s tail.
-- **It minimises**, like the plan and reply panels: [chat-panels](chat-panels.md#the-pinned-panels-own-shapes).
+- **It minimises**, like the plan and reply panels (`PanelChrome.tsx`).
 - **A typed "Other" answer survives its question (#889).** Typed text goes away only when the server accepted it or the person removes it. A question that
   is answered elsewhere, expires or gives way to a new one while Other is picked with text in it leaves that text in a note above the panel (`UnsentNote`):
   `This text was not sent.`, the text (several answers a blank line apart), **copy** and **discard**. So does a send refused with 404 or 409. The next question
-  starts empty under the note, a second unsent text goes below the first, and the note holds the drawer open until **discard**
-  ([chat-panels](chat-panels.md)). An accepted
+  starts empty under the note, a second unsent text goes below the first, and the note holds the drawer open until **discard**. An accepted
   answer never leaves one, also when the poll drops the question before the server's yes is in, and it never takes away the text of an older question, even
   the same words (`keepUnsent` and `dropSent` in `lib/pendingReply.ts`). The note lives in the open drawer, so ✕ or a page reload ends it.
 

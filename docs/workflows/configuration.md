@@ -1,6 +1,6 @@
 # Configuration
 
-**Most of this is now optional twice over.** The [Settings tab](../subsystems/settings.md) edits
+**Most of this is now optional twice over.** The Settings tab edits
 the row count, time windows, refresh rate, theme, idle threshold, answer window and
 [push-notification policy](../subsystems/push-notify.md) from the browser, with no
 restart — what follows are the *defaults* those settings start from, plus the things only a
@@ -80,8 +80,20 @@ dashboard's `.env`. Both `ask-remote-hook.sh` (`AskUserQuestion`) and `plan-remo
 | Var | Default | Meaning |
 |-----|---------|---------|
 | `CLAUDE_DASHBOARD_URL` | `http://127.0.0.1:4173` | Where the hook looks for the dashboard |
-| `CLAUDE_DASHBOARD_ANSWER_TIMEOUT` | _(dashboard, else `600`)_ | Seconds the hook waits for a remote answer or reply. Governs `AskUserQuestion`, `ExitPlanMode`, and the `Stop` hook's turn-end reply hold. Keep the hook's `timeout` in `settings.json` above it. **Normally leave this unset** and use Settings → Answer window, which the hooks read off `/api/health`; setting it here wins and makes that control inert |
+| `CLAUDE_DASHBOARD_ANSWER_TIMEOUT` | _(dashboard, else `600`)_ | Seconds the hook waits for a remote answer or reply. Governs `AskUserQuestion`, `ExitPlanMode`, and the `Stop` hook's turn-end reply hold. Keep the hook's `timeout` in `settings.json` at least 15 s above it (below). **Normally leave this unset** and use Settings → Answer window, which the hooks read off `/api/health`; setting it here wins and makes that control inert |
 | `CLAUDE_DASHBOARD_IDLE_SECS` | _(dashboard, else `60`)_ | Seconds of keyboard idle before you count as "away". Below it a question goes straight to the terminal; governs questions, plans, and the `Stop` hook's reply window. `0` skips the check and always waits. **Normally leave this unset** and use Settings → Away after, which the hooks read off `/api/health`; setting it here wins and makes that control inert |
+
+**The two numbers are a contract between the server and the hook scripts.** A web app cannot set a variable in Claude Code's process, so the hooks pull the
+values: `GET /api/health` carries `idleSecs` and `answerSecs`, and `ask-remote-hook.sh`, `plan-remote-hook.sh` and `stop-notify-hook.sh`
+already call it to see whether the dashboard is up (the last uses the two numbers on its hold path only). `hook_idle_secs` and `hook_answer_secs` in `scripts/hook-common.sh` take the variable first, then the health
+field, then 60 / 600, so an older server that sends neither field still gets the old behaviour. Rename or drop a field on one side only and the hooks go back
+to 60 / 600 without a word.
+
+- **The variable reaches the hooks only.** The server reads its own stored `idleSecs` when it decides that you are back at the desk and releases what it
+  holds, so with `CLAUDE_DASHBOARD_IDLE_SECS` set the two sides can work with different numbers.
+- **A longer window needs a longer hook `timeout`.** The CLI kills a hook at the `timeout` of its `settings.json` entry, installed as 630, and the hooks need
+  15 s above the window. Past 615 s a question or a plan therefore falls back to the terminal early, and a reply window ends with nothing to fall back to.
+  Settings warns above 615 and names the `timeout` to set.
 
 ⚠️ If you set `CLAUDE_DASHBOARD_IDLE_SECS` or `CLAUDE_DASHBOARD_ANSWER_TIMEOUT` in the `env`
 block of a login folder's `settings.json` (`~/.claude/settings.json`, or a second account's own), the Settings page detects each one and names the file, but cannot

@@ -3,7 +3,7 @@
 The `Chat` button on every session opens a **centred modal** with that session's
 conversation: newest page on open, live-tailed at the configured refresh rate, "load older"
 walking backwards through the whole transcript. Reading the history is read-only; the modal also
-holds the Stop button and the question, plan, reply and resume panels ([chat-panels](chat-panels.md)).
+holds the Stop button and the question, plan, reply and resume panels.
 It floats over the scrim with air on every side — 1080px wide, capped at 820px tall, rounded
 at the shell radius — so the scrim is a real exit at every width above `md` (768px). Below
 that it is full-screen, because a 1080px modal with margins does not fit a phone.
@@ -45,7 +45,7 @@ like every drawer poll it pauses while the tab is hidden and re-fetches at once 
 phone's folded line reads `Plan` or `Tasks` the same way (no room for the name). A long name ellipsises on one line and the count never shrinks. The desktop
 card column is `flex-wrap:nowrap; align-items:stretch`: the phone `.kv` row's wrap and baseline alignment, carried into it, widened the head past the card and
 collapsed the gauge track to 0px. Rows are the plan's tasks with the status the transcript recorded;
-[sessions](session-detail.md#the-task-list-and-why-it-folds-the-whole-file) has the signals and the cases that show no card.
+`server/lib/plan-progress.ts` has the signals (`planSignals`) and, in its header, the cases that show no card.
 
 **A PR card sits under the Tasks card** once the session has created a pull request — the newest one only. `GET /api/sessions/:id/pr` finds it in the
 transcript (`server/lib/pr-detect.ts`): a `gitOperation.pr` record marked `created` decides alone, and contributes nothing unless its URL has the `https://<host>/<owner>/<repo>/pull/<n>` shape,
@@ -69,8 +69,8 @@ were the other four placements drawn in the mock.
 **"Open in desktop app" is a head button, not a panel**: when it shows and what it says is in
 [spawn-resume](spawn-resume.md#launching-in-the-desktop-app).
 
-What pins over the transcript (a held question, plan or reply, the resume composer, the permission banner), which one shows, how it floats, and each panel's
-own shape are in [chat-panels.md](chat-panels.md).
+What pins over the transcript (a held question, plan or reply, the resume composer, the permission banner) floats over it and never pushes it, so a question
+that arrives mid-read does not move the text being read. The layer's rules are comments in `ChatDrawer.tsx` and at `.chat-pinned` in `styles.css`.
 
 ## What's shown
 
@@ -109,8 +109,8 @@ is dropped as before, never shown half-unwrapped.
 (`{ text, toolBody }`) that defaults to `DEFAULT_CAPS`; `?full=1` swaps in `NO_CAPS`
 (`Infinity` for both, so the compare/slice arithmetic is unchanged). It has to work this way
 round: truncation happens here, server-side, so a "show me the whole message" toggle in the
-drawer could not undo it after the fact — the bytes were never sent. See
-[settings](settings.md) for the switch that sets it. The uncapped page is still bounded: a
+drawer could not undo it after the fact — the bytes were never sent. The
+switch is Settings › Local › Chat messages (`chatFullText`). The uncapped page is still bounded: a
 page never reads more than one `CHAT_WINDOW_BYTES` window, so lifting the caps raises the
 worst case to the window size, not to the transcript size.
 
@@ -234,7 +234,7 @@ request for it and `/api/sessions/:id/chat` knows nothing of it. Three behaviour
   are in `lib/backClose.ts`'s own comments. The entry carries **no URL change**, so the drawer stays unbookmarkable,
   and every close by another route spends it with `back()`, because an entry left on the stack is a back press that
   visibly does nothing.
-- **An unsent draft holds the drawer open (#434)**, and then only ✕ closes it (`useOverlayExit`): [chat-panels](chat-panels.md#the-pinned-panels-own-shapes).
+- **An unsent draft holds the drawer open (#434)**, and then only ✕ closes it (`useOverlayExit`).
 - The `Chat` button (`ChatButton` in `sessions/atoms.tsx`, `.cbtn`) sits inside the clickable
   card and stops its click from propagating — so opening the drawer never also toggles the row.
   It also carries the row's held states: `Answer` / `Plan?` / `Reply?` / `Allow?` are the
@@ -265,7 +265,7 @@ in the same order every tick, so one session too many makes an LRU miss on every
   at a time instead of 50, and a very long transcript delays the others by a slice per round, not by its whole length. A fold with nothing new to read waits
   for no turn, so warm ids answer at once. `test/guards/sync-transcript-reads.test.ts` lists the `server/` files that may read a transcript synchronously, each
   with its reason, and fails on any other: code that needs a set of transcripts reads it in slices. The poll's walk for the records below a cold tail
-  ([session-detail](session-detail.md#custom-session-titles), #948) takes its turns from the same queue, one 512 KB chunk each.
+  (`warmRecordCaches`, `record-cache.ts`, #948) takes its turns from the same queue, one 512 KB chunk each.
 - **Figure:** `billableApprox` (input + output + cache writes; cache reads are out), by the same rules as the session analysis: main like `analyzeSession`,
   subagents once per `message.id`. Tests pin the two equal once every subagent has finished.
 - **The main figure rides the agents cache.** The main transcript is folded once, in the same pass as the drawer's agents list (`readSessionFoldAsync`,
@@ -298,7 +298,7 @@ in the same order every tick, so one session too many makes an LRU miss on every
   re-reads it. Same rules — and same oracle-equivalence test style — as `agents-cache.ts`, whose sliced fold applies the EOF parse only on its last slice
   (`followJsonl`'s `eof: false` in `jsonl-tail.ts`): mid-fold, a newline-less fragment is a cut through a line and is only buffered.
 - **⚠️ Path safety:** the id is validated with `ID_RE` and resolved through
-  `resolveTranscript(projectsRoot(), id)` — the held transcript listing's refs for that id ([sessions](sessions.md)), or failing that `findTranscript`'s
+  `resolveTranscript(projectsRoot(), id)` — the held transcript listing's refs for that id ([session-scan](session-scan.md)), or failing that `findTranscript`'s
   walk of the directory names that stats only the ones matching the id, so the
   file path only ever comes from an enumeration and is **never joined into a path** (same philosophy as
   `serveSessionDetail` / the configs file endpoint, `serveConfigsFile`).
