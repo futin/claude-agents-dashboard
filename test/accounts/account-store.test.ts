@@ -572,6 +572,37 @@ export async function run(): Promise<number> {
     }
   })) p++; else f++;
 
+  if (await test('an account of the desktop app whose login may be in a folder we may not read is "desktop only" until it turns up there (#949)', () => {
+    const entryOf = (home: string, id: string): any => JSON.parse(fs.readFileSync(fileOf(home), 'utf8')).accounts.find((a: any) => a.accountUuid === id);
+    /** B's identity is locked and C is in no folder at all; `then` is what B's file holds once it can be read. */
+    const unlock = (then: string): { home: string; opts: { homeDir: string; nowMs: number; desktopUuids: string[] } } => {
+      const home = twoAccounts();
+      const opts = { homeDir: home, nowMs: 1000, desktopUuids: [B, C] };
+      const identity = path.join(home, '.claude-b', '.claude.json');
+      fs.chmodSync(identity, 0);
+      try {
+        assert.deepEqual(knownAccounts(opts).accounts.map(a => [a.accountUuid, a.number, a.desktopOnly]), [[A, 1, false], [B, 2, true], [C, 3, true]]);
+        assert.deepEqual(entryOf(home, B).mayBeIn, [path.join(home, '.claude-b')]);
+        const before = fs.readFileSync(fileOf(home), 'utf8');
+        knownAccounts(opts);
+        assert.equal(fs.readFileSync(fileOf(home), 'utf8'), before);
+      } finally {
+        fs.chmodSync(identity, 0o644);
+      }
+      plant(home, '.claude-b', then);
+      return { home, opts };
+    };
+
+    const found = unlock(B);
+    assert.deepEqual(knownAccounts(found.opts).accounts.map(a => [a.accountUuid, a.number, a.addedAtMs, a.desktopOnly]), [[A, 1, 1000, false], [B, 2, 1000, false], [C, 3, 1000, true]]);
+    assert.deepEqual([entryOf(found.home, B).mayBeIn, entryOf(found.home, C).mayBeIn], [undefined, undefined], 'nothing is left to look in');
+
+    const other = unlock('dddddddd-0000-4000-8000-000000000004');
+    knownAccounts(other.opts);
+    plant(other.home, '.claude-b', B);
+    assert.equal(knownAccounts(other.opts).accounts.find(a => a.accountUuid === B)?.desktopOnly, true, 'the folder held another login, so this one is new');
+  })) p++; else f++;
+
   if (await test('an account already in the file can be edited while another login folder cannot be read (#949)', () => {
     const home = twoAccounts();
     knownAccounts({ homeDir: home });

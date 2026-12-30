@@ -100,20 +100,21 @@ const isCount = (v: unknown): v is number => typeof v === 'number' && Number.isI
 
 /** Every project's last `decide`, {@link scanTickReadings}'s `readings` alone. */
 export function readTickReadings(home: string = tickHome()): TickReading[] {
-  return scanTickReadings(home).readings;
+  return scanTickReadings(home, new Set()).readings;
 }
 
 /**
  * Every project's last `decide`, validated the way backlog-manager's `readLastDecide` (`server/src/tick/tick.service.ts`) does. A missing home, a missing
  * file or a malformed one skips that project; nothing here throws. `unread` names the roots whose file could not be read, and is null when the home itself
- * could not be: neither says that a project is no longer capped.
+ * could not be: neither says that a project is no longer capped. `found` holds the dirs whose file a `stat` has just seen, so one that is gone here is a race and
+ * counts as unread; a project without a file is a plain skip.
  */
-function scanTickReadings(home: string): { readings: TickReading[]; unread: string[] | null } {
+function scanTickReadings(home: string, found: ReadonlySet<string>): { readings: TickReading[]; unread: string[] | null } {
   let dirs: string[];
   try {
-    dirs = fs.readdirSync(home);
+    dirs = [...new Set([...fs.readdirSync(home), ...found])];
   } catch (e) {
-    return { readings: [], unread: readFault(e) === 'missing' ? [] : null };
+    return { readings: [], unread: readFault(e) === 'missing' && found.size === 0 ? [] : null };
   }
   const unread: string[] = [];
   const out: TickReading[] = [];
@@ -133,7 +134,8 @@ function scanTickReadings(home: string): { readings: TickReading[]; unread: stri
       if (!isCount(planReview) || !isCount(maxPlans)) continue;
       out.push({ root, name: path.basename(root), at, planReview, maxPlans });
     } catch (e) {
-      if (readFault(e) === 'failed') unread.push(root);
+      const fault = readFault(e);
+      if (fault === 'failed' || (fault === 'missing' && found.has(dir))) unread.push(root);
       /* no file, not JSON: skip this project */
     }
   }
@@ -191,25 +193,27 @@ function readLedger(file: string): TickCapLedger {
 
 /**
  * Every `last-decide.json`'s identity, mtime and size, one stat each. A clock throttle would drop the pass at the end of the very run that hits the cap,
- * which comes seconds after the pass at its start; this skips only a pass that has nothing new to read.
+ * which comes seconds after the pass at its start; this skips only a pass that has nothing new to read. `found`: the dirs that have the file.
  */
-function decideStats(home: string): string {
+function decideStats(home: string): { seen: string; found: Set<string> } {
+  const found = new Set<string>();
   let dirs: string[];
   try {
     dirs = fs.readdirSync(home);
   } catch {
-    return '';
+    return { seen: '', found };
   }
   const out: string[] = [];
   for (const dir of dirs.sort()) {
     try {
       const st = fs.statSync(path.join(home, dir, 'last-decide.json'));
       out.push(`${dir}:${st.ino}:${st.mtimeMs}:${st.size}`);
+      found.add(dir);
     } catch {
       /* no file: nothing to read */
     }
   }
-  return out.join('\n');
+  return { seen: out.join('\n'), found };
 }
 
 /** tmp + rename, so a reader never sees half a ledger. Returns false on failure; the caller sends anyway. */
@@ -232,10 +236,10 @@ export function foldTickCaps(config: Config, now: number = Date.now()): void {
   try {
     if (!(ownerOverride ?? isOwner)()) return;
     const home = tickHome();
-    const seen = decideStats(home);
+    const { seen, found } = decideStats(home);
     if (seen === lastSeen) return;
 
-    const { readings, unread } = scanTickReadings(home);
+    const { readings, unread } = scanTickReadings(home, found);
     if (unread === null) return;
     const file = ledgerFile(config);
     const before = readLedger(file);

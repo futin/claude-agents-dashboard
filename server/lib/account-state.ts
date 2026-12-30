@@ -84,8 +84,9 @@ export function takeOverUsageFiles(mainUuid: string | null): boolean {
   try {
     before = readMarker(marker);
   } catch {
-    // There is a marker, so the files have gone, unless that move is the one that failed: then no account has them yet.
-    try { return inOldPlace().every(takenByAny); } catch { return true; }
+    // There is a marker, so the files have gone, unless that move is the one that failed: then no account has them yet. Files that are still here and accounts
+    // that cannot be listed either, as with no descriptor left, prove no move.
+    try { return inOldPlace().every(takenByAny); } catch { return false; }
   }
   if (before?.done) return true;
   if (!before) {

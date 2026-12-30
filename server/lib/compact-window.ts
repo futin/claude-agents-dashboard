@@ -43,7 +43,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { scanLoginFolders } from './account-folders.js';
-import { readLaunches } from './account-launches.js';
+import { launchesPending, readLaunches } from './account-launches.js';
 import { putNewest } from './bounded-map.js';
 import { LATE, hear, pollQueue } from './drive-queue.js';
 import { claudeHome } from './paths.js';
@@ -198,10 +198,11 @@ export function frozenCompactWindow(
   const launches = readLaunches(path.basename(filePath, '.jsonl'), homeOverride ?? undefined);
   const hit = frozen.get(filePath);
   const kept = hit && size >= hit.size ? hit : null;
-  // An unread launch log does not say that the session moved, so a pin stays; without one the answer goes by the owner, for this call.
+  // An unread launch log does not say that the session moved, so a pin stays; without one the answer goes by the owner, for this call, or until
+  // the log can be read when that is for want of permission.
   const account = launches === undefined && kept ? kept.account : launches?.at(-1)?.accountUuid ?? owner ?? null;
   const looked = kept && kept.account === account ? { dir: kept.dir, sure: true } : folderOf(account);
-  const dir = looked.dir, sure = looked.sure && launches !== undefined;
+  const dir = looked.dir, sure = looked.sure && (launches !== undefined || !launchesPending(homeOverride ?? undefined));
   if (kept && kept.dir === dir) {
     kept.size = size;
     if (sure && whole) kept.account = account;

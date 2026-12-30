@@ -12,7 +12,7 @@ import path from 'node:path';
 import {
   accountDataDir, folderAccountUuid, folderEnv, keychainService, listLoginFolders, scanLoginFolders, sharesProjects
 } from '../../server/lib/account-folders.js';
-import { failReads } from '../fs-bytes.js';
+import { enoent, failReads } from '../fs-bytes.js';
 
 function test(name: string, fn: () => void): boolean {
   try { fn(); console.log('  ✓ ' + name); return true; }
@@ -58,7 +58,7 @@ export function run(): number {
     const home = newHome();
     plant(home, '.claude', A);
     const b = plant(home, '.claude-b', B);
-    const gone = failReads(q => q === path.join(b, '.claude.json'), 0, 1, q => Object.assign(new Error(`ENOENT: ${q}`), { code: 'ENOENT' }));
+    const gone = failReads(q => q === path.join(b, '.claude.json'), 0, 1, enoent);
     try {
       const first = scanLoginFolders(home, {});
       assert.deepEqual([first.folders.map(x => x.accountUuid), first.complete, first.passing], [[A], false, [b]]);

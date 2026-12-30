@@ -37,6 +37,7 @@ function isStoredAccount(a) {
     const optionalText = (v) => v === undefined || typeof v === 'string';
     return typeof r.accountUuid === 'string' && r.accountUuid !== '' && Number.isInteger(r.number) && r.number > 0
         && typeof r.addedAtMs === 'number' && (r.removedAtMs === undefined || typeof r.removedAtMs === 'number')
+        && (r.mayBeIn === undefined || (Array.isArray(r.mayBeIn) && r.mayBeIn.every(d => typeof d === 'string')))
         && optionalText(r.name) && optionalText(r.badge) && optionalText(r.color);
 }
 /**
@@ -134,8 +135,8 @@ export function signedInFolders(homeDir, env = process.env) {
 }
 /**
  * {@link signedInFolders}, with `complete` false when the home or an identity could not be read: a folder missing from the list may then be signed in all the
- * same, so a caller that keeps what it concludes from an absence must not keep it. `passing` names those of them that may be readable at the next call; the rest
- * were refused for want of permission, and a caller that waits for those waits for good. `mainSure` is the narrower question, whether the main one is right: only the
+ * same, so a caller that keeps what it concludes from an absence must not keep it. `passing` names those of them that may be readable at the next call, `refused`
+ * those there was no permission for: a caller that waits for these waits for good. `mainSure` is the narrower question, whether the main one is right: only the
  * folders it is chosen from can hide it, `~/.claude` and, where that holds no login or the sessions are kept apart, the one in `CLAUDE_CONFIG_DIR`.
  */
 export function scanLoginFolders(homeDir, env = process.env) {
@@ -143,15 +144,13 @@ export function scanLoginFolders(homeDir, env = process.env) {
     const plain = plainFolder(homeDir);
     const own = givenFolder(env);
     let names = [];
-    let complete = true;
-    const passing = [];
+    const passing = [], refused = [];
     try {
         names = fs.readdirSync(home).filter(n => n.startsWith('.claude-'));
     }
     catch (e) {
-        complete = readFault(e) === 'missing';
-        if (!complete && !readRefused(e))
-            passing.push(home);
+        if (readFault(e) !== 'missing')
+            (readRefused(e) ? refused : passing).push(home);
         /* no home to list — the two named folders are still worth a look */
     }
     const dirs = new Set([plain, ...names.map(n => path.join(home, n)), ...(own ? [own] : [])]);
@@ -162,10 +161,8 @@ export function scanLoginFolders(homeDir, env = process.env) {
             return [];
         if (typeof read === 'string')
             return [{ dir, accountUuid: read }];
-        complete = false;
         unread.add(dir);
-        if (!read.refused)
-            passing.push(dir);
+        (read.refused ? refused : passing).push(dir);
         return [];
     });
     const apart = sessionsFolder(homeDir, env) !== plain;
@@ -176,7 +173,7 @@ export function scanLoginFolders(homeDir, env = process.env) {
     const order = (dir) => `${path.basename(dir)}\0${dir}`;
     signedIn.sort((x, y) => Number(y.dir === mainDir) - Number(x.dir === mainDir) || (order(x.dir) < order(y.dir) ? -1 : 1));
     const folders = signedIn.map(({ dir, accountUuid }) => ({ dir, main: dir === mainDir, accountUuid }));
-    return { folders, complete, passing, mainSure: first === mainDir };
+    return { folders, complete: passing.length + refused.length === 0, passing, refused, mainSure: first === mainDir };
 }
 /** The first of `folders` for each account: the one a session on that account runs in. */
 export function onePerAccount(folders) {

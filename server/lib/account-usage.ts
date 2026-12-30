@@ -5,7 +5,7 @@
 
 import { accountAt, accountContext, machineAccounts } from './account-of.js';
 import type { LoginFolder } from './account-folders.js';
-import { launchesReadable } from './account-launches.js';
+import { launchesPending } from './account-launches.js';
 import { accountStateDir, oneAccountDir, takenOverBy, takeOverUsageFiles } from './account-state.js';
 import type { KnownAccount, KnownAccounts } from './account-store.js';
 import { getSettings } from './settings.js';
@@ -163,13 +163,14 @@ function ledgerOwners(): LedgerOwners | undefined {
 /**
  * One ledger tick, by what is true now, after the round's fetches: while the takeover waits the ledger is the one-account file still, whoever spent the tokens,
  * and a poll may end the wait at any `await`, so the tick asks where that file is when it writes. While the launch log cannot be read there is no tick: a line
- * is for good and the log alone knows that a session moved. The next one counts the same tokens, over the longer stretch.
+ * is for good and the log alone knows that a session moved. The next one counts the same tokens, over the longer stretch. A log this server has no permission to
+ * read would stop the recording for good, so the tick goes by the other sources then ({@link launchesPending}).
  */
 async function ledgerTick(): Promise<void> {
   const { mainUuid } = machineAccounts();
   if (!takeOverUsageFiles(mainUuid)) return recordLedgerTick({ dir: () => oneAccountDir(mainUuid) });
   const owners = ledgerOwners();
-  if (!owners || launchesReadable()) await recordLedgerTick({ owners });
+  if (!owners || !launchesPending()) await recordLedgerTick({ owners });
 }
 
 /**

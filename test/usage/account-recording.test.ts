@@ -18,7 +18,7 @@ import { emptyState, HISTORY_FILE, PROFILE_FILE, readRecentSamples, stopUsageRec
 import { LEDGER_FILE, ledgerCursorOffsets, readLedgerSince } from '../../server/lib/usage-ledger.js';
 import { A, B, bed, settled, type Bed } from '../account-bed.js';
 import { PROJECT_DIR, testAsync } from '../api-harness.js';
-import { failReads } from '../fs-bytes.js';
+import { failListings, failReads } from '../fs-bytes.js';
 
 const FILES = [HISTORY_FILE, PROFILE_FILE, LEDGER_FILE];
 const C = 'cccccccc-3333-4333-8333-333333333333';
@@ -222,7 +222,15 @@ export async function run(): Promise<number> {
     for (const f of FILES) assert.deepEqual([readIn(accountStateDir(A), f), readIn(dir, f)], [null, `old ${f}`]);
 
     const broken = failReads(q => q.endsWith('taken-over.json'));
-    try { assert.equal(takeOverUsageFiles(A), false, 'a marker that cannot be read, and files no account has yet: still waiting'); } finally { broken.restore(); }
+    try {
+      assert.equal(takeOverUsageFiles(A), false, 'a marker that cannot be read, and files no account has yet: still waiting');
+      // No descriptor left fails the listing too.
+      const unlisted = failListings(q => q === path.join(dir, 'accounts'));
+      try { assert.equal(takeOverUsageFiles(A), false, 'nor can the accounts be listed: nothing says that the files moved'); } finally { unlisted.restore(); }
+      assert.ok(unlisted.failures() > 0);
+    } finally {
+      broken.restore();
+    }
     assert.ok(broken.failures() > 0);
     assert.equal(takeOverUsageFiles(A), true);
     for (const f of FILES) assert.deepEqual([readIn(accountStateDir(A), f), readIn(dir, f)], [`old ${f}`, null]);
@@ -298,6 +306,20 @@ export async function run(): Promise<number> {
     assert.deepEqual([ledger(A), ledger(B)], [[], []]);
     await tick();
     assert.deepEqual([ledger(A), ledger(B)], [[0], [10]]);
+  })));
+
+  check(await testAsync('a launch log this server may not read does not stop the recording: the other sources say whose the tokens are (#949)', () => recording(async b => {
+    recordLaunch({ sessionId: 'elsewhere', accountUuid: B, atMs: Date.now() - 1 });
+    const log = path.join(b.h.home, '.claude', 'dashboard', 'account-launches.jsonl');
+    fs.chmodSync(log, 0);
+    try {
+      write(b, 'on-a', [spent('a1', 10)]);
+      write(b, 'on-b', [spent('b1', 200)]);
+      await tick();
+      assert.deepEqual([ledger(A), ledger(B)], [[10], [200]]);
+    } finally {
+      fs.chmodSync(log, 0o644);
+    }
   })));
 
   check(await testAsync('starting the server moves the files; with no account known they stay and keep being used', async () => {

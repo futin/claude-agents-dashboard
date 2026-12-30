@@ -90,6 +90,11 @@ export async function filesReadAsync<T>(
   finally { (fs as any).readFileSync = orig; }
 }
 
+/** The error of a file that is gone by the time it is opened. */
+export function enoent(p: string): NodeJS.ErrnoException {
+  return Object.assign(new Error(`ENOENT: no such file or directory, open '${p}'`), { code: 'ENOENT', errno: -2, syscall: 'open', path: p });
+}
+
 /** The error a real `open` or `read` ends with when the process has no file descriptor left. */
 export function emfile(p: string): NodeJS.ErrnoException {
   return Object.assign(new Error(`EMFILE: too many open files, open '${p}'`), { code: 'EMFILE', errno: -24, syscall: 'open', path: p });

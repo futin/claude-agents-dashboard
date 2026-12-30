@@ -409,6 +409,19 @@ export function run(): number {
     }
   })) p++; else f++;
 
+  if (test('a launch log we may not read does not stop the pin: it goes by the owner until the log can be read (#949)', () => {
+    const s = twoLogins();
+    recordLaunch({ sessionId: 's1', accountUuid: SECOND, atMs: 1000 }, s.home);
+    const log = path.join(s.home, '.claude', 'dashboard', 'account-launches.jsonl');
+    fs.chmodSync(log, 0);
+    onHome(s.home, () => {
+      const file = s.transcript('s1', MAIN);
+      try { assert.strictEqual(cw.frozenCompactWindow(file, 10, s.project, null, MAIN), 400000); } finally { fs.chmodSync(log, 0o644); }
+      assert.strictEqual(cw.compactWindowStats().frozen, 1);
+      assert.strictEqual(cw.frozenCompactWindow(file, 10, s.project, null, MAIN), 200000, 'the log names the second account');
+    });
+  })) p++; else f++;
+
   if (test('a transcript that was not read whole makes no pin and moves none (#949)', () => {
     const s = twoLogins();
     write(path.join(s.project, '.claude', 'settings.json'), { autoCompactWindow: 250000 });
