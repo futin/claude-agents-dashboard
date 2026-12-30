@@ -981,6 +981,213 @@ const SAFE_MUTATE_CONFIG = [
   '-c', 'core.hooksPath=/dev/null',
 ]
 
+// R76: the settings under which git reads a worktree whose files may be deleted afterwards. A file monitor and the untracked cache are records of what
+// changed, and one that is wrong hides an edit; `core.ignoreStat` flags each file that `add` writes, so that a later look skips it. A split index would put a
+// second file beside the copy, and hooks run on every index write.
+const WORKTREE_READ_CONFIG = [
+  ['core.fsmonitor', 'false'],
+  ['core.untrackedCache', 'false'],
+  ['core.ignoreStat', 'false'],
+  ['core.splitIndex', 'false'],
+  ['core.hooksPath', '/dev/null'],
+]
+
+// `env` with `settings` added to the config git takes from its environment. That reaches the calls of the shared scan functions, which build their own argv.
+function envWithConfig(env, settings) {
+  const from = Number(env?.GIT_CONFIG_COUNT ?? process.env.GIT_CONFIG_COUNT) || 0
+  const added = settings.flatMap(([key, value], i) => [[`GIT_CONFIG_KEY_${from + i}`, key], [`GIT_CONFIG_VALUE_${from + i}`, value]])
+  return { ...env, ...Object.fromEntries(added), GIT_CONFIG_COUNT: String(from + settings.length) }
+}
+
+// Makes git compare every file's content with the index file `copy`, whatever its recorded size and time say. git trusts those unless the file is as new as
+// the index itself, and a copy is newer than the index it was made from: an edit of the same size in the second of the last index write would pass as no
+// change. 1 and not 0, which git reads as "no time known".
+const distrustTimes = (copy) => fs.utimesSync(copy, 1, 1)
+
+// A name that is not valid UTF-8 was decoded to U+FFFD, so the file it stands for cannot be looked at.
+function readableName(p) {
+  if (p.includes('\uFFFD')) throw new Error(`${p}: not valid UTF-8`)
+  return p
+}
+
+// `read()`, or `otherwise` when the path is not there. Any other failure is thrown: a path that cannot be read is not known to be gone.
+function unlessGone(read, otherwise) {
+  try {
+    return read()
+  } catch (err) {
+    if (err.code === 'ENOENT' || err.code === 'ENOTDIR') return otherwise
+    throw err
+  }
+}
+
+// The worktree's entries as `git status` gives them, `XY path`, ignored ones only when asked for. The flags are those of `dirtyCount`, for its reasons.
+function worktreeEntries(wt, ignored) {
+  const args = ['--no-optional-locks', 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=none', '--no-renames']
+  return gitRaw(wt.root, [...args, ...(ignored ? ['--ignored=matching'] : [])], { env: wt.env }).split('\0').filter(Boolean)
+}
+
+// Whether a directory below the worktree's root holds a `.git`, the ignored directories in `skip` (`dir/`) left out. Read from the disk because git is silent
+// about a repository made in a directory that has tracked files: it lists that repository's files as the worktree's own, and its commits nowhere.
+function holdsRepository(root, skip) {
+  const dirs = ['']
+  while (dirs.length > 0) {
+    const dir = dirs.pop()
+    for (const entry of fs.readdirSync(path.join(root, dir), { withFileTypes: true })) {
+      if (entry.name === '.git' && dir !== '') return true
+      const p = `${dir}${entry.name}/`
+      if (entry.name !== '.git' && entry.isDirectory() && !skip.has(p)) dirs.push(p)
+    }
+  }
+  return false
+}
+
+// Whether one of `entries`, which carry a flag that makes `status` and `add` skip them, is on disk with other content than the index has. A file is hashed as
+// `git add` would store it, a link by its target.
+function hiddenEdit(wt, entries) {
+  const files = []
+  for (const { mode, id, path: p } of entries) {
+    const file = path.join(wt.root, readableName(p))
+    const stat = unlessGone(() => fs.lstatSync(file), null)
+    if (stat === null) continue
+    if (mode === '120000' ? !stat.isSymbolicLink() : !stat.isFile()) return true
+    if (mode !== '120000') files.push({ id, path: p })
+    else if (gitOk(wt.root, ['hash-object', '--stdin'], { env: wt.env, input: fs.readlinkSync(file) }) !== id) return true
+  }
+  if (files.length === 0) return false
+  // One path per line, and git undoes this quoting.
+  const quoted = files.map((f) => `"${f.path.replace(/[\\"]/g, '\\$&').replaceAll('\n', '\\n')}"\n`)
+  const ids = gitOk(wt.root, ['hash-object', '--stdin-paths'], { env: wt.env, input: quoted.join('') }).split('\n')
+  return files.some((f, i) => ids[i] !== f.id)
+}
+
+// When `p` last changed, in whole seconds as GitHub gives an issue's times. A path that is gone is judged by its nearest existing directory.
+function changedAt(root, p) {
+  for (let file = path.join(root, readableName(p)); ; file = path.dirname(file)) {
+    const stat = unlessGone(() => fs.lstatSync(file), null)
+    if (stat !== null) return Math.floor(stat.mtimeMs / 1000)
+    if (file === root) throw new Error(`${root} is gone`)
+  }
+}
+
+// R76: whether everything in the worktree `wtPath` can go into a commit, so that the worktree may be removed after it: `{ why }` when not, else its HEAD and
+// the trees of its files and of its index. `closedAt` is when its issue closed, in epoch seconds. With `store` the objects of both trees are in the repo
+// afterwards; without it, and after any refusal, nothing is. The worktree and its index are only read. Any doubt or error is a refusal.
+export function inspectWorktree(repo, wtPath, closedAt, { store = false } = {}) {
+  try {
+    return judgeWorktree(repo, wtPath, closedAt, store)
+  } catch {
+    return { why: 'could not be checked' }
+  }
+}
+
+function judgeWorktree(repo, wtPath, closedAt, store) {
+  // Without its own `.git` file git would find the repo around it, and judge that one. From a linked tree, `isLeftover` has no main tree to compare with.
+  const gitDir = worktreeGitDir(wtPath)
+  if (gitDir === null || repo.linked || !Number.isFinite(closedAt)) throw new Error('nothing to judge by')
+  // `sequencer` is what is left between two commits of a cherry-pick or revert of several.
+  if ([...IN_PROGRESS_MARKERS, 'sequencer'].some((name) => fs.existsSync(path.join(gitDir, name)))) return { why: 'is in the middle of a git operation' }
+
+  const paths = scanPaths({ root: wtPath, env: repo.env })
+  const copy = `${paths.index}.git-sync-save`
+  const quarantine = objectQuarantine(paths.store)
+  const discard = () => {
+    for (const file of [copy, `${copy}.lock`]) fs.rmSync(file, { force: true })
+    quarantine.discard()
+  }
+  discard()
+  try {
+    fs.copyFileSync(paths.index, copy)
+    distrustTimes(copy)
+    const wt = { ...repo, root: wtPath, env: { ...envWithConfig(repo.env, WORKTREE_READ_CONFIG), GIT_INDEX_FILE: copy } }
+    return judgeFiles(repo, wt, gitDir, closedAt) ?? judgeTrees(wt, copy, quarantine, store)
+  } finally {
+    discard()
+  }
+}
+
+// The first half of `inspectWorktree`: what git would leave out of a commit, or not mention at all. Null when there is nothing of the kind.
+function judgeFiles(repo, wt, gitDir, closedAt) {
+  const entries = worktreeEntries(wt, true)
+  const ignored = entries.filter((e) => e.startsWith('!! ')).map((e) => e.slice(3))
+  const index = gitRaw(wt.root, ['ls-files', '-v', '-s', '-z'], { env: wt.env }).split('\0').filter(Boolean).map((line) => {
+    const [, tag, mode, id, stage, p] = /^(\S) (\d+) ([0-9a-f]+) (\d)\t([^]*)$/.exec(line)
+    return { tag, mode, id, stage, path: p }
+  })
+  if (ignored.some((p) => !isLeftover(repo, wt.root, p))) return { why: 'has ignored files' }
+  if (index.some((e) => e.stage !== '0')) return { why: 'has unmerged files' }
+
+  // git says nothing about a file in the directory of a submodule that is not initialised, so that directory must be empty.
+  const links = index.filter((e) => e.mode === '160000')
+  const listed = (dir) => unlessGone(() => fs.readdirSync(dir), [])
+  const nested =
+    newGitlink(wt, new Map(links.map((e) => [e.path, `${e.mode} ${e.id}`]))) ||
+    links.some((e) => listed(path.join(wt.root, readableName(e.path))).length > 0) ||
+    listed(path.join(gitDir, 'modules')).length > 0 ||
+    holdsRepository(wt.root, new Set(ignored))
+  if (nested) return { why: 'holds a nested repository or submodule' }
+
+  if (hiddenEdit(wt, index.filter((e) => /[a-zS]/.test(e.tag)))) return { why: 'has an edit hidden from git' }
+  const changed = entries.filter((e) => !e.startsWith('!! ')).map((e) => e.slice(3))
+  if (changed.some((p) => changedAt(wt.root, p) > closedAt)) return { why: 'has a file changed after the issue closed' }
+  return null
+}
+
+// Whether `entries` (path to `<mode> <oid>`) holds a commit id of another repository that HEAD does not have at the same path.
+function newGitlink(wt, entries) {
+  const links = [...entries].filter(([, entry]) => entry.startsWith('160000 '))
+  if (links.length === 0) return false
+  const head = treeEntries(wt, 'HEAD')
+  return links.some(([p, entry]) => head.get(p) !== entry)
+}
+
+// The second half: scans the index as it is and then with every file added, in a quarantine as `stageScan` does, and gives the trees of both. `add -A` can
+// leave a file out without an error (an edit outside a sparse checkout), so the copy must afterwards have nothing left to add.
+function judgeTrees(wt, copy, quarantine, store) {
+  const refused = { why: 'holds a secret, junk or too large file' }
+  quarantine.open()
+  const scan = { ...wt, env: { ...wt.env, GIT_OBJECT_DIRECTORY: quarantine.dir } }
+  const head = gitOk(scan.root, ['rev-parse', '--verify', 'HEAD^{commit}'], { env: scan.env })
+  if (scanStaged(scan).length > 0) return refused
+  const indexTree = gitOk(scan.root, ['write-tree'], { env: scan.env })
+
+  // Both `write-tree` and `add` may write the copy, which gives it a new time.
+  distrustTimes(copy)
+  if (judgeBeforeAdd(scan).hits.length > 0) return refused
+  addAll(scan, [])
+  distrustTimes(copy)
+  const left = worktreeEntries(scan, false).filter((e) => e[1] !== ' ')
+  if (left.length > 0) throw new Error(`not in the save: ${firstFive(left)}`)
+  if (scanStaged(scan).length > 0) return refused
+  const tree = gitOk(scan.root, ['write-tree'], { env: scan.env })
+  if (newGitlink(scan, treeEntries(scan, tree))) return { why: 'holds a nested repository or submodule' }
+
+  if (store) {
+    quarantine.release(quarantine.list())
+    quarantine.discard()
+    // Another run can discard this quarantine, so the repo itself is asked for every object that HEAD does not have.
+    gitOk(wt.root, ['rev-list', '--objects', '--quiet', tree, indexTree, '--not', head], { env: wt.env })
+  }
+  return { head, tree, indexTree }
+}
+
+// R76: puts what `inspectWorktree` stored under a ref of its own, as one commit whose tree is the files and whose second parent is a commit of the index.
+// Throws when a commit or the ref cannot be written. The empty old value makes `update-ref` refuse a ref that exists, so an earlier save is never replaced.
+export function saveWorktree(repo, branch, { head, tree, indexTree }, now = new Date()) {
+  const write = (...args) => gitOk(repo.root, [...SAFE_MUTATE_CONFIG, ...args], { env: repo.env })
+  const index = write('commit-tree', indexTree, '-p', head, '-m', `git-sync: index of ${branch}`)
+  const sha = write('commit-tree', tree, '-p', head, '-p', index, '-m', `git-sync: saved worktree of ${branch}`)
+  const stem = `refs/git-sync/saved/${branch}/${now.toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-')}`
+  for (let k = 1; ; k++) {
+    const ref = k === 1 ? stem : `${stem}-${k}`
+    try {
+      write('update-ref', ref, sha, '')
+      return { ref, sha }
+    } catch (err) {
+      if (!refExists(repo, ref)) throw err
+    }
+  }
+}
+
 // The commits `revs` selects, newest first. `key` is what a rebase keeps of a commit: its author, author date and subject.
 function commitList(ctx, revs) {
   const out = gitOk(ctx.root, ['log', '--format=%H%x00%P%x00%s%x00%an%x00%ae%x00%aI', ...revs, '--'], { env: ctx.env })
