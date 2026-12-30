@@ -134,7 +134,7 @@ Answers, plan verdicts, messages and dictation are session write paths. All of t
 
 ### Usage and limits
 
-- **[Usage bars and forecast](docs/subsystems/usage-limits.md)** — the 5h / Week rate-limit bars in the [account chip](docs/subsystems/account-header.md)
+- **[Usage bars and forecast](docs/subsystems/usage-limits.md)** — the 5h / Week rate-limit bars in the account chip
   above every section, same numbers as `/usage` in the CLI. Each has a time strip: how much of the window has elapsed, your burn rate, and where the
   current pace projects 100%. Opt in to recording and the weekly projection learns which hours you actually work, so idle nights stop counting as burn.
 - **[Usage tab](docs/subsystems/usage-tab.md#the-inspector)** — three sub-tabs:
@@ -177,11 +177,11 @@ Answers, plan verdicts, messages and dictation are session write paths. All of t
 - **[Settings tab](docs/subsystems/settings.md)** — themes, density and text scale, refresh rate, the scan knobs, launch defaults, the push policy and the
   rest, all editable in the app with no `.env` edit or rebuild. Two pages, one per store: Local (this browser) and Shared (the server's settings file). It
   also names any `.env` key edited since the server started, because those are read once, at startup.
-- **[What's new](docs/subsystems/releases.md)** — the version chip at the foot of the side rail opens every release of the dashboard, newest first, read from
+- **What's new** — the version chip at the foot of the side rail opens every release of the dashboard, newest first, read from
   the checkout's own release tags. Releases are cut once a night: one version per day, its notes grouped by area with a link to each PR.
 - **[Phone access & origin badge](docs/subsystems/remote-access.md)** — reach the dashboard over LAN, Tailscale, or a tunnel; a pill on the Board card shows
   which route you're on. The layout works down to phone width.
-- **[Lookout tiles](docs/subsystems/hub-widgets.md)** — `GET /api/hub/widgets` serves three tiles to Lookout, the sibling hub app.
+- **Lookout tiles** — `GET /api/hub/widgets` serves three tiles to Lookout, the sibling hub app.
 
 <details>
 <summary>More screenshots</summary>
@@ -245,7 +245,7 @@ for settings and opt-in usage recording, and the accounts list in `~/.claude/das
 
 ## Footprint and security
 
-- **Dependencies:** the server uses Node built-ins plus two packages, [`lookout-widgets`](docs/subsystems/hub-widgets.md#the-dependency-exception) and
+- **Dependencies:** the server uses Node built-ins plus two packages, `lookout-widgets` and
   `release-kit`, each with zero runtime dependencies of its own.
 - **Outbound calls:** exactly two kinds — the ntfy push (only when you configure a topic) and the usage-bar read from Anthropic's API (`SHOW_USAGE=false`
   turns it off). Besides those, the server runs local programs, none of them a third kind of call:
@@ -291,8 +291,8 @@ tests on each one, and `feat` / `fix` / `perf` merges roll into the nightly rele
 
 ## Documentation
 
-[`docs/overview.md`](docs/overview.md) is the entry point — domains, data flow, principles, and the map of every doc; the HTTP surface is in
-[http-server](docs/subsystems/http-server.md), and each module's header comment describes its file. Per-subsystem deep
+[`docs/overview.md`](docs/overview.md) is the entry point — domains, data flow, principles, and the map of every doc; the HTTP routes are in
+`server/index.ts`, and each module's header comment describes its file. Per-subsystem deep
 dives (mechanism + invariants) live in [`docs/subsystems/`](docs/subsystems/); runnable procedures (configuration, Docker, the hook installer, the
 remote-answers hook, push-notification and dictation setup, CI and releases) in [`docs/workflows/`](docs/workflows/).
 

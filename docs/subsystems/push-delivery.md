@@ -122,8 +122,8 @@ drawer fetches its row from `GET /api/sessions/:id/row` when the poll lacks it, 
 nothing armed (`lib/chatRow.ts`, #421). That last one is why the reply-window `stop` push carries a link at
 all: the panel it lands you in is the composer the hold is waiting on.
 
-The `routine-failed` push carries `/?view=routines&run=<id>` instead and lands on Routines › Runs with that run unfolded (see
-[view-persistence](view-persistence.md)). A `?view=schedules` link, from a push sent before Schedules became Routines, lands there too.
+The `routine-failed` push carries `/?view=routines&run=<id>` instead and lands on Routines › Runs with that run
+unfolded. A `?view=schedules` link, from a push sent before Schedules became Routines, lands there too.
 
 The usage pushes carry `/?view=usage` and land on the Usage section.
 
@@ -132,7 +132,7 @@ The `tick-capped` push carries `<BACKLOG_BOARD_URL>/` when that is set, landing 
 
 The parameter is stripped because session ids churn: a bookmarked or refreshed deep link
 would otherwise reopen a drawer for a session that no longer exists. Same reasoning that
-keeps `chatId` out of persisted state (`view-persistence.md`).
+keeps `chatId` out of persisted state.
 
 **`DASHBOARD_PUBLIC_URL` cannot be inferred.** A push is not triggered by a browser request,
 so there is no `Host` header to read — the tailnet hostname is what belongs there. Unset, it

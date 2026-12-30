@@ -1,4 +1,6 @@
-// The dashboard's Lookout hub widgets, served under /api/hub/widgets by lookout-widgets (docs/subsystems/hub-widgets.md).
+// The dashboard's Lookout hub widgets, served under /api/hub/widgets by lookout-widgets. The contract (v1) is Lookout's, §5 of the lookout repo's
+// `2026-10-07-lookout-design.md`; the package derives the paths from it and checks every reply with the validator Lookout runs. No widget declares an action, on purpose: a
+// tile only reads what the dashboard already shows.
 import { createHubHandler, type GaugeBar, type HubHandler, type RowStatus, type WidgetDecl } from 'lookout-widgets';
 
 import { gitUpstreamShown } from '../../shared/gitUpstream.js';
@@ -27,6 +29,10 @@ export interface HubSources {
 
 const STATUS: Record<Session['status'], RowStatus> = { working: 'running', question: 'warn', incomplete: 'error', idle: 'idle' };
 
+/**
+ * Throws, which the hub answers as a 500, when there is no number to draw: a made-up 0 % would read as "nothing used". On a 500 Lookout keeps a tile's last
+ * good gauge and marks it stale after three missed intervals; a tile that never had one says "No data yet".
+ */
 function usageBars({ usage, status }: UsageState): { bars: GaugeBar[] } {
   if (usage === null || status !== 'ok') throw new Error(`usage ${status}`);
   const bars: GaugeBar[] = [];
@@ -89,17 +95,20 @@ export function gitPendingRows(repos: RepoGitStats[]): GitRow[] {
 export function createDashboardHub(config: Config, sources: HubSources = {}): HubHandler {
   const accounts = sources.accounts ?? (() => machineAccounts().accounts);
   const usage = sources.usage ?? (account => (account === null ? defaultUsage() : accountUsage(account)));
+  // The scan's filter is the only one on the rows: on a machine that knows one account they carry no `accountUuid`, so a second here would empty the tile.
   const sessions = sources.sessions ?? (async account => (await scanSnapshot(config, { account })).sessions);
   const git = sources.git ?? (async () => (await readGitStats(config)).repos);
   const watchGit = sources.watchGit ?? markGitWatched;
   // Loaded, not static: the catalog is built once, and an account added or renamed later has to be offered without a restart.
+  // The value is the uuid, so that a rename does not break a tile.
   const params: WidgetDecl['params'] = [{
     id: 'account', label: 'Account', type: 'choice', optional: true,
     loadOptions: () => accounts().filter(a => !a.removed).map(a => ({ value: a.accountUuid, label: a.name }))
   }];
   /**
-   * The account a tile names, checked here because the package lets any value of a loaded choice through and `scanSnapshot` drops one it does not know. A
-   * removed one passes, though it is no longer offered: a tile placed before the removal goes on showing its sessions.
+   * The account a tile names, checked here because the package lets any value of a loaded choice through and `scanSnapshot` drops one it does not know,
+   * which would put every account's sessions under this one's title. A removed one passes, though it is no longer offered: a tile placed before the removal
+   * goes on showing its sessions.
    */
   const chosen = ({ account }: Record<string, string>): string | null => {
     if (!account) return null;
@@ -113,6 +122,7 @@ export function createDashboardHub(config: Config, sources: HubSources = {}): Hu
     return rows.map(s => sessionRow(s, s.accountUuid === undefined ? null : names.get(s.accountUuid ?? '') ?? 'Unknown account'));
   };
   const widgets: WidgetDecl[] = [];
+  // 60 s, the usage cache's own age (`CACHE_TTL_MS` in usage.ts): a faster poll would read the same numbers.
   if (config.showUsage) widgets.push({ id: 'usage', title: 'Claude usage', render: 'gauge', refreshSeconds: 60, params, load: p => usageBars(usage(chosen(p))) });
   widgets.push({
     id: 'sessions', title: 'Sessions', render: 'list', refreshSeconds: 10, open: '/', params,

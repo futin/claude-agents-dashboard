@@ -120,7 +120,7 @@ const MIME: Record<string, string> = {
  *    `<parent>/dist` — so a bare `startsWith` reads a sibling directory whose
  *    name merely begins with `dist` as "inside the dist root" and serves it.
  *    A `client/dist-old` or `client/dist.bak` left behind by a build is all it
- *    takes, and this listener binds every interface.
+ *    takes, and this listener binds every interface, in dev as well as prod.
  * 2. Decoding goes through `decodePath`, never `decodeURIComponent` directly.
  *    A raw call throws `URIError` on `%ZZ`, a 500 for what is only a path
  *    nothing has — the failure `decodePath` exists to prevent. Undecoded is

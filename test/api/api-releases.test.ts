@@ -1,5 +1,5 @@
 /**
- * `GET /api/releases` through the real route table (docs/subsystems/releases.md): the empty shape for anything that is not a tagged checkout, the parsed
+ * `GET /api/releases` through the real route table: the empty shape for anything that is not a tagged checkout, the parsed
  * tag-message contract, and the memo — it must notice a new commit, a tag cut with HEAD unchanged, a tag cut from another worktree and a delete after
  * `git pack-refs`, and must not re-read when nothing moved.
  *

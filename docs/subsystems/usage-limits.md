@@ -2,8 +2,7 @@
 
 The shell's account chip shows two progress bars — **5h** and **Week** — the same account
 rate-limit utilization Claude Code's `/usage` reports: as micro-meters on the chip itself,
-full size in its popover. Where that chip lives and how it is fed is
-[account-header](account-header.md); everything below is where the numbers come from. Unlike the session rows,
+full size in its popover. Everything below is where the numbers come from. Unlike the session rows,
 these are **not on disk**: `lib/usage.ts` fetches them live from Anthropic using your
 local credentials. Under each bar sits a **time strip** (`lib/usage-pace.ts` +
 `client/src/lib/pace.ts`) that answers the question a bare percentage can't: *at this
@@ -70,7 +69,7 @@ the readers that know only one account get the default one's; [the Usage pages](
   until one lands. The client renders bars only on `ok`;
   `token-expired` and `signed-out` each swap the chip for an empty ring and put the
   remedy in the popover as visible text, with a button to Settings › Shared › Accounts, where
-  the [sign-in](accounts.md#signing-in) runs. See [account-header](account-header.md) §States. `unavailable` stays silent: most of what lands there
+  the [sign-in](accounts.md#signing-in) runs. `unavailable` stays silent: most of what lands there
   (non-macOS host, a keychain read denied for more than those 10 minutes, network) is not something the reader can act on.
   The mapping is `statusForToken()` in `lib/usage.ts`, and `pickTokenState()` resolves the
   three credential stores when they disagree (`ok` > `expired` > `signed-out` > `missing`;

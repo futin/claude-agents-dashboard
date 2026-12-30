@@ -72,7 +72,7 @@ export type Landing = Section | 'last';
 export type DefaultLayout = Layout | 'last';
 /**
  * How wide the page runs. `fixed` keeps the reading measure the board was
- * drawn to (820px, 1280px for the two-column sections); `full` drops the cap
+ * drawn to (820px, 1248px for the two-column sections); `full` drops the cap
  * and lets every section span the window.
  */
 export type ContentWidth = 'fixed' | 'full';
@@ -271,8 +271,8 @@ export const LAYOUT_OPTIONS: { value: DefaultLayout; label: string }[] = layoutO
  * Unlike the switcher's own coercion (`drawableLayout`, which only changes what
  * is drawn), this one is meant to be *written* back: the picker on a phone does
  * not offer those two, and a select showing a value it cannot offer is a
- * control that lies. The cost is stated plainly — a phone visit moves the
- * setting for every device, because this setting is per-device anyway.
+ * control that lies. The setting is per device, so a phone visit moves only
+ * that phone's own.
  */
 export function layoutForWidth(defaultLayout: DefaultLayout, narrow: boolean): DefaultLayout {
   return narrow && isLayout(defaultLayout) && WIDE_ONLY_LAYOUTS.includes(defaultLayout)
@@ -333,7 +333,7 @@ export function clampSettings(raw: unknown): Settings {
     usageTab: pickOne(s.usageTab, USAGE_TABS, DEFAULT_SETTINGS.usageTab),
     settingsTab: pickOne(s.settingsTab, SETTINGS_TABS, DEFAULT_SETTINGS.settingsTab),
     // The sub-view was called `pinned` before it became Projects; a device that stored the old id keeps its place. A stored `schedules` (the sub-view
-    // that became its own section) is not one of the tabs any more, so it falls back to Projects like any unknown id.
+    // that became its own section) is not one of the tabs any more, so it falls back to the default like any unknown id.
     managementTab: pickOne((s.managementTab as string) === 'pinned' ? 'projects' : s.managementTab, MANAGEMENT_TABS, DEFAULT_SETTINGS.managementTab),
     routinesTab: pickOne(s.routinesTab ?? legacy.schedulesTab, ROUTINES_TABS, DEFAULT_SETTINGS.routinesTab),
     // Strict like `pickBool`: a stored "7" from a hand-edit is not a window, so it reads as the default.

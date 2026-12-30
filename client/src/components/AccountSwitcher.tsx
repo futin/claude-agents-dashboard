@@ -1,5 +1,5 @@
-/** The header chip once this machine knows two or more accounts: every account's limits in one list, and the account the Sessions page shows. Which chip the
- * header draws, and what the pick reaches, is in `docs/subsystems/account-header.md`. */
+/** The header chip once this machine knows two or more accounts (`switchable`): every account's limits in one list, and the account Sessions and Usage show.
+ * The pick never decides where a new session runs: that is *New sessions run on*, in Settings. */
 import { useCallback, useRef, useState, type ReactNode } from 'react';
 
 import type { AccountInfo, AccountsResponse } from '../../../shared/types';

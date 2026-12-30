@@ -17,8 +17,9 @@ const SettingsContext = createContext<SettingsControl | null>(null);
 /**
  * View-state keys the Reset button clears alongside the settings themselves.
  *
- * Every persisted localStorage key in the app except `dashboard.answerToken`,
- * which is a credential rather than a view state: Reset is a "put the board
+ * Every persisted localStorage key in the app except two: `management.syncRuns`,
+ * the live Sync runs, since forgetting one would let a second start beside it;
+ * and `dashboard.answerToken`, which is a credential rather than a view state: Reset is a "put the board
  * back the way it shipped" button, not a sign-out, and clearing the token would
  * silently disarm every route behind the write gate for a browser that needs the token (see remote-access.md).
  */

@@ -67,7 +67,7 @@ export const SORT_HINT: Record<SortKey, string> = {
  * `defaultLayout` setting (`lib/settings.ts`); the switcher's own choice is
  * remembered under its own key (`dashboard.layout`), which `defaultLayout:
  * 'last'` reads and any other value ignores — exactly how `landing` and
- * `dashboard.section` pair up. See docs/subsystems/view-persistence.md.
+ * `dashboard.section` pair up.
  */
 export type Layout = 'board' | 'list' | 'split' | 'tiles' | 'triage';
 
@@ -112,14 +112,15 @@ export function layoutsFor(narrow: boolean): { key: Layout; label: string }[] {
  * The shape actually drawn at this width.
  *
  * The choice itself is left alone — `dashboard.layout` goes on saying `split`
- * while a narrow window draws the board, so widening it (or opening the same
- * page on the laptop) comes back to the shape you were using. Only the render
+ * while a narrow window draws the board, so widening it
+ * comes back to the shape you were using. Only the render
  * is coerced.
  */
 export function drawableLayout(layout: Layout, narrow: boolean): Layout {
   return narrow && WIDE_ONLY_LAYOUTS.includes(layout) ? DEFAULT_LAYOUT : layout;
 }
 
+/** A `View` stored before the shape moved out may still hold `layout`: nothing reads it, so it needs no migration. */
 export interface View {
   /** Selected project names; empty = all projects. */
   projects: string[];
@@ -164,8 +165,8 @@ export function availableProjects(data: Pick<SessionsResponse, 'sessions' | 'pro
 
 /**
  * Drop selected project names the server no longer offers (`availableProjects`), so a filter
- * persisted from an earlier visit cannot silently hide every row (see
- * docs/subsystems/view-persistence.md). `describeEmpty` explains the cases this
+ * persisted from an earlier visit cannot silently hide every row.
+ * `describeEmpty` explains the cases this
  * deliberately leaves standing; healing a name that is simply gone is better
  * than explaining it.
  *

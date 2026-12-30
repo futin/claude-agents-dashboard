@@ -31,8 +31,7 @@ see §The phone strip.
 
 The aside carried an **Account** card above it until the rate windows moved into the
 shell's header chip: they are true of the account wherever you are standing, not of this
-board, and reading them should not mean being on Sessions. See
-[account-header](account-header.md).
+board, and reading them should not mean being on Sessions.
 - **Aside · Board** (`AsideBoard.tsx`) — the clock, the [origin badge](remote-access.md), the counts (active, need you, rows shown, `claude` processes), the
   [remote-answers switch](remote-answer.md), and the one write action, **New session** ([spawn](spawn.md)). "Active" and "Need you" cover the polled rows: the
   picked projects and the picked account, up to the row limit, which the card says under its title. The toolbar's Status and Active filters do not change them.
@@ -64,12 +63,8 @@ board, and reading them should not mean being on Sessions. See
   - **Triage** — *Needs you* as hero cards with the hold named and one action (the chat
     drawer), then compact *Working* and *Idle* lists. Nothing expands here.
 
-  Which of the five is showing is **not** persisted: `SessionsView` seeds a plain
-  `useState` from Settings › Local › Display → **Default session view**
-  (`defaultLayout`, default `board`), and the switcher changes it for as long as the page
-  is open. A reload lands back on the setting — trying a shape out costs nothing and never
-  silently becomes what every future load opens in. Which cards are open is not persisted
-  either (see [view-persistence](view-persistence.md)).
+  The switcher always writes the shape to `dashboard.layout`; Settings › Local › Display → **Default session view** (`defaultLayout`, default `last`) decides
+  whether a load reads it back or opens in a pinned shape (`resolveLayout`, `client/src/lib/settings.ts`). Which cards are open is not persisted.
 
 ## What a session shows
 
@@ -210,8 +205,8 @@ caches, are in [session-scan.md](session-scan.md).
 
 ## One account
 
-With several [accounts](accounts.md), every row carries its account's badge, and an account [picked in the
-header](account-header.md#several-accounts-the-switcher) leaves only its sessions. The poll asks for them (`?account=`, see
+With several [accounts](accounts.md), every row carries its account's badge, and an account picked in the
+header leaves only its sessions. The poll asks for them (`?account=`, see
 [session-scan](session-scan.md)), so the Board card's counts are that account's as well, and `onAccount` in `client/src/lib/accounts.ts` drops the others from the answer still on screen,
 so they go at the click. While that answer holds only other accounts' rows the list reads *Loading…*, as it cannot say yet whether the picked account has any.
 An account with none is named in the empty state, with a **Show all accounts** button. Launches still starting show under every pick, as they do under every
@@ -220,11 +215,9 @@ project filter, and an open chat stays open.
 ## Filter + sort toolbar
 
 Controls above the list. All client-side but the Project facet, which also rides the poll as `?project=` (see [session-scan](session-scan.md)). The filter and sort halves write the one persisted
-`View` (`dashboard.view` — see [view-persistence](view-persistence.md)); the switcher does
-not, and is the one control here that survives nothing:
+`View` (`dashboard.view`); the switcher has a key of its own:
 
-- **View switcher** — Board · List · Split · Tiles · Triage. Owned by `SessionsView` as
-  ephemeral state (`layout` / `onLayout` props), seeded from the `defaultLayout` setting.
+- **View switcher** — Board · List · Split · Tiles · Triage, stored under `dashboard.layout`.
 - **Filter popover** — *Project* (pills from `availableProjects`, the server's lookback-wide `projects`; "All projects" clears. A linked worktree has no
   pill of its own: it files under its repo's (`filterProjectOf`), and a scratchpad or scratch workspace has none at all), *Status* (multi-pick
   pills with the status dot; none picked = all), *Active in the last* (the
@@ -252,7 +245,7 @@ The bar is one tap and a button:
 
 It had a second half — the rate-window percentages, opening onto the gauges — until the
 account moved to the shell. Those are in the phone nav bar's chip now, readable from every
-section rather than only from this list; see [account-header](account-header.md).
+section rather than only from this list.
 
 Two things are deliberate:
 

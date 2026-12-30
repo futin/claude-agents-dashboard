@@ -29,9 +29,6 @@ docs:
   - path: docs/subsystems/usage-limits.md
     kind: subsystem
     note: the account chip's 5h/week usage bars, pace and token renewal
-  - path: docs/subsystems/view-persistence.md
-    kind: subsystem
-    note: toolbar filter/sort localStorage persistence
   - path: docs/subsystems/permission-notify.md
     kind: subsystem
     note: the allow? pill for terminal permission dialogs
@@ -77,23 +74,12 @@ docs:
     kind: readme
   - path: .claude/CLAUDE.md
     kind: index
-  - path: docs/subsystems/breakpoints.md
-    kind: subsystem
   - path: docs/subsystems/visual-tests.md
-    kind: subsystem
-  - path: docs/subsystems/account-header.md
-    kind: subsystem
-  - path: docs/subsystems/releases.md
-    kind: subsystem
-  - path: docs/subsystems/hub-widgets.md
     kind: subsystem
   - path: docs/workflows/ci.md
     kind: workflow
   - path: docs/subsystems/routines.md
     kind: subsystem
-  - path: docs/subsystems/http-server.md
-    kind: subsystem
-    note: the HTTP routes and their write class, the pre-route guards, dev vs prod serving
   - path: docs/subsystems/usage-forecast.md
     kind: subsystem
     note: weekly duty-cycle walk, interval classification, history storage and the opt-in
@@ -145,9 +131,6 @@ docs:
   - path: docs/subsystems/chat-panels.md
     kind: subsystem
     note: the panels pinned over the chat transcript and each one’s shape
-  - path: docs/subsystems/appearance.md
-    kind: subsystem
-    note: content width, default session view, themes, density and text scale
   - path: docs/subsystems/git-view.md
     kind: subsystem
     note: Management › Git client — poll, layouts, keys and Sync with Claude
