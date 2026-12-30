@@ -54,9 +54,8 @@ A claude result with `is_error: false` that fails for its subtype has the result
 
 The claude step is `claude -p --output-format json --session-id <uuid> --name '<job> · HH:MM'` plus the model, effort, permission mode, allowed tools and max turns from the
 file, the prompt on stdin. The mode is clamped to `SPAWN_MAX_PERMISSION` by `clampPermission` in `shared/routine-file.ts` (the lower rung wins, an unknown
-value ranks as `auto`). With `CLAUDE_BIN` unset the run ends with `end.error`
-`claude cli not configured`. `--name` (the run's local start time) writes a `custom-title` record, so the Sessions board leads with the job and shows the
-project as a pill; every step of one run shares the name. See [spawn](spawn.md#routine-runs-the-other-detached-launch) for how Run now launches it.
+value ranks as `auto`). With `CLAUDE_BIN` unset the run ends with `end.error` `claude cli not configured`. `--name` (the run's local start time) writes a
+`custom-title` record, so the Sessions board leads with the job and shows the project as a pill; every step of one run shares the name. See [spawn](spawn.md#routine-runs-the-other-detached-launch) for how Run now launches it.
 
 ### A claude step that did not do its work
 

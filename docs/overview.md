@@ -21,8 +21,9 @@ nothing here: `kill-guard.sh`, a `PreToolUse`/`Bash` guard that refuses unanchor
 ## Data flow
 
 No database, no cache beyond in-memory maps, and no build step for the server: `tsx` runs it, in dev and prod alike. The client polls, and a row comes from
-the last 256 KB of its transcript, never a full parse per poll; only the task list needs the whole file, read once and then followed by its appended bytes.
-Everything else is fetched when its view opens.
+the tail of its transcript (256 KB, up to 4 MB when no turn fits), never a full parse per poll. What can sink below the tail (the title, the model identity,
+the newest compaction) and the task list are looked for in the whole file once, and after that only in the appended bytes. Most of the rest is fetched when its
+view opens.
 
 ## Principles
 

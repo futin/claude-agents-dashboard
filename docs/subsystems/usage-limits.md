@@ -107,7 +107,6 @@ entries, and why nothing may assume 168.
 - What each field of `GET /api/usage/rates` means is in `shared/types.ts` (`UsageRatesResponse`); why the Token value page is drawn as it is, in the header of
   `client/src/components/usage/UsageRates.tsx`.
 
-
 <!-- docs-sync:
   sources:
     - server/lib/usage.ts
