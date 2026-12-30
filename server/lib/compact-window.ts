@@ -112,8 +112,8 @@ function positiveInt(v: unknown): number | null {
 interface Snapshot { disabled: boolean; env: number | null; top: number | null; perModel: Record<string, number>; failed: boolean }
 
 /** The folder the server itself reads. */
-function ownFolder(homeDir?: string): string {
-  return claudeHome(homeDir || homeOverride || undefined);
+function ownFolder(): string {
+  return claudeHome(homeOverride || undefined);
 }
 
 /**
@@ -174,19 +174,7 @@ function windowFor(snap: Snapshot, modelId: string | null | undefined): number |
 }
 
 /**
- * The configured compact window for a session launched in `projectDir`, or
- * null when nothing caps it (no setting, or auto-compact switched off).
- *
- * @param projectDir the session's launch cwd (`originCwd`); null reads only the user and managed files
- * @param homeDir    test seam — the home whose `.claude/settings.json` is read
- * @param modelId    the session's model id; picks its `modelSettings` entry, tried as given and then without `[1m]`
- */
-export function sessionCompactWindow(projectDir: string | null, homeDir?: string, modelId?: string | null): number | null {
-  return windowFor(snapshot(projectDir, ownFolder(homeDir)), modelId);
-}
-
-/**
- * `sessionCompactWindow` for the session whose transcript is `filePath`. The
+ * The configured compact window of the session whose transcript is `filePath`, or null when nothing caps it (no setting, or auto-compact switched off). The
  * settings are pinned at the first answer, the model is not: a `/model` switch
  * moves the session onto the new model's `modelSettings` entry. A transcript
  * that shrank was rotated or truncated, so it is re-resolved, the same rule as
@@ -194,9 +182,11 @@ export function sessionCompactWindow(projectDir: string | null, homeDir?: string
  * folder, because that took a new start there; an account change within the
  * folder keeps the pin.
  *
- * @param size  the transcript's current size
- * @param owner the account the transcript names itself
- * @param whole false when the transcript could not be read whole, so `projectDir` and `owner` may be missing: the answer is then not pinned
+ * @param size       the transcript's current size
+ * @param projectDir the session's launch cwd (`originCwd`); null reads only the user and managed files
+ * @param modelId    the session's model id; picks its `modelSettings` entry, tried as given and then without `[1m]`
+ * @param owner      the account the transcript names itself
+ * @param whole      false when the transcript could not be read whole, so `projectDir` and `owner` may be missing: the answer is then not pinned
  */
 export function frozenCompactWindow(
   filePath: string, size: number, projectDir: string | null, modelId?: string | null, owner?: string | null, whole = true
@@ -256,7 +246,7 @@ export function setSettingsFilesMax(n: number | null): void {
   settingsFilesMax = n === null ? SETTINGS_FILES_MAX : n;
 }
 
-/** Test seam: the home `sessionCompactWindow` reads when no `homeDir` is passed (null restores `os.homedir()`). */
+/** Test seam: the home whose login folders, launch log and settings are read (null restores `os.homedir()`). */
 export function setCompactWindowHome(dir: string | null): void {
   homeOverride = dir;
 }
