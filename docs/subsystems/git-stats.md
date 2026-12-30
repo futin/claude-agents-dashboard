@@ -70,5 +70,5 @@ and three readers, 0.42/s (test case 21 in `test/api/api-git-stats.test.ts`, 202
     - client/src/lib/gitQuick.ts
     - client/src/lib/gitClock.ts
   kind: subsystem
-  verified: 38e605b3770208499442089fc8d5b93b3d28dc8a
+  verified: ecc8715bd13f0d75051afa114f75b44204c16785
 -->
