@@ -179,3 +179,12 @@ test('T14.19 the branches of issueDoneSet are named to the user, and keeping one
   assert.ok(round.includes('run `survey` again without `--source github`'), 'phase 4 says how a branch is kept')
   assert.ok(round.includes('never go on to `apply`'), 'and that an objection stops the run before the deletion')
 })
+
+// R70: a session that did not know the mode would ask anyway, or take `plan --unattended` for its answers.
+test('T14.20 --no-questions is an option, phase 3 passes it, and phase 4 asks nothing with it (R70)', () => {
+  const text = skill().replace(/\s+/g, ' ')
+  const section = (from, to) => text.slice(text.indexOf(from), text.indexOf(to))
+  assert.ok(section('## Options', '## Procedure').includes('`--no-questions`'), 'the Options section names the flag')
+  assert.ok(section('3. **Survey.**', '4. **Decision round.**').includes('`--no-questions`'), 'phase 3 passes it')
+  assert.ok(section('4. **Decision round.**', '5. **Verify.**').includes('With `--no-questions`, never call AskUserQuestion'), 'phase 4 asks nothing')
+})
