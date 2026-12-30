@@ -51,6 +51,7 @@ import path from 'node:path';
 
 import { writeFileAtomic } from './atomic-write.js';
 import { dashboardStateDir } from './paths.js';
+import { readFault } from './read-fault.js';
 import { getSettings } from './settings.js';
 import { HOURS_PER_WEEK, hourOfWeek, localOffsetMinutes } from './usage-forecast.js';
 import type { DutyProfile } from './usage-forecast.js';
@@ -561,14 +562,15 @@ export function readRecentSamples(dir?: string, maxBytes: number = TAIL_BYTES): 
 }
 
 /**
- * Every parseable sample with `t >= sinceMs`, oldest first — the history view's read.
+ * Every parseable sample with `t >= sinceMs`, oldest first — the history view's read — and `olderT`, the time of the newest reading before `sinceMs`,
+ * absent when the read met none. An absent file is an empty log; a read that failed throws, because it says nothing about what was recorded (#1014).
  *
  * Reads **backwards** from the end in {@link TAIL_BYTES} chunks, each byte read and parsed once, the way `readLedgerSince` reads the ledger: a 90-day
  * view is about 1.6 MB at this machine's density (18 KB/day, measured 2026-10-01), and the read stops after the first chunk holding a sample older than
  * `sinceMs`, at the top of the file, or at `maxBytes` — where, as in {@link readRecentSamples}, the window's partial first line is dropped. The doubling
  * tail read this replaced re-read every byte at each step, about twice the bytes it kept (#540).
  */
-export function readSamplesSince(sinceMs: number, dir?: string, maxBytes: number = MAX_HISTORY_BYTES): UsageSample[] {
+export function readSamplesSince(sinceMs: number, dir?: string, maxBytes: number = MAX_HISTORY_BYTES): { samples: UsageSample[]; olderT?: number } {
   let fd: number | undefined;
   try {
     fd = fs.openSync(historyPath(dir), 'r');
@@ -578,8 +580,8 @@ export function readSamplesSince(sinceMs: number, dir?: string, maxBytes: number
     let end = size;
     // Carried as bytes, never as a string, so a multi-byte character split across the chunk boundary survives.
     let carry: Buffer<ArrayBufferLike> = Buffer.alloc(0);
-    let done = false;
-    while (end > floor && !done) {
+    let olderT: number | undefined;
+    while (end > floor && olderT === undefined) {
       const start = Math.max(floor, end - TAIL_BYTES);
       const buf = Buffer.alloc(end - start);
       fs.readSync(fd, buf, 0, buf.length, start);
@@ -598,14 +600,15 @@ export function readSamplesSince(sinceMs: number, dir?: string, maxBytes: number
         if (line.trim() === '') continue;
         const sample = parseSample(line);
         if (!sample) continue;
-        if (sample.t < sinceMs) done = true;
+        if (sample.t < sinceMs) olderT = Math.max(olderT ?? sample.t, sample.t);
         else newestFirst.push(sample);
       }
       end = start;
     }
-    return newestFirst.reverse();
-  } catch {
-    return []; // absent / unreadable — no history is not an error
+    return { samples: newestFirst.reverse(), olderT };
+  } catch (e) {
+    if (readFault(e) === 'failed') throw e;
+    return { samples: [] }; // no log — no history is not an error
   } finally {
     if (fd !== undefined) {
       try { fs.closeSync(fd); } catch { /* ignore */ }
@@ -643,6 +646,11 @@ function num(value: unknown, fallback: number): number {
  * misweight every walk, so the length is checked rather than trusted.
  */
 export function loadProfileState(dir?: string): ProfileState {
+  return readProfileState(dir) ?? emptyState();
+}
+
+/** {@link loadProfileState}, but null when the file could not be read: the recorder saves what it holds, so an empty state taken for that would erase the file. */
+function readProfileState(dir?: string): ProfileState | null {
   try {
     const raw = JSON.parse(fs.readFileSync(profilePath(dir), 'utf8')) as Record<string, unknown>;
     const buckets = raw?.buckets;
@@ -663,8 +671,8 @@ export function loadProfileState(dir?: string): ProfileState {
       }),
       observedWeeks: weeks
     };
-  } catch {
-    return emptyState();
+  } catch (e) {
+    return readFault(e) === 'failed' ? null : emptyState();
   }
 }
 
@@ -747,12 +755,14 @@ export function createRecorder(home?: string) {
   /**
    * Record one sample of the 5-hour window: append it if it says anything new,
    * fold the interval since the previous sample into the profile, and save.
+   * While the profile file cannot be read there is nothing to fold into: that
+   * interval is not learned, nothing is saved, and the next tick loads again.
    *
    * Never throws — recording must not be able to break the usage fetch.
    */
   function recordTick(sample: UsageSample, dir: string | undefined = home): void {
     try {
-      if (liveState === null) liveState = loadProfileState(dir);
+      if (liveState === null) liveState = readProfileState(dir);
 
       if (shouldWrite(lastWritten, sample)) {
         appendSample(sample, dir);
@@ -769,11 +779,11 @@ export function createRecorder(home?: string) {
         if (ring[0] && ring[0].endMs <= cutoff) ring = ring.filter((x) => x.endMs > cutoff);
         // The profile must be learned on the same local clock the walk queries;
         // passing 0 here would silently shift every bucket by the UTC offset.
-        liveState = accumulate(liveState, lastSample, sample, localOffsetMinutes(sample.t));
+        if (liveState !== null) liveState = accumulate(liveState, lastSample, sample, localOffsetMinutes(sample.t));
       }
       lastSample = sample;
 
-      if (lastSavedAt === 0 || sample.t - lastSavedAt >= HEARTBEAT_MS) {
+      if (liveState !== null && (lastSavedAt === 0 || sample.t - lastSavedAt >= HEARTBEAT_MS)) {
         if (saveProfileState(liveState, dir)) rotateIfNeeded(dir);
         lastSavedAt = sample.t;
       }
@@ -825,8 +835,8 @@ export function createRecorder(home?: string) {
    * caller derives a `DutyProfile` from it or maps it into the inspector's cells.
    */
   function profileSnapshot(dir: string | undefined = home): ProfileState {
-    if (liveState === null) liveState = loadProfileState(dir);
-    return liveState;
+    if (liveState === null) liveState = readProfileState(dir);
+    return liveState ?? emptyState();
   }
 
   return { resetRecorder, recordTick, observedActiveMs, profileSnapshot };

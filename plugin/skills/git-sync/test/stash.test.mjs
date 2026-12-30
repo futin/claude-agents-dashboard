@@ -492,3 +492,40 @@ test('T12.22 network-timeout: after one push that timed out the next stash is st
   assert.ok(markdown.includes(`- ${second.slice(0, 7)}: branched as ${json.results[1].reason} (not pushed: a network call timed out earlier in this run)`), markdown)
   assert.ok(markdown.includes('stash kept'), markdown)
 })
+
+// #1002, R67: `git stash` signs nothing itself, but `git stash store` takes any stash-shaped commit, and `stash list` is `log -g` underneath.
+test('T12.23 a signed stash on a signed base under log.showSignature=true is listed with its own sha and base, and a picked drop drops it', (t) => {
+  const w = world(t)
+  w.signCommits()
+  const baseSha = w.commit(w.a, { file: 'f.txt', content: 'one\n', msg: 'signed base' })
+  const plain = stash(w, [['f.txt', 'two\n']])
+  const signed = w.git(w.a, 'commit-tree', '-S', '-p', baseSha, '-p', `${plain}^2`, '-m', 'On main: signed', `${plain}^{tree}`)
+  w.git(w.a, 'stash', 'store', '-m', 'On main: signed', signed)
+  assert.match(w.git(w.a, 'stash', 'list', '--format=%H'), /^gpg: /m, 'precondition: git prints the signature lines')
+
+  const survey = w.cli(w.a, ['survey'])
+  assert.equal(survey.status, 0, survey.stdout + survey.stderr)
+  assert.deepEqual(survey.json.stashes.map(({ sha, base, baseSha: at }) => ({ sha, base, at })), [
+    { sha: signed, base: 'main', at: baseSha },
+    { sha: plain, base: 'main', at: baseSha },
+  ])
+  const json = applied(w, [dropAction(plain), dropAction(signed)])
+  assert.deepEqual(outcomes(json), [['stash-drop', 'done', null], ['stash-drop', 'done', null]])
+  assert.equal(w.git(w.a, 'stash', 'list'), '')
+})
+
+// #1002, R69: the engine's pushes run no hook, so it calls git-lfs itself.
+test('T12.24 LFS uploaded: a stash branch in a Git LFS repo has its objects sent before it is on origin', (t) => {
+  const w = world(t)
+  const base = w.commit(w.a, { file: '.gitattributes', content: '*.bin filter=lfs diff=lfs merge=lfs -text\n', msg: 'track lfs' })
+  const lfsCalls = w.stubLfs()
+  const sha = stash(w, [['notes.txt', 'plain\n']], ['-u'])
+  const json = applied(w, [branchAction(sha, base, true)])
+  const name = json.results[0].reason
+  assert.equal(json.results[0].push, 'done')
+  const [call, ...more] = lfsCalls()
+  assert.deepEqual(more, [])
+  assert.deepEqual(call.argv, ['pre-push', 'origin'])
+  assert.equal(call.stdin, `refs/heads/${name} ${w.git(w.a, 'rev-parse', name)} refs/heads/${name} ${'0'.repeat(40)}\n`)
+  assert.ok(!call.origin.some((line) => line.startsWith(`refs/heads/${name} `)), 'the upload ran before the push')
+})

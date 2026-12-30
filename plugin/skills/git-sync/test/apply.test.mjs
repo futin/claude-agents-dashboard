@@ -1126,3 +1126,174 @@ test('T11.31 a trunk on origin that moves between two actions is proven again: t
   assert.deepEqual(outcomes(applied(w)), [['remove-worktree', 'done', null], ['delete-remote', 'done', null], ['delete-local', 'skipped', 'not-merged-on-origin']])
   assert.notEqual(localTip(w, 'sq'), '')
 })
+
+// #1002, R69: the engine's pushes run no hook, and Git LFS uploads its objects from the `pre-push` one, so the engine calls it itself. `git-lfs` is a stub.
+const LFS_ATTRIBUTES = '*.bin filter=lfs diff=lfs merge=lfs -text\n'
+const ZEROS = '0'.repeat(40)
+// A branch off main that tracks files with LFS, by an attributes file at `file`.
+function lfsBranch(w, name, file = '.gitattributes') {
+  w.git(w.a, 'checkout', '-b', name)
+  const tip = w.commit(w.a, { file, content: LFS_ATTRIBUTES, msg: `track lfs on ${name}` })
+  w.git(w.a, 'checkout', 'main')
+  return tip
+}
+const pushAction = (target, expectTip) => ({ kind: 'push-branch', target, expectTip })
+
+test('T11.37 LFS uploaded: push-branch hands git-lfs the ref line first, zeros for a new branch and origin\'s tip for a known one', (t) => {
+  const w = world(t)
+  const lfsCalls = w.stubLfs()
+  const first = lfsBranch(w, 'feat')
+  assert.deepEqual(outcomes(applied(w, [pushAction('feat', first)])), [['push-branch', 'done', null]])
+  w.git(w.a, 'checkout', 'feat')
+  const second = w.commit(w.a, { file: 'more.txt', content: 'more\n', msg: 'more' })
+  assert.deepEqual(outcomes(applied(w, [pushAction('feat', second)])), [['push-branch', 'done', null]])
+
+  const calls = lfsCalls()
+  assert.deepEqual(calls.map((c) => c.argv), [['pre-push', 'origin'], ['pre-push', 'origin']])
+  assert.deepEqual(calls.map((c) => c.stdin), [
+    `refs/heads/feat ${first} refs/heads/feat ${ZEROS}\n`,
+    `refs/heads/feat ${second} refs/heads/feat ${first}\n`,
+  ])
+  const onOrigin = calls.map((c) => c.origin.filter((line) => line.startsWith('refs/heads/feat ')))
+  assert.deepEqual(onOrigin, [[], [`refs/heads/feat ${first}`]], 'each upload ran before its push')
+  assert.equal(originTip(w, 'feat'), second)
+})
+
+test('T11.38 LFS uploaded: carry-trunk sends the objects of the carry branch before it is on origin', (t) => {
+  const { w, action } = carryWorld(t)
+  const lfsCalls = w.stubLfs()
+  const tip = w.commit(w.a, { file: '.gitattributes', content: LFS_ATTRIBUTES, msg: 'track lfs' })
+  assert.deepEqual(outcomes(applied(w, [{ ...action, expectTip: tip }])), [['carry-trunk', 'done', 'carried']])
+  const [call, ...more] = lfsCalls()
+  assert.deepEqual(more, [])
+  assert.equal(call.stdin, `refs/heads/${CARRY} ${tip} refs/heads/${CARRY} ${ZEROS}\n`)
+  assert.ok(!call.origin.some((line) => line.startsWith(`refs/heads/${CARRY} `)), 'the upload ran before the push')
+})
+
+test('T11.39 not LFS: git-lfs is not called for a branch without filter=lfs or for a remote deletion, and is for one in a nested .gitattributes', (t) => {
+  const w = world(t)
+  const lfsCalls = w.stubLfs()
+  const plain = branch(w, 'plain')
+  const gone = lfsBranch(w, 'gone')
+  w.git(w.a, 'push', 'origin', 'gone')
+  assert.deepEqual(outcomes(applied(w, [pushAction('plain', plain), { kind: 'delete-remote', target: 'gone', expectTip: gone, basis: 'picked' }])), [
+    ['push-branch', 'done', null],
+    ['delete-remote', 'done', null],
+  ])
+  assert.deepEqual(lfsCalls(), [])
+
+  const nested = lfsBranch(w, 'nested', 'assets/img/.gitattributes')
+  applied(w, [pushAction('nested', nested)])
+  assert.equal(lfsCalls().length, 1)
+})
+
+// The objects of an earlier commit go out with the branch, whatever its tip says about LFS.
+test('T11.35 LFS uploaded: a branch that dropped its .gitattributes before its tip sends its objects, and only until origin has those commits', (t) => {
+  const w = world(t)
+  const lfsCalls = w.stubLfs()
+  lfsBranch(w, 'feat')
+  w.git(w.a, 'checkout', 'feat')
+  w.git(w.a, 'rm', '.gitattributes')
+  w.git(w.a, 'commit', '-m', 'stop tracking lfs')
+  const dropped = w.git(w.a, 'rev-parse', 'HEAD')
+  w.git(w.a, 'checkout', 'main')
+  assert.deepEqual(outcomes(applied(w, [pushAction('feat', dropped)])), [['push-branch', 'done', null]])
+  assert.deepEqual(lfsCalls().map((call) => call.stdin), [`refs/heads/feat ${dropped} refs/heads/feat ${ZEROS}\n`])
+
+  w.git(w.a, 'checkout', '-b', 'later', 'feat')
+  const later = w.commit(w.a, { file: 'later.txt', content: 'x\n', msg: 'no lfs since' })
+  w.git(w.a, 'checkout', 'main')
+  assert.deepEqual(outcomes(applied(w, [pushAction('later', later)])), [['push-branch', 'done', null]])
+  assert.equal(lfsCalls().length, 1)
+})
+
+// What `git log` shows of a merge follows the user's `log.diffMerges`, and git skips a side branch whose ends have the same `.gitattributes`.
+for (const diffMerges of ['off', 'cc', 'separate']) {
+  test(`T11.40 LFS uploaded: a .gitattributes that came and went on a merged side branch, or in the merges themselves, counts under log.diffMerges=${diffMerges}`, (t) => {
+    const w = world(t)
+    const lfsCalls = w.stubLfs()
+    fs.appendFileSync(w.env.GIT_CONFIG_GLOBAL, `[log]\n\tdiffMerges = ${diffMerges}\n`)
+    const attributes = path.join(w.a, '.gitattributes')
+    // Merges a new branch `side` into the current one; `change` edits what the merge commit holds.
+    const merge = (side, sideCommits, change = () => {}) => {
+      const into = w.git(w.a, 'branch', '--show-current')
+      w.git(w.a, 'checkout', '-b', side)
+      sideCommits()
+      w.git(w.a, 'checkout', into)
+      w.git(w.a, 'merge', '--no-ff', '--no-commit', side)
+      change()
+      w.git(w.a, 'add', '-A')
+      w.git(w.a, 'commit', '-m', `merge ${side}`)
+    }
+    const plain = (file) => () => w.commit(w.a, { file, content: 'x\n', msg: file })
+    const uploads = (name) => {
+      const tip = w.git(w.a, 'rev-parse', name)
+      const before = lfsCalls().length
+      w.git(w.a, 'checkout', 'main')
+      assert.deepEqual(outcomes(applied(w, [pushAction(name, tip)])), [['push-branch', 'done', null]])
+      return lfsCalls().length - before
+    }
+
+    w.git(w.a, 'checkout', '-b', 'by-side')
+    merge('side', () => {
+      w.commit(w.a, { file: '.gitattributes', content: LFS_ATTRIBUTES, msg: 'track lfs' })
+      w.git(w.a, 'rm', '.gitattributes')
+      w.git(w.a, 'commit', '-m', 'stop tracking lfs')
+    })
+    assert.equal(uploads('by-side'), 1)
+
+    w.git(w.a, 'checkout', '-b', 'by-merge')
+    merge('one', plain('one.txt'), () => fs.writeFileSync(attributes, LFS_ATTRIBUTES))
+    merge('two', plain('two.txt'), () => fs.rmSync(attributes))
+    assert.equal(uploads('by-merge'), 1)
+  })
+}
+
+test('T11.36 LFS uploaded: a filter set in .git/info/attributes alone counts too', (t) => {
+  const w = world(t)
+  const lfsCalls = w.stubLfs()
+  const plain = branch(w, 'plain')
+  fs.mkdirSync(path.join(w.a, '.git', 'info'), { recursive: true })
+  fs.writeFileSync(path.join(w.a, '.git', 'info', 'attributes'), '*.bin filter=lfs diff=lfs merge=lfs -text\n')
+  assert.deepEqual(outcomes(applied(w, [pushAction('plain', plain)])), [['push-branch', 'done', null]])
+  assert.equal(lfsCalls().length, 1)
+})
+
+test('T11.32 LFS upload failed: the branch is not pushed, a carry leaves no branch and the trunk as it was, and git-lfs\'s own words are the detail', (t) => {
+  const { w, action } = carryWorld(t)
+  w.stubLfs({ exit: 2, stderr: 'batch response: quota exceeded\n' })
+  const feat = lfsBranch(w, 'feat')
+  const tip = w.commit(w.a, { file: '.gitattributes', content: LFS_ATTRIBUTES, msg: 'track lfs' })
+  const json = applied(w, [pushAction('feat', feat), { ...action, expectTip: tip }])
+  assert.deepEqual(outcomes(json), [
+    ['push-branch', 'failed', 'rejected'],
+    ['carry-trunk', 'failed', 'push-failed'],
+  ])
+  for (const r of json.results) assert.equal(r.detail, 'batch response: quota exceeded')
+  assert.equal(originTip(w, 'feat'), '')
+  assert.equal(originTip(w, CARRY), '')
+  assert.equal(localTip(w, CARRY), '')
+  assert.equal(localTip(w, 'main'), tip)
+})
+
+test('T11.33 LFS not installed: the branch is pushed as before', (t) => {
+  const w = world(t)
+  const tip = lfsBranch(w, 'feat')
+  assert.deepEqual(outcomes(applied(w, [pushAction('feat', tip)])), [['push-branch', 'done', null]])
+  assert.equal(originTip(w, 'feat'), tip)
+})
+
+test('T11.34 LFS timed out: an upload that hangs counts as a stalled network, so the next push is not tried (R55)', (t) => {
+  const w = world(t)
+  const lfsCalls = w.stubLfs({ hang: true })
+  const one = lfsBranch(w, 'one')
+  const two = lfsBranch(w, 'two')
+  const json = applied(w, [pushAction('one', one), pushAction('two', two)], { GIT_SYNC_GIT_NET_TIMEOUT_MS: '2000' })
+  assert.deepEqual(outcomes(json), [
+    ['push-branch', 'failed', 'rejected'],
+    ['push-branch', 'skipped', 'network-timeout'],
+  ])
+  assert.match(json.results[0].detail, /lfs pre-push origin: timed out after 2000 ms/)
+  assert.equal(lfsCalls().length, 1)
+  assert.equal(originTip(w, 'one'), '')
+})

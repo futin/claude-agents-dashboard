@@ -116,7 +116,11 @@ Two things the grid alone cannot do:
   the curve meets a rule at zero rather than at an intersection with a ceiling drawn
   somewhere up in the box. It also makes the area past the crossing a quantity in its own
   right instead of dead space: the gap between the rule and the line is work the window
-  cannot pay for. Four things are load-bearing:
+  cannot pay for. Five things are load-bearing:
+  - **`x = i` is the start of slice `i`, for the curve and the day ticks alike.** `n` slices span `0 … n`: the curve starts at `now` on the headroom you have,
+    the point at `i + 1` is the headroom after slice `i`, and the stretch between them wears slice `i`'s ink. `crossingX` returns `i + frac` for a crossing
+    inside slice `i`, so the marker falls on the same side of a midnight tick as the time in its tag (#1014). Slices are drawn equally wide, the part-hours at both ends
+    included. A week already spent at `now` has no crossing ahead: the chart draws neither dot nor tag.
   - **Ink says evidence; position says quantity.** Solid is a measured weight, dashed is
     the weekly mean standing in — above the rule and below it alike. Not a reversal of the
     encoding, a split of it: the forecast genuinely counts an unlearned hour at
@@ -182,7 +186,7 @@ Two things the grid alone cannot do:
   - **The crossing hour is not itself called unpayable.** `unpayableHours` counts the
     hours that fall *wholly* after the crossing: part of the crossing hour is paid for, and
     the crossing time printed beside it already says where inside that hour the window ran
-    out.
+    out. A week already spent at `now` has no crossing hour: no row is stamped and every hour counts.
 
   Rows are grouped by the host's local *date* when the response carries `offsetMinutes` (the host's UTC offset, the same one the
   walk's `hourOfWeek` buckets use), else by the browser's: the chart's day ticks, the tooltip hours, the forecast's dates and the
@@ -203,7 +207,8 @@ Two things the grid alone cannot do:
   Two rules the tiles follow. A missing input is a **dash**, never a fabricated zero — but
   a counted zero (`0` hours observed) is a real zero and prints as one. And the *measured*
   figure and the *forecast* figure warn separately: the window tile warns from 80 points,
-  the crossing tile warns whenever there is a crossing at all. Marking the measured figure
+  the crossing tile warns whenever there is a crossing at all. At 100% there is nothing left to project, so that tile reads *Weekly limit · Used up* until
+  the reset, with or without a walk. Marking the measured figure
   with the projection's verdict would make a quiet week look spent.
 
   The strip is one card the ground divides into five, not five cards with gaps: the five
@@ -256,7 +261,10 @@ Usage → **History** (`client/src/components/usage/UsageHistory.tsx`) answers "
   shows only "The usage history could not be read." — never "Usage recording is off" beside it (#640).
 - **Served with recording off.** Switching `recordUsageHistory` off stops new samples; it does not hide the past. The body carries `recording`, and the view
   says "Recording is off — the history ends at …" rather than going blank — the latest reading across the five-hour **and** weekly windows, so a range
-  holding weekly readings only still gets the note (`recordingNotice`, `client/src/lib/usageHistory.ts`, #680). (`/api/usage/rates` does go empty with recording off, because its fit also needs the
+  holding weekly readings only still gets the note (`recordingNotice`, `client/src/lib/usageHistory.ts`, #680). When the range holds no reading but the log
+  holds an older one, the body carries that reading's time as `lastT`, and the note gives it and points to a longer range when one on the switch reaches back that far;
+  "nothing has been recorded" is left for a log with no reading at all. A log that is there and cannot be read (`EACCES`, `EIO`) is neither: `readSamplesSince`
+  throws and the route answers its `error` body (#1014). (`/api/usage/rates` does go empty with recording off, because its fit also needs the
   ledger; this view needs only the log.)
 - **`recording` needs both gates.** Every body that carries it (profile, rates, history, account tokens) takes it from `recordingState` in
   `lib/settings.ts`: the `recordUsageHistory` setting **and** `SHOW_USAGE`. With `SHOW_USAGE=false` the body also carries `usageOff: true`, and the pages

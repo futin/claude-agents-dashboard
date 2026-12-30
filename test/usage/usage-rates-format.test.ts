@@ -234,7 +234,11 @@ export function run(): number {
     assert.deepStrictEqual(thinNotes([t('mixed'), t('repriced'), t('unpriced')]), { floors: false, separation: true },
       'every thin row separation-thin: the fortnight sentence would be false');
     assert.deepStrictEqual(thinNotes([t('mixed'), t('floor')]), { floors: true, separation: true });
-    assert.ok(/mixed, repriced or unpriced/.test(SEPARATION_THIN_NOTE));
+  })) p++; else f++;
+
+  if (test('SEPARATION_THIN_NOTE names the pill the row wears, never the wire reasons no row shows', () => {
+    assert.ok(SEPARATION_THIN_NOTE.includes(verdictText('thin').label), SEPARATION_THIN_NOTE);
+    for (const wire of ['mixed', 'repriced', 'unpriced']) assert.ok(!SEPARATION_THIN_NOTE.includes(wire), wire);
   })) p++; else f++;
 
   if (test('a bucket that cost nothing produces no row at all', () => {

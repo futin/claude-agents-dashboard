@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert';
 
-import { NETWORK_TEXT, pinWriteOutcome, RELOADED_TEXT, SAVED_NO_LIST_TEXT, settleReorder, type PinsReader } from '../../client/src/lib/pinWrite.js';
+import { NETWORK_TEXT, NOT_ON_DISK_TEXT, pinWriteOutcome, RELOADED_TEXT, SAVED_NO_LIST_TEXT, settleReorder, type PinsReader } from '../../client/src/lib/pinWrite.js';
 import type { PinsResponse } from '../../shared/types.js';
 
 async function test(name: string, fn: () => Promise<void>): Promise<boolean> {
@@ -12,7 +12,7 @@ async function test(name: string, fn: () => Promise<void>): Promise<boolean> {
   catch (e) { console.log('  ✗ ' + name); console.log('    ' + (e as Error).message); return false; }
 }
 
-const pins = (home: string): PinsResponse => ({ pinned: [], recent: [], older: [], home });
+const pins = (home: string): PinsResponse => ({ pinned: [], recent: [], older: [], home, persisted: true });
 const BEFORE = pins('before');
 const SERVER = pins('server');
 
@@ -46,6 +46,13 @@ export async function run(): Promise<number> {
   tally(await test('fresh: the reply\'s rows, no note, no re-read', async () => {
     const read = reader(true, SERVER);
     assert.deepStrictEqual(await settleReorder({ kind: 'fresh', pins: SERVER }, BEFORE, read), { pins: SERVER, text: null });
+    assert.strictEqual(read.calls, 0);
+  }));
+  tally(await test('a 200 with persisted: false: the reply\'s rows with the not-on-disk note, no re-read (#1012)', async () => {
+    const read = reader(true, SERVER);
+    const body = { ...SERVER, persisted: false };
+    const outcome = pinWriteOutcome({ status: 200, ok: true, refusal: null, body });
+    assert.deepStrictEqual(await settleReorder(outcome, BEFORE, read), { pins: body, text: NOT_ON_DISK_TEXT });
     assert.strictEqual(read.calls, 0);
   }));
   tally(await test('saved: the optimistic rows stay (no pins key), the note shows', async () => {

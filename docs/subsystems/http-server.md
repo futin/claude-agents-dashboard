@@ -88,13 +88,16 @@ the Sync menu and removing an account, whose routes chain subprocess timeouts. A
 goes quiet can no longer hold a caller's busy flag until reload.
 
 ⚠️ Every `:id` route decodes its segment through `decodePath` in `index.ts`, never
-`decodeURIComponent` directly. A malformed escape (a lone `%ZZ`) throws a `URIError`
-*synchronously* inside the request listener — before any handler, before even `refuseWrite` — so
-one unauthenticated request could otherwise end the process for every session it was
-watching. A failed decode answers `400 {"error": "bad path encoding"}` instead. The async half
-of the same problem has its own floor: handlers are dispatched as `void serveX(...)` and
-nothing awaits them, so a process-wide `unhandledRejection` handler logs rather than throws —
-one bad route is not a reason to stop serving the other twenty.
+`decodeURIComponent` directly. A malformed escape (a lone `%ZZ`) throws a `URIError` before any handler, before even `refuseWrite`. That is the client's
+mistake, so a failed decode answers `400 {"error": "bad path encoding"}`, not the 500 below.
+
+⚠️ Every route returns its handler's promise (`return serveX(...)`, never `void serveX(...)`), and one error floor stands under all of them. A handler that
+throws, before its first await or after it, reaches `answerFailure` in `index.ts`: it logs `[dashboard] <method> <pathname> failed:` with the stack, without
+the query string, and answers 500 `{ "error": "internal error" }` with `no-store`. An answer already begun is cut off instead, so the client sees a broken one
+and not half a one. The error's own text stays in the log, because it can hold a path. A handler keeps its own `try` where it has a better answer, as the hub
+does. The floor does not see a throw in a callback that runs after the handler has returned, such as a `close` listener. The process-wide
+`unhandledRejection` handler only logs, and is for promises no request owns: the startup warms, a timer's work.
+`test/guards/request-floor.test.ts` fails on a handler call that is not returned.
 
 ## Dev vs prod
 
@@ -102,7 +105,11 @@ one bad route is not a reason to stop serving the other twenty.
   proxies `/api` to the Node server on `PORT` (default 4173). The proxy sets `xfwd`, so
   the origin badge still sees the real client address, and stamps `X-Dashboard-Local-Address`, so a CGNAT stranger is not mistaken for a tailnet peer.
 - **Prod** (`pnpm build` + `pnpm start`): the Node server static-serves `client/dist` and
-  answers the API on `PORT`, auto-opening the browser.
+  answers the API on `PORT`, auto-opening the browser. `serveStatic` decides what the browser may keep from the file it serves, never from the URL: a file
+  under `assets/` has a content hash in its name and is `immutable` for a year, and everything else, `index.html` first of all, is `no-cache`. A missing asset
+  is answered with `index.html`, so it is `no-cache` too. Each answer has a weak `ETag` (size and mtime), and `If-None-Match` gives a 304 without reading the
+  file. HTML, JS, CSS, JSON and SVG go out gzipped to a client that takes it; each file is packed once and kept in memory until it changes
+  (the latest 128 files).
 
 Both servers bind all interfaces, so LAN/tailnet access works with zero app config — see
 [remote access](remote-access.md).

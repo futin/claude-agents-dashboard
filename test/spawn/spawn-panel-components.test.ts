@@ -358,6 +358,24 @@ export async function run(): Promise<number> {
       await m.unmount();
     }));
 
+    tally(await test('a pin that stands but is not on disk selects the project, closes the picker and shows the note until another project is picked (#1012)', async () => {
+      const old = ref('-o', 'oldie');
+      const NOTE = "Couldn't be written to disk";
+      const pinned = [{ dirName: '-o', name: 'oldie', path: '/home/me/oldie', lastActiveMs: 1, listed: true }];
+      serve({ projects: [...PROJECTS, old], older: [old], pin: () => ({ pinned, recent: [], older: [], home: '/home/me', persisted: false }) });
+      const { m } = await mount();
+      await click($(m.container, '.sp-more'));
+      assert.ok(!m.container.textContent?.includes(NOTE));
+      await click($(m.container, '.pin-pick .qp-term'));
+      assert.strictEqual(selects(m)[0].value, '-o');
+      assert.strictEqual(configReads, 2, 'the index was read again');
+      assert.ok(m.container.querySelector('.pin-pick') === null, 'the picker is closed');
+      assert.ok(m.container.textContent?.includes(NOTE), 'the note is shown');
+      await pick(selects(m)[0], '-a');
+      assert.ok(!m.container.textContent?.includes(NOTE), 'gone with the pick');
+      await m.unmount();
+    }));
+
     const labels = (m: Mounted) => [...m.container.querySelectorAll('.spawn-body .sp-label')].map(l => l.textContent);
     const accountField = (m: Mounted) => [...m.container.querySelectorAll<HTMLElement>('.sp-field')].find(x => x.querySelector('.sp-label')?.textContent === 'account');
     const accountSelect = (m: Mounted) => $<HTMLSelectElement>(accountField(m)!, '.sp-select select');
@@ -530,6 +548,28 @@ export async function run(): Promise<number> {
       assert.strictEqual(closes.length, before + 2, '✕ and Cancel');
       await m.unmount();
       await macrotask();
+    }));
+
+    tally(await test('Cancel during a take, which closes the form, stops the microphone and uploads nothing', async () => {
+      resetTranscribeCache();
+      serve();
+      const devices = navigator.mediaDevices;
+      let stopped = 0;
+      Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: async () => ({ getTracks: () => [{ stop() { stopped++; } }] }) } });
+      try {
+        const { m, closes } = await mount();
+        await macrotask();
+        await click($(m.container, '.spawn-foot .qp-mic'));
+        assert.strictEqual($(m.container, '.spawn-foot .qp-mic').className, 'qp-mic rec');
+        await click($(m.container, '.spawn-foot .qp-term'));
+        assert.strictEqual(closes.length, 1);
+        await m.unmount(); // what the owner does on `onClose`
+        assert.strictEqual(stopped, 1);
+        assert.ok(!dom.calls.some(c => c.url === '/api/transcribe'));
+        await macrotask();
+      } finally {
+        Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: devices });
+      }
     }));
   } finally {
     if (savedRecorder) Object.defineProperty(g, 'MediaRecorder', savedRecorder);

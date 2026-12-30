@@ -414,6 +414,26 @@ export function run(): number {
     assert.strictEqual(spent[0].warn, true, 'but 88% is');
   })) p++; else f++;
 
+  if (test('forecastStats: a spent week says so instead of projecting a crossing at the present hour', () => {
+    const nowMs = new Date(2026, 8, 9, 12, 0, 0).getTime();
+    const base = {
+      utilizationPct: 100, resetsAt: new Date(2026, 8, 14, 9, 0, 0).toISOString(), exhaustAt: new Date(nowMs - 500).toISOString(),
+      dutyCycle: 0.2, hoursLeft: 117, activeHours: 40, hasWalk: true,
+      progress: { touched: 1, totalMin: 60, atFloor: 1, trusted: 0 },
+      confidence: 'ok' as const, nowMs
+    };
+    const spent = { key: 'crossing', label: 'Weekly limit', value: 'Used up', sub: 'until the Mon 09:00 reset', warn: true };
+    const tiles = forecastStats(base);
+    assert.deepStrictEqual(tiles[1], spent);
+    assert.ok(!tiles.some(t => t.sub.includes('from now')), JSON.stringify(tiles));
+    assert.deepStrictEqual(forecastStats({ ...base, exhaustAt: null, hasWalk: false })[1], spent, 'the limit is read, walk or no walk');
+    assert.strictEqual(forecastStats({ ...base, resetsAt: null })[1].sub, 'until it resets');
+
+    const nearly = forecastStats({ ...base, utilizationPct: 99.4, exhaustAt: new Date(2026, 8, 9, 14, 0, 0).toISOString() })[1];
+    assert.deepStrictEqual([nearly.label, nearly.value], ['Projected crossing', 'Wed 14:00']);
+    assert.ok(nearly.sub.endsWith('2h from now'), nearly.sub);
+  })) p++; else f++;
+
   if (test('forecastStats: with no walk at all the crossing is a dash, not a coasting week', () => {
     // The absent branch of `/api/usage/profile`: recording off (or no rate, or
     // no window) sends `walk: []` with `exhaustAt: null` — the same null a walk

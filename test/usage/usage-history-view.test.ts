@@ -193,6 +193,25 @@ export function run(): number {
     assert.deepStrictEqual(off({ fiveHour: [ended(0)] }), { kind: 'usage-off', t: null });
   })) p++; else f++;
 
+  const N = 200 * DAY;
+  const older = (days: number, ago: number, over: Partial<UsageHistoryResponse> = {}) =>
+    recordingNotice(resp({ recording: false, days, nowT: N, sinceT: N - days * DAY, lastT: N - ago * DAY, ...over }));
+
+  if (test('recordingNotice: before, longer true — an empty range whose older history a longer range reaches', () => {
+    assert.deepStrictEqual(older(7, 10), { kind: 'before', t: N - 10 * DAY, longer: true });
+    assert.deepStrictEqual(older(7, 90), { kind: 'before', t: N - 90 * DAY, longer: true }, 'the longest range opens on it');
+  })) p++; else f++;
+
+  if (test('recordingNotice: before, longer false — no range on the page reaches back to the last reading', () => {
+    assert.deepStrictEqual(older(90, 100), { kind: 'before', t: N - 100 * DAY, longer: false });
+    assert.deepStrictEqual(older(7, 100), { kind: 'before', t: N - 100 * DAY, longer: false });
+  })) p++; else f++;
+
+  if (test('recordingNotice: an older reading with usage turned off is where the history ends, and with recording on says nothing', () => {
+    assert.deepStrictEqual(older(7, 10, { usageOff: true }), { kind: 'usage-off', t: N - 10 * DAY });
+    assert.strictEqual(older(7, 10, { recording: true }), null);
+  })) p++; else f++;
+
   if (test('recordingNotice: off with windows but no reading time still says recording is off', () => {
     assert.deepStrictEqual(recordingNotice(resp({ recording: false, fiveHour: [ended(0)], weekly: [ended(0)] })), { kind: 'off' });
   })) p++; else f++;

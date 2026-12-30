@@ -199,6 +199,34 @@ export async function run(): Promise<number> {
     });
   }));
 
+  for (const [kind, hold, held] of [
+    ['question', (id: string) => registerQuestion(id, [], 60_000, () => {}), pendingSessionIds],
+    ['plan', (id: string) => registerPlan(id, 'plan', 60_000, () => {}), planSessionIds],
+  ] as const) {
+    check(await testAsync(`a held ${kind} outside the row limit: the warm has read its cold transcript before the sweep reads it, and one poll dismisses it`, async () => {
+      await withServer(ENV, async h => {
+        const now = Date.now();
+        for (let i = 0; i < 4; i++) fs.utimesSync(h.plant(`near-${i}`), now / 1000, now / 1000 - i);
+        const later = new Date(now + 60_000).toISOString();
+        const far = h.plant('far', [{ ...(userRecord('far-u1', 'hello', '/x/alpha') as object), timestamp: later }]);
+        fs.utimesSync(far, now / 1000, now / 1000 - 600);
+        const cfg = { ...h.cfg, maxSessions: 1 };
+        /** The tails one cold poll parses: in all, and in the warms. */
+        const poll = async (): Promise<number[]> => {
+          resetTranscriptMemo();
+          assert.ok(!(await scanSnapshot(cfg)).sessions.some(s => s.id === 'far'), 'the session is meant to be outside the limit');
+          const { scans, warmScans } = transcriptMemoStats();
+          return [scans, warmScans];
+        };
+        const [bare] = await poll();
+        assert.deepStrictEqual(await poll(), [bare, bare], 'with nothing held the sweep reads nothing');
+        hold('far');
+        assert.deepStrictEqual(await poll(), [bare! + 1, bare! + 1], 'the held file is read once more, and by the warm');
+        assert.equal(held().size, 0);
+      });
+    }));
+  }
+
   check(await testAsync('a message older than the wait keeps a held question and plan: neither is settled, and both rows are flagged', async () => {
     await withServer(ENV, async h => {
       h.plant('kept-q');

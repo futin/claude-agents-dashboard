@@ -30,11 +30,11 @@ export interface PinReorder {
   grip: (dirName: string) => GripProps;
   /** The ref for a pinned item's element — the box `dropIndex` reads. */
   rowRef: (dirName: string) => (el: HTMLElement | null) => void;
-  /** True for 1500ms after each successful write. */
+  /** True for 1500ms after each write that reached the disk. */
   saved: boolean;
   /** A refused write whose pin is gone (the usual 409): shown beside the Pinned heading in place of `Saved`. */
   headError: string | null;
-  /** A refused write's text, under the pin it moved. */
+  /** The text of a refused write or of one that is not on disk, under the pin it moved. */
   errorFor: (dirName: string) => string | null;
   /** End any drag without writing and clear the reorder error: the view calls it before a Pin or Unpin. */
   cancel: () => void;
@@ -81,7 +81,7 @@ export function usePinReorder(
   filterBlank: boolean,
   gapPx: number
 ): PinReorder {
-  // A refused write: its text goes under the moved pin, or beside the heading when that pin is gone (the usual 409).
+  // A refused write, or one that is not on disk: its text goes under the moved pin, or beside the heading when that pin is gone (the usual 409).
   const [error, setError] = useState<{ dirName: string; text: string } | null>(null);
   const [saved, setSaved] = useState(false);
   const [dragView, setDragView] = useState<{ name: string; dropAt: number | null; mark: DropMark | null } | null>(null);

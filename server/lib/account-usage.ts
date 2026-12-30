@@ -5,7 +5,8 @@
 
 import { accountAt, accountContext, machineAccounts } from './account-of.js';
 import type { LoginFolder } from './account-folders.js';
-import { accountStateDir, takenOverBy, takeOverUsageFiles } from './account-state.js';
+import { launchesPending } from './account-launches.js';
+import { accountStateDir, oneAccountDir, takenOverBy, takeOverUsageFiles } from './account-state.js';
 import type { KnownAccount, KnownAccounts } from './account-store.js';
 import { getSettings } from './settings.js';
 import { createUsageCycle, plainCycle, type UsageCycle, type UsageReading, type UsageState } from './usage.js';
@@ -17,16 +18,20 @@ const cycles = new Map<string, UsageCycle>();
 
 /**
  * Keyed by all three, so a folder signed in to somebody else, or a login that became the main one, starts without the old one's reading. One per account: an
- * older one of the same account would, on its return, save what it still holds over what the newer one has learned in the same files.
+ * older one of the same account would, on its return, save what it still holds over what the newer one has learned in the same files. While the takeover waits
+ * the main login records in the state folder itself, in a cycle that is replaced once the files have moved.
  */
 function cycleOf(folder: LoginFolder): UsageCycle {
   const key = `${folder.accountUuid}\0${folder.main}\0${folder.dir}`;
-  let cycle = cycles.get(key);
+  const held = cycles.get(key);
+  if (held) return held;
+  // At start it has been done already, unless the machine learned of its first account only now.
+  const waits = folder.main && !takeOverUsageFiles(folder.accountUuid);
+  const at = waits ? `${key}\0waits` : key;
+  let cycle = cycles.get(at);
   if (!cycle) {
     for (const old of cycles.keys()) if (old.startsWith(`${folder.accountUuid}\0`)) cycles.delete(old);
-    // At start it has been done already, unless the machine learned of its first account only now.
-    if (folder.main) takeOverUsageFiles(folder.accountUuid);
-    cycles.set(key, cycle = createUsageCycle({ folder, dir: accountStateDir(folder.accountUuid) }));
+    cycles.set(at, cycle = createUsageCycle({ folder, dir: waits ? undefined : accountStateDir(folder.accountUuid) }));
   }
   return cycle;
 }
@@ -77,9 +82,21 @@ export function defaultUsage(): UsageState {
  * folder itself, where nothing has been recorded per account, or for several accounts and nothing says which is meant.
  */
 export function defaultUsageDir(): string | undefined {
-  const { accounts } = usageAccounts();
-  const uuid = defaultAccount()?.accountUuid ?? takenOverBy() ?? (accounts.length === 1 ? accounts[0]!.accountUuid : null);
+  const uuid = pastOf();
   return uuid ? accountStateDir(uuid) : undefined;
+}
+
+/** The account {@link defaultUsageDir} is the folder of; null for the state folder itself. */
+function pastOf(): string | null {
+  const { accounts } = usageAccounts();
+  return defaultAccount()?.accountUuid ?? takenOverBy() ?? (accounts.length === 1 ? accounts[0]!.accountUuid : null);
+}
+
+/** {@link accountStateDir}, or the state folder itself for the main account while its files still wait there (`takeOverUsageFiles`). */
+function currentDirs(): (uuid: string | null) => string | undefined {
+  const { mainUuid } = machineAccounts();
+  const waiting = takeOverUsageFiles(mainUuid) ? null : mainUuid;
+  return uuid => (uuid !== null && uuid === waiting ? undefined : accountStateDir(uuid));
 }
 
 /**
@@ -87,8 +104,9 @@ export function defaultUsageDir(): string | undefined {
  * the first to look would find none.
  */
 export function servedUsageDir(uuid: string | null = null): string | undefined {
-  handOverPast();
-  return uuid ? accountStateDir(uuid) : defaultUsageDir();
+  const dirOf = currentDirs();
+  const of = uuid ?? pastOf();
+  return of === null ? undefined : dirOf(of);
 }
 
 /** The week one account's recorder has learned; without a login here, the one it saved last. */
@@ -109,11 +127,11 @@ const TOKEN_SPAN_MS = 7 * 24 * 3_600_000;
 
 /** What each account's ledger holds of the last 7 days. A line that reaches back past them counts whole: it is one minute, or one gap of the recorder. */
 export function accountTokens(nowMs: number): Omit<AccountTokensResponse, 'recording' | 'error'> {
-  handOverPast();
+  const dirOf = currentDirs();
   const sinceT = nowMs - TOKEN_SPAN_MS;
   const starts: (number | null)[] = [];
   const sum = (uuid: string | null): number => {
-    const dir = accountStateDir(uuid);
+    const dir = dirOf(uuid);
     const lines = readLedgerSince(sinceT, dir);
     if (lines.length > 0) starts.push(ledgerStartMs(dir));
     return lines.reduce((all, line) => Object.values(line.tok).reduce((n, tok) => n + rawTokens(tok), all), 0);
@@ -143,6 +161,19 @@ function ledgerOwners(): LedgerOwners | undefined {
 }
 
 /**
+ * One ledger tick, by what is true now, after the round's fetches: while the takeover waits the ledger is the one-account file still, whoever spent the tokens,
+ * and a poll may end the wait at any `await`, so the tick asks where that file is when it writes. While the launch log cannot be read there is no tick: a line
+ * is for good and the log alone knows that a session moved. The next one counts the same tokens, over the longer stretch. A log this server has no permission to
+ * read would stop the recording for good, so the tick goes by the other sources then ({@link launchesPending}).
+ */
+async function ledgerTick(): Promise<void> {
+  const { mainUuid } = machineAccounts();
+  if (!takeOverUsageFiles(mainUuid)) return recordLedgerTick({ dir: () => oneAccountDir(mainUuid) });
+  const owners = ledgerOwners();
+  if (!owners || !launchesPending()) await recordLedgerTick({ owners });
+}
+
+/**
  * One fetch for every login, then one ledger tick for all of them: the transcripts are walked once however many accounts there are, and also when none of
  * them has a usable login, because the tokens were still spent. After the fetches, so the line reaches past the samples it is joined with, but no longer than
  * `waitMs`: a login whose token source hangs must not cost the others their minute.
@@ -154,12 +185,13 @@ function ledgerOwners(): LedgerOwners | undefined {
 export async function refreshAllAccounts(force = false, waitMs = 10_000): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const folders = machineAccounts().accounts.flatMap(a => (a.folder ? [a.folder] : []));
+    const { accounts } = machineAccounts();
+    const folders = accounts.flatMap(a => (a.folder ? [a.folder] : []));
     const all = folders.map(cycleOf);
     for (const [key, cycle] of cycles) if (!all.includes(cycle)) cycles.delete(key);
     if (!folders.some(f => f.main)) all.push(plainCycle);
     await Promise.race([Promise.all(all.map(cycle => cycle.refreshNow(force))), new Promise(resolve => { timer = setTimeout(resolve, waitMs); })]);
-    if (getSettings().recordUsageHistory) await recordLedgerTick({ owners: ledgerOwners() });
+    if (getSettings().recordUsageHistory) await ledgerTick();
   } catch {
     /* recording is best-effort */
   } finally {
@@ -167,15 +199,9 @@ export async function refreshAllAccounts(force = false, waitMs = 10_000): Promis
   }
 }
 
-/** Hand the files of a one-account past to the main account, once. */
-function handOverPast(): void {
-  const { mainUuid } = machineAccounts();
-  if (mainUuid) takeOverUsageFiles(mainUuid);
-}
-
 /** Start sampling, on the timer of `usage-history.ts`. */
 export function startAccountRecording(): void {
-  handOverPast();
+  takeOverUsageFiles(machineAccounts().mainUuid);
   startUsageRecording(() => { void refreshAllAccounts(true); });
 }
 

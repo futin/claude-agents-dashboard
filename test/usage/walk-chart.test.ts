@@ -44,7 +44,7 @@ export function run(): number {
   if (test('headSegments: all-assumed and all-measured are each exactly one segment', () => {
     assert.deepStrictEqual(kinds(segsOf(walkOf([false, false, false, false]))), ['u-']);
     assert.deepStrictEqual(kinds(segsOf(walkOf([true, true, true]))), ['uL']);
-    assert.strictEqual(segsOf(walkOf([false, false, false, false]))[0].points.length, 4);
+    assert.strictEqual(segsOf(walkOf([false, false, false, false]))[0].points.length, 5, 'four hours have five edges');
   })) p++; else f++;
 
   if (test('headSegments: alternating flags split, each starting on the previous last point', () => {
@@ -58,46 +58,70 @@ export function run(): number {
     }
   })) p++; else f++;
 
-  if (test('headSegments: a single-step walk is one segment of one point, empty is none', () => {
+  if (test('headSegments: a single-step walk is one segment across its hour, empty is none', () => {
     const segs = segsOf(walkOf([true]));
     assert.strictEqual(segs.length, 1);
-    assert.strictEqual(segs[0].points.length, 1);
+    assert.deepStrictEqual(segs[0].points.map(pt => pt.x), [0, 1]);
     assert.deepStrictEqual(headSegments([], headroomScale([], 40)), []);
   })) p++; else f++;
 
   if (test('headSegments: the crossing gets its own point, exactly on the zero rule', () => {
-    // From 45, +10 an hour: the 5th point stands at 105, so the curve crosses
-    // empty halfway along the segment before it — x = 4.5.
+    // From 45, +10 an hour: the sixth hour starts at 95 and ends at 105, so the
+    // curve crosses empty halfway through it — x = 5.5.
     const w = walkOf(new Array(7).fill(true), { gain: 10, from: 45 });
     const scale = headroomScale(w, 55);
     const segs = headSegments(w, scale);
     assert.deepStrictEqual(kinds(segs), ['uL', 'dL'], 'above the rule, then below it');
     const boundary = segs[0].points[segs[0].points.length - 1];
-    assert.strictEqual(boundary.x, 4.5, 'the boundary sits where crossingX says');
+    assert.strictEqual(boundary.x, 5.5, 'the boundary sits where crossingX says');
     assert.ok(Math.abs(boundary.y - zeroY(scale)) < 1e-9, 'and exactly on the rule');
     assert.deepStrictEqual(segs[1].points[0], boundary, 'the debt run starts on it');
   })) p++; else f++;
 
   if (test('headSegments: the debt run splits at an evidence flip, so the fills can differ', () => {
     const w = walkOf([true, true, true, true, true, false, false], { gain: 20, from: 20 });
-    // cum: 40 60 80 100 120 140 160 — empty is reached at point 3.
+    // cum: 40 60 80 100 120 140 160 — empty is reached at the end of the fourth hour, x = 4.
     const segs = segsOf(w, 80);
     assert.deepStrictEqual(kinds(segs), ['uL', 'dL', 'd-']);
+    assert.deepStrictEqual(segs.map(s => s.points[0].x), [0, 4, 5]);
   })) p++; else f++;
 
-  if (test('headSegments: every walked hour is still drawn, in order', () => {
+  if (test('headSegments: the curve starts at the headroom at now, and a stretch wears its own hour\'s ink', () => {
+    const w = walkOf([true, false], { gain: 10, from: 40 });
+    const scale = headroomScale(w, 60);
+    const segs = headSegments(w, scale);
+    assert.deepStrictEqual(segs[0].points[0], { x: 0, y: yHead(60, scale) }, 'nothing is spent yet at now');
+    assert.deepStrictEqual(kinds(segs), ['uL', 'u-']);
+    assert.deepStrictEqual(segs.map(s => s.points.map(pt => pt.x)), [[0, 1], [1, 2]], 'the first hour solid, the second dashed');
+  })) p++; else f++;
+
+  if (test('headSegments: the crossing takes the evidence of the hour that contains it', () => {
+    // 90 → 95 → 105 → 115: empty is reached inside the second hour, which is assumed.
+    const w = walkOf([true, false, true], { gain: 10, from: 85 });
+    assert.deepStrictEqual(kinds(segsOf(w, 15)), ['uL', 'u-', 'd-', 'dL']);
+  })) p++; else f++;
+
+  if (test('headSegments: a week already spent is all deficit, from the left edge', () => {
+    for (const from of [100, 120]) {
+      const segs = segsOf(walkOf([true, true], { gain: 1, from }), 100 - from);
+      assert.deepStrictEqual(kinds(segs), ['dL'], 'from ' + from);
+      assert.deepStrictEqual(segs[0].points.map(pt => pt.x), [0, 1, 2], 'from ' + from);
+    }
+  })) p++; else f++;
+
+  if (test('headSegments: every edge of every walked hour is drawn, in order — n hours, n + 1 points', () => {
     const w = walkOf([true, true, false, true, false, false], { gain: 22, from: 10 });
     const xs = segsOf(w, 90).flatMap(s => s.points.map(pt => pt.x));
     for (let i = 1; i < xs.length; i++) assert.ok(xs[i] >= xs[i - 1], 'x went backwards');
     // Shared boundaries and the synthetic crossing duplicate, so dedupe first.
     const drawn = [...new Set(xs)].filter(x => Number.isInteger(x));
-    assert.deepStrictEqual(drawn, w.map((_, i) => i));
+    assert.deepStrictEqual(drawn, [0, 1, 2, 3, 4, 5, 6]);
   })) p++; else f++;
 
   if (test('joinPoints: concatenates the above-rule segments with no duplicated boundary', () => {
     const w = walkOf([true, false, true], { gain: 5, from: 0 });
     const pts = joinPoints(segsOf(w, 100));
-    assert.deepStrictEqual(pts.map(pt => pt.x), [0, 1, 2]);
+    assert.deepStrictEqual(pts.map(pt => pt.x), [0, 1, 2, 3]);
     assert.deepStrictEqual(joinPoints([]), []);
   })) p++; else f++;
 
@@ -168,18 +192,18 @@ export function run(): number {
 
   // ── the coordinate space ──
 
-  if (test('walkWidth is never zero, so no division by it can blow up', () => {
+  if (test('walkWidth: one unit per hour, and never zero, so no division by it can blow up', () => {
     assert.strictEqual(walkWidth(0), 1);
     assert.strictEqual(walkWidth(1), 1);
-    assert.strictEqual(walkWidth(2), 1);
-    assert.strictEqual(walkWidth(118), 117);
+    assert.strictEqual(walkWidth(2), 2);
+    assert.strictEqual(walkWidth(118), 118);
   })) p++; else f++;
 
-  if (test('hitRect: one column per hour, half-width at the edges, always inside the box', () => {
+  if (test('hitRect: one whole column per hour, from its start to its end, always inside the box', () => {
     const n = 5, w = walkWidth(n);
     const rects = Array.from({ length: n }, (_, i) => hitRect(i, n));
-    assert.deepStrictEqual(rects[0], { x: 0, w: 0.5 }, 'the first column is clipped at the left edge');
-    assert.deepStrictEqual(rects[n - 1], { x: w - 0.5, w: 0.5 });
+    assert.deepStrictEqual(rects[0], { x: 0, w: 1 });
+    assert.deepStrictEqual(rects[n - 1], { x: 4, w: 1 });
     for (const r of rects) {
       assert.ok(r.x >= 0 && r.x + r.w <= w, 'escaped the box: ' + JSON.stringify(r));
       assert.ok(r.w > 0, 'a zero-width column cannot be tapped');
@@ -197,7 +221,8 @@ export function run(): number {
 
   if (test('pctX / pctY stay inside 0…100', () => {
     assert.strictEqual(pctX(0, 5), 0);
-    assert.strictEqual(pctX(4, 5), 100);
+    assert.strictEqual(pctX(4, 5), 80, 'the last hour starts a fifth short of the edge');
+    assert.strictEqual(pctX(5, 5), 100);
     assert.strictEqual(pctX(-3, 5), 0);
     assert.strictEqual(pctX(99, 5), 100);
     assert.strictEqual(pctY(VIEW_H), 100);
@@ -221,10 +246,17 @@ export function run(): number {
   // ── the crossing ──
 
   if (test('crossingX: interpolates inside the hour that reaches 100', () => {
-    // Steps end at 55, 65, …; the segment from point 4 (95) to point 5 (105)
-    // crosses halfway, so the rule belongs at x = 4.5.
+    // Hours end at 55, 65, …; the sixth runs from 95 to 105 and crosses
+    // halfway, so the rule belongs at x = 5.5.
     const w = walkOf([false, false, false, false, false, false, false], { gain: 10, from: 45 });
-    assert.strictEqual(crossingX(w), 4.5);
+    assert.strictEqual(crossingX(w), 5.5);
+  })) p++; else f++;
+
+  if (test('crossingX: sits on the same side of a midnight tick as the time the server gives it', () => {
+    // Host clock (+0): Wed 22:00, Wed 23:00, Thu 00:00, with 100% reached halfway through the third hour — Thu 00:30.
+    const w = walkOf([true, true, true], { startMs: Date.parse('2026-11-25T22:00:00Z'), gain: 10, from: 75 });
+    assert.strictEqual(crossingX(w), 2.5);
+    assert.deepStrictEqual(dayTicks(w, 0)[1], { x: 2, label: 'Thu', kind: 'day' });
   })) p++; else f++;
 
   if (test('crossingX: null when the walk coasts to its reset with headroom left', () => {
@@ -244,6 +276,9 @@ export function run(): number {
     ];
     const x = crossingX(w);
     assert.ok(x !== null && Number.isFinite(x), String(x));
+    // Float drift can leave `cum` a hair short and the next, idle hour at 100: that hour starts empty, at its own x.
+    const late: ForecastStep[] = [{ ...w[0], gain: 1, cum: 99.9 }, w[1]];
+    assert.strictEqual(crossingX(late), 1);
   })) p++; else f++;
 
   // ── day ticks ──

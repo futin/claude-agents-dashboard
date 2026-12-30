@@ -64,7 +64,7 @@ import {
 import { notifyPermission } from './lib/permissions.js';
 import { failurePhrase, maybeSend, sendTest } from './lib/notify.js';
 import { getState, setEnabled } from './lib/remoteState.js';
-import { GIT_FETCH_SECS, getPinnedProjects, getSettings, recordingState, setPinOrder, setPinned, setSettings } from './lib/settings.js';
+import { GIT_FETCH_SECS, getPinnedProjects, getSettings, recordingState, setPinOrder, setPinned, setSettings, settingsPersisted, SettingsUnreadableError } from './lib/settings.js';
 import { fetchAll, markGitWatched } from './lib/git-fetch.js';
 import {
   desktopAvailable, handOverInFlight, openDesktopUrl, releaseDesktopLaunch, reserveDesktopLaunch, resumeUrl
@@ -907,11 +907,25 @@ export function serveUsageHistory(
   const sinceMs = nowMs - days * 86_400_000;
   const head = { days, sinceT: sinceMs, nowT: nowMs };
   try {
-    const series = buildUsageHistory(readSamplesSince(sinceMs, dir), { sinceMs, nowMs });
-    const body: UsageHistoryResponse = { ...recordingState(config.showUsage), ...head, ...series };
+    const { samples, olderT } = readSamplesSince(sinceMs, dir);
+    const series = buildUsageHistory(samples, { sinceMs, nowMs });
+    // An empty range alone cannot tell an empty log from one that ends before it.
+    const lastT = olderT !== undefined && series.fiveHour.length === 0 && series.weekly.length === 0 ? { lastT: olderT } : {};
+    const body: UsageHistoryResponse = { ...recordingState(config.showUsage), ...head, ...series, ...lastT };
     sendJson(res, 200, body);
   } catch {
     sendJson(res, 200, emptyHistory(days, sinceMs, nowMs, true));
+  }
+}
+
+/** What a settings save returned, or undefined once a 503 has gone out because the file could not be read. The save changed nothing then. */
+function trySave<T>(res: ServerResponse, save: () => T): T | undefined {
+  try {
+    return save();
+  } catch (e) {
+    if (!(e instanceof SettingsUnreadableError)) throw e;
+    sendJson(res, 503, { error: e.message });
+    return undefined;
   }
 }
 
@@ -925,7 +939,8 @@ export async function serveSettingsWrite(
 ): Promise<void> {
   if (refuseWrite(config, req, res)) return;
   const body = await readJsonBody(req);
-  const next = setSettings(body);
+  const next = trySave(res, () => setSettings(body));
+  if (next === undefined) return;
   if (!next) {
     return sendBadBody(res, {
       error: `expected {idleSecs?: number, answerSecs?: number, notify?: NotifyPolicy, recordUsageHistory?: boolean, gitFetchSecs?: ${GIT_FETCH_SECS.join('|')}, trustTailnet?: boolean, launchSurfaceDefault?: 'dashboard'|'desktop', suggestionSource?: 'off'|'echo'|'marker'}`
@@ -1422,10 +1437,8 @@ export async function serveSpawn(config: Config, req: IncomingMessage, res: Serv
   // Read at launch time, so a switch of the setting reaches the very next launch.
   const suggestMarker = getSettings().suggestionSource === 'marker';
 
-  // resolveProject / the transcript hunt read disk and launch() spawns a
-  // process — all can throw on an unexpected failure, and this handler is
-  // void-dispatched from an async function in index.ts, so an uncaught throw
-  // here would be an unhandled rejection (process death) rather than a 500.
+  // resolveProject / the transcript hunt read disk and launch() spawns a process — all can throw on an unexpected failure. The floor in index.ts
+  // (`answerFailure`) would answer that with a bare 500; the catch below says that it was the spawn.
   let sessionId: string;
   try {
     if (parsed.resumeId) {
@@ -1765,7 +1778,8 @@ async function pinsPayload(config: Config): Promise<PinsResponse> {
     pinned: listPinRows(config, getPinnedProjects(), options),
     recent: listRecentProjects(config, options).filter(r => !r.pinned),
     older: listOlderProjects(config, options),
-    home: os.homedir()
+    home: os.homedir(),
+    persisted: settingsPersisted()
   };
 }
 
@@ -1857,8 +1871,9 @@ async function snapshotPins(config: Config): Promise<void> {
 }
 
 /**
- * The reply to a pin write already on disk. The routes are dispatched unawaited, so a throw here would leave the request open forever. A 200 without the payload
- * is what the client reads as no reply, hence the 500 whose `saved` says the change stood.
+ * The reply to a pin write that stands. On disk is another matter: a file that could not be written leaves the change in memory until a restart, which the
+ * payload's `persisted` says, and the 500's text when there is no payload. The routes are dispatched unawaited, so a throw here would leave the request open
+ * forever. A 200 without the payload is what the client reads as no reply, hence the 500 whose `saved` says the change stood.
  */
 async function sendPinsSaved(config: Config, res: ServerResponse): Promise<void> {
   let payload: PinsResponse;
@@ -1866,7 +1881,9 @@ async function sendPinsSaved(config: Config, res: ServerResponse): Promise<void>
     payload = await pinsPayload(config);
   } catch (e) {
     console.error('[dashboard] pins reload after write failed:', (e as Error).message);
-    return sendJson(res, 500, { error: 'Saved, but the pin list could not be re-read — reopen to refresh.', saved: true } satisfies PinsSavedError);
+    const error = settingsPersisted() ? 'Saved, but the pin list could not be re-read — reopen to refresh.'
+      : "Changed, but it couldn't be written to disk and the pin list could not be re-read — reopen to refresh.";
+    return sendJson(res, 500, { error, saved: true } satisfies PinsSavedError);
   }
   sendJson(res, 200, payload);
 }
@@ -1898,7 +1915,9 @@ export async function servePinsWrite(config: Config, req: IncomingMessage, res: 
     }
     if (!known) return sendJson(res, 404, { error: 'no such project' });
   }
-  if (setPinned(dirName, pinned) === null) return sendJson(res, 409, { error: 'pin limit reached' });
+  const pins = trySave(res, () => setPinned(dirName, pinned));
+  if (pins === undefined) return;
+  if (pins === null) return sendJson(res, 409, { error: 'pin limit reached' });
   await snapshotPins(config);
   await sendPinsSaved(config, res);
 }
@@ -1914,7 +1933,9 @@ export async function servePinsOrder(config: Config, req: IncomingMessage, res: 
   if (!body || !Array.isArray(body.order) || !body.order.every(d => typeof d === 'string')) {
     return sendBadBody(res, { error: 'expected {order: string[]}' });
   }
-  if (setPinOrder(body.order) === null) return sendJson(res, 409, { error: 'pins changed — reload' });
+  const pins = trySave(res, () => setPinOrder(body.order));
+  if (pins === undefined) return;
+  if (pins === null) return sendJson(res, 409, { error: 'pins changed — reload' });
   await snapshotPins(config);
   await sendPinsSaved(config, res);
 }

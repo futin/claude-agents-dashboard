@@ -20,6 +20,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { loadConfig } from '../server/lib/config.js';
+import { pickInstallRecord } from '../server/lib/install-record.js';
 import { claudeHome } from '../server/lib/paths.js';
 
 export const MARKETPLACE = 'claude-agents-dashboard-marketplace';
@@ -171,12 +172,11 @@ export function bringCheckoutCurrent(cwd: string): CheckoutResult {
   return { fastForwarded: gate.kind === 'fast-forward' ? behind : 0, head: git(['rev-parse', 'HEAD']).trim() };
 }
 
-/** The user-scope install record for this plugin, else its first record; undefined when it is not installed. */
+/** The install record `pickInstallRecord` picks for this plugin; undefined when it is not installed. */
 export function readInstall(installedPath = INSTALLED): InstallRecord | undefined {
   if (!fs.existsSync(installedPath)) return undefined;
-  const entries = JSON.parse(fs.readFileSync(installedPath, 'utf8'))?.plugins?.[PLUGIN_ID];
-  if (!Array.isArray(entries) || entries.length === 0) return undefined;
-  return entries.find((e: InstallRecord) => e.scope === 'user') ?? entries[0];
+  const record = pickInstallRecord(JSON.parse(fs.readFileSync(installedPath, 'utf8'))?.plugins?.[PLUGIN_ID]);
+  return (record as InstallRecord | null) ?? undefined;
 }
 
 /**

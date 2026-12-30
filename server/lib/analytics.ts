@@ -66,13 +66,14 @@ function analysisKey(ref: TranscriptRef): string {
 /** Memoised analyses by transcript path, pruned to the paths the latest {@link listReports} call looked up. */
 const analysisCache = new Map<string, { key: string; analysis: SessionAnalysis }>();
 
-/** The memoised analysis when the transcript and its subagent dir are unchanged, else a fresh one. A null result is never stored. */
+/** The memoised analysis when the transcript and its subagent dir are unchanged, else a fresh one. A null result is never stored, nor one that lacks a file whose read failed. */
 async function cachedAnalysis(ref: TranscriptRef): Promise<SessionAnalysis | null> {
   const key = analysisKey(ref);
   const hit = analysisCache.get(ref.file);
   if (hit && hit.key === key) return hit.analysis;
-  const analysis = await analyzeSessionAsync(ref.file, ref.id);
-  if (analysis) analysisCache.set(ref.file, { key, analysis });
+  let whole = true;
+  const analysis = await analyzeSessionAsync(ref.file, ref.id, () => { whole = false; });
+  if (analysis && whole) analysisCache.set(ref.file, { key, analysis });
   else analysisCache.delete(ref.file);
   return analysis;
 }

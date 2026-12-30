@@ -3,8 +3,8 @@
  * (whose identity sits beside it, in `~/.claude.json`), every `~/.claude-*`, and the folder in this process's own `CLAUDE_CONFIG_DIR`. This module finds
  * them, names their Keychain entry, and builds the environment a child needs to run on one (`docs/subsystems/accounts.md`).
  *
- * Node built-ins and `paths.ts` only: it is generated into `plugin/lib/account-folders.mjs` (`pnpm plugin:gen`), because launchd starts the routine wrapper
- * without the server and the wrapper has to find the same folders.
+ * Node built-ins, `paths.ts` and `read-fault.ts` only: it is generated into `plugin/lib/account-folders.mjs` (`pnpm plugin:gen`), because launchd starts the
+ * routine wrapper without the server and the wrapper has to find the same folders.
  */
 
 import crypto from 'node:crypto';
@@ -13,6 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { claudeHome, claudeJsonPath } from './paths.js';
+import { readFault, readRefused } from './read-fault.js';
 
 /** One signed-in config folder. `main` is the login the machine's plain `claude` uses. */
 export interface LoginFolder {
@@ -46,6 +47,8 @@ export interface StoredAccount {
   addedAtMs: number;
   /** Set when the account came into the list from the desktop app alone: with no login here then, it cannot have run what is older. */
   desktopOnly?: true;
+  /** With `desktopOnly`: the folders this server had no permission to read then. Its login may have been in one of them, and is looked for there. */
+  mayBeIn?: string[];
   /** When the user removed the account. The entry stays: its number and `addedAtMs` decide whose the older records are. */
   removedAtMs?: number;
   name?: string;
@@ -69,6 +72,7 @@ function isStoredAccount(a: unknown): a is StoredAccount {
   const optionalText = (v: unknown): boolean => v === undefined || typeof v === 'string';
   return typeof r.accountUuid === 'string' && r.accountUuid !== '' && Number.isInteger(r.number) && (r.number as number) > 0
     && typeof r.addedAtMs === 'number' && (r.removedAtMs === undefined || typeof r.removedAtMs === 'number')
+    && (r.mayBeIn === undefined || (Array.isArray(r.mayBeIn) && r.mayBeIn.every(d => typeof d === 'string')))
     && optionalText(r.name) && optionalText(r.badge) && optionalText(r.color);
 }
 
@@ -99,39 +103,52 @@ export function identityFile(dir: string, homeDir?: string): string {
   return dir === plainFolder(homeDir) ? claudeJsonPath(homeDir) : path.join(dir, '.claude.json');
 }
 
-function parseIdentity(file: string): string | null {
+/**
+ * An identity that names nobody and does not say "signed out" either. `passing`: the read failed and may work at the next call. `refused`: it failed for want
+ * of permission, so waiting does not help ({@link readRefused}). `malformed`: it was read and is no JSON, as a file caught half-written is not.
+ */
+interface Untold { why: 'passing' | 'refused' | 'malformed' }
+
+const failedRead = (e: unknown): Untold => ({ why: readRefused(e) ? 'refused' : 'passing' });
+
+/** The account a file names: null for nobody we can name. */
+function parseIdentity(file: string): string | null | Untold {
   try {
     const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as { oauthAccount?: { accountUuid?: unknown } } | null;
     const uuid = parsed?.oauthAccount?.accountUuid;
     return typeof uuid === 'string' && uuid.trim() ? uuid.trim() : null;
-  } catch {
-    return null; // missing, unreadable or mid-write: nobody we can name
+  } catch (e) {
+    if (e instanceof SyntaxError) return { why: 'malformed' };
+    // A folder in the file's place names nobody. A missing file is no answer here, for the caller's stat has just found it.
+    return readFault(e) === 'unusable' ? null : failedRead(e);
   }
 }
 
 /** Whose login a folder holds right now. Always a fresh read: a launch checks it so a changed login is never charged to the account it used to be. */
 export function folderAccountUuid(dir: string, homeDir?: string): string | null {
-  return parseIdentity(identityFile(dir, homeDir));
+  const read = parseIdentity(identityFile(dir, homeDir));
+  return typeof read === 'string' ? read : null;
 }
 
 /** Identity per file, kept while its stat stands still. The file runs to hundreds of KB and {@link listLoginFolders} is on the session poll. */
-const identities = new Map<string, { key: string; uuid: string | null }>();
+const identities = new Map<string, { key: string; read: string | null | Untold }>();
 
-function listedIdentity(dir: string, homeDir?: string): string | null {
+/** {@link parseIdentity} of a folder, through {@link identities}; a failed read is not kept, malformed content is. */
+function listedIdentity(dir: string, homeDir?: string): string | null | Untold {
   const file = identityFile(dir, homeDir);
   let key: string;
   try {
     const st = fs.statSync(file);
     key = `${st.ino}:${st.mtimeMs}:${st.size}`;
-  } catch {
+  } catch (e) {
     identities.delete(file);
-    return null;
+    return readFault(e) === 'missing' ? null : failedRead(e);
   }
   const hit = identities.get(file);
-  if (hit && hit.key === key) return hit.uuid;
-  const uuid = parseIdentity(file);
-  identities.set(file, { key, uuid });
-  return uuid;
+  if (hit && hit.key === key) return hit.read;
+  const read = parseIdentity(file);
+  if (read === null || typeof read === 'string' || read.why === 'malformed') identities.set(file, { key, read });
+  return read;
 }
 
 /** The folder in `CLAUDE_CONFIG_DIR`; null when that is unset. */
@@ -148,7 +165,7 @@ function sessionsFolder(homeDir: string | undefined, env: NodeJS.ProcessEnv): st
   const plain = plainFolder(homeDir);
   const given = givenFolder(env);
   if (!given || given === plain || sharesItem(given, 'projects', homeDir)) return plain;
-  return fs.existsSync(path.join(given, 'projects')) || !listedIdentity(given, homeDir) ? given : plain;
+  return fs.existsSync(path.join(given, 'projects')) || typeof listedIdentity(given, homeDir) !== 'string' ? given : plain;
 }
 
 /**
@@ -158,33 +175,76 @@ function sessionsFolder(homeDir: string | undefined, env: NodeJS.ProcessEnv): st
  * where this process never looks. Apart and not signed in, it leaves no main at all.
  */
 export function signedInFolders(homeDir?: string, env: NodeJS.ProcessEnv = process.env): LoginFolder[] {
+  return scanLoginFolders(homeDir, env).folders;
+}
+
+/**
+ * {@link signedInFolders}, with `complete` false when the home or an identity could not be read: a folder missing from the list may then be signed in all the
+ * same, so a caller that keeps what it concludes from an absence must not keep it. `passing` names those of them that may be readable at the next call, `refused`
+ * those there was no permission for: a caller that waits for these waits for good. `mainSure` is the narrower question, whether the main one is right: only the
+ * folders it is chosen from can hide it, `~/.claude` and, where that holds no login or the sessions are kept apart, the one in `CLAUDE_CONFIG_DIR`.
+ * `malformed` names the folders whose identity was read and is no JSON. They count as signed out, also in `complete`, until the file changes; only `mainSure`
+ * takes one for a login that may be there, because a half-written `~/.claude.json` would make another login the main one. `lookedAt` says whether this scan can
+ * tell what is in a folder: its identity was read, or the listing of the home shows that it is gone. For the home itself: whether it was listed. False for a
+ * folder this process does not know of, such as another server's `CLAUDE_CONFIG_DIR`.
+ */
+export function scanLoginFolders(
+  homeDir?: string, env: NodeJS.ProcessEnv = process.env
+): {
+  folders: LoginFolder[]; complete: boolean; passing: string[]; refused: string[]; malformed: string[]; mainSure: boolean; lookedAt: (dir: string) => boolean;
+} {
   const home = homeDir || os.homedir();
   const plain = plainFolder(homeDir);
   const own = givenFolder(env);
 
   let names: string[] = [];
+  let listed = true;
+  const passing: string[] = [], refused: string[] = [], malformed: string[] = [];
   try {
     names = fs.readdirSync(home).filter(n => n.startsWith('.claude-'));
-  } catch {
+  } catch (e) {
+    if (readFault(e) !== 'missing') {
+      listed = false;
+      (readRefused(e) ? refused : passing).push(home);
+    }
     /* no home to list — the two named folders are still worth a look */
   }
   const dirs = new Set([plain, ...names.map(n => path.join(home, n)), ...(own ? [own] : [])]);
+  const unread = new Set<string>();
   const signedIn = [...dirs].flatMap(dir => {
-    const accountUuid = listedIdentity(dir, homeDir);
-    return accountUuid ? [{ dir, accountUuid }] : [];
+    const read = listedIdentity(dir, homeDir);
+    if (read === null) return [];
+    if (typeof read === 'string') return [{ dir, accountUuid: read }];
+    unread.add(dir);
+    ({ passing, refused, malformed })[read.why].push(dir);
+    return [];
   });
 
   const apart = sessionsFolder(homeDir, env) !== plain;
-  const mainDir = (apart ? [own] : [plain, own]).find(d => signedIn.some(x => x.dir === d));
+  const candidates = (apart ? [own] : [plain, own]).filter(d => d !== null);
+  const mainDir = candidates.find(d => signedIn.some(x => x.dir === d));
+  // The first of them that is signed in, or may be.
+  const first = candidates.find(d => d === mainDir || unread.has(d));
   const order = (dir: string): string => `${path.basename(dir)}\0${dir}`;
   signedIn.sort((x, y) => Number(y.dir === mainDir) - Number(x.dir === mainDir) || (order(x.dir) < order(y.dir) ? -1 : 1));
-  return signedIn.map(({ dir, accountUuid }) => ({ dir, main: dir === mainDir, accountUuid }));
+  const folders = signedIn.map(({ dir, accountUuid }) => ({ dir, main: dir === mainDir, accountUuid }));
+  const lookedAt = (dir: string): boolean => {
+    if (dir === home) return listed;
+    if (dirs.has(dir)) return !unread.has(dir);
+    return listed && path.dirname(dir) === home && path.basename(dir).startsWith('.claude-');
+  };
+  return { folders, complete: passing.length + refused.length === 0, passing, refused, malformed, mainSure: first === mainDir, lookedAt };
 }
 
-/** {@link signedInFolders}, one per account: the folder a session on that account runs in. */
-export function listLoginFolders(homeDir?: string, env: NodeJS.ProcessEnv = process.env): LoginFolder[] {
+/** The first of `folders` for each account: the one a session on that account runs in. */
+export function onePerAccount(folders: readonly LoginFolder[]): LoginFolder[] {
   const seen = new Set<string>();
-  return signedInFolders(homeDir, env).filter(({ accountUuid }) => !seen.has(accountUuid) && seen.add(accountUuid));
+  return folders.filter(({ accountUuid }) => !seen.has(accountUuid) && seen.add(accountUuid));
+}
+
+/** {@link signedInFolders}, {@link onePerAccount}. */
+export function listLoginFolders(homeDir?: string, env: NodeJS.ProcessEnv = process.env): LoginFolder[] {
+  return onePerAccount(signedInFolders(homeDir, env));
 }
 
 /** The macOS Keychain entry Claude Code keeps a folder's login under: the plain name for `~/.claude`, a hash of the path behind it for any other. */

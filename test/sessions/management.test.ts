@@ -1237,7 +1237,8 @@ export async function run(): Promise<number> {
       const scope = await mgmt.readGlobalScope(home);
       assert.deepStrictEqual(scope.agents, []);
       assert.deepStrictEqual(scope.plugins, [{
-        key: 'plug@mkt', name: 'plug', marketplace: 'mkt', version: '1.0.0', description: null, installPath: '', enabled: true, manifestPath: null,
+        key: 'plug@mkt', name: 'plug', marketplace: 'mkt', version: '1.0.0', description: null, installPath: '', scope: 'user', projectPath: null,
+        enabled: true, manifestPath: null,
         counts: { skills: 0, agents: 0, commands: 0, rules: 0, hooks: 0 }
       }]);
     } finally {
@@ -1989,6 +1990,99 @@ export async function run(): Promise<number> {
     // The script path resolves from the raw command although the payload's command is the scrubbed one.
     const withScript = scope.hooks.find(h => h.command.includes('API_TOKEN='))!;
     assert.strictEqual(withScript.scriptPath, script);
+  }));
+
+  tally(await test('hook types: every handler type gives a row with its type and what it runs; one with nothing to say gives none', async () => {
+    const home = makeHome();
+    const cases: [handler: unknown, type: string, command: string][] = [
+      [{ type: 'command', command: 'echo hi' }, 'command', 'echo hi'],
+      [{ command: 'echo hi' }, 'command', 'echo hi'],
+      [{ type: 'http', url: 'https://bob:pw@x.dev/h?k=v' }, 'http', 'https://[redacted]@x.dev/h?k=[redacted]'],
+      [{ type: 'agent', prompt: 'Check the tests' }, 'agent', 'Check the tests'],
+      [{ type: 'mcp_tool', server: 'gh', tool: 'notify' }, 'mcp_tool', 'gh/notify'],
+      [{ type: 'mcp_tool', tool: 'notify' }, 'mcp_tool', 'notify'],
+      [{ type: 'mcp_tool', server: 'gh' }, 'mcp_tool', 'gh'],
+      [{ type: 'later', x: 1 }, 'later', ''],
+      [{ type: 'http' }, 'http', ''],
+      [{ type: 'prompt', prompt: 7 }, 'prompt', '']
+    ];
+    const rowless = [{ type: 'command' }, {}, null, 'x'];
+    put(home, '.claude/settings.json', JSON.stringify({ hooks: { Stop: [{ hooks: [...rowless, ...cases.map(c => c[0])] }] } }));
+    const { hooks } = await mgmt.readGlobalScope(home);
+    assert.deepStrictEqual(hooks.map(h => [h.type, h.command]), cases.map(c => [c[1], c[2]]));
+    assert.ok(hooks.every(h => h.event === 'Stop' && h.source === 'user' && h.scriptPath === null));
+  }));
+
+  tally(await test('hook types: a prompt is scrubbed, and headers, input and allowedEnvVars never reach the scope', async () => {
+    const home = makeHome();
+    put(home, '.claude/settings.json', JSON.stringify({ hooks: { Stop: [{ hooks: [
+      { type: 'prompt', prompt: 'Is it done? TOKEN=abc123' },
+      { type: 'http', url: 'https://x.dev/h', headers: { Authorization: 'Bearer abc123' }, allowedEnvVars: ['HIDDEN_VAR'] },
+      { type: 'mcp_tool', server: 'gh', tool: 'notify', input: { note: 'hidden-input' } }
+    ] }] } }));
+    const scope = await mgmt.readGlobalScope(home);
+    assert.strictEqual(scope.hooks.length, 3);
+    assert.strictEqual(scope.hooks[0].type, 'prompt');
+    assert.ok(scope.hooks[0].command.includes('[redacted]'));
+    const json = JSON.stringify(scope);
+    for (const s of ['abc123', 'HIDDEN_VAR', 'hidden-input']) assert.ok(!json.includes(s), s);
+  }));
+
+  tally(await test('hook types: only a command resolves a script path, even when a prompt is the path of a script', async () => {
+    const home = makeHome();
+    const script = put(home, '.claude/hooks/x.sh', '#!/bin/sh\n');
+    put(home, '.claude/settings.json', JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: script }, { type: 'prompt', prompt: script }] }] } }));
+    const { hooks } = await mgmt.readGlobalScope(home);
+    assert.deepStrictEqual(hooks.map(h => [h.type, h.scriptPath]), [['command', script], ['prompt', null]]);
+  }));
+
+  tally(await test('hook types: a plugin http hook is a row tagged with the plugin, and is counted', async () => {
+    const home = makeHome();
+    const installPath = putPlugin(home, 'plug@mkt', { withHooks: false });
+    put(installPath, 'hooks/hooks.json', JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'http', url: 'https://x.dev/h' }] }] } }));
+    const scope = await mgmt.readGlobalScope(home);
+    assert.deepStrictEqual(scope.hooks.map(h => [h.type, h.command, h.source]), [['http', 'https://x.dev/h', 'plugin:plug']]);
+    assert.strictEqual(scope.plugins[0].counts.hooks, 1);
+  }));
+
+  // Two install folders of one plugin whose skills differ, and the records naming them.
+  const twoInstalls = (records: (a: string, b: string) => object[]) => {
+    const home = makeHome();
+    const [a, b] = ['A', 'B'].map(n => {
+      const dir = path.join(home, '.claude/plugins/cache/mkt/plug', n);
+      put(dir, 'skills/s/SKILL.md', `---\nname: skill-${n}\n---\n`);
+      return dir;
+    });
+    put(home, '.claude/plugins/installed_plugins.json', JSON.stringify({ version: 2, plugins: { 'plug@mkt': records(a, b) } }));
+    return { home, a, b };
+  };
+  const installCases: [name: string, records: (a: string, b: string) => object[], skill: string, scope: string, projectPath: string | null][] = [
+    ['project first, then user: the user one is read', (a, b) => [{ scope: 'project', installPath: a, projectPath: '/p' }, { scope: 'user', installPath: b }], 'skill-B', 'user', null],
+    ['project, then local: the first is read', (a, b) => [{ scope: 'project', projectPath: '/p', installPath: a }, { scope: 'local', installPath: b }], 'skill-A', 'project', '/p'],
+    ['one user record', a => [{ scope: 'user', installPath: a }], 'skill-A', 'user', null],
+    ['a projectPath that is no string is dropped', a => [{ scope: 'project', projectPath: 7, installPath: a }], 'skill-A', 'project', null]
+  ];
+  for (const [name, records, skill, installScope, projectPath] of installCases) {
+    tally(await test(`install records: ${name}`, async () => {
+      const { home } = twoInstalls(records);
+      const scope = await mgmt.readGlobalScope(home);
+      assert.deepStrictEqual(scope.skills.map(s => s.name), [skill]);
+      assert.deepStrictEqual([scope.plugins[0].scope, scope.plugins[0].projectPath], [installScope, projectPath]);
+    }));
+  }
+
+  tally(await test('install records: a plugin with no usable record, or no installPath, is still listed with its scope', async () => {
+    const home = makeHome();
+    put(home, '.claude/plugins/installed_plugins.json', JSON.stringify({ plugins: { 'none@m': [], 'nopath@m': [{ scope: 'project', projectPath: '/p' }] } }));
+    const { plugins } = await mgmt.readGlobalScope(home);
+    assert.deepStrictEqual(plugins.map(x => [x.name, x.scope, x.projectPath]), [['none', null, null], ['nopath', 'project', '/p']]);
+  }));
+
+  tally(await test('install records: no file of the install that was not chosen is servable', async () => {
+    const { home, a, b } = twoInstalls((x, y) => [{ scope: 'project', installPath: x }, { scope: 'user', installPath: y }]);
+    const allowed = [...await mgmt.collectServablePaths({ lookbackHours: 24 }, { root: makeProjectsRoot([]), homeDir: home })];
+    assert.ok(allowed.some(x => x.startsWith(b + path.sep)));
+    assert.deepStrictEqual(allowed.filter(x => x.startsWith(a + path.sep)), []);
   }));
 
   tally(await test('served settings: permissions entries, apiKeyHelper and mcpServers args scrubbed; keys unchanged', async () => {

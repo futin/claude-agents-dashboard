@@ -274,7 +274,7 @@ export function recordsOfAccount(
   if (uuid === null || !ctx) return records;
   const owners = new Map<string, string | null>();
   const ownerOf = (id: string): string | null => {
-    if (!owners.has(id)) owners.set(id, ctx.ownerOf(id));
+    if (!owners.has(id)) owners.set(id, ctx.ownerOf(id) ?? null);
     return owners.get(id)!;
   };
   const shareOf = (r: AuditRecord): string => {

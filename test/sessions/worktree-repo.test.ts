@@ -5,6 +5,7 @@ import path from 'node:path';
 
 import { createDriveQueue } from '../../server/lib/drive-queue.js';
 import { REPO_NAMES_MAX, clearRepoNameMemo, linkedWorktreeGitdir, repoNameFor, warmRepoNames } from '../../server/lib/worktree-repo.js';
+import { failReads } from '../fs-bytes.js';
 
 function test(name: string, fn: () => void): boolean {
   try { clearRepoNameMemo(); fn(); console.log('  ✓ ' + name); return true; }
@@ -179,6 +180,16 @@ export async function run(): Promise<number> {
     answers[0]('gitdir: /nowhere/heard/.git/worktrees/zen\n');
     await new Promise(resolve => setTimeout(resolve, 5));
     assert.strictEqual(repoNameFor(wt), 'heard');
+  })) p++; else f++;
+
+  if (await testAsync('a read that fails at once for want of a file descriptor is not remembered either (#949)', async () => {
+    const wt = layout(repoGit => path.join(repoGit, 'worktrees', 'zen'));
+    const queue = createDriveQueue(20);
+    const broken = failReads(q => q === path.join(wt, '.git'));
+    try { await warmRepoNames([wt], queue); } finally { broken.restore(); }
+    assert.ok(broken.failures() > 0);
+    await warmRepoNames([wt], queue);
+    assert.strictEqual(repoNameFor(wt), 'my-repo');
   })) p++; else f++;
 
   if (await testAsync('a read that fails only after the time is up is not remembered: the next warm asks again', async () => {

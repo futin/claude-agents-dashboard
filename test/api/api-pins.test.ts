@@ -3,7 +3,8 @@
  * gate, the body shape, the membership rule a pin must pass (a pinned dir
  * becomes spawnable and its config servable, so this is the gate), the dead-pin
  * row, the knock-on effect on `GET /api/configs`, `POST /api/pins/order`'s
- * permutation rule, and what each route answers when a listing throws (#361).
+ * permutation rule, and what each route answers when a listing throws (#361) or
+ * when the change could not be written to disk (#1012).
  *
  * The harness `$HOME` is a tmpdir, and the older-projects list never offers a
  * cwd under one, so every case here lifts that filter with `overrideClaudeRoots`.
@@ -16,9 +17,11 @@ import path from 'node:path';
 import { testAsync, userRecord, withServer } from '../api-harness.js';
 import type { Harness } from '../api-harness.js';
 import { overridePinsPayload } from '../../server/api.js';
+import { overrideAtomicRename } from '../../server/lib/atomic-write.js';
 import { encodeProjectDir, resetProjectCwdsCache, warmProjectCwds } from '../../server/lib/management.js';
 import { overrideClaudeRoots } from '../../server/lib/paths.js';
 import { getPinnedProjects, resetSettings, setPinned } from '../../server/lib/settings.js';
+import { failReads } from '../fs-bytes.js';
 import type { PinsResponse, ProjectRef } from '../../shared/types.js';
 
 const ENV = 'SHOW_USAGE=false\nSKIP_PROC_SCAN=true\n';
@@ -386,6 +389,84 @@ export async function run(): Promise<number> {
       const reply = await answered(post(h, { dirName, pinned: true }));
       assert.equal(reply.status, 200);
       assert.deepStrictEqual((reply.json as unknown as PinsResponse).pinned.map(row => row.dirName), [dirName]);
+    });
+  }));
+
+  check(await testAsync('both pin routes answer 503 while the settings file cannot be read, and leave the file alone (#949)', async () => {
+    await withPins(ENV, async h => {
+      const { dirName } = plantProject(h, 'old', 5);
+      const file = path.join(h.home, '.dashboard-settings.json');
+      const stored = JSON.stringify({ pinnedProjects: ['-a', '-b'] });
+      fs.writeFileSync(file, stored);
+      const broken = failReads(p => p === file);
+      try {
+        for (const reply of [await answered(post(h, { dirName, pinned: true })), await answered(postOrder(h, { order: ['-b', '-a'] }))]) {
+          assert.equal(reply.status, 503);
+          assert.deepStrictEqual(reply.json, { error: 'cannot read the settings file' });
+        }
+      } finally {
+        broken.restore();
+      }
+      assert.equal(fs.readFileSync(file, 'utf8'), stored);
+      assert.equal((await answered(postOrder(h, { order: ['-b', '-a'] }))).status, 200);
+      assert.deepStrictEqual(getPinnedProjects(), ['-b', '-a']);
+    });
+  }));
+
+  /** Runs `fn` while no state file can be written, as on a full disk. */
+  const unwritable = async (fn: () => Promise<void>): Promise<void> => {
+    overrideAtomicRename(() => { throw new Error('ENOSPC'); });
+    try { await fn(); } finally { overrideAtomicRename(null); }
+  };
+  const pinsBody = (reply: { json: unknown }): PinsResponse => reply.json as PinsResponse;
+
+  check(await testAsync('an unwritable path: POST /api/pins is 200 with the new pin and persisted: false, and GET /api/pins says so too (#1012)', async () => {
+    await withPins(ENV, async h => {
+      const { dirName } = plantProject(h, 'old', 5);
+      await unwritable(async () => {
+        const reply = await answered(post(h, { dirName, pinned: true }));
+        assert.equal(reply.status, 200);
+        assert.deepStrictEqual(pinsBody(reply).pinned.map(row => row.dirName), [dirName]);
+        assert.strictEqual(pinsBody(reply).persisted, false);
+      });
+      assert.strictEqual(pinsBody(await answered(h.req('/api/pins'))).persisted, false);
+    });
+  }));
+
+  check(await testAsync('an unwritable path: POST /api/pins/order is 200 with the new order and persisted: false, and GET /api/pins says so too (#1012)', async () => {
+    await withPins(ENV, async h => {
+      const [p, q] = await pinAll(h, ['p', 'q']);
+      await unwritable(async () => {
+        const reply = await answered(postOrder(h, { order: [q, p] }));
+        assert.equal(reply.status, 200);
+        assert.deepStrictEqual(pinsBody(reply).pinned.map(row => row.dirName), [q, p]);
+        assert.strictEqual(pinsBody(reply).persisted, false);
+      });
+      assert.strictEqual(pinsBody(await answered(h.req('/api/pins'))).persisted, false);
+    });
+  }));
+
+  check(await testAsync('mirror: with a writable path the pin, the reorder and the read all say persisted: true', async () => {
+    await withPins(ENV, async h => {
+      const { dirName } = plantProject(h, 'old', 5);
+      for (const reply of [await post(h, { dirName, pinned: true }), await postOrder(h, { order: [dirName] }), await h.req('/api/pins')]) {
+        assert.equal(reply.status, 200);
+        assert.strictEqual(pinsBody(reply).persisted, true);
+      }
+    });
+  }));
+
+  check(await testAsync('an unwritable path and a reply that cannot be built: both routes are 500 saved: true, in words that do not say Saved (#1012)', async () => {
+    await withPins(ENV, async h => {
+      const [p, q] = await pinAll(h, ['p', 'q']);
+      await unwritable(() => payloadThrows(async () => {
+        for (const reply of [await answered(postOrder(h, { order: [q, p] })), await answered(post(h, { dirName: p, pinned: false }))]) {
+          assert.equal(reply.status, 500);
+          assert.strictEqual(reply.json?.saved, true);
+          assert.equal(reply.json?.error, "Changed, but it couldn't be written to disk and the pin list could not be re-read — reopen to refresh.");
+        }
+      }));
+      assert.deepStrictEqual(getPinnedProjects(), [q]);
     });
   }));
 

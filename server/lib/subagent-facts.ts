@@ -16,6 +16,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import type { AgentJob } from '../../shared/types.js';
+import { readFault } from './read-fault.js';
 import { subagentDirOf } from './subagent-usage.js';
 import { describeTool, inSlices, readTailUntil } from './transcript.js';
 import { contentText, isInterruptText } from './transcript-text.js';
@@ -64,10 +65,14 @@ function statOrNull(p: string): fs.Stats | null {
   try { return fs.statSync(p); } catch { return null; }
 }
 
-function readMeta(metaPath: string): { background: boolean | null; model: string | null } {
+type MetaFacts = Pick<SubagentFacts, 'background' | 'model'>;
+const NO_META: MetaFacts = { background: null, model: null };
+
+/** What the meta file says; null when it could not be read. */
+function readMeta(metaPath: string): MetaFacts | null {
   let meta: any;
-  try { meta = JSON.parse(fs.readFileSync(metaPath, 'utf8')); } catch { return { background: null, model: null }; }
-  if (!meta || typeof meta !== 'object') return { background: null, model: null };
+  try { meta = JSON.parse(fs.readFileSync(metaPath, 'utf8')); } catch (e) { return readFault(e) === 'unusable' ? NO_META : null; }
+  if (!meta || typeof meta !== 'object') return NO_META;
   const background = meta.requestShape === 'background' ? true : meta.requestShape === 'foreground' ? false : null;
   const model = typeof meta.model === 'string' ? meta.model
     : typeof meta.pickedEffortModel === 'string' ? meta.pickedEffortModel : null;
@@ -109,10 +114,12 @@ function classify(rec: any): SubagentFacts['blockedReason'] {
 }
 
 type TailFacts = Pick<SubagentFacts, 'lastTool' | 'blockedReason'>;
+const NO_TAIL: TailFacts = { lastTool: null, blockedReason: null };
 
-function readTailFacts(transcript: string): TailFacts {
+/** What the transcript's tail says; null when it could not be read. */
+function readTailFacts(transcript: string): TailFacts | null {
   const found = readTailUntil(transcript, TAIL_BYTES, factsIn, f => f.lastTool !== null && f.classified);
-  return { lastTool: found?.lastTool ?? null, blockedReason: found?.blockedReason ?? null };
+  return found && { lastTool: found.lastTool, blockedReason: found.blockedReason };
 }
 
 /** The facts one window's whole lines hold; `classified` once a message record decided `blockedReason`. */
@@ -158,15 +165,15 @@ function holds(hit: Memo | undefined, now: Stamp): hit is Memo {
   return !!hit && hit.size === now.size && hit.mtimeMs === now.mtimeMs && hit.metaMtimeMs === now.metaMtimeMs;
 }
 
-/** The facts of `agentId` as its files were at `now`: from `held`, else read and kept there. All null when a read fails, and nothing is kept then. */
+/** The facts of `agentId` as its files were at `now`: from `held`, else read and kept there. A read that fails leaves its fields null, and nothing is kept then. */
 function factsAt(held: Map<string, Memo>, mainPath: string, agentId: string, now: Stamp): SubagentFacts {
   const hit = held.get(agentId);
   if (holds(hit, now)) return hit.facts;
   try {
-    const meta = now.metaMtimeMs >= 0 ? readMeta(metaOf(mainPath, agentId)) : { background: null, model: null };
-    const tail = now.size >= 0 ? readTailFacts(transcriptOf(mainPath, agentId)) : { lastTool: null, blockedReason: null };
-    const facts = { ...meta, lastWriteAt: now.size >= 0 ? new Date(now.mtimeMs).toISOString() : null, ...tail };
-    held.set(agentId, { ...now, facts });
+    const meta = now.metaMtimeMs >= 0 ? readMeta(metaOf(mainPath, agentId)) : NO_META;
+    const tail = now.size >= 0 ? readTailFacts(transcriptOf(mainPath, agentId)) : NO_TAIL;
+    const facts = { ...(meta ?? NO_META), lastWriteAt: now.size >= 0 ? new Date(now.mtimeMs).toISOString() : null, ...(tail ?? NO_TAIL) };
+    if (meta && tail) held.set(agentId, { ...now, facts });
     return facts;
   } catch {
     return NO_FACTS;

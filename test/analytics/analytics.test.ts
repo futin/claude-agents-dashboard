@@ -5,6 +5,8 @@ import path from 'node:path';
 
 import { _analyticsCacheSize, _resetAnalyticsCache, listReports, reviewStatus } from '../../server/lib/analytics.js';
 import { analyzeSession } from '../../server/lib/analyze.js';
+import { _resetSessionSpendCache } from '../../server/lib/session-spend.js';
+import { failListings, failReads, failStats } from '../fs-bytes.js';
 
 async function test(name: string, fn: () => void | Promise<void>): Promise<boolean> {
   try { await fn(); console.log('  ✓ ' + name); return true; }
@@ -297,6 +299,32 @@ export async function run(): Promise<number> {
     }
     assert.equal(fs.statSync(file).mtimeMs, before.mtimeMs);
     assert.ok((await first(home)).analysis);
+  });
+
+  t('cache: an analysis made while the subagent folder or a sidecar could not be read is not stored (#949)', async () => {
+    const world = agentWorld() as any[];
+    delete world[2].toolUseResult.agentId; // so only the sidecar pairs the launch with its transcript
+    for (const breaks of [
+      (subDir: string) => failListings(p => p === subDir, 1), // the first listing is the memo key's
+      (subDir: string) => failReads(p => p.startsWith(subDir) && p.endsWith('.meta.json')),
+      (subDir: string) => failStats(p => p.startsWith(subDir) && p.endsWith('.meta.json'))
+    ]) {
+      _resetSessionSpendCache();
+      const { home, subDir } = cacheHome(world);
+      fs.mkdirSync(subDir, { recursive: true });
+      fs.writeFileSync(path.join(subDir, 'agent-sub1.jsonl'), subUsage('m1', 700));
+      fs.writeFileSync(path.join(subDir, 'agent-sub1.meta.json'), JSON.stringify({ toolUseId: 'toolu_S' }));
+      const totals = async () => (await first(home)).analysis!.subagentTotals;
+      const broken = breaks(subDir);
+      let lacking: unknown;
+      try { lacking = await totals(); } finally { broken.restore(); }
+      assert.ok(broken.failures() > 0);
+      assert.equal(_analyticsCacheSize(), 0);
+      const whole = await totals();
+      assert.notDeepEqual(whole, lacking, 'the case hid nothing');
+      assert.equal(whole.usage.combined, 700);
+      assert.equal(_analyticsCacheSize(), 1);
+    }
   });
 
   t('cache: bounded to the sessions the latest call looked up', async () => {

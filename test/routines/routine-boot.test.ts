@@ -10,6 +10,7 @@ import path from 'node:path';
 
 import { testAsync, until, userRecord, withServer } from '../api-harness.js';
 import type { Harness } from '../api-harness.js';
+import { failReads } from '../fs-bytes.js';
 import type { Config } from '../../server/lib/config.js';
 import { holdDesktopWarm } from '../../server/lib/archived.js';
 import { encodeProjectDir, holdCwdWarm } from '../../server/lib/management.js';
@@ -19,7 +20,7 @@ import type { RoutineDeps } from '../../server/lib/routine-boot.js';
 import { PLUGIN_ID } from '../../server/lib/routine-reconcile.js';
 import { claimOwner, releaseOwner, writePinsSnapshotWhenReady } from '../../server/lib/routine-store.js';
 import type { Probe } from '../../server/lib/routine-store.js';
-import { resetSettings, setPinned } from '../../server/lib/settings.js';
+import { resetSettings, setPinned, SETTINGS_FILE } from '../../server/lib/settings.js';
 import type { PinsResponse, RoutineRun } from '../../shared/types.js';
 
 const NO_PROBE: Probe = { alive: () => false, command: () => null };
@@ -49,7 +50,8 @@ function fakeDeps(claim: 'owner' | { ownedBy: string } = 'owner'): Fake {
     claimOwner: () => { calls.push('claimOwner'); return claim; },
     importSharedJobs: () => { calls.push('importSharedJobs'); return { state: 'skipped', why: 'done' }; },
     sweepLocks: () => { calls.push('sweepLocks'); return []; },
-    writePinsSnapshot: async () => { calls.push('writePinsSnapshot'); },
+    writePinsSnapshot: async () => { calls.push('writePinsSnapshot'); return true; },
+    pinsRetryMs: 20,
     rotateIfLarge: () => { calls.push('rotateIfLarge'); return []; },
     pruneArchives: () => { calls.push('pruneArchives'); return []; },
     applyReconcile: async () => { calls.push('applyReconcile'); return { state: 'in-sync', changes: [], unchanged: 0, error: null, at: '' }; },
@@ -379,7 +381,7 @@ export async function run(): Promise<number> {
       const pinned = ((await h.req('/api/pins')).json as unknown as PinsResponse).pinned;
       // The real snapshot behind the faked rest, counting the writes it completes.
       let writes = 0;
-      const deps: RoutineDeps = { ...fakeDeps().deps, writePinsSnapshot: async config => { await writePinsSnapshotWhenReady(config); writes++; } };
+      const deps: RoutineDeps = { ...fakeDeps().deps, writePinsSnapshot: async config => { const written = await writePinsSnapshotWhenReady(config); writes++; return written; } };
       const releaseDesktop = holdDesktopWarm();
       const releaseCwd = holdCwdWarm();
       try {
@@ -398,6 +400,43 @@ export async function run(): Promise<number> {
       stopRoutines();
     });
   }));
+
+  tally(await testAsync('boot: while the settings file cannot be read pins.json keeps what it holds, and is written once it can be (#949)', async () => {
+    await withPinsServer(true, async (h, pinsFile) => {
+      const a = plantProject(h, 'alpha');
+      assert.ok(setPinned(a, true) !== null, 'pinned');
+      resetSettings(); // a server that starts now has read nothing yet
+      fs.mkdirSync(path.dirname(pinsFile), { recursive: true });
+      fs.writeFileSync(pinsFile, 'the old snapshot');
+      const answers: boolean[] = [];
+      const deps: RoutineDeps = {
+        ...fakeDeps().deps, writePinsSnapshot: async config => { const written = await writePinsSnapshotWhenReady(config); answers.push(written); return written; }
+      };
+      const broken = failReads(q => path.basename(q) === SETTINGS_FILE);
+      try {
+        startRoutines(h.cfg, deps);
+        await until(() => answers.length >= 2, 'tried again while the file cannot be read');
+        assert.equal(fs.readFileSync(pinsFile, 'utf8'), 'the old snapshot');
+      } finally { broken.restore(); }
+      assert.ok(broken.failures() > 0);
+      await until(() => answers.at(-1) === true, 'written once the settings can be read');
+      assert.deepStrictEqual((JSON.parse(fs.readFileSync(pinsFile, 'utf8')) as Array<{ dirName: string }>).map(r => r.dirName), [a]);
+      const tries = answers.length;
+      await new Promise(r => setTimeout(r, 80));
+      assert.strictEqual(answers.length, tries, 'once written, it is not tried again');
+      stopRoutines();
+    });
+  }));
+
+  tally(await testAsync('stopRoutines ends the wait for a readable settings file (#949)', () => withHome(true, async config => {
+    let tries = 0;
+    startRoutines(config, { ...fakeDeps().deps, writePinsSnapshot: async () => { tries++; return false; } });
+    await until(() => tries >= 2, 'it tries again');
+    stopRoutines();
+    const before = tries;
+    await new Promise(r => setTimeout(r, 80));
+    assert.strictEqual(tries, before);
+  })));
 
   console.log(`\n  ${p} passed, ${f} failed`);
   return f;

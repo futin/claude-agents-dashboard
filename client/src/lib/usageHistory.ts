@@ -59,19 +59,30 @@ export function historyFigures(resp: UsageHistoryResponse): HistoryFigures {
 }
 
 /**
- * What the view says about recording being off: `null` while it is on; `empty` when nothing was ever recorded in the range; `ends` with the latest
+ * What the view says about recording being off: `null` while it is on; `empty` when nothing was ever recorded; `before` when the range holds nothing but the
+ * log ends at an older reading (`lastT`), `longer` telling whether a longer range on the switch reaches it; `ends` with the latest
  * reading's time when windows exist — read across BOTH kinds, since a range can hold weekly readings and no five-hour window (#680); `off` when windows
  * exist but none carries a reading time, so the view still says recording is off rather than nothing. With `SHOW_USAGE=false` it is always `usage-off`,
- * with that same latest time, or null for none.
+ * with that same latest time (`lastT` for an empty range), or null for none.
  */
-export type RecordingNotice = null | { kind: 'empty' } | { kind: 'ends'; t: number } | { kind: 'off' } | { kind: 'usage-off'; t: number | null };
+export type RecordingNotice =
+  | null
+  | { kind: 'empty' }
+  | { kind: 'before'; t: number; longer: boolean }
+  | { kind: 'ends'; t: number }
+  | { kind: 'off' }
+  | { kind: 'usage-off'; t: number | null };
 
 export function recordingNotice(resp: UsageHistoryResponse): RecordingNotice {
   const why = notRecording(resp);
   if (why === null) return null;
   const windows = [...resp.fiveHour, ...resp.weekly];
-  const t = windows.reduce((last, win) => Math.max(last, win.lastT), 0);
+  const older = windows.length === 0 ? resp.lastT : undefined;
+  const t = older ?? windows.reduce((last, win) => Math.max(last, win.lastT), 0);
   if (why === 'usage-off') return { kind: 'usage-off', t: t > 0 ? t : null };
+  if (older !== undefined) {
+    return { kind: 'before', t: older, longer: HISTORY_RANGES.some(r => r.days > resp.days && resp.nowT - r.days * DAY_MS <= older) };
+  }
   if (windows.length === 0) return { kind: 'empty' };
   return t > 0 ? { kind: 'ends', t } : { kind: 'off' };
 }

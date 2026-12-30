@@ -27,7 +27,9 @@ import { setImmediate as yieldToLoop } from 'node:timers/promises';
 import { parseFrontmatter } from '../../shared/frontmatter.js';
 import { identityFile } from './account-folders.js';
 import { archivedSessionIds, desktopStoreReady } from './archived.js';
+import { pickInstallRecord } from './install-record.js';
 import { claudeHome, defaultClaudeRoots, isClaudeOwned, isUnder } from './paths.js';
+import { readFault } from './read-fault.js';
 import { cutOpenSecretQuote, redactArgs, redactSettings, redactUrl, scrubSecretText } from './redact.js';
 import { listTranscripts, projectsRoot } from './scan.js';
 import type { TranscriptRef } from './scan.js';
@@ -262,8 +264,27 @@ function resolveScriptPath(command: string, allowedRoots: string[]): string | nu
 }
 
 /**
+ * What one hook handler runs, by its `type` (the types and their fields: https://code.claude.com/docs/en/hooks), as {@link HookInfo} words it. Null for a
+ * handler that gets no row: one with neither a type nor a command, or a `command` hook without its command line. A type this does not know, or a known one
+ * whose own field is missing, still gets a row, with an empty `command`: a hook that is there must not look absent (#1011). A handler's `headers`, `input`
+ * and `allowedEnvVars` are never read.
+ */
+function hookAction(h: Record<string, unknown>): Pick<HookInfo, 'type' | 'command'> | null {
+  const text = (v: unknown): string => (typeof v === 'string' ? scrubSecretText(v) : '');
+  const type = typeof h.type === 'string' && h.type ? h.type : 'command';
+  switch (type) {
+    case 'command': return typeof h.command === 'string' ? { type, command: text(h.command) } : null;
+    case 'http': return { type, command: typeof h.url === 'string' ? redactUrl(h.url) : '' };
+    case 'prompt':
+    case 'agent': return { type, command: text(h.prompt) };
+    case 'mcp_tool': return { type, command: [text(h.server), text(h.tool)].filter(Boolean).join('/') };
+    default: return { type: text(type), command: '' };
+  }
+}
+
+/**
  * Flatten a `hooks` config object ({ Event: [{ matcher?, hooks: [{type,
- * command}] }] }) into HookInfo rows. Handles both settings.json's `hooks`
+ * …}] }] }) into HookInfo rows, one per handler {@link hookAction} knows a row for. Handles both settings.json's `hooks`
  * key and what a plugin declares (pass `pluginRoot` to substitute
  * `${CLAUDE_PLUGIN_ROOT}` and allow scripts under the plugin).
  */
@@ -283,17 +304,18 @@ export function readHooksConfig(
       const matcher = typeof (group as any).matcher === 'string' ? (group as any).matcher : null;
       const hooks = Array.isArray((group as any).hooks) ? (group as any).hooks : [];
       for (const h of hooks) {
-        if (!h || typeof h !== 'object' || typeof (h as any).command !== 'string') continue;
-        const command: string = (h as any).command;
-        const resolved = pluginRoot ? command.replaceAll('${CLAUDE_PLUGIN_ROOT}', pluginRoot) : command;
+        const action = isObject(h) ? hookAction(h) : null;
+        if (action === null) continue;
+        // The payload's command is scrubbed; the script path below resolves from the raw one.
+        const raw: string | null = action.type === 'command' ? h.command : null;
+        const resolved = raw !== null && pluginRoot ? raw.replaceAll('${CLAUDE_PLUGIN_ROOT}', pluginRoot) : raw;
         out.push({
           event,
           matcher,
-          // Scrubbed for the payload; the raw command still resolves the script path below.
-          command: scrubSecretText(command),
+          ...action,
           source,
           declaredIn,
-          scriptPath: resolveScriptPath(resolved, scriptRoots)
+          scriptPath: resolved === null ? null : resolveScriptPath(resolved, scriptRoots)
         });
       }
     }
@@ -332,7 +354,8 @@ async function readClaudeJson(homeDir?: string): Promise<JsonObject> {
     try {
       const parsed = JSON.parse(await fsp.readFile(p, 'utf8'));
       if (isObject(parsed)) json = parsed;
-    } catch {
+    } catch (e) {
+      if (readFault(e) !== 'unusable') return {};
       /* malformed → {} */
     }
     claudeJsonMemo = { path: p, mtimeMs: stat.mtimeMs, size: stat.size, json };
@@ -432,7 +455,13 @@ function pluginServerMap(json: JsonObject): unknown {
   return Object.fromEntries(Object.entries(json).filter(([, e]) => isObject(e) && (typeof e.command === 'string' || typeof e.url === 'string')));
 }
 
-async function readPlugin(key: string, installPath: string, version: string | null, enabled: boolean): Promise<PluginScan> {
+async function readPlugin(
+  key: string,
+  install: Pick<PluginInfo, 'installPath' | 'scope' | 'projectPath'>,
+  version: string | null,
+  enabled: boolean
+): Promise<PluginScan> {
+  const { installPath } = install;
   const at = key.lastIndexOf('@');
   const keyName = at > 0 ? key.slice(0, at) : key;
   const marketplace = at > 0 ? key.slice(at + 1) : '';
@@ -441,7 +470,7 @@ async function readPlugin(key: string, installPath: string, version: string | nu
   if (!installPath) {
     // Joined onto '', every path below would be relative and read the server's own working directory.
     const counts = { skills: 0, agents: 0, commands: 0, rules: 0, hooks: 0 };
-    const info = { key, name: keyName, marketplace, version, description: null, installPath, enabled, manifestPath: null, counts };
+    const info = { key, name: keyName, marketplace, version, description: null, ...install, enabled, manifestPath: null, counts };
     return { info, skills: [], agents: [], commands: [], rules: [], hooks: [], mcpServers: [] };
   }
 
@@ -474,7 +503,7 @@ async function readPlugin(key: string, installPath: string, version: string | nu
       marketplace,
       version: (manifest && typeof manifest.version === 'string' && manifest.version) || version,
       description: scrubbed(manifest?.description),
-      installPath,
+      ...install,
       enabled,
       manifestPath: manifest ? manifestPath : null,
       counts: { skills: skills.length, agents: agents.length, commands: commands.length, rules: rules.length, hooks: hooks.length }
@@ -487,11 +516,10 @@ async function readPlugins(home: string, enabledMap: Record<string, unknown>): P
   const reg = await readJsonIfFile(path.join(home, 'plugins', 'installed_plugins.json')) as Record<string, unknown> | null;
   const plugins = reg && typeof reg.plugins === 'object' && reg.plugins ? reg.plugins as Record<string, unknown> : {};
   return Promise.all(Object.entries(plugins).map(([key, entries]) => {
-    const arr = Array.isArray(entries) ? entries : [];
-    const entry = (arr.find(e => e && (e as any).scope === 'user') || arr[0] || {}) as Record<string, unknown>;
-    const installPath = typeof entry.installPath === 'string' ? entry.installPath : '';
-    const version = typeof entry.version === 'string' ? entry.version : null;
-    return readPlugin(key, installPath, version, enabledMap[key] !== false);
+    const entry = pickInstallRecord(entries) ?? {};
+    const stringOf = (v: unknown): string | null => (typeof v === 'string' ? v : null);
+    const install = { installPath: stringOf(entry.installPath) ?? '', scope: stringOf(entry.scope), projectPath: stringOf(entry.projectPath) };
+    return readPlugin(key, install, stringOf(entry.version), enabledMap[key] !== false);
   }));
 }
 
@@ -708,8 +736,8 @@ function newestPerDir(transcripts: readonly TranscriptRef[], keep: (t: { id: str
   return out;
 }
 
-/** The two cwds {@link refsByCwd} reads off a transcript, or null when it could not be parsed. */
-type TranscriptCwds = { originCwd: string | null; cwd: string | null } | null;
+/** The two cwds {@link refsByCwd} reads off a transcript, or null when it could not be read. `partial` as in `ParsedTranscript`. */
+type TranscriptCwds = { originCwd: string | null; cwd: string | null; partial?: true } | null;
 
 /** Above this many files the cache is dropped whole: about one entry per project dir is the steady state, so this is only reached by churn. */
 const CWD_CACHE_MAX = 4096;
@@ -722,7 +750,9 @@ const CWD_CACHE_MAX = 4096;
  */
 const cwdCache = new Map<string, { mtimeMs: number; size: number; cwds: TranscriptCwds }>();
 
+/** Keep `cwds` for `t` and return them; those of a read that failed are only returned. */
 function rememberCwds(t: StampedFile, cwds: TranscriptCwds): TranscriptCwds {
+  if (!cwds || cwds.partial) return cwds;
   if (cwdCache.size >= CWD_CACHE_MAX) cwdCache.clear();
   cwdCache.set(t.file, { mtimeMs: t.mtimeMs, size: t.size, cwds });
   return cwds;
@@ -731,7 +761,7 @@ function rememberCwds(t: StampedFile, cwds: TranscriptCwds): TranscriptCwds {
 /** One transcript's two cwds through the full parse, whose tail memo the sessions poll shares. */
 function transcriptCwds(file: string): TranscriptCwds {
   const parsed = readTranscript(file);
-  return parsed && { originCwd: parsed.originCwd, cwd: parsed.cwd };
+  return parsed && { originCwd: parsed.originCwd, cwd: parsed.cwd, partial: parsed.partial };
 }
 
 /** Most transcripts of one folder {@link cwdWalk} asks for a cwd. */

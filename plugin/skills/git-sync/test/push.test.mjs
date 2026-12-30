@@ -271,3 +271,55 @@ test('B3.6 verify-unfinished: a partial verify.json for this commit is refused w
   assert.equal(pushWith({ sha: 'a'.repeat(40), status: 'green', partial: true }).reason, 'stale-verify')
   assert.equal(originTip(w, 'main'), before)
 })
+
+// #1002, R69: the engine's pushes run no hook, and Git LFS uploads its objects from the `pre-push` one, so the engine calls it itself. `git-lfs` is a stub.
+function lfsTrunk(t, stubOpts) {
+  const w = world(t)
+  w.rules([])
+  const lfsCalls = stubOpts === null ? () => [] : w.stubLfs(stubOpts)
+  const before = originTip(w, 'main')
+  const sha = w.commit(w.a, { file: '.gitattributes', content: '*.bin filter=lfs diff=lfs merge=lfs -text\n', msg: 'track lfs' })
+  assert.equal(w.cli(w.a, ['survey']).json.trunkPrOnly, false)
+  w.cli(w.a, ['verify'])
+  return { w, lfsCalls, before, sha }
+}
+
+test('B3.7 LFS uploaded: the trunk push first hands git-lfs the ref line git would give its hook', (t) => {
+  const { w, lfsCalls, before, sha } = lfsTrunk(t)
+  const { json } = w.cli(w.a, ['push-trunk'])
+  assert.equal(json.reason, 'pushed', JSON.stringify(json))
+  assert.equal(originTip(w, 'main'), sha)
+  assert.deepEqual(lfsCalls(), [{
+    argv: ['pre-push', 'origin'],
+    stdin: `refs/heads/main ${sha} refs/heads/main ${before}\n`,
+    origin: [`refs/heads/main ${before}`],
+  }])
+})
+
+test('B3.8 LFS upload failed: the trunk is not pushed, and the reason is in detail', (t) => {
+  const { w, lfsCalls, before } = lfsTrunk(t, { exit: 2, stderr: 'batch response: quota exceeded\n' })
+  const { json } = w.cli(w.a, ['push-trunk'])
+  assert.deepEqual([json.pushed, json.reason, json.detail], [false, 'rejected', 'batch response: quota exceeded'])
+  assert.equal(lfsCalls().length, 1)
+  assert.equal(originTip(w, 'main'), before)
+})
+
+// git says the same of a credential helper that is gone, and git-lfs passes that on to its own stderr.
+test('B3.10 LFS upload failed beside a missing credential helper: the trunk is not pushed', (t) => {
+  const stderr = "git: 'credential-manager-core' is not a git command. See 'git --help'.\nbatch response: quota exceeded\n"
+  const { w, before } = lfsTrunk(t, { exit: 2, stderr })
+  const { json } = w.cli(w.a, ['push-trunk'])
+  assert.deepEqual([json.pushed, json.reason, json.detail], [false, 'rejected', stderr.trim()])
+  assert.equal(originTip(w, 'main'), before)
+})
+
+// `help.autocorrect` would have git run the command nearest to `lfs` in place of the missing one, and take its failure for a failed upload.
+test('B3.9 LFS not installed: the trunk push goes through, also under help.autocorrect', (t) => {
+  for (const config of ['', '[help]\n\tautocorrect = immediate\n']) {
+    const { w, sha } = lfsTrunk(t, null)
+    fs.appendFileSync(w.env.GIT_CONFIG_GLOBAL, config)
+    const { json } = w.cli(w.a, ['push-trunk'])
+    assert.equal(json.reason, 'pushed', JSON.stringify(json))
+    assert.equal(originTip(w, 'main'), sha)
+  }
+})

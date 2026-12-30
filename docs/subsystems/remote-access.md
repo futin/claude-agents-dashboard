@@ -162,7 +162,7 @@ browser from using the dashboard as a back door.
   refusals; in dev, where Vite serves the page, `server.headers` in `vite.config.ts` does. Lookout's Viewer frames the dashboard on purpose and still works,
   because it goes through Lookout's own proxy, which drops `X-Frame-Options` and puts the hub's origin in `frame-ancestors`. No setting allows another framer.
 
-The listener also turns a target `new URL` cannot parse (`GET //`, `//%zz`) into a 400 instead of an uncaught throw that took the process down.
+The listener also turns a target `new URL` cannot parse (`GET //`, `//%zz`) into a 400; before that check it was an uncaught throw that took the process down.
 
 ## Which route am I on? (the origin badge)
 

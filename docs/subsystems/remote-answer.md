@@ -132,7 +132,8 @@ connected, so no socket closes and no verdict ever arrives. Left alone the entry
 out its whole deadline while the dashboard kept offering picks nothing will read, and an
 answer POSTed in that window would settle into an orphaned response. `sweepDecided(movedOn)`
 releases it instead. `lib/scan-snapshot.ts`'s `sweepTerminalDecisions` drives it off the scan tick and only
-while holds exist — so an idle server does no extra IO — asking `scan.ts`'s `lastMessageMs`
+while holds exist — so an idle server does no extra IO. It warms the held sessions' transcripts first (`warmTranscripts`, in slices), because it runs before the
+poll's own warm and a long cold one would otherwise be searched whole in one turn. Then it asks `scan.ts`'s `lastMessageMs`
 whether the transcript has grown past the entry's `askedAt`. That is deliberately
 `lastMessageTs` and not `lastTimestamp`: hook and queue records bump the file without a turn
 happening, and treating one of those as a decision would yank a live question out of the
@@ -224,7 +225,8 @@ question fails with "Stream closed" and it goes on. A resume from the drawer bri
   `~/.claude` (read-only in Docker). Fails open: an unwritable path keeps the in-memory
   value and reports `persisted: false`, which the pill shows as `*`. The write is atomic (`writeFileAtomic`, `lib/atomic-write.ts`: a temp file in the same
   directory, then `rename`), so a crash mid-write leaves the previous file whole rather than truncated. A malformed/absent
-  file falls back to the env default. The file is read **once per process** (`cached`),
+  file falls back to the env default. The file is read **once per process** (`cached`; a
+  read that failed answers the env default for that call and is tried again at the next, #949),
   so hand-editing it while the server runs does nothing until a restart — flip it through
   the pill or `POST /api/remote-answer`, which updates both. It resolves from the repo
   root (`dashboardStateDir()`, `server/lib/paths.ts`), so a server started from another directory reads the same file — or under `DASHBOARD_STATE_DIR`

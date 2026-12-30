@@ -300,9 +300,9 @@ export function analyzeSession(filePath: string, id?: string): SessionAnalysis |
  * {@link analyzeSession} for the server: the same answer, read at most one slice per event-loop turn (`foldLinesInSlices`), so a large transcript never
  * holds the loop for the whole read (#721), and neither do its subagents' (`readSubagentUsageAsync`, #803). The sync reader also analyses a final line
  * with no newline, so the fold's trailing fragment is fed last. Null where the sync reader returns null; a file that shrinks under the read is read again
- * from the start.
+ * from the start. `failed` is called when a subagent's file could not be read: the figures then lack it, for this call (#949).
  */
-export async function analyzeSessionAsync(filePath: string, id?: string): Promise<SessionAnalysis | null> {
+export async function analyzeSessionAsync(filePath: string, id?: string, failed?: () => void): Promise<SessionAnalysis | null> {
   for (let attempt = 0; attempt < 3; attempt++) {
     let size: number;
     try { size = fs.statSync(filePath).size; } catch { return null; }
@@ -316,7 +316,7 @@ export async function analyzeSessionAsync(filePath: string, id?: string): Promis
     if (result.status === 'gone') return null;
     if (result.status === 'shrunk') continue;
     if (result.rest.length > 0) acc.line(result.rest.toString('utf8'));
-    const subagentFiles = await readSubagentUsageAsync(filePath);
+    const subagentFiles = await readSubagentUsageAsync(filePath, failed);
     return acc.finish(subagentFiles);
   }
   return null;

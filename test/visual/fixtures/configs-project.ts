@@ -15,6 +15,7 @@ export const configsProject: ScopeConfig = {
   hooks: [
     {
       event: 'PostToolUse',
+      type: 'command',
       matcher: 'Edit|Write',
       command: 'pnpm lint --fix',
       source: 'project',

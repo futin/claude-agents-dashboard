@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 
 import { ContinueOn } from './ContinueOn';
 import TokenPrompt from './TokenPrompt';
 import { NextStepChoices, OWN_REPLY_PLACEHOLDER, SuggestionChip, composerKeyDown } from './ComposerSuggestion';
 import MicButton from './MicButton';
 import { visibleSuggestion } from '../lib/composer';
-import { appendTranscript } from '../lib/dictation';
+import type { DictationState } from '../hooks/useDictation';
 import { useSpawn } from '../hooks/useSpawn';
 import type { ContinueOffer } from '../lib/continueOn';
 import { resumeErrorText } from '../lib/resume';
@@ -28,11 +28,15 @@ const SENT_RESET_MS = 15_000;
  * which relaunches `claude -p --resume <id>` in the session's own cwd; the
  * transcript keeps its id, so this very drawer live-tails the continuation.
  */
-export default function ResumePanel({ session, text, setText, onAside, suggestion, nextStep = null, continueOn = null, onDraft }: {
+export default function ResumePanel({ session, text, setText, dictation, onComposer, onAside, suggestion, nextStep = null, continueOn = null, onDraft }: {
   session: Session;
   /** The follow-up typed so far. ChatDrawer holds it, so it outlives this panel: text begun in a reply window is here once the window ends. */
   text: string;
   setText: Dispatch<SetStateAction<string>>;
+  /** The take that fills `text`, held beside it for the same reason. */
+  dictation: DictationState;
+  /** Told whether the composer, and so its mic, is on screen; `false` on unmount (as `MessagePanel`'s). */
+  onComposer: (shown: boolean) => void;
   /** Takes the typed text a next-step tap is about to replace. */
   onAside: (text: string) => void;
   /** The last turn's suggested reply (`latestSuggestion`), offered on Tab only where `visibleSuggestion` says the panel shows it. */
@@ -41,7 +45,7 @@ export default function ResumePanel({ session, text, setText, onAside, suggestio
   nextStep?: WrapUpNextStep | null;
   /** The other accounts this session can go on with, null for none (`continueOffer`). */
   continueOn?: ContinueOffer | null;
-  /** Told whether this panel holds unsent text or a dictated take on its way, and `false` on unmount: ChatDrawer's stray exits stay shut while it does. */
+  /** Told whether this panel holds unsent text, and `false` on unmount: ChatDrawer's stray exits stay shut while it does. */
   onDraft?: (held: boolean) => void;
 }) {
   const { launch, pending, error, needsToken, setToken } = useSpawn();
@@ -55,9 +59,10 @@ export default function ResumePanel({ session, text, setText, onAside, suggestio
   };
   const offered = visibleSuggestion(suggestion, nextStep);
   const [sent, setSent] = useState(false);
-  const [taking, setTaking] = useState(false);
-  const draft = text.trim() !== '' || taking;
+  const draft = text.trim() !== '';
   useEffect(() => { onDraft?.(draft); return () => onDraft?.(false); }, [draft, onDraft]);
+
+  useLayoutEffect(() => { onComposer(!sent); return () => onComposer(false); }, [sent, onComposer]);
 
   useEffect(() => {
     if (!sent) return;
@@ -120,7 +125,7 @@ export default function ResumePanel({ session, text, setText, onAside, suggestio
       {offered && !text && !nextStep?.choices.length && <SuggestionChip suggestion={offered} disabled={busy} onAccept={accept} />}
 
       <div className="qp-actions">
-        <MicButton disabled={busy} onTake={setTaking} onText={t => setText(cur => appendTranscript(cur, t, PROMPT_CAP))} />
+        <MicButton dictation={dictation} disabled={busy} />
         <button
           type="button"
           className="qp-send"

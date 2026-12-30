@@ -69,7 +69,7 @@ The UI guards it from the other end. The field takes the server's own bounds, mi
 every value the store keeps, up to 1800s:
 
 ```tsx
-// client/src/components/settings/SettingsView.tsx:394-400
+// client/src/components/settings/SettingsView.tsx:408-414
                     <NumberField
                       value={server.state.answerSecs}
                       min={ANSWER_SECS_MIN}
@@ -83,7 +83,7 @@ Above 615 (the installed 630 less the hooks' 15s margin), it warns and names the
 `client/src/lib/answerWindow.ts`, whose `HOOK_TIMEOUT_SECS` a test pins to the installer's 630:
 
 ```tsx
-// client/src/components/settings/SettingsView.tsx:415-424
+// client/src/components/settings/SettingsView.tsx:429-438
                   {needsHookTimeoutRaise(server.state.answerSecs) && (
                     <div className="set-warn">
                       <span>⚠</span>
@@ -99,7 +99,7 @@ Above 615 (the installed 630 less the hooks' 15s margin), it warns and names the
 Meanwhile the server clamps to a *wider* bound:
 
 ```ts
-// server/lib/settings.ts:53-56
+// server/lib/settings.ts:60-63
 export const DEFAULT_ANSWER_SECS = 600;
 /** Mirrors `MIN_TIMEOUT_MS` / `MAX_TIMEOUT_MS` in `pending.ts` — the same window. */
 export const MIN_ANSWER_SECS = 5;
@@ -163,7 +163,7 @@ Docker, CI, a second dashboard on another port. But a silently-losing UI control
 experience, so the server *detects* the override and the UI says so:
 
 ```ts
-// server/lib/settings.ts:268
+// server/lib/settings.ts:302
 export function detectEnvOverride(name: string, homeDir?: string): EnvOverride | null {
 ```
 
@@ -191,13 +191,17 @@ flowchart TD
 **Stack 1 — is the feature on?** ([`remoteState.ts`](../../../../../server/lib/remoteState.ts))
 
 ```ts
-// server/lib/remoteState.ts:54-62
+// server/lib/remoteState.ts:57-69
 export function getState(config: Config): RemoteAnswerState {
-  if (cached === null) cached = readStored() ?? config.remoteAnswer;
+  if (cached === null) {
+    const stored = readStored();
+    if (stored !== undefined) cached = stored ?? config.remoteAnswer;
+  }
+  const enabled = cached ?? config.remoteAnswer;
   return {
     available: config.remoteAnswer,
-    enabled: cached,
-    remoteAnswer: config.remoteAnswer && cached,
+    enabled,
+    remoteAnswer: config.remoteAnswer && enabled,
     persisted
   };
 }

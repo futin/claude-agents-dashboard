@@ -61,6 +61,13 @@ export function run(): number {
     }
   }));
 
+  check(test('outcome: a 2xx with persisted: false shows the reply and holds not-on-disk; persisted: true holds nothing (#1012)', () => {
+    const body = { ...ECHO, persisted: false };
+    assert.deepStrictEqual(settingsSaveOutcome(result({ body })), { refusal: { kind: 'not-on-disk' }, state: body });
+    const stored = { ...ECHO, persisted: true };
+    assert.deepStrictEqual(settingsSaveOutcome(result({ body: stored })), { refusal: null, state: stored });
+  }));
+
   // applyRefusal: which keys an outcome sets and clears
   const TOKEN: SaveRefusal = { kind: 'token' }, READ_ONLY: SaveRefusal = { kind: 'read-only' };
   const GUARD: SaveRefusal = { kind: 'guard', text: 'cross-site request refused' }, FAILED: SaveRefusal = { kind: 'failed', text: 'boom' };
@@ -76,6 +83,22 @@ export function run(): number {
   check(test('refusals: a save that lands clears a failed save only of its own keys', () => {
     const held = Object.freeze({ gitFetchSecs: FAILED, trustTailnet: FAILED, notify: TOKEN });
     assert.deepStrictEqual(applyRefusal(held, ['trustTailnet'], null), { gitFetchSecs: FAILED });
+  }));
+
+  const NOT_ON_DISK: SaveRefusal = { kind: 'not-on-disk' };
+  check(test('refusals: a save that is not on disk is held under its own keys and clears a 403 held elsewhere, as any accepted write does (#1012)', () => {
+    assert.deepStrictEqual(applyRefusal({ idleSecs: TOKEN }, ['trustTailnet'], NOT_ON_DISK), { trustTailnet: NOT_ON_DISK });
+    assert.deepStrictEqual(applyRefusal({ gitFetchSecs: NOT_ON_DISK }, ['trustTailnet'], NOT_ON_DISK), { gitFetchSecs: NOT_ON_DISK, trustTailnet: NOT_ON_DISK });
+  }));
+  check(test('refusals: a save that reaches the disk clears not-on-disk under every key, because it stores the whole file; a refused one clears none', () => {
+    const held = Object.freeze({ trustTailnet: NOT_ON_DISK, gitFetchSecs: NOT_ON_DISK });
+    assert.deepStrictEqual(applyRefusal(held, ['notify'], null), {});
+    assert.deepStrictEqual(applyRefusal(held, ['notify'], TOKEN), { ...held, notify: TOKEN });
+  }));
+  check(test('refusals: a failed save of another setting outlasts both a save that is not on disk and one that is', () => {
+    const held = applyRefusal({ idleSecs: FAILED }, ['trustTailnet'], NOT_ON_DISK);
+    assert.deepStrictEqual(held, { idleSecs: FAILED, trustTailnet: NOT_ON_DISK });
+    assert.deepStrictEqual(applyRefusal(held, ['notify'], null), { idleSecs: FAILED });
   }));
 
   // distinctRefusals: what one card draws

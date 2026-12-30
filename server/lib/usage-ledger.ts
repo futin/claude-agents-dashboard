@@ -90,8 +90,8 @@ export interface LedgerOwners {
   accountAt(rec: { sessionId: string; atMs: number; desktop: boolean; owner: string | null }): string | null;
   /** Whether a record came along when the session was copied: the original has spent it already. */
   copied(sessionId: string, atMs: number): boolean;
-  /** The account a transcript names itself; asked once per session, when its first new record names none. */
-  ownerOf(sessionId: string): string | null;
+  /** The account a transcript names itself; asked once per session, when its first new record names none. Undefined when it could not be read: asked again. */
+  ownerOf(sessionId: string): string | null | undefined;
 }
 
 /**
@@ -443,8 +443,11 @@ function noteOwner(raw: unknown, sessionId: string): void {
 
 function accountOfEvent(event: UsageEvent, sessionId: string, owners: LedgerOwners): string | null {
   let owner = sessionOwners.get(sessionId);
-  if (owner === undefined) sessionOwners.set(sessionId, owner = owners.ownerOf(sessionId));
-  return owners.accountAt({ sessionId, atMs: event.ts, desktop: event.surface === 'claude-desktop', owner });
+  if (owner === undefined) {
+    owner = owners.ownerOf(sessionId);
+    if (owner !== undefined) sessionOwners.set(sessionId, owner);
+  }
+  return owners.accountAt({ sessionId, atMs: event.ts, desktop: event.surface === 'claude-desktop', owner: owner ?? null });
 }
 
 /**
@@ -585,7 +588,8 @@ export function rotateLedgerIfNeeded(dir?: string, maxBytes: number = MAX_LEDGER
 }
 
 export interface LedgerTickOptions {
-  dir?: string;
+  /** Where the one ledger is; a function is asked when the line is written, for a file that may move during the walk. */
+  dir?: string | (() => string | undefined);
   root?: string;
   nowMs?: number;
   owners?: LedgerOwners;
@@ -614,7 +618,7 @@ export function recordLedgerTick(opts?: LedgerTickOptions): Promise<void> {
 /** The ledgers one tick writes to, and the events of each. */
 function shares(events: UsageEvent[], opts?: LedgerTickOptions): { dir?: string; own: UsageEvent[]; always: boolean }[] {
   const owners = opts?.owners;
-  if (!owners) return [{ dir: opts?.dir, own: events, always: true }];
+  if (!owners) return [{ dir: typeof opts?.dir === 'function' ? opts.dir() : opts?.dir, own: events, always: true }];
   const known = new Set(owners.accounts);
   return [
     ...owners.accounts.map(uuid => ({ dir: owners.dirOf(uuid), own: events.filter(e => e.account === uuid), always: true })),

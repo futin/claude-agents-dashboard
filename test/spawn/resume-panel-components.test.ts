@@ -31,15 +31,21 @@ export async function run(): Promise<number> {
   g.MediaRecorder = FakeRecorder;
   Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) } });
   const { default: Panel } = await import('../../client/src/components/ResumePanel.js');
+  const { useDictation } = await import('../../client/src/hooks/useDictation.js');
+  const { appendTranscript } = await import('../../client/src/lib/dictation.js');
+  /** What the panel said about its composer being on screen. */
+  const composer: boolean[] = [];
+  const onComposer = (shown: boolean) => { composer.push(shown); };
   /** What the box holds, readable also while the resuming note stands in for it. */
   let held = '';
   /** Typed texts a next-step tap set aside, which `ChatDrawer` shows in a note. */
   const asides: string[] = [];
   /** Holds the box's text, as `ChatDrawer` does. */
-  function ResumePanel(props: Omit<Parameters<typeof Panel>[0], 'text' | 'setText' | 'onAside'>) {
+  function ResumePanel(props: Omit<Parameters<typeof Panel>[0], 'text' | 'setText' | 'onAside' | 'dictation' | 'onComposer'>) {
     const [text, setText] = useState('');
     held = text;
-    return h(Panel, { ...props, text, setText, onAside: t => asides.push(t) });
+    const dictation = useDictation(t => setText(cur => appendTranscript(cur, t, 4000)));
+    return h(Panel, { ...props, text, setText, dictation, onComposer, onAside: t => asides.push(t) });
   }
   const { resetTranscribeCache } = await import('../../client/src/hooks/useTranscribeAvailable.js');
   const { OWN_REPLY_PLACEHOLDER } = await import('../../client/src/components/ComposerSuggestion.js');
@@ -99,9 +105,11 @@ export async function run(): Promise<number> {
       const m = await mount({ suggestion: 'ship it' });
       await keyDown(box(m), 'Tab');
       assert.strictEqual(box(m).value, 'ship it');
+      assert.strictEqual(composer.at(-1), true);
       await keyDown(box(m), 'Enter');
       assert.deepStrictEqual(spawnBodies(), [{ prompt: 'ship it', resume: 'sess-1' }]);
       assert.ok(m.container.querySelector('.qpanel.sent'), 'sent');
+      assert.strictEqual(composer.at(-1), false, 'the note stands in for the composer');
       await m.unmount();
     }));
 

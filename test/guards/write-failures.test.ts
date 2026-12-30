@@ -84,7 +84,7 @@ export function run(): number {
     assert.deepStrictEqual(hits(withFile(remote, '')), [remote]);
     assert.deepStrictEqual(hits(withFile(remote, `${sources.get(remote)}\nvoid postWrite('/api/x', { token });`)), [remote], 'a new call in a listed file');
     assert.deepStrictEqual(hits(withFile(drawer, '')), [drawer], 'a silent call that is gone');
-    assert.deepStrictEqual(problems(sources, { ...WORDED_BY, 'hooks/useGone.ts': ['failedWriteText', 1] }), ['hooks/useGone.ts: is in WORDED_BY but does not exist']);
+    assert.deepStrictEqual(problems(sources, { ...WORDED_BY, 'hooks/useNoSuchWrite.ts': ['failedWriteText', 1] }), ['hooks/useNoSuchWrite.ts: is in WORDED_BY but does not exist']);
   }));
 
   console.log(`\n  ${p} passed, ${f} failed`);

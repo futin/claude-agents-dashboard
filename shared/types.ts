@@ -621,6 +621,8 @@ export interface UsageHistoryResponse extends UsageRecording {
   fiveHour: UsageHistoryWindow[];
   weekly: UsageHistoryWindow[];
   gaps: UsageHistoryGap[];
+  /** Time of the newest reading before the range. Present only when the range holds no reading and the log holds an older one, so the view can say when the history ends. */
+  lastT?: number;
   /** Present only when the read failed; the series are then empty and one gap covers the range. */
   error?: true;
 }
@@ -2043,12 +2045,17 @@ export interface HookInfo {
   /** Lifecycle event: PreToolUse | Notification | Stop | SessionStart | … */
   event: string;
   matcher: string | null;
-  /** Secret-shaped values (`Bearer …`, `TOKEN=…`, URL query values, raw credentials) are redacted server-side (#408). */
+  /** 'command' | 'http' | 'prompt' | 'agent' | 'mcp_tool', or whatever else the file says; 'command' when it names none. */
+  type: string;
+  /**
+   * What the hook runs: a command line, an `http` hook's URL, a `prompt` or `agent` hook's prompt, an `mcp_tool` hook's `<server>/<tool>`. Empty when the type
+   * is unknown or its own field is missing. Secret-shaped values (`Bearer …`, `TOKEN=…`, URL query values, raw credentials) are redacted server-side (#408).
+   */
   command: string;
   source: ItemSource;
   /** Absolute path of the file that declared it: a settings.json, a plugin's hooks file or its plugin.json. */
   declaredIn: string;
-  /** Referenced script when resolvable inside an allowed root, else null. */
+  /** Script a 'command' hook runs, when resolvable inside an allowed root, else null. */
   scriptPath: string | null;
 }
 
@@ -2069,6 +2076,10 @@ export interface PluginInfo {
   version: string | null;
   description: string | null;
   installPath: string;
+  /** Scope of the install record read ('user' | 'project' | 'local'), the `user` one when there are several; null when the record names none. */
+  scope: string | null;
+  /** The project a 'project' or 'local' install works in, when the record names it. */
+  projectPath: string | null;
   /** From settings.json enabledPlugins. */
   enabled: boolean;
   /** .claude-plugin/plugin.json when present. */
@@ -2187,7 +2198,7 @@ export interface PinOrderRequest {
 }
 
 /**
- * Payload of `GET /api/pins`, and of a successful `POST /api/pins` (#161) or `POST /api/pins/order`. A write route whose change saved but whose payload could
+ * Payload of `GET /api/pins`, and of a successful `POST /api/pins` (#161) or `POST /api/pins/order`. A write route whose change stands but whose payload could
  * not be rebuilt answers {@link PinsSavedError} instead.
  */
 export interface PinsResponse {
@@ -2203,6 +2214,8 @@ export interface PinsResponse {
   older: ProjectRef[];
   /** The server's home dir, so the UI can show paths as `~/…`. */
   home: string;
+  /** False when the settings file, which holds the pins, couldn't be written the last time: what is shown won't survive a restart. */
+  persisted: boolean;
 }
 
 /** The 500 body of a pin write that stood: `saved` tells it apart from a refused write, whose 500 carries `error` alone (#361). */

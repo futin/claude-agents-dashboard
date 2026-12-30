@@ -179,7 +179,7 @@ for (const trunkLog of ['with', 'without']) {
     const fresh = out.survey.branches.find((b) => b.name === 'fresh')
     assert.equal(fresh.proof, 'M2')
     assert.equal(fresh.unstarted, true)
-    assert.equal(fresh.reason, 'no commits of its own yet (M2)')
+    assert.equal(fresh.reason, 'merged, but may have no commits of its own yet (M2)')
     assert.deepEqual(out.survey.unattended, {})
     assert.deepEqual(out.apply.results, [])
     assert.equal(fs.readFileSync(path.join(wt, 'new.txt'), 'utf8'), 'the only copy\n')

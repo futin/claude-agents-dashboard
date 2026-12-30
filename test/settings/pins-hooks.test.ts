@@ -16,7 +16,7 @@ export async function run(): Promise<number> {
   const dom: Dom = installDom();
   const { usePins } = await import('../../client/src/hooks/usePins.js');
   const { answerTokenStore } = await import('../../client/src/lib/answerToken.js');
-  const { TOKEN_TEXT, SAVED_NO_LIST_TEXT, NETWORK_TEXT, RELOADED_TEXT } = await import('../../client/src/lib/pinWrite.js');
+  const { TOKEN_TEXT, SAVED_NO_LIST_TEXT, NETWORK_TEXT, NOT_ON_DISK_TEXT, RELOADED_TEXT } = await import('../../client/src/lib/pinWrite.js');
   const { READ_ONLY_TEXT } = await import('../../client/src/lib/writeRefusal.js');
   let p = 0, f = 0;
   const tally = (ok: boolean) => { if (ok) p++; else f++; };
@@ -54,41 +54,56 @@ export async function run(): Promise<number> {
     const r = await renderHook(() => usePins(), undefined);
     let release: (res: Response) => void = () => {};
     rt.write = () => new Promise<Response>(res => { release = res; });
-    let out: Promise<string | null> = Promise.resolve(null);
+    let out: Promise<unknown> = Promise.resolve(null);
     await act(async () => { out = r.result.current.setPin('-b', true); });
     assert.strictEqual(dom.calls.at(-1)!.url, '/api/pins');
     assert.deepStrictEqual(bodyOf(), { dirName: '-b', pinned: true });
     assert.strictEqual(auth(), 'Bearer tok');
     assert.strictEqual(r.result.current.busy, '-b');
     release(json(list('-a', '-b')));
-    let text: string | null = 'unset';
-    await act(async () => { text = await out; });
-    assert.strictEqual(text, null);
+    let change: unknown;
+    await act(async () => { change = await out; });
+    assert.deepStrictEqual(change, { stands: true, text: null });
     assert.deepStrictEqual(order(r.result.current.pins), ['-a', '-b']);
     assert.strictEqual(r.result.current.busy, null);
     await r.unmount();
   }));
 
-  tally(await test('usePins: each refused or unlisted setPin returns its text, keeps the rows and clears busy', async () => {
+  tally(await test('usePins: each refused or unlisted setPin returns its text and whether the change stands, keeps the rows and clears busy', async () => {
     const rt = routes(() => list('-a'));
     const r = await renderHook(() => usePins(), undefined);
-    const cases: [() => unknown, string][] = [
-      [() => json({ ok: true }), SAVED_NO_LIST_TEXT],
-      [() => { throw new Error('offline'); }, NETWORK_TEXT],
-      [() => json({ error: 'bad token' }, 403), TOKEN_TEXT],
-      [() => json({ error: 'read-only from this network' }, 403), READ_ONLY_TEXT],
-      [() => json({ error: 'pins file unreadable' }, 500), 'pins file unreadable'],
-      [() => json({ error: 'list failed', saved: true }, 500), 'list failed'],
-      [() => json(null, 500), 'Failed (500).']
+    const cases: [() => unknown, string, boolean][] = [
+      [() => json({ ok: true }), SAVED_NO_LIST_TEXT, true],
+      [() => { throw new Error('offline'); }, NETWORK_TEXT, false],
+      [() => json({ error: 'bad token' }, 403), TOKEN_TEXT, false],
+      [() => json({ error: 'read-only from this network' }, 403), READ_ONLY_TEXT, false],
+      [() => json({ error: 'pins file unreadable' }, 500), 'pins file unreadable', false],
+      [() => json({ error: 'list failed', saved: true }, 500), 'list failed', true],
+      [() => json(null, 500), 'Failed (500).', false]
     ];
-    for (const [write, want] of cases) {
+    for (const [write, want, stands] of cases) {
       rt.write = write;
-      let text: string | null = null;
-      await act(async () => { text = await r.result.current.setPin('-a', false); });
-      assert.strictEqual(text, want);
+      let change: unknown;
+      await act(async () => { change = await r.result.current.setPin('-a', false); });
+      assert.deepStrictEqual(change, { stands, text: want });
       assert.deepStrictEqual(order(r.result.current.pins), ['-a'], `${want}: the rows stay`);
       assert.strictEqual(r.result.current.busy, null);
     }
+    await r.unmount();
+  }));
+
+  tally(await test('usePins: a pin and a reorder answered persisted: false take the reply\'s rows and return the not-on-disk text (#1012)', async () => {
+    const rt = routes(() => list('-a'));
+    const r = await renderHook(() => usePins(), undefined);
+    rt.write = () => json({ ...list('-a', '-b'), persisted: false });
+    let out: unknown;
+    await act(async () => { out = await r.result.current.setPin('-b', true); });
+    assert.deepStrictEqual(out, { stands: true, text: NOT_ON_DISK_TEXT });
+    assert.deepStrictEqual(order(r.result.current.pins), ['-a', '-b']);
+    rt.write = () => json({ ...list('-b', '-a'), persisted: false });
+    await act(async () => { out = await r.result.current.reorder(['-b', '-a']); });
+    assert.strictEqual(out, NOT_ON_DISK_TEXT);
+    assert.deepStrictEqual(order(r.result.current.pins), ['-b', '-a']);
     await r.unmount();
   }));
 

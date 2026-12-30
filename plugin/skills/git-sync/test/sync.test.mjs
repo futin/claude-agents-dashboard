@@ -665,3 +665,80 @@ test('T4.32 a call that only reads starts the supervisor in a partial clone only
   assert.equal(git(p.dir, ['checkout', '-q', '--detach', 'HEAD'], { env }).status, 0)
   assert.equal(started(), 2, 'a command that changes the tree has the limit from the start')
 })
+
+// #1002, R68: a world whose trunk is `master`, as an older repo's is, and whose origin then renamed it to `to`, as GitHub's branch rename does.
+function renamedTrunk(t, to) {
+  const w = world(t)
+  w.git(w.a, 'branch', '-m', 'main', 'master')
+  w.git(w.a, 'push', '-u', 'origin', 'master')
+  w.git(w.origin, 'symbolic-ref', 'HEAD', 'refs/heads/master')
+  w.git(w.a, 'push', 'origin', '--delete', 'main')
+  w.git(w.a, 'remote', 'set-head', 'origin', 'master')
+  w.git(w.origin, 'branch', '-m', 'master', to)
+  return w
+}
+const originHead = (w) => w.git(w.a, 'symbolic-ref', 'refs/remotes/origin/HEAD')
+
+for (const to of ['main', 'develop']) {
+  test(`T4.33 origin renamed its default branch from master to ${to}: the first sync follows it, and so does the next run (R68)`, (t) => {
+    const w = renamedTrunk(t, to)
+    // A release branch by the name the fallback would try first.
+    if (to !== 'main') w.git(w.origin, 'branch', 'main', to)
+    assert.equal(w.cli(w.a, ['preflight']).json.trunk, 'master')
+    const { json } = w.cli(w.a, ['sync'])
+    assert.equal(json.ok, true, JSON.stringify(json))
+    assert.equal(json.trunk, to)
+    assert.equal(json.switchedFrom, 'master')
+    assert.equal(w.git(w.a, 'branch', '--show-current'), to)
+    assert.equal(originHead(w), `refs/remotes/origin/${to}`)
+    assert.equal(w.cli(w.a, ['preflight']).json.trunk, to)
+  })
+}
+
+test('T4.34 origin renamed its default branch while a file is uncommitted: held, under the new trunk name, with the checkout left alone (R59, R68)', (t) => {
+  const w = renamedTrunk(t, 'main')
+  fs.writeFileSync(path.join(w.a, 'new.txt'), 'x\n')
+  const { json } = w.cli(w.a, ['sync'])
+  assert.equal(json.ok, true, JSON.stringify(json))
+  assert.deepEqual(json.held, { count: 1, files: ['new.txt'] })
+  assert.equal(json.trunk, 'main')
+  assert.equal(json.switchedFrom, null)
+  assert.equal(w.git(w.a, 'branch', '--show-current'), 'master')
+  assert.equal(originHead(w), 'refs/remotes/origin/main')
+})
+
+test('T4.35 origin renamed its default branch and set-head fails: the sync stops with no-upstream under the old name (R68)', (t) => {
+  const w = renamedTrunk(t, 'main')
+  w.failGit('remote set-head origin --auto')
+  const result = w.cli(w.a, ['sync'])
+  assert.equal(result.status, 2, result.stdout + result.stderr)
+  assert.equal(result.json.stop, 'no-upstream')
+  assert.equal(result.json.detail.trunk, 'master')
+  assert.equal(result.stderr, '')
+})
+
+test('T4.36 an origin/HEAD whose branch exists is never changed, and without one the trunk is still main (R68)', (t) => {
+  const w = world(t)
+  w.git(w.a, 'push', 'origin', 'main:refs/heads/release')
+  w.git(w.a, 'remote', 'set-head', 'origin', 'release')
+  const chosen = w.cli(w.a, ['sync']).json
+  assert.equal(chosen.trunk, 'release', JSON.stringify(chosen))
+  assert.equal(originHead(w), 'refs/remotes/origin/release')
+
+  w.git(w.a, 'remote', 'set-head', 'origin', '--delete')
+  const unset = w.cli(w.a, ['sync']).json
+  assert.equal(unset.ok, true, JSON.stringify(unset))
+  assert.equal(unset.trunk, 'main')
+})
+
+// A fetch creates an unset `origin/HEAD` from git 2.48 on, so the name read before it can be the old one while every later phase reads the new one.
+test('T4.37 origin renamed its default branch and origin/HEAD is unset: the first sync follows it (R68)', (t) => {
+  const w = renamedTrunk(t, 'main')
+  w.git(w.a, 'remote', 'set-head', 'origin', '--delete')
+  assert.equal(w.cli(w.a, ['preflight']).json.trunk, 'master')
+  const { json } = w.cli(w.a, ['sync'])
+  assert.equal(json.ok, true, JSON.stringify(json))
+  assert.equal(json.trunk, 'main')
+  assert.equal(json.switchedFrom, 'master')
+  assert.equal(w.cli(w.a, ['preflight']).json.trunk, 'main')
+})

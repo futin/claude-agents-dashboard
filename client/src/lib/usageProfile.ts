@@ -398,6 +398,10 @@ function hrs(n: number): string {
  * week look spent. The crossing warns whenever there *is* a crossing — that one
  * is the forecast, and its existence is the finding.
  *
+ * A week already spent has nothing left to project: the server's `exhaustAt` is
+ * then the present moment, so the tile states the limit instead, in the words
+ * `forecastOf` (`usageAccounts.ts`) uses for the same state.
+ *
  * `hasWalk` separates the two meanings a null `exhaustAt` used to carry. The
  * server sends null both for "the walk was run and never crossed" and for "no
  * walk could be run at all" (`walkAbsent`, `api.ts`), and only the first of
@@ -425,15 +429,24 @@ export function forecastStats(opts: {
   const resetMs = resetsAt ? Date.parse(resetsAt) : Number.NaN;
   const crossMs = exhaustAt ? Date.parse(exhaustAt) : Number.NaN;
 
+  const resetHour = Number.isFinite(resetMs) ? fmtWalkHour(new Date(resetMs).toISOString(), offsetMinutes) : null;
+  const spent = utilizationPct !== null && utilizationPct >= 100;
+
   return [
     {
       key: 'window',
       label: 'Weekly window',
       value: utilizationPct === null ? '—' : `${Math.round(utilizationPct)}%`,
-      sub: Number.isFinite(resetMs) ? `resets ${fmtWalkHour(new Date(resetMs).toISOString(), offsetMinutes)}` : '',
+      sub: resetHour !== null ? `resets ${resetHour}` : '',
       warn: utilizationPct !== null && utilizationPct >= 80
     },
-    {
+    spent ? {
+      key: 'crossing',
+      label: 'Weekly limit',
+      value: 'Used up',
+      sub: resetHour !== null ? `until the ${resetHour} reset` : 'until it resets',
+      warn: true
+    } : {
       key: 'crossing',
       label: 'Projected crossing',
       value: !hasWalk ? '—' : Number.isFinite(crossMs) ? fmtWalkHour(new Date(crossMs).toISOString(), offsetMinutes) : 'none',

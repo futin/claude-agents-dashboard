@@ -345,6 +345,55 @@ export function world(t, { host = 'github.com' } = {}) {
     fs.chmodSync(file, 0o755)
   }
 
+  // Signs every commit made from here on with a fake gpg, and turns `log.showSignature` on: git then prints the three verifier lines before each signed
+  // commit it logs, on stdout. The program answers git's two calls, `-bsau <key>` to sign and `--verify` to check.
+  function signCommits() {
+    const gpg = path.join(root, 'fake-gpg')
+    const lines = ['Signature made Mon Dec 28 12:00:00 2026 UTC', '               using RSA key 0123456789ABCDEF', 'Good signature from "Git Sync Test"']
+    fs.writeFileSync(
+      gpg,
+      [
+        `#!${process.execPath}`,
+        `require('fs').readFileSync(0)`,
+        `if (process.argv.includes('--verify')) {`,
+        `  process.stdout.write('\\n[GNUPG:] GOODSIG 0123456789ABCDEF Git Sync Test\\n')`,
+        `  process.stderr.write(${JSON.stringify(lines.map((l) => `gpg: ${l}\n`).join(''))})`,
+        `} else {`,
+        `  process.stdout.write('-----BEGIN PGP SIGNATURE-----\\n\\nZmFrZQ==\\n-----END PGP SIGNATURE-----\\n')`,
+        `  process.stderr.write('\\n[GNUPG:] SIG_CREATED D 1 8 00 0 0\\n')`,
+        `}`,
+        '',
+      ].join('\n'),
+      { mode: 0o755 },
+    )
+    fs.chmodSync(gpg, 0o755)
+    fs.appendFileSync(gitconfigPath, `[gpg]\n\tprogram = ${gpg}\n[commit]\n\tgpgsign = true\n[log]\n\tshowSignature = true\n`)
+  }
+
+  // Puts a `git-lfs` on PATH that records each call (argv, stdin, and origin's branches at that moment), then exits as told, or hangs. Returns a reader of
+  // the calls. The real one is never on this PATH, so without this stub a world has no git-lfs.
+  function stubLfs({ exit = 0, stderr = '', hang = false } = {}) {
+    const log = path.join(root, 'lfs.jsonl')
+    const file = path.join(stubsDir, 'git-lfs')
+    fs.writeFileSync(
+      file,
+      [
+        `#!${process.execPath}`,
+        `const fs = require('fs')`,
+        `const refs = require('child_process').execFileSync(${JSON.stringify(REAL_GIT)}, ['for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads/'], {`,
+        `  cwd: ${JSON.stringify(originPath)}, env: { PATH: process.env.PATH, GIT_DIR: ${JSON.stringify(originPath)} }, encoding: 'utf8' })`,
+        `const call = { argv: process.argv.slice(2), stdin: fs.readFileSync(0, 'utf8'), origin: refs.split('\\n').filter(Boolean) }`,
+        `fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(call) + '\\n')`,
+        `process.stderr.write(${JSON.stringify(stderr)})`,
+        hang ? `setTimeout(() => {}, 60_000)` : `process.exitCode = ${exit}`,
+        '',
+      ].join('\n'),
+      { mode: 0o755 },
+    )
+    fs.chmodSync(file, 0o755)
+    return () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : [])
+  }
+
   // Resolves a Ctx the way a subcommand would, but against this world's sandboxed env — so a
   // direct-import test can call `context()` itself without falling through to the test process's
   // own ambient HOME/PATH/global gitconfig (constraints.md: the suite never touches those).
@@ -352,5 +401,5 @@ export function world(t, { host = 'github.com' } = {}) {
     return context(dir, { env })
   }
 
-  return { root, origin: originPath, a: aPath, b: bPath, env, git, gitIn, commit, stub, ghKnows, calls, cli, start, stallPush, partialClone, logFetches, logGit, failGit, ctx, rules }
+  return { root, origin: originPath, a: aPath, b: bPath, env, git, gitIn, commit, stub, ghKnows, calls, cli, start, stallPush, partialClone, logFetches, logGit, failGit, signCommits, stubLfs, ctx, rules }
 }

@@ -65,6 +65,9 @@ control (the type is a column now, not a collapsible header) and the
 - **Scopes:** global = `~/.claude/{skills,agents,commands,rules,hooks,CLAUDE.md,settings*}`
   **plus every installed plugin's subtree** (`plugins/installed_plugins.json` →
   installPath → skills/agents/commands/rules/hooks), items tagged `plugin:<name>`.
+  A plugin installed at several scopes is read from its `user` record, else the first one (`pickInstallRecord`, `lib/install-record.ts`, the one home of that
+  choice). One with no `user` record stays in this list, because moving it would hide it from anyone who has not pinned that project; its badge names the
+  scope instead (`v1.0 · project`), and its detail shows the project's path when the record has one (#1011).
   Project = `<cwd>/.claude/*` + root CLAUDE.md, items tagged `project`. **MCP servers**, in Claude Code's own scope names:
   global lists `user` (root `mcpServers` of the identity file, see below) then `plugin:<name>` (what the plugin declares,
   see the next bullet); a project lists `local` (`projects[<cwd>].mcpServers` of
@@ -118,6 +121,19 @@ control (the type is a column now, not a collapsible header) and the
   refused, as Claude Code refuses it, and a project's own `.mcp.json` is read wrapped only. A server name declared twice in one plugin is one row, from the
   later declaration; hooks never replace each other. Not read: the manifest's `skills`, `agents` and `commands`, and a `.mcpb`/`.dxt` bundle or a URL
   named by `mcpServers`.
+- **Hook types (#1011):** every handler Claude Code knows gets a row, in settings and in plugins, and `HookInfo.command` says what it runs:
+
+  | `type` | `command` in the row | Label in the detail |
+  |---|---|---|
+  | `command`, or none and a `command` string | the command line | command |
+  | `http` | the `url` | url |
+  | `prompt`, `agent` | the `prompt` | prompt |
+  | `mcp_tool` | `<server>/<tool>` | tool |
+  | any other | empty | none, only the type |
+
+  All of it is scrubbed server-side. A handler that lacks its own field keeps its row with an empty `command`, and the list shows the type instead; only a
+  `command` hook without a command line, or a handler with neither a type nor a command, gets no row. `scriptPath` is resolved for a `command` hook alone. A
+  handler's `headers`, `input`, `allowedEnvVars` and `args` are not in the payload; the "declared in" file shows them, redacted.
 - **Pinned projects (#161):** the list is recent ∪ pinned. `api.ts` passes the stored pins
   (`settings.ts` `getPinnedProjects()`) into `listRecentProjects` as `pinnedDirs`, the same injection
   as `archivedIds`; a pinned dir with nothing inside the lookback contributes its newest transcript at
@@ -149,6 +165,9 @@ control (the type is a column now, not a collapsible header) and the
   `POST /api/pins/order`, which `setPinOrder` accepts only as an exact permutation of the stored pins — anything else is a 409, so a tab that missed a pin
   or an unpin elsewhere can neither drop nor resurrect one by reordering. A dead pin must be in the order like any other. There is no membership check
   against the enumerated projects, unlike pinning: a permutation of the stored list cannot add a dir, which is the property that check protects.
+  A pin, unpin or reorder that could not be written to disk still answers 200 and stands until the restart; `PinsResponse.persisted` is then false, and the page
+  that sent it follows the change through and shows a note (`pinWriteOutcome`, `lib/pinWrite.ts`, #1012). On Management › Projects the
+  note goes with the next pin, unpin or reorder that reaches the disk.
 - **The Management › Projects page** (`management/ProjectsView.tsx`) draws on the app ground under its own band, "Management · Projects", which carries the
   "every device" scope pill (the pins are server-stored) and says a pin keeps a project in the launch sheet however long ago its last session was. Under the
   band a toolbar holds a Tiles | Columns | Lists `.seg` switcher and one filter box (Enter pins the first offered match and clears the box), then two groups:

@@ -389,7 +389,7 @@ export function composeReason(questions: PendingQuestionItem[], answers: Questio
         stroke="var(--line)" stroke-width="1.5" marker-end="url(#ar-held)"/><text x="484" y="378" fill="var(--muted)" font-size="11" text-anchor="start">settle → clear, delete, resolve</text><line x1="440" y1="409" x2="88" y2="409" stroke="var(--accent)"
     stroke-width="1.5" marker-end="url(#ar-held)"/><text x="264" y="403" fill="var(--muted)" font-size="11" text-anchor="middle">resolve fires → curl returns</text></svg></div><p class="caption">The handler’s job is to NOT answer. The socket stays open until the store settles the entry.</p>
 <p>The whole mechanism is six lines:</p>
-<pre><code>// server/api.ts:994-1000
+<pre><code>// server/api.ts:1010-1016
 let questionId = '';
 res.on('close', () =&gt; { if (questionId) cancelPending(sessionId, questionId); });
 questionId = register(sessionId, questions, clampTimeout(body.timeoutMs), (result: WaitResult) =&gt; {
@@ -398,7 +398,7 @@ questionId = register(sessionId, questions, clampTimeout(body.timeoutMs), (resul
 });
 if (res.destroyed) cancelPending(sessionId, questionId);</code></pre>
 <p><strong>Why the push comes last:</strong></p>
-<pre><code>// server/api.ts:1002-1003
+<pre><code>// server/api.ts:1018-1019
 // Last, so a refused registration never pushes. Returns immediately — the
 // response above stays held either way.</code></pre>
 <p>Every gate that can reject the registration runs before <code>maybeSend</code>, so you never get a "question waiting" buzz for a question that was rejected as malformed.</p>
@@ -445,7 +445,7 @@ if (res.destroyed) cancelPending(sessionId, questionId);</code></pre>
        font-family="ui-monospace, SFMono-Regular, Menlo, monospace"><text x="310" y="306">Cancelled</text></g><text x="414" y="306" fill="var(--muted)" font-size="11" text-anchor="start">no resolve — nobody left</text><line x1="358" y1="54" x2="300" y2="280" stroke="var(--line)"
     stroke-width="1.5" marker-end="url(#ar-race)"/><text x="208" y="306" fill="var(--muted)" font-size="11" text-anchor="end">socket closes</text></svg></div><p class="caption">Only Cancelled skips resolve — a closed socket means there is nobody left to answer to.</p>
 <p><code>Cancelled</code> is the one that needed care. The hook dying — Ctrl-C, CLI hook timeout, session interrupted — shows up only as a closed socket:</p>
-<pre><code>// server/api.ts:990-993
+<pre><code>// server/api.ts:1006-1009
 // The hook's socket closing IS the signal that nobody is waiting any more
 // (session interrupted, hook killed, CLI hook timeout). Listen before
 // registering, and re-check after, so a socket that dies during the body read
@@ -849,7 +849,7 @@ async function afkClausePasses(policy: NotifyPolicy, ctx: PredicateContext): Pro
 # raising it past ~615s means raising this number too.</code></pre>
 <p>If the CLI's <code>timeout</code> is smaller than the window, <strong>the CLI kills the hook mid-wait</strong> — which degrades to the terminal dialog. Even a misconfigured ladder fails safe.</p>
 <p>The UI guards it from the other end. The field takes the server's own bounds, mirrored in <code>client/src/lib/settingsBounds.ts</code>, so it offers every value the store keeps, up to 1800s:</p>
-<pre><code>// client/src/components/settings/SettingsView.tsx:394-400
+<pre><code>// client/src/components/settings/SettingsView.tsx:408-414
                     &lt;NumberField
                       value={server.state.answerSecs}
                       min={ANSWER_SECS_MIN}
@@ -858,7 +858,7 @@ async function afkClausePasses(policy: NotifyPolicy, ctx: PredicateContext): Pro
                       onCommit={answerSecs =&gt; void server.save({ answerSecs })}
                     /&gt;</code></pre>
 <p>Above 615 (the installed 630 less the hooks' 15s margin), it warns and names the exact number you would need. Both numbers come from <code>client/src/lib/answerWindow.ts</code>, whose <code>HOOK_TIMEOUT_SECS</code> a test pins to the installer's 630:</p>
-<pre><code>// client/src/components/settings/SettingsView.tsx:415-424
+<pre><code>// client/src/components/settings/SettingsView.tsx:429-438
                   {needsHookTimeoutRaise(server.state.answerSecs) &amp;&amp; (
                     &lt;div className="set-warn"&gt;
                       &lt;span&gt;⚠&lt;/span&gt;
@@ -870,7 +870,7 @@ async function afkClausePasses(policy: NotifyPolicy, ctx: PredicateContext): Pro
                     &lt;/div&gt;
                   )}</code></pre>
 <p>Meanwhile the server clamps to a <em>wider</em> bound:</p>
-<pre><code>// server/lib/settings.ts:53-56
+<pre><code>// server/lib/settings.ts:60-63
 export const DEFAULT_ANSWER_SECS = 600;
 /** Mirrors `MIN_TIMEOUT_MS` / `MAX_TIMEOUT_MS` in `pending.ts` — the same window. */
 export const MIN_ANSWER_SECS = 5;
@@ -901,7 +901,7 @@ _hook_secs() {
 <p>The probe is already happening — it is gate 1 — so piggybacking two integers on it costs nothing.</p>
 <p><strong>The bad alternative</strong> is a <code>GET /api/settings</code> call. That doubles the latency added to <em>every</em> permission prompt and tool call in every session, to fetch two numbers that were already in flight.</p>
 <p><strong>Why the env var wins over the UI:</strong> it is the escape hatch for a setup the UI cannot model — Docker, CI, a second dashboard on another port. But a silently-losing UI control is a bad experience, so the server <em>detects</em> the override and the UI says so:</p>
-<pre><code>// server/lib/settings.ts:268
+<pre><code>// server/lib/settings.ts:302
 export function detectEnvOverride(name: string, homeDir?: string): EnvOverride | null {</code></pre>
 <p>It checks both the shell environment and the <code>env</code> block of every login folder's <code>settings.json</code>, and the Settings page renders which one, with an honest disclaimer: <em>"Remove it for the value above to take effect. The dashboard won't edit that file for you."</em></p>
 <p><strong>Why not just edit that file:</strong> it is the user's global Claude Code config, shared by every project and every session. A dashboard that rewrote it to make its own slider work would be reaching far outside its remit. Reporting the conflict is the correct scope.</p>
@@ -936,13 +936,17 @@ export function detectEnvOverride(name: string, homeDir?: string): EnvOverride |
     <g fill="var(--fg)" font-size="11.5" text-anchor="middle"
        font-family="ui-monospace, SFMono-Regular, Menlo, monospace"><text x="455" y="230.83333333333334">requireAfk</text></g><text x="452" y="268" fill="var(--muted)" font-size="11" text-anchor="middle">orthogonal — governs pushes, not waits</text></svg></div><p class="caption">The hook is only ever told the product of stack 1. It never learns which layer said no.</p>
 <p><strong>Stack 1 — is the feature on?</strong> (<a href="../../../../server/lib/remoteState.ts"><code>remoteState.ts</code></a>)</p>
-<pre><code>// server/lib/remoteState.ts:54-62
+<pre><code>// server/lib/remoteState.ts:57-69
 export function getState(config: Config): RemoteAnswerState {
-  if (cached === null) cached = readStored() ?? config.remoteAnswer;
+  if (cached === null) {
+    const stored = readStored();
+    if (stored !== undefined) cached = stored ?? config.remoteAnswer;
+  }
+  const enabled = cached ?? config.remoteAnswer;
   return {
     available: config.remoteAnswer,
-    enabled: cached,
-    remoteAnswer: config.remoteAnswer &amp;&amp; cached,
+    enabled,
+    remoteAnswer: config.remoteAnswer &amp;&amp; enabled,
     persisted
   };
 }</code></pre>

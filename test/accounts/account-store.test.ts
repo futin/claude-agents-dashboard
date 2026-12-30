@@ -8,6 +8,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { knownAccounts, markRemoved, patchAccount, setDefaultAccount } from '../../server/lib/account-store.js';
+import { failListings, failReads } from '../fs-bytes.js';
 import type { AccountPatch } from '../../shared/types.js';
 
 async function test(name: string, fn: () => void | Promise<void>): Promise<boolean> {
@@ -525,6 +526,181 @@ export async function run(): Promise<number> {
     const entry = { accountUuid: A, number: 1, addedAtMs: 1, removedAtMs: '5' };
     fs.writeFileSync(fileOf(home), JSON.stringify({ version: 1, defaultAccountUuid: null, accounts: [entry] }));
     assert.equal(knownAccounts({ homeDir: home }).editable, false);
+  })) p++; else f++;
+
+  if (await test('while a login folder cannot be read no new account is saved: neither its number nor "desktop only" may come from a list that lacks a login (#949)', () => {
+    for (const [breaks, named] of [
+      [(home: string) => failReads(q => q === path.join(home, '.claude.json')), '.claude'],
+      [(home: string) => failListings(q => q === home), '']
+    ] as const) {
+      const home = twoAccounts();
+      const opts = { homeDir: home, nowMs: 1000, desktopUuids: [A, B] };
+      const broken = breaks(home);
+      try {
+        assert.equal(knownAccounts(opts).accounts.length, 2, 'both still list');
+        assert.deepEqual(patchAccount(B, { name: 'Work' }, opts), { ok: false, error: `cannot read ${path.join(home, named)}, try again` });
+        assert.deepEqual(patchAccount(C, { name: 'Work' }, opts), { ok: false, error: 'unknown account' });
+      } finally {
+        broken.restore();
+      }
+      assert.ok(broken.failures() > 0);
+      assert.equal(fs.existsSync(fileOf(home)), false);
+      assert.deepEqual(knownAccounts(opts).accounts.map(a => [a.accountUuid, a.number, a.addedAtMs, a.desktopOnly]), [[A, 1, 1000, false], [B, 2, 1000, false]]);
+    }
+  })) p++; else f++;
+
+  if (await test('a folder this server may not enter, or whose identity it may not read, holds no new account back (#949)', () => {
+    for (const locked of ['.claude-old', '.claude-old/.claude.json']) {
+      const home = twoAccounts();
+      const old = path.join(home, '.claude-old');
+      fs.mkdirSync(old);
+      fs.writeFileSync(path.join(old, '.claude.json'), JSON.stringify({ oauthAccount: { accountUuid: C } }));
+      const mode = fs.statSync(path.join(home, locked)).mode;
+      fs.chmodSync(path.join(home, locked), 0);
+      const opts = { homeDir: home, nowMs: 1000 };
+      try {
+        assert.deepEqual(knownAccounts(opts).accounts.map(a => [a.accountUuid, a.number, a.addedAtMs]), [[A, 1, 1000], [B, 2, 1000]], locked);
+        assert.deepEqual(patchAccount(B, { name: 'Work' }, opts), { ok: true });
+        assert.deepEqual(setDefaultAccount(B, opts), { ok: true });
+      } finally {
+        fs.chmodSync(path.join(home, locked), mode);
+      }
+      // The permission is back with the file's mtime unmoved: the login is found all the same.
+      const after = knownAccounts({ ...opts, nowMs: 2000 });
+      assert.deepEqual(after.accounts.map(a => [a.accountUuid, a.number, a.addedAtMs]), [[A, 1, 1000], [B, 2, 1000], [C, 3, 2000]], locked);
+      assert.deepEqual([after.accounts[1]!.name, after.defaultUuid], ['Work', B]);
+    }
+  })) p++; else f++;
+
+  if (await test('an account of the desktop app whose login may be in a folder we may not read is "desktop only" until it turns up there (#949)', () => {
+    const entryOf = (home: string, id: string): any => JSON.parse(fs.readFileSync(fileOf(home), 'utf8')).accounts.find((a: any) => a.accountUuid === id);
+    /** B's identity is locked and C is in no folder at all; `then` is what B's file holds once it can be read. */
+    const unlock = (then: string): { home: string; opts: { homeDir: string; nowMs: number; desktopUuids: string[] } } => {
+      const home = twoAccounts();
+      const opts = { homeDir: home, nowMs: 1000, desktopUuids: [B, C] };
+      const identity = path.join(home, '.claude-b', '.claude.json');
+      fs.chmodSync(identity, 0);
+      try {
+        assert.deepEqual(knownAccounts(opts).accounts.map(a => [a.accountUuid, a.number, a.desktopOnly]), [[A, 1, false], [B, 2, true], [C, 3, true]]);
+        assert.deepEqual(entryOf(home, B).mayBeIn, [path.join(home, '.claude-b')]);
+        const before = fs.readFileSync(fileOf(home), 'utf8');
+        knownAccounts(opts);
+        assert.equal(fs.readFileSync(fileOf(home), 'utf8'), before);
+      } finally {
+        fs.chmodSync(identity, 0o644);
+      }
+      plant(home, '.claude-b', then);
+      return { home, opts };
+    };
+
+    const found = unlock(B);
+    assert.deepEqual(knownAccounts(found.opts).accounts.map(a => [a.accountUuid, a.number, a.addedAtMs, a.desktopOnly]), [[A, 1, 1000, false], [B, 2, 1000, false], [C, 3, 1000, true]]);
+    assert.deepEqual([entryOf(found.home, B).mayBeIn, entryOf(found.home, C).mayBeIn], [undefined, undefined], 'nothing is left to look in');
+
+    const other = unlock('dddddddd-0000-4000-8000-000000000004');
+    knownAccounts(other.opts);
+    plant(other.home, '.claude-b', B);
+    assert.equal(knownAccounts(other.opts).accounts.find(a => a.accountUuid === B)?.desktopOnly, true, 'the folder held another login, so this one is new');
+  })) p++; else f++;
+
+  if (await test('the login that made an account "desktop only" is still looked for when the home or its folder can be seen one after the other (#949)', () => {
+    const entryOf = (home: string): any => JSON.parse(fs.readFileSync(fileOf(home), 'utf8')).accounts.find((a: any) => a.accountUuid === B);
+    const start = (homeLocked: boolean): { home: string; dir: string; identity: string; opts: { homeDir: string; nowMs: number; desktopUuids: string[] } } => {
+      const home = twoAccounts();
+      const dir = path.join(home, '.claude-b');
+      const identity = path.join(dir, '.claude.json');
+      const opts = { homeDir: home, nowMs: 1000, desktopUuids: [B] };
+      fs.chmodSync(identity, 0);
+      if (homeLocked) fs.chmodSync(home, 0o311);
+      try { knownAccounts(opts); } finally { fs.chmodSync(home, 0o755); }
+      assert.deepEqual([entryOf(home).desktopOnly, entryOf(home).mayBeIn], [true, [homeLocked ? home : dir]]);
+      return { home, dir, identity, opts };
+    };
+
+    // The home can be listed again, and the folder in it turns up unread: refused, or by a failure that passes.
+    for (const how of ['refused', 'passing']) {
+      const { home, dir, identity, opts } = start(true);
+      if (how === 'passing') fs.chmodSync(identity, 0o644);
+      const broken = failReads(q => how === 'passing' && q === identity);
+      try { knownAccounts(opts); } finally { broken.restore(); }
+      assert.deepEqual([entryOf(home).desktopOnly, entryOf(home).mayBeIn], [true, [dir]], how);
+      fs.chmodSync(identity, 0o644);
+      assert.equal(knownAccounts(opts).accounts.find(a => a.accountUuid === B)?.desktopOnly, false, how);
+      assert.equal(entryOf(home).mayBeIn, undefined, how);
+    }
+
+    // The folder is named, and one listing of the home fails: nobody looked at the folder, so it stays.
+    const { home, dir, identity, opts } = start(false);
+    const unlisted = failListings(q => q === home);
+    try { knownAccounts(opts); } finally { unlisted.restore(); }
+    assert.ok(unlisted.failures() > 0);
+    assert.deepEqual(entryOf(home).mayBeIn, [dir]);
+    fs.chmodSync(identity, 0o644);
+    assert.equal(knownAccounts(opts).accounts.find(a => a.accountUuid === B)?.desktopOnly, false);
+  })) p++; else f++;
+
+  if (await test('a folder another server was given in CLAUDE_CONFIG_DIR stays one to look in for a server that does not know of it (#949)', () => {
+    const prev = process.env.CLAUDE_CONFIG_DIR;
+    try {
+      // Outside the home, and in it under a name the listing does not take for a login folder.
+      for (const outside of [true, false]) {
+        const home = fs.mkdtempSync(path.join(os.tmpdir(), 'account-store-'));
+        plant(home, '.claude', A);
+        const own = plant(outside ? fs.mkdtempSync(path.join(os.tmpdir(), 'account-ext-')) : home, 'claude', B);
+        const identity = path.join(own, '.claude.json');
+        const opts = { homeDir: home, nowMs: 1000, desktopUuids: [B] };
+        const entry = (): any => storedOf(home, B);
+        fs.chmodSync(identity, 0);
+        process.env.CLAUDE_CONFIG_DIR = own;
+        knownAccounts(opts);
+        assert.deepEqual([entry().desktopOnly, entry().mayBeIn], [true, [own]]);
+        delete process.env.CLAUDE_CONFIG_DIR;
+        knownAccounts(opts);
+        assert.deepEqual([entry().desktopOnly, entry().mayBeIn], [true, [own]], 'this server never looked at it');
+        fs.chmodSync(identity, 0o644);
+        process.env.CLAUDE_CONFIG_DIR = own;
+        knownAccounts(opts);
+        assert.deepEqual([entry().desktopOnly, entry().mayBeIn], [undefined, undefined]);
+      }
+    } finally {
+      if (prev === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = prev;
+    }
+  })) p++; else f++;
+
+  if (await test('a folder to look in stays while its identity is half-written, and goes when the folder is gone (#949)', () => {
+    const home = twoAccounts();
+    const dir = path.join(home, '.claude-b');
+    const identity = path.join(dir, '.claude.json');
+    const opts = { homeDir: home, nowMs: 1000, desktopUuids: [B] };
+    fs.chmodSync(identity, 0);
+    knownAccounts(opts);
+    fs.chmodSync(identity, 0o644);
+    fs.writeFileSync(identity, '{"oauthAccount":');
+    knownAccounts(opts);
+    assert.deepEqual(storedOf(home, B).mayBeIn, [dir]);
+    fs.rmSync(dir, { recursive: true });
+    knownAccounts(opts);
+    assert.deepEqual([storedOf(home, B).desktopOnly, storedOf(home, B).mayBeIn], [true, undefined]);
+  })) p++; else f++;
+
+  if (await test('a home that may not be listed and turns out to hold another login leaves the account "desktop only" (#949)', () => {
+    const home = twoAccounts();
+    const opts = { homeDir: home, nowMs: 1000, desktopUuids: [C] };
+    fs.chmodSync(home, 0o311);
+    try { knownAccounts(opts); } finally { fs.chmodSync(home, 0o755); }
+    knownAccounts(opts);
+    const entry = JSON.parse(fs.readFileSync(fileOf(home), 'utf8')).accounts.find((a: any) => a.accountUuid === C);
+    assert.deepEqual([entry.desktopOnly, entry.mayBeIn], [true, undefined]);
+  })) p++; else f++;
+
+  if (await test('an account already in the file can be edited while another login folder cannot be read (#949)', () => {
+    const home = twoAccounts();
+    knownAccounts({ homeDir: home });
+    fs.appendFileSync(path.join(home, '.claude.json'), '\n'); // changed, so the identity held for it no longer answers
+    const broken = failReads(q => q === path.join(home, '.claude.json'));
+    try { assert.deepEqual(patchAccount(B, { name: 'Work' }, { homeDir: home }), { ok: true }); } finally { broken.restore(); }
+    assert.ok(broken.failures() > 0);
+    assert.equal(nameOf(home, B), 'Work');
   })) p++; else f++;
 
   console.log(`\n  Passed: ${p}   Failed: ${f}`);

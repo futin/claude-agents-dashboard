@@ -6,6 +6,7 @@ import { usePinReorder } from '../../hooks/usePinReorder';
 import { usePins } from '../../hooks/usePins';
 import { usePersistedState } from '../../hooks/usePersistedState';
 import { formatAgo } from '../../lib/format';
+import { reorderErrorSpot } from '../../lib/pins';
 import {
   DEFAULT_PROJECTS_LAYOUT, LIST_SUB_OFFERS, LIST_SUB_PINNED, PROJECTS_BAND_SUB, PROJECTS_LAYOUTS, unlistedChip,
   isProjectsLayout, noOffersText, noPinsText, projectDir, splitProjects, type ProjectsLayout, type UnlistedChip,
@@ -40,9 +41,10 @@ const NO_PINS: PinRow[] = [];
  * Management › Projects: the band, a toolbar of the Tiles | Columns | Lists switcher and one filter box, then the stored pins and the projects on offer
  * in the shape the switcher picks. The pin ledger used to be a PinPicker in a Settings card; it is now the page's own content, on the app ground.
  *
- * Grouping, the filter match, the dir line and every string come from `lib/projectsView.ts`. A click never moves a project by hand: `usePins` answers with
- * the fresh payload and the groups re-split from it. A refusal shows inline under that project and changes nothing. Enter in the filter pins the first
- * offered match and clears the box, as in the launch sheet's picker.
+ * Grouping, the filter match, the dir line and every string come from `lib/projectsView.ts`. A click never moves a project by hand: `usePins` answers with the
+ * fresh payload and the groups re-split from it. A refusal shows inline under that project and changes nothing; a change that is not on disk moves it and shows
+ * its note in the same place, or beside the Pinned heading when the project is on no list any more. Enter in the filter pins the first offered match and clears
+ * the box, as in the launch sheet's picker.
  *
  * Every Pinned project, in all three layouts, leads with a grip (`usePinReorder`, pin-reorder spec §4.3): drag it, or ↑/← and ↓/→ on it focused, and the
  * new order saves, flashing `Saved` beside the Pinned count. The drag is a drop line (redesign spec §3): nothing moves until release, the source dims,
@@ -58,16 +60,23 @@ export default function ProjectsView() {
   const [query, setQuery] = useState('');
   const [error, setError] = useState<{ dirName: string; text: string } | null>(null);
   const filterBlank = query.trim() === '';
+  /** The order write stores every pin, so once it is on disk an earlier pin's note is no longer true. One that is not on disk leaves the note standing. */
+  async function saveOrder(order: string[]): Promise<string | null> {
+    const text = await reorder(order);
+    if (text === null) setError(null);
+    return text;
+  }
+
   // The gap the drop line centres in: Lists rows abut, Tiles and Columns sit 6px apart.
-  const moves = usePinReorder(pins?.pinned ?? NO_PINS, busy, reorder, filterBlank, layout === 'lists' ? 0 : 6);
+  const moves = usePinReorder(pins?.pinned ?? NO_PINS, busy, saveOrder, filterBlank, layout === 'lists' ? 0 : 6);
 
   async function act(dirName: string, pinned: boolean, clearQuery: boolean): Promise<void> {
     if (busy) return;
     moves.cancel();
     setError(null);
-    const text = await setPin(dirName, pinned);
+    const { stands, text } = await setPin(dirName, pinned);
     if (text) setError({ dirName, text });
-    else if (clearQuery) setQuery('');
+    if (stands && clearQuery) setQuery('');
   }
 
   const band = <SettingsBand scope="shared" title="Management · Projects" sub={PROJECTS_BAND_SUB} />;
@@ -83,6 +92,8 @@ export default function ProjectsView() {
   }
 
   const { pinned, offers, pinnedShown, offersShown } = splitProjects(pins, query);
+  // A gone project's unpin leaves no row to hold its note.
+  const headError = moves.headError ?? (reorderErrorSpot(error, [...pinned, ...offers].map(r => r.dirName)) === 'head' ? error!.text : null);
   const item = (r: PinRow | ProjectRef, on: boolean): Item => ({
     dirName: r.dirName,
     name: r.name,
@@ -106,8 +117,8 @@ export default function ProjectsView() {
   const noOffers = <div className="pin-note">{noOffersText(offers.length)}</div>;
   const saved = moves.headLabel
     ? <span className="pin-saved live" role="status">{moves.headLabel}</span>
-    : moves.headError
-    ? <span className="pin-saved err" role="status">{moves.headError}</span>
+    : headError
+    ? <span className="pin-saved err" role="status">{headError}</span>
     : <span className={moves.saved ? 'pin-saved' : 'pin-saved off'} role="status" aria-hidden={!moves.saved}>Saved</span>;
   const pinGroup = <TileGroup title="Pinned" total={pinned.length} items={pinItems} empty={noPins} aside={saved} />;
   const offerGroup = <TileGroup title="Not pinned" total={offers.length} items={offerItems} empty={noOffers} />;

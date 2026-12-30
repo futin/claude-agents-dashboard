@@ -54,10 +54,10 @@ export function gripStep(key: string): -1 | 0 | 1 {
   return 0;
 }
 
-/** Where a refused reorder's error shows: under the moved pin, or beside the heading once that pin is gone (a refused write's 409). */
-export function reorderErrorSpot(error: { dirName: string } | null, pinnedDirNames: readonly string[]): 'head' | 'pin' | null {
+/** Where a write's note shows: under its project, or beside the Pinned heading once that project is on none of the rows (a reorder's 409, a gone pin's unpin). */
+export function reorderErrorSpot(error: { dirName: string } | null, dirNames: readonly string[]): 'head' | 'pin' | null {
   if (!error) return null;
-  return pinnedDirNames.includes(error.dirName) ? 'pin' : 'head';
+  return dirNames.includes(error.dirName) ? 'pin' : 'head';
 }
 
 /** The reorder's spoken and shown labels: the heading's "Moving …" line and the ghost while a pin is dragged, and each grip's aria-label. */

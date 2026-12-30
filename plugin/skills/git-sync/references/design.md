@@ -90,7 +90,7 @@ Buckets, first match wins:
 | Bucket | Condition | Outcome |
 | --- | --- | --- |
 | `protected` | has an open PR (the PR lookup of M4 and M5), is checked out in a locked worktree, or is the current HEAD; or would be one of the three unproven buckets below, on a GitHub remote whose PR lookup gave no answer (R48) | never offered for deletion |
-| `merged` | any of M1–M5 | offered for deletion in one confirmation; an unstarted one (no commit of its own yet, R50) that a worktree holds is left out, and that worktree is asked about |
+| `merged` | any of M1–M5 | offered for deletion in one confirmation; an unstarted one (it may have no commit of its own yet, R50) that a worktree holds is left out, and that worktree is asked about |
 | `superseded` | no merge proof, every unproven tip superseded | asked on its own; the user ticks which to delete; never pushed, never deleted unattended |
 | `gone-unproven` | upstream is gone, no proof | asked, whatever its age, labelled "remote deleted, not provably merged" |
 | `abandoned` | unmerged, and the newer of its local and remote tip committer dates is older than the stale threshold (default 30 days) | asked; the user picks which to delete |
@@ -124,6 +124,8 @@ copy on `origin`, which stays in a downgraded repo (§6).
 ## 6. Trunk, push and downgraded repos
 
 - Trunk = the branch `origin/HEAD` points at; when that ref is unset, `main`, then `master`; neither → stop.
+- When the fetch leaves `origin/HEAD` naming a branch that origin no longer has, as after a rename of the default branch, `sync` asks origin for its default
+  branch with `git remote set-head origin --auto` and goes on with that trunk (R68).
 - Remote kind comes from the `origin` URL host: `github.com` → github, anything else (GitLab, self-hosted) → other.
 - `pushAllowed` = remote kind is github and `git config git-sync.push` is not `false`.
 - A repo with `pushAllowed` false is **downgraded**: it still gets commit, sync, verify and local triage, but the trunk is not pushed and **remote branches
@@ -557,6 +559,9 @@ Rulings made while the tasks were implemented that change behaviour this spec de
   it or only pushed it. An unstarted branch that a worktree holds leaves the merged set, clean or dirty, so its worktree is always a question and no
   standing answer (`unattended`, `--auto-merged`, `--auto-clean`) removes it. One with no worktree is still deleted with the merged set, and a picked Remove
   still takes the branch along: its tip is proven merged. R37 holds for branches whose own commits landed.
+  Because the mark is a doubt, the texts state it as one (2026-12-29, #1002): the reason is `merged, but may have no commits of its own yet (<proof>)`, and
+  Remove says `branch <b>, which is merged but may have no commits of its own yet, is deleted with it`. They used to say `no commits yet` of a branch whose
+  commits the other machine had made and merged.
 - R51 — `main()` is the one home for an engine failure (2026-12-27, #931, completes R33). It turned only a `Stop` into an envelope, so each phase had to
   convert its own git errors: push-trunk did (R21), then `apply` (R36), then `stage-scan` (R35, R44), and `sync` never did, so a trunk held by another
   worktree left a stack trace and a report that said nothing. An error that is not a `Stop` now writes `<cmd>.json` as `{ok: false, cmd, stop:
@@ -673,6 +678,22 @@ Rulings made while the tasks were implemented that change behaviour this spec de
   call can take many seconds in which somebody may commit or save a file. The answers are kept for the branch's other actions, by branch and issue number. A
   failed group is not asked per issue, unlike R62: no answer keeps the branch. Accepted cost: the commits of such a branch are usually on no other branch, so
   the recovery line works only until git drops them.
+- R67 — `git()` turns `log.showSignature` off for every call (2026-12-29, #1002). With it on, git prints the verifier's lines on stdout before each signed
+  commit. Five calls turned it off themselves and two did not, so one signed commit was carried as four, under a generic title, and the report listed `gpg:`
+  lines as commits. `test/guards/git-sync-git-calls.test.ts` fails on a second place that starts git and on a second mention of the setting.
+- R68 — a dangling `origin/HEAD` is repaired by asking origin (2026-12-29, #1002). After a rename of the default branch, `fetch --prune` deletes `origin/<old>`
+  and leaves `origin/HEAD` naming it, and nothing ever set it anew, so every run stopped with `no-upstream`. `sync` now runs `git remote set-head origin --auto`
+  right after the fetch, before a held tree returns, so the later phases and runs read the repaired ref. Falling back to `main` in `trunkOf` was rejected: where
+  the trunk is `develop`, a `main` can be a release branch. An `origin/HEAD` that is unset, or whose branch exists, is not touched, but the trunk is read again
+  after every fetch: from git 2.48 on, the fetch itself creates an `origin/HEAD` that is unset. When the command fails, the run stops on the old name as before.
+  The old local trunk stays as an ordinary branch whose upstream is gone, with any commit phase 1 made on it.
+- R69 — a push uploads its Git LFS objects first, and hooks stay off (2026-12-29, #1002). Git LFS uploads from the `pre-push` hook, which `core.hooksPath` turns
+  off, so only the pointers went out, and GitHub refuses a push whose objects it does not have. `pushHead` is the one function that pushes a branch, the trunk
+  included. It looks for `filter=lfs` in the `.gitattributes` files of the pushed tip, in what the commits origin does not have yet, those of a merged side
+  branch included, changed in such a file, and in `.git/info/attributes`; when it is there, or the look fails, it runs `git lfs pre-push origin` with the line
+  git would write to the hook. A failed upload stops that push and is reported as the push's own failure, and one that times out counts as a stalled network
+  (R55). Without git-lfs installed, which only git's own line about `lfs` proves, the push goes out as before. A deletion uploads nothing. No other `pre-push`
+  hook is replaced. One limit: a filter set only in the user's own `core.attributesFile` is not seen.
 - Phase B (2026-10-15): PR-only trunks — `main` of the dashboard repo accepts changes only through a pull request, so git-sync reads the trunk's rules
   (§6), never pushes a PR-only trunk, and offers to carry its local commits to a PR branch (`carry-trunk`, invariant 11). The design and the rest of the
   release pipeline are in `docs/superpowers/specs/2026-10-15-release-pipeline-design.md`.

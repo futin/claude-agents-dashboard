@@ -3,6 +3,7 @@
  * the history entry so the next one is still caught, and a job gone from the poll closes a clean drawer but keeps a dirty one with Save off (#434) —
  * on its own and inside `RoutinesView`, whose poll is what drops the job. After a disk change, a Reload that fails says so and keeps the edits (#859).
  * While a save is out no field takes input, and what the form holds outside the text (a tool name not added, Weekly without a day) turns Save off (#945).
+ * A save or delete answered after its drawer was left closes no other drawer, and its failure is in the page note under the job's name (#1013).
  * In New job each kind keeps its own text while the drawer is open. Clearing the Timeout amount keeps its unit, and the delete question promises nothing about another machine (#860).
  */
 import assert from 'node:assert';
@@ -45,12 +46,14 @@ export async function run(): Promise<number> {
   const back = async () => { await act(async () => { window.history.back(); }); await wait(); };
 
   let listing: RoutinesResponse = routines;
+  /** Answers a PUT, POST or DELETE of a job; the tests of late replies set it. */
+  let write: () => unknown = () => json({}, 404);
   let file: () => unknown = () => ({ name: ROW.name, text: ROW.text, mtimeMs: ROW.mtimeMs });
   dom.onFetch((url, init) => {
     if (url === '/api/routines') return listing;
     if (url.startsWith('/api/routines/runs')) return routineRuns;
     if (url === '/api/routines/validate' && init?.method === 'POST') return { errors: [], summary: 'daily at 03:00', nextAt: null };
-    if (url === `/api/routines/${ROW.name}`) return file();
+    if (url === `/api/routines/${ROW.name}`) return init?.method === 'PUT' || init?.method === 'DELETE' ? write() : file();
     if (url === '/api/health') return health;
     if (url === '/api/pins') return pins;
     return new Response('{}', { status: 404 });
@@ -64,7 +67,7 @@ export async function run(): Promise<number> {
     let n = 0;
     const onClose = () => { n++; };
     const el = (props: Props = {}) => h(JobDrawer, {
-      mode: 'edit', row: props.row ?? ROW, confirmDelete: props.confirmDelete ?? false, existing: [ROW.name], ctl: props.ctl ?? mkCtl(), send, onClose, gone: props.gone ?? false
+      mode: 'edit', row: props.row ?? ROW, confirmDelete: props.confirmDelete ?? false, existing: [ROW.name], ctl: props.ctl ?? mkCtl(), send, onClose, onLateFailure: () => {}, gone: props.gone ?? false
     });
     const m = await render(el(first));
     await wait();
@@ -319,7 +322,7 @@ export async function run(): Promise<number> {
     const newJob = async () => {
       const posts: unknown[] = [];
       const record: typeof send = async (...a: unknown[]) => { posts.push(a[4]); return { ok: false, status: 0, body: undefined, failure: 'recorded' }; };
-      const m = await render(h(JobDrawer, { mode: 'new', row: null, confirmDelete: false, existing: [], ctl: mkCtl(), send: record, onClose: () => {} }));
+      const m = await render(h(JobDrawer, { mode: 'new', row: null, confirmDelete: false, existing: [], ctl: mkCtl(), send: record, onClose: () => {}, onLateFailure: () => {} }));
       await wait();
       await fileView(m.container);
       const card = (title: string) => [...m.container.querySelectorAll<HTMLButtonElement>('.rtn-kind')].find(b => b.textContent!.startsWith(title))!;
@@ -414,7 +417,7 @@ export async function run(): Promise<number> {
     tally(await test('while a save is out the name, the Kind cards, the form rows and the File box take no input; a failed save opens them with the text as it was', async () => {
       const held = heldSend();
       let closes = 0;
-      const m = await render(h(JobDrawer, { mode: 'new', row: null, confirmDelete: false, existing: [], ctl: mkCtl(), send: held.fn, onClose: () => { closes++; } }));
+      const m = await render(h(JobDrawer, { mode: 'new', row: null, confirmDelete: false, existing: [], ctl: mkCtl(), send: held.fn, onClose: () => { closes++; }, onLateFailure: () => {} }));
       await fileView(m.container);
       const name = $<HTMLInputElement>(m.container, '.rtn-in input');
       const cards = () => [...m.container.querySelectorAll<HTMLButtonElement>('.rtn-kind')];
@@ -592,6 +595,109 @@ export async function run(): Promise<number> {
       await dom.tick();
       assert.ok(m.container.querySelector('[aria-label="More for nightly-sync"]') === null, 'the row left the ledger');
       assert.ok(m.container.querySelector('.rtn-drawer') === null, 'the drawer closed');
+      await drop(m);
+    }));
+
+    /** Holds the next write's reply until `answer` is called. */
+    const holdWrite = (): { answer(reply: unknown): Promise<void> } => {
+      let settleWrite!: (reply: unknown) => void;
+      write = () => new Promise(r => { settleWrite = r; });
+      return { answer: async reply => { await act(async () => { settleWrite(reply); }); await wait(); } };
+    };
+    const drawerButton = (root: ParentNode, text: string) => {
+      const btn = [...root.querySelectorAll<HTMLButtonElement>('.rtn-dfoot .rtn-btn')].find(b => b.textContent === text);
+      if (!btn) throw new Error(`no ${text} button`);
+      return btn;
+    };
+    const pageNote = (root: ParentNode) => root.querySelector('.rtn-view > [role="status"]')?.textContent ?? null;
+    /** Opens New job and types a name, as somebody going on with other work does. */
+    const startNewJob = async (m: Mounted) => {
+      await click([...m.container.querySelectorAll<HTMLButtonElement>('.rtn-tools .rtn-btn')].find(b => b.textContent === 'New job')!);
+      await typeInto($<HTMLInputElement>(m.container, '.rtn-drawer input[placeholder="pull-pins"]'), 'other-job');
+    };
+    const newJobName = (m: Mounted) => m.container.querySelector<HTMLInputElement>('.rtn-drawer input[placeholder="pull-pins"]')?.value ?? null;
+    /** Edits nightly-sync, saves it and presses Cancel before the reply. */
+    const saveThenCancel = async () => {
+      const m = await openFromView();
+      await dirty(m.container);
+      await wait(350);
+      const out = holdWrite();
+      await click(primary($(m.container, '.rtn-drawer')));
+      await click(drawerButton(m.container, 'Cancel'));
+      assert.ok(m.container.querySelector('.rtn-drawer') === null, 'Cancel closes at once');
+      return { m, out };
+    };
+    const openDelete = async () => {
+      listing = routines;
+      const m = await render(h(RoutinesView));
+      await click($(m.container, '[aria-label="More for nightly-sync"]'));
+      await click([...m.container.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(b => b.textContent?.startsWith('Delete'))!);
+      await wait();
+      return m;
+    };
+
+    tally(await test('RoutinesView: a late 200 for a save, or a delete, whose drawer was left closes nothing: the New job drawer keeps its text', async () => {
+      const saved = await saveThenCancel();
+      await startNewJob(saved.m);
+      await saved.out.answer({ ok: true });
+      assert.strictEqual(newJobName(saved.m), 'other-job', 'save');
+      assert.strictEqual(pageNote(saved.m.container), null);
+      await drop(saved.m);
+
+      const m = await openDelete();
+      const out = holdWrite();
+      await click(drawerButton(m.container, 'Delete file and job'));
+      await click(drawerButton(m.container, 'Keep'));
+      await startNewJob(m);
+      await out.answer({ ok: true });
+      assert.strictEqual(newJobName(m), 'other-job', 'delete');
+      await drop(m);
+    }));
+
+    tally(await test('RoutinesView: a late failure of a save or a delete whose drawer was left is in the page note, with the job\'s name', async () => {
+      const failed = await saveThenCancel();
+      await startNewJob(failed.m);
+      await failed.out.answer(json({ error: 'boom' }, 500));
+      assert.strictEqual(pageNote(failed.m.container), 'nightly-sync: Save failed (HTTP 500).');
+      assert.strictEqual(newJobName(failed.m), 'other-job');
+      await drop(failed.m);
+
+      const refused = await saveThenCancel();
+      await refused.out.answer(json({ errors: [{ line: 0, message: 'not a schedule' }] }, 422));
+      const said = pageNote(refused.m.container) ?? '';
+      assert.ok(said.startsWith('nightly-sync: ') && said.includes('not a schedule'), said);
+      await drop(refused.m);
+
+      const m = await openDelete();
+      const out = holdWrite();
+      await click(drawerButton(m.container, 'Delete file and job'));
+      await click(drawerButton(m.container, 'Keep'));
+      await out.answer(json({}, 500));
+      assert.strictEqual(pageNote(m.container), 'nightly-sync: Delete failed (HTTP 500).');
+      await drop(m);
+    }));
+
+    tally(await test('RoutinesView: a failure answered while the drawer is open is shown there and not in the page note; a 200 closes it', async () => {
+      const m = await openFromView();
+      await dirty(m.container);
+      await wait(350);
+      const drawer = () => $(m.container, '.rtn-drawer');
+      let out = holdWrite();
+      await click(primary(drawer()));
+      await out.answer(json({ error: 'boom' }, 500));
+      assert.ok(drawer().textContent!.includes('Save failed (HTTP 500).'));
+      assert.strictEqual(pageNote(m.container), null, '500');
+      out = holdWrite();
+      await click(primary(drawer()));
+      await out.answer(json({ errors: [{ line: 0, message: 'not a schedule' }] }, 422));
+      assert.ok(drawer().textContent!.includes('not a schedule'));
+      assert.strictEqual(pageNote(m.container), null, '422');
+      await typeInto(ta(m.container), EDITED + 'fixed\n');
+      await wait(350);
+      out = holdWrite();
+      await click(primary(drawer()));
+      await out.answer({ ok: true });
+      assert.ok(m.container.querySelector('.rtn-drawer') === null, 'accepted');
       await drop(m);
     }));
   } finally {

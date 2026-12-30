@@ -175,6 +175,18 @@ export async function run(): Promise<number> {
       }
     }));
 
+    tally(await test('History with recording off and an empty range says where the older history ends, and offers a longer range only when one reaches it', async () => {
+      const lastT = (ago: number): object => ({ ...usageHistory, recording: false, fiveHour: [], weekly: [], days: 7, lastT: usageHistory.nowT - ago * 86_400_000 });
+      for (const [ago, hint] of [[10, true], [100, false]] as const) {
+        const m = await mount(TWO, { tab: 'history', picked: 'acct-1', routes: { '/api/usage/history': lastT(ago) } });
+        const text = m.container.textContent ?? '';
+        assert.match(text, /Recording is off — the history ends at /);
+        assert.strictEqual(text.includes('Choose a longer range to see it.'), hint, `${ago} days`);
+        assert.ok(!text.includes('nothing has been recorded'), `${ago} days`);
+        await m.unmount();
+      }
+    }));
+
     tally(await test('History with usage turned off still says where the recorded readings end', async () => {
       const m = await mount(TWO, { tab: 'history', picked: 'acct-1', routes: { '/api/usage/history': { ...usageHistory, recording: false, usageOff: true } } });
       assert.match($(m.container, '.up-off').textContent ?? '', /SHOW_USAGE=false\), so nothing is being recorded\. The history ends at .+\.$/);

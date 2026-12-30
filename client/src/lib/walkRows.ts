@@ -39,7 +39,7 @@ export interface WalkDayRow {
   spent: number;
   /** Points of the weekly window left at the end of the day. Negative past empty. */
   endHead: number;
-  /** Local hour label of the crossing, when it falls inside this day. */
+  /** Local hour label of the crossing, when it falls inside this day. Null on every row of a week already spent at `now`: its crossing is behind the walk. */
   crossesAt: string | null;
 }
 
@@ -51,7 +51,7 @@ export interface WalkTotals {
   slices: number;
   spent: number;
   endHead: number;
-  /** Hours of the walk that fall wholly after the crossing hour. 0 without one. */
+  /** Hours of the walk that fall wholly after the crossing hour. 0 without one, all of them when the week was already spent at `now`. */
   unpayableHours: number;
   /**
    * Whether the walk crossed at all. Its own flag rather than
@@ -59,7 +59,8 @@ export interface WalkTotals {
    * *last* slice leaves no whole hour after it, so the counter stays 0 while
    * the window is nonetheless empty before the reset. Stamped from the same
    * condition as a row's `crossesAt`, so the rows, the `endHead` cell and the
-   * totals caption cannot disagree.
+   * totals caption cannot disagree. A walk that starts on a spent week is
+   * crossed from the start, with no row to stamp.
    */
   crossed: boolean;
 }
@@ -98,7 +99,7 @@ export function walkRows(
   const endMs = opts.resetsAt ? Date.parse(opts.resetsAt) : Number.NaN;
   const rows: WalkDayRow[] = [];
   const byKey = new Map<string, WalkDayRow>();
-  let crossed = false;
+  let crossed = opts.startHead <= 0;
   let unpayable = 0;
 
   for (let i = 0; i < walk.length; i++) {

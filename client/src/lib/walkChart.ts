@@ -78,14 +78,14 @@ export interface WalkTick {
   kind: 'now' | 'day';
 }
 
-/** Width of the chart's coordinate space for `n` steps. Never 0. */
+/** Width of the chart's coordinate space: slice `i` spans `i … i + 1`, so `n` slices span `0 … n`. Never 0. */
 export function walkWidth(n: number): number {
-  return Math.max(n - 1, 1);
+  return Math.max(n, 1);
 }
 
 /**
- * The full-height hit target for step `i`: a column centred on its point,
- * clamped to the chart's edges.
+ * The full-height hit target for step `i`: the whole column of its slice, `i` to
+ * `i + 1`, clamped to the chart's edges.
  *
  * Full-height and a column rather than a strip along the line, because the
  * target has to be reachable with a thumb — a 2px-tall hit area on a curve is
@@ -93,8 +93,8 @@ export function walkWidth(n: number): number {
  */
 export function hitRect(i: number, n: number): { x: number; w: number } {
   const w = walkWidth(n);
-  const left = Math.max(i - 0.5, 0);
-  const right = Math.min(i + 0.5, w);
+  const left = Math.max(i, 0);
+  const right = Math.min(i + 1, w);
   return { x: left, w: Math.max(right - left, 0) };
 }
 
@@ -114,6 +114,11 @@ export function headroomOf(step: ForecastStep): number {
   return 100 - step.cum;
 }
 
+/** Percent of the weekly window spent before a step's slice starts. */
+function spentBefore(step: ForecastStep): number {
+  return step.cum - step.gain;
+}
+
 /** The deepest the walk goes past empty, in points. 0 when it never crosses. */
 export function maxDebt(walk: ForecastStep[]): number {
   let worst = 0;
@@ -125,9 +130,9 @@ export function maxDebt(walk: ForecastStep[]): number {
  * The y domain for one walk.
  *
  * `startHead` is the headroom at `now` — `100 − utilization`, which the response
- * reports directly. It is passed in rather than recovered from `walk[0]` because
- * the first plotted point is the state *after* the first slice, and the label on
- * the top of the axis is a claim about the present.
+ * reports directly, and where {@link headSegments} starts the curve. It is passed
+ * in rather than recovered from `walk[0]`, whose `cum` already has one slice spent
+ * out of it, because the label on the top of the axis is a claim about the present.
  *
  * The top of the domain is that figure plus 6% of air, so the curve starts just
  * under the top edge of the plot in every week rather than at a height that
@@ -164,6 +169,11 @@ export function zeroY(s: HeadScale): number {
 /**
  * Split the walk into segments of constant (side of zero, evidence state).
  *
+ * `n` slices give `n + 1` points: x = 0 is the headroom at `now`, x = i + 1 the
+ * headroom after slice `i`. The stretch from `i` to `i + 1` is slice `i`, so it
+ * wears that slice's evidence; the last point has no stretch of its own and
+ * repeats the last slice's.
+ *
  * A synthetic point is inserted at the crossing so the line meets the zero rule
  * exactly where {@link crossingX} says it does, rather than stepping across it
  * at whichever hour happened to be sampled — the rule, the dot, the tag and the
@@ -178,25 +188,22 @@ export function headSegments(walk: ForecastStep[], s: HeadScale): HeadSeg[] {
   type Node = { x: number; y: number; below: boolean; learned: boolean };
   const nodes: Node[] = [];
   const cross = crossingX(walk);
-  // The crossing hour's own evidence state: the zero point belongs to the
-  // segment that leaves it, and that segment is walked with this hour's weight.
-  const crossLearned = cross === null
-    ? true
-    : (walk[Math.min(Math.ceil(cross), walk.length - 1)] ?? walk[walk.length - 1]).learned;
+  const last = walk.length - 1;
 
   // `below: true` on the synthetic node is what makes the crossing the *start*
   // of the deficit rather than a point inside the headroom run: with the
   // shared-boundary convention below, the last point of the run above the rule
   // is then exactly the rule, and every millimetre under it is drawn in the
-  // deficit's ink.
-  for (let i = 0; i < walk.length; i++) {
-    if (cross !== null && cross < i && !nodes.some((n) => n.x === cross)) {
-      nodes.push({ x: cross, y: zeroY(s), below: true, learned: crossLearned });
+  // deficit's ink. A week already spent at `now` has no run above the rule, so
+  // its first point is the deficit's start and nothing is inserted.
+  for (let x = 0; x <= walk.length; x++) {
+    const head = x === 0 ? 100 - spentBefore(walk[0]) : headroomOf(walk[x - 1]);
+    const learned = walk[Math.min(x, last)].learned;
+    nodes.push({ x, y: yHead(head, s), below: cross !== null && (x > cross || cross === 0), learned });
+    if (cross !== null && cross > 0 && x < walk.length && Math.floor(cross) === x) {
+      nodes.push({ x: cross, y: zeroY(s), below: true, learned });
     }
-    const head = headroomOf(walk[i]);
-    nodes.push({ x: i, y: yHead(head, s), below: head < 0, learned: walk[i].learned });
   }
-  nodes.sort((a, b) => a.x - b.x);
 
   const key = (n: Node) => `${n.below ? 'd' : 'u'}|${n.learned}`;
   const segs: HeadSeg[] = [];
@@ -266,6 +273,8 @@ function round3(n: number): number {
 /**
  * x where the curve crosses empty, or null when it never does.
  *
+ * `i + frac` for a crossing inside slice `i`, whose start {@link dayTicks} puts at
+ * `x = i`: the rule falls on the same side of a midnight tick as its label's time.
  * Interpolated inside the crossing hour with the same arithmetic the server
  * used for `exhaustAt` — from `cum` and `gain`, never from a parsed timestamp,
  * so the rule cannot drift away from the label beside it.
@@ -273,15 +282,15 @@ function round3(n: number): number {
 export function crossingX(walk: ForecastStep[]): number | null {
   for (let i = 0; i < walk.length; i++) {
     if (walk[i].cum < 100) continue;
-    // The first drawn point is already at or past empty — there is no segment to
-    // the left of it to interpolate along, so the rule sits on it.
-    if (i === 0) return 0;
-    const before = walk[i].cum - walk[i].gain;
+    const before = spentBefore(walk[i]);
+    // Already spent before the first slice: the crossing is behind `now`, so the
+    // rule sits on the left edge.
+    if (i === 0 && before >= 100) return 0;
     // A zero-gain hour cannot be the hour that crossed; the guard is also what
     // keeps the interpolation from dividing by zero.
-    if (!(walk[i].gain > 0)) return i - 1;
+    if (!(walk[i].gain > 0)) return i;
     const frac = Math.min(Math.max((100 - before) / walk[i].gain, 0), 1);
-    return i - 1 + frac;
+    return i + frac;
   }
   return null;
 }

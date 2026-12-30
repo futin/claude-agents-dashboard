@@ -344,7 +344,7 @@
     and it is the single most misleading thing this panel could say — a fresh install would
     look like a user who never works. The cost of keeping them apart is a legend with three
     keys instead of one continuous bar.</p>
-<pre>// usageProfile.ts:482-489
+<pre>// usageProfile.ts:495-502
 export function profileStep(weight: number): string {
   if (weight &lt;= 0.02) return '';           // measured idle — the bare track
   if (weight &lt;= 0.2) return 'q1';
@@ -766,7 +766,7 @@ export function tipPosition(s: { x: number; y: number; width: number; viewportWi
     <code>head</code>, never <code>NaN</code>, never outside <code>0…VIEW_H</code>. Hence
     the <code>Number.isFinite</code> guard, the empty-span guard and the clamp before the
     arithmetic.</p>
-<pre>// walkChart.ts:151-157
+<pre>// walkChart.ts:156-162
 export function yHead(head: number, s: HeadScale): number {
   if (!Number.isFinite(head)) return VIEW_H;
   const span = s.hi - s.lo;
@@ -776,7 +776,7 @@ export function yHead(head: number, s: HeadScale): number {
 }</pre>
     <details>
       <summary>More detail — why all the arithmetic left the component</summary>
-      <p><code>walkChart.ts</code> is 370 lines of pure geometry with no DOM, and the
+      <p><code>walkChart.ts</code> is 400 lines of pure geometry with no DOM, and the
       component that draws the strip ends up with no arithmetic of its own. That split is
       not tidiness. The strip's defects have <em>all</em> been geometry — per-element
       device-pixel rounding, an encoding that contradicted the heatmap, a y value nobody
@@ -833,10 +833,13 @@ export function yHead(head: number, s: HeadScale): number {
     <code>gain</code> — never from a parsed timestamp — using the same arithmetic the server
     used for <code>exhaustAt</code>, so the drawn rule cannot drift away from the label
     printed beside it. <code>headSegments</code> inserts a synthetic point there, so the line
-    meets the zero rule exactly at that x. Two guards earn their keep: a first point already
-    at empty has no segment to its left to interpolate along, and a zero-gain hour cannot be
-    the hour that crossed — which is also what stops the division by zero.</p>
-<pre>// walkChart.ts:201-217
+    meets the zero rule exactly at that x. Slice <code>i</code> spans <code>i</code> to
+    <code>i + 1</code>, so a crossing inside it sits at <code>i</code> plus the fraction of
+    the hour it took, on the same axis <code>dayTicks</code> uses. Two guards earn their keep:
+    a week already spent before the first slice puts the crossing at the left edge, and a
+    zero-gain hour cannot be the hour that crossed — which is also what stops the division by
+    zero.</p>
+<pre>// walkChart.ts:208-224
   const key = (n: Node) =&gt; `${n.below ? 'd' : 'u'}|${n.learned}`;
   const segs: HeadSeg[] = [];
   let start = 0;
@@ -1004,14 +1007,14 @@ export function profileProgress(cells: UsageProfileCell[]): ProfileProgress {
 
   <div class="card card-concept">
     <h2>Naming the gate, and naming the date</h2>
-    <p>The status note is inline in <code>UsageProfile</code> (UsageProfile.tsx:557-566), and it renders only while
+    <p>The status note is inline in <code>UsageProfile</code> (UsageProfile.tsx:559-568), and it renders only while
     <code>trusted</code> is zero — once any bucket carries a weight the coloured grid speaks for itself and the note
     goes away. Its two branches are the useful part. If some buckets have cleared the floor, the thing being waited on
     is the <em>fold</em>, so name the date it will happen. Otherwise nothing has cleared the floor yet, so name the
     floor itself <em>and</em> the date.</p>
     <p>Naming a date is what makes this a status line rather than a spinner. "The first weight appears on Thu 28 Aug,
     when that hour comes round in a new week" is checkable; "collecting data…" is not.
-    The date is dated from the cells, not the calendar (UsageProfile.tsx:403): <code>earliestWeightMs</code> finds the next occurrence of a
+    The date is dated from the cells, not the calendar (UsageProfile.tsx:405): <code>earliestWeightMs</code> finds the next occurrence of a
     bucket that can fold, because a bucket carrying last week's stamp folds at its next occurrence — usually days before
     the next Monday. Only with nothing recorded does it fall back to <code>nextWeekStartMs</code>: local midnight starting
     the next ISO week. Note the two details in that fallback's local branch — <code>getDay() || 7</code> converts

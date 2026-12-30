@@ -215,6 +215,7 @@ export default function RoutinesView() {
           ctl={ctl}
           send={send}
           onClose={() => setDrawer(null)}
+          onLateFailure={text => setNote({ text, tone: 'warn' })}
         />
       )}
       {chat.row && (

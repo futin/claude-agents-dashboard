@@ -40,6 +40,7 @@ import path from 'node:path';
 import type { AgentJob, SessionSpend } from '../../shared/types.js';
 import { readSessionFold, readSessionFoldAsync } from './agents-cache.js';
 import { createTail, foldTurn, followJsonl, FOLD_CHUNK_BYTES, SESSION_CACHE_MAX, type JsonlTail } from './jsonl-tail.js';
+import { readFault } from './read-fault.js';
 import { billableOf, combinedOf, createTally, onMainRecord, onSubagentRecord, totalsOf, type SpendTally } from './spend-tally.js';
 import { claimTranscript, subagentDirOf, type SubagentFileUsage } from './subagent-usage.js';
 import { inSlices } from './transcript.js';
@@ -160,29 +161,30 @@ async function followInSlices(entry: CacheEntry, filePath: string, pace: Pace, o
 
 const metaFileOf = (dir: string, agentId: string): string => path.join(dir, `agent-${agentId}.meta.json`);
 
-/** What the sidecar of `agentId` looks like now, null when there is none. The size is in it because a half-written file can be finished within one mtime. */
-function metaStamp(dir: string, agentId: string): string | null {
+/** What the sidecar of `agentId` looks like now, null when there is none or, after a call of `failed`, when that cannot be told. The size is in it because a half-written file can be finished within one mtime. */
+function metaStamp(dir: string, agentId: string, failed?: () => void): string | null {
   try {
     const st = fs.statSync(metaFileOf(dir, agentId));
     return `${st.mtimeMs}:${st.size}`;
-  } catch {
+  } catch (e) {
+    if (readFault(e) !== 'missing') failed?.();
     return null;
   }
 }
 
 /** The stamp of a sidecar {@link toolUseIdOf} would have to open, null when it can answer without. */
-function unreadMeta(entry: CacheEntry, dir: string, agentId: string): string | null {
+function unreadMeta(entry: CacheEntry, dir: string, agentId: string, failed?: () => void): string | null {
   if (entry.toolUseIds.has(agentId)) return null;
-  const stamp = metaStamp(dir, agentId);
+  const stamp = metaStamp(dir, agentId, failed);
   return stamp === entry.noToolUseId.get(agentId) ? null : stamp;
 }
 
-/** The tool_use id that launched `agentId`: remembered, or read from its sidecar. A sidecar that cannot be read is tried again next time. */
-function toolUseIdOf(entry: CacheEntry, dir: string, agentId: string): string | null {
-  const stamp = unreadMeta(entry, dir, agentId);
+/** The tool_use id that launched `agentId`: remembered, or read from its sidecar. A sidecar that cannot be read is tried again next time, and `failed` is called. */
+function toolUseIdOf(entry: CacheEntry, dir: string, agentId: string, failed?: () => void): string | null {
+  const stamp = unreadMeta(entry, dir, agentId, failed);
   if (stamp === null) return entry.toolUseIds.get(agentId) ?? null;
   let text: string;
-  try { text = fs.readFileSync(metaFileOf(dir, agentId), 'utf8'); } catch { return null; }
+  try { text = fs.readFileSync(metaFileOf(dir, agentId), 'utf8'); } catch { failed?.(); return null; }
   let id: unknown;
   try { id = JSON.parse(text)?.toolUseId; } catch { /* not JSON: names no id */ }
   if (typeof id === 'string' && id) {
@@ -366,9 +368,12 @@ export function readSubagentUsage(mainPath: string): SubagentFileUsage[] {
   return out;
 }
 
-/** {@link readSubagentUsage} for the server's Analytics: the same list, its files followed in slices. */
-export async function readSubagentUsageAsync(mainPath: string): Promise<SubagentFileUsage[]> {
-  const files = subagentFilesOf(mainPath);
+/**
+ * {@link readSubagentUsage} for the server's Analytics: the same list, its files followed in slices. `failed` is called when the folder, a transcript or a
+ * sidecar could not be read: the list then lacks something the next call may find, so what is made of it must not be kept (#949).
+ */
+export async function readSubagentUsageAsync(mainPath: string, failed?: () => void): Promise<SubagentFileUsage[]> {
+  const files = subagentFilesOf(mainPath, failed);
   if (files.length === 0) return [];
   const entry = entryFor(mainPath);
   await warmToolUseIds(entry, subagentDirOf(mainPath), files.map(f => f.agentId));
@@ -376,8 +381,8 @@ export async function readSubagentUsageAsync(mainPath: string): Promise<Subagent
   const out: SubagentFileUsage[] = [];
   for (const { agentId, filePath } of files) {
     try {
-      if (fs.statSync(filePath).isFile()) out.push(usageOf(entry, agentId, filePath, await followInSlices(entry, filePath, pace)));
-    } catch { /* skipped for this call */ }
+      if (fs.statSync(filePath).isFile()) out.push(usageOf(entry, agentId, filePath, await followInSlices(entry, filePath, pace), failed));
+    } catch { failed?.(); /* skipped for this call */ }
   }
   return out;
 }
@@ -386,18 +391,18 @@ export async function readSubagentUsageAsync(mainPath: string): Promise<Subagent
  * The `agent-*.jsonl` entries beside `mainPath`. Names come from the directory listing, never from an id in a transcript, so a hostile agentId can't
  * reach another path.
  */
-function subagentFilesOf(mainPath: string): { agentId: string; filePath: string }[] {
+function subagentFilesOf(mainPath: string, failed?: () => void): { agentId: string; filePath: string }[] {
   const dir = subagentDirOf(mainPath);
   let names: string[];
-  try { names = fs.readdirSync(dir); } catch { return []; }
+  try { names = fs.readdirSync(dir); } catch (e) { if (readFault(e) !== 'missing') failed?.(); return []; }
   return names.flatMap(name => {
     const agentId = /^agent-(.+)\.jsonl$/.exec(name)?.[1];
     return agentId ? [{ agentId, filePath: path.join(dir, name) }] : [];
   });
 }
 
-function usageOf(entry: CacheEntry, agentId: string, filePath: string, t: Tally): SubagentFileUsage {
-  return { agentId, toolUseId: toolUseIdOf(entry, path.dirname(filePath), agentId), usage: totalsOf(t) };
+function usageOf(entry: CacheEntry, agentId: string, filePath: string, t: Tally, failed?: () => void): SubagentFileUsage {
+  return { agentId, toolUseId: toolUseIdOf(entry, path.dirname(filePath), agentId, failed), usage: totalsOf(t) };
 }
 
 /** Test hooks. `_resetSessionSpendCache` also restores the default slice budget, as `_setSpendSliceBytes()` does. */

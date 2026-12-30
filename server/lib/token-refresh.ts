@@ -93,8 +93,6 @@ export interface SpawnResult {
   /** Exit code; null when the process never ran or was killed (ENOENT/timeout). */
   code: number | null;
   error?: string;
-  /** ENOENT — the `claude` to run is missing. Distinct from "ran and failed": unfixable here. */
-  notFound?: boolean;
 }
 
 /** Injectable for tests — the real one is {@link defaultSpawner}. `graceMs` is how long `claude` may take to end after its SIGTERM. */
@@ -112,7 +110,7 @@ export const defaultSpawner: Spawner = async (cmd, args, opts) => {
   const r = await runChild(cmd, args, { cwd: opts.cwd, env: opts.env, timeoutMs: opts.timeout, graceMs: opts.graceMs ?? 3000, signal: 'SIGTERM', input: '' });
   if (r.code === 0) return { code: 0 };
   if (r.timedOut || r.code === SIGTERM_EXIT) return { code: null, error: 'claude timed out' };
-  if ((r.error as NodeJS.ErrnoException | null)?.code === 'ENOENT') return { code: null, error: 'claude CLI not found', notFound: true };
+  if ((r.error as NodeJS.ErrnoException | null)?.code === 'ENOENT') return { code: null, error: 'claude CLI not found' };
   if (r.code !== null) return { code: r.code, error: `claude exited with code ${r.code}` };
   return { code: null, error: r.error?.message ?? `claude was ended by ${r.signal}` };
 };
@@ -122,7 +120,7 @@ export type RefreshStep = 'already-ok' | 'auth-status' | 'spawn-turn';
 
 export type RefreshOutcome =
   | { ok: true; step: RefreshStep }
-  | { ok: false; httpStatus: 409 | 502; error: string; cliMissing?: boolean };
+  | { ok: false; httpStatus: 409 | 502; error: string };
 
 export interface RefreshOptions {
   /** The `claude` both steps run (`claudeCommand`, config.ts). Required, so a caller that forgets it fails the typecheck. */
@@ -149,8 +147,6 @@ export interface AutoRefreshGate {
   lastAttempt: number;
   /** Consecutive failures — resets on success. */
   failures: number;
-  /** The CLI is missing on this host (Docker). Nothing here can ever work; stop trying. */
-  disabled: boolean;
 }
 
 /**
@@ -169,7 +165,7 @@ export function backoffMs(failures: number): number {
  * without spawning anything.
  */
 export function shouldAutoRefresh(gate: AutoRefreshGate, now: number): boolean {
-  if (gate.disabled || gate.inFlight) return false;
+  if (gate.inFlight) return false;
   if (gate.lastAttempt === 0) return true;
   return now - gate.lastAttempt >= backoffMs(gate.failures);
 }
@@ -228,7 +224,7 @@ const states = new Map<string, FolderState>();
 function stateOf(folder: LoginFolder | null | undefined): FolderState {
   const key = folder?.dir ?? '';
   let s = states.get(key);
-  if (!s) states.set(key, s = { inFlight: false, children: 0, gate: { inFlight: false, lastAttempt: 0, failures: 0, disabled: false } });
+  if (!s) states.set(key, s = { inFlight: false, children: 0, gate: { inFlight: false, lastAttempt: 0, failures: 0 } });
   return s;
 }
 
@@ -274,10 +270,8 @@ export async function runTokenRefresh(opts: RefreshOptions): Promise<RefreshOutc
     fs.mkdirSync(cwd, { recursive: true });
 
     let lastError = '';
-    let notFound = 0;
     const note = (r: SpawnResult) => {
       if (r.error) lastError = r.error;
-      if (r.notFound) notFound++;
     };
 
     const pollMs = opts.probePollMs ?? PROBE_POLL_MS;
@@ -305,10 +299,7 @@ export async function runTokenRefresh(opts: RefreshOptions): Promise<RefreshOutc
     return {
       ok: false,
       httpStatus: 502,
-      error: lastError || 'claude ran but the stored token is still expired',
-      // Only when BOTH steps hit ENOENT: one missing binary and one working
-      // one would mean the CLI is there and something else failed.
-      ...(notFound === 2 ? { cliMissing: true } : {})
+      error: lastError || 'claude ran but the stored token is still expired'
     };
   } catch (e) {
     return { ok: false, httpStatus: 502, error: (e as Error).message };
@@ -327,7 +318,7 @@ export function autoRenewGate(folder?: LoginFolder | null): AutoRefreshGate {
 
 /** Tests only: every folder's gate as at boot. A renewal still running keeps its flight. */
 export function resetAutoRenew(): void {
-  for (const s of states.values()) s.gate = { inFlight: false, lastAttempt: 0, failures: 0, disabled: false };
+  for (const s of states.values()) s.gate = { inFlight: false, lastAttempt: 0, failures: 0 };
 }
 
 export interface AutoRenewOptions {
@@ -368,11 +359,8 @@ export async function autoRenew(opts: AutoRenewOptions): Promise<void> {
     } else if (r.httpStatus !== 409) {
       // 409 means another call already holds the flight — losing that race is
       // not evidence that renewal is broken, so it must not extend the backoff.
-      state.gate = {
-        ...state.gate,
-        failures: state.gate.failures + 1,
-        disabled: state.gate.disabled || r.cliMissing === true
-      };
+      // A missing `claude` counts like any other failure: it may be back in a moment, and the backoff bounds the tries on a host that never has one (#949).
+      state.gate = { ...state.gate, failures: state.gate.failures + 1 };
     }
   } catch {
     state.gate = { ...state.gate, failures: state.gate.failures + 1 };

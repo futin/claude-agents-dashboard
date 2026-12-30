@@ -5,6 +5,7 @@ import type {
   RoutineCreateRequest, RoutineErrorsResponse, RoutineFile, RoutineJobRow, RoutineValidateRequest, RoutineValidateResponse, RoutineWriteRequest,
 } from '../../../../shared/types';
 import { useAnswerToken } from '../../hooks/useAnswerToken';
+import { useGone } from '../../hooks/useGone';
 import { useOverlayExit } from '../../hooks/useOverlayExit';
 import type { RoutineWriteControl } from '../../hooks/useRoutineWrite';
 import { boundedFetch, createLatest } from '../../lib/pollSeq';
@@ -29,7 +30,7 @@ const KINDS: Array<{ kind: JobKind; title: string; line: string; small: string }
  * whose file changed on disk since it was loaded (the row's `mtimeMs` moved) cannot be saved until it is reloaded; the save also sends the loaded
  * `mtimeMs`, so a change the last poll missed is the server's 409 `changed` rather than an overwrite. A non-owner sees the file read-only.
  */
-export default function JobDrawer({ mode, row, confirmDelete, existing, ctl, send, onClose, gone = false }: {
+export default function JobDrawer({ mode, row, confirmDelete, existing, ctl, send, onClose, onLateFailure, gone = false }: {
   mode: 'new' | 'edit';
   row: RoutineJobRow | null;
   /** The last poll lacks this job: `row` is the last one seen, and the file is gone on disk. */
@@ -39,7 +40,10 @@ export default function JobDrawer({ mode, row, confirmDelete, existing, ctl, sen
   ctl: RoutineCtl;
   send: RoutineWriteControl['send'];
   onClose(): void;
+  /** The failure of a write answered after this drawer was left, the job's name in it: `send` tells only the drawer (`inline`). */
+  onLateFailure(text: string): void;
 }) {
+  const left = useGone();
   const [token] = useAnswerToken();
   const [kind, setKind] = useState<JobKind>('shell');
   const [name, setName] = useState(mode === 'edit' && row ? row.name : '');
@@ -128,23 +132,32 @@ export default function JobDrawer({ mode, row, confirmDelete, existing, ctl, sen
   // Nothing to save into, so a clean drawer closes; a dirty one stays for the edits to be copied out.
   useEffect(() => { if (gate.closeWhenGone) onClose(); }, [gate.closeWhenGone, onClose]);
 
+  /** Told where the drawer can no longer say it. Without a `failure` the write was refused as already in flight, and its first send answers for it. */
+  const lateFailure = (name: string, failure: string | null, errors?: JobError[]) => {
+    if (failure !== null) onLateFailure(`${name}: ${failure}${errors?.length ? ` ${jobErrorsText(errors)}` : ''}`);
+  };
+
   const save = async (enabled: boolean | null) => {
     setSaving(true);
     setFailure(null);
     const r = mode === 'new'
       ? await send('Save', `save:${name}`, 'POST', '/api/routines', { name, text: serializeEnabled(text, enabled ?? true) } satisfies RoutineCreateRequest, true)
       : await send('Save', `save:${row!.name}`, 'PUT', `/api/routines/${encodeURIComponent(row!.name)}`, { text, mtimeMs: loaded!.mtimeMs } satisfies RoutineWriteRequest, true);
-    setSaving(false);
-    if (r.ok) { onClose(); return; }
     // Still checked: a type is no proof of what an older server sends.
     const body = r.body as Partial<RoutineErrorsResponse> | undefined;
-    if (r.status === 422 && body && Array.isArray(body.errors)) setServerErrors(body.errors);
+    const refusedFor = r.status === 422 && body && Array.isArray(body.errors) ? body.errors : undefined;
+    // Cancel works during a save, and by now the page's one drawer slot may hold another job.
+    if (left()) { lateFailure(fileName, r.failure, refusedFor); return; }
+    setSaving(false);
+    if (r.ok) { onClose(); return; }
+    if (refusedFor) setServerErrors(refusedFor);
     setFailure(r.failure);
   };
 
   const remove = async () => {
     setSaving(true);
     const r = await send('Delete', `delete:${row!.name}`, 'DELETE', `/api/routines/${encodeURIComponent(row!.name)}`, undefined, true);
+    if (left()) { lateFailure(row!.name, r.failure); return; }
     setSaving(false);
     if (r.ok) onClose();
     else setFailure(r.failure);

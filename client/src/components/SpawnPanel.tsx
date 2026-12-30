@@ -4,6 +4,7 @@ import TokenPrompt from './TokenPrompt';
 import MicButton from './MicButton';
 import PinPicker from './PinPicker';
 import { useAccounts } from '../hooks/useAccounts';
+import { useDictation } from '../hooks/useDictation';
 import { useOverlayExit } from '../hooks/useOverlayExit';
 import { useConfigsIndex } from '../hooks/useConfigs';
 import { usePins } from '../hooks/usePins';
@@ -147,13 +148,18 @@ export default function SpawnPanel({ onClose, onLaunched, spawnMaxPermission, sp
 
   // The scrim, Escape and Back are stray exits: they also leave a typed prompt or a take being dictated into it standing, so only ✕ and Cancel discard one.
   // The name field alone does not count.
-  const [taking, setTaking] = useState(false);
-  const keepOpen = pending || taking || prompt.trim() !== '';
+  const dictation = useDictation(t => setPrompt(cur => appendTranscript(cur, t, PROMPT_CAP)));
+  const keepOpen = pending || dictation.live || prompt.trim() !== '';
   const strayExit = useOverlayExit(onClose, () => keepOpen);
 
+  /** A pin that stands closes the picker, row and all, so a text that came with it shows here, under the project it selected. */
+  const [pinNote, setPinNote] = useState<string | null>(null);
+
   async function pinAndSelect(dirName: string): Promise<string | null> {
-    const failure = await setPin(dirName, true);
-    if (failure) return failure;
+    setPinNote(null);
+    const { stands, text } = await setPin(dirName, true);
+    if (!stands) return text;
+    setPinNote(text);
     setIndexKey(k => k + 1);
     setProject(dirName);
     setShowOlder(false);
@@ -216,7 +222,7 @@ export default function SpawnPanel({ onClose, onLaunched, spawnMaxPermission, sp
               <select
                 value={selectedProject}
                 disabled={pending}
-                onChange={e => setProject(e.target.value)}
+                onChange={e => { setProject(e.target.value); setPinNote(null); }}
               >
                 {projects.length === 0 && (
                   <option value="">{loading ? 'loading projects…' : 'no recent projects'}</option>
@@ -226,6 +232,7 @@ export default function SpawnPanel({ onClose, onLaunched, spawnMaxPermission, sp
                 ))}
               </select>
             </span>
+            {pinNote && <span className="sp-note" role="status">{pinNote}</span>}
           </label>
 
           {(older.length > 0 || showOlder) && (
@@ -389,7 +396,7 @@ export default function SpawnPanel({ onClose, onLaunched, spawnMaxPermission, sp
         </div>
 
         <div className="spawn-foot">
-          <MicButton disabled={pending} onTake={setTaking} onText={t => setPrompt(cur => appendTranscript(cur, t, PROMPT_CAP))} />
+          <MicButton dictation={dictation} disabled={pending} />
           <span className="spacer" />
           <button type="button" className="qp-term" disabled={pending} onClick={close}>
             Cancel
