@@ -52,7 +52,8 @@ export function sectionForView(view: DeepLinkView): Section {
 /**
  * The section the page opens on, resolved once before the first paint. A `?session=` deep link — a tapped push — beats everything: it exists only to put
  * you on that session's chat. Then `?view=`. Then the `landing` setting, where `'last'` means the stored section, with the pre-Routines id `'schedules'`
- * read as `'routines'`. `isSection` filters a value left over from a release that had a section this one doesn't (the removed Guides tab). Pure — tested.
+ * read as `'routines'`. A stored `'management'` once named what is now Claude Configs; it is not migrated on purpose and opens today's Management tab.
+ * `isSection` filters a value left over from a release that had a section this one doesn't (the removed Guides tab). Pure — tested.
  */
 export function startSection(s: { session: boolean; view: DeepLinkView | null; stored: string; landing: string }): Section {
   if (s.session) return 'sessions';

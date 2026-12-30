@@ -1,5 +1,5 @@
-// The dashboard's Lookout hub widgets, served under /api/hub/widgets by lookout-widgets. The contract (v1) is Lookout's, §5 of its design spec in the
-// lookout repo; the package derives the paths from it and checks every reply with the validator Lookout runs. No widget declares an action, on purpose: a
+// The dashboard's Lookout hub widgets, served under /api/hub/widgets by lookout-widgets. The contract (v1) is Lookout's, §5 of the lookout repo's
+// `2026-10-07-lookout-design.md`; the package derives the paths from it and checks every reply with the validator Lookout runs. No widget declares an action, on purpose: a
 // tile only reads what the dashboard already shows.
 import { createHubHandler, type GaugeBar, type HubHandler, type RowStatus, type WidgetDecl } from 'lookout-widgets';
 

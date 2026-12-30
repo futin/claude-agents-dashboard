@@ -63,12 +63,8 @@ board, and reading them should not mean being on Sessions.
   - **Triage** — *Needs you* as hero cards with the hold named and one action (the chat
     drawer), then compact *Working* and *Idle* lists. Nothing expands here.
 
-  Which of the five is showing is **not** persisted: `SessionsView` seeds a plain
-  `useState` from Settings › Local › Display → **Default session view**
-  (`defaultLayout`, default `board`), and the switcher changes it for as long as the page
-  is open. A reload lands back on the setting — trying a shape out costs nothing and never
-  silently becomes what every future load opens in. Which cards are open is not persisted
-  either.
+  The switcher always writes the shape to `dashboard.layout`; Settings › Local › Display → **Default session view** (`defaultLayout`, default `last`) decides
+  whether a load reads it back or opens in a pinned shape (`resolveLayout`, `client/src/lib/settings.ts`). Which cards are open is not persisted.
 
 ## What a session shows
 
@@ -219,11 +215,9 @@ project filter, and an open chat stays open.
 ## Filter + sort toolbar
 
 Controls above the list. All client-side but the Project facet, which also rides the poll as `?project=` (see [session-scan](session-scan.md)). The filter and sort halves write the one persisted
-`View` (`dashboard.view`); the switcher does
-not, and is the one control here that survives nothing:
+`View` (`dashboard.view`); the switcher has a key of its own:
 
-- **View switcher** — Board · List · Split · Tiles · Triage. Owned by `SessionsView` as
-  ephemeral state (`layout` / `onLayout` props), seeded from the `defaultLayout` setting.
+- **View switcher** — Board · List · Split · Tiles · Triage, stored under `dashboard.layout`.
 - **Filter popover** — *Project* (pills from `availableProjects`, the server's lookback-wide `projects`; "All projects" clears. A linked worktree has no
   pill of its own: it files under its repo's (`filterProjectOf`), and a scratchpad or scratch workspace has none at all), *Status* (multi-pick
   pills with the status dot; none picked = all), *Active in the last* (the

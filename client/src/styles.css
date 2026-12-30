@@ -162,7 +162,7 @@
    engine-dependent, and the sticky rail (line ~109) is a direct child of the
    zoomed element rather than a grandchild of the scroll root. Only the fixed
    boxes portalled to <body> stay outside it, unscaled: the Git Sync menu, and
-   Pinned's drag ghost and bar. */
+   Projects' drag ghost and bar. */
 .shell{zoom:var(--font-scale,1)}
 /* --mnav-h is the phone bar's height. A token and not a padding sum because
    the sessions strip pins against it — `top`, the negative margin that takes

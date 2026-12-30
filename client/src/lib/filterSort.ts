@@ -120,7 +120,7 @@ export function drawableLayout(layout: Layout, narrow: boolean): Layout {
   return narrow && WIDE_ONLY_LAYOUTS.includes(layout) ? DEFAULT_LAYOUT : layout;
 }
 
-/** One stored before the shape moved out may still hold `layout`: nothing reads it, so it needs no migration. */
+/** A `View` stored before the shape moved out may still hold `layout`: nothing reads it, so it needs no migration. */
 export interface View {
   /** Selected project names; empty = all projects. */
   projects: string[];

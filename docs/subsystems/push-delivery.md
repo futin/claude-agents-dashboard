@@ -122,7 +122,8 @@ drawer fetches its row from `GET /api/sessions/:id/row` when the poll lacks it, 
 nothing armed (`lib/chatRow.ts`, #421). That last one is why the reply-window `stop` push carries a link at
 all: the panel it lands you in is the composer the hold is waiting on.
 
-The `routine-failed` push carries `/?view=routines&run=<id>` instead and lands on Routines › Runs with that run unfolded. A `?view=schedules` link, from a push sent before Schedules became Routines, lands there too.
+The `routine-failed` push carries `/?view=routines&run=<id>` instead and lands on Routines › Runs with that run
+unfolded. A `?view=schedules` link, from a push sent before Schedules became Routines, lands there too.
 
 The usage pushes carry `/?view=usage` and land on the Usage section.
 
