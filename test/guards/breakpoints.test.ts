@@ -7,8 +7,8 @@
  * read `var()` in its condition, so the block above `:root` is the single
  * source of truth and every query in the file repeats one of its numbers as a
  * literal. Tier blocks are section-local by convention (appended after each
- * section's own base rules rather than pooled into one block per tier — see
- * `.claude/CLAUDE.md`), so the query-side cases below assert on the *set* of
+ * section's own base rules rather than pooled into one block per tier — the
+ * ladder block says why), so the query-side cases below assert on the *set* of
  * values in use, never on a count of blocks or queries: a count would fail
  * the moment a new section is added, which is exactly the wrong thing to
  * guard.

@@ -220,8 +220,6 @@ saves, so a slow read that lands after a save's answer cannot put the row back t
 Hooks installed by **symlink** (the documented install) pick the new script up automatically.
 A copied hook must be re-copied.
 
-Content width, the default session view, themes, density and text scale are in [appearance.md](appearance.md).
-
 ## Notify this browser
 
 **Local › Notify this browser** — `notifyBrowser`, one flat boolean in
@@ -298,7 +296,6 @@ a value the rows never reflect.
 
 ## Related
 
-- [view-persistence](view-persistence.md) — the other localStorage keys, and the Reset button's blast radius
 - [remote-answer](remote-answer.md) — the three gates, of which `idleSecs` is the third, and the wait `answerSecs` sizes
 - [remote-message](remote-message.md) — a third wait `answerSecs` now sizes, released by the same `wait-store.ts` sweep (shared by all three stores) that reads `idleSecs` through `backAtDesk()`
 - [push-notify](push-notify.md) — where the `notify` policy is actually acted on

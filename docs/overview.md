@@ -61,8 +61,8 @@ via `tsx`, dev and prod alike).
   - [accounts](subsystems/accounts.md): `accounts.json` and `account-launches.jsonl` in `~/.claude/dashboard/`, and in other login folders the links to the main
     setup; a sign-in the user starts makes a new `~/.claude-account<N>`.
 - **Zero runtime dependencies on the backend.** `server/` uses Node built-ins only, with two pinned exceptions, neither with deps of its own:
-  `lookout-widgets` ([hub-widgets](subsystems/hub-widgets.md#the-dependency-exception)) and `release-kit`, whose memoised `createReleasesReader` backs
-  [`GET /api/releases`](subsystems/releases.md); `test/guards/server-deps.test.ts` pins both. Keep new npm deps out of it.
+  `lookout-widgets` and `release-kit`, whose memoised `createReleasesReader` backs
+  `GET /api/releases`; `test/guards/server-deps.test.ts` pins both. Keep new npm deps out of it.
 - **Fail-open everywhere.** A missing token, an unreadable file, a failed probe — every
   auxiliary feature degrades to "not shown" rather than crashing the monitor.
   In the client, a lazy chunk that fails to load (a tab left open across a rebuild) draws a Reload notice instead of unmounting the root: `LoadBoundary`
@@ -70,10 +70,6 @@ via `tsx`, dev and prod alike).
 - **Path safety.** Endpoints never join request input into filesystem paths. IDs are
   validated and resolved against enumerated sets (`listTranscripts` and the shared listing, `findTranscript`'s directory names,
   `collectServablePaths`); anything else is a 400/404.
-
-## HTTP server
-
-The routes and their write class, the guards every request passes first, and how dev and prod serve the page are in [http-server](subsystems/http-server.md).
 
 ## Repo layout
 
@@ -107,14 +103,12 @@ that area:
 - [spawn-resume](subsystems/spawn-resume.md) — resuming an ended session, two writers on one transcript, and launching in the desktop app
 - [spawn-lifecycle](subsystems/spawn-lifecycle.md) — the spawn store's charter, and stopping a spawned session
 - [session-surfaces](subsystems/session-surfaces.md) — where a session lives, and where you can continue it (also where `Session.surface` is specified)
-- [remote-access](subsystems/remote-access.md) — the ways in + the origin badge
-- [http-server](subsystems/http-server.md) — every route with its write class and owning doc, the pre-route guards, and dev vs prod serving
+- [remote-access](subsystems/remote-access.md) — the ways in, who may write, the guards every request passes first, and the origin badge
 - [configs](subsystems/configs.md) — read-only config browser
 - [git-stats](subsystems/git-stats.md) — `GET /api/git-stats`: read-only local git state of each pinned project — unmerged branches, ahead/behind the trunk, the merged proof, and the watched-only background fetch
 - [git-view](subsystems/git-view.md) — Management › Git, the client: the layouts, the clock chip, Open folder and the Sync menu
 - [analytics](subsystems/analytics.md) — kaizen-fed session post-mortems
 - [accounts](subsystems/accounts.md) — several Claude logins: their folders, the shared setup, starting and continuing on one, and whose a session is
-- [account-header](subsystems/account-header.md) — the shell's account chip: its two homes, the switcher that replaces it with several accounts, the `oauthAccount` profile reader, and `GET /api/account`
 - [usage-limits](subsystems/usage-limits.md) — the rate-limit gauges the account chip draws, where their numbers come from, token renewal, pace and the time strip
 - [usage-forecast](subsystems/usage-forecast.md) — the duty-cycle forecast: interval classification, the provably-idle sub-span, storage and the opt-in
 - [usage-tab](subsystems/usage-tab.md) — the Usage tab: all accounts side by side, the forecast inspector and the history view
@@ -124,15 +118,10 @@ that area:
 - [usage-weekly-rate](subsystems/usage-weekly-rate.md) — the weekly window, tick-to-tick pairing and the weekly constants
 - [usage-rates-card](subsystems/usage-rates-card.md) — `GET /api/usage/rates` and the Token value card, with its day strip
 - [usage-boost](subsystems/usage-boost.md) — the off-peak boost detector and its two controls
-- [hub-widgets](subsystems/hub-widgets.md) — `/api/hub/widgets`: the three Lookout tiles, served through the `lookout-widgets` package, and its pinned dependency exception
-- [releases](subsystems/releases.md) — the rail's version chip and the What's new drawer, read from the local release tags at `GET /api/releases`
 - [settings](subsystems/settings.md) — the Settings tab: themes, refresh rate, scan knobs, idle threshold, answer window, push policy
-- [appearance](subsystems/appearance.md) — content width and the default session view, themes, density and text scale
-- [view-persistence](subsystems/view-persistence.md) — toolbar state in localStorage
 - [permission-notify](subsystems/permission-notify.md) — the `Allow?` tab for terminal permission dialogs
 - [push-notify](subsystems/push-notify.md) — server-sent ntfy pushes: the layered policy, and the one narrow browser layer that came back for headless sessions
 - [push-delivery](subsystems/push-delivery.md) — what a push says, the server-side events, tapping one, and which desk device rings
-- [breakpoints](subsystems/breakpoints.md) — the seven-tier mobile-first ladder in `styles.css`, the rail+measure lock, and the capped/full content-width matrix
 - [routines](subsystems/routines.md) — the Routines section: per-machine job files, installed as launchd / cron jobs by reconcile, run by `plugin/lib/run-routine.mjs`, and the owning server
 - [routine-runs](subsystems/routine-runs.md) — the routine wrapper, the run log, the `routine-failed` push and launching a job on demand
 - [visual-tests](subsystems/visual-tests.md) — `pnpm test:visual`: Playwright screenshots of every view against fixture data, overflow and daylight contrast, macOS only

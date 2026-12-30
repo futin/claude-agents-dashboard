@@ -7,8 +7,7 @@
  *
  * The id is consumed once and stripped from the URL: session ids churn, so a
  * bookmarked or refreshed deep link would reopen a drawer for a session that no
- * longer exists — the same reasoning that keeps `chatId` out of persisted state
- * (see `docs/subsystems/view-persistence.md`).
+ * longer exists — the same reasoning that keeps `chatId` out of persisted state.
  *
  * `?view=git` is Lookout's "Git pending" tile (`server/lib/hub-widgets.ts`): it lands on Management › Git. It is consumed and stripped the same way, in the
  * same read, so whichever of the two callers runs first cannot strip the other's param.

@@ -151,8 +151,8 @@ Windows are **day-granular** (`Any time` / 7 / 30 / 90 days) because `loggedAt` 
 nothing to bite on here. A window is cut by the viewer's **local calendar day** (`analyticsCutoffDay`), not by an instant: "Last 7 days" keeps today and the
 7 dates before it at any time of day.
 
-The toolbar selection (`dashboard.analyticsView`), the shape (`dashboard.analyticsLayout`, failing open to `split`) and the phone's tiles-only drawing under
-`md` (768px) are in [view-persistence](view-persistence.md). **Which report is open is deliberately not persisted** — session ids churn, and the split's
+The toolbar selection (`dashboard.analyticsView`) and the shape (`dashboard.analyticsLayout`, failing open to `split`) are kept per device; under `md` (768px)
+only tiles are drawn. **Which report is open is deliberately not persisted** — session ids churn, and the split's
 fall-through to the first row makes one unnecessary. It is all client-side over the `GET /api/analytics` payload, so the read-only invariant above holds.
 
 ## Invariants

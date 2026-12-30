@@ -134,7 +134,7 @@ types (below), and the notes hold one `### <Scope>` section per title scope, old
 **The tag is the record.** The version exists only as an annotated `vX.Y.Z` tag whose message carries the grouped notes and `Release-*` trailers; a
 `Release-Items` trailer lists each PR with its type, scope and breaking flag, so the dashboard can show the release item by item.
 `package.json` `version` is not read and is not bumped; the same tags feed the GitHub Release.
-The dashboard reads these tags back at `GET /api/releases` for its version chip and What's new drawer ([releases](../subsystems/releases.md)).
+The dashboard reads these tags back at `GET /api/releases` for its version chip and What's new drawer (`server/lib/releases.ts`).
 
 **What cuts one.** Each PR's title decides its type; the run takes the largest, and the version is bumped from the newest `vX.Y.Z` tag reachable from the run's target:
 

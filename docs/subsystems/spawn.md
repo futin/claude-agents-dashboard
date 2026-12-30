@@ -94,8 +94,7 @@ routes — are in [spawn-lifecycle.md](spawn-lifecycle.md).
 ## The launch form is a modal
 
 It used to be a `.qpanel` in the wait panels' chrome, but that family is for *holds*, and a launch is a compose surface opened on purpose. So it floats like the
-chat modal (`.claude/DESIGN.md` §8.7, mock `#spawn`): `.spawn-back` scrim, a 620 px `.spawn` sheet, full-screen below `md` (768 px — see
-[breakpoints](breakpoints.md)).
+chat modal (`.claude/DESIGN.md` §8.7, mock `#spawn`): `.spawn-back` scrim, a 620 px `.spawn` sheet, full-screen below `md` (768 px).
 
 Inside it is one column read top to bottom, the one shape that needs no second layout for a phone: **open in** (Dashboard or Desktop, only when both are
 offered), the account (only when there is [a choice](accounts.md#starting-and-continuing)), project with its `Show older projects` picker, prompt (with its
@@ -213,7 +212,7 @@ the field, so the server-side drop only bites a client that is not the form.
 
 **Route matching.** `/api/spawn/:id/stop` is a `$`-anchored regex on the pathname, checked above the exact-string `/api/spawn` check in `index.ts`,
 like every id-scoped route there.
-Every `:id` here decodes through `decodePath`; why a malformed escape answers 400 rather than crashing the process is in [http-server.md](http-server.md).
+Every `:id` here decodes through `decodePath`, whose comment in `server/index.ts` says why a malformed escape answers 400.
 
 ## Known unknown: soft-denied tool calls with no TTY
 

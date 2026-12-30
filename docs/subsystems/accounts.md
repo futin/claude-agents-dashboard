@@ -4,7 +4,7 @@ Several Claude logins on one machine, each in its own config folder. The dashboa
 one a session belongs to. The user picks the account; nothing switches by itself, not even at a usage limit.
 
 With one known account the dashboard looks and works as it did before there were accounts: no badge, no field in the start panel, nothing to continue on, no
-[switcher in the header](account-header.md#several-accounts-the-switcher). Only the Accounts card in Settings is there. A [removed](#removing) account does
+switcher in the header. Only the Accounts card in Settings is there. A [removed](#removing) account does
 not count as known here; what stays is the badge on its own sessions, and *Continue on …* where a reply cannot run. With no account at all (a container that
 sees no `~/.claude.json`) the limits come from `CLAUDE_CREDENTIALS_JSON`, a
 launch gets the environment it always got, and the usage files stay in the state folder itself. The same holds for a launch on a machine whose `~/.claude` has
@@ -81,7 +81,7 @@ Neither of two faults is ever "repaired", and in both the accounts cannot be edi
 **New sessions run on** is the default account, the main one until the user picks another. backlog-manager, audit-manager and every other caller that names no
 account get it. So do [routines](routine-runs.md#the-account), and the readers that know only one account: `/api/sessions`, `/api/account`,
 `/api/usage/profile` and `/api/hub/widgets` report its limits, because a caller that holds work back on those numbers needs the ones its sessions will use.
-A Lookout tile can [name another account](hub-widgets.md#the-account-choice).
+A Lookout tile can name another account (`params` in `server/lib/hub-widgets.ts`).
 
 `GET /api/accounts` lists the accounts with their limits, and apart from them, in `removed`, the [removed](#removing) ones. `POST /api/accounts/:uuid`
 changes a name, badge or colour (400 with the reason), `POST /api/accounts/default` picks the default (409), and `POST /api/accounts/:uuid/remove` removes
@@ -275,7 +275,7 @@ nothing can be started on it. Besides:
   listed, a session nobody can be named for runs on that one ([Starting and continuing](#starting-and-continuing)).
 - With two or more accounts listed, its tokens are a *<name> (removed)* share on [Usage](usage-tab.md#several-accounts) while it has any, or the other shares
   would be wrong. With one left, Usage is the ordinary one-account page, so they are shown nowhere.
-- A [Lookout tile](hub-widgets.md#the-account-choice) is no longer offered it; one that names it already keeps its sessions.
+- A Lookout tile is no longer offered it; one that names it already keeps its sessions.
 - Renaming another account to its name is refused (`name is taken by a removed account`), and renaming it or making it the default answers `unknown account`.
 
 **It comes back** by being signed in to again, in the dashboard or in a terminal, with its name, badge and history: an account is removed only while its entry

@@ -174,8 +174,8 @@ control (the type is a column now, not a collapsible header) and the
   **Pinned**, the stored pins each with an Unpin, and **Not pinned**, every other project of the last 30 days each with a Pin. Tiles stacks the two groups full
   width, a pin a paper tile and an offer a dashed one; Columns sets Not pinned left and Pinned right, one tile a row, so Pin carries a project straight across;
   Lists is the same two columns as `.set-group` cards of `.set-row`s. Columns and Lists go two-up from `lg` (1024px) and stack below it, all three shapes are
-  offered at every width, and the Pin / Unpin key is 44px high on the phone and 32px from `md`. The pick is per device, `management.projectsLayout`
-  ([view-persistence](view-persistence.md)). Grouping, the filter match, the `~`-shortened dir line and every string are pure functions in
+  offered at every width, and the Pin / Unpin key is 44px high on the phone and 32px from `md`. The pick is per device, `management.projectsLayout`.
+  Grouping, the filter match, the `~`-shortened dir line and every string are pure functions in
   `client/src/lib/projectsView.ts` (`test/sessions/projects-view.test.ts`); the launch sheet's own `PinPicker` is a separate component and stays what the sheet
   uses. Every Pinned project, in all three layouts, leads with a `⠿` drag grip (`hooks/usePinReorder.ts`, its key, label and error-place rules in `lib/pins.ts`,
   #193): drag it, or press ↑/← (one place earlier) or ↓/→ (one place later) on it focused, and the whole order saves at once through `usePins.reorder`, flashing

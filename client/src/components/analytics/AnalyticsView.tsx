@@ -60,7 +60,7 @@ export default function AnalyticsView() {
   const drawn = drawableAnLayout(layout, narrow);
 
   // Neither is persisted — session ids churn, so a restored selection would be
-  // stale (docs/subsystems/view-persistence.md). Two states, as on the
+  // stale. Two states, as on the
   // Sessions board: `selectedId` is the split's one inspected report (falling
   // through to the first row, so the inspector is never blank), `expanded` is
   // the set of tiles drawn open. Opening three tiles and then switching to the

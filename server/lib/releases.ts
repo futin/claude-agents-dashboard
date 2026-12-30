@@ -1,5 +1,6 @@
-// The dashboard's own release history, served at GET /api/releases (docs/subsystems/releases.md). release-kit reads the tags and owns the memo; this
-// file only points it at the checkout and keeps the two test seams.
+// The dashboard's own release history, served at GET /api/releases. release-kit reads the tags and owns the memo; this
+// file only points it at the checkout and keeps the two test seams. Only tags the checkout already has are read, with no `git fetch` and no GitHub call, so a
+// new release shows once somebody pulls or fetches tags.
 import { createReleasesReader, defaultGitPort } from 'release-kit';
 import type { GitPort, ReleasesReader } from 'release-kit';
 

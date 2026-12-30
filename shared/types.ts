@@ -984,7 +984,7 @@ export interface AccountSignInRequest {
  */
 export type ReleaseType = 'feat' | 'fix' | 'perf' | 'baseline';
 
-/** One annotated `vX.Y.Z` tag, as release-kit's `readReleases` parses it (`docs/subsystems/releases.md`). */
+/** One annotated `vX.Y.Z` tag, as release-kit's `readReleases` parses it. */
 export interface Release {
   /** No leading `v`: `0.2.0`. */
   version: string;

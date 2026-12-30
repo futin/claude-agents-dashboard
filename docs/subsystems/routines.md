@@ -288,7 +288,7 @@ fails says so in the drawer's disk-change warning, with the edits kept and Reloa
 Write controls render only for the owner. They stay drawn but disabled when the network is read-only or the Answer token is missing, with the reason in
 `.git-sync-note`. `routineWindow` (7, 30 or 90, default 30) is a device setting ([settings](settings.md)), and so are `routinesTab` and the Runs filters
 (`routineRunFilters`), so a reload keeps all three. A deep link
-`?view=routines&run=<id>` lands on Runs with that run's fold open, and `?view=routines` alone on Jobs ([view-persistence](view-persistence.md)). The
+`?view=routines&run=<id>` lands on Runs with that run's fold open, and `?view=routines` alone on Jobs. The
 scroll to that run waits until it is in the list, so widening the window or clearing a filter still reaches it; until then a muted note says
 `The linked run is not in the last <n>d[ that match the filters].` (`focusRunNote`), with a `Clear filters` link when a filter is set.
 A job fold's `all runs →` link (`JobFold`) switches the rail to Runs, filtered to that job.
