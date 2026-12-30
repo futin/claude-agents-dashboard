@@ -43,7 +43,7 @@
  * `resetsAt` and nothing else — a diff that has any of them touch `week` is
  * scope that slipped, not a feature.
  *
- * See `docs/subsystems/usage-limits.md`.
+ * See `docs/subsystems/usage-rates.md`.
  */
 
 import fs from 'node:fs';

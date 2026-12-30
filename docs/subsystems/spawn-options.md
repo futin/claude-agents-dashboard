@@ -193,7 +193,7 @@ choice of the person running the server, not a default. What it will not do:
 - **Strand sessions.** `sessionSurface` reads `claude-agents-dashboard` as `dashboard` whatever the switch says now, so a session launched with it on keeps
   its pill and stays resumable after it is turned off.
 - **Blend the window rates.** `rateSurface` keys on the billing label, not ownership, so these sessions count as interactive in the Usage rate split
-  ([usage-ledger](usage-ledger.md#the-ledger-libusage-ledgerts)).
+  ([usage-rates](usage-rates.md#ratios-not-dollars)).
 
 Measured 2026-10-27 on CLI 2.1.303: a `claude -p` run with the variable set stamps `claude-agents-dashboard` on every transcript record. Takes effect for
 new launches after a server restart (`Config` is read at boot); installed routine jobs pick it up at the next reconcile.

@@ -219,9 +219,9 @@ export function emptyHistory(days: number, sinceMs: number, nowMs: number, error
  *
  * The fitted-only case is the one the second half of that rule exists for: a
  * model used only as a subagent beside a driver model never holds `DOMINANCE`
- * of a window, so the pooled rate has nothing for it and the card used to omit
- * it entirely. Its row's pooled numbers are legitimately all null with a `thin`
- * verdict and zeroed counters — honest, and not special-cased.
+ * of a window, and the card used to omit it entirely. Its separated rate still
+ * reads every usable window; as the minor partner it usually comes out `thin`
+ * with null rates and its counters carried — honest, and not special-cased.
  */
 export function shapeUsageRates(opts: {
   recording: boolean;

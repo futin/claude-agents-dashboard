@@ -25,7 +25,7 @@
  * hour twice a year. On a projection already uncertain by hours, recomputing the
  * offset per slice is not worth the complexity.
  *
- * See `docs/subsystems/usage-limits.md`.
+ * See `docs/subsystems/usage-rates.md`.
  */
 
 import type { ForecastConfidence } from '../../shared/types.js';

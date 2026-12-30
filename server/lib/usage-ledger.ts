@@ -5,7 +5,7 @@
  * over the same minute, so `usage-rate.ts` can divide one by the other. Split
  * into a pure core (weights, windowing, the line codec) and an I/O shell.
  *
- * Token types are weighted, not summed — see `docs/subsystems/usage-limits.md`
+ * Token types are weighted, not summed — see `docs/subsystems/usage-rates.md`
  * for why mix-invariance is the property the whole feature rests on.
  */
 
@@ -102,7 +102,7 @@ export interface LedgerOwners {
  * `https://platform.claude.com/docs/en/about-claude/pricing`. These are API
  * list-price ratios used as a *proxy*: Anthropic publishes no per-token-type
  * weighting for the 5-hour subscription limit, so nothing here is a claim
- * about how that limit charges — see `docs/subsystems/usage-limits.md`.
+ * about how that limit charges — see `docs/subsystems/usage-rates.md`.
  *
  * `cc` is the **1-hour** cache-write tier (2x), not the 5-minute one (1.25x),
  * because that is what this machine writes: measured over 7 days of
@@ -602,7 +602,7 @@ export interface LedgerTickOptions {
  * Called by `refreshAllAccounts` (`account-usage.ts`) once the round's fetches have settled, or its wait for them ran out, so a line reaches past the
  * history samples it is joined with in `usage-rate.ts`. A line is
  * written every tick, even an empty one, and the first tick after start writes
- * nothing; `docs/subsystems/usage-limits.md` covers why both matter.
+ * nothing; `docs/subsystems/usage-rates.md` covers why both matter.
  *
  * With `owners` the tick is split: one line per account, in that account's own folder, all from the same walk and over the same stretch. Without them — a
  * machine where no account can be named — it is one line in `dir`. `dir` and `root` are injectable for tests. Never rejects. One tick at a time: a call while

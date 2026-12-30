@@ -47,7 +47,7 @@ via `tsx`, dev and prod alike).
     [docker](workflows/docker.md)): `.remote-answer.json`, `.dashboard-settings.json` (`server/lib/settings.ts`), the three usage-recording files, in
     `accounts/<accountUuid>/` there once an [account](subsystems/accounts.md#limits-and-recording) is known (beside `accounts/taken-over.json`, the
     note that the older files moved), written only while recording is on (off by default,
-    [usage forecast](subsystems/usage-forecast.md#storage-and-the-opt-in)), and `.plugin-trim/` ([spawn options](subsystems/spawn-options.md#plugin-trim-trimplugins));
+    [usage rates](subsystems/usage-rates.md#recording-files-and-the-opt-in)), and `.plugin-trim/` ([spawn options](subsystems/spawn-options.md#plugin-trim-trimplugins));
   - [spawning a `claude -p` process](subsystems/spawn.md), off by default (empty `CLAUDE_BIN`): the first exception outside the dashboard's own state, since
     it writes a whole new session's transcript ([session surfaces](subsystems/session-surfaces.md) maps where that session can be continued);
   - the empty `~/.claude/dashboard-refresh` working directory the [token refresh](subsystems/usage-limits.md#automatic-renewal-libtoken-refreshts) turn runs in;
@@ -105,14 +105,7 @@ that area:
 - [analytics](subsystems/analytics.md) — kaizen-fed session post-mortems
 - [accounts](subsystems/accounts.md) — several Claude logins: their folders, the shared setup, starting and continuing on one, and whose a session is
 - [usage-limits](subsystems/usage-limits.md) — the rate-limit gauges the account chip draws, where their numbers come from, token renewal, pace and the time strip
-- [usage-forecast](subsystems/usage-forecast.md) — the duty-cycle forecast: interval classification, the provably-idle sub-span, storage and the opt-in
-- [usage-tab](subsystems/usage-tab.md) — the Usage tab: all accounts side by side, the forecast inspector and the history view
-- [usage-ledger](subsystems/usage-ledger.md) — token value per model: the per-minute ledger and the measurements behind it
-- [usage-rate-fit](subsystems/usage-rate-fit.md) — the 5-hour rate fitter, its coverage breakdown and the separated rate
-- [usage-rate-splits](subsystems/usage-rate-splits.md) — the two-term and one-term joint fits
-- [usage-weekly-rate](subsystems/usage-weekly-rate.md) — the weekly window, tick-to-tick pairing and the weekly constants
-- [usage-rates-card](subsystems/usage-rates-card.md) — `GET /api/usage/rates` and the Token value card, with its day strip
-- [usage-boost](subsystems/usage-boost.md) — the off-peak boost detector and its two controls
+- [usage-rates](subsystems/usage-rates.md) — what a percent of a usage limit is worth in tokens and how sure that is, the off-peak boost, the weekly forecast, and the recording files
 - [permission-notify](subsystems/permission-notify.md) — the `Allow?` tab for terminal permission dialogs
 - [push-notify](subsystems/push-notify.md) — server-sent ntfy pushes: the layered policy, and the one narrow browser layer that came back for headless sessions
 - [push-delivery](subsystems/push-delivery.md) — what a push says, the server-side events, tapping one, and which desk device rings

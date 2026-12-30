@@ -137,10 +137,10 @@ Answers, plan verdicts, messages and dictation are session write paths. All of t
 - **[Usage bars and forecast](docs/subsystems/usage-limits.md)** — the 5h / Week rate-limit bars in the account chip
   above every section, same numbers as `/usage` in the CLI. Each has a time strip: how much of the window has elapsed, your burn rate, and where the
   current pace projects 100%. Opt in to recording and the weekly projection learns which hours you actually work, so idle nights stop counting as burn.
-- **[Usage tab](docs/subsystems/usage-tab.md#the-inspector)** — three sub-tabs:
+- **Usage tab** — three sub-tabs:
   - **Forecast:** the duty-cycle inspector behind that projection — a 24×7 hour-of-week heatmap of the learned weights plus the forward walk to the weekly
     reset, so the projection can be checked rather than trusted. Read-only; it never exposes raw samples or file paths.
-  - **[Token value](docs/subsystems/usage-ledger.md#token-value-per-model-the-exchange-rate-and-its-drift):** tokens per 1% of the 5-hour window per model,
+  - **[Token value](docs/subsystems/usage-rates.md#ratios-not-dollars):** tokens per 1% of the 5-hour window per model,
     measured on this machine because the budget is never published, with a drift verdict. Ratios between token types only — no currency anywhere.
   - **History:** the recorded 5h and weekly utilization over the last N days.
 - **[Several accounts](docs/subsystems/accounts.md)** — with more than one Claude login on the machine, pick the account a session starts on, and continue one

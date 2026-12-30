@@ -71,30 +71,9 @@ docs:
     kind: workflow
   - path: docs/subsystems/routines.md
     kind: subsystem
-  - path: docs/subsystems/usage-forecast.md
+  - path: docs/subsystems/usage-rates.md
     kind: subsystem
-    note: weekly duty-cycle walk, interval classification, history storage and the opt-in
-  - path: docs/subsystems/usage-tab.md
-    kind: subsystem
-    note: the Usage tab’s Forecast inspector and History view
-  - path: docs/subsystems/usage-ledger.md
-    kind: subsystem
-    note: token value per model — ratios not dollars, type weights, the usage ledger
-  - path: docs/subsystems/usage-rate-fit.md
-    kind: subsystem
-    note: the 5-hour rate fitter, coverage breakdown, the separated rate
-  - path: docs/subsystems/usage-rate-splits.md
-    kind: subsystem
-    note: the two-term and one-term joint rate fits
-  - path: docs/subsystems/usage-weekly-rate.md
-    kind: subsystem
-    note: what a point of the weekly window costs, tick-to-tick pairing
-  - path: docs/subsystems/usage-rates-card.md
-    kind: subsystem
-    note: /api/usage/rates and the Token value card with its day strip
-  - path: docs/subsystems/usage-boost.md
-    kind: subsystem
-    note: off-peak limit boost detector
+    note: what 1% of a usage window is worth in tokens, the weekly forecast, and the ledger and sample files
   - path: docs/subsystems/spawn-options.md
     kind: subsystem
     note: spawn flags (RC, oneShot, suggest marker, plugin trim, entrypoint label) and the permission ladder

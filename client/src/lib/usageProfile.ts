@@ -24,7 +24,7 @@ import { fmtWallDate, fmtWalkHour } from './walkChart';
  *
  * The glossary lives here for the same reason the tooltips do: it is copy, and
  * copy that quotes a live number (the weekly mean) or a model constant (the
- * trust floor, the debt cap, the trusted-hour gate) drifts the moment it
+ * trust floor, the trusted-hour gate) drifts the moment it
  * is retyped in a component. Every ⓘ on the tab prints an entry of it, so the
  * panel and the sheet are one string, tested as one.
  */
@@ -274,7 +274,7 @@ export type ProfileTerm =
  * the seven quote a live number: the weekly mean the forecast falls back to.
  * Formatted the way the legend formats it, so the sheet and the legend cannot
  * print two different means. The two constants — the trust floor and the
- * chart's ceiling — are read from the modules that own them, never re-typed.
+ * trusted-hour gate — are quoted from the exports above, never re-typed.
  */
 export function profileGlossary(
   globalMean: number

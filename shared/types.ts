@@ -416,7 +416,7 @@ export type ModelFitVerdict = 'fitted' | 'thin';
  * weekly ticks and consecutive pairing hands almost every tick's tokens to
  * intervals whose weekly utilization did not move. Measured on this machine's
  * logs that error is 6.5×–10.4× **low**, with every evidence counter looking
- * healthy (`docs/subsystems/usage-limits.md`).
+ * healthy (`docs/subsystems/usage-rates.md`).
  *
  * There is deliberately **no drift verdict and no baseline** here: `DRIFT_PCT`
  * was set from a measured day-to-day dispersion of the 5-hour rates, and no
@@ -572,8 +572,8 @@ export interface ModelRateRow {
   weekly: ModelWeeklyRate;
   /**
    * One cell per UTC date of the 17-day horizon, oldest first — the days the
-   * row's current and baseline rates were pooled from. Always present; a row
-   * with no owned window carries a strip of `none` days.
+   * row's current and baseline rates were pooled from. Always present; a
+   * day this model spent nothing in is a `none` cell.
    */
   daily: ModelDayRate[];
 }
@@ -1423,7 +1423,7 @@ export interface ServerSettings {
    * Record account-usage samples to disk so the duty-cycle profile can be
    * learned. Off by default: switching it on makes the server call Anthropic
    * about once a minute for as long as the process lives, with nobody
-   * necessarily watching. See docs/subsystems/usage-limits.md.
+   * necessarily watching. See docs/subsystems/usage-rates.md.
    */
   recordUsageHistory: boolean;
   /**
