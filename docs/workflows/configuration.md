@@ -84,8 +84,8 @@ dashboard's `.env`. Both `ask-remote-hook.sh` (`AskUserQuestion`) and `plan-remo
 | `CLAUDE_DASHBOARD_IDLE_SECS` | _(dashboard, else `60`)_ | Seconds of keyboard idle before you count as "away". Below it a question goes straight to the terminal; governs questions, plans, and the `Stop` hook's reply window. `0` skips the check and always waits. **Normally leave this unset** and use Settings → Away after, which the hooks read off `/api/health`; setting it here wins and makes that control inert |
 
 **The two numbers are a contract between the server and the hook scripts.** A web app cannot set a variable in Claude Code's process, so the hooks pull the
-values: `GET /api/health` carries `idleSecs` and `answerSecs`, and `ask-remote-hook.sh`, `plan-remote-hook.sh` and, on its hold path, `stop-notify-hook.sh`
-already call it to see whether the dashboard is up. `hook_idle_secs` and `hook_answer_secs` in `scripts/hook-common.sh` take the variable first, then the health
+values: `GET /api/health` carries `idleSecs` and `answerSecs`, and `ask-remote-hook.sh`, `plan-remote-hook.sh` and `stop-notify-hook.sh`
+already call it to see whether the dashboard is up (the last uses the two numbers on its hold path only). `hook_idle_secs` and `hook_answer_secs` in `scripts/hook-common.sh` take the variable first, then the health
 field, then 60 / 600, so an older server that sends neither field still gets the old behaviour. Rename or drop a field on one side only and the hooks go back
 to 60 / 600 without a word.
 

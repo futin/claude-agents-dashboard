@@ -1059,8 +1059,8 @@ export async function readyPinListOptions(pins: readonly string[]): Promise<Proj
 
 /**
  * The options the by-name resolvers — {@link resolveProject} and {@link servablePathsFor} — take: the pin-row options minus the archive filter, since a
- * project whose last session was archived in the desktop app can still be opened and spawned in. Builds `archivedIds: null` without sweeping the desktop
- * store at all, rather than sweeping it and discarding the result (#662). Waits for the same warms.
+ * project whose last session was archived in the desktop app can still be opened and spawned in, and a file already listed in an open panel must keep serving.
+ * Builds `archivedIds: null` without sweeping the desktop store at all, rather than sweeping it and discarding the result (#662). Waits for the same warms.
  */
 export async function pinResolveOptions(pins: readonly string[]): Promise<ProjectsOptions> {
   await pinWarmsReady();
