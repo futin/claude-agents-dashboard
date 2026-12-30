@@ -15,8 +15,9 @@ const CLOSED_AT = daysAgo(3)
 const AWS_TOKEN = 'AK' + 'IA' + '1234ABCD1234ABCD'
 
 // A world with a worktree of `backlog/901` that has some tracked files. `git` runs in the worktree, `write` makes a file there.
-function setup(t) {
+function setup(t, prepare = () => {}) {
   const w = world(t)
+  prepare(w)
   fs.mkdirSync(path.join(w.a, 'dir'))
   for (const name of ['one.txt', 'two.txt', 'dir/three.txt']) fs.writeFileSync(path.join(w.a, name), `${name}\n`)
   w.git(w.a, 'add', '-A')
@@ -191,6 +192,15 @@ const REFUSALS = [
     s.git('bisect', 'start')
     assert.equal(s.git('symbolic-ref', 'HEAD'), `refs/heads/${BRANCH}`)
   }],
+  ['a squash merge that put earlier edits aside and stopped before its commit', OPERATION, (s) => {
+    conflicting(s)
+    s.write('dir/three.txt', 'earlier edit\n')
+    stops(s, 'merge', '--squash', '--autostash', 'side~1')
+    resolve(s)
+    marker(s, 'MERGE_AUTOSTASH')
+    assert.ok(!fs.existsSync(path.join(s.gitDir, 'MERGE_HEAD')))
+    assert.equal(fs.readFileSync(s.at('dir/three.txt'), 'utf8'), 'dir/three.txt\n')
+  }],
   ['an ignored .env main lacks', 'has ignored files', (s) => {
     exclude(s, '.env')
     s.write('.env', 'X=1\n')
@@ -214,6 +224,16 @@ const REFUSALS = [
   ['an untracked nested repository with a commit', NESTED, (s) => nestedRepo(s, 'nested')],
   ['an untracked nested repository without a commit', NESTED, (s) => s.w.git(s.w.root, 'init', '-q', s.at('nested'))],
   ['a repository made in a tracked directory', NESTED, (s) => nestedRepo(s, 'dir')],
+  ['a directory .Git, which git skips where case does not count', NESTED, (s) => {
+    s.git('config', 'core.ignorecase', 'true')
+    s.write('dir/.Git/notes.txt', 'notes\n')
+    assert.equal(status(s), '')
+  }],
+  ['a file .GIT, which git skips where case does not count', NESTED, (s) => {
+    s.git('config', 'core.ignorecase', 'true')
+    s.write('dir/.GIT', 'notes\n')
+    assert.equal(status(s), '')
+  }],
   ['a gitlink staged in the index', NESTED, (s) => {
     s.git('update-index', '--add', '--cacheinfo', `160000,${s.git('rev-parse', 'HEAD')},link`)
   }],
@@ -256,6 +276,24 @@ const REFUSALS = [
     s.git('add', '-A')
     assert.match(status(s), /^ ?M dir\/three\.txt$/)
   }],
+  ['a worktree whose own config points git at another directory', UNCHECKED, (s) => {
+    const other = path.join(s.w.root, 'other')
+    fs.cpSync(s.wt, other, { recursive: true })
+    s.git('config', 'extensions.worktreeConfig', 'true')
+    s.git('config', '--worktree', 'core.worktree', other)
+    s.write('one.txt', 'changed\n')
+    s.write('new.txt', 'new\n')
+    assert.equal(status(s), '')
+  }],
+  ['an edit of the same size in a file whose time is 0', UNCHECKED, (s) => {
+    s.git('config', 'core.trustctime', 'false')
+    fs.utimesSync(s.at('one.txt'), 0, 0)
+    s.git('update-index', '--refresh')
+    s.write('one.txt', 'eno.txt\n')
+  }, (s) => {
+    fs.utimesSync(s.at('one.txt'), 0, 0)
+    assert.equal(status(s), '')
+  }],
   ['an untracked file outside the sparse checkout', UNCHECKED, (s) => {
     s.w.commit(s.wt, { file: 'kept/k.txt', content: 'k\n', msg: 'kept' })
     s.git('sparse-checkout', 'set', 'kept')
@@ -284,6 +322,23 @@ test('SW5 each refusal gives its reason and stores nothing: no closing time, and
   assert.deepEqual(inspectWorktree(s.r, s.w.a, CLOSED_AT), { why: UNCHECKED })
   assert.deepEqual(inspectWorktree(s.r, s.at('dir'), CLOSED_AT), { why: UNCHECKED })
 })
+
+const REFTABLE = spawnSync('git', ['refs', 'migrate', '-h'], { encoding: 'utf8' })
+const noReftable = /--ref-format/.test(REFTABLE.stdout + REFTABLE.stderr) ? false : 'this git has no `refs migrate`'
+for (const [name, args] of [['CHERRY_PICK_HEAD', ['cherry-pick', 'side~1']], ['MERGE_AUTOSTASH', ['merge', '--squash', '--autostash', 'side~1']]]) {
+  test(`SW5 each refusal gives its reason and stores nothing: ${name} in a repo that keeps its refs in a table`, { skip: noReftable }, (t) => {
+    const s = setup(t, (w) => w.git(w.a, 'refs', 'migrate', '--ref-format=reftable'))
+    conflicting(s)
+    if (name === 'MERGE_AUTOSTASH') s.write('dir/three.txt', 'earlier edit\n')
+    stops(s, ...args)
+    resolve(s)
+    backdate(s.wt)
+    assert.ok(!fs.existsSync(path.join(s.gitDir, name)))
+    const count = objects(s)
+    assert.deepEqual(inspectWorktree(s.r, s.wt, CLOSED_AT, { store: true }), { why: OPERATION })
+    assert.equal(objects(s), count)
+  })
+}
 
 test('SW6 a `git mv` with old times passes, and the save holds the new name only', (t) => {
   const s = setup(t)

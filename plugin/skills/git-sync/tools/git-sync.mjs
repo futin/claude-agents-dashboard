@@ -1026,14 +1026,15 @@ function worktreeEntries(wt, ignored) {
   return gitRaw(wt.root, [...args, ...(ignored ? ['--ignored=matching'] : [])], { env: wt.env }).split('\0').filter(Boolean)
 }
 
-// Whether a directory below the worktree's root holds a `.git`, the ignored directories in `skip` (`dir/`) left out. Read from the disk because git is silent
-// about a repository made in a directory that has tracked files: it lists that repository's files as the worktree's own, and its commits nowhere.
+// Whether a directory below the worktree's root holds a `.git` in any case, the ignored directories in `skip` (`dir/`) left out. Read from the disk because
+// git is silent about a repository made in a directory that has tracked files: it lists that repository's files as the worktree's own, and its commits
+// nowhere. With `core.ignorecase` it is as silent about a `.GIT` and what is in it.
 function holdsRepository(root, skip) {
   const dirs = ['']
   while (dirs.length > 0) {
     const dir = dirs.pop()
     for (const entry of fs.readdirSync(path.join(root, dir), { withFileTypes: true })) {
-      if (entry.name === '.git' && dir !== '') return true
+      if (entry.name.toLowerCase() === '.git' && (dir !== '' || entry.name !== '.git')) return true
       const p = `${dir}${entry.name}/`
       if (entry.name !== '.git' && entry.isDirectory() && !skip.has(p)) dirs.push(p)
     }
@@ -1069,6 +1070,19 @@ function changedAt(root, p) {
   }
 }
 
+// Whether `p` has the time 0 as git records it, in 32 bits. That is older than any index time, so even with `distrustTimes` git does not compare its content.
+function timeIsZero(root, p) {
+  const stat = unlessGone(() => fs.lstatSync(path.join(root, readableName(p))), null)
+  return stat !== null && Math.floor(stat.mtimeMs / 1000) % 2 ** 32 === 0
+}
+
+// What shows an operation in progress in a worktree beyond IN_PROGRESS_MARKERS: `sequencer` is what is left between two commits of a cherry-pick or revert of
+// several, and MERGE_AUTOSTASH the only name of the edits that a `merge --squash --autostash` put aside, which writes no MERGE_HEAD.
+const WORKTREE_MARKERS = [...IN_PROGRESS_MARKERS, 'sequencer', 'MERGE_AUTOSTASH']
+
+// Those of the markers that git keeps as refs, so that a repo with `extensions.refStorage=reftable` has no file for them.
+const MARKER_REFS = ['CHERRY_PICK_HEAD', 'REVERT_HEAD', 'MERGE_AUTOSTASH']
+
 // R76: whether everything in the worktree `wtPath` can go into a commit, so that the worktree may be removed after it: `{ why }` when not, else its HEAD and
 // the trees of its files and of its index. `closedAt` is when its issue closed, in epoch seconds. With `store` the objects of both trees are in the repo
 // afterwards; without it, and after any refusal, nothing is. The worktree and its index are only read. Any doubt or error is a refusal.
@@ -1084,8 +1098,13 @@ function judgeWorktree(repo, wtPath, closedAt, store) {
   // Without its own `.git` file git would find the repo around it, and judge that one. From a linked tree, `isLeftover` has no main tree to compare with.
   const gitDir = worktreeGitDir(wtPath)
   if (gitDir === null || repo.linked || !Number.isFinite(closedAt)) throw new Error('nothing to judge by')
-  // `sequencer` is what is left between two commits of a cherry-pick or revert of several.
-  if ([...IN_PROGRESS_MARKERS, 'sequencer'].some((name) => fs.existsSync(path.join(gitDir, name)))) return { why: 'is in the middle of a git operation' }
+  // A `core.worktree` in the worktree's own config sends git to another directory, whose files the save would then hold.
+  const top = gitOk(wtPath, ['rev-parse', '--show-toplevel'], { env: repo.env })
+  if (fs.realpathSync.native(top) !== fs.realpathSync.native(wtPath)) throw new Error(`git reads ${top}`)
+  const stopped =
+    WORKTREE_MARKERS.some((name) => fs.existsSync(path.join(gitDir, name))) ||
+    MARKER_REFS.some((name) => git(wtPath, ['rev-parse', '--verify', '--quiet', name], { env: repo.env }).status === 0)
+  if (stopped) return { why: 'is in the middle of a git operation' }
 
   const paths = scanPaths({ root: wtPath, env: repo.env })
   const copy = `${paths.index}.git-sync-save`
@@ -1129,6 +1148,8 @@ function judgeFiles(repo, wt, gitDir, closedAt) {
   if (hiddenEdit(wt, index.filter((e) => /[a-zS]/.test(e.tag)))) return { why: 'has an edit hidden from git' }
   const changed = entries.filter((e) => !e.startsWith('!! ')).map((e) => e.slice(3))
   if (changed.some((p) => changedAt(wt.root, p) > closedAt)) return { why: 'has a file changed after the issue closed' }
+  const undated = index.find((e) => timeIsZero(wt.root, e.path))
+  if (undated) throw new Error(`${undated.path}: git may miss an edit of a file whose time is 0`)
   return null
 }
 
