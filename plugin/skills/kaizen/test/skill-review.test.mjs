@@ -145,6 +145,51 @@ test('newest N by mtime; a transcript written in the last five minutes is still 
   assert.equal(r.limit, 2)
 })
 
+for (const anywhere of [false, true]) {
+  const flag = anywhere ? '--skill --anywhere' : '--skill'
+
+  // One second off the limit on each side: the mtime goes through the file system, so a case exactly on it could be off by a fraction of a millisecond.
+  test(`${flag}: the live cutoff is five minutes — 4 min 59 s is live, 5 min 1 s is a run`, () => {
+    const { root } = world()
+    tx(root).prompt('/tick').turn().write(299_000)
+    const kept = tx(root).prompt('/tick').turn().write(301_000)
+    const r = review(root, 'tick', { anywhere })
+    assert.deepEqual(r.sessions.map(s => s.id), [kept])
+    assert.equal(r.skippedActive, 1)
+  })
+
+  test(`${flag}: summary.byOutcome has each outcome's own median duration, billable, combined and context tokens`, () => {
+    const { root } = world()
+    const use = (cc, cr, out) => ({ input_tokens: 0, cache_creation_input_tokens: cc, cache_read_input_tokens: cr, output_tokens: out })
+    // Records are a second apart: the prompt, the turn with the usage, `extra` turns with none, the turn with the verdict — (extra + 2) seconds.
+    const ran = (verdict, extra, cc, cr) => {
+      const b = tx(root).prompt(cmd('/tick')).turn({ usage: use(cc, cr, 5) })
+      for (let i = 0; i < extra; i++) b.turn({ usage: use(0, 0, 0) })
+      b.turn({ usage: use(0, 0, 0), text: `V=${verdict}` }).write()
+    }
+    ran('ok', 0, 100, 1000)
+    ran('ok', 2, 300, 5000)
+    ran('ok', 6, 200, 9000)
+    ran('bad', 1, 40, 0)
+    ran('bad', 9, 60, 100)
+    const ctx = anywhere ? 'medianCtxAtInvocation' : 'medianFirstTurnCtx'
+    assert.deepEqual(review(root, 'tick', { anywhere, outcome: 'V=(\\w+)' }).summary.byOutcome, {
+      ok: { sessions: 3, medianDurationMs: 4000, medianBillable: 205, medianCombined: 5305, [ctx]: 5300 },
+      bad: { sessions: 2, medianDurationMs: 7000, medianBillable: 55, medianCombined: 105, [ctx]: 100 }
+    })
+  })
+
+  test(`${flag}: topSinks is the three largest sinks, largest first, each summed over its calls`, () => {
+    const { root } = world()
+    tx(root).prompt(cmd('/tick'))
+      .turn({ tools: [['Glob', { pattern: '*' }, 'g'.repeat(40)], ['Read', { file_path: '/a/one.ts' }, 'r'.repeat(400)],
+        ['Bash', { command: 'ls' }, 'b'.repeat(1200)], ['Grep', { pattern: 'x' }, 'p'.repeat(800)]] })
+      .turn({ tools: [['Read', { file_path: '/b/one.ts' }, 'r'.repeat(1200)]] }).write()
+    assert.deepEqual(review(root, 'tick', { anywhere }).sessions[0].topSinks,
+      [{ key: 'Read:one.ts', approxTokens: 400 }, { key: 'Bash', approxTokens: 300 }, { key: 'Grep', approxTokens: 200 }])
+  })
+}
+
 /** The cwd of a session that entered a git worktree midway: its transcript goes on in a second project folder. */
 const WT = '/w/proj/.worktrees/x'
 

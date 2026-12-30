@@ -229,6 +229,26 @@ test('a run written in the last five minutes is live: left out and counted', () 
   assert.deepEqual(r.runs.map(x => x.agentId), [kept])
 })
 
+// One second off the limit on each side: the mtime goes through the file system, so a case exactly on it could be off by a fraction of a millisecond.
+test('--subagent: the live cutoff is five minutes — 4 min 59 s is live, 5 min 1 s is a run', () => {
+  const { root } = world()
+  run(root).turn().write(5 * MIN - 1000)
+  const kept = run(root).turn().write(5 * MIN + 1000)
+  const r = review(root, 'doc-reviewer')
+  assert.deepEqual(r.runs.map(x => x.agentId), [kept])
+  assert.equal(r.skippedActive, 1)
+})
+
+test('--subagent: topSinks is the three largest sinks, largest first, each summed over its calls', () => {
+  const { root } = world()
+  run(root)
+    .turn({ tools: [['Glob', { pattern: '*' }, 'g'.repeat(40)], ['Read', { file_path: '/a/one.ts' }, 'r'.repeat(400)],
+      ['Bash', { command: 'ls' }, 'b'.repeat(1200)], ['Grep', { pattern: 'x' }, 'p'.repeat(800)]] })
+    .turn({ tools: [['Read', { file_path: '/b/one.ts' }, 'r'.repeat(1200)]] }).write()
+  assert.deepEqual(review(root, 'doc-reviewer').runs[0].topSinks,
+    [{ key: 'Read:one.ts', approxTokens: 400 }, { key: 'Bash', approxTokens: 300 }, { key: 'Grep', approxTokens: 200 }])
+})
+
 test('a meta file that is not JSON is skipped without throwing; N caps the kept runs', () => {
   const { root } = world()
   run(root, { meta: '{not json' }).turn().write(1 * HOUR)
