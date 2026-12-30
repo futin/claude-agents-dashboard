@@ -224,6 +224,44 @@ export function run(): number {
     assert.deepStrictEqual(pushes, ['reached', 'reached']);
   })) p++; else f++;
 
+  // #1015: a finished window without a reset time used to match every later hit without one.
+  if (test('two unscoped windows in a row: each pushes its hit and its reset, and the second has a record of its own', () => {
+    const t0 = S_MS - 4 * HOUR;
+    const steps = [100, 30, 100, 30].map((utilization, i) => ({ utilization, resetsAt: null, t: t0 + i * 30 * MIN }));
+    const { pushes, ledger } = feed(steps);
+    assert.deepStrictEqual(pushes, ['reached', 'reset', 'reached', 'reset']);
+    assert.strictEqual(ledger.windows[ACC].hitT, t0 + 60 * MIN);
+  })) p++; else f++;
+
+  if (test('two unscoped windows read several times each: one push per hit and per reset', () => {
+    const { pushes } = feed([100, 100, 30, 30, 100, 100].map(utilization => ({ utilization, resetsAt: null })));
+    assert.deepStrictEqual(pushes, ['reached', null, 'reset', null, 'reached', null]);
+  })) p++; else f++;
+
+  if (test('an unscoped hit after an unscoped window that was retired silently is a new hit', () => {
+    const t0 = S_MS - 4 * HOUR;
+    const { pushes } = feed([
+      { utilization: 100, resetsAt: null, t: t0 },
+      { utilization: 10, resetsAt: null, t: t0 + 61 * MIN },
+      { utilization: 100, resetsAt: null }
+    ]);
+    assert.deepStrictEqual(pushes, ['reached', null, 'reached']);
+  })) p++; else f++;
+
+  if (test('an unscoped window seen with the checkbox off does not swallow the next one', () => {
+    const { pushes } = feed([
+      { utilization: 100, resetsAt: null, can: { reached: false, reset: true } },
+      { utilization: 30, resetsAt: null },
+      { utilization: 100, resetsAt: null }
+    ]);
+    assert.deepStrictEqual(pushes, [null, null, 'reached']);
+  })) p++; else f++;
+
+  if (test('100 with the old stamp just after its reset was pushed is not a second hit', () => {
+    const { pushes } = feed([{ utilization: 100 }, { utilization: 20, resetsAt: S, t: S_MS + MIN }, { utilization: 100, resetsAt: S }]);
+    assert.deepStrictEqual(pushes, ['reached', 'reset', null]);
+  })) p++; else f++;
+
   if (test('no-reading in between changes nothing', () => {
     const { pushes } = feed([
       { utilization: 100 },

@@ -34,7 +34,9 @@ the readers that know only one account get the default one's; [the Usage pages](
   neither blocks the event loop nor holds the cycle), falling back to
   `~/.claude/.credentials.json` → `claudeAiOauth.accessToken`. `$CLAUDE_CONFIG_DIR/.credentials.json` (`claudeHome()`) takes its place only
   where that folder is the main login or no [account](accounts.md#login-folders) can be named. Expired tokens are
-  skipped. ⚠️ The first keychain read by the dashboard process triggers a macOS GUI
+  skipped. Only two results of `security` count as "no item" (`judgeKeychain`): no program could be started, which is every host but a Mac (`ENOENT`, or
+  `EACCES` on WSL, where a `PATH` folder may not be searched), or it exits 44 (`errSecItemNotFound`). A timeout, a locked keychain, a refused prompt and any
+  other code mean the keychain could not be asked: a usable token in another store still wins, and without one the read is `unread` (see **Status**). ⚠️ The first keychain read by the dashboard process triggers a macOS GUI
   prompt — approve once with **"Always Allow"**. In Docker the keychain isn't reachable;
   pass the blob in as `CLAUDE_CREDENTIALS_JSON` instead — see
   [docker](../workflows/docker.md).
@@ -61,13 +63,15 @@ the readers that know only one account get the default one's; [the Usage pages](
   but blank — `claude auth logout` leaves it that way), `unavailable` (any other fail-open
   cause, incl. the endpoint's own 429 rate limit). A failed fetch — non-2xx, timeout, a reply cut short, bad body — keeps serving the last good reading as `ok` while it is
   younger than `STALE_MAX_MS` (10 min), and only past that turns `unavailable`; the token states blank at once.
+  The exception is `unread`, a keychain that could not be asked (#1015): it keeps the last good reading for the same 10 minutes and starts no renewal. With no
+  such reading, at boot or past the limit, the cycle goes on with what the other stores said, renewal included. `unread` never leaves `lib/usage.ts`.
   The limit holds for every read, not only after a failed fetch (`youngEnough` in `lib/usage.ts`): after hours with no browser open and recording off, the
   first read answers `unavailable` and starts a refresh, which a read within the next 10 minutes shows; while a fetch hangs, reads answer `unavailable`
   until one lands. The client renders bars only on `ok`;
   `token-expired` and `signed-out` each swap the chip for an empty ring and put the
   remedy in the popover as visible text, with a button to Settings › Shared › Accounts, where
   the [sign-in](accounts.md#signing-in) runs. See [account-header](account-header.md) §States. `unavailable` stays silent: most of what lands there
-  (non-macOS host, denied keychain read, network) is not something the reader can act on.
+  (non-macOS host, a keychain read denied for more than those 10 minutes, network) is not something the reader can act on.
   The mapping is `statusForToken()` in `lib/usage.ts`, and `pickTokenState()` resolves the
   three credential stores when they disagree (`ok` > `expired` > `signed-out` > `missing`;
   `expired` outranks `signed-out` so a blank blob in one store cannot suppress a token
