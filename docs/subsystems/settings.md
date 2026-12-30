@@ -60,6 +60,9 @@ answers the defaults, nothing is held, and the next call reads again. Two things
 **off**, because on could open what the user has closed, and every save (`POST /api/settings` and both pin writes) is refused with
 `503 cannot read the settings file`, because a save writes the whole file and would put the defaults over everything else in it. A patch with an unusable value still answers 400.
 
+**A malformed file does open the tailnet switch.** One trailing comma after a hand edit is enough: the text may still say `"trustTailnet": false`, but the file gives
+the defaults, so the tailnet is trusted, and the next save writes that down. After an edit by hand, check the switch on the Settings page.
+
 `recordUsageHistory` (default **false**) is the fourth, and it is the clearest case of all:
 it starts a **server-side timer** that samples account usage once a minute so the weekly
 forecast can learn which hours you actually work (see

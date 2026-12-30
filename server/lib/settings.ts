@@ -28,7 +28,8 @@
  *
  * A file that is there but cannot be read right now (`EMFILE`) is not the same as no file (#949). A read then answers the defaults for that one call, with
  * `trustTailnet` off, since on would open what the file may have closed; a save throws {@link SettingsUnreadableError}, since it writes the whole file and
- * would put the defaults over everything else in it.
+ * would put the defaults over everything else in it. A file that was read and does not parse is another matter: it gives the plain defaults, tailnet trusted,
+ * also when its text still holds a `"trustTailnet": false`, and a save replaces it.
  *
  * See `docs/subsystems/settings.md`.
  */

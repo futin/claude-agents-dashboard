@@ -13,7 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { claudeHome, claudeJsonPath } from './paths.js';
-import { readFault } from './read-fault.js';
+import { readFault, readRefused } from './read-fault.js';
 
 /** One signed-in config folder. `main` is the login the machine's plain `claude` uses. */
 export interface LoginFolder {
@@ -100,27 +100,32 @@ export function identityFile(dir: string, homeDir?: string): string {
   return dir === plainFolder(homeDir) ? claudeJsonPath(homeDir) : path.join(dir, '.claude.json');
 }
 
-/** The account a file names: null for nobody we can name, undefined when the file could not be read. */
-function parseIdentity(file: string): string | null | undefined {
+/** An identity that could not be read. `refused`: for want of permission, so waiting does not help ({@link readRefused}). */
+interface Unread { refused: boolean }
+
+/** The account a file names: null for nobody we can name. */
+function parseIdentity(file: string): string | null | Unread {
   try {
     const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as { oauthAccount?: { accountUuid?: unknown } } | null;
     const uuid = parsed?.oauthAccount?.accountUuid;
     return typeof uuid === 'string' && uuid.trim() ? uuid.trim() : null;
   } catch (e) {
-    return readFault(e) === 'failed' ? undefined : null; // missing or mid-write: nobody we can name
+    // Mid-write: nobody we can name. A missing file is no answer here, for the caller's stat has just found it.
+    return readFault(e) === 'unusable' ? null : { refused: readRefused(e) };
   }
 }
 
 /** Whose login a folder holds right now. Always a fresh read: a launch checks it so a changed login is never charged to the account it used to be. */
 export function folderAccountUuid(dir: string, homeDir?: string): string | null {
-  return parseIdentity(identityFile(dir, homeDir)) ?? null;
+  const read = parseIdentity(identityFile(dir, homeDir));
+  return typeof read === 'string' ? read : null;
 }
 
 /** Identity per file, kept while its stat stands still. The file runs to hundreds of KB and {@link listLoginFolders} is on the session poll. */
 const identities = new Map<string, { key: string; uuid: string | null }>();
 
 /** {@link parseIdentity} of a folder, through {@link identities}; a failed read is not kept. */
-function listedIdentity(dir: string, homeDir?: string): string | null | undefined {
+function listedIdentity(dir: string, homeDir?: string): string | null | Unread {
   const file = identityFile(dir, homeDir);
   let key: string;
   try {
@@ -128,13 +133,13 @@ function listedIdentity(dir: string, homeDir?: string): string | null | undefine
     key = `${st.ino}:${st.mtimeMs}:${st.size}`;
   } catch (e) {
     identities.delete(file);
-    return readFault(e) === 'missing' ? null : undefined;
+    return readFault(e) === 'missing' ? null : { refused: readRefused(e) };
   }
   const hit = identities.get(file);
   if (hit && hit.key === key) return hit.uuid;
-  const uuid = parseIdentity(file);
-  if (uuid !== undefined) identities.set(file, { key, uuid });
-  return uuid;
+  const read = parseIdentity(file);
+  if (read === null || typeof read === 'string') identities.set(file, { key, uuid: read });
+  return read;
 }
 
 /** The folder in `CLAUDE_CONFIG_DIR`; null when that is unset. */
@@ -151,7 +156,7 @@ function sessionsFolder(homeDir: string | undefined, env: NodeJS.ProcessEnv): st
   const plain = plainFolder(homeDir);
   const given = givenFolder(env);
   if (!given || given === plain || sharesItem(given, 'projects', homeDir)) return plain;
-  return fs.existsSync(path.join(given, 'projects')) || !listedIdentity(given, homeDir) ? given : plain;
+  return fs.existsSync(path.join(given, 'projects')) || typeof listedIdentity(given, homeDir) !== 'string' ? given : plain;
 }
 
 /**
@@ -166,33 +171,37 @@ export function signedInFolders(homeDir?: string, env: NodeJS.ProcessEnv = proce
 
 /**
  * {@link signedInFolders}, with `complete` false when the home or an identity could not be read: a folder missing from the list may then be signed in all the
- * same, so a caller that keeps what it concludes from an absence must not keep it. `mainSure` is the narrower question, whether the main one is right: only the
+ * same, so a caller that keeps what it concludes from an absence must not keep it. `passing` names those of them that may be readable at the next call; the rest
+ * were refused for want of permission, and a caller that waits for those waits for good. `mainSure` is the narrower question, whether the main one is right: only the
  * folders it is chosen from can hide it, `~/.claude` and, where that holds no login or the sessions are kept apart, the one in `CLAUDE_CONFIG_DIR`.
  */
 export function scanLoginFolders(
   homeDir?: string, env: NodeJS.ProcessEnv = process.env
-): { folders: LoginFolder[]; complete: boolean; mainSure: boolean } {
+): { folders: LoginFolder[]; complete: boolean; passing: string[]; mainSure: boolean } {
   const home = homeDir || os.homedir();
   const plain = plainFolder(homeDir);
   const own = givenFolder(env);
 
   let names: string[] = [];
   let complete = true;
+  const passing: string[] = [];
   try {
     names = fs.readdirSync(home).filter(n => n.startsWith('.claude-'));
   } catch (e) {
     complete = readFault(e) === 'missing';
+    if (!complete && !readRefused(e)) passing.push(home);
     /* no home to list — the two named folders are still worth a look */
   }
   const dirs = new Set([plain, ...names.map(n => path.join(home, n)), ...(own ? [own] : [])]);
   const unread = new Set<string>();
   const signedIn = [...dirs].flatMap(dir => {
-    const accountUuid = listedIdentity(dir, homeDir);
-    if (accountUuid === undefined) {
-      complete = false;
-      unread.add(dir);
-    }
-    return accountUuid ? [{ dir, accountUuid }] : [];
+    const read = listedIdentity(dir, homeDir);
+    if (read === null) return [];
+    if (typeof read === 'string') return [{ dir, accountUuid: read }];
+    complete = false;
+    unread.add(dir);
+    if (!read.refused) passing.push(dir);
+    return [];
   });
 
   const apart = sessionsFolder(homeDir, env) !== plain;
@@ -202,7 +211,8 @@ export function scanLoginFolders(
   const first = candidates.find(d => d === mainDir || unread.has(d));
   const order = (dir: string): string => `${path.basename(dir)}\0${dir}`;
   signedIn.sort((x, y) => Number(y.dir === mainDir) - Number(x.dir === mainDir) || (order(x.dir) < order(y.dir) ? -1 : 1));
-  return { folders: signedIn.map(({ dir, accountUuid }) => ({ dir, main: dir === mainDir, accountUuid })), complete, mainSure: first === mainDir };
+  const folders = signedIn.map(({ dir, accountUuid }) => ({ dir, main: dir === mainDir, accountUuid }));
+  return { folders, complete, passing, mainSure: first === mainDir };
 }
 
 /** The first of `folders` for each account: the one a session on that account runs in. */

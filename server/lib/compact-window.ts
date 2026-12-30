@@ -111,13 +111,16 @@ function ownFolder(homeDir?: string): string {
   return claudeHome(homeDir || homeOverride || undefined);
 }
 
-/** The login folder a session on `account` runs in; without an account there is nothing to look up. Not `sure` when a login folder could not be read: it may hold this account too, and come first. */
+/**
+ * The login folder a session on `account` runs in; without an account there is nothing to look up. Not `sure` when a login folder could not be read: it may hold
+ * this account too, and come first. One we may not enter counts only while no other folder has the account, or nothing would ever be pinned.
+ */
 function folderOf(account: string | null): { dir: string; sure: boolean } {
   if (account === null) return { dir: ownFolder(), sure: true };
   lookups++;
-  const { folders, complete } = scanLoginFolders(homeOverride ?? undefined);
+  const { folders, complete, passing } = scanLoginFolders(homeOverride ?? undefined);
   const dir = folders.find(f => f.accountUuid === account)?.dir;
-  return { dir: dir ?? ownFolder(), sure: complete };
+  return { dir: dir ?? ownFolder(), sure: complete || (dir !== undefined && !passing.length) };
 }
 
 function snapshot(projectDir: string | null, folder: string): Snapshot {

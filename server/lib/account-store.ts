@@ -170,10 +170,13 @@ function addMissing(store: StoredFile, uuids: readonly string[], folders: readon
   return store.accounts.length > before;
 }
 
-/** The first folder of each account, and whether every login folder could be read. */
-function loginFolders(homeDir?: string): { folders: LoginFolder[]; complete: boolean } {
-  const { folders, complete } = scanLoginFolders(homeDir);
-  return { folders: onePerAccount(folders), complete };
+/**
+ * The first folder of each account, and the first folder whose read failed and may work at the next call. A folder this server may not enter is not such a one:
+ * it would hold every new account back for good, so it counts as one without a login.
+ */
+function loginFolders(homeDir?: string): { folders: LoginFolder[]; unread: string | undefined } {
+  const { folders, passing } = scanLoginFolders(homeDir);
+  return { folders: onePerAccount(folders), unread: passing[0] };
 }
 
 const signedInAgain = (a: StoredAccount, folders: readonly LoginFolder[]): boolean =>
@@ -191,24 +194,25 @@ const defaultName = (number: number): string => `Account ${number}`;
 /**
  * Every account this machine knows, by number, adding an entry for any it sees for the first time and unmarking any removed one that is signed in again. Never
  * throws and never waits: while another process has the lock, a new account is listed unsaved, and a later call saves it. The same while a login folder cannot
- * be read: the number and `desktopOnly` of a new entry are for good, and both would come from a list that lacks a login (#949).
+ * be read, unless for want of permission ({@link loginFolders}): the number and `desktopOnly` of a new entry are for good, and both would come from a list that
+ * lacks a login (#949).
  */
 export function knownAccounts(opts: AccountStoreOptions = {}): KnownAccounts {
   const { homeDir, desktopUuids = [] } = opts;
-  let { folders, complete } = loginFolders(homeDir);
+  let { folders, unread } = loginFolders(homeDir);
   const listed = (): string[] => [...folders.map(f => f.accountUuid), ...desktopUuids];
   let store = readAccountStore(homeDir);
   let editable = store !== null && writableHere(accountDataDir(homeDir));
 
-  const isNew = complete && store !== null && listed().some(u => !store!.accounts.some(a => a.accountUuid === u));
+  const isNew = unread === undefined && store !== null && listed().some(u => !store!.accounts.some(a => a.accountUuid === u));
   if (editable && (isNew || store!.accounts.some(a => signedInAgain(a, folders)))) {
     try {
       withLock(homeDir, 0, () => {
         const fresh = readAccountStore(homeDir);
         if (!fresh) return;
         // Listed again under the lock, and the answer below goes by it too: another server may have signed an account out and marked it since the first look.
-        ({ folders, complete } = loginFolders(homeDir));
-        const added = complete && addMissing(fresh, listed(), folders, opts.nowMs ?? Date.now());
+        ({ folders, unread } = loginFolders(homeDir));
+        const added = unread === undefined && addMissing(fresh, listed(), folders, opts.nowMs ?? Date.now());
         const back = bringBack(fresh, folders);
         if (added || back) write(fresh, homeDir);
         store = fresh;
@@ -279,7 +283,7 @@ function applyPatch(store: StoredFile, entry: StoredAccount, patch: AccountPatch
 
 /**
  * One user edit of account `uuid`: lock, fresh read, change, write. `edit` sees the store as it is on disk at that moment, with every account that is listed but
- * not saved yet. While a login folder cannot be read those stay unsaved ({@link knownAccounts}), so an edit of one is refused.
+ * not saved yet. While a login folder cannot be read those stay unsaved ({@link knownAccounts}), so an edit of one is refused, by the folder's name.
  */
 function editStore(uuid: string, opts: AccountStoreOptions, edit: (store: StoredFile) => AccountEdit): AccountEdit {
   if (!knownAccounts(opts).editable) return NOT_EDITABLE;
@@ -288,11 +292,11 @@ function editStore(uuid: string, opts: AccountStoreOptions, edit: (store: Stored
     const held = withLock(opts.homeDir, LOCK_WAIT_MS, () => {
       const store = readAccountStore(opts.homeDir);
       if (!store) return;
-      const { folders, complete } = loginFolders(opts.homeDir);
+      const { folders, unread } = loginFolders(opts.homeDir);
       const uuids = [...folders.map(f => f.accountUuid), ...opts.desktopUuids ?? []];
-      if (complete) addMissing(store, uuids, folders, opts.nowMs ?? Date.now());
+      if (unread === undefined) addMissing(store, uuids, folders, opts.nowMs ?? Date.now());
       else if (uuids.includes(uuid) && !store.accounts.some(a => a.accountUuid === uuid)) {
-        result = { ok: false, error: 'a login folder cannot be read, try again' };
+        result = { ok: false, error: `cannot read ${unread}, try again` };
         return;
       }
       bringBack(store, folders);

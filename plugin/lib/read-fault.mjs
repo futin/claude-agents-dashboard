@@ -6,6 +6,14 @@
  * A cache under a file's `stat` keeps useless content only: the stat has just found the file, so "absent" is then a race. `test/guards/failed-read-memo.test.ts`
  * holds the modules to it. No imports, because `account-folders.ts` takes it along into `plugin/lib/`.
  */
+/**
+ * Whether a failed read was refused for want of permission. That lasts until somebody changes the permission, so whoever waits for a read to work must not wait
+ * for this one. It is still `failed`: a permission can change without the file's mtime moving, so the answer is not kept.
+ */
+export function readRefused(e) {
+    const code = e?.code;
+    return code === 'EACCES' || code === 'EPERM';
+}
 export function readFault(e) {
     const code = e?.code;
     if (code === 'ENOENT' || code === 'ENOTDIR')

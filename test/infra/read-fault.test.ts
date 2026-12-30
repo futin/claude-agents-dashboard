@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { readFault } from '../../server/lib/read-fault.js';
+import { readFault, readRefused } from '../../server/lib/read-fault.js';
 import { emfile } from '../fs-bytes.js';
 
 function test(name: string, fn: () => void): boolean {
@@ -33,6 +33,11 @@ export function run(): number {
       const code = `Unknown system error ${errno}`;
       assert.strictEqual(readFault(Object.assign(new Error(code), { errno, code, syscall: 'read' })), 'failed', 'an error Node has no name for');
     }
+  })) p++; else f++;
+
+  if (test('refused for want of permission, which waiting does not cure: only EACCES and EPERM', () => {
+    for (const code of ['EACCES', 'EPERM']) assert.strictEqual(readRefused(Object.assign(new Error(code), { code })), true, code);
+    for (const e of [emfile('/x'), { code: 'EIO' }, { code: 'ENOENT' }, new SyntaxError('x'), null]) assert.strictEqual(readRefused(e), false, String(e));
   })) p++; else f++;
 
   if (test('content that is no use, a folder in the file’s place, an error of Node itself, and anything thrown without a code: unusable', () => {

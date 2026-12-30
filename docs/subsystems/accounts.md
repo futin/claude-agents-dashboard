@@ -59,8 +59,10 @@ dropped, and an account whose folder disappears stays listed. Several servers wr
 file and starts from a fresh read. Only an edit waits for that lock, for up to 1 s, and it blocks the server meanwhile. Reading the accounts, which every poll
 does, tries it once and never waits: when another server holds it, the accounts are listed as they are and a new one is added by a later read (#862).
 
-The same goes for a home or login folder that could not be read: no new account is saved until all of them can be, and an edit of one that is not saved yet is refused.
-Its number and `desktopOnly` are for good, and both would come from a list that lacks a login (#949).
+The same goes for a home or login folder whose read failed: no new account is saved until all of them can be read, and an edit of one that is not saved yet is
+refused with the folder's name. Its number and `desktopOnly` are for good, and both would come from a list that lacks a login (#949). A folder the server has no
+permission to read (`EACCES`, `EPERM`) holds nothing back, because that does not pass by itself: it counts as a folder without a login, and its account gets the next
+number once it can be read.
 
 Neither of two faults is ever "repaired", and in both the accounts cannot be edited:
 

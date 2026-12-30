@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { claudeHome, claudeJsonPath } from './paths.mjs';
-import { readFault } from './read-fault.mjs';
+import { readFault, readRefused } from './read-fault.mjs';
 /**
  * What every other login folder links to in `~/.claude`, so all accounts work with one setup. Not here on purpose: `.claude.json` holds the identity, and
  * `sessions/` is read per folder (`session-registry.ts`).
@@ -68,7 +68,7 @@ export function readAccountStore(homeDir) {
 export function identityFile(dir, homeDir) {
     return dir === plainFolder(homeDir) ? claudeJsonPath(homeDir) : path.join(dir, '.claude.json');
 }
-/** The account a file names: null for nobody we can name, undefined when the file could not be read. */
+/** The account a file names: null for nobody we can name. */
 function parseIdentity(file) {
     try {
         const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -76,12 +76,14 @@ function parseIdentity(file) {
         return typeof uuid === 'string' && uuid.trim() ? uuid.trim() : null;
     }
     catch (e) {
-        return readFault(e) === 'failed' ? undefined : null; // missing or mid-write: nobody we can name
+        // Mid-write: nobody we can name. A missing file is no answer here, for the caller's stat has just found it.
+        return readFault(e) === 'unusable' ? null : { refused: readRefused(e) };
     }
 }
 /** Whose login a folder holds right now. Always a fresh read: a launch checks it so a changed login is never charged to the account it used to be. */
 export function folderAccountUuid(dir, homeDir) {
-    return parseIdentity(identityFile(dir, homeDir)) ?? null;
+    const read = parseIdentity(identityFile(dir, homeDir));
+    return typeof read === 'string' ? read : null;
 }
 /** Identity per file, kept while its stat stands still. The file runs to hundreds of KB and {@link listLoginFolders} is on the session poll. */
 const identities = new Map();
@@ -95,15 +97,15 @@ function listedIdentity(dir, homeDir) {
     }
     catch (e) {
         identities.delete(file);
-        return readFault(e) === 'missing' ? null : undefined;
+        return readFault(e) === 'missing' ? null : { refused: readRefused(e) };
     }
     const hit = identities.get(file);
     if (hit && hit.key === key)
         return hit.uuid;
-    const uuid = parseIdentity(file);
-    if (uuid !== undefined)
-        identities.set(file, { key, uuid });
-    return uuid;
+    const read = parseIdentity(file);
+    if (read === null || typeof read === 'string')
+        identities.set(file, { key, uuid: read });
+    return read;
 }
 /** The folder in `CLAUDE_CONFIG_DIR`; null when that is unset. */
 export function givenFolder(env = process.env) {
@@ -119,7 +121,7 @@ function sessionsFolder(homeDir, env) {
     const given = givenFolder(env);
     if (!given || given === plain || sharesItem(given, 'projects', homeDir))
         return plain;
-    return fs.existsSync(path.join(given, 'projects')) || !listedIdentity(given, homeDir) ? given : plain;
+    return fs.existsSync(path.join(given, 'projects')) || typeof listedIdentity(given, homeDir) !== 'string' ? given : plain;
 }
 /**
  * Every signed-in folder, the main one first and the rest by folder name, also when two hold the same account. `~/.claude` is main whenever it holds a
@@ -132,7 +134,8 @@ export function signedInFolders(homeDir, env = process.env) {
 }
 /**
  * {@link signedInFolders}, with `complete` false when the home or an identity could not be read: a folder missing from the list may then be signed in all the
- * same, so a caller that keeps what it concludes from an absence must not keep it. `mainSure` is the narrower question, whether the main one is right: only the
+ * same, so a caller that keeps what it concludes from an absence must not keep it. `passing` names those of them that may be readable at the next call; the rest
+ * were refused for want of permission, and a caller that waits for those waits for good. `mainSure` is the narrower question, whether the main one is right: only the
  * folders it is chosen from can hide it, `~/.claude` and, where that holds no login or the sessions are kept apart, the one in `CLAUDE_CONFIG_DIR`.
  */
 export function scanLoginFolders(homeDir, env = process.env) {
@@ -141,22 +144,29 @@ export function scanLoginFolders(homeDir, env = process.env) {
     const own = givenFolder(env);
     let names = [];
     let complete = true;
+    const passing = [];
     try {
         names = fs.readdirSync(home).filter(n => n.startsWith('.claude-'));
     }
     catch (e) {
         complete = readFault(e) === 'missing';
+        if (!complete && !readRefused(e))
+            passing.push(home);
         /* no home to list — the two named folders are still worth a look */
     }
     const dirs = new Set([plain, ...names.map(n => path.join(home, n)), ...(own ? [own] : [])]);
     const unread = new Set();
     const signedIn = [...dirs].flatMap(dir => {
-        const accountUuid = listedIdentity(dir, homeDir);
-        if (accountUuid === undefined) {
-            complete = false;
-            unread.add(dir);
-        }
-        return accountUuid ? [{ dir, accountUuid }] : [];
+        const read = listedIdentity(dir, homeDir);
+        if (read === null)
+            return [];
+        if (typeof read === 'string')
+            return [{ dir, accountUuid: read }];
+        complete = false;
+        unread.add(dir);
+        if (!read.refused)
+            passing.push(dir);
+        return [];
     });
     const apart = sessionsFolder(homeDir, env) !== plain;
     const candidates = (apart ? [own] : [plain, own]).filter(d => d !== null);
@@ -165,7 +175,8 @@ export function scanLoginFolders(homeDir, env = process.env) {
     const first = candidates.find(d => d === mainDir || unread.has(d));
     const order = (dir) => `${path.basename(dir)}\0${dir}`;
     signedIn.sort((x, y) => Number(y.dir === mainDir) - Number(x.dir === mainDir) || (order(x.dir) < order(y.dir) ? -1 : 1));
-    return { folders: signedIn.map(({ dir, accountUuid }) => ({ dir, main: dir === mainDir, accountUuid })), complete, mainSure: first === mainDir };
+    const folders = signedIn.map(({ dir, accountUuid }) => ({ dir, main: dir === mainDir, accountUuid }));
+    return { folders, complete, passing, mainSure: first === mainDir };
 }
 /** The first of `folders` for each account: the one a session on that account runs in. */
 export function onePerAccount(folders) {

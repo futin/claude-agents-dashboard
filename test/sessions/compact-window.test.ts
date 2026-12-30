@@ -392,6 +392,23 @@ export function run(): number {
     });
   })) p++; else f++;
 
+  if (test('a login folder we may not enter stops the pin only for an account found nowhere else (#949)', () => {
+    const s = twoLogins();
+    const old = path.join(s.home, '.claude-old');
+    fs.mkdirSync(old);
+    fs.chmodSync(old, 0);
+    try {
+      onHome(s.home, () => {
+        cw.frozenCompactWindow(s.transcript('s1', 'cccccccc-0000-4000-8000-000000000003'), 10, s.project, null, 'cccccccc-0000-4000-8000-000000000003');
+        assert.strictEqual(cw.compactWindowStats().frozen, 0, 'the locked folder may be its own');
+        assert.strictEqual(cw.frozenCompactWindow(s.transcript('s2', SECOND), 10, s.project, null, SECOND), 200000);
+        assert.strictEqual(cw.compactWindowStats().frozen, 1);
+      });
+    } finally {
+      fs.chmodSync(old, 0o755);
+    }
+  })) p++; else f++;
+
   if (test('a transcript that was not read whole makes no pin and moves none (#949)', () => {
     const s = twoLogins();
     write(path.join(s.project, '.claude', 'settings.json'), { autoCompactWindow: 250000 });

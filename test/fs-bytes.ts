@@ -113,9 +113,9 @@ export const failStats = (watch: (p: string) => boolean, from = 0): ReturnType<t
 /**
  * Until `restore` runs, every read of a path `watch` accepts fails with `EMFILE`: `openSync`, `readFileSync` and the `open` and `readFile` of
  * `node:fs/promises`. `stat` still answers, as it does on a machine that has run out of descriptors. `from` lets that many reads through first, and `count`
- * lets every read through again after that many failures. `failures` counts the reads that failed, so a case can prove that it broke something.
+ * lets every read through again after that many failures; `error` makes another error than `EMFILE`. `failures` counts the reads that failed, so a case can prove that it broke something.
  */
-export function failReads(watch: (p: string) => boolean, from = 0, count = Infinity): { failures: () => number; restore: () => void } {
+export function failReads(watch: (p: string) => boolean, from = 0, count = Infinity, error = emfile): { failures: () => number; restore: () => void } {
   const sync = fs as any, async = fs.promises as any;
   const orig = { openSync: sync.openSync, readFileSync: sync.readFileSync, open: async.open, readFile: async.readFile };
   let seen = 0, failures = 0;
@@ -125,10 +125,10 @@ export function failReads(watch: (p: string) => boolean, from = 0, count = Infin
     return true;
   };
   for (const name of ['openSync', 'readFileSync'] as const) {
-    sync[name] = (...args: any[]) => { if (broken(args[0])) throw emfile(String(args[0])); return orig[name](...args); };
+    sync[name] = (...args: any[]) => { if (broken(args[0])) throw error(String(args[0])); return orig[name](...args); };
   }
   for (const name of ['open', 'readFile'] as const) {
-    async[name] = async (...args: any[]) => { if (broken(args[0])) throw emfile(String(args[0])); return orig[name](...args); };
+    async[name] = async (...args: any[]) => { if (broken(args[0])) throw error(String(args[0])); return orig[name](...args); };
   }
   return {
     failures: () => failures,

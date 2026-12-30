@@ -10,6 +10,15 @@
 /** `missing`: there is no such file. `failed`: the read did not work this time. `unusable`: what is there is no use, be it rubbish or a folder. */
 export type ReadFault = 'missing' | 'failed' | 'unusable';
 
+/**
+ * Whether a failed read was refused for want of permission. That lasts until somebody changes the permission, so whoever waits for a read to work must not wait
+ * for this one. It is still `failed`: a permission can change without the file's mtime moving, so the answer is not kept.
+ */
+export function readRefused(e: unknown): boolean {
+  const code = (e as { code?: unknown } | null)?.code;
+  return code === 'EACCES' || code === 'EPERM';
+}
+
 export function readFault(e: unknown): ReadFault {
   const code = (e as { code?: unknown } | null)?.code;
   if (code === 'ENOENT' || code === 'ENOTDIR') return 'missing';

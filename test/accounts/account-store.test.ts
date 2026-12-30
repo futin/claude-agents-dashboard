@@ -529,16 +529,16 @@ export async function run(): Promise<number> {
   })) p++; else f++;
 
   if (await test('while a login folder cannot be read no new account is saved: neither its number nor "desktop only" may come from a list that lacks a login (#949)', () => {
-    for (const breaks of [
-      (home: string) => failReads(q => q === path.join(home, '.claude.json')),
-      (home: string) => failListings(q => q === home)
-    ]) {
+    for (const [breaks, named] of [
+      [(home: string) => failReads(q => q === path.join(home, '.claude.json')), '.claude'],
+      [(home: string) => failListings(q => q === home), '']
+    ] as const) {
       const home = twoAccounts();
       const opts = { homeDir: home, nowMs: 1000, desktopUuids: [A, B] };
       const broken = breaks(home);
       try {
         assert.equal(knownAccounts(opts).accounts.length, 2, 'both still list');
-        assert.deepEqual(patchAccount(B, { name: 'Work' }, opts), { ok: false, error: 'a login folder cannot be read, try again' });
+        assert.deepEqual(patchAccount(B, { name: 'Work' }, opts), { ok: false, error: `cannot read ${path.join(home, named)}, try again` });
         assert.deepEqual(patchAccount(C, { name: 'Work' }, opts), { ok: false, error: 'unknown account' });
       } finally {
         broken.restore();
@@ -546,6 +546,29 @@ export async function run(): Promise<number> {
       assert.ok(broken.failures() > 0);
       assert.equal(fs.existsSync(fileOf(home)), false);
       assert.deepEqual(knownAccounts(opts).accounts.map(a => [a.accountUuid, a.number, a.addedAtMs, a.desktopOnly]), [[A, 1, 1000, false], [B, 2, 1000, false]]);
+    }
+  })) p++; else f++;
+
+  if (await test('a folder this server may not enter, or whose identity it may not read, holds no new account back (#949)', () => {
+    for (const locked of ['.claude-old', '.claude-old/.claude.json']) {
+      const home = twoAccounts();
+      const old = path.join(home, '.claude-old');
+      fs.mkdirSync(old);
+      fs.writeFileSync(path.join(old, '.claude.json'), JSON.stringify({ oauthAccount: { accountUuid: C } }));
+      const mode = fs.statSync(path.join(home, locked)).mode;
+      fs.chmodSync(path.join(home, locked), 0);
+      const opts = { homeDir: home, nowMs: 1000 };
+      try {
+        assert.deepEqual(knownAccounts(opts).accounts.map(a => [a.accountUuid, a.number, a.addedAtMs]), [[A, 1, 1000], [B, 2, 1000]], locked);
+        assert.deepEqual(patchAccount(B, { name: 'Work' }, opts), { ok: true });
+        assert.deepEqual(setDefaultAccount(B, opts), { ok: true });
+      } finally {
+        fs.chmodSync(path.join(home, locked), mode);
+      }
+      // The permission is back with the file's mtime unmoved: the login is found all the same.
+      const after = knownAccounts({ ...opts, nowMs: 2000 });
+      assert.deepEqual(after.accounts.map(a => [a.accountUuid, a.number, a.addedAtMs]), [[A, 1, 1000], [B, 2, 1000], [C, 3, 2000]], locked);
+      assert.deepEqual([after.accounts[1]!.name, after.defaultUuid], ['Work', B]);
     }
   })) p++; else f++;
 

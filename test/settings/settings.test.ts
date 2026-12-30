@@ -839,10 +839,10 @@ export function run(): number {
     });
   })) p++; else f++;
 
-  if (test('a malformed file still gives the defaults, tailnet trusted, and can be saved over', () => {
+  for (const text of ['{"idleSecs": 3', '{"trustTailnet": false,}']) if (test(`a malformed file still gives the defaults, tailnet trusted, and can be saved over: ${text}`, () => {
     inTmpCwd(dir => {
       const file = path.join(dir, SETTINGS_FILE);
-      fs.writeFileSync(file, '{"idleSecs": 3');
+      fs.writeFileSync(file, text);
       assert.deepStrictEqual([getSettings().idleSecs, getSettings().trustTailnet], [DEFAULT_IDLE_SECS, DEFAULT_TRUST_TAILNET]);
       assert.strictEqual(setSettings({ answerSecs: 120 })?.answerSecs, 120);
       assert.strictEqual(JSON.parse(fs.readFileSync(file, 'utf8')).answerSecs, 120);
