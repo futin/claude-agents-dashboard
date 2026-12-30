@@ -151,9 +151,14 @@ export default function SpawnPanel({ onClose, onLaunched, spawnMaxPermission, sp
   const keepOpen = pending || taking || prompt.trim() !== '';
   const strayExit = useOverlayExit(onClose, () => keepOpen);
 
+  /** A pin that stands closes the picker, row and all, so a text that came with it shows here, under the project it selected. */
+  const [pinNote, setPinNote] = useState<string | null>(null);
+
   async function pinAndSelect(dirName: string): Promise<string | null> {
-    const failure = await setPin(dirName, true);
-    if (failure) return failure;
+    setPinNote(null);
+    const { stands, text } = await setPin(dirName, true);
+    if (!stands) return text;
+    setPinNote(text);
     setIndexKey(k => k + 1);
     setProject(dirName);
     setShowOlder(false);
@@ -216,7 +221,7 @@ export default function SpawnPanel({ onClose, onLaunched, spawnMaxPermission, sp
               <select
                 value={selectedProject}
                 disabled={pending}
-                onChange={e => setProject(e.target.value)}
+                onChange={e => { setProject(e.target.value); setPinNote(null); }}
               >
                 {projects.length === 0 && (
                   <option value="">{loading ? 'loading projects…' : 'no recent projects'}</option>
@@ -226,6 +231,7 @@ export default function SpawnPanel({ onClose, onLaunched, spawnMaxPermission, sp
                 ))}
               </select>
             </span>
+            {pinNote && <span className="sp-note" role="status">{pinNote}</span>}
           </label>
 
           {(older.length > 0 || showOlder) && (

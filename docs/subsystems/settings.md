@@ -113,6 +113,10 @@ answers switch writes through `useRemoteAnswer`, not `useServerSettings`, so its
 server's settings could not be read: its `error`, else `READ_ONLY_TEXT`, else the token warning. No other save on the page clears it; only another flip can. A
 refusal held by both the switch and a save in its card is drawn once, under the switch; one from another card is drawn in that card as well.
 
+A save the server took but could not write to disk holds until the restart, and the page says it twice (#1012): one line at the top of Settings › Shared while
+the snapshot's `persisted` is false, which is what a reload or another device sees, and a line in the card that was used (`SaveRefusal`'s `not-on-disk`),
+which goes from every card with the next save that reaches the disk, because that write stores the whole file.
+
 Every server-backed control on the Shared page is drawn only once `GET /api/settings` has answered with a snapshot: until then the row keeps its name and
 hint and its control slot stays empty, so no row shows a default the server may not hold and no save can be sent before the warnings above can draw. When
 that read throws, times out or answers without a snapshot, `useServerSettings`' `loadFailed` is set and one warning under the band says the controls are
@@ -280,7 +284,7 @@ Worth knowing from this page's side:
 |---|---|
 | `GET /api/settings` | the non-per-device settings + any detected override, plus `notifyAvailable`, `usageAvailable` and `staleEnvKeys` (names only — never the topic or token itself) |
 | `POST /api/settings` | change them (`{idleSecs?, answerSecs?, notify?, recordUsageHistory?, gitFetchSecs?, trustTailnet?, launchSurfaceDefault?, suggestionSource?}` — any subset); a gate-only write, like the other settings writes; replies with the same body as GET (`settingsBody`), `staleEnvKeys` included, since the client replaces its whole state with it; 503 while the file cannot be read, as for both pin writes |
-| `GET /api/pins` | `{pinned: PinRow[], recent: ProjectRef[], older: ProjectRef[], home}` — the stored pins (a dead one `listed: false`) and the projects on offer to pin: `recent` is the listed ones not yet pinned, `older` the 30-day tail past the lookback, both minus Claude's own dirs (scratchpads, scratch workspaces, `~/.claude`) |
+| `GET /api/pins` | `{pinned: PinRow[], recent: ProjectRef[], older: ProjectRef[], home, persisted}` — the stored pins (a dead one `listed: false`) and the projects on offer to pin: `recent` is the listed ones not yet pinned, `older` the 30-day tail past the lookback, both minus Claude's own dirs (scratchpads, scratch workspaces, `~/.claude`); `persisted: false` when the settings file could not be written the last time, so what is shown is gone at a restart |
 | `POST /api/pins` | `{dirName, pinned}` — gate-only write; a pin must name a recent or older project (404 otherwise), 409 past 50; an unpin takes any stored dir; answers with the fresh `GET` payload, or `500 {error, saved: true}` (`PinsSavedError`) when the write stood but the payload could not be rebuilt; a 500 without `saved` means the membership check threw and nothing was stored |
 | `POST /api/pins/order` | `{order: string[]}` — gate-only write; the whole pin list in its new order, 409 unless it is an exact permutation of the stored pins (no membership check: a permutation cannot add a dir); answers with the fresh `GET /api/pins` payload, or the same `500 {error, saved: true}`, on which `usePins.reorder` keeps its rows, since they already hold the stored order (`pinWriteOutcome`, `lib/pinWrite.ts`); on a 409 it re-reads the list and rolls back to the pre-drag rows only if that read fails (`settleReorder`, same file) |
 | `GET /api/health` | now also carries `idleSecs` and `answerSecs`, for the hooks |

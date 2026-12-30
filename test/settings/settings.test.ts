@@ -7,7 +7,7 @@ import {
   DEFAULT_ANSWER_SECS, DEFAULT_GIT_FETCH_SECS, DEFAULT_IDLE_SECS, DEFAULT_LAUNCH_SURFACE, DEFAULT_NOTIFY, DEFAULT_TRUST_TAILNET, GIT_FETCH_SECS, MAX_ANSWER_SECS, MAX_IDLE_SECS,
   MAX_PINNED_PROJECTS, MIN_ANSWER_SECS, NOTIFY_EVENTS, SETTINGS_FILE, settingsPath,
   clampAnswerSecs, clampIdleSecs, clampPinned, detectAnswerOverride, detectIdleOverride,
-  getGitFetchSecs, getPinnedProjects, getSettings, parseGitFetchSecs, recordingState, resetSettings, setPinned, setPinOrder, setSettings, SettingsUnreadableError
+  getGitFetchSecs, getPinnedProjects, getSettings, parseGitFetchSecs, recordingState, resetSettings, setPinned, setPinOrder, setSettings, settingsPersisted, SettingsUnreadableError
 } from '../../server/lib/settings.js';
 import { accountParam, projectParams, scanOverrides } from '../../server/api.js';
 import { overrideAtomicRename } from '../../server/lib/atomic-write.js';
@@ -793,6 +793,27 @@ export function run(): number {
       assert.deepStrictEqual(JSON.parse(before).pinnedProjects, ['-a']);
       assert.strictEqual(getSettings().persisted, false, 'the failed write is reported');
       assert.deepStrictEqual(fs.readdirSync(dir).filter(n => n.endsWith('.tmp')), []);
+    });
+  })) p++; else f++;
+
+  if (test('a pin or a reorder that could not be written returns the new list and turns settingsPersisted false; the next write that lands stores both (#1012)', () => {
+    inTmpCwd(() => {
+      assert.ok(setPinned('-a', true));
+      assert.strictEqual(settingsPersisted(), true);
+      const unwritable = (fn: () => void): void => {
+        overrideAtomicRename(() => { throw new Error('ENOSPC'); });
+        try { fn(); } finally { overrideAtomicRename(null); }
+      };
+      unwritable(() => assert.deepStrictEqual(setPinned('-b', true), ['-a', '-b']));
+      assert.strictEqual(settingsPersisted(), false, 'after the pin');
+      assert.ok(setPinned('-c', true));
+      assert.strictEqual(settingsPersisted(), true, 'the next pin stored the whole file');
+      unwritable(() => assert.deepStrictEqual(setPinOrder(['-c', '-b', '-a']), ['-c', '-b', '-a']));
+      assert.strictEqual(settingsPersisted(), false, 'after the reorder');
+      assert.ok(setPinned('-d', true));
+      assert.strictEqual(settingsPersisted(), true);
+      resetSettings();
+      assert.deepStrictEqual(getPinnedProjects(), ['-c', '-b', '-a', '-d'], 'a fresh read holds every change');
     });
   })) p++; else f++;
 

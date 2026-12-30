@@ -64,7 +64,7 @@ import {
 import { notifyPermission } from './lib/permissions.js';
 import { failurePhrase, maybeSend, sendTest } from './lib/notify.js';
 import { getState, setEnabled } from './lib/remoteState.js';
-import { GIT_FETCH_SECS, getPinnedProjects, getSettings, recordingState, setPinOrder, setPinned, setSettings, SettingsUnreadableError } from './lib/settings.js';
+import { GIT_FETCH_SECS, getPinnedProjects, getSettings, recordingState, setPinOrder, setPinned, setSettings, settingsPersisted, SettingsUnreadableError } from './lib/settings.js';
 import { fetchAll, markGitWatched } from './lib/git-fetch.js';
 import {
   desktopAvailable, handOverInFlight, openDesktopUrl, releaseDesktopLaunch, reserveDesktopLaunch, resumeUrl
@@ -1777,7 +1777,8 @@ async function pinsPayload(config: Config): Promise<PinsResponse> {
     pinned: listPinRows(config, getPinnedProjects(), options),
     recent: listRecentProjects(config, options).filter(r => !r.pinned),
     older: listOlderProjects(config, options),
-    home: os.homedir()
+    home: os.homedir(),
+    persisted: settingsPersisted()
   };
 }
 
@@ -1869,8 +1870,9 @@ async function snapshotPins(config: Config): Promise<void> {
 }
 
 /**
- * The reply to a pin write already on disk. The routes are dispatched unawaited, so a throw here would leave the request open forever. A 200 without the payload
- * is what the client reads as no reply, hence the 500 whose `saved` says the change stood.
+ * The reply to a pin write that stands. On disk is another matter: a file that could not be written leaves the change in memory until a restart, which the
+ * payload's `persisted` says, and the 500's text when there is no payload. The routes are dispatched unawaited, so a throw here would leave the request open
+ * forever. A 200 without the payload is what the client reads as no reply, hence the 500 whose `saved` says the change stood.
  */
 async function sendPinsSaved(config: Config, res: ServerResponse): Promise<void> {
   let payload: PinsResponse;
@@ -1878,7 +1880,9 @@ async function sendPinsSaved(config: Config, res: ServerResponse): Promise<void>
     payload = await pinsPayload(config);
   } catch (e) {
     console.error('[dashboard] pins reload after write failed:', (e as Error).message);
-    return sendJson(res, 500, { error: 'Saved, but the pin list could not be re-read — reopen to refresh.', saved: true } satisfies PinsSavedError);
+    const error = settingsPersisted() ? 'Saved, but the pin list could not be re-read — reopen to refresh.'
+      : "Changed, but it couldn't be written to disk and the pin list could not be re-read — reopen to refresh.";
+    return sendJson(res, 500, { error, saved: true } satisfies PinsSavedError);
   }
   sendJson(res, 200, payload);
 }

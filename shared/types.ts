@@ -2196,7 +2196,7 @@ export interface PinOrderRequest {
 }
 
 /**
- * Payload of `GET /api/pins`, and of a successful `POST /api/pins` (#161) or `POST /api/pins/order`. A write route whose change saved but whose payload could
+ * Payload of `GET /api/pins`, and of a successful `POST /api/pins` (#161) or `POST /api/pins/order`. A write route whose change stands but whose payload could
  * not be rebuilt answers {@link PinsSavedError} instead.
  */
 export interface PinsResponse {
@@ -2212,6 +2212,8 @@ export interface PinsResponse {
   older: ProjectRef[];
   /** The server's home dir, so the UI can show paths as `~/…`. */
   home: string;
+  /** False when the settings file, which holds the pins, couldn't be written the last time: what is shown won't survive a restart. */
+  persisted: boolean;
 }
 
 /** The 500 body of a pin write that stood: `saved` tells it apart from a refused write, whose 500 carries `error` alone (#361). */

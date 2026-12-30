@@ -30,8 +30,9 @@ export interface ServerSettingsControl {
    */
   isSaving: (key: SavingKey) => boolean;
   /**
-   * The refusal still held for *this* setting, keyed like `isSaving` so the reason shows in the card that was used. Null means there is nothing to say, and
-   * not that its last save landed: an accepted save of another setting clears a 403 here too (`applyRefusal`).
+   * The refusal still held for *this* setting, keyed like `isSaving` so the reason shows in the card that was used; `not-on-disk` is no refusal, the save
+   * landed and is gone at a restart. Null means there is nothing to say, and not that its last save landed: an accepted save of another setting clears a 403
+   * here too (`applyRefusal`).
    */
   refusalOf: (key: SavingKey) => SaveRefusal | null;
   save: (patch: ServerSettingsPatch) => Promise<void>;

@@ -428,6 +428,11 @@ function persist(values: Stored): void {
   }
 }
 
+/** False when the last write of the settings file failed, so the settings and pins held now are gone at a restart. {@link getSettings} carries it too. */
+export function settingsPersisted(): boolean {
+  return persisted;
+}
+
 /** The pinned project dir names, in the user's order: pin order until {@link setPinOrder} rewrites it. */
 export function getPinnedProjects(): string[] {
   return [...current().pinnedProjects];

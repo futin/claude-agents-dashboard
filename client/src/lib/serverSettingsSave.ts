@@ -14,13 +14,17 @@ export function settingsSaveFailure(status: number): string | null {
   return `Couldn't save the setting (HTTP ${status}).`;
 }
 
-/**
- * Why a save did not land. The write gate's two 403s have page wording of their own (the token prompt, `READ_ONLY_TEXT`); `guard` is the request guard's 403
- * (a host or cross-site refusal, which no token fixes) in the server's words, and `failed` is everything else.
- */
-export type SaveRefusal = { kind: 'token' | 'read-only' } | { kind: 'guard' | 'failed'; text: string };
+/** A save the server took but could not write to its settings file. */
+export const SAVE_NOT_ON_DISK_TEXT = "Couldn't be written to disk — this holds until the server restarts.";
 
-/** What a save's answer changes. `refusal` null means it landed; `state` null leaves the shown settings as they were. */
+/**
+ * What a card says about a save: why it did not land or, for `not-on-disk`, that it did but only until the server restarts. The write gate's two 403s have page
+ * wording of their own (the token prompt, `READ_ONLY_TEXT`); `guard` is the request guard's 403 (a host or cross-site refusal, which no token fixes) in the
+ * server's words, and `failed` is everything else.
+ */
+export type SaveRefusal = { kind: 'token' | 'read-only' | 'not-on-disk' } | { kind: 'guard' | 'failed'; text: string };
+
+/** What a save's answer changes. `refusal` null means it landed and is on disk; `state` null leaves the shown settings as they were. */
 export interface SettingsSaveOutcome {
   refusal: SaveRefusal | null;
   state: ServerSettings | null;
@@ -30,7 +34,7 @@ export interface SettingsSaveOutcome {
 export function settingsSaveOutcome(result: WriteResult): SettingsSaveOutcome {
   if (result.ok) {
     const body = result.body as ServerSettings | undefined;
-    return { refusal: null, state: typeof body?.idleSecs === 'number' ? body : null };
+    return { refusal: body?.persisted === false ? { kind: 'not-on-disk' } : null, state: typeof body?.idleSecs === 'number' ? body : null };
   }
   if (result.refusal) return { refusal: { kind: result.refusal }, state: null };
   const guard = result.status === 403 ? guardRefusalText(result.body) : null;
@@ -42,13 +46,16 @@ export function settingsSaveOutcome(result: WriteResult): SettingsSaveOutcome {
 export type HeldRefusals = Readonly<Record<string, SaveRefusal>>;
 
 /**
- * The refusals held once a save of `keys` has answered. A refusal is held under its own keys only, so each card draws its own. A save that landed clears
- * its own keys, and a 403 held under any other: a 403 is about the network, the host or the token and not about one setting, so an accepted write puts it out
- * of date. A 400, a 500 or no answer says nothing about another setting, so it stays until its own key is saved. The Remote answers switch's refusal is not
- * held here (`useRemoteAnswer`).
+ * The refusals held once a save of `keys` has answered. A refusal is held under its own keys only, so each card draws its own. A save that landed clears its
+ * own keys, and a 403 held under any other: a 403 is about the network, the host or the token and not about one setting, so an accepted write puts it out of
+ * date. A save that is not on disk landed too and clears the same, then holds its own line; one that is on disk stored the whole file, so it clears that line
+ * under every key. A 400, a 500 or no answer says nothing about another setting, so it stays until its own key is saved. The Remote answers switch's refusal is
+ * not held here (`useRemoteAnswer`).
  */
 export function applyRefusal(held: HeldRefusals, keys: readonly string[], refusal: SaveRefusal | null): HeldRefusals {
-  const kept = Object.entries(held).filter(([key, r]) => !keys.includes(key) && (refusal !== null || r.kind === 'failed'));
+  const landed = refusal === null || refusal.kind === 'not-on-disk';
+  const stays = (r: SaveRefusal): boolean => !landed || r.kind === 'failed' || (r.kind === 'not-on-disk' && refusal !== null);
+  const kept = Object.entries(held).filter(([key, r]) => !keys.includes(key) && stays(r));
   return Object.fromEntries(refusal === null ? kept : [...kept, ...keys.map(key => [key, refusal] as const)]);
 }
 

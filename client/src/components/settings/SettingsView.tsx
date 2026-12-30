@@ -20,7 +20,7 @@ import {
 } from '../../lib/settings';
 import { GIT_FETCH_OPTIONS } from '../../lib/gitClock';
 import { READ_ONLY_TEXT, TOKEN_SETTING } from '../../lib/writeRefusal';
-import { distinctRefusals, type SaveRefusal } from '../../lib/serverSettingsSave';
+import { SAVE_NOT_ON_DISK_TEXT, distinctRefusals, type SaveRefusal } from '../../lib/serverSettingsSave';
 import { postWrite } from '../../lib/postWrite';
 import { webNotifyWarning } from '../../lib/webNotify';
 import { pushTestText } from '../../lib/pushTest';
@@ -40,10 +40,14 @@ const TOKEN_REFUSED = <>The server refused the request. Set the <b>Answer token<
 
 function refusalText(refusal: SaveRefusal): ReactNode {
   if ('text' in refusal) return refusal.text;
+  if (refusal.kind === 'not-on-disk') return SAVE_NOT_ON_DISK_TEXT;
   return refusal.kind === 'token' ? TOKEN_REFUSED : READ_ONLY_TEXT;
 }
 
-/** Why a card's last writes did not land, one warning per reason. `of` holds the refusals of that card's own settings; `drawn` is one the card shows already. */
+/**
+ * Why a card's last writes did not land or are not on disk, one warning per reason. `of` holds the refusals of that card's own settings; `drawn` is one the
+ * card shows already.
+ */
 function Refusals({ of, drawn }: { of: readonly (SaveRefusal | null)[]; drawn?: SaveRefusal | null }) {
   return distinctRefusals(of, drawn).map(refusal => (
     <div key={'text' in refusal ? refusal.text : refusal.kind} className="set-warn"><span>⚠</span><span>{refusalText(refusal)}</span></div>
@@ -190,6 +194,14 @@ export default function SettingsView() {
               Couldn’t read the server’s settings, so these controls are hidden rather than shown with values the server may not hold.
               Reopen this page to retry.
             </span>
+          </div>
+        )}
+
+        {/* About the whole settings file, so it is here and not in a card: it is all a reload or another device sees of a save that is not on disk. */}
+        {server.state?.persisted === false && (
+          <div className="set-warn">
+            <span>⚠</span>
+            <span>The last change couldn't be written to disk — settings changed here hold until the server restarts.</span>
           </div>
         )}
 
@@ -422,12 +434,6 @@ export default function SettingsView() {
                         <code>timeout</code> on the hook entry in <code>~/.claude/settings.json</code> to at least{' '}
                         <code>{requiredHookTimeout(server.state.answerSecs)}</code>. Until then it falls back to the terminal dialog early.
                       </span>
-                    </div>
-                  )}
-                  {!server.state.persisted && (
-                    <div className="set-warn">
-                      <span>⚠</span>
-                      <span>Couldn’t be written to disk — this value holds until the server restarts.</span>
                     </div>
                   )}
                 </>
