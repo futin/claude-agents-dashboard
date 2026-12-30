@@ -98,6 +98,24 @@ export function run(): number {
     assert.strictEqual(createLogReader(dir, never, hour, later).read()[0].steps[1].tail, 'PASSWORD="[redacted]" run');
   });
 
+  t('a tail the wrapper cut inside its only line shows the end of that line: a secret at the cut has lost its name (#1009)', () => {
+    const wrapper = fs.readFileSync(new URL('../../plugin/lib/run-routine.mjs', import.meta.url), 'utf8');
+    const cap = Number(/const TAIL_MAX_CHARS = (\d+);/.exec(wrapper)?.[1]);
+    assert.ok(cap > 1000, 'the wrapper names its cap');
+    const shown = (tail: string): string | null | undefined => {
+      const dir = tmp();
+      fs.writeFileSync(path.join(dir, 'mac.jsonl'), complete('r1', { s1: { tail } }));
+      return createLogReader(dir, never, hour, later).read()[0].steps[1].tail;
+    };
+    const fill = (head: string, length: number, end = ' done'): string => head + 'x'.repeat(length - head.length - end.length) + end;
+    const end = `${'x'.repeat(495)} done`;
+    // What is left of `API_TOKEN=v`, `--password v`, `Bearer v` and `PASSWORD="a b"` after a cut.
+    for (const head of ['KEN=hunter2 ', 'word hunter2 ', 'arer hunter2 ', 'a hunter2" ']) assert.strictEqual(shown(fill(head, cap)), end, head);
+    assert.strictEqual(shown(fill('KEN=hunter2 ', cap, ' done\r')), `${'x'.repeat(495)} done`, 'a blank end is no line');
+    assert.strictEqual(shown(fill('cut\nstart ', cap)), fill('start ', 500, ''), 'a line that starts behind the cut is whole');
+    assert.strictEqual(shown(fill('start ', cap - 1)), fill('start ', 500, ''), 'a tail under the cap was not cut');
+  });
+
   t('a step keeps only the last non-blank line of its tail, trimmed and cut at 500 characters; none reads null', () => {
     const cases: Array<[string, unknown, string | null]> = [
       ['last line', 'one\ntwo\n', 'two'], ['trimmed, CRLF, blank lines after', 'one\r\n  two  \r\n\r\n  \n', 'two'], ['only blank lines', '\n  \n\n', null],

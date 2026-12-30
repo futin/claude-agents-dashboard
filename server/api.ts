@@ -2018,7 +2018,7 @@ async function pinSnapshot(config: Config): Promise<PinSnapshot[]> {
 /**
  * `parseJob` plus the ambiguous-pin check against the pins of this machine now — what PUT, POST, `/validate` and a redacted read all run. A pin read that
  * throws is not caught here: a validation that cannot see the pins must not report "no pin errors", so each caller answers it as a 500 through
- * {@link validateOr500}.
+ * {@link validateOr500}. A settings file that cannot be read does not throw: `settings.ts` answers it with no pins, and so no pin error is found.
  */
 async function validateRoutineText(config: Config, name: string, text: string): Promise<{ job: RoutineJob | null; errors: JobError[] }> {
   const parsed = parseJob(name, text, machineName(config).name);

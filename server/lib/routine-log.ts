@@ -18,6 +18,8 @@ import { scrubSecretText } from './redact.js';
 
 /** The longest step tail kept, in characters: a row draws one ellipsized line of it. */
 const TAIL_MAX = 500;
+/** The wrapper's own `TAIL_MAX_CHARS`: a logged tail this long may start in the middle of a line. `routine-log.test.ts` holds the two together. */
+const WRAPPER_TAIL_MAX = 8192;
 const AGE_SLACK_MS = 5 * 60_000;
 const WATCH_DEBOUNCE_MS = 100;
 const OUTCOMES = new Set(['ok', 'failed', 'skipped', 'timeout', 'stopped']);
@@ -61,9 +63,16 @@ function said(v: unknown): string | null {
   return text === null ? null : scrubSecretText(text);
 }
 
-/** The one line of a step's tail that any screen draws: the last non-blank one, or null. Cut here, so no route sends the rest on every poll. */
-function lastLine(tail: string | null): string | null {
-  return tail?.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).pop()?.slice(0, TAIL_MAX) ?? null;
+/**
+ * The one line of a step's tail that any screen draws: the last non-blank one with its secrets redacted, or null. Cut here, so no route sends the rest on every
+ * poll. Redacted whole before the cut, so a quoted secret that spans lines is seen whole. A line that the wrapper cut lost its start, and a secret at the cut
+ * may have lost the name that marks it, so of such a line the end is shown and not the start (#1009).
+ */
+function saidTail(tail: unknown): string | null {
+  const raw = str(tail);
+  const line = said(raw)?.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).pop() ?? null;
+  const cut = raw !== null && raw.length >= WRAPPER_TAIL_MAX && !raw.trimEnd().includes('\n');
+  return line && (cut ? line.slice(-TAIL_MAX) : line.slice(0, TAIL_MAX));
 }
 
 /** `<machine>.jsonl` and `<machine>.<yyyymmdd>[.<n>].jsonl` both belong to `<machine>`. */
@@ -152,8 +161,7 @@ export function createLogReader(
       s.ms = num(rec.ms);
       s.exit = num(rec.exit);
       s.why = said(rec.why);
-      // Redacted whole before the cut, so a quoted secret that spans lines is seen whole.
-      s.tail = lastLine(said(rec.tail));
+      s.tail = saidTail(rec.tail);
       s.costUsd = num(rec.cost);
       s.tokensIn = num(rec.tokensIn);
       s.tokensOut = num(rec.tokensOut);

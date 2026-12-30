@@ -106,8 +106,8 @@ export function linkProblems(src: string): string[] {
   return problems;
 }
 
-/** The calls that take the secrets out of a text they are given. `said` and `gitReason` are the log's and the Sync menu's own, each one call deep. */
-const CLEANERS = ['scrubSecretText', 'redactUrl', 'serverName', 'publicJob', 'gitReason', 'said'];
+/** The calls that take the secrets out of a text they are given. `said`, `saidTail` and `gitReason` are the log's and the Sync menu's own. */
+const CLEANERS = ['scrubSecretText', 'redactUrl', 'serverName', 'publicJob', 'gitReason', 'said', 'saidTail'];
 /** Reads of a text that may hold a secret. A child's stdout is mostly parsed, so only one that becomes text or a value as it stands counts. */
 const RAW_READS = [
   /\bconfig\.ntfyServer\b/g,
@@ -302,10 +302,11 @@ export function run(): number {
     assert.deepStrictEqual(rawTextProblems({ 'server/x.ts': '' }, { 'server/x.ts#gone': { reads: 1, why: '' } }, {}).map(l => l.split(':')[0]), ['server/x.ts#gone']);
   }));
 
-  tally(test('what the cleaners rest on: said, gitReason and publicJob redact with redact.ts themselves', () => {
+  tally(test('what the cleaners rest on: said, saidTail, gitReason and publicJob redact with redact.ts themselves', () => {
     const files = serverFiles();
     const body = (rel: string, name: string): string => declarationsOf(files[rel]).get(name) ?? '';
     assert.match(body('server/lib/routine-log.ts', 'said'), /: scrubSecretText\(text\);/, 'server/lib/routine-log.ts#said');
+    assert.match(body('server/lib/routine-log.ts', 'saidTail'), /const line = said\(raw\)/, 'server/lib/routine-log.ts#saidTail');
     assert.match(body('server/lib/git-quick.ts', 'gitReason'), /return scrubSecretText\(reasonLine\(/, 'server/lib/git-quick.ts#gitReason');
     assert.match(body('server/api.ts', 'publicJob'), /text: scrubSecretText\(stored\.text\)/, 'server/api.ts#publicJob');
   }));
