@@ -122,6 +122,11 @@ function fakeWrapper(job: string): ChildProcess {
   return spawn(process.execPath, ['-e', 'setTimeout(()=>{},20000)', '/x/run-routine.mjs', job], { stdio: 'ignore' });
 }
 
+/** Text of `n` characters that differ along the line, so a cut at the wrong place or end shows. */
+const longLine = (n: number): string => Array.from({ length: n }, (_, i) => String.fromCharCode(97 + (i % 26))).join('');
+/** What the log keeps of a one-line reason: 300 characters whole, a longer one as its first 299 and `…`. */
+const LONG_REASONS: Array<[string, string]> = [[longLine(300), longLine(300)], [longLine(301), longLine(299) + '…']];
+
 const sleepMs = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 function alive(pid: number): boolean {
@@ -292,6 +297,21 @@ export async function run(): Promise<number> {
     assert.strictEqual(recs[0].steps, 0);
     assert.strictEqual(recs[1].error, 'no pins snapshot');
   }));
+
+  for (const text of ['{', '', '{}', 'null', '"x"']) {
+    tally(await test(`foreach: [a] with a pins.json that holds ${JSON.stringify(text)} → start then end.error "no pins snapshot", no steps; exit 1`, () => {
+      const fx = setup();
+      fs.mkdirSync(fx.state, { recursive: true });
+      fs.writeFileSync(path.join(fx.state, 'pins.json'), text);
+      shellJob(fx, 'fan', 'true', ['foreach: [a]']);
+      const r = wrap(fx, ['fan', '--trigger', 'manual']);
+      assert.strictEqual(r.code, 1, r.stderr);
+      const recs = log(fx);
+      assert.deepStrictEqual(kinds(recs), ['start', 'end']);
+      assert.strictEqual(recs[0].steps, 0);
+      assert.strictEqual(recs[1].error, 'no pins snapshot');
+    }));
+  }
 
   tally(await test('--only b on a 3-pin job → one step, b', () => {
     const fx = setup();
@@ -543,12 +563,16 @@ export async function run(): Promise<number> {
     assert.deepStrictEqual(lock, { pid: recs[0].pid, bootId: bootId(), job: 'peek' });
   }));
 
+  // A directory in the file's place, not a file without permission: root reads the latter.
+  const jobIsDir = (fx: Fx): void => { fs.mkdirSync(path.join(fx.dir, 'job.md')); };
   // The refusal matrix: each a `refused` record, no `start`, exit 0.
   const refusals: Array<[string, 'schedule' | 'manual', (fx: Fx) => void, string | RegExp]> = [
     ['file deleted', 'schedule', () => {}, 'file gone'],
+    ['unreadable file', 'schedule', jobIsDir, 'invalid: 0: EISDIR'],
     ['invalid file', 'schedule', (fx) => writeJob(fx, 'job', ['cron: "0 22 * * *"', 'run: bogus'], 'x'), 'invalid: 3: run must be shell or claude'],
     ['disabled', 'schedule', (fx) => shellJob(fx, 'job', 'true', ['enabled: false']), 'disabled'],
     ['file deleted', 'manual', () => {}, 'file gone'],
+    ['unreadable file', 'manual', jobIsDir, 'invalid: 0: EISDIR'],
     ['invalid file', 'manual', (fx) => writeJob(fx, 'job', ['cron: "0 22 * * *"', 'run: bogus'], 'x'), 'invalid: 3: run must be shell or claude'],
   ];
   for (const [what, trigger, make, why] of refusals) {
@@ -652,6 +676,18 @@ export async function run(): Promise<number> {
     assert.strictEqual(se.why, 'ran out of turns');
     assert.strictEqual(ofKind(log(fx), 'end')[0].failed, 1);
   }));
+
+  for (const [text, why] of LONG_REASONS) {
+    tally(await test(`an is_error result of ${text.length} characters → why ${why === text ? 'whole' : 'its first 299 and …'}`, () => {
+      const fx = setup();
+      claudeJob(fx, 'think');
+      const bad = JSON.stringify({ ...JSON.parse(OK_RESULT), is_error: true, result: text });
+      assert.strictEqual(wrap(fx, ['think', '--trigger', 'manual'], { FAKE_RESULT: bad }).code, 1);
+      const se = ofKind(log(fx), 'step-end')[0];
+      assert.strictEqual(se.outcome, 'failed');
+      assert.strictEqual(se.why, why);
+    }));
+  }
 
   // #1008: `is_error: false` alone read ok, so a session cut off at its turn limit, or a CLI that failed after it printed its result, counted as done.
   for (const [subtype, result, exit, why] of [
@@ -1295,6 +1331,18 @@ export async function run(): Promise<number> {
     assert.strictEqual(se.why, 'stack down');
     assert.ok(!launched(fx));
   }));
+
+  for (const [text, why] of LONG_REASONS) {
+    tally(await test(`G3 when: exit 10 with a line of ${text.length} characters → why ${why === text ? 'whole' : 'its first 299 and …'}`, () => {
+      const fx = setup();
+      claudeJob(fx, 'gated', [`when: echo ${text}; exit 10`]);
+      assert.strictEqual(wrap(fx, ['gated', '--trigger', 'manual']).code, 0);
+      const { se } = oneStep(fx);
+      assert.strictEqual(se.outcome, 'skipped');
+      assert.strictEqual(se.why, why);
+      assert.ok(!launched(fx));
+    }));
+  }
 
   tally(await test('G4 when: exit 3 → failed "when: exit 3", not launched, wrapper exit 1', () => {
     const fx = setup();
