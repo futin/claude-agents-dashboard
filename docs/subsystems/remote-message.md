@@ -159,5 +159,5 @@ finds nothing (404 → the panel shows "gone"). Degrades, never wedges.
     - client/src/hooks/usePendingMessage.ts
     - client/src/lib/holds.ts
   kind: subsystem
-  verified: 38e605b3770208499442089fc8d5b93b3d28dc8a
+  verified: ecc8715bd13f0d75051afa114f75b44204c16785
 -->

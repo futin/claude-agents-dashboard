@@ -90,7 +90,7 @@ export function SessionsView({ onLink }: {
   // comes straight back to it without the user re-picking.
   const narrow = useNarrow();
   const drawn = drawableLayout(layout, narrow);
-  // Not persisted: session ids churn, so a restored selection would be stale.
+  // Not persisted, nor is `chatId` below: session ids churn, so a restored selection would be stale.
   // `expanded` is the set of rows
   // drawn open in the board, list and tiles; `splitId` is the split view's one
   // inspected session. Two states, because opening three cards on the board

@@ -26,55 +26,24 @@ reason D exists at all.
 | Desktop app sidebar | A + E — it merges the account's **cloud** sessions into the list (verified: a phone-created cloud session appears; its id is absent from the app's local registry, so this is a rendered merge, not an import). **Not D** — a live, phone-visible RC session shows nowhere in the app | A full UI; E as a cloud thread | ✅ |
 | Phone Claude app | D (while alive), E | D and E, full chat UI | ✅ |
 | claude.ai web | E; D *untested* | E | ✅ |
-| This dashboard | A, B, C, D (any transcript on disk the list doesn't skip — archived-in-the-app and slash-command-only ones are dropped, [session-scan](session-scan.md)) | any of them via the turn-end reply window (away-only), 8 replies per stretch; **C/D also via [resume](spawn-resume.md#resuming-an-ended-session-resume)** once the turn is over — no away gate, no reply cap; with another account signed in, a session that hit its limit or lost its login [continues there](accounts.md#starting-and-continuing), A/B as a copy | ⚠️ composer, not a thread UI |
+| This dashboard | A, B, C, D (any transcript on disk the list doesn't skip — archived-in-the-app and slash-command-only ones are dropped, [session-scan](session-scan.md)) | any of them via the turn-end reply window (A/B only while you are away), 8 replies per stretch; **C/D also via [resume](spawn-resume.md#resuming-an-ended-session-resume)** once the turn is over — no away gate, no reply cap; with another account signed in, a session that hit its limit or lost its login [continues there](accounts.md#starting-and-continuing), A/B as a copy | ⚠️ composer, not a thread UI |
 | Terminal `claude --resume <id>` | any local transcript (A–D) | full TUI with complete history | ✅ |
 | Another local session (`ListAgents`/`SendMessage`) | any *live* local session, incl. one held in its reply window | enqueue a message; the reply comes back cross-session | n/a (agent-to-agent) |
 
 ## What the dashboard says about it (the `dashboard` pill)
 
-Because those boundaries don't move, the row says so instead. Every session carries
-`Session.surface` (`shared/types.ts`) — `local | dashboard | cloud`, an enum rather
-than an `isLocalOnly` boolean because `cloud` is already a known third answer:
+Because those boundaries don't move, the row says so instead. `Session.surface` (`shared/types.ts`, which defines the three values) is read off the transcript's
+own `entrypoint` field — `cli`, `claude-desktop`, `sdk-cli`, or a spawn's [own label](spawn-options.md#own-entrypoint-label) — which every user/assistant record
+carries (measured 2026-08-17: 1504/1504 across the newest 12 transcripts on this machine). **No stored state**: nothing to persist, nothing to prune, nothing
+lost on a restart, and sessions spawned before the field existed get labelled too.
 
-| value | means | pill |
-|---|---|---|
-| `local` | an ordinary terminal (B) or desktop-app (A) session — the surface that started it lists it too | none, on purpose |
-| `dashboard` | a headless `-p` run (C/D): **no other list has it** | cyan `dashboard`; `hand-over failed` on a `handOverFailed` row, none once `desktopOwned` (both below) |
-| `cloud` | reserved for E. Nothing produces it: a cloud session writes no transcript here, so the scanner cannot see one | grey `cloud` |
-
-It is read off the transcript's own `entrypoint` field — `cli`, `claude-desktop`,
-`sdk-cli` — which every user/assistant record carries (measured 2026-08-17: 1504/1504 across
-the newest 12 transcripts on this machine), so it sits inside the 256KB tail
-`transcript.ts` already reads. **No stored state**: nothing to persist, nothing to
-prune, nothing lost on a restart, and sessions spawned before the field existed get
-labelled too.
-
-Three details that are load-bearing:
-
-- **Only `sdk-cli` and `claude-agents-dashboard` earn `dashboard`; every other value, unknown or absent included,
-  is `local`.** The second is what a spawn stamps under `SPAWN_OWN_ENTRYPOINT` ([spawn](spawn-options.md#own-entrypoint-label)), and it is read whether
-  the switch is on now or not, so turning it off never strands the sessions launched while it was on. The failure direction is chosen: under-claiming costs a pill, while
-  over-claiming would tell you a session is invisible to the desktop app while it sits
-  in its sidebar.
-- **Newest record wins.** One transcript on this machine runs `sdk-cli` →
-  `claude-desktop` — a headless session later picked up in the app — and that session
-  *is* in the sidebar now. Reading the oldest value would label it dashboard-only and
-  be wrong.
-- **`sdk-cli` means headless, not "launched by this dashboard."** Another SDK launcher
-  on this Mac reads the same, and the pill's claim still holds for it. Exact
-  attribution would need a record of the ids `launch()` minted, which the RAM-only
-  launch store deliberately drops at adoption ([spawn](spawn.md)) — so this reads the
-  disk instead of growing a fifth store.
-
-The pill renders with the session in every board view and again in the chat modal's sidecar facts
-(`client/src/lib/surface.ts` holds the one copy of its tooltip): a modal opened
-straight from a tapped push (`?session=<id>`) never showed the list, so the sidecar is
-the first place that reader learns the session lives only here.
-
-**A gone folder speaks first.** When the folder a session would resume in was removed (`Session.folderGone`, [session-scan](session-scan.md)), a grey `worktree gone` or
-`folder gone` takes the surface pill's place in every list view (`rowPill`), also on a `local` or `desktopOwned` row, which print none otherwise: the `dashboard` tooltip
-says how to continue the session, and that no longer works. The drawer prints it in the head and keeps the surface's name in the facts, with the pill's tooltip. A `cloud`
-row keeps its own pill, because its folder was never on this machine.
+- **An unknown or absent value is `local`.** Under-claiming costs a pill, while over-claiming would tell you a session is invisible to the desktop app while it
+  sits in its sidebar.
+- **Newest record wins.** One transcript on this machine runs `sdk-cli` → `claude-desktop` — a headless session later picked up in the app — and that session
+  *is* in the sidebar now. Reading the oldest value would label it dashboard-only and be wrong.
+- **`sdk-cli` means headless, not "launched by this dashboard."** Another SDK launcher on this Mac reads the same, and the pill's claim still holds for it.
+  Exact attribution would need a lasting record of the ids `launch()` minted. The RAM-only launch store keeps an entry only until its child exits or the server
+  restarts, so this reads the disk instead of growing a fifth store.
 
 ## Why `cloud` stays empty, and what it would cost to fill (probed 2026-08-20)
 
@@ -171,22 +140,8 @@ none of the params it reads forces a send. `claude://resume` showed no prompt: i
 hand-over of a `dashboard` session, and for a fresh desktop launch once its first turn, run headless here, has ended (`server/lib/handover.ts`,
 [spawn](spawn-resume.md#launching-in-the-desktop-app)). That module is the one place to fix a change in the link.
 
-**`Session.desktopOwned`** marks a session the app now holds, so the dashboard offers neither a headless resume nor a second hand-over for it. It is set
-from `desktopLiveSessionIds()` (`server/lib/archived.ts`): the `cliSessionId` of every registry record that is not archived, a second verdict from the
-same pass over the same files as `archivedSessionIds` — one mtime-keyed cache, read once per poll for both (`desktopStoreIds`, #721), and the server
-warms it at startup (`warmDesktopStore`). Its failure direction is the **inverse** of the archive verdict's: a wrong "archived" hides a
-row, so that verdict fails open to "not archived"; a wrong "not owned" admits a second writer on one transcript, so this reader treats a record as live
-unless `isArchived` is exactly `true` and only ever adds an id. What it cannot read (no root, an unreadable or malformed record, no string `cliSessionId`)
-it cannot attribute, and contributes nothing. The flag is `true` or absent, never `false`, like `processLive`.
-
-**A `local` row the app lists carries `desktopOwned` too.** Every reader here gates on `surface === 'dashboard'` before it looks at the flag, so it
-changes nothing on this dashboard; it exists for `/api/sessions` consumers. `local` alone cannot tell a terminal from the app, and backlog-manager's Jira
-cards need that to say where a session runs and whether opening it in the app mid-turn is safe (a terminal mid-turn would get a second writer; the app
-opening a session it already holds would not).
-
-Until the app writes a turn the transcript still reads `claude-agents-dashboard`, so a `desktopOwned` row keeps `surface: 'dashboard'` (the drawer's hand-over
-reads it to say `owned`) but prints no pill, and a `Session.handOverFailed` row reads `hand-over failed` (`surfacePill`, `client/src/lib/surface.ts`). The scan
-never sets both flags, and `desktopOwned` wins.
+**`Session.desktopOwned`** marks a session the app now holds, so that no second writer is started on its transcript. It is read from the app's registry
+(`server/lib/archived.ts`), not from the transcript, which still reads as a dashboard spawn until the app writes a turn.
 
 ## The two boundaries that will not move from this repo
 
@@ -201,11 +156,8 @@ never sets both flags, and `desktopOwned` wins.
   the container, never to the local continuation. The sidebar therefore shows the cloud
   brain by construction — the exact thing the local continuation exists to avoid.
 
-  And deleting the cloud copy to resolve the ambiguity collapses the whole detour: the
-  row goes with it, leaving exactly one local session — indistinguishable from what a
-  plain dashboard spawn produces in one step, without the provisioning, the clean-tree
-  requirement, or the fork. That is the closing argument against the idea: its only
-  durable artifact is a session you could have created directly.
+  Deleting the cloud copy takes the row with it, leaving exactly one local session — what a plain dashboard spawn produces in one step, without the
+  provisioning, the clean-tree requirement, or the fork.
 
 - **The desktop app does not show remote-control sessions anywhere** (tested with one
   running and visible on the phone) — even though it *does* merge cloud sessions into
@@ -220,9 +172,9 @@ repo checkout, the lot. Away from the desk, that is strictly better than both
 alternatives: the dashboard composer (works, but it's a text box, not a thread) and
 a phone-app cloud session (nice thread, wrong brain).
 
-Lifetime caveat: C and D exit when their turn ends unless the away-hold keeps them
-open (`Stop` hook + `idleSecs`; see [remote-message](remote-message.md)). At the
-desk they die in seconds by design — you'd continue them in a terminal instead.
+Lifetime caveat: C and D exit when their turn ends unless the `Stop` hook holds it open for a reply. For a session this server started and still holds, that
+window opens at the desk too, because it has no terminal to type into. A *Close when done* launch and an orchestrator run are never held
+([remote-message](remote-message.md)).
 
 ## Continuity recipes
 
@@ -234,8 +186,7 @@ desk they die in seconds by design — you'd continue them in a terminal instead
   memory, or files.
 - **Start on the phone → continue at the Mac with the Mac brain:**
   `claude --teleport <session-id>` — **verified**: the same cloud thread continues in
-  a local terminal TUI. **Read the verified/unverified split below before relying on
-  any of this** — two earlier revisions of this file overstated it.
+  a local terminal TUI.
 
   **Verified (2026-08-17)** against a session made with `claude --cloud`, teleported
   once headlessly under a pty and once from a bare shell:
@@ -250,30 +201,17 @@ desk they die in seconds by design — you'd continue them in a terminal instead
     reference a teleported id, and `list_sessions` never shows one. Structural, not a
     self-report — this is the fact that kills the cloud→sidebar→teleport idea.
 
-  - The **local fork is real, and it persists** — settled by running teleport in a bare
-    shell and watching the filesystem. It appears as a **brand-new UUID transcript** in
-    `~/.claude/projects/<cwd-slug>/`, carrying the inherited cloud history, and the
-    dashboard lists it like any other session. Verified by the strongest available
-    probe: a marker file readable only on this Mac, which the cloud side had refused by
-    path minutes earlier, was read successfully after the teleport.
+  - The **local fork is real, and it persists**: a **brand-new UUID transcript** in `~/.claude/projects/<cwd-slug>/`, carrying the inherited cloud
+    history, and the dashboard lists it like any other session. A marker file readable only on this Mac, which the cloud side had refused by path
+    minutes earlier, was read successfully after the teleport.
 
-  **Nothing links the three ids.** For the run above: cloud id
-  `session_011rhayQh5ZoiKenLuXugy1R`, the cloud session's own uuid
-  `81a41fc4-…`, and the local fork `98939737-…`. The fork's filename echoes none of
-  them — find it by mtime, by content, or just by watching the dashboard.
+  **Nothing links the ids** of the cloud session and the fork: find the fork by mtime, by content, or just by watching the dashboard.
 
   ⚠️ **The fork inherits the cloud session's self-descriptions.** That local transcript
   literally contains the container's line *"This session is running in a remote Linux
   container"* — written while it truly was. Ask the fork where it runs and it may repeat
   that from history without checking. This is why locality is judged by the transcript,
   never by the answer (below).
-
-  *Two earlier revisions got this wrong in both directions.* First they named
-  `9fefb37c-….jsonl` and `d49f5799-….jsonl` as teleport artifacts — reading the files
-  shows both are ordinary sessions whose first user message is the literal text
-  `claude --teleport …`, the ids matching by coincidence. The correction then
-  over-swung to "no fork is persisted at all", because no real shell teleport had been
-  run yet. Both errors came from not opening the file.
 
   **How to tell local from cloud — never ask the model.** A teleported session inherits
   the cloud history, so it can answer "where do you run?" from stale context instead of
@@ -313,5 +251,5 @@ desk they die in seconds by design — you'd continue them in a terminal instead
     - client/src/lib/holds.ts
     - client/src/components/ChatDrawer.tsx
   kind: subsystem
-  verified: 38e605b3770208499442089fc8d5b93b3d28dc8a
+  verified: ecc8715bd13f0d75051afa114f75b44204c16785
 -->

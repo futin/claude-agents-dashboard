@@ -427,6 +427,7 @@ const SUFFIX = { '': 1, k: 1e3, M: 1e6, B: 1e9 };
 // Drift = the median of the newest TREND_WINDOW sessions is ≥ TREND_RATIO × the median of every session before them, in the same group.
 // Medians on both sides are the point: a single spike cannot move a 3-session median, so one big session is never a trend — it takes at least two of
 // the newest three. The baseline is the group's own history, so a project that always runs large is not flagged for being large.
+// An absolute ctx threshold was the rejected alternative: it fires on exactly that single big session.
 const TREND_WINDOW = 3;
 const TREND_MIN_BASELINE = 3;
 const TREND_RATIO = 1.5;
@@ -565,7 +566,8 @@ export function resolveField(obj, fieldPath) {
  *
  * Only `<root>/<dir>/*.jsonl` is listed, so subagent transcripts (under `<dir>/<session>/subagents/`) never count. The dir-name prefilter and
  * the head read keep it to one full analysis per selected session: for claude-agents-dashboard (353 of 2,291 transcripts on this machine) 0.7–2.5 s warm,
- * 12 s on a cold disk cache, measured 2026-10-28.
+ * 12 s on a cold disk cache, measured 2026-10-28. The head read has no byte cap: a 64 KB one left 256 of this machine's 3,945 transcripts out of their
+ * side unseen (2026-12-24, #869).
  */
 export function compareSessions({ root, project, since, fieldPath }) {
   const sinceEnd = Date.parse(`${since}T00:00:00Z`) + DAY_MS;
@@ -755,7 +757,8 @@ function invokesSkill(command, skill) {
  * `--anywhere`'s raw-text prefilter: whether a transcript can hold an invocation of `skill`, without parsing it. The skill's name alone says nothing — it
  * stands in the `skill_listing` of every session that has the skill installed — so this looks for the three shapes `skillInvocationAnywhere` accepts: a
  * `"skill"` input, a `<command-name>` tag, a `content` or `text` string that starts with `/name`, reminders around it aside. It may let too much through
- * (any plugin's prefix, a quoted tag), never too little; white space inside a JSON string may stand as an escape.
+ * (any plugin's prefix, a quoted tag), never too little; white space inside a JSON string may stand as an escape. One skill's newest 50 runs took 35.9 s
+ * this way, 52.1 s when the bare name decided what to parse (2026-12-25).
  */
 function invocationPattern(skill) {
   const name = bareName(skill).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
