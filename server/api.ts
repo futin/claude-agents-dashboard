@@ -2016,8 +2016,9 @@ async function pinSnapshot(config: Config): Promise<PinSnapshot[]> {
 }
 
 /**
- * `parseJob` plus the ambiguous-pin check against the pins of this machine now — what PUT, POST and `/validate` all run. A pin read that throws is not
- * caught here: a validation that cannot see the pins must not report "no pin errors", so each caller answers it as a 500 through {@link validateOr500}.
+ * `parseJob` plus the ambiguous-pin check against the pins of this machine now — what PUT, POST, `/validate` and a redacted read all run. A pin read that
+ * throws is not caught here: a validation that cannot see the pins must not report "no pin errors", so each caller answers it as a 500 through
+ * {@link validateOr500}.
  */
 async function validateRoutineText(config: Config, name: string, text: string): Promise<{ job: RoutineJob | null; errors: JobError[] }> {
   const parsed = parseJob(name, text, machineName(config).name);
@@ -2148,13 +2149,16 @@ export function serveRoutineRuns(config: Config, params: URLSearchParams, res: S
 
 /**
  * `GET /api/routines/:name` — the file and its parse. Raw for a peer that may write, since the editor saves what it loaded; every other peer gets
- * {@link publicJob} marked `redacted`, with an `mtimeMs` no file has, so a page that saves that text all the same is refused as `changed`.
+ * {@link publicJob} marked `redacted`, with an `mtimeMs` no file has, so a page that saves that text all the same is refused as `changed`. Its errors are the
+ * ones `/validate` finds in the raw file, pins included: that page cannot ask for them, having only the text with its secrets cut out.
  */
-export function serveRoutineRead(config: Config, name: string, req: IncomingMessage, res: ServerResponse): void {
+export async function serveRoutineRead(config: Config, name: string, req: IncomingMessage, res: ServerResponse): Promise<void> {
   if (!NAME_RE.test(name)) return sendJson(res, 400, { error: 'bad name' });
   const stored = readJobs(routineDirs(config).routines, machineName(config).name).find(s => s.name === name);
   if (!stored) return sendJson(res, 404, { error: 'no such job' });
-  sendJson(res, 200, (mayWrite(config, req) ? stored : { ...publicJob(stored), redacted: true, mtimeMs: 0 }) satisfies RoutineFile);
+  if (mayWrite(config, req)) return sendJson(res, 200, stored satisfies RoutineFile);
+  const checked = await validateOr500(config, name, stored.text, res);
+  if (checked) sendJson(res, 200, { ...publicJob({ name, text: stored.text, mtimeMs: 0, ...checked }), redacted: true } satisfies RoutineFile);
 }
 
 /** Answers a {@link writeJob} refused because the file is not the one the save was made from: `404` when it is gone, `409 changed` when it moved. */

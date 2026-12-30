@@ -446,6 +446,31 @@ export async function run(): Promise<number> {
     }));
   }
 
+  tally(await testAsync('GET /:name from a peer that may not write carries the pin errors too: the drawer shows them in place of its own check (#1009)', async () => {
+    await withRoutines('ANSWER_TOKEN=s3cret\n', true, async c => {
+      plantAmbiguousPins(c.h);
+      const text = job({ extra: ['foreach: [repo]'] });
+      const file = writeJob(c, 'x', text);
+      const shown = (await send(c.h, 'GET', '/api/routines/x', undefined, UNTRUSTED)).json as unknown as RoutineFile;
+      assert.match(JSON.stringify(shown.errors), /repo is ambiguous/);
+      assert.deepStrictEqual([shown.job, shown.redacted, shown.mtimeMs], [null, true, 0]);
+      const raw = (await send(c.h, 'GET', '/api/routines/x', undefined, RIGHT)).json as unknown as RoutineFile;
+      assert.deepStrictEqual([raw.text, raw.errors, raw.mtimeMs], [text, [], fs.statSync(file).mtimeMs], 'a writer gets the file as it was; /validate judges it');
+    });
+  }));
+
+  tally(await testAsync('a pin read that throws answers the redacted GET 500 and leaves the raw one alone (#1009)', async () => {
+    await withRoutines('ANSWER_TOKEN=s3cret\n', true, async c => {
+      writeJob(c, 'x', job());
+      overridePinRows(() => { throw new Error('listing blew up'); });
+      try {
+        const r = await within(send(c.h, 'GET', '/api/routines/x', undefined, UNTRUSTED));
+        assert.deepStrictEqual([r.status, r.json], [500, { error: 'validate failed' }]);
+        assert.strictEqual((await within(send(c.h, 'GET', '/api/routines/x', undefined, RIGHT))).status, 200);
+      } finally { overridePinRows(null); }
+    });
+  }));
+
   tally(await testAsync('PUT of a redacted reading (mtimeMs 0) → 409 changed and the file keeps its bytes (#1009)', async () => {
     await withRoutines('ANSWER_TOKEN=s3cret\n', true, async c => {
       const text = SECRET_JOBS[0][1];

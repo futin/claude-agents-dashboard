@@ -271,7 +271,12 @@ export default function JobDrawer({ mode, row, confirmDelete, existing, ctl, sen
                 <button type="button" className="git-link" onClick={load}>Reload</button>
               </div>
             )}
-            {redacted && <div className="rtn-vmsg warn">Secrets in this file are hidden. Saving needs write access.</div>}
+            {redacted && !loadFailed && <div className="rtn-vmsg warn">Secrets in this file are hidden. Saving needs write access.</div>}
+            {redacted && loadFailed && (
+              <div className="rtn-vmsg warn">
+                Couldn’t read the file again, so its secrets are still hidden. <button type="button" className="git-link" onClick={load}>Reload</button>
+              </div>
+            )}
             {gone && (
               <div className="rtn-vmsg warn">
                 This job’s file is gone on disk: it was renamed or deleted elsewhere. Save is off; copy your edits out before you Cancel.

@@ -1822,7 +1822,10 @@ export async function run(): Promise<number> {
       [['--token', 'v', '--port', '80'], ['--token', '[redacted]', '--port', '80']],
       [['--oauth', '--token=v', 'x'], ['--oauth', '[redacted]', 'x']],
       [['--token', '-abc', 'x'], ['--token', '[redacted]', 'x']],
-      [['--a-key', '--b-key', '--c-key', 'v', 'w'], ['--a-key', '[redacted]', '[redacted]', '[redacted]', 'w']]
+      [['--a-key', '--b-key', '--c-key', 'v', 'w'], ['--a-key', '[redacted]', '[redacted]', '[redacted]', 'w']],
+      [['--spring.datasource.password', 'hunter2', '--server.port', '80'], ['--spring.datasource.password', '[redacted]', '--server.port', '80']],
+      [['--//npm.x.dev/:_authToken', 'hunter2', 'x'], ['--//npm.x.dev/:_authToken', '[redacted]', 'x']],
+      [['--spring.datasource.password=v', 'x'], ['--spring.datasource.password=[redacted]', 'x']]
     ];
     for (const [args, want] of cases) assert.deepStrictEqual(redact.redactArgs(args), want, args.join(' '));
   }));
@@ -2152,6 +2155,8 @@ export async function run(): Promise<number> {
     ['const token = `hunter2`', 'const token = `[redacted]`'],
     ['deploy --password \\\n  hunter2', 'deploy --password \\\n  [redacted]'],
     ['deploy --password "hunter2 x" now', 'deploy --password "[redacted]" now'],
+    ['java --spring.datasource.password hunter2 -v', 'java --spring.datasource.password [redacted] -v'],
+    ['deploy --db:password hunter2 now', 'deploy --db:password [redacted] now'],
     ['{"a_token":1234,"port":1}', '{"a_token":[redacted],"port":1}'],
     ['credentials:\n  "password": "hunter2"', 'credentials:\n  "password": "[redacted]"'],
     ['curl --auth-header X-Api-Key: hunter2 x', 'curl --auth-header [redacted] [redacted] x'],
@@ -2211,7 +2216,8 @@ export async function run(): Promise<number> {
     'const key = path.join(a, b)', 'session => session.id', 'if (token == null) return', 'PORT = 3000',
     'use `--token` here', 'author: Jane', 'Co-Authored-By: Claude', '"includeCoAuthoredBy": true',
     '"password": "", "x": "y"', '"SessionStart": [{"matcher": "startup"}]',
-    '"useAuth": true, "token": null', 'run --token --port 3000', 'login --token && next'
+    '"useAuth": true, "token": null', 'run --token --port 3000', 'login --token && next', 'run --db.token --server.port 3000',
+    'read config.password first', 'see a--b.password there'
   ];
   for (const plain of UNCHANGED) {
     tally(await test(`scrubSecretText leaves ${JSON.stringify(plain)} as it is (#851 mirror)`, () => { assert.strictEqual(redact.scrubSecretText(plain), plain); }));

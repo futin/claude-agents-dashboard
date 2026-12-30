@@ -235,6 +235,30 @@ export async function run(): Promise<number> {
       } finally { file = read; await act(async () => { answerTokenStore.set(''); }); }
     }));
 
+    tally(await test('a read after a new token that fails says so and offers Reload, which opens the file (#1009)', async () => {
+      const read = file;
+      try {
+        file = () => (fileReads.at(-1) === 'Bearer s3cret' ? json({ error: 'read failed' }, 500)
+          : { name: ROW.name, text: 'hidden', job: null, errors: [], mtimeMs: 0, redacted: true });
+        const { m } = await mount();
+        const reload = () => [...m.container.querySelectorAll('.git-link')].find(b => b.textContent === 'Reload');
+        assert.ok(reload() === undefined, 'no Reload while nothing has failed');
+        await act(async () => { answerTokenStore.set('s3cret'); });
+        await wait();
+        const notes = () => [...m.container.querySelectorAll('.rtn-vmsg.warn')].map(n => n.textContent);
+        assert.ok(notes().includes('Couldn’t read the file again, so its secrets are still hidden. Reload'), notes().join(' | '));
+        assert.ok(m.container.querySelector('.rtn-primary') === null, 'no Save');
+        file = read;
+        await click(reload()!);
+        await wait();
+        await fileView(m.container);
+        assert.strictEqual(ta(m.container).value, ROW.text);
+        assert.strictEqual(ta(m.container).readOnly, false);
+        assert.ok(reload() === undefined && !(m.container.textContent ?? '').includes('Couldn’t read'), 'the note is gone');
+        await drop(m);
+      } finally { file = read; await act(async () => { answerTokenStore.set(''); }); }
+    }));
+
     tally(await test('a Reload that fails says so, keeps the edits and offers Reload again; one that works loads the new file and drops the warning', async () => {
       const read = file;
       try {
