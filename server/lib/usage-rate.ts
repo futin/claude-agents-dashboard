@@ -8,10 +8,10 @@
  * Four estimators, not all reading the same set of those intervals: the pooled
  * ratio takes only intervals one model owns outright, and the separated rate and
  * the two joint fits take the mixed and idle ones too. So "which intervals are
- * discarded" is a property of the estimator, and the table in
- * `docs/subsystems/usage-rates.md` §Which intervals count is where each one's set
- * is written down. The discipline they share is refusal: publishing nothing rather than a
- * number the evidence does not carry.
+ * discarded" is a property of the estimator. The table of each one's set is in
+ * `docs/subsystems/usage-rates.md` §Which intervals count. The discipline they
+ * share is refusal: publishing nothing rather than a number the evidence does not
+ * carry.
  */
 
 import { setImmediate as yieldToLoop } from 'node:timers/promises';
@@ -1438,7 +1438,8 @@ export const SPLIT_RANK_TOL = 1e-3;
  * than only the ones offered earlier, because otherwise the first of a
  * collinear pair is published while only the second is caught — and if the
  * second is dropped from the solve instead, the first silently absorbs its
- * utilization.
+ * utilization. It refused nothing on this machine's data, where every model sat
+ * at 0.22-0.999 (2026-09-02).
  */
 export const SPLIT_MIN_INDEPENDENT_SHARE = 0.1;
 

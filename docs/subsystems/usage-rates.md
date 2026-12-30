@@ -8,7 +8,7 @@ decisions, the measurements behind the constants and the file formats; each rule
 Two words are used throughout. A **point** is one percentage point of a window's utilization. An **interval** is a pair of utilization samples, with the tokens
 spent between them. Rates are weighted tokens per 1%, so a *lower* figure means a more expensive model.
 
-Every figure below was measured on the maintainer's own machine on the date beside it. Those from before 2026-09-09 read too low: see
+Every figure below was measured on the maintainer's own machine on the date beside it. The rates from before 2026-09-09 read too low: see
 [Provisional](#provisional).
 
 ## Ratios, not dollars
@@ -17,11 +17,11 @@ Anthropic publishes neither the size of a usage window nor how it weighs models 
 document API billing, a different mechanism (checked 2026-09-02). So a rate has to be measured: the history log says how many points moved, the ledger says how
 many tokens this machine spent meanwhile. A fitted rate is therefore the measurement itself, not a check on a published number.
 
-**List prices enter only as ratios between token types** (`TYPE_WEIGHTS`: input 1, output 5, cache write 2, cache read 0.1), taken from
-[the pricing page](https://platform.claude.com/docs/en/about-claude/pricing) on 2026-09-02. They are a proxy for a weighting nobody outside Anthropic has seen.
-Nothing here claims that the 5-hour window charges cache writes at 2×, cache reads at 0.1× or output at 5× at all. Dollar amounts were rejected for two reasons:
-the difference in base price between models is exactly what each fitted rate absorbs, so an absolute price would count it twice, and it would put a currency in
-a product that shows none.
+**List prices enter only as ratios between token types** (`TYPE_WEIGHTS`: input 1, output 5, cache write 2, cache read 0.1, or 0.025 for Fable 5.1 and Mythos
+5.1), taken from [the pricing page](https://platform.claude.com/docs/en/about-claude/pricing) on 2026-09-02. They are a proxy for a weighting nobody outside
+Anthropic has seen. Nothing here claims that the 5-hour window charges cache writes at 2×, cache reads at 0.1× or output at 5× at all. Dollar amounts were
+rejected for two reasons: the difference in base price between models is exactly what each fitted rate absorbs, so an absolute price would count it twice, and
+it would put a currency in a product that shows none.
 
 **The cache-read weight is the largest unknown.** 97.2% of opus's raw tokens were cache reads (2026-09-03), so that one weight moves every rate more than any
 other, and whether a cache read counts toward the limit at its billing ratio cannot be found out from here.
@@ -55,11 +55,14 @@ counting requests, which itself spends window, so it waits for a person to sched
 
 **No rate is comparable across models.** Each is fitted from this machine's own use, so a model's rate carries whatever else that model's work costs, and a
 table of rates is not a price list. The opus to fable ratio measured 4.2–4.4× (2026-09-01) where the list prices differ by 2.00×. That is not a miss: 2.00× was
-never a target, because the limit's own weighting is unpublished. Two explanations were tested and refuted, so do not try them again without new data:
+never a target, because the limit's own weighting is unpublished. Four explanations were tested and refuted:
 
 - *Wrong type weights.* Moving the cache-write weight from 1.25 to 2.0 raised weighted totals by 10.7% (opus-5) to 14.9% (fable-5) and changed the ratio between
   the two models' totals from 10.184 to 9.816, or 3.6% (2026-09-03).
-- *A cost per request.* The two-term fit found almost none: see [The 5-hour rate](#the-5-hour-rate).
+- *Too few samples*, and *the 90% rule for owned intervals.* Both were ruled out, and two estimators with different selection biases agreed on 4.2–4.4×
+  (2026-09-01).
+- *A cost per request.* The two-term fit found almost none ([The 5-hour rate](#the-5-hour-rate)), but on reconstructed request counts only. Confirm that on
+  recorded counts before relying on it: see [Provisional](#provisional).
 
 A controlled burn, one model alone in one window, is what would tell a defect from a finding.
 
@@ -90,8 +93,9 @@ Why the sets differ:
 
 - **The pooled ratio takes owned intervals only.** It divides tokens by points without solving for anything, so it has no way to share a point between two
   models.
-- **The joint fits and the separated rate take `mixed` intervals,** because those hold most of what tells two models apart. A model that only ever runs beside
-  another, a subagent for example, owns nothing and could have no rate at all without them.
+- **The joint fits and the separated rate take `mixed` intervals,** because those hold most of what tells two models apart: 50 of 58 of them contained fable,
+  which owned only 16 intervals (2026-09-02). A model that only ever runs beside another, a subagent for example, owns nothing and could have no rate at all
+  without them.
 - **They take `idle` intervals too.** Utilization is read in whole points, so tokens are often spent in one interval and the point shows in the next. Keeping
   only the intervals that moved would select on the result and inflate every price. An idle interval is a measured zero, not a hole.
 - **Nobody fits `external` intervals.** They would price this machine's models for another device's turns.
@@ -196,7 +200,8 @@ Its floors do not guarantee a rate to every model that owns nothing. On 2026-09-
 line, and the fit refused it for thin evidence, which is right.
 
 **The two-term joint fit** gives each model a price per token and a price per request. It exists because a single ratio books any charge per request to the
-tokens, and that could have explained the opus to fable ratio. It does not. On 2026-09-02, over 407 usable intervals (`pnpm probe:usage-split --reconstruct
+tokens, and that could have explained the opus to fable ratio. On
+reconstructed counts it does not ([Provisional](#provisional)). On 2026-09-02, over 407 usable intervals (`pnpm probe:usage-split --reconstruct
 --days 3`), `claude-opus-5` came out at 2.198 points per million tokens plus 0.00586 points per request. The request term explains 6.6% of the 368 points, and
 the token price fell only 11% from the 2.468 of a fit without it. `claude-fable-5` was refused, because the best solution has a negative price per request
 (−0.0572) and pushes its token price up from 10.71 to 13.15. Accepting that solution would have widened the ratio to 5.98×. So nothing from this fit is
@@ -230,9 +235,10 @@ from about 50% and on 2026-09-04 from about 85%.
 | Tue 09-01 08:00Z → Fri 09-04 08:00Z | 85 | 151.51M | 1.782M | 8.2× |
 | Fri 09-04 08:00Z → 09-06 09:15Z | 44 | 123.16M | 2.799M | 14.4× |
 
-They disagree by 57%, so a weekly point is worth somewhere between 1.8M and 2.8M. `EXTERNAL_WEIGHTED_MAX_WEEKLY` (45,000) is 2.6% of the lower figure, the share
-the 5-hour limit has of a 5-hour point, and the lower one on purpose: a limit that is too high throws real weekly points away as another device's, and they are
-scarce. `WEEKLY_FLOORS` asks for 10 points where the 5-hour floor asks for 5, which bounds the rounding error at 10%.
+They disagree by 57%, so a weekly point is worth somewhere between 1.8M and 2.8M, if the resets were read right as the ends of the windows.
+`EXTERNAL_WEIGHTED_MAX_WEEKLY` (45,000) is about 2.6% of the lower figure, the share the 5-hour limit has of a 5-hour point, and the lower one on purpose: a
+limit that is too high throws real weekly points away as another device's, and they are scarce. `WEEKLY_FLOORS` asks for 10 points where the 5-hour floor asks
+for 5, which bounds the rounding error at 10%.
 
 **Nothing here depends on how long the weekly window is.** The rate needs only to know whether two samples are in the same window, and that is a comparison of
 their reset stamps. Keep it so: the pace strip already assumes a length that these resets put in doubt ([usage limits](usage-limits.md)). The stamp does move in
@@ -254,10 +260,10 @@ next time. It only detects and says so: no advice on when to start work, no sche
 weight only the weighted one, so a step in one alone is `inconclusive`.
 
 **Weekdays and weekends are two verdicts, never merged.** A weekday is its own control: its off-peak hours against the peak hours of the same date, which
-cancels any change of model or work from day to day. A weekend day has no unboosted hours, so its control is the weekday *peak*, pooled over all weekdays in the
-14 days read. Weekday off-peak hours cannot be that control, because during a boost they are boosted as well. The weekend verdict is the weaker one and is
-labelled so wherever it appears. A comparison across days is defensible here only because it was measured: weekend work ran at 222.0k per 1% against 218.7k in
-the weekday peak, or 1.015× (2026-09-23). That holds for this account in that period and is worth repeating as more weekends are recorded.
+cancels any change of model or work from day to day. A weekend day has no unboosted hours, so its control is the weekday *peak*, pooled over the weekdays in the
+14 days read that hold enough of it. Weekday off-peak hours cannot be that control, because during a boost they are boosted as well. The weekend verdict is the
+weaker one and is labelled so wherever it appears. A comparison across days is defensible here only because it was measured: weekend work ran at 222.0k per 1%
+against 218.7k in the weekday peak, or 1.015× (2026-09-23). That holds for this account in that period and is worth repeating as more weekends are recorded.
 
 **Time of day does not move the rate by itself here.** Off-peak against peak was 1.01× over 1,166 priced intervals (2026-09-23), again for this account and
 period only. The floors and run lengths follow from the 24% variation from day to day, worked out beside each constant in `server/lib/usage-boost.ts`.
@@ -341,7 +347,8 @@ These formats are a contract with files that already exist. A reader must accept
 ```
 
 - A line covers `(prevT, t]`. `prevT` is what makes a break visible: with `t` alone, downtime would be bridged silently.
-- `"tok": {}` is a measured zero and is written every minute. It is what separates "another device spent this" from "nobody was recording".
+- `"tok": {}` is a measured zero and is written every minute. It is what separates "another device spent this" from "nobody was recording". Only the ledger of
+  tokens nobody here can place (`accounts/unknown/`) gets no such lines.
 - `req` counts requests and `sur` splits the same tokens by the raw `entrypoint` label. Both are absent on older lines (`sur` before 2026-09-23). What `sur`
   leaves short of `tok` came from records without a label; it is not a third surface.
 - Past 32 MB the file is trimmed to its newest half behind one `{"rotated": <ms>}` line, which means that the start of recording can no longer be proven. A
@@ -364,14 +371,14 @@ own file listing may be late: a record it hides past a tick would be lost, not c
 listings are cached, which took the walk from 170 to 44 ms (2026-11-24), and the walk yields between files so that requests are still answered (#790).
 
 **Switching recording off and on again loses about a minute.** The first tick after a start only notes how long each transcript is. The alternative, reading
-what had piled up, would put a whole backlog into one interval.
+what had piled up, would put a whole backlog into one interval. Off and on again within about a minute loses nothing.
 
 `pnpm check:ledger` compares the ledger with the transcripts and exits 1 when a day and model with real volume was recorded more than 5% off. When the card says
 `drift`, `pnpm audit:rates -- surfaces` is the first thing to run.
 
 ## Provisional
 
-**Every figure measured before 2026-09-09 is too low.** Until then the ledger read only top-level transcripts and missed what subagents spent: 22–35% of the
+**Every rate measured before 2026-09-09 is too low.** Until then the ledger read only top-level transcripts and missed what subagents spent: 22–35% of the
 tokens a day from 09-05 to 09-08, and up to 66% of opus on the worst day. A rebuild from disk put the pooled opus-5 rate about 38% higher. The old ledger lines
 cannot be repaired, because what they missed cannot be placed minute by minute. The figures stand as a record of what could be measured at the time. Measure
 again before acting on any of these:
