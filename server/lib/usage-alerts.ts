@@ -78,7 +78,9 @@ export function decideUsageAlert(
   if (rec && t < rec.lastSeenT) return same(); // a late reading from an abandoned fetch cycle
 
   if (utilization >= 100) {
-    if (rec && sameWindow(rec.stamp, reading.resetsAt)) {
+    // Without a stamp only `resetSent` tells windows apart: a finished one is not the window of a new hit.
+    const finishedUnscoped = rec !== undefined && rec.stamp === null && rec.resetSent;
+    if (rec && !finishedUnscoped && sameWindow(rec.stamp, reading.resetsAt)) {
       windows[account] = { ...rec, lastSeenT: t };
       return same();
     }

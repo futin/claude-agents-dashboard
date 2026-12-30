@@ -70,6 +70,8 @@ through the same master switch, per-event checkbox, desk/phone routing and trans
   reading the file in the same second can still both send: there is no lock. The flip side: a second recording dashboard with no topic (a worktree's
   dev server without `.env`) records the hit unpushed and so blocks the other one's push for that window. Record usage history on one dashboard only. If
   the write fails (unwritable directory, full disk) the process keeps the claim in memory, so it still pushes once per window until it restarts.
+  Windows without a `resetsAt` cannot be told apart by it, so there a hit counts as a new window once the one on record is over (`resetSent`); one that resets
+  and fills again with no reading in between still counts as one.
 - **Recorded, not pushed.** A hit seen while the checkbox (or the master switch, or the topic) is off is still recorded, with `pushed: false`. Turning the
   checkbox on mid-window then sends neither *reached* nor, later, *reset*: a reset only ever follows a reached that actually went out.
 - **Stale resets are retired silently.** A reset first noticed more than 60 minutes after it happened (server down, recording off) is marked done without a
