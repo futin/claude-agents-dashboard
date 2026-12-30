@@ -1887,7 +1887,7 @@ function worktreeGitDir(wtPath) {
 // recovers the name and `inProgress` says why. A `prunable` worktree whose directory is gone has nothing to lose (dirty 0); one git calls prunable
 // while the directory still exists (its `.git` file went missing) may hold anything, and status can't look inside it, so it counts as dirty.
 // `{ dirty: false }` skips the per-worktree status (final review Minor 13) for callers that only need paths and branches; `dirty` is then null, and
-// `inUse` and `rested` (R75) are left out.
+// `inUse`, `rested` (R75) and `processes` (R79) are left out.
 export function listWorktrees(repo, { dirty: withDirty = true } = {}) {
   const blocks = gitOk(repo.root, ['worktree', 'list', '--porcelain'], { env: repo.env }).split('\n\n').slice(1)
   const worktrees = []
@@ -1915,7 +1915,7 @@ export function listWorktrees(repo, { dirty: withDirty = true } = {}) {
   }
   if (withDirty && worktrees.length > 0) {
     const cwds = processCwds(repo)
-    for (const wt of worktrees) wt.inUse = wt.prunable ? false : worktreeInUse(wt.path, cwds)
+    for (const wt of worktrees) Object.assign(wt, wt.prunable ? { inUse: false } : worktreeInUse(repo, wt.path, cwds))
   }
   return worktrees
 }
@@ -1940,12 +1940,118 @@ function worktreeRested(repo, gitDir) {
   return marks.length > 0 && Date.now() - Math.max(...marks) >= worktreeRestSecs(repo.env) * 1000
 }
 
-// R75: does a process of this user have its working directory in the worktree? `cwds` is `processCwds`'s answer; null when there was none.
-function worktreeInUse(wtPath, cwds) {
-  if (cwds === null) return null
+// R75: does a process of this user have its working directory in the worktree? `procs` is `processCwds`'s answer; null when there was none, and then `inUse`
+// is null too. A worktree in use also says by whom (R79), which only explains: nothing is decided by it, and no process is ever stopped.
+function worktreeInUse(repo, wtPath, procs) {
+  if (procs === null) return { inUse: null }
   const roots = [wtPath, fs.realpathSync(wtPath)]
-  return cwds.some((dir) => roots.some((root) => dir === root || dir.startsWith(`${root}/`)))
+  const pids = procs.filter(({ cwd }) => roots.some((root) => cwd === root || cwd.startsWith(`${root}/`))).map(({ pid }) => pid)
+  return pids.length === 0 ? { inUse: false } : { inUse: true, processes: namedProcesses(repo, pids) }
 }
+
+// How many of a worktree's processes are named (R79).
+const NAMED_PROCESSES = 3
+
+// R79: the oldest of `pids`, and what can be read of each; a fact that cannot is null. One whose age cannot be read comes after those whose age can.
+function namedProcesses(repo, pids) {
+  const age = processAges(repo)
+  return pids
+    .map((pid) => ({ pid, seconds: age(pid) }))
+    .sort((a, b) => (b.seconds ?? -1) - (a.seconds ?? -1) || a.pid - b.pid)
+    .slice(0, NAMED_PROCESSES)
+    .map(({ pid, seconds }) => ({ pid, name: processName(repo, pid), seconds, port: processPort(repo, pid) }))
+}
+
+const readOr = (read, otherwise) => {
+  try {
+    return read()
+  } catch {
+    return otherwise
+  }
+}
+
+// What a system tool printed, or '' when it could not run. `lsof` and `ps` live in directories a routine's PATH may not have; a stub in front still wins.
+function toolOutput(repo, cmd, args) {
+  const env = { ...process.env, ...repo.env }
+  env.PATH = `${env.PATH ?? ''}:/usr/sbin:/usr/bin:/bin`
+  const result = spawnSync(cmd, args, { env, encoding: 'utf8', timeout: PROCESS_CHECK_TIMEOUT_MS, killSignal: 'SIGKILL', maxBuffer: SPAWN_MAX_BUFFER })
+  return result.error ? '' : result.stdout
+}
+
+// The clock ticks a second that /proc counts a start time in, where `getconf` cannot say.
+const DEFAULT_CLK_TCK = 100
+
+// How many seconds a process has run, as a function of its pid. Linux: field 22 of `stat` is its start in ticks since boot, counted here behind the last `)`,
+// since the name in field 2 may hold spaces and brackets of its own. Elsewhere `ps` prints `[[days-]hours:]minutes:seconds`.
+function processAges(repo) {
+  if (process.platform !== 'linux') {
+    return (pid) => {
+      const m = /^(?:(?:(\d+)-)?(\d+):)?(\d+):(\d+)$/.exec(toolOutput(repo, 'ps', ['-o', 'etime=', '-p', String(pid)]).trim())
+      return m ? Number(m[1] ?? 0) * 86_400 + Number(m[2] ?? 0) * 3600 + Number(m[3]) * 60 + Number(m[4]) : null
+    }
+  }
+  const ticks = Number(toolOutput(repo, 'getconf', ['CLK_TCK']).trim()) || DEFAULT_CLK_TCK
+  return (pid) =>
+    readOr(() => {
+      const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8')
+      const start = Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19])
+      const uptime = Number(fs.readFileSync('/proc/uptime', 'utf8').split(' ')[0])
+      const seconds = Math.floor(uptime - start / ticks)
+      return Number.isFinite(seconds) ? Math.max(0, seconds) : null
+    }, null)
+}
+
+// The program's name and never its arguments, which may hold a secret, so neither system is asked for the name a process gives itself. macOS's `ps -o comm` is
+// argv[0], which a process may rewrite into the whole command line: `ucomm` is the executable's. On Linux `/proc/<pid>/comm` follows such a rewrite too, and
+// reads `MainThread` for a recent Node, so the name is that of the file the process runs. A name is one line of a report, so control characters go.
+function processName(repo, pid) {
+  const raw =
+    process.platform === 'linux'
+      ? readOr(() => path.basename(fs.readlinkSync(`/proc/${pid}/exe`).replace(/ \(deleted\)$/, '')), '')
+      : toolOutput(repo, 'ps', ['-o', 'ucomm=', '-p', String(pid)])
+  return raw.replace(/[\x00-\x1f\x7f]+/g, ' ').trim() || null
+}
+
+// The lowest TCP port the process listens on, or null. `lsof` needs `-P`: without it a port with a service name prints as that name.
+function processPort(repo, pid) {
+  const ports =
+    process.platform === 'linux'
+      ? procListenPorts(pid)
+      : toolOutput(repo, 'lsof', ['-nP', '-a', '-p', String(pid), '-iTCP', '-sTCP:LISTEN', '-Fn'])
+          .split('\n')
+          .map((line) => /^n.*:(\d+)$/.exec(line)?.[1])
+          .filter(Boolean)
+          .map(Number)
+  return ports.length > 0 ? Math.min(...ports) : null
+}
+
+// Linux: the sockets among the process's files, looked up by inode in the kernel's two TCP tables, where state `0A` is listening.
+function procListenPorts(pid) {
+  const fds = readOr(() => fs.readdirSync(`/proc/${pid}/fd`), [])
+  const inodes = new Set(fds.map((fd) => /^socket:\[(\d+)\]$/.exec(readOr(() => fs.readlinkSync(`/proc/${pid}/fd/${fd}`), ''))?.[1]).filter(Boolean))
+  if (inodes.size === 0) return []
+  return ['/proc/net/tcp', '/proc/net/tcp6']
+    .flatMap((table) => readOr(() => fs.readFileSync(table, 'utf8'), '').split('\n').slice(1))
+    .map((line) => line.trim().split(/\s+/))
+    .filter((cols) => cols[3] === '0A' && inodes.has(cols[9]))
+    .map((cols) => parseInt(cols[1].slice(cols[1].lastIndexOf(':') + 1), 16))
+}
+
+// R79: a process as a reader meets it, `node (pid 41233, 3 days, port 3000)`, with what could not be read left out.
+export function processText({ pid, name, seconds, port }) {
+  const facts = [`pid ${pid}`, ...(seconds === null ? [] : [ageText(seconds)]), ...(port === null ? [] : [`port ${port}`])]
+  return `${name ?? 'process'} (${facts.join(', ')})`
+}
+
+function ageText(seconds) {
+  if (seconds < 60) return 'under a minute'
+  if (seconds < 3600) return plural(Math.floor(seconds / 60), 'minute')
+  if (seconds < 86_400) return plural(Math.floor(seconds / 3600), 'hour')
+  return plural(Math.floor(seconds / 86_400), 'day')
+}
+
+// The processes of the worktrees in `wts` that are known to be in use; '' when there are none to name, as where it could not be told.
+const processesText = (wts) => wts.flatMap((wt) => wt.processes ?? []).map(processText).join(', ')
 
 // A worktree nobody may touch now: a process runs in it, or it could not be told whether one does. A hand-built survey without the fact has no process.
 const busyTree = (wt) => wt.inUse === true || wt.inUse === null
@@ -1954,15 +2060,16 @@ const idleTree = (wt) => !busyTree(wt) && wt.rested !== false
 
 const PROCESS_CHECK_TIMEOUT_MS = 10_000
 
-// The working directory of each process of this user, or null when that cannot be read. From /proc where there is one, else from `lsof`, which macOS keeps
-// in /usr/sbin, a directory a routine's PATH may not have. `lsof` exits 1 over a process that ended meanwhile, so what it printed decides.
+// Each process of this user and its working directory, or null when that cannot be read. From /proc where there is one, else from `lsof`, which macOS keeps
+// in /usr/sbin, a directory a routine's PATH may not have. `lsof` exits 1 over a process that ended meanwhile, so what it printed decides; it prints a `p`
+// line with the pid before the `n` line of that process's directory.
 function processCwds(repo) {
   if (process.platform === 'linux') {
     try {
       const pids = fs.readdirSync('/proc').filter((name) => /^\d+$/.test(name))
       return pids.flatMap((pid) => {
         try {
-          return [fs.readlinkSync(`/proc/${pid}/cwd`)]
+          return [{ pid: Number(pid), cwd: fs.readlinkSync(`/proc/${pid}/cwd`) }]
         } catch {
           return []
         }
@@ -1973,10 +2080,15 @@ function processCwds(repo) {
   }
   const env = { ...process.env, ...repo.env }
   env.PATH = `${env.PATH ?? ''}:/usr/sbin:/usr/bin`
-  const args = ['-w', '-a', '-d', 'cwd', '-u', String(process.getuid()), '-Fn']
+  const args = ['-w', '-a', '-d', 'cwd', '-u', String(process.getuid()), '-Fpn']
   const result = spawnSync('lsof', args, { env, encoding: 'utf8', timeout: PROCESS_CHECK_TIMEOUT_MS, killSignal: 'SIGKILL', maxBuffer: SPAWN_MAX_BUFFER })
-  const dirs = result.error ? [] : result.stdout.split('\n').filter((line) => line.startsWith('n/')).map((line) => line.slice(1))
-  return dirs.length > 0 ? dirs : null
+  const procs = []
+  let pid = null
+  for (const line of result.error ? [] : result.stdout.split('\n')) {
+    if (line.startsWith('p')) pid = Number(line.slice(1))
+    else if (line.startsWith('n/')) procs.push({ pid, cwd: line.slice(1) })
+  }
+  return procs.length > 0 ? procs : null
 }
 
 function worktreeDirty(repo, wtPath, prunable) {
@@ -2423,11 +2535,13 @@ function issueCheck(repo, records, worktrees, prUnread) {
     if (number === null) return rec
     const closed = asks(rec) && rec.bucket !== 'protected' ? answers.get(number) : null
     if (!closed) return { ...rec, issue: { number, done: false, why: null } }
-    const dirty = worktrees.some((wt) => wt.branch === rec.name && wt.dirty !== 0)
+    const holders = worktrees.filter((wt) => wt.branch === rec.name)
+    const dirty = holders.some((wt) => wt.dirty !== 0)
+    const running = processesText(holders)
     const why =
       issueHold(number, closed, [rec.local, rec.remote].filter(Boolean).map((tip) => tip.date), now) ??
       (dirty ? `issue #${number} closed, but its worktree has uncommitted or ignored files` : null) ??
-      (worktrees.some((wt) => wt.branch === rec.name && busyTree(wt)) ? `issue #${number} closed, but its worktree is in use` : null)
+      (holders.some(busyTree) ? `issue #${number} closed, but its worktree is in use${running ? `: ${running}` : ''}` : null)
     const reason = why === null ? rec.reason : `${rec.reason}; ${why}`
     return { ...rec, reason, issue: { number, done: why === null && !prUnread.has(rec.name), why } }
   })
@@ -2441,7 +2555,7 @@ function withUse(rec, worktrees) {
   if (rec.bucket !== 'merged' && !UNPROVEN_DELETABLE.has(rec.bucket)) return rec
   const wts = worktrees.filter((wt) => wt.branch === rec.name && !wt.prunable)
   const why = wts.some((wt) => wt.inUse === true)
-    ? 'a process runs in its worktree'
+    ? `a process runs in its worktree: ${processesText(wts)}`
     : wts.some(busyTree)
       ? 'could not tell whether a process runs in its worktree'
       : wts.some((wt) => !idleTree(wt))
@@ -2699,6 +2813,8 @@ function unaskedLines(survey, o) {
     ...names('unmerged, not pushed', o.push),
     ...o.stashes.map((s) => `stash kept: ${s.sha.slice(0, 7)} (on ${s.base ?? 'a detached HEAD'}, ${plural(s.files, 'changed file')})`),
     ...o.worktrees.map((wt) => `worktree kept: ${worktreeText(wt)}`),
+    // R79: one that a process runs in is in no question, so nothing above names it.
+    ...survey.worktrees.filter((wt) => wt.inUse === true).map((wt) => `worktree kept: ${worktreeText(wt)} — a process runs there: ${processesText([wt])}`),
   ]
 }
 
@@ -3335,11 +3451,16 @@ function logDeletion(ctx, name, side, sha) {
 
 // The plan names a worktree by the path the survey printed (porcelain's resolved path); a hand-written plan may use the same directory through a
 // symlink, so a target that still exists is also compared by its realpath.
-function worktreeAt(r, target) {
+export function worktreeAt(r, target) {
   const real = fs.existsSync(target) ? fs.realpathSync(target) : null
   const wt = listWorktrees(r, { dirty: false }).find((w) => w.path === target || w.path === real)
   if (!wt) return null
-  return { ...wt, dirty: worktreeDirty(r, wt.path, wt.prunable), inUse: wt.prunable ? false : worktreeInUse(wt.path, processCwds(r)) }
+  return {
+    ...wt,
+    dirty: worktreeDirty(r, wt.path, wt.prunable),
+    rested: wt.prunable || worktreeRested(r, worktreeGitDir(wt.path)), // `idleTree` reads a missing one as idle
+    ...(wt.prunable ? { inUse: false } : worktreeInUse(r, wt.path, processCwds(r))),
+  }
 }
 
 // `worktree remove` throws away everything uncommitted in the tree, so it runs only on the exact tree the user saw: same HEAD, same dirty count
@@ -3357,7 +3478,7 @@ function removeWorktree(ctx, r, a) {
   if (wt.prunable) return ['skipped', 'worktree-gone']
   if (wt.inProgress) return ['skipped', 'in-progress']
   if (wt.head !== a.expectTip) return ['skipped', 'head-moved']
-  if (busyTree(wt)) return ['skipped', 'worktree-in-use']
+  if (busyTree(wt)) return ['skipped', 'worktree-in-use', processesText([wt]) || undefined]
   if (wt.dirty !== (a.expectDirty ?? 0)) return ['skipped', 'worktree-changed']
   if (a.basis === 'merged' && !mergedOnOrigin(r, { target: wt.branch, proof: wt.branch ? a.proof : null }, wt.head)) {
     return ['skipped', 'not-merged-on-origin']
