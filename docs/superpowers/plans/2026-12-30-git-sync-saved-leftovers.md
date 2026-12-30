@@ -81,7 +81,7 @@ a change so that M1–M3 do not hold (as `inRunBranch` in `test/landed.test.mjs`
 | M7.4 | no proof: every line that is missing | each gives `['active', null]`: PR #8 open; PR #8 into `feat/other` (two levels); PR #8's head without the merge commit (the base merged before the child); PR #7 closed; PR #7 whose head does not hold the tip; PR #7 without `mergeCommit`; no PR for the base; the commit lookup failing when the candidate is only there |
 | M7.5 | an open PR of the branch wins | bucket `protected` |
 | M7.6 | apply asks again | survey and plan, then `ghKnows({})`: both actions skipped `not-merged-on-origin` |
-| M7.8 | a proof through the branch's own PR counts as its own work | a child branch with `oddReflog` (as in `test/landed.test.mjs`) and PR #7 under its own name: record `unstarted` is false |
+| M7.8 | a proof through the branch's own PR counts as its own work | a child branch with `oddReflog` (as in `test/landed.test.mjs`) and PR #7 under its own name: record `[bucket, proof, unstarted]` = `['merged','M7',false]` |
 | M7.7 | the base branches are asked about in one call | two child branches on two bases; the recorded `gh` calls hold one query naming both bases, and none `pr list --head feat/base` |
 
 - [ ] **Step 2: Run** `node --test plugin/skills/git-sync/test/stacked.test.mjs` — FAIL.
@@ -226,7 +226,7 @@ call), `test/saved.test.mjs`, `test/issue.test.mjs` (IS7, IS17, IS20 and any oth
 **Interfaces — Consumes:** Task 5's two functions; Task 3's `processes`; Task 4's `localTip: null`.
 
 **Behaviour:**
-- `issueCheck` also asks about a `merged` branch with a dirty worktree. For a branch whose issue passes lines 1–4 and that has a dirty worktree, each dirty one
+- `issueCheck` also asks about a `merged` branch with a dirty worktree. For a branch whose issue passes design §5 lines 1–4 and that has a dirty worktree, each dirty one
   must be idle (`idleTree`), and pass `inspectWorktree` (no store); each clean one must be idle too (`!prunable` ones need `idleTree`), so a process or a
   recent use in any of them keeps the branch. The first failure is the kept reason: `issue #N closed, but its worktree <why>`, or
   `… was used in the last 24 hours`, or the existing in-use text. It replaces `has uncommitted or ignored files`. A `merged` `unstarted` branch needs `empty`.
